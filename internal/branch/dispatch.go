@@ -1,7 +1,6 @@
 package branch
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -38,6 +37,7 @@ type Request struct {
 	RequestedBy   string `json:"requested_by"`
 }
 type Binding struct {
+	Sweep         string                  `json:"sweep,omitempty"`
 	RequestID     string                  `json:"request_id"`
 	Authorization string                  `json:"authorization"`
 	Item          int                     `json:"item"`
@@ -160,10 +160,10 @@ func (b Binding) use() string {
 	return b.uses() + "/" + key + ".json"
 }
 func (b Binding) matches(x *baseline.Derivation) bool {
-	return x != nil && x.Mode == "run" && x.Authorization == b.Authorization && x.Item == b.Item && x.RequestID == b.RequestID && x.SweepKey == b.SweepKey && x.Proposal == b.Proposal && x.ContentSHA256 == b.ContentSHA256 && x.BaseRun == b.BaseRun && x.BaseRunSHA256 == b.BaseRunSHA256 && x.Preview == b.Preview
+	return b.Sweep == "" && x != nil && x.Mode == "run" && x.Authorization == b.Authorization && x.Item == b.Item && x.RequestID == b.RequestID && x.SweepKey == b.SweepKey && x.Proposal == b.Proposal && x.ContentSHA256 == b.ContentSHA256 && x.BaseRun == b.BaseRun && x.BaseRunSHA256 == b.BaseRunSHA256 && x.Preview == b.Preview
 }
 func (d *Dispatcher) Run(req Request) (*Result, error) {
-	return locked(d, func() (*Result, error) {
+	return withLedger(d, func(blocked conflicts) (*Result, error) {
 		p, b, e := d.checked(req.Proposal)
 		scope := ""
 		if p != nil {
@@ -174,7 +174,7 @@ func (d *Dispatcher) Run(req Request) (*Result, error) {
 		}
 		if e == nil {
 			var res *Result
-			res, e = d.dispatch(req, p, b, nil, nil)
+			res, e = d.dispatch(req, p, b, nil, nil, blocked)
 			if e == nil {
 				return res, nil
 			}
@@ -182,7 +182,7 @@ func (d *Dispatcher) Run(req Request) (*Result, error) {
 		return nil, d.refuse(req, scope, e)
 	})
 }
-func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, entry *SweepEntry) (*Result, error) {
+func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, entry *SweepEntry, blocked conflicts) (*Result, error) {
 	if !valid(req.RequestID) {
 		return nil, ErrInvalid
 	}
@@ -213,7 +213,10 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 	if e != nil || pin != item {
 		return nil, ErrStale
 	}
-	bind := Binding{req.RequestID, a.ID, index, p.ID, p.ContentSHA256, b.Run, b.RunSHA256, baseline.PreviewBinding{Version: item.Version, SHA256: item.PreviewSHA256}, key}
+	bind := Binding{RequestID: req.RequestID, Authorization: a.ID, Item: index, Proposal: p.ID, ContentSHA256: p.ContentSHA256, BaseRun: b.Run, BaseRunSHA256: b.RunSHA256, Preview: baseline.PreviewBinding{Version: item.Version, SHA256: item.PreviewSHA256}, SweepKey: key}
+	if blocked[bind.registration()] || blocked[bind.uses()] {
+		return nil, ErrConflict
+	}
 	old, e := readJSON[Binding](d.work, bind.registration())
 	if e == nil && *old != bind {
 		return nil, ErrConflict
@@ -245,7 +248,14 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 		}
 	}
 	if retry != nil {
-		return retry, nil
+		if *retry == (Result{Status: "interrupted"}) {
+			return retry, nil
+		}
+		actual, err := d.result(retry.Run, bind, b.commands.GapExit)
+		if err != nil || *actual != *retry {
+			return nil, ErrConflict
+		}
+		return actual, nil
 	}
 	if registered {
 		return nil, ErrConflict
@@ -269,11 +279,13 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 	if e != nil {
 		return nil, e
 	}
-	if e = write(d.work, bind.registration(), encode(bind)); e != nil {
+	if e = d.publishFile(bind.registration(), "register", encode(bind)); e != nil {
 		return nil, e
 	}
-	if e = syncDir(d.work, "requests"); e != nil {
-		return nil, e
+	if d.interrupt != nil {
+		if e = d.interrupt("registered"); e != nil {
+			return nil, e
+		}
 	}
 	use := Reservation{Binding: bind}
 	if e = write(d.work, bind.use(), encode(use)); e != nil {
@@ -323,13 +335,16 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 	return use.Result, nil
 }
 func (d *Dispatcher) result(run string, bind Binding, gapExit int) (*Result, error) {
+	if !valid(run) {
+		return nil, ErrStale
+	}
 	v, e := baseline.OpenVerified(filepath.Join(d.runs.Name(), run))
 	if e != nil {
 		return nil, e
 	}
 	defer v.Close()
 	rec := v.Record
-	if !bind.matches(rec.Derivation) {
+	if !bind.matches(rec.Derivation) || rec.Status != "refused" && !reflect.DeepEqual(rec.Derivation, v.Manifest.Derivation) {
 		return nil, ErrStale
 	}
 	res := &Result{Run: run, RunSHA256: v.RunSHA256(), Status: rec.Status}
@@ -345,84 +360,4 @@ func (d *Dispatcher) result(run string, bind Binding, gapExit int) (*Result, err
 		}
 	}
 	return res, nil
-}
-
-// The registration predates the reservation. It can reconstruct the
-// binding even if the process died in the middle of the exclusive write.
-func (d *Dispatcher) reconcile() error {
-	dirs, e := list(d.work, "proposals")
-	if e != nil {
-		return e
-	}
-	for _, id := range dirs {
-		if valid(id) {
-			if _, e = d.indexPreviews(id); e != nil {
-				return e
-			}
-		}
-	}
-	requests, e := list(d.work, "requests")
-	if e != nil {
-		return e
-	}
-	for _, file := range requests {
-		b, e := readJSON[Binding](d.work, "requests/"+file)
-		if e != nil || !valid(b.RequestID) || !valid(b.Authorization) || b.SweepKey != "" && !valid(b.SweepKey) || file != b.RequestID+".json" {
-			return ErrStale
-		}
-		use, e := readJSON[Reservation](d.work, b.use())
-		if e == nil {
-			if use.Binding != *b {
-				return ErrConflict
-			}
-			if use.Result != nil {
-				continue
-			}
-		}
-		res, e := d.findResult(*b)
-		if e != nil {
-			return e
-		}
-		if e = replace(d.work, b.use(), encode(Reservation{*b, res})); e != nil {
-			return e
-		}
-	}
-	return nil
-}
-func (d *Dispatcher) findResult(b Binding) (*Result, error) {
-	f, e := d.runs.Open(".")
-	if e != nil {
-		return nil, e
-	}
-	defer f.Close()
-	dirs, e := f.ReadDir(-1)
-	if e != nil {
-		return nil, e
-	}
-	var match string
-	for _, de := range dirs {
-		if !de.IsDir() || !valid(de.Name()) {
-			continue
-		}
-		raw, e := readFile(d.runs, de.Name()+"/run.json")
-		if e != nil {
-			continue
-		}
-		var r baseline.Record
-		if json.Unmarshal(raw, &r) != nil || !b.matches(r.Derivation) {
-			continue
-		}
-		if match != "" {
-			return &Result{Status: "conflict"}, nil
-		}
-		match = de.Name()
-	}
-	if match == "" {
-		return &Result{Status: "interrupted"}, nil
-	}
-	base, e := d.base(b.BaseRun)
-	if e != nil {
-		return nil, e
-	}
-	return d.result(match, b, base.commands.GapExit)
 }

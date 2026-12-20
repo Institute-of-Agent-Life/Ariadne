@@ -303,6 +303,38 @@ func TestDefinitionAndGap(t *testing.T) {
 	if *st.ExitCode != 3 || !bytes.Contains(stderr, []byte(gap.Gap)) {
 		t.Fatal(st, string(stderr))
 	}
+	ledger := filepath.Join(f.runs, "RECEIPTS.jsonl")
+	before := read(t, ledger)
+	file := filepath.Join(f.work, Binding{Authorization: req.Authorization, RequestID: req.RequestID}.use())
+	raw := read(t, file)
+	for _, field := range []string{"status", "run", "run_sha256"} {
+		t.Run(field, func(t *testing.T) {
+			var use Reservation
+			must(t, json.Unmarshal(raw, &use))
+			switch field {
+			case "status":
+				use.Result.Status = "succeeded"
+			case "run":
+				use.Result.Run = f.base
+			case "run_sha256":
+				use.Result.RunSHA256 = strings.Repeat("0", 64)
+			}
+			save(t, file, use)
+			got, err := f.Run(req)
+			if err == nil && *got != *gap {
+				t.Errorf("trusted altered %s, status=%s", field, got.Status)
+			}
+			if !bytes.Equal(before, read(t, ledger)) {
+				t.Error("reran gap")
+			}
+			must(t, os.WriteFile(file, raw, 0600))
+		})
+	}
+	again, e := f.Run(req)
+	must(t, e)
+	if *again != *gap {
+		t.Fatal(again)
+	}
 }
 func TestLockProcess(t *testing.T) {
 	if w := os.Getenv("BRANCH_LOCK_FIXTURE"); w != "" {
@@ -432,7 +464,32 @@ func TestFullSweep(t *testing.T) {
 	if partial.Status != "partial" || len(partial.Rows) != 1 || len(partial.Unrun) != 47 {
 		t.Fatal(partial.Status)
 	}
-	summary, e := f.RunSweep(s.ID, a.ID, "scan")
+	// The next key's request is registered but not reserved. A new
+	// transport must still be able to finish this key exactly once.
+	f.interrupt = stopAt("registered")
+	_, e = f.RunSweep(s.ID, a.ID, "pending")
+	if !errors.Is(e, errStopped) {
+		t.Fatalf("expected interrupted key registration: %v", e)
+	}
+	f.interrupt = nil
+	f.reopen(t)
+	f.interrupt = stopAt("summary-writing")
+	_, e = f.RunSweep(s.ID, a.ID, "resume")
+	if !errors.Is(e, errStopped) {
+		t.Errorf("summary interrupted: got %v", e)
+	}
+	dir := filepath.Join(f.work, "sweeps", s.ID)
+	if _, err := os.Stat(filepath.Join(dir, "summary-3.json")); !os.IsNotExist(err) {
+		t.Error("interrupted summary visible")
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, ".tmp-summary-3.json")); err != nil || len(data) == 0 || json.Valid(data) {
+		t.Error("expected a torn temporary summary")
+	}
+	f.interrupt = nil
+	f.reopen(t)
+	ledger := filepath.Join(f.runs, "RECEIPTS.jsonl")
+	before := read(t, ledger)
+	summary, e := f.RunSweep(s.ID, a.ID, "resume")
 	must(t, e)
 	if summary.Status != "complete" || len(summary.Rows) != 48 {
 		t.Fatal(summary.Status, len(summary.Rows))
@@ -451,9 +508,7 @@ func TestFullSweep(t *testing.T) {
 	if changed != 42 {
 		t.Fatal(changed)
 	}
-	ledger := filepath.Join(f.runs, "RECEIPTS.jsonl")
-	before := read(t, ledger)
-	replayed, e := f.RunSweep(s.ID, a.ID, "scan")
+	replayed, e := f.RunSweep(s.ID, a.ID, "resume")
 	must(t, e)
 	if replayed.SummarySHA256 != summary.SummarySHA256 || replayed.Version != summary.Version {
 		t.Fatal("retry created another summary", replayed.Version)
@@ -471,4 +526,57 @@ func TestFullSweep(t *testing.T) {
 			t.Fatal(entry)
 		}
 	}
+	t.Run("staleEvidence", func(t *testing.T) {
+		file := filepath.Join(f.runs, summary.Rows[0].Run, "outputs/out/product_month.csv")
+		original := read(t, file)
+		must(t, os.WriteFile(file, append(original, '!'), 0600))
+		stale, err := f.RunSweep(s.ID, a.ID, "resume")
+		must(t, os.WriteFile(file, original, 0600))
+		if err == nil && stale.Status == "complete" {
+			t.Error("tampered sweep replayed as complete")
+		}
+		if !bytes.Equal(before, read(t, ledger)) {
+			t.Error("replayed a key")
+		}
+	})
+	t.Run("resumeID", func(t *testing.T) {
+		req := f.authorize(t, f.propose(t, input(f.base, "batch", "", Change{Lever: "dedupe", Old: "text", New: "all"})))
+		req.RequestID = "resume"
+		_, err := f.Run(req)
+		if !errors.Is(err, ErrConflict) || !bytes.Equal(before, read(t, ledger)) {
+			t.Errorf("resume ID rebound: %v", err)
+		}
+	})
+	t.Run("missingResumeRegistration", func(t *testing.T) {
+		path := filepath.Join(f.work, "requests", "resume.json")
+		original := read(t, path)
+		must(t, os.Remove(path))
+		req := f.authorize(t, f.propose(t, input(f.base, "batch", "", Change{Lever: "dedupe", Old: "text", New: "all"})))
+		req.RequestID = "resume"
+		_, err := f.Run(req)
+		if !errors.Is(err, ErrConflict) || !bytes.Equal(before, read(t, ledger)) {
+			t.Errorf("missing sweep registration allowed reuse: %v", err)
+		}
+		if err == nil {
+			return
+		}
+		if !bytes.Equal(original, read(t, path)) {
+			t.Error("sweep registration not restored")
+		}
+	})
+	t.Run("truncatedSummary", func(t *testing.T) {
+		name := filepath.Join(f.work, "sweeps", s.ID, "summary-4.json")
+		must(t, os.WriteFile(name, []byte("{"), 0600))
+		prev := read(t, filepath.Join(filepath.Dir(name), "summary-3.json"))
+		fresh, err := f.RunSweep(s.ID, a.ID, "other")
+		if err != nil || fresh.Version != 5 || fresh.Status != "complete" {
+			t.Fatalf("incomplete version blocked recovery: %v", err)
+		}
+		if !bytes.Equal(before, read(t, ledger)) {
+			t.Error("truncated summary caused a rerun")
+		}
+		if !bytes.Equal(prev, read(t, filepath.Join(filepath.Dir(name), "summary-3.json"))) {
+			t.Fatal("overwrote summary")
+		}
+	})
 }

@@ -296,15 +296,20 @@ func (d *Dispatcher) lock() (*os.File, error) {
 	return f, nil
 }
 func locked[T any](d *Dispatcher, fn func() (*T, error)) (*T, error) {
+	return withLedger(d, func(conflicts) (*T, error) { return fn() })
+}
+
+func withLedger[T any](d *Dispatcher, fn func(conflicts) (*T, error)) (*T, error) {
 	l, e := d.lock()
 	if e != nil {
 		return nil, e
 	}
 	defer l.Close()
-	if e = d.reconcile(); e != nil {
+	blocked, e := d.reconcile()
+	if e != nil {
 		return nil, e
 	}
-	return fn()
+	return fn(blocked)
 }
 
 type Refusal struct {
@@ -340,4 +345,107 @@ func (d *Dispatcher) refuse(req Request, scope string, cause error) error {
 		e = f.Sync()
 	}
 	return errors.Join(cause, e)
+}
+
+// publishFile runs under dispatch.lock. The temporary name identifies
+// its destination even if the process dies before writing a single byte.
+func (d *Dispatcher) publishFile(name, stage string, data []byte) error {
+	r := d.work
+	if e := parents(r, name, true); e != nil {
+		return e
+	}
+	absent := func() error {
+		if _, e := r.Lstat(name); errors.Is(e, os.ErrNotExist) {
+			return nil
+		} else if e != nil {
+			return e
+		}
+		return ErrConflict
+	}
+	if e := absent(); e != nil {
+		return e
+	}
+	dir := path.Dir(name)
+	tmp := dir + "/.tmp-" + path.Base(name)
+	f, e := r.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if e != nil {
+		return e
+	}
+	if d.interrupt != nil {
+		e = d.interrupt(stage + "-created")
+		if e == nil {
+			n := len(data) / 2
+			_, e = f.Write(data[:n])
+			data = data[n:]
+		}
+		if e == nil {
+			e = d.interrupt(stage + "-writing")
+		}
+	}
+	if e == nil {
+		_, e = f.Write(data)
+	}
+	if e == nil {
+		e = f.Sync()
+	}
+	if err := errors.Join(e, f.Close()); err != nil {
+		return err
+	}
+	if e = absent(); e != nil {
+		return e
+	}
+	if e = r.Rename(tmp, name); e != nil {
+		return e
+	}
+	return syncDir(r, dir)
+}
+
+// A torn request must keep its id reserved, but has not yet charged a use.
+// A torn summary is disposable: its inputs are the durable per-key results.
+func (d *Dispatcher) recoverTemps(dir string) error {
+	r := d.work
+	if e := parents(r, dir+"/entry", false); errors.Is(e, os.ErrNotExist) {
+		return nil
+	} else if e != nil {
+		return e
+	}
+	f, e := r.Open(dir)
+	if e != nil {
+		return e
+	}
+	names, e := f.Readdirnames(-1)
+	f.Close()
+	if e != nil {
+		return e
+	}
+	changed := false
+	for _, name := range names {
+		dst, ok := strings.CutPrefix(name, ".tmp-")
+		if !ok || !strings.HasSuffix(dst, ".json") || !valid(strings.TrimSuffix(dst, ".json")) {
+			continue
+		}
+		p := dir + "/" + name
+		info, e := r.Lstat(p)
+		if e != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if dir == "requests" {
+			blocked := dir + "/.interrupted-" + dst
+			if _, e := r.Lstat(blocked); errors.Is(e, os.ErrNotExist) {
+				if e = r.Rename(p, blocked); e != nil {
+					return e
+				}
+				changed = true
+			}
+		} else if strings.HasPrefix(dst, "summary-") {
+			if e = r.Remove(p); e != nil {
+				return e
+			}
+			changed = true
+		}
+	}
+	if changed {
+		return syncDir(r, dir)
+	}
+	return nil
 }

@@ -39,8 +39,8 @@ func (b *baseData) arguments(p *Proposal) []string {
 	}
 	out := []string{}
 	for i := 0; i < len(argv); i++ {
-		if flags[argv[i]] {
-			i++
+		if flag, _, width := flagValue(argv, i); i > 0 && flags[flag] {
+			i += width - 1
 			continue
 		}
 		out = append(out, argv[i])

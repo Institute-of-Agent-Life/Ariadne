@@ -2,7 +2,6 @@ package branch
 
 import (
 	"bytes"
-	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
@@ -80,7 +79,10 @@ func parseCSV(b []byte, key string) (table, error) {
 	if !utf8.Valid(b) {
 		return nil, ErrInvalid
 	}
-	r := csv.NewReader(bytes.NewReader(b))
+	r := baseline.NewCSVReader(b)
+	if r == nil {
+		return nil, ErrInvalid
+	}
 	header, e := r.Read()
 	if e != nil || !slices.Contains(header, key) {
 		return nil, fmt.Errorf("%w: 需要键 %s", ErrInvalid, key)
@@ -204,6 +206,16 @@ func distinctKeys(dec *json.Decoder) bool {
 	return e == nil
 }
 
+// flagValue handles both --name value and --name=value. The width
+// tells the argv rewriter exactly which arguments belong to this flag.
+func flagValue(argv []string, i int) (name, value string, width int) {
+	name, value, joined := strings.Cut(argv[i], "=")
+	if joined || i+1 == len(argv) {
+		return name, value, 1
+	}
+	return name, argv[i+1], 2
+}
+
 func (b *baseData) parseLevers() error {
 	raw := b.files["levers.json"]
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -309,18 +321,18 @@ func (b *baseData) parseLevers() error {
 				b.values[x.ID] = x.Default
 			}
 			for i := 1; i < len(argv); i++ {
-				if argv[i] == x.Flag {
-					i++
-					if i >= len(argv) || !valid(argv[i]) {
+				if flag, value, width := flagValue(argv, i); flag == x.Flag {
+					i += width - 1
+					if !valid(value) {
 						return ErrInvalid
 					}
 					if x.Kind == "set" {
-						b.sets[x.ID] = append(b.sets[x.ID], argv[i])
+						b.sets[x.ID] = append(b.sets[x.ID], value)
 					} else {
-						if _, ok := x.Values[argv[i]]; !ok || b.values[x.ID] != x.Default || argv[i] == x.Default {
+						if _, ok := x.Values[value]; !ok || b.values[x.ID] != x.Default || value == x.Default {
 							return ErrInvalid
 						}
-						b.values[x.ID] = argv[i]
+						b.values[x.ID] = value
 					}
 				}
 			}
