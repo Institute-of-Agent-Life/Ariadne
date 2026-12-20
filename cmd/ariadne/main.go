@@ -82,10 +82,5 @@ func review(args []string, out, stderr io.Writer) int {
 		flags.Usage()
 		return 2
 	}
-	if err := baseline.Accept(dir, *by, *note, stderr); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 2
-	}
-	fmt.Fprintln(out, "accepted", dir)
-	return 0
+	return baseline.AcceptCommand(dir, *by, *note, out, stderr)
 }

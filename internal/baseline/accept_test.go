@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func passedDir(t *testing.T) string {
@@ -69,11 +70,17 @@ func assertUnchanged(t *testing.T, dir string, before map[string]fileState) {
 func rejectBoth(t *testing.T, dir, msg string) {
 	t.Helper()
 	before := snapshotTree(t, dir)
-	_, err := Compare(dir, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), msg) {
+	done := make(chan error, 1)
+	go func() {
+		_, err := Compare(dir, io.Discard)
+		done <- err
+	}()
+	if err := await(t, done); err == nil || !strings.Contains(err.Error(), msg) {
 		t.Fatalf("compare error %v, want %q", err, msg)
 	}
-	if err = Accept(dir, "synthetic", "reason", io.Discard); err == nil || !strings.Contains(err.Error(), msg) {
+	assertUnchanged(t, dir, before)
+	go func() { done <- Accept(dir, "synthetic", "reason", io.Discard) }()
+	if err := await(t, done); err == nil || !strings.Contains(err.Error(), msg) {
 		t.Fatalf("accept error %v, want %q", err, msg)
 	}
 	assertUnchanged(t, dir, before)
@@ -145,14 +152,18 @@ func TestReceiptNoiseAndDeterminism(t *testing.T) {
 	var log bytes.Buffer
 	c, err := Compare(dir, &log)
 	must(t, err)
-	if !c.Reproduced || !strings.Contains(log.String(), "1") || !strings.Contains(log.String(), "2") {
+	if !c.Reproduced || log.String() != "回執略過 1 行無法解析的記錄。\n" {
 		t.Fatal(c, log.String())
 	}
 	write(t, p, line+"{unfinished")
 	before := snapshotTree(t, dir)
 	compareTest(t, dir)
 	assertUnchanged(t, dir, before)
-	must(t, Accept(dir, "tester", "", io.Discard))
+	log.Reset()
+	must(t, Accept(dir, "tester", "", &log))
+	if log.String() != "回執略過 1 行無法解析的記錄。\n" {
+		t.Fatal(log.String())
+	}
 	entries := strings.Split(strings.TrimSpace(read(t, p)), "\n")
 	for _, offset := range []int{1, 3} {
 		if !json.Valid([]byte(entries[len(entries)-offset])) {
@@ -203,7 +214,7 @@ func TestComparisonTamper(t *testing.T) {
 }
 
 func TestAcceptanceTamper(t *testing.T) {
-	for _, name := range []string{"swap", "run_json_sha256", "manifest_sha256", "comparison_sha256", "reproduced", "gaps", "by", "at", "note", "deleted", "broken", "missing_intent", "conflicting_accepted", "fifo", "symlink"} {
+	for _, name := range []string{"swap", "run_json_sha256", "manifest_sha256", "comparison_sha256", "reproduced", "gaps", "by", "at", "note", "deleted", "broken", "missing_intent", "conflicting_accepted", "completion_hash", "one_byte", "fifo", "symlink"} {
 		t.Run(name, func(t *testing.T) {
 			dir := passedDir(t)
 			compareTest(t, dir)
@@ -230,10 +241,21 @@ func TestAcceptanceTamper(t *testing.T) {
 				must(t, os.Symlink("manifest.json", p))
 			case "missing_intent":
 				removeReceipt(t, dir, "accept_intent")
-			case "conflicting_accepted":
-				line := read(t, journal(dir))
-				last := strings.Split(strings.TrimSpace(line), "\n")
-				write(t, journal(dir), line+strings.Replace(last[len(last)-1], sum(read(t, p)), sum("other"), 1)+"\n")
+			case "one_byte":
+				write(t, p, strings.Replace(read(t, p), "tester", "Tester", 1))
+			case "conflicting_accepted", "completion_hash":
+				ledger := read(t, journal(dir))
+				lines := strings.Split(strings.TrimSpace(ledger), "\n")
+				last := lines[len(lines)-1]
+				changed := strings.Replace(last, sum(read(t, p)), sum("other"), 1)
+				if last == changed {
+					t.Fatal("completion not found")
+				}
+				if name == "conflicting_accepted" {
+					write(t, journal(dir), ledger+changed+"\n")
+				} else {
+					write(t, journal(dir), strings.Replace(ledger, last, changed, 1))
+				}
 			default:
 				var m map[string]any
 				must(t, json.Unmarshal([]byte(read(t, p)), &m))
@@ -342,34 +364,215 @@ func TestAcceptanceRecovery(t *testing.T) {
 	}
 }
 
-func TestConcurrentAccept(t *testing.T) {
-	dir := passedDir(t)
-	compareTest(t, dir)
-	var wg sync.WaitGroup
-	wg.Add(2)
-	done := make(chan error, 2)
-	for _, by := range []string{"first", "second"} {
+type acceptResult struct {
+	by     string
+	code   int
+	stderr string
+}
+
+func await[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case value := <-ch:
+		return value
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for review")
+		var zero T
+		return zero
+	}
+}
+
+// Pause each writer after syncing its intent, or just before O_EXCL.
+func pauseAccept(t *testing.T, dir string, atCreate bool, names ...string) (func(), <-chan acceptResult) {
+	t.Helper()
+	arrived := make(chan struct{}, len(names))
+	resume := make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	t.Cleanup(release)
+	done := make(chan acceptResult, len(names))
+	for _, by := range names {
 		go func() {
-			v := reviewer{}
-			v.writeReceipt = func(file *os.File, line []byte) (int, error) {
-				if strings.Contains(string(line), "accept_intent") {
-					wg.Done()
-					wg.Wait()
+			pause := sync.OnceFunc(func() {
+				arrived <- struct{}{}
+				select {
+				case <-resume:
+				case <-time.After(5 * time.Second):
+					t.Error("accept pause timed out")
 				}
-				return file.Write(line)
+			})
+			v := reviewer{}
+			if atCreate {
+				v.beforeCreate = func(_ *os.Root, _ string) { pause() }
+			} else {
+				v.syncReceipt = func(f *os.File) error {
+					if err := f.Sync(); err != nil {
+						return err
+					}
+					pause()
+					return nil
+				}
 			}
-			done <- v.accept(dir, by, "", io.Discard)
+			var stderr bytes.Buffer
+			code := v.acceptCommand(dir, by, "", io.Discard, &stderr)
+			done <- acceptResult{by, code, stderr.String()}
 		}()
 	}
-	e1, e2 := <-done, <-done
-	if (e1 == nil) == (e2 == nil) {
-		t.Fatal(e1, e2)
+	for range names {
+		await(t, arrived)
+	}
+	return release, done
+}
+
+func competingAccept(t *testing.T, dir string) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- Accept(dir, "second", "", io.Discard) }()
+	must(t, await(t, done))
+}
+
+func checkLoser(t *testing.T, loser acceptResult) {
+	t.Helper()
+	if loser.code != 2 || !strings.Contains(loser.stderr, "此運行已被採納，採納檔已存在") || strings.Contains(loser.stderr, "openat") {
+		t.Fatal(loser)
+	}
+}
+
+func checkWinner(t *testing.T, dir, by, original string) {
+	t.Helper()
+	raw := read(t, adopted(dir))
+	var a Acceptance
+	must(t, json.Unmarshal([]byte(raw), &a))
+	ledger := read(t, journal(dir))
+	if a.By != by || !strings.HasPrefix(ledger, original) {
+		t.Fatal(a.By, ledger)
+	}
+	lines := strings.Fields(strings.TrimPrefix(ledger, original))
+	if len(lines) != 3 {
+		t.Fatal(ledger)
+	}
+	var receipts [3]acceptanceReceipt
+	for i, line := range lines {
+		must(t, json.Unmarshal([]byte(line), &receipts[i]))
+		r := receipts[i]
+		if r.RunID != filepath.Base(dir) || !hashPattern.MatchString(r.AcceptanceSHA256) {
+			t.Fatal(r)
+		}
+	}
+	digest := sum(raw)
+	if receipts[0].Type != "accept_intent" || receipts[1].Type != "accept_intent" ||
+		receipts[0].AcceptanceSHA256 == receipts[1].AcceptanceSHA256 ||
+		(receipts[0].AcceptanceSHA256 != digest && receipts[1].AcceptanceSHA256 != digest) ||
+		receipts[2] != (acceptanceReceipt{"accepted", filepath.Base(dir), digest}) {
+		t.Fatal(receipts)
 	}
 	before := snapshotTree(t, dir)
 	compareTest(t, dir)
+	if Accept(dir, "again", "", io.Discard) == nil {
+		t.Fatal("second adoption")
+	}
 	assertUnchanged(t, dir, before)
-	if strings.Count(read(t, journal(dir)), "\"accepted\"") != 1 {
-		t.Fatal("wrong number of completions")
+}
+
+func TestConcurrentAccept(t *testing.T) {
+	dir := passedDir(t)
+	compareTest(t, dir)
+	original := read(t, journal(dir))
+	release, done := pauseAccept(t, dir, false, "first", "second")
+	release()
+	winner, loser := await(t, done), await(t, done)
+	if winner.code != 0 {
+		winner, loser = loser, winner
+	}
+	if winner.code != 0 || winner.stderr != "" {
+		t.Fatal(winner, loser)
+	}
+	checkLoser(t, loser)
+	checkWinner(t, dir, winner.by, original)
+}
+
+func TestAcceptRevalidation(t *testing.T) {
+	for _, mode := range []string{"completed_deleted", "publishing", "comparison", "log", "evidence", "run"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := passedDir(t)
+			compareTest(t, dir)
+			release, done := pauseAccept(t, dir, false, "first")
+			switch mode {
+			case "publishing":
+				// The competing creator has opened the file but has not written it yet.
+				entry, err := json.Marshal(acceptanceReceipt{"accept_intent", filepath.Base(dir), sum("second")})
+				must(t, err)
+				write(t, journal(dir), read(t, journal(dir))+"\n"+string(entry)+"\n")
+				write(t, adopted(dir), "")
+			case "run":
+				write(t, filepath.Join(dir, "run.json"), "{}")
+			case "completed_deleted":
+				competingAccept(t, dir)
+				must(t, os.Remove(adopted(dir)))
+			case "comparison":
+				write(t, report(dir), "{}")
+			case "log":
+				write(t, filepath.Join(dir, "logs/probe.tool.stdout"), "changed")
+			case "evidence":
+				write(t, filepath.Join(dir, "evidence/files/"+script), "changed")
+			}
+			before := snapshotTree(t, dir)
+			release()
+			result := await(t, done)
+			if result.code != 2 || result.stderr == "" {
+				t.Fatal("accepted after change", mode)
+			}
+			assertUnchanged(t, dir, before)
+			if mode == "publishing" {
+				checkLoser(t, result)
+				rejectBoth(t, dir, "採納記錄遺失或不一致，需人工處理")
+				return
+			}
+			absent(t, adopted(dir))
+			want := 0
+			if mode == "completed_deleted" {
+				want = 1
+			}
+			if strings.Count(read(t, journal(dir)), "\"accepted\"") != want {
+				t.Fatal("wrong completion count")
+			}
+		})
+	}
+}
+
+func TestAcceptPublicationRace(t *testing.T) {
+	for _, mode := range []string{"deleted", "exclusive_exists"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := passedDir(t)
+			compareTest(t, dir)
+			original := read(t, journal(dir))
+			release, done := pauseAccept(t, dir, true, "first")
+			competingAccept(t, dir)
+			if mode == "deleted" {
+				must(t, os.Remove(adopted(dir)))
+			}
+			before := snapshotTree(t, dir)
+			release()
+			loser := await(t, done)
+			if mode == "exclusive_exists" {
+				checkLoser(t, loser)
+				assertUnchanged(t, dir, before)
+				checkWinner(t, dir, "second", original)
+				return
+			}
+			if loser.code != 2 || strings.TrimSpace(loser.stderr) != "此運行已有完成採納記錄，採納檔與回執不一致，需人工處理" {
+				t.Fatal(loser)
+			}
+			ledger := read(t, journal(dir))
+			if ledger != before[journal(dir)].Data || strings.Count(ledger, "\"accepted\"") != 1 {
+				t.Fatal(ledger)
+			}
+			var a Acceptance
+			must(t, json.Unmarshal([]byte(read(t, adopted(dir))), &a))
+			if a.By != "first" {
+				t.Fatal(a)
+			}
+			rejectBoth(t, dir, "採納記錄遺失或不一致，需人工處理")
+		})
 	}
 }
 
@@ -456,4 +659,59 @@ func TestIntegrityAfterCompare(t *testing.T) {
 			rejectBoth(t, dir, "")
 		})
 	}
+}
+
+func TestPublishedDirectoryCase(t *testing.T) {
+	for _, stage := range []string{"before_compare", "after_compare"} {
+		t.Run(stage, func(t *testing.T) {
+			dir := passedDir(t)
+			if stage == "after_compare" {
+				compareTest(t, dir)
+			}
+			parent, id := filepath.Split(dir)
+			renamed := filepath.Join(parent, strings.Replace(id, "T", "t", 1))
+			must(t, os.Rename(dir, renamed))
+			entries, err := os.ReadDir(parent)
+			must(t, err)
+			found := false
+			for _, e := range entries {
+				if e.Name() == id {
+					t.Fatal("old entry still present")
+				}
+				if e.Name() == filepath.Base(renamed) {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal("missing renamed entry")
+			}
+			rejectBoth(t, renamed, "運行目錄名稱")
+			original, err := os.Stat(dir)
+			if errors.Is(err, os.ErrNotExist) {
+				t.Skip("case-sensitive temporary volume, original spelling unavailable")
+			}
+			must(t, err)
+			current, err := os.Stat(renamed)
+			must(t, err)
+			if !os.SameFile(original, current) {
+				t.Fatal("spellings identify different directories")
+			}
+			rejectBoth(t, dir, "運行目錄名稱")
+		})
+	}
+}
+
+func TestDuplicateCompletion(t *testing.T) {
+	dir := passedDir(t)
+	compareTest(t, dir)
+	must(t, Accept(dir, "first", "", io.Discard))
+	ledger := read(t, journal(dir))
+	lines := strings.Split(strings.TrimSpace(ledger), "\n")
+	write(t, journal(dir), ledger+lines[len(lines)-1]+"\n")
+	before := snapshotTree(t, dir)
+	compareTest(t, dir)
+	if Accept(dir, "second", "", io.Discard) == nil {
+		t.Fatal("duplicate completion allowed new adoption")
+	}
+	assertUnchanged(t, dir, before)
 }

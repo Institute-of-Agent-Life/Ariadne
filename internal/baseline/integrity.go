@@ -37,10 +37,10 @@ type receipts struct {
 
 func readReceipts(f *os.File, id string, diagnostics io.Writer) (receipts, error) {
 	result := receipts{intents: map[string]bool{}}
-	blank, bad := 0, 0
+	bad := 0
 	defer func() {
-		if blank+bad > 0 && diagnostics != nil {
-			fmt.Fprintf(diagnostics, "回執略過 %d 行空行、%d 行無法解析的記錄。\n", blank, bad)
+		if bad > 0 && diagnostics != nil {
+			fmt.Fprintf(diagnostics, "回執略過 %d 行無法解析的記錄。\n", bad)
 		}
 	}()
 	reader := bufio.NewReader(f)
@@ -55,7 +55,6 @@ func readReceipts(f *os.File, id string, diagnostics io.Writer) (receipts, error
 		}
 		line = bytes.TrimSuffix(line, []byte{'\n'})
 		if len(bytes.TrimSpace(line)) == 0 {
-			blank++
 			continue
 		}
 		var entry struct {
@@ -139,13 +138,36 @@ func openArchive(dir string, diagnostics io.Writer) (*archive, error) {
 	return a, nil
 }
 
+// Lookup and SameFile alone cannot distinguish case aliases on some volumes.
+func (a *archive) checkPublished(id string) error {
+	parent, err := a.parent.Open(".")
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	for {
+		names, err := parent.Readdirnames(128)
+		for _, name := range names {
+			if name == id {
+				return checkDirectory(a.parent, id, a.root)
+			}
+		}
+		if err == io.EOF {
+			return errors.New("運行目錄名稱不符")
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
 func (a *archive) verify(id string, diagnostics io.Writer) error {
 	var err error
 	a.root, err = a.parent.OpenRoot(id)
 	if err != nil {
 		return err
 	}
-	if err = checkDirectory(a.parent, id, a.root); err != nil {
+	if err = a.checkPublished(id); err != nil {
 		return err
 	}
 	body, err := readRegular(a.root, "run.json")
@@ -160,15 +182,28 @@ func (a *archive) verify(id string, diagnostics io.Writer) error {
 		return errors.New("運行目錄名稱或記錄格式不符")
 	}
 	a.runHash = hashBytes(body)
+	if err = a.readLedger(diagnostics); err != nil {
+		return err
+	}
+	return a.verifyInventory()
+}
+
+func (a *archive) readLedger(diagnostics io.Writer) error {
 	ledger, err := openLedger(a.parent, false)
 	if err != nil {
 		return err
 	}
 	defer ledger.Close()
-	a.ledgerInfo, err = ledger.Stat()
+	info, err := ledger.Stat()
 	if err != nil {
 		return err
 	}
+	if a.ledgerInfo != nil && !os.SameFile(a.ledgerInfo, info) {
+		return errors.New("核驗期間回執檔已被替換")
+	}
+	a.ledgerInfo = info
+	r := &a.record
+	id := r.RunID
 	a.receipts, err = readReceipts(ledger, id, diagnostics)
 	if err != nil {
 		return err
@@ -178,6 +213,11 @@ func (a *archive) verify(id string, diagnostics io.Writer) error {
 		return errors.New("運行記錄與回執不符")
 	}
 
+	return nil
+}
+
+func (a *archive) verifyInventory() error {
+	r := &a.record
 	a.inventory = make(map[string]string, len(r.Inventory))
 	for _, entry := range r.Inventory {
 		p := entry.Path
@@ -196,6 +236,7 @@ func (a *archive) verify(id string, diagnostics io.Writer) error {
 	if digest := a.inventory["manifest.json"]; digest == "" || digest != r.ManifestSHA256 {
 		return errors.New("清單雜湊不符")
 	}
+	var err error
 	walkFiles(a.root, func(p string, walkErr error) {
 		if err != nil {
 			return

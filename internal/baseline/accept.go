@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"slices"
@@ -34,6 +35,19 @@ func Compare(dir string, diagnostics io.Writer) (*Comparison, error) {
 
 func Accept(dir, by, note string, diagnostics io.Writer) error {
 	return (reviewer{}).accept(dir, by, note, diagnostics)
+}
+
+func AcceptCommand(dir, by, note string, out, stderr io.Writer) int {
+	return (reviewer{}).acceptCommand(dir, by, note, out, stderr)
+}
+
+func (v reviewer) acceptCommand(dir, by, note string, out, stderr io.Writer) int {
+	if err := v.accept(dir, by, note, stderr); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	fmt.Fprintln(out, "accepted", dir)
+	return 0
 }
 
 func document(v any) ([]byte, error) {
@@ -132,7 +146,7 @@ func (v reviewer) compare(dir string, diagnostics io.Writer) (*Comparison, error
 	if v.beforePublish != nil {
 		v.beforePublish()
 	}
-	if err = checkDirectory(r.parent, r.record.RunID, r.root); err != nil {
+	if err = r.checkPublished(r.record.RunID); err != nil {
 		return nil, err
 	}
 	dest := destination{Root: r.root}
@@ -149,6 +163,52 @@ func (v reviewer) compare(dir string, diagnostics io.Writer) (*Comparison, error
 	return r.result, nil
 }
 
+var errAlreadyAccepted = errors.New("此運行已被採納，採納檔已存在")
+
+// Recheck the pinned inputs to the comparison after publishing our intent.
+// The same run hash and inventory bind the original calculation to these bytes.
+func (r *review) revalidate(intent string) error {
+	body, err := readRegular(r.root, "run.json")
+	if err != nil {
+		return err
+	}
+	if hashBytes(body) != r.runHash {
+		return errors.New("核驗期間運行記錄已變動")
+	}
+	if err = r.verifyInventory(); err != nil {
+		return err
+	}
+	if present, err := r.checkComparison(); err != nil || !present {
+		return errComparison
+	}
+	if err = r.checkPublished(r.record.RunID); err != nil {
+		return err
+	}
+	if err = r.readLedger(io.Discard); err != nil {
+		return err
+	}
+	if !r.receipts.intents[intent] {
+		return errAcceptance
+	}
+	// A competing creator can still be writing its file. Its presence
+	// suffices to stop this attempt. Full validation on entry is unchanged.
+	if r.receipts.accepted == "" && len(r.receipts.intents) > 1 {
+		info, err := r.root.Lstat(acceptanceFile)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return errAcceptance
+		}
+		return errAlreadyAccepted
+	}
+	accepted, err := r.checkAcceptance(r.result, r.data)
+	if accepted {
+		return errAlreadyAccepted
+	}
+	return err
+}
+
 func (v reviewer) accept(dir, by, note string, diagnostics io.Writer) error {
 	r, err := loadReview(dir, diagnostics)
 	if err != nil {
@@ -163,7 +223,7 @@ func (v reviewer) accept(dir, by, note string, diagnostics io.Writer) error {
 		return errors.New("尚無比較記錄，請先執行 baseline compare")
 	}
 	if r.accepted {
-		return errors.New("此運行已採納")
+		return errAlreadyAccepted
 	}
 	if strings.TrimSpace(by) == "" {
 		return errors.New("請用 -by 填寫採納人")
@@ -177,7 +237,7 @@ func (v reviewer) accept(dir, by, note string, diagnostics io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err = checkDirectory(r.parent, r.record.RunID, r.root); err != nil {
+	if err = r.checkPublished(r.record.RunID); err != nil {
 		return err
 	}
 	ledger, err := openLedger(r.parent, true)
@@ -196,9 +256,27 @@ func (v reviewer) accept(dir, by, note string, diagnostics io.Writer) error {
 	if err = v.appendReceipt(r.parent, ledger, receipt); err != nil {
 		return err
 	}
-	dest := destination{Root: r.root}
-	if err = dest.write(acceptanceFile, raw); err != nil {
+	if err = r.revalidate(receipt.AcceptanceSHA256); err != nil {
 		return err
+	}
+	dest := destination{Root: r.root, beforeCreate: v.beforeCreate}
+	if err = dest.write(acceptanceFile, raw); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return errAlreadyAccepted
+		}
+		return err
+	}
+	// A previous winner's file may have been removed before our O_EXCL.
+	// Never remove the file we just created, even if completion is refused.
+	err = r.readLedger(io.Discard)
+	if r.receipts.accepted != "" {
+		return errors.New("此運行已有完成採納記錄，採納檔與回執不一致，需人工處理")
+	}
+	if err != nil {
+		return err
+	}
+	if !r.receipts.intents[receipt.AcceptanceSHA256] {
+		return errAcceptance
 	}
 	receipt.Type = "accepted"
 	return v.appendReceipt(r.parent, ledger, receipt)

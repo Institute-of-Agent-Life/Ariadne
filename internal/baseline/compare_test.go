@@ -183,6 +183,10 @@ func TestBlockIdentity(t *testing.T) {
 				if d.Estimate.Status != "missing" {
 					t.Fatal(d.Estimate)
 				}
+			case "later_equal":
+				if d.Estimate.Status != "fail" || d.Estimate.Run.Raw != "12" || d.Estimate.Run.Line != 3 {
+					t.Fatal(d.Estimate)
+				}
 			case "later_fit":
 				if d.Fit["quality"].Status != "missing" {
 					t.Fatal(d.Fit)
@@ -387,19 +391,34 @@ func TestFailedPipelineComparison(t *testing.T) {
 	for _, tc := range []struct{ name, body, want string }{
 		{"missing", "true", "missing"}, {"empty", "true", "missing"},
 		{"incomplete", "printf '%s' '" + strings.Replace(table, "other 7\n", "", 1) + "'", "fail"},
-		{"complete", "printf '%s' '" + table + "'", "pass"},
+		{"complete", "", "pass"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := complete(t)
 			s := &f.m.Steps[0]
+			original := s.Pipeline[0]
 			s.Pipeline = [][]string{{"/bin/sh", "-c", "exit 17"}, {"/bin/sh", "-c", tc.body}}
+			if tc.name == "complete" {
+				s.Pipeline[1] = original // Emit both the table and the roster.
+				f.m.Reference.Commands[s.Name] = Command{Workdir: s.Workdir, Pipeline: s.Pipeline}
+			}
 			if tc.name == "missing" {
 				s.Stdout = nil
 				s.Outputs = append(s.Outputs, result)
 			}
-			c := compareRun(f, "failed")
+			r := f.run("failed")
+			c := compareTest(t, f.file(r, ""))
 			if c.Runs != "fail" || c.Numeric != tc.want || c.Reproduced {
-				t.Fatal(c.Runs, c.Numeric, c.Gaps)
+				t.Fatal(c.Runs, c.Numeric, c.Reproduced, c.Gaps)
+			}
+			if tc.name == "complete" {
+				stages := r.Steps[0].Stages
+				if len(stages) != 2 || stages[0].ExitCode == nil || *stages[0].ExitCode != 17 || stages[1].ExitCode == nil || *stages[1].ExitCode != 0 {
+					t.Fatal(stages)
+				}
+				if c.Provenance != "pass" || c.Membership != "pass" || len(c.Gaps) != 1 {
+					t.Fatal(c.Provenance, c.Membership, c.Gaps)
+				}
 			}
 		})
 	}
@@ -451,6 +470,12 @@ func TestTranscribedComparison(t *testing.T) {
 
 func TestSampleBytes(t *testing.T) {
 	for _, tc := range []struct{ name, a, b, want string }{
+		{"trailing_cr", "key\r\nA\r\nB\r\nC\r", "key\r\nA\r\nB\r\nC\r\n", "missing"},
+		{"unquoted_cr", "key\nA\rD\nB\nC\n", "key\n\"A\rD\"\nB\nC\n", "missing"},
+		{"reference_cr", roster, "key\nA\nB\nC\r", "missing"},
+		{"no_final_newline", "key\r\nA\r\nB\r\nC", roster, "pass"},
+		{"quoted_cr", "key\n\"A\rD\"\nB\nC\n", "key\r\n\"A\rD\"\r\nB\r\nC", "pass"},
+		{"distinct_cr", "key\n\"A\rD\"\nB\nC\n", "key\n\"A\nD\"\nB\nC\n", "fail"},
 		{"blank_single_column", "key\nA\n\nB\nC\n", roster, "fail"},
 		{"quoted_crlf", "key\r\n\"A\r\nD\"\r\nB\r\nC\r\n", "key\n\"A\nD\"\nB\nC\n", "fail"},
 		{"duplicate_non_key", "key,v,v\nA,b,c\nB,b,c\nC,b,c\n", roster, "missing"},
@@ -458,8 +483,17 @@ func TestSampleBytes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := compareRun(model(t, table, table, tc.a, tc.b), "succeeded")
-			if c.Membership != tc.want {
-				t.Fatal(c.Membership, c.MembershipDetails)
+			if c.Membership != tc.want || c.Reproduced != (tc.want == "pass") {
+				t.Fatal(c.Membership, c.MembershipDetails, c.Gaps)
+			}
+			if tc.want == "missing" && tc.name != "duplicate_non_key" && !strings.Contains(strings.Join(c.Gaps, " "), "CSV") {
+				t.Fatal(c.Gaps)
+			}
+			if tc.name == "distinct_cr" {
+				d := c.MembershipDetails
+				if d.AddedCount != 1 || d.RemovedCount != 1 || d.Added[0][0] != "A\rD" || d.Removed[0][0] != "A\nD" {
+					t.Fatal(d)
+				}
 			}
 		})
 	}

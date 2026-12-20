@@ -42,8 +42,17 @@ func sampleCSV(b []byte) *csv.Reader {
 	quoted := false
 	for len(b) > 0 {
 		line, rest, newline := bytes.Cut(b, []byte{'\n'})
-		if bytes.Count(line, []byte{'"'})%2 != 0 {
-			quoted = !quoted
+		// encoding/csv silently discards a final CR and permits bare CR
+		// in unquoted fields. Escaped quote pairs toggle twice.
+		for i, b := range line {
+			switch b {
+			case '"':
+				quoted = !quoted
+			case '\r':
+				if !quoted && (!newline || i != len(line)-1) {
+					return nil
+				}
+			}
 		}
 		if !quoted && newline && (len(line) == 0 || bytes.Equal(line, []byte{'\r'})) {
 			data.WriteString("\"\"")
@@ -64,6 +73,10 @@ func sampleCSV(b []byte) *csv.Reader {
 func parseSample(b []byte, cols []string, d *SampleDetails) keySet {
 	set := keySet{keys: map[string][]string{}}
 	reader := sampleCSV(b)
+	if reader == nil {
+		d.Reason = "名單 CSV 在引號外含孤立的 CR"
+		return set
+	}
 	header, err := reader.Read()
 	if err != nil {
 		d.Reason = "名單表頭無法解析，" + err.Error()
