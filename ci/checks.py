@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from urllib.parse import unquote, urlsplit
 
 
@@ -56,6 +57,28 @@ def check_go(files):
             subprocess.run(["go", command, "./..."], cwd=folder, check=True)
 
 
+def check_desktop():
+    for tool in ("node", "npm"):
+        if not shutil.which(tool):
+            sys.exit(f"Desktop package found. Install {tool} on this Mac before pushing.")
+    with tempfile.TemporaryDirectory(prefix="ariadne-desktop-") as tmp:
+        root = Path(tmp)
+        binary = root / "ariadne"
+        runs, workspace = root / "runs", root / "workspace"
+        runs.mkdir()
+        workspace.mkdir()
+        print(f". | go build -o {binary} ./cmd/ariadne", flush=True)
+        subprocess.run(["go", "build", "-o", str(binary), "./cmd/ariadne"], check=True)
+        env = dict(os.environ, ARIADNE_BIN=str(binary), ARIADNE_RUNS=str(runs),
+                   ARIADNE_WORKSPACE=str(workspace))
+        for args in (
+            ["ci", "--prefer-offline", "--no-audit", "--no-fund"],
+            ["run", "typecheck"], ["test"], ["run", "build"], ["run", "test:e2e"],
+        ):
+            print(f"desktop | npm {' '.join(args)}", flush=True)
+            subprocess.run(["npm", *args], cwd="desktop", env=env, check=True)
+
+
 if __name__ == "__main__":
     if sys.platform != "darwin":
         sys.exit("Run the checks on macOS.")
@@ -66,4 +89,10 @@ if __name__ == "__main__":
         sys.exit("The tracked pre-push hook must be executable.")
     subprocess.run(["/bin/sh", "-n", str(hook)], check=True)
     check_docs()
+    desktop = Path("desktop/package.json") in files
+    if desktop:
+        for name in ("ARIADNE_BIN", "ARIADNE_RUNS", "ARIADNE_WORKSPACE"):
+            os.environ.pop(name, None)
     check_go(files)
+    if desktop:
+        check_desktop()

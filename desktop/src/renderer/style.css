@@ -1,0 +1,95 @@
+:root {
+  font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  color: #23363a;
+  background: #f3f6f6;
+  --accent: #086955;
+  --rule: #d7e3e0;
+}
+* { box-sizing: border-box }
+body { margin: 0 }
+#root {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(ellipse at 15% 0, #d5eee6, transparent 50%),
+              radial-gradient(ellipse at 84% 0, #e2e7f6, transparent 57%);
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+  padding: 12px 20px;
+  margin: 14px;
+  border-radius: 20px;
+  backdrop-filter: var(--glass-regular);
+  box-shadow: 0 2px 14px #23363a13;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+header strong { font: 600 23px Georgia, serif; color: var(--accent) }
+header span { max-width: 260px }
+main { display: flex; flex: 1; min-height: 0 }
+.canvas, aside { overflow: auto; padding: 0 22px 24px; overflow-wrap: anywhere }
+.canvas { flex: 1; min-width: 0 }
+aside { width: clamp(365px, 35vw, 560px); border-left: 1px solid var(--rule) }
+section, article, .warning { margin: 12px 0; padding: 16px; border-radius: 16px }
+section { background: #ffffffdc; border: 1px solid #fff }
+nav { display: flex; gap: 4px; width: fit-content; background: #d6e4e3; padding: 4px; border-radius: 13px }
+button, textarea {
+  font: inherit;
+  color: inherit;
+  background: #edf3f2;
+  border: 1px solid transparent;
+  padding: 7px 12px;
+  border-radius: 9px;
+  cursor: pointer;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+button:disabled { cursor: default; opacity: .55 }
+button:hover:not(:disabled) { border-color: #73ac9f }
+button.primary, nav [aria-pressed=true] { background: var(--accent); color: white; opacity: 1 }
+:focus-visible { outline: 3px solid #16a58a }
+[data-highlighted=true]:not(g) { background: #ffefbe; color: #553d04 }
+[data-selected=true]:not(g) { box-shadow: 0 0 0 2px var(--accent); border-radius: 8px }
+header [data-selected=true] { padding: 4px 9px }
+h2 { font-size: 19px; margin: 4px 0 10px }
+h3 { font-size: 15px; margin: 14px 0 6px }
+p { margin: 5px 0 }
+small { font-size: 12px; color: #4b6868; font-weight: 400 }
+.metric { color: var(--accent); font: 600 22px/1.5 ui-monospace, monospace }
+.empty { text-align: center; padding-top: 20vh; color: #456364 }
+.branch { margin-left: 6px; border-left: 2px solid #bad7d0; padding-left: 20px }
+.branch h3::before { content: ''; display: inline-block; background: var(--accent); width: 10px; height: 10px;
+  border-radius: 50%; margin: 0 16px 0 -26px }
+article { background: #f3f7f6; padding: 12px }
+.run { background: transparent; padding: 0; font-size: 12px }
+.coefficient { display: flex; flex-wrap: wrap; width: 100%; align-items: center; gap: 10px;
+  background: white; margin: 8px 0; border-color: var(--rule) }
+.coefficient b { color: var(--accent); margin-left: auto; font-size: 18px }
+.warning { color: #87411f; background: #fff1e5; padding: 12px }
+.warning button { margin: 8px }
+.distribution { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 6px }
+.members { display: grid; gap: 6px }
+.members small, .distribution small { display: block }
+.group { padding: 9px 0; border-top: 1px solid var(--rule) }
+blockquote, .note { white-space: pre-wrap }
+blockquote { background: #eff7f5; margin: 8px 0; padding: 14px; border-left: 3px solid #3d9684; user-select: text }
+textarea { display: block; width: 100%; margin: 8px 0; cursor: text; resize: vertical }
+.trail { list-style: none; padding: 0 8px; border-left: 2px solid var(--rule) }
+.trail li { margin: 3px; padding: 4px; border-radius: 5px }
+@media (prefers-reduced-motion: no-preference) {
+  .trail [data-highlighted=true] { animation: follow .45s backwards }
+  @keyframes follow { from { background: transparent } 60% { background: #f5cb50 } }
+}
+.diagram { display: block; width: 100% }
+.diagram [role=button] { cursor: pointer }
+.diagram rect { fill: #f2f7f6; stroke: #a2beb8 }
+.diagram .link { stroke: #708f88; stroke-width: 2 }
+.diagram text { font-size: 15px; text-anchor: middle; fill: #183e37 }
+.diagram .subtitle { font-size: 13px; fill: #466762 }
+.diagram g:is(:hover, [data-selected=true], [data-highlighted=true]) rect { stroke: var(--accent); stroke-width: 3 }
+.diagram [data-highlighted=true] rect { fill: #ffefbe }
+.diagram g[role=button]:is(:hover, [data-selected=true], [data-highlighted=true]) .link { stroke: #c1710f; stroke-width: 4 }
+.diagram g:is([data-selected=true], [data-highlighted=true]) text { font-weight: 700 }
