@@ -895,3 +895,60 @@ test('r8 F3 选区列表重读失败时仍采用已读到的空树，保留未�
   expect(content('selection-card-' + saved.id)).toContain('🌍')
   expect(find('coef-r1')).toBeNull()
 })
+
+test.each([
+  ['record', 'ineligible'], ['record', 'missing'],
+  ['coefficient', 'ineligible'], ['coefficient', 'missing']
+])('P02-E r6 重连时树已失效、选区列表失败，撤下 %s 并保留草稿 (%s)', async (path, state) => {
+  list([saved])
+  await drill()
+  await fragment('c2')
+  await note()
+  const blocked = path === 'record'
+  if (blocked) await click('unit-member-c1')
+  else await click('coef-r1')
+  if (blocked) locate(null, [], ['c1 缺少与 theory 的对应关系'])
+  else locate({ kind: 'theory_edge', id: 'm-n-exy' }, ['m-n-exy'])
+  await click('map-switch-theory')
+  if (blocked) locate({ kind: 'record', id: 'c1' }, ['c1'], ['c1：来源不完整，无法核对首次出现或账号权重'])
+  else locate({ kind: 'coefficient', id: 'x:nc' }, ['x:nc'])
+  await click('map-switch-tree')
+  request.mockResolvedValueOnce(internal)
+  await click('ctx-back')
+  expect(request.mock.calls.at(-1)?.[1]).toBe('/v1/runs/r1/maps')
+  expect(el('ctx-back').hasAttribute('disabled')).toBe(false)
+  expect(find(blocked ? 'record-text-c1' : 'unit-cell-u1')).toBeTruthy()
+
+  const invalid = { studies: [], unassigned: state === 'missing' ? [] : [{ run_id: 'r1', eligibility: bad }] }
+  request.mockResolvedValueOnce(invalid)
+  const finishList = delayNext()
+  await reconnect()
+  expect(request.mock.calls.slice(-2).map(call => call[1])).toEqual(['/v1/tree', '/v1/selections'])
+  if (state === 'ineligible') expect(content('run-problem-r1')).toContain('清册已变更')
+  else expect(find('tree-run-r1')).toBeNull()
+  expect.soft(find(blocked ? 'selection-add' : 'unit-cell-u1')).toBeNull()
+  await finishList(internal)
+  expect(document.querySelector('.canvas [role=alert]')?.textContent).toContain(internal.error.message)
+  unavailable(saved.id)
+  expect(button(saved.id)?.disabled).toBe(true)
+  expect(el('ctx-back').hasAttribute('disabled')).toBe(true)
+  for (const id of ['coef-r1', 'panel-coefficient', 'unit-cell-u1', 'panel-record', 'record-text-c1', 'selection-add']) {
+    expect.soft(find(id), id).toBeNull()
+  }
+  const editor = el('selection-note').closest('section')!
+  expect(editor.textContent).toContain('r1 · c2 [1, 2)')
+  expect(editor.textContent).toContain('1 / 20')
+  expect((el('selection-note') as HTMLTextAreaElement).value).toBe('研究原话')
+  expect.soft(el('selection-save').hasAttribute('disabled')).toBe(true)
+
+  await reconnect()
+  expect(el('ctx-back').hasAttribute('disabled')).toBe(true)
+  expect(button(saved.id)?.disabled).toBe(false)
+  await click('coef-r2')
+  expect(el('selection-save').hasAttribute('disabled')).toBe(true)
+  await click('coef-r1')
+  expect(el('selection-save').hasAttribute('disabled')).toBe(false)
+  request.mockResolvedValueOnce(unconfirmed)
+  await click('selection-save')
+  expect(submissions()[0].items).toEqual([{ run: 'r1', record: 'c2', start: 1, end: 2 }])
+})

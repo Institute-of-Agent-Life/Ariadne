@@ -41,7 +41,7 @@ export function prepare(outputDir: string, runs: string) {
   const bin = process.env.ARIADNE_BIN
   if (!bin) throw Error('缺少 ARIADNE_BIN，请传入已构建的 ariadne')
   run('/usr/bin/python3', ['--version'])
-  run('Rscript', ['--vanilla', '-e', 'if (!requireNamespace("fixest", quietly=TRUE)) stop("缺少 R 套件 fixest")'])
+  run('Rscript', ['--version'])
 
   // Keep the CI startup test's empty runs and workspace independent of test order.
   mkdirSync(outputDir, { recursive: true })

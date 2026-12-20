@@ -49,8 +49,11 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
   const { context: ctx, location, maps, unit, record, distribution } = view
   const map = ctx?.map ?? 'tree'
   const highlight = location?.highlight ?? []
-  const stack = view.history ?? []
-  const history = stack.length && !eligible.has(stack[stack.length - 1].context.run) ? [] : stack
+  const history = view.history ?? []
+  // The tree can revoke evidence before the selection list finishes. Discard
+  // the entire evidence view at that point, leaving the draft in useDraft.
+  const evidenceRun = history.at(-1)?.context.run ?? (ctx?.object.kind === 'run' ? undefined : ctx?.run)
+  if (tree && evidenceRun && !eligible.has(evidenceRun)) setView({})
   const detail = ctx && ['unit', 'record'].includes(ctx.object.kind)
   const direct = detail && !location
   const draft = useDraft(ctx, write, save)

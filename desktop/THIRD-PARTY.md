@@ -5,7 +5,7 @@
 | 组件 | 版本 | 许可证 | 用途 |
 | --- | --- | --- | --- |
 | [meniscus-glass](https://github.com/YuanYeYouTao/meniscus-glass/tree/f94f0e28a53a32ae4096c7de6daa042953c521c4) | v0.2.3 | AGPL-3.0-only | 语境栏的玻璃材质、样式与 SVG 滤镜 |
-| [Electron](https://github.com/electron/electron/releases/tag/v42.11.15) | 42.11.15 | MIT | 主进程、预载和渲染环境 |
+| [Electron](https://github.com/electron/electron/releases/tag/v42.11.16) | 42.11.16 | MIT | 主进程、预载和渲染环境 |
 | [React、React DOM](https://react.dev/) | 19.3.1 | MIT | 界面和交互 |
 | scheduler | 0.28.0 | MIT | React DOM 调度 |
 
@@ -20,7 +20,7 @@ React、React DOM 和 scheduler © Meta Platforms, Inc. and affiliates.。完整
 | 包 | 版本 | 许可证 |
 | --- | --- | --- |
 | electron-vite | 6.0.0 | MIT |
-| vite | 8.3.4 | MIT |
+| vite | 8.3.7 | MIT |
 | @vitejs/plugin-react | 6.1.2 | MIT |
 | typescript | 5.9.3 | Apache-2.0 |
 | @types/node | 22.20.5 | MIT |
