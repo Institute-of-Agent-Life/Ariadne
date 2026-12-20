@@ -25,6 +25,8 @@ You need macOS and these tools to build and run `ariadne`:
 - R (`Rscript`)
 - Git
 
+To get the five-line `compare` output below, your local R must report `R version 4.5.3 (2026-03-11)`. Check your version string with `Rscript --vanilla -e 'cat(R.version.string)'`. When the string differs, `compare` prints `provenance fail` and `reproduced false`, and `accept` exits `2` unless you pass `-note`. The end-to-end tests in `make ci` also fail in that environment.
+
 In the synthetic examples, the first stage calls the system `/usr/bin/python3`. The second stage uses only base R packages.
 
 Build `ariadne` from the repository root:
