@@ -271,7 +271,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
         {unit && <UnitPanel data={unit} object={ctx?.object} highlight={highlight} open={id => drill('record', id)} />}
         {!record && draft.editor}
         {[...cards.keys()].filter(id => id !== view.returned).map(renderCard)}
-        {ctx && eligible.has(ctx.run) && <BranchDesk key={ctx.run} run={ctx.run} sample={ctx.sample}
+        {ctx && eligible.has(ctx.run) && <BranchDesk key={ctx.run} run={ctx.run}
           selections={[...cards.values()].flatMap(c => c.phase === 'verified' ? [c.entry] : [])}
           judgments={Object.values(judgments).flat()} />}
       </aside>}

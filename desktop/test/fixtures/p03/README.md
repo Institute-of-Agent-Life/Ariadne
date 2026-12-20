@@ -21,12 +21,18 @@ second="$(sh ./regen.sh)"
 3. GET 杠桿與選區，POST 選區、判斷、提案、預覽。重送不同內容的同號提案應得 409，未授權運行應得 403。POST authorizations 明確傳入確認句及測試身份。運行、採納、掃描及摘要均走同一服務。
 4. POST contrast 產生三行表，POST contrast/verify 分別送原表和只改一項 delta 的副本。另取得切換參考行、產品剔除和四格表。POST bounds 直接送入本工作區 examples/p03-bounds/t03.json。這三個唯讀端點嚴格檢查輸入，沒有 request_id 欄位。各項寫入使用角色名摘要前 32 位作獨立請求號，只有衝突負例刻意重用。
 
+執行本組提案和掃描時，腳本等合成工作區內指定的預留檔出現，再以 GET proposals 擷取寫入結果前的狀態。預留檔只用於決定讀取時機，所有快照內容均取自 HTTP。若錯過該時段，腳本報錯。掃描部分完成時，第一鍵已成功、第二鍵已預留，其餘鍵未執行。這時 GET sweeps 的 summary 仍為 null，完成度取自逐鍵回執。所有 POST 都會等到回應才繼續。
+
 ## 角色
 
 每個 JSON 檔名去掉副檔名即角色。完整回應移除尾端換行。暫存路徑以 `<RUNS>`、`<WORKSPACE>` 取代；對照表的命令及命令差異中以 `<PYTHON>` 代表 `/usr/bin/python3`。重放請求使用替換前的原表。以下索引容器只收納 HTTP 回應中的原物件。
 
 | 角色 | 來源和內容 |
 | --- | --- |
+| baseline_tree、selections、locate_selection | 三份基準的科技樹、選區列表與沿單月語境返回係數的定位結果 |
+| coefficient_base、coefficient_restore_one、class_base、class_restore_one | 兩份完整係數分布、同類新增四個月與扣掉已恢復月份後新增三個月的提案 |
+| proposals_pending、proposals_sweep_ready、proposals_sweep_partial | 本組運行預留中、掃描授權後未執行、掃描部分完成的提案列表 |
+| repeat_auth、repeat_result、proposals_multiple、repeat_adoption | 本組 v1 再次授權、第二次成功運行、兩份結果並存時的列表與第二次採納 |
 | levers_base、levers_restore_one、levers_merge | GET runs/{run}/levers 的聲明及 current |
 | selection、restore_selection、selection_saved | P02 兩基準的 POST 回應及 base 的 GET 單筆回應。均取 c00638 和 c00650 前兩個碼位 |
 | judgment_v1、judgment_v2、judgments_empty、judgments | 六問、補證重開及前後列表 |

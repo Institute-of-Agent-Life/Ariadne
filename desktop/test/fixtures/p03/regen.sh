@@ -8,6 +8,8 @@ go build -o "$TMPDIR/ariadne" ./cmd/ariadne
 /usr/bin/python3 -I - "$TMPDIR" <<'PY'
 from pathlib import Path
 import http.client
+from concurrent.futures import ThreadPoolExecutor
+import time
 import json
 import hashlib
 import re
@@ -84,6 +86,20 @@ def write(role, path, status=200, retry=None, **fields):
     rid = hashlib.sha256((retry or role).encode()).hexdigest()[:32]
     return request(role, path, dict(fields, request_id=rid), status)
 
+def capture_pending(role, post, target, auth, slot):
+    # GET is read-only and does not take the dispatcher lock. Capture the
+    # actual reservation before its result, without editing the ledger.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(post)
+        reservation = work / 'authorizations' / auth / 'uses/0' / (slot+'.json')
+        while not reservation.exists() and not future.done():
+            time.sleep(.005)
+        snapshot = request(role, 'proposals')
+        states = {x['proposal']['id']: x for x in snapshot['proposals']}
+        if not any(not use.get('result') for a in states[target]['authorizations'] for use in a['runs']):
+            raise RuntimeError('未取得预留中的 HTTP 快照 ' + role)
+        return future.result()
+
 def collect():
     for role, run in [('base',base), ('restore_one',restore), ('merge',merge)]:
         request('levers_'+role, 'runs/'+run+'/levers')
@@ -94,8 +110,14 @@ def collect():
         return write(role, 'selections', 201, note=note, context=context,
                      items=[dict(run=run, record=k, start=0, end=2) for k in ['c00638','c00650']])['id']
     selection = select('selection', base, 'base')
-    select('restore_selection', restore, 'restore-one')
-    request('selection_saved', 'selections/'+selection)
+    restore_id = select('restore_selection', restore, 'restore-one')
+    request('baseline_tree','tree')
+    request('selections','selections')
+    for name, run in [('base',base), ('restore_one',restore)]:
+        request('coefficient_'+name, 'runs/'+run+'/coefficient')
+    saved = request('selection_saved', 'selections/'+selection)
+    request('locate_selection','locate',dict(to='tree',context=dict(saved['context'],
+            object=dict(kind='selection',id=selection))))
     answers = {q:dict(value='undetermined', basis='仅有同文，证据不足') for q in
                'duplicate_capture same_account same_event same_phenomenon original_speaker text_source'.split()}
     judgment = dict(selection=selection, answers=answers, fields=[], missing_evidence=['独立事件记录'])
@@ -138,7 +160,10 @@ def collect():
         if name == 'local':
             request('proposals_authorized','proposals')
         for role, p in pairs:
-            r = write(role+'_result','proposals/'+p+'/runs',requested_by=actor,authorization=auth['id'])
+            def execute():
+                return write(role+'_result','proposals/'+p+'/runs',requested_by=actor,authorization=auth['id'])
+            r = capture_pending('proposals_pending', execute, group, auth['id'],
+                                hashlib.sha256(b'group_result').hexdigest()[:32]) if role == 'group' else execute()
             results[role] = r['run']
             if role in ('group','record'):
                 write(role+'_adoption','adoptions',proposal=p,run=r['run'],by=actor)
@@ -149,7 +174,10 @@ def collect():
     path = 'sweeps/'+s['id']
     request('before',path)
     a = grant('sweep_auth',[dict(sweep=s['id'],sweep_sha256=s['sweep_sha256'])])
-    summary = write('sweep_result',path+'/runs',authorization=a['id'],requested_by=actor)
+    request('proposals_sweep_ready','proposals')
+    summary = capture_pending('proposals_sweep_partial',
+        lambda: write('sweep_result',path+'/runs',authorization=a['id'],requested_by=actor),
+        s['entries'][1]['proposal'], a['id'], s['expected'][1])
     request('after',path)
     if summary['status'] != 'complete':
         raise ValueError('扫描未完成')
@@ -178,6 +206,16 @@ def collect():
     grid = [results[k] for k in ('keep','definition','cell')]
     request('contrast_grid','contrast',dict(base=merge,against=grid,grid=grid,trace='c00002'))
     request('bounds_t03','bounds',spec)
+
+    again = grant('repeat_auth',[dict(proposal=group,version=1)])
+    second = write('repeat_result','proposals/'+group+'/runs',requested_by=actor,authorization=again['id'])
+    request('proposals_multiple','proposals')
+    write('repeat_adoption','adoptions',proposal=group,run=second['run'],by=actor)
+    for name, run, sid, existing in [('base',base,selection,[]), ('restore_one',restore,restore_id,['08-2025-05'])]:
+        add = [k for k in s['expected'] if k.startswith('08-') and k not in existing]
+        write('class_'+name,'proposals',base=dict(run=run),selection=dict(id=sid),scope='class',
+              changes=[dict(lever='restore',base=existing,add=add,remove=[])],
+              reason='检查同类',label='同类',purpose='检查范围',created_by=actor)
 
 def store_object(role, obj):
     save(role,json.dumps(obj, ensure_ascii=False, separators=(',',':')).encode())

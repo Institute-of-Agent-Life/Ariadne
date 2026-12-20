@@ -55,12 +55,25 @@ def verify(folder):
     check('levers_merge.base', data['levers_merge']['base'], v86)
     restored = data['restore_selection']
     check('restore_selection.run', restored['context']['run'], restore['run'])
+    check('restore_selection.id',restored['id'],'sel-'+sha((restore['run']+'\n'+restored['request_id']).encode())[:32])
     bind('restore_selection.id', restored['id'])
+    bind('restore_selection.sha256', digest(restored))
     sel = data['selection']
     sid = sel['id']
     check('selection.id', sid, 'sel-'+sha((t01['run']+'\n'+sel['request_id']).encode())[:32])
     check('selection.context.run', sel['context']['run'], t01['run'])
     check('selection_saved', data['selection_saved'], sel)
+    data['selections']['selections'].sort(key=lambda x: x['context']['branch'])
+    check('selections', data['selections'], dict(selections=[sel, restored], damaged=[]))
+    located = data['locate_selection']
+    check('locate_selection.back', located['back'], dict(sel['context'], object=dict(kind='selection', id=sid)))
+    check('locate_selection.context', located['context'], dict(sel['context'], object=dict(kind='coefficient', id='x')))
+    ancestors = {t01['run']:t01, restore['run']:restore, v86['run']:v86}
+    for study in data['baseline_tree']['studies']:
+        for branch in study['branches']:
+            for node in branch['runs']:
+                check('baseline_tree.branch', branch['id'], ancestors[node['run_id']]['branch'])
+                node['comparable_runs'].sort(key=lambda rid: roles[rid])
     bind('selection.id', sid)
     saved = sha(files['selection_saved'].read_bytes())
     bind('selection.sha256', saved)
@@ -90,7 +103,7 @@ def verify(folder):
                 pin = dict(proposal=p['id'], content_sha256=p['content_sha256'], base_run_sha256=base['run_sha256'],
                            version=1, preview_sha256=digest(preview))
                 bind(name+'.sha256', pin['preview_sha256'])
-        return pin
+        return pin if previews else None
 
     pins = {}
     for role in ('group','record','global','product','keep','definition','cell'):
@@ -104,6 +117,22 @@ def verify(folder):
             previews.append(data['group_preview_v2'])
         pins[role] = proposal(role, p, t01 if local or role == 'global' else v86, previews)
         check(role+'.preview_file', sha(files[role+'_preview_v1'].read_bytes()), pins[role]['preview_sha256'])
+    for name, base, entry in [('base',t01,sel), ('restore_one',restore,restored)]:
+        role = 'class_'+name
+        p = data[role]
+        proposal(role, p, base, [])
+        distribution = data['coefficient_'+name]
+        units = [r['unit'] for r in distribution['units']]
+        check(role+'.sample', sorted(units), data['sweep']['expected'])
+        check(role+'.n', distribution['n'], len(units))
+        existing = data['levers_'+name]['current']['restore']
+        add = sorted(k for k in units if k.startswith('08-') and k not in existing)
+        expected = dict(lever='restore',add=add)
+        if existing:
+            expected['base'] = existing
+        check(role+'.scope', p['scope'], 'class')
+        check(role+'.changes', p['changes'], [expected])
+        check(role+'.selection', p['selection'], dict(id=entry['id'], sha256=digest(entry)))
     check('cell.parents', data['cell_proposal']['parents'], [pins[k]['proposal'] for k in ('keep','definition')])
     check('refusal.proposal', data['refusal']['proposal'], pins['group']['proposal'])
 
@@ -209,6 +238,44 @@ def verify(folder):
     for pid, st in all_states.items():
         for item in st['authorizations']:
             check(roles[pid]+'.used', item['used'], len(item['runs']))
+    ready = states('proposals_sweep_ready')
+    partial = states('proposals_sweep_partial')
+    for name, snapshot in [('ready',ready), ('partial',partial)]:
+        check('proposals_sweep_'+name+'.ids',sorted(snapshot),sorted(all_states))
+    for pid, st in all_states.items():
+        for name, snapshot, used in [('ready',ready,0), ('partial',partial,2)]:
+            expected = st
+            if st['proposal'].get('generated'):
+                key = st['proposal']['changes'][0]['add'][0]
+                grant, = st['authorizations']
+                for field, value in dict(ref, id=auth, limit=1, **{k:v for k,v in entries[key].items() if k!='key'}).items():
+                    check('sweep.'+key+'.'+field, grant[field], value)
+                if key not in s['expected'][:used]:
+                    expected = dict(st,authorizations=[dict(grant,used=0,runs=[])])
+                elif key == s['expected'][1]:
+                    pending_use = {k:v for k,v in grant['runs'][0].items() if k!='result'}
+                    expected = dict(st,authorizations=[dict(grant,runs=[pending_use])])
+            check('proposals_sweep_'+name+'.'+roles[pid],snapshot[pid],expected)
+
+    repeat = authorization('repeat_auth',[pins['group']])
+    multiple = states('proposals_multiple')
+    pid = pins['group']['proposal']
+    multiple[pid]['authorizations'].sort(key=lambda a: roles[a['id']])
+    check('proposals_multiple.ids', sorted(multiple), sorted(all_states))
+    previous, grant = multiple[pid]['authorizations']
+    check('proposals_multiple.previous', dict(multiple[pid], authorizations=[previous]), manual[pid])
+    for other_id, st in all_states.items():
+        if other_id != pid:
+            check('proposals_multiple.'+roles[other_id], multiple[other_id], st)
+    for field, value in dict(pins['group'], id=repeat, used=1, limit=1).items():
+        check('repeat_auth.'+field,grant[field],value)
+    use, = grant['runs']
+    r = result('repeat', use, repeat, 0, pins['group'], t01)
+    check('repeat_result',data['repeat_result'],r)
+    a = data['repeat_adoption']
+    bind('repeat_adoption.id',a['id'])
+    for field,value in dict(proposal=pid, run=r['run'],run_sha256=r['run_sha256']).items():
+        check('repeat_adoption.'+field,a[field],value)
     data['adoptions']['adoptions'].sort(key=lambda x: x['scope'])
     check('adoptions', data['adoptions']['adoptions'], [data['group_adoption'], data['record_adoption']])
     check('judgments', data['judgments']['judgments'], [data['judgment_v1'], data['judgment_v2']])
@@ -218,6 +285,12 @@ def verify(folder):
     check('refusals.denied', denied, data['refusal'])
     check('refusals.reason', denied['reason'], data['unauthorized']['error']['message'])
     pending = states('proposals_authorized')
+    reserved = states('proposals_pending')
+    check('proposals_pending.ids',sorted(reserved),sorted(pending))
+    group_use = {k:v for k,v in data['group_use'].items() if k!='result'}
+    for key, st in pending.items():
+        expected = st if key != pid else dict(st, authorizations=[dict(st['authorizations'][0], used=1,runs=[group_use])])
+        check('proposals_pending.'+roles[key],reserved[key],expected)
     for role in ('group','record'):
         st = pending[pins[role]['proposal']]['authorizations'][0]
         check(role+'.unused', [st['id'], st['used'], st['runs']], [local, 0, []])

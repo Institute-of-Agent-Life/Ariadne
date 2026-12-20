@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import type { Selection } from '../api'
+import { useEffect, useState } from 'react'
+import { api, type Distribution, type Selection } from '../api'
 import type { Change, Description, Judgment, LeverState, Proposal, ProposalInput, Scope } from '../branch'
 
 const scopes = {
@@ -40,13 +40,32 @@ export function changeText(change: Change) {
 }
 
 export interface ProposalProps {
-  run: string; sample: string[]; selections: Selection[]; judgments: Judgment[]
+  run: string; selections: Selection[]; judgments: Judgment[]
   levers?: LeverState
 }
-export function ProposalForm({ run, sample, selections, judgments, levers, checked, description, edit, create }:
+export function ProposalForm({ run, selections, judgments, levers, checked, description, edit, create }:
   ProposalProps & { checked: Proposal[]; description: Description; edit: (d: Description) => void
     create: (input: ProposalInput) => void }) {
   const [scope, setScope] = useState<Scope>('group')
+  // A saved selection may carry only one month in its navigation context.
+  // Coefficient.units enumerates the archived sample, even for stopped rows.
+  const [roster, setRoster] = useState<{ units: string[]; error?: string }>()
+  useEffect(() => {
+    setRoster(undefined)
+    if (scope !== 'class' || !levers) return
+    let active = true
+    api<Distribution>('runs/' + encodeURIComponent(run) + '/coefficient').then(data => {
+      const units = data.units.map(row => row.unit)
+      if (!units.length || units.length !== data.n || new Set(units).size !== units.length || units.includes('')) {
+        throw Error('入样名单不完整')
+      }
+      if (active) setRoster({ units })
+    }).catch(e => {
+      if (active) setRoster({ units: [], error: '读取完整入样名单失败，请重读杠杆与提案 · ' + e.message })
+    })
+    return () => { active = false }
+  }, [run, scope, levers])
+  const sample = roster?.units ?? []
   const [value, setValue] = useState('')
   const [delta, setDelta] = useState<string[]>([])
   const [selected, setSelected] = useState('')
@@ -66,7 +85,8 @@ export function ProposalForm({ run, sample, selections, judgments, levers, check
   const change: Change | undefined = !spec ? undefined : spec.kind === 'set' && Array.isArray(old)
     ? { lever, base: old, add: delta.filter(k => !old.includes(k)), remove: delta.filter(k => old.includes(k)) }
     : typeof old === 'string' && spec.kind !== 'set' ? { lever, old, new: value || old } : undefined
-  const problem = scopeProblem(scope, change, run, entry, sample) ||
+  const sampleProblem = scope === 'class' && spec && (!roster ? '正在读取完整入样名单' : roster.error)
+  const problem = sampleProblem || scopeProblem(scope, change, run, entry, sample) ||
     (local && version && !judgment ? '请重新选择判断版本' : '')
   const missing = Object.values(description).some(v => !v.trim())
   const pair = checked.length === 2 && checked.every(p => p.base.run === run && !p.generated &&

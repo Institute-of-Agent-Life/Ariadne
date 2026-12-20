@@ -5,6 +5,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Selection } from '../src/api'
 import type { Proposal, Preview, Judgment, Sweep, Change } from '../src/branch'
+import { requestCore } from '../src/main/core'
+import { App } from '../src/renderer/App'
 import { Card } from '../src/renderer/Selections'
 import { authorizable, BranchDesk } from '../src/renderer/BranchDesk'
 import { scopeProblem } from '../src/renderer/ProposalForm'
@@ -38,8 +40,10 @@ beforeEach(() => {
   for (const name of ['base','merge','restore_one']) {
     const data = fixture<{base:{run:string}}>('levers_' + name)
     replies.set('GET /v1/runs/' + data.base.run + '/levers', data)
+    if (name !== 'merge') replies.set('GET /v1/runs/' + data.base.run + '/coefficient',fixture('coefficient_' + name))
   }
   replies.set('GET /v1/proposals', fixture('proposals_empty'))
+  replies.set('GET /v1/sweeps/' + sweep.id, fixture('before'))
   for (const state of fixture<{proposals: {proposal: Proposal}[]}>('proposals_manual').proposals) {
     replies.set('GET /v1/proposals/' + state.proposal.id, state)
   }
@@ -113,7 +117,7 @@ test('范围只看增删键，拒绝跨运行、跨单位、未选键和混用�
 })
 
 const desk = (p = group) => act(async () => root.render(
-  <BranchDesk key={p.base.run} run={p.base.run} sample={sweep.expected}
+  <BranchDesk key={p.base.run} run={p.base.run}
     selections={p.base.run === group.base.run ? [selection] : []} judgments={[judgment]} />))
 async function propose(p: Proposal) {
   await desk(p)
@@ -194,6 +198,8 @@ test('两提案二次确认才授权，运行和采纳分开，逐项展示核�
     await click('run-' + p.id)
     expect(body()).toMatchObject({ authorization: fixture<{id:string}>('local_auth').id })
     replies.set('POST /v1/adoptions', fixture(name + '_adoption'))
+    expect(disabled('adopt-' + p.id)).toBe(true)
+    await fill('adoption-run-' + p.id,fixture<{run:string}>(name+'_result').run)
     await click('adopt-' + p.id)
     expect(body()).toMatchObject({ proposal: p.id, run: fixture<{run:string}>(name+'_result').run })
     expect(el('adoption-checks').textContent).toContain(p.id)
@@ -340,7 +346,7 @@ test('定义预览保留未定标签和旧值', async () => {
 
 test('restore-one 从 current.restore 初始化，仅提交显式移除的本组键', async () => {
   const entry = fixture<Selection>('restore_selection')
-  await act(async () => root.render(<BranchDesk run={entry.context.run} sample={sweep.expected}
+  await act(async () => root.render(<BranchDesk run={entry.context.run}
     selections={[entry]} judgments={[]} />))
   const id = 'lever-key-08-2025-05'
   expect((el(id) as HTMLInputElement).checked).toBe(true)
@@ -538,4 +544,316 @@ test('扫描生成提案只读显示逐键授权、预览和运行，不提供�
   expect(row.querySelector('input[type=checkbox]')).toBeNull()
   expect(row.querySelector('[data-testid^=run-]')).toBeNull()
   expect(intents()).toHaveLength(0)
+})
+
+async function app() {
+  replies.set('GET /v1/tree', fixture('baseline_tree'))
+  replies.set('GET /v1/selections', fixture('selections'))
+  replies.set('GET /v1/selections/' + selection.id, fixture('selection_saved'))
+  replies.set('POST /v1/locate', fixture('locate_selection'))
+  await act(async () => root.render(<App />))
+}
+const openRun = (id: string) => act(async () => el('tree-run-' + id).querySelector('button')!.click())
+const keys = () => Array.from(document.querySelectorAll<HTMLElement>('[data-testid^=lever-key-]'),
+  e => e.dataset.testid!.slice('lever-key-'.length))
+const describeProposal = async () => {
+  for (const name of ['label','purpose','by','reason']) await fill('proposal-' + name, '测试')
+}
+const months = ['08-2025-03','08-2025-04','08-2025-05','08-2025-06']
+
+test.each(['运行','系数','选区返回','restore-one'])('F1 %s 同类取完整入样差集并保留语境', async route => {
+  const restore = route === 'restore-one'
+  const run = restore ? fixture<Selection>('restore_selection').context.run : group.base.run
+  await app()
+  if (route === '选区返回') {
+    await act(async () => el('selection-card-' + selection.id).querySelector<HTMLButtonElement>('[data-testid=selection-back]')!.click())
+  } else if (route === '系数') await click('coef-' + run)
+  else await openRun(run)
+  const context = el('context-bar').textContent
+  expect(el('ctx-sample').title.split('、').filter(Boolean)).toHaveLength(route === '选区返回' ? 1 : route === '系数' ? 48 : 0)
+  await click('proposal-scope-class')
+  const base = restore ? ['08-2025-05'] : []
+  const add = months.filter(k => !base.includes(k))
+  expect(keys()).toEqual(add)
+  await describeProposal()
+  for (const key of add) {
+    expect(disabled('proposal-new')).toBe(true)
+    await click('lever-key-' + key)
+  }
+  expect(el('context-bar').textContent).toBe(context)
+  replies.set('POST /v1/proposals', fixture(restore ? 'class_restore_one' : 'class_base'))
+  await click('proposal-new')
+  expect(body()).toMatchObject({ base: { run }, scope: 'class', changes: [{ lever: 'restore', base, add, remove: [] }] })
+})
+
+test('F1 入样读取失败禁用同类，重读恢复', async () => {
+  await app()
+  await openRun(group.base.run)
+  const path = 'GET /v1/runs/' + group.base.run + '/coefficient'
+  replies.set(path, failure('internal','完整名单暂不可读'))
+  await click('proposal-scope-class')
+  await describeProposal()
+  expect(document.body.textContent).toContain('完整名单暂不可读')
+  expect(disabled('proposal-new')).toBe(true)
+  replies.set(path, fixture('coefficient_base'))
+  await click('branch-reload')
+  expect(keys()).toEqual(months)
+})
+
+test.each(['提案','扫描'])('F2 %s 授权回执丢失后恢复备注与绑定，取消不发送', async kind => {
+  if (kind === '扫描') {
+    await desk()
+    replies.set('POST /v1/sweeps', sweep)
+    await click('sweep-new')
+    await click('check-' + sweep.id)
+  } else {
+    for (const [p, name] of [[group,'group'],[record,'record']] as const) {
+      await propose(p)
+      await preview(p, name)
+      await click('check-' + p.id)
+    }
+  }
+  const note = '保留  非空备注\n仅本次'
+  await click('authorize')
+  await act(async () => {
+    const box = el('authorization-dialog').querySelector('textarea')!
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(box,note)
+    box.dispatchEvent(new Event('input',{ bubbles:true }))
+  })
+  const dialog = el('authorization-dialog').textContent
+  const accepted = new Set<string>()
+  const receipt = fixture(kind === '扫描' ? 'sweep_auth' : 'local_auth')
+  const transport = vi.fn(async (_url: string, init: RequestInit) => {
+    accepted.add(JSON.parse(String(init.body)).request_id)
+    if (transport.mock.calls.length === 1) throw Error('回执丢失')
+    return new Response(JSON.stringify(receipt))
+  })
+  vi.stubGlobal('fetch', transport)
+  const forward = (_method: string, id: string, intent?: unknown) =>
+    requestCore({ url: 'http://127.0.0.1:49200', token: 'ab'.repeat(32) }, 'AUTHORIZE', id, intent)
+  request.mockImplementationOnce(forward)
+  await click('authorize-confirm')
+  expect(body()).toMatchObject({ note })
+  await click('authorize')
+  expect(el('authorization-dialog').querySelector('textarea')!.value).toBe(note)
+  expect(el('authorization-dialog').textContent).toBe(dialog)
+  await click('cancel-authorization')
+  expect(intents()).toHaveLength(1)
+  await desk(keep)
+  await desk()
+  await click('retry-authorization')
+  expect(el('authorization-dialog').querySelector('textarea')!.value).toBe(note)
+  expect(el('authorization-dialog').textContent).toBe(dialog)
+  expect(intents()).toHaveLength(1)
+  request.mockImplementationOnce(forward)
+  await click('authorize-confirm')
+  expect(intents()).toHaveLength(2)
+  expect(JSON.stringify(intents()[1])).toBe(JSON.stringify(intents()[0]))
+  expect(transport).toHaveBeenCalledTimes(2)
+  expect(transport.mock.calls[1][1].body).toBe(transport.mock.calls[0][1].body)
+  expect(JSON.parse(String(transport.mock.calls[1][1].body))).toMatchObject({ note, confirm: '我授权运行这些提案' })
+  expect(accepted.size).toBe(1)
+})
+
+test('F2 切换运行后重试预览只发布一个版本', async () => {
+  await app()
+  replies.set('GET /v1/proposals',fixture('proposals_manual'))
+  await openRun(group.base.run)
+  const path = '/v1/proposals/' + record.id + '/previews'
+  const published = new Set()
+  const send = () => {
+    request.mockImplementationOnce(async (_m,_p,data) => {
+      published.add(JSON.stringify(data))
+      if (request.mock.calls.filter(([,p]) => p === path).length === 1) {
+        throw Object.assign(Error('回执丢失'), { code: 'ECONNRESET' })
+      }
+      return fixture('record_preview_v1')
+    })
+    return click('preview-' + record.id)
+  }
+  await send()
+  await openRun(keep.base.run)
+  await openRun(group.base.run)
+  await send()
+  expect(request.mock.calls.filter(([,p]) => p === path)).toHaveLength(2)
+  expect(published.size).toBe(1)
+  expect(el('preview-panel').textContent).toContain('预览 v1')
+})
+
+
+test.each([
+  ['未执行','proposals_sweep_ready',0],
+  ['部分完成','proposals_sweep_partial',1],
+  ['全部完成','proposals',48]
+] as const)('F3 %s 重读和重挂载沿用逐键授权', async (_name, role, done) => {
+  replies.set('GET /v1/proposals', fixture(role))
+  replies.set('GET /v1/sweeps/' + sweep.id, fixture(done === 48 ? 'after' : 'before'))
+  const check = () => {
+    expect(el('sweep-summary').textContent).toContain(done + ' / 48')
+    expect(disabled('sweep-run')).toBe(done === 48)
+  }
+  await desk()
+  check()
+  await click('branch-reload')
+  check()
+  await desk(keep)
+  await desk()
+  check()
+  replies.set('POST /v1/sweeps/' + sweep.id + '/runs', fixture('sweep_result'))
+  await click('sweep-run')
+  if (done !== 48) expect(body()).toMatchObject({ authorization: fixture<{id:string}>('sweep_auth').id })
+  else expect(request.mock.calls.filter(([m]) => m === 'POST')).toHaveLength(0)
+  expect(el('sweep-summary').textContent).toContain('产品月表改变 42 支 · 变号 0 支')
+  expect(disabled('sweep-run')).toBe(true)
+  expect(intents()).toHaveLength(0)
+})
+
+const adopt = 'adopt-' + group.id
+const selectRun = 'adoption-run-' + group.id
+async function version(n: number) {
+  replies.set('GET /v1/proposals/' + group.id + '/previews/' + n,fixture('group_preview_v' + n))
+  await click('version-' + group.id + '-' + n)
+}
+test('F4 v2 不可采纳 v1，切回后须明确选中成功运行', async () => {
+  replies.set('GET /v1/proposals', fixture('proposals_manual'))
+  await desk()
+  await fill('proposal-by',group.created_by)
+  await version(2)
+  expect(disabled(adopt)).toBe(true)
+  await version(1)
+  expect(disabled(adopt)).toBe(true)
+  const run = fixture<{run:string}>('group_result').run
+  await fill(selectRun,run)
+  expect(disabled(adopt)).toBe(false)
+  await version(2)
+  expect(disabled(adopt)).toBe(true)
+  await version(1)
+  expect(disabled(adopt)).toBe(true)
+  await fill(selectRun,run)
+  replies.set('POST /v1/adoptions',fixture('group_adoption'))
+  await click(adopt)
+  expect(body()).toMatchObject({ run,proposal:group.id })
+})
+
+test('F4 多次成功运行重载后逐一选择并核对授权与预览', async () => {
+  replies.set('GET /v1/proposals', fixture('proposals_multiple'))
+  await desk()
+  await click('branch-reload')
+  await fill('proposal-by',group.created_by)
+  await version(1)
+  expect(disabled(adopt)).toBe(true)
+  for (const [name,grant] of [['group','local'],['repeat','repeat']]) {
+    const run = fixture<{run:string}>(name+'_result').run
+    const auth = fixture<{id:string}>(grant+'_auth').id
+    await fill(selectRun,run)
+    const label = (el(selectRun) as HTMLSelectElement).selectedOptions[0].textContent!
+    for (const text of [run,auth,'v1']) expect(label).toContain(text)
+    replies.set('POST /v1/adoptions',fixture(name+'_adoption'))
+    await click(adopt)
+    expect(body()).toMatchObject({ run, proposal:group.id })
+  }
+})
+
+test('F4 预留未完成与失败结果均不可选', async () => {
+  replies.set('GET /v1/proposals', fixture('proposals_pending'))
+  await desk()
+  await version(1)
+  await fill('proposal-by',group.created_by)
+  expect(el('proposal-' + group.id).textContent).toContain('已预留')
+  expect(el(selectRun).querySelectorAll('option')).toHaveLength(1)
+  expect(disabled(adopt)).toBe(true)
+  replies.set('GET /v1/proposals', fixture('proposals_manual'))
+  await desk(cell)
+  await fill('proposal-by',group.created_by)
+  expect(el('adoption-run-' + cell.id).querySelectorAll('option')).toHaveLength(1)
+  expect(disabled('adopt-' + cell.id)).toBe(true)
+})
+
+test('F1 尚未读到完整入样时说明原因并禁用', async () => {
+  await app()
+  await click('coef-' + group.base.run)
+  let finish!: (v: unknown) => void
+  replies.set('GET /v1/runs/' + group.base.run + '/coefficient',new Promise(resolve => { finish = resolve }))
+  await click('proposal-scope-class')
+  expect(document.body.textContent).toContain('正在读取完整入样名单')
+  expect(disabled('proposal-new')).toBe(true)
+  await act(async () => finish(fixture('coefficient_base')))
+  expect(keys()).toEqual(months)
+})
+
+test('F2 重挂载后原样重试建案与建立扫描', async () => {
+  await desk()
+  await click('lever-key-08-2025-05')
+  await describeProposal()
+  for (const [button,path,role] of [['proposal-new','proposals','group_proposal'],['sweep-new','sweeps','sweep']]) {
+    request.mockRejectedValueOnce(Error('回执丢失'))
+    await click(button)
+    const original = body()
+    await desk(keep)
+    await desk()
+    replies.set('POST /v1/' + path,fixture(role))
+    await click('retry-write')
+    expect(JSON.stringify(body())).toEqual(JSON.stringify(original))
+    expect(request.mock.calls.filter(([m,p]) => m === 'POST' && p === '/v1/' + path)).toHaveLength(2)
+  }
+})
+
+test.each(['提案','扫描'])('F2 %s 已用额度后仍可重取原运行回执', async kind => {
+  const scan = kind === '扫描'
+  replies.set('GET /v1/proposals',fixture(scan ? 'proposals_sweep_ready' : 'proposals_authorized'))
+  await desk()
+  if (!scan) await version(1)
+  request.mockRejectedValueOnce(Error('回执丢失'))
+  await click(scan ? 'sweep-run' : 'run-' + group.id)
+  const original = request.mock.calls.filter(([m]) => m === 'POST').at(-1)!
+  await desk(keep)
+  replies.set('GET /v1/proposals',fixture('proposals'))
+  replies.set('GET /v1/sweeps/' + sweep.id, fixture('after'))
+  await desk()
+  replies.set('POST ' + original[1],fixture(scan ? 'sweep_result' : 'group_result'))
+  expect(disabled(scan ? 'sweep-run' : 'run-' + group.id)).toBe(true)
+  await click('retry-write')
+  const posts = request.mock.calls.filter(([m]) => m === 'POST')
+  expect(posts).toHaveLength(2)
+  expect(JSON.stringify(posts[1])).toBe(JSON.stringify(original))
+  expect(intents()).toHaveLength(0)
+})
+
+test('F2 采纳回执丢失后重试原研究者与运行', async () => {
+  replies.set('GET /v1/proposals', fixture('proposals_manual'))
+  await desk()
+  await version(1)
+  await fill('proposal-by',group.created_by)
+  await fill(selectRun,fixture<{run:string}>('group_result').run)
+  request.mockRejectedValueOnce(Error('回执丢失'))
+  await click(adopt)
+  const original = body()
+  await desk(keep)
+  await desk()
+  replies.set('POST /v1/adoptions',fixture('group_adoption'))
+  await click('retry-write')
+  expect(request.mock.calls.filter(([m]) => m === 'POST')).toHaveLength(2)
+  expect(body()).toEqual(original)
+  expect(el('adoption-checks').textContent).toContain(group.id)
+})
+
+test('F3 刚授权后重读保留执行入口，摘要失败先停用再恢复', async () => {
+  await desk()
+  replies.set('POST /v1/sweeps',sweep)
+  await click('sweep-new')
+  await click('check-' + sweep.id)
+  await click('authorize')
+  replies.set('AUTHORIZE',fixture('sweep_auth'))
+  await click('authorize-confirm')
+  expect(disabled('sweep-run')).toBe(false)
+  replies.set('GET /v1/proposals',fixture('proposals_sweep_ready'))
+  await click('branch-reload')
+  expect(disabled('sweep-run')).toBe(false)
+  replies.set('GET /v1/sweeps/' + sweep.id,failure('internal','摘要读取失败'))
+  await click('sweep-refresh')
+  expect(disabled('sweep-run')).toBe(true)
+  replies.set('GET /v1/sweeps/' + sweep.id,fixture('before'))
+  await click('sweep-refresh')
+  expect(disabled('sweep-run')).toBe(false)
+  expect(intents()).toHaveLength(1)
 })
