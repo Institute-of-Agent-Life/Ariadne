@@ -1,0 +1,459 @@
+package baseline
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+)
+
+func passedDir(t *testing.T) string {
+	t.Helper()
+	f := complete(t)
+	return f.file(f.run("succeeded"), "")
+}
+func journal(dir string) string { return filepath.Join(filepath.Dir(dir), receiptPath) }
+func report(dir string) string  { return filepath.Join(dir, "comparison.json") }
+func adopted(dir string) string { return filepath.Join(dir, "acceptance.json") }
+
+func mutateJSON(t *testing.T, p string, edit func(map[string]any)) {
+	t.Helper()
+	var obj map[string]any
+	must(t, json.Unmarshal([]byte(read(t, p)), &obj))
+	edit(obj)
+	b, err := json.Marshal(obj)
+	must(t, err)
+	write(t, p, string(b)+"\n")
+}
+
+type fileState struct {
+	Info os.FileInfo
+	Data string
+}
+
+func snapshotTree(t *testing.T, dir string) map[string]fileState {
+	t.Helper()
+	states := map[string]fileState{}
+	must(t, filepath.Walk(filepath.Dir(dir), func(p string, st os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		state := fileState{Info: st}
+		if st.Mode().IsRegular() {
+			state.Data = read(t, p)
+		}
+		states[p] = state
+		return nil
+	}))
+	return states
+}
+func assertUnchanged(t *testing.T, dir string, before map[string]fileState) {
+	t.Helper()
+	after := snapshotTree(t, dir)
+	if len(after) != len(before) {
+		t.Fatal("tree changed")
+	}
+	for p, a := range before {
+		b, ok := after[p]
+		if !ok || !os.SameFile(a.Info, b.Info) || !a.Info.ModTime().Equal(b.Info.ModTime()) || a.Data != b.Data {
+			t.Fatal("changed", p)
+		}
+	}
+}
+func rejectBoth(t *testing.T, dir, msg string) {
+	t.Helper()
+	before := snapshotTree(t, dir)
+	_, err := Compare(dir, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), msg) {
+		t.Fatalf("compare error %v, want %q", err, msg)
+	}
+	if err = Accept(dir, "synthetic", "reason", io.Discard); err == nil || !strings.Contains(err.Error(), msg) {
+		t.Fatalf("accept error %v, want %q", err, msg)
+	}
+	assertUnchanged(t, dir, before)
+}
+
+func TestArchiveIntegrity(t *testing.T) {
+	for _, mode := range []string{"run_status", "manifest", "missing_receipt", "missing_ledger", "conflict", "receipt_status", "receipt_time", "rename", "temporary", "log", "evidence", "extra", "removed", "symlink", "fifo", "ledger_link", "ledger_fifo", "hardlink"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := passedDir(t)
+			ledger := journal(dir)
+			evidence := filepath.Join(dir, "evidence/files/"+script)
+			switch mode {
+			case "run_status":
+				mutateJSON(t, filepath.Join(dir, "run.json"), func(m map[string]any) { m["status"] = "failed" })
+			case "manifest":
+				write(t, filepath.Join(dir, "manifest.json"), "{}")
+			case "missing_receipt":
+				write(t, ledger, "")
+			case "missing_ledger":
+				must(t, os.Remove(ledger))
+			case "conflict":
+				write(t, ledger, read(t, ledger)+strings.Replace(read(t, ledger), "succeeded", "failed", 1))
+			case "receipt_status":
+				mutateJSON(t, ledger, func(m map[string]any) { m["status"] = "failed" })
+			case "receipt_time":
+				mutateJSON(t, ledger, func(m map[string]any) { m["ended_at"] = "other" })
+			case "rename", "temporary":
+				target := dir + "-renamed"
+				if mode == "temporary" {
+					target = filepath.Join(filepath.Dir(dir), ".tmp-"+filepath.Base(dir))
+				}
+				must(t, os.Rename(dir, target))
+				dir = target
+			case "log":
+				write(t, filepath.Join(dir, "logs/probe.tool.stdout"), "changed")
+			case "evidence":
+				write(t, evidence, "edited")
+			case "extra":
+				write(t, filepath.Join(dir, "._scratch", "unexpected"), "x")
+			case "removed":
+				must(t, os.Remove(evidence))
+			case "symlink":
+				must(t, os.Remove(evidence))
+				must(t, os.Symlink("../data/in.csv", evidence))
+			case "fifo":
+				must(t, os.Remove(evidence))
+				fifo(t, evidence)
+			case "ledger_link":
+				must(t, os.Rename(ledger, ledger+".orig"))
+				must(t, os.Symlink(receiptPath+".orig", ledger))
+			case "ledger_fifo":
+				must(t, os.Remove(ledger))
+				fifo(t, ledger)
+			case "hardlink":
+				must(t, os.Link(ledger, ledger+".link"))
+			}
+			rejectBoth(t, dir, "")
+			absent(t, report(dir))
+		})
+	}
+}
+
+func TestReceiptNoiseAndDeterminism(t *testing.T) {
+	dir := passedDir(t)
+	p := journal(dir)
+	write(t, filepath.Join(dir, "._x"), "ignored")
+	line := read(t, p)
+	write(t, p, line+"{bad\n"+line)
+	var log bytes.Buffer
+	c, err := Compare(dir, &log)
+	must(t, err)
+	if !c.Reproduced || !strings.Contains(log.String(), "1") || !strings.Contains(log.String(), "2") {
+		t.Fatal(c, log.String())
+	}
+	write(t, p, line+"{unfinished")
+	before := snapshotTree(t, dir)
+	compareTest(t, dir)
+	assertUnchanged(t, dir, before)
+	must(t, Accept(dir, "tester", "", io.Discard))
+	entries := strings.Split(strings.TrimSpace(read(t, p)), "\n")
+	for _, offset := range []int{1, 3} {
+		if !json.Valid([]byte(entries[len(entries)-offset])) {
+			t.Fatal(entries)
+		}
+	}
+	compareTest(t, dir)
+}
+
+func TestComparisonTamper(t *testing.T) {
+	for _, name := range []string{"reproduced", "gaps", "numeric", "half", "symlink", "fifo", "dangling"} {
+		t.Run(name, func(t *testing.T) {
+			dir := passedDir(t)
+			compareTest(t, dir)
+			p := report(dir)
+			switch name {
+			case "dangling":
+				must(t, os.Remove(p))
+				must(t, os.Symlink("absent-target", p))
+			case "half":
+				s := read(t, p)
+				write(t, p, s[:len(s)/2])
+			case "symlink":
+				must(t, os.Remove(p))
+				must(t, os.Symlink("manifest.json", p))
+			case "fifo":
+				must(t, os.Remove(p))
+				fifo(t, p)
+			default:
+				s := read(t, p)
+				switch name {
+				case "reproduced":
+					s = strings.Replace(s, "\"reproduced\": true", "\"reproduced\": false", 1)
+				case "gaps":
+					s = strings.Replace(s, "\"gaps\": []", "\"gaps\": [\"altered\"]", 1)
+				case "numeric":
+					s = strings.Replace(s, "\"raw\": \"8\"", "\"raw\": \"666\"", 1)
+				}
+				if s == read(t, p) {
+					t.Fatal("mutation missed")
+				}
+				write(t, p, s)
+			}
+			rejectBoth(t, dir, "比較記錄與重算不符，需人工處理")
+			absent(t, adopted(dir))
+		})
+	}
+}
+
+func TestAcceptanceTamper(t *testing.T) {
+	for _, name := range []string{"swap", "run_json_sha256", "manifest_sha256", "comparison_sha256", "reproduced", "gaps", "by", "at", "note", "deleted", "broken", "missing_intent", "conflicting_accepted", "fifo", "symlink"} {
+		t.Run(name, func(t *testing.T) {
+			dir := passedDir(t)
+			compareTest(t, dir)
+			must(t, Accept(dir, "tester", "checked", io.Discard))
+			p := adopted(dir)
+			switch name {
+			case "swap":
+				other := passedDir(t)
+				compareTest(t, other)
+				must(t, Accept(other, "other", "", io.Discard))
+				a, b := read(t, p), read(t, adopted(other))
+				write(t, p, b)
+				write(t, adopted(other), a)
+				rejectBoth(t, other, "採納記錄遺失或不一致，需人工處理")
+			case "deleted":
+				must(t, os.Remove(p))
+			case "broken":
+				write(t, p, "{")
+			case "fifo":
+				must(t, os.Remove(p))
+				fifo(t, p)
+			case "symlink":
+				must(t, os.Remove(p))
+				must(t, os.Symlink("manifest.json", p))
+			case "missing_intent":
+				removeReceipt(t, dir, "accept_intent")
+			case "conflicting_accepted":
+				line := read(t, journal(dir))
+				last := strings.Split(strings.TrimSpace(line), "\n")
+				write(t, journal(dir), line+strings.Replace(last[len(last)-1], sum(read(t, p)), sum("other"), 1)+"\n")
+			default:
+				var m map[string]any
+				must(t, json.Unmarshal([]byte(read(t, p)), &m))
+				old, _ := json.Marshal(m[name])
+				replacement := "\"modified\""
+				if name == "reproduced" {
+					replacement = "false"
+				} else if name == "gaps" {
+					replacement = "[\"changed\"]"
+				}
+				prefix := "\"" + name + "\": "
+				modified := strings.Replace(read(t, p), prefix+string(old), prefix+replacement, 1)
+				if modified == read(t, p) {
+					t.Fatal("mutation missed")
+				}
+				write(t, p, modified)
+			}
+			rejectBoth(t, dir, "採納記錄遺失或不一致，需人工處理")
+		})
+	}
+}
+
+func removeReceipt(t *testing.T, dir, kind string) {
+	p := journal(dir)
+	lines := strings.Split(read(t, p), "\n")
+	found := false
+	for i, line := range lines {
+		var r map[string]string
+		if json.Unmarshal([]byte(line), &r) == nil && r["type"] == kind {
+			lines[i] = ""
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("missing receipt", kind)
+	}
+	write(t, p, strings.Join(lines, "\n"))
+}
+
+func TestAcceptanceRules(t *testing.T) {
+	f := complete(t)
+	f.m.Confirmation = nil
+	dir := f.file(f.run("succeeded"), "")
+	if err := Accept(dir, "tester", "reason", io.Discard); err == nil {
+		t.Fatal("no comparison")
+	}
+	absent(t, report(dir))
+	absent(t, adopted(dir))
+	c := compareTest(t, dir)
+	for _, args := range [][2]string{{" \t", "note"}, {"tester", ""}, {"tester", " \t"}} {
+		before := snapshotTree(t, dir)
+		if err := Accept(dir, args[0], args[1], io.Discard); err == nil {
+			t.Fatal("should reject", args)
+		}
+		assertUnchanged(t, dir, before)
+	}
+	must(t, Accept(dir, "tester", "manual", io.Discard))
+	var a Acceptance
+	must(t, json.Unmarshal([]byte(read(t, adopted(dir))), &a))
+	if a.Reproduced || a.By != "tester" || a.Note != "manual" || !reflect.DeepEqual(a.Gaps, c.Gaps) || a.ComparisonSHA256 != sum(read(t, report(dir))) {
+		t.Fatal(a)
+	}
+	before := snapshotTree(t, dir)
+	compareTest(t, dir)
+	if Accept(dir, "new", "other", io.Discard) == nil {
+		t.Fatal("second accept")
+	}
+	assertUnchanged(t, dir, before)
+}
+
+func TestAcceptanceRecovery(t *testing.T) {
+	for _, mode := range []string{"intent_only", "before_completion", "intent_write_failure", "completion_write_failure"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := passedDir(t)
+			compareTest(t, dir)
+			switch mode {
+			case "intent_only", "before_completion":
+				must(t, Accept(dir, "first", "", io.Discard))
+				removeReceipt(t, dir, "accepted")
+				if mode == "intent_only" {
+					must(t, os.Remove(adopted(dir)))
+				}
+			default:
+				v := reviewer{}
+				v.writeReceipt = func(f *os.File, p []byte) (int, error) {
+					if strings.Contains(string(p), "accept_intent") == (mode == "intent_write_failure") {
+						return 0, errors.New("injected")
+					}
+					return f.Write(p)
+				}
+				if v.accept(dir, "first", "", io.Discard) == nil {
+					t.Fatal("unexpected success")
+				}
+			}
+			if mode == "intent_only" || mode == "intent_write_failure" {
+				absent(t, adopted(dir))
+				must(t, Accept(dir, "second", "", io.Discard))
+			}
+			before := snapshotTree(t, dir)
+			compareTest(t, dir)
+			if Accept(dir, "again", "", io.Discard) == nil {
+				t.Fatal("adopted twice")
+			}
+			assertUnchanged(t, dir, before)
+		})
+	}
+}
+
+func TestConcurrentAccept(t *testing.T) {
+	dir := passedDir(t)
+	compareTest(t, dir)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	done := make(chan error, 2)
+	for _, by := range []string{"first", "second"} {
+		go func() {
+			v := reviewer{}
+			v.writeReceipt = func(file *os.File, line []byte) (int, error) {
+				if strings.Contains(string(line), "accept_intent") {
+					wg.Done()
+					wg.Wait()
+				}
+				return file.Write(line)
+			}
+			done <- v.accept(dir, by, "", io.Discard)
+		}()
+	}
+	e1, e2 := <-done, <-done
+	if (e1 == nil) == (e2 == nil) {
+		t.Fatal(e1, e2)
+	}
+	before := snapshotTree(t, dir)
+	compareTest(t, dir)
+	assertUnchanged(t, dir, before)
+	if strings.Count(read(t, journal(dir)), "\"accepted\"") != 1 {
+		t.Fatal("wrong number of completions")
+	}
+}
+
+func TestPausedCompare(t *testing.T) {
+	dir := passedDir(t)
+	v := reviewer{}
+	var before map[string]fileState
+	v.beforePublish = func() {
+		compareTest(t, dir)
+		must(t, Accept(dir, "other", "", io.Discard))
+		before = snapshotTree(t, dir)
+	}
+	_, err := v.compare(dir, io.Discard)
+	must(t, err)
+	assertUnchanged(t, dir, before)
+}
+
+func TestAcceptanceNoteUnicode(t *testing.T) {
+	dir := passedDir(t)
+	compareTest(t, dir)
+	must(t, Accept(dir, "tester", "A\u2028B\u2029C", io.Discard))
+	compareTest(t, dir)
+}
+
+func TestAcceptanceFieldsWithMatchingIntent(t *testing.T) {
+	for _, name := range []string{"empty_by", "missing_note", "missing_reproduced", "invalid_time", "wrong_run", "wrong_manifest", "wrong_comparison", "wrong_gaps", "wrong_reproduced", "blank_reason"} {
+		t.Run(name, func(t *testing.T) {
+			f := complete(t)
+			f.m.Confirmation = nil
+			dir := f.file(f.run("succeeded"), "")
+			compareTest(t, dir)
+			must(t, Accept(dir, "synthetic", "explanation", io.Discard))
+			p := adopted(dir)
+			oldHash := sum(read(t, p))
+			mutateJSON(t, p, func(m map[string]any) {
+				switch name {
+				case "empty_by":
+					m["by"] = " "
+				case "missing_note":
+					delete(m, "note")
+				case "missing_reproduced":
+					delete(m, "reproduced")
+				case "invalid_time":
+					m["at"] = ""
+				case "wrong_run":
+					m["run_json_sha256"] = sum("old")
+				case "wrong_manifest":
+					m["manifest_sha256"] = sum("old")
+				case "wrong_comparison":
+					m["comparison_sha256"] = sum("old")
+				case "wrong_gaps":
+					m["gaps"] = []string{"other"}
+				case "wrong_reproduced":
+					m["reproduced"] = true
+				case "blank_reason":
+					m["note"] = "\t"
+				}
+			})
+			ledger := journal(dir)
+			write(t, ledger, strings.ReplaceAll(read(t, ledger), oldHash, sum(read(t, p))))
+			rejectBoth(t, dir, "採納記錄遺失或不一致，需人工處理")
+		})
+	}
+}
+
+func TestIntegrityAfterCompare(t *testing.T) {
+	for _, mode := range []string{"status", "ended_at", "rename", "distinct_completion"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := passedDir(t)
+			compareTest(t, dir)
+			p := journal(dir)
+			switch mode {
+			case "status", "ended_at":
+				mutateJSON(t, p, func(m map[string]any) { m[mode] = "changed" })
+			case "rename":
+				must(t, os.Rename(dir, dir+"-moved"))
+				dir += "-moved"
+			case "distinct_completion":
+				must(t, Accept(dir, "reviewer", "", io.Discard))
+				lines := strings.Split(strings.TrimSpace(read(t, p)), "\n")
+				last := lines[len(lines)-1]
+				write(t, p, read(t, p)+strings.TrimSuffix(last, "}")+",\"additional\":true}\n")
+			}
+			rejectBoth(t, dir, "")
+		})
+	}
+}

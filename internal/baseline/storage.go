@@ -69,6 +69,22 @@ func sourcePath(root *os.Root, name string) (string, error) {
 		}
 		pending = append(strings.Split(target, "/"), pending...)
 	}
+	// Let the kernel traverse the original link, including search checks
+	// on components that disappeared when resolving "." or "..". Only
+	// metadata is inspected here. Content is still opened via openRegular.
+	if links > 0 {
+		actual, err := os.Stat(filepath.Join(root.Name(), name))
+		if err != nil {
+			return "", err
+		}
+		resolved, err := root.Lstat(dir)
+		if err != nil {
+			return "", err
+		}
+		if !os.SameFile(actual, resolved) {
+			return "", fmt.Errorf("%s: source link target changed", name)
+		}
+	}
 	return dir, nil
 }
 

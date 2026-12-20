@@ -12,8 +12,11 @@ import (
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, out, stderr io.Writer) int {
+	if len(args) >= 2 && args[0] == "baseline" && (args[1] == "compare" || args[1] == "accept") {
+		return review(args[1:], out, stderr)
+	}
 	if len(args) < 2 || args[0] != "baseline" || args[1] != "run" && args[1] != "digest" {
-		fmt.Fprintln(stderr, "usage: ariadne baseline {run|digest} -manifest <path> [-runs <dir>]")
+		fmt.Fprintln(stderr, "usage: ariadne baseline {run|digest|compare|accept} ...")
 		return 2
 	}
 	flags := flag.NewFlagSet(args[1], flag.ContinueOnError)
@@ -44,4 +47,45 @@ func run(args []string, out, stderr io.Writer) int {
 	}
 	fmt.Fprintln(out, line)
 	return code
+}
+
+func review(args []string, out, stderr io.Writer) int {
+	if len(args) < 2 || args[1] == "" {
+		fmt.Fprintln(stderr, "請指定運行目錄")
+		return 2
+	}
+	dir := args[1]
+	if args[0] == "compare" {
+		if len(args) != 2 {
+			fmt.Fprintln(stderr, "usage: ariadne baseline compare <run-dir>")
+			return 2
+		}
+		c, err := baseline.Compare(dir, stderr)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		fmt.Fprintf(out, "runs %s\nnumeric %s\nprovenance %s\nmembership %s\nreproduced %t\n", c.Runs, c.Numeric, c.Provenance, c.Membership, c.Reproduced)
+		for _, gap := range c.Gaps {
+			fmt.Fprintln(out, gap)
+		}
+		return 0
+	}
+	flags := flag.NewFlagSet("accept", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	by := flags.String("by", "", "採納人")
+	note := flags.String("note", "", "採納說明")
+	if err := flags.Parse(args[2:]); err != nil {
+		return 2
+	}
+	if flags.NArg() != 0 {
+		flags.Usage()
+		return 2
+	}
+	if err := baseline.Accept(dir, *by, *note, stderr); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	fmt.Fprintln(out, "accepted", dir)
+	return 0
 }

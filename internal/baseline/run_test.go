@@ -521,6 +521,48 @@ func TestReceiptReadback(t *testing.T) {
 }
 
 func TestSourceAndManifestLinks(t *testing.T) {
+	for _, mode := range []string{"denied", "restored", "revoked"} {
+		t.Run(mode, func(t *testing.T) {
+			f := setup(t)
+			const alias = "data/alias"
+			blocked := f.src("data/blocked")
+			must(t, os.Mkdir(blocked, 0600))
+			t.Cleanup(func() { os.Chmod(blocked, 0700) })
+			must(t, os.Symlink("blocked/../in.csv", f.src(alias)))
+			if _, err := os.ReadFile(f.src(alias)); !errors.Is(err, syscall.EACCES) {
+				t.Fatalf("expected kernel to deny search, got %v", err)
+			}
+			f.m.Files[1].Path = alias
+			marker := filepath.Join(f.external, "started")
+			f.m.EnvProbes[0].Argv = []string{"/bin/sh", "-c", "touch \"$1\"", "sh", marker}
+			if mode != "revoked" {
+				r := f.refuse("source_unreadable")
+				if !slices.Contains(r.Refusal.Paths, alias) {
+					t.Fatal(r.Refusal)
+				}
+				absent(t, marker)
+				if mode == "denied" {
+					return
+				}
+			}
+			must(t, os.Chmod(blocked, 0700))
+			if mode == "revoked" {
+				f.adapter("chmod 600 \"$1\"")
+				f.m.Steps[1].Pipeline[0] = append(f.m.Steps[1].Pipeline[0], "sh", blocked)
+			}
+			r := f.run("succeeded")
+			if read(t, f.file(r, "evidence/files/"+alias)) != read(t, f.src(input)) {
+				t.Fatal("wrong snapshot")
+			}
+			if mode == "revoked" {
+				if len(r.OriginalsUnchanged) != 1 || r.OriginalsUnchanged[0].Path != alias || r.OriginalsUnchanged[0].Error == "" {
+					t.Fatal(r.OriginalsUnchanged)
+				}
+			} else if len(r.OriginalsUnchanged) != 0 {
+				t.Fatal(r.OriginalsUnchanged)
+			}
+		})
+	}
 	t.Run("recheck", func(t *testing.T) {
 		f := setup(t)
 		const alias = "data/alias"

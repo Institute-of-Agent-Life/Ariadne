@@ -1,0 +1,252 @@
+package baseline
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+)
+
+const (
+	comparisonFile = "comparison.json"
+	acceptanceFile = "acceptance.json"
+)
+
+var (
+	errComparison = errors.New("比較記錄與重算不符，需人工處理")
+	errAcceptance = errors.New("採納記錄遺失或不一致，需人工處理")
+)
+
+type acceptanceReceipt struct {
+	Type             string `json:"type"`
+	RunID            string `json:"run_id"`
+	AcceptanceSHA256 string `json:"acceptance_sha256"`
+}
+
+type receipts struct {
+	run      runReceipt
+	intents  map[string]bool
+	accepted string
+}
+
+func readReceipts(f *os.File, id string, diagnostics io.Writer) (receipts, error) {
+	result := receipts{intents: map[string]bool{}}
+	blank, bad := 0, 0
+	defer func() {
+		if blank+bad > 0 && diagnostics != nil {
+			fmt.Fprintf(diagnostics, "回執略過 %d 行空行、%d 行無法解析的記錄。\n", blank, bad)
+		}
+	}()
+	reader := bufio.NewReader(f)
+	var first, completion []byte
+	for {
+		line, err := reader.ReadBytes('\n')
+		if err != nil && err != io.EOF {
+			return result, err
+		}
+		if len(line) == 0 {
+			break
+		}
+		line = bytes.TrimSuffix(line, []byte{'\n'})
+		if len(bytes.TrimSpace(line)) == 0 {
+			blank++
+			continue
+		}
+		var entry struct {
+			runReceipt
+			AcceptanceSHA256 string `json:"acceptance_sha256"`
+		}
+		if json.Unmarshal(line, &entry) != nil || entry.RunID == "" || entry.Type == "" {
+			bad++
+			continue
+		}
+		if entry.RunID != id {
+			continue
+		}
+		switch entry.Type {
+		case "run":
+			if first != nil && !bytes.Equal(first, line) {
+				return result, errors.New("同一運行有互相矛盾的回執")
+			}
+			first = line
+			result.run = entry.runReceipt
+		case "accept_intent":
+			result.intents[entry.AcceptanceSHA256] = true
+		case "accepted":
+			if !hashPattern.MatchString(entry.AcceptanceSHA256) || completion != nil && !bytes.Equal(completion, line) {
+				return result, errAcceptance
+			}
+			completion = line
+			result.accepted = entry.AcceptanceSHA256
+		}
+	}
+	if first == nil {
+		return result, errors.New("找不到運行回執")
+	}
+	return result, nil
+}
+
+// All comparisons, including the one performed by accept, use this same
+// anchored view. No source path from Record.Root is opened.
+type archive struct {
+	parent, root *os.Root
+	ledgerInfo   os.FileInfo
+	receipts     receipts
+	record       Record
+	runHash      string
+	inventory    map[string]string
+}
+
+func readRegular(root *os.Root, name string) ([]byte, error) {
+	f, _, err := openRegular(root, name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(f)
+}
+
+func (a *archive) close() {
+	if a.root != nil {
+		a.root.Close()
+	}
+	a.parent.Close()
+}
+
+func openArchive(dir string, diagnostics io.Writer) (*archive, error) {
+	base, id := filepath.Split(strings.TrimRight(dir, "/"))
+	if id == "" || id == "." || id == ".." || strings.HasPrefix(id, ".tmp-") {
+		return nil, errors.New("無效或尚未發布的運行目錄")
+	}
+	if base == "" {
+		base = "."
+	}
+	parent, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, err
+	}
+	a := &archive{parent: parent}
+	if err = a.verify(id, diagnostics); err != nil {
+		a.close()
+		return nil, err
+	}
+	return a, nil
+}
+
+func (a *archive) verify(id string, diagnostics io.Writer) error {
+	var err error
+	a.root, err = a.parent.OpenRoot(id)
+	if err != nil {
+		return err
+	}
+	if err = checkDirectory(a.parent, id, a.root); err != nil {
+		return err
+	}
+	body, err := readRegular(a.root, "run.json")
+	if err != nil {
+		return err
+	}
+	r := &a.record
+	if err = json.Unmarshal(body, r); err != nil {
+		return err
+	}
+	if r.Schema != "ariadne.run/v1" || r.RunID != id {
+		return errors.New("運行目錄名稱或記錄格式不符")
+	}
+	a.runHash = hashBytes(body)
+	ledger, err := openLedger(a.parent, false)
+	if err != nil {
+		return err
+	}
+	defer ledger.Close()
+	a.ledgerInfo, err = ledger.Stat()
+	if err != nil {
+		return err
+	}
+	a.receipts, err = readReceipts(ledger, id, diagnostics)
+	if err != nil {
+		return err
+	}
+	expected := runReceipt{"run", id, a.runHash, r.ManifestSHA256, r.Status, r.EndedAt}
+	if a.receipts.run != expected {
+		return errors.New("運行記錄與回執不符")
+	}
+
+	a.inventory = make(map[string]string, len(r.Inventory))
+	for _, entry := range r.Inventory {
+		p := entry.Path
+		if _, exists := a.inventory[p]; exists || p == "run.json" || p == comparisonFile || p == acceptanceFile || !hashPattern.MatchString(entry.SHA256) {
+			return fmt.Errorf("無效的清冊項目 %q", p)
+		}
+		snap, _, err := transfer(a.root, p, nil, "")
+		if err != nil {
+			return fmt.Errorf("無法核對 %s: %w", p, err)
+		}
+		if snap.SHA256 != entry.SHA256 {
+			return fmt.Errorf("清冊雜湊不符 %s", p)
+		}
+		a.inventory[p] = snap.SHA256
+	}
+	if digest := a.inventory["manifest.json"]; digest == "" || digest != r.ManifestSHA256 {
+		return errors.New("清單雜湊不符")
+	}
+	walkFiles(a.root, func(p string, walkErr error) {
+		if err != nil {
+			return
+		}
+		if walkErr != nil {
+			err = walkErr
+			return
+		}
+		if p != "run.json" && p != comparisonFile && p != acceptanceFile && !metadata(path.Base(p)) && a.inventory[p] == "" {
+			err = fmt.Errorf("清冊以外的檔案 %s", p)
+		}
+	})
+	return err
+}
+
+// A file already reported lost by run is different from an inventory
+// entry removed after publication. verify has rejected the latter.
+func (a *archive) lost(p string) bool {
+	if a.inventory[p] == "" {
+		for _, ch := range a.record.EvidenceChanged {
+			if ch.Path == p {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Recheck the bytes actually used for extraction, even if inventory was
+// already verified. Large registered inputs need only the streaming check.
+func (a *archive) evidence(p string) ([]byte, error) {
+	digest, ok := a.inventory[p]
+	if !ok {
+		return nil, fmt.Errorf("清冊未登記 %s", p)
+	}
+	b, err := readRegular(a.root, p)
+	if err != nil {
+		return nil, err
+	}
+	if hashBytes(b) != digest {
+		return nil, fmt.Errorf("核驗期間檔案已變動 %s", p)
+	}
+	return b, nil
+}
+
+func (a *archive) optional(name string) ([]byte, bool, error) {
+	if _, err := a.root.Lstat(name); errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	} else if err != nil {
+		return nil, false, err
+	}
+	b, err := readRegular(a.root, name)
+	return b, true, err
+}
