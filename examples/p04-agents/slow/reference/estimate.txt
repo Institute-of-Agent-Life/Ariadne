@@ -1,0 +1,4 @@
+N= 2
+term estimate se
+mean 2 1
+END MODEL

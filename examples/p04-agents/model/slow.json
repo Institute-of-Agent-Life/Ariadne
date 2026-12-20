@@ -1,0 +1,31 @@
+{
+  "synthetic": true,
+  "turns": [
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "propose",
+          "preview",
+          "request_run",
+          "contrast",
+          "note"
+        ],
+        "contains": "延迟"
+      },
+      "response": {
+        "text": "延迟后的合成回复。",
+        "tool_calls": [],
+        "usage": {
+          "input_tokens": 101,
+          "output_tokens": 21
+        },
+        "request_id": "synthetic-slow-1"
+      },
+      "fault": {
+        "slow_ms": 1500
+      }
+    }
+  ]
+}

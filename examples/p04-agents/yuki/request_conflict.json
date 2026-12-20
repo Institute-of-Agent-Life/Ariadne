@@ -1,0 +1,80 @@
+{
+  "synthetic": true,
+  "origin": "https://one.invalid",
+  "entry": "synthetic-entry",
+  "payload_hash": "4bae790f0ab1785394bf9a4eb03cce2425736962101445e8d42c4d01f4788c7a",
+  "cancel_requested": false,
+  "exchanges": [
+    {
+      "method": "GET",
+      "path": "/client/v1/me",
+      "status": 200,
+      "response": {
+        "person_id": "person-1",
+        "request_person_id": "requester-1",
+        "binding_id": "synthetic-entry",
+        "conversation_id": "chat-1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/client/v1/messages",
+      "request": {
+        "request_id": "03108ce8-209c-5625-a898-d6b2cf545955",
+        "agent_target": {
+          "device_id": "device-1",
+          "instance_id": "instance-1",
+          "input_version": "v1"
+        },
+        "text": "合成核对 request_conflict",
+        "attachments": []
+      },
+      "status": 200,
+      "response": {
+        "event_id": "event-1",
+        "conversation_id": "chat-1",
+        "replay": false
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/client/v1/messages",
+      "request": {
+        "request_id": "03108ce8-209c-5625-a898-d6b2cf545955",
+        "agent_target": {
+          "device_id": "device-1",
+          "instance_id": "instance-1",
+          "input_version": "v1"
+        },
+        "text": "改过的合成请求",
+        "attachments": []
+      },
+      "status": 409,
+      "response": {
+        "error": "request_conflict"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/client/v1/requests/03108ce8-209c-5625-a898-d6b2cf545955",
+      "status": 200,
+      "response": {
+        "operation": "message",
+        "target": null,
+        "payload_hash": "4bae790f0ab1785394bf9a4eb03cce2425736962101445e8d42c4d01f4788c7a",
+        "agent_target": {
+          "device_id": "device-1",
+          "instance_id": "instance-1",
+          "input_version": "v1"
+        },
+        "turn": {
+          "state": "ended",
+          "outcome": "reply"
+        },
+        "works": [],
+        "input_disposition": "open",
+        "adopted_work": null
+      }
+    }
+  ]
+}

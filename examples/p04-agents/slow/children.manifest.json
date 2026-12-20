@@ -1,0 +1,144 @@
+{
+  "schema": "ariadne.baseline/v1",
+  "study": "合成双段管线 children",
+  "synthetic": true,
+  "confirmation": {
+    "by": "synthetic-fixture",
+    "digest": "dc49ec21c7af46b7b481f5f731f7b0af00673483a0b76a8a778b29a8f162d5ea"
+  },
+  "target": {
+    "term": "mean",
+    "label": "合成均值"
+  },
+  "spec": {
+    "sample": "两个合成单位",
+    "model": "样本均值及其标准误",
+    "parameters": "children"
+  },
+  "files": [
+    {
+      "path": "slow.py",
+      "role": "script",
+      "sha256": "037916a121c7d3af540ff88ffb7ace816ba88b75745d5b81f2acf49355cd797e"
+    },
+    {
+      "path": "data.csv",
+      "role": "input",
+      "sha256": "14d58a1493e70d99f574bc388c19dc7874504cd7e9f0a7c2a78a63a0a43f6e41",
+      "rows": {
+        "format": "csv"
+      }
+    }
+  ],
+  "env_probes": [
+    {
+      "name": "python",
+      "argv": [
+        "/usr/bin/python3",
+        "-V"
+      ],
+      "timeout_seconds": 10
+    }
+  ],
+  "steps": [
+    {
+      "name": "estimate",
+      "role": "original",
+      "workdir": ".",
+      "pipeline": [
+        [
+          "/usr/bin/python3",
+          "slow.py",
+          "first",
+          "children"
+        ],
+        [
+          "/usr/bin/python3",
+          "slow.py",
+          "second",
+          "children"
+        ]
+      ],
+      "stdout": "out/estimate.txt",
+      "outputs": [
+        "out/sample.csv"
+      ],
+      "timeout_seconds": 600
+    }
+  ],
+  "extract": {
+    "block": {
+      "file": "out/estimate.txt",
+      "start": "^N= ",
+      "start_occurrence": 1,
+      "end": "^END MODEL$",
+      "require": [
+        "^term estimate se$",
+        "^mean\\s"
+      ]
+    },
+    "estimate": {
+      "occurrence": 1,
+      "term_field": 1,
+      "estimate_field": 2,
+      "se_field": 3
+    },
+    "n": {
+      "line": "^N= ",
+      "occurrence": 1,
+      "field": 2
+    },
+    "fit": [],
+    "sample": {
+      "file": "out/sample.csv",
+      "key_cols": [
+        "unit"
+      ]
+    }
+  },
+  "tolerance": {
+    "estimate_abs": "1e-9",
+    "se_abs": "1e-9",
+    "block_abs": "1e-9"
+  },
+  "reference": {
+    "kind": "output",
+    "files": {
+      "out/estimate.txt": "reference/estimate.txt"
+    },
+    "sample_file": "reference/sample.csv",
+    "spec": {
+      "sample": "两个合成单位",
+      "model": "样本均值及其标准误",
+      "parameters": "children"
+    },
+    "commands": {
+      "estimate": {
+        "workdir": ".",
+        "pipeline": [
+          [
+            "/usr/bin/python3",
+            "slow.py",
+            "first",
+            "children"
+          ],
+          [
+            "/usr/bin/python3",
+            "slow.py",
+            "second",
+            "children"
+          ]
+        ]
+      }
+    },
+    "file_sha256": {
+      "slow.py": "037916a121c7d3af540ff88ffb7ace816ba88b75745d5b81f2acf49355cd797e",
+      "data.csv": "14d58a1493e70d99f574bc388c19dc7874504cd7e9f0a7c2a78a63a0a43f6e41"
+    },
+    "env": {
+      "python": "Python 3.9.6"
+    },
+    "values": null,
+    "image": null
+  }
+}

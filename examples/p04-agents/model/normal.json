@@ -1,0 +1,251 @@
+{
+  "synthetic": true,
+  "turns": [
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "propose",
+          "preview",
+          "request_run",
+          "contrast",
+          "note"
+        ],
+        "contains": "08-2025-05"
+      },
+      "response": {
+        "text": "读取基准。",
+        "tool_calls": [
+          {
+            "id": "call-normal-1",
+            "name": "describe_run",
+            "arguments": {
+              "run": "$base"
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 101,
+          "output_tokens": 21
+        },
+        "request_id": "synthetic-normal-1"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "propose",
+          "preview",
+          "request_run",
+          "contrast",
+          "note"
+        ],
+        "contains": "text"
+      },
+      "response": {
+        "text": "核对目标产品月。",
+        "tool_calls": [
+          {
+            "id": "call-normal-2",
+            "name": "describe_unit",
+            "arguments": {
+              "unit": "08-2025-05"
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 102,
+          "output_tokens": 22
+        },
+        "request_id": "synthetic-normal-2"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "propose",
+          "preview",
+          "request_run",
+          "contrast",
+          "note"
+        ],
+        "contains": "08-2025-05"
+      },
+      "response": {
+        "text": "仅恢复该产品月。",
+        "tool_calls": [
+          {
+            "id": "call-normal-3",
+            "name": "propose",
+            "arguments": {
+              "scope": "group",
+              "restore": [
+                "08-2025-05"
+              ],
+              "as": "group"
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 103,
+          "output_tokens": 23
+        },
+        "request_id": "synthetic-normal-3"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "propose",
+          "preview",
+          "request_run",
+          "contrast",
+          "note"
+        ],
+        "contains": "proposal"
+      },
+      "response": {
+        "text": "先预览。",
+        "tool_calls": [
+          {
+            "id": "call-normal-4",
+            "name": "preview",
+            "arguments": {
+              "proposal": "$group"
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 104,
+          "output_tokens": 24
+        },
+        "request_id": "synthetic-normal-4"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "propose",
+          "preview",
+          "request_run",
+          "contrast",
+          "note"
+        ],
+        "contains": "preview"
+      },
+      "response": {
+        "text": "请求本组试跑，等待研究者授权。",
+        "tool_calls": [
+          {
+            "id": "call-normal-5",
+            "name": "request_run",
+            "arguments": {
+              "proposal": "$group"
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 105,
+          "output_tokens": 25
+        },
+        "request_id": "synthetic-normal-5"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "propose",
+          "preview",
+          "request_run",
+          "contrast",
+          "note"
+        ],
+        "contains": "run"
+      },
+      "response": {
+        "text": "与基准比较。",
+        "tool_calls": [
+          {
+            "id": "call-normal-6",
+            "name": "contrast",
+            "arguments": {
+              "against": "$group_run"
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 106,
+          "output_tokens": 26
+        },
+        "request_id": "synthetic-normal-6"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "propose",
+          "preview",
+          "request_run",
+          "contrast",
+          "note"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "另提全样本逐条计数。",
+        "tool_calls": [
+          {
+            "id": "call-normal-7",
+            "name": "propose",
+            "arguments": {
+              "scope": "batch",
+              "dedupe": "all",
+              "as": "global"
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 107,
+          "output_tokens": 27
+        },
+        "request_id": "synthetic-normal-7"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "propose",
+          "preview",
+          "request_run",
+          "contrast",
+          "note"
+        ],
+        "contains": "proposal"
+      },
+      "response": {
+        "text": "全样本提案留待研究者决定。",
+        "tool_calls": [],
+        "usage": {
+          "input_tokens": 108,
+          "output_tokens": 28
+        },
+        "request_id": "synthetic-normal-8"
+      }
+    }
+  ]
+}

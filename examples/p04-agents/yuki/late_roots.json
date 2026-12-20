@@ -1,0 +1,131 @@
+{
+  "synthetic": true,
+  "origin": "https://one.invalid",
+  "entry": "synthetic-entry",
+  "payload_hash": "dc32e7202741617a85a7fe617815e3582794a56484e27a1f503e3d55b44dbc82",
+  "cancel_requested": false,
+  "exchanges": [
+    {
+      "method": "GET",
+      "path": "/client/v1/me",
+      "status": 200,
+      "response": {
+        "person_id": "person-1",
+        "request_person_id": "requester-1",
+        "binding_id": "synthetic-entry",
+        "conversation_id": "chat-1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/client/v1/messages",
+      "request": {
+        "request_id": "36ad4299-f0d8-5a05-8aee-6d7b8d933772",
+        "agent_target": {
+          "device_id": "device-1",
+          "instance_id": "instance-1",
+          "input_version": "v1"
+        },
+        "text": "合成核对 late_roots",
+        "attachments": []
+      },
+      "status": 200,
+      "response": {
+        "event_id": "event-1",
+        "conversation_id": "chat-1",
+        "replay": false
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/client/v1/requests/36ad4299-f0d8-5a05-8aee-6d7b8d933772",
+      "status": 200,
+      "response": {
+        "operation": "message",
+        "target": null,
+        "payload_hash": "dc32e7202741617a85a7fe617815e3582794a56484e27a1f503e3d55b44dbc82",
+        "agent_target": {
+          "device_id": "device-1",
+          "instance_id": "instance-1",
+          "input_version": "v1"
+        },
+        "turn": {
+          "state": "running",
+          "outcome": null
+        },
+        "works": [],
+        "input_disposition": "sending",
+        "adopted_work": null
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/client/v1/requests/36ad4299-f0d8-5a05-8aee-6d7b8d933772",
+      "status": 200,
+      "response": {
+        "operation": "message",
+        "target": null,
+        "payload_hash": "dc32e7202741617a85a7fe617815e3582794a56484e27a1f503e3d55b44dbc82",
+        "agent_target": {
+          "device_id": "device-1",
+          "instance_id": "instance-1",
+          "input_version": "v1"
+        },
+        "turn": {
+          "state": "running",
+          "outcome": null
+        },
+        "works": [
+          {
+            "work_id": "w1",
+            "state": "running",
+            "revision": 1,
+            "reason": null,
+            "active": true
+          }
+        ],
+        "input_disposition": "sending",
+        "adopted_work": null
+      },
+      "delay_ms": 100
+    },
+    {
+      "method": "GET",
+      "path": "/client/v1/requests/36ad4299-f0d8-5a05-8aee-6d7b8d933772",
+      "status": 200,
+      "response": {
+        "operation": "message",
+        "target": null,
+        "payload_hash": "dc32e7202741617a85a7fe617815e3582794a56484e27a1f503e3d55b44dbc82",
+        "agent_target": {
+          "device_id": "device-1",
+          "instance_id": "instance-1",
+          "input_version": "v1"
+        },
+        "turn": {
+          "state": "ended",
+          "outcome": "reply"
+        },
+        "works": [
+          {
+            "work_id": "w1",
+            "state": "running",
+            "revision": 1,
+            "reason": null,
+            "active": true
+          },
+          {
+            "work_id": "w2",
+            "state": "running",
+            "revision": 1,
+            "reason": null,
+            "active": true
+          }
+        ],
+        "input_disposition": "open",
+        "adopted_work": null
+      },
+      "delay_ms": 200
+    }
+  ]
+}

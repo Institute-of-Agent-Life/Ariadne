@@ -1,0 +1,101 @@
+{
+  "synthetic": true,
+  "origin": "https://one.invalid",
+  "entry": "synthetic-entry",
+  "payload_hash": "e5047e5a833aa60faec9e074d40ae09677aaab88f8a88ea890de9172f89dab92",
+  "cancel_requested": false,
+  "exchanges": [
+    {
+      "method": "GET",
+      "path": "/client/v1/me",
+      "status": 200,
+      "response": {
+        "person_id": "person-1",
+        "request_person_id": "requester-1",
+        "binding_id": "synthetic-entry",
+        "conversation_id": "chat-1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/client/v1/messages",
+      "request": {
+        "request_id": "d729e70d-a20a-5940-9961-08aba75ba759",
+        "agent_target": {
+          "device_id": "device-1",
+          "instance_id": "instance-1",
+          "input_version": "v1"
+        },
+        "text": "合成核对 late_event",
+        "attachments": []
+      },
+      "status": 200,
+      "response": {
+        "event_id": "event-1",
+        "conversation_id": "chat-1",
+        "replay": false
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/client/v1/requests/d729e70d-a20a-5940-9961-08aba75ba759",
+      "status": 200,
+      "response": {
+        "operation": "message",
+        "target": null,
+        "payload_hash": "e5047e5a833aa60faec9e074d40ae09677aaab88f8a88ea890de9172f89dab92",
+        "agent_target": {
+          "device_id": "device-1",
+          "instance_id": "instance-1",
+          "input_version": "v1"
+        },
+        "turn": {
+          "state": "ended",
+          "outcome": "reply"
+        },
+        "works": [
+          {
+            "work_id": "w1",
+            "state": "running",
+            "revision": 1,
+            "reason": null,
+            "active": true
+          }
+        ],
+        "input_disposition": "open",
+        "adopted_work": null
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/client/v1/conversations/chat-1/events",
+      "status": 200,
+      "response": {
+        "events": [
+          {
+            "work_id": "w1",
+            "state": "running",
+            "revision": 1,
+            "reason": null,
+            "active": true
+          },
+          {
+            "work_id": "w1",
+            "state": "running",
+            "revision": 1,
+            "reason": null,
+            "active": true
+          },
+          {
+            "work_id": "unrelated",
+            "state": "running",
+            "revision": 1,
+            "reason": null,
+            "active": true
+          }
+        ]
+      },
+      "delay_ms": 300
+    }
+  ]
+}

@@ -1,0 +1,82 @@
+{
+  "synthetic": true,
+  "origin": "https://one.invalid",
+  "entry": "synthetic-entry",
+  "payload_hash": "94842e5955e867033234c01b3b9ff5cda736028b367c791af95f4b2fe4c425f6",
+  "cancel_requested": false,
+  "exchanges": [
+    {
+      "method": "GET",
+      "path": "/client/v1/me",
+      "status": 200,
+      "response": {
+        "person_id": "person-1",
+        "request_person_id": "requester-1",
+        "binding_id": "synthetic-entry",
+        "conversation_id": "chat-1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/client/v1/messages",
+      "request": {
+        "request_id": "4121da84-956b-5c2e-a9d0-05ef41d1a9d4",
+        "agent_target": {
+          "device_id": "device-1",
+          "instance_id": "instance-1",
+          "input_version": "v1"
+        },
+        "text": "合成核对 disconnect",
+        "attachments": []
+      },
+      "status": null,
+      "response": null,
+      "disconnect_after_send": true
+    },
+    {
+      "method": "GET",
+      "path": "/client/v1/requests/4121da84-956b-5c2e-a9d0-05ef41d1a9d4",
+      "status": 200,
+      "response": {
+        "operation": "message",
+        "target": null,
+        "payload_hash": "94842e5955e867033234c01b3b9ff5cda736028b367c791af95f4b2fe4c425f6",
+        "agent_target": {
+          "device_id": "device-1",
+          "instance_id": "instance-1",
+          "input_version": "v1"
+        },
+        "turn": {
+          "state": "unknown",
+          "outcome": null
+        },
+        "works": [],
+        "input_disposition": "sending",
+        "adopted_work": null
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/client/v1/requests/4121da84-956b-5c2e-a9d0-05ef41d1a9d4",
+      "status": 200,
+      "response": {
+        "operation": "message",
+        "target": null,
+        "payload_hash": "94842e5955e867033234c01b3b9ff5cda736028b367c791af95f4b2fe4c425f6",
+        "agent_target": {
+          "device_id": "device-1",
+          "instance_id": "instance-1",
+          "input_version": "v1"
+        },
+        "turn": {
+          "state": "ended",
+          "outcome": "reply"
+        },
+        "works": [],
+        "input_disposition": "open",
+        "adopted_work": null
+      },
+      "delay_ms": 100
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "synthetic": true,
+  "origin": "https://one.invalid",
+  "entry": "synthetic-entry",
+  "payload_hash": "836ed11f5243acfb3d09fbf6ce24221abd8602deade4989715e47df643eab9aa",
+  "cancel_requested": true,
+  "exchanges": [
+    {
+      "method": "GET",
+      "path": "/client/v1/me",
+      "status": 200,
+      "response": {
+        "person_id": "person-1",
+        "request_person_id": "requester-1",
+        "binding_id": "synthetic-entry",
+        "conversation_id": "chat-1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/client/v1/works/existing/inputs",
+      "request": {
+        "request_id": "8700c335-f191-5dc4-bd21-c99135d38450",
+        "agent_target": {
+          "device_id": "device-1",
+          "instance_id": "instance-1",
+          "input_version": "v1"
+        },
+        "text": "合成核对 adopted_cancel",
+        "attachments": []
+      },
+      "status": 200,
+      "response": {
+        "event_id": "event-1",
+        "conversation_id": "chat-1",
+        "replay": false
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/client/v1/requests/8700c335-f191-5dc4-bd21-c99135d38450",
+      "status": 200,
+      "response": {
+        "operation": "work_input",
+        "target": "existing",
+        "payload_hash": "836ed11f5243acfb3d09fbf6ce24221abd8602deade4989715e47df643eab9aa",
+        "agent_target": {
+          "device_id": "device-1",
+          "instance_id": "instance-1",
+          "input_version": "v1"
+        },
+        "turn": {
+          "state": "ended",
+          "outcome": "reply"
+        },
+        "works": [],
+        "input_disposition": "open",
+        "adopted_work": {
+          "work_id": "existing",
+          "state": "running",
+          "revision": 1,
+          "reason": null,
+          "active": true
+        }
+      }
+    }
+  ]
+}

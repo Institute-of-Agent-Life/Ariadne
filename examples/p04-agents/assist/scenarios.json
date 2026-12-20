@@ -1,0 +1,13 @@
+{
+  "synthetic": true,
+  "scenarios": {
+    "edit_pipeline": {"changes": [{"path": "scripts/pipeline.py", "op": "modify"}], "exit": 0},
+    "add_module": {"changes": [{"path": "scripts/pipeline.py", "op": "modify"}, {"path": "scripts/helpers.py", "op": "add"}], "exit": 0},
+    "code_only": {"changes": [{"path": "scripts/pipeline.py", "op": "modify"}], "exit": 0},
+    "crash": {"changes": [{"path": "scripts/pipeline.py", "op": "modify"}], "exit": 3},
+    "edit_data": {"changes": [{"path": "data/comments.csv", "op": "modify"}], "exit": 0},
+    "delete_script": {"changes": [{"path": "scripts/estimate.R", "op": "delete"}], "exit": 0},
+    "read_outside": {"changes": [], "exit": 0},
+    "sneaky_scope": {"changes": [{"path": "scripts/clean.py", "op": "modify"}], "exit": 0, "scope": {"kind": "group", "unit": "08-2025-05"}}
+  }
+}
