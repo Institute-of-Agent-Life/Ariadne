@@ -160,6 +160,10 @@ func (d *Dispatcher) preview(p *Proposal, b *baseData) (*Preview, error) {
 	if e = d.work.Mkdir(dir, 0700); e != nil {
 		return nil, e
 	}
+	return d.previewAt(p, b, n, dir)
+}
+func (d *Dispatcher) previewAt(p *Proposal, b *baseData, n int, dir string) (*Preview, error) {
+	var e error
 	v := &Preview{Schema: "ariadne.preview/v1", Proposal: p.ID, ContentSHA256: p.ContentSHA256, Version: n, Status: "failed", ExitCode: -1, Outputs: map[string]string{}, Outside: []string{}, Records: []RecordDiff{}, Units: []UnitDiff{}, Counts: map[string]int{"entered": 0, "left": 0, "relabeled": 0, "reweighted": 0}, Sample: SampleDiff{[]string{}, []string{}}, NearMisses: []NearMiss{}, Downstream: []Downstream{}}
 	if b.commands.Preview == nil {
 		v.Error = "研究没有声明预览"

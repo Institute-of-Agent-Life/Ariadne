@@ -59,32 +59,35 @@ func (b *baseData) expected() []string {
 }
 func (d *Dispatcher) CreateSweep(base, lever, each string) (*Sweep, error) {
 	return locked(d, func() (*Sweep, error) {
-		b, e := d.base(base)
+		return d.createSweep("sweep-"+token(), base, lever, each)
+	})
+}
+func (d *Dispatcher) createSweep(id, base, lever, each string) (*Sweep, error) {
+	b, e := d.base(base)
+	if e != nil {
+		return nil, e
+	}
+	if lever != "restore" || each != "unit" || b.levers[lever].Domain != "unit" {
+		return nil, ErrScope
+	}
+	s := &Sweep{Schema: "ariadne.sweep/v1", ID: id, Base: b.Base, Lever: lever, Expected: b.expected()}
+	if len(s.Expected) == 0 {
+		return nil, ErrScope
+	}
+	for _, k := range s.Expected {
+		in := Input{RequestID: hash([]byte(s.ID + "\n" + k))[:32], Base: b.Base, Scope: "sweep", Changes: []Change{{Lever: lever, Base: b.sets[lever], Add: []string{k}}}, CreatedBy: "sweep", Label: "逐组恢复 " + k, Reason: "逐组恢复扫描", Purpose: "检查单组恢复后的估计变化"}
+		p, e := d.propose(in, b, true)
 		if e != nil {
 			return nil, e
 		}
-		if lever != "restore" || each != "unit" || b.levers[lever].Domain != "unit" {
-			return nil, ErrScope
+		v, e := d.preview(p, b)
+		if e != nil {
+			return nil, e
 		}
-		s := &Sweep{Schema: "ariadne.sweep/v1", ID: "sweep-" + token(), Base: b.Base, Lever: lever, Expected: b.expected()}
-		if len(s.Expected) == 0 {
-			return nil, ErrScope
-		}
-		for _, k := range s.Expected {
-			in := Input{RequestID: hash([]byte(s.ID + "\n" + k))[:32], Base: b.Base, Scope: "sweep", Changes: []Change{{Lever: lever, Base: b.sets[lever], Add: []string{k}}}, CreatedBy: "sweep", Label: "逐组恢复 " + k, Reason: "逐组恢复扫描", Purpose: "检查单组恢复后的估计变化"}
-			p, e := d.propose(in, b, true)
-			if e != nil {
-				return nil, e
-			}
-			v, e := d.preview(p, b)
-			if e != nil {
-				return nil, e
-			}
-			s.Entries = append(s.Entries, SweepEntry{k, Item{Proposal: p.ID, ContentSHA256: p.ContentSHA256, BaseRunSHA256: b.RunSHA256, Version: v.Version, PreviewSHA256: hash(encode(v))}})
-		}
-		s.SweepSHA256 = s.digest()
-		return s, d.publish("sweeps/"+s.ID, "sweep.json", s)
-	})
+		s.Entries = append(s.Entries, SweepEntry{k, Item{Proposal: p.ID, ContentSHA256: p.ContentSHA256, BaseRunSHA256: b.RunSHA256, Version: v.Version, PreviewSHA256: hash(encode(v))}})
+	}
+	s.SweepSHA256 = s.digest()
+	return s, d.publish("sweeps/"+s.ID, "sweep.json", s)
 }
 func (d *Dispatcher) loadSweep(id string) (*Sweep, *baseData, error) {
 	if !valid(id) {

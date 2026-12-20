@@ -1,0 +1,333 @@
+package branch
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+)
+
+var ErrNoLevers = errors.New("该运行未登记杠杆声明 levers.json")
+
+type LeverState struct {
+	Base        Base           `json:"base"`
+	Declaration Levers         `json:"declaration"`
+	Current     map[string]any `json:"current"`
+}
+
+func (d *Dispatcher) Levers(id string) (*LeverState, error) {
+	if !valid(id) {
+		return nil, ErrInvalid
+	}
+	if _, e := d.runs.Lstat(id); e != nil {
+		return nil, e
+	}
+	b, e := d.base(id)
+	if errors.Is(e, ErrInvalid) || errors.Is(e, lineage.ErrIneligible) {
+		// Older P01 archives may have neither a lineage nor a lever declaration.
+		v, err := baseline.OpenVerified(filepath.Join(d.runs.Name(), id))
+		if err != nil {
+			return nil, ErrStale
+		}
+		defer v.Close()
+		for _, f := range v.Record.Files {
+			if f.Path == "levers.json" && f.Role == "support" {
+				return nil, e
+			}
+		}
+		return nil, ErrNoLevers
+	}
+	if e != nil {
+		return nil, e
+	}
+	current := map[string]any{}
+	for id, l := range b.levers {
+		if l.Kind == "set" {
+			current[id] = append([]string{}, b.sets[id]...)
+		} else {
+			current[id] = b.values[id]
+		}
+	}
+	return &LeverState{b.Base, b.commands, current}, nil
+}
+func (d *Dispatcher) Refusals() ([]Refusal, error) {
+	out := []Refusal{}
+	data, e := readFile(d.work, "refusals.jsonl")
+	if errors.Is(e, os.ErrNotExist) {
+		return out, nil
+	}
+	if e != nil {
+		return nil, e
+	}
+	for line := range bytes.Lines(data) {
+		var r Refusal
+		if json.Unmarshal(line, &r) != nil || r.At == "" || r.Reason == "" {
+			return nil, ErrStale
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+type SweepState struct {
+	Sweep   *Sweep   `json:"sweep"`
+	Summary *Summary `json:"summary"`
+}
+
+func (d *Dispatcher) LatestSweep(id string) (*SweepState, error) {
+	return d.readSweep(id, nil)
+}
+
+// The latest summary is for display. Older summaries still count as
+// evidence of usage for their respective authorizations.
+func (d *Dispatcher) readSweep(id string, l *ledger) (*SweepState, error) {
+	if !valid(id) {
+		return nil, ErrInvalid
+	}
+	if e := parents(d.work, "sweeps/"+id+"/sweep.json", false); e != nil {
+		return nil, e
+	}
+	s, e := d.Sweep(id)
+	if e != nil {
+		return nil, e
+	}
+	out := &SweepState{Sweep: s}
+	dir := "sweeps/" + id
+	names, e := list(d.work, dir)
+	if e != nil {
+		return nil, e
+	}
+	for _, name := range names {
+		if !strings.HasPrefix(name, "summary-") {
+			continue
+		}
+		v, e := readJSON[Summary](d.work, dir+"/"+name)
+		if e != nil {
+			// Pre-atomic writers could leave an incomplete final version.
+			if raw, err := readFile(d.work, dir+"/"+name); err == nil && !json.Valid(raw) {
+				continue
+			}
+			return nil, ErrStale
+		}
+		if v.Schema != "ariadne.sweep-summary/v1" || v.Sweep != id || v.SweepSHA256 != s.SweepSHA256 || v.Version < 1 || name != fmt.Sprintf("summary-%d.json", v.Version) || v.SummarySHA256 != v.digest() {
+			return nil, ErrStale
+		}
+		if l != nil && valid(v.Authorization) {
+			for _, row := range slices.Concat(v.Rows, v.Failed) {
+				slot := Binding{Authorization: v.Authorization, SweepKey: row.Key}.use()
+				if old, ok := l.charged[slot]; ok && old != row.Result {
+					return nil, ErrConflict
+				}
+				l.charged[slot] = row.Result
+			}
+		}
+		if out.Summary == nil || v.Version > out.Summary.Version {
+			out.Summary = v
+		}
+	}
+	return out, nil
+}
+
+type ProposalState struct {
+	Proposal       Proposal             `json:"proposal"`
+	Previews       []int                `json:"previews"`
+	Authorizations []AuthorizationState `json:"authorizations"`
+}
+type AuthorizationState struct {
+	Item
+	ID    string        `json:"id"`
+	By    string        `json:"by"`
+	Limit int           `json:"limit"`
+	Used  int           `json:"used"`
+	Runs  []Reservation `json:"runs"`
+}
+
+// Build a read-only ledger. Do not take the dispatch lock, repair a
+// registration, index previews, or publish a new summary on a GET.
+func (d *Dispatcher) readLedger(auths []string) (*ledger, error) {
+	l := &ledger{blocked: conflicts{}, claims: map[string]Binding{}, slots: map[string]Binding{}, registrations: map[string]bool{}, uses: map[string]*Reservation{}, runs: map[string][]string{}, stages: map[string]string{}, charged: map[string]Result{}}
+	names, e := list(d.work, "requests")
+	if e != nil {
+		return nil, e
+	}
+	for _, name := range names {
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		file := "requests/" + name
+		b, e := readJSON[Binding](d.work, file)
+		if e != nil || !b.valid() || b.registration() != file {
+			raw, _ := readFile(d.work, file)
+			l.holdFragment(file, raw)
+			l.blocked[file] = true
+			continue
+		}
+		l.claim(*b)
+		l.registrations[file] = true
+	}
+	if e = l.indexStages(d, map[string]bool{}); e != nil {
+		return nil, e
+	}
+	local := map[string]bool{}
+	for _, id := range auths {
+		local[id] = true
+	}
+	if len(local) > 0 {
+		if e = l.indexRuns(d, local); e != nil {
+			return nil, e
+		}
+	}
+	return l, nil
+}
+
+func (d *Dispatcher) ProposalStatus(id string) (*ProposalState, error) {
+	p, e := d.Proposal(id)
+	if e != nil {
+		return nil, e
+	}
+	out, e := d.proposalStates([]Proposal{*p})
+	if e != nil {
+		return nil, e
+	}
+	return &out[0], nil
+}
+func (d *Dispatcher) ProposalStatuses() ([]ProposalState, error) {
+	ps, e := d.Proposals()
+	if e != nil {
+		return nil, e
+	}
+	return d.proposalStates(ps)
+}
+
+func (d *Dispatcher) proposalStates(ps []Proposal) ([]ProposalState, error) {
+	out := make([]ProposalState, len(ps))
+	selected := map[string]*ProposalState{}
+	for i, p := range ps {
+		versions, e := d.PreviewVersions(p.ID)
+		if e != nil {
+			return nil, e
+		}
+		out[i] = ProposalState{p, versions, []AuthorizationState{}}
+		selected[p.ID] = &out[i]
+	}
+	ids, e := list(d.work, "authorizations")
+	if e != nil {
+		return nil, e
+	}
+	l, e := d.readLedger(ids)
+	if e != nil {
+		return nil, e
+	}
+	gaps := map[string]int{}
+	for _, id := range ids {
+		a, e := d.Authorization(id)
+		if e != nil {
+			return nil, ErrStale
+		}
+		for index, item := range a.Items {
+			entries := []SweepEntry{{Item: item}}
+			if item.Sweep != "" {
+				state, e := d.readSweep(item.Sweep, l)
+				if e != nil || state.Sweep.SweepSHA256 != item.SweepSHA256 {
+					return nil, ErrStale
+				}
+				entries = state.Sweep.Entries
+			}
+			dir := Binding{Authorization: id, Item: index}.uses()
+			files, e := list(d.work, dir)
+			if e != nil {
+				return nil, e
+			}
+			for _, file := range files {
+				slot := dir + "/" + file
+				r, e := readJSON[Reservation](d.work, slot)
+				if e != nil || !r.valid() || r.use() != slot {
+					return nil, ErrConflict
+				}
+				l.uses[slot] = r
+				l.claim(r.Binding)
+			}
+			if l.blocked[dir] {
+				return nil, ErrConflict
+			}
+			slots := sorted(l.slots)
+			for _, entry := range entries {
+				p := selected[entry.Proposal]
+				if p == nil {
+					continue
+				}
+				status := AuthorizationState{Item: entry.Item, ID: id, By: a.By, Limit: a.Limit, Runs: []Reservation{}}
+				status.Sweep = item.Sweep
+				status.SweepSHA256 = item.SweepSHA256
+				for _, slot := range slots {
+					b := l.slots[slot]
+					if b.uses() != dir || b.SweepKey != entry.Key || !l.consumed(b) {
+						continue
+					}
+					if b.BaseRun != p.Proposal.Base.Run || b.Proposal != entry.Proposal || b.ContentSHA256 != entry.ContentSHA256 || b.BaseRunSHA256 != entry.BaseRunSHA256 || b.Preview.Version != entry.Version || b.Preview.SHA256 != entry.PreviewSHA256 || l.blocked[b.registration()] {
+						return nil, ErrConflict
+					}
+					r, e := d.readReservation(l, b, gaps)
+					if e != nil {
+						return nil, e
+					}
+					status.Runs = append(status.Runs, r)
+				}
+				status.Used = len(status.Runs)
+				if entry.Key != "" && status.Used == 0 {
+					if _, ok := l.charged[Binding{Authorization: id, Item: index, SweepKey: entry.Key}.use()]; ok {
+						return nil, ErrConflict
+					}
+				}
+				p.Authorizations = append(p.Authorizations, status)
+			}
+		}
+	}
+	return out, nil
+}
+
+// Check the reserved result against the published run without repairing or
+// inferring an interruption. A request may still be in flight during a GET.
+func (d *Dispatcher) readReservation(l *ledger, b Binding, gaps map[string]int) (Reservation, error) {
+	slot := b.use()
+	r := Reservation{Binding: b}
+	if saved := l.uses[slot]; saved != nil {
+		r = *saved
+	}
+	runs := l.runs[b.registration()]
+	if len(runs) > 1 {
+		return Reservation{}, ErrConflict
+	}
+	if len(runs) == 1 && !strings.HasPrefix(runs[0], ".tmp-") {
+		gap, ok := gaps[b.BaseRun]
+		if !ok {
+			base, e := d.base(b.BaseRun)
+			if e != nil {
+				return Reservation{}, e
+			}
+			gap = base.commands.GapExit
+			gaps[b.BaseRun] = gap
+		}
+		actual, e := d.result(runs[0], b, gap)
+		if e != nil || r.Result != nil && *r.Result != *actual {
+			return Reservation{}, ErrStale
+		}
+		r.Result = actual
+	} else if r.Result != nil && r.Result.Run != "" {
+		return Reservation{}, ErrStale
+	}
+	if result, ok := l.charged[slot]; ok {
+		if r.Result != nil && *r.Result != result || result.Run != "" && r.Result == nil {
+			return Reservation{}, ErrStale
+		}
+		r.Result = &result
+	}
+	return r, nil
+}

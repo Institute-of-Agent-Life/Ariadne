@@ -52,124 +52,131 @@ func (d *Dispatcher) Adoptions() ([]Adoption, error) {
 }
 func (d *Dispatcher) Adopt(id, run, by string) (*Adoption, error) {
 	return locked(d, func() (*Adoption, error) {
-		if !valid(run) || strings.TrimSpace(by) == "" {
-			return nil, ErrInvalid
-		}
-		p, b, e := d.checked(id)
+		a, e := d.adopt("adopt-"+token(), id, run, by)
 		if e != nil {
 			return nil, e
-		}
-		if !slices.Contains([]string{"record", "group", "class"}, p.Scope) {
-			return nil, fmt.Errorf("%w: 仅可采纳记录或单位例外", ErrScope)
-		}
-		dir := filepath.Join(d.runs.Name(), run)
-		v, e := baseline.OpenVerified(dir)
-		if e != nil {
-			return nil, e
-		}
-		defer v.Close()
-		x := v.Record.Derivation
-		if x == nil || x.Proposal != id || x.ContentSHA256 != p.ContentSHA256 || x.BaseRun != b.Run || x.BaseRunSHA256 != b.RunSHA256 || !reflect.DeepEqual(x.Changes, p.Changes) || !valid(x.RequestID) || v.Record.Status != "succeeded" {
-			return nil, ErrStale
-		}
-		auth, e := d.Authorization(x.Authorization)
-		if e != nil || x.Item < 0 || x.Item >= len(auth.Items) {
-			return nil, ErrUnauthorized
-		}
-		pin, e := d.pin(p, x.Preview.Version)
-		if e != nil || auth.Items[x.Item] != pin || pin.PreviewSHA256 != x.Preview.SHA256 {
-			return nil, ErrStale
-		}
-		bind, e := readJSON[Binding](d.work, "requests/"+x.RequestID+".json")
-		if e != nil || !bind.matches(x) {
-			return nil, ErrConflict
-		}
-		use, e := readJSON[Reservation](d.work, bind.use())
-		if e != nil || use.Binding != *bind || use.Result == nil || use.Result.Run != run || use.Result.RunSHA256 != v.RunSHA256() || use.Result.Status != "succeeded" {
-			return nil, ErrUnauthorized
-		}
-		l := lineage.Open(dir)
-		if !l.Eligibility.OK() {
-			return nil, lineage.ErrIneligible
-		}
-		m, files, e := b.derive(p)
-		if e != nil {
-			return nil, e
-		}
-		if !reflect.DeepEqual(m.Steps, v.Manifest.Steps) {
-			return nil, fmt.Errorf("%w: 全局规则或命令改变", ErrStale)
-		}
-		for _, f := range v.Record.Files {
-			if hash(files[f.Path]) != f.SHA256 {
-				return nil, fmt.Errorf("%w: %s", ErrStale, f.Path)
-			}
-		}
-		next := tables{}
-		for _, k := range []string{"membership", "unit", "sample"} {
-			spec := l.Declaration.Levels[k]
-			raw, e := v.Evidence(spec.File)
-			if e != nil {
-				return nil, e
-			}
-			next[k], e = parseCSV(raw, spec.Key)
-			if e != nil {
-				return nil, e
-			}
-			if k == "membership" {
-				prev, e := readFile(d.work, previewPath(id, pin.Version)+"/"+strings.TrimPrefix(spec.File, "outputs/"))
-				if e != nil {
-					return nil, e
-				}
-				rows, e := parseCSV(prev, spec.Key)
-				if e != nil || !reflect.DeepEqual(rows, next[k]) {
-					return nil, fmt.Errorf("%w: 成员表与授权预览不同", ErrStale)
-				}
-			}
-		}
-		if e = b.checkDecisions(p, next, l); e != nil {
-			return nil, e
-		}
-		a := &Adoption{Study: b.decl.Study.ID, Synthetic: b.decl.Synthetic, Schema: "ariadne.adoption/v1", ID: "adopt-" + token(), Proposal: id, Run: run, RunSHA256: v.RunSHA256(), By: by, At: now(), Status: "adopted", Scope: p.Scope, Reason: p.Reason, ManifestSHA256: b.ManifestSHA256, Changes: p.Changes, Priority: "例外先於規則", Recheck: "基準清單、槓桿聲明或例外清單改變時", Global: "pass", Outside: "pass", Batch: "not_applicable", Conflicts: []string{}}
-		if b.commands.Batch != nil {
-			if e = d.checkBatch(b, m, files); e != nil {
-				return nil, e
-			}
-			a.Batch = "pass"
-		}
-		old, e := d.Adoptions()
-		if e != nil {
-			return nil, e
-		}
-		for _, prior := range old {
-			if prior.Study != a.Study || prior.Synthetic != a.Synthetic {
-				continue
-			}
-			for _, first := range prior.Changes {
-				for _, second := range a.Changes {
-					if first.Lever != second.Lever {
-						continue
-					}
-					for _, k := range first.Add {
-						if slices.Contains(second.Remove, k) {
-							a.Conflicts = append(a.Conflicts, prior.ID)
-						}
-					}
-					for _, k := range first.Remove {
-						if slices.Contains(second.Add, k) {
-							a.Conflicts = append(a.Conflicts, prior.ID)
-						}
-					}
-				}
-			}
-		}
-		if len(a.Conflicts) > 0 {
-			a.Status = "undetermined"
 		}
 		if e = write(d.work, "adoptions/"+a.ID+".json", encode(a)); e != nil {
 			return nil, e
 		}
 		return a, syncDir(d.work, "adoptions")
 	})
+}
+func (d *Dispatcher) adopt(identity, id, run, by string) (*Adoption, error) {
+	if !valid(run) || strings.TrimSpace(by) == "" {
+		return nil, ErrInvalid
+	}
+	p, b, e := d.checked(id)
+	if e != nil {
+		return nil, e
+	}
+	if !slices.Contains([]string{"record", "group", "class"}, p.Scope) {
+		return nil, fmt.Errorf("%w: 仅可采纳记录或单位例外", ErrScope)
+	}
+	dir := filepath.Join(d.runs.Name(), run)
+	v, e := baseline.OpenVerified(dir)
+	if e != nil {
+		return nil, e
+	}
+	defer v.Close()
+	x := v.Record.Derivation
+	if x == nil || x.Proposal != id || x.ContentSHA256 != p.ContentSHA256 || x.BaseRun != b.Run || x.BaseRunSHA256 != b.RunSHA256 || !reflect.DeepEqual(x.Changes, p.Changes) || !valid(x.RequestID) || v.Record.Status != "succeeded" {
+		return nil, ErrStale
+	}
+	auth, e := d.Authorization(x.Authorization)
+	if e != nil || x.Item < 0 || x.Item >= len(auth.Items) {
+		return nil, ErrUnauthorized
+	}
+	pin, e := d.pin(p, x.Preview.Version)
+	if e != nil || auth.Items[x.Item] != pin || pin.PreviewSHA256 != x.Preview.SHA256 {
+		return nil, ErrStale
+	}
+	bind, e := readJSON[Binding](d.work, "requests/"+x.RequestID+".json")
+	if e != nil || !bind.matches(x) {
+		return nil, ErrConflict
+	}
+	use, e := readJSON[Reservation](d.work, bind.use())
+	if e != nil || use.Binding != *bind || use.Result == nil || use.Result.Run != run || use.Result.RunSHA256 != v.RunSHA256() || use.Result.Status != "succeeded" {
+		return nil, ErrUnauthorized
+	}
+	l := lineage.Open(dir)
+	if !l.Eligibility.OK() {
+		return nil, lineage.ErrIneligible
+	}
+	m, files, e := b.derive(p)
+	if e != nil {
+		return nil, e
+	}
+	if !reflect.DeepEqual(m.Steps, v.Manifest.Steps) {
+		return nil, fmt.Errorf("%w: 全局规则或命令改变", ErrStale)
+	}
+	for _, f := range v.Record.Files {
+		if hash(files[f.Path]) != f.SHA256 {
+			return nil, fmt.Errorf("%w: %s", ErrStale, f.Path)
+		}
+	}
+	next := tables{}
+	for _, k := range []string{"membership", "unit", "sample"} {
+		spec := l.Declaration.Levels[k]
+		raw, e := v.Evidence(spec.File)
+		if e != nil {
+			return nil, e
+		}
+		next[k], e = parseCSV(raw, spec.Key)
+		if e != nil {
+			return nil, e
+		}
+		if k == "membership" {
+			prev, e := readFile(d.work, previewPath(id, pin.Version)+"/"+strings.TrimPrefix(spec.File, "outputs/"))
+			if e != nil {
+				return nil, e
+			}
+			rows, e := parseCSV(prev, spec.Key)
+			if e != nil || !reflect.DeepEqual(rows, next[k]) {
+				return nil, fmt.Errorf("%w: 成员表与授权预览不同", ErrStale)
+			}
+		}
+	}
+	if e = b.checkDecisions(p, next, l); e != nil {
+		return nil, e
+	}
+	a := &Adoption{Study: b.decl.Study.ID, Synthetic: b.decl.Synthetic, Schema: "ariadne.adoption/v1", ID: identity, Proposal: id, Run: run, RunSHA256: v.RunSHA256(), By: by, At: now(), Status: "adopted", Scope: p.Scope, Reason: p.Reason, ManifestSHA256: b.ManifestSHA256, Changes: p.Changes, Priority: "例外先於規則", Recheck: "基準清單、槓桿聲明或例外清單改變時", Global: "pass", Outside: "pass", Batch: "not_applicable", Conflicts: []string{}}
+	if b.commands.Batch != nil {
+		if e = d.checkBatch(b, m, files); e != nil {
+			return nil, e
+		}
+		a.Batch = "pass"
+	}
+	old, e := d.Adoptions()
+	if e != nil {
+		return nil, e
+	}
+	for _, prior := range old {
+		if prior.Study != a.Study || prior.Synthetic != a.Synthetic {
+			continue
+		}
+		for _, first := range prior.Changes {
+			for _, second := range a.Changes {
+				if first.Lever != second.Lever {
+					continue
+				}
+				for _, k := range first.Add {
+					if slices.Contains(second.Remove, k) {
+						a.Conflicts = append(a.Conflicts, prior.ID)
+					}
+				}
+				for _, k := range first.Remove {
+					if slices.Contains(second.Add, k) {
+						a.Conflicts = append(a.Conflicts, prior.ID)
+					}
+				}
+			}
+		}
+	}
+	if len(a.Conflicts) > 0 {
+		a.Status = "undetermined"
+	}
+	return a, nil
 }
 func (b *baseData) checkDecisions(p *Proposal, next tables, l *lineage.Run) error {
 	c := p.Changes[0]
