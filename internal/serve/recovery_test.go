@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bounds"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 )
@@ -172,7 +173,10 @@ func TestPreviewAttemptIsolation(t *testing.T) {
 	s := f.start(t)
 	// A known conflict must not start recovery even while the old script waits.
 	before := treeDigest(t, f.work, f.runs)
-	s.check(t, "proposals/other/previews", data, 409)
+	conflict := s.check(t, "proposals/other/previews", data, 409)
+	if unpack[struct{ Error problem }](t, conflict).Error.Code != "conflict" {
+		t.Fatal(string(conflict))
+	}
 	if !reflect.DeepEqual(before, treeDigest(t, f.work, f.runs)) {
 		t.Error("409 wrote workspace")
 	}
@@ -190,8 +194,10 @@ func TestPreviewAttemptIsolation(t *testing.T) {
 	if !reflect.DeepEqual(published, treeDigest(t, filepath.Join(dir, "out"), filepath.Join(dir, "preview.json"), filepath.Join(dir, "complete"))) {
 		t.Error("late writer modified published data")
 	}
-	if !strings.HasPrefix(filepath.Base(cwd), ".attempt-") {
-		t.Errorf("old script wrote directly in %s", filepath.Base(cwd))
+	attempts, e := filepath.EvalSymlinks(filepath.Join(f.work, "proposals", p.ID, "http-previews", "1", "attempts"))
+	must(t, e)
+	if filepath.Dir(cwd) != attempts {
+		t.Errorf("script outside reserved attempts directory: %s", cwd)
 	}
 	for path, want := range v.Outputs {
 		data := contents(t, filepath.Join(cwd, path))
@@ -214,4 +220,127 @@ func TestPreviewAttemptIsolation(t *testing.T) {
 		t.Fatal("late writer changed preview")
 	}
 	t.Logf("old pid=%d exited; original attempt=%s; version=%d outputs=%d", pid, filepath.Base(cwd), v.Version, len(v.Outputs))
+}
+
+// The fixture changes only a temporary, fully registered copy. Keep one
+// sweep key so every path below runs the real preview command.
+func previewExperiment(t *testing.T, output string) *experiment {
+	return newExperiment(t, func(src string) {
+		mfile := filepath.Join(src, "base.manifest.json")
+		m := unpack[object](t, contents(t, mfile))
+		step := m["steps"].([]any)[0].(object)
+		pipe := step["pipeline"].([]any)
+		for _, u := range strings.Fields(string(contents(t, filepath.Join(src, "reference/base/sample.csv"))))[2:] {
+			pipe[0] = append(pipe[0].([]any), "--restore", u)
+		}
+		step["outputs"] = append(step["outputs"].([]any), output)
+		levers := unpack[object](t, contents(t, filepath.Join(src, "levers.json")))
+		preview := levers["preview"].(object)
+		preview["outputs"] = append(preview["outputs"].([]any), output)
+		code := fmt.Sprintf("    clean.clean(args)\n    from pathlib import Path\n    check=Path(%q)\n    check.parent.mkdir(exist_ok=True)\n    check.write_text('check\\n1\\n')", output)
+		script := bytes.Replace(contents(t, filepath.Join(src, "scripts/pipeline.py")), []byte("    clean.clean(args)"), []byte(code), 1)
+		for _, entry := range m["files"].([]any) {
+			file := entry.(object)
+			name := file["path"].(string)
+			var data []byte
+			switch name {
+			case "scripts/pipeline.py":
+				data = script
+			case "levers.json":
+				data = raw(t, levers)
+			default:
+				continue
+			}
+			must(t, os.WriteFile(filepath.Join(src, name), data, 0600))
+			file["sha256"] = digest(string(data))
+			m["reference"].(object)["file_sha256"].(object)[name] = file["sha256"]
+		}
+		must(t, os.WriteFile(mfile, raw(t, m), 0600))
+		hash, e := baseline.Digest(mfile)
+		must(t, e)
+		m["confirmation"].(object)["digest"] = hash
+		must(t, os.WriteFile(mfile, raw(t, m), 0600))
+	})
+}
+
+func TestPreviewNamesHTTP(t *testing.T) {
+	for _, name := range []string{".tmp-results", ".attempt-results", ".http-owner.json", ".HTTP-OWNER.JSON", "complete", "COMPLETE", "Preview.JSON", "interrupted", "MANIFEST.json"} {
+		t.Run(name, func(t *testing.T) {
+			file := name + "/check.csv"
+			f := previewExperiment(t, file)
+			a := setup(t, f.runs, f.work)
+			srv := httptest.NewUnstartedServer(a)
+			a.host = srv.Listener.Addr().String()
+			srv.Start()
+			defer srv.Close()
+			s := endpoint{srv.URL, token}
+			p := unpack[branch.Proposal](t, s.check(t, "proposals", f.batch(), 200))
+			for _, kind := range []string{"preview", "sweep"} {
+				t.Run(kind, func(t *testing.T) {
+					route := "proposals/" + p.ID + "/previews"
+					body := object{"request_id": kind}
+					if kind == "sweep" {
+						route = "sweeps"
+						body = object{"request_id": kind, "lever": "restore", "each": "unit", "base": f.base}
+					}
+					if strings.HasPrefix(name, ".") {
+						b := s.check(t, route, body, 200)
+						id := p.ID
+						if kind == "sweep" {
+							sw := unpack[branch.Sweep](t, b)
+							if len(sw.Entries) != 1 || sw.Entries[0].Version != 1 {
+								t.Fatal(sw.Entries)
+							}
+							id = sw.Entries[0].Proposal
+						}
+						v := unpack[branch.Preview](t, s.check(t, "proposals/"+id+"/previews/1", nil, 200))
+						if v.Status != "succeeded" || v.Outputs[file] != digest("check\n1\n") || !bytes.Equal(s.check(t, route, body, 200), b) {
+							t.Fatal(v.Status, v.Outputs)
+						}
+						return
+					}
+					err := unpack[struct{ Error problem }](t, s.check(t, route, body, 400)).Error
+					t.Logf("400 %s %s", err.Code, err.Message)
+					if err.Code != "bad_request" || !strings.Contains(err.Message, "保留名称") || strings.Contains(err.Message, "/") {
+						t.Error(err)
+					}
+					index := unpack[object](t, contents(t, filepath.Join(f.work, "http-requests", kind, kind+".json")))
+					if index["complete"] != false {
+						t.Fatal(index)
+					}
+					// Re-open and acquire the dispatch lock to reconcile.
+					d, e := branch.Open(f.runs, f.work)
+					must(t, e)
+					defer d.Close()
+					_, e = d.Propose(f.batch())
+					must(t, e)
+					ps, e := d.Proposals()
+					must(t, e)
+					count := 0
+					for _, prop := range ps {
+						if prop.Generated != (kind == "sweep") {
+							continue
+						}
+						count++
+						versions, e := d.PreviewVersions(prop.ID)
+						must(t, e)
+						dir := filepath.Join(f.work, "proposals", prop.ID, "previews", "1")
+						files, e := os.ReadDir(dir)
+						must(t, e)
+						if len(versions) != 0 {
+							t.Errorf("published versions %v", versions)
+						}
+						for _, f := range files {
+							if f.Name() != "interrupted" && f.Name() != "._interrupted" {
+								t.Errorf("moved %s before rejection", f.Name())
+							}
+						}
+					}
+					if count != 1 {
+						t.Fatal(count)
+					}
+				})
+			}
+		})
+	}
 }

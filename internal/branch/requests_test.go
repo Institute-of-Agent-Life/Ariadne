@@ -2,6 +2,7 @@ package branch
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -9,8 +10,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 )
 
 func TestHTTPRequestRecovery(t *testing.T) {
@@ -480,5 +484,276 @@ func TestHTTPConflictRace(t *testing.T) {
 	}
 	if !bytes.Equal(raw, read(t, index)) {
 		t.Fatal("index replaced")
+	}
+}
+
+func productFixture(t *testing.T, output string) *fixture {
+	return setup(t, "t01", "base", func(src string) {
+		root := filepath.Join(src, "t01")
+		units := strings.Fields(string(read(t, filepath.Join(root, "reference/base/sample.csv"))))
+		var args []string
+		for _, k := range units[2:] {
+			args = append(args, "--restore", k)
+		}
+		addArgs(t, src, args...)
+		patch(t, src, "scripts/pipeline.py", "    clean.clean(args)", fmt.Sprintf("    clean.clean(args)\n    from pathlib import Path\n    check=Path(%q)\n    check.parent.mkdir(exist_ok=True)\n    check.write_text('check\\n1\\n')", output))
+		patch(t, src, "levers.json", "\"out/sample.csv\"", fmt.Sprintf("\"out/sample.csv\", %q", output))
+		file := filepath.Join(root, "base.manifest.json")
+		var m map[string]any
+		must(t, json.Unmarshal(read(t, file), &m))
+		step := m["steps"].([]any)[0].(map[string]any)
+		step["outputs"] = append(step["outputs"].([]any), output)
+		for _, item := range m["files"].([]any) {
+			f := item.(map[string]any)
+			m["reference"].(map[string]any)["file_sha256"].(map[string]any)[f["path"].(string)] = f["sha256"]
+		}
+		save(t, file, m)
+		digest, e := baseline.Digest(file)
+		must(t, e)
+		m["confirmation"].(map[string]any)["digest"] = digest
+		save(t, file, m)
+	})
+}
+
+func TestHTTPPreviewProducts(t *testing.T) {
+	for _, dir := range []string{".tmp-results", ".attempt-results", ".http-owner.json", ".HTTP-OWNER.JSON"} {
+		t.Run(dir, func(t *testing.T) {
+			file := dir + "/check.csv"
+			f := productFixture(t, file)
+			verify := func(t *testing.T, v *Preview) {
+				t.Helper()
+				got, e := f.ReadPreview(v.Proposal, v.Version)
+				if e != nil || !reflect.DeepEqual(got, v) || v.Status != "succeeded" || len(v.Outputs) != 4 || v.Outputs[file] != sum([]byte("check\n1\n")) {
+					t.Fatalf("v%d status=%s outputs=%d ReadPreview=%v", v.Version, v.Status, len(v.Outputs), e)
+				}
+			}
+			for _, kind := range []string{"preview", "sweep"} {
+				for _, stage := range []string{"first", "http-preview-json", "http-marker-ready"} {
+					t.Run(kind+"/"+stage, func(t *testing.T) {
+						req := kind + "-" + stage
+						var id string
+						if kind == "preview" {
+							in := input(f.base, "batch", "", Change{Lever: "dedupe", Old: "text", New: "all"})
+							in.RequestID = req
+							id = f.propose(t, in).ID
+						}
+						send := func() (*Preview, error) {
+							if kind == "preview" {
+								return f.PreviewRequest(req, id)
+							}
+							s, e := f.CreateSweepRequest(req, f.base, "restore", "unit")
+							if e != nil {
+								return nil, e
+							}
+							if len(s.Entries) != 1 {
+								t.Fatal(len(s.Entries))
+							}
+							entry := s.Entries[0]
+							v, e := f.ReadPreview(entry.Proposal, entry.Version)
+							if e == nil && hash(encode(v)) != entry.PreviewSHA256 {
+								t.Fatal("sweep digest")
+							}
+							return v, e
+						}
+						if stage != "first" {
+							f.interrupt = stopAt(stage)
+							if _, e := send(); !errors.Is(e, errStopped) {
+								t.Fatalf("before %s: %v", stage, e)
+							}
+							f.reopen(t)
+						}
+						v, e := send()
+						must(t, e)
+						if v.Version != 1 {
+							t.Fatal("lost version", v.Version)
+						}
+						verify(t, v)
+						cli, e := f.Preview(v.Proposal)
+						must(t, e)
+						verify(t, cli)
+						if cli.Version != 2 {
+							t.Fatal("CLI reused HTTP version")
+						}
+						dir := filepath.Join(f.work, "proposals", v.Proposal, "previews")
+						before := requestSnapshot(t, dir)
+						f.reopen(t)
+						again, e := send()
+						must(t, e)
+						verify(t, again)
+						if !reflect.DeepEqual(v, again) || !reflect.DeepEqual(before, requestSnapshot(t, dir)) {
+							t.Fatal("retry changed preview")
+						}
+						t.Logf("%s outputs=%d HTTP=%d CLI=%d", file, len(v.Outputs), v.Version, cli.Version)
+					})
+				}
+			}
+		})
+	}
+}
+
+func TestHTTPOutputVerification(t *testing.T) {
+	for _, fault := range []string{"remove", "rewrite"} {
+		t.Run(fault, func(t *testing.T) {
+			f := setup(t, "t01", "base", nil)
+			p := f.propose(t, input(f.base, "batch", "", Change{Lever: "dedupe", Old: "text", New: "all"}))
+			dir := filepath.Join(f.work, previewPath(p.ID, 1))
+			output := filepath.Join(dir, "out/sample.csv")
+			injected := false
+			f.interrupt = func(stage string) error {
+				if stage == "http-marker-ready" {
+					injected = true
+					if fault == "remove" {
+						must(t, os.Remove(output))
+					} else {
+						must(t, os.WriteFile(output, []byte("bad\n"), 0600))
+					}
+				}
+				return nil
+			}
+			v, e := f.PreviewRequest("verify", p.ID)
+			idx, err := readJSON[httpIndex](f.Dispatcher.work, "http-requests/preview/verify.json")
+			must(t, err)
+			_, mark := os.Stat(filepath.Join(dir, "complete"))
+			versions, err := f.PreviewVersions(p.ID)
+			must(t, err)
+			t.Logf("error=%v markerExists=%t Complete=%t versions=%v", e, mark == nil, idx.Complete, versions)
+			if !injected || e == nil || v != nil || idx.Complete || idx.Version != 1 || !errors.Is(mark, os.ErrNotExist) || len(versions) != 0 {
+				t.Fatal("invalid output published")
+			}
+			f.reopen(t)
+			v, e = f.PreviewRequest("verify", p.ID)
+			must(t, e)
+			got, e := f.ReadPreview(p.ID, 1)
+			must(t, e)
+			if v.Status != "succeeded" || !reflect.DeepEqual(got, v) {
+				t.Fatal("recovery failed")
+			}
+			t.Logf("retry v%d %s", v.Version, v.Status)
+		})
+	}
+}
+
+// Let the first dispatcher replace the index twice while the second is
+// reading it. Neither the returned error nor the file identity is mocked.
+func TestHTTPIndexReplacements(t *testing.T) {
+	for _, different := range []bool{true, false} {
+		t.Run(fmt.Sprint("different=", different), func(t *testing.T) {
+			f := setup(t, "t01", "base", nil)
+			a, b := previewPair(t, f)
+			second, e := Open(f.runs, f.work)
+			must(t, e)
+			defer second.Close()
+			index := "http-requests/preview/rotate.json"
+			stages := make(chan string, 2)
+			next := make(chan struct{})
+			defer close(next)
+			f.interrupt = func(stage string) error {
+				if stage == "http-index-synced" || stage == "http-indexed" {
+					stages <- stage
+					select {
+					case <-next:
+					case <-time.After(15 * time.Second):
+						return errStopped
+					}
+				}
+				return nil
+			}
+			var first *Preview
+			var writerErr error
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				first, writerErr = f.PreviewRequest("rotate", a)
+			}()
+			wait := func(want string) {
+				t.Helper()
+				select {
+				case s := <-stages:
+					if s != want {
+						t.Fatal(s)
+					}
+				case <-done:
+					t.Fatal("writer exited early", writerErr)
+				case <-time.After(15 * time.Second):
+					t.Fatal("timed out", want)
+				}
+			}
+			wait("http-index-synced")
+			var before map[string]string
+			reads := 0
+			second.interrupt = func(stage string) error {
+				if stage != "http-index-stat" {
+					return nil
+				}
+				reads++
+				if reads > 2 {
+					return nil
+				}
+				old, err := readJSON[httpIndex](second.work, index)
+				must(t, err)
+				select {
+				case next <- struct{}{}:
+				case <-done:
+					t.Fatal("writer exited before release", writerErr)
+				}
+				if reads == 1 {
+					wait("http-indexed")
+				} else {
+					<-done
+					must(t, writerErr)
+					before = requestSnapshot(t, f.work, f.runs)
+				}
+				cur, err := readJSON[httpIndex](second.work, index)
+				must(t, err)
+				if old.Complete || old.Allocated != (reads == 2) || !cur.Allocated || cur.Complete != (reads == 2) || old.Digest != cur.Digest {
+					t.Fatal("wrong replacement", old, cur)
+				}
+				return nil
+			}
+			id := a
+			if different {
+				id = b
+			}
+			v, e := second.PreviewRequest("rotate", id)
+			if reads < 2 {
+				t.Fatal("did not cross both replacements", reads, e)
+			}
+			changes := changedPaths(before, requestSnapshot(t, f.work, f.runs))
+			t.Logf("reads=%d err=%v writes=%v", reads, e, changes)
+			if different {
+				if !errors.Is(e, ErrConflict) || len(changes) > 0 {
+					t.Fatal("expected write-free conflict")
+				}
+			} else {
+				must(t, e)
+				if !reflect.DeepEqual(v, first) {
+					t.Fatal("wrong result")
+				}
+				for _, p := range changes {
+					if p != "work/dispatch.lock" {
+						t.Error("retry wrote", p)
+					}
+				}
+				versions, err := second.PreviewVersions(a)
+				must(t, err)
+				if !slices.Equal(versions, []int{1}) {
+					t.Fatal(versions)
+				}
+			}
+		})
+	}
+}
+
+func TestHTTPDamagedIndex(t *testing.T) {
+	f := setup(t, "t01", "base", nil)
+	a, _ := previewPair(t, f)
+	_, e := f.PreviewRequest("damaged", a)
+	must(t, e)
+	name := filepath.Join(f.work, "http-requests/preview/damaged.json")
+	must(t, os.WriteFile(name, append(read(t, name), '\n'), 0600))
+	before := requestSnapshot(t, f.work, f.runs)
+	_, e = f.PreviewRequest("damaged", a)
+	if !errors.Is(e, ErrStale) || len(changedPaths(before, requestSnapshot(t, f.work, f.runs))) != 0 {
+		t.Fatal(e)
 	}
 }

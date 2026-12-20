@@ -86,13 +86,19 @@ func (d *Dispatcher) ReadPreview(id string, n int) (*Preview, error) {
 	if e != nil || v.Schema != "ariadne.preview/v1" || v.Proposal != id || v.Version != n || hash(encode(v)) != string(mark) {
 		return nil, ErrStale
 	}
+	if e = d.verifyOutputs(dir, v); e != nil {
+		return nil, e
+	}
+	return v, nil
+}
+func (d *Dispatcher) verifyOutputs(dir string, v *Preview) error {
 	for file, digest := range v.Outputs {
 		raw, e := readFile(d.work, dir+"/"+file)
 		if e != nil || hash(raw) != digest {
-			return nil, ErrStale
+			return ErrStale
 		}
 	}
-	return v, nil
+	return nil
 }
 func (d *Dispatcher) PreviewVersions(id string) ([]int, error) {
 	if !valid(id) {

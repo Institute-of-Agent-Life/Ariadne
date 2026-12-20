@@ -30,6 +30,40 @@ type operation[T any] struct {
 	publish func(httpIndex) (*T, error)
 }
 
+// The index is replaced at allocation and completion. Require the same
+// identity throughout the unlocked read, including decoding. A bare
+// ErrStale from readFile denotes an identity race; malformed JSON or a
+// noncanonical record is a persistent error and must not be retried.
+func (d *Dispatcher) precheckIndex(name string) (*httpIndex, error) {
+	if e := parents(d.work, name, false); e != nil {
+		return nil, e
+	}
+	for range 5 {
+		before, e := d.work.Lstat(name)
+		if e != nil {
+			return nil, e
+		}
+		if e = d.httpStage("http-index-stat"); e != nil {
+			return nil, e
+		}
+		idx, e := readJSON[httpIndex](d.work, name)
+		if e == ErrStale {
+			continue
+		}
+		if e != nil {
+			return nil, e
+		}
+		after, e := d.work.Lstat(name)
+		if e != nil {
+			return nil, e
+		}
+		if os.SameFile(before, after) {
+			return idx, nil
+		}
+	}
+	return nil, ErrStale
+}
+
 func indexed[T any](d *Dispatcher, kind, request string, input any, op operation[T]) (*T, error) {
 	if !valid(request) {
 		return nil, ErrInvalid
@@ -38,11 +72,7 @@ func indexed[T any](d *Dispatcher, kind, request string, input any, op operation
 	digest := canonical(input)
 	// The digest is immutable. Reject known conflicts before locked writes
 	// holder information or reconciles unrelated interrupted operations.
-	old, err := readJSON[httpIndex](d.work, name)
-	if errors.Is(err, ErrStale) {
-		// Completion can replace the index between Lstat and Open.
-		old, err = readJSON[httpIndex](d.work, name)
-	}
+	old, err := d.precheckIndex(name)
 	if err == nil && (old.Digest != digest || old.RequestID != request) {
 		return nil, ErrConflict
 	}
@@ -129,8 +159,8 @@ func (d *Dispatcher) httpStage(stage string) error {
 	return nil
 }
 
-// The directory is the reservation seen by every writer. Publish it with
-// its owner before promising a number in the HTTP index. Never move it.
+// The version directory reserves the number for all writers. HTTP
+// bookkeeping lives outside the namespace of declared study products.
 type previewOwner struct {
 	Request  string `json:"request_id"`
 	Proposal string `json:"proposal"`
@@ -138,7 +168,9 @@ type previewOwner struct {
 	Key      string `json:"key,omitempty"`
 }
 
-const ownerFile = ".http-owner.json"
+func httpPreviewPath(id string, n int) string {
+	return "proposals/" + id + "/http-previews/" + strconv.Itoa(n)
+}
 
 func (d *Dispatcher) reservePreview(owner previewOwner) (int, error) {
 	parent := "proposals/" + owner.Proposal + "/previews"
@@ -151,7 +183,7 @@ func (d *Dispatcher) reservePreview(owner previewOwner) (int, error) {
 		if e != nil || n < 1 {
 			continue
 		}
-		existing, e := readJSON[previewOwner](d.work, parent+"/"+name+"/"+ownerFile)
+		existing, e := readJSON[previewOwner](d.work, httpPreviewPath(owner.Proposal, n)+"/owner.json")
 		if errors.Is(e, os.ErrNotExist) {
 			continue
 		}
@@ -166,7 +198,17 @@ func (d *Dispatcher) reservePreview(owner previewOwner) (int, error) {
 	if e != nil {
 		return 0, e
 	}
-	if e = d.publish(previewPath(owner.Proposal, n), ownerFile, owner); e != nil {
+	dir := previewPath(owner.Proposal, n)
+	if e = parents(d.work, dir, true); e != nil {
+		return 0, e
+	}
+	if e = d.work.Mkdir(dir, 0700); e != nil {
+		return 0, e
+	}
+	if e = syncDir(d.work, parent); e != nil {
+		return 0, e
+	}
+	if e = d.publish(httpPreviewPath(owner.Proposal, n), "owner.json", owner); e != nil {
 		return 0, e
 	}
 	return n, syncDir(d.work, path.Dir(parent))
@@ -176,7 +218,7 @@ func (d *Dispatcher) reservePreview(owner previewOwner) (int, error) {
 // discard it, and never once the request was acknowledged as complete.
 func (d *Dispatcher) checkPreview(owner previewOwner, n int, completed bool) (bool, error) {
 	dir := previewPath(owner.Proposal, n)
-	stored, e := readJSON[previewOwner](d.work, dir+"/"+ownerFile)
+	stored, e := readJSON[previewOwner](d.work, httpPreviewPath(owner.Proposal, n)+"/owner.json")
 	if e != nil || *stored != owner {
 		return false, ErrConflict
 	}
@@ -193,20 +235,32 @@ func (d *Dispatcher) checkPreview(owner previewOwner, n int, completed bool) (bo
 	return true, nil
 }
 
+var ErrPreviewName = errors.New("预览产物与保留名称冲突")
+
+// list filters workspace metadata and staging names. A study may declare
+// outputs such as .tmp-results/check.csv, so publication needs raw names.
+func (d *Dispatcher) previewNames(dir string) ([]string, error) {
+	if e := parents(d.work, dir+"/entry", false); e != nil {
+		return nil, e
+	}
+	f, e := d.work.Open(dir)
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	return f.Readdirnames(-1)
+}
+
 func (d *Dispatcher) publishPreview(p *Proposal, b *baseData, n int) (*Preview, error) {
 	dir := previewPath(p.ID, n)
-	// The owner has been checked under dispatch.lock. Discard only
-	// unpublished material. A killed server's child may still be writing
-	// in an earlier attempt; never move, reuse or remove that directory.
-	names, e := list(d.work, dir)
+	// The owner was verified under dispatch.lock. Never touch an old
+	// attempt: its child may still be writing after a server restart.
+	names, e := d.previewNames(dir)
 	if e != nil {
 		return nil, e
 	}
 	for _, name := range names {
-		if name == ownerFile || strings.HasPrefix(name, ".attempt-") {
-			continue
-		}
-		if name == "complete" {
+		if strings.EqualFold(name, "complete") {
 			return nil, ErrConflict
 		}
 		if e = d.work.RemoveAll(dir + "/" + name); e != nil {
@@ -216,7 +270,28 @@ func (d *Dispatcher) publishPreview(p *Proposal, b *baseData, n int) (*Preview, 
 	if e = d.httpStage("http-recovery-reset"); e != nil {
 		return nil, e
 	}
-	attempt := dir + "/.attempt-" + token()
+	// The preview command itself writes manifest.json before it can
+	// create output directories. Detect this collision before setup.
+	usesManifest := func(file string) bool {
+		top, _, _ := strings.Cut(file, "/")
+		return strings.EqualFold(top, "manifest.json")
+	}
+	for file := range b.files {
+		if usesManifest(file) {
+			return nil, ErrPreviewName
+		}
+	}
+	if cmd := b.commands.Preview; cmd != nil {
+		for _, file := range cmd.Outputs {
+			if usesManifest(file) {
+				return nil, ErrPreviewName
+			}
+		}
+	}
+	attempt := httpPreviewPath(p.ID, n) + "/attempts/" + token()
+	if e = parents(d.work, attempt, true); e != nil {
+		return nil, e
+	}
 	if e = d.work.Mkdir(attempt, 0700); e != nil {
 		return nil, e
 	}
@@ -224,16 +299,26 @@ func (d *Dispatcher) publishPreview(p *Proposal, b *baseData, n int) (*Preview, 
 	if e != nil {
 		return nil, e
 	}
-	// Only this attempt has returned. Preserve the published preview layout.
-	names, e = list(d.work, attempt)
+	// Check the entire namespace before moving even the first product.
+	names, e = d.previewNames(attempt)
 	if e != nil {
 		return nil, e
 	}
 	for _, name := range names {
-		if name == ownerFile || name == "complete" || name == "preview.json" || strings.HasPrefix(name, ".attempt-") {
-			return nil, ErrInvalid
+		if strings.EqualFold(name, "complete") || strings.EqualFold(name, "preview.json") || strings.EqualFold(name, "interrupted") ||
+			name != "manifest.json" && usesManifest(name) {
+			return nil, ErrPreviewName
 		}
+	}
+	for _, name := range names {
 		if e = d.work.Rename(attempt+"/"+name, dir+"/"+name); e != nil {
+			// On exFAT, macOS can move AppleDouble metadata with its
+			// companion. Accept that move only if the destination exists.
+			if errors.Is(e, os.ErrNotExist) && strings.HasPrefix(name, "._") {
+				if _, err := d.work.Lstat(dir + "/" + name); err == nil {
+					continue
+				}
+			}
 			return nil, e
 		}
 	}
@@ -252,6 +337,9 @@ func (d *Dispatcher) publishPreview(p *Proposal, b *baseData, n int) (*Preview, 
 		return nil, e
 	}
 	if e = d.httpStage("http-marker-ready"); e != nil {
+		return nil, e
+	}
+	if e = d.verifyOutputs(dir, v); e != nil {
 		return nil, e
 	}
 	if e = d.work.Rename(tmp, dir+"/complete"); e != nil {

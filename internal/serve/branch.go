@@ -118,6 +118,8 @@ func (a *api) branch(w http.ResponseWriter, r *http.Request, p []string, data []
 		reject(w, 400, "bad_request", errBoundsLimit.Error(), nil)
 	case errors.Is(err, branch.ErrScope):
 		reject(w, 400, "bad_request", branch.ErrScope.Error(), nil)
+	case errors.Is(err, branch.ErrPreviewName):
+		reject(w, 400, "bad_request", branch.ErrPreviewName.Error(), nil)
 	case errors.Is(err, branch.ErrInvalid):
 		failure(w, lineage.ErrBadRequest)
 	case errors.Is(err, lineage.ErrIneligible):
