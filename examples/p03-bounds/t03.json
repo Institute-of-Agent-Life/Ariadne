@@ -1,0 +1,136 @@
+{
+  "schema": "ariadne.bounds/v1",
+  "synthetic": true,
+  "groups": [
+    {
+      "id": "a",
+      "label": "甲",
+      "positive": 4,
+      "denominator": 10,
+      "unknown": [
+        "a1",
+        "a2",
+        "a3",
+        "a4"
+      ]
+    },
+    {
+      "id": "b",
+      "label": "乙",
+      "positive": 2,
+      "denominator": 10,
+      "unknown": [
+        "b1",
+        "b2",
+        "b3",
+        "b4"
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "independent",
+      "constraints": [],
+      "expected": {
+        "legal": 256,
+        "a_more": 219,
+        "tie": 28,
+        "b_more": 9,
+        "min_pp": -20,
+        "max_pp": 60
+      }
+    },
+    {
+      "id": "fixed-a",
+      "constraints": [
+        {
+          "kind": "fixed",
+          "item": "a1",
+          "value": 1
+        }
+      ],
+      "expected": {
+        "legal": 128,
+        "a_more": 120,
+        "tie": 7,
+        "b_more": 1,
+        "min_pp": -10,
+        "max_pp": 60
+      }
+    },
+    {
+      "id": "fixed-b",
+      "constraints": [
+        {
+          "kind": "fixed",
+          "item": "b1",
+          "value": 1
+        },
+        {
+          "kind": "fixed",
+          "item": "b2",
+          "value": 1
+        }
+      ],
+      "expected": {
+        "legal": 64,
+        "a_more": 42,
+        "tie": 15,
+        "b_more": 7,
+        "min_pp": -20,
+        "max_pp": 40
+      }
+    },
+    {
+      "id": "paired",
+      "constraints": [
+        {
+          "kind": "equal",
+          "item": "a1",
+          "other": "b1"
+        },
+        {
+          "kind": "equal",
+          "item": "a2",
+          "other": "b2"
+        },
+        {
+          "kind": "equal",
+          "item": "a3",
+          "other": "b3"
+        },
+        {
+          "kind": "equal",
+          "item": "a4",
+          "other": "b4"
+        }
+      ],
+      "expected": {
+        "legal": 16,
+        "a_more": 16,
+        "tie": 0,
+        "b_more": 0,
+        "min_pp": 20,
+        "max_pp": 20
+      }
+    },
+    {
+      "id": "exclusive",
+      "constraints": [
+        {
+          "kind": "exclusive",
+          "item": "a1",
+          "other": "a2"
+        }
+      ],
+      "expected": {
+        "legal": 192,
+        "a_more": 156,
+        "tie": 27,
+        "b_more": 9,
+        "min_pp": -20,
+        "max_pp": 50
+      }
+    }
+  ]
+}

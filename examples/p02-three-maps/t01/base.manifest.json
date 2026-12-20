@@ -43,7 +43,7 @@
     {
       "path": "scripts/clean.py",
       "role": "script",
-      "sha256": "fe114f501c386710454f4d5dd3727edb346333c5b65363d08f9c7058f54a1ec5"
+      "sha256": "15629cff944a8125838a5c98800522bfda3604032959c35e905895f1caa63c9e"
     },
     {
       "path": "scripts/estimate.R",
@@ -53,12 +53,25 @@
     {
       "path": "scripts/pipeline.py",
       "role": "script",
-      "sha256": "851fb87f39ba83308cef2be64166678cc68a90516a4f99865b132f9ab9de0083"
+      "sha256": "94f4587c7a6eaee23fb93be3b1e31302789d18c6f894fd5a018443891dc54e55"
     },
     {
       "path": "base.lineage.json",
       "role": "support",
       "sha256": "4875a31ba7ca6182c494a85dbfe32781a63cf9d736026122c661f01955c9d03a"
+    },
+    {
+      "path": "data/batch-2025-07.csv",
+      "role": "input",
+      "rows": {
+        "format": "csv"
+      },
+      "sha256": "c8dacc31f444f77cf7c4949d8c1d35a8290e841e514ec59b1f43a66a428b6f4b"
+    },
+    {
+      "path": "levers.json",
+      "role": "support",
+      "sha256": "85aac54649251b05e5e330005eea7282057d39195860df321dcaffcd973bfbc7"
     }
   ],
   "env_probes": [
@@ -164,10 +177,12 @@
       "data/comments.csv": "5caace2b9a4b2477108cbef539906d7a70db909c409f8d8f0876d727ce395176",
       "data/comments_export.csv": "23ce94f8c9f5c50b942b21e483df4d0dbab4a115d69b8fd4a98f301017003d4d",
       "data/units.csv": "e1dbec01ace60cb6f619fa7d81ef00d8aa8a1420c2c3f5ff456dd259b540f171",
-      "scripts/clean.py": "fe114f501c386710454f4d5dd3727edb346333c5b65363d08f9c7058f54a1ec5",
+      "scripts/clean.py": "15629cff944a8125838a5c98800522bfda3604032959c35e905895f1caa63c9e",
       "scripts/estimate.R": "9469bb5382cc0395e02c896dcb288b139ff6e7a38055be2aa29fc9ee42ee173b",
-      "scripts/pipeline.py": "851fb87f39ba83308cef2be64166678cc68a90516a4f99865b132f9ab9de0083",
-      "base.lineage.json": "4875a31ba7ca6182c494a85dbfe32781a63cf9d736026122c661f01955c9d03a"
+      "scripts/pipeline.py": "94f4587c7a6eaee23fb93be3b1e31302789d18c6f894fd5a018443891dc54e55",
+      "base.lineage.json": "4875a31ba7ca6182c494a85dbfe32781a63cf9d736026122c661f01955c9d03a",
+      "data/batch-2025-07.csv": "c8dacc31f444f77cf7c4949d8c1d35a8290e841e514ec59b1f43a66a428b6f4b",
+      "levers.json": "85aac54649251b05e5e330005eea7282057d39195860df321dcaffcd973bfbc7"
     },
     "env": {
       "R": "R version 4.5.3 (2026-03-11)"

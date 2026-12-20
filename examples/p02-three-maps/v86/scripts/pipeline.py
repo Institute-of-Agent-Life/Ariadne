@@ -1,4 +1,4 @@
-"""Clean the synthetic study completely before starting base R."""
+"""Clean the synthetic study before running base R, or preview membership only."""
 
 import subprocess
 import sys
@@ -11,7 +11,10 @@ if __name__ == "__main__":
     parser = clean.parser()
     parser.add_argument("--interaction", action="store_true")
     args = parser.parse_args()
-    clean.clean(args.rule, args.restore)
+    clean.clean(args)
+    if args.preview:
+        print("preview")
+        sys.exit(0)
     command = ["Rscript", "--vanilla", "scripts/estimate.R"]
     if args.interaction:
         command.append("--interaction")
