@@ -1,0 +1,22 @@
+# macOS metadata
+.DS_Store
+._*
+.Spotlight-V100/
+.Trashes/
+
+# Local environments and build products
+.env
+.env.*
+!.env.example
+__pycache__/
+.venv/
+node_modules/
+dist/
+build/
+coverage/
+*.log
+
+# Local research materials
+/private/
+/data/raw/
+/runs/

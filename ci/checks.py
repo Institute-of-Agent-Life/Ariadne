@@ -1,0 +1,69 @@
+"""Repository checks run in an isolated snapshot by macos.py."""
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from urllib.parse import unquote, urlsplit
+
+
+def check_paths(files):
+    for path in files:
+        if path.parts[:2] == (".github", "workflows"):
+            sys.exit(f"Hosted workflows are disabled for this project: {path}")
+        if path.parts[0] in {"private", "runs"} or path.parts[:2] == ("data", "raw"):
+            sys.exit(f"Local research material in public tree: {path}")
+        if path.name.startswith("._") or path.name in {".DS_Store", ".env"}:
+            sys.exit(f"Local metadata in public tree: {path}")
+        if path.name.startswith(".env.") and path.name != ".env.example":
+            sys.exit(f"Local configuration in public tree: {path}")
+
+
+def check_docs():
+    docs = [Path("README.md"), Path("docs/TASKBOOK.md")]
+    for doc in docs:
+        text = doc.read_text(encoding="utf8")
+        if not text.startswith("# Ariadne"):
+            sys.exit(f"Missing project heading in {doc}")
+        for href in re.findall(r"\]\(([^)\n]+)\)", text):
+            url = urlsplit(href)
+            if url.scheme == "https":
+                continue
+            dest = doc.parent / unquote(url.path) if url.path else doc
+            if url.scheme or url.netloc or not dest.resolve().is_relative_to(Path.cwd()):
+                sys.exit(f"Nonportable link in {doc}: {href}")
+            if not dest.is_file():
+                sys.exit(f"Missing file linked from {doc}: {href}")
+            if url.fragment and f'id="{url.fragment}"' not in dest.read_text(encoding="utf8"):
+                sys.exit(f"Missing anchor in {doc}: {href}")
+    ids = re.findall(r"^\| (P\d+)\s", docs[1].read_text(encoding="utf8"), re.MULTILINE)
+    if len(ids) != len(set(ids)) or not {f"P{i:02}" for i in range(1, 16)} <= set(ids):
+        sys.exit("Check task IDs in the task book for missing or duplicate entries.")
+    print(f"Checked README, task book, local links and {len(ids)} task IDs.", flush=True)
+
+
+def check_go(files):
+    modules = [p.parent for p in files if p.name == "go.mod" and "vendor" not in p.parts]
+    if not modules:
+        print("Go checks not applicable: no go.mod in this snapshot.")
+        return
+    if not shutil.which("go"):
+        sys.exit("Go module found. Install Go on this Mac before pushing.")
+    for folder in modules:
+        for command in ("build", "test", "vet"):
+            print(f"{folder} | go {command} ./...", flush=True)
+            subprocess.run(["go", command, "./..."], cwd=folder, check=True)
+
+
+if __name__ == "__main__":
+    if sys.platform != "darwin":
+        sys.exit("Run the checks on macOS.")
+    files = sorted(p for p in Path(".").rglob("*") if p.is_file() or p.is_symlink())
+    check_paths(files)
+    hook = Path(".githooks/pre-push")
+    if not hook.is_file() or not os.access(hook, os.X_OK):
+        sys.exit("The tracked pre-push hook must be executable.")
+    subprocess.run(["/bin/sh", "-n", str(hook)], check=True)
+    check_docs()
+    check_go(files)
