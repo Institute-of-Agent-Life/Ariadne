@@ -59,10 +59,12 @@ func (b *baseData) expected() []string {
 }
 func (d *Dispatcher) CreateSweep(base, lever, each string) (*Sweep, error) {
 	return locked(d, func() (*Sweep, error) {
-		return d.createSweep("sweep-"+token(), base, lever, each)
+		return d.createSweep("sweep-"+token(), base, lever, each, func(_ *Sweep, _ string, p *Proposal, b *baseData) (*Preview, error) {
+			return d.preview(p, b)
+		})
 	})
 }
-func (d *Dispatcher) createSweep(id, base, lever, each string) (*Sweep, error) {
+func (d *Dispatcher) createSweep(id, base, lever, each string, preview func(*Sweep, string, *Proposal, *baseData) (*Preview, error)) (*Sweep, error) {
 	b, e := d.base(base)
 	if e != nil {
 		return nil, e
@@ -80,7 +82,7 @@ func (d *Dispatcher) createSweep(id, base, lever, each string) (*Sweep, error) {
 		if e != nil {
 			return nil, e
 		}
-		v, e := d.preview(p, b)
+		v, e := preview(s, k, p, b)
 		if e != nil {
 			return nil, e
 		}

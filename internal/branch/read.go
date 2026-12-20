@@ -26,8 +26,10 @@ func (d *Dispatcher) Levers(id string) (*LeverState, error) {
 	if !valid(id) {
 		return nil, ErrInvalid
 	}
-	if _, e := d.runs.Lstat(id); e != nil {
+	if info, e := d.runs.Lstat(id); e != nil {
 		return nil, e
+	} else if !info.IsDir() {
+		return nil, os.ErrNotExist
 	}
 	b, e := d.base(id)
 	if errors.Is(e, ErrInvalid) || errors.Is(e, lineage.ErrIneligible) {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 )
 
@@ -23,7 +24,7 @@ type httpIndex struct {
 
 type operation[T any] struct {
 	plan    func(*httpIndex) error
-	reserve func(string, *httpIndex) error
+	check   func(string, *httpIndex) error
 	file    func(httpIndex) string
 	load    func(httpIndex) (*T, error)
 	publish func(httpIndex) (*T, error)
@@ -35,6 +36,23 @@ func indexed[T any](d *Dispatcher, kind, request string, input any, op operation
 	}
 	name := "http-requests/" + kind + "/" + request + ".json"
 	digest := canonical(input)
+	// The digest is immutable. Reject known conflicts before locked writes
+	// holder information or reconciles unrelated interrupted operations.
+	old, err := readJSON[httpIndex](d.work, name)
+	if errors.Is(err, ErrStale) {
+		// Completion can replace the index between Lstat and Open.
+		old, err = readJSON[httpIndex](d.work, name)
+	}
+	if err == nil && (old.Digest != digest || old.RequestID != request) {
+		return nil, ErrConflict
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		if e := d.httpStage("http-prechecked"); e != nil {
+			return nil, e
+		}
+	} else if err != nil {
+		return nil, err
+	}
 	return locked(d, func() (*T, error) {
 		r, e := readJSON[httpIndex](d.work, name)
 		if errors.Is(e, os.ErrNotExist) {
@@ -56,6 +74,11 @@ func indexed[T any](d *Dispatcher, kind, request string, input any, op operation
 		} else if r.Digest != digest || r.RequestID != request || !valid(r.ID) {
 			return nil, ErrConflict
 		}
+		if op.check != nil {
+			if e = op.check(name, r); e != nil {
+				return nil, e
+			}
+		}
 		var obj *T
 		file := op.file(*r)
 		if e = parents(d.work, file, false); e == nil {
@@ -72,24 +95,15 @@ func indexed[T any](d *Dispatcher, kind, request string, input any, op operation
 		case r.Complete:
 			return nil, ErrStale
 		default:
-			if op.reserve != nil {
-				if e = op.reserve(name, r); e != nil {
-					return nil, e
-				}
-			}
-			if d.interrupt != nil {
-				if e = d.interrupt("http-indexed"); e != nil {
-					return nil, e
-				}
+			if e = d.httpStage("http-indexed"); e != nil {
+				return nil, e
 			}
 			obj, e = op.publish(*r)
 			if e != nil {
 				return nil, e
 			}
-			if d.interrupt != nil {
-				if e = d.interrupt("http-published"); e != nil {
-					return nil, e
-				}
+			if e = d.httpStage("http-published"); e != nil {
+				return nil, e
 			}
 		}
 		result := hash(encode(obj))
@@ -108,64 +122,186 @@ func indexed[T any](d *Dispatcher, kind, request string, input any, op operation
 	})
 }
 
-// A directory reserves the version even if a CLI preview runs before retry.
-// Move only our own incomplete attempt aside. Never replace a completed one.
-func (d *Dispatcher) reservePreview(name string, r *httpIndex) error {
-	dir := previewPath(r.ID, r.Version)
-	if e := parents(d.work, dir, true); e != nil {
-		return e
-	}
-	if _, e := d.work.Lstat(dir); e == nil {
-		// If Mkdir succeeded but the index update did not, this version may
-		// only contain the marker written by reconciliation. A CLI publication
-		// must never be mistaken for our own or moved aside.
-		if !r.Allocated {
-			files, err := list(d.work, dir)
-			if err != nil {
-				return err
-			}
-			if len(files) > 0 && (len(files) != 1 || files[0] != "interrupted") {
-				return ErrConflict
-			}
-		}
-		if e := d.work.Rename(dir, path.Dir(dir)+"/.tmp-"+token()); e != nil {
-			return e
-		}
-	} else if !errors.Is(e, os.ErrNotExist) {
-		return e
-	}
-	if e := d.work.Mkdir(dir, 0700); e != nil {
-		return e
-	}
-	if e := syncDir(d.work, path.Dir(dir)); e != nil {
-		return e
-	}
+func (d *Dispatcher) httpStage(stage string) error {
 	if d.interrupt != nil {
-		if e := d.interrupt("http-preview-created"); e != nil {
-			return e
+		return d.interrupt(stage)
+	}
+	return nil
+}
+
+// The directory is the reservation seen by every writer. Publish it with
+// its owner before promising a number in the HTTP index. Never move it.
+type previewOwner struct {
+	Request  string `json:"request_id"`
+	Proposal string `json:"proposal"`
+	Sweep    string `json:"sweep,omitempty"`
+	Key      string `json:"key,omitempty"`
+}
+
+const ownerFile = ".http-owner.json"
+
+func (d *Dispatcher) reservePreview(owner previewOwner) (int, error) {
+	parent := "proposals/" + owner.Proposal + "/previews"
+	names, e := list(d.work, parent)
+	if e != nil {
+		return 0, e
+	}
+	for _, name := range names {
+		n, e := strconv.Atoi(name)
+		if e != nil || n < 1 {
+			continue
+		}
+		existing, e := readJSON[previewOwner](d.work, parent+"/"+name+"/"+ownerFile)
+		if errors.Is(e, os.ErrNotExist) {
+			continue
+		}
+		if e != nil {
+			return 0, e
+		}
+		if *existing == owner {
+			return n, nil
 		}
 	}
-	r.Allocated = true
-	return replace(d.work, name, encode(r))
+	n, e := d.indexPreviews(owner.Proposal)
+	if e != nil {
+		return 0, e
+	}
+	if e = d.publish(previewPath(owner.Proposal, n), ownerFile, owner); e != nil {
+		return 0, e
+	}
+	return n, syncDir(d.work, path.Dir(parent))
+}
+
+// An incomplete legacy marker is not a publication. Only the owner may
+// discard it, and never once the request was acknowledged as complete.
+func (d *Dispatcher) checkPreview(owner previewOwner, n int, completed bool) (bool, error) {
+	dir := previewPath(owner.Proposal, n)
+	stored, e := readJSON[previewOwner](d.work, dir+"/"+ownerFile)
+	if e != nil || *stored != owner {
+		return false, ErrConflict
+	}
+	mark, e := readFile(d.work, dir+"/complete")
+	if errors.Is(e, os.ErrNotExist) {
+		return false, nil
+	}
+	if e != nil {
+		return false, e
+	}
+	if !completed && len(strings.TrimSpace(string(mark))) < 64 {
+		return false, d.work.Remove(dir + "/complete")
+	}
+	return true, nil
+}
+
+func (d *Dispatcher) publishPreview(p *Proposal, b *baseData, n int) (*Preview, error) {
+	dir := previewPath(p.ID, n)
+	// The owner has been checked under dispatch.lock. Discard only
+	// unpublished material. A killed server's child may still be writing
+	// in an earlier attempt; never move, reuse or remove that directory.
+	names, e := list(d.work, dir)
+	if e != nil {
+		return nil, e
+	}
+	for _, name := range names {
+		if name == ownerFile || strings.HasPrefix(name, ".attempt-") {
+			continue
+		}
+		if name == "complete" {
+			return nil, ErrConflict
+		}
+		if e = d.work.RemoveAll(dir + "/" + name); e != nil {
+			return nil, e
+		}
+	}
+	if e = d.httpStage("http-recovery-reset"); e != nil {
+		return nil, e
+	}
+	attempt := dir + "/.attempt-" + token()
+	if e = d.work.Mkdir(attempt, 0700); e != nil {
+		return nil, e
+	}
+	v, e := d.computePreview(p, b, n, attempt, func() error { return d.httpStage("http-manifest") })
+	if e != nil {
+		return nil, e
+	}
+	// Only this attempt has returned. Preserve the published preview layout.
+	names, e = list(d.work, attempt)
+	if e != nil {
+		return nil, e
+	}
+	for _, name := range names {
+		if name == ownerFile || name == "complete" || name == "preview.json" || strings.HasPrefix(name, ".attempt-") {
+			return nil, ErrInvalid
+		}
+		if e = d.work.Rename(attempt+"/"+name, dir+"/"+name); e != nil {
+			return nil, e
+		}
+	}
+	raw := encode(v)
+	if e = write(d.work, dir+"/preview.json", raw); e != nil {
+		return nil, e
+	}
+	if e = d.httpStage("http-preview-json"); e != nil {
+		return nil, e
+	}
+	tmp := dir + "/.tmp-" + token()
+	if e = write(d.work, tmp, []byte(hash(raw))); e != nil {
+		return nil, e
+	}
+	if e = syncDir(d.work, dir); e != nil {
+		return nil, e
+	}
+	if e = d.httpStage("http-marker-ready"); e != nil {
+		return nil, e
+	}
+	if e = d.work.Rename(tmp, dir+"/complete"); e != nil {
+		return nil, e
+	}
+	if e = syncDir(d.work, dir); e != nil {
+		return nil, e
+	}
+	if e = d.httpStage("http-marker-renamed"); e != nil {
+		return nil, e
+	}
+	_, e = d.indexPreviews(p.ID)
+	return v, e
 }
 
 func (d *Dispatcher) PreviewRequest(request, id string) (*Preview, error) {
+	owner := previewOwner{Request: request, Proposal: id}
 	return indexed(d, "preview", request, id, operation[Preview]{
-		reserve: d.reservePreview,
 		plan: func(r *httpIndex) error {
 			if _, _, e := d.checked(id); e != nil {
 				return d.refuse(Request{Proposal: id, RequestID: request}, "", e)
 			}
 			r.ID = id
-			n, e := d.indexPreviews(id)
+			n, e := d.reservePreview(owner)
 			r.Version = n
 			return e
 		},
+		check: func(name string, r *httpIndex) error {
+			if r.ID != id || r.Version < 1 {
+				return ErrConflict
+			}
+			if !r.Allocated {
+				if e := d.httpStage("http-index-synced"); e != nil {
+					return e
+				}
+			}
+			if _, e := d.checkPreview(owner, r.Version, r.Complete); e != nil {
+				return e
+			}
+			if r.Allocated {
+				return nil
+			}
+			if e := d.httpStage("http-preview-created"); e != nil {
+				return e
+			}
+			r.Allocated = true
+			return replace(d.work, name, encode(r))
+		},
 		file: func(r httpIndex) string { return previewPath(id, r.Version) + "/complete" },
 		load: func(r httpIndex) (*Preview, error) {
-			if !r.Allocated || r.ID != id {
-				return nil, ErrConflict
-			}
 			return d.ReadPreview(id, r.Version)
 		},
 		publish: func(r httpIndex) (*Preview, error) {
@@ -173,9 +309,47 @@ func (d *Dispatcher) PreviewRequest(request, id string) (*Preview, error) {
 			if e != nil {
 				return nil, e
 			}
-			return d.previewAt(p, b, r.Version, previewPath(id, r.Version))
+			return d.publishPreview(p, b, r.Version)
 		},
 	})
+}
+
+func (d *Dispatcher) sweepPreview(request string, s *Sweep, key string, p *Proposal, b *baseData) (*Preview, error) {
+	if e := d.httpStage("http-sweep-proposal"); e != nil {
+		return nil, e
+	}
+	owner := previewOwner{Request: request, Proposal: p.ID, Sweep: s.ID, Key: key}
+	n, e := d.reservePreview(owner)
+	if e != nil {
+		return nil, e
+	}
+	published, e := d.checkPreview(owner, n, false)
+	if e != nil {
+		return nil, e
+	}
+	var v *Preview
+	if published {
+		v, e = d.ReadPreview(p.ID, n)
+	} else {
+		v, e = d.publishPreview(p, b, n)
+	}
+	if e != nil {
+		return nil, e
+	}
+	if v.ContentSHA256 != p.ContentSHA256 {
+		return nil, ErrStale
+	}
+	if key == s.Expected[0] {
+		if e = d.httpStage("http-sweep-first"); e != nil {
+			return nil, e
+		}
+	}
+	if key == s.Expected[len(s.Expected)-1] {
+		if e = d.httpStage("http-sweep-last"); e != nil {
+			return nil, e
+		}
+	}
+	return v, nil
 }
 
 func (d *Dispatcher) JudgeRequest(request string, in JudgmentInput) (*Judgment, error) {
@@ -261,7 +435,11 @@ func (d *Dispatcher) CreateSweepRequest(request, base, lever, each string) (*Swe
 			}
 			return s, nil
 		},
-		publish: func(r httpIndex) (*Sweep, error) { return d.createSweep(r.ID, base, lever, each) },
+		publish: func(r httpIndex) (*Sweep, error) {
+			return d.createSweep(r.ID, base, lever, each, func(s *Sweep, k string, p *Proposal, b *baseData) (*Preview, error) {
+				return d.sweepPreview(request, s, k, p, b)
+			})
+		},
 	})
 }
 func (d *Dispatcher) AdoptRequest(request, id, run, by string) (*Adoption, error) {

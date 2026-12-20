@@ -160,30 +160,9 @@ func (d *Dispatcher) preview(p *Proposal, b *baseData) (*Preview, error) {
 	if e = d.work.Mkdir(dir, 0700); e != nil {
 		return nil, e
 	}
-	return d.previewAt(p, b, n, dir)
-}
-func (d *Dispatcher) previewAt(p *Proposal, b *baseData, n int, dir string) (*Preview, error) {
-	var e error
-	v := &Preview{Schema: "ariadne.preview/v1", Proposal: p.ID, ContentSHA256: p.ContentSHA256, Version: n, Status: "failed", ExitCode: -1, Outputs: map[string]string{}, Outside: []string{}, Records: []RecordDiff{}, Units: []UnitDiff{}, Counts: map[string]int{"entered": 0, "left": 0, "relabeled": 0, "reweighted": 0}, Sample: SampleDiff{[]string{}, []string{}}, NearMisses: []NearMiss{}, Downstream: []Downstream{}}
-	if b.commands.Preview == nil {
-		v.Error = "研究没有声明预览"
-	} else {
-		m, files, e := d.source(p, b)
-		if e != nil {
-			return nil, e
-		}
-		data, e := d.previewCommand(dir, b, m, files, false, v)
-		switch {
-		case e != nil:
-			v.Error = e.Error()
-		case v.Gap != "":
-			v.Status = "gap"
-			v.InScope = true
-		default:
-			v.Status = "succeeded"
-			v.InScope = true
-			b.diff(p, v, data)
-		}
+	v, e := d.computePreview(p, b, n, dir, nil)
+	if e != nil {
+		return nil, e
 	}
 	raw := encode(v)
 	if e = write(d.work, dir+"/preview.json", raw); e != nil {
@@ -198,7 +177,50 @@ func (d *Dispatcher) previewAt(p *Proposal, b *baseData, n int, dir string) (*Pr
 	_, e = d.indexPreviews(p.ID)
 	return v, e
 }
+func (d *Dispatcher) computePreview(p *Proposal, b *baseData, n int, dir string, afterSetup func() error) (*Preview, error) {
+	v := &Preview{Schema: "ariadne.preview/v1", Proposal: p.ID, ContentSHA256: p.ContentSHA256, Version: n, Status: "failed", ExitCode: -1, Outputs: map[string]string{}, Outside: []string{}, Records: []RecordDiff{}, Units: []UnitDiff{}, Counts: map[string]int{"entered": 0, "left": 0, "relabeled": 0, "reweighted": 0}, Sample: SampleDiff{[]string{}, []string{}}, NearMisses: []NearMiss{}, Downstream: []Downstream{}}
+	if b.commands.Preview == nil {
+		v.Error = "研究没有声明预览"
+	} else {
+		m, files, e := d.source(p, b)
+		if e != nil {
+			return nil, e
+		}
+		argv, e := d.preparePreview(dir, b, m, files, false)
+		if afterSetup != nil {
+			if e != nil {
+				return nil, e
+			}
+			if e = afterSetup(); e != nil {
+				return nil, e
+			}
+		}
+		var data tables
+		if e == nil {
+			data, e = d.executePreview(dir, b, m.Steps[0], argv, v)
+		}
+		switch {
+		case e != nil:
+			v.Error = e.Error()
+		case v.Gap != "":
+			v.Status = "gap"
+			v.InScope = true
+		default:
+			v.Status = "succeeded"
+			v.InScope = true
+			b.diff(p, v, data)
+		}
+	}
+	return v, nil
+}
 func (d *Dispatcher) previewCommand(dir string, b *baseData, m baseline.Manifest, files map[string][]byte, batch bool, v *Preview) (tables, error) {
+	argv, e := d.preparePreview(dir, b, m, files, batch)
+	if e != nil {
+		return nil, e
+	}
+	return d.executePreview(dir, b, m.Steps[0], argv, v)
+}
+func (d *Dispatcher) preparePreview(dir string, b *baseData, m baseline.Manifest, files map[string][]byte, batch bool) ([]string, error) {
 	l := b.commands
 	if l.Preview == nil {
 		return nil, ErrInvalid
@@ -225,6 +247,10 @@ func (d *Dispatcher) previewCommand(dir string, b *baseData, m baseline.Manifest
 			return nil, e
 		}
 	}
+	return argv, nil
+}
+func (d *Dispatcher) executePreview(dir string, b *baseData, step baseline.Step, argv []string, v *Preview) (tables, error) {
+	l := b.commands
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(step.TimeoutSeconds)*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)

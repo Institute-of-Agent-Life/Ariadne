@@ -17,6 +17,8 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 )
 
+var errBoundsLimit = errors.New("未定项超过 20 个，拒绝穷举")
+
 // Branch inputs allow omitted optional fields. Still require exact names
 // and a single value for every supplied key, especially confirm and limit.
 func input(data []byte, dst any) bool {
@@ -110,6 +112,10 @@ func (a *api) branch(w http.ResponseWriter, r *http.Request, p []string, data []
 		reject(w, 409, "conflict", branch.ErrConflict.Error(), nil)
 	case errors.Is(err, branch.ErrStale):
 		reject(w, 409, "stale", branch.ErrStale.Error(), nil)
+	case errors.Is(err, branch.ErrScope) && r.Method == http.MethodPost && len(p) == 4 && p[3] == "runs":
+		reject(w, 403, "unauthorized", branch.ErrScope.Error(), nil)
+	case errors.Is(err, errBoundsLimit):
+		reject(w, 400, "bad_request", errBoundsLimit.Error(), nil)
 	case errors.Is(err, branch.ErrScope):
 		reject(w, 400, "bad_request", branch.ErrScope.Error(), nil)
 	case errors.Is(err, branch.ErrInvalid):
@@ -273,6 +279,10 @@ func postBranch(d *branch.Dispatcher, p []string, data []byte, runs, work string
 		}
 		v, e := bounds.Calculate(in)
 		if e != nil {
+			// Other calculation errors can include user-supplied strings.
+			if e.Error() == errBoundsLimit.Error() {
+				return nil, errBoundsLimit
+			}
 			return nil, branch.ErrInvalid
 		}
 		return v, nil
