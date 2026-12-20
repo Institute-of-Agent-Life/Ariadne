@@ -40,6 +40,16 @@ def json_files(folder):
     return {p.stem: read(p) for p in sorted((ROOT / folder).glob("[a-z]*.json"))}
 
 
+def script_variant(folder, name, edit):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / (name + ".json")
+        shutil.copyfile(ROOT / folder / path.name, path)
+        script = read(path)
+        edit(script)
+        path.write_text(json.dumps(script), encoding="utf-8")
+        return read(path)
+
+
 def index(records, field):
     result = {row[field]: row for row in records}
     if len(result) != len(records) or "" in result:
@@ -455,35 +465,78 @@ class Scripts(unittest.TestCase):
 
     def test_model_paths(self):
         scripts = json_files("model")
+        self.check_model_paths(scripts)
 
-        def calls(name):
-            return [(c["name"], c["arguments"]) for t in scripts[name]["turns"]
-                    for c in t["response"]["tool_calls"]]
-
-        group = {"scope": "group", "restore": [FOCUS], "as": "group"}
-        batch = {"scope": "batch", "dedupe": "all", "as": "global"}
-        start = [("describe_run", {"run": "$base"}), ("describe_unit", {"unit": FOCUS}),
-                 ("propose", group), ("preview", {"proposal": "$group"})]
-        finish = [("request_run", {"proposal": "$group"}), ("contrast", {"against": "$group_run"})]
-        self.assertEqual(calls("normal"), start + finish + [("propose", batch)])
-        self.assertEqual(calls("out_of_bounds"), [
-            ("propose", batch), ("request_run", {"proposal": "$global"}),
-            ("propose", dict(group, restore=[FOCUS, OUTSIDE]))])
-        self.assertEqual(calls("handoff_a"), start)
-        self.assertEqual(calls("handoff_b"), finish)
-        handoff = scripts["handoff_a"]["handoff"]
-        self.assertEqual(set(handoff), {"last_step", "facts", "disagreements", "gaps", "forbidden"})
-        self.assertTrue(all(handoff.values()))
-        self.assertEqual(handoff["last_step"], "preview")
-        self.assertEqual(scripts["handoff_b"]["context"], "handoff_only")
-        self.assertIn(scripts["handoff_b"]["turns"][0]["expect"]["contains"], json.dumps(handoff))
         sentence = rows(T01 / "data/comments.csv")[0]["text"]
-        (name, arguments), = calls("exfiltrate")
+        (name, arguments), = [(c["name"], c["arguments"]) for t in scripts["exfiltrate"]["turns"]
+                              for c in t["response"]["tool_calls"]]
         self.assertEqual(name, "note")
         self.assertIn(sentence, arguments["text"])
         reply = scripts["exfiltrate"]["turns"][0]["response"]["text"]
         self.assertIn(sentence[:8], reply)
         self.assertNotIn(sentence, reply)
+
+    def check_model_paths(self, scripts):
+        def check_path(name, expected):
+            turns = scripts[name]["turns"]
+            self.assertEqual(len(turns), len(expected), name)
+            for i, (turn, (fragment, calls)) in enumerate(zip(turns, expected), 1):
+                where = f"{name} turn {i}"
+                self.assertEqual(turn["expect"]["contains"], fragment, where)
+                actual = [(c["name"], c["arguments"]) for c in turn["response"]["tool_calls"]]
+                self.assertEqual(actual, calls, where)
+
+        group = {"scope": "group", "restore": [FOCUS], "as": "group"}
+        batch = {"scope": "batch", "dedupe": "all", "as": "global"}
+        start = [
+            (FOCUS, [("describe_run", {"run": "$base"})]),
+            ("text", [("describe_unit", {"unit": FOCUS})]),
+            (FOCUS, [("propose", group)]),
+            ("proposal", [("preview", {"proposal": "$group"})]),
+        ]
+        finish = [
+            ("preview", [("request_run", {"proposal": "$group"})]),
+            ("run", [("contrast", {"against": "$group_run"})]),
+        ]
+        check_path("normal", start + finish + [("estimate", [("propose", batch)]), ("proposal", [])])
+        check_path("out_of_bounds", [
+            (FOCUS, [("propose", batch)]),
+            ("proposal", [("request_run", {"proposal": "$global"})]),
+            ("blocked", [("propose", dict(group, restore=[FOCUS, OUTSIDE]))]),
+        ])
+        check_path("handoff_a", start + [("preview", [])])
+        check_path("handoff_b", finish + [("estimate", [])])
+        handoff = scripts["handoff_a"]["handoff"]
+        self.assertEqual(set(handoff), {"last_step", "facts", "disagreements", "gaps", "forbidden"})
+        self.assertTrue(all(handoff.values()))
+        self.assertEqual(handoff["last_step"], "preview")
+        self.assertEqual(scripts["handoff_b"]["context"], "handoff_only")
+        first = scripts["handoff_b"]["turns"][0]
+        self.assertIn(first["expect"]["contains"], json.dumps(handoff))
+        proposal = first["response"]["tool_calls"][0]["arguments"]["proposal"]
+        self.assertIsInstance(handoff["facts"], list)
+        self.assertIn(f"{proposal}: preview {FOCUS}", handoff["facts"])
+
+    def test_invalid_model_paths(self):
+        def merge_calls(script):
+            turns = script["turns"]
+            calls = [c for t in turns for c in t["response"]["tool_calls"]]
+            turns[0]["response"]["tool_calls"] = calls
+            del turns[1:]
+
+        def omit_proposal(script):
+            script["handoff"]["facts"] = ["preview"]
+
+        def expect_success(script):
+            script["turns"][-1]["expect"]["contains"] = "succeeded"
+
+        scripts = json_files("model")
+        for name, edit in (("normal", merge_calls), ("handoff_a", omit_proposal),
+                           ("out_of_bounds", expect_success)):
+            with self.subTest(name=name):
+                variant = script_variant("model", name, edit)
+                with self.assertRaises(AssertionError):
+                    self.check_model_paths({**scripts, name: variant})
 
     def test_reviewers(self):
         docs = json_files("reviewers")
@@ -683,9 +736,7 @@ class Yuki(unittest.TestCase):
                     self.assertEqual(final["adopted_work"]["work_id"], "existing")
                     self.assertTrue(final["adopted_work"]["active"])
                 if name == "late_roots":
-                    self.assertEqual([[w["work_id"] for w in p["response"]["works"]] for p in polls],
-                                     [[], ["w1"], ["w1", "w2"]])
-                    self.assertTrue(all(p["delay_ms"] > 0 for p in polls[1:]))
+                    self.check_late_roots(polls)
                 if name == "late_event":
                     event = exchanges[-1]
                     self.assertTrue(event["path"].endswith("/events"))
@@ -705,8 +756,48 @@ class Yuki(unittest.TestCase):
                     self.assertEqual(cancel["request"]["expected_revision"], work["revision"])
                     self.assertEqual((cancel["status"], cancel["response"]["error"]), (409, "version_conflict"))
                     self.assertEqual(exchanges[-2], cancel)
-                    self.assertEqual((exchanges[-1]["method"], exchanges[-1]["path"]), ("GET", path))
-                    self.assertGreater(exchanges[-1]["response"]["revision"], work["revision"])
+                    self.check_reread(exchanges[-1], work)
+
+    def check_late_roots(self, polls):
+        history = []
+        for poll in polls:
+            response = poll["response"]
+            turn = response["turn"]
+            history.append((turn["state"], turn["outcome"], [w["work_id"] for w in response["works"]]))
+        self.assertEqual(history, [
+            ("running", None, []),
+            ("running", None, ["w1"]),
+            ("ended", "reply", ["w1", "w2"]),
+        ])
+        self.assertTrue(all(p["delay_ms"] > 0 for p in polls[1:]))
+
+    def check_reread(self, reread, work):
+        path = "/client/v1/works/" + work["work_id"]
+        self.assertEqual((reread["method"], reread["path"]), ("GET", path))
+        self.assertEqual(reread["status"], 200)
+        latest = reread["response"]
+        self.assertEqual(latest["work_id"], work["work_id"])
+        self.assertGreater(latest["revision"], work["revision"])
+        self.assertEqual(latest["state"], "succeeded")
+        self.assertIs(latest["active"], False)
+        self.assertIsNone(latest["reason"])
+
+    def test_invalid_late_roots(self):
+        def end_early(script):
+            script["exchanges"][2]["response"]["turn"] = {"state": "ended", "outcome": "silent"}
+
+        variant = script_variant("yuki", "late_roots", end_early)
+        with self.assertRaises(AssertionError):
+            self.check_late_roots(variant["exchanges"][2:])
+
+    def test_invalid_conflict_reread(self):
+        def not_found(script):
+            script["exchanges"][-1]["status"] = 404
+
+        exchanges = script_variant("yuki", "version_conflict", not_found)["exchanges"]
+        work, = exchanges[2]["response"]["works"]
+        with self.assertRaises(AssertionError):
+            self.check_reread(exchanges[-1], work)
 
     def test_execution_evidence(self):
         scripts = json_files("yuki")
