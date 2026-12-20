@@ -1,5 +1,7 @@
 import { useRef } from 'react'
-import type { CommentRecord, Counts, Distribution, Path, Stop, Unit } from '../api'
+import type { CommentRecord, Context, Counts, Distribution, Path, Stop, Unit } from '../api'
+
+type Focus = { object?: Context['object']; highlight: string[] }
 
 const state = { verified: '已核实', conflict: '冲突', partial: '部分核实', stopped: '追溯停止' }
 const show = (value: string | number | null | undefined) => value ?? '未知'
@@ -17,7 +19,7 @@ export function StopPanel({ stop }: { stop?: Stop | null }) {
   </div>
 }
 
-export function Trail({ path, highlight, note }: { path?: Path; highlight?: boolean; note?: string }) {
+export function Trail({ path, highlight, note }: { path?: Path | null; highlight?: boolean; note?: string }) {
   return <ol className="trail">{path?.map((step, index) =>
     <li key={index} data-highlighted={highlight} style={{ animationDelay: index * 110 + 'ms' }}>
       {step.label} · {step.id} {note}
@@ -46,10 +48,11 @@ function Scope({ data, conflict }: { data: Counts; conflict?: boolean }) {
   </>
 }
 
-export function UnitPanel({ data, open }: { data: Unit; open: (key: string) => void }) {
+export function UnitPanel({ data, open, object, highlight }: Focus & { data: Unit; open: (key: string) => void }) {
   const { numerator, denominator, rule, counts } = data
   const conflict = data.status === 'conflict'
-  return <section data-testid="panel-unit">
+  const selected = object?.kind === 'unit' && object.id === data.unit
+  return <section data-testid="panel-unit" data-selected={selected} data-highlighted={selected && highlight.includes(data.unit)}>
     <h2>{data.product} {data.time} <small>{data.unit}</small></h2>
     <p>{state[data.status]} · {data.in_sample == null ? '入样情况未知' : data.in_sample ? '入样' : '未入样'}</p>
     {data.conflicts?.map((item, i) => <p className="warning" key={i}>
@@ -87,13 +90,14 @@ export function UnitPanel({ data, open }: { data: Unit; open: (key: string) => v
   </section>
 }
 
-export function RecordPanel({ data, add, disabled }: {
+export function RecordPanel({ data, add, disabled, object, highlight }: Focus & {
   data: CommentRecord; add: (text: HTMLElement) => void; disabled: boolean
 }) {
   const m = data.membership
   const text = useRef<HTMLQuoteElement>(null)
   const note = participation(data.participates)
-  return <section data-testid="panel-record">
+  const selected = object?.kind === 'record' && object.id === data.key
+  return <section data-testid="panel-record" data-selected={selected} data-highlighted={selected && highlight.includes(data.key)}>
     <h2>原始评论 · {data.key}</h2>
     <p>{note} · {data.unit}</p>
     {data.text != null && <>

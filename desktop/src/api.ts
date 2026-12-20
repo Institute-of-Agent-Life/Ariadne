@@ -98,7 +98,7 @@ export interface Selection extends Submission {
   schema: 'ariadne.selection/v1'; id: string; created_at: string; question: string; synthetic: boolean
   items: (Fragment & Versions & {
     text: string; record_sha256: string; unit: string; state: 'ok' | 'text_changed' | 'source_missing' | 'path_blocked'
-    path_up?: Path; stop: Stop | null; saved_path_up?: Path; verified?: boolean
+    path_up: Path | null; stop: Stop | null; saved_path_up?: Path; verified?: boolean
   })[]
   status: 'ok' | 'text_changed' | 'source_missing' | 'path_blocked' | 'run_unverifiable' | 'run_missing'
 }

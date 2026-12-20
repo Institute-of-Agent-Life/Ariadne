@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react'
+import { createHash } from 'node:crypto'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { App } from '../src/renderer/App'
@@ -47,8 +48,10 @@ function locate(object: Context['object'] | null, highlight: string[], missing: 
     if (path !== '/v1/locate') throw Error(path)
     const { context, to } = body as { context: Context, to: string }
     return { context: { ...context, map: to, object: object ?? context.object }, highlight,
-      candidates: highlight.length < 2 ? [] : highlight.map(id => ({ id, label: id, relation: 'estimated_by' })),
-      missing: missing.map(detail => ({ relation: 'measured_by', detail, actions: ['补充声明'] })), back: context }
+      candidates: highlight.length < 2 ? [] : highlight.map(id => ({ id,
+        label: maps.theory.edges.find(edge => edge.id === id)?.term ?? id, relation: 'estimated_by' })),
+      missing: missing.map(detail => ({ relation: to === 'tree' ? 'path_up' : context.object.kind + '_to_' + to,
+        detail, actions: ['检查来源声明和对应的证据，补齐后重新运行'] })), back: context }
   })
 }
 test('空树、未归类与资格失效分别呈现', async () => {
@@ -93,7 +96,7 @@ test('交互项定位、主动点击清锚、接受候选保锚、缺映射保�
   locate(null, [], ['没有绑定'])
   await click('map-switch-flow')
   expect(posts('/v1/locate').at(-1)).toMatchObject({ context: { anchor: null, object: { id: 'm-n-exy' } } })
-  expect(content('missing-item')).toContain('补充声明')
+  expect(content('missing-item')).toContain('补齐后重新运行')
   expect(content('ctx-object')).toContain('m-n-exy')
   expect(el('ctx-object').dataset.selected).toBe('true')
   expect(request.mock.calls.filter(([m, p]) => m === 'POST' && p !== '/v1/locate')).toHaveLength(0)
@@ -123,17 +126,28 @@ test('逐项停点、未知参与与未参与分开，兄弟项仍可用', async
   expect(posts('/v1/locate').at(-1)).toMatchObject({ context: { object: { kind: 'record', id: 'c2' } }, to: 'tree' })
   expect(el('coef-r1').dataset.selected).toBe('true')
 })
-test('冲突不列成员，受阻返回停在运行', async () => {
-  replies.set('/v1/runs/r1/units/u1', { ...unit, status: 'conflict',
-    conflicts: [{ check: 'weights', detail: '权重不符', keys: ['c1'] }] })
+function conflictUnit(check: string, detail: string, keys: string[], id = 'u1') {
+  const missing = check === 'in_sample'
+  const point = { ...stop, at: { level: missing ? 'sample' : 'unit', id },
+    level: missing ? 'unit' : 'membership', reason: 'conflict', detail, keys }
+  const row = { ...distribution.units[0], unit: id, status: 'conflict', kept: null, stop: point,
+    ...missing && { product: null, time: null, in_sample: null } }
+  replies.set('/v1/runs/r1/coefficient', { ...distribution, units: [row] })
+  replies.set('/v1/runs/r1/units/' + encodeURIComponent(id), { ...unit, ...row, value: null, computable: null, weights: null,
+    numerator: null, denominator: null, excluded: [], members: [], conflicts: [{ check, detail, keys }] })
+}
+test('F5 冲突不列成员，受阻返回停在运行', async () => {
+  conflictUnit('in_sample', '入样名单与单位层不一致', ['u1'])
   await drill()
   expect(find('unit-member-c1')).toBeNull()
-  expect(content('panel-unit')).toContain('权重不符')
-  locate({ kind: 'run', id: 'r1' }, ['r1'], ['权重不符'])
+  expect(content('panel-unit')).toContain('入样名单与单位层不一致')
+  locate({ kind: 'run', id: 'r1' }, ['r1'], ['u1：入样名单与单位层不一致'])
   await click('ctx-back')
   expect(el('tree-run-r1').dataset.selected).toBe('true')
   expect(el('coef-r1').dataset.selected).not.toBe('true')
-  expect(content('panel-missing')).toContain('权重不符')
+  expect(el('tree-run-r1').dataset.highlighted).toBe('true')
+  expect(el('coef-r1').dataset.highlighted).not.toBe('true')
+  expect(content('panel-missing')).toContain('入样名单与单位层不一致')
 })
 test('整层缺失不把空值补零', async () => {
   replies.set('/v1/runs/r1/units/u1', { unit: 'u1', status: 'stopped', numerator: null,
@@ -178,8 +192,7 @@ test('跨记录码位与原运行不变，未确认重试沿用原请求', async
   expect(content('selection-card-' + saved.id)).toContain('研究原话')
 })
 test('保存路径未核验或任一项受阻时禁用，显示损坏条目', async () => {
-  const missing = { ...saved, status: 'run_missing',
-    items: [{ ...saved.items[0], path_up: undefined, saved_path_up: saved.items[0].path_up, verified: false }] }
+  const missing = unverified('run_missing')
   const blocked = { ...saved, id: 'sel-' + 'd'.repeat(32), status: 'path_blocked',
     items: [...saved.items, { ...saved.items[0], state: 'path_blocked', path_up: [], stop }] }
   replies.set('/v1/selections', { selections: [missing, blocked], damaged: [{ name: 'sel-bad', reason: '文件损坏' }] })
@@ -242,7 +255,7 @@ test('记录无法解析且未返回单位时仍可查看已声明的兄弟项',
 
 test('选区重读发现运行已失效，不发起定位', async () => {
   replies.set('/v1/selections', { selections: [saved], damaged: [] })
-  replies.set('/v1/selections/' + saved.id, { ...saved, status: 'run_unverifiable' })
+  replies.set('/v1/selections/' + saved.id, unverified('run_unverifiable'))
   await show()
   await click('selection-back')
   expect(posts('/v1/locate')).toEqual([])
@@ -305,4 +318,220 @@ test('同一选区最多二十项，禁止框选跨出原文的范围', async ()
   expect(first.items).toHaveLength(20)
   expect(el('selection-note').hasAttribute('disabled')).toBe(false)
   expect(document.body.textContent).toContain('选区被拒绝')
+})
+
+const unconfirmed = { error: { code: 'internal', run: null,
+  message: '选区已写入但未确认持久，请沿用原请求编号重试' } }
+const submissions = () => posts('/v1/selections') as Submission[]
+
+function published(request: Submission) {
+  const hash = createHash('sha256').update(request.context.run + '\n' + request.request_id).digest('hex')
+  return { ...saved, id: 'sel-' + hash.slice(0, 32), context: request.context, request_id: request.request_id }
+}
+
+async function firstUnconfirmed() {
+  await drill()
+  await fragment('c2')
+  await note()
+  request.mockResolvedValueOnce(unconfirmed)
+  await click('selection-save')
+  expect(content('selection-save')).toContain('未确认')
+  return submissions()[0]
+}
+
+test('F1 未确认后暂时失格，再次提交仍是同一份请求', async () => {
+  const first = await firstUnconfirmed()
+  request.mockResolvedValueOnce({ error: { code: 'bad_request', run: null,
+    message: '选区的运行不合格或研究、分支不匹配' } })
+  await click('selection-save')
+  expect.soft(el('selection-note').hasAttribute('disabled')).toBe(true)
+  await click('coef-r1')
+  request.mockImplementationOnce(async (_, __, body) => published(body as Submission))
+  await click('selection-save')
+  expect(submissions()).toEqual([first, first, first])
+  expect(document.querySelectorAll('[data-testid^="selection-card-"]')).toHaveLength(1)
+  expect(content('selection-card-' + published(first).id)).toContain('研究原话')
+  expect(content('selection-save')).toBe('保存选区')
+})
+
+test('F1 重连读到未确认目录，仅在重试成功后启用返回', async () => {
+  const first = await firstUnconfirmed()
+  const entry = published(first)
+  replies.set('/v1/selections', { selections: [entry], damaged: [] })
+  request.mockRejectedValueOnce(Error('连接中断'))
+  await click('coef-r1')
+  await act(async () => document.querySelector<HTMLButtonElement>('.canvas [role=alert] button')!.click())
+  const card = 'selection-card-' + entry.id
+  expect.soft(content('selection-status-' + entry.id)).toContain('未确认')
+  expect.soft(content(card)).not.toContain('路径已核实')
+  expect.soft(el('selection-back').hasAttribute('disabled')).toBe(true)
+  expect(el('selection-save').hasAttribute('disabled')).toBe(false)
+  request.mockResolvedValueOnce(entry)
+  await click('selection-save')
+  expect(submissions()).toEqual([first, first])
+  expect(document.querySelectorAll('[data-testid^="selection-card-"]')).toHaveLength(1)
+  expect(content(card)).toContain('路径已核实')
+  expect(el('selection-back').hasAttribute('disabled')).toBe(false)
+})
+
+function unverified(status: string) {
+  return { ...saved, status, items: saved.items.map(item =>
+    ({ ...item, saved_path_up: item.path_up, path_up: null, verified: false })) }
+}
+
+test.each(['run_missing', 'run_unverifiable'])('F2 失格后刷新选区并保留片段 %s', async status => {
+  replies.set('/v1/selections', { selections: [saved], damaged: [] })
+  await show()
+  expect(el('selection-back').hasAttribute('disabled')).toBe(false)
+  replies.set('/v1/runs/r1/coefficient', { error: { code: 'ineligible', message: '运行未通过资格核验', run: bad } })
+  replies.set('/v1/tree', { studies: [], unassigned: status === 'run_missing' ? [] : [{ run_id: 'r1', eligibility: bad }] })
+  replies.set('/v1/selections', { selections: [unverified(status)], damaged: [] })
+  await click('coef-r1')
+  expect(find('coef-r1')).toBeNull()
+  expect.soft(el('selection-back').hasAttribute('disabled')).toBe(true)
+  expect.soft(content('selection-status-' + saved.id)).toContain(status)
+  const card = content('selection-card-' + saved.id)
+  expect(card).toContain('🌍')
+  expect(card).toContain('研究原话')
+  expect.soft(card).not.toContain('路径已核实')
+  expect(card).toContain('保存时路径 · 未核验')
+})
+
+test('F2 初次读取未核验选区时不展示保存时的 ok', async () => {
+  replies.set('/v1/tree', { studies: [], unassigned: [] })
+  replies.set('/v1/selections', { selections: [unverified('run_missing')], damaged: [] })
+  await show()
+  expect(content('selection-card-' + saved.id)).not.toContain('路径已核实')
+  expect(el('selection-back').hasAttribute('disabled')).toBe(true)
+})
+
+test('F2 单卡重读发现失格时，同运行另一张卡也失去核验状态', async () => {
+  const other = { ...saved, id: 'sel-' + 'd'.repeat(32), request_id: 'e'.repeat(32) }
+  replies.set('/v1/selections', { selections: [saved, other], damaged: [] })
+  await show()
+  const invalid = unverified('run_unverifiable')
+  replies.set('/v1/selections/' + saved.id, invalid)
+  const second = { ...invalid, id: other.id, request_id: other.request_id }
+  replies.set('/v1/selections', { selections: [invalid, second], damaged: [] })
+  replies.set('/v1/tree', { studies: [], unassigned: [{ run_id: 'r1', eligibility: bad }] })
+  await click('selection-back')
+  expect(content('selection-card-' + other.id)).not.toContain('路径已核实')
+  expect(find('coef-r1')).toBeNull()
+  expect(posts('/v1/locate')).toEqual([])
+})
+
+test('F3 三候选往返保留顺序、关系、高亮及未选择的原语境', async () => {
+  await show()
+  await click('coef-r1')
+  const estimate = { kind: 'flow_node', id: 'f-est' } as const
+  locate(estimate, ['f-est'])
+  await click('map-switch-flow')
+  await click('flow-node-f-est')
+  const ids = ['e-x-y', 'e-a-y', 'm-n-exy']
+  locate(null, ids)
+  await click('map-switch-theory')
+  const choices = () => Array.from(document.querySelectorAll('[data-testid=candidates] button'),
+    node => [node.getAttribute('data-testid'), node.textContent])
+  const expected = ids.map((id, i) => ['candidate-' + id, ['x', 'a', 'x:nc'][i] + ' · estimated_by'])
+  expect(choices()).toEqual(expected)
+  locate(estimate, ['f-est'])
+  await click('map-switch-flow')
+  await click('ctx-back')
+  expect.soft(choices()).toEqual(expected)
+  expect.soft(ids.filter(id => el('theory-edge-' + id).dataset.highlighted === 'true')).toEqual(ids)
+  expect(content('ctx-object')).toContain('f-est')
+  expect(document.querySelector('svg [data-selected=true]')).toBeNull()
+  locate(estimate, ['f-est'])
+  await click('map-switch-flow')
+  const sent = posts('/v1/locate')
+  expect(sent.at(-1)).toEqual(sent[2])
+  expect(sent.at(-1)).toMatchObject({ context: { map: 'theory', object: estimate, anchor: null,
+    sample: ['u1'], time: { from: '2025-05', to: '2025-05' } } })
+})
+
+test('F3 零候选往返仍显示缺失关系与补齐动作', async () => {
+  await show()
+  await click('coef-r1')
+  locate({ kind: 'theory_edge', id: 'm-n-exy' }, ['m-n-exy'])
+  await click('map-switch-theory')
+  await click('theory-node-x')
+  locate(null, [], ['x 缺少与 flow 的对应关系'])
+  await click('map-switch-flow')
+  const original = content('missing-item')
+  locate({ kind: 'theory_node', id: 'x' }, ['x'])
+  await click('map-switch-theory')
+  await click('ctx-back')
+  expect(find('missing-item')?.textContent).toBe(original)
+  expect(content('panel-missing')).toContain('检查来源声明和对应的证据')
+  expect(content('ctx-object')).toContain('x')
+  expect(find('candidates')).toBeNull()
+})
+
+test.each([
+  { raw: '2025-05-01', expected: null },
+  { raw: '2025-13', expected: null },
+  { raw: '2025-00', expected: null },
+  { raw: null, expected: null },
+  { raw: '2025-05', expected: { from: '2025-03', to: '2025-05' } }
+])('F4 时间 $raw 在定位与保存时使用合法范围或 null', async ({ raw, expected }) => {
+  const row = distribution.units[0]
+  replies.set('/v1/runs/r1/coefficient', { ...distribution, n: 2, units: [
+    { ...row, time: raw }, { ...row, unit: 'u2', time: '2025-03' }
+  ] })
+  replies.set('/v1/runs/r1/units/u1', { ...unit, time: raw })
+  await show()
+  await click('coef-r1')
+  if (raw) expect(content('unit-cell-u1')).toContain(raw)
+  locate({ kind: 'flow_node', id: 'f-est' }, ['f-est'])
+  await click('map-switch-flow')
+  expect.soft(posts('/v1/locate')[0]).toMatchObject({ context: { time: expected, sample: ['u1', 'u2'] } })
+  await click('ctx-back')
+  await click('unit-cell-u1')
+  if (raw) expect(content('panel-unit')).toContain(raw)
+  await fragment('c2')
+  await note()
+  request.mockImplementationOnce(async (_, __, body) => published(body as Submission))
+  await click('selection-save')
+  expect(submissions()[0].context.time).toEqual(expected)
+})
+
+test('F5 权重冲突停在已证实单位，不高亮系数', async () => {
+  conflictUnit('weight', '成员权重与规则不符', ['c1'])
+  await drill()
+  expect(find('unit-member-c1')).toBeNull()
+  locate({ kind: 'unit', id: 'u1' }, ['u1'], ['u1：成员权重与规则不符'])
+  await click('ctx-back')
+  expect(content('panel-missing')).toContain('u1：成员权重与规则不符')
+  expect(content('panel-unit')).toContain('u1')
+  expect.soft(el('panel-unit').dataset.selected).toBe('true')
+  expect.soft(el('panel-unit').dataset.highlighted).toBe('true')
+  expect(el('tree-run-r1').dataset.highlighted).not.toBe('true')
+  expect(el('coef-r1').dataset.highlighted).not.toBe('true')
+})
+
+test('F5 单位键与系数项同名时只高亮单位', async () => {
+  conflictUnit('weight', '成员权重与规则不符', ['c1'], 'x:nc')
+  await show()
+  await click('coef-r1')
+  await click('unit-cell-x:nc')
+  locate({ kind: 'unit', id: 'x:nc' }, ['x:nc'], ['x:nc：成员权重与规则不符'])
+  await click('ctx-back')
+  expect(el('panel-unit').dataset.highlighted).toBe('true')
+  expect(el('coef-r1').dataset.highlighted).not.toBe('true')
+})
+
+test('F5 已解析原文上行受阻，仅高亮记录', async () => {
+  await drill()
+  await click('unit-member-c1')
+  const detail = 'c1：来源不完整，无法核对首次出现或账号权重'
+  locate({ kind: 'record', id: 'c1' }, ['c1'], [detail])
+  await click('ctx-back')
+  expect(content('panel-missing')).toContain(detail)
+  expect(content('record-text-c1')).toBe('甲🌍原文')
+  expect.soft(el('panel-record').dataset.selected).toBe('true')
+  expect.soft(el('panel-record').dataset.highlighted).toBe('true')
+  for (const id of ['panel-unit', 'tree-run-r1', 'coef-r1']) {
+    expect(el(id).dataset.selected).not.toBe('true')
+    expect(el(id).dataset.highlighted).not.toBe('true')
+  }
 })

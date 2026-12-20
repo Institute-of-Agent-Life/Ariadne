@@ -33,7 +33,8 @@ export function useDraft(context: Context | undefined, saved: (entry: Selection)
   const [pending, setPending] = useState<Submission>()
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
-  const mixed = pieces.some(item => item.run !== context?.run)
+  const target = context ?? pending?.context
+  const mixed = pieces.some(item => item.run !== target?.run)
   const locked = saving || !!pending
   const disabled = locked || mixed || pieces.length >= 20
 
@@ -49,9 +50,9 @@ export function useDraft(context: Context | undefined, saved: (entry: Selection)
   }
 
   async function submit() {
-    if (!context || mixed || !pieces.length || saving || !note.trim()) return
+    if (!target || mixed || !pieces.length || saving || !note.trim()) return
     const request = pending ?? {
-      context, note, request_id: crypto.randomUUID().replaceAll('-', ''),
+      context: target, note, request_id: crypto.randomUUID().replaceAll('-', ''),
       items: pieces.map(({ run, record, start, end }) => ({ run, record, start, end }))
     }
     setSaving(true)
@@ -64,8 +65,8 @@ export function useDraft(context: Context | undefined, saved: (entry: Selection)
       setPending(undefined)
     } catch (error) {
       const problem = error as Error & { code?: string }
+      // A later rejection does not undo an earlier, possibly published write.
       if (!problem.code || problem.code === 'internal') setPending(request)
-      else setPending(undefined)
       setMessage(problem.message)
     } finally { setSaving(false) }
   }
@@ -88,26 +89,31 @@ export function useDraft(context: Context | undefined, saved: (entry: Selection)
       {saving ? '正在保存…' : pending ? '未确认，重试保存' : '保存选区'}
     </button>
   </section>
-  return { add, disabled, editor }
+  return { add, disabled, editor, pending }
 }
 
-export function Card({ entry, returned, open }: {
-  entry: Selection; returned: boolean; open: () => void
+export function Card({ entry, returned, pending, eligible, open }: {
+  entry: Selection; returned: boolean; pending: boolean; eligible: boolean; open: () => void
 }) {
+  const unchecked = !eligible || entry.status === 'run_missing' || entry.status === 'run_unverifiable'
+    || entry.items.some(item => item.verified === false || item.saved_path_up)
+  const status = unchecked && entry.status === 'ok' ? '路径未核验' : statuses[entry.status] + ' (' + entry.status + ')'
   return <section data-testid={'selection-card-' + entry.id}>
     <small>{entry.synthetic ? '合成样例' : '真实研究'} · {entry.context.run}</small>
     <h3>{entry.question}</h3>
     <p className="note">{entry.note}</p>
-    <p data-testid={'selection-status-' + entry.id}>{statuses[entry.status]} ({entry.status})</p>
+    <p data-testid={'selection-status-' + entry.id}>{pending ? '保存未确认，请重试' : status}</p>
     {entry.items.map((item, index) => <div key={index}>
       <blockquote>{item.text}</blockquote>
       <small>{item.record} · {item.source ?? '来源未知'} · {item.rule_version} · {item.label_version}</small>
-      {item.state && <p>{statuses[item.state]}</p>}
-      {item.verified === false || item.saved_path_up
-        ? <><p>保存时路径 · 未核验</p><Trail path={item.saved_path_up} /></>
-        : <Trail path={item.path_up} highlight={returned} />}
-      <StopPanel stop={item.stop} />
+      {unchecked
+        ? <><p>保存时路径 · 未核验</p><Trail path={item.saved_path_up ?? item.path_up} /></>
+        : !pending && <>
+          <p>{statuses[item.state]}</p>
+          <Trail path={item.path_up} highlight={returned} />
+          <StopPanel stop={item.stop} />
+        </>}
     </div>)}
-    <button data-testid="selection-back" disabled={!canReturn(entry)} onClick={open}>回到系数</button>
+    <button data-testid="selection-back" disabled={pending || unchecked || !canReturn(entry)} onClick={open}>回到系数</button>
   </section>
 }

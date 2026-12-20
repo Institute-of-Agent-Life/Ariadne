@@ -24,21 +24,24 @@ export const maps = {
   },
   flow: { nodes: [{ id: 'f-est', kind: 'estimate', label: '估计', terms: ['x', 'a', 'x:nc'],
     available: true, stop: null, before: null, after: null }], edges: [] },
-  binds: [{ theory: 'm-n-exy', flow: 'f-est', relation: 'estimated_by' }], rules: { text: rule }
+  binds: ['e-x-y', 'e-a-y', 'm-n-exy'].map(theory => ({ theory, flow: 'f-est', relation: 'estimated_by' })),
+  rules: { text: rule }
 }
 const row = { unit: 'u1', product: '产品甲', time: '2025-05', in_sample: true,
-  status: 'partial', members: 3, kept: 1 }
+  status: 'stopped', members: 3, kept: 1 }
 export const distribution = { ...target, units: [row] }
 const counts = { members: 3, sources_verified: 2, complete: false, accounts: null, texts: null,
   accounts_verified: 2, texts_verified: 1 }
-export const unit = { ...row, value: '100', computable: true,
+const partialStop = { ...stop, at: { level: 'membership', id: 'c1' },
+  versions: { ...stop.versions, source: '批次' }, detail: '来源不完整，无法核对首次出现或账号权重' }
+export const unit = { ...row, stop: null, value: '100', computable: true,
   numerator: { value: '1', members: ['c1'] }, denominator: { value: '1', members: ['c1'] },
   weights: { c1: '1', c2: '0', c3: '0' }, rule: { ...rule, code: 'text' },
   rule_version: 'v1', label_version: 'v2',
   excluded: ['c2','c3'].map(key => ({ key, reason_code: 'duplicate_text', reason: '同文，逐条计数可恢复' })),
   counts: { ...counts, independent_events: 'unknown' },
   groups: [{ group: 'u1/g01', representative: 'c1', status: 'verified', ...counts }],
-  members: [{ key: 'c1', kept: true, participates: null, status: 'verified', stop: null },
+  members: [{ key: 'c1', kept: true, participates: null, status: 'stopped', stop: partialStop },
     { key: 'c2', kept: false, participates: false, status: 'verified', stop: null },
     { key: 'c3', kept: false, participates: false, status: 'stopped', stop }],
   missing_total: 1, missing_keys: ['c3'], conflicts: [] }
@@ -52,7 +55,10 @@ export function record(key: string) {
     membership: { kept, reason_code: kept ? 'kept' : 'duplicate_text', reason: kept ? '保留' : '同文不计',
       weight: kept ? '1' : '0', in_numerator: true, group: 'u1/g01', representative: 'c1',
       rule: 'text', rule_version: 'v1', label_version: 'v2' },
-    participates: kept ? null : false, stop: key === 'c2' ? null : stop, path_up: key === 'c2' ? up : [] }
+    participates: kept ? null : false, stop: kept ? partialStop : key === 'c2' ? null : stop,
+    path_up: kept ? [{ level: 'record', id: key, label: '原始记录' },
+      { level: 'membership', id: key, label: '清洗成员' }] : key === 'c2' ? up :
+      [{ level: 'membership', id: key, label: '清洗成员' }] }
 }
 
 export const context = { study: 't01', branch: 'interaction', run: 'r1', map: 'tree',

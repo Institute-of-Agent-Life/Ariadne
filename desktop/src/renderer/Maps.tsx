@@ -20,13 +20,13 @@ export function ResearchTree({ tree, context, highlight, open }: {
     }
     return <article key={id} data-testid={'tree-run-' + id}
       data-selected={active && context.object.kind === 'run'}
-      data-highlighted={active && highlight.includes(id)}>
+      data-highlighted={active && context.object.kind === 'run' && highlight.includes(id)}>
       <button className="run" onClick={() => open(base)}>{id} · {run.eligibility.run.status}</button>
       {errors.length > 0 || !coef
         ? <p className="warning" data-testid={'run-problem-' + id}>{errors.join(' · ') || '无可用系数'}</p>
         : <button className="coefficient" data-testid={'coef-' + id}
           data-selected={active && context.object.kind === 'coefficient' && context.object.id === coef.term}
-          data-highlighted={active && highlight.includes(coef.term)}
+          data-highlighted={active && context.object.kind === 'coefficient' && highlight.includes(coef.term)}
           onClick={() => open({ ...base, object: { kind: 'coefficient', id: coef.term }, anchor: { term: coef.term } })}>
           <span>{coef.label} ({coef.term})</span><b>{coef.estimate ?? '未知'}</b>
           <small>标准误 {coef.se ?? '未知'} · N {coef.n ?? '未知'}</small>

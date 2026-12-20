@@ -9,9 +9,13 @@ const names = { tree: '科技树', theory: '理论图', flow: '流程图' }
 const objects = { run: '运行', coefficient: '系数', flow_node: '流程节点', theory_node: '理论节点',
   theory_edge: '理论边', unit: '产品月', record: '评论', selection: '选区' }
 
+interface Navigation extends Location {
+  previous?: Navigation
+}
+
 interface View {
   context?: Context
-  location?: Location
+  location?: Navigation
   maps?: Maps
   distribution?: Distribution
   unit?: Unit
@@ -20,10 +24,15 @@ interface View {
 }
 
 function contextRange(data: Distribution) {
-  const times = data.units.map(row => row.time).filter((t): t is string => !!t).sort()
+  const times = data.units.map(row => row.time)
+  let time: Context['time'] = null
+  if (times.length && times.every((t): t is string => t !== null && /^\d{4}-(0[1-9]|1[0-2])$/.test(t))) {
+    times.sort()
+    time = { from: times[0], to: times[times.length - 1] }
+  }
   return {
     sample: data.units.map(row => row.unit),
-    time: times.length ? { from: times[0], to: times[times.length - 1] } : null
+    time
   }
 }
 
@@ -38,9 +47,9 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
   const { context: ctx, location, maps, unit, record, distribution } = view
   const map = ctx?.map ?? 'tree'
   const highlight = location?.highlight ?? []
-  const selectedRun = tree?.studies?.flatMap(s => s.branches).flatMap(b => b.runs)
-    .find(r => r.run_id === ctx?.run)
-  const eligible = !!selectedRun && !problems(selectedRun.eligibility).length
+  const eligibleRuns = new Set(tree?.studies?.flatMap(s => s.branches).flatMap(b => b.runs)
+    .filter(run => !problems(run.eligibility).length).map(run => run.run_id))
+  const eligible = !!ctx && eligibleRuns.has(ctx.run)
   const detail = ctx && ['unit', 'record', 'selection'].includes(ctx.object.kind)
 
   function updateCard(entry: Selection) {
@@ -70,8 +79,9 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
         if (problem.code === 'ineligible') {
           // The archive may have changed since the tree was opened.
           setTree(undefined)
-          const refreshed = await api<Tree>('tree').catch(() => undefined)
-          if (id === latest.current) setTree(refreshed)
+          await refresh().catch((error: Error) => {
+            if (id === latest.current) setError(problem.message + ' · ' + error.message)
+          })
         }
       }
     } finally {
@@ -79,18 +89,20 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     }
   }
 
-  function start() {
-    navigate(async () => {
-      const data = await api<Tree>('tree')
-      const cards = await api<Archive>('selections')
+  async function refresh() {
+    const id = latest.current
+    const data = await api<Tree>('tree')
+    const cards = await api<Archive>('selections')
+    if (id === latest.current) {
       setTree(data)
       setArchive({ selections: cards.selections ?? [], damaged: cards.damaged ?? [] })
-      return {}
-    })
+    }
+    return {}
   }
+  function start() { navigate(refresh) }
   useEffect(start, [])
 
-  async function load(context: Context, result?: Location): Promise<View> {
+  async function load(context: Context, result?: Navigation): Promise<View> {
     const base = { context, location: result }
     const path = 'runs/' + encodeURIComponent(context.run) + '/'
     const { kind, id } = context.object
@@ -117,22 +129,30 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     navigate(async () => {
       let context = ctx
       if (entry) {
+        const id = latest.current
         const fresh = await api<Selection>('selections/' + encodeURIComponent(entry.id))
+        if (id !== latest.current) return {}
+        if (fresh.status === 'run_missing' || fresh.status === 'run_unverifiable') {
+          setTree(undefined)
+          await refresh()
+          if (id !== latest.current) return {}
+        }
         updateCard(fresh)
         if (!canReturn(fresh)) return {}
         context = { ...fresh.context, object: { kind: 'selection', id: fresh.id } }
       }
       if (!context) return {}
       const result = await api<Location>('locate', { context, to })
-      const next = await load(result.context, result)
+      const previous = !entry && context.map !== to ? location : undefined
+      const next = await load(result.context, { ...result, previous })
       if (entry && result.context.object.kind === 'coefficient') next.returned = entry.id
       return next
     })
   }
 
   function back() {
-    if (detail) locate('tree')
-    else if (location) navigate(() => load(location.back))
+    if (detail && map === 'tree') locate('tree')
+    else if (location) navigate(() => load(location.back, location.previous))
     else if (ctx) locate('tree')
   }
 
@@ -160,6 +180,8 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
 
   const returned = archive.selections.find(entry => entry.id === view.returned)
   const card = (entry: Selection) => <Card key={entry.id} entry={entry}
+    eligible={eligibleRuns.has(entry.context.run)}
+    pending={draft.pending?.context.run === entry.context.run && draft.pending.request_id === entry.request_id}
     returned={entry === returned} open={() => locate('tree', entry)} />
   return <>
     <header ref={glassRef} data-glass data-testid="context-bar">
@@ -203,9 +225,10 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
       {tree && <aside ref={sidebar}>
         {returned && card(returned)}
         {distribution && <DistributionPanel data={distribution} open={id => drill('unit', id)} />}
-        {record && <RecordPanel data={record} add={node => draft.add(node, record.key)} disabled={draft.disabled} />}
+        {record && <RecordPanel data={record} object={ctx?.object} highlight={highlight}
+          add={node => draft.add(node, record.key)} disabled={draft.disabled} />}
         {record && draft.editor}
-        {unit && <UnitPanel data={unit} open={id => drill('record', id)} />}
+        {unit && <UnitPanel data={unit} object={ctx?.object} highlight={highlight} open={id => drill('record', id)} />}
         {!record && draft.editor}
         {archive.damaged.map(item => <p className="warning" key={item.name}>{item.name} · {item.reason}</p>)}
         {archive.selections.filter(entry => entry !== returned).map(card)}
