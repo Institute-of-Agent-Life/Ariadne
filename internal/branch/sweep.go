@@ -28,6 +28,7 @@ type SweepEntry struct {
 	Item
 }
 type Summary struct {
+	RequestIDs    []string   `json:"request_ids,omitzero"`
 	RequestID     string     `json:"request_id,omitempty"`
 	Authorization string     `json:"authorization,omitempty"`
 	Schema        string     `json:"schema"`
@@ -128,6 +129,52 @@ func (d *Dispatcher) sweepProposal(s *Sweep, b *baseData, x SweepEntry) (*Propos
 func (s *Sweep) binding(auth, request string) Binding {
 	return Binding{RequestID: request, Authorization: auth, Sweep: s.ID, ContentSHA256: s.SweepSHA256, BaseRun: s.Base.Run, BaseRunSHA256: s.Base.RunSHA256}
 }
+
+// A sweep retains a second copy of each transport binding independently
+// of both the workspace request index and the per-key execution ids.
+type sweepRequest struct {
+	Binding
+	Sequence int `json:"sequence"`
+}
+
+func (d *Dispatcher) sweepRequests(id string) ([]Binding, error) {
+	dir := "sweeps/" + id + "/requests"
+	names, err := list(d.work, dir)
+	if err != nil {
+		return nil, err
+	}
+	requests := make([]Binding, len(names))
+	for _, name := range names {
+		r, err := readJSON[sweepRequest](d.work, dir+"/"+name)
+		if err != nil || !r.valid() || r.Sweep != id || name != r.RequestID+".json" || r.Sequence < 1 || r.Sequence > len(names) || requests[r.Sequence-1].RequestID != "" {
+			return nil, fmt.Errorf("%w: 扫描请求记录损坏 %s", ErrConflict, name)
+		}
+		requests[r.Sequence-1] = r.Binding
+	}
+	return requests, nil
+}
+
+func (d *Dispatcher) rememberSweep(b Binding) error {
+	requests, err := d.sweepRequests(b.Sweep)
+	if err != nil {
+		return err
+	}
+	for _, old := range requests {
+		if old.RequestID == b.RequestID {
+			if old != b {
+				return ErrConflict
+			}
+			return nil
+		}
+	}
+	dir := "sweeps/" + b.Sweep
+	name := dir + "/requests/" + b.RequestID + ".json"
+	if err = d.publishFile(name, "sweep-request", encode(sweepRequest{b, len(requests) + 1})); err != nil {
+		return err
+	}
+	return syncDir(d.work, dir)
+}
+
 func (d *Dispatcher) RunSweep(id, auth, request string) (*Summary, error) {
 	return withLedger(d, func(blocked conflicts) (*Summary, error) {
 		req := Request{RequestID: request, Authorization: auth, Proposal: id}
@@ -145,8 +192,8 @@ func (d *Dispatcher) RunSweep(id, auth, request string) (*Summary, error) {
 		}
 		req.RequestedBy = a.By
 		transport := s.binding(auth, request)
-		if blocked[transport.registration()] || blocked[transport.uses()] {
-			return stop(ErrConflict)
+		if err := blocked.check(transport); err != nil {
+			return stop(err)
 		}
 
 		prior, e := readJSON[Binding](d.work, transport.registration())
@@ -162,6 +209,9 @@ func (d *Dispatcher) RunSweep(id, auth, request string) (*Summary, error) {
 			if prior.Authorization != auth || prior.SweepKey != s.Expected[0] || prior.Proposal != s.Entries[0].Proposal {
 				return stop(ErrConflict)
 			}
+		}
+		if e = d.rememberSweep(transport); e != nil {
+			return stop(e)
 		}
 		// Under the same flock the fixed set only needs one scan. Each new key
 		// still requires an exclusive reservation before starting its process.
@@ -236,7 +286,7 @@ func (d *Dispatcher) RunSweep(id, auth, request string) (*Summary, error) {
 	})
 }
 func (d *Dispatcher) Summary(id, auth string) (*Summary, error) {
-	return locked(d, func() (*Summary, error) {
+	return withLedger(d, func(blocked conflicts) (*Summary, error) {
 		s, b, e := d.loadSweep(id)
 		if e != nil {
 			return nil, e
@@ -266,12 +316,28 @@ func (d *Dispatcher) Summary(id, auth string) (*Summary, error) {
 			}
 		}
 
+		if blocked[(Binding{Authorization: auth}).uses()] {
+			return nil, ErrConflict
+		}
 		return d.summary(s, b, auth, "", nil)
 	})
 }
 func (d *Dispatcher) summary(s *Sweep, b *baseData, auth, request string, prior *Summary) (*Summary, error) {
 	parent := "sweeps/" + s.ID
 	summary := &Summary{RequestID: request, Authorization: auth, Schema: "ariadne.sweep-summary/v1", Sweep: s.ID, SweepSHA256: s.SweepSHA256, Expected: s.Expected, Rows: []SweepRow{}, Failed: []SweepRow{}, Unrun: []SweepRow{}, Status: "not_run"}
+	if prior != nil {
+		// A replay is pinned to the history at publication, not today's list.
+		summary.RequestIDs = prior.RequestIDs
+	} else {
+		history, err := d.sweepRequests(s.ID)
+		if err != nil {
+			return nil, err
+		}
+		summary.RequestIDs = make([]string, 0, len(history))
+		for _, r := range history {
+			summary.RequestIDs = append(summary.RequestIDs, r.RequestID)
+		}
+	}
 	v, e := baseline.OpenVerified(filepath.Join(d.runs.Name(), b.Run))
 	if e != nil {
 		return nil, e

@@ -84,7 +84,7 @@ func TestRegistrationIsolation(t *testing.T) {
 	}
 }
 func TestRegistrationRepair(t *testing.T) {
-	for _, mode := range []string{"missing", "truncated", "different", "runOnly"} {
+	for _, mode := range []string{"missing", "truncated", "different", "runOnly", "newline", "emptyObject"} {
 		t.Run(mode, func(t *testing.T) {
 			f := setup(t, "v86", "merge", nil)
 			a := f.independent(t, "first")
@@ -95,6 +95,21 @@ func TestRegistrationRepair(t *testing.T) {
 			p := filepath.Join(f.work, "requests", a.RequestID+".json")
 			raw := read(t, p)
 			switch mode {
+			case "newline", "emptyObject":
+				damaged := append(raw, '\n')
+				if mode == "emptyObject" {
+					damaged = []byte("{}")
+				}
+				must(t, os.WriteFile(p, damaged, 0600))
+				must(t, os.Remove(filepath.Join(f.work, Binding{Authorization: a.Authorization, RequestID: a.RequestID}.use())))
+				f.reopen(t)
+				a.RequestID = "extra"
+				_, err := f.Run(a)
+				if err == nil || !bytes.Equal(before, read(t, ledger)) {
+					t.Errorf("spent authorization reused after %s, err=%v", mode, err)
+				}
+				f.execute(t, b, 0)
+				return
 			case "missing":
 				must(t, os.Remove(p))
 			case "truncated", "runOnly":

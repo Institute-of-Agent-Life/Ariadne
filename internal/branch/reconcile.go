@@ -1,8 +1,10 @@
 package branch
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path"
 	"strconv"
@@ -22,6 +24,8 @@ type ledger struct {
 	registrations map[string]bool
 	uses          map[string]*Reservation
 	runs          map[string][]string
+	stages        map[string]string
+	charged       map[string]Result
 }
 
 func (l *ledger) claim(b Binding) {
@@ -54,6 +58,49 @@ func (b Binding) valid() bool {
 	return valid(b.Proposal) && (b.SweepKey == "" || valid(b.SweepKey))
 }
 
+func (c conflicts) check(b Binding) error {
+	if c[b.uses()] {
+		return fmt.Errorf("%w: 授权项 %s/%d 的耗用证据不一致或无法确认", ErrConflict, b.Authorization, b.Item)
+	}
+	if c[b.registration()] {
+		return fmt.Errorf("%w: 请求 %s 已中断或登记不一致", ErrConflict, b.RequestID)
+	}
+	return nil
+}
+
+// An incomplete binding is never authority to run. Decode only complete
+// fields so a torn final registration can still identify a quota to hold.
+func (l *ledger) holdFragment(reg string, raw []byte) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, _ := dec.Token(); tok != json.Delim('{') {
+		return
+	}
+	var auth string
+	var item *int
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			break
+		}
+		switch key {
+		case "authorization":
+			err = dec.Decode(&auth)
+		case "item":
+			err = dec.Decode(&item)
+		default:
+			err = dec.Decode(new(json.RawMessage))
+		}
+		if err != nil {
+			break
+		}
+		if valid(auth) && item != nil && *item >= 0 {
+			l.blocked[reg] = true
+			l.blocked[(Binding{Authorization: auth, Item: *item}).uses()] = true
+			return
+		}
+	}
+}
+
 func (d *Dispatcher) reconcile() (conflicts, error) {
 	dirs, e := list(d.work, "proposals")
 	if e != nil {
@@ -70,17 +117,18 @@ func (d *Dispatcher) reconcile() (conflicts, error) {
 		return nil, e
 	}
 	l := ledger{
+		stages: map[string]string{}, charged: map[string]Result{},
 		blocked: conflicts{}, claims: map[string]Binding{}, slots: map[string]Binding{},
 		registrations: map[string]bool{}, uses: map[string]*Reservation{}, runs: map[string][]string{},
 	}
-	interrupted := []string{}
+	interrupted := map[string]bool{}
 	files, e := list(d.work, "requests")
 	if e != nil {
 		return nil, e
 	}
 	for _, file := range files {
 		if name, ok := strings.CutPrefix(file, ".interrupted-"); ok {
-			interrupted = append(interrupted, "requests/"+name)
+			interrupted["requests/"+name] = true
 			continue
 		}
 		reg := "requests/" + file
@@ -88,13 +136,18 @@ func (d *Dispatcher) reconcile() (conflicts, error) {
 		if err != nil || !b.valid() || b.registration() != reg {
 			// An undecodable final file from an older version is local to this id.
 			// Only an unambiguous reservation or verified run may repair it.
-			if raw, err := readFile(d.work, reg); err != nil || json.Valid(raw) {
+			raw, err := readFile(d.work, reg)
+			if err != nil || json.Valid(raw) {
 				l.blocked[reg] = true
 			}
+			l.holdFragment(reg, raw)
 			continue
 		}
 		l.claim(*b)
 		l.registrations[reg] = true
+	}
+	if e = l.indexStages(d, interrupted); e != nil {
+		return nil, e
 	}
 	auths, e := list(d.work, "authorizations")
 	if e != nil {
@@ -144,14 +197,14 @@ func (d *Dispatcher) reconcile() (conflicts, error) {
 	if e = l.indexSummaries(d); e != nil {
 		return nil, e
 	}
-	for _, reg := range interrupted {
-		if _, ok := l.claims[reg]; !ok {
-			l.blocked[reg] = true
-		}
-	}
 	if len(local) > 0 {
 		if e = l.indexRuns(d, local); e != nil {
 			return nil, e
+		}
+	}
+	for reg := range interrupted {
+		if _, ok := l.claims[reg]; !ok {
+			l.blocked[reg] = true
 		}
 	}
 	for file, u := range l.uses {
@@ -162,8 +215,34 @@ func (d *Dispatcher) reconcile() (conflicts, error) {
 			}
 		}
 	}
+	for slot := range l.charged {
+		if _, ok := l.slots[slot]; !ok {
+			// A summary proves consumption even if its request is no longer identifiable.
+			l.blocked[path.Dir(slot)] = true
+		}
+	}
 	for reg, b := range l.claims {
-		if l.blocked[reg] || l.blocked[b.uses()] {
+		if b.Sweep == "" && !l.consumed(b) {
+			// Only a proven pre-reservation stop may free a sweep slot.
+			l.blocked[reg] = true
+			if b.SweepKey != "" && l.registrations[reg] {
+				dst := "requests/.interrupted-" + path.Base(reg)
+				if _, err := d.work.Lstat(dst); errors.Is(err, os.ErrNotExist) {
+					if err = d.work.Rename(reg, dst); err != nil {
+						return nil, err
+					}
+					if err = syncDir(d.work, "requests"); err != nil {
+						return nil, err
+					}
+				}
+			}
+			continue
+		}
+		if l.blocked[reg] {
+			// Rejecting a registration cannot erase evidence of a debit.
+			l.blocked[b.uses()] = true
+		}
+		if l.blocked[b.uses()] {
 			continue
 		}
 		if b.Sweep != "" {
@@ -181,6 +260,15 @@ func (d *Dispatcher) reconcile() (conflicts, error) {
 	return l.blocked, nil
 }
 
+// Missing files alone never release quota. A reservation (even a torn
+// one), a run or a summary takes precedence over a registered-only log.
+func (l *ledger) consumed(b Binding) bool {
+	_, reservation := l.uses[b.use()]
+	_, summarized := l.charged[b.use()]
+	reg := b.registration()
+	return reservation || summarized || l.blocked[reg] || len(l.runs[reg]) != 0 || l.stages[reg] != "registered"
+}
+
 // Index run headers once. A header locates candidates; only OpenVerified
 // can supply a result or justify reconstructing a request from a run.
 func (l *ledger) indexRuns(d *Dispatcher, local map[string]bool) error {
@@ -194,17 +282,23 @@ func (l *ledger) indexRuns(d *Dispatcher, local map[string]bool) error {
 		return e
 	}
 	for _, de := range dirs {
-		if !de.IsDir() || !valid(de.Name()) {
-			continue
-		}
-		raw, e := readFile(d.runs, de.Name()+"/run.json")
-		if e != nil {
+		if !de.IsDir() || !valid(strings.TrimPrefix(de.Name(), ".tmp-")) {
 			continue
 		}
 		var hdr struct {
 			Derivation *baseline.Derivation `json:"derivation"`
 		}
-		if json.Unmarshal(raw, &hdr) != nil || hdr.Derivation == nil {
+		raw, err := readFile(d.runs, de.Name()+"/run.json")
+		if err != nil || json.Unmarshal(raw, &hdr) != nil {
+			// Even an unpublished or damaged run may still identify its
+			// authorization in the manifest. It can never supply a result.
+			raw, err = readFile(d.runs, de.Name()+"/manifest.json")
+			hdr.Derivation = nil
+			if err != nil || json.Unmarshal(raw, &hdr) != nil {
+				continue
+			}
+		}
+		if hdr.Derivation == nil {
 			continue
 		}
 		x := hdr.Derivation
@@ -233,24 +327,13 @@ func (l *ledger) repair(d *Dispatcher, b Binding) error {
 		}
 		return nil
 	}
+	if row, ok := l.charged[slot]; ok && (row.Run != "" && (len(matches) != 1 || matches[0] != row.Run) || row.Status == "interrupted" && len(matches) > 0) {
+		block()
+		return nil
+	}
 	if u != nil && u.Result != nil && l.registrations[reg] {
 		if u.Result.Status == "conflict" || len(matches) == 1 && matches[0] != u.Result.Run {
 			block()
-		}
-		return nil
-	}
-	if !exists && len(matches) == 0 {
-		// No use was created. Keep the id blocked, but do not let an
-		// unreserved sweep key collide with a later transport's reservation.
-		l.blocked[reg] = true
-		if b.SweepKey != "" {
-			dst := "requests/.interrupted-" + path.Base(reg)
-			if _, err := d.work.Lstat(dst); errors.Is(err, os.ErrNotExist) {
-				if err = d.work.Rename(reg, dst); err != nil {
-					return err
-				}
-				return syncDir(d.work, "requests")
-			}
 		}
 		return nil
 	}
@@ -325,8 +408,8 @@ func (d *Dispatcher) authorizedBinding(b Binding) bool {
 	return item == (Item{Proposal: b.Proposal, ContentSHA256: b.ContentSHA256, BaseRunSHA256: b.BaseRunSHA256, Version: b.Preview.Version, PreviewSHA256: b.Preview.SHA256})
 }
 
-// A completed sweep summary identifies its transport request even though
-// the individual reservations can belong to several earlier requests.
+// Transport identities precede the first key. Summaries additionally
+// preserve debits, including partial snapshots without a transport id.
 func (l *ledger) indexSummaries(d *Dispatcher) error {
 	ids, e := list(d.work, "sweeps")
 	if e != nil {
@@ -340,6 +423,23 @@ func (l *ledger) indexSummaries(d *Dispatcher) error {
 		if e = d.recoverTemps(dir); e != nil {
 			return e
 		}
+		if e = d.recoverTemps(dir + "/requests"); e != nil {
+			return e
+		}
+		requests, err := d.sweepRequests(id)
+		if err != nil {
+			// A damaged sweep must not freeze unrelated authorizations.
+			files, err := list(d.work, dir+"/requests")
+			if err != nil {
+				return err
+			}
+			for _, file := range files {
+				l.blocked["requests/"+file] = true
+			}
+		}
+		for _, b := range requests {
+			l.claim(b)
+		}
 		files, e := list(d.work, dir)
 		if e != nil {
 			return e
@@ -349,7 +449,31 @@ func (l *ledger) indexSummaries(d *Dispatcher) error {
 				continue
 			}
 			v, e := readJSON[Summary](d.work, dir+"/"+file)
-			if e != nil || v.RequestID == "" || !valid(v.RequestID) || v.Sweep != id || v.digest() != v.SummarySHA256 {
+			if e != nil || v.Sweep != id || !valid(v.Authorization) || v.digest() != v.SummarySHA256 {
+				continue
+			}
+			for _, rows := range [][]SweepRow{v.Rows, v.Failed} {
+				for _, row := range rows {
+					b := Binding{Authorization: v.Authorization, SweepKey: row.Key}
+					if !valid(row.Key) {
+						l.blocked[b.uses()] = true
+						continue
+					}
+					if prev, ok := l.charged[b.use()]; ok && prev != row.Result {
+						l.blocked[b.uses()] = true
+					}
+					l.charged[b.use()] = row.Result
+				}
+			}
+			for _, req := range v.RequestIDs {
+				if valid(req) {
+					reg := "requests/" + req + ".json"
+					if b, ok := l.claims[reg]; !ok || b.Sweep != id {
+						l.blocked[reg] = true
+					}
+				}
+			}
+			if !valid(v.RequestID) {
 				continue
 			}
 			reg := "requests/" + v.RequestID + ".json"

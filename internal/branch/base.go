@@ -344,6 +344,19 @@ func (b *baseData) parseLevers() error {
 			return ErrInvalid
 		}
 	}
+	// A script can accept abbreviated long options. Only the full declared
+	// names are unambiguous to both the proposal and the argv rewriter.
+	for _, arg := range argv[1:] {
+		flag, _, _ := strings.Cut(arg, "=")
+		if !strings.HasPrefix(flag, "--") || flags[flag] {
+			continue
+		}
+		for _, lever := range l.Levers {
+			if strings.HasPrefix(lever.Flag, flag) {
+				return fmt.Errorf("%w: argv 参数 %q 可能是 %q 的缩写，请使用完整旗标", ErrInvalid, arg, lever.Flag)
+			}
+		}
+	}
 	if l.Preview != nil {
 		for _, arg := range l.Preview.Append {
 			flag, _, _ := strings.Cut(arg, "=")

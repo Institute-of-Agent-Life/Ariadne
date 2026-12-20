@@ -437,7 +437,7 @@ func (d *Dispatcher) recoverTemps(dir string) error {
 				}
 				changed = true
 			}
-		} else if strings.HasPrefix(dst, "summary-") {
+		} else if strings.HasPrefix(dst, "summary-") || strings.HasSuffix(dir, "/requests") {
 			if e = r.Remove(p); e != nil {
 				return e
 			}

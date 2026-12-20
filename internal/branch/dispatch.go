@@ -214,8 +214,8 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 		return nil, ErrStale
 	}
 	bind := Binding{RequestID: req.RequestID, Authorization: a.ID, Item: index, Proposal: p.ID, ContentSHA256: p.ContentSHA256, BaseRun: b.Run, BaseRunSHA256: b.RunSHA256, Preview: baseline.PreviewBinding{Version: item.Version, SHA256: item.PreviewSHA256}, SweepKey: key}
-	if blocked[bind.registration()] || blocked[bind.uses()] {
-		return nil, ErrConflict
+	if err := blocked.check(bind); err != nil {
+		return nil, err
 	}
 	old, e := readJSON[Binding](d.work, bind.registration())
 	if e == nil && *old != bind {
@@ -279,11 +279,22 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 	if e != nil {
 		return nil, e
 	}
+	if e = d.appendStage(bind, "registered"); e != nil {
+		return nil, e
+	}
 	if e = d.publishFile(bind.registration(), "register", encode(bind)); e != nil {
 		return nil, e
 	}
 	if d.interrupt != nil {
 		if e = d.interrupt("registered"); e != nil {
+			return nil, e
+		}
+	}
+	if e = d.appendStage(bind, "reserved"); e != nil {
+		return nil, e
+	}
+	if d.interrupt != nil {
+		if e = d.interrupt("reserved-durable"); e != nil {
 			return nil, e
 		}
 	}
@@ -298,6 +309,9 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 		if e = d.interrupt("reserved"); e != nil {
 			return nil, e
 		}
+	}
+	if e = d.appendStage(bind, "started"); e != nil {
+		return nil, e
 	}
 	line, _, e := baseline.RunDerived(name, d.runs.Name(), func(x *baseline.Derivation, actual string) error {
 		if !bind.matches(x) || digest != actual || !reflect.DeepEqual(x.Changes, p.Changes) {
@@ -317,6 +331,9 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 		return nil
 	})
 	if e != nil {
+		return nil, e
+	}
+	if e = d.appendStage(bind, "published"); e != nil {
 		return nil, e
 	}
 	if d.interrupt != nil {

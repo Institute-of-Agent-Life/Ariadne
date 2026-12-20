@@ -450,7 +450,15 @@ func TestFullSweep(t *testing.T) {
 	}
 	a, e := f.Authorize("tester", "", []Item{{Sweep: s.ID}}, 1)
 	must(t, e)
+	independent := f.authorize(t, f.propose(t, input(f.base, "batch", "", Change{Lever: "dedupe", Old: "text", New: "all"})))
 	f.interrupt = func(stage string) error {
+		if stage == "registered" {
+			var side Binding
+			data, err := os.ReadFile(filepath.Join(f.work, "sweeps", s.ID, "requests", "scan.json"))
+			if err != nil || json.Unmarshal(data, &side) != nil || side != s.binding(a.ID, "scan") {
+				t.Error("missing or wrong transport binding at first key")
+			}
+		}
 		if stage == "published" {
 			return errors.New("stop after first key")
 		}
@@ -459,6 +467,21 @@ func TestFullSweep(t *testing.T) {
 	_, e = f.RunSweep(s.ID, a.ID, "scan")
 	denied(t, e)
 	f.interrupt = nil
+	ledger := filepath.Join(f.runs, "RECEIPTS.jsonl")
+	t.Run("missingScanRegistration", func(t *testing.T) {
+		p := filepath.Join(f.work, "requests", "scan.json")
+		original := read(t, p)
+		must(t, os.Remove(p))
+		before := read(t, ledger)
+		independent.RequestID = "scan"
+		_, err := f.Run(independent)
+		if !errors.Is(err, ErrConflict) || !bytes.Equal(before, read(t, ledger)) {
+			t.Errorf("scan rebound before summary: %v", err)
+		}
+		if !bytes.Equal(read(t, p), original) {
+			t.Error("scan binding not restored")
+		}
+	})
 	partial, e := f.Summary(s.ID, a.ID)
 	must(t, e)
 	if partial.Status != "partial" || len(partial.Rows) != 1 || len(partial.Unrun) != 47 {
@@ -487,7 +510,6 @@ func TestFullSweep(t *testing.T) {
 	}
 	f.interrupt = nil
 	f.reopen(t)
-	ledger := filepath.Join(f.runs, "RECEIPTS.jsonl")
 	before := read(t, ledger)
 	summary, e := f.RunSweep(s.ID, a.ID, "resume")
 	must(t, e)
@@ -519,7 +541,7 @@ func TestFullSweep(t *testing.T) {
 	uses, e := list(f.Dispatcher.work, Binding{Authorization: a.ID}.uses())
 	must(t, e)
 	if len(uses) != 48 || len(a.Items) != 1 || summary.Version != 3 || bytes.Count(before, []byte(`"type":"run"`)) != 49 {
-		t.Fatal(len(uses), len(a.Items), summary.Version)
+		t.Error(len(uses), len(a.Items), summary.Version)
 	}
 	for _, entry := range s.Entries {
 		if entry.Version != 1 || !slices.Contains(uses, entry.Key+".json") {
@@ -537,6 +559,12 @@ func TestFullSweep(t *testing.T) {
 		}
 		if !bytes.Equal(before, read(t, ledger)) {
 			t.Error("replayed a key")
+		}
+	})
+	t.Run("originalID", func(t *testing.T) {
+		independent.RequestID = "scan"
+		if _, err := f.Run(independent); !errors.Is(err, ErrConflict) || !bytes.Equal(before, read(t, ledger)) {
+			t.Errorf("scan rebound after resume: %v", err)
 		}
 	})
 	t.Run("resumeID", func(t *testing.T) {
@@ -574,6 +602,24 @@ func TestFullSweep(t *testing.T) {
 		}
 		if !bytes.Equal(before, read(t, ledger)) {
 			t.Error("truncated summary caused a rerun")
+		}
+		for version, want := range map[int][]string{3: {"scan", "pending", "resume"}, 5: {"scan", "pending", "resume", "other"}} {
+			var disk map[string]json.RawMessage
+			must(t, json.Unmarshal(read(t, filepath.Join(dir, fmt.Sprintf("summary-%d.json", version))), &disk))
+			var ids []string
+			if json.Unmarshal(disk["request_ids"], &ids) != nil || !slices.Equal(ids, want) {
+				t.Errorf("summary-%d request_ids=%v want %v", version, ids, want)
+			}
+		}
+		replay, err := f.RunSweep(s.ID, a.ID, "resume")
+		must(t, err)
+		if replay.Version != 3 || replay.SummarySHA256 != summary.SummarySHA256 {
+			t.Error("changed old summary")
+		}
+		after, err := list(f.Dispatcher.work, Binding{Authorization: a.ID}.uses())
+		must(t, err)
+		if !slices.Equal(after, uses) || len(after) != 48 || !bytes.Equal(before, read(t, ledger)) || bytes.Count(before, []byte(`"type":"run"`)) != 49 {
+			t.Error("replay changed quota or run count")
 		}
 		if !bytes.Equal(prev, read(t, filepath.Join(filepath.Dir(name), "summary-3.json"))) {
 			t.Fatal("overwrote summary")

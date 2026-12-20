@@ -2,9 +2,11 @@ package branch
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
@@ -78,4 +80,35 @@ func TestCSVFidelity(t *testing.T) {
 			}
 		}
 	})
+}
+
+func addArgs(t *testing.T, src string, args ...string) {
+	t.Helper()
+	p := filepath.Join(src, "t01", "base.manifest.json")
+	var m map[string]any
+	must(t, json.Unmarshal(read(t, p), &m))
+	pipeline := m["steps"].([]any)[0].(map[string]any)["pipeline"].([]any)
+	for _, arg := range args {
+		pipeline[0] = append(pipeline[0].([]any), arg)
+	}
+	save(t, p, m)
+}
+
+func TestAbbreviatedLever(t *testing.T) {
+	for arg, flag := range map[string]string{"--excl=08": "--exclude-product", "--restore-r=c00650": "--restore-record"} {
+		t.Run(arg, func(t *testing.T) {
+			f := setup(t, "t01", "base", func(src string) { addArgs(t, src, arg) })
+			_, err := f.Propose(input(f.base, "batch", "", Change{Lever: "dedupe", Old: "text", New: "all"}))
+			if err == nil || !strings.Contains(err.Error(), arg) || !strings.Contains(err.Error(), flag) {
+				t.Errorf("expected rejection naming %s and %s, got %v", arg, flag, err)
+			}
+			for _, dir := range []string{"proposals", "authorizations"} {
+				got, e := list(f.Dispatcher.work, dir)
+				must(t, e)
+				if len(got) > 0 {
+					t.Errorf("unexpected %s: %v", dir, got)
+				}
+			}
+		})
+	}
 }
