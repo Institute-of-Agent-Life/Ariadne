@@ -19,9 +19,13 @@ func (u *unitState) conflictStop(at At, v Versions) *Stop {
 	c := u.conflicts[0]
 	level := "unit"
 	if at.Level == "unit" {
-		level = "membership"
-		if c.Check == "in_sample" {
+		switch c.Check {
+		case "in_sample":
 			level = "sample"
+		case "value", "status":
+			level = "unit"
+		default:
+			level = "membership"
 		}
 	}
 	return stop(at, level, &problem{"conflict", c.Detail, c.Keys}, v)
@@ -116,7 +120,7 @@ func (r *Run) Unit(id string) (*Unit, error) {
 		return u, nil
 	}
 	u.Status = "verified"
-	if len(state.blocked) > 0 {
+	if !state.counts.Complete {
 		u.Status = "partial"
 	}
 	u.Weights = map[string]string{}

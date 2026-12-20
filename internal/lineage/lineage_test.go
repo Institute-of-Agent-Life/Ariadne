@@ -188,7 +188,7 @@ func TestPaths(t *testing.T) {
 	if u.Status != "verified" || *u.Value != "50" || len(u.Denominator.Members) != 2 || !slices.Equal(u.Numerator.Members, []string{"r1"}) || len(u.Excluded) != 1 || u.Weights["r2"] != "0" || u.Rule.Code != "text" {
 		t.Fatal(u)
 	}
-	if u.Counts.Members != 3 || !u.Counts.Complete || *u.Counts.Accounts != 2 || *u.Counts.Texts != 2 || u.Counts.IndependentEvents != "unknown" || len(u.Groups) != 2 || *u.Groups[0].Texts != 1 || *u.Groups[0].Accounts != 2 || u.Groups[0].Representative != "r1" {
+	if u.Counts.Members != 3 || !u.Counts.Complete || *u.Counts.Accounts != 2 || *u.Counts.Texts != 2 || u.Counts.IndependentEvents != "unknown" || len(u.Groups) != 2 || *u.Groups[0].Texts != 1 || *u.Groups[0].Accounts != 2 || u.Groups[0].Representative == nil || *u.Groups[0].Representative != "r1" {
 		t.Fatal(u)
 	}
 	for key, status := range map[string]string{"r1": "verified", "r2": "excluded", "c": "not_in_sample"} {
@@ -533,6 +533,16 @@ func TestSampleSwap(t *testing.T) {
 		t.Fatal(u)
 	}
 }
+
+func excludeExample() example {
+	e := standard()
+	e.rule("exclude")
+	e.members = strings.ReplaceAll(e.members, "duplicate_text", "repeated_text_excluded")
+	e.members = strings.Replace(e.members, "r1,A,1,kept,保留,1", "r1,A,0,repeated_text_excluded,排除,0", 1)
+	e.units = strings.Replace(e.units, "50,1,2", "0,0,1", 1)
+	return e
+}
+
 func TestRuleBoundaries(t *testing.T) {
 	e := userExample()
 	r := open(t, e)
@@ -553,18 +563,23 @@ func TestRuleBoundaries(t *testing.T) {
 	if u.Status != "verified" {
 		t.Fatal(u)
 	}
-	e = standard()
-	e.rule("exclude")
-	e.members = strings.ReplaceAll(e.members, "duplicate_text", "repeated_text_excluded")
-	e.members = strings.Replace(e.members, "r1,A,1,kept,保留,1", "r1,A,0,repeated_text_excluded,排除,0", 1)
+	e = excludeExample()
 	e.members = strings.Replace(e.members, strings.Replace(third, ",text,", ",exclude,", 1), "", 1)
 	e.records = strings.Replace(e.records, row3, "", 1)
-	e.units = strings.Replace(e.units, "50,1,2,computable,1", ",0,0,not_computable,0", 1)
+	e.units = strings.Replace(e.units, "0,0,1,computable,1", ",0,0,not_computable,0", 1)
 	e.sample = "unit\nB\n"
 	e.n = "1"
 	u, _ = open(t, e).Unit("A")
 	if u.Status != "verified" || u.Value != nil || *u.Computable {
 		t.Fatal(u)
+	}
+	e.records = strings.Replace(e.records, row2, "", 1)
+	r = open(t, e)
+	u, _ = r.Unit("A")
+	v, _ = r.Record("r1")
+	if u.Status != "partial" || *u.Computable || u.Counts.SourcesVerified != 1 || !slices.Equal(u.MissingKeys, []string{"r2"}) ||
+		v.Text == nil || v.Stop != nil || reaches(v) || *v.Participates || v.Status != "not_in_sample" {
+		t.Fatal(u, v)
 	}
 }
 
@@ -645,14 +660,19 @@ func TestMissingRepresentative(t *testing.T) {
 		t.Fatalf("conflict must block participation even when the original is absent: %+v", v)
 	}
 }
-func TestAllAndRestore(t *testing.T) {
+
+func allAndRestoreExample() example {
 	e := standard()
 	e.members = strings.Replace(e.members, second, "r2,A,1,kept,保留,1,1,A/g01,r1,text,v1,L\n", 1)
 	e.units = strings.Replace(e.units, "50,1,2", "66.666666667,2,3", 1)
 	e.rule("all")
 	e.decl = strings.Replace(e.decl, `"rules":{`, `"rules":{"text":{"label":"t","dedupe":"t","weights":"t","missing":"t","threshold":"t","restore":"t"},`, 1)
 	e.members = strings.Replace(e.members, "B/g01,b,all", "B/g01,b,text", 1)
-	r := open(t, e)
+	return e
+}
+
+func TestAllAndRestore(t *testing.T) {
+	r := open(t, allAndRestoreExample())
 	a, _ := r.Unit("A")
 	b, _ := r.Unit("B")
 	v, _ := r.Record("r2")
@@ -769,6 +789,161 @@ func TestInvalidKeys(t *testing.T) {
 			}
 			if p == nil || p.Reason != "invalid_value" || p.Level != level || !slices.Equal(p.Keys, []string{want}) {
 				t.Fatal(p)
+			}
+		})
+	}
+}
+
+func TestUnitWithoutMembership(t *testing.T) {
+	for _, layer := range []string{"omitted", "missing_column"} {
+		for _, tc := range []struct{ check, values string }{
+			{"value", "51,1,2"}, {"status", "0,0,0"},
+		} {
+			t.Run(layer+"/"+tc.check, func(t *testing.T) {
+				e := standard()
+				if layer == "omitted" {
+					e.omit(t, "membership")
+				} else {
+					e.members = strings.Replace(e.members, ",weight,", ",other,", 1)
+				}
+				e.units = strings.Replace(e.units, "50,1,2", tc.values, 1)
+				r := open(t, e)
+				u, err := r.Unit("A")
+				check(t, err)
+				up, err := r.Trace("unit:A", "up")
+				check(t, err)
+				loc, err := r.Locate(contextFor(r, "unit", "A"), "tree", nil)
+				check(t, err)
+				if u.Status != "conflict" || u.Value != nil || len(u.Conflicts) != 1 || u.Conflicts[0].Check != tc.check ||
+					up.Root.Stop == nil || up.Root.Stop.Reason != "conflict" || up.Root.Stop.Level != "unit" || len(up.Root.Children) != 0 ||
+					loc.Context.Object != (Object{"unit", "A"}) || len(loc.Missing) == 0 {
+					t.Fatalf("A: want %s conflict, got status=%s visible=%t up=%d locate=%s", tc.check, u.Status, u.Value != nil, len(up.Root.Children), loc.Context.Object.Kind)
+				}
+				up, err = r.Trace("unit:B", "up")
+				check(t, err)
+				loc, err = r.Locate(contextFor(r, "unit", "B"), "tree", nil)
+				check(t, err)
+				if up.Root.Stop != nil || len(up.Root.Children) != 1 || up.Root.Children[0].Level != "coefficient" || loc.Context.Object.Kind != "coefficient" {
+					t.Fatalf("B blocked: %+v %+v", up.Root, loc)
+				}
+			})
+		}
+	}
+}
+
+func TestPartialTextOrder(t *testing.T) {
+	for _, mode := range []string{"contradicted", "unconfirmed"} {
+		t.Run(mode, func(t *testing.T) {
+			e := standard()
+			e.members += "lost,A,0,duplicate_text,重复,0,1,A/g01,r1,text,v1,L\n"
+			if mode == "contradicted" {
+				e.records = strings.Replace(e.records, ",1,s1", ",9,s1", 1)
+			}
+			r := open(t, e)
+			u, err := r.Unit("A")
+			check(t, err)
+			b, err := r.Record("b")
+			check(t, err)
+			if !reaches(b) || !*b.Participates {
+				t.Fatal(b)
+			}
+			if mode == "unconfirmed" {
+				v, err := r.Record("r1")
+				check(t, err)
+				if u.Status != "partial" || len(u.Conflicts) != 0 || v.Participates != nil || v.Stop == nil || !slices.Equal(v.Stop.Keys, []string{"lost"}) {
+					t.Fatal(u, v)
+				}
+				return
+			}
+			loc, err := r.Locate(contextFor(r, "selection", "s"), "tree", []string{"b", "r2"})
+			check(t, err)
+			if u.Status != "conflict" || !slices.ContainsFunc(u.Conflicts, func(c Conflict) bool { return c.Check == "order" }) ||
+				loc.Context.Object.Kind != "run" || len(loc.Missing) != 1 || !strings.Contains(loc.Missing[0].Detail, "r2") {
+				t.Fatalf("want order conflict, got status=%s selection=%s", u.Status, loc.Context.Object.Kind)
+			}
+			for _, id := range []string{"r1", "r2"} {
+				v, err := r.Record(id)
+				check(t, err)
+				if v.Participates == nil || *v.Participates || v.Stop == nil || v.Stop.Reason != "conflict" ||
+					v.Stop.At != (At{"membership", id}) || v.PathUp[len(v.PathUp)-1].Level != "membership" {
+					t.Fatal(v)
+				}
+			}
+		})
+	}
+}
+
+func TestGroupRepresentative(t *testing.T) {
+	for _, claim := range []string{"absent", "r2"} {
+		bad := strings.Replace(second, "g01,r1", "g01,"+claim, 1)
+		for _, order := range []string{"first", "second"} {
+			t.Run(claim+"/"+order, func(t *testing.T) {
+				e := standard()
+				rows := first + bad
+				if order == "second" {
+					rows = bad + first
+				}
+				e.members = strings.Replace(e.members, second+first, rows, 1)
+				r := open(t, e)
+				u, err := r.Unit("A")
+				check(t, err)
+				g := u.Groups[0]
+				rep, err := json.Marshal(g.Representative)
+				check(t, err)
+				if u.Status != "conflict" || g.Status != "conflict" || string(rep) != "null" || g.Complete || g.Accounts != nil || g.Texts != nil ||
+					g.SourcesVerified != 2 || g.AccountsVerified != 2 || g.TextsVerified != 1 {
+					t.Fatalf("want unresolved representative, got representative=%s complete=%t verified=%d", rep, g.Complete, g.SourcesVerified)
+				}
+				if !slices.ContainsFunc(u.Conflicts, func(c Conflict) bool {
+					return c.Check == "representative" && slices.Contains(c.Keys, "r1") && slices.Contains(c.Keys, "r2") && slices.Contains(c.Keys, claim)
+				}) {
+					t.Fatal(u.Conflicts)
+				}
+			})
+		}
+	}
+}
+
+func TestPartialSources(t *testing.T) {
+	for _, rule := range []string{"all", "exclude"} {
+		t.Run(rule, func(t *testing.T) {
+			e := allAndRestoreExample()
+			if rule == "exclude" {
+				e = excludeExample() // Retain the singleton r3 so A is sampled.
+			}
+			e.records = strings.Replace(e.records, row2, "", 1)
+			r := open(t, e)
+			u, err := r.Unit("A")
+			check(t, err)
+			c, err := r.Coefficient()
+			check(t, err)
+			if u.Status != "partial" || c.Units[0].Status != "stopped" || c.Units[1].Status != "verified" {
+				t.Fatalf("want partial/stopped, got %s/%s", u.Status, c.Units[0].Status)
+			}
+			if u.MissingTotal != 1 || !slices.Equal(u.MissingKeys, []string{"r2"}) || u.Counts.Complete || u.Counts.SourcesVerified != 2 ||
+				u.Counts.Accounts != nil || u.Counts.Texts != nil || u.Counts.AccountsVerified != 1 || u.Counts.TextsVerified != 2 || u.Groups[0].Complete {
+				t.Fatal(u)
+			}
+			lost, err := r.Record("r2")
+			check(t, err)
+			if lost.Text != nil || lost.Stop == nil || lost.Stop.Reason != "unresolved_key" {
+				t.Fatal(lost)
+			}
+			for _, key := range []string{"r1", "r3"} {
+				v, err := r.Record(key)
+				check(t, err)
+				if !reaches(v) || v.Participates == nil || *v.Participates != (key == "r3" || rule == "all") {
+					t.Fatal(v)
+				}
+			}
+			e.records += row2
+			restored := open(t, e)
+			a, err := restored.Unit("A")
+			check(t, err)
+			v, err := restored.Record("r2")
+			check(t, err)
+			if a.Status != "verified" || !a.Counts.Complete || a.MissingTotal != 0 || !reaches(v) || *v.Participates != (rule == "all") {
+				t.Fatal(a, v)
 			}
 		})
 	}

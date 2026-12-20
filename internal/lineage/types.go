@@ -33,9 +33,9 @@ type Counts struct {
 	IndependentEvents string `json:"independent_events"`
 }
 type Group struct {
-	Group          string `json:"group"`
-	Representative string `json:"representative"`
-	Status         string `json:"status"`
+	Group          string  `json:"group"`
+	Representative *string `json:"representative"`
+	Status         string  `json:"status"`
 	Counts
 }
 type Member struct {

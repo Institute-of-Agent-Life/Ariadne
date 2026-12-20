@@ -46,6 +46,9 @@ func (r *Run) index() {
 		if u.sampled != (u.data["in_sample"] == "1") {
 			u.conflict("in_sample", "入样名单与单位层不一致", u.id)
 		}
+		if u.data != nil {
+			u.checkRatio()
+		}
 	}
 	if r.members.issue != nil {
 		return
@@ -134,7 +137,7 @@ func (r *Run) verifyUnit(u *unitState) {
 	}
 	for _, g := range order {
 		keys := groups[g]
-		group := Group{Group: g, Representative: r.members.rows[keys[0]]["representative"], Status: "verified", Counts: r.count(keys)}
+		group := Group{Group: g, Status: "verified", Counts: r.count(keys)}
 		r.checkGroup(u, &group, keys, accounts)
 		u.groups = append(u.groups, group)
 	}
@@ -149,6 +152,12 @@ func (r *Run) verifyUnit(u *unitState) {
 	if !closeEnough(d, den) {
 		u.conflict("denominator", "分母与保留成员权重和不同", u.id)
 	}
+}
+
+// The unit's own values can contradict each other even without a member table.
+func (u *unitState) checkRatio() {
+	x := u.data
+	n, d := number(x["numerator"]), number(x["denominator"])
 	if x["status"] == "not_computable" {
 		if d.Sign() != 0 || x["value"] != "" {
 			u.conflict("status", "不可计算时分母应为零且比例应为空", u.id)
@@ -165,11 +174,17 @@ func (r *Run) checkGroup(u *unitState, g *Group, keys []string, accounts map[str
 		g.Status = "conflict"
 		u.conflict(check, fmt.Sprintf("组 %s：%s", g.Group, detail), ids...)
 	}
-	rep := g.Representative
-	if !slices.Contains(keys, rep) {
-		conflict("representative", "代表不在本组", rep)
-		// The declared representative cannot be verified within this group.
-		// Keep the counts for the resolved subset only.
+	// Only a unanimous, in-group key can identify the representative.
+	rep := common(r.members.rows, keys, "representative")
+	if rep != nil && slices.Contains(keys, *rep) {
+		g.Representative = rep
+	} else {
+		ids := slices.Clone(keys)
+		for _, id := range keys {
+			ids = append(ids, r.members.rows[id]["representative"])
+		}
+		slices.Sort(ids)
+		conflict("representative", "代表不一致或不在本组", slices.Compact(ids)...)
 		g.Complete = false
 		g.Accounts, g.Texts = nil, nil
 	}
@@ -185,9 +200,6 @@ func (r *Run) checkGroup(u *unitState, g *Group, keys []string, accounts map[str
 	for _, id := range keys {
 		m := r.members.rows[id]
 		x := r.records.rows[id]
-		if m["representative"] != rep {
-			conflict("representative", "代表不一致", id, rep)
-		}
 		kept := m["kept"] == "1"
 		w := number(m["weight"])
 		want := true
@@ -195,13 +207,17 @@ func (r *Run) checkGroup(u *unitState, g *Group, keys []string, accounts map[str
 		weight := big.NewRat(1, 1)
 		switch m["rule"] {
 		case "text":
+			if g.Representative == nil {
+				continue
+			}
+			rep := *g.Representative
 			want = id == rep
 			reason = "duplicate_text"
-			if !g.Complete {
-				if kept {
-					u.blocked[id] = missing
-				}
-			} else if representative := r.records.rows[rep]; representative != nil && id != rep {
+			if kept && !g.Complete {
+				u.blocked[id] = missing
+			}
+			// An earlier resolved record disproves precedence even if others are missing.
+			if representative := r.records.rows[rep]; representative != nil && x != nil && id != rep {
 				a, _ := strconv.ParseUint(representative["order"], 10, 64)
 				b, _ := strconv.ParseUint(x["order"], 10, 64)
 				if a >= b {
