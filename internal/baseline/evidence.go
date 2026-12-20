@@ -91,14 +91,31 @@ func countRows(root *os.Root, name string) (*int64, string) {
 	}
 }
 
+// Git hooks can pin a different repository or index even with git -C.
+// Keep discovery settings and the caller's environment for other commands.
+func gitProbeEnv(env []string) []string {
+	clean := make([]string, 0, len(env))
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		switch key {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+			"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX":
+			continue
+		}
+		clean = append(clean, entry)
+	}
+	return clean
+}
+
 // Query the index without taking an optional lock or refreshing it on disk.
 func (s *session) recordGit() {
 	if len(s.rec.Files) == 0 {
 		return
 	}
+	env := append(gitProbeEnv(os.Environ()), "LC_ALL=C")
 	git := func(args ...string) (string, error) {
 		cmd := exec.Command("git", append([]string{"--no-optional-locks", "--literal-pathspecs", "-C", s.source.Name()}, args...)...)
-		cmd.Env = append(os.Environ(), "LC_ALL=C")
+		cmd.Env = env
 		out, err := cmd.Output()
 		return strings.TrimSpace(string(out)), err
 	}
