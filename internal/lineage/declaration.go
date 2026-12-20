@@ -15,7 +15,16 @@ import (
 	"unicode/utf8"
 )
 
+type Exception struct {
+	Key        string `json:"key"`
+	Rule       string `json:"rule"`
+	Decision   string `json:"decision"`
+	ReasonCode string `json:"reason_code"`
+	Note       string `json:"note"`
+}
+
 type Declaration struct {
+	Exceptions  []Exception      `json:"exceptions,omitempty"`
 	Schema      string           `json:"schema"`
 	Synthetic   bool             `json:"synthetic"`
 	Study       Study            `json:"study"`
@@ -187,7 +196,7 @@ var idPattern = regexp.MustCompile("^[a-z0-9][a-z0-9-]{0,47}$")
 var columns = map[string][]string{
 	"sample":     {},
 	"unit":       {"product", "time", "value", "numerator", "denominator", "status", "in_sample"},
-	"membership": {"kept", "reason_code", "reason", "weight", "in_numerator", "group", "representative", "rule", "rule_version", "label_version"},
+	"membership": {"kept", "reason_code", "reason", "weight", "in_numerator", "group", "representative", "rule", "rule_version", "label_version", "label_state"},
 	"record":     {"text", "account", "order", "source"},
 }
 
@@ -246,7 +255,7 @@ func ParseDeclaration(raw []byte, synthetic bool, term, sample, key string, inve
 			return nil, fmt.Errorf("%s.columns: 不适用", at)
 		}
 		for _, f := range fields {
-			if l.Columns[f] == "" && f != "source" {
+			if l.Columns[f] == "" && f != "source" && f != "label_state" {
 				return nil, fmt.Errorf("%s.columns.%s: 缺少列声明", at, f)
 			}
 		}
@@ -255,6 +264,13 @@ func ParseDeclaration(raw []byte, synthetic bool, term, sample, key string, inve
 				return nil, fmt.Errorf("%s.columns.%s: 未知列", at, f)
 			}
 		}
+	}
+	seen := map[string]bool{}
+	for i, x := range d.Exceptions {
+		if _, ok := d.Rules[x.Rule]; !ok || seen[x.Key] || x.ReasonCode != "exception_restore" || x.Decision != "kept" {
+			return nil, fmt.Errorf("$.exceptions[%d]: 重复键或无效例外", i)
+		}
+		seen[x.Key] = true
 	}
 	if err := d.validateGraphs(fileOK); err != nil {
 		return nil, err

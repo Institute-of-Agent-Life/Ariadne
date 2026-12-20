@@ -1,0 +1,311 @@
+package branch
+
+import (
+	"errors"
+	"fmt"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+)
+
+type Change = baseline.LeverChange
+type Input struct {
+	RequestID string     `json:"request_id"`
+	Base      Base       `json:"base"`
+	Scope     string     `json:"scope"`
+	Changes   []Change   `json:"changes"`
+	Reason    string     `json:"reason"`
+	Selection *Reference `json:"selection,omitempty"`
+	Judgment  *Reference `json:"judgment,omitempty"`
+	Label     string     `json:"label"`
+	Purpose   string     `json:"purpose"`
+	CreatedBy string     `json:"created_by"`
+	Parents   []string   `json:"parents,omitempty"`
+}
+type Proposal struct {
+	Schema string `json:"schema"`
+	ID     string `json:"id"`
+	Input
+	Generated     bool   `json:"generated,omitempty"`
+	ContentSHA256 string `json:"content_sha256,omitempty"`
+	CreatedAt     string `json:"created_at,omitempty"`
+}
+
+func proposalID(base, request string) string {
+	return "prop-" + hash([]byte(base + "\n" + request))[:32]
+}
+func (p Proposal) digest() string  { p.ContentSHA256 = ""; p.CreatedAt = ""; return canonical(p) }
+func (p *Proposal) dir() string    { return "proposals/" + p.ID }
+func (p *Proposal) source() string { return p.dir() + "/source/" + p.ContentSHA256 }
+func (d *Dispatcher) Proposal(id string) (*Proposal, error) {
+	if !valid(id) {
+		return nil, ErrInvalid
+	}
+	p, e := readJSON[Proposal](d.work, "proposals/"+id+"/proposal.json")
+	if e != nil {
+		return nil, e
+	}
+	if p.ID != id || p.Schema != "ariadne.proposal/v1" || p.ID != proposalID(p.Base.Run, p.RequestID) || p.ContentSHA256 != p.digest() {
+		return nil, ErrStale
+	}
+	return p, nil
+}
+func (d *Dispatcher) Proposals() ([]Proposal, error) {
+	dirs, e := list(d.work, "proposals")
+	if e != nil {
+		return nil, e
+	}
+	out := []Proposal{}
+	for _, id := range dirs {
+		p, e := d.Proposal(id)
+		if e != nil {
+			return nil, e
+		}
+		out = append(out, *p)
+	}
+	return out, nil
+}
+func (d *Dispatcher) Propose(in Input) (*Proposal, error) {
+	return locked(d, func() (*Proposal, error) {
+		b, e := d.base(in.Base.Run)
+		var p *Proposal
+		if e == nil {
+			p, e = d.propose(in, b, false)
+		}
+		if e != nil {
+			e = d.refuse(Request{Proposal: proposalID(in.Base.Run, in.RequestID), RequestID: in.RequestID, RequestedBy: in.CreatedBy}, in.Scope, e)
+		}
+		return p, e
+	})
+}
+func (d *Dispatcher) propose(in Input, b *baseData, generated bool) (*Proposal, error) {
+	if !valid(in.RequestID) || strings.TrimSpace(in.Reason) == "" || strings.TrimSpace(in.Label) == "" || strings.TrimSpace(in.Purpose) == "" || strings.TrimSpace(in.CreatedBy) == "" {
+		return nil, ErrInvalid
+	}
+	if in.Base != (Base{Run: b.Run}) && in.Base != b.Base {
+		return nil, ErrStale
+	}
+	in.Base = b.Base
+	p := &Proposal{Schema: "ariadne.proposal/v1", ID: proposalID(b.Run, in.RequestID), Input: in, Generated: generated}
+	if in.Scope == "cell" && len(in.Changes) == 0 {
+		for _, id := range in.Parents {
+			q, e := d.Proposal(id)
+			if e != nil {
+				return nil, e
+			}
+			p.Changes = append(p.Changes, q.Changes...)
+		}
+	}
+	if e := d.validate(p, b, true); e != nil {
+		return nil, e
+	}
+	p.ContentSHA256 = p.digest()
+	p.CreatedAt = now()
+	old, e := d.Proposal(p.ID)
+	if e == nil {
+		if old.ContentSHA256 != p.ContentSHA256 {
+			return nil, ErrConflict
+		}
+		return old, nil
+	}
+	if !errors.Is(e, os.ErrNotExist) {
+		return nil, e
+	}
+	if e = d.publish(p.dir(), "proposal.json", p); e != nil {
+		return nil, e
+	}
+	return p, nil
+}
+func (d *Dispatcher) checked(id string) (*Proposal, *baseData, error) {
+	p, e := d.Proposal(id)
+	if e != nil {
+		return nil, nil, e
+	}
+	b, e := d.base(p.Base.Run)
+	if e != nil {
+		return p, nil, e
+	}
+	return p, b, d.validate(p, b, false)
+}
+func (d *Dispatcher) validate(p *Proposal, b *baseData, creating bool) error {
+	if p.Base != b.Base {
+		return ErrStale
+	}
+	if p.Generated != (p.Scope == "sweep") {
+		return ErrScope
+	}
+	if p.Scope == "cell" {
+		if len(p.Parents) != 2 || len(p.Changes) != 2 || p.Changes[0].Lever == p.Changes[1].Lever || p.Selection != nil || p.Judgment != nil {
+			return ErrScope
+		}
+		for i, id := range p.Parents {
+			q, e := d.Proposal(id)
+			if e != nil {
+				return e
+			}
+			if q.Generated || q.Scope == "cell" || len(q.Changes) != 1 || !reflect.DeepEqual(q.Changes[0], p.Changes[i]) {
+				return ErrScope
+			}
+			if e = d.validate(q, b, false); e != nil {
+				return e
+			}
+		}
+		return nil
+	}
+	if len(p.Parents) > 0 || len(p.Changes) != 1 {
+		return ErrScope
+	}
+	lever := map[string]string{"group": "restore", "class": "restore", "record": "restore_record", "product": "exclude_product", "definition": "definition", "batch": "dedupe", "sweep": "restore"}[p.Scope]
+	c := &p.Changes[0]
+	l, ok := b.levers[lever]
+	if !ok || c.Lever != lever {
+		return ErrScope
+	}
+	var unit string
+	keys := map[string]bool{}
+	if p.Selection != nil {
+		if p.Generated || p.Selection.Version != 0 {
+			return ErrScope
+		}
+		s, h, e := d.selection(p.Selection.ID, b)
+		if e != nil {
+			return e
+		}
+		if creating && p.Selection.SHA256 == "" {
+			p.Selection = &Reference{ID: s.ID, SHA256: h}
+		}
+		if p.Selection.SHA256 != h {
+			return ErrStale
+		}
+		unit = s.Items[0].Unit
+		for _, x := range s.Items {
+			if l.Kind == "set" && (x.Unit != unit || unit == "" || x.Unit != b.member(x.Record, "unit")) {
+				return ErrScope
+			}
+			keys[x.Record] = true
+		}
+	} else if !p.Generated && l.Kind == "set" {
+		return ErrScope
+	}
+	if ref := p.Judgment; ref != nil {
+		if p.Selection == nil || !valid(ref.ID) || ref.Version < 1 {
+			return ErrScope
+		}
+		j, e := readJSON[Judgment](d.work, judgmentPath(ref.ID, ref.Version))
+		if e != nil {
+			return e
+		}
+		if j.ID != ref.ID || j.Version != ref.Version || j.Selection != p.Selection.ID || j.SelectionSHA256 != p.Selection.SHA256 {
+			return ErrScope
+		}
+		h := hash(encode(j))
+		if creating && ref.SHA256 == "" {
+			p.Judgment = &Reference{ID: ref.ID, Version: ref.Version, SHA256: h}
+		} else if ref.SHA256 != h {
+			return ErrStale
+		}
+	}
+	if l.Kind != "set" {
+		if _, ok := l.Values[c.New]; !ok || c.Old != b.values[lever] || c.New == c.Old || len(c.Base)+len(c.Add)+len(c.Remove) != 0 {
+			return ErrScope
+		}
+		return nil
+	}
+	slices.Sort(c.Base)
+	slices.Sort(c.Add)
+	slices.Sort(c.Remove)
+	if c.Old != "" || c.New != "" || !slices.Equal(c.Base, b.sets[lever]) {
+		return fmt.Errorf("%w: 基准集合不符", ErrScope)
+	}
+	delta := append(slices.Clone(c.Add), c.Remove...)
+	if len(delta) == 0 || !unique(delta) {
+		return ErrScope
+	}
+	for _, k := range c.Add {
+		if slices.Contains(c.Base, k) {
+			return ErrScope
+		}
+	}
+	for _, k := range c.Remove {
+		if !slices.Contains(c.Base, k) {
+			return ErrScope
+		}
+	}
+	switch p.Scope {
+	case "record":
+		for _, k := range delta {
+			if !keys[k] {
+				return ErrScope
+			}
+		}
+	case "group":
+		if len(delta) != 1 || delta[0] != unit {
+			return ErrScope
+		}
+	case "product":
+		if len(delta) != 1 || delta[0] != b.product(unit) {
+			return ErrScope
+		}
+	case "class":
+		var want []string
+		for _, k := range sorted(b.data["sample"]) {
+			if b.product(k) == b.product(unit) && !slices.Contains(c.Base, k) {
+				want = append(want, k)
+			}
+		}
+		if !slices.Equal(delta, want) {
+			return ErrScope
+		}
+	case "sweep":
+		if len(c.Add) != 1 || len(delta) != 1 || b.data["sample"][delta[0]] == nil {
+			return ErrScope
+		}
+	default:
+		return ErrScope
+	}
+	return nil
+}
+func (c ChangeSet) result() []string {
+	keys := slices.Clone(c.Add)
+	for _, key := range c.Base {
+		if !slices.Contains(c.Remove, key) {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+type ChangeSet Change
+
+func (p *Proposal) allows(b *baseData, key, unit string) bool {
+	for _, c := range p.Changes {
+		switch c.Lever {
+		case "dedupe", "definition":
+			return true
+		case "restore_record":
+			if key != "" {
+				if slices.Contains(c.Add, key) || slices.Contains(c.Remove, key) {
+					return true
+				}
+			} else {
+				for _, k := range append(slices.Clone(c.Add), c.Remove...) {
+					if b.member(k, "unit") == unit {
+						return true
+					}
+				}
+			}
+		case "restore", "exclude_product":
+			k := unit
+			if c.Lever == "exclude_product" {
+				k = b.product(unit)
+			}
+			if slices.Contains(c.Add, k) || slices.Contains(c.Remove, k) {
+				return true
+			}
+		}
+	}
+	return false
+}

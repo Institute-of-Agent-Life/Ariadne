@@ -48,6 +48,7 @@ func optional(s string) *string {
 // Run is a point-in-time view. Open it anew for each request so subsequent
 // changes to receipts and files must pass verification again.
 type Run struct {
+	exceptions                      map[string]Exception
 	ID                              string
 	Eligibility                     Eligibility
 	Declaration                     *Declaration
@@ -299,6 +300,9 @@ func validateRow(name string, x row, rules map[string]Rule) string {
 			return "无效的分子、分母或比例"
 		}
 	case "membership":
+		if !one(x["label_state"], "", "determined", "undetermined") {
+			return "无效的标签状态"
+		}
 		if !one(x["kept"], "0", "1") || !one(x["in_numerator"], "0", "1") || number(x["weight"]) == nil {
 			return "无效的保留标志、分子标志或权重"
 		}

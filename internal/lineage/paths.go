@@ -174,14 +174,18 @@ func (r *Run) Record(id string) (*Record, error) {
 		return v, nil
 	}
 	kept := m["kept"] == "1"
-	v.Membership = &Membership{kept, m["reason_code"], m["reason"], m["weight"], m["in_numerator"] == "1", m["group"], m["representative"], m["rule"], ver.RuleVersion, ver.LabelVersion}
+	v.Membership = &Membership{m["label_state"], kept, m["reason_code"], m["reason"], m["weight"], m["in_numerator"] == "1", m["group"], m["representative"], m["rule"], ver.RuleVersion, ver.LabelVersion}
 	unit := m["unit"]
 	u := r.states[unit]
 	if v.Unit == nil {
 		v.Unit = ptr(unit)
 	}
 	at := At{"membership", id}
-	v.PathUp = append(v.PathUp, Step{"membership", id, "清洗成员"})
+	label := "清洗成员"
+	if m["label_state"] == "undetermined" {
+		label += "（标签未定）"
+	}
+	v.PathUp = append(v.PathUp, Step{"membership", id, label})
 	if !kept || !u.sampled {
 		v.Participates = ptr(false)
 	}
@@ -258,7 +262,11 @@ func (r *Run) down(u *Unit) *Node {
 		} else if !*u.InSample {
 			status = "not_in_sample"
 		}
-		n := node("membership", m.Key, m.Key, status, m.Participates, nil)
+		label := m.Key
+		if r.members.rows[m.Key]["label_state"] == "undetermined" {
+			label += "（标签未定）"
+		}
+		n := node("membership", m.Key, label, status, m.Participates, nil)
 		n.Children = append(n.Children, node("record", m.Key, "原始记录", status, m.Participates, nil))
 		root.Children = append(root.Children, n)
 	}

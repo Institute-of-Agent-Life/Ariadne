@@ -18,7 +18,7 @@ type VerifiedRun struct {
 }
 
 func OpenVerified(dir string) (*VerifiedRun, error) {
-	r, err := (reviewer{}).loadReview(dir, io.Discard)
+	r, err := (reviewer{readOnly: true}).loadReview(dir, io.Discard)
 	if err != nil {
 		return nil, err
 	}
@@ -49,6 +49,7 @@ func OpenVerified(dir string) (*VerifiedRun, error) {
 	}
 	return v, nil
 }
+func (v *VerifiedRun) RunSHA256() string                    { return v.review.runHash }
 func (v *VerifiedRun) Close()                               { v.review.close() }
 func (v *VerifiedRun) Evidence(name string) ([]byte, error) { return v.review.evidence(name) }
 

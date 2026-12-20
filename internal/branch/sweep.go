@@ -1,0 +1,329 @@
+package branch
+
+import (
+	"errors"
+	"fmt"
+	"math/big"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+)
+
+type Sweep struct {
+	Schema      string       `json:"schema"`
+	ID          string       `json:"id"`
+	Base        Base         `json:"base"`
+	Lever       string       `json:"lever"`
+	Expected    []string     `json:"expected"`
+	Entries     []SweepEntry `json:"entries"`
+	SweepSHA256 string       `json:"sweep_sha256,omitempty"`
+}
+type SweepEntry struct {
+	Key string `json:"key"`
+	Item
+}
+type Summary struct {
+	RequestID     string     `json:"request_id,omitempty"`
+	Authorization string     `json:"authorization,omitempty"`
+	Schema        string     `json:"schema"`
+	Sweep         string     `json:"sweep"`
+	SweepSHA256   string     `json:"sweep_sha256"`
+	Version       int        `json:"version"`
+	Status        string     `json:"status"`
+	Expected      []string   `json:"expected"`
+	Rows          []SweepRow `json:"rows"`
+	Failed        []SweepRow `json:"failed"`
+	Unrun         []SweepRow `json:"unrun"`
+	SummarySHA256 string     `json:"summary_sha256,omitempty"`
+}
+type SweepRow struct {
+	SweepEntry
+	Result
+	Eligibility lineage.Eligibility `json:"eligibility"`
+	Estimate    string              `json:"estimate"`
+	SE          string              `json:"se"`
+	Changed     bool                `json:"changed"`
+	Reversed    bool                `json:"reversed"`
+}
+
+func (s Sweep) digest() string   { s.SweepSHA256 = ""; return canonical(s) }
+func (s Summary) digest() string { s.SummarySHA256 = ""; return canonical(s) }
+func (b *baseData) expected() []string {
+	return slices.DeleteFunc(sorted(b.data["sample"]), func(k string) bool { return slices.Contains(b.sets["restore"], k) })
+}
+func (d *Dispatcher) CreateSweep(base, lever, each string) (*Sweep, error) {
+	return locked(d, func() (*Sweep, error) {
+		b, e := d.base(base)
+		if e != nil {
+			return nil, e
+		}
+		if lever != "restore" || each != "unit" || b.levers[lever].Domain != "unit" {
+			return nil, ErrScope
+		}
+		s := &Sweep{Schema: "ariadne.sweep/v1", ID: "sweep-" + token(), Base: b.Base, Lever: lever, Expected: b.expected()}
+		if len(s.Expected) == 0 {
+			return nil, ErrScope
+		}
+		for _, k := range s.Expected {
+			in := Input{RequestID: hash([]byte(s.ID + "\n" + k))[:32], Base: b.Base, Scope: "sweep", Changes: []Change{{Lever: lever, Base: b.sets[lever], Add: []string{k}}}, CreatedBy: "sweep", Label: "逐组恢复 " + k, Reason: "逐组恢复扫描", Purpose: "检查单组恢复后的估计变化"}
+			p, e := d.propose(in, b, true)
+			if e != nil {
+				return nil, e
+			}
+			v, e := d.preview(p, b)
+			if e != nil {
+				return nil, e
+			}
+			s.Entries = append(s.Entries, SweepEntry{k, Item{Proposal: p.ID, ContentSHA256: p.ContentSHA256, BaseRunSHA256: b.RunSHA256, Version: v.Version, PreviewSHA256: hash(encode(v))}})
+		}
+		s.SweepSHA256 = s.digest()
+		return s, d.publish("sweeps/"+s.ID, "sweep.json", s)
+	})
+}
+func (d *Dispatcher) loadSweep(id string) (*Sweep, *baseData, error) {
+	if !valid(id) {
+		return nil, nil, ErrInvalid
+	}
+	s, e := readJSON[Sweep](d.work, "sweeps/"+id+"/sweep.json")
+	if e != nil || s.ID != id || s.Schema != "ariadne.sweep/v1" || s.Lever != "restore" || s.digest() != s.SweepSHA256 {
+		return nil, nil, ErrStale
+	}
+	b, e := d.base(s.Base.Run)
+	if e != nil {
+		return nil, nil, e
+	}
+	if b.Base != s.Base || !slices.Equal(s.Expected, b.expected()) || len(s.Expected) != len(s.Entries) {
+		return nil, nil, ErrStale
+	}
+	for i, k := range s.Expected {
+		if s.Entries[i].Key != k {
+			return nil, nil, ErrScope
+		}
+	}
+	return s, b, nil
+}
+func (d *Dispatcher) Sweep(id string) (*Sweep, error) { s, _, e := d.loadSweep(id); return s, e }
+func (d *Dispatcher) sweepProposal(s *Sweep, b *baseData, x SweepEntry) (*Proposal, error) {
+	p, e := d.Proposal(x.Proposal)
+	if e != nil {
+		return nil, e
+	}
+	if e = d.validate(p, b, false); e != nil {
+		return nil, e
+	}
+	if !p.Generated || p.Changes[0].Add[0] != x.Key || !slices.Contains(s.Expected, x.Key) {
+		return nil, ErrScope
+	}
+	pin, e := d.pin(p, x.Version)
+	if e != nil || pin != x.Item {
+		return nil, ErrStale
+	}
+	return p, nil
+}
+func (d *Dispatcher) RunSweep(id, auth, request string) (*Summary, error) {
+	return locked(d, func() (*Summary, error) {
+		req := Request{RequestID: request, Authorization: auth, Proposal: id}
+		stop := func(e error) (*Summary, error) { return nil, d.refuse(req, "sweep", e) }
+		if !valid(request) {
+			return stop(ErrInvalid)
+		}
+		s, b, e := d.loadSweep(id)
+		if e != nil {
+			return stop(e)
+		}
+		a, e := d.Authorization(auth)
+		if e != nil || len(a.Items) != 1 || a.Items[0].Sweep != id || a.Items[0].SweepSHA256 != s.SweepSHA256 {
+			return stop(ErrUnauthorized)
+		}
+		req.RequestedBy = a.By
+		// Under the same flock the fixed set only needs one scan. Each new key
+		// still requires an exclusive reservation before starting its process.
+		uses, e := list(d.work, Binding{Authorization: auth}.uses())
+		if e != nil {
+			return stop(e)
+		}
+		for _, file := range uses {
+			key, ok := strings.CutSuffix(file, ".json")
+			if !ok || !slices.Contains(s.Expected, key) {
+				return stop(ErrConflict)
+			}
+			u, e := readJSON[Reservation](d.work, Binding{Authorization: auth, SweepKey: key}.use())
+			if e != nil || u.Result == nil || u.Result.Status == "conflict" || u.SweepKey != key || u.Authorization != auth {
+				return stop(ErrConflict)
+			}
+		}
+		prior, e := readJSON[Binding](d.work, "requests/"+request+".json")
+		if e == nil && (prior.Authorization != auth || prior.SweepKey != s.Expected[0]) {
+			return stop(ErrConflict)
+		}
+		if e != nil && !errors.Is(e, os.ErrNotExist) {
+			return stop(e)
+		}
+		if len(uses) == len(s.Expected) {
+			names, e := list(d.work, "sweeps/"+id)
+			if e != nil {
+				return stop(e)
+			}
+			for _, name := range names {
+				if !strings.HasPrefix(name, "summary-") {
+					continue
+				}
+				prev, e := readJSON[Summary](d.work, "sweeps/"+id+"/"+name)
+				if e != nil || prev.SummarySHA256 != prev.digest() || prev.Sweep != id || prev.SweepSHA256 != s.SweepSHA256 {
+					return stop(ErrStale)
+				}
+				if prev.RequestID == request && prev.Authorization == auth {
+					return prev, nil
+				}
+			}
+		}
+		for i, x := range s.Entries {
+			req.Proposal = x.Proposal
+			req.RequestID = request
+			if i > 0 {
+				req.RequestID = hash([]byte(request + "\n" + x.Key))[:32]
+			}
+			p, e := d.sweepProposal(s, b, x)
+			if e != nil {
+				return stop(e)
+			}
+			// A resumed sweep may have a fresh transport request. Reuse the
+			// original per-key registration, never consume a second slot.
+			file := Binding{Authorization: a.ID, SweepKey: x.Key}.use()
+			previous, e := readJSON[Reservation](d.work, file)
+			if e == nil {
+				if previous.Proposal != p.ID || previous.Result == nil || previous.Result.Status == "conflict" {
+					return stop(ErrConflict)
+				}
+				req.RequestID = previous.RequestID
+			} else if !errors.Is(e, os.ErrNotExist) {
+				return stop(e)
+			}
+			if _, e = d.dispatch(req, p, b, s, &x); e != nil {
+				return stop(e)
+			}
+		}
+		return d.summary(s, b, auth, request)
+	})
+}
+func (d *Dispatcher) Summary(id, auth string) (*Summary, error) {
+	return locked(d, func() (*Summary, error) {
+		s, b, e := d.loadSweep(id)
+		if e != nil {
+			return nil, e
+		}
+		if auth == "" {
+			ids, e := list(d.work, "authorizations")
+			if e != nil {
+				return nil, e
+			}
+			for _, candidate := range ids {
+				a, e := d.Authorization(candidate)
+				if e != nil {
+					return nil, e
+				}
+				if a.Items[0].Sweep == id && a.Items[0].SweepSHA256 == s.SweepSHA256 {
+					if auth != "" {
+						return nil, fmt.Errorf("%w: 请指定扫描授权", ErrConflict)
+					}
+					auth = a.ID
+				}
+			}
+		}
+		if auth != "" {
+			a, e := d.Authorization(auth)
+			if e != nil || a.Items[0].SweepSHA256 != s.SweepSHA256 {
+				return nil, ErrUnauthorized
+			}
+		}
+		return d.summary(s, b, auth, "")
+	})
+}
+func (d *Dispatcher) summary(s *Sweep, b *baseData, auth, request string) (*Summary, error) {
+	parent := "sweeps/" + s.ID
+	summary := &Summary{RequestID: request, Authorization: auth, Schema: "ariadne.sweep-summary/v1", Sweep: s.ID, SweepSHA256: s.SweepSHA256, Expected: s.Expected, Rows: []SweepRow{}, Failed: []SweepRow{}, Unrun: []SweepRow{}, Status: "not_run"}
+	v, e := baseline.OpenVerified(filepath.Join(d.runs.Name(), b.Run))
+	if e != nil {
+		return nil, e
+	}
+	defer v.Close()
+	ref, _ := new(big.Rat).SetString(v.Estimate.Raw)
+	unitFile := b.decl.Levels["unit"].File
+	original, e := v.Evidence(unitFile)
+	if e != nil {
+		return nil, e
+	}
+	diffs := map[string]*big.Rat{}
+	for _, x := range s.Entries {
+		row := SweepRow{SweepEntry: x, Result: Result{Status: "not_run"}}
+		if auth == "" {
+			summary.Unrun = append(summary.Unrun, row)
+			continue
+		}
+		use, e := readJSON[Reservation](d.work, Binding{Authorization: auth, SweepKey: x.Key}.use())
+		if errors.Is(e, os.ErrNotExist) {
+			summary.Unrun = append(summary.Unrun, row)
+			continue
+		}
+		if e != nil || use.Result == nil || use.Proposal != x.Proposal || use.ContentSHA256 != x.ContentSHA256 || use.Authorization != auth || use.Item != 0 || use.BaseRun != b.Run || use.BaseRunSHA256 != b.RunSHA256 || use.Preview.SHA256 != x.PreviewSHA256 || use.Preview.Version != x.Version || use.SweepKey != x.Key {
+			return nil, ErrConflict
+		}
+		row.Result = *use.Result
+		if row.Run != "" {
+			if !valid(row.Run) {
+				return nil, ErrStale
+			}
+			dir := filepath.Join(d.runs.Name(), row.Run)
+			l := lineage.Open(dir)
+			row.Eligibility = l.Eligibility
+			run, e := baseline.OpenVerified(dir)
+			if e == nil {
+				data, err := run.Evidence(unitFile)
+				if row.Eligibility.OK() && err == nil && run.RunSHA256() == row.RunSHA256 && use.matches(run.Record.Derivation) {
+					row.Estimate = run.Estimate.Raw
+					row.SE = run.SE.Raw
+					row.Changed = hash(data) != hash(original)
+					val, _ := new(big.Rat).SetString(row.Estimate)
+					row.Reversed = val.Sign()*ref.Sign() < 0
+					delta := new(big.Rat).Sub(val, ref)
+					diffs[row.Run] = delta.Abs(delta)
+				} else {
+					row.Status = "failed"
+				}
+				run.Close()
+			} else {
+				row.Status = "failed"
+			}
+		}
+		if row.Status == "succeeded" && row.Estimate != "" {
+			summary.Rows = append(summary.Rows, row)
+		} else {
+			summary.Failed = append(summary.Failed, row)
+		}
+	}
+	slices.SortStableFunc(summary.Rows, func(x, y SweepRow) int { return diffs[y.Run].Cmp(diffs[x.Run]) })
+	if len(summary.Rows) == len(s.Expected) {
+		summary.Status = "complete"
+	} else if len(summary.Unrun) != len(s.Expected) {
+		summary.Status = "partial"
+	}
+	names, e := list(d.work, parent)
+	if e != nil {
+		return nil, e
+	}
+	for _, name := range names {
+		var n int
+		if strings.HasPrefix(name, "summary-") {
+			if _, e = fmt.Sscanf(name, "summary-%d.json", &n); e == nil {
+				summary.Version = max(summary.Version, n)
+			}
+		}
+	}
+	summary.Version++
+	summary.SummarySHA256 = summary.digest()
+	return summary, write(d.work, fmt.Sprintf("%s/summary-%d.json", parent, summary.Version), encode(summary))
+}

@@ -1,0 +1,474 @@
+package branch
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+)
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+func read(t *testing.T, p string) []byte { t.Helper(); b, e := os.ReadFile(p); must(t, e); return b }
+func save(t *testing.T, p string, v any) {
+	t.Helper()
+	b, e := json.Marshal(v)
+	must(t, e)
+	must(t, os.MkdirAll(filepath.Dir(p), 0700))
+	must(t, os.WriteFile(p, b, 0600))
+}
+func sum(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
+
+type fixture struct {
+	*Dispatcher
+	runs, work, base string
+}
+
+func setup(t *testing.T, study, name string, edit func(string)) *fixture {
+	t.Helper()
+	for _, bin := range []string{"/usr/bin/python3", "Rscript"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Fatalf("required %s: %v", bin, err)
+		}
+	}
+	tmp := t.TempDir()
+	src := filepath.Join(tmp, "src")
+	must(t, os.CopyFS(src, os.DirFS("../../examples/p02-three-maps")))
+	if edit != nil {
+		edit(src)
+	}
+	f := &fixture{runs: filepath.Join(tmp, "runs"), work: filepath.Join(tmp, "work")}
+	line, code, err := baseline.Run(filepath.Join(src, study, name+".manifest.json"), f.runs)
+	must(t, err)
+	if code != 0 {
+		t.Fatalf("base %s exit %d", line, code)
+	}
+	f.base = strings.Fields(line)[1]
+	must(t, os.RemoveAll(src))
+	must(t, os.Mkdir(f.work, 0700))
+	f.Dispatcher, err = Open(f.runs, f.work)
+	must(t, err)
+	t.Cleanup(func() { f.Close() })
+	return f
+}
+func (f *fixture) selection(t *testing.T, keys ...string) string {
+	r := lineage.Open(filepath.Join(f.runs, f.base))
+	var items []any
+	for _, key := range keys {
+		v, e := r.Record(key)
+		must(t, e)
+		items = append(items, map[string]any{"run": f.base, "record": key, "start": 0, "end": 1, "text": string([]rune(*v.Text)[:1]), "record_sha256": sum([]byte(*v.Text)), "unit": v.Unit, "state": "ok", "path_up": v.PathUp, "stop": v.Stop, "source": v.Source, "rule_version": v.Membership.RuleVersion, "label_version": v.Membership.LabelVersion})
+	}
+	req := sum([]byte(strings.Join(keys, ",")))[:32]
+	id := "sel-" + sum([]byte(f.base + "\n" + req))[:32]
+	save(t, filepath.Join(f.work, "selections", id, "selection.json"), map[string]any{"schema": "ariadne.selection/v1", "id": id, "context": lineage.Context{Study: r.Declaration.Study.ID, Branch: r.Declaration.Branch.ID, Run: f.base, Map: "tree", Object: lineage.Object{Kind: "coefficient", ID: "x"}, Sample: []string{}}, "request_id": req, "items": items, "synthetic": true, "question": r.Declaration.Study.Question, "note": "合成", "status": "ok", "created_at": time.Now().UTC()})
+	return id
+}
+
+const focus = "08-2025-05"
+
+func input(base, scope, sel string, c Change) Input {
+	p := Input{RequestID: sum([]byte(base + scope + sel + c.Lever))[:32], Base: Base{Run: base}, Scope: scope, Changes: []Change{c}, Reason: "保留原话", Label: "合成", Purpose: "核对", CreatedBy: "test"}
+	if sel != "" {
+		p.Selection = &Reference{ID: sel}
+	}
+	return p
+}
+func (f *fixture) propose(t *testing.T, in Input) *Proposal {
+	t.Helper()
+	p, e := f.Propose(in)
+	must(t, e)
+	return p
+}
+func (f *fixture) authorize(t *testing.T, p *Proposal) Request {
+	t.Helper()
+	v, e := f.Preview(p.ID)
+	must(t, e)
+	if !v.InScope {
+		t.Fatalf("preview: %+v", v)
+	}
+	a, e := f.Authorize("tester", "", []Item{{Proposal: p.ID, Version: v.Version}}, 1)
+	must(t, e)
+	return Request{Proposal: p.ID, Authorization: a.ID, RequestID: p.RequestID, RequestedBy: "tester"}
+}
+func (f *fixture) execute(t *testing.T, req Request, count int) *Result {
+	t.Helper()
+	res, e := f.Run(req)
+	must(t, e)
+	if res.Status != "succeeded" {
+		t.Fatalf("derived: %+v", res)
+	}
+	dir := filepath.Join(f.runs, res.Run)
+	r := lineage.Open(dir)
+	c, e := r.Coefficient()
+	must(t, e)
+	n := 0
+	for _, u := range c.Units {
+		if u.Kept != nil {
+			n += *u.Kept
+		}
+	}
+	if count > 0 && n != count {
+		t.Fatalf("kept=%d want %d", n, count)
+	}
+	return res
+}
+func denied(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("expected refusal")
+	}
+}
+func TestScopeAndIdentity(t *testing.T) {
+	f := setup(t, "t01", "base", nil)
+	sel := f.selection(t, "c00650", "c00638")
+	group := Change{Lever: "restore", Add: []string{focus}}
+	global := Change{Lever: "dedupe", Old: "text", New: "all"}
+	for name, changes := range map[string][]Change{"global": {group, global}, "wrongUnit": {{Lever: "restore", Add: []string{"01-2025-05"}}}, "empty": {{Lever: "restore"}}, "wrongBase": {{Lever: "restore", Base: []string{focus}, Add: []string{focus}}}, "unselected": {{Lever: "restore_record", Add: []string{"c00651"}}}} {
+		t.Run(name, func(t *testing.T) {
+			in := input(f.base, "group", sel, group)
+			in.Changes = changes
+			if name == "unselected" {
+				in.Scope = "record"
+			}
+			_, e := f.Propose(in)
+			denied(t, e)
+		})
+	}
+	in := input(f.base, "group", sel, group)
+	answers := map[string]Answer{}
+	for _, q := range []string{"duplicate_capture", "same_account", "same_event", "same_phenomenon", "original_speaker", "text_source"} {
+		answers[q] = Answer{Value: "undetermined", Basis: "缺原始凭证"}
+	}
+	j := JudgmentInput{Selection: sel, Answers: answers, MissingEvidence: []string{"独立记录"}}
+	v, e := f.Judge(j)
+	must(t, e)
+	if len(v.MatchingFields) == 0 || len(v.ConflictingFields) == 0 {
+		t.Fatal("missing facts")
+	}
+	in.Judgment = &Reference{ID: v.ID, Version: 1}
+	other := in
+	other.Selection = &Reference{ID: f.selection(t, "c00650")}
+	_, e = f.Propose(other)
+	denied(t, e)
+	p := f.propose(t, in)
+	again := f.propose(t, in)
+	if again.ID != p.ID || again.CreatedAt != p.CreatedAt {
+		t.Fatal("not idempotent")
+	}
+	in.Reason += "改"
+	_, e = f.Propose(in)
+	denied(t, e)
+	_, e = f.Authorize("tester", "", []Item{{Proposal: p.ID, Version: 1}}, 1)
+	denied(t, e)
+	_, e = f.Run(Request{Proposal: p.ID, RequestID: "no-auth"})
+	denied(t, e)
+	req := f.authorize(t, p)
+	j.Supersedes = 1
+	j.MissingEvidence = []string{"新证据"}
+	v2, e := f.Judge(j)
+	must(t, e)
+	if v2.Version != 2 {
+		t.Fatal(v2)
+	}
+	res := f.execute(t, req, 0)
+	_, e = f.Adopt(p.ID, res.Run, "tester")
+	must(t, e)
+	req.RequestID = "other"
+	_, e = f.Run(req)
+	denied(t, e)
+	if len(bytes.Split(bytes.TrimSpace(read(t, filepath.Join(f.work, "refusals.jsonl"))), []byte("\n"))) < 8 {
+		t.Fatal("refusals missing")
+	}
+}
+func TestRestoreAndGates(t *testing.T) {
+	f := setup(t, "t01", "base", nil)
+	sel := f.selection(t, "c00650")
+	p := f.propose(t, input(f.base, "record", sel, Change{Lever: "restore_record", Add: []string{"c00650"}}))
+	req := f.authorize(t, p)
+	for _, sub := range []string{"source/" + p.ContentSHA256, "previews/1"} {
+		m := filepath.Join(f.work, "proposals", p.ID, sub, "manifest.json")
+		blocked := filepath.Join(t.TempDir(), "blocked")
+		_, code, e := baseline.Run(m, blocked)
+		if e == nil || code != 2 {
+			t.Fatal("gate", m)
+		}
+		if _, e = os.Stat(blocked); !os.IsNotExist(e) {
+			t.Fatal("created runs")
+		}
+	}
+	res := f.execute(t, req, 577)
+	dir := filepath.Join(f.runs, res.Run)
+	r := lineage.Open(dir)
+	u, e := r.Unit(focus)
+	must(t, e)
+	if u.Status != "verified" || u.Numerator.Value != "2" || u.Denominator.Value != "13" || !slices.Contains(u.Denominator.Members, "c00638") {
+		t.Fatal(u)
+	}
+	v, e := r.Record("c00650")
+	must(t, e)
+	if v.Stop != nil || !*v.Participates {
+		t.Fatal(v)
+	}
+	before := read(t, filepath.Join(f.runs, "RECEIPTS.jsonl"))
+	_, e = baseline.Compare(dir, io.Discard)
+	denied(t, e)
+	denied(t, baseline.Accept(dir, "test", "test", io.Discard))
+	if !bytes.Equal(before, read(t, filepath.Join(f.runs, "RECEIPTS.jsonl"))) {
+		t.Fatal("receipt changed")
+	}
+	for _, file := range []string{"comparison.json", "acceptance.json"} {
+		if _, e = os.Stat(filepath.Join(dir, file)); !os.IsNotExist(e) {
+			t.Fatal(file)
+		}
+	}
+	a, e := f.Adopt(p.ID, res.Run, "tester")
+	must(t, e)
+	if a.Status != "adopted" || a.Batch != "pass" {
+		t.Fatal(a)
+	}
+	class := f.propose(t, input(f.base, "class", sel, Change{Lever: "restore", Add: []string{"08-2025-03", "08-2025-04", focus, "08-2025-06"}}))
+	c := f.authorize(t, class)
+	c.RequestID = req.RequestID
+	_, e = f.Run(c)
+	denied(t, e)
+	c.RequestID = "class"
+	f.execute(t, c, 624)
+	product := f.propose(t, input(f.base, "product", sel, Change{Lever: "exclude_product", Add: []string{"08"}}))
+	prev, e := f.Preview(product.ID)
+	must(t, e)
+	if len(prev.Sample.Removed) != 4 || !prev.InScope {
+		t.Fatal(prev.Sample)
+	}
+}
+func TestExistingRestore(t *testing.T) {
+	f := setup(t, "t01", "restore-one", nil)
+	r := lineage.Open(filepath.Join(f.runs, f.base))
+	u, e := r.Unit("01-2025-05")
+	must(t, e)
+	in := input(f.base, "group", f.selection(t, u.Members[0].Key), Change{Lever: "restore", Base: []string{focus}, Add: []string{u.Unit}, Remove: []string{focus}})
+	_, e = f.Propose(in)
+	denied(t, e)
+	in.Changes[0].Remove = nil
+	f.execute(t, f.authorize(t, f.propose(t, in)), 613)
+}
+func TestDefinitionAndGap(t *testing.T) {
+	f := setup(t, "v86", "merge", nil)
+	a := f.propose(t, input(f.base, "batch", "", Change{Lever: "dedupe", Old: "merge", New: "keep"}))
+	b := f.propose(t, input(f.base, "definition", "", Change{Lever: "definition", Old: "a", New: "b"}))
+	res := f.execute(t, f.authorize(t, b), 0)
+	r := lineage.Open(filepath.Join(f.runs, res.Run))
+	u, e := r.Unit("01-2025-03")
+	must(t, e)
+	if u.Numerator.Value != "1" || u.Denominator.Value != "7" || u.Status != "verified" {
+		t.Fatal(u)
+	}
+	v, e := r.Record("c00002")
+	must(t, e)
+	if v.Membership.LabelState != "undetermined" || *v.Participates {
+		t.Fatal(v)
+	}
+	in := input(f.base, "cell", "", Change{})
+	in.Changes = nil
+	in.Parents = []string{a.ID, b.ID}
+	p := f.propose(t, in)
+	req := f.authorize(t, p)
+	gap, e := f.Run(req)
+	must(t, e)
+	if gap.Status != "failed" || !strings.Contains(gap.Gap, "c00002") {
+		t.Fatal(gap)
+	}
+	run, e := baseline.OpenVerified(filepath.Join(f.runs, gap.Run))
+	must(t, e)
+	defer run.Close()
+	st := run.Record.Steps[0].Stages[0]
+	stderr, e := run.Evidence(st.Stderr)
+	must(t, e)
+	if *st.ExitCode != 3 || !bytes.Contains(stderr, []byte(gap.Gap)) {
+		t.Fatal(st, string(stderr))
+	}
+}
+func TestLockProcess(t *testing.T) {
+	if w := os.Getenv("BRANCH_LOCK_FIXTURE"); w != "" {
+		d, e := Open(filepath.Join(w, "runs"), filepath.Join(w, "work"))
+		must(t, e)
+		lock, e := d.lock()
+		must(t, e)
+		defer lock.Close()
+		must(t, os.WriteFile(filepath.Join(w, "ready"), nil, 0600))
+		time.Sleep(time.Minute)
+		return
+	}
+	tmp := t.TempDir()
+	for _, p := range []string{"runs", "work"} {
+		must(t, os.Mkdir(filepath.Join(tmp, p), 0700))
+	}
+	bin, e := os.Executable()
+	must(t, e)
+	cmd := exec.Command(bin, "-test.run=^TestLockProcess$")
+	cmd.Env = append(os.Environ(), "BRANCH_LOCK_FIXTURE="+tmp)
+	must(t, cmd.Start())
+	defer func() {
+		if cmd.ProcessState == nil {
+			cmd.Process.Kill()
+			cmd.Wait()
+		}
+	}()
+	for i := 0; ; i++ {
+		if _, e := os.Stat(filepath.Join(tmp, "ready")); e == nil {
+			break
+		}
+		if i > 500 {
+			t.Fatal("lock timeout")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	must(t, cmd.Process.Kill())
+	_ = cmd.Wait()
+	d, e := Open(filepath.Join(tmp, "runs"), filepath.Join(tmp, "work"))
+	must(t, e)
+	defer d.Close()
+	done := make(chan error, 1)
+	go func() {
+		l, e := d.lock()
+		if e == nil {
+			l.Close()
+		}
+		done <- e
+	}()
+	select {
+	case e := <-done:
+		must(t, e)
+	case <-time.After(5 * time.Second):
+		t.Fatal("lock not released")
+	}
+}
+func TestConcurrentCLI(t *testing.T) {
+	f := setup(t, "v86", "merge", nil)
+	req := f.authorize(t, f.propose(t, input(f.base, "batch", "", Change{Lever: "dedupe", Old: "merge", New: "keep"})))
+	// Keep only the executable and Go build temporaries beside the test
+	// binary on an executable volume. Both CLI processes use the original fixture.
+	exe, e := os.Executable()
+	must(t, e)
+	dir, e := os.MkdirTemp(filepath.Dir(exe), "cli-")
+	must(t, e)
+	t.Cleanup(func() { must(t, os.RemoveAll(dir)) })
+	bin := filepath.Join(dir, "ariadne")
+	cmd := exec.Command("go", "build", "-o", bin, "../../cmd/ariadne")
+	cmd.Env = append(os.Environ(), "GOTMPDIR="+dir)
+	if out, e := cmd.CombinedOutput(); e != nil {
+		t.Fatal(e, string(out))
+	}
+	codes := make(chan int, 2)
+	for _, id := range []string{"one", "two"} {
+		go func() {
+			cmd := exec.CommandContext(t.Context(), bin, "branch", "run", "-runs", f.runs, "-workspace", f.work, "-proposal", req.Proposal, "-authorization", req.Authorization, "-request-id", id, "-by", "test")
+			b, e := cmd.CombinedOutput()
+			var x *exec.ExitError
+			if e != nil && !errors.As(e, &x) {
+				t.Error(e, string(b))
+				codes <- 99
+				return
+			}
+			codes <- cmd.ProcessState.ExitCode()
+		}()
+	}
+	got := []int{<-codes, <-codes}
+	slices.Sort(got)
+	if !slices.Equal(got, []int{0, 2}) {
+		t.Fatal(got)
+	}
+	if bytes.Count(read(t, filepath.Join(f.runs, "RECEIPTS.jsonl")), []byte(`"type":"run"`)) != 2 || !bytes.Contains(read(t, filepath.Join(f.work, "refusals.jsonl")), []byte(ErrUnauthorized.Error())) {
+		t.Fatal("expected a single derived run and a quota refusal")
+	}
+}
+func TestFullSweep(t *testing.T) {
+	f := setup(t, "t01", "base", nil)
+	s, e := f.CreateSweep(f.base, "restore", "unit")
+	must(t, e)
+	if len(s.Entries) != 48 {
+		t.Fatal(len(s.Entries))
+	}
+	_, e = f.RunSweep(s.ID, "", "missing")
+	denied(t, e)
+	_, e = f.Authorize("tester", "", []Item{{Sweep: s.ID}}, 2)
+	denied(t, e)
+	_, e = f.Authorize("tester", "", []Item{s.Entries[0].Item}, 1)
+	denied(t, e)
+	none, e := f.Summary(s.ID, "")
+	must(t, e)
+	if none.Status != "not_run" || len(none.Unrun) != 48 {
+		t.Fatal(none.Status)
+	}
+	a, e := f.Authorize("tester", "", []Item{{Sweep: s.ID}}, 1)
+	must(t, e)
+	f.interrupt = func(stage string) error {
+		if stage == "published" {
+			return errors.New("stop after first key")
+		}
+		return nil
+	}
+	_, e = f.RunSweep(s.ID, a.ID, "scan")
+	denied(t, e)
+	f.interrupt = nil
+	partial, e := f.Summary(s.ID, a.ID)
+	must(t, e)
+	if partial.Status != "partial" || len(partial.Rows) != 1 || len(partial.Unrun) != 47 {
+		t.Fatal(partial.Status)
+	}
+	summary, e := f.RunSweep(s.ID, a.ID, "scan")
+	must(t, e)
+	if summary.Status != "complete" || len(summary.Rows) != 48 {
+		t.Fatal(summary.Status, len(summary.Rows))
+	}
+	changed := 0
+	seen := map[string]bool{}
+	for _, r := range summary.Rows {
+		if r.Changed {
+			changed++
+		}
+		if seen[r.Run] || r.Reversed || r.Status != "succeeded" {
+			t.Fatal(r)
+		}
+		seen[r.Run] = true
+	}
+	if changed != 42 {
+		t.Fatal(changed)
+	}
+	ledger := filepath.Join(f.runs, "RECEIPTS.jsonl")
+	before := read(t, ledger)
+	replayed, e := f.RunSweep(s.ID, a.ID, "scan")
+	must(t, e)
+	if replayed.SummarySHA256 != summary.SummarySHA256 || replayed.Version != summary.Version {
+		t.Fatal("retry created another summary", replayed.Version)
+	}
+	if !bytes.Equal(before, read(t, ledger)) {
+		t.Fatal("repeated sweep")
+	}
+	uses, e := list(f.Dispatcher.work, Binding{Authorization: a.ID}.uses())
+	must(t, e)
+	if len(uses) != 48 || len(a.Items) != 1 || summary.Version != 3 || bytes.Count(before, []byte(`"type":"run"`)) != 49 {
+		t.Fatal(len(uses), len(a.Items), summary.Version)
+	}
+	for _, entry := range s.Entries {
+		if entry.Version != 1 || !slices.Contains(uses, entry.Key+".json") {
+			t.Fatal(entry)
+		}
+	}
+}
