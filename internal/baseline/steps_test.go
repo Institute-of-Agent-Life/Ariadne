@@ -123,16 +123,77 @@ func TestCollectRejectsNonRegular(t *testing.T) {
 	}
 }
 
+func TestWorkDirectoryReplaced(t *testing.T) {
+	for _, mode := range []string{"before_original", "before_probe", "before_cleanup"} {
+		t.Run(mode, func(t *testing.T) {
+			f := setup(t)
+			marker := filepath.Join(f.external, "started")
+			t.Setenv("TEST_MARKER", marker)
+			const replace = "here=$PWD; mv \"$here\" \"$here.old\" && mkdir \"$here\" && echo keep > \"$here/sentinel\""
+			switch mode {
+			case "before_original":
+				f.r.beforeOriginal = func(work *os.Root) {
+					name := work.Name()
+					must(t, os.Rename(name, name+".old"))
+					write(t, filepath.Join(name, script), "echo started > \"$TEST_MARKER\"")
+					write(t, filepath.Join(name, "sentinel"), "keep\n")
+				}
+			case "before_probe":
+				f.m.EnvProbes[0].Argv[2] = replace
+				f.m.EnvProbes = append(f.m.EnvProbes, Probe{Name: "second", Argv: []string{"/bin/sh", "-c", "echo started > \"$TEST_MARKER\""}, TimeoutSeconds: 8})
+			case "before_cleanup":
+				f.adapter(replace)
+			}
+			f.save()
+			r := f.checkRecord("failed", "")
+			absent(t, marker)
+			if mode == "before_original" && (len(r.Steps) != 1 || len(r.Steps[0].Stages) != 0 || r.Steps[0].Error == "") {
+				t.Fatal(r.Steps)
+			}
+			if mode == "before_probe" && (len(r.EnvProbes) != 1 || len(r.Steps) != 0) {
+				t.Fatal(r.EnvProbes, r.Steps)
+			}
+			sentinel := filepath.Join(f.runs, ".work-"+r.RunID, "sentinel")
+			if len(r.Errors) == 0 || read(t, sentinel) != "keep\n" {
+				t.Fatal(r.Errors)
+			}
+			f.r = runner{}
+			f.m.Steps = f.m.Steps[:1]
+			f.m.EnvProbes = f.m.EnvProbes[:1]
+			f.m.EnvProbes[0].Argv[2] = "echo ready"
+			if f.run("succeeded").RunID == r.RunID || read(t, sentinel) != "keep\n" {
+				t.Fatal("retry reused work directory")
+			}
+		})
+	}
+}
+
 func TestPreexistingUndeclared(t *testing.T) {
-	f := setup(t)
-	f.r.beforeOriginal = func(work *os.Root) { must(t, work.WriteFile("extra", []byte("x"), 0600)) }
-	r := f.run("failed")
-	if len(r.Steps[0].Stages) != 0 || !slices.Contains(r.UndeclaredFiles, "extra") {
-		t.Fatal(r)
+	for _, p := range []string{"extra", "._scratch/generated.sh", "._hidden", ".DS_Store"} {
+		t.Run(p, func(t *testing.T) {
+			f := setup(t)
+			f.r.beforeOriginal = func(work *os.Root) {
+				must(t, work.MkdirAll(filepath.Dir(p), 0700))
+				must(t, work.WriteFile(p, []byte("x"), 0600))
+			}
+			r := f.run("failed")
+			if len(r.Steps[0].Stages) != 0 || !slices.Contains(r.UndeclaredFiles, p) {
+				t.Fatal(r.Steps)
+			}
+		})
 	}
 }
 
 func TestGeneratedScriptAndScratch(t *testing.T) {
+	t.Run("metadata_directory", func(t *testing.T) {
+		f := setup(t)
+		f.body("mkdir ._scratch; echo 'echo executed' > ._scratch/generated.sh; echo ._scratch/generated.sh")
+		f.m.Steps[0].Pipeline = append(f.m.Steps[0].Pipeline, []string{"/bin/sh", "-c", "read p; /bin/sh \"$p\""})
+		r := f.run("failed")
+		if !slices.Contains(r.UndeclaredFiles, "._scratch/generated.sh") || read(t, f.file(r, "outputs/"+result)) != "executed\n" {
+			t.Fatal(r.UndeclaredFiles)
+		}
+	})
 	f := setup(t)
 	f.body("echo 'echo executed' > generated.sh; echo generated.sh; touch scratch")
 	f.m.Steps[0].Pipeline = append(f.m.Steps[0].Pipeline, []string{"/bin/sh", "-c", "read p; /bin/sh \"$p\""})

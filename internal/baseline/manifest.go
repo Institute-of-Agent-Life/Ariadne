@@ -2,18 +2,20 @@ package baseline
 
 // Manifest is the typed view. Confirmation uses the original JSON values,
 // so that omitted keys, nulls and paths survive without normalization.
+// Fields are required unless the manifest tag marks them optional or
+// limits the requirement to one reference kind.
 type Manifest struct {
 	Schema       string        `json:"schema"`
 	Study        string        `json:"study"`
 	Synthetic    bool          `json:"synthetic"`
-	Confirmation *Confirmation `json:"confirmation"`
+	Confirmation *Confirmation `json:"confirmation" manifest:"optional"`
 	Target       Target        `json:"target"`
 	Spec         *Spec         `json:"spec"`
 	Files        []Source      `json:"files"`
 	EnvProbes    []Probe       `json:"env_probes"`
 	Steps        []Step        `json:"steps"`
 	Extract      *Extract      `json:"extract"`
-	Tolerance    Tolerance     `json:"tolerance"`
+	Tolerance    *Tolerance    `json:"tolerance"`
 	Reference    Reference     `json:"reference"`
 }
 
@@ -37,7 +39,7 @@ type Source struct {
 	Path   string `json:"path"`
 	Role   string `json:"role"`
 	SHA256 string `json:"sha256"`
-	Rows   *Rows  `json:"rows,omitempty"`
+	Rows   *Rows  `json:"rows,omitempty" manifest:"optional"`
 }
 
 type Rows struct {
@@ -55,7 +57,7 @@ type Step struct {
 	Role           string     `json:"role"`
 	Workdir        string     `json:"workdir"`
 	Pipeline       [][]string `json:"pipeline"`
-	Stdout         *string    `json:"stdout"`
+	Stdout         *string    `json:"stdout" manifest:"optional"`
 	Outputs        []string   `json:"outputs"`
 	TimeoutSeconds int        `json:"timeout_seconds"`
 }
@@ -64,8 +66,8 @@ type Extract struct {
 	Block    Block    `json:"block"`
 	Estimate Estimate `json:"estimate"`
 	N        Field    `json:"n"`
-	Fit      []Fit    `json:"fit"`
-	Sample   *Sample  `json:"sample"`
+	Fit      []Fit    `json:"fit" manifest:"optional"`
+	Sample   *Sample  `json:"sample" manifest:"optional"`
 }
 
 type Block struct {
@@ -110,14 +112,14 @@ type Tolerance struct {
 
 type Reference struct {
 	Kind       string             `json:"kind"`
-	Files      map[string]string  `json:"files"`
-	SampleFile *string            `json:"sample_file"`
-	Spec       *Spec              `json:"spec"`
-	Commands   map[string]Command `json:"commands"`
-	FileSHA256 map[string]string  `json:"file_sha256"`
-	Env        map[string]string  `json:"env"`
-	Values     *Values            `json:"values"`
-	Image      *string            `json:"image"`
+	Files      map[string]string  `json:"files" manifest:"output"`
+	SampleFile *string            `json:"sample_file" manifest:"optional"`
+	Spec       *Spec              `json:"spec" manifest:"optional"`
+	Commands   map[string]Command `json:"commands" manifest:"output"`
+	FileSHA256 map[string]string  `json:"file_sha256" manifest:"output"`
+	Env        map[string]string  `json:"env" manifest:"output"`
+	Values     *Values            `json:"values" manifest:"transcribed"`
+	Image      *string            `json:"image" manifest:"optional"`
 }
 
 type Command struct {
@@ -127,6 +129,6 @@ type Command struct {
 
 type Values struct {
 	Estimate string  `json:"estimate"`
-	SE       *string `json:"se,omitempty"`
-	N        *string `json:"n,omitempty"`
+	SE       *string `json:"se,omitempty" manifest:"optional"`
+	N        *string `json:"n,omitempty" manifest:"optional"`
 }

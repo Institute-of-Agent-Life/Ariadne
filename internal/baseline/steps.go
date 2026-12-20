@@ -12,6 +12,30 @@ import (
 	"time"
 )
 
+// Cmd.Dir is a pathname. Check the entry it will use against the open
+// work root, including the selected subdirectory when one is requested.
+func (s *session) workDir(subdir string) (string, error) {
+	paths := []string{"."}
+	if subdir != "." {
+		paths = append(paths, subdir)
+	}
+	for _, rel := range paths {
+		dir := filepath.Join(s.work.Name(), rel)
+		expected, err := s.work.Lstat(rel)
+		if err != nil {
+			return "", err
+		}
+		actual, err := os.Lstat(dir)
+		if err != nil {
+			return "", err
+		}
+		if !actual.IsDir() || !os.SameFile(actual, expected) {
+			return "", fmt.Errorf("%s: work directory replaced", dir)
+		}
+	}
+	return filepath.Join(s.work.Name(), subdir), nil
+}
+
 func (s *session) probe(p Probe) error {
 	prefix := "logs/probe." + p.Name
 	rec := ProbeRecord{Name: p.Name, Stdout: prefix + ".stdout"}
@@ -25,8 +49,12 @@ func (s *session) probe(p Probe) error {
 		return err
 	}
 	stages := []StageRecord{{Argv: p.Argv, Program: s.programs[p.Argv[0]], Stderr: prefix + ".stderr"}}
+	dir, err := s.workDir(".")
+	if err != nil {
+		return errors.Join(err, stdout.Close(), stderr.Close())
+	}
 	// Probe exit failures and timeouts are facts, not step failures.
-	rec.TimedOut, _ = pipeline(s.work.Name(), p.TimeoutSeconds, stages, stdout, []*os.File{stderr})
+	rec.TimedOut, _ = pipeline(dir, p.TimeoutSeconds, stages, stdout, []*os.File{stderr})
 	rec.StageRecord = stages[0]
 	s.rec.EnvProbes = append(s.rec.EnvProbes, rec)
 	return errors.Join(s.finishLog(stdout, rec.Stdout), s.finishLog(stderr, rec.Stderr))
@@ -115,14 +143,19 @@ func (s *session) runStep(step Step, rec *StepRecord) error {
 		logs = append(logs, log)
 		stages[i] = StageRecord{Argv: argv, Program: s.programs[argv[0]], Stderr: name}
 	}
-	rec.Stages = stages
-	var err error
-	rec.TimedOut, err = pipeline(filepath.Join(s.work.Name(), step.Workdir), step.TimeoutSeconds, stages, stdout, logs)
+	dir, err := s.workDir(step.Workdir)
+	if err == nil {
+		rec.Stages = stages
+		rec.TimedOut, err = pipeline(dir, step.TimeoutSeconds, stages, stdout, logs)
+	}
 	if stdout != nil {
 		err = errors.Join(err, stdout.Close())
 	}
 	for i, log := range logs {
 		err = errors.Join(err, s.finishLog(log, stages[i].Stderr))
+	}
+	if len(rec.Stages) == 0 {
+		return err
 	}
 	rec.After = s.recheck()
 	if step.Role == "original" {

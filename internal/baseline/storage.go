@@ -45,6 +45,9 @@ func sourcePath(root *os.Root, name string) (string, error) {
 			return "", err
 		}
 		if st.Mode()&os.ModeSymlink == 0 {
+			if len(pending) > 0 && !st.IsDir() {
+				return "", &os.PathError{Op: "resolve", Path: p, Err: syscall.ENOTDIR}
+			}
 			dir = p
 			continue
 		}
@@ -237,12 +240,6 @@ func transfer(from *os.Root, name string, to *destination, target string) (Snaps
 func walkFiles(root *os.Root, visit func(string, error)) {
 	// WalkDir does not follow symlinks. Do not discard unreadable entries.
 	fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
-		if entry != nil && metadata(entry.Name()) {
-			if entry.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
 		if err != nil || !entry.IsDir() {
 			visit(name, err)
 		}
@@ -252,7 +249,7 @@ func walkFiles(root *os.Root, visit func(string, error)) {
 
 // Resolve the existing prefix first, before creating any missing component.
 // This also catches a symlink into the study followed by a missing child.
-func openRuns(dir, study string) (*os.Root, error) {
+func openRuns(dir string, study *os.Root) (*os.Root, error) {
 	if dir == "" {
 		return nil, errors.New("missing -runs")
 	}
@@ -286,17 +283,22 @@ func openRuns(dir, study string) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	full := filepath.Join(base, filepath.Join(missing...))
-	if overlaps(full, study) {
-		return nil, errors.New("-runs and study root must be disjoint")
+	if err := rejectAncestor(study, base); err != nil {
+		return nil, err
 	}
 	root, err := os.OpenRoot(base)
 	if err != nil {
 		return nil, err
 	}
 	if len(missing) == 0 {
+		if err := rejectAncestor(root, study.Name()); err != nil {
+			root.Close()
+			return nil, err
+		}
 		return root, nil
 	}
+	// A missing child cannot contain the existing study. Its nearest
+	// existing ancestor may legitimately be a parent of both directories.
 	defer root.Close()
 	name := filepath.Join(missing...)
 	if err = parents(root, name+"/placeholder", true); err != nil {
@@ -305,8 +307,24 @@ func openRuns(dir, study string) (*os.Root, error) {
 	return root.OpenRoot(name)
 }
 
-func overlaps(a, b string) bool {
-	a = strings.TrimSuffix(strings.ToUpper(a), "/") + "/"
-	b = strings.TrimSuffix(strings.ToUpper(b), "/") + "/"
-	return strings.HasPrefix(a, b) || strings.HasPrefix(b, a)
+// Resolved paths can still have different Unicode spellings for one inode.
+func rejectAncestor(root *os.Root, dir string) error {
+	ancestor, err := root.Stat(".")
+	if err != nil {
+		return err
+	}
+	for {
+		info, err := os.Stat(dir)
+		if err != nil {
+			return err
+		}
+		if os.SameFile(ancestor, info) {
+			return errors.New("-runs and study root must be disjoint")
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return nil
+		}
+		dir = parent
+	}
 }

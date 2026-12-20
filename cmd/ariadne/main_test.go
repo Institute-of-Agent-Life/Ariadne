@@ -35,7 +35,7 @@ func TestBaselineCLI(t *testing.T) {
 	}
 	save("{")
 	check(2, "run ", args...)
-	save(`{"schema":"ariadne.baseline/v1","study":"風","synthetic":true,"confirmation":null,"target":{"label":"合成<&>\t\n","term":"坡度"},"spec":{"sample":"群","model":"線","parameters":"甲"},"files":[],"steps":[],"env_probes":[],"extract":null,"tolerance":{"estimate_abs":".04","se_abs":"8e-4","block_abs":"0"},"reference":{"kind":"transcribed","values":{"estimate":"9"}}}`)
-	check(0, "292d3abfcfd8b6d6235ad5d7c5ce87cda85b26fd77b7f8690bfd3b628ed55196\n", "baseline", "digest", "-manifest", manifest)
+	save(`{"schema":"ariadne.baseline/v1","study":"風","synthetic":true,"confirmation":null,"target":{"label":"合成<&>\t\n","term":"坡度"},"spec":{"sample":"群","model":"線","parameters":"甲"},"files":[],"steps":[],"env_probes":[],"extract":null,"tolerance":null,"reference":{"kind":"transcribed","values":{"estimate":"9"}}}`)
+	check(0, "c47d8545be5e2922d2e521d573db767d3656b2a42842a9e72af2b346f7f50f74\n", "baseline", "digest", "-manifest", manifest)
 	check(0, "run ", args...)
 }

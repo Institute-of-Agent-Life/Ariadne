@@ -97,6 +97,7 @@ func (f *fixture) adapter(s string) {
 func ptr(s string) *string { return &s }
 func (f *fixture) photo() {
 	f.m.Extract = nil
+	f.m.Tolerance = nil
 	f.m.Steps = []Step{}
 	must(f.t, json.Unmarshal([]byte(`{"kind":"transcribed","values":{"estimate":"-7.8"},"image":"photo"}`), &f.m.Reference))
 	f.m.Reference.Files = nil
@@ -144,6 +145,13 @@ func (f *fixture) noRecord() {
 
 func (f *fixture) check(status, kind string) *Record {
 	f.t.Helper()
+	rec := f.checkRecord(status, kind)
+	absent(f.t, filepath.Join(f.runs, ".work-"+rec.RunID))
+	return rec
+}
+
+func (f *fixture) checkRecord(status, kind string) *Record {
+	f.t.Helper()
 	code := map[string]int{"refused": 2, "failed": 1, "timed_out": 1}[status]
 	fields := strings.Fields(f.invoke(code))
 	if len(fields) != 4 || fields[0] != "run" || fields[2] != "sha256" {
@@ -165,7 +173,6 @@ func (f *fixture) check(status, kind string) *Record {
 	if receipt["type"] != "run" || receipt["run_id"] != rec.RunID || receipt["run_json_sha256"] != sum(data) || receipt["manifest_sha256"] != rec.ManifestSHA256 || receipt["status"] != status || receipt["ended_at"] != rec.EndedAt {
 		f.t.Fatal(receipt)
 	}
-	absent(f.t, filepath.Join(f.runs, ".work-"+rec.RunID))
 	return &rec
 }
 
@@ -183,7 +190,10 @@ func TestSuccessInventoryCSVAndSeparateWork(t *testing.T) {
 	f.body("pwd; cat data/in.csv")
 	r := f.run("succeeded")
 	got := read(t, f.file(r, "outputs/"+result))
-	if !strings.Contains(got, "/.work-"+r.RunID+"\n") || !strings.HasSuffix(got, read(t, f.src(input))) || r.Files[1].Rows == nil || *r.Files[1].Rows != 2 {
+	parent, err := filepath.EvalSymlinks(f.runs)
+	must(t, err)
+	want := filepath.Join(parent, ".work-"+r.RunID) + "\n" + read(t, f.src(input))
+	if got != want || r.Files[1].Rows == nil || *r.Files[1].Rows != 2 {
 		t.Fatal(got, r.Files)
 	}
 	if read(t, f.file(r, "logs/probe.tool.stdout")) != "ready\n" || len(r.Outputs) != 1 || r.Outputs[0].SHA256 != sum(got) {
@@ -214,12 +224,42 @@ func TestSuccessInventoryCSVAndSeparateWork(t *testing.T) {
 	}
 }
 
-func TestTranscribedNoSteps(t *testing.T) {
+func TestInventoryMetadata(t *testing.T) {
 	f := setup(t)
-	f.photo()
-	r := f.run("not_run")
-	if read(t, f.file(r, "evidence/reference/photo")) != "pixels" || len(r.Steps) != 0 {
-		t.Fatal(r)
+	f.r.beforeCreate = func(archive *os.Root, name string) {
+		if name == "manifest.json" {
+			must(t, archive.Mkdir("._scratch", 0700))
+			for _, p := range []string{".DS_Store", "._sidecar", "._scratch/report"} {
+				must(t, archive.WriteFile(p, []byte("x"), 0600))
+			}
+		}
+	}
+	r := f.run("failed")
+	if !slices.Contains(r.Inventory, Entry{"._scratch/report", sum("x")}) {
+		t.Fatal(r.Inventory)
+	}
+	for _, e := range r.Inventory {
+		if e.Path == ".DS_Store" || e.Path == "._sidecar" {
+			t.Fatal(e)
+		}
+	}
+}
+
+func TestTranscribedNoSteps(t *testing.T) {
+	for _, mode := range []string{"image_only", "with_sources"} {
+		t.Run(mode, func(t *testing.T) {
+			f := setup(t)
+			f.photo()
+			if mode == "image_only" {
+				f.m.Files = []Source{}
+				f.m.EnvProbes = []Probe{}
+			}
+			r := f.run("not_run")
+			if read(t, f.file(r, "evidence/reference/photo")) != "pixels" || len(r.Steps) != 0 ||
+				len(r.Files) != len(f.m.Files) || len(r.EnvProbes) != len(f.m.EnvProbes) {
+				t.Fatal(r)
+			}
+		})
 	}
 }
 
@@ -278,6 +318,45 @@ func TestPreflight(t *testing.T) {
 			if strings.Contains(name, "runs_") {
 				absent(t, f.ledger())
 			}
+		})
+	}
+}
+
+func TestRunsUnicodeOverlap(t *testing.T) {
+	for _, mode := range []string{"same", "new_child", "existing_child", "new_descendant", "contains"} {
+		t.Run(mode, func(t *testing.T) {
+			f := setup(t)
+			base := filepath.Dir(f.root)
+			named := filepath.Join(base, "\u00e9")
+			alias := filepath.Join(base, "e\u0301")
+			study := named
+			if mode == "contains" {
+				must(t, os.Mkdir(named, 0700))
+				study = filepath.Join(named, "study")
+			}
+			must(t, os.Rename(f.root, study))
+			a, err := os.Stat(named)
+			must(t, err)
+			b, err := os.Stat(alias)
+			if os.IsNotExist(err) || err == nil && !os.SameFile(a, b) {
+				t.Skip("test volume does not equate composed and decomposed Unicode names")
+			}
+			must(t, err)
+			f.root, f.runs = study, alias
+			f.manifest = f.src("study.json")
+			f.save()
+			switch mode {
+			case "new_child":
+				f.runs = filepath.Join(alias, "new")
+			case "existing_child":
+				f.runs = filepath.Join(alias, "data")
+			case "new_descendant":
+				f.runs = filepath.Join(alias, "data", "new", "runs")
+			}
+			f.noRecord()
+			absent(t, f.ledger())
+			absent(t, f.src("new"))
+			absent(t, f.src("data/new"))
 		})
 	}
 }
@@ -442,6 +521,31 @@ func TestReceiptReadback(t *testing.T) {
 }
 
 func TestSourceAndManifestLinks(t *testing.T) {
+	t.Run("recheck", func(t *testing.T) {
+		f := setup(t)
+		const alias = "data/alias"
+		must(t, os.Symlink("in.csv", f.src(alias)))
+		f.m.Files[1].Path = alias
+		f.adapter("rm \"$1\" && ln -s in.csv/. \"$1\"")
+		f.m.Steps[1].Pipeline[0] = append(f.m.Steps[1].Pipeline[0], "sh", f.src(alias))
+		r := f.run("succeeded")
+		if len(r.OriginalsUnchanged) != 1 || r.OriginalsUnchanged[0].Path != alias || r.OriginalsUnchanged[0].Error == "" {
+			t.Fatal(r.OriginalsUnchanged)
+		}
+	})
+	for name, target := range map[string]string{"file_parent": "in.csv/../in.csv", "file_dot": "in.csv/."} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			const alias = "data/alias"
+			must(t, os.Symlink(target, f.src(alias)))
+			f.m.Files[1].Path = alias
+			r := f.refuse("source_unreadable")
+			if !slices.Contains(r.Refusal.Paths, alias) {
+				t.Fatal(r.Refusal)
+			}
+			absent(t, f.file(r, "evidence/files/"+alias))
+		})
+	}
 	for _, mode := range []string{"manifest", "relative", "absolute"} {
 		t.Run(mode, func(t *testing.T) {
 			f := setup(t)
@@ -472,6 +576,30 @@ func TestUnreadableAllAndPartialEvidence(t *testing.T) {
 	if len(r.Refusal.Paths) != 2 || !slices.Contains(r.Refusal.Paths, input) || !slices.Contains(r.Refusal.Paths, old) || read(t, f.file(r, "evidence/files/"+script)) != "echo hello" {
 		t.Fatal(r.Refusal)
 	}
+}
+
+func TestMixedSourceFailures(t *testing.T) {
+	f := setup(t)
+	marker := filepath.Join(f.external, "started")
+	f.m.EnvProbes[0].Argv = []string{"/bin/sh", "-c", "touch \"$1\"", "sh", marker}
+	write(t, f.src(input), "X"+read(t, f.src(input))[1:])
+	write(t, f.src(script), "Echo hello")
+	must(t, os.Remove(f.src(old)))
+	r := f.refuse("source_unreadable")
+	if !slices.Contains(r.Refusal.Paths, old) {
+		t.Fatal(r.Refusal)
+	}
+	for _, p := range []string{input, script} {
+		if !slices.ContainsFunc(r.Errors, func(e string) bool {
+			return strings.Contains(e, "hash_mismatch") && strings.Contains(e, p)
+		}) {
+			t.Errorf("missing hash_mismatch for %s in %v", p, r.Errors)
+		}
+		if read(t, f.file(r, "evidence/files/"+p)) != read(t, f.src(p)) {
+			t.Fatal("snapshot lost", p)
+		}
+	}
+	absent(t, marker)
 }
 
 func TestHashMismatchOneByteNoExecution(t *testing.T) {

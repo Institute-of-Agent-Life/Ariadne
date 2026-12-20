@@ -1,7 +1,9 @@
 package baseline
 
 import (
+	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -30,6 +32,86 @@ func TestStrictJSON(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMissingManifestFields(t *testing.T) {
+	for _, field := range []string{
+		"study", "synthetic", "target.term", "spec.model", "files[0].role", "env_probes[0].argv",
+		"steps[0].outputs", "extract.block.start", "extract.block.end", "extract.block.require",
+		"extract.n.line", "extract.fit[0].line", "extract.estimate.term_field", "tolerance",
+		"tolerance.se_abs", "reference.kind", "reference.commands", "reference.env",
+	} {
+		t.Run(field, func(t *testing.T) {
+			f := setup(t)
+			marker := filepath.Join(f.external, "started")
+			f.m.EnvProbes[0].Argv = []string{"/bin/sh", "-c", "touch \"$1\"", "sh", marker}
+			f.save()
+			var obj map[string]any
+			must(t, json.Unmarshal([]byte(read(t, f.manifest)), &obj))
+			parent := obj
+			parts := strings.Split(field, ".")
+			for _, part := range parts[:len(parts)-1] {
+				if key, indexed := strings.CutSuffix(part, "[0]"); indexed {
+					parent = parent[key].([]any)[0].(map[string]any)
+				} else {
+					parent = parent[key].(map[string]any)
+				}
+			}
+			delete(parent, parts[len(parts)-1])
+			b, err := json.Marshal(obj)
+			must(t, err)
+			write(t, f.manifest, string(b))
+			if got, err := Digest(f.manifest); got != "" || err == nil || !strings.Contains(err.Error(), "$."+field) {
+				t.Errorf("digest accepted missing %s or omitted its path: %q %v", field, got, err)
+			}
+			r := f.check("refused", "invalid_manifest")
+			if !strings.Contains(r.Refusal.Reason, "$."+field) {
+				t.Fatal(r.Refusal)
+			}
+			absent(t, marker)
+		})
+	}
+}
+
+func TestOptionalManifestFields(t *testing.T) {
+	f := setup(t)
+	f.m.Steps[0].Outputs = []string{result}
+	f.body("echo value > out/r.txt")
+	f.save()
+	var obj map[string]any
+	must(t, json.Unmarshal([]byte(read(t, f.manifest)), &obj))
+	delete(obj, "confirmation")
+	delete(obj["steps"].([]any)[0].(map[string]any), "stdout")
+	delete(obj["extract"].(map[string]any), "fit")
+	delete(obj["extract"].(map[string]any), "sample")
+	delete(obj["reference"].(map[string]any), "image")
+	b, err := json.Marshal(obj)
+	must(t, err)
+	write(t, f.manifest, string(b))
+	_, err = Digest(f.manifest)
+	must(t, err)
+	f.check("succeeded", "")
+}
+
+func TestToleranceKind(t *testing.T) {
+	t.Run("transcribed_object", func(t *testing.T) {
+		f := setup(t)
+		tol := f.m.Tolerance
+		f.photo()
+		f.m.Tolerance = tol
+		f.refuse("invalid_manifest")
+		if _, err := Digest(f.manifest); err == nil {
+			t.Fatal("digest accepted tolerance object")
+		}
+	})
+	t.Run("output_null", func(t *testing.T) {
+		f := setup(t)
+		f.m.Tolerance = nil
+		f.refuse("invalid_manifest")
+		if _, err := Digest(f.manifest); err == nil {
+			t.Fatal("digest accepted null tolerance")
+		}
+	})
 }
 
 func TestInvalidManifest(t *testing.T) {
@@ -112,7 +194,7 @@ func TestDigest(t *testing.T) {
 	got, e := Digest(f.manifest)
 	must(t, e)
 	// Python json.dumps(sort_keys=True, separators=(',', ':'), ensure_ascii=False).
-	if got != "292d3abfcfd8b6d6235ad5d7c5ce87cda85b26fd77b7f8690bfd3b628ed55196" {
+	if got != "c47d8545be5e2922d2e521d573db767d3656b2a42842a9e72af2b346f7f50f74" {
 		t.Fatal(got)
 	}
 	absent(t, f.runs)

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"slices"
 	"strings"
 )
@@ -38,6 +39,7 @@ func (s *session) snapshot() *Refusal {
 		}
 		if snap.SHA256 != f.SHA256 {
 			mismatch = append(mismatch, f.Path)
+			s.rec.Errors = append(s.rec.Errors, fmt.Sprintf("%s: hash_mismatch (expected %s, got %s)", f.Path, f.SHA256, snap.SHA256))
 		}
 		file := FileRecord{Snapshot: snap, Role: f.Role, RowsReason: "輸入行數未登記"}
 		if f.Rows != nil {
@@ -232,6 +234,9 @@ func (s *session) verify() {
 	// snapshot. Missing or unreadable files have no current digest.
 	seen := map[string]bool{}
 	walkFiles(s.archive.Root, func(p string, err error) {
+		if err == nil && metadata(path.Base(p)) {
+			return
+		}
 		seen[p] = true
 		var fp fingerprint
 		if err == nil {

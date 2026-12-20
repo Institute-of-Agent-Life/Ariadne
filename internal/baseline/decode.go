@@ -70,6 +70,19 @@ func readValue(d *json.Decoder, t reflect.Type, at string) (any, error) {
 		if _, err := d.Token(); err != nil {
 			return nil, fmt.Errorf("%s: %w", at, err)
 		}
+		if t.Kind() == reflect.Struct {
+			for i := 0; i < t.NumField(); i++ {
+				f := t.Field(i)
+				rule := f.Tag.Get("manifest")
+				if rule == "optional" || rule != "" && rule != obj["kind"] {
+					continue
+				}
+				key, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+				if _, present := obj[key]; !present {
+					return nil, fmt.Errorf("%s.%s: missing field", at, key)
+				}
+			}
+		}
 		return obj, nil
 	case reflect.Slice:
 		if v != json.Delim('[') {
@@ -155,9 +168,6 @@ func decode(b []byte) (Manifest, string, error) {
 	raw := value.(map[string]any)
 	selected := map[string]any{}
 	for _, k := range []string{"target", "spec", "tolerance", "extract"} {
-		if _, ok := raw[k]; !ok {
-			return m, "", fmt.Errorf("$.%s: missing field", k)
-		}
 		selected[k] = raw[k]
 	}
 	// Encoder sorts map keys by UTF-8 bytes (Unicode scalar order).

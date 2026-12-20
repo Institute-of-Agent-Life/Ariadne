@@ -161,7 +161,13 @@ func validate(m *Manifest, root *os.Root) *Refusal {
 			return invalid("confirmation.digest: expected lowercase sha256")
 		}
 	}
-	if !tolerance(m.Tolerance.EstimateAbs) || !tolerance(m.Tolerance.SEAbs) || !tolerance(m.Tolerance.BlockAbs) {
+	if m.Reference.Kind == "transcribed" {
+		if m.Tolerance != nil {
+			return invalid("$.tolerance: expected null for transcribed reference")
+		}
+	} else if m.Tolerance == nil {
+		return invalid("$.tolerance: expected object")
+	} else if !tolerance(m.Tolerance.EstimateAbs) || !tolerance(m.Tolerance.SEAbs) || !tolerance(m.Tolerance.BlockAbs) {
 		return invalid("tolerance: expected nonnegative decimal strings")
 	}
 	d := declarations{root, map[string]bool{}, map[string]string{}, map[string]string{}}

@@ -66,7 +66,7 @@ func (r runner) run(filename, runs string) (string, int, error) {
 		return "", 2, err
 	}
 	defer source.Close()
-	parent, err := openRuns(runs, source.Name())
+	parent, err := openRuns(runs, source)
 	if err != nil {
 		return "", 2, err
 	}
@@ -104,9 +104,11 @@ func (r runner) run(filename, runs string) (string, int, error) {
 		if err == nil {
 			s.work.beforeCreate = r.beforeCreate
 			s.execute(b)
-			err = s.work.Close()
+			if err = checkDirectory(parent, work, s.work.Root); err == nil {
+				err = parent.RemoveAll(work)
+			}
+			err = errors.Join(err, s.work.Close())
 		}
-		err = errors.Join(err, parent.RemoveAll(work))
 	}
 	if err != nil {
 		s.fail(err)
