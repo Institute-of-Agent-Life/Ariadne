@@ -1,0 +1,35 @@
+{
+  "schema": "ariadne.baseline/v1",
+  "study": "How did sales change after month 3 for the advertising group relative to the other synthetic products?",
+  "synthetic": true,
+  "confirmation": null,
+  "target": {
+    "label": "Synthetic panel, advertising group × post period",
+    "term": "ad:post"
+  },
+  "spec": {
+    "sample": "All 40 synthetic products in months 1 through 6, one row per product and month.",
+    "model": "OLS of sales on product and month fixed effects and ad:post, with an intercept.",
+    "parameters": "ad = 1 for odd product numbers. post = 1 in months 4 through 6. Use conventional OLS standard errors."
+  },
+  "files": [],
+  "env_probes": [],
+  "steps": [],
+  "extract": null,
+  "tolerance": null,
+  "reference": {
+    "kind": "transcribed",
+    "files": {},
+    "sample_file": null,
+    "spec": null,
+    "commands": {},
+    "file_sha256": {},
+    "env": {},
+    "values": {
+      "estimate": "0.778000000",
+      "se": "0.077656973",
+      "n": "240"
+    },
+    "image": "reference/table.png"
+  }
+}

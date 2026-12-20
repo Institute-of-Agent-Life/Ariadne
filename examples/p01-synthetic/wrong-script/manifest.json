@@ -1,0 +1,157 @@
+{
+  "schema": "ariadne.baseline/v1",
+  "study": "How did sales change after month 3 for the advertising group relative to the other synthetic products?",
+  "synthetic": true,
+  "confirmation": {
+    "by": "synthetic-fixture",
+    "digest": "512ae0b50d5e26e79f45494bba2878f9c2180a53fca65f6a73e96672c16cb0be"
+  },
+  "target": {
+    "label": "Synthetic panel, advertising group × post period",
+    "term": "ad:post"
+  },
+  "spec": {
+    "sample": "All 40 synthetic products in months 1 through 6, one row per product and month.",
+    "model": "OLS of sales on product and month fixed effects and ad:post, with an intercept.",
+    "parameters": "ad = 1 for odd product numbers. post = 1 in months 4 through 6. Use conventional OLS standard errors."
+  },
+  "files": [
+    {
+      "path": "panel_input.py",
+      "role": "script",
+      "sha256": "6f975eee22227203b252658bc126900b77dfb6ab2ed0712c463bb631f45af736"
+    },
+    {
+      "path": "estimate.R",
+      "role": "script",
+      "sha256": "f489a7d67021eb1ffd0c2190298229800461233d86b39043baa386bf5ab7800e"
+    },
+    {
+      "path": "data/panel.csv",
+      "role": "input",
+      "sha256": "0f5f188752c49ad20fad67af45225b83202d8d1ad050ed19a2474143557d5758",
+      "rows": {
+        "format": "csv"
+      }
+    }
+  ],
+  "env_probes": [
+    {
+      "name": "R",
+      "argv": [
+        "Rscript",
+        "--vanilla",
+        "-e",
+        "cat(R.version.string)"
+      ],
+      "timeout_seconds": 30
+    }
+  ],
+  "steps": [
+    {
+      "name": "estimate",
+      "role": "original",
+      "workdir": ".",
+      "pipeline": [
+        [
+          "/usr/bin/python3",
+          "panel_input.py",
+          "data/panel.csv"
+        ],
+        [
+          "Rscript",
+          "--vanilla",
+          "estimate.R"
+        ]
+      ],
+      "stdout": "out/panel_results.txt",
+      "outputs": [
+        "out/sample.csv"
+      ],
+      "timeout_seconds": 30
+    }
+  ],
+  "extract": {
+    "block": {
+      "file": "out/panel_results.txt",
+      "start": "^N= ",
+      "start_occurrence": 1,
+      "end": "^END MODEL$",
+      "require": [
+        "^term estimate se$",
+        "^ad:post\\s"
+      ]
+    },
+    "estimate": {
+      "occurrence": 1,
+      "term_field": 1,
+      "estimate_field": 2,
+      "se_field": 3
+    },
+    "n": {
+      "line": "^N= ",
+      "occurrence": 1,
+      "field": 2
+    },
+    "fit": [
+      {
+        "name": "r2",
+        "line": "^N= ",
+        "occurrence": 1,
+        "field": 4,
+        "tolerance_abs": "5e-6"
+      }
+    ],
+    "sample": {
+      "file": "out/sample.csv",
+      "key_cols": [
+        "product",
+        "month"
+      ]
+    }
+  },
+  "tolerance": {
+    "estimate_abs": "5e-7",
+    "se_abs": "5e-7",
+    "block_abs": "5e-6"
+  },
+  "reference": {
+    "kind": "output",
+    "files": {
+      "out/panel_results.txt": "reference/old_output.txt"
+    },
+    "sample_file": "reference/old_sample.csv",
+    "spec": {
+      "sample": "All 40 synthetic products in months 1 through 6, one row per product and month.",
+      "model": "OLS of sales on product and month fixed effects and ad:post, with an intercept.",
+      "parameters": "ad = 1 for odd product numbers. post = 1 in months 4 through 6. Use conventional OLS standard errors."
+    },
+    "commands": {
+      "estimate": {
+        "workdir": ".",
+        "pipeline": [
+          [
+            "/usr/bin/python3",
+            "panel_input.py",
+            "data/panel.csv"
+          ],
+          [
+            "Rscript",
+            "--vanilla",
+            "estimate.R"
+          ]
+        ]
+      }
+    },
+    "file_sha256": {
+      "panel_input.py": "6f975eee22227203b252658bc126900b77dfb6ab2ed0712c463bb631f45af736",
+      "estimate.R": "606a54dab6c38c8084738ef57138bab81c0bfa6932a449b96b5b67922662a484",
+      "data/panel.csv": "0f5f188752c49ad20fad67af45225b83202d8d1ad050ed19a2474143557d5758"
+    },
+    "env": {
+      "R": "R version 4.5.3 (2026-03-11)"
+    },
+    "values": null,
+    "image": null
+  }
+}
