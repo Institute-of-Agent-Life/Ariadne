@@ -772,7 +772,14 @@ test.each(['text_changed', 'list_error'])('r8 F3 locate 200 path_up 受阻保留
   expect(posts('/v1/locate')).toHaveLength(1)
 })
 
-test.each([2, 0])('r8 F4 受阻单位跨图返回恢复 %i 个候选及完整定位', async count => {
+test.each([2, 0])('r8 F4 受阻单位跨图返回恢复 %i 个候选及完整定位', count => historyCase(count))
+test.each([2, 0])('P02-E F4 再点科技树仍能返回 %i 个候选的原图', count => historyCase(count, 'repeat'))
+test.each([2, 0])('P02-E F5 maps 500 后直接重试恢复 %i 个候选的原图', count => historyCase(count, 'retry'))
+test.each([2, 0])('P02-E F5 maps 500 后重连恢复 %i 个候选的原图', count => historyCase(count, 'reconnect'))
+test('P02-E F5 返回时运行失格，停用历史及选区', () => historyCase(2, 'ineligible'))
+
+async function historyCase(count: number, step?: 'repeat' | 'retry' | 'reconnect' | 'ineligible') {
+  if (step === 'ineligible') list([saved])
   conflictUnit('weight', '成员权重与规则不符', ['c1'])
   const candidates = count ? [
     { id: 'x', label: '占比', relation: 'measured_by' },
@@ -806,6 +813,26 @@ test.each([2, 0])('r8 F4 受阻单位跨图返回恢复 %i 个候选及完整定
     expect(el('panel-unit').dataset.highlighted).toBe('true')
   }
   await goTree()
+  if (step === 'repeat') {
+    await click('map-switch-tree')
+    expect(posts('/v1/locate')).toHaveLength(2)
+  } else if (step === 'ineligible') {
+    request.mockResolvedValueOnce({ error: { code: 'ineligible', message: '运行未通过资格核验', run: bad } })
+    replies.set('/v1/tree', { studies: [], unassigned: [{ run_id: 'r1', eligibility: bad }] })
+    list([unverified('run_unverifiable')])
+    await click('ctx-back')
+    unavailable(saved.id)
+    expect(find('coef-r1')).toBeNull()
+    expect(el('ctx-back').hasAttribute('disabled')).toBe(true)
+    return
+  } else if (step) {
+    request.mockResolvedValueOnce(internal)
+    await click('ctx-back')
+    expect(request.mock.calls.at(-1)?.[1]).toBe('/v1/runs/r1/maps')
+    expect(document.querySelector('.canvas [role=alert]')?.textContent).toContain(internal.error.message)
+    if (step === 'reconnect') await reconnect()
+    expect(el('ctx-back').hasAttribute('disabled')).toBe(false)
+  }
   await click('ctx-back')
   expect(posts('/v1/locate')).toHaveLength(2)
   expected()
@@ -822,7 +849,7 @@ test.each([2, 0])('r8 F4 受阻单位跨图返回恢复 %i 个候选及完整定
   await click('ctx-back')
   expect(posts('/v1/locate')).toHaveLength(4)
   expect(el('ctx-back').hasAttribute('disabled')).toBe(true)
-})
+}
 
 test('r8 F2 迟到的单笔 ok 不能覆盖更新的 damaged 列表', async () => {
   const { entry, finish } = await savingDuringReconnect()
