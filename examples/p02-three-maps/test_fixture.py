@@ -342,6 +342,17 @@ class Levers(unittest.TestCase):
         self.assertEqual(max(estimates), (Decimal("-0.217616347929"), "01-2025-05"))
         self.assertTrue(all(x < 0 for x, _ in estimates))
 
+    def checked_members(self, base, result):
+        before = base["out/membership.csv"]
+        after = result["out/membership.csv"]
+        old_keys = [r["comment_id"] for r in before]
+        new_keys = [r["comment_id"] for r in after]
+        self.assertCountEqual(new_keys, old_keys)
+        for keys in (old_keys, new_keys):
+            self.assertEqual(len(keys), len(set(keys)))
+            self.assertEqual(len(keys), 980)
+        return dict(zip(old_keys, before)), dict(zip(new_keys, after))
+
     def test_restore_record(self):
         base = execute("t01", "base")[1]
         args = ("--restore-record", "c00650")
@@ -352,8 +363,7 @@ class Levers(unittest.TestCase):
             focus, = [r for r in tables["out/product_month.csv"] if r["unit"] == FOCUS]
             self.assertEqual((focus["numerator"], focus["denominator"]), ratio)
             self.assertEqual(sum(int(r["kept"]) for r in tables["out/membership.csv"]), count)
-        old = {r["comment_id"]: r for r in base["out/membership.csv"]}
-        new = {r["comment_id"]: r for r in result["out/membership.csv"]}
+        old, new = self.checked_members(base, result)
         self.assertEqual(new.keys(), old.keys())
         self.assertEqual([k for k in new if old[k] != new[k]], ["c00650"])
         self.assertEqual(new["c00638"]["kept"], "1")
@@ -370,8 +380,11 @@ class Levers(unittest.TestCase):
         members = tables["out/membership.csv"]
         self.assertEqual(sum(int(r["kept"]) for r in members), 624)
         self.assertEqual(coefficients(out)["x"][0], Decimal("-0.211353936377"))
-        old = {r["comment_id"]: r for r in execute("t01", "base")[1]["out/membership.csv"]}
-        self.assertEqual({r["unit"] for r in members if r != old[r["comment_id"]]}, set(units))
+        old, new = self.checked_members(execute("t01", "base")[1], tables)
+        changed = [key for key in old if old[key] != new[key]]
+        for key in changed:
+            self.assertEqual(new[key]["unit"], old[key]["unit"], key)
+        self.assertEqual({new[key]["unit"] for key in changed}, set(units))
         _, result, _ = self.run_case("t01", "restore-one", "--restore", "01-2025-05")
         restored = result["out/membership.csv"]
         self.assertEqual(sum(int(r["kept"]) for r in restored), 613)
@@ -440,7 +453,10 @@ class Levers(unittest.TestCase):
 
     def test_definition_b(self):
         labels = rows(ROOT / "v86/data/labels-b.csv")
-        original = {r["comment_id"]: r["label"] for r in rows(ROOT / "v86/data/comments.csv")}
+        comments = rows(ROOT / "v86/data/comments.csv")
+        original = {r["comment_id"]: r["label"] for r in comments}
+        self.assertEqual(len(original), len(comments))
+        self.assertEqual(len(original), 41)
         self.assertEqual(list(labels[0]), ["comment_id", "label_b", "basis", "label_version"])
         self.assertCountEqual([r["comment_id"] for r in labels], list(original))
         self.assertTrue(all(r["label_version"] == "v86/b1" and r["basis"] for r in labels))
@@ -451,11 +467,13 @@ class Levers(unittest.TestCase):
         self.assertEqual(self.run_case("v86", "merge", "--definition", "b", "--preview")[1:],
                          (result, sample))
         members = result["out/membership.csv"]
+        self.assertCountEqual([r["comment_id"] for r in members], list(original))
         self.assertEqual({r["label_version"] for r in members}, {"v86/b1"})
+        pending, = [r for r in members if r["comment_id"] == "c00002"]
+        self.assertEqual((pending["label_state"], pending["kept"], pending["in_numerator"]),
+                         ("undetermined", "0", "0"))
         for r in members:
-            if r["comment_id"] == "c00002":
-                self.assertEqual((r["label_state"], r["kept"], r["in_numerator"]), ("undetermined", "0", "0"))
-            else:
+            if r["comment_id"] != "c00002":
                 self.assertEqual(r["label_state"], "determined")
         kept = [r for r in members if r["unit"] == "01-2025-03" and r["kept"] == "1"]
         self.assertCountEqual([r["comment_id"] for r in kept], [f"c{i:05d}" for i in (1, 3, 4, 5, 6, 7, 8)])
