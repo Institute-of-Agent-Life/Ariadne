@@ -14,7 +14,7 @@ A set of comments has identical wording. Are they duplicate records, or did diff
 4. Compare membership, denominators and estimates. Adopt only the intended change.
 5. Reopen the decision tomorrow with its evidence and alternatives intact.
 
-The [product task book](docs/TASKBOOK.md) describes the planned workbench. This repository now includes the first command-line tool, `ariadne baseline`. It reproduces a prior estimate from existing scripts and leaves a verifiable run record. The desktop workbench is still to be built.
+The [product task book](docs/TASKBOOK.md) describes the planned workbench. This repository now includes the first command-line tool, `ariadne baseline`. It reproduces a prior estimate from existing scripts and leaves a verifiable run record. The repository also includes a desktop app that [walks a coefficient back to the comments behind it](#walk-a-coefficient-back-to-its-comments).
 
 ## Reproduce an existing estimate
 
@@ -86,9 +86,48 @@ The table below lists all four `ariadne baseline` commands and their exit codes.
 
 The `compare` command reports only the four checks (`runs`, `numeric`, `provenance`, `membership`) and any gaps. A run counts as `reproduced` only when all four checks `pass`. You decide whether to adopt a run as the baseline by running `accept`. When a run is not `reproduced`, `accept` requires `-note` to record your reason.
 
+<a id="walk-a-coefficient-back-to-its-comments"></a>
+
+## Walk a coefficient back to its comments
+
+The desktop app under `desktop/` and the local API `ariadne serve` let you click a coefficient and walk back through the sample and cleaning rules to the original comments.
+
+In addition to the tools above, you need Node.js and npm (tested with Node.js 22.17.1 and npm 10.9.2). The first `npm ci` needs network access. It downloads packages from the npm registry, the `meniscus-glass` package from GitHub (tag `v0.2.3`) and the Electron 42.11.16 binary from GitHub releases.
+
+Run these commands from the repository root:
+
+```sh
+go build -o ariadne ./cmd/ariadne
+for m in examples/p02-three-maps/t01/*.manifest.json examples/p02-three-maps/v86/*.manifest.json; do
+  ./ariadne baseline run -manifest "$m" -runs ../ariadne-p02-runs
+done
+mkdir -p ../ariadne-p02-workspace
+cd desktop
+npm ci
+npm run build
+ARIADNE_BIN=../ariadne ARIADNE_RUNS=../../ariadne-p02-runs ARIADNE_WORKSPACE=../../ariadne-p02-workspace npx electron .
+```
+
+The loop runs the ten manifests in `examples/p02-three-maps/`. They belong to two synthetic studies. `t01` asks how the share of intervention feedback in a product-month relates to next-month retention. It has seven branches over 48 product-months. `v86` is a small example with three branches. Every product, account and comment in them is synthetic.
+
+The app starts `ariadne serve`, which reads the runs and never writes to them. It keeps your selections in the workspace directory. The workspace must exist and must not be inside the runs directory or contain it.
+
+The app interface is in Simplified Chinese. Walk through the runs in eight steps:
+
+1. `科技树` (tech tree) lists the two studies, their branches and one run per branch, each with its target coefficient. The `base` branch of `t01` shows `x` at -0.345329896000 with N 48.
+2. Click that coefficient. The coefficient panel lists all 48 product-months in the sample.
+3. Click `08-2025-05`. The product-month panel shows the share 1/12, the numerator and denominator members, 28 member comments, 28 of 28 sources verified, 16 accounts and 12 distinct texts. It reports the independent-event count as unknown. One same-text group has 17 comments with `c00638` as its representative.
+4. Click comment `c00650` in that group. The record panel shows the text and reports it as not counted. Under the `base` rule, only the first comment of each same-text group counts, and counting every comment would restore it. The panel marks its path back to the estimate as not participating.
+5. Switch to `理论图` (theory map). The context bar keeps the study, branch, run, sample and time. The theory map highlights the edge from intervention feedback share to next-month retention. Switch to `流程图` (flow map). The flow map highlights the estimation step.
+6. In the `interaction` branch, the target is the interaction term `x:nc` at 0.001072756326. From it, the theory map highlights only the moderation edge. The flow map offers four candidates and does not choose one for you.
+7. In the `missing-key` branch, the export lacks comment `c00650`. The walk stops at the membership level and names the missing key. The product-month panel shows 27 of 28 sources verified and reports its account and text totals as unknown instead of short.
+8. Select part of a comment's text, add it to a selection, write a note and click `保存选区` (save selection). The app writes the selection under `selections/` in the workspace. It is still there after you restart the app. `回到系数` (back to the coefficient) returns to the coefficient of the same run.
+
+The desktop app's context bar uses `meniscus-glass`, licensed AGPL-3.0-only, and [`desktop/THIRD-PARTY.md`](desktop/THIRD-PARTY.md) lists the third-party notices.
+
 ## Contributing from a Mac
 
-Use macOS, Go 1.27 or newer, Git, Make and Python 3.9 or newer. When the repository has a `go.mod`, `make ci` also runs `go build`, `go vet` and `go test`. Run the setup command once in each clone to enable the repository's [pre-push hook](https://git-scm.com/docs/githooks#_pre_push).
+Use macOS, Go 1.27 or newer, Git, Make and Python 3.9 or newer. When the repository has a `go.mod`, `make ci` also runs `go build`, `go vet` and `go test`. When `desktop/` exists, `make ci` also needs Node.js and npm. It builds `ariadne`, then installs, typechecks, tests and builds the desktop app and runs its Electron tests. Run the setup command once in each clone to enable the repository's [pre-push hook](https://git-scm.com/docs/githooks#_pre_push).
 
 ```sh
 make setup
