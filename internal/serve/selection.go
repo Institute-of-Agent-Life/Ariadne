@@ -224,7 +224,7 @@ func (a *api) create(w http.ResponseWriter, r *http.Request) {
 }
 
 // Refresh only this response. Saved excerpts and metadata are never rewritten.
-func (a *api) refresh(s *selection) {
+func (a *api) refresh(s *selection) error {
 	run, err := a.openRun(s.Context.Run)
 	if err != nil || !run.Eligibility.OK() || s.Context.Study != run.Declaration.Study.ID || s.Context.Branch != run.Declaration.Branch.ID || s.Synthetic != run.Declaration.Synthetic {
 		s.Status = "run_unverifiable"
@@ -236,12 +236,12 @@ func (a *api) refresh(s *selection) {
 			item.SavedPathUp, item.PathUp = item.PathUp, nil
 			item.Verified = new(bool)
 		}
-		return
+		return nil
 	}
-	a.refreshItems(s, run)
+	return a.refreshItems(s, run)
 }
 
-func (a *api) refreshItems(s *selection, run *lineage.Run) {
+func (a *api) refreshItems(s *selection, run *lineage.Run) error {
 	reader := a.records(run)
 	for i := range s.Items {
 		item := &s.Items[i]
@@ -259,10 +259,17 @@ func (a *api) refreshItems(s *selection, run *lineage.Run) {
 			item.PathUp = nil
 			item.Stop = nil
 		default:
+			// The stored range is nonempty and ordered. Only a matching
+			// original can establish its upper bound and exact excerpt.
+			text := []rune(*v.Text)
+			if item.End > len(text) || string(text[item.Start:item.End]) != item.Text {
+				return errDamaged
+			}
 			item.update(v)
 		}
 	}
 	s.Status = s.status()
+	return nil
 }
 
 // The current record alone cannot verify a saved excerpt if its source
@@ -292,7 +299,10 @@ func (a *api) get(w http.ResponseWriter, id string) {
 		failure(w, err)
 		return
 	}
-	a.refresh(s)
+	if err := a.refresh(s); err != nil {
+		failure(w, err)
+		return
+	}
 	reply(w, 200, s)
 }
 
@@ -307,8 +317,13 @@ func (a *api) list(w http.ResponseWriter) {
 		failure(w, err)
 		return
 	}
+	valid := selections[:0]
 	for _, s := range selections {
-		a.refresh(s)
+		if err := a.refresh(s); err != nil {
+			damages = append(damages, damaged{s.ID, err.Error()})
+			continue
+		}
+		valid = append(valid, s)
 	}
-	reply(w, 200, map[string]any{"selections": selections, "damaged": damages})
+	reply(w, 200, map[string]any{"selections": valid, "damaged": damages})
 }

@@ -76,17 +76,33 @@ func realRoot(dir string) (*os.Root, error) {
 	return os.OpenRoot(p)
 }
 
-func disjoint(root, other *os.Root) error {
-	info, err := root.Stat(".")
+// The descriptors survive a rename. Check the original resolved paths as
+// well, including ancestors that may have been replaced by symlinks.
+func checkRoots(runs, work *os.Root) error {
+	runInfo, err := runs.Stat(".")
 	if err != nil {
 		return err
 	}
-	for p := other.Name(); ; p = filepath.Dir(p) {
-		current, err := os.Stat(p)
+	workInfo, err := work.Stat(".")
+	if err != nil {
+		return err
+	}
+	if err := disjoint(runs.Name(), runInfo, workInfo); err != nil {
+		return err
+	}
+	return disjoint(work.Name(), workInfo, runInfo)
+}
+
+func disjoint(name string, pinned, other os.FileInfo) error {
+	for p := name; ; p = filepath.Dir(p) {
+		current, err := os.Lstat(p)
 		if err != nil {
 			return err
 		}
-		if os.SameFile(info, current) {
+		if !current.IsDir() || p == name && !os.SameFile(pinned, current) {
+			return errors.New("运行目录或工作区已移动或被替换")
+		}
+		if os.SameFile(other, current) {
 			return errors.New("运行目录与工作区不能相同或互相包含")
 		}
 		if filepath.Dir(p) == p {
@@ -100,24 +116,22 @@ func newAPI(runs, workspace, host, token string) (*api, error) {
 	if err != nil {
 		return nil, fmt.Errorf("无法打开工作区: %w", err)
 	}
-	defer work.Close()
 	root, err := realRoot(runs)
 	if err != nil {
+		work.Close()
 		return nil, fmt.Errorf("无法打开运行目录: %w", err)
 	}
-	if err = disjoint(root, work); err == nil {
-		err = disjoint(work, root)
-	}
+	s, err := openStore(work, root)
 	if err != nil {
-		root.Close()
-		return nil, err
-	}
-	s, err := openStore(work)
-	if err != nil {
+		work.Close()
 		root.Close()
 		return nil, fmt.Errorf("无法打开选区目录: %w", err)
 	}
 	return &api{runs: root, store: s, host: host, token: token}, nil
 }
 
-func (a *api) close() { a.store.root.Close(); a.runs.Close() }
+func (a *api) close() {
+	a.store.root.Close()
+	a.store.work.Close()
+	a.runs.Close()
+}

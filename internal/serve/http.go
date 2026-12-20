@@ -287,12 +287,13 @@ func (a *api) locate(w http.ResponseWriter, r *http.Request) {
 			failure(w, lineage.ErrBadRequest)
 			return
 		}
-		if input.To == "tree" {
-			a.refreshItems(s, run)
-			if s.Status != "ok" {
-				reply(w, 200, s.blockedLocation(ctx))
-				return
-			}
+		if err := a.refreshItems(s, run); err != nil {
+			failure(w, err)
+			return
+		}
+		if input.To == "tree" && s.Status != "ok" {
+			reply(w, 200, s.blockedLocation(ctx))
+			return
 		}
 		for _, item := range s.Items {
 			records = append(records, item.Record)

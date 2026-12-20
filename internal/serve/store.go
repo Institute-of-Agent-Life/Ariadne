@@ -22,9 +22,9 @@ var (
 )
 
 type store struct {
-	root         *os.Root
-	beforeRename func(tmp, id string)
-	syncParent   func() error
+	root, work, runs *os.Root
+	beforeRename     func(tmp, id string)
+	syncParent       func() error
 }
 
 func child(root *os.Root, name string) (*os.Root, error) {
@@ -47,7 +47,10 @@ func child(root *os.Root, name string) (*os.Root, error) {
 	return dir, nil
 }
 
-func openStore(work *os.Root) (*store, error) {
+func openStore(work, runs *os.Root) (*store, error) {
+	if err := checkRoots(runs, work); err != nil {
+		return nil, err
+	}
 	if err := work.Mkdir("selections", 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return nil, err
 	}
@@ -55,7 +58,22 @@ func openStore(work *os.Root) (*store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &store{root: root, syncParent: func() error { return syncDirectory(root) }}, nil
+	return &store{root: root, work: work, runs: runs, syncParent: func() error { return syncDirectory(root) }}, nil
+}
+
+func (s *store) checkLocation() error {
+	if err := checkRoots(s.runs, s.work); err != nil {
+		return err
+	}
+	current, err := s.work.Lstat("selections")
+	if err != nil {
+		return err
+	}
+	pinned, err := s.root.Stat(".")
+	if err != nil || !current.IsDir() || !os.SameFile(current, pinned) {
+		return errors.New("选区目录已移动或被替换")
+	}
+	return nil
 }
 
 func syncDirectory(dir *os.Root) error {
@@ -146,6 +164,9 @@ func writeSelection(dir *os.Root, data []byte) error {
 }
 
 func (s *store) confirm(saved *selection, code int) (*selection, int, error) {
+	if err := s.checkLocation(); err != nil {
+		return nil, 0, err
+	}
 	if err := s.syncParent(); err != nil {
 		return nil, 0, errUnconfirmed
 	}
@@ -154,7 +175,13 @@ func (s *store) confirm(saved *selection, code int) (*selection, int, error) {
 
 func (s *store) retry(in *selection) (*selection, int, error) {
 	saved, err := s.read(in.ID)
-	if err != nil || !reflect.DeepEqual(saved.request(), in.request()) {
+	if err != nil {
+		return nil, 0, errConflict
+	}
+	// Only the creation time differs on a replay of the same evidence.
+	rebuilt := *in
+	rebuilt.CreatedAt = saved.CreatedAt
+	if !reflect.DeepEqual(*saved, rebuilt) {
 		return nil, 0, errConflict
 	}
 	return s.confirm(saved, 200)
@@ -175,6 +202,9 @@ func (s *store) publish(in *selection) (*selection, int, error) {
 		var nonce [8]byte
 		rand.Read(nonce[:])
 		tmp = ".tmp-" + in.ID + "-" + hex.EncodeToString(nonce[:])
+		if err := s.checkLocation(); err != nil {
+			return nil, 0, err
+		}
 		err = s.root.Mkdir(tmp, 0700)
 		if !errors.Is(err, os.ErrExist) {
 			break
@@ -187,13 +217,18 @@ func (s *store) publish(in *selection) (*selection, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	err = writeSelection(dir, data)
+	if err = s.checkLocation(); err == nil {
+		err = writeSelection(dir, data)
+	}
 	dir.Close()
 	if err != nil {
 		return nil, 0, err
 	}
 	if s.beforeRename != nil {
 		s.beforeRename(tmp, in.ID)
+	}
+	if err := s.checkLocation(); err != nil {
+		return nil, 0, err
 	}
 	// A concurrent winner publishes a nonempty directory. Never delete or
 	// overwrite it, or clean up a leftover temporary directory on failure.

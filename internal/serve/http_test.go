@@ -134,7 +134,7 @@ func fixture(t *testing.T) (string, string) {
 	t.Helper()
 	src := filepath.Join(t.TempDir(), "v86")
 	must(t, os.CopyFS(src, os.DirFS("../../examples/p02-three-maps/v86")))
-	runs := t.TempDir()
+	runs := filepath.Join(t.TempDir(), "runs")
 	line, code, err := baseline.Run(filepath.Join(src, "merge.manifest.json"), runs)
 	must(t, err)
 	if code != 0 {
@@ -259,6 +259,50 @@ func TestHTTP(t *testing.T) {
 		if !reflect.DeepEqual(stable, snapshot(t, workspace)) {
 			t.Fatal("retry modified selection")
 		}
+	})
+	t.Run("damagedExcerpt", func(t *testing.T) {
+		file := filepath.Join(workspace, "selections", saved.ID, selectionFile)
+		original, err := os.ReadFile(file)
+		must(t, err)
+		selected := ctx
+		selected.Object = lineage.Object{Kind: "selection", ID: saved.ID}
+		locate, err := json.Marshal(map[string]any{"context": selected, "to": "tree"})
+		must(t, err)
+		payload, err := json.Marshal(s)
+		must(t, err)
+		for _, mode := range []string{"text", "offset"} {
+			t.Run(mode, func(t *testing.T) {
+				var changed selection
+				must(t, json.Unmarshal(original, &changed))
+				if mode == "text" {
+					changed.Items[0].Text = "删除"
+				} else {
+					changed.Items[0].Start, changed.Items[0].End = 80, 82
+				}
+				raw, err := json.Marshal(changed)
+				must(t, err)
+				must(t, os.WriteFile(file, raw, 0600))
+				t.Cleanup(func() { must(t, os.WriteFile(file, original, 0600)) })
+				stable := snapshot(t, workspace)
+				var list struct {
+					Selections []selection
+					Damaged    []damaged
+				}
+				must(t, json.Unmarshal(request(t, a, selections, nil, 200), &list))
+				get := call(a, "GET", path, nil)
+				loc := call(a, "POST", "/v1/locate", locate)
+				retry := call(a, "POST", selections, payload)
+				if len(list.Selections) != 0 || len(list.Damaged) != 1 || list.Damaged[0].Name != saved.ID || list.Damaged[0].Reason == "" ||
+					get.Code != 500 || loc.Code != 500 || retry.Code != 409 || !bytes.Contains(retry.Body.Bytes(), []byte(`"code":"conflict"`)) {
+					t.Errorf("valid=%d damaged=%d GET=%d locate=%d retry=%d, want 0 1 500 500 409", len(list.Selections), len(list.Damaged), get.Code, loc.Code, retry.Code)
+				}
+				if !reflect.DeepEqual(stable, snapshot(t, workspace)) {
+					t.Fatal("damaged selection changed")
+				}
+			})
+		}
+		request(t, a, path, nil, 200)
+		request(t, a, selections, s, 200)
 	})
 	t.Run("evidence", func(t *testing.T) {
 		defer func() { a.reader = nil }()

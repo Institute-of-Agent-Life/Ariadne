@@ -158,3 +158,64 @@ func TestPublication(t *testing.T) {
 		t.Fatal("publication changed runs")
 	}
 }
+
+func TestStoreLocation(t *testing.T) {
+	runs, id := fixture(t)
+	req := createFor(id)
+	raw, err := json.Marshal(req)
+	must(t, err)
+	for _, mode := range []string{"moved", "replaced", "workspace", "beforeRename"} {
+		t.Run(mode, func(t *testing.T) {
+			work := filepath.Join(filepath.Dir(runs), mode)
+			must(t, os.Mkdir(work, 0700))
+			a := setup(t, runs, work)
+			src := filepath.Join(work, "selections")
+			dst := filepath.Join(runs, "selections")
+			var before map[string]string
+			move := func() {
+				must(t, os.Rename(src, dst))
+				if mode == "replaced" {
+					must(t, os.Mkdir(src, 0700))
+				}
+				before = snapshot(t, runs)
+			}
+			switch mode {
+			case "beforeRename":
+				a.store.beforeRename = func(tmp, id string) { move() }
+			case "workspace":
+				// Put the original selections back under a different workspace inode.
+				must(t, os.Rename(work, work+"-old"))
+				must(t, os.Mkdir(work, 0700))
+				must(t, os.Rename(filepath.Join(work+"-old", "selections"), src))
+				before = snapshot(t, work)
+			default:
+				move()
+			}
+			w := call(a, "POST", selections, raw)
+			check := runs
+			if mode == "workspace" {
+				check = work
+			}
+			unchanged := reflect.DeepEqual(before, snapshot(t, check))
+			if w.Code != 500 || !unchanged {
+				t.Errorf("POST=%d snapshot unchanged=%t, want 500 and true", w.Code, unchanged)
+			}
+
+			a.store.beforeRename = nil
+			switch mode {
+			case "workspace":
+				must(t, os.Rename(src, filepath.Join(work+"-old", "selections")))
+				must(t, os.Remove(work))
+				must(t, os.Rename(work+"-old", work))
+			default:
+				if mode == "replaced" {
+					must(t, os.Remove(src))
+				}
+				must(t, os.Rename(dst, src))
+			}
+			if !t.Failed() {
+				request(t, a, selections, req, 201)
+			}
+		})
+	}
+}
