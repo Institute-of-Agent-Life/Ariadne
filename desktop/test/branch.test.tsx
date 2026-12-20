@@ -857,3 +857,196 @@ test('F3 刚授权后重读保留执行入口，摘要失败先停用再恢复',
   expect(disabled('sweep-run')).toBe(false)
   expect(intents()).toHaveLength(1)
 })
+
+function delayed(path: string) {
+  let release!: (reply: unknown) => void
+  replies.set(path, new Promise(resolve => { release = resolve }))
+  return (name: string) => act(async () => release(fixture(name)))
+}
+const posts = () => request.mock.calls.filter(([m]) => m === 'POST')
+
+test('r5 F1 建立扫描回执交给切回后的运行', async () => {
+  await desk()
+  const finish = delayed('POST /v1/sweeps')
+  await click('sweep-new')
+  await desk(keep)
+  await desk()
+  expect(document.querySelector('[data-testid=sweep-summary]')).toBeNull()
+  await finish('sweep')
+  expect(el('sweep-' + sweep.id).textContent).toContain('48')
+  expect(el('sweep-summary').textContent).toContain('0 / 48')
+  expect(disabled('sweep-run')).toBe(true)
+  expect(posts()).toHaveLength(1)
+})
+
+test('r5 F1 执行回执替换切回后读到的部分进度，不再派发', async () => {
+  replies.set('GET /v1/proposals',fixture('proposals_sweep_ready'))
+  await desk()
+  const finish = delayed('POST /v1/sweeps/' + sweep.id + '/runs')
+  await click('sweep-run')
+  await desk(keep)
+  replies.set('GET /v1/proposals',fixture('proposals_sweep_partial'))
+  await desk()
+  expect(el('sweep-summary').textContent).toContain('1 / 48')
+  await finish('sweep_result')
+  expect(el('sweep-summary').textContent).toContain('48 / 48')
+  expect(disabled('sweep-run')).toBe(true)
+  await click('sweep-run')
+  expect(posts()).toHaveLength(1)
+  expect(intents()).toHaveLength(0)
+})
+
+test('r5 F1 预览 409 切回后可见且不重发', async () => {
+  replies.set('GET /v1/proposals', fixture('proposals_manual'))
+  await desk()
+  const finish = delayed('POST /v1/proposals/' + group.id + '/previews')
+  await click('preview-' + group.id)
+  await desk(keep)
+  await desk()
+  el('proposal-' + group.id)
+  await finish('conflict')
+  expect(document.querySelector('.derive [role=alert]')?.textContent ?? '').toContain('请求绑定冲突')
+  expect(document.querySelector('[data-testid=retry-write]')).toBeNull()
+  expect(posts()).toHaveLength(1)
+})
+
+test('r5 F1 离开期间收到预览，返回后只交付一次', async () => {
+  replies.set('GET /v1/proposals',fixture('proposals_manual'))
+  await desk()
+  const finish = delayed('POST /v1/proposals/' + group.id + '/previews')
+  await click('preview-' + group.id)
+  await desk(keep)
+  await finish('group_preview_v2')
+  expect(document.querySelector('[data-testid=preview-panel]')).toBeNull()
+  await desk()
+  expect(el('preview-panel').textContent).toContain('预览 v2')
+  await desk(keep)
+  await desk()
+  expect(document.querySelector('[data-testid=preview-panel]')).toBeNull()
+  expect(posts()).toHaveLength(1)
+})
+
+test('r5 F1 回执先于重挂载的旧列表到达时保留完成摘要', async () => {
+  replies.set('GET /v1/proposals',fixture('proposals_sweep_ready'))
+  await desk()
+  const finish = delayed('POST /v1/sweeps/' + sweep.id + '/runs')
+  await click('sweep-run')
+  await desk(keep)
+  const load = delayed('GET /v1/proposals')
+  await desk()
+  await finish('sweep_result')
+  await load('proposals_sweep_partial')
+  expect(el('sweep-summary').textContent).toContain('48 / 48')
+  expect(disabled('sweep-run')).toBe(true)
+  expect(posts()).toHaveLength(1)
+})
+
+async function selectGrant(id: string) {
+  const select = Array.from(document.querySelectorAll('select')).find(node =>
+    Array.from(node.options).some(option => option.value === id))
+  expect(select).toBeTruthy()
+  await act(async () => {
+    select!.value = id
+    select!.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+}
+
+test('r5 F2 A 完成、B 未执行，重读和切换后只用 B 运行', async () => {
+  const a = fixture<{id:string}>('sweep_auth').id
+  const b = fixture<{id:string}>('sweep_auth_b').id
+  replies.set('GET /v1/proposals',fixture('proposals_dual_ready'))
+  replies.set('GET /v1/sweeps/' + sweep.id,fixture('after'))
+  await desk()
+  for (const grant of [a,b,a,b]) {
+    await selectGrant(grant)
+    expect(document.body.textContent).not.toContain('摘要与扫描授权不符')
+    expect(el('sweep-summary').textContent).toContain(grant === a ? '48 / 48' : '0 / 48')
+    expect(disabled('sweep-run')).toBe(grant === a)
+  }
+  await click('branch-reload')
+  await click('sweep-refresh')
+  expect(el('sweep-summary').textContent).toContain('0 / 48')
+  expect(disabled('sweep-run')).toBe(false)
+  replies.set('POST /v1/sweeps/' + sweep.id + '/runs',fixture('sweep_result_b'))
+  await click('sweep-run')
+  expect(body()).toMatchObject({ authorization:b })
+  expect(posts()).toHaveLength(1)
+  expect(el('sweep-summary').textContent).toContain('48 / 48')
+  expect(disabled('sweep-run')).toBe(true)
+  expect(intents()).toHaveLength(0)
+})
+
+test('r5 F2 最新摘要属于 B 时，A 按逐键成功结果停用且不借用 B 的摘要', async () => {
+  const a = fixture<{id:string}>('sweep_auth').id
+  const b = fixture<{id:string}>('sweep_auth_b').id
+  replies.set('GET /v1/proposals',fixture('proposals_dual_done'))
+  replies.set('GET /v1/sweeps/' + sweep.id,fixture('after_b'))
+  await desk()
+  await selectGrant(b)
+  expect(el('sweep-summary').textContent).toContain('摘要 v2')
+  await selectGrant(a)
+  expect(el('sweep-summary').textContent).toContain('48 / 48')
+  expect(el('sweep-summary').textContent).not.toContain('摘要 v2')
+  expect(disabled('sweep-run')).toBe(true)
+  await click('sweep-refresh')
+  expect(disabled('sweep-run')).toBe(true)
+  expect(posts()).toHaveLength(0)
+  expect(intents()).toHaveLength(0)
+})
+
+test('r5 F2 扫描执行 POST 的回执仍须匹配所选授权', async () => {
+  const b = fixture<{id:string}>('sweep_auth_b').id
+  replies.set('GET /v1/proposals',fixture('proposals_dual_ready'))
+  replies.set('GET /v1/sweeps/' + sweep.id,fixture('after'))
+  await desk()
+  await selectGrant(b)
+  replies.set('POST /v1/sweeps/' + sweep.id + '/runs',fixture('sweep_result'))
+  await click('sweep-run')
+  expect(posts()).toHaveLength(1)
+  expect(body()).toMatchObject({ authorization:b })
+  expect(document.body.textContent).toContain('摘要与扫描授权不符')
+  expect(el('sweep-summary').textContent).toContain('0 / 48')
+  expect(intents()).toHaveLength(0)
+})
+
+test('r5 F1 重挂载接收完成回执后切回对应的扫描授权', async () => {
+  const a = fixture<{id:string}>('sweep_auth').id
+  const b = fixture<{id:string}>('sweep_auth_b').id
+  replies.set('GET /v1/proposals',fixture('proposals_dual_ready'))
+  replies.set('GET /v1/sweeps/' + sweep.id,fixture('after'))
+  await desk()
+  await selectGrant(b)
+  const finish = delayed('POST /v1/sweeps/' + sweep.id + '/runs')
+  await click('sweep-run')
+  expect(posts()).toHaveLength(1)
+  await desk(keep)
+  await desk()
+  await finish('sweep_result_b')
+  expect(el('sweep-summary').textContent).toContain('摘要 v2')
+  expect(disabled('sweep-run')).toBe(true)
+  expect(body()).toMatchObject({ authorization:b })
+  replies.set('GET /v1/proposals',fixture('proposals_dual_done'))
+  replies.set('GET /v1/sweeps/' + sweep.id,fixture('after_b'))
+  await selectGrant(a)
+  expect(el('sweep-summary').textContent).not.toContain('摘要 v2')
+  expect(disabled('sweep-run')).toBe(true)
+  expect(intents()).toHaveLength(0)
+})
+
+test('r5 F2 最新摘要的授权缺少逐键绑定时停用，重读后恢复', async () => {
+  const a = fixture<{id:string}>('sweep_auth').id
+  replies.set('GET /v1/proposals',fixture('proposals_sweep_ready'))
+  replies.set('GET /v1/sweeps/' + sweep.id,fixture('after_b'))
+  await desk()
+  expect(disabled('sweep-run')).toBe(true)
+  expect(document.body.textContent).toContain('摘要与扫描授权不符')
+  replies.set('GET /v1/proposals',fixture('proposals_dual_done'))
+  await click('sweep-refresh')
+  expect(el('sweep-summary').textContent).toContain('48 / 48')
+  expect(el('sweep-summary').textContent).not.toContain('摘要 v2')
+  expect(disabled('sweep-run')).toBe(true)
+  await selectGrant(a)
+  expect(disabled('sweep-run')).toBe(true)
+  expect(posts()).toHaveLength(0)
+  expect(intents()).toHaveLength(0)
+})

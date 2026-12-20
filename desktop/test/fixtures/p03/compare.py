@@ -272,6 +272,41 @@ def verify(folder):
     use, = grant['runs']
     r = result('repeat', use, repeat, 0, pins['group'], t01)
     check('repeat_result',data['repeat_result'],r)
+    auth_b = authorization('sweep_auth_b', [ref])
+    summary_b = data['sweep_result_b']
+    check('after_b',data['after_b'],dict(sweep=s,summary=summary_b))
+    for k, value in dict(ref, version=2, expected=s['expected'], authorization=auth_b, status='complete',
+                         request_ids=[summary['request_id'],summary_b['request_id']]).items():
+        check('sweep_result_b.'+k, summary_b[k], value)
+    check('sweep_result_b.summary_sha256',summary_b['summary_sha256'],digest(summary_b,'summary_sha256'))
+    bind('sweep_result_b.sha256',summary_b['summary_sha256'])
+    check('sweep_result_b.keys', sorted(row['key'] for row in summary_b['rows']), s['expected'])
+    rows_b = {row['key']:row for row in summary_b['rows']}
+    for role in ('proposals_dual_ready','proposals_dual_done'):
+        dual = states(role)
+        check(role+'.ids',sorted(dual),sorted(multiple))
+        for proposal_id, original in multiple.items():
+            state = dual[proposal_id]
+            if not original['proposal'].get('generated'):
+                state['authorizations'].sort(key=lambda a: roles[a['id']])
+                check(role+'.'+roles[proposal_id],state,original)
+                continue
+            key = original['proposal']['changes'][0]['add'][0]
+            grants = state['authorizations']
+            grants.sort(key=lambda a: a['id'] != auth)
+            check(role+'.'+key+'.count',len(grants),2)
+            check(role+'.'+key+'.A',dict(state,authorizations=grants[:1]),original)
+            count = int(role == 'proposals_dual_done')
+            check(role+'.'+key+'.B',dict(grants[1],runs=[]),dict(grants[0],id=auth_b,used=count,runs=[]))
+            check(role+'.'+key+'.uses',len(grants[1]['runs']),count)
+            if count:
+                use_b = grants[1]['runs'][0]
+                result_b = result('B.'+key,use_b,auth_b,0,entries[key],t01,key)
+                check(role+'.'+key+'.request_id',use_b['request_id'],
+                      sha((summary_b['request_id']+'\n'+key).encode())[:32])
+                for k,v in dict(entries[key], **result_b).items():
+                    check('sweep_result_b.'+key+'.'+k,rows_b[key][k],v)
+
     a = data['repeat_adoption']
     bind('repeat_adoption.id',a['id'])
     for field,value in dict(proposal=pid, run=r['run'],run_sha256=r['run_sha256']).items():

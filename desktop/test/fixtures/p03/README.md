@@ -43,6 +43,8 @@ second="$(sh ./regen.sh)"
 | group_adoption、record_adoption、adoptions | 兩份獨立採納及列表 |
 | proposals_empty、proposals_authorized、proposals_manual、proposals、proposal_status_group | 建案前、局部授權後未運行、掃描前、掃描後的列表，及本組單筆狀態 |
 | sweep、before、sweep_result、after | 建案、執行前 GET（summary 為 null）、運行回應、執行後 GET |
+| sweep_auth_b、proposals_dual_ready | 同一掃描的第二份授權與提案列表。A 已完成 48 鍵，B 尚未使用，GET sweeps 仍回 A 的摘要 |
+| sweep_result_b、after_b、proposals_dual_done | 使用 B 執行後的 POST 摘要、GET 最新摘要與提案列表。逐鍵核對兩份獨立授權及各自的請求、運行與摘要 |
 | sweep_proposals、sweep_previews、sweep_uses | 以單位鍵索引的 48 份提案、預覽單筆 GET、授權預留 |
 | contrast、contrast_ref、contrast_product、contrast_grid | 基準、本組與全局加完整掃描，換參考，樣本不同，V86 缺依據格與逐節點追蹤 |
 | contrast_verify_ok、contrast_verify_bad、bounds_t03 | 重放通過、差值篡改後的差異、T03 四列及 exclusive |

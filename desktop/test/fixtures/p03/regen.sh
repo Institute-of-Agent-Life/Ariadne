@@ -211,6 +211,14 @@ def collect():
     second = write('repeat_result','proposals/'+group+'/runs',requested_by=actor,authorization=again['id'])
     request('proposals_multiple','proposals')
     write('repeat_adoption','adoptions',proposal=group,run=second['run'],by=actor)
+    b = grant('sweep_auth_b',[dict(sweep=s['id'],sweep_sha256=s['sweep_sha256'])])
+    request('proposals_dual_ready','proposals')
+    if request(None,path)['summary'] != summary:
+        raise ValueError('第二份授权不应改变已发布的摘要')
+    done = write('sweep_result_b',path+'/runs',authorization=b['id'],requested_by=actor)
+    if done['status'] != 'complete' or request('after_b',path)['summary'] != done:
+        raise ValueError('第二份扫描摘要未完成')
+    request('proposals_dual_done','proposals')
     for name, run, sid, existing in [('base',base,selection,[]), ('restore_one',restore,restore_id,['08-2025-05'])]:
         add = [k for k in s['expected'] if k.startswith('08-') and k not in existing]
         write('class_'+name,'proposals',base=dict(run=run),selection=dict(id=sid),scope='class',
