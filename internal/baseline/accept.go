@@ -26,8 +26,9 @@ type Acceptance struct {
 
 type reviewer struct {
 	runner
-	beforePublish func()
-	afterLedger   func(final bool)
+	beforePublish        func()
+	afterLedger          func(final bool)
+	beforeAcceptanceOpen func()
 }
 
 func Compare(dir string, diagnostics io.Writer) (*Comparison, error) {
@@ -64,8 +65,8 @@ func (r receipts) matchesAcceptance(raw []byte) bool {
 	return r.intents[digest] && (r.accepted == "" || r.accepted == digest)
 }
 
-func (a *archive) checkAcceptance(c *Comparison, comparison []byte, publishing bool) (bool, error) {
-	raw, present, err := a.optional(acceptanceFile)
+func (a *archive) checkAcceptance(c *Comparison, comparison []byte, publishing bool, beforeOpen func()) (bool, error) {
+	raw, present, err := a.optional(acceptanceFile, beforeOpen)
 	if !present {
 		if err != nil || a.receipts.accepted != "" {
 			return false, errAcceptance
@@ -76,7 +77,7 @@ func (a *archive) checkAcceptance(c *Comparison, comparison []byte, publishing b
 	// of inode on first sync. Once a file has been observed, this attempt
 	// cannot publish. Refresh both sources to determine why it lost.
 	for retries := 0; err != nil || !a.receipts.matchesAcceptance(raw); retries++ {
-		if retries == 2 || err != nil && !publishing {
+		if retries == 2 || err != nil && !publishing && !errors.Is(err, errFileIdentity) {
 			return false, errAcceptance
 		}
 		if err = a.readLedger(io.Discard); err != nil {
@@ -136,7 +137,7 @@ func (v reviewer) loadReview(dir string, diagnostics io.Writer) (*review, error)
 	if v.afterLedger != nil {
 		v.afterLedger(false)
 	}
-	accepted, err := a.checkAcceptance(result, data, false)
+	accepted, err := a.checkAcceptance(result, data, false, v.beforeAcceptanceOpen)
 	if err != nil {
 		a.close()
 		return nil, err
@@ -145,7 +146,7 @@ func (v reviewer) loadReview(dir string, diagnostics io.Writer) (*review, error)
 }
 
 func (r *review) checkComparison() (bool, error) {
-	existing, present, err := r.optional(comparisonFile)
+	existing, present, err := r.optional(comparisonFile, nil)
 	if err != nil || present && !bytes.Equal(existing, r.data) {
 		return false, errComparison
 	}
@@ -213,7 +214,7 @@ func (v reviewer) revalidate(r *review, intent string) error {
 	if !r.receipts.intents[intent] {
 		return errAcceptance
 	}
-	accepted, err := r.checkAcceptance(r.result, r.data, true)
+	accepted, err := r.checkAcceptance(r.result, r.data, true, v.beforeAcceptanceOpen)
 	if accepted {
 		return errAlreadyAccepted
 	}

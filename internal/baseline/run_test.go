@@ -287,6 +287,7 @@ func TestInventoryMetadata(t *testing.T) {
 		{"wrong_magic", "._manifest.json", "x"},
 		{"bad_finder", ".DS_Store", "x"},
 		{"directory", "._scratch/report", "x"},
+		{"empty_directory", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := complete(t)
@@ -296,7 +297,7 @@ func TestInventoryMetadata(t *testing.T) {
 				}
 				must(t, archive.WriteFile("._manifest.json", []byte(appleSample), 0600))
 				must(t, archive.WriteFile(".DS_Store", []byte(finderSample), 0600))
-				if tc.name == "directory" {
+				if tc.name == "directory" || tc.name == "empty_directory" {
 					must(t, archive.Mkdir("._scratch", 0700))
 				}
 				if tc.file != "" {
@@ -304,7 +305,7 @@ func TestInventoryMetadata(t *testing.T) {
 				}
 			}
 			want := "succeeded"
-			if tc.file != "" {
+			if tc.name != "valid" {
 				want = "failed"
 			}
 			r := f.run(want)
@@ -317,8 +318,24 @@ func TestInventoryMetadata(t *testing.T) {
 					t.Fatal(e)
 				}
 			}
+			dir := f.file(r, "")
+			if tc.name == "directory" || tc.name == "empty_directory" {
+				if c := compareTest(t, dir); c.Runs != "fail" || c.Reproduced {
+					t.Fatal(c)
+				}
+				parent := filepath.Join(dir, "._scratch")
+				if tc.name == "directory" {
+					write(t, filepath.Join(parent, "extra"), "new")
+					rejectBoth(t, dir, "清冊以外的檔案")
+					must(t, os.Remove(filepath.Join(parent, "extra")))
+					write(t, filepath.Join(dir, tc.file), "edited")
+					rejectBoth(t, dir, "清冊雜湊不符")
+				} else {
+					must(t, os.Remove(parent))
+					rejectBoth(t, dir, "._scratch")
+				}
+			}
 			if tc.name == "valid" {
-				dir := f.file(r, "")
 				if !compareTest(t, dir).Reproduced {
 					t.Fatal("metadata affected comparison")
 				}

@@ -187,7 +187,7 @@ func (s *session) recheck() []Change {
 func (s *session) undeclared(allowed []string) []string {
 	extra := []string{}
 	walkFiles(s.work.Root, func(p string, err error) {
-		if err != nil {
+		if err != nil && err != errMetadataDir {
 			s.rec.Errors = append(s.rec.Errors, err.Error())
 		}
 		if _, ok := s.expected[p]; err != nil || !ok && !slices.Contains(allowed, p) {

@@ -18,6 +18,8 @@ import (
 const readFlags = os.O_RDONLY | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
 
 var errEscape = errors.New("path leaves study root")
+var errFileIdentity = errors.New("expected same regular file")
+var errMetadataDir = errors.New("directory with filesystem metadata name")
 
 func hashBytes(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
 
@@ -208,7 +210,7 @@ func openRegularChecked(root *os.Root, name string, beforeOpen func()) (*os.File
 		if statErr != nil {
 			err = statErr
 		} else if !st.Mode().IsRegular() || !os.SameFile(before, st) || !os.SameFile(entry, st) {
-			err = fmt.Errorf("%s: expected same regular file", name)
+			err = fmt.Errorf("%s: %w", name, errFileIdentity)
 		}
 	}
 	if err != nil {
@@ -338,7 +340,7 @@ func walkFiles(root *os.Root, visit func(string, error)) {
 		} else if entry.IsDir() {
 			// Report a directory masquerading as metadata and still descend.
 			if metadata(entry.Name()) {
-				visit(name, nil)
+				visit(name, errMetadataDir)
 			}
 		} else if !filesystemMetadata(root, name) {
 			visit(name, nil)

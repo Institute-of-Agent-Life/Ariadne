@@ -235,9 +235,24 @@ func (a *archive) verifyInventory() error {
 	if digest := a.inventory["manifest.json"]; digest == "" || digest != r.ManifestSHA256 {
 		return errors.New("清單雜湊不符")
 	}
+	// Directories have no file digest. Run records these anomalies in
+	// evidence_changed and inventories their individual files as usual.
+	dirs := make(map[string]bool)
+	for _, ch := range r.EvidenceChanged {
+		if ch.Error == errMetadataDir.Error() {
+			dirs[ch.Path] = true
+		}
+	}
 	var err error
 	walkFiles(a.root, func(p string, walkErr error) {
 		if err != nil {
+			return
+		}
+		if walkErr == errMetadataDir {
+			if !dirs[p] {
+				err = fmt.Errorf("清冊以外的檔案 %s", p)
+			}
+			delete(dirs, p)
 			return
 		}
 		if walkErr != nil {
@@ -248,7 +263,15 @@ func (a *archive) verifyInventory() error {
 			err = fmt.Errorf("清冊以外的檔案 %s", p)
 		}
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	for _, ch := range r.EvidenceChanged {
+		if dirs[ch.Path] {
+			return fmt.Errorf("已記錄的異常目錄遺失 %s", ch.Path)
+		}
+	}
+	return nil
 }
 
 // A file already reported lost by run is different from an inventory
@@ -281,12 +304,17 @@ func (a *archive) evidence(p string) ([]byte, error) {
 	return b, nil
 }
 
-func (a *archive) optional(name string) ([]byte, bool, error) {
+func (a *archive) optional(name string, beforeOpen func()) ([]byte, bool, error) {
 	if _, err := a.root.Lstat(name); errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
 	} else if err != nil {
 		return nil, false, err
 	}
-	b, err := readRegular(a.root, name)
+	f, _, err := openRegularChecked(a.root, name, beforeOpen)
+	if err != nil {
+		return nil, true, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(f)
 	return b, true, err
 }
