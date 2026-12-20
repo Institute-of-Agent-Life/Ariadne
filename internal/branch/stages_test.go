@@ -257,3 +257,58 @@ func TestRunOverridesRegistered(t *testing.T) {
 		})
 	}
 }
+
+func TestSweepRejectsKeyRequest(t *testing.T) {
+	f := setup(t, "t01", "base", func(src string) {
+		units := strings.Fields(string(read(t, filepath.Join(src, "t01/reference/base/sample.csv"))))
+		var args []string
+		for _, unit := range units[3:] {
+			args = append(args, "--restore", unit)
+		}
+		addArgs(t, src, args...)
+	})
+	s, err := f.CreateSweep(f.base, "restore", "unit")
+	must(t, err)
+	a, err := f.Authorize("tester", "", []Item{{Sweep: s.ID}}, 1)
+	must(t, err)
+	first, err := f.RunSweep(s.ID, a.ID, "original")
+	must(t, err)
+	if first.Status != "complete" {
+		t.Fatal(first.Status)
+	}
+	b := Binding{Authorization: a.ID, SweepKey: s.Expected[0]}
+	use, err := readJSON[Reservation](f.Dispatcher.work, b.use())
+	must(t, err)
+	snapshot := func() string {
+		files := map[string]string{}
+		for _, dir := range []string{"sweeps/" + s.ID, "sweeps/" + s.ID + "/requests", b.uses()} {
+			names, e := list(f.Dispatcher.work, dir)
+			must(t, e)
+			for _, n := range names {
+				if n != "requests" {
+					files[dir+"/"+n] = sum(read(t, filepath.Join(f.work, dir, n)))
+				}
+			}
+		}
+		files["receipts"] = sum(read(t, filepath.Join(f.runs, "RECEIPTS.jsonl")))
+		return string(encode(files))
+	}
+	before := snapshot()
+	_, err = f.RunSweep(s.ID, a.ID, use.RequestID)
+	if !errors.Is(err, ErrConflict) {
+		t.Errorf("accepted per-key request as transport: %v", err)
+	}
+	if before != snapshot() {
+		t.Error("changed sweep, reservations or receipts")
+	}
+	raw, err := os.ReadFile(filepath.Join(f.work, "refusals.jsonl"))
+	var refusal Refusal
+	if err != nil || json.Unmarshal(raw, &refusal) != nil || refusal.RequestID != use.RequestID || refusal.Proposal != s.ID || refusal.Scope != "sweep" || !slices.Equal(refusal.AuthorizationsChecked, []string{a.ID}) {
+		t.Error("missing single matching refusal")
+	}
+	f.reopen(t)
+	again, err := f.RunSweep(s.ID, a.ID, "original")
+	if err != nil || again.Version != first.Version || again.SummarySHA256 != first.SummarySHA256 || before != snapshot() {
+		t.Fatalf("original replay changed: %v", err)
+	}
+}
