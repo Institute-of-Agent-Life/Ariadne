@@ -1,16 +1,12 @@
 import { useState } from 'react'
-import { api, type Context, type Fragment, type Selection, type Submission } from '../api'
+import type { Context, Fragment, Selection, Submission } from '../api'
+import { runUnavailable, type CardState, type Write } from './selectionState'
 import { StopPanel, Trail } from './Evidence'
 
 const statuses = {
   ok: '路径已核实', text_changed: '原文已变化', source_missing: '来源缺失',
   path_blocked: '路径受阻', run_unverifiable: '运行无法核验', run_missing: '运行不存在'
 }
-export function canReturn(entry: Selection) {
-  return entry.status === 'ok' && entry.items.length > 0 && entry.items.every(item =>
-    item.state === 'ok' && !item.stop && item.verified !== false && item.path_up?.at(-1)?.level === 'coefficient')
-}
-
 function selectedRange(node: HTMLElement) {
   const selection = window.getSelection()
   if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return
@@ -27,11 +23,12 @@ function selectedRange(node: HTMLElement) {
 
 type Piece = Fragment & { text: string }
 
-export function useDraft(context: Context | undefined, saved: (entry: Selection) => void) {
+export function useDraft(context: Context | undefined, write: Write | undefined,
+  save: (request: Submission) => Promise<void>) {
   const [pieces, setPieces] = useState<Piece[]>([])
   const [note, setNote] = useState('')
-  const [pending, setPending] = useState<Submission>()
-  const [saving, setSaving] = useState(false)
+  const pending = write?.request
+  const saving = write?.phase === 'submitting'
   const [message, setMessage] = useState('')
   const target = context ?? pending?.context
   const mixed = pieces.some(item => item.run !== target?.run)
@@ -55,20 +52,14 @@ export function useDraft(context: Context | undefined, saved: (entry: Selection)
       context: target, note, request_id: crypto.randomUUID().replaceAll('-', ''),
       items: pieces.map(({ run, record, start, end }) => ({ run, record, start, end }))
     }
-    setSaving(true)
     setMessage('')
     try {
-      const entry = await api<Selection>('selections', request)
-      saved(entry)
+      await save(request)
       setPieces([])
       setNote('')
-      setPending(undefined)
     } catch (error) {
-      const problem = error as Error & { code?: string }
-      // A later rejection does not undo an earlier, possibly published write.
-      if (!problem.code || problem.code === 'internal') setPending(request)
-      setMessage(problem.message)
-    } finally { setSaving(false) }
+      setMessage((error as Error).message)
+    }
   }
 
   const editor = <section>
@@ -89,31 +80,37 @@ export function useDraft(context: Context | undefined, saved: (entry: Selection)
       {saving ? '正在保存…' : pending ? '未确认，重试保存' : '保存选区'}
     </button>
   </section>
-  return { add, disabled, editor, pending }
+  return { add, disabled, editor }
 }
 
-export function Card({ entry, returned, pending, eligible, open }: {
-  entry: Selection; returned: boolean; pending: boolean; eligible: boolean; open: () => void
+export function Card({ card, returned, open }: {
+  card: CardState; returned: boolean; open: (entry: Selection) => void
 }) {
-  const unchecked = !eligible || entry.status === 'run_missing' || entry.status === 'run_unverifiable'
-    || entry.items.some(item => item.verified === false || item.saved_path_up)
-  const status = unchecked && entry.status === 'ok' ? '路径未核验' : statuses[entry.status] + ' (' + entry.status + ')'
+  if (card.phase === 'damaged') return <p className="warning">{card.name} · {card.reason}</p>
+  const { entry, phase } = card
+  const checked = phase === 'verified'
+  const unchecked = runUnavailable(entry) || entry.items.some(item => item.verified === false || item.saved_path_up)
+  const status = entry.status === 'ok' && !checked ? '路径未核验' : statuses[entry.status] + ' (' + entry.status + ')'
   return <section data-testid={'selection-card-' + entry.id}>
     <small>{entry.synthetic ? '合成样例' : '真实研究'} · {entry.context.run}</small>
     <h3>{entry.question}</h3>
     <p className="note">{entry.note}</p>
-    <p data-testid={'selection-status-' + entry.id}>{pending ? '保存未确认，请重试' : status}</p>
+    <p data-testid={'selection-status-' + entry.id}>
+      {phase === 'submitting' && '正在保存… '}
+      {phase === 'unconfirmed' && '保存未确认，请重试 '}
+      {status}
+    </p>
     {entry.items.map((item, index) => <div key={index}>
       <blockquote>{item.text}</blockquote>
       <small>{item.record} · {item.source ?? '来源未知'} · {item.rule_version} · {item.label_version}</small>
       {unchecked
         ? <><p>保存时路径 · 未核验</p><Trail path={item.saved_path_up ?? item.path_up} /></>
-        : !pending && <>
+        : (checked || item.state !== 'ok') && <>
           <p>{statuses[item.state]}</p>
-          <Trail path={item.path_up} highlight={returned} />
+          <Trail path={item.path_up} highlight={checked && returned} />
           <StopPanel stop={item.stop} />
         </>}
     </div>)}
-    <button data-testid="selection-back" disabled={pending || unchecked || !canReturn(entry)} onClick={open}>回到系数</button>
+    <button data-testid="selection-back" disabled={!checked} onClick={() => checked && open(entry)}>回到系数</button>
   </section>
 }

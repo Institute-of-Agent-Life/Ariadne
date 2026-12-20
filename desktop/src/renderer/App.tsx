@@ -1,21 +1,24 @@
 import { useEffect, useRef, useState, type Ref } from 'react'
-import { api, problems, type Archive, type CommentRecord, type Context, type Distribution,
-  type Location, type MapName, type Maps, type Selection, type Tree, type Unit } from '../api'
+import { api, type CommentRecord, type Context, type Distribution,
+  type Location, type MapName, type Maps, type Selection, type Submission, type Unit } from '../api'
 import { DistributionPanel, RecordPanel, UnitPanel } from './Evidence'
 import { Diagram, ResearchTree } from './Maps'
-import { canReturn, Card, useDraft } from './Selections'
+import { Card, useDraft } from './Selections'
+import { runFailure, runUnavailable, useSelectionState, verified } from './selectionState'
 
 const names = { tree: '科技树', theory: '理论图', flow: '流程图' }
 const objects = { run: '运行', coefficient: '系数', flow_node: '流程节点', theory_node: '理论节点',
   theory_edge: '理论边', unit: '产品月', record: '评论', selection: '选区' }
 
-interface Navigation extends Location {
-  previous?: Navigation
+interface Frame {
+  context: Context
+  location?: Location
 }
 
 interface View {
   context?: Context
-  location?: Navigation
+  location?: Location
+  history?: Frame[]
   maps?: Maps
   distribution?: Distribution
   unit?: Unit
@@ -37,8 +40,7 @@ function contextRange(data: Distribution) {
 }
 
 export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
-  const [tree, setTree] = useState<Tree>()
-  const [archive, setArchive] = useState<Archive>({ selections: [], damaged: [] })
+  const { tree, eligible, cards, write, dispatch, refresh, read } = useSelectionState()
   const [view, setView] = useState<View>({})
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -47,18 +49,52 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
   const { context: ctx, location, maps, unit, record, distribution } = view
   const map = ctx?.map ?? 'tree'
   const highlight = location?.highlight ?? []
-  const eligibleRuns = new Set(tree?.studies?.flatMap(s => s.branches).flatMap(b => b.runs)
-    .filter(run => !problems(run.eligibility).length).map(run => run.run_id))
-  const eligible = !!ctx && eligibleRuns.has(ctx.run)
-  const detail = ctx && ['unit', 'record', 'selection'].includes(ctx.object.kind)
+  const history = view.history ?? []
+  const detail = ctx && ['unit', 'record'].includes(ctx.object.kind)
+  const direct = detail && !location
+  const draft = useDraft(ctx, write, save)
 
-  function updateCard(entry: Selection) {
-    setArchive(prev => ({ ...prev, selections: [entry, ...prev.selections.filter(s => s.id !== entry.id)] }))
+  async function recheck(run: string, reason: string) {
+    setError(reason)
+    try {
+      await refresh(run)
+    } catch (error) {
+      setError([reason, (error as Error).message].filter(Boolean).join(' · '))
+    }
   }
-  const draft = useDraft(ctx, updateCard)
+
+  async function confirmRead(id: string, run: string) {
+    try {
+      const current = await read(id)
+      if (current && runUnavailable(current)) await recheck(run, '')
+    } catch (error) {
+      await recheck(run, (error as Error).message)
+    }
+  }
+
+  async function save(request: Submission) {
+    const run = request.context.run
+    dispatch({ type: 'submit', request })
+    let receipt: Selection
+    try {
+      receipt = await api<Selection>('selections', request)
+    } catch (error) {
+      const problem = error as Error & { code?: string }
+      // A rejection on retry cannot rule out an earlier publication.
+      const uncertain = write || !problem.code || problem.code === 'internal'
+      dispatch({ type: uncertain ? 'unconfirmed' : 'finish', request })
+      if (runFailure(problem) || problem.code === 'conflict') {
+        setView(current => current.context?.run === run ? {} : current)
+        await recheck(run, problem.message)
+      }
+      throw error
+    }
+    dispatch({ type: 'finish', request })
+    void confirmRead(receipt.id, run)
+  }
 
   // A slower response from a previous click must never replace the active run.
-  async function navigate(load: () => Promise<View>) {
+  async function navigate(load: () => Promise<View>, run = ctx?.run, selection = false) {
     const id = ++latest.current
     setLoading(true)
     setError('')
@@ -74,35 +110,24 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     } catch (err) {
       if (id === latest.current) {
         const problem = err as Error & { code?: string }
-        setError(problem.message)
         setView({})
-        if (problem.code === 'ineligible') {
-          // The archive may have changed since the tree was opened.
-          setTree(undefined)
-          await refresh().catch((error: Error) => {
-            if (id === latest.current) setError(problem.message + ' · ' + error.message)
-          })
-        }
+        if (run && (selection || runFailure(problem))) await recheck(run, problem.message)
+        else setError(problem.message)
       }
     } finally {
       if (id === latest.current) setLoading(false)
     }
   }
 
-  async function refresh() {
-    const id = latest.current
-    const data = await api<Tree>('tree')
-    const cards = await api<Archive>('selections')
-    if (id === latest.current) {
-      setTree(data)
-      setArchive({ selections: cards.selections ?? [], damaged: cards.damaged ?? [] })
-    }
-    return {}
+  function start() {
+    navigate(async () => {
+      await refresh()
+      return {}
+    })
   }
-  function start() { navigate(refresh) }
   useEffect(start, [])
 
-  async function load(context: Context, result?: Navigation): Promise<View> {
+  async function load(context: Context, result?: Location): Promise<View> {
     const base = { context, location: result }
     const path = 'runs/' + encodeURIComponent(context.run) + '/'
     const { kind, id } = context.object
@@ -126,34 +151,39 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
   }
 
   function locate(to: MapName, entry?: Selection) {
+    if (entry && cards.get(entry.id)?.phase !== 'verified') return
     navigate(async () => {
+      const id = latest.current
       let context = ctx
       if (entry) {
-        const id = latest.current
-        const fresh = await api<Selection>('selections/' + encodeURIComponent(entry.id))
-        if (id !== latest.current) return {}
-        if (fresh.status === 'run_missing' || fresh.status === 'run_unverifiable') {
-          setTree(undefined)
-          await refresh()
-          if (id !== latest.current) return {}
+        const fresh = await read(entry.id)
+        if (!fresh || id !== latest.current) return {}
+        if (!verified(fresh)) {
+          if (runUnavailable(fresh)) await recheck(fresh.context.run, '')
+          return {}
         }
-        updateCard(fresh)
-        if (!canReturn(fresh)) return {}
         context = { ...fresh.context, object: { kind: 'selection', id: fresh.id } }
       }
       if (!context) return {}
       const result = await api<Location>('locate', { context, to })
-      const previous = !entry && context.map !== to ? location : undefined
-      const next = await load(result.context, { ...result, previous })
-      if (entry && result.context.object.kind === 'coefficient') next.returned = entry.id
+      if (id !== latest.current) return {}
+      const blocked = result.missing.some(item => item.relation === 'path_up') ||
+        (context.object.kind === 'selection' && (result.context.object.kind === 'run' || result.missing.length > 0))
+      if (blocked) void recheck(context.run, '')
+      const next = await load(result.context, result)
+      if (!entry && ctx && ctx.map !== to) next.history = [...history, { context: ctx, location }]
+      if (entry && !blocked && result.context.object.kind === 'coefficient') next.returned = entry.id
       return next
-    })
+    }, entry?.context.run ?? ctx?.run, !!entry)
   }
 
   function back() {
-    if (detail && map === 'tree') locate('tree')
-    else if (location) navigate(() => load(location.back, location.previous))
-    else if (ctx) locate('tree')
+    const frame = history.at(-1)
+    if (frame) {
+      navigate(async () => ({
+        ...await load(frame.context, frame.location), history: history.slice(0, -1)
+      }), frame.context.run)
+    } else if (direct) locate('tree')
   }
 
   function drill(kind: 'record' | 'unit', id: string) {
@@ -164,7 +194,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     latest.current++
     setLoading(false)
     const context = { ...ctx, object, anchor }
-    setView({ context, maps, location: accepted && location
+    setView({ context, maps, history, location: accepted && location
       ? { ...location, context, highlight: [object.id], candidates: [] } : undefined })
   }
   function accept(id: string) {
@@ -178,16 +208,13 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     if (sidebar.current) sidebar.current.scrollTop = 0
   }, [record, unit, distribution, view.returned])
 
-  const returned = archive.selections.find(entry => entry.id === view.returned)
-  const card = (entry: Selection) => <Card key={entry.id} entry={entry}
-    eligible={eligibleRuns.has(entry.context.run)}
-    pending={draft.pending?.context.run === entry.context.run && draft.pending.request_id === entry.request_id}
-    returned={entry === returned} open={() => locate('tree', entry)} />
+  const renderCard = (id: string) => <Card key={id} card={cards.get(id)!}
+    returned={id === view.returned} open={entry => locate('tree', entry)} />
   return <>
     <header ref={glassRef} data-glass data-testid="context-bar">
       <strong>Ariadne</strong>
       <button data-testid="ctx-back" onClick={back}
-        disabled={!ctx || (!location && !detail && map === 'tree')}>返回</button>
+        disabled={!history.length && !direct}>返回</button>
       <span data-testid="ctx-study">研究 <b>{ctx?.study || '—'}</b></span>
       <span data-testid="ctx-branch">分支 <b>{ctx?.branch || '—'}</b></span>
       <span data-testid="ctx-run" title={ctx?.run}>运行 <b>{ctx?.run.slice(-10) ?? '—'}</b></span>
@@ -201,7 +228,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
       <div className="canvas">
         <nav>{(Object.keys(names) as MapName[]).map(name =>
           <button key={name} data-testid={'map-switch-' + name} aria-pressed={map === name}
-            disabled={!eligible || map === name && !detail} onClick={() => locate(name)}>{names[name]}</button>)}</nav>
+            disabled={!ctx || !eligible.has(ctx.run) || map === name && !detail} onClick={() => locate(name)}>{names[name]}</button>)}</nav>
         {loading && <p role="status">正在读取…</p>}
         {error && <div className="warning" role="alert">
           {tree ? '读取失败' : '无法读取核心数据'} · {error}
@@ -218,20 +245,19 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
             onClick={() => accept(item.id)}>{item.label} · {item.relation}</button>)}
         </section>}
         {tree && map === 'tree' && <ResearchTree tree={tree} context={ctx} highlight={highlight}
-          open={context => navigate(() => load(context))} />}
+          open={context => navigate(() => load(context), context.run)} />}
         {ctx && maps && <Diagram maps={maps} context={ctx} highlight={highlight}
           select={(object, term) => choose(object, term ? { term } : null)} />}
       </div>
       {tree && <aside ref={sidebar}>
-        {returned && card(returned)}
+        {view.returned && cards.has(view.returned) && renderCard(view.returned)}
         {distribution && <DistributionPanel data={distribution} open={id => drill('unit', id)} />}
         {record && <RecordPanel data={record} object={ctx?.object} highlight={highlight}
           add={node => draft.add(node, record.key)} disabled={draft.disabled} />}
         {record && draft.editor}
         {unit && <UnitPanel data={unit} object={ctx?.object} highlight={highlight} open={id => drill('record', id)} />}
         {!record && draft.editor}
-        {archive.damaged.map(item => <p className="warning" key={item.name}>{item.name} · {item.reason}</p>)}
-        {archive.selections.filter(entry => entry !== returned).map(card)}
+        {[...cards.keys()].filter(id => id !== view.returned).map(renderCard)}
       </aside>}
     </main>
   </>

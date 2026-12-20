@@ -16,7 +16,7 @@ const request = vi.fn(async (_method: string, path: string, _body?: unknown): Pr
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   window.ariadne = { request }
-  request.mockClear()
+  request.mockReset()
   replies = new Map<string, unknown>([
     ['/v1/tree', tree], ['/v1/selections', { selections: [], damaged: [] }],
     ['/v1/runs/r1/maps', maps], ['/v1/runs/r1/coefficient', distribution],
@@ -186,10 +186,12 @@ test('跨记录码位与原运行不变，未确认重试沿用原请求', async
   expect(first.request_id).toMatch(/^[0-9a-f]{32}$/)
   expect(first.items).toEqual(['c1', 'c2'].map(record => ({ run: 'r1', record, start: 1, end: 2 })))
   expect(first.context.run).toBe('r1')
-  request.mockResolvedValueOnce({ ...saved, request_id: first.request_id })
+  const entry = published(first)
+  replies.set('/v1/selections/' + entry.id, entry)
+  request.mockResolvedValueOnce(entry)
   await click('selection-save')
   expect(posts('/v1/selections')[1]).toEqual(first)
-  expect(content('selection-card-' + saved.id)).toContain('研究原话')
+  expect(content('selection-card-' + entry.id)).toContain('研究原话')
 })
 test('保存路径未核验或任一项受阻时禁用，显示损坏条目', async () => {
   const missing = unverified('run_missing')
@@ -257,6 +259,8 @@ test('选区重读发现运行已失效，不发起定位', async () => {
   replies.set('/v1/selections', { selections: [saved], damaged: [] })
   replies.set('/v1/selections/' + saved.id, unverified('run_unverifiable'))
   await show()
+  replies.set('/v1/tree', { studies: [], unassigned: [{ run_id: 'r1', eligibility: bad }] })
+  replies.set('/v1/selections', { selections: [unverified('run_unverifiable')], damaged: [] })
   await click('selection-back')
   expect(posts('/v1/locate')).toEqual([])
   expect(el('selection-back').hasAttribute('disabled')).toBe(true)
@@ -326,7 +330,14 @@ const submissions = () => posts('/v1/selections') as Submission[]
 
 function published(request: Submission) {
   const hash = createHash('sha256').update(request.context.run + '\n' + request.request_id).digest('hex')
-  return { ...saved, id: 'sel-' + hash.slice(0, 32), context: request.context, request_id: request.request_id }
+  const items = request.items.map(piece => {
+    const { text, path_up, stop } = record(piece.record)
+    return { ...saved.items[0], ...piece, path_up, stop, state: stop ? 'path_blocked' : 'ok',
+      text: Array.from(text!).slice(piece.start, piece.end).join(''),
+      record_sha256: createHash('sha256').update(text!).digest('hex') }
+  })
+  return { ...saved, ...request, id: 'sel-' + hash.slice(0, 32), items,
+    status: items.some(item => item.stop) ? 'path_blocked' : 'ok' }
 }
 
 async function firstUnconfirmed() {
@@ -346,6 +357,8 @@ test('F1 未确认后暂时失格，再次提交仍是同一份请求', async ()
   await click('selection-save')
   expect.soft(el('selection-note').hasAttribute('disabled')).toBe(true)
   await click('coef-r1')
+  const entry = published(first)
+  replies.set('/v1/selections/' + entry.id, entry)
   request.mockImplementationOnce(async (_, __, body) => published(body as Submission))
   await click('selection-save')
   expect(submissions()).toEqual([first, first, first])
@@ -362,6 +375,7 @@ test('F1 重连读到未确认目录，仅在重试成功后启用返回', async
   await click('coef-r1')
   await act(async () => document.querySelector<HTMLButtonElement>('.canvas [role=alert] button')!.click())
   const card = 'selection-card-' + entry.id
+  replies.set('/v1/selections/' + entry.id, entry)
   expect.soft(content('selection-status-' + entry.id)).toContain('未确认')
   expect.soft(content(card)).not.toContain('路径已核实')
   expect.soft(el('selection-back').hasAttribute('disabled')).toBe(true)
@@ -490,7 +504,11 @@ test.each([
   if (raw) expect(content('panel-unit')).toContain(raw)
   await fragment('c2')
   await note()
-  request.mockImplementationOnce(async (_, __, body) => published(body as Submission))
+  request.mockImplementationOnce(async (_, __, body) => {
+    const entry = published(body as Submission)
+    replies.set('/v1/selections/' + entry.id, entry)
+    return entry
+  })
   await click('selection-save')
   expect(submissions()[0].context.time).toEqual(expected)
 })
@@ -534,4 +552,319 @@ test('F5 已解析原文上行受阻，仅高亮记录', async () => {
     expect(el(id).dataset.selected).not.toBe('true')
     expect(el(id).dataset.highlighted).not.toBe('true')
   }
+})
+
+const internal = { error: { code: 'internal', message: '无法读取证据或保存选区', run: null } }
+const missingRun = { error: { code: 'not_found', message: '找不到请求的对象', run: null } }
+const ineligibleSave = { error: { code: 'bad_request', message: '选区的运行不合格或研究、分支不匹配', run: null } }
+const damage = (name: string) => ({ name, reason: '选区文件损坏或结构不符' })
+const changed = (entry: typeof saved | ReturnType<typeof published>) => ({ ...entry, status: 'text_changed',
+  items: entry.items.map(item => ({ ...item, path_up: null, stop: null, state: 'text_changed' })) })
+const sibling = { ...saved, id: 'sel-' + 'd'.repeat(32), request_id: 'e'.repeat(32) }
+const list = (selections: unknown[], damaged: unknown[] = []) =>
+  replies.set('/v1/selections', { selections, damaged })
+const button = (id: string) =>
+  find('selection-card-' + id)?.querySelector<HTMLButtonElement>('[data-testid=selection-back]')
+const reconnect = () => act(async () => {
+  const retry = document.querySelector<HTMLButtonElement>('.canvas [role=alert] button')
+  expect(retry).toBeTruthy()
+  retry!.click()
+})
+function unavailable(id: string) {
+  expect.soft(button(id)?.disabled ?? true).toBe(true)
+  expect.soft(find('selection-card-' + id)?.textContent ?? '').not.toContain('路径已核实')
+  expect.soft(find('coef-r1')?.dataset.highlighted).not.toBe('true')
+}
+function delayNext() {
+  let finish!: (result: unknown) => void
+  const pending = new Promise(resolve => { finish = resolve })
+  request.mockImplementationOnce(() => pending)
+  return (result: unknown) => act(async () => finish(result))
+}
+
+test.each(['GET', 'locate'])('r8 F1 加载后损坏，%s 500 移入 damaged，其他卡仍可用', async stage => {
+  list([saved, sibling])
+  await show()
+  if (stage === 'GET') replies.set('/v1/selections/' + saved.id, internal)
+  else replies.set('/v1/locate', internal)
+  list([sibling], [damage(saved.id)])
+  await act(async () => button(saved.id)!.click())
+  unavailable(saved.id)
+  expect(find('selection-card-' + saved.id)).toBeNull()
+  expect(document.body.textContent).toContain(saved.id)
+  expect(document.body.textContent).toContain(damage(saved.id).reason)
+  expect(button(sibling.id)?.disabled).toBe(false)
+  request.mockResolvedValueOnce(sibling)
+  locate({ kind: 'coefficient', id: 'x:nc' }, ['x:nc'])
+  await act(async () => button(sibling.id)!.click())
+  expect(el('coef-r1').dataset.highlighted).toBe('true')
+})
+
+test('r8 F1 列表重读失败不恢复同运行的旧核验，重连可恢复', async () => {
+  list([saved, sibling])
+  await show()
+  replies.set('/v1/selections/' + saved.id, internal)
+  replies.set('/v1/selections', internal)
+  await click('selection-back')
+  unavailable(saved.id)
+  unavailable(sibling.id)
+  list([sibling], [damage(saved.id)])
+  await reconnect()
+  expect(find('selection-card-' + saved.id)).toBeNull()
+  expect(button(sibling.id)?.disabled).toBe(false)
+})
+
+async function savingDuringReconnect() {
+  await drill()
+  await fragment('c2')
+  await note()
+  const finish = delayNext()
+  await click('selection-save')
+  const first = submissions()[0]
+  const entry = published(first)
+  expect(content('selection-save')).toContain('正在保存')
+  request.mockRejectedValueOnce(Error('连接中断'))
+  await click('coef-r1')
+  return { first, entry, finish }
+}
+
+test('r8 F2 首次提交中与未确认期间均不可返回，原请求重试并读回才解锁', async () => {
+  const { first, entry, finish } = await savingDuringReconnect()
+  list([entry])
+  replies.set('/v1/selections/' + entry.id, entry)
+  await reconnect()
+  unavailable(entry.id)
+  await act(async () => button(entry.id)?.click())
+  expect.soft(posts('/v1/locate')).toHaveLength(0)
+  await finish(unconfirmed)
+  unavailable(entry.id)
+  await act(async () => button(entry.id)?.click())
+  expect.soft(posts('/v1/locate')).toHaveLength(0)
+  request.mockResolvedValueOnce(entry)
+  const read = delayNext()
+  await click('selection-save')
+  expect(submissions()).toEqual([first, first])
+  unavailable(entry.id)
+  await read(entry)
+  expect(button(entry.id)?.disabled).toBe(false)
+  expect(content('selection-status-' + entry.id)).toContain('路径已核实')
+})
+
+test.each(['damaged', 'text_changed'])('r8 F2 迟到的 201 不覆盖 %s，当前读回 ok 才恢复', async state => {
+  const { entry, finish } = await savingDuringReconnect()
+  const broken = state === 'damaged'
+  const newer = changed(entry)
+  list(broken ? [] : [newer], broken ? [damage(entry.id)] : [])
+  await reconnect()
+  const read = delayNext()
+  await finish(entry)
+  function check() {
+    unavailable(entry.id)
+    expect.soft(document.body.textContent).toContain(broken ? damage(entry.id).reason : 'text_changed')
+    expect.soft(posts('/v1/locate')).toHaveLength(0)
+  }
+  check()
+  expect(request.mock.calls.at(-1)?.slice(0, 2)).toEqual(['GET', '/v1/selections/' + entry.id])
+  await read(broken ? internal : newer)
+  check()
+  list([entry])
+  replies.set('/v1/selections/' + entry.id, entry)
+  if (!document.querySelector('.canvas [role=alert]')) {
+    request.mockRejectedValueOnce(Error('连接中断'))
+    await click('coef-r1')
+  }
+  await reconnect()
+  expect(button(entry.id)?.disabled).toBe(false)
+  expect(content('selection-status-' + entry.id)).toContain('路径已核实')
+  expect(document.body.textContent).not.toContain(damage(entry.id).reason)
+})
+
+test('r8 F2 保存确认后首次读取未完成时禁止返回，失败不采用 POST 快照', async () => {
+  await drill()
+  await fragment('c2')
+  await note()
+  request.mockImplementationOnce(async (_, __, body) => published(body as Submission))
+  const read = delayNext()
+  await click('selection-save')
+  const entry = published(submissions()[0])
+  unavailable(entry.id)
+  list([], [damage(entry.id)])
+  await read(internal)
+  unavailable(entry.id)
+  expect(document.body.textContent).toContain(damage(entry.id).reason)
+  expect(submissions()).toHaveLength(1)
+  expect(content('selection-save')).toBe('保存选区')
+})
+
+test.each(['404', '400'])('r8 F3 运行失效 %s 重查整组卡片，保留片段和草稿', async code => {
+  list([saved, sibling])
+  await drill()
+  await fragment('c2')
+  await note()
+  const missing = code === '404'
+  const status = missing ? 'run_missing' : 'run_unverifiable'
+  replies.set('/v1/tree', { studies: [], unassigned: missing ? [] : [{ run_id: 'r1', eligibility: bad }] })
+  const invalid = unverified(status)
+  list([invalid, { ...invalid, id: sibling.id, request_id: sibling.request_id }])
+  request.mockResolvedValueOnce(missing ? missingRun : ineligibleSave)
+  await click(missing ? 'coef-r1' : 'selection-save')
+  expect.soft(find('coef-r1')).toBeNull()
+  for (const id of [saved.id, sibling.id]) {
+    unavailable(id)
+    expect.soft(content('selection-status-' + id)).toContain(status)
+    expect(content('selection-card-' + id)).toContain('🌍')
+  }
+  expect((el('selection-note') as HTMLTextAreaElement).value).toBe('研究原话')
+  expect(el('selection-note').closest('section')?.textContent).toContain('🌍')
+  replies.set('/v1/tree', tree)
+  list([saved, sibling])
+  await reconnect()
+  expect(button(saved.id)?.disabled).toBe(false)
+  await click('coef-r1')
+  expect(el('selection-save').hasAttribute('disabled')).toBe(false)
+})
+
+test('r8 F3 一般范围错误不撤销当前核验、不丢草稿', async () => {
+  list([saved])
+  await drill()
+  await fragment('c2')
+  await note()
+  const before = request.mock.calls.length
+  request.mockResolvedValueOnce({ error: { code: 'bad_request', run: null, message: '选区记录无法核实或文字范围无效' } })
+  await click('selection-save')
+  expect(request.mock.calls.slice(before).map(([m, p]) => [m, p])).toEqual([['POST', '/v1/selections']])
+  expect(button(saved.id)?.disabled).toBe(false)
+  expect(content('selection-card-' + saved.id)).toContain('路径已核实')
+  expect((el('selection-note') as HTMLTextAreaElement).value).toBe('研究原话')
+  expect(el('selection-save').hasAttribute('disabled')).toBe(false)
+})
+
+test('r8 F3 404 后刷新尚未结束或失败时不能使用旧核验', async () => {
+  list([saved, sibling])
+  await show()
+  request.mockResolvedValueOnce(missingRun)
+  const refresh = delayNext()
+  await click('coef-r1')
+  unavailable(saved.id)
+  unavailable(sibling.id)
+  expect(request.mock.calls.at(-1)?.[1]).toBe('/v1/tree')
+  await refresh(internal)
+  unavailable(saved.id)
+  unavailable(sibling.id)
+})
+
+test.each(['text_changed', 'list_error'])('r8 F3 locate 200 path_up 受阻保留原因，%s 不再可返回', async state => {
+  list([saved])
+  await show()
+  const back = { ...saved.context, object: { kind: 'selection', id: saved.id } }
+  replies.set('/v1/locate', { back, context: { ...back, map: 'tree', object: { kind: 'run', id: 'r1' } },
+    candidates: [], highlight: ['r1'], missing: [{ relation: 'path_up',
+      detail: 'c2：原文已改变', actions: ['检查原始记录与来源映射'] }] })
+  if (state === 'list_error') replies.set('/v1/selections', internal)
+  else list([changed(saved)])
+  await click('selection-back')
+  expect(content('panel-missing')).toContain('c2：原文已改变')
+  expect(content('panel-missing')).toContain('检查原始记录与来源映射')
+  unavailable(saved.id)
+  expect.soft(request.mock.calls.filter(([m, p]) => m === 'GET' && p === '/v1/selections')).toHaveLength(2)
+  if (state === 'text_changed') expect(content('selection-status-' + saved.id)).toContain(state)
+  await act(async () => button(saved.id)?.click())
+  expect(posts('/v1/locate')).toHaveLength(1)
+})
+
+test.each([2, 0])('r8 F4 受阻单位跨图返回恢复 %i 个候选及完整定位', async count => {
+  conflictUnit('weight', '成员权重与规则不符', ['c1'])
+  const candidates = count ? [
+    { id: 'x', label: '占比', relation: 'measured_by' },
+    { id: 'a', label: '自主感', relation: 'measured_by' }
+  ] : []
+  const aggregate = { id: 'f-agg', label: '产品月占比', kind: 'aggregate', level: 'unit',
+    available: true, stop: null, before: 1, after: 1 }
+  replies.set('/v1/runs/r1/maps', { ...maps, flow: { ...maps.flow, nodes: [aggregate, ...maps.flow.nodes] },
+    binds: [...maps.binds, ...candidates.map(c => ({ theory: c.id, flow: aggregate.id, relation: c.relation }))] })
+  await drill()
+  request.mockImplementationOnce(async (_, __, body) => {
+    const { context } = body as { context: Context }
+    return { context: { ...context, map: 'theory' }, back: context, candidates, highlight: candidates.map(c => c.id),
+      missing: count ? [] : [{ relation: 'unit_to_theory', detail: 'u1 缺少与 theory 的对应关系',
+        actions: ['检查来源声明和对应的证据，补齐后重新运行'] }] }
+  })
+  await click('map-switch-theory')
+  const expected = () => {
+    expect(el('map-switch-theory').getAttribute('aria-pressed')).toBe('true')
+    expect(content('ctx-object')).toContain('u1')
+    expect(document.querySelector('svg [data-selected=true]')).toBeNull()
+    expect(Array.from(document.querySelectorAll('[data-testid=candidates] button'), b =>
+      [b.getAttribute('data-testid'), b.textContent])).toEqual(candidates.map(c => ['candidate-' + c.id, c.label + ' · ' + c.relation]))
+    for (const candidate of candidates) expect(el('theory-node-' + candidate.id).dataset.highlighted).toBe('true')
+    if (!count) expect(content('panel-missing')).toContain('unit_to_theory · u1 缺少与 theory 的对应关系')
+  }
+  expected()
+  const goTree = async () => {
+    locate({ kind: 'unit', id: 'u1' }, ['u1'], ['u1：成员权重与规则不符'])
+    await click('map-switch-tree')
+    expect(el('panel-unit').dataset.highlighted).toBe('true')
+  }
+  await goTree()
+  await click('ctx-back')
+  expect(posts('/v1/locate')).toHaveLength(2)
+  expected()
+  await goTree()
+  const sent = posts('/v1/locate')
+  expect(sent[2]).toEqual(sent[1])
+  expect(sent[2]).toMatchObject({ context: { map: 'theory', object: { kind: 'unit', id: 'u1' },
+    anchor: { term: 'x:nc' }, sample: ['u1'], time: { from: '2025-05', to: '2025-05' } } })
+  await click('ctx-back')
+  await click('ctx-back')
+  expect(content('panel-unit')).toContain('成员权重与规则不符')
+  expect(posts('/v1/locate')).toHaveLength(3)
+  locate({ kind: 'unit', id: 'u1' }, ['u1'], ['u1：成员权重与规则不符'])
+  await click('ctx-back')
+  expect(posts('/v1/locate')).toHaveLength(4)
+  expect(el('ctx-back').hasAttribute('disabled')).toBe(true)
+})
+
+test('r8 F2 迟到的单笔 ok 不能覆盖更新的 damaged 列表', async () => {
+  const { entry, finish } = await savingDuringReconnect()
+  const read = delayNext()
+  await finish(entry)
+  list([], [damage(entry.id)])
+  await reconnect()
+  await read(entry)
+  expect(find('selection-card-' + entry.id)).toBeNull()
+  expect(document.body.textContent).toContain(damage(entry.id).reason)
+  expect(posts('/v1/locate')).toHaveLength(0)
+})
+
+test('r8 F3 列表读取中立即显示受阻说明，并清除上次返回的高亮', async () => {
+  list([saved])
+  await show()
+  request.mockResolvedValueOnce(saved)
+  locate({ kind: 'coefficient', id: 'x:nc' }, ['x:nc'])
+  await click('selection-back')
+  expect(el('coef-r1').dataset.highlighted).toBe('true')
+  const back = { ...saved.context, object: { kind: 'selection', id: saved.id } }
+  request.mockResolvedValueOnce(saved).mockResolvedValueOnce({
+    back, context: { ...back, object: { kind: 'run', id: 'r1' } }, candidates: [], highlight: ['r1'],
+    missing: [{ relation: 'path_up', detail: 'c2：原文已改变', actions: ['检查原始记录与来源映射'] }]
+  }).mockResolvedValueOnce(tree)
+  const finish = delayNext()
+  await click('selection-back')
+  unavailable(saved.id)
+  expect.soft(find('panel-missing')?.textContent).toContain('c2：原文已改变')
+  await finish(internal)
+  unavailable(saved.id)
+  expect(content('panel-missing')).toContain('c2：原文已改变')
+})
+
+test('r8 F3 选区列表重读失败时仍采用已读到的空树，保留未核验片段', async () => {
+  list([saved])
+  await show()
+  replies.set('/v1/runs/r1/coefficient', missingRun)
+  replies.set('/v1/tree', { studies: [], unassigned: [] })
+  replies.set('/v1/selections', internal)
+  await click('coef-r1')
+  unavailable(saved.id)
+  expect(content('selection-card-' + saved.id)).toContain('🌍')
+  expect(find('coef-r1')).toBeNull()
 })
