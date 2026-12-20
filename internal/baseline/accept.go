@@ -27,6 +27,7 @@ type Acceptance struct {
 type reviewer struct {
 	runner
 	beforePublish func()
+	afterLedger   func(final bool)
 }
 
 func Compare(dir string, diagnostics io.Writer) (*Comparison, error) {
@@ -58,17 +59,33 @@ func document(v any) ([]byte, error) {
 	return append(b, '\n'), nil
 }
 
-func (a *archive) checkAcceptance(c *Comparison, comparison []byte) (bool, error) {
+func (r receipts) matchesAcceptance(raw []byte) bool {
+	digest := hashBytes(raw)
+	return r.intents[digest] && (r.accepted == "" || r.accepted == digest)
+}
+
+func (a *archive) checkAcceptance(c *Comparison, comparison []byte, publishing bool) (bool, error) {
 	raw, present, err := a.optional(acceptanceFile)
-	if err != nil || !present && a.receipts.accepted != "" {
-		return false, errAcceptance
-	}
 	if !present {
+		if err != nil || a.receipts.accepted != "" {
+			return false, errAcceptance
+		}
 		return false, nil
 	}
-	digest := hashBytes(raw)
-	if !a.receipts.intents[digest] || a.receipts.accepted != "" && a.receipts.accepted != digest {
-		return false, errAcceptance
+	// A concurrent publication can expose an empty file, then a change
+	// of inode on first sync. Once a file has been observed, this attempt
+	// cannot publish. Refresh both sources to determine why it lost.
+	for retries := 0; err != nil || !a.receipts.matchesAcceptance(raw); retries++ {
+		if retries == 2 || err != nil && !publishing {
+			return false, errAcceptance
+		}
+		if err = a.readLedger(io.Discard); err != nil {
+			return false, err
+		}
+		raw, err = readRegular(a.root, acceptanceFile)
+		if err == nil && publishing && len(raw) == 0 && a.receipts.accepted == "" && len(a.receipts.intents) > 1 {
+			return false, errAlreadyAccepted
+		}
 	}
 	var record Acceptance
 	// A note may contain Unicode line separators, unlike manifest strings.
@@ -101,7 +118,7 @@ type review struct {
 	accepted bool
 }
 
-func loadReview(dir string, diagnostics io.Writer) (*review, error) {
+func (v reviewer) loadReview(dir string, diagnostics io.Writer) (*review, error) {
 	a, err := openArchive(dir, diagnostics)
 	if err != nil {
 		return nil, err
@@ -116,7 +133,10 @@ func loadReview(dir string, diagnostics io.Writer) (*review, error) {
 		a.close()
 		return nil, err
 	}
-	accepted, err := a.checkAcceptance(result, data)
+	if v.afterLedger != nil {
+		v.afterLedger(false)
+	}
+	accepted, err := a.checkAcceptance(result, data, false)
 	if err != nil {
 		a.close()
 		return nil, err
@@ -133,7 +153,7 @@ func (r *review) checkComparison() (bool, error) {
 }
 
 func (v reviewer) compare(dir string, diagnostics io.Writer) (*Comparison, error) {
-	r, err := loadReview(dir, diagnostics)
+	r, err := v.loadReview(dir, diagnostics)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +187,7 @@ var errAlreadyAccepted = errors.New("此運行已被採納，採納檔已存在"
 
 // Recheck the pinned inputs to the comparison after publishing our intent.
 // The same run hash and inventory bind the original calculation to these bytes.
-func (r *review) revalidate(intent string) error {
+func (v reviewer) revalidate(r *review, intent string) error {
 	body, err := readRegular(r.root, "run.json")
 	if err != nil {
 		return err
@@ -187,22 +207,13 @@ func (r *review) revalidate(intent string) error {
 	if err = r.readLedger(io.Discard); err != nil {
 		return err
 	}
+	if v.afterLedger != nil {
+		v.afterLedger(true)
+	}
 	if !r.receipts.intents[intent] {
 		return errAcceptance
 	}
-	// A competing creator can still be writing its file. Its presence
-	// suffices to stop this attempt. Full validation on entry is unchanged.
-	if r.receipts.accepted == "" && len(r.receipts.intents) > 1 {
-		info, err := r.root.Lstat(acceptanceFile)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err != nil || !info.Mode().IsRegular() {
-			return errAcceptance
-		}
-		return errAlreadyAccepted
-	}
-	accepted, err := r.checkAcceptance(r.result, r.data)
+	accepted, err := r.checkAcceptance(r.result, r.data, true)
 	if accepted {
 		return errAlreadyAccepted
 	}
@@ -210,7 +221,7 @@ func (r *review) revalidate(intent string) error {
 }
 
 func (v reviewer) accept(dir, by, note string, diagnostics io.Writer) error {
-	r, err := loadReview(dir, diagnostics)
+	r, err := v.loadReview(dir, diagnostics)
 	if err != nil {
 		return err
 	}
@@ -256,7 +267,7 @@ func (v reviewer) accept(dir, by, note string, diagnostics io.Writer) error {
 	if err = v.appendReceipt(r.parent, ledger, receipt); err != nil {
 		return err
 	}
-	if err = r.revalidate(receipt.AcceptanceSHA256); err != nil {
+	if err = v.revalidate(r, receipt.AcceptanceSHA256); err != nil {
 		return err
 	}
 	dest := destination{Root: r.root, beforeCreate: v.beforeCreate}

@@ -47,6 +47,11 @@ func snapshotTree(t *testing.T, dir string) map[string]fileState {
 		}
 		state := fileState{Info: st}
 		if st.Mode().IsRegular() {
+			f, err := os.OpenFile(p, readFlags, 0)
+			must(t, err)
+			state.Info, err = syncedStat(f)
+			must(t, f.Close())
+			must(t, err)
 			state.Data = read(t, p)
 		}
 		states[p] = state
@@ -135,6 +140,7 @@ func TestArchiveIntegrity(t *testing.T) {
 				must(t, os.Remove(ledger))
 				fifo(t, ledger)
 			case "hardlink":
+				requireHardLinks(t)
 				must(t, os.Link(ledger, ledger+".link"))
 			}
 			rejectBoth(t, dir, "")
@@ -146,7 +152,8 @@ func TestArchiveIntegrity(t *testing.T) {
 func TestReceiptNoiseAndDeterminism(t *testing.T) {
 	dir := passedDir(t)
 	p := journal(dir)
-	write(t, filepath.Join(dir, "._x"), "ignored")
+	write(t, filepath.Join(dir, "._manifest.json"), appleSample)
+	write(t, filepath.Join(dir, ".DS_Store"), finderSample)
 	line := read(t, p)
 	write(t, p, line+"{bad\n"+line)
 	var log bytes.Buffer
@@ -171,6 +178,31 @@ func TestReceiptNoiseAndDeterminism(t *testing.T) {
 		}
 	}
 	compareTest(t, dir)
+}
+
+func TestPublishedMetadata(t *testing.T) {
+	for _, tc := range []struct{ name, file, data string }{
+		{"orphan", "._x", appleSample},
+		{"wrong_magic", "._manifest.json", "ignored"},
+		{"bad_finder", ".DS_Store", "x"},
+		{"symlink", ".DS_Store", ""},
+		{"directory", "._scratch/report", "x"},
+		{"empty_directory", ".DS_Store", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := passedDir(t)
+			compareTest(t, dir)
+			switch tc.name {
+			case "symlink":
+				must(t, os.Symlink("manifest.json", filepath.Join(dir, tc.file)))
+			case "empty_directory":
+				must(t, os.Mkdir(filepath.Join(dir, tc.file), 0700))
+			default:
+				write(t, filepath.Join(dir, tc.file), tc.data)
+			}
+			rejectBoth(t, dir, "清冊以外的檔案")
+		})
+	}
 }
 
 func TestComparisonTamper(t *testing.T) {
@@ -382,8 +414,8 @@ func await[T any](t *testing.T, ch <-chan T) T {
 	}
 }
 
-// Pause each writer after syncing its intent, or just before O_EXCL.
-func pauseAccept(t *testing.T, dir string, atCreate bool, names ...string) (func(), <-chan acceptResult) {
+// Pause each writer at the requested boundary without blocking its competitor.
+func pauseAccept(t *testing.T, dir, phase string, names ...string) (func(), <-chan acceptResult) {
 	t.Helper()
 	arrived := make(chan struct{}, len(names))
 	resume := make(chan struct{})
@@ -401,9 +433,16 @@ func pauseAccept(t *testing.T, dir string, atCreate bool, names ...string) (func
 				}
 			})
 			v := reviewer{}
-			if atCreate {
+			switch phase {
+			case "initial_ledger", "final_ledger":
+				v.afterLedger = func(final bool) {
+					if final == (phase == "final_ledger") {
+						pause()
+					}
+				}
+			case "create":
 				v.beforeCreate = func(_ *os.Root, _ string) { pause() }
-			} else {
+			case "intent":
 				v.syncReceipt = func(f *os.File) error {
 					if err := f.Sync(); err != nil {
 						return err
@@ -432,7 +471,7 @@ func competingAccept(t *testing.T, dir string) {
 
 func checkLoser(t *testing.T, loser acceptResult) {
 	t.Helper()
-	if loser.code != 2 || !strings.Contains(loser.stderr, "此運行已被採納，採納檔已存在") || strings.Contains(loser.stderr, "openat") {
+	if loser.code != 2 || !strings.Contains(loser.stderr, "此運行已被採納，採納檔已存在") || strings.Contains(loser.stderr, "需人工處理") || strings.Contains(loser.stderr, "openat") {
 		t.Fatal(loser)
 	}
 }
@@ -473,11 +512,43 @@ func checkWinner(t *testing.T, dir, by, original string) {
 	assertUnchanged(t, dir, before)
 }
 
+func TestAcceptStaleLedger(t *testing.T) {
+	for _, phase := range []string{"initial_ledger", "final_ledger"} {
+		for _, mode := range []string{"completed", "tampered"} {
+			t.Run(phase+"/"+mode, func(t *testing.T) {
+				dir := passedDir(t)
+				compareTest(t, dir)
+				// A previous abandoned intent must not hide a corrupt adoption.
+				if mode == "tampered" {
+					entry, err := json.Marshal(acceptanceReceipt{"accept_intent", filepath.Base(dir), sum("abandoned")})
+					must(t, err)
+					write(t, journal(dir), read(t, journal(dir))+string(entry)+"\n")
+				}
+				release, done := pauseAccept(t, dir, phase, "first")
+				competingAccept(t, dir)
+				if mode == "tampered" {
+					write(t, adopted(dir), strings.Replace(read(t, adopted(dir)), "second", "Second", 1))
+				}
+				before := snapshotTree(t, dir)
+				release()
+				loser := await(t, done)
+				assertUnchanged(t, dir, before)
+				if mode == "completed" {
+					checkLoser(t, loser)
+					compareTest(t, dir)
+				} else if loser.code != 2 || !strings.Contains(loser.stderr, "採納記錄遺失或不一致，需人工處理") {
+					t.Fatal(loser)
+				}
+			})
+		}
+	}
+}
+
 func TestConcurrentAccept(t *testing.T) {
 	dir := passedDir(t)
 	compareTest(t, dir)
 	original := read(t, journal(dir))
-	release, done := pauseAccept(t, dir, false, "first", "second")
+	release, done := pauseAccept(t, dir, "intent", "first", "second")
 	release()
 	winner, loser := await(t, done), await(t, done)
 	if winner.code != 0 {
@@ -495,13 +566,20 @@ func TestAcceptRevalidation(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			dir := passedDir(t)
 			compareTest(t, dir)
-			release, done := pauseAccept(t, dir, false, "first")
+			release, done := pauseAccept(t, dir, "intent", "first")
 			switch mode {
 			case "publishing":
 				// The competing creator has opened the file but has not written it yet.
-				entry, err := json.Marshal(acceptanceReceipt{"accept_intent", filepath.Base(dir), sum("second")})
+				// Append as the other writer would. Truncating and rewriting
+				// the ledger can change its identity on exFAT.
+				parent, err := os.OpenRoot(filepath.Dir(dir))
 				must(t, err)
-				write(t, journal(dir), read(t, journal(dir))+"\n"+string(entry)+"\n")
+				defer parent.Close()
+				ledger, err := openLedger(parent, true)
+				must(t, err)
+				entry := acceptanceReceipt{"accept_intent", filepath.Base(dir), sum("second")}
+				must(t, (runner{}).appendReceipt(parent, ledger, entry))
+				must(t, ledger.Close())
 				write(t, adopted(dir), "")
 			case "run":
 				write(t, filepath.Join(dir, "run.json"), "{}")
@@ -545,7 +623,7 @@ func TestAcceptPublicationRace(t *testing.T) {
 			dir := passedDir(t)
 			compareTest(t, dir)
 			original := read(t, journal(dir))
-			release, done := pauseAccept(t, dir, true, "first")
+			release, done := pauseAccept(t, dir, "create", "first")
 			competingAccept(t, dir)
 			if mode == "deleted" {
 				must(t, os.Remove(adopted(dir)))

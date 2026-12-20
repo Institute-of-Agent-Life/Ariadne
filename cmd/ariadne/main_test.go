@@ -66,6 +66,15 @@ func TestBaselineCLI(t *testing.T) {
 		}
 	}
 	checkCaseRename()
+	orphan := filepath.Join(dir, "._orphan")
+	if err := os.WriteFile(orphan, []byte{0, 5, 22, 7}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(2, "", "baseline", "compare", dir)
+	check(2, "", "baseline", "accept", dir, "-by", "synthetic", "-note", "manual")
+	if err := os.Remove(orphan); err != nil {
+		t.Fatal(err)
+	}
 	check(2, "", "baseline", "accept", dir, "-by", "synthetic")
 	check(0, "accepted", "baseline", "accept", dir, "-by", "synthetic", "-note", "manual")
 	check(2, "", "baseline", "accept", dir, "-by", "another", "-note", "manual")

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 )
@@ -245,7 +244,7 @@ func (a *archive) verifyInventory() error {
 			err = walkErr
 			return
 		}
-		if p != "run.json" && p != comparisonFile && p != acceptanceFile && !metadata(path.Base(p)) && a.inventory[p] == "" {
+		if p != "run.json" && p != comparisonFile && p != acceptanceFile && a.inventory[p] == "" {
 			err = fmt.Errorf("清冊以外的檔案 %s", p)
 		}
 	})

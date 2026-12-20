@@ -29,7 +29,7 @@ func openLedger(root *os.Root, appendMode bool) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	st, err := f.Stat()
+	st, err := syncedStat(f)
 	if err == nil {
 		entry, err = root.Lstat(ledgerName)
 		if err == nil && !os.SameFile(entry, st) {
@@ -79,6 +79,7 @@ func (r runner) appendReceipt(root *os.Root, f *os.File, receipt any) error {
 		return err
 	}
 	defer reread.Close()
+	// Both descriptors have been synced by the append and openLedger.
 	a, err := f.Stat()
 	if err != nil {
 		return err

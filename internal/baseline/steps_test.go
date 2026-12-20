@@ -9,6 +9,41 @@ import (
 	"time"
 )
 
+func TestLogIdentityAfterWrite(t *testing.T) {
+	for _, mode := range []string{"written", "empty", "replaced"} {
+		t.Run(mode, func(t *testing.T) {
+			root, err := os.OpenRoot(t.TempDir())
+			must(t, err)
+			defer root.Close()
+			s := session{archive: destination{Root: root}, evidence: map[string]string{}}
+			const name = "logs/stream"
+			f, err := s.archive.create(name)
+			must(t, err)
+			data := ""
+			if mode != "empty" {
+				data = "probe output\n"
+				_, err = f.WriteString(data)
+				must(t, err)
+			}
+			if mode == "replaced" {
+				must(t, root.Rename(name, "logs/previous"))
+				must(t, root.WriteFile(name, []byte(data), 0600))
+			}
+			err = s.finishLog(f, name)
+			if mode == "replaced" {
+				if err == nil || !strings.Contains(err.Error(), "log replaced") {
+					t.Fatal(err)
+				}
+				return
+			}
+			must(t, err)
+			if s.evidence[name] != sum(data) {
+				t.Fatal(s.evidence)
+			}
+		})
+	}
+}
+
 func TestMissingProgram(t *testing.T) {
 	for _, where := range []string{"probe", "stage"} {
 		t.Run(where, func(t *testing.T) {
@@ -86,6 +121,9 @@ func TestChangedWorkFiles(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := setup(t)
+			if name == "fifo" {
+				fifo(t, filepath.Join(f.external, "probe"))
+			}
 			f.body(cmd)
 			f.adapter("true")
 			if name == "rewrite_next_script" {
@@ -112,6 +150,9 @@ func TestCollectRejectsNonRegular(t *testing.T) {
 	for name, cmd := range map[string]string{"symlink": "ln -s data/in.csv generated", "directory": "mkdir generated", "fifo": "mkfifo generated", "missing": "true"} {
 		t.Run(name, func(t *testing.T) {
 			f := setup(t)
+			if name == "fifo" {
+				fifo(t, filepath.Join(f.external, "probe"))
+			}
 			f.m.Steps[0].Outputs = []string{"generated"}
 			f.body(cmd)
 			r := f.run("failed")
@@ -165,6 +206,66 @@ func TestWorkDirectoryReplaced(t *testing.T) {
 				t.Fatal("retry reused work directory")
 			}
 		})
+	}
+}
+
+func TestWorkMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		name, file, data string
+		valid            bool
+	}{
+		{"paired", "._estimate.R", appleSample, true},
+		{"finder", ".DS_Store", finderSample, true},
+		{"orphan", "._orphan", appleSample, false},
+		{"wrong_magic", "._estimate.R", "x", false},
+		{"bad_finder", ".DS_Store", "x", false},
+		{"directory", "._dir/plain", "x", false},
+		{"empty_directory", "._dir", "", false},
+		{"symlink", ".DS_Store", "", false},
+		{"case_mismatch", "._Estimate.R", appleSample, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setup(t)
+			write(t, f.src("estimate.R"), finderSample)
+			f.m.Files = append(f.m.Files, Source{Path: "estimate.R", Role: "support", SHA256: sum(finderSample)})
+			f.r.beforeOriginal = func(work *os.Root) {
+				switch tc.name {
+				case "empty_directory":
+					must(t, work.Mkdir(tc.file, 0700))
+					return
+				case "directory":
+					must(t, work.Mkdir("._dir", 0700))
+				case "symlink":
+					must(t, work.Symlink("estimate.R", tc.file))
+					return
+				case "case_mismatch":
+					if _, err := work.Lstat("._estimate.R"); err == nil {
+						must(t, work.Remove("._estimate.R"))
+					}
+				}
+				must(t, work.WriteFile(tc.file, []byte(tc.data), 0600))
+			}
+			if tc.valid {
+				r := f.run("succeeded")
+				if len(r.UndeclaredFiles) != 0 || len(r.Outputs) != 1 || r.Outputs[0].Path != result {
+					t.Fatal(r)
+				}
+				return
+			}
+			r := f.run("failed")
+			if len(r.Steps[0].Stages) != 0 || !slices.Contains(r.UndeclaredFiles, tc.file) {
+				t.Fatal(r.UndeclaredFiles)
+			}
+		})
+	}
+}
+
+func TestWorkMetadataAfterOriginal(t *testing.T) {
+	f := setup(t)
+	f.body("printf '\\000\\005\\026\\007' > out/._r.txt; printf '\\000\\000\\000\\001Bud1' > .DS_Store; echo result")
+	r := f.run("succeeded")
+	if len(r.UndeclaredFiles) != 0 || len(r.Outputs) != 1 || r.Outputs[0].Path != result {
+		t.Fatal(r)
 	}
 }
 
@@ -329,6 +430,7 @@ func TestBeforeStepChanges(t *testing.T) {
 
 func TestEvidenceFIFO(t *testing.T) {
 	f := setup(t)
+	fifo(t, filepath.Join(f.external, "probe"))
 	f.adapter(`for d in "$1"/.tmp-*; do p="$d/evidence/files/data/in.csv"; rm "$p"; mkfifo "$p"; done`)
 	f.m.Steps[1].Pipeline[0] = append(f.m.Steps[1].Pipeline[0], "sh", f.runs)
 	r := f.run("failed")
