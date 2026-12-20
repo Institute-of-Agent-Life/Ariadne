@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Selection } from '../api'
-import type { Change, Description, Judgment, Proposal, ProposalInput, Scope } from '../branch'
+import type { Change, Description, Judgment, LeverState, Proposal, ProposalInput, Scope } from '../branch'
 
 const scopes = {
   record: ['选中记录', 'restore_record'], group: ['本组', 'restore'], class: ['同类', 'restore'],
@@ -12,7 +12,7 @@ const product = (unit: string) => unit.split('-')[0]
 export function scopeProblem(scope: Scope, change: Change | undefined, run: string, selection: Selection | undefined,
   sample: string[]) {
   const lever = scopes[scope][1]
-  if (!change) return '待 P03-D 读取杠杆和基准值 · ' + lever
+  if (!change) return '基准未提供该杠杆或旧值 · ' + lever
   if (change.lever !== lever) return '该范围只允许 ' + lever
   const { base = [], add = [], remove = [] } = change
   const delta = [...add, ...remove]
@@ -41,12 +41,14 @@ export function changeText(change: Change) {
 
 export interface ProposalProps {
   run: string; sample: string[]; selections: Selection[]; judgments: Judgment[]
-  change?: Change // 单项编辑结果。待 P03-D 提供杠杆清单与旧值初始化。
+  levers?: LeverState
 }
-export function ProposalForm({ run, sample, selections, judgments, change, checked, description, edit, create }:
+export function ProposalForm({ run, sample, selections, judgments, levers, checked, description, edit, create }:
   ProposalProps & { checked: Proposal[]; description: Description; edit: (d: Description) => void
     create: (input: ProposalInput) => void }) {
   const [scope, setScope] = useState<Scope>('group')
+  const [value, setValue] = useState('')
+  const [delta, setDelta] = useState<string[]>([])
   const [selected, setSelected] = useState('')
   const [version, setVersion] = useState('')
   const local = scope !== 'batch' && scope !== 'definition'
@@ -54,6 +56,16 @@ export function ProposalForm({ run, sample, selections, judgments, change, check
   const entry = local ? options.find(s => s.id === (selected || options[0]?.id)) : undefined
   const versions = judgments.filter(j => j.selection === entry?.id)
   const judgment = versions.find(j => String(j.version) === version)
+  const lever = scopes[scope][1]
+  const spec = levers?.declaration.levers.find(l => l.id === lever)
+  const old = levers?.current[lever]
+  const unit = entry?.items[0]?.unit
+  const keys = !unit ? [] : scope === 'record' ? [...new Set(entry.items.map(i => i.record))]
+    : scope === 'product' ? [product(unit)] : scope === 'class'
+      ? sample.filter(k => product(k) === product(unit) && !(Array.isArray(old) && old.includes(k))) : [unit]
+  const change: Change | undefined = !spec ? undefined : spec.kind === 'set' && Array.isArray(old)
+    ? { lever, base: old, add: delta.filter(k => !old.includes(k)), remove: delta.filter(k => old.includes(k)) }
+    : typeof old === 'string' && spec.kind !== 'set' ? { lever, old, new: value || old } : undefined
   const problem = scopeProblem(scope, change, run, entry, sample) ||
     (local && version && !judgment ? '请重新选择判断版本' : '')
   const missing = Object.values(description).some(v => !v.trim())
@@ -70,11 +82,17 @@ export function ProposalForm({ run, sample, selections, judgments, change, check
   return <>
     <h2>派生</h2>
     <small>基准运行 · {run}</small>
+    {levers && <details data-testid="lever-list"><summary>基准杠杆清单</summary>
+      {levers.declaration.levers.map(l => {
+        const current = levers.current[l.id]
+        return <p key={l.id}>{l.label} · {l.id} · {Array.isArray(current) ? '[' + current.join('、') + ']' : current}</p>
+      })}
+    </details>}
     <div>{(Object.keys(scopes) as Scope[]).map(key =>
       <button key={key} data-testid={'proposal-scope-' + key} aria-pressed={key === scope}
-        onClick={() => setScope(key)}>{scopes[key][0]}</button>)}</div>
+        onClick={() => { setScope(key); setDelta([]); setValue('') }}>{scopes[key][0]}</button>)}</div>
     {local && <>
-      <label>选区<select value={entry?.id ?? ''} onChange={e => { setSelected(e.target.value); setVersion('') }}>
+      <label>选区<select value={entry?.id ?? ''} onChange={e => { setSelected(e.target.value); setVersion(''); setDelta([]) }}>
         {!entry && <option value="">请选择</option>}
         {options.map(s => <option key={s.id} value={s.id}>{s.note} · {s.id}</option>)}
       </select></label>
@@ -83,7 +101,19 @@ export function ProposalForm({ run, sample, selections, judgments, change, check
         {versions.map(v => <option key={v.version} value={v.version}>v{v.version} · {v.at}</option>)}
       </select></label>
     </>}
-    {change && <p>{changeText(change)}</p>}
+    {spec && <div>
+      <h3>{spec.label} · {lever}</h3>
+      <p data-testid="lever-current">旧值 · {Array.isArray(old) ? '[' + old.join('、') + ']' : old}</p>
+      {Array.isArray(old) ? keys.map(k => <label key={k}>
+        <input data-testid={'lever-key-' + k} type="checkbox" checked={old.includes(k) !== delta.includes(k)}
+          onChange={() => setDelta(delta.includes(k) ? delta.filter(key => key !== k) : [...delta, k])} />
+        {k}{old.includes(k) && '（基准已有）'}
+      </label>) : <label>新值<select data-testid="lever-value" value={value || old} onChange={e => setValue(e.target.value)}>
+        {Object.entries(spec.values ?? {}).map(([id, v]) =>
+          <option key={id} value={id}>{id} · {v.label || v.rule?.label || v.argv}</option>)}
+      </select></label>}
+      {change && <p>{changeText(change)}</p>}
+    </div>}
     {(['label','purpose','created_by'] as const).map(k =>
       <label key={k}>{{ label: '名称', purpose: '目的', created_by: '研究者' }[k]}
         <input data-testid={'proposal-' + (k === 'created_by' ? 'by' : k)} value={description[k]}

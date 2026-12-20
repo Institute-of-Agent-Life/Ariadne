@@ -104,3 +104,5 @@ textarea { display: block; width: 100%; margin: 8px 0; cursor: text; resize: ver
 .derive summary { cursor: pointer; color: var(--accent); padding: 4px 0 }
 .derive dialog { max-width: min(90vw, 560px); color: inherit; border: 0; border-radius: 16px; overflow-wrap: anywhere }
 .derive dialog::backdrop { background: #16353675 }
+.derive .run-choice { display: block; margin: 6px 0 }
+.derive > details, .derive > fieldset + fieldset { padding-top: 12px; border-top: 1px solid var(--rule) }

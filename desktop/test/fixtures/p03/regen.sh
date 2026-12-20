@@ -9,8 +9,7 @@ go build -o "$TMPDIR/ariadne" ./cmd/ariadne
 from pathlib import Path
 import http.client
 import json
-import os
-import pty
+import hashlib
 import re
 import shutil
 import subprocess
@@ -52,6 +51,8 @@ def save(role, raw):
     if bytes(root) in raw or bytes(Path.cwd()) in raw:
         raise ValueError('未移除本机路径 ' + role)
     data = json.loads(raw)
+    # Retain the real table in memory for verify, redact its fixed launcher only on export.
+    raw = raw.replace(b'/usr/bin/python3', b'<PYTHON>')
     (output / (role + '.json')).write_bytes(raw)
     return data
 
@@ -62,104 +63,137 @@ def baseline(name):
 
 base = baseline('t01/base')
 merge = baseline('v86/merge')
-# The only HTTP call makes the actual P02 selection in this empty workspace.
-with subprocess.Popen([binary, 'serve', *locations], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as core:
+restore = baseline('t01/restore-one')
+spec = json.loads(Path('examples/p03-bounds/t03.json').read_bytes())
+
+def request(role, path, body=None, status=200):
+    conn = http.client.HTTPConnection('127.0.0.1', port, timeout=480)
+    try:
+        conn.request('GET' if body is None else 'POST', '/v1/'+path,
+                     None if body is None else json.dumps(body),
+                     {'Authorization':'Bearer '+hello['token'], 'Content-Type':'application/json'})
+        reply = conn.getresponse()
+        raw = reply.read()
+        if reply.status != status:
+            raise RuntimeError((role, reply.status, raw.decode()[:500]))
+        return save(role, raw) if role else json.loads(raw)
+    finally:
+        conn.close()
+
+def write(role, path, status=200, retry=None, **fields):
+    rid = hashlib.sha256((retry or role).encode()).hexdigest()[:32]
+    return request(role, path, dict(fields, request_id=rid), status)
+
+def collect():
+    for role, run in [('base',base), ('restore_one',restore), ('merge',merge)]:
+        request('levers_'+role, 'runs/'+run+'/levers')
+
+    def select(role, run, branch):
+        context = dict(study='t01', branch=branch, run=run, map='tree', object=dict(kind='record', id='c00650'),
+                       anchor=dict(term='x'), sample=['08-2025-05'], time={'from':'2025-05','to':'2025-05'})
+        return write(role, 'selections', 201, note=note, context=context,
+                     items=[dict(run=run, record=k, start=0, end=2) for k in ['c00638','c00650']])['id']
+    selection = select('selection', base, 'base')
+    select('restore_selection', restore, 'restore-one')
+    request('selection_saved', 'selections/'+selection)
+    answers = {q:dict(value='undetermined', basis='仅有同文，证据不足') for q in
+               'duplicate_capture same_account same_event same_phenomenon original_speaker text_source'.split()}
+    judgment = dict(selection=selection, answers=answers, fields=[], missing_evidence=['独立事件记录'])
+    request('judgments_empty','judgments?selection='+selection)
+    j = write('judgment_v1','judgments', **judgment)
+    answers['same_account'] = dict(value='no', basis='账号字段不同')
+    write('judgment_v2','judgments', supersedes=1, **judgment)
+    request('judgments','judgments?selection='+selection)
+
+    def propose(name, run, scope, change=None, **extra):
+        if scope in ('group','record','product'):
+            extra.update(selection=dict(id=selection), judgment=dict(id=j['id'], version=1))
+        p = write(name+'_proposal','proposals', reason='合成核对：'+name, label=name, purpose='检查范围',
+                  created_by=actor, scope=scope, changes=[change] if change else [], base=dict(run=run), **extra)
+        write(name+'_preview_v1', 'proposals/'+p['id']+'/previews')
+        return p['id']
+
+    request('proposals_empty','proposals')
+    group = propose('group',base,'group',dict(lever='restore', add=['08-2025-05']))
+    write('conflict','proposals',409,retry='group_proposal', reason='同号不同内容',label='group',purpose='检查范围',
+          created_by=actor, scope='group',changes=[dict(lever='restore',add=['08-2025-05'])],
+          base=dict(run=base), selection=dict(id=selection),judgment=dict(id=j['id'],version=1))
+    write('group_preview_v2','proposals/'+group+'/previews')
+    record = propose('record',base,'record',dict(lever='restore_record', add=['c00650']))
+    batch = propose('global',base,'batch',dict(lever='dedupe', old='text', new='all'))
+    product = propose('product',base,'product',dict(lever='exclude_product', add=['08']))
+    keep = propose('keep',merge,'batch',dict(lever='dedupe', old='merge', new='keep'))
+    definition = propose('definition',merge,'definition',dict(lever='definition', old='a', new='b'))
+    cell = propose('cell',merge,'cell',parents=[keep, definition])
+    write('unauthorized','proposals/'+group+'/runs',403,requested_by=actor,authorization='')
+    denied = request('refusals','refusals')
+    store_object('refusal', next(r for r in denied['refusals'] if r['request_id'] == hashlib.sha256(b'unauthorized').hexdigest()[:32]))
+
+    def grant(role, items):
+        return write(role,'authorizations', by=actor, note=note, items=items, confirm='我授权运行这些提案')
+    results = {}
+    for name, pairs in [('local',[('group',group),('record',record)]), ('cell',[('cell',cell)]),
+                        ('other',[('global',batch),('product',product),('keep',keep),('definition',definition)])]:
+        auth = grant(name+'_auth',[dict(proposal=p,version=1) for _,p in pairs])
+        if name == 'local':
+            request('proposals_authorized','proposals')
+        for role, p in pairs:
+            r = write(role+'_result','proposals/'+p+'/runs',requested_by=actor,authorization=auth['id'])
+            results[role] = r['run']
+            if role in ('group','record'):
+                write(role+'_adoption','adoptions',proposal=p,run=r['run'],by=actor)
+    request('adoptions','adoptions')
+    request('proposal_status_group','proposals/'+group)
+    request('proposals_manual','proposals')
+    s = write('sweep','sweeps',base=base,lever='restore',each='unit')
+    path = 'sweeps/'+s['id']
+    request('before',path)
+    a = grant('sweep_auth',[dict(sweep=s['id'],sweep_sha256=s['sweep_sha256'])])
+    summary = write('sweep_result',path+'/runs',authorization=a['id'],requested_by=actor)
+    request('after',path)
+    if summary['status'] != 'complete':
+        raise ValueError('扫描未完成')
+    states = request('proposals','proposals')['proposals']
+    proposals, previews, uses = {}, {}, {}
+    for state in states:
+        p = state['proposal']
+        use = state['authorizations'][0]['runs'][0]
+        if p.get('generated'):
+            key = use['sweep_key']
+            proposals[key], uses[key] = p, use
+            previews[key] = request(None, 'proposals/'+p['id']+'/previews/1')
+        else:
+            store_object(p['label']+'_use',use)
+    for kind, objects in [('proposals',proposals),('previews',previews),('uses',uses)]:
+        store_object('sweep_'+kind, objects)
+
+    query = dict(base=base,against=[results['group'],results['global']],ref=base,focus='08-2025-05',
+                 sweep=s['id']+':'+str(summary['version']),trace='c00650',grid=[])
+    table = request('contrast','contrast',query)
+    request('contrast_verify_ok','contrast/verify',table)
+    table['rows'][1]['delta'] = '9.000000000000'
+    request('contrast_verify_bad','contrast/verify',table)
+    request('contrast_ref','contrast',dict(query,ref=results['group']))
+    request('contrast_product','contrast',dict(base=base,against=[results['product']]))
+    grid = [results[k] for k in ('keep','definition','cell')]
+    request('contrast_grid','contrast',dict(base=merge,against=grid,grid=grid,trace='c00002'))
+    request('bounds_t03','bounds',spec)
+
+def store_object(role, obj):
+    save(role,json.dumps(obj, ensure_ascii=False, separators=(',',':')).encode())
+
+with subprocess.Popen([binary,'serve',*locations], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as core:
     try:
         hello = json.loads(core.stdout.readline())
-        port = re.fullmatch(r'http://127\.0\.0\.1:(\d+)', hello['url'])[1]
-        conn = http.client.HTTPConnection('127.0.0.1', int(port), timeout=30)
-        context = dict(study='t01', branch='base', run=base, map='tree', object=dict(kind='record', id='c00650'),
-                       anchor=dict(term='x'), sample=['08-2025-05'], time={'from':'2025-05','to':'2025-05'})
-        body = dict(request_id='1'*32, note=note, context=context,
-                    items=[dict(run=base, record=k, start=0, end=2) for k in ['c00638', 'c00650']])
-        conn.request('POST', '/v1/selections', json.dumps(body),
-                     {'Authorization':'Bearer '+hello['token'], 'Content-Type':'application/json'})
-        res = conn.getresponse()
-        if res.status != 201:
-            raise ValueError(res.read())
-        selection = save('selection', res.read())['id']
-        conn.close()
-        save('selection_saved', (work / 'selections' / selection / 'selection.json').read_bytes())
+        port = int(re.fullmatch(r'http://127\.0\.0\.1:(\d+)', hello['url'])[1])
+        collect()
     finally:
         core.stdin.close()
         try:
-            core.wait(timeout=10)
+            if core.wait(timeout=15) != 0:
+                raise RuntimeError('serve 退出失败')
         except subprocess.TimeoutExpired:
             core.kill()
             raise
-
-def branch(role, action, *flags, payload=None, code=0):
-    cmd = [binary, 'branch', *action.split(), *locations, *flags]
-    if payload is not None:
-        file = root / 'input.json'
-        file.write_text(json.dumps(payload))
-        cmd.extend(['-in', file])
-    if action == 'authorize':
-        cmd.extend(['-by', actor, '-note', note])
-        master, slave = pty.openpty()
-        try:
-            os.write(master, '我授权运行这些提案\n'.encode())
-            result = subprocess.run(cmd, stdin=slave, capture_output=True, timeout=90)
-        finally:
-            os.close(master)
-            os.close(slave)
-    else:
-        result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True)
-    if result.returncode != code:
-        raise RuntimeError((role, result.returncode, result.stderr.decode()))
-    if code == 2:
-        return save(role, (work / 'refusals.jsonl').read_bytes())
-    return save(role, result.stdout)
-
-answers = {q:dict(value='undetermined', basis='仅有同文，证据不足') for q in
-           'duplicate_capture same_account same_event same_phenomenon original_speaker text_source'.split()}
-judgment = dict(selection=selection, answers=answers, missing_evidence=['独立事件记录'])
-j = branch('judgment_v1', 'judge', payload=judgment)
-answers['same_account'] = dict(value='no', basis='账号字段不同')
-branch('judgment_v2', 'judge', payload=dict(judgment, supersedes=1))
-
-def propose(name, scope, change=None, **extra):
-    req = dict(request_id=('%032x' % ['group','record','keep','definition','cell'].index(name)), reason='合成核对：'+name,
-               label=name, purpose='检查范围', created_by=actor, scope=scope,
-               changes=[change] if change else [], base=dict(run=base if scope in ('group','record') else merge))
-    if req['base']['run'] == base:
-        req.update(selection=dict(id=selection), judgment=dict(id=j['id'], version=1))
-    p = branch(name+'_proposal', 'propose', payload=dict(req, **extra))
-    branch(name+'_preview_v1', 'preview', '-proposal', p['id'])
-    return p['id']
-
-group = propose('group','group',dict(lever='restore', add=['08-2025-05']))
-branch('group_preview_v2','preview','-proposal',group)
-record = propose('record','record',dict(lever='restore_record', add=['c00650']))
-keep = propose('keep','batch',dict(lever='dedupe', old='merge', new='keep'))
-definition = propose('definition','definition',dict(lever='definition', old='a', new='b'))
-cell = propose('cell','cell',parents=[keep, definition])
-branch('refusal','run','-proposal',group,'-by',actor,'-request-id','2'*32,code=2)
-auth = branch('local_auth','authorize',payload=[dict(proposal=p,version=1) for p in (group,record)])
-gap = branch('cell_auth','authorize','-proposal',cell,'-preview','1')
-for index,(role,p,a) in enumerate([('group',group,auth),('record',record,auth),('cell',cell,gap)]):
-    rid = str(index+3)*32
-    r = branch(role+'_result','run','-by',actor,'-proposal',p,'-authorization',a['id'],'-request-id',rid,
-               code=1 if p == cell else 0)
-    save(role+'_use', next((work/'authorizations'/a['id']/'uses').glob('*/'+rid+'.json')).read_bytes())
-    if p != cell:
-        branch(role+'_adoption','adopt','-proposal',p,'-run',r['run'],'-by',actor)
-
-s = branch('sweep','sweep create','-base',base,'-lever','restore','-each','unit')
-flags = ['-sweep',s['id']]
-branch('before','sweep summary',*flags)
-a = branch('sweep_auth','authorize',*flags)
-flags.extend(['-authorization',a['id']])
-branch('sweep_result','sweep run',*flags,'-request-id','6'*32)
-branch('after','sweep summary',*flags)
-collections = {'proposals': {}, 'previews': {}, 'uses': {}}
-for item in s['entries']:
-    folder = work/'proposals'/item['proposal']
-    key = item['key']
-    collections['proposals'][key] = (folder/'proposal.json').read_bytes()
-    collections['previews'][key] = (folder/'previews/1/preview.json').read_bytes()
-    collections['uses'][key] = next((work/'authorizations'/a['id']/'uses').glob('*/'+key+'.json')).read_bytes()
-for kind, objects in collections.items():
-    save('sweep_'+kind, b'{' + b','.join(json.dumps(k).encode()+b':'+v for k,v in objects.items()) + b'}')
 print(output)
 PY

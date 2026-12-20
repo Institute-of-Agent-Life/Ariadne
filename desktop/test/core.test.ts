@@ -107,3 +107,20 @@ test('扫描授权只转发固定摘要，预览和运行严格区分读写路�
   await expect(requestCore(address, 'POST', '/v1/proposals/prop-' + id + '/previews/1', {})).rejects.toThrow()
   expect(send).toHaveBeenCalledTimes(1)
 })
+
+test('主进程放行杠杆、提案状态和只读计算，禁止反向方法', async () => {
+  const send = vi.fn(async () => new Response('{}'))
+  vi.stubGlobal('fetch', send)
+  for (const [method, paths] of [
+    ['GET', ['runs/r1/levers', 'proposals', 'proposals/prop-' + 'e'.repeat(32)]],
+    ['POST', ['contrast', 'contrast/verify', 'bounds']]
+  ] as const) {
+    for (const path of paths) {
+      await requestCore(address, method, '/v1/' + path, {})
+      if (path !== 'proposals') {
+        await expect(requestCore(address, method === 'GET' ? 'POST' : 'GET', '/v1/' + path, {})).rejects.toThrow()
+      }
+    }
+  }
+  expect(send).toHaveBeenCalledTimes(6)
+})

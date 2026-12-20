@@ -1,6 +1,8 @@
+import { BoundsPanel } from './BoundsPanel'
+import { ContrastPanel } from './ContrastPanel'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
-import type { Adoption, Authorization, BranchInputs, Description, Intent, Preview, Proposal, ProposalInput,
+import type { Adoption, Authorization, LeverState, ProposalState, SweepState, Description, Intent, Preview, Proposal, ProposalInput,
   Refusal, Result, Summary, Sweep } from '../branch'
 import { changeText, ProposalForm, type ProposalProps } from './ProposalForm'
 import { AdoptionChecks, PreviewPanel, SweepSummary } from './BranchEvidence'
@@ -44,12 +46,13 @@ export function authorizable(status: Preview['status'] | undefined, inScope: boo
   return inScope && (status === 'succeeded' || status === 'gap')
 }
 
-// These are receipts for actions in this session only. BranchInputs is reserved
-// for the P03-D read endpoints, not a synthetic response assembled from receipts.
-export function BranchDesk(props: ProposalProps & BranchInputs) {
+export function BranchDesk(props: ProposalProps) {
+  const [levers, setLevers] = useState<LeverState>()
+  const [states, setStates] = useState<ProposalState[]>([])
+  const proposals = states.map(s => s.proposal).filter(p => !p.generated)
+  const [reload, setReload] = useState(0)
   const { post, confirmIntent } = useBranchWrites()
   const [description, edit] = useState<Description>({ label: '', purpose: '', created_by: '', reason: '' })
-  const [proposals, setProposals] = useState<Proposal[]>([])
   const [checked, setChecked] = useState<string[]>([])
   const [previews, setPreviews] = useState<Record<string, Preview>>({})
   const [shown, show] = useState<Preview>()
@@ -70,6 +73,49 @@ export function BranchDesk(props: ProposalProps & BranchInputs) {
   const blocked = sweep?.entries.filter(e => previews[e.proposal] && !ready(e.proposal)) ?? []
   const canAuthorize = sweeping ? !blocked.length : selected.length > 0 && selected.every(p => ready(p.id))
 
+  useEffect(() => {
+    let active = true
+    setBusy(true)
+    setError('')
+    setLevers(undefined)
+    setStates([])
+    setChecked([])
+    setPreviews({})
+    setAuths([])
+    setResults({})
+    show(undefined)
+    const run = props.run
+    Promise.allSettled([
+      api<LeverState>('runs/' + encodeURIComponent(run) + '/levers'),
+      api<{ proposals: ProposalState[] }>('proposals')
+    ]).then(([base, list]) => {
+      if (!active) return
+      const failures = []
+      if (base.status === 'rejected') failures.push(base.reason.message)
+      else if (base.value.base.run !== run) failures.push('杠杆基准不符')
+      else setLevers(base.value)
+      if (list.status === 'rejected') failures.push(list.reason.message)
+      else setStates(list.value.proposals.filter(s => s.proposal.base.run === run))
+      setError(failures.join(' · '))
+      setBusy(false)
+    })
+    return () => { active = false }
+  }, [props.run, reload])
+
+  async function refresh(p: Proposal) {
+    const status = await api<ProposalState>('proposals/' + p.id)
+    const { proposal } = status
+    if (proposal.id !== p.id || proposal.base.run !== props.run || proposal.content_sha256 !== p.content_sha256) {
+      throw Error('提案状态绑定不符')
+    }
+    setStates(old => old.map(s => s.proposal.id === p.id ? status : s))
+  }
+  async function viewVersion(p: Proposal, n: number) {
+    const v = await api<Preview>('proposals/' + p.id + '/previews/' + n)
+    if (v.proposal !== p.id || v.content_sha256 !== p.content_sha256 || v.version !== n) throw Error('预览版本不符')
+    setPreviews({ ...previews, [p.id]: v })
+    show(v)
+  }
   async function perform(action: () => Promise<void>) {
     if (busy) return
     setBusy(true)
@@ -87,13 +133,13 @@ export function BranchDesk(props: ProposalProps & BranchInputs) {
     }
   }
   async function readRefusals() {
-    setRefusals(await api<Refusal[]>('refusals') ?? [])
+    setRefusals((await api<{ refusals: Refusal[] }>('refusals')).refusals)
   }
   function create(input: ProposalInput) {
     perform(async () => {
       const p = await post<Proposal>('proposals', input)
       if (p.base.run !== props.run || p.generated || p.scope !== input.scope) throw Error('提案与基准或范围不符')
-      setProposals([...proposals, p])
+      setStates(old => old.some(s => s.proposal.id === p.id) ? old : [...old, { proposal: p, previews: [], authorizations: [] }])
       if (input.scope === 'cell') setChecked([])
     })
   }
@@ -101,6 +147,7 @@ export function BranchDesk(props: ProposalProps & BranchInputs) {
     perform(async () => {
       const v = await post<Preview>('proposals/' + p.id + '/previews')
       if (v.proposal !== p.id || v.content_sha256 !== p.content_sha256) throw Error('预览与提案不符')
+      setStates(old => old.map(s => s.proposal.id === p.id ? { ...s, previews: [...new Set([...s.previews, v.version])] } : s))
       setPreviews({ ...previews, [p.id]: v })
       show(v)
     })
@@ -125,7 +172,11 @@ export function BranchDesk(props: ProposalProps & BranchInputs) {
     })
   }
   function readSummary(s: Sweep) {
-    return api<Summary>('sweeps/' + s.id).then(data => displaySummary(s, data))
+    return api<SweepState>('sweeps/' + s.id).then(data => {
+      if (data.sweep.id !== s.id || data.sweep.sweep_sha256 !== s.sweep_sha256) throw Error('扫描绑定不符')
+      if (data.summary) displaySummary(s, data.summary)
+      else setSummary(undefined)
+    })
   }
   function displaySummary(s: Sweep, data: Summary) {
     if (data.sweep !== s.id || data.sweep_sha256 !== s.sweep_sha256) throw Error('摘要与扫描不符')
@@ -143,15 +194,37 @@ export function BranchDesk(props: ProposalProps & BranchInputs) {
       await readSummary(s)
     })
   }
+  function statusDetails({ proposal: p, previews: versions, authorizations }: ProposalState) {
+    const version = previews[p.id]?.version ?? versions.at(-1)
+    return <>
+      <div>预览版本 {versions.map(n => <button key={n} data-testid={'version-' + p.id + '-' + n}
+        aria-pressed={version === n} onClick={() => perform(() => viewVersion(p,n))}>v{n}</button>)}</div>
+      {authorizations.map(a => <div key={a.id} className="group">
+        <p>授权 {a.id} · {a.by} {a.sweep} · 预览 v{a.version} · 已用 {a.used} / {a.limit}</p>
+        <small>{a.preview_sha256}</small>
+        {a.runs.map(r => <p key={r.request_id}>{r.result
+          ? [r.result.run, r.result.status, r.result.gap, r.result.run_sha256].join(' ') : '已预留，等待结果'}</p>)}
+      </div>)}
+      <button data-testid={'refresh-' + p.id} onClick={() => perform(() => refresh(p))}>刷新提案状态</button>
+    </>
+  }
+  const generated = states.filter(s => s.proposal.generated)
   return <section className="derive">
     {error && <p role="alert" className="warning">{error}</p>}
     {busy && <p role="status">正在处理…</p>}
     <fieldset disabled={busy || !!choice}>
-      <ProposalForm {...props} description={description} edit={edit} checked={selected} create={create} />
-      {proposals.map(p => {
+      <button data-testid="branch-reload" onClick={() => setReload(n => n + 1)}>重读杠杆与提案</button>
+      <ProposalForm {...props} levers={levers} description={description} edit={edit} checked={selected} create={create} />
+      {states.map(state => {
+        const { proposal: p, previews: versions, authorizations } = state
+        if (p.generated) return null
         const v = previews[p.id]
-        const auth = auths.find(a => a.items.some(i => 'proposal' in i && i.proposal === p.id && i.version === v?.version))
-        const result = results[p.id]
+        const version = v?.version ?? versions.at(-1)
+        const auth = authorizations.find(a => a.version === version && a.used < a.limit && !a.sweep) ??
+          auths.find(a => !authorizations.some(known => known.id === a.id) &&
+            a.items.some(i => 'proposal' in i && i.proposal === p.id && i.version === version))
+        const past = authorizations.flatMap(a => a.runs.flatMap(r => r.result ? [r.result] : []))
+        const result = results[p.id] ?? (past.length === 1 ? past[0] : undefined)
         return <article key={p.id} data-testid={'proposal-' + p.id}>
           <label><input type="checkbox" data-testid={'check-' + p.id} checked={checked.includes(p.id)}
             disabled={!!sweeping} onChange={e => setChecked(e.target.checked ? [...checked, p.id] : checked.filter(id => id !== p.id))} />
@@ -159,12 +232,15 @@ export function BranchDesk(props: ProposalProps & BranchInputs) {
           <p>{p.purpose}</p><blockquote>{p.reason}</blockquote>
           {p.changes.map(c => <p key={c.lever}>{changeText(c)}</p>)}
           <small>{p.id} · {p.content_sha256}</small>
-          <p>{v ? '预览 v' + v.version + ' · ' + v.status : '尚未预览'} · {auth ? '授权 ' + auth.id : '未授权'}</p>
+          {statusDetails(state)}
+          <p>{version ? '预览 v' + version : '尚未预览'} · {auth ? '授权 ' + auth.id :
+            authorizations.some(a => a.version === version) ? '额度已用尽' : '未授权'}</p>
           <button data-testid={'preview-' + p.id} onClick={() => preview(p)}>生成预览</button>
           {v && <button onClick={() => show(v)}>查看预览</button>}
           <button data-testid={'run-' + p.id} onClick={() => perform(async () => {
             const r = await post<Result>('proposals/' + p.id + '/runs', { authorization: auth?.id ?? '' })
             setResults({ ...results, [p.id]: r })
+            await refresh(p)
           })}>运行</button>
           {result && <p>{result.status} · {result.run} · {result.gap}</p>}
           <button data-testid={'adopt-' + p.id} disabled={result?.status !== 'succeeded' || !description.created_by.trim()}
@@ -175,8 +251,16 @@ export function BranchDesk(props: ProposalProps & BranchInputs) {
             })}>采纳</button>
         </article>
       })}
+      {levers && !levers.declaration.preview && <p className="warning">研究没有声明预览，不能授权。</p>}
       <h3>逐组恢复扫描</h3>
-      <button data-testid="sweep-new" onClick={newSweep}>建立扫描</button>
+      {!!generated.length && <details>
+        <summary>扫描提案与用量 · {generated.length}</summary>
+        {generated.map(state => <article key={state.proposal.id} data-testid={'generated-' + state.proposal.id}>
+          <b>{state.proposal.label}</b><p>{state.proposal.id}</p>
+          {statusDetails(state)}
+        </article>)}
+      </details>}
+      <button data-testid="sweep-new" disabled={!levers?.declaration.levers.some(l => l.id === 'restore')} onClick={newSweep}>建立扫描</button>
       {sweep && <article data-testid={'sweep-' + sweep.id}>
         <label><input type="checkbox" data-testid={'check-' + sweep.id} disabled={!!selected.length}
           checked={!!sweeping} onChange={e => setChecked(e.target.checked ? [sweep.id] : [])} />
@@ -200,20 +284,23 @@ export function BranchDesk(props: ProposalProps & BranchInputs) {
           onClick={() => sweepAuth && perform(async () => displaySummary(sweep,
             await post<Summary>('sweeps/' + sweep.id + '/runs', { authorization: sweepAuth.id })))}>执行扫描</button>
       </article>}
-      <button data-testid="authorize" disabled={!canAuthorize} onClick={ask}>授权运行</button>
+      <button data-testid="authorize" disabled={!canAuthorize || !levers?.declaration.preview} onClick={ask}>授权运行</button>
       {!canAuthorize && <small>请勾选已通过范围核对的预览提案或一份扫描。</small>}
       {shown && <PreviewPanel preview={shown} />}
+      {sweep && !summary && !error && <p data-testid="sweep-summary">尚无摘要 · 0 / {sweep.expected.length}</p>}
       {summary && <SweepSummary data={summary} />}
       <div data-testid="refusals">
         <button onClick={() => perform(readRefusals)}>读取拦截记录</button>
         {refusals.map((r,i) => <p key={i}>{r.at} · {r.proposal} · {r.scope} · {r.requested_by} · {r.reason}
           <small> 请求 {r.request_id} · 已查授权 {r.authorizations_checked?.join('、') || '无'}</small></p>)}
       </div>
-      <button onClick={() => perform(async () => setAdoptions(await api<Adoption[]>('adoptions') ?? []))}>读取采纳记录</button>
+      <button onClick={() => perform(async () => setAdoptions((await api<{ adoptions: Adoption[] }>('adoptions')).adoptions))}>读取采纳记录</button>
       {!!adoptions.length && <div data-testid="adoption-checks">
         {adoptions.map(a => <AdoptionChecks key={a.id} value={a} />)}
       </div>}
     </fieldset>
+    <ContrastPanel base={props.run} states={states} summary={summary} />
+    <BoundsPanel />
     {choice && <Confirmation choice={choice} cancel={() => setChoice(undefined)} confirm={confirm} busy={busy} />}
   </section>
 }

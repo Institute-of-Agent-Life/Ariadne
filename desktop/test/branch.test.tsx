@@ -9,8 +9,10 @@ import { Card } from '../src/renderer/Selections'
 import { authorizable, BranchDesk } from '../src/renderer/BranchDesk'
 import { scopeProblem } from '../src/renderer/ProposalForm'
 
+const rawFixtures = new Map<string, string>()
 function fixture<T>(name: string): T {
-  return JSON.parse(readFileSync('test/fixtures/p03/' + name + '.json', 'utf8'))
+  if (!rawFixtures.has(name)) rawFixtures.set(name, readFileSync('test/fixtures/p03/' + name + '.json', 'utf8'))
+  return JSON.parse(rawFixtures.get(name)!)
 }
 const selection = fixture<Selection>('selection')
 const judgment = fixture<Judgment>('judgment_v1')
@@ -33,6 +35,14 @@ beforeEach(() => {
   window.ariadne = { request }
   request.mockClear()
   replies.clear()
+  for (const name of ['base','merge','restore_one']) {
+    const data = fixture<{base:{run:string}}>('levers_' + name)
+    replies.set('GET /v1/runs/' + data.base.run + '/levers', data)
+  }
+  replies.set('GET /v1/proposals', fixture('proposals_empty'))
+  for (const state of fixture<{proposals: {proposal: Proposal}[]}>('proposals_manual').proposals) {
+    replies.set('GET /v1/proposals/' + state.proposal.id, state)
+  }
   root = createRoot(document.body.appendChild(document.createElement('div')))
 })
 afterEach(async () => {
@@ -52,13 +62,13 @@ const fill = (id: string, value: string) => act(async () => {
   Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), 'value')!.set!.call(node, value)
   node.dispatchEvent(new Event(node instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }))
 })
-const body = () => request.mock.calls.at(-1)![2]
+const body = () => request.mock.calls.findLast(([method]) => method !== 'GET')![2]
 const intents = () => request.mock.calls.filter(([m]) => m === 'AUTHORIZE')
 const failure = (code: string, message: string) => ({ error: { code, message, run: null } })
 
 test('身份六问逐项给出依据，补证重开保留旧版本和字段差异', async () => {
   const update = vi.fn()
-  replies.set('GET /v1/judgments?selection=' + selection.id, null)
+  replies.set('GET /v1/judgments?selection=' + selection.id, fixture('judgments_empty'))
   replies.set('POST /v1/judgments', judgment)
   await act(async () => root.render(<Card card={{ phase: 'verified', entry: selection }} returned={false}
     open={vi.fn()} onJudgments={update} />))
@@ -102,13 +112,15 @@ test('范围只看增删键，拒绝跨运行、跨单位、未选键和混用�
   expect(scope('definition', keep.changes[0])).toBeTruthy()
 })
 
-// Supply only the edited delta from a real proposal. No lever or proposal-state GET.
-const desk = (p = group, change?: Change) => act(async () => root.render(
-  <BranchDesk run={p.base.run} sample={sweep.expected} change={change}
+const desk = (p = group) => act(async () => root.render(
+  <BranchDesk key={p.base.run} run={p.base.run} sample={sweep.expected}
     selections={p.base.run === group.base.run ? [selection] : []} judgments={[judgment]} />))
 async function propose(p: Proposal) {
-  await desk(p, p.changes[0])
+  await desk(p)
   await click('proposal-scope-' + p.scope)
+  const change = p.changes[0]
+  if (change.new) await fill('lever-value', change.new)
+  for (const key of change.add ?? []) await click('lever-key-' + key)
   await fill('proposal-label', p.label)
   await fill('proposal-purpose', p.purpose)
   await fill('proposal-by', p.created_by)
@@ -125,11 +137,11 @@ test('派生缺输入或范围不合时停用，保留原话、选区和判断�
   await desk()
   await click('proposal-scope-group')
   expect(disabled('proposal-new')).toBe(true)
-  expect(document.body.textContent).toContain('待 P03-D')
-  await desk(group, record.changes[0])
+  expect(document.body.textContent).toContain('增删键')
+  await click('proposal-scope-definition')
   expect(disabled('proposal-new')).toBe(true)
-  expect(document.body.textContent).toContain('restore')
-  await desk(group, group.changes[0])
+  expect(document.body.textContent).toContain('definition')
+  await click('proposal-scope-group')
   await fill('proposal-judgment', '1')
   await propose(group)
   expect(body()).toMatchObject({ scope: 'group', base: { run: group.base.run }, selection: { id: selection.id },
@@ -150,8 +162,8 @@ test('预览列出记录、单位、入样、近例和未重算下游，未授�
   expect(el('preview-panel').textContent).toContain('入样')
   expect(el('preview-panel').textContent).toContain('08-2025-03')
   expect(el('preview-downstream').textContent).toContain('未重算')
-  replies.set('POST /v1/proposals/' + group.id + '/runs', failure('unauthorized', '没有匹配授权或额度已用尽'))
-  replies.set('GET /v1/refusals', [fixture('refusal')])
+  replies.set('POST /v1/proposals/' + group.id + '/runs', fixture('unauthorized'))
+  replies.set('GET /v1/refusals', fixture('refusals'))
   await click('run-' + group.id)
   expect(el('refusals').textContent).toContain('没有匹配授权或额度已用尽')
   expect(el('refusals').textContent).toContain(group.id)
@@ -324,4 +336,206 @@ test('定义预览保留未定标签和旧值', async () => {
   expect(el('preview-records').textContent).toContain('label_state undetermined')
   expect(el('preview-units').textContent).toContain('numerator 2')
   expect(el('preview-units').textContent).toContain('numerator 1')
+})
+
+test('restore-one 从 current.restore 初始化，仅提交显式移除的本组键', async () => {
+  const entry = fixture<Selection>('restore_selection')
+  await act(async () => root.render(<BranchDesk run={entry.context.run} sample={sweep.expected}
+    selections={[entry]} judgments={[]} />))
+  const id = 'lever-key-08-2025-05'
+  expect((el(id) as HTMLInputElement).checked).toBe(true)
+  expect(el('lever-current').textContent).toContain('08-2025-05')
+  for (const name of ['label','purpose','by','reason']) await fill('proposal-' + name, '测试')
+  expect(disabled('proposal-new')).toBe(true)
+  await click(id)
+  expect(disabled('proposal-new')).toBe(false)
+  replies.set('POST /v1/proposals', fixture('conflict'))
+  await click('proposal-new')
+  expect(body()).toMatchObject({ base: { run: entry.context.run }, changes: [{
+    lever: 'restore', base: ['08-2025-05'], add: [], remove: ['08-2025-05']
+  }] })
+  expect(document.body.textContent).toContain('请求绑定冲突')
+  expect(request.mock.calls.filter(([m]) => m === 'POST')).toHaveLength(1)
+})
+
+test('网络重试沿用写请求号，409 不自动重发，下次独立操作换号', async () => {
+  await desk()
+  await click('proposal-scope-batch')
+  expect(el('lever-current').textContent).toContain('text')
+  await fill('lever-value', 'all')
+  for (const name of ['label','purpose','by','reason']) await fill('proposal-' + name, '测试')
+  request.mockRejectedValueOnce(Error('网络中断'))
+  await click('proposal-new')
+  const first = body()
+  expect(first).toMatchObject({ changes: [{ lever: 'dedupe', old: 'text', new: 'all' }] })
+  expect(document.body.textContent).toContain('网络中断')
+  replies.set('POST /v1/proposals', fixture('conflict'))
+  await click('proposal-new')
+  expect(body()).toEqual(first)
+  expect(request.mock.calls.filter(([m]) => m === 'POST')).toHaveLength(2)
+  replies.set('POST /v1/proposals', fixture('global_proposal'))
+  await click('proposal-new')
+  expect(body()).not.toEqual(first)
+})
+
+test('重载提案和单项状态区分两个预览、授权绑定与已用额度', async () => {
+  replies.set('GET /v1/proposals', fixture('proposals'))
+  await desk()
+  const id = 'proposal-' + group.id
+  const check = () => {
+    const text = el(id).textContent!
+    for (const word of ['v1','v2','已用 1 / 1',fixture<{id:string}>('local_auth').id,
+      fixture<{run:string}>('group_result').run, 'succeeded']) expect(text).toContain(word)
+  }
+  check()
+  replies.set('GET /v1/proposals/' + group.id, fixture('proposal_status_group'))
+  await click('refresh-' + group.id)
+  expect(request.mock.calls.at(-1)?.[1]).toBe('/v1/proposals/' + group.id)
+  check()
+  replies.set('GET /v1/proposals/' + group.id + '/previews/1', fixture('group_preview_v1'))
+  await click('version-' + group.id + '-1')
+  expect(el('preview-panel').textContent).toContain('预览 v1')
+  expect(document.querySelector('[data-testid="proposal-' + sweep.entries[0].proposal + '"]')).toBeNull()
+  expect(intents()).toHaveLength(0)
+})
+
+test('杠杆暂时不可读时禁用，重读后同类增量来自全部入样月份', async () => {
+  const path = 'GET /v1/runs/' + group.base.run + '/levers'
+  replies.set(path, failure('internal','杠杆读取失败'))
+  await desk()
+  expect(document.body.textContent).toContain('杠杆读取失败')
+  expect(disabled('proposal-new')).toBe(true)
+  replies.set(path, fixture('levers_base'))
+  await click('branch-reload')
+  await click('proposal-scope-class')
+  for (const name of ['label','purpose','by','reason']) await fill('proposal-' + name, '测试')
+  for (const unit of ['03','04','05']) await click('lever-key-08-2025-' + unit)
+  expect(disabled('proposal-new')).toBe(true)
+  await click('lever-key-08-2025-06')
+  expect(disabled('proposal-new')).toBe(false)
+})
+
+test('对照固定共同祖先与完整扫描，切换参考行差值反向，重放显示精确差异并恢复', async () => {
+  const table = fixture<{request: {against:string[]; sweep:string}}>('contrast')
+  replies.set('GET /v1/proposals', fixture('proposals'))
+  await desk()
+  const [one,all] = table.request.against
+  await click('against-' + one)
+  await click('against-' + all)
+  await fill('contrast-sweep', table.request.sweep)
+  await fill('contrast-focus','08-2025-05')
+  await fill('contrast-trace','c00650')
+  replies.set('POST /v1/contrast', table)
+  await click('contrast-submit')
+  expect(body()).toEqual(table.request)
+  const row = el('contrast-row-' + one).textContent!
+  for (const v of ['48','592','17/28','60.714','-0.293375927104','0.040590998729',
+    '-0.372934284613','-0.213817569595','0.051953968896','duplicate_text','changed']) expect(row).toContain(v)
+  expect(el('contrast-row-' + all).textContent).toContain('單組恢復 48 支中變號 0 支')
+  expect(el('contrast-table').textContent).toContain('不是用戶行為的因果效應')
+  replies.set('POST /v1/contrast/verify', fixture('contrast_verify_bad'))
+  await click('contrast-verify')
+  expect(body()).toEqual(table)
+  expect(el('verify-result').textContent).toContain('$.rows[1].delta')
+  replies.set('POST /v1/contrast/verify', fixture('contrast_verify_ok'))
+  await click('contrast-verify')
+  expect(el('verify-result').textContent).toContain('重放通过')
+  expect(el('verify-result').textContent).not.toContain('delta')
+  replies.set('POST /v1/contrast', fixture('contrast_ref'))
+  await click('contrast-ref-' + one)
+  expect(body()).toEqual({ ...table.request, ref: one })
+  expect(el('contrast-row-' + group.base.run).textContent).toContain('-0.051953968896')
+  expect(document.querySelector('[data-testid=verify-result]')).toBeNull()
+})
+
+test('样本不同不补差值，四格缺依据保留退出码和逐节点追踪', async () => {
+  replies.set('GET /v1/proposals', fixture('proposals_manual'))
+  await desk()
+  const product = fixture<{run:string}>('product_result')
+  await click('against-' + product.run)
+  replies.set('POST /v1/contrast', fixture('contrast_product'))
+  await click('contrast-submit')
+  expect(el('contrast-row-' + product.run).textContent).toContain('樣本不同')
+  expect(el('contrast-row-' + product.run).textContent).toContain('差值 —')
+  await desk(keep)
+  const grid = fixture<{request:{grid:string[]}}>('contrast_grid')
+  for (const run of grid.request.grid) await click('against-' + run)
+  await fill('contrast-grid',grid.request.grid.join(','))
+  await fill('contrast-trace','c00002')
+  replies.set('POST /v1/contrast', grid)
+  await click('contrast-submit')
+  expect(body()).toEqual(grid.request)
+  expect(el('contrast-grid-result').textContent).toContain('缺依據')
+  expect(el('contrast-row-' + grid.request.grid[2]).textContent).toContain('退出码 3')
+  expect(el('contrast-row-' + grid.request.grid[2]).textContent).toContain('c00002')
+})
+
+test('界限提交 T03 五列约束，逐列核对计数、极值、赋值及固定提示，失败后可重算', async () => {
+  const spec = JSON.parse(readFileSync('../examples/p03-bounds/t03.json','utf8'))
+  const outcome = fixture<{ cases: {id:string; legal:number; a_more:number; tie:number; b_more:number
+    min_pp:number; max_pp:number; min_assignment:Record<string,number>; max_assignment:Record<string,number>}[] }>('bounds_t03')
+  await desk()
+  await click('bounds-synthetic')
+  for (const g of spec.groups) {
+    for (const name of ['positive','denominator']) await fill('bounds-' + g.id + '-' + name,String(g[name]))
+    await fill('bounds-' + g.id + '-unknown',g.unknown.join(','))
+  }
+  for (const [index, c] of spec.cases.entries()) {
+    if (index) await click('bounds-add-case')
+    await fill('case-' + index,c.id)
+    for (const [j, constraint] of c.constraints.entries()) {
+      await click('add-constraint-' + index)
+      for (const [field,v] of Object.entries(constraint)) await fill([field,index,j].join('-'),String(v))
+    }
+    delete c.expected
+  }
+  replies.set('POST /v1/bounds',failure('bad_request','约束无效'))
+  await click('bounds-submit')
+  expect(body()).toEqual(spec)
+  expect(el('bounds-panel').textContent).toContain('约束无效')
+  replies.set('POST /v1/bounds',outcome)
+  await click('bounds-submit')
+  expect(body()).toEqual(spec)
+  expect(el('bounds-panel').textContent).toContain('共享賬號本身不是同標的依據')
+  for (const r of outcome.cases) {
+    const text = el('bounds-row-' + r.id).textContent!
+    expect(text).toContain('合法 ' + r.legal + ' · 甲多 ' + r.a_more + ' · 平局 ' + r.tie + ' · 乙多 ' + r.b_more)
+    expect(text).toContain('最小 ' + r.min_pp)
+    expect(text).toContain('最大 ' + r.max_pp)
+    for (const assignment of [r.min_assignment,r.max_assignment]) {
+      expect(text).toContain(Object.entries(assignment).map(([k,v]) => k + '=' + v).join('、'))
+    }
+  }
+  await fill('value-1-0','0')
+  expect(document.querySelector('[data-testid=bounds-row-independent]')).toBeNull()
+})
+
+test('重载未用授权后按绑定版本运行，单笔读回更新额度和结果', async () => {
+  replies.set('GET /v1/proposals',fixture('proposals_authorized'))
+  await desk()
+  const id = 'proposal-' + group.id
+  expect(el(id).textContent).toContain('已用 0 / 1')
+  expect(el('lever-list').textContent).toContain('restore_record')
+  replies.set('GET /v1/proposals/' + group.id + '/previews/1',fixture('group_preview_v1'))
+  await click('version-' + group.id + '-1')
+  replies.set('POST /v1/proposals/' + group.id + '/runs',fixture('group_result'))
+  await click('run-' + group.id)
+  expect(body()).toMatchObject({ authorization: fixture<{id:string}>('local_auth').id })
+  expect(el(id).textContent).toContain('已用 1 / 1')
+  expect(el(id).textContent).toContain(fixture<{run:string}>('group_result').run)
+  expect(intents()).toHaveLength(0)
+})
+
+test('扫描生成提案只读显示逐键授权、预览和运行，不提供单支授权入口', async () => {
+  replies.set('GET /v1/proposals', fixture('proposals'))
+  await desk()
+  const e = sweep.entries[0]
+  const row = el('generated-' + e.proposal)
+  expect(row.textContent).toContain(e.key)
+  expect(row.textContent).toContain('已用 1 / 1')
+  expect(row.textContent).toContain(sweep.id)
+  expect(row.textContent).toContain('succeeded')
+  expect(row.querySelector('input[type=checkbox]')).toBeNull()
+  expect(row.querySelector('[data-testid^=run-]')).toBeNull()
+  expect(intents()).toHaveLength(0)
 })

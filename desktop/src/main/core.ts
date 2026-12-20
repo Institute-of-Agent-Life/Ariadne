@@ -29,8 +29,8 @@ export function handshake(line: string): Address {
 
 const readPath = /^\/v1\/(tree|selections(\/[^/?#]+)?|runs\/[^/?#]+\/(maps|coefficient|(units|records)\/[^/?#]+|trace\?[^#]+))$/
 
-const branchRead = /^\/v1\/(judgments\?selection=sel-[a-f0-9]{32}|proposals\/prop-[a-f0-9]{32}\/previews\/[1-9]\d*|sweeps\/sweep-[a-z0-9]+|refusals|adoptions)$/
-const branchWrite = /^\/v1\/(judgments|proposals|proposals\/prop-[a-f0-9]{32}\/(previews|runs)|sweeps|sweeps\/sweep-[a-z0-9]+\/runs|adoptions)$/
+const branchRead = /^\/v1\/(judgments\?selection=sel-[a-f0-9]{32}|runs\/[^/?#]+\/levers|proposals(\/prop-[a-f0-9]{32}(\/previews\/[1-9]\d*)?)?|sweeps\/sweep-[a-z0-9]+|refusals|adoptions)$/
+const branchWrite = /^\/v1\/(contrast(\/verify)?|bounds|judgments|proposals|proposals\/prop-[a-f0-9]{32}\/(previews|runs)|sweeps|sweeps\/sweep-[a-z0-9]+\/runs|adoptions)$/
 
 // The existing preload exposes one function. A confirmation intent has no URL,
 // HTTP method, arbitrary authorization items, limit or confirmation phrase.
@@ -67,7 +67,7 @@ export async function requestCore(address: Address, method: string, path: string
       method === 'POST' && (['/v1/locate', '/v1/selections'].includes(path) || branchWrite.test(path))) ||
       new URL(path, address.url).href !== new URL(address.url).origin + path) throw Error('接口路径或方法无效')
   const response = await fetch(address.url + path, {
-    method, redirect: 'error', signal: AbortSignal.timeout(path.startsWith('/v1/sweeps') ? 600_000 : 60_000),
+    method, redirect: 'error', signal: AbortSignal.timeout(/^\/v1\/(sweeps|contrast|proposals)/.test(path) ? 600_000 : 60_000),
     headers: { Authorization: 'Bearer ' + address.token, 'Content-Type': 'application/json' },
     body: method === 'POST' ? JSON.stringify(body) : undefined
   })

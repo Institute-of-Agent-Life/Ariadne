@@ -35,7 +35,7 @@ export function Judgments({ entry, update }: { entry: Selection; update?: (versi
       const list = versions ? [...versions, await post<Judgment>('judgments', {
         selection: entry.id, answers: draft, fields: latest?.fields ?? [],
         missing_evidence: missing.split('\n').filter(s => s.trim()), supersedes: latest?.version ?? 0
-      })] : await api<Judgment[] | null>('judgments?selection=' + encodeURIComponent(entry.id)) ?? []
+      })] : (await api<{ judgments: Judgment[] }>('judgments?selection=' + encodeURIComponent(entry.id))).judgments
       if (list.some(v => v.selection !== entry.id)) throw Error('判断与选区不符')
       setVersions(list)
       update?.(list)

@@ -1,64 +1,71 @@
-# P03 桌面合成回應
+# P03 桌面合成 HTTP 回應
 
-在 P03-E 工作區根目錄執行。需本機 Go、`/usr/bin/python3`、`Rscript` 與 base R。腳本不接受參數，標準輸出只有新 fixture 目錄。重產不覆寫入庫資料。
+在 P03-E 根目錄執行。需要本機 Go、`/usr/bin/python3`、`Rscript` 與 base R。腳本只在標準輸出印出新的 fixture 目錄，不覆寫入庫資料。
 
 ```sh
 set -eu
 export TMPDIR="$(mktemp -d)"
 export GOTOOLCHAIN=local GOPROXY=off GIT_OPTIONAL_LOCKS=0 TEST_TELEMETRY_DIR="$(mktemp -d)"
 cd desktop/test/fixtures/p03
-first="$(./regen.sh)"
-second="$(./regen.sh)"
+first="$(sh ./regen.sh)"
+second="$(sh ./regen.sh)"
 /usr/bin/python3 -I compare.py . "$first" "$second"
 ```
 
-## 生成順序
+## 生成與隔離
 
-完整的可執行命令、輸入 JSON 和退出碼檢查在 [regen.sh](regen.sh)。每次都用 `mktemp -d` 新建暫存根，在其中建空的 runs、workspace 和 fixtures。腳本先檢查十份清單的 synthetic、檔案路徑與連結，複製本工作區的 examples/p02-three-maps，確認 runs 和 workspace 為空，之後才發佈。只在這個流程中用偽終端確認，固定身份為 `synthetic-test（非研究者）`，授權備註為「合成 fixture，非研究者授權」。不得把偽終端確認片段套用於既有運行或研究工作區。
+[regen.sh](regen.sh) 不接受參數。每次用 `mktemp -d` 建暫存根與獨立的 runs、workspace、fixtures。檢查十份來源清單的 synthetic、files、真實路徑和符號連結，複製本工作區的 examples/p02-three-maps，並確認 runs 和 workspace 為空。自動確認只適用於這些新建目錄，授權、運行請求及採納的固定身份為 `synthetic-test（非研究者）`，備註為「合成 fixture，非研究者授權」。
 
-1. `go build -o "$TMPDIR/ariadne" ./cmd/ariadne` 建立離線核心。對副本 t01/base 與 v86/merge 執行 `baseline run -manifest … -runs …`。
-2. `serve -runs … -workspace …` 在迴環位址接收 P02 的 `POST /v1/selections`。選取 c00638、c00650 各前兩個碼位，保留回應及磁碟原件，關閉標準輸入並等核心退出。
-3. 以下 `branch` 子命令都傳入腳本自建的 `-runs` 與 `-workspace`。`judge -in` 做兩版判斷。`propose -in` 建五份提案，逐份 `preview -proposal`，group 額外產生 v2。兩份局部提案都固定判斷 v1。
-4. `run -proposal … -request-id … -by …` 無授權應退出 2，取 refusals.jsonl。接著 `authorize -in` 綁定 group、record 的 v1，`authorize -proposal … -preview 1` 綁定 cell。各執行 `run -authorization …` 並收集預留。cell 缺依據時 CLI 退出 1，運行腳本退出 3。只對成功的 group 和 record 分別執行 `adopt -proposal … -run … -by …`。
-5. `sweep create -base … -lever restore -each unit` 後執行 `sweep summary`、`authorize -sweep`、`sweep run -sweep … -authorization … -request-id …`、`sweep summary -sweep … -authorization …`。
+1. `go build -o "$TMPDIR/ariadne" ./cmd/ariadne` 建置核心。在合成副本的 t01/base、t01/restore-one、v86/merge 上執行 `baseline run -manifest … -runs …` 建立三個基準。
+2. `serve -runs … -workspace …` 只啟動一次。讀取握手後只向 127.0.0.1 發 HTTP 請求。腳本結束或失敗時關閉標準輸入，等待核心退出。
+3. GET 杠桿與選區，POST 選區、判斷、提案、預覽。重送不同內容的同號提案應得 409，未授權運行應得 403。POST authorizations 明確傳入確認句及測試身份。運行、採納、掃描及摘要均走同一服務。
+4. POST contrast 產生三行表，POST contrast/verify 分別送原表和只改一項 delta 的副本。另取得切換參考行、產品剔除和四格表。POST bounds 直接送入本工作區 examples/p03-bounds/t03.json。這三個唯讀端點嚴格檢查輸入，沒有 request_id 欄位。各項寫入使用角色名摘要前 32 位作獨立請求號，只有衝突負例刻意重用。
 
-## 角色與比較
+## 角色
 
-每個 JSON 的檔名去掉副檔名即角色名。CLI 輸出移除結尾換行，保留 Go 欄位順序與跳脫。若輸出含暫存運行或工作區絕對路徑，分別改寫為 `<RUNS>`、`<WORKSPACE>`。本組綁定檔未含這些路徑。
+每個 JSON 檔名去掉副檔名即角色。完整回應移除尾端換行。暫存路徑以 `<RUNS>`、`<WORKSPACE>` 取代；對照表的命令及命令差異中以 `<PYTHON>` 代表 `/usr/bin/python3`。重放請求使用替換前的原表。以下索引容器只收納 HTTP 回應中的原物件。
 
-| 角色 | 內容 |
+| 角色 | 來源和內容 |
 | --- | --- |
-| selection、selection_saved | P02 回應及其 selection.json |
-| judgment_v1、judgment_v2 | 六問及補證重開 |
-| group、record、keep、definition、cell 加 _proposal、_preview_v1 | 本組、單條、V86 逐條、定義 b、後兩者組合 |
-| group_preview_v2 | 同提案後續版本，授權仍指向 v1 |
-| refusal、local_auth、cell_auth、sweep_auth | 攔截原行、三份授權 |
-| group、record、cell 加 _use、_result | 派發預留與 CLI 運行結果。Result 本身沒有提案和授權欄位 |
-| group_adoption、record_adoption | 兩份獨立採納 |
-| sweep、before、sweep_result、after | 固定掃描與第 1、2、3 版摘要 |
-| sweep_proposals、sweep_previews、sweep_uses | 以單位鍵索引的原始提案、v1 預覽、預留，各 48 份。索引僅為測試檔案容器 |
+| levers_base、levers_restore_one、levers_merge | GET runs/{run}/levers 的聲明及 current |
+| selection、restore_selection、selection_saved | P02 兩基準的 POST 回應及 base 的 GET 單筆回應。均取 c00638 和 c00650 前兩個碼位 |
+| judgment_v1、judgment_v2、judgments_empty、judgments | 六問、補證重開及前後列表 |
+| group、record、global、product、keep、definition、cell 加 _proposal、_preview_v1、_result、_use | 本組、單條、全局、整款產品、V86 逐條、定義 b、後兩者組合。前三種後綴來自 POST，_use 取自 GET proposals 的授權預留 |
+| group_preview_v2 | 新預覽版本，授權仍綁定 v1 |
+| conflict、unauthorized、refusals、refusal | 409、403、攔截列表及其中未授權的原行 |
+| local_auth、other_auth、cell_auth、sweep_auth | 四份 POST authorizations 回應 |
+| group_adoption、record_adoption、adoptions | 兩份獨立採納及列表 |
+| proposals_empty、proposals_authorized、proposals_manual、proposals、proposal_status_group | 建案前、局部授權後未運行、掃描前、掃描後的列表，及本組單筆狀態 |
+| sweep、before、sweep_result、after | 建案、執行前 GET（summary 為 null）、運行回應、執行後 GET |
+| sweep_proposals、sweep_previews、sweep_uses | 以單位鍵索引的 48 份提案、預覽單筆 GET、授權預留 |
+| contrast、contrast_ref、contrast_product、contrast_grid | 基準、本組與全局加完整掃描，換參考，樣本不同，V86 缺依據格與逐節點追蹤 |
+| contrast_verify_ok、contrast_verify_bad、bounds_t03 | 重放通過、差值篡改後的差異、T03 四列及 exclusive |
 
-`compare.py` 逐套核對提案 ID、正規化內容摘要、選區與判斷、預覽版本及原始 JSON 摘要、授權項、預留、運行、採納、掃描鍵與摘要。再依角色及掃描鍵對應不同批次的動態 ID 和摘要，時間欄位 at、created_at 不比值。固定請求編號、版本、清單、槓桿、聲明和輸出摘要、成員及數值等仍逐欄比較。掃描的提案請求編號由掃描 ID 和鍵衍生，先重算再按鍵對應。
+## 比較與負例
 
-## 負例
+`compare.py` 逐套驗證選區、判斷、提案 ID 與正規化摘要、預覽版本和原始摘要、授權項、預留、運行、採納、掃描鍵、請求號、摘要及提案狀態。按角色和鍵對應各批次動態 ID 與摘要。提案列表按角色、採納按範圍對齊，時間 at、created_at 不比值。其餘欄位含輸出摘要、命令、成員、係數、差值和賦值仍逐欄比較。
 
-接續上述命令，只改兩個暫存副本。兩次比對應分別指出第一鍵的 proposal 與第一授權項的 version，退出 1。
+在上述目錄執行下列命令。每次只改一份臨時副本，應得到四次 FAIL 且各退出 1。
 
 ```sh
-/usr/bin/python3 -I - "$first" "$second" <<'PY'
-import json, sys
+/usr/bin/python3 -I - <<'PY'
 from pathlib import Path
-p = Path(sys.argv[1]) / 'sweep.json'
-s = json.loads(p.read_bytes())
-a, b = s['entries'][:2]
-a['proposal'], b['proposal'] = b['proposal'], a['proposal']
-p.write_text(json.dumps(s))
-p = Path(sys.argv[2]) / 'local_auth.json'
-a = json.loads(p.read_bytes())
-a['items'][0]['version'] = 2
-p.write_text(json.dumps(a))
+import json, shutil, tempfile, subprocess
+for role in ('sweep','local_auth','contrast','levers_restore_one'):
+    with tempfile.TemporaryDirectory() as temp:
+        for f in Path('.').glob('[a-z]*.json'):
+            shutil.copyfile(f, Path(temp)/f.name)
+        file=Path(temp)/(role+'.json')
+        data=json.loads(file.read_bytes())
+        if role=='sweep':
+            a,b=data['entries'][:2]
+            a['proposal'],b['proposal']=b['proposal'],a['proposal']
+        elif role=='local_auth': data['items'][0]['version']=2
+        elif role=='contrast': data['rows'][1]['delta']='9.000000000000'
+        else: data['current']['restore'][0]='08-2025-04'
+        file.write_text(json.dumps(data))
+        test=subprocess.run(['/usr/bin/python3','-I','compare.py','.',temp])
+        print(role, 'exit',test.returncode, flush=True)
+        if test.returncode!=1: raise RuntimeError(role)
 PY
-for copy in "$first" "$second"; do
-  if /usr/bin/python3 -I compare.py . "$copy"; then exit 1; else test "$?" -eq 1; fi
-done
 ```

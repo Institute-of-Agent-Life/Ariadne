@@ -49,6 +49,13 @@ def verify(folder):
     t01, v86 = (data[k+'_proposal']['base'] for k in ('group', 'keep'))
     run('base', t01)
     run('merge', v86)
+    restore = data['levers_restore_one']['base']
+    run('restore_one', restore)
+    check('levers_base.base', data['levers_base']['base'], t01)
+    check('levers_merge.base', data['levers_merge']['base'], v86)
+    restored = data['restore_selection']
+    check('restore_selection.run', restored['context']['run'], restore['run'])
+    bind('restore_selection.id', restored['id'])
     sel = data['selection']
     sid = sel['id']
     check('selection.id', sid, 'sel-'+sha((t01['run']+'\n'+sel['request_id']).encode())[:32])
@@ -86,16 +93,16 @@ def verify(folder):
         return pin
 
     pins = {}
-    for role in ('group', 'record', 'keep', 'definition', 'cell'):
+    for role in ('group','record','global','product','keep','definition','cell'):
         p = data[role+'_proposal']
-        local = role in ('group', 'record')
+        local = role in ('group','record','product')
         if local:
             check(role+'.selection', p['selection'], dict(id=sid, sha256=saved))
             check(role+'.judgment', p['judgment'], dict(id=jid, version=1, sha256=jsha))
         previews = [data[role+'_preview_v1']]
         if role == 'group':
             previews.append(data['group_preview_v2'])
-        pins[role] = proposal(role, p, t01 if local else v86, previews)
+        pins[role] = proposal(role, p, t01 if local or role == 'global' else v86, previews)
         check(role+'.preview_file', sha(files[role+'_preview_v1'].read_bytes()), pins[role]['preview_sha256'])
     check('cell.parents', data['cell_proposal']['parents'], [pins[k]['proposal'] for k in ('keep','definition')])
     check('refusal.proposal', data['refusal']['proposal'], pins['group']['proposal'])
@@ -118,10 +125,13 @@ def verify(folder):
 
     local = authorization('local_auth', [pins['group'], pins['record']])
     gap = authorization('cell_auth', [pins['cell']])
-    for role, auth, index in [('group',local,0), ('record',local,1), ('cell',gap,0)]:
-        r = result(role, data[role+'_use'], auth, index, pins[role], v86 if role == 'cell' else t01)
+    extra = ['global','product','keep','definition']
+    other = authorization('other_auth', [pins[k] for k in extra])
+    grants = [('group',local,0), ('record',local,1), ('cell',gap,0)]
+    for role, auth, index in grants + [(k,other,i) for i,k in enumerate(extra)]:
+        r = result(role, data[role+'_use'], auth, index, pins[role], data[role+'_proposal']['base'])
         check(role+'_result', data[role+'_result'], r)
-        if role != 'cell':
+        if role in ('group','record'):
             a = data[role+'_adoption']
             bind(role+'_adoption.id', a['id'])
             check(role+'_adoption.proposal', a['proposal'], pins[role]['proposal'])
@@ -148,23 +158,75 @@ def verify(folder):
     auth = authorization('sweep_auth', [ref])
     entries = {e['key']: e for e in s['entries']}
     results = {k:result(k,data['sweep_uses'][k],auth,0,entries[k],t01,k) for k in entries}
-    for n, role in enumerate(('before','sweep_result','after'), 1):
-        summary = data[role]
-        for k, value in dict(ref, version=n, expected=s['expected']).items():
-            check(role+'.'+k, summary[k], value)
-        if n > 1:
-            check(role+'.authorization', summary['authorization'], auth)
-        rows = summary['rows'] + summary['failed'] + summary['unrun']
-        check(role+'.keys', sorted(r['key'] for r in rows), s['expected'])
-        for row in rows:
-            key = row['key']
-            expected = dict(entries[key])
-            if n > 1:
-                expected.update(results[key])
-            for k, value in expected.items():
-                check(role+'.'+key+'.'+k, row[k], value)
-        check(role+'.summary_sha256', summary['summary_sha256'], digest(summary,'summary_sha256'))
-        bind(role+'.sha256', summary['summary_sha256'])
+    check('before.sweep', data['before']['sweep'], s)
+    check('before.summary', data['before']['summary'], None)
+    check('after.sweep', data['after']['sweep'], s)
+    summary = data['sweep_result']
+    check('after.summary', data['after']['summary'], summary)
+    for k, value in dict(ref, version=1, expected=s['expected'], authorization=auth,
+                         request_ids=[summary['request_id']]).items():
+        check('sweep_result.'+k, summary[k], value)
+    rows = summary['rows'] + summary['failed'] + summary['unrun']
+    check('sweep_result.keys', sorted(r['key'] for r in rows), s['expected'])
+    for row in rows:
+        key = row['key']
+        for k, value in dict(entries[key], **results[key]).items():
+            check('sweep_result.'+key+'.'+k, row[k], value)
+        check(key+'.request_id', data['sweep_uses'][key]['request_id'],
+              sha((summary['request_id']+'\n'+key).encode())[:32])
+    check('sweep_result.summary_sha256', summary['summary_sha256'], digest(summary,'summary_sha256'))
+    bind('sweep_result.sha256', summary['summary_sha256'])
+    bind('sweep.pin', s['id']+':'+str(summary['version']))
+
+    def states(name):
+        ps = data[name]['proposals']
+        # The service sorts by proposal ID, which changes on regeneration.
+        ps.sort(key=lambda st: roles[st['proposal']['id']])
+        indexed = {x['proposal']['id']: x for x in ps}
+        check(name+'.unique', len(ps), len(indexed))
+        return indexed
+
+    manual = states('proposals_manual')
+    all_states = states('proposals')
+    check('proposals_manual.count', len(manual), len(pins))
+    check('proposals.count', len(all_states), len(pins)+len(entries))
+    for role, pin in pins.items():
+        proposal_id = pin['proposal']
+        st = manual[proposal_id]
+        check(role+'.status', all_states[proposal_id], st)
+        check(role+'.proposal', st['proposal'], data[role+'_proposal'])
+        check(role+'.versions', st['previews'], [1,2] if role == 'group' else [1])
+        use = data[role+'_use']
+        check(role+'.authorizations', st['authorizations'][0]['id'], use['authorization'])
+        check(role+'.runs', st['authorizations'][0]['runs'], [use])
+        for k, v in pin.items():
+            check(role+'.authorization.'+k, st['authorizations'][0][k], v)
+    check('proposal_status_group', data['proposal_status_group'], manual[pins['group']['proposal']])
+    for key, entry in entries.items():
+        st = all_states[entry['proposal']]
+        check(key+'.proposal', st['proposal'], data['sweep_proposals'][key])
+        check(key+'.runs', st['authorizations'][0]['runs'], [data['sweep_uses'][key]])
+    for pid, st in all_states.items():
+        for item in st['authorizations']:
+            check(roles[pid]+'.used', item['used'], len(item['runs']))
+    data['adoptions']['adoptions'].sort(key=lambda x: x['scope'])
+    check('adoptions', data['adoptions']['adoptions'], [data['group_adoption'], data['record_adoption']])
+    check('judgments', data['judgments']['judgments'], [data['judgment_v1'], data['judgment_v2']])
+    rejected, denied = data['refusals']['refusals']
+    check('refusals.conflict', rejected['reason'], data['conflict']['error']['message'])
+    check('refusals.request_id', rejected['request_id'], data['group_proposal']['request_id'])
+    check('refusals.denied', denied, data['refusal'])
+    check('refusals.reason', denied['reason'], data['unauthorized']['error']['message'])
+    pending = states('proposals_authorized')
+    for role in ('group','record'):
+        st = pending[pins[role]['proposal']]['authorizations'][0]
+        check(role+'.unused', [st['id'], st['used'], st['runs']], [local, 0, []])
+    for role in ('contrast', 'contrast_ref'):
+        table = data[role]
+        check(role+'.summary_sha256', table['sweep']['summary_sha256'], summary['summary_sha256'])
+        check(role+'.sweep_sha256', table['sweep']['sweep_sha256'], s['sweep_sha256'])
+        check(role+'.runs', [row['run'] for row in table['rows']],
+              [t01['run'],data['group_result']['run'],data['global_result']['run']])
 
     def normalize(value):
         if isinstance(value, dict):

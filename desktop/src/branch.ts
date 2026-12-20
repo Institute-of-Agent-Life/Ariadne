@@ -58,7 +58,7 @@ type Row = Pin & Result & {
   key: string; eligibility: Eligibility; estimate: string; se: string; changed: boolean; reversed: boolean
 }
 export interface Summary {
-  schema: string; request_id?: string; authorization?: string; sweep: string; sweep_sha256: string
+  schema: string; request_ids?: string[]; request_id?: string; authorization?: string; sweep: string; sweep_sha256: string
   version: number; status: 'complete' | 'partial' | 'not_run'; expected: string[]
   rows: Row[]; failed: Row[]; unrun: Row[]; summary_sha256: string
 }
@@ -68,8 +68,20 @@ export interface Adoption {
   priority: string; recheck: string; global: string; outside: string; batch: string; conflicts: string[]
 }
 
-// 待 P03-D：仅定义组件输入，尚无杠杆及基准旧值、提案综合状态的读端点。
-export interface BranchInputs {
-  levers?: { id: string; label: string; kind: 'enum' | 'option' | 'set'; values?: string[]; current: string | string[] }[]
-  proposalStates?: { proposal: Proposal; previews: Preview[]; authorizations: Authorization[]; results: Result[] }[]
+export interface Lever {
+  id: string; label: string; kind: 'enum' | 'option' | 'set'; domain?: string
+  values?: Record<string, { label?: string; argv?: string; rule?: { label: string } }>
 }
+export interface LeverState {
+  base: Base
+  declaration: { schema: string; study: string; levers: Lever[]; preview?: { append: string[]; outputs: string[] } }
+  current: Record<string, string | string[]>
+}
+export interface AuthorizationState extends Pin {
+  id: string; by: string; limit: number; used: number; sweep?: string; sweep_sha256?: string
+  runs: { authorization: string; request_id: string; item: number; proposal: string; content_sha256: string
+    base_run: string; base_run_sha256: string; preview: { version: number; sha256: string }
+    sweep_key: string; result?: Result }[]
+}
+export interface ProposalState { proposal: Proposal; previews: number[]; authorizations: AuthorizationState[] }
+export interface SweepState { sweep: Sweep; summary: Summary | null }
