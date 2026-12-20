@@ -137,7 +137,7 @@ func (src *reader) preflightSweep(workspace string, b bindings) []string {
 		}
 		delete(entries, row.Key)
 		if entry != row.SweepEntry || entry != want.SweepEntry {
-			return []string{field + ".proposal"}
+			return itemDifferences(field, entry.Item, row.Item, want.Item)
 		}
 		if row.Run != want.Run {
 			return []string{field + ".run"}
@@ -149,4 +149,23 @@ func (src *reader) preflightSweep(workspace string, b bindings) []string {
 	src.plan = &s
 	src.summary = m
 	return nil
+}
+
+// The key was checked separately. Compare both the summary and the table
+// against the pinned plan so a mismatch identifies the actual item fields.
+func itemDifferences(path string, plan, summary, table branch.Item) []string {
+	var diff []string
+	check := func(name string, a, b, c any) {
+		if a != b || a != c {
+			diff = append(diff, path+"."+name)
+		}
+	}
+	check("proposal", plan.Proposal, summary.Proposal, table.Proposal)
+	check("content_sha256", plan.ContentSHA256, summary.ContentSHA256, table.ContentSHA256)
+	check("base_run_sha256", plan.BaseRunSHA256, summary.BaseRunSHA256, table.BaseRunSHA256)
+	check("version", plan.Version, summary.Version, table.Version)
+	check("preview_sha256", plan.PreviewSHA256, summary.PreviewSHA256, table.PreviewSHA256)
+	check("sweep", plan.Sweep, summary.Sweep, table.Sweep)
+	check("sweep_sha256", plan.SweepSHA256, summary.SweepSHA256, table.SweepSHA256)
+	return diff
 }

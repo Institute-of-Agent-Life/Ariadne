@@ -8,17 +8,32 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 )
 
 // Read tokens before decoding bindings: encoding/json otherwise merges
 // duplicate object members. Decode names first so escaped spellings match.
-func uniqueValue(d *json.Decoder, path string) (any, error) {
+func uniqueValue(d *json.Decoder, path string, typ reflect.Type) (any, error) {
 	tok, err := d.Token()
 	if err != nil {
 		return nil, err
 	}
+	if typ != nil && typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
 	switch tok {
 	case json.Delim('{'):
+		// Only struct fields have canonical spellings. Map keys are data.
+		// VisibleFields includes the embedded sweep entry, item and result.
+		fields := map[string]reflect.Type{}
+		if typ != nil && typ.Kind() == reflect.Struct {
+			for _, f := range reflect.VisibleFields(typ) {
+				name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+				if name != "" && name != "-" {
+					fields[name] = f.Type
+				}
+			}
+		}
 		obj := map[string]any{}
 		for d.More() {
 			k, err := d.Token()
@@ -30,7 +45,15 @@ func uniqueValue(d *json.Decoder, path string) (any, error) {
 			if _, exists := obj[key]; exists {
 				return nil, fmt.Errorf("%s 重複欄位", field)
 			}
-			obj[key], err = uniqueValue(d, field)
+			child := fields[key]
+			if child == nil {
+				for name := range fields {
+					if strings.EqualFold(key, name) {
+						return nil, fmt.Errorf("%s 欄位大小寫不符，應為 %s.%s", field, path, name)
+					}
+				}
+			}
+			obj[key], err = uniqueValue(d, field, child)
 			if err != nil {
 				return nil, err
 			}
@@ -38,9 +61,13 @@ func uniqueValue(d *json.Decoder, path string) (any, error) {
 		_, err = d.Token()
 		return obj, err
 	case json.Delim('['):
+		var elem reflect.Type
+		if typ != nil && typ.Kind() == reflect.Slice {
+			elem = typ.Elem()
+		}
 		arr := []any{}
 		for d.More() {
-			v, err := uniqueValue(d, fmt.Sprintf("%s[%d]", path, len(arr)))
+			v, err := uniqueValue(d, fmt.Sprintf("%s[%d]", path, len(arr)), elem)
 			if err != nil {
 				return nil, err
 			}
@@ -60,7 +87,7 @@ func Verify(runs, workspace string, raw []byte) ([]string, error) {
 func (src reader) verify(runs, workspace string, raw []byte) ([]string, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	a, err := uniqueValue(dec, "$")
+	a, err := uniqueValue(dec, "$", reflect.TypeFor[Table]())
 	if err != nil {
 		return nil, err
 	}

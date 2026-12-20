@@ -19,6 +19,12 @@ import (
 // on unchanged evidence. The CLI exercises the same path without wrappers.
 func observe(t *testing.T, f *fixture, raw []byte) ([]string, []string) {
 	t.Helper()
+	diff, reads, err := observeReplay(f, raw)
+	check(t, err)
+	return diff, reads
+}
+
+func observeReplay(f *fixture, raw []byte) ([]string, []string, error) {
 	src := newReader()
 	file, open := src.file, src.open
 	var reads []string
@@ -31,8 +37,7 @@ func observe(t *testing.T, f *fixture, raw []byte) ([]string, []string) {
 		return open(path)
 	}
 	diff, err := src.verify(f.runs, f.work, raw)
-	check(t, err)
-	return diff, reads
+	return diff, reads, err
 }
 
 func verifier(t *testing.T, f *fixture) func(*testing.T, []byte, string) {
@@ -127,7 +132,8 @@ func TestReplayOrder(t *testing.T) {
 		t.Fatal(first.Status)
 	}
 	q := Request{Base: base, Against: []string{first.Rows[1].Run}, Sweep: fmt.Sprintf("%s:%d", first.Sweep, first.Version)}
-	raw := jsonBytes(t, f.table(q))
+	originalTable := f.table(q)
+	raw := jsonBytes(t, originalTable)
 	cli := verifier(t, f)
 	cli(t, raw, "")
 	var reordered map[string]any
@@ -217,9 +223,89 @@ func TestReplayOrder(t *testing.T) {
 			cli(t, bad, tc.field)
 		})
 	}
+	t.Run("aliases", func(t *testing.T) {
+		for _, tc := range []struct{ path, key, value string }{
+			{"$.sweep", "summary_sha256", first.SummarySHA256},
+			{"$.sweep.runs[0]", "run", first.Rows[0].Run},
+			{"$.sweep.runs[0]", "run_sha256", first.Rows[0].RunSHA256},
+			{"$.rows[0]", "run", base},
+			{"$.rows[0]", "run_sha256", originalTable.Rows[0].RunSHA256},
+			{"$.request", "base", base},
+		} {
+			original := fmt.Sprintf(`%q:%q`, tc.key, tc.value)
+			alias := fmt.Sprintf(`%q:%q`, strings.ToUpper(tc.key), tc.value)
+			for _, mode := range []string{"pair", "rename"} {
+				t.Run(mode+"/"+tc.path+"."+tc.key, func(t *testing.T) {
+					replacement := alias
+					if mode == "pair" {
+						replacement = fmt.Sprintf(`%q:"bad",%s`, tc.key, alias)
+					}
+					bad := bytes.Replace(raw, []byte(original), []byte(replacement), 1)
+					if bytes.Equal(bad, raw) {
+						t.Fatalf("missing %s", original)
+					}
+					checkAlias(t, f, cli, bad, tc.path+"."+strings.ToUpper(tc.key))
+				})
+			}
+		}
+		for _, name := range []string{"request", "rows", "sweep", "runs"} {
+			t.Run(name, func(t *testing.T) {
+				field := "$." + strings.ToUpper(name)
+				token := `"` + name + `":`
+				if name == "sweep" {
+					token += "{"
+				}
+				if name == "runs" {
+					field = "$.sweep." + strings.ToUpper(name)
+				}
+				bad := bytes.Replace(raw, []byte(token), []byte(strings.ToUpper(token)), 1)
+				checkAlias(t, f, cli, bad, field)
+			})
+		}
+	})
+	t.Run("dataKeys", func(t *testing.T) {
+		bad := bytes.Replace(raw, []byte(`"inputs":{`), []byte(`"inputs":{"RUN":"one","run":"two",`), 1)
+		diff, reads := observe(t, f, bad)
+		if !slices.Equal(diff, []string{"$.rows[0].inputs.RUN", "$.rows[0].inputs.run"}) || !slices.Contains(reads, "archive/"+base) {
+			t.Fatal(diff, reads)
+		}
+	})
+	t.Run("entry", func(t *testing.T) {
+		for name, change := range map[string]func(*branch.SweepEntry){
+			"proposal":        func(x *branch.SweepEntry) { x.Proposal = "wrong" },
+			"content_sha256":  func(x *branch.SweepEntry) { x.ContentSHA256 = "wrong" },
+			"base_run_sha256": func(x *branch.SweepEntry) { x.BaseRunSHA256 = "wrong" },
+			"version":         func(x *branch.SweepEntry) { x.Version++ },
+			"preview_sha256":  func(x *branch.SweepEntry) { x.PreviewSHA256 = "wrong" },
+		} {
+			t.Run(name, func(t *testing.T) {
+				var v Table
+				check(t, json.Unmarshal(raw, &v))
+				change(&v.Sweep.Runs[0].SweepEntry)
+				bad := jsonBytes(t, v)
+				field := "$.sweep.runs[0]." + name
+				diff, reads := observe(t, f, bad)
+				t.Logf("diff=%v reads=%v", diff, reads)
+				if !slices.Equal(diff, []string{field}) || !slices.Equal(reads, []string{plan, summary}) {
+					t.Errorf("want %s before opening runs", field)
+				}
+				cli(t, bad, field)
+			})
+		}
+	})
 	t.Run("duplicateSummary", func(t *testing.T) {
 		b := bytes.Replace(raw, []byte(`"summary_sha256":`), []byte(`"summary_sha256":"bad","summary_sha256":`), 1)
 		cli(t, b, "$.sweep.summary_sha256")
 	})
 	cli(t, raw, "")
+}
+
+func checkAlias(t *testing.T, f *fixture, cli func(*testing.T, []byte, string), bad []byte, path string) {
+	t.Helper()
+	diff, reads, err := observeReplay(f, bad)
+	t.Logf("%s diff=%v err=%v reads=%v", path, diff, err, reads)
+	if len(reads) != 0 || err == nil || !strings.Contains(err.Error(), path) {
+		t.Errorf("expected %s to be rejected before reading evidence", path)
+	}
+	cli(t, bad, path)
 }
