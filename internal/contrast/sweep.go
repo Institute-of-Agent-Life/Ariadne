@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path"
 	"reflect"
 	"slices"
 	"strconv"
@@ -29,34 +30,34 @@ type SweepEvidence struct {
 	Issues        []string          `json:"issues"`
 }
 
-// Dispatcher.Summary publishes a new version. Read only the named file here.
-func sweepFile(workspace, id, name string) ([]byte, error) {
-	root, e := os.OpenRoot(workspace)
+// Read a pinned run or sweep file without opening any referenced evidence.
+func readFile(rootDir, name string) ([]byte, error) {
+	root, e := os.OpenRoot(rootDir)
 	if e != nil {
 		return nil, e
 	}
 	defer root.Close()
-	dir := "sweeps/" + id
-	for _, path := range []string{"sweeps", dir} {
-		info, e := root.Lstat(path)
+	for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
+		info, e := root.Lstat(dir)
 		if e != nil || !info.IsDir() {
-			return nil, fmt.Errorf("掃描目錄無效")
+			return nil, fmt.Errorf("證據目錄無效")
 		}
 	}
-	f, e := root.OpenFile(dir+"/"+name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, e := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if e != nil {
 		return nil, e
 	}
 	defer f.Close()
 	st, e := f.Stat()
 	if e != nil || !st.Mode().IsRegular() {
-		return nil, fmt.Errorf("摘要不是一般檔")
+		return nil, fmt.Errorf("證據不是一般檔")
 	}
 	return io.ReadAll(f)
 }
 
-func readSummary(workspace, id string, n int) (*branch.Summary, error) {
-	raw, e := sweepFile(workspace, id, fmt.Sprintf("summary-%d.json", n))
+// Dispatcher.Summary publishes a new version. Read only the named file here.
+func (src reader) readSummary(workspace, id string, n int) (*branch.Summary, error) {
+	raw, e := src.file(workspace, fmt.Sprintf("sweeps/%s/summary-%d.json", id, n))
 	if e != nil {
 		return nil, e
 	}
@@ -64,23 +65,27 @@ func readSummary(workspace, id string, n int) (*branch.Summary, error) {
 	if e = json.Unmarshal(raw, &s); e != nil {
 		return nil, e
 	}
-	encoded, e := json.Marshal(s)
+	return &s, checkDigest(raw, s, "summary_sha256", s.SummarySHA256)
+}
+
+func checkDigest(raw []byte, value any, key, want string) error {
+	encoded, e := json.Marshal(value)
 	if e != nil || !bytes.Equal(encoded, raw) {
-		return &s, fmt.Errorf("摘要格式不符")
+		return fmt.Errorf("%s 格式不符", key)
 	}
 	// branch hashes sorted JSON keys, omitting the digest itself.
 	var obj map[string]any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	if e = dec.Decode(&obj); e != nil {
-		return nil, e
+		return e
 	}
-	delete(obj, "summary_sha256")
+	delete(obj, key)
 	canonical, e := json.Marshal(obj)
-	if e != nil || digest(canonical) != s.SummarySHA256 {
-		return &s, fmt.Errorf("摘要雜湊不符")
+	if e != nil || digest(canonical) != want {
+		return fmt.Errorf("%s 雜湊不符", key)
 	}
-	return &s, nil
+	return nil
 }
 
 func (s *SweepEvidence) issue(key, reason string) {
@@ -104,11 +109,18 @@ func (s *SweepEvidence) keys(got []string) {
 	}
 }
 
-func checkSweep(d *branch.Dispatcher, runs, workspace, pin string, base *observation) (*SweepEvidence, error) {
+func parseSweep(pin string) (string, int, error) {
 	id, v, ok := strings.Cut(pin, ":")
 	n, e := strconv.Atoi(v)
 	if !ok || !identifier.MatchString(id) || e != nil || n < 1 {
-		return nil, fmt.Errorf("請指定掃描 id:版本")
+		return "", 0, fmt.Errorf("請指定掃描 id:版本")
+	}
+	return id, n, nil
+}
+func (src reader) checkSweep(d *branch.Dispatcher, runs, workspace, pin string, base *observation) (*SweepEvidence, error) {
+	id, n, e := parseSweep(pin)
+	if e != nil {
+		return nil, e
 	}
 	out := &SweepEvidence{ID: id, Version: n, Status: "invalid", Issues: []string{}, Runs: []branch.SweepRow{}}
 	for _, key := range base.SampleKeys {
@@ -116,12 +128,15 @@ func checkSweep(d *branch.Dispatcher, runs, workspace, pin string, base *observa
 			out.Expected = append(out.Expected, key)
 		}
 	}
-	s, e := d.Sweep(id)
+	s := src.plan
+	if s == nil {
+		s, e = d.Sweep(id)
+	}
 	if e != nil {
 		out.issue(id, "掃描基準、槓桿、鍵集合或摘要無效")
 		// Keep invalid even if the damaged plan still decodes. Only use it to
 		// identify the offending keys against the sample and the pinned summary.
-		raw, err := sweepFile(workspace, id, "sweep.json")
+		raw, err := src.file(workspace, "sweeps/"+id+"/sweep.json")
 		s = new(branch.Sweep)
 		if err != nil || json.Unmarshal(raw, s) != nil {
 			return out, nil
@@ -132,7 +147,10 @@ func checkSweep(d *branch.Dispatcher, runs, workspace, pin string, base *observa
 		out.issue(id, "掃描祖先或槓桿不符")
 	}
 	out.keys(s.Expected)
-	m, e := readSummary(workspace, id, n)
+	m := src.summary
+	if m == nil {
+		m, e = src.readSummary(workspace, id, n)
+	}
 	if e != nil {
 		out.issue(pin, "掃描摘要無效")
 		if m == nil {
@@ -178,7 +196,7 @@ func checkSweep(d *branch.Dispatcher, runs, workspace, pin string, base *observa
 				out.issue(prior+"、"+key, "重複運行 "+row.Run)
 			}
 			seen[row.Run] = key
-			r, e := readRun(runs, row.Run, "")
+			r, e := src.readRun(runs, row.Run, "")
 			if e != nil || r.RunSHA256 != row.RunSHA256 || !reflect.DeepEqual(r.Eligibility, row.Eligibility) || r.RunStatus != row.Status || !child(base, r) || r.Run == base.Run || len(incompatible(base, base, r)) > 0 {
 				out.issue(key, "運行封存、資格或可比性不符")
 				continue

@@ -108,6 +108,12 @@ func TestPinnedSweep(t *testing.T) {
 			check(t, os.WriteFile(path, jsonBytes(t, s), 0600))
 			defer func() { check(t, os.WriteFile(path, orig, 0600)) }()
 			table := f.table(q)
+			if name == "duplicateRun" {
+				want := m.Rows[0].Key + "、" + m.Rows[1].Key + " 重複運行 " + m.Rows[1].Run
+				if !slices.Contains(table.Sweep.Issues, want) {
+					t.Errorf("missing %q, got %v", want, table.Sweep.Issues)
+				}
+			}
 			if name == "wrongRestore" && !strings.Contains(strings.Join(table.Sweep.Issues, " "), "實際 restore 增量不符") {
 				t.Fatal(table.Sweep.Issues)
 			}

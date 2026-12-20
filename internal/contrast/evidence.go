@@ -19,6 +19,17 @@ import (
 
 var identifier = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
+type reader struct {
+	// Non-nil only after preflight. Reuse the verified versions during replay.
+	plan    *branch.Sweep
+	summary *branch.Summary
+	hashes  map[string]string
+	file    func(root, name string) ([]byte, error)
+	open    func(dir string) (*baseline.VerifiedRun, error)
+}
+
+func newReader() reader { return reader{file: readFile, open: baseline.OpenVerified} }
+
 type observation struct {
 	Row
 	leversHash string
@@ -166,16 +177,19 @@ func (r *observation) command(m baseline.Manifest, l branch.Levers) error {
 	return fmt.Errorf("缺少估計步驟")
 }
 
-func readRun(runs, id, focus string) (*observation, error) {
+func (src reader) readRun(runs, id, focus string) (*observation, error) {
 	if !identifier.MatchString(id) {
 		return nil, fmt.Errorf("無效運行 id %q", id)
 	}
 	dir := filepath.Join(runs, id)
-	v, err := baseline.OpenVerified(dir)
+	v, err := src.open(dir)
 	if err != nil {
 		return nil, fmt.Errorf("運行 %s 封存核驗失敗: %w", id, err)
 	}
 	defer v.Close()
+	if src.hashes != nil && src.hashes[id] != v.RunSHA256() {
+		return nil, fmt.Errorf("運行 %s 的 run_sha256 在預檢後改變", id)
+	}
 	m := v.Manifest
 	r := &observation{paths: lineage.Open(dir), ratios: map[string]Ratio{}}
 	r.Derivation = v.Record.Derivation

@@ -238,6 +238,9 @@ func compare(base, ref, r *observation, trace string, sweep *SweepEvidence) Row 
 }
 
 func Generate(runs, workspace string, q Request) (*Table, error) {
+	return newReader().generate(runs, workspace, q)
+}
+func (src reader) generate(runs, workspace string, q Request) (*Table, error) {
 	if len(q.Against) == 0 || q.Base == "" {
 		return nil, fmt.Errorf("需要共同祖先和對照運行")
 	}
@@ -255,7 +258,7 @@ func Generate(runs, workspace string, q Request) (*Table, error) {
 		if byID[id] != nil {
 			continue
 		}
-		r, e := readRun(runs, id, q.Focus)
+		r, e := src.readRun(runs, id, q.Focus)
 		if e != nil {
 			return nil, e
 		}
@@ -273,7 +276,7 @@ func Generate(runs, workspace string, q Request) (*Table, error) {
 	}
 	t := &Table{Schema: "ariadne.contrast/v1", Request: q, Notice: "差值只描述估計對清洗口徑的敏感度，不是用戶行為的因果效應。"}
 	if q.Sweep != "" {
-		t.Sweep, e = checkSweep(d, runs, workspace, q.Sweep, base)
+		t.Sweep, e = src.checkSweep(d, runs, workspace, q.Sweep, base)
 		if e != nil {
 			return nil, e
 		}

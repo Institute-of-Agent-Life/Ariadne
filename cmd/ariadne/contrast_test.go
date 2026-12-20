@@ -57,6 +57,33 @@ func TestContrastAndBoundsCLI(t *testing.T) {
 		return call(code, "contrast", "-verify", path)
 	}
 	verify(0, result)
+	pretty, e := json.MarshalIndent(obj, "", "  ")
+	if e != nil {
+		t.Fatal(e)
+	}
+	verify(0, string(pretty))
+	for _, tc := range []struct{ field, key, value string }{
+		{"$.rows[0].n", "n", "999"},
+		{"$.rows[0].run_sha256", "run_sha256", `"bad"`},
+		{"$.request", "request", "{}"},
+		{"$.request.base", "base", `"other"`},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			token := `"` + tc.key + `":`
+			duplicate := strings.Replace(result, token, token+tc.value+","+token, 1)
+			if duplicate == result {
+				t.Fatal("key not found")
+			}
+			if e := os.WriteFile(path, []byte(duplicate), 0600); e != nil {
+				t.Fatal(e)
+			}
+			var log bytes.Buffer
+			code := run([]string{"contrast", "-verify", path}, &log, &log)
+			if code != 1 || !strings.Contains(log.String(), tc.field) {
+				t.Fatalf("duplicate %s exit=%d %s", tc.field, code, log.String())
+			}
+		})
+	}
 	for _, k := range []string{"estimate", "run_sha256"} {
 		row := obj["rows"].([]any)[0].(map[string]any)
 		old := row[k]

@@ -307,7 +307,7 @@ func TestIncomparable(t *testing.T) {
 func TestComparisonGuards(t *testing.T) {
 	f := setup(t)
 	base := f.base("t01", "base")
-	r, e := readRun(f.runs, base, "")
+	r, e := newReader().readRun(f.runs, base, "")
 	check(t, e)
 	for name, edit := range map[string]func(*observation){
 		"模型不同":    func(x *observation) { x.Model += " extra" },

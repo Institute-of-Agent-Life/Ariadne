@@ -4,21 +4,77 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"reflect"
 	"slices"
 )
 
+// Read tokens before decoding bindings: encoding/json otherwise merges
+// duplicate object members. Decode names first so escaped spellings match.
+func uniqueValue(d *json.Decoder, path string) (any, error) {
+	tok, err := d.Token()
+	if err != nil {
+		return nil, err
+	}
+	switch tok {
+	case json.Delim('{'):
+		obj := map[string]any{}
+		for d.More() {
+			k, err := d.Token()
+			if err != nil {
+				return nil, err
+			}
+			key := k.(string)
+			field := path + "." + key
+			if _, exists := obj[key]; exists {
+				return nil, fmt.Errorf("%s 重複欄位", field)
+			}
+			obj[key], err = uniqueValue(d, field)
+			if err != nil {
+				return nil, err
+			}
+		}
+		_, err = d.Token()
+		return obj, err
+	case json.Delim('['):
+		arr := []any{}
+		for d.More() {
+			v, err := uniqueValue(d, fmt.Sprintf("%s[%d]", path, len(arr)))
+			if err != nil {
+				return nil, err
+			}
+			arr = append(arr, v)
+		}
+		_, err = d.Token()
+		return arr, err
+	}
+	return tok, nil
+}
+
 // Verify compares the complete JSON, including omitted, extra and mistyped fields.
 // Evidence roots come from the caller, never from the table.
 func Verify(runs, workspace string, raw []byte) ([]string, error) {
-	var header struct {
-		Request Request `json:"request"`
+	return newReader().verify(runs, workspace, raw)
+}
+func (src reader) verify(runs, workspace string, raw []byte) ([]string, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	a, err := uniqueValue(dec, "$")
+	if err != nil {
+		return nil, err
 	}
+	if _, err = dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("對照表含多餘內容")
+	}
+	var header bindings
 	if err := json.Unmarshal(raw, &header); err != nil {
 		return nil, err
 	}
-	table, e := Generate(runs, workspace, header.Request)
+	if differences := src.preflight(runs, workspace, header); len(differences) > 0 {
+		return differences, nil
+	}
+	table, e := src.generate(runs, workspace, header.Request)
 	if e != nil {
 		return []string{"evidence: " + e.Error()}, nil
 	}
@@ -26,16 +82,11 @@ func Verify(runs, workspace string, raw []byte) ([]string, error) {
 	if e != nil {
 		return nil, e
 	}
-	var a, b any
-	for _, x := range []struct {
-		data []byte
-		dest *any
-	}{{raw, &a}, {encoded, &b}} {
-		d := json.NewDecoder(bytes.NewReader(x.data))
-		d.UseNumber()
-		if e = d.Decode(x.dest); e != nil {
-			return nil, e
-		}
+	var b any
+	d := json.NewDecoder(bytes.NewReader(encoded))
+	d.UseNumber()
+	if e = d.Decode(&b); e != nil {
+		return nil, e
 	}
 	diff := []string{}
 	compareJSON("$", a, b, &diff)
