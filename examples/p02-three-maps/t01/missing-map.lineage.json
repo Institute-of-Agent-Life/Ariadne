@@ -1,0 +1,203 @@
+{
+  "schema": "ariadne.lineage/v1",
+  "synthetic": true,
+  "study": {
+    "id": "t01",
+    "question": "AI 介入反馈占比与次月留存的关系（T01 合成样例）"
+  },
+  "branch": {
+    "id": "missing-map",
+    "parent": "base",
+    "label": "F 缺少原始记录映射",
+    "purpose": "保留成员清单，省略原始评论层的映射"
+  },
+  "coefficient": {
+    "term": "x",
+    "label": "介入反馈占比 → 次月留存"
+  },
+  "rules": {
+    "text": {
+      "label": "同月同文只计一次",
+      "dedupe": "在产品月内按完全相同的文本分组，保留每组首次出现的一条",
+      "weights": "保留的每条记 1",
+      "missing": "无标签缺失；缺标签的记录不进入分子分母",
+      "threshold": "无样本门槛",
+      "restore": "改用逐条计数即恢复被合并的记录"
+    }
+  },
+  "levels": {
+    "sample": {
+      "file": "outputs/out/sample.csv",
+      "key": "unit"
+    },
+    "unit": {
+      "file": "outputs/out/product_month.csv",
+      "key": "unit",
+      "columns": {
+        "product": "product",
+        "time": "month",
+        "value": "x",
+        "numerator": "numerator",
+        "denominator": "denominator",
+        "status": "status",
+        "in_sample": "in_sample"
+      }
+    },
+    "membership": {
+      "file": "outputs/out/membership.csv",
+      "key": "comment_id",
+      "unit": "unit",
+      "columns": {
+        "kept": "kept",
+        "reason_code": "reason_code",
+        "reason": "reason",
+        "weight": "weight",
+        "in_numerator": "in_numerator",
+        "group": "group",
+        "representative": "representative",
+        "rule": "rule",
+        "rule_version": "rule_version",
+        "label_version": "label_version"
+      }
+    }
+  },
+  "theory": {
+    "nodes": [
+      {
+        "id": "x",
+        "label": "介入反馈占比",
+        "kind": "construct"
+      },
+      {
+        "id": "y",
+        "label": "次月留存率",
+        "kind": "construct"
+      },
+      {
+        "id": "a",
+        "label": "自主感",
+        "kind": "control"
+      }
+    ],
+    "edges": [
+      {
+        "id": "e-x-y",
+        "from": "x",
+        "to": "y",
+        "kind": "effect",
+        "term": "x"
+      },
+      {
+        "id": "e-a-y",
+        "from": "a",
+        "to": "y",
+        "kind": "control",
+        "term": "a"
+      }
+    ]
+  },
+  "flow": {
+    "nodes": [
+      {
+        "id": "f-raw",
+        "kind": "source",
+        "label": "原始评论",
+        "level": "record"
+      },
+      {
+        "id": "f-clean",
+        "kind": "cleaning",
+        "label": "同月同文只计一次",
+        "level": "membership"
+      },
+      {
+        "id": "f-agg",
+        "kind": "aggregate",
+        "label": "产品月介入反馈占比",
+        "level": "unit"
+      },
+      {
+        "id": "f-cov",
+        "kind": "input",
+        "label": "产品月留存与自主感",
+        "file": "evidence/files/data/units.csv",
+        "key": "unit"
+      },
+      {
+        "id": "f-sample",
+        "kind": "sample",
+        "label": "入样产品月",
+        "level": "sample"
+      },
+      {
+        "id": "f-est",
+        "kind": "estimate",
+        "label": "y ~ x + a",
+        "terms": [
+          "(Intercept)",
+          "x",
+          "a"
+        ]
+      }
+    ],
+    "edges": [
+      {
+        "id": "fe-1",
+        "from": "f-raw",
+        "to": "f-clean"
+      },
+      {
+        "id": "fe-2",
+        "from": "f-clean",
+        "to": "f-agg"
+      },
+      {
+        "id": "fe-3",
+        "from": "f-agg",
+        "to": "f-sample"
+      },
+      {
+        "id": "fe-4",
+        "from": "f-cov",
+        "to": "f-sample"
+      },
+      {
+        "id": "fe-5",
+        "from": "f-sample",
+        "to": "f-est"
+      }
+    ]
+  },
+  "binds": [
+    {
+      "theory": "x",
+      "flow": "f-agg",
+      "relation": "measured_by"
+    },
+    {
+      "theory": "y",
+      "flow": "f-cov",
+      "relation": "measured_by"
+    },
+    {
+      "theory": "a",
+      "flow": "f-cov",
+      "relation": "measured_by"
+    },
+    {
+      "theory": "x",
+      "flow": "f-clean",
+      "relation": "cleaned_by"
+    },
+    {
+      "theory": "e-x-y",
+      "flow": "f-est",
+      "relation": "estimated_by"
+    },
+    {
+      "theory": "e-a-y",
+      "flow": "f-est",
+      "relation": "estimated_by"
+    }
+  ]
+}

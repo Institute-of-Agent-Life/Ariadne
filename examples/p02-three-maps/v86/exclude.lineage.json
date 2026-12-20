@@ -1,0 +1,214 @@
+{
+  "schema": "ariadne.lineage/v1",
+  "synthetic": true,
+  "study": {
+    "id": "v86",
+    "question": "被迫补救评论占比与次月留存的关系（V86 合成样例）"
+  },
+  "branch": {
+    "id": "exclude",
+    "parent": "merge",
+    "label": "暂时排除两条同文评论",
+    "purpose": "排除整个同文组，核对被迫补救占比 1/6"
+  },
+  "coefficient": {
+    "term": "x",
+    "label": "被迫补救评论占比 → 次月留存"
+  },
+  "rules": {
+    "exclude": {
+      "label": "排除全部重复文本",
+      "dedupe": "产品月内完全相同的文本出现多次时整组排除",
+      "weights": "保留的每条记 1",
+      "missing": "无标签缺失；缺标签的记录不进入分子分母",
+      "threshold": "无样本门槛",
+      "restore": "改用逐条计数即恢复整组记录"
+    }
+  },
+  "levels": {
+    "sample": {
+      "file": "outputs/out/sample.csv",
+      "key": "unit"
+    },
+    "unit": {
+      "file": "outputs/out/product_month.csv",
+      "key": "unit",
+      "columns": {
+        "product": "product",
+        "time": "month",
+        "value": "x",
+        "numerator": "numerator",
+        "denominator": "denominator",
+        "status": "status",
+        "in_sample": "in_sample"
+      }
+    },
+    "membership": {
+      "file": "outputs/out/membership.csv",
+      "key": "comment_id",
+      "unit": "unit",
+      "columns": {
+        "kept": "kept",
+        "reason_code": "reason_code",
+        "reason": "reason",
+        "weight": "weight",
+        "in_numerator": "in_numerator",
+        "group": "group",
+        "representative": "representative",
+        "rule": "rule",
+        "rule_version": "rule_version",
+        "label_version": "label_version"
+      }
+    },
+    "record": {
+      "file": "evidence/files/data/comments.csv",
+      "key": "comment_id",
+      "unit": "unit",
+      "columns": {
+        "text": "text",
+        "account": "account",
+        "order": "seq",
+        "source": "source_batch"
+      }
+    }
+  },
+  "theory": {
+    "nodes": [
+      {
+        "id": "x",
+        "label": "被迫补救评论占比",
+        "kind": "construct"
+      },
+      {
+        "id": "y",
+        "label": "次月留存率",
+        "kind": "construct"
+      },
+      {
+        "id": "a",
+        "label": "自主感",
+        "kind": "control"
+      }
+    ],
+    "edges": [
+      {
+        "id": "e-x-y",
+        "from": "x",
+        "to": "y",
+        "kind": "effect",
+        "term": "x"
+      },
+      {
+        "id": "e-a-y",
+        "from": "a",
+        "to": "y",
+        "kind": "control",
+        "term": "a"
+      }
+    ]
+  },
+  "flow": {
+    "nodes": [
+      {
+        "id": "f-raw",
+        "kind": "source",
+        "label": "原始评论",
+        "level": "record"
+      },
+      {
+        "id": "f-clean",
+        "kind": "cleaning",
+        "label": "排除全部重复文本",
+        "level": "membership"
+      },
+      {
+        "id": "f-agg",
+        "kind": "aggregate",
+        "label": "产品月被迫补救评论占比",
+        "level": "unit"
+      },
+      {
+        "id": "f-cov",
+        "kind": "input",
+        "label": "产品月留存与自主感",
+        "file": "evidence/files/data/units.csv",
+        "key": "unit"
+      },
+      {
+        "id": "f-sample",
+        "kind": "sample",
+        "label": "入样产品月",
+        "level": "sample"
+      },
+      {
+        "id": "f-est",
+        "kind": "estimate",
+        "label": "y ~ x + a",
+        "terms": [
+          "(Intercept)",
+          "x",
+          "a"
+        ]
+      }
+    ],
+    "edges": [
+      {
+        "id": "fe-1",
+        "from": "f-raw",
+        "to": "f-clean"
+      },
+      {
+        "id": "fe-2",
+        "from": "f-clean",
+        "to": "f-agg"
+      },
+      {
+        "id": "fe-3",
+        "from": "f-agg",
+        "to": "f-sample"
+      },
+      {
+        "id": "fe-4",
+        "from": "f-cov",
+        "to": "f-sample"
+      },
+      {
+        "id": "fe-5",
+        "from": "f-sample",
+        "to": "f-est"
+      }
+    ]
+  },
+  "binds": [
+    {
+      "theory": "x",
+      "flow": "f-agg",
+      "relation": "measured_by"
+    },
+    {
+      "theory": "y",
+      "flow": "f-cov",
+      "relation": "measured_by"
+    },
+    {
+      "theory": "a",
+      "flow": "f-cov",
+      "relation": "measured_by"
+    },
+    {
+      "theory": "x",
+      "flow": "f-clean",
+      "relation": "cleaned_by"
+    },
+    {
+      "theory": "e-x-y",
+      "flow": "f-est",
+      "relation": "estimated_by"
+    },
+    {
+      "theory": "e-a-y",
+      "flow": "f-est",
+      "relation": "estimated_by"
+    }
+  ]
+}
