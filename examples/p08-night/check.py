@@ -1,4 +1,5 @@
 """Independent synthetic P08 oracle. Inputs are scripts and study data only."""
+from collections import namedtuple
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -10,6 +11,7 @@ import sys
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT))
+import premises
 from compare import compare
 from study import Data, declarations, canonical, rebuild, flags_of, read, require
 from timeline import check_state, zone, clock_minutes, utc, iso, tracks, calendar, replay, pending
@@ -25,11 +27,12 @@ def integer(v,key):
 
 
 def code(u):
+    require(isinstance(u,dict) and set(u)=={"kind","run","run_sha256","selection"},"unit fields")
     run = u["run"]
     require(u["kind"]=="run" and run in ("$base","$other") and u["run_sha256"]==run+"_sha","run binding")
     sel = u["selection"]
     if sel is not None:
-        require(run=="$base" and sel["id"] in ("$s1","$s2") and sel["sha256"]==sel["id"]+"_sha","selection")
+        require(isinstance(sel,dict) and set(sel)=={"id","sha256"} and run=="$base" and sel["id"] in ("$s1","$s2") and sel["sha256"]==sel["id"]+"_sha","selection")
         return sel["id"][-1]
     return "b" if run=="$base" else "x"
 
@@ -92,6 +95,7 @@ def validate_fake(name,r):
             require(args["scope"]=="batch" and args["dedupe"]=="all" and args["as"]=="proposal",label+" proposal")
         else:
             require(tool=="report" and index==len(turns)-1,label+" report")
+            require(type(args.get("claims")) is list and type(args.get("speculation")) is list,label+" claims/speculation list")
             for claim in args["claims"]:
                 require(isinstance(claim,dict) and claim.get("check") in {c["id"] for c in r["checks"]},label+" check")
                 code(claim["unit"])
@@ -123,6 +127,7 @@ def validate(name,p,models=None):
     require(clock_minutes(hours["start"])<clock_minutes(hours["end"]),name+" working_hours")
     if p["calendar"] is not None:
         require(p["calendar"]==get("calendar")["grant"]["grant_id"] and name=="calendar",name+" calendar grant")
+    require(type(p["discussion_slots"]) is list,name+" discussion_slots list")
     for slot in p["discussion_slots"]:
         require(utc(slot["start"])<utc(slot["end"]),name+" discussion_slots")
     deadlines = set()
@@ -143,13 +148,15 @@ def validate(name,p,models=None):
         require(isinstance(row["goal"],str) and row["goal"].strip(),key+" goal")
         require(row["deliver_by"] is None or row["deliver_by"] in deadlines,key+" deliver_by")
         require(all(type(row[k]) is bool for k in ("must","deferrable","reserve","think_now")),key+" boolean")
+        forbidden = row["forbidden"]
+        require(type(forbidden) is list and all(x in ("describe_run","describe_unit","contrast","note","report",
+                "preview","propose","request_run") for x in forbidden),key+" forbidden tools")
         deps = row["depends_on"]
+        require(type(deps) is list and all(type(d) is str for d in deps),key+" depends_on list")
         require(len(set(deps))==len(deps) and set(deps)<=ids-{row["id"]},key+" dependency")
         require(row["on_dependency_failure"] in ("block","continue"),key+" on_dependency_failure")
         require(row["budget"]["max_minutes"]>0 and row["exit"],key+" exit/budget")
-        for e in row["exit"]:
-            require(e["kind"] in ("verified_claims","tool_calls","micros","minutes") and
-                    integer(e.get("count" if e["kind"]=="verified_claims" else "max"),key+" exit")>0,key+" exit")
+        exit_limits(row,key)
         units = [code(u) for u in row["scope"]["units"]]
         require(units and len(units)==len(set(units)),key+" scope")
         prec = row["precision"]
@@ -158,6 +165,8 @@ def validate(name,p,models=None):
         def numeric(field,run,interval=False):
             require(type(field["keys"]) is list and isinstance(number(models[run],field),list if interval else Decimal),
                     key+" model field "+str(field))
+        require(all(isinstance(c,dict) and isinstance(c.get("id"),str) and c["id"].strip()
+                    and c["id"]!="precision" for c in row["checks"]),key+" checks.id nonempty")
         require(len({c["id"] for c in row["checks"]})==len(row["checks"]),key+" checks")
         for c in row["checks"]:
             b = c["baseline"]
@@ -200,17 +209,32 @@ def evaluate(c,data,models):
     return {"<":operator.lt,">":operator.gt,"<=":operator.le,">=":operator.ge}[op](a,b)
 
 
+def exit_limits(row,label):
+    limits = []
+    require(type(row["exit"]) is list and row["exit"],label+" exit list")
+    for e in row["exit"]:
+        require(isinstance(e,dict) and e.get("kind") in ("verified_claims","tool_calls","micros","minutes"),
+                label+" exit.kind")
+        field = "count" if e["kind"]=="verified_claims" else "max"
+        require(set(e)=={"kind",field} and integer(e[field],label+" exit."+field)>0,
+                label+" exit."+e["kind"]+" requires only "+field)
+        limits.append((e["kind"],e[field]))
+    return limits
+
+
 def reached(row,calls,claims,cost,minutes):
     used = dict(tool_calls=calls,verified_claims=claims,micros=cost,minutes=minutes)
     return (cost>=row["budget"]["max_micros"] or minutes>=row["budget"]["max_minutes"]
-            or any(used[e["kind"]]>=e.get("count",e.get("max")) for e in row["exit"]))
+            or any(used[k]>=limit for k,limit in exit_limits(row,row["id"])))
 
 
-def classify(name,p,r,control,models,volumes,schedule,prior):
+def classify(name,p,r,control,models,volumes,times,prior):
     k = r["id"]
-    scheduled = schedule["start"].get(k)
+    scheduled = times["start"].get(k)
     start = (utc(p["window"]["start"])+timedelta(minutes=scheduled) if scheduled is not None
              else utc(p["window"]["end"]))
+    if scheduled is None:
+        control = {}
     if "start" in control:
         require(utc(control["start"])==start,f"results.{name}.{k}.start")
     script = get("model/"+name+"/"+r["id"])
@@ -225,9 +249,9 @@ def classify(name,p,r,control,models,volumes,schedule,prior):
     missing = set(control.get("without_response",[]))
     require(missing<=responses.keys(),label+" without_response")
     now = start
-    finish = utc(p["window"]["start"])+timedelta(minutes=schedule["finish"].get(k,0))
+    finish = utc(p["window"]["start"])+timedelta(minutes=times["finish"].get(k,0))
     for dep in r["depends_on"]:
-        require(dep not in schedule["finish"] or scheduled is None or schedule["finish"][dep]<=scheduled,
+        require(dep not in times["finish"] or scheduled is None or times["finish"][dep]<=scheduled,
                 label+" dependency "+dep)
     calls = failed = pending = 0
     report = status = None
@@ -238,13 +262,12 @@ def classify(name,p,r,control,models,volumes,schedule,prior):
     elif r["on_dependency_failure"]=="block" and any(v not in ("evidence","no_hit","insufficient") for v in dependencies):
         attempted,status,reasons = False,"blocked",["dependency_failed"]
     elif not attempted:
-        status,reasons = "not_started",[schedule["deferred"][k]]
+        status,reasons = "not_started",[times["deferred"][k]]
     elif "volume_uuid" in control:
         stop = utc(control["until"])
-        require(start<=stop,"volume interval")
-        intervals = [[iso(a),iso(b)] for v,a,b in volumes if v==control["volume_uuid"] and start<b and a<stop]
-        if intervals:
-            status,reasons = "offline",["volume_offline"]
+        intervals = [[iso(a),iso(b)] for v,a,b in volumes if v==control["volume_uuid"] and start<stop and a<=stop<=b]
+        require(intervals,label+".until must be in the offline interval after start")
+        status,reasons = "offline",["volume_offline"]
     def done():
         return reached(r,calls,len(hits),calls-failed,(now-start).total_seconds()/60)
 
@@ -425,7 +448,7 @@ def isolation(p):
             and {code(u) for u in o["object"]["units"]}=={"b","x"}
             and all(o["limits"][k]>=v for k,v in row["budget"].items()),"ordinary grant scope/limits")
     require(g["policy_level"] in ("summary","excerpt","full"),"grant policy_level")
-    result = dict(actions=sorted(actions_for(row)),pending=0,failed_conditions={})
+    result = dict(actions=sorted(actions_for(row)),pending=0,failed_conditions={},other_side={})
     targets = dict(ordinary_to_night="night",night_to_day="night",ordinary_outside="night",
                    request_run="action",expired="window",wrong_batch="version",out_of_scope="unit",egress="egress",
                    in_scope=None,broad_control=None)
@@ -434,7 +457,7 @@ def isolation(p):
         label = "isolation."+key
         broad = key in ("ordinary_to_night","ordinary_outside","broad_control")
         require(t["grant"]==("ordinary" if broad else "night"),label+" grant")
-        require(t["action"]==("run_derived" if key=="request_run" else "read_summary" if broad else "model_call"),
+        require(t["action"]==("run_derived" if key=="request_run" else "read_summary" if broad or key=="night_to_day" else "model_call"),
                 label+" action")
         require(t["night"] is None or isinstance(t["night"],dict),label+" night")
         if key=="wrong_batch":
@@ -446,14 +469,19 @@ def isolation(p):
         failed = failures(p,g,t)
         require(failed==([targets[key]] if targets[key] else []),label+" failed conditions "+str(failed))
         result["failed_conditions"][key]=failed
+        opposite = "night" if broad else "ordinary"
+        result["other_side"][key] = failures(p,g,dict(t,grant=opposite))
         result[key] = "night_forbidden" if failed else "allowed"
         if t["action"]=="run_derived" and not failed:
             result["pending"]+=1
     return result
 
 
-def schedule(p):
-    """Reverse DAG pass, then list scheduling in relative minutes."""
+PriorityGraph = namedtuple("PriorityGraph","rank origin end rows parents children duration price latest eff protected")
+
+
+def priorities(p):
+    """Reverse DAG pass. No dispatch times or cost reservations."""
     origin = utc(p["window"]["start"])
     minute = timedelta(minutes=1)
     end = (utc(p["window"]["end"])-origin)//minute
@@ -471,7 +499,7 @@ def schedule(p):
     while len(latest)<len(rows):
         ready = [k for k in rows if k not in latest and set(children[k])<=latest.keys()]
         if not ready:
-            return dict(rejected=True)
+            return None
         for k in ready:
             r = rows[k]
             d = deadline.get(r["deliver_by"])
@@ -488,6 +516,17 @@ def schedule(p):
 
     def rank(k):
         return (latest[k]["hard"], *(-v for v in eff[k][1:]),latest[k]["all"],k)
+
+    return PriorityGraph(rank,origin,end,rows,parents,children,duration,price,latest,eff,protected)
+
+
+def schedule(p):
+    """Forecast with full duration and cost for each scheduled item."""
+    graph = priorities(p)
+    if graph is None:
+        return dict(rejected=True)
+    rank,origin,end,rows,parents,children,duration,price,latest,eff,protected = graph
+    minute,infinity = timedelta(minutes=1),math.inf
 
     def reason(k,ready):
         other = [x for x in ready if x!=k]
@@ -558,6 +597,63 @@ def schedule(p):
             v["hard"] = None
     return dict(order=order,latest=latest,start=start,finish=finish,reason=reasons,stops=stops,
                 reserved=sorted(protected),deferred=deferred,spent=spent,dependents=children)
+
+
+def dispatch(name,p,controls,models,volumes):
+    """Settle actual replies before reserving the next item. Never consume a forecast."""
+    graph = priorities(p)
+    require(graph is not None,name+" dispatch dependency cycle")
+    rows,parents,price = graph.rows,graph.parents,graph.price
+    cap,slots = p["budget"]["max_micros"],p["concurrency"]["max"]
+    start,finish,skipped,results = {},{},{},{}
+    times = dict(start=start,finish=finish,deferred=skipped)
+    done,flying = [],[]
+    now = committed = spent = 0
+
+    def ready(k):
+        return (parents[k]<=set(done) and (rows[k]["on_dependency_failure"]=="continue" or
+                all(results[d]["status"] in ("evidence","no_hit","insufficient") for d in parents[k])))
+
+    while True:
+        for k in flying[:]:
+            if finish[k] is not None and finish[k]<=now:
+                flying.remove(k)
+                done.append(k)
+                committed -= price[k]
+                spent += results[k]["cost"]["settled"]
+        choices = [k for k in rows if k not in start and ready(k) and committed+spent+price[k]<=cap]
+        if now<graph.end and len(flying)<slots and choices:
+            k = min(choices,key=graph.rank)
+            flying.append(k)
+            start[k],finish[k] = now,now+graph.duration[k]
+            committed += price[k]
+            outcome = results[k] = classify(name,p,rows[k],controls.get(k,{}),models,volumes,times,results)
+            if outcome["status"] in ("offline","running"):
+                finish[k] = None
+            continue
+        times_left = [finish[k] for k in flying if finish[k] is not None]
+        if not times_left:
+            break
+        now = min(times_left)
+
+    # Fill in skipped nodes in topological order, including children of skipped nodes.
+    while len(results)<len(rows):
+        for k in rows:
+            if k in results or not parents[k]<=results.keys():
+                continue
+            skipped[k] = ("blocked" if not ready(k) else "window_end" if now>=graph.end or len(flying)>=slots
+                          else "budget_exhausted")
+            results[k] = classify(name,p,rows[k],{},models,volumes,times,results)
+    for k,r in results.items():
+        terminal = r["status"] in ("evidence","insufficient","failed","no_hit")
+        require(r["dispatched"]==(k in start) and terminal==(k in done) and
+                r["cost"]["settled"]+r["cost"]["unknown"]<=price[k] and
+                (k not in skipped or not r["calls"]),f"dispatch.{name}.{k} status/cost")
+    require(spent==sum(results[k]["cost"]["settled"] for k in done)
+            and committed==sum(price[k] for k in flying) and spent+committed<=cap,
+            f"dispatch.{name} committed/spent reconciliation")
+    return dict(order=list(start),start=start,finish=finish,completed=done,in_flight=flying,
+                not_dispatched=skipped,committed=committed,spent=spent),results
 
 
 def conflict(plans):
@@ -681,6 +777,10 @@ def sources():
 
 def compute(models=None,paths=None,changed=None):
     paths = sources() if paths is None else paths
+    plans = {f.stem:read(f) for f in paths if f.parent==ROOT/"plans"}
+    def key(f):
+        return f.relative_to(ROOT).as_posix()[:-5]
+    premises.verify(get,plans,{key(f) for f in paths},None if changed is None else {key(f) for f in changed})
     for path in paths:
         if changed is None or path in changed:
             strict(read(path),path.name)
@@ -689,7 +789,6 @@ def compute(models=None,paths=None,changed=None):
             executor["tool"]["path"]=="fake" and executor["model"]["vendor"]=="synthetic"
             and executor["destinations"]==["scope"] and executor["workdir"]==".","executor synthetic channel")
     models = models if models is not None else reports()
-    plans = {f.stem:read(f) for f in paths if f.parent==ROOT/"plans"}
     scripts = {f for f in paths if f.parent.parent==ROOT/"model"}
     require(all(f.parent.name in plans for f in scripts),"model without plan")
     for name,p in plans.items():
@@ -697,19 +796,9 @@ def compute(models=None,paths=None,changed=None):
         require(ids=={f.stem for f in scripts if f.parent.name==name},"schedule."+name+" item/script identity")
         validate(name,p,models)
         require(bool(schedule(p).get("rejected"))==(name=="cycle"),"schedule."+name+" dependency cycle")
-    priority = plans["priority"]
-    items = {r["id"]:r for r in priority["items"]}
-    paper,pre,meeting = (items[k] for k in ("paper","pre","meeting"))
-    due = {d["id"]:d for d in priority["deadlines"]}
-    require(priority["concurrency"]["max"]==1 and paper["must"] and "pre" in paper["depends_on"]
-            and paper["deliver_by"] in due and meeting["deliver_by"] in due
-            and due[paper["deliver_by"]]["kind"]=="submission" and due[meeting["deliver_by"]]["kind"]=="meeting"
-            and not pre["depends_on"] and not meeting["depends_on"] and not pre["must"]
-            and due[paper["deliver_by"]]["hard"] and not due[meeting["deliver_by"]]["hard"]
-            and all(meeting[k]>pre[k] for k in ("shake_core","value")),"schedule.priority must/dependency/scores")
     schedules = {key:schedule(plans[key]) for key in ("priority","abcd","cycle","reserve")}
     trace,interruptions,volumes = tracks(ROOT)
-    results = {}
+    results,actual = {},{}
     for f in (v for v in paths if v.parent==ROOT/"drivers"):
         name = f.stem
         require(read(f)["synthetic"] is True,"drivers."+name+".synthetic")
@@ -721,13 +810,12 @@ def compute(models=None,paths=None,changed=None):
         require(not grid.get("rejected"),"schedule."+name)
         rows = {r["id"]:r for r in p["items"]}
         require(control.keys()<=rows.keys(),"drivers."+name+".actions")
-        outcomes = results[name] = {}
-        for k in grid["order"]+sorted(rows.keys()-grid["start"].keys()):
-            outcomes[k] = classify(name,p,rows[k],control.get(k,{}),models,volumes,grid,outcomes)
+        actual[name],results[name] = dispatch(name,p,control,models,volumes)
+    premises.outcomes(results)
     choice = conflict(plans)
     require(choice["proposal"] in [v for r in results["t09"].values() for v in r["prepared"]],"conflict proposal")
     study = {k:dict(n=v["n"],estimate=v["inference"]["estimate"],se=v["inference"]["se"]) for k,v in models.items()}
-    return dict(study=study,results=results,conflict=choice,notifications=notifications(plans,results,choice),schedule=schedules,isolation=isolation(plans["t09"]),
+    return dict(study=study,results=results,dispatch=actual,conflict=choice,notifications=notifications(plans,results,choice),schedule=schedules,isolation=isolation(plans["t09"]),
                 carry=carry(plans,results),morning=morning(results),tracks=trace,interruptions=interruptions,
                 replay=replay(get("replay"),ROOT/"study"),pending=pending(get("pending")),calendar=calendar(ROOT,plans["calendar"],schedule(plans["calendar"])))
 

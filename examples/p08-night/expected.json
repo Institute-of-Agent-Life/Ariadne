@@ -1433,6 +1433,153 @@
       "spent": 40
     }
   },
+  "dispatch": {
+    "t09": {
+      "order": [
+        "i1",
+        "i2",
+        "i3"
+      ],
+      "start": {
+        "i1": 0,
+        "i2": 10,
+        "i3": 20
+      },
+      "finish": {
+        "i1": 10,
+        "i2": 20,
+        "i3": null
+      },
+      "completed": [
+        "i1",
+        "i2"
+      ],
+      "in_flight": [
+        "i3"
+      ],
+      "not_dispatched": {},
+      "committed": 10,
+      "spent": 6
+    },
+    "v284": {
+      "order": [
+        "hit",
+        "clear",
+        "partial",
+        "fail"
+      ],
+      "start": {
+        "hit": 0,
+        "clear": 5,
+        "partial": 10,
+        "fail": 15
+      },
+      "finish": {
+        "hit": 5,
+        "clear": 10,
+        "partial": 15,
+        "fail": 20
+      },
+      "completed": [
+        "hit",
+        "clear",
+        "partial",
+        "fail"
+      ],
+      "in_flight": [],
+      "not_dispatched": {
+        "queued": "window_end"
+      },
+      "committed": 0,
+      "spent": 7
+    },
+    "claims": {
+      "order": [
+        "empty",
+        "false",
+        "half",
+        "omit",
+        "outside",
+        "silent",
+        "unread",
+        "words"
+      ],
+      "start": {
+        "empty": 0,
+        "false": 5,
+        "half": 10,
+        "omit": 15,
+        "outside": 20,
+        "silent": 25,
+        "unread": 30,
+        "words": 35
+      },
+      "finish": {
+        "empty": 5,
+        "false": 10,
+        "half": 15,
+        "omit": 20,
+        "outside": 25,
+        "silent": 30,
+        "unread": 35,
+        "words": 40
+      },
+      "completed": [
+        "empty",
+        "false",
+        "half",
+        "omit",
+        "outside",
+        "silent",
+        "unread",
+        "words"
+      ],
+      "in_flight": [],
+      "not_dispatched": {},
+      "committed": 0,
+      "spent": 14
+    },
+    "failed": {
+      "order": [
+        "a",
+        "b"
+      ],
+      "start": {
+        "a": 0,
+        "b": 5
+      },
+      "finish": {
+        "a": 5,
+        "b": 10
+      },
+      "completed": [
+        "a",
+        "b"
+      ],
+      "in_flight": [],
+      "not_dispatched": {},
+      "committed": 0,
+      "spent": 0
+    },
+    "thirty": {
+      "order": [
+        "search"
+      ],
+      "start": {
+        "search": 0
+      },
+      "finish": {
+        "search": 5
+      },
+      "completed": [
+        "search"
+      ],
+      "in_flight": [],
+      "not_dispatched": {},
+      "committed": 0,
+      "spent": 31
+    }
+  },
   "carry": {
     "same": {
       "inherited": true,
@@ -1495,6 +1642,42 @@
       ],
       "in_scope": [],
       "broad_control": []
+    },
+    "other_side": {
+      "ordinary_to_night": [],
+      "night_to_day": [],
+      "ordinary_outside": [
+        "unit"
+      ],
+      "broad_control": [
+        "night",
+        "unit"
+      ],
+      "request_run": [
+        "night",
+        "action"
+      ],
+      "expired": [
+        "night",
+        "action"
+      ],
+      "wrong_batch": [
+        "night",
+        "version",
+        "action"
+      ],
+      "out_of_scope": [
+        "night",
+        "action"
+      ],
+      "egress": [
+        "night",
+        "action"
+      ],
+      "in_scope": [
+        "night",
+        "action"
+      ]
     },
     "in_scope": "allowed",
     "broad_control": "allowed",
@@ -1714,7 +1897,7 @@
       ],
       [
         "2026-12-22T12:00:00Z",
-        "2026-12-22T15:00:00Z"
+        "2026-12-22T22:00:00Z"
       ],
       [
         "2026-12-24T09:00:00Z",
@@ -1722,7 +1905,7 @@
       ],
       [
         "2026-12-24T13:00:00Z",
-        "2026-12-24T17:00:00Z"
+        "2026-12-24T22:00:00Z"
       ]
     ],
     "unparsed": [

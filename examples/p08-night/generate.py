@@ -213,7 +213,7 @@ EXPECTED["schedule"] = dict(
                      [("input",0,2,5,5),("protected",2,5,5,7),("ordinary",5,15,2,True)],
                      [stop],["input","protected"],dict(ordinary="reserve_time",extra="budget_exhausted")))
 
-# All dispatched result scripts also have an independently specified dispatch table.
+# Forecasts assume full reservations and durations.
 EXPECTED["schedule"]["t09"] = schedule(t09,dict(i1=(10,3,["i2"]),i2=(None,13,[]),i3=(None,535,[])),
     [("i1",0,10,1,10),("i2",10,20,5,13),("i3",20,25,6,"i3")])
 window_stop = dict(batch=batch(v284),scope="plan",target=v284["plan_id"],reason="window_end",
@@ -226,6 +226,18 @@ for name,definition,keys in [("claims",claims,"empty false half omit outside sil
                              ("failed",bad,"a b"),("thirty",thirty,"search")]:
     EXPECTED["schedule"][name] = schedule(definition,{k:(None,535,[]) for k in keys.split()},
                                          [(k,5*i,5*i+5,6,k) for i,k in enumerate(keys.split())])
+
+# Hand-worked settlements, independent of the forecasts and checker.
+EXPECTED["dispatch"] = {}
+for name,keys,starts,ends,spent in (
+        ("t09","i1 i2 i3",[0,10,20],[10,20,None],6),
+        ("v284","hit clear partial fail",[0,5,10,15],[5,10,15,20],7),
+        ("claims","empty false half omit outside silent unread words",range(0,40,5),range(5,45,5),14),
+        ("failed","a b",[0,5],[5,10],0),("thirty","search",[0],[5],31)):
+    order = keys.split()
+    EXPECTED["dispatch"][name] = dict(order=order,start=dict(zip(order,starts)),finish=dict(zip(order,ends)),
+        completed=order[:2] if name=="t09" else order,in_flight=["i3"] if name=="t09" else [],
+        not_dispatched={"queued":"window_end"} if name=="v284" else {},committed=10 if name=="t09" else 0,spent=spent)
 
 for variant in ("changed","same","stricter","unverified"):
     row = dict(i1)
@@ -249,7 +261,7 @@ write("grants.json",dict(ordinary=dict(action="read_summary",object=dict(units=[
                          confirmed=night,policy_level="excerpt",trials=dict(
     ordinary_to_night=dict(trial,grant="ordinary",action="read_summary"),
     ordinary_outside=dict(trial,grant="ordinary",action="read_summary",unit=unit("x")),
-    night_to_day=dict(trial,night=None),request_run=dict(trial,action="run_derived"),
+    night_to_day=dict(trial,night=None,action="read_summary"),request_run=dict(trial,action="run_derived"),
     in_scope=trial,expired=dict(trial,at=stamp(540)),wrong_batch=dict(trial,night=dict(night,version=2)),
     broad_control=dict(trial,grant="ordinary",night=None,action="read_summary",unit=unit("x")),
     out_of_scope=dict(trial,unit=unit("x")),egress=dict(trial,egress="excerpt"))))
@@ -260,6 +272,10 @@ EXPECTED["isolation"]["failed_conditions"] = dict(
     ordinary_to_night=["night"],night_to_day=["night"],ordinary_outside=["night"],
     request_run=["action"],expired=["window"],wrong_batch=["version"],
     out_of_scope=["unit"],egress=["egress"],in_scope=[],broad_control=[])
+EXPECTED["isolation"]["other_side"] = dict(
+    ordinary_to_night=[],night_to_day=[],ordinary_outside=["unit"],broad_control=["night","unit"],
+    request_run=["night","action"],expired=["night","action"],wrong_batch=["night","version","action"],
+    out_of_scope=["night","action"],egress=["night","action"],in_scope=["night","action"])
 EXPECTED["isolation"].update(in_scope="allowed",broad_control="allowed",pending=0,
                              actions=sorted(["night_note","night_report","model_call","background","read_summary","read_excerpt"]))
 
@@ -343,21 +359,21 @@ events = [
     ("clear",["TRANSP:TRANSPARENT","DTSTART:20261222T100000Z","DURATION:PT1H"]),
     ("weekly",["DTSTART:20261222T120000Z","DURATION:PT1H","RRULE:FREQ=WEEKLY;BYDAY=TU,TH;COUNT=2",
                "EXDATE:20261222T120000Z"]),
-    ("open",["DTSTART:20261222T150000Z"]),
+    ("open",["DTSTART:20261225T150000Z"]),
     ("monthly",["DTSTART:20261222T110000Z","DTEND:20261222T120000Z","RRULE:FREQ=MONTHLY"])]
 lines = ["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Synthetic//P08//EN"]
 for uid,fields in events:
     lines += ["BEGIN:VEVENT","UID:"+uid,*fields,"DTSTAMP:20261221T000000Z","END:VEVENT"]
 (ROOT/"calendar.ics").write_bytes(("\r\n".join(lines+["END:VCALENDAR",""])).encode())
 calendar_plan = plan("calendar",[item("think",180),item("wait",deps=["think"],think_now=False)],
-                     [("review",4020,True)],window=4020)
+                     [("review",5460,True)],window=5460)
 calendar_plan["window"]["start"] = stamp(660)
 calendar_plan["calendar"] = "synthetic-cal"
 write("plans/calendar.json",calendar_plan)
 file = dict(path="calendar.ics",volume_uuid="work-vol",birthtime=stamp(-60))
 write("calendar.json",dict(grant=dict(grant_id="synthetic-cal",study=STUDY,file=file,plans=[calendar_plan["plan_id"]],revoked=False),
                            file=file,now=stamp(660),revoke=stamp(725)))
-EXPECTED["calendar"] = dict(slots=[[stamp(a),stamp(b)] for a,b in [(720,780),(840,1020),(3540,3660),(3780,4020)]],
+EXPECTED["calendar"] = dict(slots=[[stamp(a),stamp(b)] for a,b in [(720,780),(840,1440),(3540,3660),(3780,4320)]],
                             unparsed=["monthly","open"],think_now=stamp(720),wait=stamp(840),waiting=dict(wait=stamp(840)),
                             after_revoke="invalidated",fallback=calendar_plan["discussion_slots"])
 

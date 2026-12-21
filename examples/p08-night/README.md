@@ -33,9 +33,9 @@ python3 -I examples/p08-night/test_night.py -v
 | 節 | 輸入與例子 | 預期投影 |
 | --- | --- | --- |
 | 1 | executor.json 的 tool、model、device_id、instance_id、workdir、destinations 形成規範 JSON 摘要。plans/*.json 是 nightplan/v1 範本，plan_id 取合成別名摘要前 16 位，version、study、window、deadlines、budget、concurrency、devices、egress、risk_tolerance、review_minutes、remedy_minutes、calendar、working_hours、discussion_slots 同名。items 以 id、kind、goal、scope.units、checks、precision、forbidden、exit、channel、executor 限定，例如 i1 用 sign_differs 比較 inference.estimate | results 的 batch 與項目鍵供回查原指令，study 的 n、estimate、se。版次身份用 plan_id@version |
-| 1、3 | grants.json 的 confirmed 為 plan_id、version、item，ordinary 是普通授予輸入，trials 選擇 grant、night、action、at、unit、channel、device、executor、egress、state。例如同一普通 read_summary 改成 night 綁定。carry.json 的 from_plan、item、prior_exec 分四份互斥的改版情境 | isolation 列 allowed 或 night_forbidden、授予動作、failed_conditions 與 pending 數。carry 列 inherited、carried_from、continue、reason，先比較內容再套新退出條件 |
+| 1、3 | grants.json 的 confirmed 為 plan_id、version、item，ordinary 是普通授予輸入，trials 選擇 grant、night、action、at、unit、channel、device、executor、egress、state。例如同一普通 read_summary 改成 night 綁定。carry.json 的 from_plan、item、prior_exec 分四份互斥的改版情境 | isolation 列 allowed 或 night_forbidden、授予動作、所試授予的 failed_conditions、對側的 other_side 與 pending 數。carry 列 inherited、carried_from、continue、reason，先比較內容再套新退出條件 |
 | 1 | calendar.json 的 grant 與 file 比對 path、volume_uuid、birthtime、plans、study 及 revoked，now 與 revoke 定義讀取時刻。plans/calendar.json 決定工作時段、期限與依賴。calendar.ics 的 UID、DTSTART、DTEND、TZID、DURATION、TRANSP、RRULE、EXDATE 描述六個 VEVENT | calendar.slots 為起訖配對，think_now 和 wait 分別為即時與 wait 的建議，waiting 按等待項目列出。open、monthly 在 unparsed，撤回後 invalidated 並列手動 fallback |
-| 2 | plans 的 depends_on、must、deferrable、deliver_by、shake_core、value、reserve、on_dependency_failure、budget.max_minutes 和 max_micros。conflict.json 用 id、at、base_version、new_item、proposal、choice，null 表示未回覆 | schedule 的 latest.hard、all、decision、start、finish 都是相對窗口起點的分鐘，null 為無硬期限。reason 記 rule、value，dependents 列直接後繼。reserved 含前置，stops 含 batch、scope、target、reason、at 和完成、在途、待派名單。conflict 列 A、B、common、late、incomplete、choice、alternative |
+| 2 | plans 的 depends_on、must、deferrable、deliver_by、shake_core、value、reserve、on_dependency_failure、budget.max_minutes 和 max_micros。conflict.json 用 id、at、base_version、new_item、proposal、choice，null 表示未回覆 | 預估 schedule 的 latest.hard、all、decision、start、finish 都是相對窗口起點的分鐘，null 為無硬期限。reason 記 rule、value，dependents 列直接後繼。reserved 含前置，stops 含 batch、scope、target、reason、at 和完成、在途、待派名單。conflict 列 A、B、common、late、incomplete、choice、alternative |
 | 3 | model/計畫/項目.json 逐回合提供 expect.tools、contains 以及 response.text、usage、request_id、tool_calls。呼叫的 id、name、arguments 含實際單位範本或 report 的 verdict、claims、speculation。例 `{"check":"c1","unit":{"kind":"run","run":"$other","run_sha256":"$other_sha","selection":null}}` | results.計畫.項目 記 status、reasons、flags、coverage、reads、evaluations、hits、attempt_hits、unreported_hits、false_claims、speculation、calls、successful、failed、dispatched。逐單位用十進位判定，讀取去重，attempt_hits 保留逐次結果 |
 | 3、6 | drivers/*.json 的 actions 只提供外部情境。start、until、volume_uuid 指在途區間與所需卷，tool_error 供故障注入，returns 以 id 對應 sent、at、outcome 與 sha256，without_response 指未取得回應摘要的呼叫 | 逐項對帳另列 delivery 的 run、path、sha256，prepared 只列提案引用，cost 分 settled 與 unknown，intervals 列相關中斷。無報告時仍求值 |
 | 4 | probe/*.json 的 samples 對應 Now→wall、Mono→mono_ms、BootSession→boot_session、SleepWake→sleep_wake、Network→network、IdleSeconds→idle_seconds、VolumeUUID→volumes，另以 workspace 表示 path、volume_uuid、workspace_id、generation。progress、deadlines、pause、request、receipts 分別注入進展、期限、暫停、原請求與回應 | tracks.sleep.events 依序為軌、事件、原戳、判斷時間。link.events 在沒有偏移時合併為一個時間。連續時鐘含休眠，offset_ms 記偵測到的漂移。late 按外部 request_id 去重，保留原工作與內容摘要。active.limits 為並行上限。same 和 moved 比對 writer 的 workspace_id、generation、重掛世代與 buffered UUID 的去重 |
@@ -53,11 +53,23 @@ python3 -I examples/p08-night/test_night.py -v
 - pending 和 morning 的 before、after 都有 decisions、authorizations 與 mainline_version，例為空集合與版本 1。via=list 在 now 按事項及證據版本生成已讀操作，list_reads 計不同證據，still_pending 計操作後待決項。研究與讀取時刻先於排序核對。日曆無法確定重複時刻時回傳 unavailable、unparsed 與手動時段。
 - expected.json 不含整份原指令或劇本摘要。保留設計需要的結果欄位，包括批次與交付引用、備選提案、通知身份、費用及停止對象、拒絕條件、晚到回應的原工作與內容摘要、模型推測歸欄、決定理由與撤回修訂、當時可見的節點更新、還原草稿與視野、歷史分叉的運行和輸入摘要、日曆撤回後的手動時段。這些值在答案逐葉核對，單純回顯或摘要改變不計入語義命中。
 
+## 固定前提與通用推導
+
+`premises.py` 的表由人工維護，獨立於生成器和答案。先按檔案、欄位及列表位置檢查型別、固定控制值、列舉、角色引用與關係。計畫別名和批次、兩個選區、每個模型的逐回合讀取及主張、各取樣的工作區與開機世代、回放操作順序都要成立。四個承接情境的版本只須大於原版。檢查識別可自訂，模型主張須引用該項目的識別。通用函式可單獨接受其他合法參數。
+
+**預估與實際派工**。schedule 假設用滿每項時限與金額，保留窗口截止當下的狀態。dispatch 只列有驅動器的 t09、v284、claims、failed、thirty。兩者共用優先順序計算。dispatch 依實際回應、前置終態和可用額度前進，先結算後預留。order 是派出次序，start、finish 為距起點分鐘，尚在途的 finish 是 null。completed、in_flight 分列已完成及在途，not_dispatched 按項列 blocked、budget_exhausted 或 window_end，committed 是仍占用的上限，spent 是已結費用。T09 的 i3 於 22:20 派出，22:35 是離線區間內最後確認在途的時刻，仍保留 10。退出條件 verified_claims 只用 count，其餘只用 max。
+
+**授予與排程對照**。ordinary_to_night 與 night_to_day 都以 read_summary 在兩邊同時有效的時間及外發範圍試驗，只有所試側的 night 失敗。ordinary_outside 的另一側只失敗於 unit。priority 的投稿路徑在硬期限比較時已優先。必做及其傳遞另用無期限的對照驗證。alternative 的 lead 和 i2 工期為 8、10 分鐘，價值 4 時 lead 先，僅降到 1 時依最晚開始時間改為 i2 先。衝突在提案可用後發生，未回覆沿用 A。
+
+**時間線與回放**。失信後跨開機世代的首次舊回執保留 wall，at 為 null，仍記 late。同請求、同內容的後續回執只去重。回放恢復使用暫停時已發生的活動。全樹在 02:00 時 A、B 都是第 1 版。展開至 05:00 及 latest 都是 A 第 2 版、B 第 1 版，then、收合、恢復均回到兩者第 1 版。待決各項先核對本研究通報鍵、時間及布林欄，再處理已讀、排除和排序。
+
+**日曆**。授予範圍為 all 或計畫識別陣列。無法解析的單次事件占用已知起訖觸及的整天，重複事件保守地每天占用相同時段，包含從前一天延續的部分。不能圈定時段時使用手動時段。為單獨觀察缺結束事件，open 從 12 月 22 日 15:00 移至 25 日 15:00，期限與窗口終點由 24 日 17:00 延至 25 日 17:00，計畫識別及版本不變。25 日全天忙碌。22 日午後空檔從 12:00–15:00 改為 12:00–22:00，24 日從 13:00–17:00 改為 13:00–22:00。即時與等待建議仍分別為 22 日 10:00 和 12:00，均為 UTC。
+
 ## 語義普查
 
-`test_census` 逐檔改動 JSON 的各欄位路徑，排除 acceptance 和兩份由真實 P01 把關的清單。陣列用 `[]` 代表同形元素，另取門檻附近的值。變異會同步執行身份、已讀證據及清單中的支援檔摘要。未改的資料模型可重用，改動研究宣告時重新建模。只計具名的 InvalidFixture 或去除回顯後的結論變化。非預期例外直接令測試失敗。
+`test_census` 在進程內逐檔改動 JSON 的每一個葉值與陣列長度，列表依實際位置區分。排除 acceptance 和兩份由真實 P01 把關的清單。同步重綁執行身份、已讀證據及清單支援檔摘要。未改的模型可重用，研究宣告變動時重新建模。
 
-統計先列原始次數，再按同格式路徑合併。模型另按子目錄與是否有實際呼叫分開。合併時語義拒絕優先，其次為結論改變，剩下的逐一匹配 test_census.py 的 ALLOW 與理由。任一未列或已失效的豁免都會失敗。答案另逐葉及逐陣列測試，並抽 30 個輸入在獨立進程重驗。
+每檔依序印出總數、語義拒絕、去掉回顯及摘要後的結論改變、允許、存活、未具名例外。各檔獨立計數。模型依實際呼叫另列未執行小計。允許清單與理由見 `test_census.py` 的 ALLOW，文字及詞元欄可共用規則。存活、未具名例外或失效豁免都使測試失敗。另逐葉與逐陣列破壞答案，抽 30 例在獨立進程重驗。
 
 ## 比較與驗收檔案
 
@@ -68,11 +80,14 @@ python3 -I examples/p08-night/test_night.py -v
 
 ## 第 12 節對照
 
-test_night.py 是統一入口，載入 test_revision.py 的情境與 test_census.py 的普查。非法情境逐例核對退出碼與診斷。合法變體直接驗算投影，投影有變時在暫存副本中驗證舊預期失敗、修正預期通過及還原。
+test_night.py 是統一入口，載入 test_revision.py、test_r11.py 的情境與 test_census.py 的普查。非法情境逐例核對退出碼與診斷。合法變體直接驗算投影，投影有變時在暫存副本中驗證舊預期失敗、修正預期通過及還原。
 
 | 類別與編號 | 檔案 | 核對器斷言 | 測試 |
 | --- | --- | --- | --- |
 | ① 課題 | study、study.py、verify.py | 兩個真實封存與全套輸出，改一筆 y 或成員理由即失敗 | test_baseline_bindings、test_study_values |
+| ② 全部情境前提 | premises.py 與各檔案 | 身份、型別、引用、情境差異與衝突時序 | test_scenario_premises、test_generic_bindings |
+| ② R14.01、R14.02、R14.17 | grants、plans、drivers | 雙側失敗清單、互斥退出欄位、優先傳遞、結算與在途額度 | test_trial_sides、test_exit_shape、test_generic_priority、test_dispatch_and_budget |
+| ② Q7276、T06、R14.06 | probe/sleep、replay、calendar | 重啟邊界、局部視圖、跨日重疊與六事件隔離 | test_reboot_receipts、test_replay_views、test_cross_midnight、test_calendar_isolated |
 | ① 普查 | test_census.py、全部劇本與答案 | 具名語義拒絕、結論變化、豁免、逐葉與獨立進程 | test_census |
 | ① 重生 | generate.py、expected.json | 連續兩次重生後全目錄摘要相同 | test_regenerate |
 | ② T09、R14.01、R14.16 | plans/t09、drivers/t09、model/t09 | evidence、精度不足、外盤離線，i1 只留備選 | test_t09、test_script_evidence |

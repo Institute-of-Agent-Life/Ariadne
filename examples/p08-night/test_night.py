@@ -34,9 +34,10 @@ def hashes(root):
 
 
 from test_revision import Revision, edited
+from test_r11 import RoundEleven
 
 
-class Night(Revision, unittest.TestCase):
+class Night(RoundEleven, Revision, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory()
@@ -183,7 +184,7 @@ class Night(Revision, unittest.TestCase):
                    ("results.t09.i3.status","failed"), ("conflict.choice","B"),
                    ("conflict.alternative","active"), ("conflict.B.late.meeting",0))
         with edited(self.root,"plans/alternative",{"items.1.precision.threshold":"1"}):
-            self.reject("items.1.precision.threshold","1","results.t09.i2","plans/t09.json")
+            self.reject("items.1.precision.threshold","1","precision.threshold","plans/t09.json")
 
     def test_v284(self):
         for item in ("hit","clear","partial","fail","queued"):
@@ -196,7 +197,7 @@ class Night(Revision, unittest.TestCase):
                    ("results.claims.outside.status","evidence"), ("results.claims.half.status","no_hit"),
                    ("results.claims.words.status","evidence"), ("results.claims.omit.unreported_hits",[]),
                    ("results.claims.false.false_claims",[]), ("results.claims.silent.flags",[]))
-        self.reject("turns.0.response.tool_calls",[],"results.v284.clear","model/v284/clear.json")
+        self.reject("turns.0.response.tool_calls",[],"turns.0.response.tool_calls","model/v284/clear.json")
 
     def test_summary_and_thirty(self):
         self.cases(("morning.all_failed",False), ("morning.summary_column","evidence"),
@@ -236,7 +237,7 @@ class Night(Revision, unittest.TestCase):
                    ("tracks.link.remount","unchanged"), ("tracks.same.reopen",False),
                    ("tracks.same.generation",1), ("tracks.moved.reopen",True),
                    ("tracks.same.applied",[]))
-        self.reject("samples.2.workspace.workspace_id","other","tracks.same","probe/same.json")
+        self.reject("samples.2.workspace.workspace_id","other","workspace_id","probe/same.json")
 
     def test_shutdown_period(self):
         self.cases(("tracks.down.minutes",0), ("interruptions.down.status","no_hit"),
@@ -254,7 +255,7 @@ class Night(Revision, unittest.TestCase):
         self.cases(("pending.count",79), ("pending.groups",[]), ("pending.old",[]),
                    ("pending.summary",[]), ("pending.approved",80), ("pending.first","last"),
                    ("pending.order",[]), ("pending.validation.evidence","evidence"))
-        self.reject("items.0.rule","extra","pending.groups","pending.json")
+        self.reject("items.0.rule","extra","items.0.rule","pending.json")
 
     def test_calendar(self):
         self.cases(("calendar.unparsed",[]), ("calendar.slots",[]), ("calendar.after_revoke","free"),
@@ -275,63 +276,63 @@ class Night(Revision, unittest.TestCase):
 
     def test_script_evidence(self):
         # Change just the evidence or instruction, never the outer digest.
-        for file,field,new,reason in [
-            ("model/t09/i1","turns.3.response.tool_calls.0.arguments.claims",[],"results.t09.i1.unreported_hits"),
-            ("drivers/t09","actions.i3.volume_uuid","other","results.t09.i3"),
-            ("drivers/v284","actions.queued.start","2026-12-21T22:19:00Z","results.v284.queued"),
-            ("drivers/v284","actions.fail.tool_error","","results.v284.fail"),
-            ("model/claims/unread","turns.1.response.tool_calls.0.arguments.claims.0.check","none","unread"),
-            ("model/claims/outside","turns.1.response.tool_calls.0.arguments.claims.0.unit.run_sha256","wrong","run binding"),
-            ("model/claims/half","turns.0.response.tool_calls.0.arguments.unit.selection",None,"night_forbidden"),
-            ("model/claims/words","turns.0.response.tool_calls.0.arguments.speculation",[],"results.claims.words"),
-            ("model/claims/empty","turns.0.response.tool_calls",[],"results.claims.empty"),
-            ("model/thirty/search","turns.3",...,"results.thirty.search.turns.3"),
-            ("drivers/failed","actions.b.tool_error","","results.failed.b"),
-            ("plans/changed","items.0.goal","合成核對 i1","carry.changed"),
-            ("plans/same","items.0.goal","其他目標","carry.same"),
-            ("plans/stricter","items.0.exit.0.count",1,"carry.stricter"),
-            ("carry","unverified.prior_exec","exited","carry.unverified"),
-            ("grants","trials.ordinary_to_night.night",None,"isolation.ordinary_to_night"),
-            ("grants","trials.night_to_day.night",load(self.root/"grants.json")["confirmed"],"isolation.night_to_day"),
-            ("grants","trials.request_run.action","model_call","isolation.request_run")]:
-            self.reject(field,new,reason,file+".json")
+        for file,field,new in [
+            ("model/t09/i1","turns.3.response.tool_calls.0.arguments.claims",[]),
+            ("drivers/t09","actions.i3.volume_uuid","other"),
+            ("drivers/v284","actions.queued.start","2026-12-21T22:19:00Z"),
+            ("drivers/v284","actions.fail.tool_error",""),
+            ("model/claims/unread","turns.1.response.tool_calls.0.arguments.claims.0.check","none"),
+            ("model/claims/outside","turns.1.response.tool_calls.0.arguments.claims.0.unit.run_sha256","wrong"),
+            ("model/claims/half","turns.0.response.tool_calls.0.arguments.unit.selection",None),
+            ("model/claims/words","turns.0.response.tool_calls.0.arguments.speculation",[]),
+            ("model/claims/empty","turns.0.response.tool_calls",[]),
+            ("model/thirty/search","turns.3",...),
+            ("drivers/failed","actions.b.tool_error",""),
+            ("plans/changed","items.0.goal","合成核對 i1"),
+            ("plans/same","items.0.goal","其他目標"),
+            ("plans/stricter","items.0.exit.0.count",1),
+            ("carry","unverified.prior_exec","exited"),
+            ("grants","trials.ordinary_to_night.night",None),
+            ("grants","trials.night_to_day.night",load(self.root/"grants.json")["confirmed"]),
+            ("grants","trials.request_run.action","model_call")]:
+            self.reject(field,new,field if field!="turns.3" else "turns",file+".json")
         self.invoke()
 
     def test_probe_inputs(self):
-        for file,field,new,reason in [
-            ("sleep","pause.at","2026-12-21T22:59:00Z","tracks.sleep"),
-            ("sleep","deadlines.0.at","2026-12-21T23:00:00Z","tracks.sleep"),
-            ("sleep","samples.5.boot_session","a","tracks.sleep"),
-            ("sleep","request.exec","exited","tracks.sleep"),
-            ("active","samples.1.idle_seconds",60,"tracks.active"),
-            ("link","samples.2.network",True,"tracks.link"),
-            ("link","samples.3.volumes",{"/external":"data-vol"},"tracks.link.remount"),
-            ("moved","samples.2.workspace.path","/work","tracks.moved"),
-            ("down","core_runs.0.last_heartbeat","2026-12-21T22:39:00Z","tracks.down"),
-            ("night","core_runs.1.start","2026-12-22T06:00:00Z","tracks.night"),
-            ("asleep","samples.1.sleep_wake.sleep","2026-12-21T22:01:00Z","interruptions.sleep"),
-            ("period","periods.1.at","00:01","tracks.period")]:
-            self.reject(field,new,reason,"probe/"+file+".json")
+        for file,field,new in [
+            ("sleep","pause.at","2026-12-21T22:59:00Z"),
+            ("sleep","deadlines.0.at","2026-12-21T23:00:00Z"),
+            ("sleep","samples.5.boot_session","a"),
+            ("sleep","request.exec","exited"),
+            ("active","samples.1.idle_seconds",60),
+            ("link","samples.2.network",True),
+            ("link","samples.3.volumes",{"/external":"data-vol"}),
+            ("moved","samples.2.workspace.path","/work"),
+            ("down","core_runs.0.last_heartbeat","2026-12-21T22:39:00Z"),
+            ("night","core_runs.1.start","2026-12-22T06:00:00Z"),
+            ("asleep","samples.1.sleep_wake.sleep","2026-12-21T22:01:00Z"),
+            ("period","periods.1.at","00:01")]:
+            self.reject(field,new,field,"probe/"+file+".json")
         self.invoke()
 
     def test_result_schedules(self):
         for key in ("t09","v284","claims","failed","thirty"):
             self.reject(f"schedule.{key}.order.0","missing",f"schedule.{key}.order")
-        self.reject("actions.i3.start","2026-12-21T22:01:00Z","results.t09.i3.start","drivers/t09.json")
-        self.reject("actions.clear.returns.0.sent","2026-12-21T22:01:00Z","response","drivers/v284.json")
-        self.reject("items.4.on_dependency_failure","block","results.v284.queued","plans/v284.json")
+        self.reject("actions.i3.start","2026-12-21T22:01:00Z","actions.i3.start","drivers/t09.json")
+        self.reject("actions.clear.returns.0.sent","2026-12-21T22:01:00Z","actions.clear.returns","drivers/v284.json")
+        self.reject("items.4.on_dependency_failure","block","items.4.on_dependency_failure","plans/v284.json")
         self.invoke()
 
     def test_schedule_inputs(self):
-        for name,path,value,why in [
-            ("plans/abcd","deadlines.2.at","2026-12-21T22:30:00Z","schedule.abcd"),
-            ("plans/priority","items.1.depends_on",[],"schedule.priority"),
-            ("plans/cycle","items.1.depends_on",[],"schedule.cycle"),
-            ("plans/reserve","items.2.reserve",False,"schedule.reserve"),
-            ("plans/reserve","budget.max_micros",12,"schedule.reserve"),
-            ("conflict","choice","B","conflict"),
-            ("plans/alternative","items.3.budget.max_minutes",2,"conflict")]:
-            self.reject(path,value,why,name+".json")
+        for name,path,value in [
+            ("plans/abcd","deadlines.2.at","2026-12-21T22:30:00Z"),
+            ("plans/priority","items.1.depends_on",[]),
+            ("plans/cycle","items.1.depends_on",[]),
+            ("plans/reserve","items.2.reserve",False),
+            ("conflict","choice","B"),
+            ("plans/alternative","items.3.budget.max_minutes",2)]:
+            self.reject(path,value,path,name+".json")
+        self.reject("budget.max_micros",12,"schedule.reserve","plans/reserve.json")
         self.invoke()
 
     def test_history_inputs(self):
@@ -339,13 +340,13 @@ class Night(Revision, unittest.TestCase):
             ("activity.0.payload.text","其他稿","draft"),
             ("sources.4.record_at","2026-12-22T03:01:00Z","replay"),
             ("sources.5.payload.takeover","2026-12-22T04:00:00Z","takeover"),
-            ("sources.6.payload.target_decision","update","withdrawal"),
+            ("sources.6.payload.target_decision","update","target_decision"),
             ("sources.7.record_at","2026-12-22T05:01:00Z","replay"),
-            ("leave.cutoff_seq",1,"unseen"),("actions.1.cursor",5,"replay")]:
+            ("leave.cutoff_seq",1,"leave.cutoff_seq"),("actions.1.cursor",5,"replay")]:
             self.reject(field,new,why,"replay.json")
-        self.reject("reads.0",...,"pending.old","pending.json")
-        self.reject("items.3.remaining",True,"pending.summary","pending.json")
-        self.reject("items.7.shake_core",0,"pending.first","pending.json")
+        self.reject("reads.0",...,"pending.json.reads","pending.json")
+        self.reject("items.3.remaining",True,"items.3.remaining","pending.json")
+        self.reject("items.7.shake_core",0,"items.7.shake_core","pending.json")
         self.reject("grant.revoked",True,"calendar","calendar.json")
         self.reject("file.volume_uuid","other","calendar","calendar.json")
         self.invoke()
@@ -357,10 +358,10 @@ class Night(Revision, unittest.TestCase):
         self.invoke()
 
     def test_clock_alignment(self):
-        self.reject("samples.3.wall","2026-12-22T01:30:00Z","tracks.sleep","probe/sleep.json")
-        self.reject("samples.3.sleep_wake.sleep_ms",3600000,"tracks.sleep","probe/sleep.json")
-        self.reject("samples.1.volumes",{"/external":"data-vol"},"results.t09.i3.intervals","probe/link.json")
-        self.reject("samples.2.workspace.volume_uuid","not-work","tracks.same","probe/same.json")
+        self.reject("samples.3.wall","2026-12-22T01:30:00Z","samples.3","probe/sleep.json")
+        self.reject("samples.3.sleep_wake.sleep_ms",3600000,"samples.3","probe/sleep.json")
+        self.reject("samples.1.volumes",{"/external":"data-vol"},"samples.1.volumes","probe/link.json")
+        self.reject("samples.2.workspace.volume_uuid","not-work","workspace.volume_uuid","probe/same.json")
         self.reject("samples.4.mono_ms",100,"mono_ms","probe/sleep.json")
         self.invoke()
 
@@ -381,10 +382,10 @@ class Night(Revision, unittest.TestCase):
                    ("notifications.failed.b.kind","progress"),
                    ("notifications.conflict.state","delivered"),
                    ("notifications.conflict.kind","important"))
-        self.reject("conflict.ack.version",2,"notifications.conflict","notifications.json")
+        self.reject("conflict.ack.version",2,"conflict.ack.version","notifications.json")
         self.reject("conflict.ack.at","2026-12-21T21:00:00Z","ack","notifications.json")
-        self.reject("conflict.reason","missing","decision","notifications.json")
-        self.reject("actions.a.found","", "notifications.failed.a","drivers/failed.json")
+        self.reject("conflict.reason","missing","conflict.reason","notifications.json")
+        self.reject("actions.a.found","", "actions.a.found","drivers/failed.json")
         self.invoke()
 
     def test_replay_and_calendar_recovery(self):
@@ -398,10 +399,10 @@ class Night(Revision, unittest.TestCase):
         self.invoke()
 
     def test_response_coverage(self):
-        self.reject("actions.clear.without_response",["call-v284-clear-0"],"results.v284.clear","drivers/v284.json")
-        self.reject("actions.clear.returns.0.at","2026-12-21T21:00:00Z","response","drivers/v284.json")
-        self.reject("items.1.checks.0.field.field","absent","results.v284.clear","plans/v284.json")
-        self.reject("items.1.precision.field.field","absent","results.v284.clear","plans/v284.json")
+        self.reject("actions.clear.without_response",["call-v284-clear-0"],"actions.clear.without_response","drivers/v284.json")
+        self.reject("actions.clear.returns.0.at","2026-12-21T21:00:00Z","actions.clear.returns","drivers/v284.json")
+        self.reject("items.1.checks.0.field.field","absent","field.field","plans/v284.json")
+        self.reject("items.1.precision.field.field","absent","field.field","plans/v284.json")
         self.invoke()
 
     def test_projection(self):

@@ -35,7 +35,7 @@ def edited(root, name, changes):
 def regressions(root):
     g = read(root/"grants.json")
     for key in ("ordinary_to_night","night_to_day","request_run","expired","wrong_batch","out_of_scope","egress"):
-        yield "F1","grants",{"trials."+key+".executor":"wrong"},"isolation."+key
+        yield "F1","grants",{"trials."+key+".executor":"wrong"},"trials."+key
     yield "F1","grants",{"trials.request_run.action":"model_call","trials.request_run.state":"revoked"},"request_run"
     yield "F1","grants",{"trials.night_to_day.night":g["confirmed"],"trials.night_to_day.device":"other"},"night_to_day"
     outside = "ordinary_outside" if "ordinary_outside" in g["trials"] else "ordinary_to_night"
@@ -48,21 +48,21 @@ def regressions(root):
     late = "2026-12-22T12:00:00Z"
     yield "F2","drivers/v284",{"actions.clear.returns.0.at":late},"clear"
     returns = read(root/"drivers/v284.json")["actions"]["clear"]["returns"]
-    yield "F2","drivers/v284",{"actions.clear.returns":[dict(returns[0],at=late)]+returns},"response"
-    yield "F3","plans/v284",{"items.1.precision.field.field":"n"},"clear"
+    yield "F2","drivers/v284",{"actions.clear.returns":[dict(returns[0],at=late)]+returns},"returns"
+    yield "F3","plans/v284",{"items.1.precision.field.field":"n"},"precision.field.field"
     for k,v in (("plan_id","np-0123456789abcdef"),("version",1),("items.0.depends_on",["i1"]),
                 ("items.0.depends_on",["missing"])):
         yield "F4","plans/same",{k:v},"same"
     yield "F4","carry",{"same.prior_exec":"started"},"same"
     yield "F5","plans/priority",{"items.1.must":False},"priority"
     yield "F5","plans/priority",{"items.2.shake_core":0,"items.2.value":0},"priority"
-    yield "F5","plans/alternative",{"items.3.value":0},"conflict"
+    yield "F5","plans/alternative",{"items.3.value":0},"items.3.value"
     yield "F5","plans/alternative",{"items.0.goal":"changed"},"conflict"
     for k,v in (("1","2026-12-21T22:09:00Z"),("0","2026-12-21T21:00:00Z")):
         yield "F5","notifications",{"conflict.versions."+k+".at":v},"conflict"
-    yield "F5","notifications",{"conflict.reason":"other"},"decision"
+    yield "F5","notifications",{"conflict.reason":"other"},"conflict.reason"
     yield "F5","notifications",{"conflict.id":"absent"},"conflict"
-    yield "F2","drivers/v284",{"actions.clear.returns.0.id":"missing"},"response"
+    yield "F2","drivers/v284",{"actions.clear.returns.0.id":"missing"},"returns"
     yield "F2","drivers/v284",{"actions.clear.returns.0.sha256":"$other_output"},"sha256"
     yield "F4","plans/same",{"study.synthetic":False},"same"
     yield "F4","carry",{"same.prior_exec":"invalid"},"prior_exec"
@@ -109,12 +109,14 @@ class Revision:
                 self.assertEqual((actual["calls"],actual["reads"],actual["cost"]["settled"],
                                   actual["status"],actual["flags"]),(1,["b"],1,"insufficient",["no_report"]))
                 with edited(self.root,"expected",{"schedule.v284.spent":check.schedule(p)["spent"]}) if limit.startswith("budget") else nullcontext():
-                    self.invoke(error="results.v284.hit")
+                    self.invoke(error="plans/v284.json.items.0."+limit)
                     self.assertEqual(actual["reasons"],["partial_search"])
                     self.assertEqual(actual["successful"],1)
                     self.assertFalse(actual["hits"])
-                    with edited(self.root,"expected",{"results.v284.hit":actual,"morning.secondary":None}):
-                        self.invoke()
+                    # The reduced limit also removes the required secondary hit.
+                    # Test the changed outcome through the unrestricted dispatch fold.
+                    _,rows = check.dispatch("v284",p,check.get("drivers/v284")["actions"],models,[])
+                    self.assertEqual(rows["hit"],actual)
         p = check.get("plans/v284")
         row = p["items"][1]
         for path,field in (([],"n"),(["inference"],"estimate")):
@@ -161,7 +163,7 @@ class Revision:
         clock = list(timeline.effective(samples))
         self.assertEqual(timeline.iso(clock[4][1]),"2026-12-22T01:31:00Z")
         self.assertIsNone(clock[-1][1])
-        self.reject("samples.3.boot_session","other","tracks.sleep","probe/sleep.json")
+        self.reject("samples.3.boot_session","other","samples.3.boot_session","probe/sleep.json")
         with edited(self.root,"probe/sleep",{"samples.4.wall":samples[4]["wall"]}):
             self.projected("tracks",timeline.tracks(self.root)[0])
         with edited(self.root,"probe/period",{"charges.0.cost_state":"settled"}):
@@ -276,8 +278,8 @@ class Revision:
         self.assertEqual(after["expanded"]["B"],base["pause"]["B"])
         self.assertNotEqual(after["expanded"]["A"],base["pause"]["A"])
         self.reject("nodes.A.branch","review","replay","replay.json")
-        self.reject("sources.7.payload.run_sha256",...,"historical","replay.json")
-        self.reject("sources.1.payload.run_sha256","$base_sha","historical","replay.json")
-        self.reject("fork.local_cursor",7,"replay fork","replay.json")
+        self.reject("sources.7.payload.run_sha256",...,"run_sha256","replay.json")
+        self.reject("sources.1.payload.run_sha256","$base_sha","run_sha256","replay.json")
+        self.reject("fork.local_cursor",7,"fork.local_cursor","replay.json")
         self.reject("fork.node.run","$other","replay","replay.json")
         self.invoke()

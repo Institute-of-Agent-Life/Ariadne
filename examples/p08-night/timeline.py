@@ -2,7 +2,9 @@
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
+import csv
 import hashlib
+from pathlib import Path
 import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -53,7 +55,7 @@ def effective(samples):
                 yield s,None,None
                 continue
         if previous and previous["boot_session"]==s["boot_session"]:
-            require(s["mono_ms"]>=previous["mono_ms"],"mono_ms order")
+            require(s["mono_ms"]>previous["mono_ms"],"mono_ms order")
         if not anchor:
             anchor = s
         delta = s["mono_ms"]-anchor["mono_ms"]
@@ -84,9 +86,12 @@ def sleep(p):
             "tracks.sleep pause.job/request.job")
     require(req["exec"]=="unverified","tracks.sleep request.exec")
     times = {}
+    invalid_from = None
     samples = p["samples"]
     for i,(s,at,offset) in enumerate(effective(samples)):
         if at is None:
+            if invalid_from is None:
+                invalid_from = utc(s["wall"])
             continue
         times[utc(s["wall"])] = at
         if at==utc(pause["at"]):
@@ -107,16 +112,25 @@ def sleep(p):
                     missed.append(d["id"])
                     events.append(["deadline","missed_while_asleep",s["wall"],iso(at)])
     require(wake is not None and jump,"tracks.sleep wake/clock_jump")
-    require(len(p["receipts"])>=2,"tracks.sleep duplicate receipt")
+    previous = None
     for r in p["receipts"]:
         when = utc(r["wall"])
-        arrived = times.get(when,when-timedelta(milliseconds=jump))
-        require(r["request_id"]==req["request_id"] and utc(req["at"])<=wake<arrived,"receipt request/wake")
-        status = "late" if arrived>wake and req["exec"]=="unverified" else "on_time"
+        require(previous is None or when>=previous,"tracks.sleep receipts.wall order")
+        previous = when
+        require(r["request_id"]==req["request_id"],"tracks.sleep receipt request_id")
         digest = hashlib.sha256(r["body"].encode()).hexdigest()
-        first = late.setdefault(r["request_id"],dict(status=status,job=req["job"],request_id=r["request_id"],
-                                                    at=iso(arrived),sha256=digest))
-        require(first["sha256"]==digest and arrived>=utc(first["at"]),"tracks.sleep duplicate receipt content")
+        if r["request_id"] in late:
+            require(late[r["request_id"]]["sha256"]==digest,"tracks.sleep duplicate receipt content")
+            continue
+        # After reboot the old monotonic anchor no longer describes this clock.
+        entry = dict(status="late",job=req["job"],request_id=r["request_id"],sha256=digest)
+        if invalid_from is not None and when>=invalid_from:
+            entry.update(wall=r["wall"],at=None)
+        else:
+            arrived = times.get(when,when-timedelta(milliseconds=jump))
+            require(utc(req["at"])<=wake<arrived,"receipt request/wake")
+            entry.update(at=iso(arrived))
+        late[r["request_id"]] = entry
     return dict(pause_at=pause["at"],sleep_minutes=elapsed//60000,offset_ms=jump,reboot_dispatch=at is not None,
                 missed=missed,pause_reasons=sorted(pauses["$local"]),late=list(late.values()),events=events)
 
@@ -267,16 +281,24 @@ def check_nodes(nodes,study):
                 n["object"]["id"]==manifest["target"]["term"],"replay nodes."+key+" lineage")
 
 
-def replay(p,study):
+def replay(p,study,views=None):
     # Consume causally available actions, never looking up a latest record during a historical query.
     require(p["synthetic"] is True,"replay synthetic")
     check_nodes(p["nodes"],study)
+    if views is None:
+        views = {}
+    activities = p["activity"]
+    require(len({a["id"] for a in activities})==len(activities),"replay activity.id unique")
+    pauses = [a for a in p["sources"] if a["type"]=="pause"]
+    require(len(pauses)==1,"replay pause source")
+    cutoff = utc(pauses[0]["record_at"])
     draft = target = None
     edits = set()
     last = None
-    for a in p["activity"]:
+    for a in activities:
         moment = utc(a["record_at"])
         require(last is None or last<=moment,"replay activity order")
+        require(moment<=cutoff,"replay activity.record_at after recovery")
         last = moment
         require(a["node"] in p["nodes"] and a["type"] in ("edit","view"),"replay activity")
         if a["type"]=="edit":
@@ -314,7 +336,7 @@ def replay(p,study):
         if key=="update":
             require(v.get("text") and node!=target,"replay other branch update")
         if key=="pause":
-            require(v["job"]=="$local","replay pause job")
+            require(v["job"]=="$local" and node==target,"replay pause job/node")
         if key=="decide":
             require(v["kind"]=="defer","replay decision kind")
             state = "active"
@@ -355,18 +377,28 @@ def replay(p,study):
     w = seq.index(roles["withdraw"])
     out.update(before=trees[w-1],after=trees[w])
     local = {}
+    def local_tree(node,at):
+        view = dict(trees[cursor-1])
+        view[node] = trees[at-1][node]
+        if node==src[roles["decide"]]["node"]:
+            for field in ("decision","revision"):
+                if field in trees[at-1]:
+                    view[field] = trees[at-1][field]
+        return view
+
     reads = set()
     for event in p["actions"]:
         op,n = event["type"],event.get("node")
         require(n is None or n in p["nodes"],"replay action node")
         if op=="replay_start":
             require(cursor==event["from_seq"],"replay start")
+            views["start"] = trees[cursor-1]
         elif op=="replay_pause":
-            require(cursor<=event["cursor"],"replay pause order")
+            require(cursor<=event["cursor"] and seq[event["cursor"]-1]==roles["pause"],"replay pause order")
             pos = event["pos"]
             place = pos["place"]
             node = p["nodes"][target]
-            require(all(place[k]==node[k] for k in ("study","branch","map","run")) and
+            require(place["study"]["synthetic"] is True and type(place["object"]["version"]) is int and all(place[k]==node[k] for k in ("study","branch","map","run")) and
                     place["object"]==dict(node["object"],version=trees[event["cursor"]-1][target]["version"]) and
                     pos["viewport"]["map"]==node["map"] and pos["breakpoint"]=="draft" and
                     place["context"] is None and pos["discussion"] is None and pos["version"]==len(edits),"replay position binding")
@@ -374,21 +406,17 @@ def replay(p,study):
                     place["run_sha256"]==place["run"]+"_sha","replay pause position")
             reads.update(seq[cursor:event["cursor"]])
             cursor = event["cursor"]
+            views["pause"] = trees[cursor-1]
             out.update(pause=trees[cursor-1],position=event["pos"])
         elif op=="replay_expand":
             require(event["to_seq"]>=cursor,"replay expand cursor")
             local[n] = event["to_seq"]
-            view = dict(trees[cursor-1])
-            view[n] = trees[local[n]-1][n]
-            for field in ("decision","revision"):
-                if src[roles["decide"]]["node"]==n and field in trees[local[n]-1]:
-                    view[field] = trees[local[n]-1][field]
-            out["expanded"] = view
+            views["expand"] = out["expanded"] = local_tree(n,local[n])
             out["hint"] = sum(src[k]["node"]==n for k in seq[cursor:])
             f = p["fork"]
             require(f["study"]==STUDY and f["study"]["synthetic"] is True and
                     f["basis"]=="then" and f["request_id"],"replay fork study/basis")
-            require(f["cursor"]==cursor and f["local_cursor"]==local[n] and f["node"]==p["nodes"][n],"replay fork")
+            require(f["cursor"]==cursor and f["local_cursor"]==local[n] and f["node"]["study"]["synthetic"] is True and f["node"]==p["nodes"][n],"replay fork")
             version = src[seq[local[n]-1]]
             baseline = version["payload"]
             require(version["node"]==n and baseline.get("run")==f["node"]["run"] and
@@ -405,16 +433,19 @@ def replay(p,study):
             require(n in local and event["mode"] in ("then","latest"),"replay mode")
             local[n] = cursor if event["mode"]=="then" else len(seq)
             if local[n]==cursor:
-                out["then"] = trees[cursor-1]
+                views["then"] = out["then"] = trees[cursor-1]
+            else:
+                views["latest"] = local_tree(n,local[n])
         elif op=="replay_compare":
             require(event["a"]==cursor and event["b"]==local.get(n),"replay compare cursors")
             out["compare"] = [trees[event[k]-1][n] for k in ("a","b")]
         elif op=="replay_collapse":
             require(n in local,"replay collapse")
             del local[n]
-            out["collapsed"] = trees[cursor-1]
+            views["collapse"] = out["collapsed"] = trees[cursor-1]
         elif op=="replay_resume":
             require(not local and event["cursor"]==cursor,"replay resume")
+            views["resume"] = trees[cursor-1]
             out["resume"] = cursor+1
         elif op=="replay_skip":
             original = set(reads)
@@ -437,6 +468,16 @@ def check_state(p,label):
 
 
 def pending(p):
+    with (Path(__file__).parent/"study/data/bulletins.csv").open(encoding="utf8") as data:
+        records = {r["notice_id"] for r in csv.DictReader(data)}
+    for r in p["items"]:
+        label = "pending.json items."+r["id"]
+        require(r["object"]["id"] in records and r["evidence"]["unit"]==r["object"]["id"],
+                label+" object.id/evidence.unit missing from study")
+        try:
+            utc(r["latest"])
+        except InvalidFixture as exc:
+            raise InvalidFixture(label+" latest "+str(exc)) from None
     now = utc(p["now"])
     seen = set()
     require(p.get("via")=="list","pending via list")
@@ -517,16 +558,28 @@ def busy(text,zone,start,end):
                 b = a.replace(hour=0,minute=0,second=0)+DAY
                 if fields["DTSTART"][0].get("VALUE")!="DATE":
                     unknown.append(uid)
+                    if not recurring:
+                        a = b-DAY
             require(b>a,"calendar end")
         except (KeyError,ValueError,OverflowError,ZoneInfoNotFoundError):
             unknown.append(uid)
             if recurring:
                 return None,sorted(set(unknown))
-            try:
-                day = datetime.strptime(fields["DTSTART"][1][:8],"%Y%m%d").replace(tzinfo=zone)
-            except (ValueError,KeyError):
+            dates = []
+            for key in ("DTSTART","DTEND"):
+                if key not in fields:
+                    continue
+                try:
+                    day = parse_when(fields[key],zone).astimezone(zone)
+                except (ValueError,OverflowError,ZoneInfoNotFoundError):
+                    try:
+                        day = datetime.strptime(fields[key][1][:8],"%Y%m%d").replace(tzinfo=zone)
+                    except ValueError:
+                        continue
+                dates.append(day.replace(hour=0,minute=0,second=0))
+            if not dates:
                 return None,sorted(set(unknown))
-            intervals.append((day,day+DAY))
+            intervals.append((min(dates),max(dates)+DAY))
             continue
         if not recurring:
             intervals.append((a,b))
@@ -556,7 +609,12 @@ def busy(text,zone,start,end):
         except (ValueError,OverflowError,ZoneInfoNotFoundError):
             unknown.append(uid)
             fallback = True
-        t = datetime.combine(start.astimezone(a.tzinfo).date(),a.timetz()) if fallback else a
+        # A conservative daily interval can start before the query and span midnight.
+        t = a
+        if fallback:
+            t = datetime.combine(start.astimezone(a.tzinfo).date(),a.timetz())
+            while t-DAY+(b-a)>start:
+                t -= DAY
         while t<end and (fallback or (left and t<=until)):
             if fallback or days[t.weekday()] in valid:
                 if fallback or t not in excluded:
@@ -570,7 +628,10 @@ def busy(text,zone,start,end):
 def calendar(root,p,schedule):
     c = read(root/"calendar.json")
     grant = c["grant"]
-    require(grant["study"]==p["study"] and (grant["plans"]=="all" or p["plan_id"] in grant["plans"]),"calendar grant")
+    ids = grant["plans"]
+    require(grant["study"]==p["study"] and (ids=="all" or (type(ids) is list and
+            all(type(k) is str and re.fullmatch("np-[0-9a-f]{16}",k) for k in ids) and p["plan_id"] in ids)),
+            "calendar.json grant.plans all or matching plan array")
     require(p["calendar"]==grant["grant_id"],"calendar grant id")
     now,end = utc(c["now"]),min(utc(d["at"]) for d in p["deadlines"])
     hours = p["working_hours"]
