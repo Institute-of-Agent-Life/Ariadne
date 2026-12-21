@@ -58,6 +58,23 @@ func (d *Dispatcher) conditions(p *Proposal, b *baseData, opt RunOptions) (*jobs
 		return nil, e
 	}
 	c := &jobs.Conditions{Deterministic: opt.Deterministic, Scripts: canonical(scripts), Inputs: canonical(inputs), Command: canonical(m.Steps), Environment: environment}
+	if opt.Random == "none" {
+		c.RandomBasis = "declared"
+	}
+	for _, probe := range m.EnvProbes {
+		if probe.Name == "seed" {
+			c.RandomBasis = "observed"
+		}
+	}
+	for _, step := range m.Steps {
+		for _, argv := range step.Pipeline {
+			for _, arg := range argv {
+				if arg == "--seed" || strings.HasPrefix(arg, "--seed=") {
+					c.RandomBasis = "observed"
+				}
+			}
+		}
+	}
 	// The caller's policy alone says nothing about the seed actually
 	// used. Pin its execution inputs as well, including probe transcripts.
 	c.Random = canonical([]any{opt.Random, c.Command, c.Inputs, c.Scripts, c.Environment})
@@ -99,6 +116,7 @@ func (d *Dispatcher) reuseResult(j *jobs.Job) (*Result, error) {
 	}
 	actual.JobID = j.ID
 	actual.ReuseFrom = original.ID
+	actual.RandomBasis = original.Conditions.RandomBasis
 	return actual, nil
 }
 

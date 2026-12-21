@@ -472,4 +472,39 @@ func TestQuarantineRace(t *testing.T) {
 	if row.Estimate != nil || row.Estimate15 != "" || row.SE != nil || row.Interval != nil || row.Delta != nil || !strings.Contains(strings.Join(row.Reasons, " "), "preview_mismatch") {
 		t.Error("diagnostic disclosed estimate")
 	}
+	require(t, os.Remove(filepath.Join(f.work, "gate-"+run)))
+	path := filepath.Join(f.work, "quarantine", run+".json")
+	other := bytes.ReplaceAll(data(t, path), []byte(run), []byte(alt))
+	for _, condition := range []string{"missing", "foreign"} {
+		t.Run(condition, func(t *testing.T) {
+			if condition == "missing" {
+				require(t, os.Remove(path))
+			} else {
+				require(t, os.WriteFile(path, other, 0600))
+			}
+			f.compareEvidence(t, api, run, "", table, false)
+			_, err := contrast.Generate(f.runs, f.work, q)
+			if !errors.Is(err, branch.ErrQuarantine) || !errors.Is(err, branch.ErrStale) {
+				t.Error("missing dual error", err)
+			}
+			var diagnostic contrast.Table
+			out, e := f.command("contrast", "-base", alt, "-against", run, "-trace", "c00650").Output()
+			require(t, e)
+			require(t, json.Unmarshal(out, &diagnostic))
+			check := func(tbl contrast.Table) {
+				r := tbl.Rows[1]
+				if r.Estimate != nil || r.Estimate15 != "" || r.SE != nil || r.Interval != nil || r.Delta != nil || !strings.Contains(strings.Join(r.Reasons, " "), "preview_mismatch") || len(r.Trace) != 5 || r.Trace[4].After != "" {
+					t.Errorf("estimate=%s trace=%v", encodeTest(r.Estimate), r.Trace)
+				}
+			}
+			check(diagnostic)
+			var web contrast.Table
+			code, e := api.call("contrast", contrast.Request{Base: alt, Against: []string{run}, Trace: "c00650"}, &web)
+			require(t, e)
+			if code != 200 {
+				t.Fatal(code)
+			}
+			check(web)
+		})
+	}
 }

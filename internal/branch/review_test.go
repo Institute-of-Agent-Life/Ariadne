@@ -272,6 +272,40 @@ print(open(os.path.join(root,'` + name + `')).read())`}, "timeout_seconds": 30})
 	if first.Status != "succeeded" || j.Conditions == nil {
 		t.Fatal(first)
 	}
+	if !bytes.Contains(encode(j.Conditions), []byte(`"random_basis":"observed"`)) {
+		t.Error("seed probe missing observed basis")
+	}
+	t.Run("direct", func(t *testing.T) {
+		set("version", "v2")
+		defer set("version", "v1")
+		s := f.Jobs()
+		var task jobs.Task
+		must(t, json.Unmarshal(read(t, filepath.Join(f.work, "tasks", j.TaskID, "task.json")), &task))
+		before := requestSnapshot(t, f.runs, filepath.Join(f.work, "jobs"), filepath.Join(f.work, "authorizations"), filepath.Join(f.work, "events.jsonl"))
+		for _, entry := range []string{"dispatch", "begin", "external"} {
+			b := j.Binding
+			b.GrantNonceSHA256 = ""
+			b.RequestID = entry
+			b.StepKey = entry
+			b.OriginStep = entry
+			b.ReuseFrom = j.ID
+			var err error
+			switch entry {
+			case "dispatch":
+				_, err = s.Dispatch(b)
+			case "begin":
+				err = s.Locked(func() error { _, _, e := s.Begin(b, task, f.runs, j.Version, nil); return e })
+			case "external":
+				_, err = s.ExecuteExternal(b, func(*jobs.Job) error { t.Fatal("executed"); return nil })
+			}
+			if !errors.Is(err, jobs.ErrUnverified) {
+				t.Errorf("%s bypass err=%v", entry, err)
+			}
+		}
+		if !reflect.DeepEqual(before, requestSnapshot(t, f.runs, filepath.Join(f.work, "jobs"), filepath.Join(f.work, "authorizations"), filepath.Join(f.work, "events.jsonl"))) {
+			t.Error("reuse wrote evidence")
+		}
+	})
 	opt.Expected = j.Conditions
 	opt.ReuseFrom = j.ID
 	set("lock", filepath.Join(f.work, "dispatch.lock"))
@@ -314,6 +348,9 @@ print(open(os.path.join(root,'` + name + `')).read())`}, "timeout_seconds": 30})
 	os.Remove(filepath.Join(dep, "checks"))
 	got, e := f.RunWithOptions(req, opt)
 	must(t, e)
+	if !bytes.Contains(encode(got), []byte(`"random_basis":"observed"`)) {
+		t.Error("missing observed result")
+	}
 	if got.Run != first.Run {
 		t.Fatal(got)
 	}
@@ -332,6 +369,14 @@ func TestContradictoryLedger(t *testing.T) {
 	t.Parallel()
 	f := setup(t, "v86", "merge", nil)
 	r := f.independent(t, "different")
+	other := f.independent(t, "other")
+	next := f.independent(t, "third")
+	wait := r
+	wait.RequestID = "waiting"
+	f.Configure = func(s *jobs.Store) { s.Reserve = func(*jobs.Job) error { return jobs.ErrBudget } }
+	_, e := f.Run(wait)
+	must(t, e)
+	f.Configure = nil
 	f.interrupt = stopAt("step-synced")
 	if _, e := f.Run(r); !errors.Is(e, errStopped) {
 		t.Fatal(e)
@@ -343,11 +388,88 @@ func TestContradictoryLedger(t *testing.T) {
 	x.Authorization = "another"
 	f.interrupt = nil
 	must(t, f.appendStage(x.Binding, "registered"))
+	pending := read(t, filepath.Join(f.work, "jobs/.registering"))
+	ledger := filepath.Join(f.work, "ledger", r.RequestID+".jsonl")
+	original := read(t, ledger)
 	f.reopen(t)
 	if e = f.Jobs().Recover(); !errors.Is(e, ErrConflict) {
 		t.Fatal(e)
 	}
 	if _, e = os.Stat(filepath.Join(f.work, "requests", r.RequestID+".json")); !os.IsNotExist(e) {
 		t.Fatal("different binding recovered")
+	}
+	for _, req := range []Request{other, next} {
+		if got, e := f.Run(req); e != nil || got.Status != "succeeded" {
+			t.Errorf("independent %s: %v", req.RequestID, e)
+		}
+		f.reopen(t)
+		if _, e := f.Run(r); !errors.Is(e, ErrConflict) {
+			t.Error("original", e)
+		}
+	}
+	retry := r
+	retry.RequestID = "fresh"
+	if _, e = f.Run(retry); !errors.Is(e, ErrUnauthorized) {
+		t.Error("quota", e)
+	}
+	if _, e = f.Jobs().Continue(jobs.ID(wait.RequestID)); !errors.Is(e, ErrUnauthorized) {
+		t.Error("continue", e)
+	}
+	state, e := f.ProposalStatus(r.Proposal)
+	must(t, e)
+	if state.Authorizations[0].Used != 1 {
+		t.Errorf("used=%d", state.Authorizations[0].Used)
+	}
+	if e = f.Jobs().Resolve(j.ID, jobs.Resolution{Outcome: "abandoned"}); e == nil {
+		t.Fatal("no reason")
+	}
+	must(t, f.Jobs().Resolve(j.ID, jobs.Resolution{Outcome: "abandoned", Reason: "reviewed"}))
+	if _, e = f.Run(r); !errors.Is(e, ErrConflict) {
+		t.Fatal("reclaimed", e)
+	}
+	got, e := f.Run(retry)
+	must(t, e)
+	if got.Status != "succeeded" {
+		t.Fatal(got)
+	}
+	if !bytes.Equal(original, read(t, ledger)) || !bytes.Equal(pending, read(t, filepath.Join(f.work, "jobs/conflicts", j.ID+".json"))) {
+		t.Fatal("evidence changed")
+	}
+}
+
+func TestSweepConflictSlot(t *testing.T) {
+	t.Parallel()
+	f := smallSweep(t)
+	sw, e := f.CreateSweep(f.base, "restore", "unit")
+	must(t, e)
+	a, e := f.Authorize("tester", "", []Item{{Sweep: sw.ID}}, 1)
+	must(t, e)
+	f.interrupt = stopAt("step-synced")
+	if _, e = f.RunSweep(sw.ID, a.ID, "first"); !errors.Is(e, errStopped) {
+		t.Fatal(e)
+	}
+	f.interrupt = nil
+	var j jobs.Job
+	must(t, json.Unmarshal(read(t, filepath.Join(f.work, "jobs/.registering")), &j))
+	x, e := decodeRun(&j)
+	must(t, e)
+	x.Authorization = "other"
+	must(t, f.appendStage(x.Binding, "registered"))
+	f.reopen(t)
+	if e = f.Jobs().Recover(); !errors.Is(e, ErrConflict) {
+		t.Fatal(e)
+	}
+	for _, id := range []string{"first", "retry"} {
+		sum, e := f.RunSweep(sw.ID, a.ID, id)
+		must(t, e)
+		if sum.Status != "partial" || len(sum.Rows) != 1 || len(sum.Unrun) != 1 || sum.Unrun[0].Key != x.SweepKey {
+			t.Fatal(sum)
+		}
+	}
+	must(t, f.Jobs().Resolve(j.ID, jobs.Resolution{Outcome: "abandoned", Reason: "never started"}))
+	sum, e := f.RunSweep(sw.ID, a.ID, "fresh")
+	must(t, e)
+	if sum.Status != "complete" || len(sum.Rows) != 2 {
+		t.Fatal(sum)
 	}
 }

@@ -60,6 +60,8 @@ func decodeRun(j *jobs.Job) (execution, error) {
 }
 func (d *Dispatcher) store() *jobs.Store {
 	s := &jobs.Store{Root: d.work, Fault: d.interrupt, Restore: d.restoreJobRegistration, Started: d.recordStart, Debit: d.debit, CheckVoid: func(j *jobs.Job) error { return d.void(j, false) }, Void: func(j *jobs.Job) error { return d.void(j, true) }, Validate: d.validateGrant, Inspect: d.inspect, Commit: d.commitJob}
+	s.CheckConflict = d.checkConflict
+	s.CheckDebit = d.checkDebit
 	s.VerifyReuse = func(j *jobs.Job) error { _, e := d.reuseResult(j); return e }
 	if d.Configure != nil {
 		d.Configure(s)
@@ -67,12 +69,16 @@ func (d *Dispatcher) store() *jobs.Store {
 	return s
 }
 func (d *Dispatcher) Jobs() *jobs.Store { return d.store() }
-func (d *Dispatcher) debit(j *jobs.Job) error {
+func (d *Dispatcher) checkDebit(j *jobs.Job) error {
 	x, e := decodeRun(j)
 	if e != nil {
 		return e
 	}
 	// Budget confirmation can occur after another job has used the slot.
+	held, e := d.registrationConflicts(nil)
+	if e != nil {
+		return e
+	}
 	if x.SweepKey == "" {
 		a, err := d.Authorization(x.Authorization)
 		if err != nil {
@@ -82,9 +88,21 @@ func (d *Dispatcher) debit(j *jobs.Job) error {
 		if err != nil {
 			return err
 		}
-		if len(uses) >= a.Limit {
+		if len(uses)+held.count(x.Binding, uses) >= a.Limit {
 			return ErrUnauthorized
 		}
+	} else if _, blocked := held[x.use()]; blocked {
+		return ErrUnauthorized
+	}
+	return nil
+}
+func (d *Dispatcher) debit(j *jobs.Job) error {
+	if e := d.checkDebit(j); e != nil {
+		return e
+	}
+	x, e := decodeRun(j)
+	if e != nil {
+		return e
 	}
 	if e = d.appendStage(x.Binding, "reserved"); e != nil {
 		return e
@@ -201,6 +219,14 @@ func (d *Dispatcher) restoreJobRegistration(j *jobs.Job) error {
 	if e != nil {
 		return e
 	}
+	conflict := errors.Join(ErrConflict, jobs.ErrContradiction)
+	for _, file := range []string{x.use(), "jobs/" + j.ID + "/started", "jobs/" + j.ID + "/stages.jsonl", "jobs/" + j.ID + "/grant.json"} {
+		if _, err := d.work.Lstat(file); err == nil {
+			return conflict
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
 	data, e := readFile(d.work, "ledger/"+j.RequestID+".jsonl")
 	if errors.Is(e, os.ErrNotExist) {
 		if e = d.appendStage(x.Binding, "registered"); e != nil {
@@ -210,14 +236,17 @@ func (d *Dispatcher) restoreJobRegistration(j *jobs.Job) error {
 		// Only the pending .registering job can repair an interrupted
 		// first write. Never truncate later stages or another binding.
 		want := append(encode(stageEntry{x.Binding, "registered"}), '\n')
-		if e != nil || !bytes.HasPrefix(want, data) {
-			return ErrConflict
+		if e != nil {
+			return e
+		}
+		if !bytes.HasPrefix(want, data) {
+			return conflict
 		}
 		if len(data) < len(want) {
-			for _, file := range []string{x.registration(), x.use(), "jobs/" + j.ID + "/started", "jobs/" + j.ID + "/grant.json"} {
-				if _, err := d.work.Lstat(file); !errors.Is(err, os.ErrNotExist) {
-					return ErrConflict
-				}
+			if _, err := d.work.Lstat(x.registration()); err == nil {
+				return conflict
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
 			}
 			if err := replace(d.work, "ledger/"+j.RequestID+".jsonl", want); err != nil {
 				return err
@@ -231,8 +260,11 @@ func (d *Dispatcher) restoreJobRegistration(j *jobs.Job) error {
 		}
 		return d.publishFile(x.registration(), "register", x.record())
 	}
-	if e != nil || *old != x.Binding {
-		return ErrConflict
+	if e != nil {
+		return e
+	}
+	if *old != x.Binding {
+		return conflict
 	}
 	return nil
 }
@@ -297,6 +329,11 @@ func (d *Dispatcher) runJob(p *Proposal, b *baseData, x Binding, name, digest st
 	binding.Conditions = c
 	binding.Rerun = opt.Rerun
 	binding.ReuseFrom = opt.ReuseFrom
+	if proof := d.verifiedProbe; proof != nil && proof.binding == x {
+		s.CheckProbe = func(b jobs.Binding) bool {
+			return b.RequestID == proof.binding.RequestID && b.ReuseFrom == proof.source && b.Conditions != nil && *b.Conditions == proof.conditions
+		}
+	}
 	var register func() error
 	if binding.ReuseFrom == "" {
 		register = func() error {
@@ -626,7 +663,7 @@ func (d *Dispatcher) CheckRunEvidence(run, digest, status string, x *baseline.De
 // P01 estimates must never treat that same receipt as approval.
 func (d *Dispatcher) verifyJob(b Binding, run, digest, status string, repair bool) error {
 	err := d.verifyJobReceipt(b, run, digest, status, repair)
-	if errors.Is(err, ErrQuarantine) {
+	if err == ErrQuarantine {
 		return nil
 	}
 	return err
@@ -657,11 +694,11 @@ func (d *Dispatcher) verifyJobReceipt(b Binding, run, digest, status string, rep
 	}
 	if receipt.Reason == "preview_mismatch" {
 		if status != "succeeded" && status != "failed" {
-			return ErrStale
+			return errors.Join(ErrQuarantine, ErrStale)
 		}
 		q, e := readJSON[quarantine](d.work, "quarantine/"+run+".json")
 		if e != nil || q.Run != run || q.SHA256 != digest || q.Reason != receipt.Reason || !reflect.DeepEqual(q.Keys, receipt.Keys) || j.Outcome != "failed" {
-			return ErrStale
+			return errors.Join(ErrQuarantine, ErrStale)
 		}
 		return ErrQuarantine
 	} else if j.Outcome == "succeeded" {

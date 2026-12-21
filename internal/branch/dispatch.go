@@ -51,6 +51,7 @@ type Binding struct {
 }
 type Result struct {
 	JobID       string `json:"job_id,omitempty"`
+	RandomBasis string `json:"random_basis,omitempty"`
 	ReuseFrom   string `json:"reuse_from,omitempty"`
 	Reason      string `json:"reason,omitempty"`
 	Differences string `json:"differences,omitempty"`
@@ -185,6 +186,7 @@ func (d *Dispatcher) Run(req Request) (*Result, error) {
 }
 func (d *Dispatcher) RunWithOptions(req Request, opt RunOptions) (*Result, error) {
 	var probe reuseProbe
+	var verified *reuseProbe
 	attempt := func() (*Result, error) {
 		return transaction(d, func(d *Dispatcher, blocked conflicts) (*Result, error) {
 			p, b, e := d.checked(req.Proposal)
@@ -197,6 +199,7 @@ func (d *Dispatcher) RunWithOptions(req Request, opt RunOptions) (*Result, error
 			}
 			if e == nil {
 				var res *Result
+				d.verifiedProbe = verified
 				res, e = d.dispatch(req, p, b, nil, nil, blocked, opt, &probe)
 				if e == errProbeRequired || e == nil || errors.Is(e, jobs.ErrDuplicate) {
 					return res, e
@@ -213,6 +216,7 @@ func (d *Dispatcher) RunWithOptions(req Request, opt RunOptions) (*Result, error
 	if err := probe.verify(d, opt.Random); err != nil {
 		return nil, ErrConflict
 	}
+	verified = &probe
 	return attempt()
 }
 func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, entry *SweepEntry, blocked conflicts, opt RunOptions, probe *reuseProbe) (*Result, error) {
@@ -333,14 +337,20 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 				return nil, ErrConflict
 			}
 			if err != nil {
-				return &Result{JobID: prior.ID, Run: prior.Receipt.Run, RunSHA256: prior.Receipt.RunSHA256, Status: "duplicate"}, err
+				return &Result{RandomBasis: c.RandomBasis, JobID: prior.ID, Run: prior.Receipt.Run, RunSHA256: prior.Receipt.RunSHA256, Status: "duplicate"}, err
 			}
 		} else if probe.run != "" {
 			return nil, ErrConflict
 		}
 	}
-	if key == "" && opt.ReuseFrom == "" && len(uses) >= a.Limit {
-		return nil, ErrUnauthorized
+	if key == "" && opt.ReuseFrom == "" {
+		held, err := d.registrationConflicts(nil)
+		if err != nil {
+			return nil, err
+		}
+		if len(uses)+held.count(bind, uses) >= a.Limit {
+			return nil, ErrUnauthorized
+		}
 	}
 	if s != nil {
 		// A long sweep must not dispatch further keys after archival changes.

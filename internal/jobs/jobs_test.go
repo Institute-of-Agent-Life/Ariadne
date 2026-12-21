@@ -183,15 +183,9 @@ func TestRepeat(t *testing.T) {
 		t.Fatal(dup, e)
 	}
 	next.ReuseFrom = j.ID
-	copy, e := s.Dispatch(next)
-	must(t, e)
-	if copy.ID == j.ID || copy.ReuseFrom != j.ID || copy.Receipt.Run != "first-run" || copy.CostState != "settled" {
-		t.Fatal(copy)
-	}
-	again, e := s.Dispatch(next)
-	must(t, e)
-	if again.ID != copy.ID {
-		t.Fatal(again)
+	// Successful reuse requires the real dispatcher probe (TestDispatcherDuplicate).
+	if _, e = s.Dispatch(next); !errors.Is(e, ErrUnverified) {
+		t.Fatal(e)
 	}
 	next.RequestID = "new"
 	next.StepKey = "new"
@@ -224,7 +218,10 @@ func TestRepeat(t *testing.T) {
 		changed.StepKey = changed.RequestID
 		changed.OriginStep = changed.RequestID
 		changed.ReuseFrom = j.ID
-		if _, err := s.Dispatch(changed); !errors.Is(err, ErrConflict) {
+		if _, err := s.Dispatch(changed); !errors.Is(err, ErrUnverified) {
+			t.Fatal(err)
+		}
+		if _, err := s.Duplicate(changed); !errors.Is(err, ErrConflict) {
 			t.Fatal(err)
 		}
 		changed.ReuseFrom = ""

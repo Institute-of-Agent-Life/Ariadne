@@ -106,6 +106,9 @@ func (s *Store) ClaimPreview(request, proposal, content string, owner json.RawMe
 // A blank proposal denotes a non-preview operation. Only a matching
 // preview can continue a partially published allocation.
 func (s *Store) CheckPreviewClaim(request, proposal, content string) error {
+	if _, err := s.Root.Lstat(conflictDir + ID(request) + ".json"); !errors.Is(err, os.ErrNotExist) {
+		return ErrConflict
+	}
 	c, e := s.PreviewClaim(request)
 	if e != nil || c != nil && (proposal == "" || c.Proposal != proposal || c.Content != content) {
 		return ErrConflict

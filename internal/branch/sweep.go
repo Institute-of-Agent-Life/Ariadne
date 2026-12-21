@@ -291,7 +291,15 @@ func (d *Dispatcher) RunSweep(id, auth, request string) (*Summary, error) {
 			}
 			// A resumed sweep may have a fresh transport request. Reuse the
 			// original per-key registration, never consume a second slot.
-			file := Binding{Authorization: a.ID, SweepKey: x.Key}.use()
+			slot := Binding{Authorization: a.ID, SweepKey: x.Key}
+			held, err := d.registrationConflicts(nil)
+			if err != nil {
+				return stop(err)
+			}
+			if _, blocked := held[slot.use()]; blocked {
+				continue
+			}
+			file := slot.use()
 			previous, e := readJSON[Reservation](d.work, file)
 			if e == nil {
 				if previous.Proposal != p.ID || previous.Result != nil && previous.Result.Status == "conflict" {

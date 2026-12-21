@@ -198,6 +198,9 @@ func TestDispatcherDuplicate(t *testing.T) {
 	must(t, f.Jobs().Recover())
 	got, e := f.Jobs().Get(reused.JobID)
 	must(t, e)
+	if got.ID == origin.ID || got.Receipt == nil || got.Receipt.Run != first.Run || got.CostState != "settled" {
+		t.Fatal(got)
+	}
 	if len(got.Usage) != 0 || got.Cost != 0 || got.ReuseFrom != origin.ID {
 		t.Fatal(got)
 	}

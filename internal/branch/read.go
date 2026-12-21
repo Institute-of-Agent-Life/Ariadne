@@ -331,7 +331,7 @@ func (d *Dispatcher) proposalStates(ps []Proposal) ([]ProposalState, error) {
 					}
 					status.Runs = append(status.Runs, r)
 				}
-				status.Used = len(status.Runs)
+				status.Used = len(status.Runs) + l.held.count(Binding{Authorization: id, Item: index, SweepKey: entry.Key}, nil)
 				status.Reuses = l.reuses[dir]
 				if entry.Key != "" && status.Used == 0 {
 					if _, ok := l.charged[Binding{Authorization: id, Item: index, SweepKey: entry.Key}.use()]; ok {

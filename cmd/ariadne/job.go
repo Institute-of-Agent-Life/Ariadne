@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
@@ -35,6 +36,9 @@ func jobCommand(args []string, out, stderr io.Writer) int {
 	runs := fs.String("runs", "", "runs")
 	id := fs.String("job", "", "job id")
 	file := fs.String("in", "", "resolution JSON")
+	if (op == "resolve" || op == "show") && len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		*id, args = args[0], args[1:]
+	}
 	if fs.Parse(args) != nil || *work == "" || fs.NArg() != 0 {
 		return 2
 	}
@@ -72,6 +76,12 @@ func jobCommand(args []string, out, stderr io.Writer) int {
 			}
 		} else {
 			j, err := s.Get(*id)
+			if os.IsNotExist(err) && (op == "show" || op == "resolve") {
+				if c, e := s.Conflict(*id); e == nil {
+					j = &c.Registration
+					err = nil
+				}
+			}
 			if err != nil {
 				root.Close()
 				return fail(err)
@@ -143,8 +153,25 @@ func applyJob(s *jobs.Store, op, id, file string, out io.Writer, fail func(error
 	}
 	if id != "" {
 		j, e := s.Get(id)
+		if os.IsNotExist(e) && (op == "show" || op == "resolve") {
+			c, err := s.Conflict(id)
+			if err != nil {
+				return fail(err)
+			}
+			var value any = c
+			if op == "resolve" {
+				value = c.Resolution
+			}
+			if err = json.NewEncoder(out).Encode(value); err != nil {
+				return fail(err)
+			}
+			return 0
+		}
 		if e != nil {
 			return fail(e)
+		}
+		if op == "show" && j.Conditions != nil && j.Conditions.RandomBasis == "declared" {
+			j.Note = strings.TrimSpace(j.Note + " 沒有隨機性由宣告者聲明，未經核驗")
 		}
 		if e = json.NewEncoder(out).Encode(j); e != nil {
 			return fail(e)

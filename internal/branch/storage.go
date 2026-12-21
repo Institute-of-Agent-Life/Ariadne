@@ -55,9 +55,10 @@ func canonical(v any) string {
 func token() string { return strings.ToLower(rand.Text()) }
 
 type Dispatcher struct {
-	held      *os.File
-	group     *jobs.Group
-	Configure func(*jobs.Store)
+	verifiedProbe *reuseProbe
+	held          *os.File
+	group         *jobs.Group
+	Configure     func(*jobs.Store)
 
 	work *os.Root
 	runs *os.Root

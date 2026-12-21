@@ -19,6 +19,7 @@ import (
 type conflicts map[string]bool
 
 type ledger struct {
+	held          heldSlots
 	retired       map[string]bool
 	reuses        map[string][]Result
 	live          map[string]bool
@@ -558,11 +559,19 @@ func (l *ledger) otherRequest(d *Dispatcher, reg string) bool {
 	if l.reuses == nil {
 		l.reuses = map[string][]Result{}
 	}
-	l.reuses[x.uses()] = append(l.reuses[x.uses()], Result{JobID: j.ID, ReuseFrom: j.ReuseFrom, Run: j.Receipt.Run, RunSHA256: j.Receipt.RunSHA256, Status: j.Outcome})
+	l.reuses[x.uses()] = append(l.reuses[x.uses()], Result{JobID: j.ID, RandomBasis: j.Conditions.RandomBasis, ReuseFrom: j.ReuseFrom, Run: j.Receipt.Run, RunSHA256: j.Receipt.RunSHA256, Status: j.Outcome})
 	return true
 }
 func (l *ledger) jobStates(d *Dispatcher) error {
 	l.retired = map[string]bool{}
+	var err error
+	l.held, err = d.registrationConflicts(l.retired)
+	if err != nil {
+		return err
+	}
+	for reg := range l.retired {
+		l.blocked[reg] = true
+	}
 	l.live = map[string]bool{}
 	l.uncertain = map[string]bool{}
 	names, e := list(d.work, "void")

@@ -14,6 +14,7 @@ type Conditions struct {
 	Scripts       string `json:"scripts"`
 	Environment   string `json:"environment"`
 	Random        string `json:"random"`
+	RandomBasis   string `json:"random_basis,omitempty"`
 	Command       string `json:"command"`
 }
 

@@ -82,6 +82,8 @@ type Job struct {
 	Cost          int64             `json:"cost"`
 	Usage         map[string]int64  `json:"usage,omitempty"`
 	Evidence      map[string]string `json:"evidence"`
+	Executed      bool              `json:"executed,omitempty"`
+	UsageConflict bool              `json:"usage_conflict,omitempty"`
 	Accepted      string            `json:"accepted,omitempty"`
 	Note          string            `json:"note,omitempty"`
 	Receipt       *Receipt          `json:"receipt,omitempty"`
@@ -125,11 +127,15 @@ type Store struct {
 	Charge                  func(*Job, string, int64) error
 	Query                   func(*Job) (string, *Receipt, error)
 	// P03-specific reservation and evidence operations.
+	CheckConflict, CheckDebit                          func(*Job) error
 	Restore, Debit, Validate, Started, CheckVoid, Void func(*Job) error
 	Inspect                                            func(*Job) (*Receipt, error)
-	VerifyReuse                                        func(*Job) error
-	Commit                                             func(*Job, *Receipt) error
-	Fault                                              func(string) error
+	// CheckProbe is installed only on the dispatcher's one-shot store
+	// after a live probe. It is never part of the persisted request.
+	CheckProbe  func(Binding) bool
+	VerifyReuse func(*Job) error
+	Commit      func(*Job, *Receipt) error
+	Fault       func(string) error
 }
 
 func (s *Store) stage(name string) error {
@@ -168,7 +174,12 @@ func (s *Store) projection(id string) (*Job, error) {
 	}
 	return &j, nil
 }
+func (j *Job) executed() bool {
+	return j.Executed || j.Accepted != "" || j.Exec == "started" || j.CostState == "committed" || len(j.Usage) > 0
+}
+
 func (s *Store) save(j *Job, kind string) error {
+	j.Executed = j.executed()
 	if e := s.Root.MkdirAll(j.dir(), 0700); e != nil {
 		return e
 	}
@@ -233,6 +244,11 @@ func (s *Store) Active() ([]*Job, error) {
 		}
 		j, e := s.Get(id)
 		if errors.Is(e, os.ErrNotExist) {
+			if _, err := s.Conflict(id); err == nil {
+				continue
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
 			j = new(Job)
 			e = s.load("active/"+id, j)
 		}
@@ -269,6 +285,9 @@ func (s *Store) Dispatch(b Binding) (*Job, error) {
 // result evidence. The callback reports them through Accept and FinishExternal.
 // A retry returns the original job without invoking the callback again.
 func (s *Store) ExecuteExternal(b Binding, run func(*Job) error) (*Job, error) {
+	if b.ReuseFrom != "" {
+		return nil, ErrUnverified
+	}
 	if b.Kind == "preview" || b.Kind == "run" || run == nil {
 		return nil, ErrConflict
 	}
@@ -338,6 +357,9 @@ func (s *Store) Begin(b Binding, t Task, runs string, version int, register func
 		}
 	}
 	id := ID(b.RequestID)
+	if _, err := s.Root.Lstat(conflictDir + id + ".json"); !errors.Is(err, os.ErrNotExist) {
+		return nil, "", ErrConflict
+	}
 	if old, e := s.Get(id); e == nil {
 		// The grant is allocated by the store, never by the retrying caller.
 		if b.GrantNonceSHA256 == "" {
@@ -349,6 +371,9 @@ func (s *Store) Begin(b Binding, t Task, runs string, version int, register func
 		return old, "", nil
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return nil, "", e
+	}
+	if b.ReuseFrom != "" && (s.CheckProbe == nil || !s.CheckProbe(b)) {
+		return nil, "", ErrUnverified
 	}
 	if b.GrantNonceSHA256 != "" {
 		return nil, "", ErrConflict
@@ -473,6 +498,11 @@ func (s *Store) Continue(id string) (*Job, error) {
 	if err = s.load(j.dir()+"pending-nonce.json", &nonce); err != nil || nonce == "" || sum([]byte(nonce)) != j.GrantNonceSHA256 {
 		return nil, ErrUnverified
 	}
+	if j.Kind == "run" && s.CheckDebit != nil {
+		if err = s.CheckDebit(j); err != nil {
+			return nil, err
+		}
+	}
 	j.Waiting = ""
 	if err = s.save(j, "budget_confirmed"); err != nil {
 		return nil, err
@@ -507,6 +537,7 @@ func (s *Store) Accept(id, provider string) error {
 	})
 }
 func (s *Store) lost(j *Job) error {
+	j.Executed = j.executed()
 	j.Exec = "unverified"
 	j.CostState = "unknown"
 	return s.save(j, "unverified")
@@ -563,7 +594,10 @@ func (s *Store) finish(j *Job, r *Receipt) error {
 	return nil
 }
 func (s *Store) settle(j *Job, source string, amount int64) error {
-	if source == "" || amount < 0 {
+	if j.UsageConflict || j.conflictingUsage() || source == "" || amount < 0 {
+		return ErrConflict
+	}
+	if r := j.Resolution; r != nil && r.Usage != nil && (r.ProviderID != source || *r.Usage != amount) {
 		return ErrConflict
 	}
 	if n, ok := j.Usage[source]; ok {
@@ -597,10 +631,14 @@ func (s *Store) Settle(id, source string, amount int64) error {
 // A lost response may replace committed with unknown in the projection.
 // A later negative lookup cannot undo historical acceptance or usage.
 func (s *Store) executionRecorded(j *Job) (bool, error) {
+	if j.executed() || j.Note == historyGap {
+		return true, nil
+	}
 	events, e := s.Read(&Cursor{})
 	if e != nil {
 		return false, e
 	}
+	seen := false
 	for _, event := range events {
 		if event.JobID != j.ID {
 			continue
@@ -609,18 +647,56 @@ func (s *Store) executionRecorded(j *Job) (bool, error) {
 		if json.Unmarshal(event.Data, &prior) != nil || prior.ID != j.ID || prior.RequestID != j.RequestID {
 			return false, ErrUnverified
 		}
-		if event.Type == "started" || event.Type == "committed" || event.Type == "settled" || prior.Accepted != "" || prior.Exec == "started" || prior.CostState == "committed" || len(prior.Usage) > 0 {
+		seen = seen || event.Type == j.Exec
+		if event.Type == "started" || event.Type == "committed" || event.Type == "settled" || prior.executed() {
 			return true, nil
 		}
 	}
-	return false, nil
+	// An absent tail is not proof of non-execution.
+	return !seen, nil
 }
+
+func (j *Job) conflictingUsage() bool {
+	r := j.Resolution
+	if r == nil || r.Usage == nil || len(j.Usage) == 0 && j.CostState != "settled" {
+		return false
+	}
+	n, ok := j.Usage[r.ProviderID]
+	return !ok || len(j.Usage) != 1 || n != *r.Usage || j.Cost != n
+}
+
 func (g Grant) matches(j *Job) bool {
 	return g.Nonce != "" && sum([]byte(g.Nonce)) == j.GrantNonceSHA256 && g.Digest == sum(raw(j.Binding))
 }
 
 func (s *Store) Resolve(id string, r Resolution) error {
+	if _, err := s.Conflict(id); err == nil {
+		return s.resolveConflict(id, r)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	return s.change(id, func(j *Job) error {
+		if j.UsageConflict || j.conflictingUsage() {
+			return ErrConflict
+		}
+		if j.Exec == "registered" && j.Waiting == "budget_confirm" {
+			if r.Outcome != "abandoned" || strings.TrimSpace(r.Reason) == "" || r.Usage != nil || r.ProviderID != "" {
+				return ErrUnverified
+			}
+			if recorded, e := s.executionRecorded(j); e != nil || recorded || !s.noPipelineStages(j) {
+				return ErrUnverified
+			}
+			for _, name := range []string{"grant.json", "started"} {
+				if _, err := s.Root.Lstat(j.dir() + name); !errors.Is(err, os.ErrNotExist) {
+					return ErrUnverified
+				}
+			}
+			// No reservation or grant was issued. Keep the original request
+			// terminal without calling either Release or Void.
+			j.Resolution = &r
+			j.Exec, j.Outcome, j.Waiting, j.CostState = "abandoned", "abandoned", "", "settled"
+			return s.save(j, "abandoned")
+		}
 		if j.Exec != "unverified" || !slices.Contains([]string{"abandoned", "succeeded", "stopped", "failed"}, r.Outcome) {
 			return ErrConflict
 		}
@@ -633,7 +709,7 @@ func (s *Store) Resolve(id string, r Resolution) error {
 				return ErrUnverified
 			}
 			if len(j.Usage) > 0 {
-				if amount, ok := j.Usage[r.ProviderID]; !ok || amount != *r.Usage {
+				if amount, ok := j.Usage[r.ProviderID]; !ok || len(j.Usage) != 1 || amount != *r.Usage || amount != j.Cost {
 					return ErrConflict
 				}
 			} else if !r.ConfirmUsage {
@@ -673,6 +749,11 @@ func (s *Store) Resolve(id string, r Resolution) error {
 			proof = true
 		}
 		if r.Outcome == "abandoned" {
+			if j.script() {
+				if recorded, e := s.executionRecorded(j); e != nil || recorded || !s.noPipelineStages(j) {
+					return ErrUnverified
+				}
+			}
 			hold := j.script() && j.GrantNonceSHA256 == ""
 			if !j.script() {
 				var e error
@@ -729,6 +810,11 @@ func (s *Store) abandon(j *Job) error {
 	if j.script() {
 		if j.GrantNonceSHA256 == "" {
 			return reject()
+		}
+		if j.Resolution == nil {
+			if recorded, err := s.executionRecorded(j); err != nil || recorded || !s.noPipelineStages(j) {
+				return reject()
+			}
 		}
 		if _, err := s.Root.Lstat(j.dir() + "started"); !errors.Is(err, os.ErrNotExist) {
 			return reject()

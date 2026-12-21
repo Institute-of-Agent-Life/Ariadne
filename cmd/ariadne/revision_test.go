@@ -113,6 +113,23 @@ if os.getenv('DESCENDANT') and "--preview" not in sys.argv:
 	if mode != "inherited" {
 		c.Env = append(c.Env, "MINIMAL=1")
 	}
+	checkQueries := func(kill bool) {
+		if mode != "unknown" {
+			return
+		}
+		for _, raw := range bytes.Fields(data(t, marker+".ps")) {
+			q, e := strconv.Atoi(string(raw))
+			require(t, e)
+			if q <= 1 {
+				t.Fatal(q)
+			}
+			if kill {
+				syscall.Kill(q, syscall.SIGKILL)
+			} else {
+				gone(t, q)
+			}
+		}
+	}
 	if mode == "unknown" {
 		// Simulate failure to enumerate a group, without interfering with
 		// process-start evidence or the test's own identity checks.
@@ -121,7 +138,7 @@ if os.getenv('DESCENDANT') and "--preview" not in sys.argv:
 		t.Cleanup(func() { os.RemoveAll(dir) })
 		ps, err := exec.LookPath("ps")
 		require(t, err)
-		require(t, os.WriteFile(filepath.Join(dir, "ps"), []byte("#!/bin/sh\nif [ \"$3\" = -g ]; then exit 1; fi\nexec "+ps+" \"$@\"\n"), 0700))
+		require(t, os.WriteFile(filepath.Join(dir, "ps"), []byte("#!/bin/sh\nif [ \"$3\" = -g ]; then echo $$ >> \"$DESCENDANT.ps\"; exec /bin/sleep 35; fi\nexec "+ps+" \"$@\"\n"), 0700))
 		c.Env = append(c.Env, "PATH="+dir+":"+os.Getenv("PATH"))
 	}
 	require(t, c.Start())
@@ -159,8 +176,10 @@ if os.getenv('DESCENDANT') and "--preview" not in sys.argv:
 	case <-time.After(limit):
 		t.Error("deadline expired, child still running")
 		syscall.Kill(pid, syscall.SIGKILL)
+		checkQueries(true)
 		<-done
 	}
+	checkQueries(false)
 	gone(t, -pg)
 	gone(t, pid)
 	f.terminal(t, "orphan")
@@ -306,5 +325,146 @@ func TestGrantEvidence(t *testing.T) {
 				t.Fatal("double debit")
 			}
 		})
+	}
+}
+
+func TestPreviewStartEvidence(t *testing.T) {
+	t.Parallel()
+	f := jobSetup(t, nil)
+	instrument(t, f)
+	p := f.proposal(t, "preview")
+	c := f.command("branch", "preview", "-proposal", p.ID)
+	pid := stopPoint(t, c, "http-preview-json")
+	require(t, syscall.Kill(pid, syscall.SIGKILL))
+	c.Wait()
+	gone(t, pid)
+	require(t, f.command("job", "recover").Run())
+	var owner struct {
+		Request string `json:"request_id"`
+	}
+	require(t, json.Unmarshal(data(t, filepath.Join(f.work, "proposals", p.ID, "http-previews", "1", "owner.json")), &owner))
+	j := f.terminal(t, owner.Request)
+	dir := filepath.Join(f.work, "jobs", j.ID)
+	if j.Exec != "unverified" || !bytes.Contains(data(t, filepath.Join(dir, "stages.jsonl")), []byte(`"role":"preview"`)) {
+		t.Fatal(j)
+	}
+	require(t, os.Remove(filepath.Join(dir, "started")))
+	before := snapshotWork(t, f.work)
+	s := f.Jobs()
+	released := false
+	s.Release = func(*jobs.Job) error { released = true; return nil }
+	err := s.Resolve(j.ID, jobs.Resolution{Outcome: "abandoned"})
+	got, e := s.Get(j.ID)
+	require(t, e)
+	if err == nil || released || got.Exec != "unverified" || !reflect.DeepEqual(before, snapshotWork(t, f.work)) {
+		t.Errorf("resolve=%v exec=%s released=%t", err, got.Exec, released)
+	}
+}
+
+func TestConflictCommand(t *testing.T) {
+	t.Parallel()
+	for _, runs := range []bool{false, true} {
+		f := jobSetup(t, nil)
+		instrument(t, f)
+		p := f.proposal(t, "conflict")
+		a := f.authorize(t, p)
+		c := f.runCmd(p.ID, a.ID, "broken")
+		stopPoint(t, c, "step-synced")
+		killCore(t, c)
+		raw := data(t, filepath.Join(f.work, "jobs", ".registering"))
+		var j jobs.Job
+		require(t, json.Unmarshal(raw, &j))
+		var b branch.Binding
+		require(t, json.Unmarshal(j.Args, &b))
+		b.Authorization = "other"
+		path := filepath.Join(f.work, "ledger", j.RequestID+".jsonl")
+		require(t, os.MkdirAll(filepath.Dir(path), 0700))
+		stage := func(name string) []byte {
+			return append(encodeTest(struct {
+				branch.Binding
+				Stage string `json:"stage"`
+			}{b, name}), '\n')
+		}
+		initial := stage("registered")
+		require(t, os.WriteFile(path, append(append(stage("registered"), stage("reserved")...), stage("started")...), 0600))
+		if f.command("job", "recover").Run() == nil {
+			t.Error("contradiction not detected")
+		}
+		file := filepath.Join(t.TempDir(), "resolve.json")
+		require(t, os.WriteFile(file, encodeTest(jobs.Resolution{Outcome: "abandoned", Reason: "reviewed"}), 0600))
+		call := func(op string) ([]byte, error) {
+			args := []string{"job", op, j.ID, "-workspace", f.work}
+			if runs {
+				args = []string{"job", op, "-workspace", f.work, "-job", j.ID}
+			}
+			if runs {
+				args = append(args, "-runs", f.runs)
+			}
+			if op == "resolve" {
+				args = append(args, "-in", file)
+			}
+			return exec.Command(f.bin, args...).CombinedOutput()
+		}
+		before := snapshotWork(t, f.work)
+		if _, e := call("resolve"); e == nil || !reflect.DeepEqual(before, snapshotWork(t, f.work)) {
+			t.Error("ledger start ignored")
+		}
+		// Replace the synthetic contradiction with a pre-start one.
+		require(t, os.WriteFile(path, initial, 0600))
+		for _, op := range []string{"show", "resolve", "show"} {
+			out, e := call(op)
+			if e != nil || op == "show" && !bytes.Contains(out, []byte("矛盾登記")) || op == "resolve" && !bytes.Contains(out, []byte("reviewed")) {
+				t.Errorf("runs=%t %s %v %s", runs, op, e, out)
+			}
+		}
+		if _, e := os.Stat(filepath.Join(f.work, "jobs", j.ID, "job.json")); !os.IsNotExist(e) {
+			t.Error("unexpected projection")
+		}
+	}
+}
+
+func TestDeclaredRandomness(t *testing.T) {
+	dep := t.TempDir()
+	t.Setenv("R_LIBS_USER", dep)
+	seed := filepath.Join(dep, "seed")
+	require(t, os.WriteFile(seed, []byte("42"), 0600))
+	f := jobSetup(t, func(_ *baseline.Manifest, src string) {
+		path := filepath.Join(src, "scripts/pipeline.py")
+		require(t, os.WriteFile(path, append([]byte("import os, random\nrandom.seed(int(open(os.path.join(os.environ['R_LIBS_USER'],'seed')).read()))\n"), data(t, path)...), 0600))
+	})
+	p := f.proposal(t, "p")
+	a := f.authorize(t, p)
+	req := branch.Request{Proposal: p.ID, Authorization: a.ID, RequestID: "first", RequestedBy: "tester"}
+	opt := branch.RunOptions{Deterministic: true, Random: "none"}
+	first, e := f.RunWithOptions(req, opt)
+	require(t, e)
+	origin := f.terminal(t, "first")
+	opt.Expected = origin.Conditions
+	require(t, os.WriteFile(seed, []byte("51"), 0600))
+	req.RequestID = "second"
+	for range 2 {
+		candidate, err := f.RunWithOptions(req, opt)
+		if err != jobs.ErrDuplicate || candidate == nil || candidate.JobID != origin.ID {
+			t.Fatal(candidate, err)
+		}
+		if !bytes.Contains(encodeTest(candidate), []byte(`"random_basis":"declared"`)) {
+			t.Error("unlabelled candidate", candidate.Status)
+		}
+		if _, e := f.Jobs().Get(jobs.ID(req.RequestID)); !os.IsNotExist(e) {
+			t.Fatal("automatic reuse", e)
+		}
+	}
+	opt.ReuseFrom = origin.ID
+	copy, e := f.RunWithOptions(req, opt)
+	require(t, e)
+	if copy.Run != first.Run || !bytes.Contains(encodeTest(copy), []byte(`"random_basis":"declared"`)) {
+		t.Error("unlabelled reuse", copy.Status)
+	}
+	for _, id := range []string{origin.ID, copy.JobID} {
+		out, e := f.command("job", "show", "-job", id).Output()
+		require(t, e)
+		if !bytes.Contains(out, []byte("沒有隨機性由宣告者聲明，未經核驗")) || !bytes.Contains(out, []byte(`"random_basis":"declared"`)) {
+			t.Error("missing declaration warning", id)
+		}
 	}
 }

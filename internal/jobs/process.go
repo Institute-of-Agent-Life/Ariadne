@@ -41,10 +41,21 @@ func (g *Group) Env() []string {
 func ExecutionEnvironment(job, execution string) []string {
 	return append(os.Environ(), "ARIADNE_JOB_ID="+job, "ARIADNE_EXECUTION_ID="+execution)
 }
-func processStart(pid int) string {
-	cmd := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid))
+
+// Keep identity lookups independent of the supervised group and its
+// deadline. A stalled helper must not hold the supervisor's pipes open.
+func queryPS(args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ps", args...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	b, e := cmd.Output()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 100 * time.Millisecond
+	return cmd.Output()
+}
+func processStart(pid int) string {
+	b, e := queryPS("-o", "lstart=", "-p", strconv.Itoa(pid))
 	if e != nil {
 		return ""
 	}
@@ -134,21 +145,23 @@ func (g *Group) Stop() {
 		g.mu.Lock()
 		g.stopping = true
 		g.mu.Unlock()
-		if g.ownsGroup() {
-			syscall.Kill(-g.PGID, syscall.SIGTERM)
-			syscall.Kill(-g.PGID, syscall.SIGCONT)
-		}
+		timer := time.NewTimer(10 * time.Second)
 		go func() {
+			defer timer.Stop()
 			select {
 			case <-g.done:
 				return
-			case <-time.After(10 * time.Second):
+			case <-timer.C:
 			}
 			if !gone(g.PGID) && g.ownsGroup() {
 				syscall.Kill(-g.PGID, syscall.SIGKILL)
 			}
 			close(g.escalated)
 		}()
+		if g.ownsGroup() {
+			syscall.Kill(-g.PGID, syscall.SIGTERM)
+			syscall.Kill(-g.PGID, syscall.SIGCONT)
+		}
 	})
 }
 func gone(pg int) bool { return pg > 1 && errors.Is(syscall.Kill(-pg, 0), syscall.ESRCH) }
@@ -165,7 +178,7 @@ func (s *Store) leader(j *Job) (Stage, error) {
 	return st, nil
 }
 func groupMembers(pg int) map[int]string {
-	b, e := exec.Command("ps", "-o", "pid=,stat=", "-g", strconv.Itoa(pg)).Output()
+	b, e := queryPS("-o", "pid=,stat=", "-g", strconv.Itoa(pg))
 	if e != nil {
 		return nil
 	}
@@ -455,4 +468,25 @@ func (s *Store) Supervise(id, nonce string, ready func(), run func(*Job, *Group)
 		}
 		return s.finish(current, r)
 	})
+}
+
+// A holder may predate the first pipeline stage. Torn records cannot
+// establish that no stage was launched.
+func (s *Store) noPipelineStages(j *Job) bool {
+	data, err := s.Root.ReadFile(j.dir() + "stages.jsonl")
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	for len(data) > 0 {
+		line, rest, ok := bytes.Cut(data, []byte{'\n'})
+		var stage Stage
+		if !ok || json.Unmarshal(line, &stage) != nil || stage.Role != "hold" {
+			return false
+		}
+		data = rest
+	}
+	return true
 }
