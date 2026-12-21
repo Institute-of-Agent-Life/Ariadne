@@ -5,10 +5,8 @@ from decimal import Decimal
 from fractions import Fraction
 from functools import lru_cache
 import csv
-import hashlib
 import io
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -19,17 +17,13 @@ import tempfile
 ROOT=Path(__file__).resolve().parent
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(ROOT))
-from contracts import Invalid, need, integer, number, utc
+from contracts import Invalid, need, integer, number, utc, canonical, digest, complete_token, ref
+from effects import corrections, effect, revise
+from events import event_line, simulate, fold, journal
+from sampling import (audit, audit_series, groups, perm, probability, public_projection,
+                      public_sample, sample, upper, verify_draws)
 from premises import validate, TABLE, walk, RAW_ROWS
 from report import options, save
-
-
-def digest(data):
-    return hashlib.sha256(data).hexdigest()
-
-
-def canonical(x):
-    return json.dumps(x,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
 
 
 def decode(raw, path):
@@ -77,16 +71,6 @@ def equal(actual,want,path):
 def norm(text):
     return " ".join("".join(chr(ord(c)-65248) if re.fullmatch("[Ａ-Ｚａ-ｚ０-９]",c)
                            else c for c in text).split()).lower()
-
-
-def complete_token(text,quote):
-    # A quoted number must include its sign, decimal part and percent suffix.
-    numeric=re.compile(r"[+−-]?[0-9]+(?:\.[0-9]+)?[%％]?")
-    for match in re.finditer(re.escape(quote),text):
-        if quote and not any(n.start()<edge<n.end() for n in numeric.finditer(text)
-                             for edge in match.span()):
-            return True
-    return False
 
 
 def sim(a,b):
@@ -148,36 +132,67 @@ def deletions(previous,current,mode,prior_coverage,coverage_now):
 
 
 def raw(doc,data):
+    need(doc["source"]=="store","raw.json.source","store record identity")
     events=[]
     cov={}
     sources={}
+    need({"may","june","late"}<={b["id"] for b in doc["batches"]},"raw.json.batches","required references")
+    for schema in doc["schemas"]:
+        need(schema["id"]=="text" and schema["quantity"]=="integer","raw.json.schemas","id and quantity types")
     for b in doc["batches"]:
+        need(b["mode"] in ("full_snapshot","incremental"),"raw.json.batches.mode","enum")
+        pages=b["received_pages"]+b["failures"]
+        need(len(set(pages))==len(pages) and all(type(n) is int and 1<=n<=b["expected_pages"] for n in pages),
+             "raw.json.batches.received_pages","distinct page range")
         name=b["id"]
         cov[name]=coverage(b["expected_pages"],b["received_pages"],b["truncated"],b["failures"])
         collected,arrived=[utc(b[k],"raw.json."+k) for k in ("collected_at","arrived_at")]
         need(arrived>=collected,"raw.json.arrived_at","causality")
         sources[name]=set()
         for idx,path in enumerate([b["file"]]+b["extra"]):
+            need(path in data and path.endswith(".csv"),"raw.json.batches.file","declared file")
             for line,row in enumerate(data[path],2):
+                if "-" in row["date"]:
+                    utc(row["date"]+"T00:00:00Z",path+".date")
+                need(row["quantity"] in doc["schemas"][0]["missing_codes"] or
+                     re.fullmatch("-?[0-9]+",row["quantity"]),path+".quantity","integer or missing code")
                 need(list(row)==["id","text","date","quantity"],path,"columns")
                 rid=row["id"] or f"tmp:{name}:{idx}:{line}"
                 need(rid not in sources[name],path+".id","duplicate")
                 sources[name].add(rid)
                 events.append(dict(record=rid,batch=name,time=(collected,arrived,len(events)),row=row))
     frozen=doc["frozen"]
-    def replay(rows,binding):
-        schema=doc["schemas"][binding["schema"]-1]
-        chosen=asof(rows,binding["batches"],utc(binding["as_of"],"raw.json.as_of"))
-        return canonical({k:dict(text=v["row"]["text"],missing=schema["missing_codes"].get(v["row"]["quantity"]))
-                          for k,v in chosen.items()})
-    before=replay([e for e in events if e["batch"] in frozen["batches"]],frozen)
-    after=replay(events,frozen)
-    revised=replay(events,dict(batches=frozen["batches"]+["late"],schema=len(doc["schemas"]),
-                               as_of=doc["batches"][-1]["arrived_at"]))
-    old,new=[decode(x,"measurement") for x in (after,revised)]
+    path="history/measurement-v1.json"
+    history=data[path]
+    equal(frozen,history["binding"],path+".binding")
+    def replay(binding):
+        version=integer(binding["schema"],"raw.json.frozen.schema")
+        need(1<=version<=len(doc["schemas"]),"raw.json.frozen.schema","version")
+        schema=doc["schemas"][version-1]
+        need(digest(canonical(schema))==binding["schema_sha256"],"raw.json.frozen.schema","declaration")
+        chosen=asof(events,binding["batches"],utc(binding["as_of"],"raw.json.frozen.as_of"))
+        records={k:dict(text_sha256=digest(v["row"]["text"].encode()),
+                        missing=schema["missing_codes"].get(v["row"]["quantity"])) for k,v in chosen.items()}
+        return dict(synthetic=True,binding=binding,records=records,
+                    numerator=sum("閃退" in r["row"]["text"] for r in chosen.values()),denominator=len(chosen))
+    paths=[path for b in doc["batches"] if b["id"] in frozen["batches"] for path in [b["file"]]+b["extra"]]
+    need(paths and set(paths)==frozen["files"].keys(),"raw.json.frozen.files","batch members")
+    for name in paths:
+        buf=io.StringIO()
+        writer=csv.DictWriter(buf,fieldnames=["id","text","date","quantity"],lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(data[name])
+        need(digest(buf.getvalue().encode())==frozen["files"][name],name,"raw.json.frozen.files batch content")
+    restored=replay(frozen)
+    equal(restored,history,path)
+    before=canonical(history)
+    after=canonical(restored)
+    revised=replay(dict(batches=frozen["batches"]+["late"],schema=len(doc["schemas"]),
+                        schema_sha256=digest(canonical(doc["schemas"][-1])),as_of=doc["batches"][-1]["arrived_at"]))
+    old,new=restored["records"],revised["records"]
     def share(snapshot):
-        return str(sum("閃退" in v["text"] for v in snapshot.values()))+"/"+str(len(snapshot))
-    need(old and new and before==after!=revised,"raw.json.frozen","frozen/revised snapshot")
+        return f"{snapshot['numerator']}/{snapshot['denominator']}"
+    need(old and new and before==after and old!=new,"raw.json.frozen","frozen/revised snapshot")
     initial=data["may.csv"]
     ids=[r["id"] for r in initial]
     need(len(set(ids))>len({int(k) for k in ids}) and len(ids)==len(set(ids)),"may.csv.id","leading zero collision")
@@ -202,15 +217,23 @@ def raw(doc,data):
         temporary_count=sum(k.startswith("tmp:") for k in latest),replay_equal=before==after,
         month_added=months[1:],alignment=align(traces[0],traces[-1]),
         old_missing={k:v["missing"] for k,v in old.items()},new_missing={k:v["missing"] for k,v in new.items()},
-        old_share=share(old),new_share=share(new),
-        latest_added=sorted(sources["late"]-set(decode(before,"measurement"))))
+        old_share=share(restored),new_share=share(revised),
+        latest_added=sorted(sources["late"]-set(old)))
 
 
 def windows(d):
+    need(d["left"] and all(len(r)==2 for r in d["left"]),"windows.json.left","pair")
+    need(d["right"] and all(len(r)==3 for r in d["right"]),"windows.json.right","row with identity")
+    need(d["units"] and all(v and len(set(v))==len(v) for v in d["units"].values()),
+         "windows.json.units","unique membership")
     left=dict(d["left"])
     right=d["right"]
     need(len(left)==len(d["left"]) and all(left.get(k)==carry for k,carry,_ in right),
          "windows.json.right","join keys and carry")
+    need(right and len({row[2] for row in right})==len(right),"windows.json.right","unique row keys")
+    need(d["tz"]=="UTC","windows.json.tz","UTC only")
+    need(len(d["exchange"])==2 and all(type(i) is int and 0<=i<len(right) for i in d["exchange"]),
+         "windows.json.exchange","indices")
     exchanged=[row[:] for row in right]
     i,j=d["exchange"]
     exchanged[i][1:],exchanged[j][1:]=exchanged[j][1:],exchanged[i][1:]
@@ -224,25 +247,81 @@ def windows(d):
     days=[(t+timedelta(days=j)).day for j in range(d["length_days"])]
     missing=sorted(set(days)-set(d["days"]))
     threshold=d["threshold"]
+    need(integer(threshold["precision"],"windows.json.threshold.precision")==0,
+         "windows.json.threshold.precision","whole records")
+    need(threshold["rounding"]=="after","windows.json.threshold.rounding","after aggregation")
+    basis=threshold["count_basis"]
+    need(basis in ("pre_filter","post_filter"),"windows.json.threshold.count_basis","enum")
+    need(threshold["op"] in (">",">="),"windows.json.threshold.op","enum")
+    need(len(d["merge"])==3 and d["merge"][0] in d["units"],"windows.json.merge","unit and members")
     pre={k:len(records) for k,records in d["units"].items()}
     key,a,b=d["merge"]
     need(a!=b and {a,b}<=set(d["units"][key]),"windows.merge","members")
     post=dict(pre)
     post[key]-=1
     passes=lambda n:n>=threshold["value"] if threshold["op"]==">=" else n>threshold["value"]
+    eligible={unit:passes(n) for unit,n in (pre if basis=="pre_filter" else post).items()}
+    reasons={k:None if ok else "merged" if passes(pre[k]) else "below_threshold" for k,ok in eligible.items()}
     return dict(swapped=swapped,expansion=len(right)-len(left),pairs=[f"{k}:{v}" for k,_,v in right],
         rolling=dict(start=str(t),days=len(days)-len(missing),missing=missing,
                      assumption=bool(missing and d["partial"]=="include_as_assumption")),
         calendar=dict(start=str(start),end=str(first)),full=dict(start=str(first),end=str(next_month(first))),
-        pre=list(pre.values()),post=list(post.values()),
-        dropped=[f"{key}:{b}"] if passes(pre[key]) and not passes(post[key]) else [])
+        pre=pre,post=post,eligible=eligible,reasons=reasons,
+        dropped=[f"{key}:{b}"] if reasons[key]=="merged" else [])
+
+
+def evidence(text,row,path):
+    span=row.get("span")
+    need(isinstance(span,list) and len(span)==2 and all(type(x) is int for x in span)
+         and 0<=span[0]<span[1]<=len(text),path+".span","range")
+    quote=row.get("quote")
+    need(quote and text[span[0]:span[1]]==quote and complete_token(text,quote)
+         and not any(m.start()<edge<m.end() for edge in span
+                     for m in re.finditer(r"[+−-]?[0-9]+(?:\.[0-9]+)?[%％]?",text)),
+         path+".quote","complete evidence")
+
+
+def identity_group(doc):
+    group=doc["group"]
+    members=set(group["members"])
+    need(len(members)==len(group["members"]) and group["representative"] in members and
+         members<=doc["records"].keys() and integer(group["version"],"labels.json.group.version")>0,
+         "labels.json.group","unique members")
+    links=group["judgments"]
+    edges=defaultdict(set)
+    need(links and len(links)==len(doc["judgments"]),"labels.json.judgments","references")
+    for link,j in zip(links,doc["judgments"]):
+        need(j["by"]=="researcher","labels.json.judgments.by","researcher")
+        need(link["id"] and link==ref("identity_judgment",link["id"],0,j),"labels.json.judgments","fixed event")
+        pair=set()
+        for row in j["evidence"]:
+            k=row["item"]
+            need(k in members and row["version"]==doc["record_versions"].get(k),
+                 "labels.json.judgments.version","record version")
+            evidence(doc["records"][k],row,"labels.json.judgments")
+            pair.add(k)
+        need(len(pair)==len(j["evidence"])==2,"labels.json.judgments.evidence","two items")
+        answers=j["answers"]
+        need(set(answers)==set("same_account same_record same_person same_event same_issue duplicate_capture".split())
+             and set(answers.values())<={"yes","no","unknown"},"labels.json.answers","six questions")
+        if answers["duplicate_capture"]=="yes" or answers["same_event"]=="yes":
+            for k in pair:
+                edges[k].update(pair)
+    connected=set()
+    todo=[group["representative"]]
+    while todo:
+        k=todo.pop()
+        connected.add(k)
+        todo.extend(edges[k]-connected)
+    need(connected==members,"labels.json.group","merge basis connectivity")
+    return group
 
 
 def measure(labels,group,mode):
     rep=group["representative"]
     remove=set()
     if mode=="merge":
-        need(group["duplicate_capture"]=="yes" and rep in group["members"],"labels.group","merge basis")
+        need(rep in group["members"],"labels.group","merge basis")
         remove=set(group["members"])-{rep}
         if any(labels[k] not in (None,labels[rep]) for k in remove):
             labels=dict(labels,**{rep:"undetermined"})
@@ -256,19 +335,31 @@ def measure(labels,group,mode):
 
 
 def t02(doc):
+    need(len(doc["versions"])>=3,"labels.json.versions","two layers and offsetting control")
+    group=identity_group(doc)
+    timeline=[]
+    for row in doc["timeline"]:
+        need(row["capture"] in doc["captures"] and row["state"] in ("persisting","resolved"),
+             "labels.json.timeline","capture or state")
+        evidence(doc["captures"][row["capture"]],row["basis"],"labels.json.timeline")
+        timeline.append(row["state"])
     layers=doc["versions"]
-    ans={f"{m}{i}":measure(v,doc["group"],m) for m in ("keep","merge","exclude")
+    ans={f"{m}{i}":measure(v,group,m) for m in ("keep","merge","exclude")
          for i,v in enumerate(layers[:2],1)}
     alt={**layers[1],**doc["variant"]}
     counts=Counter(alt.values())
     changes=sorted(k for k,v in layers[0].items() if layers[2][k]!=v)
     ans.update(variant=dict(positive=counts["positive"],negative=counts["negative"],
                             unknown=[k for k in alt if alt[k]=="undetermined"]),
-               timeline=["resolved" if "修好" in t else "persisting" for t in doc["timeline"]],
+               timeline=timeline,
                changed=changes,offsetting=bool(changes) and Counter(layers[0].values())==Counter(layers[2].values()))
+    return ans
+
+
+def design_t02(ans):
     equal([ans[k]["share"] for k in ("merge1","keep1","exclude1","merge2","keep2","exclude2")],
           ["2/7","3/8","1/6","1/7",None,"0/6"],"T02.cells")
-    need(ans["keep2"]["gap"]==["r2"] and counts=={"positive":1,"negative":6,"undetermined":1},
+    need(ans["keep2"]["gap"]==["r2"] and ans["variant"]==dict(positive=1,negative=6,unknown=["r2"]),
          "T02.r2","not_covered vs undetermined")
     return ans
 
@@ -287,22 +378,44 @@ def core_bounds(payload):
 
 def t03(doc):
     cases=[]
+    definitions=doc["definitions"]
+    coding=doc["coding"]
+    need(coding==ref("coding","pairs",1,doc["groups"]),"bounds.json.coding","current version")
+    need(doc["versions"] and all(v==ref("definition","witness",i,dict(label="positive",revision=i))
+         for i,v in enumerate(doc["versions"],1)),"bounds.json.versions","definition versions")
+    need(doc["text"].keys()==definitions.keys() and all(v in doc["versions"] for v in definitions.values()),
+         "bounds.json.definitions","registered versions")
+    seen=set()
     for case in doc["cases"]:
         valid=[]
+        path="bounds.json."+case["id"]
         for c in case["constraints"]:
+            need(isinstance(c,dict) and c.get("kind") in ("equal","fixed"),path+".constraints","bounds.json kind")
             item=c["item"]
-            basis=c["basis"]
+            need(item in definitions and c["definition"]==definitions[item],path+".definition","fixed version")
+            need(c["coding"]==coding and c["label"]=="positive",path+".coding/label","fixed coding and label")
             if c["kind"]=="fixed":
-                decision=doc["decisions"][item]
-                start,end=decision["span"]
-                ok=(basis=="researcher" and decision["value"]==c["value"] and
-                    doc["text"][item][start:end]==decision["quote"] and
-                    complete_token(doc["text"][item],decision["quote"]))
+                row=doc["decisions"].get(item)
+                need(row and row["by"]=="researcher",path+".by","researcher")
+                need(c["basis"]=="researcher" and row["item"]==item and row["value"]==c["value"],
+                     path+".basis","§0.13 decision")
+                for field in ("coding","definition","label"):
+                    need(c[field]==row[field],path+"."+field,"current decision binding")
+                evidence(doc["text"][item],row,path)
+                seq=integer(row["seq"],path+".seq")
+                need(seq>0 and c.get("event")==ref("judgment_event",f"pairs#{seq}",0,row),
+                     path+".event","fixed reference")
+                seen.add(item)
+                valid.append(dict(item=item,kind="fixed",value=c["value"]))
             else:
-                ok=basis=="normalized_text" and norm(doc["text"][item])==norm(doc["text"][c["other"]])
-            need(ok,"bounds.json."+case["id"]+".basis","§0.13")
-            valid.append({k:v for k,v in c.items() if k!="basis"})
+                other=c["other"]
+                need(other in definitions and definitions[other]==definitions[item],path+".definition","same version")
+                need(c["kind"]=="equal" and c["basis"]=="normalized_text" and
+                     norm(doc["text"][item])==norm(doc["text"][other]),path+".basis","§0.13 normalized text")
+                valid.append(dict(item=item,kind="equal",other=other))
         cases.append(dict(id=case["id"],constraints=valid))
+    need(seen==doc["decisions"].keys() and len(seen)==len({r["seq"] for r in doc["decisions"].values()}),
+         "bounds.json.decisions","unique used events")
     rows=core_bounds(canonical(dict(schema="ariadne.bounds/v1",synthetic=True,groups=doc["groups"],cases=cases)))
     fields="legal a_more tie b_more min_pp max_pp".split()
     result={r["id"]:[r[k] for k in fields] for r in rows}
@@ -361,59 +474,18 @@ def destinations(d):
     return dict(queues)
 
 
-def effect(actions):
-    approved=withdrawn=committed=False
-    writes=[]
-    for action in actions:
-        if action=="approve":
-            need(not withdrawn,"rules.actions","withdrawn")
-            approved=True
-        elif action=="prepare":
-            need(approved,"rules.actions","approval")
-        elif action=="withdraw":
-            withdrawn=True
-        elif action=="commit":
-            need(approved and not withdrawn,"rules.actions","rule_withdrawn")
-            committed=True
-        elif action=="publish" and committed:
-            writes.append("yi")
-    return writes
-
-
 def trial(d,minimum):
     routes=destinations(d)
     candidates=set(routes.get("applied",[])+routes.get("no_match",[]))
     return sorted(r["item"] for r in d["rows"] if r["item"] in candidates and r["score"]>=minimum)
 
 
-def revise(d,accept):
-    hits={k for k,t in d["comments"].items() if d["labels"][0] in t}
-    locked=d["locked"]
-    approved=set(d["manual"])
-    need(approved<=hits and locked["item"] in hits-approved,"rules.manual","locked exception")
-    active=approved if accept=="items" else hits-{locked["item"]}
-    return dict(accepted=sorted(approved),next_batch=sorted(active&set(d["later"])),
-                locked_reason=locked["reason"])
-
-
-def corrections(d):
-    seen=set()
-    for adoption in d["adoptions"]:
-        key=adoption["study"]
-        need(key not in seen and adoption["version"]==d["version"] and adoption["preview"],
-             "rules.adoptions","unique study, preview and version")
-        seen.add(key)
-    need(seen and seen==set(d["studies"])==d["corrections"].keys(),"rules.studies","adopted")
-    need("withdraw" in d["actions"] and d["actions"].index("approve")<d["actions"].index("withdraw"),
-         "rules.withdraw","correction requires withdrawal")
-    err=d["misuse"]
-    need(err["version"]==d["version"] and err["actual"]!=err["reviewed"],"rules.misuse","version/label")
-    branch=dict(parent=err["version"],version=err["version"]+1,items=[err["item"]])
-    accepted=sorted(k for k in seen if d["corrections"][k]=="accept_correction")
-    return dict(branch=branch,corrected=accepted,original_preserved=bool(seen-set(accepted)))
-
-
 def rules(d):
+    need(d["rows"] and all(r["score"] is None or type(r["score"]) is int for r in d["rows"]),
+         "rules.json.rows.score","nullable integer")
+    need(sorted(d["order"])==list(range(len(d["steps"]))) and len(d["steps"])>=2 and
+         all(step.startswith("filter:") or step in ("dedupe:g","dedupe:h") for step in d["steps"]),
+         "rules.json.order","step references")
     q=destinations(d)
     need(len(q)==8 and set(map(len,q.values()))=={1} and sum(map(len,q.values()))==len(d["rows"]),"rules.destinations","eight routes")
     steps=[d["steps"][i] for i in d["order"]]
@@ -432,262 +504,6 @@ def rules(d):
                 after_withdraw=writes,**corrections(d))
 
 
-def perm(n,seed,stream):
-    # Independent port of Rand.Perm, PCG-DXSM, and unbiased Uint64N on 64-bit Go.
-    state=(seed<<64)|stream
-    mask=(1<<64)-1
-    mul=(2549297995355413924<<64)+4865540595714422341
-    inc=(6364136223846793005<<64)+1442695040888963407
-    order=list(range(n))
-    for bound in range(n,1,-1):
-        while True:
-            state=(state*mul+inc)%(1<<128)
-            x=state>>64
-            x=(x^(x>>32))*0xda942042e4dd58b5&mask
-            x=(x^(x>>48))*(state|1)&mask
-            if bound&(bound-1)==0:
-                j=x&(bound-1)
-                break
-            if (x*bound&mask)>=(1<<64)%bound:
-                j=(x*bound)>>64
-                break
-        i=bound-1
-        order[i],order[j]=order[j],order[i]
-    return order
-
-
-def upper(errors,n):
-    integer(errors,"audit.errors")
-    integer(n,"audit.n")
-    need(0<=errors<=n and n>0,"audit.upper","effective denominator")
-    z=Decimal("1.96")
-    p=Decimal(errors)/n
-    return (p+z*z/(2*n)+z*(p*(1-p)/n+z*z/(4*n*n)).sqrt())/(1+z*z/n)
-
-
-def audit_series(policy,baseline,batches):
-    p={k:number(v,"audit."+k) if isinstance(v,str) else v for k,v in policy.items()}
-    rate=p["rate"]
-    clean=[]
-    output=[]
-    for b in batches:
-        count=b["applied"]
-        size=min(count,max(p["min_n"],math.ceil(rate*count)))
-        sample_ids=perm(count,b["seed"],0)[:size]
-        errors,unknown,waiting=(set(b[k]) for k in ("errors","unknown","unjudged"))
-        need(len(errors|unknown|waiting)==len(errors)+len(unknown)+len(waiting)
-             and (errors|unknown|waiting)<=set(range(1,len(sample_ids)+1)),"audit","random judgments")
-        effective=size-len(unknown)-len(waiting)
-        drift=abs(Fraction(b["english"],count)-Fraction(baseline["english"],baseline["total"])) if count else Fraction()
-        action="hold"
-        bound=None
-        if waiting:
-            state="pending"
-        elif not count:
-            state="empty"
-        elif not effective:
-            state="no_evidence"
-        elif Fraction(len(unknown),size)>p["max_undetermined"]:
-            state="unclean"
-            clean.clear()
-        else:
-            state="complete"
-            if Fraction(len(errors),effective)>p["max_error"] or drift>p["max_drift"]:
-                rate=min(p["max_rate"],max(rate,p["raise_to"]))
-                action="raise"
-                clean.clear()
-            else:
-                clean.append((len(errors),effective))
-                clean=clean[-p["clean_batches"]:]
-                if len(clean)==p["clean_batches"]:
-                    bound=upper(sum(x for x,_ in clean),sum(y for _,y in clean))
-                    lower=max(p["min_rate"],p["lower_to"])
-                    if bound<=p["max_error"] and lower<rate:
-                        action="lower"
-                        rate=lower
-                        clean.clear()
-        output.append(dict(random=[i+1 for i in sample_ids],n=size,effective=effective,state=state,action=action,to=str(Fraction(rate)),
-                           upper=bound,drift=str(drift)))
-    return output
-
-
-def audit(doc):
-    results={}
-    for k in ("large","small","pending","empty"):
-        reports=audit_series(doc["policy"],doc["baseline"],doc[k])
-        results[k]=reports if len(reports)>1 else reports[0]
-    big,small=results["large"],results["small"]
-    equal([r["n"] for r in big],[40,40,40,20,40],"audit.large.n")
-    equal([r["action"] for r in big],["hold","hold","lower","raise","hold"],"audit.large.action")
-    need(sum(r["effective"] for r in big[:3])==120 and sum(r["effective"] for r in small)==30 and
-         abs(big[2]["upper"]-Decimal(".031"))<Decimal(".001") and
-         abs(small[2]["upper"]-Decimal(".114"))<Decimal(".001") and
-         big[3]["drift"]=="3/10" and small[2]["action"]=="hold","audit","Wilson and drift")
-    return results
-
-
-def probability(nh,Nh,n,N):
-    for count in (nh,Nh,n,N):
-        integer(count,"sample.count")
-    need(0<=nh<=Nh<=N and 0<=n<=N and Nh>0,"sample","frame")
-    return 1-Fraction(Nh-nh,Nh)*Fraction(N-n,N)
-
-
-def groups(doc):
-    excluded=set(doc["prior"])
-    accounts=doc["accounts"]
-    while True:
-        connected={k for k in accounts if any(accounts[k]==accounts[x] or doc["translations"].get(k)==x
-                     or doc["translations"].get(x)==k for x in excluded)}
-        if connected<=excluded:
-            break
-        excluded.update(connected)
-    frame=sorted(set(accounts)-excluded)
-    members=defaultdict(list)
-    overlaps={}
-    for k in frame:
-        ids=[s["id"] for s in doc["strata"] if k in s["members"]]
-        members[ids[0] if ids else "other"].append(k)
-        if len(ids)>1:
-            overlaps[k]=ids[1:]
-    return frame,members,overlaps,sorted(excluded)
-
-
-def public_projection(public):
-    fields={"names","counts","role","items_seal"}
-    need(set(public)==fields and public["role"]=="check" and
-         re.fullmatch("[0-9a-f]{64}",public["items_seal"]),"sample.json.public","§0.4 sealed projection")
-
-
-def sample(doc):
-    frame,members,overlaps,excluded=groups(doc)
-    strata=doc["strata"]
-    random_n=doc["random_n"]
-    pi={k:probability(s["n"],len(members[s["id"]]),random_n,len(frame))
-        for s in strata for k in members[s["id"]]}
-    need(set(pi)==set(frame) and frame,"sample.pi","coverage")
-    for i,public in enumerate([None]+doc["public"]):
-        seed=doc["seed"]+i
-        random={frame[j] for j in perm(len(frame),seed,0)[:random_n]}
-        stratified=set()
-        for h,s in enumerate(strata,1):
-            values=members[s["id"]]
-            stratified.update(values[j] for j in perm(len(values),seed,h)[:s["n"]])
-        union=stratified|random
-        if public is None:
-            selected=sorted(union)
-            both=sorted(stratified&random)
-        else:
-            public_projection(public)
-            salt=digest(("fixture salt "+str(i)).encode())
-            keys=",".join(f"held-{i}-{k}" for k in sorted(union))
-            seal=digest((salt+":"+keys).encode())
-            need(public["items_seal"]==seal,"sample.json.public.items_seal","salted draw")
-    total=sum(1/pi[k] for k in selected)
-    estimate=sum(int(k in doc["errors"])/pi[k] for k in selected)/total
-    need(pi["a"]==Fraction(2,3) and pi["d"]==Fraction(3,4) and estimate==Fraction(35,53),
-         "sample.main.pi","hand-weighted ratio")
-    missing=[s["id"] for s,n in zip(strata,doc["zero"]) if not probability(n,len(members[s["id"]]),0,len(frame))]
-    zero_prob={s["id"]:probability(n,len(members[s["id"]]),random_n,len(frame))
-               for s,n in zip(strata,doc["zero"]) if n==0}
-    need(len(zero_prob)==1 and missing==list(zero_prob),"sample.zero","one unsampled stratum")
-    return dict(main=dict(pi={k:str(v) for k,v in pi.items()},selected=selected,both=both,
-                          estimate=str(estimate),overlap=overlaps),zero=dict(estimable=not missing,missing=missing,with_random=str(zero_prob[missing[0]])),
-                purpose=dict(estimable=not bool(doc["purposive"])),excluded=excluded,protected=len(doc["public"]))
-
-
-def event_line(a,seq,definitions):
-    """Expand a synthetic window action to a single §0.6 dataset event."""
-    version=a["definition"]
-    need(1<=version<=len(definitions),"journal.definition","existing version")
-    definition=definitions[version-1]
-    ref=dict(study=dict(id="p11",synthetic=True),kind="definition",id="tone",version=version,
-             sha256=digest(canonical(definition)))
-    def child(action):
-        kind=action["type"]
-        item=action["item"]
-        body=dict(definition=ref)
-        if kind=="judged":
-            label=action["label"]
-            need(label in {x["id"] for x in definition["labels"]},"journal.label","definition")
-            span=dict(span=[0,len(action["quote"])],quote=action["quote"])
-            roles=dict(speaker="author",reporter="author",target="app",behaviour="review",stance=label)
-            claim=dict(label=label,count=1,roles=roles,spans=[span])
-            body.update(labels=[claim],reason="原句",undetermined_reason=None,reason_code="text",evidence=[span])
-        elif kind=="returned":
-            body.update(reason="重判")
-        else:
-            need(kind=="seen","journal.type","operation")
-            body=dict(suggestion="suggest-"+item)
-        return dict(item=item,type=kind,prev=action.get("prev",0),body=body)
-    common=dict(seq=seq,set=None,request_id=a["request_id"],at=a["at"],by="researcher")
-    if a["type"]=="batch":
-        return dict(common,type="batch",events=[child(v) for v in a["items"]])
-    return dict(common,**child(a))
-
-
-def fold(attempts,text,definitions):
-    saved={}
-    states={}
-    seen=set()
-    conflicts=torn=0
-    previous=None
-    for a in attempts:
-        stamp=utc(a["at"],"journal.at")
-        need(previous is None or stamp>=previous,"journal.at","order")
-        previous=stamp
-        request=a["request_id"]
-        if request in saved:
-            need(saved[request]==a,"journal.request_id","retry differs")
-            continue
-        definition=integer(a["definition"],"journal.definition")
-        if a["type"]=="seen":
-            need((a["item"],definition) in states,"journal.seen","judge first")
-            event_line(a,len(saved)+1,definitions)
-            seen.add(a["item"])
-        else:
-            changes=a["items"] if a["type"]=="batch" else [a]
-            need(changes and len({v["item"] for v in changes})==len(changes),"journal.batch","unique keys")
-            for v in changes:
-                need(v["by"]=="researcher" and v["item"] in text and v["quote"]==text[v["item"]],
-                     "journal.by/quote","evidence")
-            if any(states.get((v["item"],definition),(0,None))[0]!=v["prev"] for v in changes):
-                conflicts+=1
-                continue
-            # A batch is a single newline-delimited commit. A torn append never
-            # changes any key, even when a complete child fits in the first half.
-            line=canonical(event_line(a,len(saved)+1,definitions))+b"\n"
-            if a.get("delivery")=="torn":
-                line=line[:len(line)//2]
-            if not line.endswith(b"\n"):
-                torn+=1
-                continue
-            record=decode(line,"journal.line")
-            for v in record.get("events",[record]):
-                value=v["body"]["labels"][0]["label"] if v["type"]=="judged" else None
-                states[v["item"],v["body"]["definition"]["version"]]=(record["seq"],value)
-        saved[request]=a
-    active={k for (k,v),(_,label) in states.items() if label is not None}
-    return states,dict(conflicts=conflicts,torn=torn,persisted=len(saved),remaining=len(text)-len(active),
-                       seen=sorted(seen),recovered=sorted(active))
-
-
-def journal(doc):
-    states,result=fold(doc["attempts"],doc["text"],doc["definitions"])
-    examples={e["record"] for e in doc["definitions"][doc["revision"]-1]["examples"]}
-    conflict=[]
-    counts={"used":Counter(correct=0,n=0),"unused":Counter(correct=0,n=0)}
-    for s in doc["suggestions"]:
-        k=s["item"]
-        key=(k,doc["revision"]-1)
-        need(key in states and complete_token(doc["text"][k],s["quote"]),"journal.suggestions.quote","evidence")
-        matches=states[key][1]==s["label"]
-        if not matches and number(s["confidence"],k)>=number(doc["threshold"],"threshold"):
-            conflict.append(k)
-        counts["used" if k in examples else "unused"].update(correct=int(matches),n=1)
-    return dict(result,conflict=conflict,**{k:dict(v) for k,v in counts.items()})
-
-
 def leak(doc):
     hits={}
     reasons={}
@@ -698,7 +514,12 @@ def leak(doc):
         k=unit["unit"]
         t=utc(unit["prediction_at"],"leak.prediction_at")
         target=utc(unit["target_at"],"leak.target_at")
+        need(k in doc["history"] and k in doc["used"] and 0<=doc["used"][k]<len(doc["history"][k]),
+             "leak.json.used","existing capture")
         h=doc["history"][k][:doc["used"][k]+1]
+        for c in h:
+            utc(c["event_at"],"leak.json.history.event_at")
+            utc(c["arrived_at"],"leak.json.history.arrived_at")
         rank=h[-1]["value"]
         times=[max(utc(c["available_at"],"leak.available_at"),utc(c["arrived_at"],"leak.arrived_at"))
                if c["available_at"] else None for c in h]
@@ -819,10 +640,31 @@ def documents(root):
             data[name]=payload.decode().splitlines()
         else:
             data[name]=payload
+    validate("sample",data["sample.json"])
+    public_sample(data["sample.json"])
+    for name in ("history/measurement-v1.json","protected/draws.json"):
+        payload=(root/name).read_bytes()
+        data[name]=decode(payload,name)
+        if name.startswith("history/"):
+            need(payload==canonical(data[name])+b"\n",name,"canonical measurement bytes")
+    for name,sha in data["raw.json"]["frozen"]["files"].items():
+        need(name in data and name.endswith(".csv") and digest((root/name).read_bytes())==sha,
+             name,"raw.json.frozen.files actual bytes")
     return data
 
 
-def derive(data):
+def derive(data,premises=True):
+    for path,doc in data.items():
+        if path.endswith(".json") and not path.endswith("/manifest.json"):
+            need(doc.get("synthetic") is True,path+".synthetic","required")
+    if premises:
+        check_premises(data)
+    public_sample(data["sample.json"])
+    verify_draws(data["sample.json"],data["protected/draws.json"])
+    return conclusions(data)
+
+
+def check_premises(data):
     for name in TABLE:
         validate(name,data[name+".json"])
     for name,rows in RAW_ROWS.items():
@@ -830,10 +672,14 @@ def derive(data):
         header="id text date quantity".split()
         walk(data[path],[dict(zip(header,r)) for r in rows],path,True)
         walk(data[path],[dict(zip(header,r)) for r in rows],path,False)
+
+
+def conclusions(data):
     ans=dict(synthetic=True,raw=raw(data["raw.json"],data))
     for fn,name in ((t02,"labels"),(t03,"bounds"),(windows,"windows"),(rules,"rules"),
                     (audit,"audit"),(sample,"sample"),(journal,"journal")):
         ans[fn.__name__]=fn(data[name+".json"])
+    design_t02(ans["t02"])
     ans["leak"],exports=leak(data["leak.json"])
     for side,rows in zip(("before/","after/"),exports):
         equal(rows,data[side+"features.csv"],side+"features.csv")

@@ -11,9 +11,24 @@ from datetime import date, timedelta
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
 
 ROOT = Path(__file__).resolve().parent
+sys.dont_write_bytecode=True
+sys.path.insert(0,str(ROOT))
+from contracts import eligible, utc
 PY = "/usr/bin/python3"
+
+
+def canonical(value):
+    return json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()
+
+
+def link(kind,key,version,body,study="p11"):
+    return dict(study=dict(id=study,synthetic=True),kind=kind,id=key,version=version,
+                sha256=digest(canonical(body)))
+
+
 SCRIPT = "47e0761ac55c7f531706b14fd566a82eedc4197c0fd53e073aa7f17088a76364"
 
 
@@ -40,12 +55,28 @@ def stamp(month, day=1):
     return f"2025-{month:02d}-{day:02d}T00:00:00Z"
 
 
+def historical_measurement(paths,schema,when):
+    binding=dict(batches=["may"],schema=1,as_of=when,
+                 files={p:digest(b) for p,b in paths.items()},schema_sha256=digest(canonical(schema)))
+    rows={}
+    count=0
+    for content in paths.values():
+        for row in csv.DictReader(io.StringIO(content.decode())):
+            rows[row["id"]]=dict(text_sha256=digest(row["text"].encode()),
+                                 missing=schema["missing_codes"].get(row["quantity"]))
+            count+=int("閃退" in row["text"])
+    return dict(synthetic=True,binding=binding,records=rows,numerator=count,denominator=len(rows))
+
+
 def raw(files):
     header = ["id","text","date","quantity"]
     may = [header,["001","閃退。仍無法登入。","03/04/2025","-99"],["1","測試","2025-05-01","NA"]]
     june = [header,["001","閃退修好了。仍無法登入。新增廣告。","2025-06-02","0"]]
     files["may.csv"] = files["june.csv"] = table(may)
     files["page2.csv"] = table([header,["extra","第二頁","2025-05-01","2"]])
+    original=dict(id="text",quantity="integer",missing_codes={"-99":"unknown","NA":"not_applicable"})
+    history=historical_measurement({k:files[k] for k in ("may.csv","page2.csv")},original,stamp(5,31))
+    files["history/measurement-v1.json"]=canonical(history)+b"\n"
     files["edit.csv"] = table(june,"utf-16")
     for n in (1,2):
         files[f"unknown{n}.csv"] = table([header,["","未具名"+str(n),"2025-06-03","1"]],"utf-8-sig")
@@ -62,7 +93,7 @@ def raw(files):
     files["raw.json"] = encoded(dict(synthetic=True,source="store",batches=batches,
         schemas=[dict(id="text",quantity="integer",missing_codes={"-99":"unknown","NA":"not_applicable"}),
                  dict(id="text",quantity="integer",missing_codes={"-99":"not_visible","NA":"not_applicable"})],
-        frozen=dict(batches=["may"],schema=1,as_of=stamp(5,31)),
+        frozen=history["binding"],
         product=[dict(name="星",platform_id=x,developer="lab") for x in ("old","new")]))
     ids = [r[0] for r in may[1:]]
     require(len(set(ids))==2 and june[1][0]==ids[0],"raw id")
@@ -121,12 +152,15 @@ def windows(files):
     pre={k:len(v) for k,v in data["units"].items()}
     post={k:len([r for r in v if (k,r)!=(unit,exclude)]) for k,v in data["units"].items()}
     dropped=[k+":"+str(exclude) for k in post if post[k]<data["threshold"]["value"]<=pre[k]]
+    eligible={k:v>=data["threshold"]["value"] for k,v in post.items()}
+    reasons={k:None if ok else "merged" if pre[k]>=data["threshold"]["value"] else "below_threshold"
+             for k,ok in eligible.items()}
     return dict(swapped=wrong,expansion=len(right)-len(data["left"]),
                 pairs=[k+":"+str(row) for k,_,row in right],rolling=dict(start=str(days[0]),days=len(data["days"]),
                 missing=[t.day for t in days if t.day not in data["days"]],assumption=data["partial"]=="include_as_assumption"),
                 calendar=dict(start=str(calendar),end=str(full)),
                 full=dict(start=str(full),end=str(date(full.year,full.month+1,1))),
-                pre=list(pre.values()),post=list(post.values()),dropped=dropped)
+                pre=pre,post=post,dropped=dropped,eligible=eligible,reasons=reasons)
 
 
 def labels(files):
@@ -135,9 +169,17 @@ def labels(files):
     layers = [{k:("positive" if k in yes else "negative") for k in records}
               for yes in ({"r1","r2","r3"},{"r1"},{"r1","r2","r4"})]
     layers[1]["r2"]=None  # no event
-    group = dict(members=["r1","r2"],representative="r1",duplicate_capture="yes")
+    evidence=[dict(item=k,version=1,span=[0,len(records[k])],quote=records[k]) for k in ("r1","r2")]
+    judgment=dict(by="researcher",evidence=evidence,answers=dict(duplicate_capture="yes",same_event="unknown",
+                  same_account="unknown",same_record="unknown",same_issue="unknown",same_person="unknown"))
+    group=dict(members=["r1","r2"],representative="r1",version=1,
+               judgments=[link("identity_judgment","pair",0,judgment)])
+    captures={"c1":"閃退","c2":"修好了"}
+    timeline=[dict(capture=k,state=state,basis=dict(span=[0,len(captures[k])],quote=captures[k]))
+              for k,state in zip(captures,["persisting","resolved"])]
     files["labels.json"]=encoded(dict(synthetic=True,records=records,versions=layers,group=group,
-                                      variant={"r2":"undetermined"},timeline=["閃退","修好了"]))
+        record_versions={k:1 for k in records},judgments=[judgment],captures=captures,
+        variant={"r2":"undetermined"},timeline=timeline))
     result = {}
     for v,labels in enumerate(layers[:2],1):
         for mode,remove in [("merge",["r2"]),("keep",[]),("exclude",group["members"])]:
@@ -150,7 +192,7 @@ def labels(files):
     alt=dict(layers[1],r2="undetermined")
     result.update(variant=dict(positive=list(alt.values()).count("positive"),
                                negative=list(alt.values()).count("negative"),unknown=["r2"]),
-                  timeline=["persisting","resolved"],offsetting=True,
+                  timeline=[r["state"] for r in timeline],offsetting=True,
                   changed=[k for k in records if layers[0][k]!=layers[2][k]])
     return result
 
@@ -164,8 +206,18 @@ def bounds(files):
     cases=[dict(id=i,constraints=c) for i,c in [("free",[]),("fixA",[fixed("a1")]),
                                                   ("fixB",[fixed("b1"),fixed("b2")]),("paired",pairs)]]
     items={x:"合成證詞"+x[1] for g in groups for x in g["unknown"]}
+    versions=[link("definition","witness",i,dict(label="positive",revision=i)) for i in (1,2)]
+    coding=link("coding","pairs",1,groups)
+    decisions={k:dict(item=k,seq=i,by="researcher",definition=versions[0],coding=coding,label="positive",
+                      value=1,quote=items[k],span=[0,len(items[k])]) for i,k in enumerate(("a1","b1","b2"),1)}
+    for case in cases:
+        for c in case["constraints"]:
+            c.update(definition=versions[0],coding=coding,label="positive")
+            if c["kind"]=="fixed":
+                c["event"]=link("judgment_event","pairs#"+str(decisions[c["item"]]["seq"]),
+                                0,decisions[c["item"]])
     files["bounds.json"]=encoded(dict(synthetic=True,groups=groups,cases=cases,text=items,
-        decisions={i:dict(value=1,quote=items[i],span=[0,len(items[i])]) for i in ("a1","b1","b2")}))
+        versions=versions,definitions={k:versions[0] for k in items},coding=coding,decisions=decisions))
     result={}
     for case in cases:
         gaps=[]
@@ -191,13 +243,22 @@ def rules(files):
     data=dict(synthetic=True,rows=rows,language="zh",exceptions=["except"],drop="略",
               labels=["補","補好"],exclusive=["negative","positive"],swap=swap,
               order=[0,1,2],steps=["dedupe:g","filter:A","dedupe:h"],
-              manual=["m1","m2"],later=["new"],locked=dict(item="m3",by="researcher",reason="引用他人"),
               comments={"m1":"補","m2":"補","m3":"補","new":"補"},
-              studies=["jia","yi"],actions=["approve","prepare","withdraw","publish"],
-              corrections={"jia":"keep_original","yi":"accept_correction"},version=1)
-    data.update(script=dict(min_score=1),accept="items",
-                misuse=dict(item="old",actual="positive",reviewed="negative",version=1),
-                adoptions=[dict(study=s,version=1,preview=True) for s in ("jia","yi")])
+              studies=["jia","yi"],corrections={"jia":"keep_original","yi":"accept_correction"},version=1)
+    def dataset(study,batch):
+        return link("dataset",batch,1,dict(study=study,batch=batch),study)
+    ds=dataset("jia","first")
+    manual=[dict(dataset=ds,item=k) for k in ("m1","m2")]
+    ruleset=link("ruleset","review",1,{k:data[k] for k in ("language","labels","exclusive","steps","order")},"jia")
+    locked=dict(dataset=ds,item="m3",label="positive",by="researcher",reason="引用他人")
+    actions=[dict(op=op,study=s,ruleset=ruleset,effect_seq=2 if op=="withdraw" else 1,
+                  scope=dict(dataset=dataset(s,"first")),intent=None if op in ("approve","withdraw") else "apply")
+             for op,s in [("approve","jia"),("approve","yi"),("prepare","yi"),("withdraw","jia"),("publish","yi")]]
+    data.update(script=dict(min_score=1),accept=dict(mode="items",items=manual),manual=manual,
+                later=[dict(dataset=dataset("jia","second"),item="new")],locked=locked,
+                ruleset=ruleset,actions=actions,
+                misuse=dict(dataset=ds,item="old",actual="positive",reviewed="negative",version=1),
+                adoptions=[dict(study=s,ruleset=ruleset,preview=True) for s in ("jia","yi")])
     files["rules.json"]=encoded(data)
     pending={r["item"]:r for r in rows}
     dest={}
@@ -234,13 +295,13 @@ def rules(files):
     reverse=pipeline([order[1],order[0],*order[2:]])
     first=next(i for i,x in enumerate(original,1) if x!=reverse[i-1])
     changed=sorted(set(original[-1])^set(reverse[-1]))
-    next_batch=sorted(set(data["manual"])&set(data["later"])) if data["accept"]=="items" else data["later"]
-    withdrawn=data["actions"].index("withdraw")<data["actions"].index("publish")
-    return dict(destinations=dest,accepted=data["manual"],next_batch=next_batch,locked_reason=data["locked"]["reason"],
+    next_batch=[x for x in data["later"] if x in data["accept"]["items"]]
+    conflicts=[locked] if locked["label"]!=data["exclusive"][0] and data["labels"][0] in data["comments"][locked["item"]] else []
+    return dict(destinations=dest,accepted=manual,next_batch=next_batch,locked_reason=locked["reason"],conflicts=conflicts,
                 order=dict(original=original[-1],swapped=reverse[-1],first=first,same=not changed,changed=changed),
-                script=dict(same=not diff,changed=sorted(diff),authoritative=trial),after_withdraw=[] if withdrawn else ["yi"],
+                script=dict(same=not diff,changed=sorted(diff),authoritative=trial),after_withdraw=[a["study"] for a in actions if a["op"]=="commit"],
                 corrected=[k for k,v in data["corrections"].items() if v=="accept_correction"],
-                branch=dict(parent=data["misuse"]["version"],version=data["version"]+1,items=[data["misuse"]["item"]]),
+                branch=dict(parent=data["misuse"]["version"],version=data["version"]+1,items=[dict(dataset=ds,item=data["misuse"]["item"])]),
                 original_preserved="keep_original" in data["corrections"].values())
 
 
@@ -257,22 +318,35 @@ def audit(files):
                 max_undetermined="0.1",max_drift="0.15",lower_to="0.1",raise_to="0.2",
                 high_risk=dict(base=1,on_raise=2))
     def batch(n,seed,english=0,pending=False):
-        return dict(applied=n,english=english,errors=[],unjudged=[1] if pending else [],
-                    unknown=[],seed=seed)
+        return dict(applied=n,english=english,judgments=[],candidates=[],seed=seed)
     groups=dict(large=[batch(200,i,60 if i==4 else 0) for i in range(1,6)],
                 small=[batch(50,i) for i in range(6,9)],pending=[batch(200,9,pending=True)],empty=[batch(0,10)])
-    files["audit.json"]=encoded(dict(synthetic=True,policy=policy,baseline=dict(total=200,english=0),**groups))
     draws=iter(permutations([[b["seed"],0,b["applied"]] for bs in groups.values() for b in bs]))
     result={}
     for group,rows in groups.items():
         rate=Fraction(policy["rate"])
         total=streak=0
+        high=policy["high_risk"]["base"]
         reports=[]
         for b in rows:
             n=math.ceil(rate*b["applied"])
             drift=Fraction(b["english"],max(b["applied"],1))
-            require(not b["errors"] and not b["unknown"],"audit clean control")
-            state="empty" if not n else "pending" if b["unjudged"] else "complete"
+            ids=[j+1 for j in next(draws)[:n]]
+            pending=group=="pending"
+            positions=range(2 if pending else 1,n+1)
+            b["judgments"]=[dict(position=j,outcome="correct") for j in positions]
+            references=[f"{b['seed']}#{j}" if j in positions else None for j in range(1,n+1)]
+            risk=[]
+            if ids:
+                lead=dict(item=ids[0],by="assistant",reason="boundary")
+                review=dict(decision="accept",by="researcher",candidate_sha256=digest(canonical(lead)))
+                reasons=["rare","near","low_confidence","near","low_confidence"]
+                b["candidates"]=[dict(lead,review=review)]+[
+                    dict(item=item,by="core",reason=reason) for item,reason in zip(ids[1:],reasons)]
+                ordered=[lead]+[x for reason in ("near","low_confidence","rare")
+                                for x in b["candidates"] if x["reason"]==reason]
+                risk=[dict(x,judgment=references[ids.index(x["item"])]) for x in ordered[:high]]
+            state="empty" if not n else "pending" if pending else "complete"
             action="hold"
             upper=None
             if state=="complete":
@@ -280,6 +354,7 @@ def audit(files):
                 total+=n
                 if drift>Fraction(policy["max_drift"]):
                     action="raise"
+                    high=policy["high_risk"]["on_raise"]
                     rate=Fraction(policy["raise_to"])
                     total=streak=0
                 elif streak==policy["clean_batches"]:
@@ -288,10 +363,10 @@ def audit(files):
                         rate=Fraction(policy["lower_to"])
                         action="lower"
                         total=streak=0
-            ids=[j+1 for j in next(draws)[:n]]
-            reports.append(dict(random=ids,n=n,state=state,action=action,to=str(rate),upper=upper,
-                                drift=str(drift),effective=n-len(b["unjudged"])))
+            reports.append(dict(random=ids,random_judgments=references,high_risk=risk,n=n,state=state,action=action,to=str(rate),upper=upper,
+                                drift=str(drift),effective=len(b["judgments"])))
         result[group]=reports[0] if len(rows)==1 else reports
+    files["audit.json"]=encoded(dict(synthetic=True,policy=policy,baseline=dict(total=200,english=0),**groups))
     return result
 
 
@@ -300,7 +375,10 @@ def sample(files):
               strata=[dict(id=k,members=list(group),n=1) for k,group in zip("XYZ",["abc","ade","fgh"])],
               seed=1,random_n=4,errors=list("aceh"),purposive=["g"],zero=[1,0,1],
               public=[dict(role="check",counts=[1,1,1],names=list("XYZ")) for _ in range(2)])
-    requests=[[seed,stream,n] for seed in [1,2,3] for stream,n in enumerate([8,3,2,3])]
+    secrets=[(17385413033416863581,"c7e32bbfd209a893c40960e5d451a0c3fed98adeb61dbc3b6ac6a0c5923db51b"),
+             (13890152899772250341,"586f710ab73c14875096b3eb26bb69f84e5b022807ee92aed8638450fe198187")]
+    hidden=[]
+    requests=[[seed,stream,n] for seed in [data["seed"]]+[x[0] for x in secrets] for stream,n in enumerate([8,3,2,3])]
     draws=permutations(requests)
     groups=["abc","de","fgh"]
     frame="".join(groups)
@@ -314,8 +392,10 @@ def sample(files):
         else:
             # Separate synthetic frames. Only the public projection crosses this boundary.
             private=[f"held-{i}-{k}" for k in sorted(s|r)]
-            salt=digest(f"fixture salt {i}".encode())
+            seed,salt=secrets[i-1]
+            hidden.append(dict(seed=seed,salt=salt,items=private,excluded=["i","j"]))
             data["public"][i-1]["items_seal"]=digest((salt+":"+",".join(private)).encode())
+    files["protected/draws.json"]=encoded(dict(synthetic=True,draws=hidden))
     files["sample.json"]=encoded(data)
     p={k:1-(1-Fraction(1,len(g)))*(1-Fraction(data["random_n"],len(frame))) for g in groups for k in g}
     weights={k:1/p[k] for k in selected}
@@ -330,14 +410,17 @@ def sample(files):
 def journal(files):
     text={"u":"補","v":"好","w":"慢","x":"穩"}
     def change(k,prev,op="judged",label="negative"):
-        return dict(item=k,prev=prev,type=op,by="researcher",quote=text[k],label=label)
+        return dict(item=k,prev=prev,type=op,quote=text[k],label=label)
     actions=[change("u",0),change("u",0,label="positive"),change("u",1,"returned",None),
-             change("u",1),change("u",2),dict(type="seen",item="u"),
+             change("u",1),change("u",2),dict(type="seen",item="u",suggestion="u1"),
              dict(type="batch",items=[change("v",0,label="positive"),change("w",0)],delivery="torn"),
              dict(type="batch",items=[change("v",0,label="positive"),change("w",0)],delivery="lost_ack")]
     for i,row in enumerate(actions):
-        row.update(request_id="q"+str(i),at=stamp(6,i+1),window="ABABAAAA"[i],definition=1)
-    actions.append(dict(actions[-1]))
+        row.update(request_id="q"+str(i),at=stamp(6,i+1),caller="ABABAAAA"[i],definition=1)
+    actions.append(dict(actions[-1],at=stamp(6,9),delivery="normal"))
+    for i,k in enumerate("uvw",10):
+        actions.append(dict(change(k,0,label="positive" if k=="v" else "negative"),
+                            at=stamp(6,i),caller="B",definition=2,request_id=f"q{i-2}"))
     definitions=[]
     for parent in (None,1):
         examples=[dict(record="u",version=1,span=[0,1],role="boundary",note="補")] if parent else []
@@ -346,41 +429,85 @@ def journal(files):
             include=["明示"],exclude=["未表達"],confusable=[],examples=examples,constraints=[],roles=True,
             valid={"from":stamp(5),"to":None,"app_versions":None,"languages":["zh"]},
             language_notes=[],parent=parent))
-    files["journal.json"]=encoded(dict(synthetic=True,text=text,attempts=actions,
-        threshold="0.90",definitions=definitions,revision=2,suggestions=[
-            dict(item="u",confidence="0.98",quote="補",label="positive"),
-            dict(item="v",confidence="0.70",quote="好",label="positive"),
-            dict(item="w",confidence="0.85",quote="慢",label="negative")]))
-    spec=json.loads(files["journal.json"])
-    accepted=[]
-    stale=truncated=0
-    current={}
-    versions={}
-    for action in spec["attempts"]:
-        if action in accepted:
+    suggestions=[dict(id=k+str(v),definition=v,item=k,confidence=c,quote=text[k],label=label)
+                 for v,labels in enumerate([["positive","positive","negative"],["negative","positive","positive"]],1)
+                 for k,label,c in zip("uvw",labels,["0.98","0.70","0.85"])]
+    callers={k:dict(id=k,role="assistant" if k=="bot" else "researcher") for k in ("A","B","bot")}
+    doc=dict(synthetic=True,text=text,attempts=actions,callers=callers,
+             threshold="0.90",definitions=definitions,revision=2,suggestions=suggestions)
+    files["journal.json"]=encoded(doc)
+    return journal_answer(doc)
+
+
+def journal_answer(doc):
+    state={}
+    saved={}
+    requests=[]
+    seen=[]
+    last=None
+    for a in doc["attempts"]:
+        when=utc(a["at"],"journal.json.at")
+        require(last is None or last<=when,"journal.json.at order")
+        last=when
+        require(doc["callers"].get(a["caller"],{}).get("role")=="researcher","journal.json.caller researcher")
+        v=a["definition"]
+        require(1<=v<=len(doc["definitions"]),"journal.json.definition")
+        layer=state.setdefault(str(v),{})
+        key=a["request_id"]
+        n=len(saved)+1
+        body={k:t for k,t in a.items() if k not in ("delivery","at")}
+        result=dict(request_id=key,seq=None)
+        requests.append(result)
+        if key in saved:
+            require(body==saved[key][0],"journal.json.request_id content")
+            result.update(seq=saved[key][1],outcome="replayed")
             continue
-        changes=action.get("items",[] if action["type"]=="seen" else [action])
-        if any(change["prev"]!=versions.get(change["item"],0) for change in changes):
-            stale+=1
-        elif action.get("delivery")=="torn":
-            truncated+=1
+        if a["type"]=="seen":
+            item=a["item"]
+            eligible(layer.get(item,{}).get("label"),"journal.json.seen")
+            require(any(s["id"]==a["suggestion"] and s["definition"]==v and s["item"]==item
+                        for s in doc["suggestions"]),"journal.json.suggestion")
+            seen.append(dict(item=item,definition=v,seq=n))
         else:
-            accepted.append(action)
-            for change in changes:
-                current[change["item"]]=change["label"]
-                versions[change["item"]]=len(accepted)
-    conflicts=[]
-    strata={"used":[],"unused":[]}
-    for s in spec["suggestions"]:
+            edits=a.get("items",[a])
+            require(edits and len({x["item"] for x in edits})==len(edits),"journal.json.batch")
+            for x in edits:
+                require(x["quote"]==doc["text"][x["item"]] and x["type"] in ("returned","judged")
+                        and "by" not in x,"journal.json.quote or type")
+            wrong=[layer.get(x["item"],{}).get("seq",0) for x in edits
+                   if x["prev"]!=layer.get(x["item"],{}).get("seq",0)]
+            if wrong:
+                result.update(outcome="conflict",latest=wrong[0])
+                continue
+            if a.get("delivery")=="torn":
+                result["outcome"]="torn"
+                continue
+            for i,x in enumerate(edits):
+                event="tone#%d"%n+(".%d"%i if "items" in a else "")
+                layer[x["item"]]=dict(label=x["label"],seq=n,event=event)
+        saved[key]=(body,n)
+        result.update(seq=n,outcome="lost_ack" if a.get("delivery")=="lost_ack" else "accepted")
+    conflict=[]
+    v=doc["revision"]
+    examples={x["record"] for x in doc["definitions"][v-1]["examples"]}
+    strata=dict(used=[],unused=[])
+    for s in doc["suggestions"]:
         k=s["item"]
-        match=current[k]==s["label"]
-        if not match and Decimal(s["confidence"])>=Decimal(spec["threshold"]):
-            conflicts.append(k)
-        examples=spec["definitions"][spec["revision"]-1]["examples"]
-        strata["used" if k in [x["record"] for x in examples] else "unused"].append(match)
-    return dict(conflicts=stale,torn=truncated,persisted=len(accepted),remaining=len(text)-len(current),
-                seen=[a["item"] for a in accepted if a["type"]=="seen"],conflict=conflicts,
-                recovered=sorted(current),**{k:dict(n=len(v),correct=sum(v)) for k,v in strata.items()})
+        require(s["quote"]==doc["text"][k],"journal.json.suggestions quote")
+        match=s["label"]==state[str(s["definition"])][k]["label"]
+        if s["definition"]==v:
+            strata["used" if k in examples else "unused"].append(match)
+        elif not match and Decimal(s["confidence"])>=Decimal(doc["threshold"]):
+            conflict.append(k)
+    active={k for layer in state.values() for k,row in layer.items() if row["label"]}
+    outcomes=[r["outcome"] for r in requests]
+    require(outcomes==("accepted conflict accepted conflict accepted accepted torn lost_ack replayed "
+                       "accepted accepted accepted").split(),"journal.json delivery lost_ack / requests")
+    require(conflict==["u"] and strata==dict(used=[True],unused=[True,False]),"journal.json V193")
+    return dict(conflicts=outcomes.count("conflict"),torn=outcomes.count("torn"),persisted=len(saved),
+                requests=requests,states=state,remaining=len(doc["text"])-len(active),
+                seen=seen,conflict=conflict,not_covered=[],recovered=sorted(active),
+                **{k:dict(n=len(vals),correct=sum(vals)) for k,vals in strata.items()})
 
 
 def leak(files):
@@ -487,6 +614,8 @@ def build(root):
     answers["t03"]=bounds(files)
     answers["leak"],exports=leak(files)
     require(answers["t03"]["free"]==[256,219,28,9,-20,60],"T03")
+    from preflight import validate
+    validate(files,answers,historical_measurement,journal_answer,permutations)
     files["expected.json"]=encoded(dict(synthetic=True,**answers))
     version=subprocess.check_output([PY,"-V"],text=True).strip()
     for name,rows in zip(["before","after"],exports):
@@ -516,15 +645,23 @@ def build(root):
     return files
 
 
-if __name__=="__main__":
+def publish(root,files):
+    for name,data in files.items():
+        path=root/name
+        path.parent.mkdir(exist_ok=True)
+        if not path.exists() or path.read_bytes()!=data:
+            path.write_bytes(data)
+
+
+def main():
     try:
         with tempfile.TemporaryDirectory() as tmp:
             files=build(Path(tmp))
-        for name,data in files.items():
-            path=ROOT/name
-            path.parent.mkdir(exist_ok=True)
-            if not path.exists() or path.read_bytes()!=data:
-                path.write_bytes(data)
+        publish(ROOT,files)
         print("PASS synthetic P11 generated",len(files))
     except (ValueError,OSError,subprocess.CalledProcessError) as exc:
         raise SystemExit(f"FAIL {exc}")
+
+
+if __name__=="__main__":
+    main()

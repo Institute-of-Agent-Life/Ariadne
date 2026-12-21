@@ -24,41 +24,941 @@
     {
       "applied": 200,
       "english": 0,
-      "errors": [],
-      "unjudged": [],
-      "unknown": [],
+      "judgments": [
+        {
+          "position": 1,
+          "outcome": "correct"
+        },
+        {
+          "position": 2,
+          "outcome": "correct"
+        },
+        {
+          "position": 3,
+          "outcome": "correct"
+        },
+        {
+          "position": 4,
+          "outcome": "correct"
+        },
+        {
+          "position": 5,
+          "outcome": "correct"
+        },
+        {
+          "position": 6,
+          "outcome": "correct"
+        },
+        {
+          "position": 7,
+          "outcome": "correct"
+        },
+        {
+          "position": 8,
+          "outcome": "correct"
+        },
+        {
+          "position": 9,
+          "outcome": "correct"
+        },
+        {
+          "position": 10,
+          "outcome": "correct"
+        },
+        {
+          "position": 11,
+          "outcome": "correct"
+        },
+        {
+          "position": 12,
+          "outcome": "correct"
+        },
+        {
+          "position": 13,
+          "outcome": "correct"
+        },
+        {
+          "position": 14,
+          "outcome": "correct"
+        },
+        {
+          "position": 15,
+          "outcome": "correct"
+        },
+        {
+          "position": 16,
+          "outcome": "correct"
+        },
+        {
+          "position": 17,
+          "outcome": "correct"
+        },
+        {
+          "position": 18,
+          "outcome": "correct"
+        },
+        {
+          "position": 19,
+          "outcome": "correct"
+        },
+        {
+          "position": 20,
+          "outcome": "correct"
+        },
+        {
+          "position": 21,
+          "outcome": "correct"
+        },
+        {
+          "position": 22,
+          "outcome": "correct"
+        },
+        {
+          "position": 23,
+          "outcome": "correct"
+        },
+        {
+          "position": 24,
+          "outcome": "correct"
+        },
+        {
+          "position": 25,
+          "outcome": "correct"
+        },
+        {
+          "position": 26,
+          "outcome": "correct"
+        },
+        {
+          "position": 27,
+          "outcome": "correct"
+        },
+        {
+          "position": 28,
+          "outcome": "correct"
+        },
+        {
+          "position": 29,
+          "outcome": "correct"
+        },
+        {
+          "position": 30,
+          "outcome": "correct"
+        },
+        {
+          "position": 31,
+          "outcome": "correct"
+        },
+        {
+          "position": 32,
+          "outcome": "correct"
+        },
+        {
+          "position": 33,
+          "outcome": "correct"
+        },
+        {
+          "position": 34,
+          "outcome": "correct"
+        },
+        {
+          "position": 35,
+          "outcome": "correct"
+        },
+        {
+          "position": 36,
+          "outcome": "correct"
+        },
+        {
+          "position": 37,
+          "outcome": "correct"
+        },
+        {
+          "position": 38,
+          "outcome": "correct"
+        },
+        {
+          "position": 39,
+          "outcome": "correct"
+        },
+        {
+          "position": 40,
+          "outcome": "correct"
+        }
+      ],
+      "candidates": [
+        {
+          "item": 151,
+          "by": "assistant",
+          "reason": "boundary",
+          "review": {
+            "decision": "accept",
+            "by": "researcher",
+            "candidate_sha256": "1f1c76c8992f5988955fb1552e8c2304ce2182146ed7d7564d225bdc48beec90"
+          }
+        },
+        {
+          "item": 102,
+          "by": "core",
+          "reason": "rare"
+        },
+        {
+          "item": 122,
+          "by": "core",
+          "reason": "near"
+        },
+        {
+          "item": 152,
+          "by": "core",
+          "reason": "low_confidence"
+        },
+        {
+          "item": 98,
+          "by": "core",
+          "reason": "near"
+        },
+        {
+          "item": 148,
+          "by": "core",
+          "reason": "low_confidence"
+        }
+      ],
       "seed": 1
     },
     {
       "applied": 200,
       "english": 0,
-      "errors": [],
-      "unjudged": [],
-      "unknown": [],
+      "judgments": [
+        {
+          "position": 1,
+          "outcome": "correct"
+        },
+        {
+          "position": 2,
+          "outcome": "correct"
+        },
+        {
+          "position": 3,
+          "outcome": "correct"
+        },
+        {
+          "position": 4,
+          "outcome": "correct"
+        },
+        {
+          "position": 5,
+          "outcome": "correct"
+        },
+        {
+          "position": 6,
+          "outcome": "correct"
+        },
+        {
+          "position": 7,
+          "outcome": "correct"
+        },
+        {
+          "position": 8,
+          "outcome": "correct"
+        },
+        {
+          "position": 9,
+          "outcome": "correct"
+        },
+        {
+          "position": 10,
+          "outcome": "correct"
+        },
+        {
+          "position": 11,
+          "outcome": "correct"
+        },
+        {
+          "position": 12,
+          "outcome": "correct"
+        },
+        {
+          "position": 13,
+          "outcome": "correct"
+        },
+        {
+          "position": 14,
+          "outcome": "correct"
+        },
+        {
+          "position": 15,
+          "outcome": "correct"
+        },
+        {
+          "position": 16,
+          "outcome": "correct"
+        },
+        {
+          "position": 17,
+          "outcome": "correct"
+        },
+        {
+          "position": 18,
+          "outcome": "correct"
+        },
+        {
+          "position": 19,
+          "outcome": "correct"
+        },
+        {
+          "position": 20,
+          "outcome": "correct"
+        },
+        {
+          "position": 21,
+          "outcome": "correct"
+        },
+        {
+          "position": 22,
+          "outcome": "correct"
+        },
+        {
+          "position": 23,
+          "outcome": "correct"
+        },
+        {
+          "position": 24,
+          "outcome": "correct"
+        },
+        {
+          "position": 25,
+          "outcome": "correct"
+        },
+        {
+          "position": 26,
+          "outcome": "correct"
+        },
+        {
+          "position": 27,
+          "outcome": "correct"
+        },
+        {
+          "position": 28,
+          "outcome": "correct"
+        },
+        {
+          "position": 29,
+          "outcome": "correct"
+        },
+        {
+          "position": 30,
+          "outcome": "correct"
+        },
+        {
+          "position": 31,
+          "outcome": "correct"
+        },
+        {
+          "position": 32,
+          "outcome": "correct"
+        },
+        {
+          "position": 33,
+          "outcome": "correct"
+        },
+        {
+          "position": 34,
+          "outcome": "correct"
+        },
+        {
+          "position": 35,
+          "outcome": "correct"
+        },
+        {
+          "position": 36,
+          "outcome": "correct"
+        },
+        {
+          "position": 37,
+          "outcome": "correct"
+        },
+        {
+          "position": 38,
+          "outcome": "correct"
+        },
+        {
+          "position": 39,
+          "outcome": "correct"
+        },
+        {
+          "position": 40,
+          "outcome": "correct"
+        }
+      ],
+      "candidates": [
+        {
+          "item": 68,
+          "by": "assistant",
+          "reason": "boundary",
+          "review": {
+            "decision": "accept",
+            "by": "researcher",
+            "candidate_sha256": "741caeb60f640e5b1736b26522470e2f0a602a5b5e64c35508415b8790974adf"
+          }
+        },
+        {
+          "item": 76,
+          "by": "core",
+          "reason": "rare"
+        },
+        {
+          "item": 119,
+          "by": "core",
+          "reason": "near"
+        },
+        {
+          "item": 35,
+          "by": "core",
+          "reason": "low_confidence"
+        },
+        {
+          "item": 30,
+          "by": "core",
+          "reason": "near"
+        },
+        {
+          "item": 187,
+          "by": "core",
+          "reason": "low_confidence"
+        }
+      ],
       "seed": 2
     },
     {
       "applied": 200,
       "english": 0,
-      "errors": [],
-      "unjudged": [],
-      "unknown": [],
+      "judgments": [
+        {
+          "position": 1,
+          "outcome": "correct"
+        },
+        {
+          "position": 2,
+          "outcome": "correct"
+        },
+        {
+          "position": 3,
+          "outcome": "correct"
+        },
+        {
+          "position": 4,
+          "outcome": "correct"
+        },
+        {
+          "position": 5,
+          "outcome": "correct"
+        },
+        {
+          "position": 6,
+          "outcome": "correct"
+        },
+        {
+          "position": 7,
+          "outcome": "correct"
+        },
+        {
+          "position": 8,
+          "outcome": "correct"
+        },
+        {
+          "position": 9,
+          "outcome": "correct"
+        },
+        {
+          "position": 10,
+          "outcome": "correct"
+        },
+        {
+          "position": 11,
+          "outcome": "correct"
+        },
+        {
+          "position": 12,
+          "outcome": "correct"
+        },
+        {
+          "position": 13,
+          "outcome": "correct"
+        },
+        {
+          "position": 14,
+          "outcome": "correct"
+        },
+        {
+          "position": 15,
+          "outcome": "correct"
+        },
+        {
+          "position": 16,
+          "outcome": "correct"
+        },
+        {
+          "position": 17,
+          "outcome": "correct"
+        },
+        {
+          "position": 18,
+          "outcome": "correct"
+        },
+        {
+          "position": 19,
+          "outcome": "correct"
+        },
+        {
+          "position": 20,
+          "outcome": "correct"
+        },
+        {
+          "position": 21,
+          "outcome": "correct"
+        },
+        {
+          "position": 22,
+          "outcome": "correct"
+        },
+        {
+          "position": 23,
+          "outcome": "correct"
+        },
+        {
+          "position": 24,
+          "outcome": "correct"
+        },
+        {
+          "position": 25,
+          "outcome": "correct"
+        },
+        {
+          "position": 26,
+          "outcome": "correct"
+        },
+        {
+          "position": 27,
+          "outcome": "correct"
+        },
+        {
+          "position": 28,
+          "outcome": "correct"
+        },
+        {
+          "position": 29,
+          "outcome": "correct"
+        },
+        {
+          "position": 30,
+          "outcome": "correct"
+        },
+        {
+          "position": 31,
+          "outcome": "correct"
+        },
+        {
+          "position": 32,
+          "outcome": "correct"
+        },
+        {
+          "position": 33,
+          "outcome": "correct"
+        },
+        {
+          "position": 34,
+          "outcome": "correct"
+        },
+        {
+          "position": 35,
+          "outcome": "correct"
+        },
+        {
+          "position": 36,
+          "outcome": "correct"
+        },
+        {
+          "position": 37,
+          "outcome": "correct"
+        },
+        {
+          "position": 38,
+          "outcome": "correct"
+        },
+        {
+          "position": 39,
+          "outcome": "correct"
+        },
+        {
+          "position": 40,
+          "outcome": "correct"
+        }
+      ],
+      "candidates": [
+        {
+          "item": 50,
+          "by": "assistant",
+          "reason": "boundary",
+          "review": {
+            "decision": "accept",
+            "by": "researcher",
+            "candidate_sha256": "46038aa4e364a2bc8edd67fd4b6aef6d0051e7e3c9bf98b406b1e5983269da89"
+          }
+        },
+        {
+          "item": 124,
+          "by": "core",
+          "reason": "rare"
+        },
+        {
+          "item": 93,
+          "by": "core",
+          "reason": "near"
+        },
+        {
+          "item": 31,
+          "by": "core",
+          "reason": "low_confidence"
+        },
+        {
+          "item": 9,
+          "by": "core",
+          "reason": "near"
+        },
+        {
+          "item": 66,
+          "by": "core",
+          "reason": "low_confidence"
+        }
+      ],
       "seed": 3
     },
     {
       "applied": 200,
       "english": 60,
-      "errors": [],
-      "unjudged": [],
-      "unknown": [],
+      "judgments": [
+        {
+          "position": 1,
+          "outcome": "correct"
+        },
+        {
+          "position": 2,
+          "outcome": "correct"
+        },
+        {
+          "position": 3,
+          "outcome": "correct"
+        },
+        {
+          "position": 4,
+          "outcome": "correct"
+        },
+        {
+          "position": 5,
+          "outcome": "correct"
+        },
+        {
+          "position": 6,
+          "outcome": "correct"
+        },
+        {
+          "position": 7,
+          "outcome": "correct"
+        },
+        {
+          "position": 8,
+          "outcome": "correct"
+        },
+        {
+          "position": 9,
+          "outcome": "correct"
+        },
+        {
+          "position": 10,
+          "outcome": "correct"
+        },
+        {
+          "position": 11,
+          "outcome": "correct"
+        },
+        {
+          "position": 12,
+          "outcome": "correct"
+        },
+        {
+          "position": 13,
+          "outcome": "correct"
+        },
+        {
+          "position": 14,
+          "outcome": "correct"
+        },
+        {
+          "position": 15,
+          "outcome": "correct"
+        },
+        {
+          "position": 16,
+          "outcome": "correct"
+        },
+        {
+          "position": 17,
+          "outcome": "correct"
+        },
+        {
+          "position": 18,
+          "outcome": "correct"
+        },
+        {
+          "position": 19,
+          "outcome": "correct"
+        },
+        {
+          "position": 20,
+          "outcome": "correct"
+        }
+      ],
+      "candidates": [
+        {
+          "item": 120,
+          "by": "assistant",
+          "reason": "boundary",
+          "review": {
+            "decision": "accept",
+            "by": "researcher",
+            "candidate_sha256": "94ce89c348c0de77dc517faaf11cca3ac0bd5bd24abb6e37ca5b2f0c6756fbd3"
+          }
+        },
+        {
+          "item": 75,
+          "by": "core",
+          "reason": "rare"
+        },
+        {
+          "item": 116,
+          "by": "core",
+          "reason": "near"
+        },
+        {
+          "item": 51,
+          "by": "core",
+          "reason": "low_confidence"
+        },
+        {
+          "item": 150,
+          "by": "core",
+          "reason": "near"
+        },
+        {
+          "item": 126,
+          "by": "core",
+          "reason": "low_confidence"
+        }
+      ],
       "seed": 4
     },
     {
       "applied": 200,
       "english": 0,
-      "errors": [],
-      "unjudged": [],
-      "unknown": [],
+      "judgments": [
+        {
+          "position": 1,
+          "outcome": "correct"
+        },
+        {
+          "position": 2,
+          "outcome": "correct"
+        },
+        {
+          "position": 3,
+          "outcome": "correct"
+        },
+        {
+          "position": 4,
+          "outcome": "correct"
+        },
+        {
+          "position": 5,
+          "outcome": "correct"
+        },
+        {
+          "position": 6,
+          "outcome": "correct"
+        },
+        {
+          "position": 7,
+          "outcome": "correct"
+        },
+        {
+          "position": 8,
+          "outcome": "correct"
+        },
+        {
+          "position": 9,
+          "outcome": "correct"
+        },
+        {
+          "position": 10,
+          "outcome": "correct"
+        },
+        {
+          "position": 11,
+          "outcome": "correct"
+        },
+        {
+          "position": 12,
+          "outcome": "correct"
+        },
+        {
+          "position": 13,
+          "outcome": "correct"
+        },
+        {
+          "position": 14,
+          "outcome": "correct"
+        },
+        {
+          "position": 15,
+          "outcome": "correct"
+        },
+        {
+          "position": 16,
+          "outcome": "correct"
+        },
+        {
+          "position": 17,
+          "outcome": "correct"
+        },
+        {
+          "position": 18,
+          "outcome": "correct"
+        },
+        {
+          "position": 19,
+          "outcome": "correct"
+        },
+        {
+          "position": 20,
+          "outcome": "correct"
+        },
+        {
+          "position": 21,
+          "outcome": "correct"
+        },
+        {
+          "position": 22,
+          "outcome": "correct"
+        },
+        {
+          "position": 23,
+          "outcome": "correct"
+        },
+        {
+          "position": 24,
+          "outcome": "correct"
+        },
+        {
+          "position": 25,
+          "outcome": "correct"
+        },
+        {
+          "position": 26,
+          "outcome": "correct"
+        },
+        {
+          "position": 27,
+          "outcome": "correct"
+        },
+        {
+          "position": 28,
+          "outcome": "correct"
+        },
+        {
+          "position": 29,
+          "outcome": "correct"
+        },
+        {
+          "position": 30,
+          "outcome": "correct"
+        },
+        {
+          "position": 31,
+          "outcome": "correct"
+        },
+        {
+          "position": 32,
+          "outcome": "correct"
+        },
+        {
+          "position": 33,
+          "outcome": "correct"
+        },
+        {
+          "position": 34,
+          "outcome": "correct"
+        },
+        {
+          "position": 35,
+          "outcome": "correct"
+        },
+        {
+          "position": 36,
+          "outcome": "correct"
+        },
+        {
+          "position": 37,
+          "outcome": "correct"
+        },
+        {
+          "position": 38,
+          "outcome": "correct"
+        },
+        {
+          "position": 39,
+          "outcome": "correct"
+        },
+        {
+          "position": 40,
+          "outcome": "correct"
+        }
+      ],
+      "candidates": [
+        {
+          "item": 95,
+          "by": "assistant",
+          "reason": "boundary",
+          "review": {
+            "decision": "accept",
+            "by": "researcher",
+            "candidate_sha256": "43e9eec340895c35b28b2d4dfb16fe8e8f0e8d788ee0391954a72d82483e1735"
+          }
+        },
+        {
+          "item": 197,
+          "by": "core",
+          "reason": "rare"
+        },
+        {
+          "item": 189,
+          "by": "core",
+          "reason": "near"
+        },
+        {
+          "item": 129,
+          "by": "core",
+          "reason": "low_confidence"
+        },
+        {
+          "item": 142,
+          "by": "core",
+          "reason": "near"
+        },
+        {
+          "item": 25,
+          "by": "core",
+          "reason": "low_confidence"
+        }
+      ],
       "seed": 5
     }
   ],
@@ -66,25 +966,253 @@
     {
       "applied": 50,
       "english": 0,
-      "errors": [],
-      "unjudged": [],
-      "unknown": [],
+      "judgments": [
+        {
+          "position": 1,
+          "outcome": "correct"
+        },
+        {
+          "position": 2,
+          "outcome": "correct"
+        },
+        {
+          "position": 3,
+          "outcome": "correct"
+        },
+        {
+          "position": 4,
+          "outcome": "correct"
+        },
+        {
+          "position": 5,
+          "outcome": "correct"
+        },
+        {
+          "position": 6,
+          "outcome": "correct"
+        },
+        {
+          "position": 7,
+          "outcome": "correct"
+        },
+        {
+          "position": 8,
+          "outcome": "correct"
+        },
+        {
+          "position": 9,
+          "outcome": "correct"
+        },
+        {
+          "position": 10,
+          "outcome": "correct"
+        }
+      ],
+      "candidates": [
+        {
+          "item": 34,
+          "by": "assistant",
+          "reason": "boundary",
+          "review": {
+            "decision": "accept",
+            "by": "researcher",
+            "candidate_sha256": "c61cee8e2cfd18b01c3b9d07cb12c0b8c1278061f72051aa5f7cf35e301ef2c8"
+          }
+        },
+        {
+          "item": 6,
+          "by": "core",
+          "reason": "rare"
+        },
+        {
+          "item": 37,
+          "by": "core",
+          "reason": "near"
+        },
+        {
+          "item": 24,
+          "by": "core",
+          "reason": "low_confidence"
+        },
+        {
+          "item": 35,
+          "by": "core",
+          "reason": "near"
+        },
+        {
+          "item": 33,
+          "by": "core",
+          "reason": "low_confidence"
+        }
+      ],
       "seed": 6
     },
     {
       "applied": 50,
       "english": 0,
-      "errors": [],
-      "unjudged": [],
-      "unknown": [],
+      "judgments": [
+        {
+          "position": 1,
+          "outcome": "correct"
+        },
+        {
+          "position": 2,
+          "outcome": "correct"
+        },
+        {
+          "position": 3,
+          "outcome": "correct"
+        },
+        {
+          "position": 4,
+          "outcome": "correct"
+        },
+        {
+          "position": 5,
+          "outcome": "correct"
+        },
+        {
+          "position": 6,
+          "outcome": "correct"
+        },
+        {
+          "position": 7,
+          "outcome": "correct"
+        },
+        {
+          "position": 8,
+          "outcome": "correct"
+        },
+        {
+          "position": 9,
+          "outcome": "correct"
+        },
+        {
+          "position": 10,
+          "outcome": "correct"
+        }
+      ],
+      "candidates": [
+        {
+          "item": 32,
+          "by": "assistant",
+          "reason": "boundary",
+          "review": {
+            "decision": "accept",
+            "by": "researcher",
+            "candidate_sha256": "491e82c62542e54362963c60d534ea0621288167d0d92d8397b04dbfaeb43c61"
+          }
+        },
+        {
+          "item": 39,
+          "by": "core",
+          "reason": "rare"
+        },
+        {
+          "item": 22,
+          "by": "core",
+          "reason": "near"
+        },
+        {
+          "item": 41,
+          "by": "core",
+          "reason": "low_confidence"
+        },
+        {
+          "item": 35,
+          "by": "core",
+          "reason": "near"
+        },
+        {
+          "item": 17,
+          "by": "core",
+          "reason": "low_confidence"
+        }
+      ],
       "seed": 7
     },
     {
       "applied": 50,
       "english": 0,
-      "errors": [],
-      "unjudged": [],
-      "unknown": [],
+      "judgments": [
+        {
+          "position": 1,
+          "outcome": "correct"
+        },
+        {
+          "position": 2,
+          "outcome": "correct"
+        },
+        {
+          "position": 3,
+          "outcome": "correct"
+        },
+        {
+          "position": 4,
+          "outcome": "correct"
+        },
+        {
+          "position": 5,
+          "outcome": "correct"
+        },
+        {
+          "position": 6,
+          "outcome": "correct"
+        },
+        {
+          "position": 7,
+          "outcome": "correct"
+        },
+        {
+          "position": 8,
+          "outcome": "correct"
+        },
+        {
+          "position": 9,
+          "outcome": "correct"
+        },
+        {
+          "position": 10,
+          "outcome": "correct"
+        }
+      ],
+      "candidates": [
+        {
+          "item": 33,
+          "by": "assistant",
+          "reason": "boundary",
+          "review": {
+            "decision": "accept",
+            "by": "researcher",
+            "candidate_sha256": "b1e4842dd321be34945df76f62c9ad3afd6d5d5d8872e4b49d01bae382cd2f8d"
+          }
+        },
+        {
+          "item": 15,
+          "by": "core",
+          "reason": "rare"
+        },
+        {
+          "item": 12,
+          "by": "core",
+          "reason": "near"
+        },
+        {
+          "item": 18,
+          "by": "core",
+          "reason": "low_confidence"
+        },
+        {
+          "item": 3,
+          "by": "core",
+          "reason": "near"
+        },
+        {
+          "item": 5,
+          "by": "core",
+          "reason": "low_confidence"
+        }
+      ],
       "seed": 8
     }
   ],
@@ -92,11 +1220,201 @@
     {
       "applied": 200,
       "english": 0,
-      "errors": [],
-      "unjudged": [
-        1
+      "judgments": [
+        {
+          "position": 2,
+          "outcome": "correct"
+        },
+        {
+          "position": 3,
+          "outcome": "correct"
+        },
+        {
+          "position": 4,
+          "outcome": "correct"
+        },
+        {
+          "position": 5,
+          "outcome": "correct"
+        },
+        {
+          "position": 6,
+          "outcome": "correct"
+        },
+        {
+          "position": 7,
+          "outcome": "correct"
+        },
+        {
+          "position": 8,
+          "outcome": "correct"
+        },
+        {
+          "position": 9,
+          "outcome": "correct"
+        },
+        {
+          "position": 10,
+          "outcome": "correct"
+        },
+        {
+          "position": 11,
+          "outcome": "correct"
+        },
+        {
+          "position": 12,
+          "outcome": "correct"
+        },
+        {
+          "position": 13,
+          "outcome": "correct"
+        },
+        {
+          "position": 14,
+          "outcome": "correct"
+        },
+        {
+          "position": 15,
+          "outcome": "correct"
+        },
+        {
+          "position": 16,
+          "outcome": "correct"
+        },
+        {
+          "position": 17,
+          "outcome": "correct"
+        },
+        {
+          "position": 18,
+          "outcome": "correct"
+        },
+        {
+          "position": 19,
+          "outcome": "correct"
+        },
+        {
+          "position": 20,
+          "outcome": "correct"
+        },
+        {
+          "position": 21,
+          "outcome": "correct"
+        },
+        {
+          "position": 22,
+          "outcome": "correct"
+        },
+        {
+          "position": 23,
+          "outcome": "correct"
+        },
+        {
+          "position": 24,
+          "outcome": "correct"
+        },
+        {
+          "position": 25,
+          "outcome": "correct"
+        },
+        {
+          "position": 26,
+          "outcome": "correct"
+        },
+        {
+          "position": 27,
+          "outcome": "correct"
+        },
+        {
+          "position": 28,
+          "outcome": "correct"
+        },
+        {
+          "position": 29,
+          "outcome": "correct"
+        },
+        {
+          "position": 30,
+          "outcome": "correct"
+        },
+        {
+          "position": 31,
+          "outcome": "correct"
+        },
+        {
+          "position": 32,
+          "outcome": "correct"
+        },
+        {
+          "position": 33,
+          "outcome": "correct"
+        },
+        {
+          "position": 34,
+          "outcome": "correct"
+        },
+        {
+          "position": 35,
+          "outcome": "correct"
+        },
+        {
+          "position": 36,
+          "outcome": "correct"
+        },
+        {
+          "position": 37,
+          "outcome": "correct"
+        },
+        {
+          "position": 38,
+          "outcome": "correct"
+        },
+        {
+          "position": 39,
+          "outcome": "correct"
+        },
+        {
+          "position": 40,
+          "outcome": "correct"
+        }
       ],
-      "unknown": [],
+      "candidates": [
+        {
+          "item": 158,
+          "by": "assistant",
+          "reason": "boundary",
+          "review": {
+            "decision": "accept",
+            "by": "researcher",
+            "candidate_sha256": "ab1e32fbc19812e987616895eb5955831ef2c519df01814383c6896461a1cbf6"
+          }
+        },
+        {
+          "item": 37,
+          "by": "core",
+          "reason": "rare"
+        },
+        {
+          "item": 68,
+          "by": "core",
+          "reason": "near"
+        },
+        {
+          "item": 97,
+          "by": "core",
+          "reason": "low_confidence"
+        },
+        {
+          "item": 70,
+          "by": "core",
+          "reason": "near"
+        },
+        {
+          "item": 7,
+          "by": "core",
+          "reason": "low_confidence"
+        }
+      ],
       "seed": 9
     }
   ],
@@ -104,9 +1422,8 @@
     {
       "applied": 0,
       "english": 0,
-      "errors": [],
-      "unjudged": [],
-      "unknown": [],
+      "judgments": [],
+      "candidates": [],
       "seed": 10
     }
   ]

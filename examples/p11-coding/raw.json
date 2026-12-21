@@ -118,7 +118,12 @@
       "may"
     ],
     "schema": 1,
-    "as_of": "2025-05-31T00:00:00Z"
+    "as_of": "2025-05-31T00:00:00Z",
+    "files": {
+      "may.csv": "c5c8dbd505171db9c4d0dc9c48e32ce78d21b822a39353a32d13125de3e30c8e",
+      "page2.csv": "71942381de5f8d6b0e739e6ed9ba337c727d651aea35d913870822d384fabacd"
+    },
+    "schema_sha256": "a0691809cdb44957a840fefb567eea626a87acb22718b03207ba83142f238687"
   },
   "product": [
     {

@@ -48,13 +48,92 @@
       "r2"
     ],
     "representative": "r1",
-    "duplicate_capture": "yes"
+    "version": 1,
+    "judgments": [
+      {
+        "study": {
+          "id": "p11",
+          "synthetic": true
+        },
+        "kind": "identity_judgment",
+        "id": "pair",
+        "version": 0,
+        "sha256": "31f99cbc59a35601d38992106e6152a04ed655ecf5d09ca60868fc55aaad5b2c"
+      }
+    ]
+  },
+  "record_versions": {
+    "r1": 1,
+    "r2": 1,
+    "r3": 1,
+    "r4": 1,
+    "r5": 1,
+    "r6": 1,
+    "r7": 1,
+    "r8": 1
+  },
+  "judgments": [
+    {
+      "by": "researcher",
+      "evidence": [
+        {
+          "item": "r1",
+          "version": 1,
+          "span": [
+            0,
+            7
+          ],
+          "quote": "閃退後被迫重寫"
+        },
+        {
+          "item": "r2",
+          "version": 1,
+          "span": [
+            0,
+            7
+          ],
+          "quote": "閃退後被迫重寫"
+        }
+      ],
+      "answers": {
+        "duplicate_capture": "yes",
+        "same_event": "unknown",
+        "same_account": "unknown",
+        "same_record": "unknown",
+        "same_issue": "unknown",
+        "same_person": "unknown"
+      }
+    }
+  ],
+  "captures": {
+    "c1": "閃退",
+    "c2": "修好了"
   },
   "variant": {
     "r2": "undetermined"
   },
   "timeline": [
-    "閃退",
-    "修好了"
+    {
+      "capture": "c1",
+      "state": "persisting",
+      "basis": {
+        "span": [
+          0,
+          2
+        ],
+        "quote": "閃退"
+      }
+    },
+    {
+      "capture": "c2",
+      "state": "resolved",
+      "basis": {
+        "span": [
+          0,
+          3
+        ],
+        "quote": "修好了"
+      }
+    }
   ]
 }

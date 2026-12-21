@@ -189,6 +189,39 @@ def check_p10(results):
 P11 = Path("examples/p11-coding")
 
 
+def verify_p11(rows, scope):
+    from hashlib import sha256
+    path = P11/"acceptance/mandatory.json"
+    payload = path.read_bytes()
+    def identity(row):
+        return row["file"], row["class"], row["name"]
+    mandatory = [identity(t) for t in json.loads(payload)]
+    if not mandatory or len(set(mandatory)) != len(mandatory):
+        raise ValueError("P11 empty or duplicate mandatory identity")
+    owners = {}
+    for key, plan in scope.items():
+        if plan["scope"] != "in_round":
+            continue
+        fixtures = [identity(t) for t in plan["tests"] if t["type"] == "fixture"]
+        if not fixtures:
+            raise ValueError(f"{key} missing fixture identity")
+        for item in fixtures:
+            if item not in mandatory or fixtures.count(item) != 1:
+                raise ValueError(f"{key} unregistered or duplicate fixture {item}")
+            owners.setdefault(item, []).append(key)
+    collected = {}
+    for row in rows:
+        if row["file"].startswith(str(P11)+"/test_"):
+            collected.setdefault(identity(row), []).append(row["status"])
+    for item in mandatory + sorted(collected.keys() - set(mandatory)):
+        states = collected.get(item, [])
+        if item not in mandatory or states != ["passed"]:
+            keys = " ".join(owners.get(item, ["P11"]))
+            raise ValueError(f"{keys} fixture {item} {states or 'missing'}")
+    if sha256(payload).hexdigest() != "9cd416bc2ac8208369785e28362ed34c1480c6f125ff8ba41eeeb87740383193":
+        raise ValueError("P11 mandatory.json sha256")
+
+
 def check_p11(results):
     with tempfile.TemporaryDirectory(prefix="ariadne-p11-") as tmp:
         cli = Path(tmp)/"ariadne"
@@ -196,20 +229,33 @@ def check_p11(results):
         subprocess.run(["go", "build", "-o", cli, "./cmd/ariadne"], env=env, check=True)
         output = results/"python.json"
         rows = json.loads(output.read_bytes()) if output.exists() else []
+        failures = []
         for script in [P11/"check.py", *sorted(P11.glob("test_*.py"))]:
             report = results/("p11-" + script.stem + ".json")
-            subprocess.run([sys.executable, "-I", script, "--json", report], env=env, check=True)
+            report.unlink(missing_ok=True)
+            process = subprocess.run([sys.executable, "-I", script, "--json", report], env=env)
+            if process.returncode:
+                failures.append(str(script))
+            if not report.exists():
+                failures.append(f"missing report for {script}")
+                continue
             data = json.loads(report.read_bytes())
             if data["kind"] != "python" or data["file"] != script.as_posix() or not data["tests"]:
-                sys.exit(f"Invalid P11 report for {script}")
+                failures.append(f"Invalid P11 report for {script}")
             names = set()
             for result in data["tests"]:
                 name = result["name"]
                 if not name or name in names or result["outcome"] != "passed":
-                    sys.exit(f"Invalid P11 result for {script} {name}")
+                    failures.append(f"Invalid P11 result for {script} {name}")
                 names.add(name)
                 cls, _, method = name.rpartition(".")
-                rows.append({"file": data["file"], "class": cls, "name": method, "status": "passed"})
+                rows.append({"file": data["file"], "class": cls, "name": method, "status": result["outcome"]})
+        try:
+            verify_p11(rows, json.loads((P11/"acceptance/scope.json").read_bytes()))
+        except ValueError as exc:
+            sys.exit(str(exc))
+        if failures:
+            sys.exit(" | ".join(failures))
         output.write_text(json.dumps(rows, ensure_ascii=False, indent=2))
 
 

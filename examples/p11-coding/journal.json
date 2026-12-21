@@ -11,68 +11,64 @@
       "item": "u",
       "prev": 0,
       "type": "judged",
-      "by": "researcher",
       "quote": "補",
       "label": "negative",
       "request_id": "q0",
       "at": "2025-06-01T00:00:00Z",
-      "window": "A",
+      "caller": "A",
       "definition": 1
     },
     {
       "item": "u",
       "prev": 0,
       "type": "judged",
-      "by": "researcher",
       "quote": "補",
       "label": "positive",
       "request_id": "q1",
       "at": "2025-06-02T00:00:00Z",
-      "window": "B",
+      "caller": "B",
       "definition": 1
     },
     {
       "item": "u",
       "prev": 1,
       "type": "returned",
-      "by": "researcher",
       "quote": "補",
       "label": null,
       "request_id": "q2",
       "at": "2025-06-03T00:00:00Z",
-      "window": "A",
+      "caller": "A",
       "definition": 1
     },
     {
       "item": "u",
       "prev": 1,
       "type": "judged",
-      "by": "researcher",
       "quote": "補",
       "label": "negative",
       "request_id": "q3",
       "at": "2025-06-04T00:00:00Z",
-      "window": "B",
+      "caller": "B",
       "definition": 1
     },
     {
       "item": "u",
       "prev": 2,
       "type": "judged",
-      "by": "researcher",
       "quote": "補",
       "label": "negative",
       "request_id": "q4",
       "at": "2025-06-05T00:00:00Z",
-      "window": "A",
+      "caller": "A",
       "definition": 1
     },
     {
       "type": "seen",
       "item": "u",
+      "suggestion": "u1",
       "request_id": "q5",
       "at": "2025-06-06T00:00:00Z",
-      "window": "A",
+      "caller": "A",
       "definition": 1
     },
     {
@@ -82,7 +78,6 @@
           "item": "v",
           "prev": 0,
           "type": "judged",
-          "by": "researcher",
           "quote": "好",
           "label": "positive"
         },
@@ -90,7 +85,6 @@
           "item": "w",
           "prev": 0,
           "type": "judged",
-          "by": "researcher",
           "quote": "慢",
           "label": "negative"
         }
@@ -98,7 +92,7 @@
       "delivery": "torn",
       "request_id": "q6",
       "at": "2025-06-07T00:00:00Z",
-      "window": "A",
+      "caller": "A",
       "definition": 1
     },
     {
@@ -108,7 +102,6 @@
           "item": "v",
           "prev": 0,
           "type": "judged",
-          "by": "researcher",
           "quote": "好",
           "label": "positive"
         },
@@ -116,7 +109,6 @@
           "item": "w",
           "prev": 0,
           "type": "judged",
-          "by": "researcher",
           "quote": "慢",
           "label": "negative"
         }
@@ -124,7 +116,7 @@
       "delivery": "lost_ack",
       "request_id": "q7",
       "at": "2025-06-08T00:00:00Z",
-      "window": "A",
+      "caller": "A",
       "definition": 1
     },
     {
@@ -134,7 +126,6 @@
           "item": "v",
           "prev": 0,
           "type": "judged",
-          "by": "researcher",
           "quote": "好",
           "label": "positive"
         },
@@ -142,18 +133,64 @@
           "item": "w",
           "prev": 0,
           "type": "judged",
-          "by": "researcher",
           "quote": "慢",
           "label": "negative"
         }
       ],
-      "delivery": "lost_ack",
+      "delivery": "normal",
       "request_id": "q7",
-      "at": "2025-06-08T00:00:00Z",
-      "window": "A",
+      "at": "2025-06-09T00:00:00Z",
+      "caller": "A",
       "definition": 1
+    },
+    {
+      "item": "u",
+      "prev": 0,
+      "type": "judged",
+      "quote": "補",
+      "label": "negative",
+      "at": "2025-06-10T00:00:00Z",
+      "caller": "B",
+      "definition": 2,
+      "request_id": "q8"
+    },
+    {
+      "item": "v",
+      "prev": 0,
+      "type": "judged",
+      "quote": "好",
+      "label": "positive",
+      "at": "2025-06-11T00:00:00Z",
+      "caller": "B",
+      "definition": 2,
+      "request_id": "q9"
+    },
+    {
+      "item": "w",
+      "prev": 0,
+      "type": "judged",
+      "quote": "慢",
+      "label": "negative",
+      "at": "2025-06-12T00:00:00Z",
+      "caller": "B",
+      "definition": 2,
+      "request_id": "q10"
     }
   ],
+  "callers": {
+    "A": {
+      "id": "A",
+      "role": "researcher"
+    },
+    "B": {
+      "id": "B",
+      "role": "researcher"
+    },
+    "bot": {
+      "id": "bot",
+      "role": "assistant"
+    }
+  },
   "threshold": "0.90",
   "definitions": [
     {
@@ -241,22 +278,52 @@
   "revision": 2,
   "suggestions": [
     {
+      "id": "u1",
+      "definition": 1,
       "item": "u",
       "confidence": "0.98",
       "quote": "補",
       "label": "positive"
     },
     {
+      "id": "v1",
+      "definition": 1,
       "item": "v",
       "confidence": "0.70",
       "quote": "好",
       "label": "positive"
     },
     {
+      "id": "w1",
+      "definition": 1,
       "item": "w",
       "confidence": "0.85",
       "quote": "慢",
       "label": "negative"
+    },
+    {
+      "id": "u2",
+      "definition": 2,
+      "item": "u",
+      "confidence": "0.98",
+      "quote": "補",
+      "label": "negative"
+    },
+    {
+      "id": "v2",
+      "definition": 2,
+      "item": "v",
+      "confidence": "0.70",
+      "quote": "好",
+      "label": "positive"
+    },
+    {
+      "id": "w2",
+      "definition": 2,
+      "item": "w",
+      "confidence": "0.85",
+      "quote": "慢",
+      "label": "positive"
     }
   ]
 }

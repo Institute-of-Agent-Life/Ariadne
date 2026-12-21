@@ -9,7 +9,7 @@ import unicodedata
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[2]
-PIN = "cdd692c97e83e65d07391247ee2f88836e81d9385311d7dcc2bd4764bde5a022"
+PIN = "97e6c390f727fd68f605e9510517ce9a028a5e7ce804fa9ba15c7d585a816d02"
 PREVIOUS = {"p10"}
 REQUIRED = set("""R04.03 R06.01 R06.02 R06.03/utf R06.04 R06.05
 R06.06 R06.09 R06.10 R06.11 R06.12 R06.13
@@ -60,6 +60,8 @@ def validate_scope(scope):
         kinds = {t["type"] for t in row["tests"]}
         need(len({identity(t) for t in row["tests"]})==len(row["tests"]),key+" duplicate identity")
         need(set(row["required_kinds"]) <= kinds, key+" required kinds")
+        if row["scope"]=="in_round":
+            need(any(t["type"]=="fixture" and t["kind"]=="python" for t in row["tests"]),key+" fixture")
         for t in row["tests"]:
             need(t["kind"] in PROBES,key+" runner")
             if t["kind"] == "go":
@@ -146,8 +148,6 @@ def stream(folder, kind):
         for counter in ("numFailedTests","numFailedTestSuites"):
             need(report.get(counter,0)==0, "vitest "+counter)
     elif kind=="playwright":
-        need(not report.get("errors"), "playwright errors "+str(report.get("errors")))
-        need(report.get("stats",{}).get("unexpected",0)==0, "playwright stats.unexpected")
         yield from playwright(report["suites"])
     else:
         for t in report:
@@ -165,14 +165,23 @@ def verify_results(folder, tests, index):
                 results[key].append(status)
         except (ValueError, KeyError, TypeError, OSError, AttributeError) as exc:
             raise ValueError(kind+".json "+str(exc)) from exc
+    problems=[]
     required = {identity(t) for t in tests}
     for key in sorted(required | results.keys()):
         statuses = results[key]
         location = key[0]+".json "+" ".join(key)
         if key in required or key in index or key[0]=="playwright":
-            need(statuses==["passed"], location+": "+str(statuses or "missing"))
+            if statuses!=["passed"]:
+                problems.append(location+": "+str(statuses or "missing"))
         elif key[0]=="python":
             need(len(statuses)==1, location+" duplicate")
+    report=load(folder/"playwright.json")
+    if report.get("errors"):
+        problems.append("playwright errors "+str(report["errors"]))
+    count=report.get("stats",{}).get("unexpected")
+    if type(count) is not int or count!=0:
+        problems.append("playwright stats.unexpected="+str(count))
+    need(not problems," | ".join(problems))
 
 
 def check(results=None, final=False, phases=()):

@@ -78,7 +78,7 @@ class Fixture(unittest.TestCase):
     def test_window(self):
         self.reject({"windows.swapped":[],"windows.expansion":0,"windows.rolling.days":7,
                      "windows.calendar.start":"2025-05-02","windows.full.start":"2025-05-01",
-                     "windows.dropped":[],"windows.post.1":10})
+                     "windows.dropped":[],"windows.post.y":10})
         self.change("windows","threshold.op",">","threshold")
 
     def test_v179_and_rules(self):
@@ -88,7 +88,7 @@ class Fixture(unittest.TestCase):
                      "rules.after_withdraw":["yi"],"rules.corrected":[],"rules.branch.parent":2})
         self.change("rules","order",[1,0,2],"order")
         self.change("rules","actions.3","commit","actions")
-        self.change("rules","accept","rule","rules.next_batch")
+        self.change("rules","accept.mode","rule","accept.mode")
         self.change("rules","corrections.jia","accept_correction","corrections")
         self.change("rules","version",2,"version")
 
@@ -96,7 +96,7 @@ class Fixture(unittest.TestCase):
         self.reject({"audit.large.2.n":20,"audit.large.3.drift":"0",
                      "audit.large.4.action":"lower","audit.small.2.action":"lower",
                      "audit.pending.state":"hold","audit.empty.state":"hold"})
-        self.change("audit","large.1.errors",[1],"errors")
+        self.change("audit","large.1.judgments.0.outcome","error","outcome")
         self.change("audit","policy.max_error","0.15","max_error")
 
     def test_sample(self):
@@ -108,14 +108,14 @@ class Fixture(unittest.TestCase):
         self.change("sample","accounts.a","i","accounts")
 
     def test_journal_and_v193(self):
-        self.reject({"journal.conflict":[],"journal.used.correct":1,
+        self.reject({"journal.conflict":[],"journal.used.correct":0,
                      "journal.conflicts":0,"journal.torn":0,"journal.persisted":0,
                      "journal.seen":[],"journal.remaining":0})
         self.change("journal","attempts.1.prev",1,"prev")
         self.change("journal","attempts.3.prev",2,"prev")
         self.change("journal","attempts.6.delivery","lost_ack","delivery")
         self.change("journal","attempts.8.request_id","new","request_id")
-        self.change("journal","attempts.0.by","assistant","by")
+        self.change("journal","attempts.0.caller","bot","caller")
         self.change("journal","attempts.0.quote","錯","quote")
 
     def test_leak(self):
@@ -161,25 +161,19 @@ class Fixture(unittest.TestCase):
         import check
         data=check.documents(self.root)
         attempts=data["journal.json"]["attempts"]
-        text=data["journal.json"]["text"]
-        states,progress=check.fold(attempts[:7],text,data["journal.json"]["definitions"])
-        self.assertNotIn(("v",1),states)
-        self.assertEqual(progress["torn"],1)
-        self.assertEqual(progress["persisted"],4)
-        other=copy.deepcopy(attempts[1])
-        other.update(definition=2,window="B")
-        states,progress=check.fold([attempts[0],other],text,data["journal.json"]["definitions"])
-        self.assertEqual(progress["persisted"],2)
-        self.assertEqual(set(states),{("u",1),("u",2)})
-        blocked=copy.deepcopy(attempts[:2])
-        blocked[1].update(by="assistant")
-        with self.assertRaisesRegex(ValueError,"by"):
-            check.fold(blocked,text,data["journal.json"]["definitions"])
-        bad=copy.deepcopy(attempts[-2])
+        doc=data["journal.json"]
+        events,results=check.simulate(attempts[:7],doc)
+        self.assertEqual(results[-1]["outcome"],"torn")
+        self.assertEqual(len(events),4)
+        self.assertNotIn("v",check.fold(events,doc)[0]["1"])
+        other=dict(attempts[1],definition=2,caller="B")
+        events,_=check.simulate([attempts[0],other],doc)
+        self.assertEqual(set(check.fold(events,doc)[0]),{"1","2"})
+        bad=copy.deepcopy(attempts[7])
         bad["items"][1]["prev"]=1
-        states,progress=check.fold([bad],text,data["journal.json"]["definitions"])
-        self.assertFalse(states)
-        self.assertEqual(progress["conflicts"],1)
+        events,results=check.simulate([bad],doc)
+        self.assertFalse(events)
+        self.assertEqual(results[0]["outcome"],"conflict")
         self.assertEqual(check.deletions({"x","y"},{"x"},"full_snapshot","complete","complete"),{"y"})
         self.assertFalse(check.deletions({"x","y"},{"x"},"full_snapshot","complete","partial"))
         a=data["leak.json"]
@@ -195,16 +189,13 @@ class Fixture(unittest.TestCase):
         import check
         data=check.documents(self.root)
         rules=data["rules.json"]
-        self.assertEqual(check.effect(["approve","prepare","commit","withdraw","publish"]),["yi"])
-        with self.assertRaisesRegex(ValueError,"withdrawn"):
-            check.effect(["approve","prepare","withdraw","commit"])
-        self.assertEqual(check.revise(rules,"items")["next_batch"],[])
-        self.assertEqual(check.revise(rules,"rule")["next_batch"],["new"])
+        self.assertEqual(check.effect(rules["actions"]),[])
+        self.assertEqual(check.revise(rules,rules["accept"])["next_batch"],[])
         self.assertEqual(check.trial(rules,2),["ok"])
         self.assertEqual(check.trial(rules,3),[])
-        self.assertEqual(check.corrections(rules)["branch"],{"parent":1,"version":2,"items":["old"]})
+        self.assertEqual(check.corrections(rules)["branch"],{"parent":1,"version":2,"items":[dict(item="old",dataset=rules["misuse"]["dataset"])]})
         wrong=copy.deepcopy(rules)
-        wrong["actions"].remove("withdraw")
+        wrong["actions"].pop(3)
         with self.assertRaisesRegex(ValueError,"withdraw"):
             check.corrections(wrong)
         changed=copy.deepcopy(rules)
@@ -213,21 +204,22 @@ class Fixture(unittest.TestCase):
             check.corrections(changed)
         a=data["audit.json"]
         corrupt=copy.deepcopy(a["large"])
-        corrupt[0]["errors"]=[1,2,3]
+        for j in corrupt[0]["judgments"][:3]:
+            j["outcome"]="error"
         result=check.audit_series(a["policy"],a["baseline"],corrupt)
         self.assertEqual(result[0]["action"],"raise")
         self.assertEqual(result[2]["action"],"hold")
-        corrupt[0].update(errors=[],unknown=list(range(1,41)))
+        for j in corrupt[0]["judgments"]:
+            j["outcome"]="unknown"
         self.assertEqual(check.audit_series(a["policy"],a["baseline"],corrupt)[0]["state"],"no_evidence")
         doc=data["journal.json"]
         changed=copy.deepcopy(doc["attempts"])
         changed[2],changed[3]=changed[3],changed[2]
         with self.assertRaisesRegex(ValueError,"order"):
-            check.fold(changed,doc["text"],doc["definitions"])
+            check.simulate(changed,doc)
         changed=copy.deepcopy(doc["attempts"])
-        changed[-1]["items"][0]["label"]="negative"
-        with self.assertRaisesRegex(ValueError,"request_id"):
-            check.fold(changed,doc["text"],doc["definitions"])
+        changed[8]["items"][0]["label"]="negative"
+        self.assertEqual(check.simulate(changed,doc)[1][8]["outcome"],"content_differs")
 
     def test_wire_and_scripts(self):
         import check
@@ -236,7 +228,7 @@ class Fixture(unittest.TestCase):
         for name in ("raw","rules","audit","windows","t02","t03","sample","journal","leak"):
             self.assertIn(name,before)
         log=data["journal.json"]
-        event=check.event_line(log["attempts"][0],1,log["definitions"])
+        event=check.event_line(log["attempts"][0],1,log)
         self.assertEqual(event["type"],"judged")
         self.assertEqual(event["seq"],1)
         ref=event["body"]["definition"]

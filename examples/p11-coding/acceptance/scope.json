@@ -21,6 +21,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R04.03 Population"
+      },
+      {
+        "id": "R04.03-fixture",
+        "type": "fixture",
+        "assertion": "五月第二頁的 extra 未見但不推定刪除",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_raw"
       }
     ]
   },
@@ -46,6 +55,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R06.01 Batch"
+      },
+      {
+        "id": "R06.01-fixture",
+        "type": "fixture",
+        "assertion": "同文三採仍為一條現況",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_raw"
       }
     ]
   },
@@ -71,6 +89,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R06.02 Temporary"
+      },
+      {
+        "id": "R06.02-fixture",
+        "type": "fixture",
+        "assertion": "兩份匿名輸入各自保留",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_raw"
       }
     ]
   },
@@ -96,6 +123,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R06.03/utf Encoding"
+      },
+      {
+        "id": "R06.03/utf-fixture",
+        "type": "fixture",
+        "assertion": "001 與 1 及歧義日期分開",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_raw"
       }
     ]
   },
@@ -121,6 +157,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R06.04 Coverage"
+      },
+      {
+        "id": "R06.04-fixture",
+        "type": "fixture",
+        "assertion": "六月僅第一頁的缺口",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_raw"
       }
     ]
   },
@@ -146,6 +191,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R06.05 Visibility"
+      },
+      {
+        "id": "R06.05-fixture",
+        "type": "fixture",
+        "assertion": "舊版 001 缺失語義不能回寫",
+        "kind": "python",
+        "file": "examples/p11-coding/test_revision.py",
+        "class": "History",
+        "name": "test_history_content"
       }
     ]
   },
@@ -171,6 +225,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R06.06 Revision"
+      },
+      {
+        "id": "R06.06-fixture",
+        "type": "fixture",
+        "assertion": "兩句舊文與新增句對齊",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_raw"
       }
     ]
   },
@@ -196,6 +259,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R06.09 Package"
+      },
+      {
+        "id": "R06.09-fixture",
+        "type": "fixture",
+        "assertion": "同名產品分兩段",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_raw"
       }
     ]
   },
@@ -221,6 +293,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R06.10 Cardinality"
+      },
+      {
+        "id": "R06.10-fixture",
+        "type": "fixture",
+        "assertion": "右表展開一行",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_window"
       }
     ]
   },
@@ -246,6 +327,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R06.11 Carry"
+      },
+      {
+        "id": "R06.11-fixture",
+        "type": "fixture",
+        "assertion": "右行鍵不得重號",
+        "kind": "python",
+        "file": "examples/p11-coding/test_revision.py",
+        "class": "Threshold",
+        "name": "test_right_row_key"
       }
     ]
   },
@@ -271,6 +361,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R06.12 Month"
+      },
+      {
+        "id": "R06.12-fixture",
+        "type": "fixture",
+        "assertion": "跨月窗口起點",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_window"
       }
     ]
   },
@@ -296,6 +395,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R06.13 Missing"
+      },
+      {
+        "id": "R06.13-fixture",
+        "type": "fixture",
+        "assertion": "兩種缺失碼與新版缺失種類",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_raw"
       }
     ]
   },
@@ -321,6 +429,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R06.14 Arrival"
+      },
+      {
+        "id": "R06.14-fixture",
+        "type": "fixture",
+        "assertion": "舊版不得加進補錄批次",
+        "kind": "python",
+        "file": "examples/p11-coding/test_revision.py",
+        "class": "History",
+        "name": "test_replay_wrong_batch"
       }
     ]
   },
@@ -346,6 +463,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R06.16 Exit"
+      },
+      {
+        "id": "R06.16-fixture",
+        "type": "fixture",
+        "assertion": "不完整滾動窗口顯示假設",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_window"
       }
     ]
   },
@@ -371,6 +497,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R06.17 Captures"
+      },
+      {
+        "id": "R06.17-fixture",
+        "type": "fixture",
+        "assertion": "三次採集兩版文字",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_raw"
       }
     ]
   },
@@ -396,6 +531,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R07.01 Span"
+      },
+      {
+        "id": "R07.01-fixture",
+        "type": "fixture",
+        "assertion": "原句與範圍來自事件標籤",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_wire_and_scripts"
       }
     ]
   },
@@ -421,6 +565,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R07.02 Issue"
+      },
+      {
+        "id": "R07.02-fixture",
+        "type": "fixture",
+        "assertion": "兩次採集的狀態證據核實",
+        "kind": "python",
+        "file": "examples/p11-coding/test_revision.py",
+        "class": "Evidence",
+        "name": "test_unresolved_text"
       }
     ]
   },
@@ -446,6 +599,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R07.04/lexical Similar"
+      },
+      {
+        "id": "R07.04/lexical-fixture",
+        "type": "fixture",
+        "assertion": "正規化全形與空白對照",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_other_inputs"
       }
     ]
   },
@@ -471,6 +633,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R07.04/assistant-fixture Suggested"
+      },
+      {
+        "id": "R07.04/assistant-fixture-fixture",
+        "type": "fixture",
+        "assertion": "正式判斷的標籤帶引文",
+        "kind": "python",
+        "file": "examples/p11-coding/test_revision.py",
+        "class": "Journal",
+        "name": "test_fold_single"
       }
     ]
   },
@@ -496,6 +667,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R07.05 First"
+      },
+      {
+        "id": "R07.05-fixture",
+        "type": "fixture",
+        "assertion": "三層重疊和隨機並集",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_sample"
       }
     ]
   },
@@ -521,6 +701,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R07.06 Seen"
+      },
+      {
+        "id": "R07.06-fixture",
+        "type": "fixture",
+        "assertion": "同版先判後看",
+        "kind": "python",
+        "file": "examples/p11-coding/test_revision.py",
+        "class": "Journal",
+        "name": "test_seen_wrong_version"
       }
     ]
   },
@@ -546,6 +735,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R07.07 Progress"
+      },
+      {
+        "id": "R07.07-fixture",
+        "type": "fixture",
+        "assertion": "重放單筆與整批的狀態版本",
+        "kind": "python",
+        "file": "examples/p11-coding/test_revision.py",
+        "class": "Journal",
+        "name": "test_fold_recovery"
       }
     ]
   },
@@ -571,6 +769,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R07.08 Disagreements"
+      },
+      {
+        "id": "R07.08-fixture",
+        "type": "fixture",
+        "assertion": "鎖定理由與標籤衝突",
+        "kind": "python",
+        "file": "examples/p11-coding/test_revision.py",
+        "class": "Rules",
+        "name": "test_locked_opposite"
       }
     ]
   },
@@ -596,6 +803,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R07.09 Preview"
+      },
+      {
+        "id": "R07.09-fixture",
+        "type": "fixture",
+        "assertion": "異資料集同名不繼承",
+        "kind": "python",
+        "file": "examples/p11-coding/test_revision.py",
+        "class": "Rules",
+        "name": "test_same_name_other_dataset"
       }
     ]
   },
@@ -621,6 +837,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R07.11 Swap"
+      },
+      {
+        "id": "R07.11-fixture",
+        "type": "fixture",
+        "assertion": "次序交換時列出首次分歧",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_v179_and_rules"
       }
     ]
   },
@@ -646,6 +871,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R07.12 Queues"
+      },
+      {
+        "id": "R07.12-fixture",
+        "type": "fixture",
+        "assertion": "逐步去向及衝突",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_v179_and_rules"
       }
     ]
   },
@@ -671,6 +905,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R07.13 Wilson"
+      },
+      {
+        "id": "R07.13-fixture",
+        "type": "fixture",
+        "assertion": "兩種 Wilson 合併量",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_audit"
       }
     ]
   },
@@ -696,6 +939,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R07.14 Script"
+      },
+      {
+        "id": "R07.14-fixture",
+        "type": "fixture",
+        "assertion": "腳本真實試算的命中名單",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_wire_and_scripts"
       }
     ]
   },
@@ -721,6 +973,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R07.16 Withdraw"
+      },
+      {
+        "id": "R07.16-fixture",
+        "type": "fixture",
+        "assertion": "來源撤回拒絕異研究提交",
+        "kind": "python",
+        "file": "examples/p11-coding/test_revision.py",
+        "class": "Rules",
+        "name": "test_source_withdrawn"
       }
     ]
   },
@@ -746,6 +1007,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R07.17 Template"
+      },
+      {
+        "id": "R07.17-fixture",
+        "type": "fixture",
+        "assertion": "過濾與合併分列",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_v179_and_rules"
       }
     ]
   },
@@ -771,6 +1041,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R07.18 Return"
+      },
+      {
+        "id": "R07.18-fixture",
+        "type": "fixture",
+        "assertion": "退回不抹去既有展開",
+        "kind": "python",
+        "file": "examples/p11-coding/test_revision.py",
+        "class": "Journal",
+        "name": "test_seen_survives_later_return"
       }
     ]
   },
@@ -796,6 +1075,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R08.01 Definition"
+      },
+      {
+        "id": "R08.01-fixture",
+        "type": "fixture",
+        "assertion": "兩版定義的正負計數",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_t02"
       }
     ]
   },
@@ -821,6 +1109,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R08.02 Quote"
+      },
+      {
+        "id": "R08.02-fixture",
+        "type": "fixture",
+        "assertion": "原句標籤與說明",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_wire_and_scripts"
       }
     ]
   },
@@ -846,6 +1143,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R08.05 Labels"
+      },
+      {
+        "id": "R08.05-fixture",
+        "type": "fixture",
+        "assertion": "身份代表與分母去重",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_t02"
       }
     ]
   },
@@ -871,6 +1177,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R08.06 Seal"
+      },
+      {
+        "id": "R08.06-fixture",
+        "type": "fixture",
+        "assertion": "公開投影與揭開後的摘要",
+        "kind": "python",
+        "file": "examples/p11-coding/test_revision.py",
+        "class": "Isolation",
+        "name": "test_private_only_after_open"
       }
     ]
   },
@@ -896,6 +1211,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R08.07 Errors"
+      },
+      {
+        "id": "R08.07-fixture",
+        "type": "fixture",
+        "assertion": "缺建議時不計一致率",
+        "kind": "python",
+        "file": "examples/p11-coding/test_revision.py",
+        "class": "Journal",
+        "name": "test_missing_revised_judgment"
       }
     ]
   },
@@ -921,6 +1245,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R08.08 Score"
+      },
+      {
+        "id": "R08.08-fixture",
+        "type": "fixture",
+        "assertion": "逆機率加權的分子分母",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_sample"
       }
     ]
   },
@@ -946,6 +1279,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R08.09 Language"
+      },
+      {
+        "id": "R08.09-fixture",
+        "type": "fixture",
+        "assertion": "身份逐項引文",
+        "kind": "python",
+        "file": "examples/p11-coding/test_revision.py",
+        "class": "Evidence",
+        "name": "test_identity_quote"
       }
     ]
   },
@@ -971,6 +1313,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R08.11 Bounds"
+      },
+      {
+        "id": "R08.11-fixture",
+        "type": "fixture",
+        "assertion": "四對等值與獨立界限",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_t03"
       }
     ]
   },
@@ -996,6 +1347,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R08.12 Rolling"
+      },
+      {
+        "id": "R08.12-fixture",
+        "type": "fixture",
+        "assertion": "七日窗逐日缺口",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_window"
       }
     ]
   },
@@ -1021,6 +1381,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R08.13 Upgrade"
+      },
+      {
+        "id": "R08.13-fixture",
+        "type": "fixture",
+        "assertion": "凍結版本不隨宣告升級",
+        "kind": "python",
+        "file": "examples/p11-coding/test_revision.py",
+        "class": "History",
+        "name": "test_history_schema"
       }
     ]
   },
@@ -1046,6 +1415,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R08.15 Leak"
+      },
+      {
+        "id": "R08.15-fixture",
+        "type": "fixture",
+        "assertion": "屏蔽前後全部產物",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_live"
       }
     ]
   },
@@ -1071,6 +1449,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 R08.16 Threshold"
+      },
+      {
+        "id": "R08.16-fixture",
+        "type": "fixture",
+        "assertion": "十變九時兩種計數資格",
+        "kind": "python",
+        "file": "examples/p11-coding/test_revision.py",
+        "class": "Threshold",
+        "name": "test_pre_filter"
       }
     ]
   },
@@ -1096,6 +1483,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 T02 Cross"
+      },
+      {
+        "id": "T02-fixture",
+        "type": "fixture",
+        "assertion": "六格、未覆蓋與未定",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_t02"
       }
     ]
   },
@@ -1121,6 +1517,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 T03 Cases"
+      },
+      {
+        "id": "T03-fixture",
+        "type": "fixture",
+        "assertion": "列舉合法配置與界限",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_t03"
       }
     ]
   },
@@ -1146,6 +1551,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 V179 Draft"
+      },
+      {
+        "id": "V179-fixture",
+        "type": "fixture",
+        "assertion": "逐項採納後不套用後批",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_v179_and_rules"
       }
     ]
   },
@@ -1171,6 +1585,15 @@
         "kind": "playwright",
         "file": "desktop/e2e/p11.spec.ts",
         "name": "P11 V193 Confidence"
+      },
+      {
+        "id": "V193-fixture",
+        "type": "fixture",
+        "assertion": "兩版分組與舊衝突",
+        "kind": "python",
+        "file": "examples/p11-coding/test_revision.py",
+        "class": "Journal",
+        "name": "test_revision_group"
       }
     ]
   },
@@ -1187,6 +1610,15 @@
         "kind": "go",
         "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/ruleset",
         "name": "TestP11_Q112_Discriminating"
+      },
+      {
+        "id": "Q112-fixture",
+        "type": "fixture",
+        "assertion": "同一輸入的手改與圖形命中",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_wire_and_scripts"
       }
     ]
   },
@@ -1203,6 +1635,15 @@
         "kind": "go",
         "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/coding",
         "name": "TestP11_Q252_Stratified"
+      },
+      {
+        "id": "Q252-fixture",
+        "type": "fixture",
+        "assertion": "先分層後全框及零層變體",
+        "kind": "python",
+        "file": "examples/p11-coding/test_fixture.py",
+        "class": "Fixture",
+        "name": "test_sample"
       }
     ]
   },

@@ -1,6 +1,6 @@
 """Hand-written synthetic P11 isolation conditions, never imported by generation."""
 import re
-from contracts import need
+from contracts import need, ref
 
 
 def walk(x, rule, path, structure):
@@ -48,7 +48,10 @@ def declaration():
             truncated=i==3,failures=[2] if i==4 else []))
     raw=dict(source="store",batches=batches,schemas=[
         dict(id="text",quantity="integer",missing_codes={"NA":"not_applicable","-99":code})
-        for code in ("unknown","not_visible")],frozen=dict(batches=["may"],schema=1,as_of=day(5,31)),
+        for code in ("unknown","not_visible")],frozen=dict(batches=["may"],schema=1,as_of=day(5,31),
+        schema_sha256="a0691809cdb44957a840fefb567eea626a87acb22718b03207ba83142f238687",
+        files={"may.csv":"c5c8dbd505171db9c4d0dc9c48e32ce78d21b822a39353a32d13125de3e30c8e",
+               "page2.csv":"71942381de5f8d6b0e739e6ed9ba337c727d651aea35d913870822d384fabacd"}),
         product=[dict(name="星",platform_id=k,developer="lab") for k in ["old","new"]])
     w=dict(left=[["a","A"],["b","B"]],right=[["a","A",1],["a","A",2],["b","B",("relation",(int,lambda x:x>2,"distinct right key"))]],exchange=[0,2],
            days=[25,26,27,29,30,31],asof=day(6),event=day(5,4),tz="UTC",length_days=7,
@@ -57,9 +60,16 @@ def declaration():
     records=dict(r1="閃退後被迫重寫",r2="閃退後被迫重寫",r3="只好補救",r4="可用",r5="更新",r6="流暢",r7="慢",r8="尚可")
     versions=[{k:{"+":"positive","-":"negative","?":None}[v] for k,v in zip(records,line)}
               for line in ("+++-----","+?------","++-+----")]
-    labels=dict(records=records,versions=versions,variant=dict(r2="undetermined"),
-                group=dict(members=["r1","r2"],representative="r1",duplicate_capture="yes"),
-                timeline=["閃退","修好了"])
+    judgment=dict(by="researcher",answers=dict(same_person="unknown",same_record="unknown",same_account="unknown",
+                 same_issue="unknown",duplicate_capture=("enum",["yes","no"]),same_event=("enum",["unknown","yes","no"])),
+                 evidence=[dict(item=k,version=1,span=[0,len(records[k])],quote=records[k]) for k in ("r1","r2")])
+    sha=("relation",(str,lambda x:bool(re.fullmatch("[0-9a-f]{64}",x)),"sha256"))
+    link=dict(study=dict(id="p11",synthetic=True),kind="identity_judgment",id="pair",version=0,sha256=sha)
+    labels=dict(records=records,record_versions={k:1 for k in records},versions=versions,variant=dict(r2="undetermined"),
+                group=dict(members=["r1","r2"],representative="r1",version=1,judgments=[link]),
+                judgments=[judgment],captures=dict(c1="閃退",c2="修好了"),timeline=[
+                    dict(capture="c1",state="persisting",basis=dict(span=[0,2],quote="閃退")),
+                    dict(capture="c2",state="resolved",basis=dict(span=[0,3],quote="修好了"))])
     ids=["a1","a2","a3","a4","b1","b2","b3","b4"]
     text={k:"合成證詞"+k[-1] for k in ids}
     cases=[dict(id=name,constraints=[dict(kind="fixed",item=k,value=1,basis="researcher") for k in keys])
@@ -69,25 +79,60 @@ def declaration():
     bounds=dict(groups=[dict(id="a",label="甲",positive=4,denominator=10,unknown=ids[:4]),
                         dict(id="b",label="乙",positive=2,denominator=10,unknown=ids[4:])],
                 text=text,cases=cases,decisions={k:dict(value=1,quote=text[k],span=[0,5]) for k in ["a1","b1","b2"]})
+    defs=[ref("definition","witness",i,dict(label="positive",revision=i)) for i in (1,2)]
+    coding=ref("coding","pairs",1,bounds["groups"])
+    bounds.update(coding=coding,versions=defs,definitions={k:defs[0] for k in ids})
+    for i,(k,row) in enumerate(bounds["decisions"].items(),1):
+        row.update(item=k,seq=i,by="researcher",coding=coding,label="positive",definition=defs[0])
+    for case in cases:
+        for c in case["constraints"]:
+            c.update(coding=coding,label="positive",definition=defs[0])
+            if c["kind"]=="fixed":
+                decision=bounds["decisions"][c["item"]]
+                c["event"]=ref("judgment_event","pairs#"+str(decision["seq"]),0,decision)
     rules=dict(language="zh",exceptions=["except"],drop="略",labels=["補","補好"],
                exclusive=["negative","positive"],order=[0,1,2],steps=["dedupe:g","filter:A","dedupe:h"],
-               manual=["m1","m2"],later=["new"],locked=dict(item="m3",by="researcher",reason="引用他人"),
+               locked=dict(item="m3",by="researcher",reason="引用他人",label="positive"),
                comments={k:"補" for k in ("m1","m2","m3","new")},studies=["jia","yi"],
-               actions=["approve","prepare","withdraw","publish"],version=1,
+               version=1,
                misuse=dict(item="old",actual="positive",reviewed="negative",version=1),
-               adoptions=[dict(study=s,version=1,preview=True) for s in ("jia","yi")],
-               corrections=dict(jia="keep_original",yi="accept_correction"),script=dict(min_score=1),accept=("enum",["items","rule"]),
+               corrections=dict(jia="keep_original",yi="accept_correction"),script=dict(min_score=1),
                swap=[dict(item=k,g=g,h="h1",rank=i) for i,(k,g) in enumerate(zip("ABC",("g1","g1","g2")))],
                rows=[dict(item=k,language="en" if k=="out" else "zh",text=t,group=g,score=v)
                      for k,t,g,v in zip("out except drop dup maybe both ok none".split(),
                          ["fix","補","略","補","補","補好","補","好嗎"],"xpdamban",[1,1,0,1,None,1,2,1])])
+    def ds(owner,batch="first"):
+        return ref("dataset",batch,1,dict(study=owner,batch=batch),owner)
+    local=ds("jia")
+    fixed=ref("ruleset","review",1,{k:rules[k] for k in ("language","labels","exclusive","order","steps")},"jia")
+    rules["locked"]["dataset"]=rules["misuse"]["dataset"]=local
+    manual=[dict(dataset=local,item=k) for k in ("m1","m2")]
+    rules.update(manual=manual,accept=dict(mode="items",items=manual),ruleset=fixed,
+                 later=[dict(dataset=ds("jia","second"),item="new")],
+                 adoptions=[dict(study=k,ruleset=fixed,preview=True) for k in ("jia","yi")],
+                 actions=[dict(op=op,study=owner,ruleset=fixed,scope=dict(dataset=ds(owner)),effect_seq=n,intent=key)
+                          for op,owner,n,key in [("approve","jia",1,None),("approve","yi",1,None),
+                            ("prepare","yi",1,"apply"),("withdraw","jia",2,None),("publish","yi",1,"apply")]])
     policy=dict(rate="0.2",min_rate="0.1",max_rate="0.2",min_n=1,clean_batches=3,max_error="0.05",
                 max_undetermined="0.1",max_drift="0.15",lower_to="0.1",raise_to="0.2",
                 high_risk=dict(base=1,on_raise=2))
     audit=dict(policy=policy,baseline=dict(total=200,english=0))
     for key,seeds,n in [("large",range(1,6),200),("small",range(6,9),50),("pending",[9],200),("empty",[10],0)]:
-        audit[key]=[dict(applied=n,english=60 if s==4 else 0,errors=[],unjudged=[1] if s==9 else [],
-                         unknown=[],seed=s) for s in seeds]
+        audit[key]=[]
+        for seed in seeds:
+            count=20 if seed==4 else n//5
+            controls=[[151,102,122,152,98,148],[68,76,119,35,30,187],[50,124,93,31,9,66],
+                      [120,75,116,51,150,126],[95,197,189,129,142,25],[34,6,37,24,35,33],
+                      [32,39,22,41,35,17],[33,15,12,18,3,5],[158,37,68,97,70,7],[]]
+            ids=controls[seed-1]
+            item=ids[0] if ids else None
+            candidates=[dict(item=item,by="assistant",reason="boundary",
+                             review=dict(by="researcher",decision="accept",candidate_sha256=sha))]
+            candidates.extend(dict(item=k,by="core",reason=r)
+                              for k,r in zip(ids[1:],("rare","near","low_confidence","near","low_confidence")))
+            audit[key].append(dict(applied=n,english=60 if seed==4 else 0,seed=seed,
+                candidates=candidates if n else [],
+                judgments=[dict(position=i,outcome="correct") for i in range(2 if seed==9 else 1,count+1)]))
     sample=dict(accounts={k:k for k in "abcdefghij"},prior=["i"],translations=dict(j="i"),seed=1,
                 random_n=4,errors=["a","c","e","h"],purposive=["g"],zero=[1,0,1],
                 strata=[dict(id=k,members=list(m),n=1) for k,m in zip("XYZ",["abc","ade","fgh"])])
@@ -97,14 +142,17 @@ def declaration():
 def journal():
     texts=dict(u="補",v="好",w="慢",x="穩")
     def row(k,prev,label,action="judged"):
-        return dict(item=k,prev=prev,type=action,by="researcher",quote=texts[k],label=label)
+        return dict(item=k,prev=prev,type=action,quote=texts[k],label=label)
     seq=[row("u",0,"negative"),row("u",0,"positive"),row("u",1,None,"returned"),
          row("u",1,"negative"),row("u",2,"negative")]
-    seq.append(dict(type="seen",item="u"))
+    seq.append(dict(type="seen",item="u",suggestion="u1"))
     seq.extend(dict(type="batch",items=[row("v",0,"positive"),row("w",0,"negative")],delivery=d)
-               for d in ("torn","lost_ack","lost_ack"))
+               for d in ("torn","lost_ack","normal"))
     for i,a in enumerate(seq):
-        a.update(request_id="q"+str(min(i,7)),at=day(6,min(i+1,8)),definition=1,window="B" if i in (1,3) else "A")
+        a.update(request_id="q"+str(min(i,7)),at=day(6,i+1),definition=1,caller="B" if i in (1,3) else "A")
+    for i,k in enumerate("uvw"):
+        seq.append(dict(row(k,0,"positive" if k=="v" else "negative"),definition=2,
+                        at=day(6,10+i),caller="B",request_id="q"+str(8+i)))
     first=dict(schema="ariadne.definition/v1",construct=None,
                labels=[dict(id="positive",role="topic"),dict(id="negative",role="topic")],
                statement="合成語氣分類",include=["明示"],exclude=["未表達"],confusable=[],
@@ -112,8 +160,10 @@ def journal():
                valid={"from":day(5),"to":None,"app_versions":None,"languages":["zh"]})
     sample=dict(record=("ref",list(texts)),version=1,span=[0,1],role="boundary",note="補")
     return dict(text=texts,attempts=seq,threshold="0.90",definitions=[first,dict(first,parent=1,examples=[sample])],revision=2,
-                suggestions=[dict(item=k,quote=texts[k],label=v,confidence=("relation",(str,lambda x:bool(re.fullmatch(r"0\.[0-9]{2}",x)),"confidence 0.xx"))) for k,v,c in
-                             [("u","positive","0.98"),("v","positive","0.70"),("w","negative","0.85")]])
+                callers={k:dict(id=k,role="researcher" if k!="bot" else "assistant") for k in ("A","B","bot")},
+                suggestions=[dict(id=k+str(v),definition=v,item=k,quote=texts[k],label=label,confidence=c)
+                             for v,labels in [(1,["positive","positive","negative"]),(2,["negative","positive","positive"])]
+                             for k,label,c in zip("uvw",labels,["0.98","0.70","0.85"])])
 
 
 def leak():

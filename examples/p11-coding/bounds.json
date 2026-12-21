@@ -38,7 +38,38 @@
           "kind": "fixed",
           "item": "a1",
           "value": 1,
-          "basis": "researcher"
+          "basis": "researcher",
+          "definition": {
+            "study": {
+              "id": "p11",
+              "synthetic": true
+            },
+            "kind": "definition",
+            "id": "witness",
+            "version": 1,
+            "sha256": "e59c130f7e312255add26fddc537ff88b019dd05d4f3b3021db4d7701401b168"
+          },
+          "coding": {
+            "study": {
+              "id": "p11",
+              "synthetic": true
+            },
+            "kind": "coding",
+            "id": "pairs",
+            "version": 1,
+            "sha256": "3bb980275279d0d8fa7eb4bd488eff2d3a285c1e31d8cd1bbebe82ef7de2e3ea"
+          },
+          "label": "positive",
+          "event": {
+            "study": {
+              "id": "p11",
+              "synthetic": true
+            },
+            "kind": "judgment_event",
+            "id": "pairs#1",
+            "version": 0,
+            "sha256": "bbe16faf349a97d9ce700e47b2b4a0ecf1942272e306c28dedd8d65df6a20584"
+          }
         }
       ]
     },
@@ -49,13 +80,75 @@
           "kind": "fixed",
           "item": "b1",
           "value": 1,
-          "basis": "researcher"
+          "basis": "researcher",
+          "definition": {
+            "study": {
+              "id": "p11",
+              "synthetic": true
+            },
+            "kind": "definition",
+            "id": "witness",
+            "version": 1,
+            "sha256": "e59c130f7e312255add26fddc537ff88b019dd05d4f3b3021db4d7701401b168"
+          },
+          "coding": {
+            "study": {
+              "id": "p11",
+              "synthetic": true
+            },
+            "kind": "coding",
+            "id": "pairs",
+            "version": 1,
+            "sha256": "3bb980275279d0d8fa7eb4bd488eff2d3a285c1e31d8cd1bbebe82ef7de2e3ea"
+          },
+          "label": "positive",
+          "event": {
+            "study": {
+              "id": "p11",
+              "synthetic": true
+            },
+            "kind": "judgment_event",
+            "id": "pairs#2",
+            "version": 0,
+            "sha256": "2730af70a0980673efcc37ed4d68089aab32c4a4f085bfc95e70cf62bdc18fbb"
+          }
         },
         {
           "kind": "fixed",
           "item": "b2",
           "value": 1,
-          "basis": "researcher"
+          "basis": "researcher",
+          "definition": {
+            "study": {
+              "id": "p11",
+              "synthetic": true
+            },
+            "kind": "definition",
+            "id": "witness",
+            "version": 1,
+            "sha256": "e59c130f7e312255add26fddc537ff88b019dd05d4f3b3021db4d7701401b168"
+          },
+          "coding": {
+            "study": {
+              "id": "p11",
+              "synthetic": true
+            },
+            "kind": "coding",
+            "id": "pairs",
+            "version": 1,
+            "sha256": "3bb980275279d0d8fa7eb4bd488eff2d3a285c1e31d8cd1bbebe82ef7de2e3ea"
+          },
+          "label": "positive",
+          "event": {
+            "study": {
+              "id": "p11",
+              "synthetic": true
+            },
+            "kind": "judgment_event",
+            "id": "pairs#3",
+            "version": 0,
+            "sha256": "0516fb891f079d185ec808b490f7b2ab2ba54355bc3ddba8cf529123508e02d3"
+          }
         }
       ]
     },
@@ -66,25 +159,109 @@
           "kind": "equal",
           "item": "a1",
           "other": "b1",
-          "basis": "normalized_text"
+          "basis": "normalized_text",
+          "definition": {
+            "study": {
+              "id": "p11",
+              "synthetic": true
+            },
+            "kind": "definition",
+            "id": "witness",
+            "version": 1,
+            "sha256": "e59c130f7e312255add26fddc537ff88b019dd05d4f3b3021db4d7701401b168"
+          },
+          "coding": {
+            "study": {
+              "id": "p11",
+              "synthetic": true
+            },
+            "kind": "coding",
+            "id": "pairs",
+            "version": 1,
+            "sha256": "3bb980275279d0d8fa7eb4bd488eff2d3a285c1e31d8cd1bbebe82ef7de2e3ea"
+          },
+          "label": "positive"
         },
         {
           "kind": "equal",
           "item": "a2",
           "other": "b2",
-          "basis": "normalized_text"
+          "basis": "normalized_text",
+          "definition": {
+            "study": {
+              "id": "p11",
+              "synthetic": true
+            },
+            "kind": "definition",
+            "id": "witness",
+            "version": 1,
+            "sha256": "e59c130f7e312255add26fddc537ff88b019dd05d4f3b3021db4d7701401b168"
+          },
+          "coding": {
+            "study": {
+              "id": "p11",
+              "synthetic": true
+            },
+            "kind": "coding",
+            "id": "pairs",
+            "version": 1,
+            "sha256": "3bb980275279d0d8fa7eb4bd488eff2d3a285c1e31d8cd1bbebe82ef7de2e3ea"
+          },
+          "label": "positive"
         },
         {
           "kind": "equal",
           "item": "a3",
           "other": "b3",
-          "basis": "normalized_text"
+          "basis": "normalized_text",
+          "definition": {
+            "study": {
+              "id": "p11",
+              "synthetic": true
+            },
+            "kind": "definition",
+            "id": "witness",
+            "version": 1,
+            "sha256": "e59c130f7e312255add26fddc537ff88b019dd05d4f3b3021db4d7701401b168"
+          },
+          "coding": {
+            "study": {
+              "id": "p11",
+              "synthetic": true
+            },
+            "kind": "coding",
+            "id": "pairs",
+            "version": 1,
+            "sha256": "3bb980275279d0d8fa7eb4bd488eff2d3a285c1e31d8cd1bbebe82ef7de2e3ea"
+          },
+          "label": "positive"
         },
         {
           "kind": "equal",
           "item": "a4",
           "other": "b4",
-          "basis": "normalized_text"
+          "basis": "normalized_text",
+          "definition": {
+            "study": {
+              "id": "p11",
+              "synthetic": true
+            },
+            "kind": "definition",
+            "id": "witness",
+            "version": 1,
+            "sha256": "e59c130f7e312255add26fddc537ff88b019dd05d4f3b3021db4d7701401b168"
+          },
+          "coding": {
+            "study": {
+              "id": "p11",
+              "synthetic": true
+            },
+            "kind": "coding",
+            "id": "pairs",
+            "version": 1,
+            "sha256": "3bb980275279d0d8fa7eb4bd488eff2d3a285c1e31d8cd1bbebe82ef7de2e3ea"
+          },
+          "label": "positive"
         }
       ]
     }
@@ -99,8 +276,146 @@
     "b3": "合成證詞3",
     "b4": "合成證詞4"
   },
+  "versions": [
+    {
+      "study": {
+        "id": "p11",
+        "synthetic": true
+      },
+      "kind": "definition",
+      "id": "witness",
+      "version": 1,
+      "sha256": "e59c130f7e312255add26fddc537ff88b019dd05d4f3b3021db4d7701401b168"
+    },
+    {
+      "study": {
+        "id": "p11",
+        "synthetic": true
+      },
+      "kind": "definition",
+      "id": "witness",
+      "version": 2,
+      "sha256": "e7536178f8f90debed30248bc05a2026a3960e806c71286064e8de8ee1cc16c2"
+    }
+  ],
+  "definitions": {
+    "a1": {
+      "study": {
+        "id": "p11",
+        "synthetic": true
+      },
+      "kind": "definition",
+      "id": "witness",
+      "version": 1,
+      "sha256": "e59c130f7e312255add26fddc537ff88b019dd05d4f3b3021db4d7701401b168"
+    },
+    "a2": {
+      "study": {
+        "id": "p11",
+        "synthetic": true
+      },
+      "kind": "definition",
+      "id": "witness",
+      "version": 1,
+      "sha256": "e59c130f7e312255add26fddc537ff88b019dd05d4f3b3021db4d7701401b168"
+    },
+    "a3": {
+      "study": {
+        "id": "p11",
+        "synthetic": true
+      },
+      "kind": "definition",
+      "id": "witness",
+      "version": 1,
+      "sha256": "e59c130f7e312255add26fddc537ff88b019dd05d4f3b3021db4d7701401b168"
+    },
+    "a4": {
+      "study": {
+        "id": "p11",
+        "synthetic": true
+      },
+      "kind": "definition",
+      "id": "witness",
+      "version": 1,
+      "sha256": "e59c130f7e312255add26fddc537ff88b019dd05d4f3b3021db4d7701401b168"
+    },
+    "b1": {
+      "study": {
+        "id": "p11",
+        "synthetic": true
+      },
+      "kind": "definition",
+      "id": "witness",
+      "version": 1,
+      "sha256": "e59c130f7e312255add26fddc537ff88b019dd05d4f3b3021db4d7701401b168"
+    },
+    "b2": {
+      "study": {
+        "id": "p11",
+        "synthetic": true
+      },
+      "kind": "definition",
+      "id": "witness",
+      "version": 1,
+      "sha256": "e59c130f7e312255add26fddc537ff88b019dd05d4f3b3021db4d7701401b168"
+    },
+    "b3": {
+      "study": {
+        "id": "p11",
+        "synthetic": true
+      },
+      "kind": "definition",
+      "id": "witness",
+      "version": 1,
+      "sha256": "e59c130f7e312255add26fddc537ff88b019dd05d4f3b3021db4d7701401b168"
+    },
+    "b4": {
+      "study": {
+        "id": "p11",
+        "synthetic": true
+      },
+      "kind": "definition",
+      "id": "witness",
+      "version": 1,
+      "sha256": "e59c130f7e312255add26fddc537ff88b019dd05d4f3b3021db4d7701401b168"
+    }
+  },
+  "coding": {
+    "study": {
+      "id": "p11",
+      "synthetic": true
+    },
+    "kind": "coding",
+    "id": "pairs",
+    "version": 1,
+    "sha256": "3bb980275279d0d8fa7eb4bd488eff2d3a285c1e31d8cd1bbebe82ef7de2e3ea"
+  },
   "decisions": {
     "a1": {
+      "item": "a1",
+      "seq": 1,
+      "by": "researcher",
+      "definition": {
+        "study": {
+          "id": "p11",
+          "synthetic": true
+        },
+        "kind": "definition",
+        "id": "witness",
+        "version": 1,
+        "sha256": "e59c130f7e312255add26fddc537ff88b019dd05d4f3b3021db4d7701401b168"
+      },
+      "coding": {
+        "study": {
+          "id": "p11",
+          "synthetic": true
+        },
+        "kind": "coding",
+        "id": "pairs",
+        "version": 1,
+        "sha256": "3bb980275279d0d8fa7eb4bd488eff2d3a285c1e31d8cd1bbebe82ef7de2e3ea"
+      },
+      "label": "positive",
       "value": 1,
       "quote": "合成證詞1",
       "span": [
@@ -109,6 +424,30 @@
       ]
     },
     "b1": {
+      "item": "b1",
+      "seq": 2,
+      "by": "researcher",
+      "definition": {
+        "study": {
+          "id": "p11",
+          "synthetic": true
+        },
+        "kind": "definition",
+        "id": "witness",
+        "version": 1,
+        "sha256": "e59c130f7e312255add26fddc537ff88b019dd05d4f3b3021db4d7701401b168"
+      },
+      "coding": {
+        "study": {
+          "id": "p11",
+          "synthetic": true
+        },
+        "kind": "coding",
+        "id": "pairs",
+        "version": 1,
+        "sha256": "3bb980275279d0d8fa7eb4bd488eff2d3a285c1e31d8cd1bbebe82ef7de2e3ea"
+      },
+      "label": "positive",
       "value": 1,
       "quote": "合成證詞1",
       "span": [
@@ -117,6 +456,30 @@
       ]
     },
     "b2": {
+      "item": "b2",
+      "seq": 3,
+      "by": "researcher",
+      "definition": {
+        "study": {
+          "id": "p11",
+          "synthetic": true
+        },
+        "kind": "definition",
+        "id": "witness",
+        "version": 1,
+        "sha256": "e59c130f7e312255add26fddc537ff88b019dd05d4f3b3021db4d7701401b168"
+      },
+      "coding": {
+        "study": {
+          "id": "p11",
+          "synthetic": true
+        },
+        "kind": "coding",
+        "id": "pairs",
+        "version": 1,
+        "sha256": "3bb980275279d0d8fa7eb4bd488eff2d3a285c1e31d8cd1bbebe82ef7de2e3ea"
+      },
+      "label": "positive",
       "value": 1,
       "quote": "合成證詞2",
       "span": [

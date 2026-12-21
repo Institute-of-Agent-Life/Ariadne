@@ -83,12 +83,29 @@ class Acceptance(unittest.TestCase):
         go.extend(dict(Action="pass",Package=p) for p in {r["Package"] for r in go})
         (self.results/"go.json").write_text("".join(json.dumps(x)+"\n" for x in go))
         save(self.results/"vitest.json", dict(success=True,testResults=vit))
-        save(self.results/"playwright.json", dict(errors=[],stats=dict(unexpected=0),suites=[dict(specs=pw)]))
+        save(self.results/"playwright.json", dict(errors=[],stats=dict(unexpected=sum(t["results"][0]["status"]=="failed" for spec in pw for t in spec["tests"])),suites=[dict(specs=pw)]))
         save(self.results/"python.json", py)
 
     def mark(self):
         self.items[self.key].update(synthetic="pass", evidence=[x["id"] for x in self.tests])
 
+
+    def playwright_error(self,duplicate):
+        self.mark()
+        target=next(t for t in self.tests if t["kind"]=="playwright")
+        rows=self.probes+[t for t in self.tests if duplicate or t!=target]
+        self.streams(rows+[dict(target,status="failed")])
+        msg=self.run_gate("R06.01")
+        for token in ("desktop/e2e/p11.spec.ts","P11 R06.01 Batch","stats.unexpected"):
+            self.assertIn(token,msg)
+        self.streams(self.probes+self.tests)
+        self.run_gate()
+
+    def test_playwright_failed(self):
+        self.playwright_error(False)
+
+    def test_playwright_duplicate_failure(self):
+        self.playwright_error(True)
 
     def test_four_reports(self):
         self.mark()
@@ -115,7 +132,7 @@ class Acceptance(unittest.TestCase):
                 for t in tests:
                     t["type"]="fixture"
             elif edit=="e2e":
-                tests.pop()
+                tests.remove(next(t for t in tests if t["type"]=="e2e"))
             elif edit=="probe":
                 tests[0].update(self.check.PROBES["go"])
             else:
