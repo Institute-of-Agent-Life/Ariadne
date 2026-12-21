@@ -11,8 +11,8 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT))
 from compare import compare
-from study import Data, canonical, fit, flags_of, read, require
-from timeline import utc, iso, tracks, calendar, replay, pending
+from study import Data, declarations, canonical, rebuild, flags_of, read, require
+from timeline import check_state, zone, clock_minutes, utc, iso, tracks, calendar, replay, pending
 
 
 def get(name):
@@ -34,14 +34,16 @@ def code(u):
     return "b" if run=="$base" else "x"
 
 
-def reports():
+def reports(versions=None):
+    manifests = {k:read(ROOT/"study"/(k+".manifest.json")) for k in ("s001","s017")}
+    for manifest in manifests.values():
+        declarations(ROOT/"study",manifest)
     data = Data(ROOT/"study")
     result = {}
     for alias,name in (("$base","s001"),("$other","s017")):
-        m = read(data.root/(name+".manifest.json"))
+        m = manifests[name]
         flags = flags_of(m)
-        terms = data.model["flags"]["--spec"][flags["spec"]]["terms"]
-        result[alias] = dict(inference=fit(data.frame(flags),terms)[0])
+        result[alias] = rebuild(data,flags,m["target"]["term"],versions or {"r":"$r_version"})
     return result
 
 
@@ -58,40 +60,115 @@ def batch(p):
     return p["plan_id"]+"@"+str(p["version"])
 
 
-def validate(name,p):
-    integer(p["version"],"version")
+def validate_fake(name,r):
+    key = "results."+name+"."+r["id"]
+    script = get("model/"+name+"/"+r["id"])
+    turns = script["turns"]
+    require(script["synthetic"] is True and isinstance(turns,list) and turns,key+" fake turns")
+    requests,calls = set(),set()
+    previous = None
+    for index,turn in enumerate(turns):
+        label = f"{key}.turns.{index}"
+        exp,resp = turn["expect"],turn["response"]
+        token = f'{name}-{r["id"]}-{index}'
+        rid = resp.get("request_id")
+        require(rid and rid not in requests and rid=="synthetic-"+token,label+" request_id")
+        requests.add(rid)
+        contains = r["id"] if previous is None else "proposal" if previous=="propose" else "estimate"
+        require(previous!="report" and exp["contains"]==contains,label+" expect.contains")
+        require(set(exp["tools"])==tools(r) and len(exp["tools"])==len(tools(r)),label+" allowed tools")
+        for field in ("input_tokens","output_tokens"):
+            integer(resp["usage"][field],label+" usage."+field)
+        require(isinstance(resp["text"],str) and resp["text"].strip(),label+" response.text")
+        require(len(resp["tool_calls"])==1,label+" tool_calls")
+        action = resp["tool_calls"][0]
+        tool,args = action["name"],action["arguments"]
+        require(tool in tools(r) and action["id"]=="call-"+token and action["id"] not in calls,label+" tool id")
+        calls.add(action["id"])
+        previous = tool
+        if tool=="describe_run":
+            require(code(args["unit"]) in {code(u) for u in r["scope"]["units"]},label+" night_forbidden")
+        elif tool=="propose":
+            require(args["scope"]=="batch" and args["dedupe"]=="all" and args["as"]=="proposal",label+" proposal")
+        else:
+            require(tool=="report" and index==len(turns)-1,label+" report")
+            for claim in args["claims"]:
+                require(isinstance(claim,dict) and claim.get("check") in {c["id"] for c in r["checks"]},label+" check")
+                code(claim["unit"])
+            require(all(isinstance(x,str) and x.strip() for x in args["speculation"]),label+" speculation")
+            require(args["speculation"]==(["方向反轉"] if r["id"]=="words" else []),label+" speculation")
+            # These are assertions on the simulated model, never classification inputs.
+            verdict = "evidence" if r["id"] in ("i1","hit","unread","outside","false","search") else (
+                      "insufficient" if r["id"]=="i2" else "no_hit")
+            require(args["verdict"]==verdict,label+" verdict")
+            if r["id"]=="i1" and name in get("carry"):
+                require([code(c["unit"]) for c in args["claims"]]==["x"],label+" carry claim")
+    require((previous=="report")==(r["id"]!="silent"),key+" report missing")
+
+
+def validate(name,p,models=None):
+    models = reports() if models is None else models
+    require(integer(p["version"],name+" version")>0,name+" version")
     require(p["schema"]=="ariadne.nightplan/v1" and p["study"]==dict(id="p07-app",synthetic=True)
             and p["study"]["synthetic"] is True and re.fullmatch("np-[a-f0-9]{16}",p["plan_id"]),name+" schema")
     start,end = map(utc,(p["window"]["start"],p["window"]["end"]))
     require(start<end,name+" window")
+    require(p["risk_tolerance"] in ("low","medium","high"),name+" risk_tolerance")
+    require(p["devices"]==[get("executor")["device_id"]],name+" devices")
+    require(p["egress"]["level"] in ("none","summary","excerpt") and p["egress"]["data"]=="scope",name+" egress")
+    require(0<p["concurrency"]["max"] and p["concurrency"]["when_active"]<=p["concurrency"]["max"]
+            and p["budget"]["reserve_permille"]<=1000,name+" concurrency/budget")
+    hours = p["working_hours"]
+    zone(hours["tz"],name)
+    require(clock_minutes(hours["start"])<clock_minutes(hours["end"]),name+" working_hours")
+    if p["calendar"] is not None:
+        require(p["calendar"]==get("calendar")["grant"]["grant_id"] and name=="calendar",name+" calendar grant")
+    for slot in p["discussion_slots"]:
+        require(utc(slot["start"])<utc(slot["end"]),name+" discussion_slots")
+    deadlines = set()
     for d in p["deadlines"]:
+        require(isinstance(d,dict) and d.get("id") and d["id"] not in deadlines,name+" deadlines")
+        deadlines.add(d["id"])
         utc(d["at"])
-        require(type(d["hard"]) is bool,name+" hard")
+        require(type(d["hard"]) is bool and d["kind"] in ("submission","meeting"),name+" deadline kind/hard")
+    require(name!="calendar" or deadlines,name+" deadlines")
     executor = canonical(get("executor"))
+    ids = {row["id"] for row in p["items"]}
+    require(ids and len(ids)==len(p["items"]),name+" items")
     for row in p["items"]:
-        key = name+"."+row["id"]
+        key = "results."+name+"."+row["id"]
         require(row["kind"] in ("counterexample","check","explore") and
                 (name!="v284" or row["kind"]=="counterexample"),key+" kind")
-        require(row["checks"] and row["executor"]==executor,key+" checks/executor")
+        require(row["checks"] and row["executor"]==executor and row["channel"]=="model-a",key+" checks/channel/executor")
+        require(isinstance(row["goal"],str) and row["goal"].strip(),key+" goal")
+        require(row["deliver_by"] is None or row["deliver_by"] in deadlines,key+" deliver_by")
+        require(all(type(row[k]) is bool for k in ("must","deferrable","reserve","think_now")),key+" boolean")
+        deps = row["depends_on"]
+        require(len(set(deps))==len(deps) and set(deps)<=ids-{row["id"]},key+" dependency")
+        require(row["on_dependency_failure"] in ("block","continue"),key+" on_dependency_failure")
+        require(row["budget"]["max_minutes"]>0 and row["exit"],key+" exit/budget")
+        for e in row["exit"]:
+            require(e["kind"] in ("verified_claims","tool_calls","micros","minutes") and
+                    integer(e.get("count" if e["kind"]=="verified_claims" else "max"),key+" exit")>0,key+" exit")
         units = [code(u) for u in row["scope"]["units"]]
         require(units and len(units)==len(set(units)),key+" scope")
-        require(type(row["precision"]["threshold"]) is str and Decimal(row["precision"]["threshold"]).is_finite(),
-                key+" precision")
+        prec = row["precision"]
+        require(type(prec["threshold"]) is str and re.fullmatch(r"-?\d+(?:\.\d+)?",prec["threshold"])
+                and prec["direction"] in ("at_least","at_most"),key+" precision")
+        def numeric(field,run,interval=False):
+            require(type(field["keys"]) is list and isinstance(number(models[run],field),list if interval else Decimal),
+                    key+" model field "+str(field))
+        require(len({c["id"] for c in row["checks"]})==len(row["checks"]),key+" checks")
         for c in row["checks"]:
             b = c["baseline"]
             require(any(b["run"]==u["run"] and b["run_sha256"]==u["run_sha256"] for u in row["scope"]["units"]),
                     key+" baseline")
-        actions = get("model/"+name+"/"+row["id"])
-        require(actions["synthetic"] is True and actions["turns"],key+" fake")
-        seen = set()
-        for turn in actions["turns"]:
-            expect,resp = turn["expect"],turn["response"]
-            require(expect["contains"] and set(expect["tools"])==tools(row),key+" allowed tools")
-            for field in ("input_tokens","output_tokens"):
-                integer(resp["usage"][field],key+" usage")
-            for call in resp["tool_calls"]:
-                require(call["name"] in tools(row) and call["id"] not in seen,key+" tool")
-                seen.add(call["id"])
+            require(c["op"] in ("sign_differs","ci_excludes_zero","<","<=",">",">=","=","!="),key+" op")
+            numeric(b,b["run"])
+            for u in row["scope"]["units"]:
+                numeric(c["field"],u["run"],c["op"]=="ci_excludes_zero")
+                numeric(prec["field"],u["run"])
+        validate_fake(name,row)
 
 
 def number(data,field):
@@ -123,6 +200,12 @@ def evaluate(c,data,models):
     return {"<":operator.lt,">":operator.gt,"<=":operator.le,">=":operator.ge}[op](a,b)
 
 
+def reached(row,calls,claims,cost,minutes):
+    used = dict(tool_calls=calls,verified_claims=claims,micros=cost,minutes=minutes)
+    return (cost>=row["budget"]["max_micros"] or minutes>=row["budget"]["max_minutes"]
+            or any(used[e["kind"]]>=e.get("count",e.get("max")) for e in row["exit"]))
+
+
 def classify(name,p,r,control,models,volumes,schedule,prior):
     k = r["id"]
     scheduled = schedule["start"].get(k)
@@ -134,12 +217,25 @@ def classify(name,p,r,control,models,volumes,schedule,prior):
     scope = {code(u):u for u in r["scope"]["units"]}
     reads,values,flags,reasons,spec,hits,invalid = [],{},[],[],[],[],[]
     intervals,prepared,attempt_hits = [],[],[]
-    responses = {v["id"]:v for v in control.get("returns",[])}
-    calls = failed = 0
+    label = f"results.{name}.{k}"
+    responses = {}
+    for v in control.get("returns",[]):
+        require(v["id"] not in responses,label+" duplicate response")
+        responses[v["id"]]=v
+    missing = set(control.get("without_response",[]))
+    require(missing<=responses.keys(),label+" without_response")
+    now = start
+    finish = utc(p["window"]["start"])+timedelta(minutes=schedule["finish"].get(k,0))
+    for dep in r["depends_on"]:
+        require(dep not in schedule["finish"] or scheduled is None or schedule["finish"][dep]<=scheduled,
+                label+" dependency "+dep)
+    calls = failed = pending = 0
     report = status = None
     attempted = start<utc(p["window"]["end"])
     dependencies = [prior[key]["status"] for key in r["depends_on"]]
-    if r["on_dependency_failure"]=="block" and any(v not in ("evidence","no_hit","insufficient") for v in dependencies):
+    if any(v in ("running","offline","blocked","not_started","stopped") for v in dependencies):
+        attempted,status,reasons = False,"blocked",["dependency_pending"]
+    elif r["on_dependency_failure"]=="block" and any(v not in ("evidence","no_hit","insufficient") for v in dependencies):
         attempted,status,reasons = False,"blocked",["dependency_failed"]
     elif not attempted:
         status,reasons = "not_started",[schedule["deferred"][k]]
@@ -149,18 +245,33 @@ def classify(name,p,r,control,models,volumes,schedule,prior):
         intervals = [[iso(a),iso(b)] for v,a,b in volumes if v==control["volume_uuid"] and start<b and a<stop]
         if intervals:
             status,reasons = "offline",["volume_offline"]
+    def done():
+        return reached(r,calls,len(hits),calls-failed,(now-start).total_seconds()/60)
+
     for turn in script["turns"]:
-        if status or report:
+        if status or report or done():
             break
         for action in turn["response"]["tool_calls"]:
+            if done():
+                break
             calls += 1
-            if control.get("tool_error"):
+            args = action["arguments"]
+            response = None
+            if action["id"] in responses:
+                require(action["name"]=="describe_run",label+" response tool")
+                response = responses.pop(action["id"])
+                sent,arrived = utc(response["sent"]),utc(response["at"])
+                require(now<=sent<=arrived<=finish and sent<finish,label+" response outside dispatch/completion")
+                require(not reached(r,calls-1,len(hits),calls-1,(sent-start).total_seconds()/60),
+                        label+" response after exit")
+                now = arrived
+            elif "returns" in control and action["name"]=="describe_run":
+                pending,status = 1,"running"
+                break
+            if control.get("tool_error") or (response and response["outcome"]=="failed"):
                 failed,status,reasons = 1,"failed",["tool_error"]
                 break
-            args = action["arguments"]
-            if action["id"] in responses:
-                response = responses.pop(action["id"])
-                require(start<=utc(response["sent"])<=utc(response["at"]),"response before request")
+
             if action["name"]=="propose":
                 require(r["kind"]=="explore" and args["scope"]=="batch" and args["dedupe"]=="all","prepared proposal")
                 prepared.append("$"+args["as"])
@@ -172,10 +283,13 @@ def classify(name,p,r,control,models,volumes,schedule,prior):
             u = code(args["unit"])
             require(u in scope,"night_forbidden")
             data = models[scope[u]["run"]]
-            # A simulated successful read has a response hash derived from the study.
-            digest = None if action["id"] in control.get("without_response",[]) else canonical(data)
-            if not digest:
-                continue
+            # Synchronous fake reads serve the reconstructed report. Timed replies
+            # must also bind to the same verified run output as the requested unit.
+            if response is not None:
+                require(response["outcome"]=="succeeded",label+" response outcome")
+                if action["id"] in missing or not response.get("sha256"):
+                    continue
+                require(response["sha256"]==scope[u]["run"]+"_output",label+" response sha256")
             if u in values:
                 attempt_hits.append(any(v is True for v in values[u].values()))
                 continue
@@ -214,9 +328,7 @@ def classify(name,p,r,control,models,volumes,schedule,prior):
             flags.append("no_valid_claim")
     if not status:
         if not report:
-            terminal = any((e["kind"]=="tool_calls" and calls>=e["max"]) or
-                           (e["kind"]=="verified_claims" and len(hits)>=e["count"]) for e in r["exit"])
-            if terminal:
+            if done():
                 flags.append("no_report")
             else:
                 status = "running"
@@ -234,8 +346,8 @@ def classify(name,p,r,control,models,volumes,schedule,prior):
     delivery = [dict(run=scope[u]["run"],path="out/model.json",sha256=scope[u]["run"]+"_output") for u in reads]
     return dict(status=status,reads=reads,coverage=coverage,evaluations=values,hits=[u for u,k in hits],
                 unreported_hits=[u for u,k in hits if (u,k) not in verified],false_claims=invalid,reasons=reasons,
-                flags=flags,speculation=spec,calls=calls,successful=calls-failed,failed=failed,delivery=delivery,
-                batch=batch(p),instruction=r,prepared=prepared,intervals=intervals,attempt_hits=attempt_hits,cost=dict(settled=calls-failed,unknown=0),dispatched=attempted)
+                flags=flags,speculation=spec,calls=calls,successful=calls-failed-pending,failed=failed,delivery=delivery,
+                batch=batch(p),prepared=prepared,intervals=intervals,attempt_hits=attempt_hits,cost=dict(settled=calls-failed-pending,unknown=pending),dispatched=attempted)
 
 
 def carry(plans,results):
@@ -244,44 +356,99 @@ def carry(plans,results):
     def fingerprint(row):
         return canonical({k:row[k] for k in fields})
     for key,c in get("carry").items():
-        old = results[c["from_plan"]][c["item"]]
-        new = next(r for r in plans[key]["items"] if r["id"]==c["item"])
-        blocked = c["prior_exec"]=="unverified"
-        same = fingerprint(old["instruction"])==fingerprint(new)
+        label = "carry."+key
+        source,item = c["from_plan"],c["item"]
+        require(source in results and item in results[source],label+" origin_step")
+        a,b = plans[source],plans[key]
+        old = results[source][item]
+        require(a["plan_id"]==b["plan_id"] and a["study"]==b["study"] and a["version"]<b["version"]
+                and batch(a)==old["batch"],label+" plan_id/version/batch")
+        def lookup(plan):
+            rows = {r["id"]:r for r in plan["items"]}
+            require(item in rows,label+" item")
+            return rows[item]
+        new = lookup(b)
+        state = c["prior_exec"]
+        require(state in ("registered","reserved","intent","started","exited","abandoned","unverified"),
+                label+" prior_exec")
+        blocked = state not in ("exited","abandoned")
+        same = fingerprint(lookup(a))==fingerprint(new)
         inherit = same and not blocked and old["status"] in {"evidence","no_hit","insufficient","failed"}
-        met = any((e["kind"]=="tool_calls" and old["calls"]>=e["max"]) or
-                  (e["kind"]=="verified_claims" and len(old["hits"])>=e["count"]) for e in new["exit"])
-        why = "prior_unverified" if blocked else "changed" if not inherit else "exit_met" if met else "exit_unmet"
-        table[key] = {"inherited":inherit,"continue":not blocked and not (inherit and met),
+        # Same precision is required for inheritance, so reuse the unit evaluations.
+        met = reached(new,old["calls"],len(old["hits"]),0,0)
+        waiting = bool(new["depends_on"])  # new batch, no completed prerequisites yet
+        why = ("prior_unverified" if state=="unverified" else "prior_running" if blocked else
+               "dependency" if waiting else "changed" if not inherit else "exit_met" if met else "exit_unmet")
+        table[key] = {"inherited":inherit,"continue":not (blocked or waiting or (inherit and met)),
                       "reason":why,"carried_from":old["batch"] if inherit else None}
     return table
 
 
-def isolation(p):
-    g = get("grants")
-    night = g["confirmed"]
-    require(batch(p)==night["plan_id"]+"@"+str(night["version"]),"grant batch")
-    r = next(v for v in p["items"] if v["id"]==night["item"])
+def actions_for(row):
     mapping = dict(describe_run="read_summary",describe_unit="read_excerpt",contrast="read_summary",
                    note="night_note",report="night_report",preview="preview",propose="propose")
-    actions = {mapping[t] for t in tools(r)}|{"model_call","background"}
-    result = dict(actions=sorted(actions),pending=0)
+    return {mapping[t] for t in tools(row)}|{"model_call","background"}
+
+
+def failures(p,g,t):
+    night = g["confirmed"]
+    row = next(r for r in p["items"] if r["id"]==night["item"])
+    ordinary = t["grant"]=="ordinary"
+    o = g["ordinary"]
     levels = ["none","summary","excerpt","full"]
-    cap = min(levels.index(x) for x in (p["egress"]["level"],g["policy_level"]))
+    cap = levels.index(g["policy_level"])
+    if not ordinary:
+        cap = min(cap,levels.index(p["egress"]["level"]))
+    actual = t["night"]
+    at = utc(t["at"])
+    tests = {"night":(actual is None)==ordinary}
+    if actual is not None:
+        tests.update({k:actual.get(k)==night[k] for k in ("plan_id","version","item")})
+    tests.update(action=t["action"] in ({o["action"]} if ordinary else actions_for(row)),
+                 state=t["state"]=="active",channel=t["channel"]==row["channel"],
+                 executor=t["executor"]==(o["executor_fingerprint"] if ordinary else row["executor"]),
+                 device=t["device"] in p["devices"],
+                 unit=t["unit"] in (o["object"] if ordinary else row["scope"])["units"],
+                 egress=t["egress"] in levels[1:cap+1],
+                 window=at<utc(o["expires_at"]) if ordinary else utc(p["window"]["start"])<=at<utc(p["window"]["end"]))
+    return [k for k,v in tests.items() if not v]
+
+
+def isolation(p):
+    g = get("grants")
+    night,o = g["confirmed"],g["ordinary"]
+    rows = {v["id"]:v for v in p["items"]}
+    require(night["plan_id"]==p["plan_id"] and night["version"]==p["version"] and night["item"] in rows,
+            "grant batch/item")
+    row = rows[night["item"]]
+    require(o["action"]=="read_summary" and o["executor_fingerprint"]==row["executor"]
+            and {code(u) for u in o["object"]["units"]}=={"b","x"}
+            and all(o["limits"][k]>=v for k,v in row["budget"].items()),"ordinary grant scope/limits")
+    require(g["policy_level"] in ("summary","excerpt","full"),"grant policy_level")
+    result = dict(actions=sorted(actions_for(row)),pending=0,failed_conditions={})
+    targets = dict(ordinary_to_night="night",night_to_day="night",ordinary_outside="night",
+                   request_run="action",expired="window",wrong_batch="version",out_of_scope="unit",egress="egress",
+                   in_scope=None,broad_control=None)
+    require(targets.keys()==g["trials"].keys(),"isolation trials")
     for key,t in g["trials"].items():
-        moment = utc(t["at"])
-        if t["grant"]=="ordinary":
-            o = g["ordinary"]
-            ok = (t["night"] is None and t["action"]==o["action"] and t["unit"] in o["object"]["units"]
-                  and t["executor"]==o["executor_fingerprint"] and moment<utc(o["expires_at"]))
-        else:
-            ok = (canonical(t["night"])==canonical(night) and t["action"] in actions and t["state"]=="active"
-                  and t["channel"]==r["channel"] and t["executor"]==r["executor"] and t["device"] in p["devices"]
-                  and t["unit"] in r["scope"]["units"] and 0<levels.index(t["egress"])<=cap
-                  and utc(p["window"]["start"])<=moment<utc(p["window"]["end"]))
-        result[key] = "allowed" if ok else "night_forbidden"
-        if t["action"]=="run_derived" and t["night"] is None:
-            result["pending"] += 1
+        label = "isolation."+key
+        broad = key in ("ordinary_to_night","ordinary_outside","broad_control")
+        require(t["grant"]==("ordinary" if broad else "night"),label+" grant")
+        require(t["action"]==("run_derived" if key=="request_run" else "read_summary" if broad else "model_call"),
+                label+" action")
+        require(t["night"] is None or isinstance(t["night"],dict),label+" night")
+        if key=="wrong_batch":
+            require(t["night"] and t["night"]["version"]==p["version"]+1,label+" next version")
+        code(t["unit"])
+        outside = key in ("ordinary_outside","broad_control","out_of_scope")
+        require((t["unit"] not in row["scope"]["units"])==outside,label+" unit")
+        require(t["egress"] in ("summary","excerpt","full"),label+" egress")
+        failed = failures(p,g,t)
+        require(failed==([targets[key]] if targets[key] else []),label+" failed conditions "+str(failed))
+        result["failed_conditions"][key]=failed
+        result[key] = "night_forbidden" if failed else "allowed"
+        if t["action"]=="run_derived" and not failed:
+            result["pending"]+=1
     return result
 
 
@@ -353,7 +520,7 @@ def schedule(p):
                 t = min(busy)
         return max(tentative[x] for x in protected)<=end
 
-    while len(finish)<len(rows):
+    while len(finish)<len(rows) or any(t>end for t in finish.values()):
         completed = [x for x in order if finish[x]<=now]
         running = [x for x in order if finish[x]>now]
         pending = sorted(rows.keys()-finish.keys())
@@ -371,7 +538,7 @@ def schedule(p):
                     break
         if chosen is None:
             if running and now<end and spent<cap:
-                now = min(finish[k] for k in running)
+                now = min(end,min(finish[k] for k in running))
                 continue
             stops.append(dict(batch=batch(p),scope="plan",target=p["plan_id"],at=iso(origin+now*minute),
                               reason="window_end" if now>=end else "budget_exhausted",completed=completed,
@@ -397,6 +564,12 @@ def conflict(plans):
     c = get("conflict")
     a,b = plans["t09"],plans["alternative"]
     require(a["version"]==c["base_version"]==b["version"]-1 and a["plan_id"]==b["plan_id"],"conflict version")
+    require({k:v for k,v in a.items() if k not in ("version","items")}==
+            {k:v for k,v in b.items() if k not in ("version","items")},"conflict plan fields")
+    old,new = ({r["id"]:r for r in p["items"]} for p in (a,b))
+    require(new.keys()-old.keys()=={c["new_item"]} and all(new.get(k)==v for k,v in old.items()),"conflict shared items")
+    lead = new[c["new_item"]]
+    require(lead["value"]>old["i2"]["value"] and lead["shake_core"]==old["i2"]["shake_core"],"conflict value")
     incomplete = []
     def simulate(p):
         s = schedule(p)
@@ -413,6 +586,9 @@ def conflict(plans):
         require(not hard.intersection(late),"conflict hard")
         return dict(order=s["order"],finish=s["finish"],late=late)
     A,B = simulate(a),simulate(b)
+    require(not A["late"] and "meeting" in B["late"] and B["order"].index(c["new_item"])<B["order"].index("i2"),
+            "conflict deadline")
+    require(c["choice"] in (None,"A","B"),"conflict choice")
     shared = []
     for u,v in zip(A["order"],B["order"]):
         if u!=v:
@@ -428,15 +604,19 @@ def conflict(plans):
 
 def morning(results):
     m = get("morning")
+    require(m["source"] in results and m["attempt_source"] in results and
+            {m["primary"],m["secondary"]}<=results["v284"].keys(),"morning source/primary/secondary")
+    require(isinstance(m["summary"],str) and m["summary"].strip() and m["suggestion"]=="建議收窄","morning summary/suggestion")
+    changed = check_state(m,"morning")
     failed = all(r["status"]=="failed" for r in results[m["source"]].values())
     runs = results[m["attempt_source"]].values()
     primary = results["v284"][m["primary"]]
-    require(primary["instruction"]["must"],"morning primary")
+    require(next(r["must"] for r in get("plans/v284")["items"] if r["id"]==m["primary"]),"morning primary")
     secondary = results["v284"][m["secondary"]]
-    return dict(all_failed=failed,summary_column="speculation" if failed else "summary",summary=m["summary"],
+    return dict(all_failed=failed,summary_column="speculation" if failed else "summary",
                 attempts=sum(len(r["attempt_hits"]) for r in runs),hits=sum(sum(r["attempt_hits"]) for r in runs),
                 first=m["primary"] if not primary["dispatched"] else None,
-                secondary=m["secondary"] if secondary["hits"] else None,suggestion=m["suggestion"],mainline_changed=False)
+                secondary=m["secondary"] if secondary["hits"] else None,suggestion=m["suggestion"],mainline_changed=changed)
 
 
 def notifications(plans,results,conflict):
@@ -456,11 +636,18 @@ def notifications(plans,results,conflict):
                 require(cause in ("probe","input","verification"),"local check")
                 table[k] = dict(kind="suppressed",found=cause)
                 continue
-            urgent = anomaly or (status=="evidence" and result["instruction"]["shake_core"]>=2)
+            urgent = anomaly or (status=="evidence" and next(r["shake_core"] for r in plans[name]["items"] if r["id"]==k)>=2)
             table[k] = issue(plans[name],k,status,"important" if urgent else "progress")
     c = get("notifications")["conflict"]
     require(c["reason"]=="deadline_conflict" and conflict["notification"]=="decision","decision without conflict")
-    versions = {r["version"]:utc(r["at"]) for r in c["versions"]}
+    event = get("conflict")
+    require(c["id"]==event["id"],"notifications.conflict id")
+    versions = {}
+    for r in c["versions"]:
+        at = utc(r["at"])
+        require(at>=utc(event["at"]) and r["version"]>max(versions,default=0) and
+                (not versions or at>max(versions.values())),"notifications.conflict version time")
+        versions[r["version"]]=at
     ack = c["ack"]
     require(ack["version"] in versions and utc(ack["at"])>=versions[ack["version"]],"ack before notice")
     notice = issue(plans["t09"],get("conflict")["new_item"],c["reason"],"decision")
@@ -473,7 +660,7 @@ def notifications(plans,results,conflict):
 def strict(obj,path=""):
     if isinstance(obj,dict):
         for k,v in obj.items():
-            if not path.startswith(("executor.json","pending.json.reads.item")) and k in ("version","count","max","max_micros","max_minutes","reserve_permille","mono_ms","idle_seconds",
+            if not path.startswith(("executor.json","pending.json.reads.item")) and k in ("version","base_version","mainline_version","count","max","max_micros","max_minutes","reserve_permille","mono_ms","idle_seconds",
                      "generation","shake_core","value","review_minutes","remedy_minutes","when_active","micros","sleep_ms",
                      "cursor","local_cursor","events_seq","cutoff_seq","to_seq","from_seq"):
                 integer(v,path+"."+k)
@@ -485,32 +672,61 @@ def strict(obj,path=""):
         utc(obj)
 
 
-def compute():
+def sources():
     sources = [ROOT/(key+".json") for key in ("calendar","carry","conflict","executor","grants","morning","notifications","pending","replay")]
     for folder in ("plans","model","drivers","probe"):
-        sources.extend((ROOT/folder).rglob("[a-z]*.json"))
-    for path in sources:
-        strict(read(path),path.name)
-    plans = {f.stem:read(f) for f in (ROOT/"plans").glob("[a-z]*.json")}
+        sources.extend((ROOT/folder).rglob("[A-Za-z]*.json"))
+    return sources
+
+
+def compute(models=None,paths=None,changed=None):
+    paths = sources() if paths is None else paths
+    for path in paths:
+        if changed is None or path in changed:
+            strict(read(path),path.name)
+    executor = get("executor")
+    require(executor["kind"]=="model" and executor["tool"]["name"]=="fake" and
+            executor["tool"]["path"]=="fake" and executor["model"]["vendor"]=="synthetic"
+            and executor["destinations"]==["scope"] and executor["workdir"]==".","executor synthetic channel")
+    models = models if models is not None else reports()
+    plans = {f.stem:read(f) for f in paths if f.parent==ROOT/"plans"}
+    scripts = {f for f in paths if f.parent.parent==ROOT/"model"}
+    require(all(f.parent.name in plans for f in scripts),"model without plan")
     for name,p in plans.items():
-        validate(name,p)
+        ids = {r["id"] for r in p["items"]}
+        require(ids=={f.stem for f in scripts if f.parent.name==name},"schedule."+name+" item/script identity")
+        validate(name,p,models)
+        require(bool(schedule(p).get("rejected"))==(name=="cycle"),"schedule."+name+" dependency cycle")
+    priority = plans["priority"]
+    items = {r["id"]:r for r in priority["items"]}
+    paper,pre,meeting = (items[k] for k in ("paper","pre","meeting"))
+    due = {d["id"]:d for d in priority["deadlines"]}
+    require(priority["concurrency"]["max"]==1 and paper["must"] and "pre" in paper["depends_on"]
+            and paper["deliver_by"] in due and meeting["deliver_by"] in due
+            and due[paper["deliver_by"]]["kind"]=="submission" and due[meeting["deliver_by"]]["kind"]=="meeting"
+            and not pre["depends_on"] and not meeting["depends_on"] and not pre["must"]
+            and due[paper["deliver_by"]]["hard"] and not due[meeting["deliver_by"]]["hard"]
+            and all(meeting[k]>pre[k] for k in ("shake_core","value")),"schedule.priority must/dependency/scores")
     schedules = {key:schedule(plans[key]) for key in ("priority","abcd","cycle","reserve")}
     trace,interruptions,volumes = tracks(ROOT)
-    models = reports()
     results = {}
-    for f in (ROOT/"drivers").glob("[a-z]*.json"):
+    for f in (v for v in paths if v.parent==ROOT/"drivers"):
         name = f.stem
+        require(read(f)["synthetic"] is True,"drivers."+name+".synthetic")
         control = read(f)["actions"]
         p = plans[name]
+        if name=="v284":
+            require("returns" in control.get("clear",{}),"results.v284.clear response script")
         grid = schedules[name] = schedule(p)
         require(not grid.get("rejected"),"schedule."+name)
         rows = {r["id"]:r for r in p["items"]}
+        require(control.keys()<=rows.keys(),"drivers."+name+".actions")
         outcomes = results[name] = {}
         for k in grid["order"]+sorted(rows.keys()-grid["start"].keys()):
             outcomes[k] = classify(name,p,rows[k],control.get(k,{}),models,volumes,grid,outcomes)
     choice = conflict(plans)
     require(choice["proposal"] in [v for r in results["t09"].values() for v in r["prepared"]],"conflict proposal")
-    study = {k:{f:v["inference"][f] for f in ("estimate","se","n")} for k,v in models.items()}
+    study = {k:dict(n=v["n"],estimate=v["inference"]["estimate"],se=v["inference"]["se"]) for k,v in models.items()}
     return dict(study=study,results=results,conflict=choice,notifications=notifications(plans,results,choice),schedule=schedules,isolation=isolation(plans["t09"]),
                 carry=carry(plans,results),morning=morning(results),tracks=trace,interruptions=interruptions,
                 replay=replay(get("replay"),ROOT/"study"),pending=pending(get("pending")),calendar=calendar(ROOT,plans["calendar"],schedule(plans["calendar"])))
@@ -519,7 +735,10 @@ def compute():
 if __name__=="__main__":
     try:
         actual = compute()
-        compare(read(ROOT/"expected.json"),actual)
+        try:
+            compare(read(ROOT/"expected.json"),actual)
+        except ValueError as exc:
+            raise ValueError("projection: "+str(exc)) from None
         print("PASS synthetic P08 results, grants, schedules, tracks, replay, morning and calendar")
     except (KeyError,ValueError,TypeError,IndexError,OSError,InvalidOperation) as exc:
         sys.exit(f"FAIL {exc}")

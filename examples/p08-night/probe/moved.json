@@ -48,6 +48,10 @@
       }
     }
   ],
+  "writer": {
+    "workspace_id": "synthetic-a",
+    "generation": 1
+  },
   "buffered": [
     "43b104ac-ae28-41c7-a2a4-0d409469f871",
     "43b104ac-ae28-41c7-a2a4-0d409469f871"

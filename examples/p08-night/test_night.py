@@ -33,7 +33,10 @@ def hashes(root):
             for f in root.rglob("*") if f.is_file() and not f.name.startswith(".")}
 
 
-class Night(unittest.TestCase):
+from test_revision import Revision, edited
+
+
+class Night(Revision, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory()
@@ -90,6 +93,34 @@ class Night(unittest.TestCase):
             bindings = verify.exercise(Path(tmp))
             actual = load(Path(tmp)/"bound/plans/claims.json")
             self.assertEqual(compare.project({"projection":actual},bindings),load(self.root/"plans/claims.json"))
+            replay = load(Path(tmp)/"bound/replay.json")
+            self.assertEqual(compare.project({"projection":replay},bindings),load(self.root/"replay.json"))
+            for name,node in replay["nodes"].items():
+                run = Path(tmp)/"runs"/node["run"]
+                for source in replay["sources"]:
+                    payload = source["payload"]
+                    if source["node"]==name and "run_sha256" in payload:
+                        self.assertEqual(payload["run_sha256"],verify.digest(run/"run.json"))
+            # P01 must reject a corrupted input declaration.
+            source = self.root/"study/s017.manifest.json"
+            raw_manifest = source.read_bytes()
+            try:
+                obj = load(source)
+                entry = obj["files"][0]
+                entry["sha256"]=obj["reference"]["file_sha256"][entry["path"]]="0"*64
+                save(source,obj)
+                runs = Path(tmp)/"invalid"
+                proc = subprocess.run([verify.CLI,"baseline","run","-manifest",source,"-runs",runs],
+                                      text=True,capture_output=True,timeout=90)
+                self.assertEqual(proc.returncode,2,proc.stderr)
+                archive, = runs.glob("*/run.json")
+                refused = load(archive)
+                self.assertEqual(refused["status"],"refused")
+                self.assertEqual(refused["refusal"]["kind"],"hash_mismatch")
+                self.assertEqual(refused["refusal"]["paths"],[entry["path"]])
+                print("baseline tamper",proc.returncode,refused["status"],refused["refusal"]["kind"])
+            finally:
+                source.write_bytes(raw_manifest)
             run = Path(tmp)/"runs"/bindings["$base"]
             # A reason field is not part of the coefficient comparison.
             f = run/"outputs/out/membership.csv"
@@ -103,6 +134,10 @@ class Night(unittest.TestCase):
             finally:
                 f.write_bytes(raw)
             check_files()
+
+    def test_census(self):
+        from test_census import census
+        census(self)
 
     def test_regenerate(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -127,7 +162,18 @@ class Night(unittest.TestCase):
                 writer = csv.DictWriter(out,fieldnames=list(rows[0]))
                 writer.writeheader()
                 writer.writerows(rows)
-            self.invoke(error="study.$base.estimate")
+            from contextlib import ExitStack
+            with ExitStack() as stack:
+                for spec in ("s001","s017"):
+                    name = "study/"+spec+".manifest"
+                    m = load(self.root/(name+".json"))
+                    checksum = hashlib.sha256(f.read_bytes()).hexdigest()
+                    for entry in m["files"]:
+                        if entry["path"]=="data/panel.csv":
+                            entry["sha256"]=checksum
+                    m["reference"]["file_sha256"]["data/panel.csv"]=checksum
+                    stack.enter_context(edited(self.root,name,{"files":m["files"],"reference":m["reference"]}))
+                self.invoke(error="study.$base.estimate")
         finally:
             f.write_bytes(data)
         self.invoke()
@@ -136,7 +182,8 @@ class Night(unittest.TestCase):
         self.cases(("results.t09.i1.status","no_hit"), ("results.t09.i2.status","no_hit"),
                    ("results.t09.i3.status","failed"), ("conflict.choice","B"),
                    ("conflict.alternative","active"), ("conflict.B.late.meeting",0))
-        self.reject("items.1.precision.threshold","1","results.t09.i2","plans/t09.json")
+        with edited(self.root,"plans/alternative",{"items.1.precision.threshold":"1"}):
+            self.reject("items.1.precision.threshold","1","results.t09.i2","plans/t09.json")
 
     def test_v284(self):
         for item in ("hit","clear","partial","fail","queued"):
@@ -238,7 +285,7 @@ class Night(unittest.TestCase):
             ("model/claims/half","turns.0.response.tool_calls.0.arguments.unit.selection",None,"night_forbidden"),
             ("model/claims/words","turns.0.response.tool_calls.0.arguments.speculation",[],"results.claims.words"),
             ("model/claims/empty","turns.0.response.tool_calls",[],"results.claims.empty"),
-            ("model/thirty/search","turns.3",...,"results.thirty.search.calls"),
+            ("model/thirty/search","turns.3",...,"results.thirty.search.turns.3"),
             ("drivers/failed","actions.b.tool_error","","results.failed.b"),
             ("plans/changed","items.0.goal","合成核對 i1","carry.changed"),
             ("plans/same","items.0.goal","其他目標","carry.same"),
@@ -263,7 +310,7 @@ class Night(unittest.TestCase):
             ("down","core_runs.0.last_heartbeat","2026-12-21T22:39:00Z","tracks.down"),
             ("night","core_runs.1.start","2026-12-22T06:00:00Z","tracks.night"),
             ("asleep","samples.1.sleep_wake.sleep","2026-12-21T22:01:00Z","interruptions.sleep"),
-            ("period","periods.1.at","00:01","tracks.period.daily")]:
+            ("period","periods.1.at","00:01","tracks.period")]:
             self.reject(field,new,reason,"probe/"+file+".json")
         self.invoke()
 
@@ -289,7 +336,7 @@ class Night(unittest.TestCase):
 
     def test_history_inputs(self):
         for field,new,why in [
-            ("sources.0.payload.text","其他稿","draft"),
+            ("activity.0.payload.text","其他稿","draft"),
             ("sources.4.record_at","2026-12-22T03:01:00Z","replay"),
             ("sources.5.payload.takeover","2026-12-22T04:00:00Z","takeover"),
             ("sources.6.payload.target_decision","update","withdrawal"),
@@ -343,9 +390,9 @@ class Night(unittest.TestCase):
     def test_replay_and_calendar_recovery(self):
         self.cases(("replay.fork.inputs",{}),("replay.late.at","2026-12-22T02:30:00Z"),
                    ("replay.unread",[]),("replay.decision_reason","後來才知"),
-                   ("replay.anchors",[]),("tracks.same.old_writer",True))
+                   ("replay.trees.4.B.update","earlier"),("tracks.same.old_writer",True))
         self.reject("actions.0.from_seq",0,"replay","replay.json")
-        self.reject("sources.4.payload.text","其他版本","replay.anchors","replay.json")
+        self.reject("sources.4.payload.text","其他版本","replay.trees","replay.json")
         self.reject("actions.1.pos.viewport.zoom",4,"replay.position","replay.json")
         self.reject("file.birthtime","2026-12-21T19:00:00Z","calendar","calendar.json")
         self.invoke()

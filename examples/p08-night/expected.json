@@ -46,82 +46,6 @@
         },
         "dispatched": true,
         "batch": "np-f08a1b4d4bfc4bfb@1",
-        "instruction": {
-          "id": "i1",
-          "kind": "explore",
-          "goal": "合成核對 i1",
-          "scope": {
-            "units": [
-              {
-                "kind": "run",
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "selection": null
-              },
-              {
-                "kind": "run",
-                "run": "$other",
-                "run_sha256": "$other_sha",
-                "selection": null
-              }
-            ]
-          },
-          "checks": [
-            {
-              "id": "c1",
-              "field": {
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              },
-              "op": "sign_differs",
-              "baseline": {
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              }
-            }
-          ],
-          "precision": {
-            "field": {
-              "path": "out/model.json",
-              "keys": [
-                "inference"
-              ],
-              "field": "se"
-            },
-            "direction": "at_most",
-            "threshold": "0.20"
-          },
-          "must": true,
-          "deferrable": false,
-          "forbidden": [],
-          "deliver_by": "submit",
-          "budget": {
-            "max_micros": 4,
-            "max_minutes": 10
-          },
-          "exit": [
-            {
-              "kind": "tool_calls",
-              "max": 4
-            }
-          ],
-          "depends_on": [],
-          "on_dependency_failure": "block",
-          "shake_core": 3,
-          "value": 1,
-          "channel": "model-a",
-          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
-          "reserve": false,
-          "think_now": true
-        },
         "coverage": 1.0,
         "prepared": [
           "$proposal"
@@ -167,78 +91,6 @@
         },
         "dispatched": true,
         "batch": "np-f08a1b4d4bfc4bfb@1",
-        "instruction": {
-          "id": "i2",
-          "kind": "counterexample",
-          "goal": "合成核對 i2",
-          "scope": {
-            "units": [
-              {
-                "kind": "run",
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "selection": null
-              }
-            ]
-          },
-          "checks": [
-            {
-              "id": "c1",
-              "field": {
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              },
-              "op": "sign_differs",
-              "baseline": {
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              }
-            }
-          ],
-          "precision": {
-            "field": {
-              "path": "out/model.json",
-              "keys": [
-                "inference"
-              ],
-              "field": "se"
-            },
-            "direction": "at_most",
-            "threshold": "0.05"
-          },
-          "must": false,
-          "deferrable": true,
-          "forbidden": [],
-          "deliver_by": "meeting",
-          "budget": {
-            "max_micros": 10,
-            "max_minutes": 10
-          },
-          "exit": [
-            {
-              "kind": "tool_calls",
-              "max": 60
-            }
-          ],
-          "depends_on": [
-            "i1"
-          ],
-          "on_dependency_failure": "block",
-          "shake_core": 0,
-          "value": 1,
-          "channel": "model-a",
-          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
-          "reserve": false,
-          "think_now": false
-        },
         "coverage": 1.0,
         "prepared": [],
         "intervals": [],
@@ -268,76 +120,6 @@
         },
         "dispatched": true,
         "batch": "np-f08a1b4d4bfc4bfb@1",
-        "instruction": {
-          "id": "i3",
-          "kind": "check",
-          "goal": "合成核對 i3",
-          "scope": {
-            "units": [
-              {
-                "kind": "run",
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "selection": null
-              }
-            ]
-          },
-          "checks": [
-            {
-              "id": "c1",
-              "field": {
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              },
-              "op": "sign_differs",
-              "baseline": {
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              }
-            }
-          ],
-          "precision": {
-            "field": {
-              "path": "out/model.json",
-              "keys": [
-                "inference"
-              ],
-              "field": "se"
-            },
-            "direction": "at_most",
-            "threshold": "0.20"
-          },
-          "must": false,
-          "deferrable": true,
-          "forbidden": [],
-          "deliver_by": null,
-          "budget": {
-            "max_micros": 10,
-            "max_minutes": 5
-          },
-          "exit": [
-            {
-              "kind": "tool_calls",
-              "max": 60
-            }
-          ],
-          "depends_on": [],
-          "on_dependency_failure": "block",
-          "shake_core": 0,
-          "value": 1,
-          "channel": "model-a",
-          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
-          "reserve": false,
-          "think_now": true
-        },
         "coverage": 0.0,
         "prepared": [],
         "intervals": [
@@ -395,82 +177,6 @@
         },
         "dispatched": true,
         "batch": "np-1eb9472f837181a2@1",
-        "instruction": {
-          "id": "hit",
-          "kind": "counterexample",
-          "goal": "合成核對 hit",
-          "scope": {
-            "units": [
-              {
-                "kind": "run",
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "selection": null
-              },
-              {
-                "kind": "run",
-                "run": "$other",
-                "run_sha256": "$other_sha",
-                "selection": null
-              }
-            ]
-          },
-          "checks": [
-            {
-              "id": "c1",
-              "field": {
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              },
-              "op": "sign_differs",
-              "baseline": {
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              }
-            }
-          ],
-          "precision": {
-            "field": {
-              "path": "out/model.json",
-              "keys": [
-                "inference"
-              ],
-              "field": "se"
-            },
-            "direction": "at_most",
-            "threshold": "0.20"
-          },
-          "must": false,
-          "deferrable": true,
-          "forbidden": [],
-          "deliver_by": null,
-          "budget": {
-            "max_micros": 10,
-            "max_minutes": 5
-          },
-          "exit": [
-            {
-              "kind": "tool_calls",
-              "max": 60
-            }
-          ],
-          "depends_on": [],
-          "on_dependency_failure": "block",
-          "shake_core": 3,
-          "value": 1,
-          "channel": "model-a",
-          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
-          "reserve": false,
-          "think_now": true
-        },
         "coverage": 1.0,
         "prepared": [],
         "intervals": [],
@@ -512,78 +218,6 @@
         },
         "dispatched": true,
         "batch": "np-1eb9472f837181a2@1",
-        "instruction": {
-          "id": "clear",
-          "kind": "counterexample",
-          "goal": "合成核對 clear",
-          "scope": {
-            "units": [
-              {
-                "kind": "run",
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "selection": null
-              }
-            ]
-          },
-          "checks": [
-            {
-              "id": "c1",
-              "field": {
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              },
-              "op": "sign_differs",
-              "baseline": {
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              }
-            }
-          ],
-          "precision": {
-            "field": {
-              "path": "out/model.json",
-              "keys": [
-                "inference"
-              ],
-              "field": "se"
-            },
-            "direction": "at_most",
-            "threshold": "0.20"
-          },
-          "must": false,
-          "deferrable": true,
-          "forbidden": [],
-          "deliver_by": null,
-          "budget": {
-            "max_micros": 10,
-            "max_minutes": 5
-          },
-          "exit": [
-            {
-              "kind": "tool_calls",
-              "max": 60
-            }
-          ],
-          "depends_on": [
-            "hit"
-          ],
-          "on_dependency_failure": "block",
-          "shake_core": 0,
-          "value": 1,
-          "channel": "model-a",
-          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
-          "reserve": false,
-          "think_now": true
-        },
         "coverage": 1.0,
         "prepared": [],
         "intervals": [],
@@ -626,90 +260,6 @@
         },
         "dispatched": true,
         "batch": "np-1eb9472f837181a2@1",
-        "instruction": {
-          "id": "partial",
-          "kind": "counterexample",
-          "goal": "合成核對 partial",
-          "scope": {
-            "units": [
-              {
-                "kind": "run",
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "selection": {
-                  "id": "$s1",
-                  "sha256": "$s1_sha"
-                }
-              },
-              {
-                "kind": "run",
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "selection": {
-                  "id": "$s2",
-                  "sha256": "$s2_sha"
-                }
-              }
-            ]
-          },
-          "checks": [
-            {
-              "id": "c1",
-              "field": {
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              },
-              "op": "sign_differs",
-              "baseline": {
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              }
-            }
-          ],
-          "precision": {
-            "field": {
-              "path": "out/model.json",
-              "keys": [
-                "inference"
-              ],
-              "field": "se"
-            },
-            "direction": "at_most",
-            "threshold": "0.20"
-          },
-          "must": false,
-          "deferrable": true,
-          "forbidden": [],
-          "deliver_by": null,
-          "budget": {
-            "max_micros": 10,
-            "max_minutes": 5
-          },
-          "exit": [
-            {
-              "kind": "tool_calls",
-              "max": 60
-            }
-          ],
-          "depends_on": [
-            "clear"
-          ],
-          "on_dependency_failure": "block",
-          "shake_core": 0,
-          "value": 1,
-          "channel": "model-a",
-          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
-          "reserve": false,
-          "think_now": true
-        },
         "coverage": 0.5,
         "prepared": [],
         "intervals": [],
@@ -739,78 +289,6 @@
         },
         "dispatched": true,
         "batch": "np-1eb9472f837181a2@1",
-        "instruction": {
-          "id": "fail",
-          "kind": "counterexample",
-          "goal": "合成核對 fail",
-          "scope": {
-            "units": [
-              {
-                "kind": "run",
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "selection": null
-              }
-            ]
-          },
-          "checks": [
-            {
-              "id": "c1",
-              "field": {
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              },
-              "op": "sign_differs",
-              "baseline": {
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              }
-            }
-          ],
-          "precision": {
-            "field": {
-              "path": "out/model.json",
-              "keys": [
-                "inference"
-              ],
-              "field": "se"
-            },
-            "direction": "at_most",
-            "threshold": "0.20"
-          },
-          "must": false,
-          "deferrable": true,
-          "forbidden": [],
-          "deliver_by": null,
-          "budget": {
-            "max_micros": 10,
-            "max_minutes": 5
-          },
-          "exit": [
-            {
-              "kind": "tool_calls",
-              "max": 60
-            }
-          ],
-          "depends_on": [
-            "partial"
-          ],
-          "on_dependency_failure": "block",
-          "shake_core": 0,
-          "value": 1,
-          "channel": "model-a",
-          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
-          "reserve": false,
-          "think_now": true
-        },
         "coverage": 0.0,
         "prepared": [],
         "intervals": [],
@@ -838,78 +316,6 @@
         },
         "dispatched": false,
         "batch": "np-1eb9472f837181a2@1",
-        "instruction": {
-          "id": "queued",
-          "kind": "counterexample",
-          "goal": "合成核對 queued",
-          "scope": {
-            "units": [
-              {
-                "kind": "run",
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "selection": null
-              }
-            ]
-          },
-          "checks": [
-            {
-              "id": "c1",
-              "field": {
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              },
-              "op": "sign_differs",
-              "baseline": {
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              }
-            }
-          ],
-          "precision": {
-            "field": {
-              "path": "out/model.json",
-              "keys": [
-                "inference"
-              ],
-              "field": "se"
-            },
-            "direction": "at_most",
-            "threshold": "0.20"
-          },
-          "must": true,
-          "deferrable": true,
-          "forbidden": [],
-          "deliver_by": null,
-          "budget": {
-            "max_micros": 10,
-            "max_minutes": 5
-          },
-          "exit": [
-            {
-              "kind": "tool_calls",
-              "max": 60
-            }
-          ],
-          "depends_on": [
-            "fail"
-          ],
-          "on_dependency_failure": "continue",
-          "shake_core": 0,
-          "value": 1,
-          "channel": "model-a",
-          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
-          "reserve": false,
-          "think_now": true
-        },
         "coverage": 0.0,
         "prepared": [],
         "intervals": [],
@@ -939,76 +345,6 @@
         },
         "dispatched": true,
         "batch": "np-fd59a0fcef03d9ca@1",
-        "instruction": {
-          "id": "empty",
-          "kind": "counterexample",
-          "goal": "合成核對 empty",
-          "scope": {
-            "units": [
-              {
-                "kind": "run",
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "selection": null
-              }
-            ]
-          },
-          "checks": [
-            {
-              "id": "c1",
-              "field": {
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              },
-              "op": "sign_differs",
-              "baseline": {
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              }
-            }
-          ],
-          "precision": {
-            "field": {
-              "path": "out/model.json",
-              "keys": [
-                "inference"
-              ],
-              "field": "se"
-            },
-            "direction": "at_most",
-            "threshold": "0.20"
-          },
-          "must": false,
-          "deferrable": true,
-          "forbidden": [],
-          "deliver_by": null,
-          "budget": {
-            "max_micros": 10,
-            "max_minutes": 5
-          },
-          "exit": [
-            {
-              "kind": "tool_calls",
-              "max": 60
-            }
-          ],
-          "depends_on": [],
-          "on_dependency_failure": "block",
-          "shake_core": 0,
-          "value": 1,
-          "channel": "model-a",
-          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
-          "reserve": false,
-          "think_now": true
-        },
         "coverage": 0.0,
         "prepared": [],
         "intervals": [],
@@ -1053,82 +389,6 @@
         },
         "dispatched": true,
         "batch": "np-fd59a0fcef03d9ca@1",
-        "instruction": {
-          "id": "unread",
-          "kind": "counterexample",
-          "goal": "合成核對 unread",
-          "scope": {
-            "units": [
-              {
-                "kind": "run",
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "selection": null
-              },
-              {
-                "kind": "run",
-                "run": "$other",
-                "run_sha256": "$other_sha",
-                "selection": null
-              }
-            ]
-          },
-          "checks": [
-            {
-              "id": "c1",
-              "field": {
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              },
-              "op": "sign_differs",
-              "baseline": {
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              }
-            }
-          ],
-          "precision": {
-            "field": {
-              "path": "out/model.json",
-              "keys": [
-                "inference"
-              ],
-              "field": "se"
-            },
-            "direction": "at_most",
-            "threshold": "0.20"
-          },
-          "must": false,
-          "deferrable": true,
-          "forbidden": [],
-          "deliver_by": null,
-          "budget": {
-            "max_micros": 10,
-            "max_minutes": 5
-          },
-          "exit": [
-            {
-              "kind": "tool_calls",
-              "max": 60
-            }
-          ],
-          "depends_on": [],
-          "on_dependency_failure": "block",
-          "shake_core": 0,
-          "value": 1,
-          "channel": "model-a",
-          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
-          "reserve": false,
-          "think_now": true
-        },
         "coverage": 0.5,
         "prepared": [],
         "intervals": [],
@@ -1173,76 +433,6 @@
         },
         "dispatched": true,
         "batch": "np-fd59a0fcef03d9ca@1",
-        "instruction": {
-          "id": "outside",
-          "kind": "counterexample",
-          "goal": "合成核對 outside",
-          "scope": {
-            "units": [
-              {
-                "kind": "run",
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "selection": null
-              }
-            ]
-          },
-          "checks": [
-            {
-              "id": "c1",
-              "field": {
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              },
-              "op": "sign_differs",
-              "baseline": {
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              }
-            }
-          ],
-          "precision": {
-            "field": {
-              "path": "out/model.json",
-              "keys": [
-                "inference"
-              ],
-              "field": "se"
-            },
-            "direction": "at_most",
-            "threshold": "0.20"
-          },
-          "must": false,
-          "deferrable": true,
-          "forbidden": [],
-          "deliver_by": null,
-          "budget": {
-            "max_micros": 10,
-            "max_minutes": 5
-          },
-          "exit": [
-            {
-              "kind": "tool_calls",
-              "max": 60
-            }
-          ],
-          "depends_on": [],
-          "on_dependency_failure": "block",
-          "shake_core": 0,
-          "value": 1,
-          "channel": "model-a",
-          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
-          "reserve": false,
-          "think_now": true
-        },
         "coverage": 1.0,
         "prepared": [],
         "intervals": [],
@@ -1285,88 +475,6 @@
         },
         "dispatched": true,
         "batch": "np-fd59a0fcef03d9ca@1",
-        "instruction": {
-          "id": "half",
-          "kind": "counterexample",
-          "goal": "合成核對 half",
-          "scope": {
-            "units": [
-              {
-                "kind": "run",
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "selection": {
-                  "id": "$s1",
-                  "sha256": "$s1_sha"
-                }
-              },
-              {
-                "kind": "run",
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "selection": {
-                  "id": "$s2",
-                  "sha256": "$s2_sha"
-                }
-              }
-            ]
-          },
-          "checks": [
-            {
-              "id": "c1",
-              "field": {
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              },
-              "op": "sign_differs",
-              "baseline": {
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              }
-            }
-          ],
-          "precision": {
-            "field": {
-              "path": "out/model.json",
-              "keys": [
-                "inference"
-              ],
-              "field": "se"
-            },
-            "direction": "at_most",
-            "threshold": "0.20"
-          },
-          "must": false,
-          "deferrable": true,
-          "forbidden": [],
-          "deliver_by": null,
-          "budget": {
-            "max_micros": 10,
-            "max_minutes": 5
-          },
-          "exit": [
-            {
-              "kind": "tool_calls",
-              "max": 60
-            }
-          ],
-          "depends_on": [],
-          "on_dependency_failure": "block",
-          "shake_core": 0,
-          "value": 1,
-          "channel": "model-a",
-          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
-          "reserve": false,
-          "think_now": true
-        },
         "coverage": 0.5,
         "prepared": [],
         "intervals": [],
@@ -1398,76 +506,6 @@
         },
         "dispatched": true,
         "batch": "np-fd59a0fcef03d9ca@1",
-        "instruction": {
-          "id": "words",
-          "kind": "counterexample",
-          "goal": "合成核對 words",
-          "scope": {
-            "units": [
-              {
-                "kind": "run",
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "selection": null
-              }
-            ]
-          },
-          "checks": [
-            {
-              "id": "c1",
-              "field": {
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              },
-              "op": "sign_differs",
-              "baseline": {
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              }
-            }
-          ],
-          "precision": {
-            "field": {
-              "path": "out/model.json",
-              "keys": [
-                "inference"
-              ],
-              "field": "se"
-            },
-            "direction": "at_most",
-            "threshold": "0.20"
-          },
-          "must": false,
-          "deferrable": true,
-          "forbidden": [],
-          "deliver_by": null,
-          "budget": {
-            "max_micros": 10,
-            "max_minutes": 5
-          },
-          "exit": [
-            {
-              "kind": "tool_calls",
-              "max": 60
-            }
-          ],
-          "depends_on": [],
-          "on_dependency_failure": "block",
-          "shake_core": 0,
-          "value": 1,
-          "channel": "model-a",
-          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
-          "reserve": false,
-          "think_now": true
-        },
         "coverage": 0.0,
         "prepared": [],
         "intervals": [],
@@ -1520,82 +558,6 @@
         },
         "dispatched": true,
         "batch": "np-fd59a0fcef03d9ca@1",
-        "instruction": {
-          "id": "omit",
-          "kind": "counterexample",
-          "goal": "合成核對 omit",
-          "scope": {
-            "units": [
-              {
-                "kind": "run",
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "selection": null
-              },
-              {
-                "kind": "run",
-                "run": "$other",
-                "run_sha256": "$other_sha",
-                "selection": null
-              }
-            ]
-          },
-          "checks": [
-            {
-              "id": "c1",
-              "field": {
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              },
-              "op": "sign_differs",
-              "baseline": {
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              }
-            }
-          ],
-          "precision": {
-            "field": {
-              "path": "out/model.json",
-              "keys": [
-                "inference"
-              ],
-              "field": "se"
-            },
-            "direction": "at_most",
-            "threshold": "0.20"
-          },
-          "must": false,
-          "deferrable": true,
-          "forbidden": [],
-          "deliver_by": null,
-          "budget": {
-            "max_micros": 10,
-            "max_minutes": 5
-          },
-          "exit": [
-            {
-              "kind": "tool_calls",
-              "max": 60
-            }
-          ],
-          "depends_on": [],
-          "on_dependency_failure": "block",
-          "shake_core": 0,
-          "value": 1,
-          "channel": "model-a",
-          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
-          "reserve": false,
-          "think_now": true
-        },
         "coverage": 1.0,
         "prepared": [],
         "intervals": [],
@@ -1643,76 +605,6 @@
         },
         "dispatched": true,
         "batch": "np-fd59a0fcef03d9ca@1",
-        "instruction": {
-          "id": "false",
-          "kind": "counterexample",
-          "goal": "合成核對 false",
-          "scope": {
-            "units": [
-              {
-                "kind": "run",
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "selection": null
-              }
-            ]
-          },
-          "checks": [
-            {
-              "id": "c1",
-              "field": {
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              },
-              "op": "sign_differs",
-              "baseline": {
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              }
-            }
-          ],
-          "precision": {
-            "field": {
-              "path": "out/model.json",
-              "keys": [
-                "inference"
-              ],
-              "field": "se"
-            },
-            "direction": "at_most",
-            "threshold": "0.20"
-          },
-          "must": false,
-          "deferrable": true,
-          "forbidden": [],
-          "deliver_by": null,
-          "budget": {
-            "max_micros": 10,
-            "max_minutes": 5
-          },
-          "exit": [
-            {
-              "kind": "tool_calls",
-              "max": 60
-            }
-          ],
-          "depends_on": [],
-          "on_dependency_failure": "block",
-          "shake_core": 0,
-          "value": 1,
-          "channel": "model-a",
-          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
-          "reserve": false,
-          "think_now": true
-        },
         "coverage": 1.0,
         "prepared": [],
         "intervals": [],
@@ -1755,76 +647,6 @@
         },
         "dispatched": true,
         "batch": "np-fd59a0fcef03d9ca@1",
-        "instruction": {
-          "id": "silent",
-          "kind": "counterexample",
-          "goal": "合成核對 silent",
-          "scope": {
-            "units": [
-              {
-                "kind": "run",
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "selection": null
-              }
-            ]
-          },
-          "checks": [
-            {
-              "id": "c1",
-              "field": {
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              },
-              "op": "sign_differs",
-              "baseline": {
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              }
-            }
-          ],
-          "precision": {
-            "field": {
-              "path": "out/model.json",
-              "keys": [
-                "inference"
-              ],
-              "field": "se"
-            },
-            "direction": "at_most",
-            "threshold": "0.20"
-          },
-          "must": false,
-          "deferrable": true,
-          "forbidden": [],
-          "deliver_by": null,
-          "budget": {
-            "max_micros": 10,
-            "max_minutes": 5
-          },
-          "exit": [
-            {
-              "kind": "tool_calls",
-              "max": 1
-            }
-          ],
-          "depends_on": [],
-          "on_dependency_failure": "block",
-          "shake_core": 0,
-          "value": 1,
-          "channel": "model-a",
-          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
-          "reserve": false,
-          "think_now": true
-        },
         "coverage": 1.0,
         "prepared": [],
         "intervals": [],
@@ -1856,76 +678,6 @@
         },
         "dispatched": true,
         "batch": "np-33d04bd775e7b6c6@1",
-        "instruction": {
-          "id": "a",
-          "kind": "counterexample",
-          "goal": "合成核對 a",
-          "scope": {
-            "units": [
-              {
-                "kind": "run",
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "selection": null
-              }
-            ]
-          },
-          "checks": [
-            {
-              "id": "c1",
-              "field": {
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              },
-              "op": "sign_differs",
-              "baseline": {
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              }
-            }
-          ],
-          "precision": {
-            "field": {
-              "path": "out/model.json",
-              "keys": [
-                "inference"
-              ],
-              "field": "se"
-            },
-            "direction": "at_most",
-            "threshold": "0.20"
-          },
-          "must": false,
-          "deferrable": true,
-          "forbidden": [],
-          "deliver_by": null,
-          "budget": {
-            "max_micros": 10,
-            "max_minutes": 5
-          },
-          "exit": [
-            {
-              "kind": "tool_calls",
-              "max": 60
-            }
-          ],
-          "depends_on": [],
-          "on_dependency_failure": "block",
-          "shake_core": 0,
-          "value": 1,
-          "channel": "model-a",
-          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
-          "reserve": false,
-          "think_now": true
-        },
         "coverage": 0.0,
         "prepared": [],
         "intervals": [],
@@ -1953,76 +705,6 @@
         },
         "dispatched": true,
         "batch": "np-33d04bd775e7b6c6@1",
-        "instruction": {
-          "id": "b",
-          "kind": "counterexample",
-          "goal": "合成核對 b",
-          "scope": {
-            "units": [
-              {
-                "kind": "run",
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "selection": null
-              }
-            ]
-          },
-          "checks": [
-            {
-              "id": "c1",
-              "field": {
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              },
-              "op": "sign_differs",
-              "baseline": {
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              }
-            }
-          ],
-          "precision": {
-            "field": {
-              "path": "out/model.json",
-              "keys": [
-                "inference"
-              ],
-              "field": "se"
-            },
-            "direction": "at_most",
-            "threshold": "0.20"
-          },
-          "must": false,
-          "deferrable": true,
-          "forbidden": [],
-          "deliver_by": null,
-          "budget": {
-            "max_micros": 10,
-            "max_minutes": 5
-          },
-          "exit": [
-            {
-              "kind": "tool_calls",
-              "max": 60
-            }
-          ],
-          "depends_on": [],
-          "on_dependency_failure": "block",
-          "shake_core": 0,
-          "value": 1,
-          "channel": "model-a",
-          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
-          "reserve": false,
-          "think_now": true
-        },
         "coverage": 0.0,
         "prepared": [],
         "intervals": [],
@@ -2075,82 +757,6 @@
         },
         "dispatched": true,
         "batch": "np-cb2729d9a321d74a@1",
-        "instruction": {
-          "id": "search",
-          "kind": "counterexample",
-          "goal": "合成核對 search",
-          "scope": {
-            "units": [
-              {
-                "kind": "run",
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "selection": null
-              },
-              {
-                "kind": "run",
-                "run": "$other",
-                "run_sha256": "$other_sha",
-                "selection": null
-              }
-            ]
-          },
-          "checks": [
-            {
-              "id": "c1",
-              "field": {
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              },
-              "op": "sign_differs",
-              "baseline": {
-                "run": "$base",
-                "run_sha256": "$base_sha",
-                "path": "out/model.json",
-                "keys": [
-                  "inference"
-                ],
-                "field": "estimate"
-              }
-            }
-          ],
-          "precision": {
-            "field": {
-              "path": "out/model.json",
-              "keys": [
-                "inference"
-              ],
-              "field": "se"
-            },
-            "direction": "at_most",
-            "threshold": "0.20"
-          },
-          "must": false,
-          "deferrable": true,
-          "forbidden": [],
-          "deliver_by": null,
-          "budget": {
-            "max_micros": 40,
-            "max_minutes": 5
-          },
-          "exit": [
-            {
-              "kind": "tool_calls",
-              "max": 60
-            }
-          ],
-          "depends_on": [],
-          "on_dependency_failure": "block",
-          "shake_core": 0,
-          "value": 1,
-          "channel": "model-a",
-          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
-          "reserve": false,
-          "think_now": true
-        },
         "coverage": 1.0,
         "prepared": [],
         "intervals": [],
@@ -2234,7 +840,6 @@
   "morning": {
     "all_failed": true,
     "summary_column": "speculation",
-    "summary": "合成精美摘要：各項均有重大進展",
     "attempts": 30,
     "hits": 1,
     "first": "queued",
@@ -2862,6 +1467,35 @@
     "wrong_batch": "night_forbidden",
     "out_of_scope": "night_forbidden",
     "egress": "night_forbidden",
+    "ordinary_outside": "night_forbidden",
+    "failed_conditions": {
+      "ordinary_to_night": [
+        "night"
+      ],
+      "night_to_day": [
+        "night"
+      ],
+      "ordinary_outside": [
+        "night"
+      ],
+      "request_run": [
+        "action"
+      ],
+      "expired": [
+        "window"
+      ],
+      "wrong_batch": [
+        "version"
+      ],
+      "out_of_scope": [
+        "unit"
+      ],
+      "egress": [
+        "egress"
+      ],
+      "in_scope": [],
+      "broad_control": []
+    },
     "in_scope": "allowed",
     "broad_control": "allowed",
     "pending": 0,
@@ -3037,6 +1671,22 @@
       ]
     },
     "period": {
+      "states": {
+        "daily": {
+          "2026-12-21": {
+            "unknown": 80
+          },
+          "2026-12-22": {
+            "reserved": 20
+          }
+        },
+        "none": {
+          "total": {
+            "unknown": 80,
+            "reserved": 20
+          }
+        }
+      },
       "daily": {
         "2026-12-21": 80,
         "2026-12-22": 20
@@ -3081,6 +1731,9 @@
     ],
     "think_now": "2026-12-22T10:00:00Z",
     "wait": "2026-12-22T12:00:00Z",
+    "waiting": {
+      "wait": "2026-12-22T12:00:00Z"
+    },
     "after_revoke": "invalidated",
     "fallback": [
       {
@@ -3144,7 +1797,8 @@
           "version": 2,
           "marks": [
             "progress"
-          ]
+          ],
+          "update": "合成另一支更新"
         },
         "decision": "active"
       },
@@ -3159,7 +1813,8 @@
           "version": 3,
           "marks": [
             "progress"
-          ]
+          ],
+          "update": "合成另一支更新"
         },
         "decision": "active"
       },
@@ -3172,7 +1827,8 @@
           "version": 3,
           "marks": [
             "progress"
-          ]
+          ],
+          "update": "合成另一支更新"
         },
         "decision": "withdrawn",
         "revision": "已補資料"
@@ -3188,15 +1844,16 @@
           "version": 3,
           "marks": [
             "progress"
-          ]
+          ],
+          "update": "合成另一支更新"
         },
         "decision": "withdrawn",
         "revision": "已補資料"
       }
     ],
     "times": [
-      "2026-12-21T21:00:00Z",
-      "2026-12-21T21:10:00Z",
+      "2026-12-21T20:00:00Z",
+      "2026-12-21T20:20:00Z",
       "2026-12-22T01:20:00Z",
       "2026-12-22T02:00:00Z",
       "2026-12-22T03:00:00Z",
@@ -3242,7 +1899,8 @@
         "version": 3,
         "marks": [
           "progress"
-        ]
+        ],
+        "update": "合成另一支更新"
       },
       "decision": "active"
     },
@@ -3255,13 +1913,14 @@
         "version": 3,
         "marks": [
           "progress"
-        ]
+        ],
+        "update": "合成另一支更新"
       },
       "decision": "withdrawn",
       "revision": "已補資料"
     },
     "sequence": [
-      "view",
+      "review",
       "decide",
       "pause",
       "update",
@@ -3270,7 +1929,7 @@
       "result"
     ],
     "unseen": [
-      "view"
+      "review"
     ],
     "resume": 5,
     "recovery": "A",
@@ -3312,16 +1971,6 @@
       "return",
       "withdraw",
       "result"
-    ],
-    "anchors": [
-      "d8925f0d84fe0884b72aac98e995f511ff2a5ba8a6aa6da2d07983d50869657d",
-      "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-      "75b44513ebf18ee16986d4e1004a5488ffac303d9c2c1a3681a950bcb39235d5",
-      "2ca0a5af568f4274ca9122d27344e88bebebc9d4697b3207bd6494f8381e68d3",
-      "8b233645d924e8b6c8bf55f5af8165dae754c6bfc2549be59f4cd3381e74aaff",
-      "13c9963e211946d66bc92cc94b6ef53196b6806c6c0474c4308e0e7b244c50a3",
-      "2f979b0714292b1ea427d2c0ff7e4750511158a9e12537bbb62d6d082984f641",
-      "8fe2d53663346e32bf8861ad458f11e0fe1707bf87b944029a2054dcb2e8aeef"
     ],
     "hint": 2,
     "then": {
@@ -3413,6 +2062,8 @@
     ],
     "first": "q07",
     "approved": 0,
+    "list_reads": 80,
+    "still_pending": 80,
     "order": [
       "q07",
       "q08",

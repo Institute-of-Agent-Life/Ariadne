@@ -12,9 +12,13 @@ ROOT = Path(__file__).resolve().parent/"study"
 APPS = [f"a{i:02}" for i in range(1,13)]
 
 
+class InvalidFixture(ValueError):
+    """A named semantic invariant failed, distinct from unexpected parser exceptions."""
+
+
 def require(ok, reason):
     if not ok:
-        raise ValueError(reason)
+        raise InvalidFixture(reason)
 
 
 def read(path):
@@ -221,6 +225,30 @@ def artifacts(run,data,flags,term,swap=None):
                 m["rule_version"]=="text/v1" and m["label_version"]=="v1" and
                 (m["reason_code"],m["reason"])==(("kept","合成計入") if first==nid else
                                                   ("duplicate_text","合成同文轉載")),"membership reason "+nid)
+    probes = indexed(read(run/"run.json")["env_probes"],"name")
+    versions = {}
+    for key,eng in data.model["engines"].items():
+        probe = probes[eng["probe"]]
+        version = re.fullmatch(eng["version"],(run/probe["stdout"]).read_text().removesuffix("\n"))
+        require(probe["argv"]==eng["argv"] and probe["exit_code"]==0 and version,"probe "+key)
+        versions[key] = version[1]
+    report = rebuild(data,flags,term,versions,frame)
+    cell = report["inference"]
+    n = report["n"]
+    real = read(out/"model.json")
+    equal(real,report,"model")
+    text = (out/"estimate.txt").read_text().splitlines()
+    require(text[0].split()==["N=",str(n)] and text[1].split()==["term","estimate","se"]
+            and text[3:]==["END MODEL"], "estimate.txt format")
+    name,b,se = text[2].split()
+    require(name==term,"estimate term")
+    equal([float(b),float(se)],[cell["estimate"],cell["se"]],"estimate.txt")
+
+
+def rebuild(data,flags,term,versions,frame=None):
+    """The same independent model used for plan paths and real artifact comparison."""
+    if frame is None:
+        frame = data.frame(flags)
     state = settings(data.model,flags)
     terms = state["terms"]
     cell = fit(frame,terms,term,flags["vcov"])[0]
@@ -232,13 +260,6 @@ def artifacts(run,data,flags,term,swap=None):
                      groups=g if clustered else None,level=.90 if flags["vcov"]=="hc1" else .95,
                      conditions=["合成常態近似 "+flags["vcov"]],**{k:cell[k] for k in ("estimate","se","ci")})
     name = flags["engine"]
-    probes = indexed(read(run/"run.json")["env_probes"],"name")
-    versions = {}
-    for key,eng in data.model["engines"].items():
-        probe = probes[eng["probe"]]
-        version = re.fullmatch(eng["version"],(run/probe["stdout"]).read_text().removesuffix("\n"))
-        require(probe["argv"]==eng["argv"] and probe["exit_code"]==0 and version,"probe "+key)
-        versions[key] = version[1]
     engine = dict(name=name,version=versions[name],algorithm="qr" if name=="r" else "modified_gram_schmidt",
                   precision="double",missing="listwise",defaults=dict(interval="normal"))
     report = dict(schema="ariadne.model-report/v1",term=term,engine=engine,n=n,inference=inference,
@@ -249,11 +270,140 @@ def artifacts(run,data,flags,term,swap=None):
         for t in terms:
             result = fit(frame,terms,t,flags["vcov"])[0]
             report["coefficients"][t] = {k:result[k] for k in ("estimate","n","ci")}
-    real = read(out/"model.json")
-    equal(real,report,"model")
-    text = (out/"estimate.txt").read_text().splitlines()
-    require(text[0].split()==["N=",str(n)] and text[1].split()==["term","estimate","se"]
-            and text[3:]==["END MODEL"], "estimate.txt format")
-    name,b,se = text[2].split()
-    require(name==term,"estimate term")
-    equal([float(b),float(se)],[cell["estimate"],cell["se"]],"estimate.txt")
+    return report
+
+
+def declarations(root,manifest):
+    """Cross-check the active P01/P02/P03 inputs, without reading any scripts."""
+    model,audit,levers = (read(root/name) for name in ("model.json","audit.json","levers.json"))
+    inputs = {f["path"] for f in manifest["files"] if f["role"]=="input"}
+    scripts = {f["path"] for f in manifest["files"] if f["path"].startswith("scripts/")}
+    step = manifest["steps"][0]
+    outputs = set(step["outputs"])
+    require(model["schema"]=="ariadne.model-decl/v1" and model["output"]=="out/model.json"
+            and model["output"] in outputs,"model schema/output")
+    equal(model["stage"],dict(step=0,stage=0),"model stage")
+    flags = flags_of(manifest)
+    state = settings(model,flags)
+    require(state["terms"] and set(state["terms"])<=model["variables"].keys(),"model terms")
+    formula = " + ".join(state["terms"]+["factor("+x+")" for x in state["fixed_effects"]])
+    require(state["outcome"]+" ~ "+formula==manifest["spec"]["model"] and state["weights"] is None,
+            "model formula/weights")
+    require(state["inference"]==dict(se_type=flags["vcov"],cluster=None),"model inference")
+    require(state["engine"]==flags["engine"] and state["products"]==flags["products"] and
+            state["sample"]==flags["sample"],"model flag binding")
+    probes = indexed(manifest["env_probes"],"name")
+    for name,engine in model["engines"].items():
+        key = engine["probe"]
+        require(key in probes and probes[key]["argv"]==engine["argv"] and engine["files"] and
+                set(engine["files"])<=scripts,"model engine probe/files "+name)
+        require(re.fullmatch(engine["version"],manifest["reference"]["env"][key]),"model engine version "+name)
+    require(audit["schema"]=="ariadne.audit/v1" and audit["frame"]==dict(file="out/frame.csv",key="unit")
+            and audit["frame"]["file"] in outputs,"audit frame")
+    c = audit["candidates"]
+    require(c["table"]=="data/panel.csv" and c["key"]=="unit" and c["entity"]=="app" and
+            c["time"]==audit["time"]["column"]=="month" and audit["time"]["format"]=="YYYY-MM","audit candidates")
+    sources = indexed(audit["sources"],"id")
+    require({"panel","history","activity"}<=sources.keys(),"audit sources")
+    for key,src in sources.items():
+        require(src["table"]=="data/"+key+".csv" and src["table"] in inputs and src["key"]==[c["entity"],c["time"]],
+                "audit sources "+key)
+    a = sources["activity"]
+    export = a["from"]
+    require(export["by"]==c["time"] and export["key"]==[c["entity"]] and export["values"]==a["values"]==["active"]
+            and a["label"]==dict(product=c["entity"],month=c["time"]) and set(export["files"].values())<=inputs,
+            "audit activity export")
+    products = model["products"]
+    require(products["table"]=="data/products.csv" and products["table"] in inputs and products["key"]==c["entity"]
+            and products["lists"][state["products"]]["column"]=="in_original","model products")
+    require(not model["samples"][state["sample"]]["require"],"model sample require")
+    for name in ("y","x_dev3"):
+        require(model["variables"][name]==dict(source="panel",column=name),"model variable "+name)
+    require(levers["schema"]=="ariadne.levers/v1" and levers["step"]==step["name"] and
+            type(levers["stage"]) is int and levers["stage"]==0,"levers stage")
+    require(len(levers["levers"])==1,"dedupe lever")
+    lever = levers["levers"][0]
+    require(lever["id"]=="dedupe" and lever["kind"]=="enum" and type(lever["position"]) is int and
+            lever["position"]==2 and step["pipeline"][0][2]==lever["values"]["text"]["argv"]=="text"
+            and lever["values"]["all"]["argv"]=="all","dedupe argv")
+    path, = [f["path"] for f in manifest["files"] if f["path"].endswith(".lineage.json")]
+    d = read(root/path)
+    require(d["schema"]=="ariadne.lineage/v1" and d["study"]["id"]==levers["study"] and
+            d["study"]["question"]==manifest["study"] and d["coefficient"]["label"]==manifest["target"]["label"],
+            "lineage identity")
+    require(d["rules"]=={k:v["rule"] for k,v in lever["values"].items()},"lineage dedupe rules")
+    levels = d["levels"]
+    for key,name in (("unit","product_month"),("sample","sample"),("membership","membership"),("record","bulletins")):
+        level = levels[key]
+        path = "data/"+name+".csv" if key=="record" else "out/"+name+".csv"
+        prefix = "evidence/files/" if key=="record" else "outputs/"
+        require(level["file"]==prefix+path and path in inputs|outputs and
+                level["key"]==("notice_id" if key in ("record","membership") else c["key"]),"lineage level "+key)
+        if key in ("record","membership"):
+            require(level["unit"]==c["key"],"lineage unit key")
+        for role,column in level.get("columns",{}).items():
+            expected = dict(order="seq",time=c["time"],value=d["coefficient"]["term"]).get(role,role)
+            require(column==expected,"lineage "+key+"."+role)
+    theory,flow = d["theory"],d["flow"]
+    for graph in (theory,flow):
+        nodes = indexed(graph["nodes"],"id")
+        edges = indexed(graph["edges"],"id")
+        require(edges and all(e["from"] in nodes and e["to"] in nodes for e in edges.values()),"lineage edges")
+    estimate = [n for n in flow["nodes"] if n["kind"]=="estimate"]
+    require(len(estimate)==1 and set(estimate[0]["terms"])==set(model["variables"])-{"y"}|{"(Intercept)"},
+            "lineage estimate terms")
+    for n in flow["nodes"]:
+        require(n["kind"] in ("source","cleaning","aggregate","input","sample","estimate") and
+                ("level" not in n or n["level"] in levels),"lineage flow node")
+        if n["kind"]=="input":
+            require(n["file"]=="evidence/files/"+c["table"] and n["key"]==c["key"],"lineage flow input")
+    constructs = {n["id"] for n in theory["nodes"] if n["kind"]=="construct"}
+    require(constructs=={d["coefficient"]["term"],state["outcome"]} and
+            all(e["kind"]=="effect" and e["term"]==d["coefficient"]["term"] for e in theory["edges"]),
+            "lineage theory")
+    concepts = constructs|{e["id"] for e in theory["edges"]}
+    require(all(b["theory"] in concepts and b["flow"] in nodes and b["relation"] in
+                ("measured_by","cleaned_by","estimated_by") for b in d["binds"]) and
+            any(b["flow"]==estimate[0]["id"] and b["relation"]=="estimated_by" for b in d["binds"]),
+            "lineage binds")
+    # The two manifests cover only a subset of the declared alternatives.
+    # Resolve the references of the other settings without running those models.
+    if flags["spec"]=="old":
+        equal(state,model["base"],"model base flags")
+    for name in ("engine","sample","products","groupcheck"):
+        for option,binding in model["flags"]["--"+name].items():
+            require(binding[name]==option,"model --"+name+" binding")
+    for option,binding in model["flags"]["--spec"].items():
+        terms = binding["terms"]
+        require(terms and terms[0]==manifest["target"]["term"] and set(terms)<=model["variables"].keys()
+                and (option=="old" or len(terms)>1),"model --spec "+option)
+    for option,binding in model["flags"]["--vcov"].items():
+        spec = binding["inference"]
+        kind,_,cluster = option.partition("_")
+        require(spec["se_type"]==kind and spec["cluster"]==(cluster or None),"model --vcov "+option)
+    for v in model["variables"].values():
+        if "lag" in v:
+            lag = v["lag"]
+            require(lag["source"] in sources and type(lag["step"]) is int and lag["step"]>0,"model lag source/step")
+            require(lag["value"] in rows(root/sources[lag["source"]]["table"])[0],"model lag value")
+    for name,spec in model["samples"].items():
+        require(set(spec["require"])<=model["variables"].keys(),"sample require "+name)
+    group = model["groupchecks"]["main"]
+    require(group["clean"]["lever"]==lever["id"] and group["clean"]["value"] in lever["values"],"group lever")
+    product_rows = rows(root/products["table"])
+    require(products["lists"]["reselect"]["rank_by"] in product_rows[0],"product rank_by")
+    require(set(group["loo"])<=set(APPS),"group loo")
+    for key,row in indexed(group["joint"],"id").items():
+        basis = row["basis"]
+        if "researcher" in basis:
+            require(set(basis["researcher"]["products"])<=set(APPS),"group products")
+        else:
+            require(any(x.get(basis["field"])==basis["value"] for x in product_rows),"group basis "+key)
+    timing = read(root/"timing.json")
+    events = timing["events"]
+    require(events["path"] in inputs and all(events[k] in rows(root/events["path"])[0] for k in ("date","product","id")),
+            "timing event columns")
+    require(d["branch"]["parent"] is None,"lineage root branch")
+    require({e["from"] for e in flow["edges"]}==nodes.keys()-{estimate[0]["id"]},"lineage flow disconnected")
+    require(set(levers["preview"]["outputs"])=={levels[k]["file"].removeprefix("outputs/")
+                                              for k in ("membership","sample","unit")},"preview outputs")

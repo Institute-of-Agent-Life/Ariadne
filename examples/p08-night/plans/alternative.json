@@ -319,7 +319,7 @@
         "i1"
       ],
       "on_dependency_failure": "block",
-      "shake_core": 3,
+      "shake_core": 0,
       "value": 4,
       "channel": "model-a",
       "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",

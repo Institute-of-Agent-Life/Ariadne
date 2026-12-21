@@ -43,6 +43,27 @@
       "at": "2026-12-21T22:10:00Z",
       "unit": {
         "kind": "run",
+        "run": "$base",
+        "run_sha256": "$base_sha",
+        "selection": null
+      },
+      "channel": "model-a",
+      "device": "local",
+      "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+      "egress": "summary",
+      "state": "active"
+    },
+    "ordinary_outside": {
+      "night": {
+        "plan_id": "np-f08a1b4d4bfc4bfb",
+        "version": 1,
+        "item": "i2"
+      },
+      "grant": "ordinary",
+      "action": "read_summary",
+      "at": "2026-12-21T22:10:00Z",
+      "unit": {
+        "kind": "run",
         "run": "$other",
         "run_sha256": "$other_sha",
         "selection": null

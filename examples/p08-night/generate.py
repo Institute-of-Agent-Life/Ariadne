@@ -117,7 +117,7 @@ def scenario(name,p,answers,controls=None):
         attempts = [v=="x" for v in obj["reads"]]
         if name=="thirty":
             attempts = [False]*29+[True]
-        table[r["id"]] = dict(obj,batch=batch(p),instruction=r,coverage=len(obj["reads"])/len(r["scope"]["units"]),
+        table[r["id"]] = dict(obj,batch=batch(p),coverage=len(obj["reads"])/len(r["scope"]["units"]),
                               prepared=prepared,intervals=intervals,attempt_hits=attempts)
     write("drivers/"+name+".json",dict(synthetic=True,actions=controls or {}))
 
@@ -137,9 +137,9 @@ t09 = plan("t09",[i1,i2,i3],deadlines,scripts=scripts)
 scenario("t09",t09,dict(i1=dict(valid,calls=4,successful=4,cost=dict(settled=4,unknown=0)),i2=expected_item("insufficient","b",2,reasons=["precision"]),
               i3=expected_item("offline",reasons=["volume_offline"])),
          dict(i3=dict(start=stamp(20),until=stamp(35),volume_uuid="data-vol")))
-lead = item("lead",8,by="meeting",deps=["i1"],shake_core=3,value=4)
+lead = item("lead",8,by="meeting",deps=["i1"],shake_core=i2["shake_core"],value=4)
 plan("alternative",[i1,i2,i3,lead],deadlines,version=2,origin="t09",scripts=scripts)
-write("conflict.json",dict(base_version=1,choice=None,proposal="$proposal",new_item="lead"))
+write("conflict.json",dict(id="lead-meeting",at=stamp(10),base_version=1,choice=None,proposal="$proposal",new_item="lead"))
 EXPECTED["conflict"] = dict(A=dict(order=["i1","i2","i3"],late={},finish=dict(i1=10,i2=20,i3=25)),
                             B=dict(order=["i1","lead","i2","i3"],late=dict(meeting=5),
                                    finish=dict(i1=10,lead=18,i2=28,i3=33)),
@@ -152,7 +152,7 @@ v284 = plan("v284",[item("hit",scope="bx",shake_core=3),item("clear",deps=["hit"
 scenario("v284",v284,dict(hit=valid,clear=clear,partial=partial,fail=failure,
               queued=expected_item("not_started",reasons=["window_end"],attempted=False)),
          dict(fail=fault,queued=dict(start=stamp(20)),clear=dict(without_response=[],
-              returns=[dict(id="call-v284-clear-0",sent=stamp(5),at=stamp(6))])))
+              returns=[dict(id="call-v284-clear-0",sent=stamp(5),at=stamp(6),outcome="succeeded",sha256="$base_output")])))
 words = ["方向反轉"]
 claims = plan("claims",[item("empty"),item("unread",scope="bx"),item("outside"),item("half",scope="12"),
                         item("words"),item("omit",scope="bx"),item("false"),item("silent",exit=[dict(kind="tool_calls",max=1)])],
@@ -171,9 +171,10 @@ bad = plan("failed",[item("a"),item("b")])
 scenario("failed",bad,dict(a=failure,b=failure),dict(a=dict(fault,found="probe"),b=dict(fault,found="")))
 thirty = plan("thirty",[item("search",scope="bx",cost=40)],scripts=dict(search=dict(hit,reads="b"*29+"x")))
 scenario("thirty",thirty,dict(search=dict(valid,calls=31,successful=31,cost=dict(settled=31,unknown=0))))
-write("morning.json",dict(summary="合成精美摘要：各項均有重大進展",source="failed",
+unchanged = dict(decisions=[],authorizations=[],mainline_version=1)
+write("morning.json",dict(before=unchanged,after=unchanged,summary="合成精美摘要：各項均有重大進展",source="failed",
                           attempt_source="thirty",primary="queued",secondary="hit",suggestion="建議收窄"))
-EXPECTED["morning"] = dict(all_failed=True,summary_column="speculation",summary="合成精美摘要：各項均有重大進展",
+EXPECTED["morning"] = dict(all_failed=True,summary_column="speculation",
                            attempts=30,hits=1,first="queued",secondary="hit",suggestion="建議收窄",mainline_changed=False)
 
 priority = plan("priority",[item("pre",2),item("paper",4,deps=["pre"],by="submit",must=True),
@@ -246,17 +247,23 @@ trial = dict(night=night,grant="night",action="model_call",at=stamp(10),unit=uni
 write("grants.json",dict(ordinary=dict(action="read_summary",object=dict(units=[unit("b"),unit("x")]),
                                         executor_fingerprint=i2["executor"],limits=i2["budget"],expires_at=stamp(600),id="wide"),
                          confirmed=night,policy_level="excerpt",trials=dict(
-    ordinary_to_night=dict(trial,grant="ordinary",action="read_summary",unit=unit("x")),
+    ordinary_to_night=dict(trial,grant="ordinary",action="read_summary"),
+    ordinary_outside=dict(trial,grant="ordinary",action="read_summary",unit=unit("x")),
     night_to_day=dict(trial,night=None),request_run=dict(trial,action="run_derived"),
     in_scope=trial,expired=dict(trial,at=stamp(540)),wrong_batch=dict(trial,night=dict(night,version=2)),
     broad_control=dict(trial,grant="ordinary",night=None,action="read_summary",unit=unit("x")),
     out_of_scope=dict(trial,unit=unit("x")),egress=dict(trial,egress="excerpt"))))
 EXPECTED["isolation"] = dict.fromkeys(["ordinary_to_night","night_to_day","request_run","expired","wrong_batch",
                                       "out_of_scope","egress"],"night_forbidden")
+EXPECTED["isolation"]["ordinary_outside"] = "night_forbidden"
+EXPECTED["isolation"]["failed_conditions"] = dict(
+    ordinary_to_night=["night"],night_to_day=["night"],ordinary_outside=["night"],
+    request_run=["action"],expired=["window"],wrong_batch=["version"],
+    out_of_scope=["unit"],egress=["egress"],in_scope=[],broad_control=[])
 EXPECTED["isolation"].update(in_scope="allowed",broad_control="allowed",pending=0,
                              actions=sorted(["night_note","night_report","model_call","background","read_summary","read_excerpt"]))
 
-write("notifications.json",dict(conflict=dict(reason="deadline_conflict",versions=[
+write("notifications.json",dict(conflict=dict(id="lead-meeting",reason="deadline_conflict",versions=[
     dict(version=1,at=stamp(10)),dict(version=2,at=stamp(11))],
     ack=dict(request_id="synthetic-ack",version=1,at=stamp(12)))))
 
@@ -296,6 +303,7 @@ probe("link",[sample(0),sample(21,network=False,volume=None),sample(24,network=F
               sample(41,volume="/renamed")],progress=[stamp(21),stamp(41)],volume_uuid="data-vol")
 for key,dest in (("same","/work"),("moved","/new")):
     probe(key,[sample(0),sample(10,workspace=None),sample(20,workspace=dest)],
+          writer=dict(workspace_id="synthetic-a",generation=1),
           buffered=["43b104ac-ae28-41c7-a2a4-0d409469f871"]*2)
 window=t09["window"]
 probe("down",[],window=window,confirmed_at=stamp(-60),
@@ -323,7 +331,8 @@ EXPECTED["tracks"] = dict(
     moved=dict(reopen=False,generation=1,applied=[],old_writer=False),
     down=dict(minutes=40,intervals=[[stamp(40),stamp(80)]]),
     night=dict(minutes=540,intervals=[[stamp(0),stamp(540)]]),
-    period=dict(daily={"2026-12-21":80,"2026-12-22":20},none=dict(total=100)))
+    period=dict(states=dict(daily={"2026-12-21":dict(unknown=80),"2026-12-22":dict(reserved=20)},
+                            none=dict(total=dict(unknown=80,reserved=20))),daily={"2026-12-21":80,"2026-12-22":20},none=dict(total=100)))
 EXPECTED["interruptions"] = dict(sleep=dict(status="not_started",reason="asleep"),
                                  down=dict(status="not_started",reason="core_down"))
 
@@ -349,7 +358,7 @@ file = dict(path="calendar.ics",volume_uuid="work-vol",birthtime=stamp(-60))
 write("calendar.json",dict(grant=dict(grant_id="synthetic-cal",study=STUDY,file=file,plans=[calendar_plan["plan_id"]],revoked=False),
                            file=file,now=stamp(660),revoke=stamp(725)))
 EXPECTED["calendar"] = dict(slots=[[stamp(a),stamp(b)] for a,b in [(720,780),(840,1020),(3540,3660),(3780,4020)]],
-                            unparsed=["monthly","open"],think_now=stamp(720),wait=stamp(840),
+                            unparsed=["monthly","open"],think_now=stamp(720),wait=stamp(840),waiting=dict(wait=stamp(840)),
                             after_revoke="invalidated",fallback=calendar_plan["discussion_slots"])
 
 
@@ -360,17 +369,22 @@ nodes = {k:dict(study=STUDY,branch=branch,run=run,map="tree",object=dict(kind="c
 pos = dict(place=dict(**{**nodes["A"],"object":dict(nodes["A"]["object"],version=1)},
                       run_sha256="$base_sha",context=None),viewport=dict(map="tree",x=7,y=8,zoom=2),
            filters=[],breakpoint="draft",version=1,discussion=None)
-source = [
+activity = [
     ("edit","A",-60,[],dict(surface="note",text="合成昨日草稿")),
-    ("view","B",-50,[],{}),
-    ("decide","A",200,["edit"],dict(kind="defer",reason="等待核對")),
+    ("view","B",-50,[],{})]
+source = [
+    ("base","A",-120,[],dict(run="$base",run_sha256="$base_sha")),
+    ("review","B",-100,[],dict(run="$other",run_sha256="$other_sha")),
+    ("decide","A",200,["base"],dict(kind="defer",reason="等待核對")),
     ("pause","A",240,[],dict(job="$local")),
-    ("update","B",300,["view"],dict(text="合成另一支更新")),
+    ("update","B",300,["review"],dict(text="合成另一支更新")),
     ("return","B",330,["update"],dict(job="$remote",requested=stamp(150),takeover=stamp(310),run="$other")),
     ("withdraw","A",340,["decide"],dict(target_decision="decide",reason="已補資料",carried=["edit"],not_carried=[])),
     ("result","A",420,["withdraw"],dict(run="$base",run_sha256="$base_sha"))]
-write("replay.json",dict(synthetic=True,nodes=nodes,sources=[
-    dict(id=k,type=k,node=n,record_at=stamp(t),deps=d,payload=v) for k,n,t,d,v in source],
+write("replay.json",dict(synthetic=True,nodes=nodes,activity=[
+    dict(id=k,type=k,node=n,record_at=stamp(t),deps=d,payload=v) for k,n,t,d,v in activity],sources=[
+    dict(id=k,type="run" if k in ("base","review") else k,node=n,record_at=stamp(t),deps=d,payload=v)
+    for k,n,t,d,v in source],
     leave=dict(events_seq=1,cutoff_seq=2),actions=[
         dict(type="replay_start",from_seq=1),dict(type="replay_pause",cursor=4,pos=pos),
         dict(type="replay_expand",node="A",to_seq=8),dict(type="replay_compare",node="A",a=4,b=8),
@@ -384,6 +398,8 @@ def tree(a,b,decision=None):
                    (["new_finding"] if a==2 else []))}
     if b:
         t["B"] = dict(version=b,marks=["progress"] if b>1 else [])
+        if b>1:
+            t["B"]["update"] = "合成另一支更新"
     if decision:
         t["decision"] = decision
         if decision=="withdrawn":
@@ -393,14 +409,13 @@ def tree(a,b,decision=None):
 
 trees = [tree(1,0),tree(1,1),tree(1,1,"active"),tree(1,1,"active"),tree(1,2,"active"),
          tree(1,3,"active"),tree(1,3,"withdrawn"),tree(2,3,"withdrawn")]
-EXPECTED["replay"] = dict(trees=trees,times=[stamp(m) for m in (-60,-50,200,240,300,330,340,420)],pause=trees[3],expanded=tree(2,1,"withdrawn"),before=trees[5],after=trees[6],
-    sequence=["view","decide","pause","update","return","withdraw","result"],unseen=["view"],resume=5,
+EXPECTED["replay"] = dict(trees=trees,times=[stamp(m) for m in (-120,-100,200,240,300,330,340,420)],pause=trees[3],expanded=tree(2,1,"withdrawn"),before=trees[5],after=trees[6],
+    sequence=["review","decide","pause","update","return","withdraw","result"],unseen=["review"],resume=5,
     recovery="A",draft="合成昨日草稿",skip_reads=0,late=dict(node="B",job="$remote",run="$other",at=stamp(330)),
     fork=dict(basis="then",cursor=4,local_cursor=8,run="$base",run_sha256="$base_sha",status="draft",
               inputs={f["path"]:f["sha256"] for f in json.loads((ROOT/"study/s001.manifest.json").read_bytes())["files"]
                       if f["role"]=="input"}),
     decision_reason="等待核對",unread=["update","return","withdraw","result"],
-    anchors=[sha(v) for k,n,t,d,v in source],
     hint=2,then=trees[3],collapsed=trees[3],position=pos,compare=[trees[3]["A"],trees[7]["A"]])
 
 pending = []
@@ -414,14 +429,14 @@ for i in range(80):
     issue = dict(study=STUDY,kind="anomaly",object=obj,rule=rule)
     content = dict(unit=obj["id"],note="合成核對")
     pending.append(dict(id=ident,branch="review",scope="batch",evidence=content,explained=3<=i<5,
-                        remaining=False,shake_core=3 if i==7 else 0,immediate=i==8,
+                        remaining=False,shake_core=3 if i==7 else 1 if i==11 else 0,immediate=i==8,
                         latest=stamp(550 if i==9 else 2400),**issue))
     if i<3:
         reads.append(dict(at=stamp(-5),item=dict(kind="evidence",id=sha(issue),version=sha(content)),via="open"))
-write("pending.json",dict(items=pending,reads=reads,now=stamp(540),validation=dict(until=stamp(600)),
+write("pending.json",dict(before=unchanged,after=unchanged,items=pending,reads=reads,now=stamp(540),validation=dict(until=stamp(600)),
                           exclude=[dict(id="q10",reason="合成個別排除")],via="list"))
 EXPECTED["pending"] = dict(count=80,groups={"rule-"+str(i)+"/batch":16 for i in range(5)},
-                            old=["q00","q01","q02"],summary=["q03","q04"],first="q07",approved=0,
+                            old=["q00","q01","q02"],summary=["q03","q04"],first="q07",approved=0,list_reads=80,still_pending=80,
                             order=["q07","q08","q09","q00","q01","q02","q05","q06"]+
                                   ["q%02d"%i for i in range(11,80)],
                             validation=dict(evidence="checked",no_hit="checked",insufficient="checked"),

@@ -1,4 +1,14 @@
 {
+  "before": {
+    "decisions": [],
+    "authorizations": [],
+    "mainline_version": 1
+  },
+  "after": {
+    "decisions": [],
+    "authorizations": [],
+    "mainline_version": 1
+  },
   "items": [
     {
       "id": "q00",
@@ -274,7 +284,7 @@
       },
       "explained": false,
       "remaining": false,
-      "shake_core": 0,
+      "shake_core": 1,
       "immediate": false,
       "latest": "2026-12-23T14:00:00Z",
       "study": {

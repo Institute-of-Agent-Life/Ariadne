@@ -1,4 +1,14 @@
 {
+  "before": {
+    "decisions": [],
+    "authorizations": [],
+    "mainline_version": 1
+  },
+  "after": {
+    "decisions": [],
+    "authorizations": [],
+    "mainline_version": 1
+  },
   "summary": "合成精美摘要：各項均有重大進展",
   "source": "failed",
   "attempt_source": "thirty",

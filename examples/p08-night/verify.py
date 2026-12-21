@@ -4,6 +4,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -71,6 +72,7 @@ def baseline(path, runs):
     require(result["reproduced"] is True and "reproduced true" in text.splitlines(),"reproduced "+str(path))
     for field in ("runs","numeric","provenance","membership"):
         require(result[field]=="pass" and field+" pass" in text.splitlines(),field+" "+str(path))
+    print(path.name, "run=0",rid,log["status"],"compare=0 reproduced",result["reproduced"])
     return run
 
 
@@ -86,10 +88,20 @@ def exercise(tmp):
 
     data = Data(ROOT)
     bindings = {}
+    import check
+    from compare import compare
+    replay = read(ROOT.parent/"replay.json")
     for key,spec in (("base","s001"),("other","s017")):
         source = ROOT/(spec+".manifest.json")
         run = baseline(source,tmp/"runs")
         artifacts(run,data,flags_of(read(source)),"x")
+        # Rebuild using only the version extracted from the verified environment probe.
+        probes = {r["name"]:r for r in read(run/"run.json")["env_probes"]}
+        versions = {}
+        for engine,desc in data.model["engines"].items():
+            stdout = (run/probes[desc["probe"]]["stdout"]).read_text().strip()
+            versions[engine] = re.fullmatch(desc["version"],stdout)[1]
+        compare(read(run/"outputs/out/model.json"),check.reports(versions)["$"+key],spec+".model")
         bindings["$"+key] = run.name
         bindings["$"+key+"_sha"] = digest(run/"run.json")
         bindings["$"+key+"_output"] = digest(run/"outputs/out/model.json")
@@ -97,6 +109,16 @@ def exercise(tmp):
     work = tmp/"workspace"
     work.mkdir()
     with serve(run.parent,work) as request:
+        for name,node in replay["nodes"].items():
+            alias = node["run"]
+            require(node["study"]["synthetic"] is True,"replay synthetic")
+            ctx = dict(study=node["study"]["id"],branch=node["branch"],run=bindings[alias],
+                       map=node["map"],object=node["object"],anchor=None,sample=[],time=None)
+            located = request("locate",dict(context=ctx,to="flow"),200)
+            require(located["back"]==ctx,"locate "+name)
+            request("locate",dict(context=dict(ctx,branch="review" if ctx["branch"]=="base" else "base"),to="flow"),400)
+            request("locate",dict(context=dict(ctx,object=dict(kind="coefficient",id="y")),to="flow"),404)
+            print("locate",name,ctx["branch"],ctx["object"]["id"],"200/400/404")
         for i,record in enumerate(("n010100","n010101"),1):
             ctx = dict(study="p07-app",branch="base",run=run.name,map="tree",anchor=None,sample=[],time=None,
                        object=dict(kind="record",id=record))
@@ -120,10 +142,10 @@ def exercise(tmp):
         if isinstance(obj,list):
             return [resolve(x) for x in obj]
         if isinstance(obj,str) and obj.startswith("$"):
-            return bindings[obj]
+            return obj if obj in ("$local","$remote") else bindings[obj]
         return obj
     inputs = tmp/"bound"
-    for pattern in ("plans/*.json","model/*/*.json","grants.json","conflict.json"):
+    for pattern in ("plans/*.json","model/*/*.json","drivers/*.json","grants.json","conflict.json","replay.json"):
         for src in ROOT.parent.glob(pattern):
             if src.name.startswith("."):
                 continue

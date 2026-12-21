@@ -1,5 +1,6 @@
 {
   "conflict": {
+    "id": "lead-meeting",
     "reason": "deadline_conflict",
     "versions": [
       {
