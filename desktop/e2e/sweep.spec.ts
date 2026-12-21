@@ -65,12 +65,20 @@ async function readyPair(d:Study) {
       expect(matches[0]).toContain('授权 '+id+' · desktop '+sweep.id+' · 预览 v1 · 已用 0 / 1')
     }
   }
-  return {sweep,select,a,b}
+  async function report(runs:number) {
+    const executionPosts = await d.posts('sweeps/'+sweep.id+'/runs')
+    const newGrants = await d.posts('authorizations')
+    expect(executionPosts).toBe(runs)
+    expect(newGrants).toBe(0)
+    console.log('扫描验收',JSON.stringify({a,b,sweep:sweep.id,sha256:sweep.sweep_sha256,
+      unusedEach:cards.length,executionPosts,newGrants}))
+  }
+  return {sweep,select,a,b,report}
 }
 
 test('T01 扫描双授权：同一挂载内完成 A、B 后往返选择，只有两次执行',async ({study:d}) => {
   test.setTimeout(360_000)
-  const {sweep,select,a,b} = await readyPair(d)
+  const {sweep,select,a,b,report} = await readyPair(d)
   const target = 'sweeps/'+sweep.id+'/runs'
   const summary = d.id('sweep-summary')
   const button = d.id('sweep-run')
@@ -101,14 +109,13 @@ test('T01 扫描双授权：同一挂载内完成 A、B 后往返选择，只有
     else await expect(summary).toContainText('摘要 v2')
     if (i<2) await d.shot('return-'+i,select)
   }
-  expect(await d.posts(target)).toBe(2)
-  expect(await d.posts('authorizations')).toBe(0)
+  await report(2)
   expect(d.authorizations()).toHaveLength(2)
 })
 
 test('T01 完整重读失败、原授权缺失及恢复，全程只执行 A 一次',async ({study:d}) => {
   test.setTimeout(300_000)
-  const {sweep,select,a,b} = await readyPair(d)
+  const {sweep,select,a,b,report} = await readyPair(d)
   const reload = d.id('branch-reload')
   const summary = d.id('sweep-summary')
   const button = d.id('sweep-run')
@@ -153,6 +160,29 @@ test('T01 完整重读失败、原授权缺失及恢复，全程只执行 A 一�
     await expect(cards.filter({hasText:'授权 '+b+' · desktop '+sweep.id+' · 预览 v1 · 已用 0 / 1'})).toHaveCount(48)
     await check()
     await d.shot('02-grant-missing',error)
+    await expect(select.selectOption(b,{timeout:1000})).rejects.toThrow(/Timeout/)
+    // Both lists are empty here. Observe the two GET statuses to distinguish
+    // successful empty reads from a failed read behind the existing alert.
+    await d.app!.evaluate(() => {
+      const reads: string[] = []
+      Object.assign(globalThis,{reads})
+      process.getBuiltinModule('node:diagnostics_channel').subscribe('undici:request:headers', event => {
+        const {request,response} = event as {request:{method:string;path:string};response:{statusCode:number}}
+        if (request.method === 'GET' && ['/v1/adoptions','/v1/refusals'].includes(request.path))
+          reads.push(request.path+' '+response.statusCode)
+      })
+    })
+    for (const name of ['读取采纳记录','读取拦截记录']) {
+      await d.page.getByRole('button',{name,exact:true}).click()
+      await check()
+      await expect(select).toBeDisabled()
+      await expect(select).not.toHaveValue(b)
+      await expect(error).toContainText('缺少扫描授权 · '+a)
+      await expect(error).toContainText('无法读取证据或保存选区')
+    }
+    expect(await d.app!.evaluate(() => (globalThis as typeof globalThis & {reads:string[]}).reads))
+      .toEqual(['/v1/adoptions 200','/v1/refusals 200'])
+    await d.shot('02-switch-blocked',select)
   } finally {
     renameSync(absent,original)
   }
@@ -160,5 +190,7 @@ test('T01 完整重读失败、原授权缺失及恢复，全程只执行 A 一�
   await expect(select).toHaveValue(a,{timeout:30_000})
   await expect(error).toHaveCount(0)
   await check()
+  await expect(select).toBeEnabled()
   await d.shot('03-grant-restored',select)
+  await report(1)
 })

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { unselected, type GrantState } from './sweepGrant'
 import { api, unwrap } from '../api'
 import type { Intent, Proposal, ProposalInput, Result, Sweep } from '../branch'
 
@@ -37,6 +38,11 @@ const sessions = new WeakMap<Window['ariadne'], ReturnType<typeof createSession>
 
 function createSession(bridge: Window['ariadne']) {
   let writes: Write[] = []
+  const grants = new Map<string, GrantState>()
+  function setGrant(run: string, state: GrantState) {
+    grants.set(run, state)
+    listeners.forEach(notify => notify())
+  }
   const listeners = new Set<() => void>()
   function subscribe(listener: () => void) {
     listeners.add(listener)
@@ -84,7 +90,7 @@ function createSession(bridge: Window['ariadne']) {
       update(write.id, { ...write, sending: false, receipt: { id: write.id, operation, error, retry: !rejected } })
     }
   }
-  return { send, acknowledge, subscribe, snapshot: () => writes }
+  return { grants, setGrant, send, acknowledge, subscribe, snapshot: () => writes }
 }
 
 export function useBranchWrites(run = '') {
@@ -94,10 +100,11 @@ export function useBranchWrites(run = '') {
     session = createSession(bridge)
     sessions.set(bridge, session)
   }
-  const { send, acknowledge, subscribe, snapshot } = session
+  const { grants, setGrant, send, acknowledge, subscribe, snapshot } = session
+  const grant = useSyncExternalStore(subscribe, () => grants.get(run) ?? unselected)
   const current = useSyncExternalStore(subscribe, snapshot).filter(w => w.run === run)
   return {
-    active: current.find(w => w.sending || w.receipt)?.operation,
+    grant, setGrant: (next: GrantState) => setGrant(run, next),
     receipt: current.find(w => w.receipt)?.receipt,
     acknowledge,
     sending: current.some(w => w.sending || w.receipt),
