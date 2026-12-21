@@ -6,6 +6,7 @@ package main
 import (
 	"crypto/sha256"
 	"fmt"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"os"
 )
@@ -17,6 +18,16 @@ func must(err error) {
 }
 
 func main() {
+	if os.Args[1] == "sweep" {
+		d, err := branch.Open(os.Args[2], os.Args[3])
+		must(err)
+		defer d.Close()
+		// The unsupported lever stops publication after the HTTP index is durable.
+		if _, err := d.CreateSweepRequest(os.Args[4], os.Args[5], "dedupe", "unit"); err == nil {
+			panic("unexpected publication")
+		}
+		return
+	}
 	for i, name := range os.Args[1:] {
 		root, err := os.OpenRoot(name)
 		must(err)

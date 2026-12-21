@@ -26,7 +26,13 @@
       "2026-01-02T05:00:00Z",
       null,
       [
-        "comment"
+        {
+          "study": "甲",
+          "kind": "material",
+          "id": "comment",
+          "version": 1,
+          "sha256": "4a3ff48f036dac1210acdef1e7ff91cb1f3762fdf0779584cebc09709121687f"
+        }
       ]
     ],
     "late": [
@@ -45,54 +51,331 @@
     ]
   },
   "then": [
-    [
-      "judge",
-      "2026-01-02T01:01:00Z"
-    ],
-    [
-      "forecast",
-      "2026-01-02T01:02:00Z"
-    ],
-    [
-      "release",
-      "2026-01-02T04:00:00Z"
-    ],
-    [
-      "judge",
-      "2026-01-02T04:01:00Z"
-    ],
-    [
-      "forecast",
-      "2026-01-02T04:02:00Z"
-    ],
-    [
-      "release",
-      "2026-01-02T05:00:00Z"
-    ]
+    {
+      "seq": 1,
+      "actor": "researcher",
+      "op": "judge",
+      "at": "2026-01-02T01:01:00Z",
+      "arm": "then",
+      "arm_version": 1,
+      "batch": 1,
+      "judgment": {
+        "study": "甲",
+        "kind": "judgment",
+        "id": "then1",
+        "version": 1,
+        "sha256": "ef1a97fd22707616e489eeb3e7068f508a618cc2199ee3221dd72664c6a942da"
+      }
+    },
+    {
+      "seq": 2,
+      "actor": "researcher",
+      "op": "forecast",
+      "at": "2026-01-02T01:02:00Z",
+      "arm": "then",
+      "arm_version": 1,
+      "batch": 1,
+      "forecast": {
+        "study": "甲",
+        "kind": "forecast",
+        "id": "thenF1",
+        "version": 0,
+        "sha256": "c5527c58cbcd08d533e7da3b298fe7d7117baa70a7c89cc16dfc45f8a13eb7d0"
+      }
+    },
+    {
+      "seq": 3,
+      "actor": "researcher",
+      "op": "release",
+      "at": "2026-01-02T04:00:00Z",
+      "arm": "then",
+      "arm_version": 1,
+      "batch": 1,
+      "judgment": {
+        "study": "甲",
+        "kind": "judgment",
+        "id": "then1",
+        "version": 1,
+        "sha256": "ef1a97fd22707616e489eeb3e7068f508a618cc2199ee3221dd72664c6a942da"
+      },
+      "forecast": {
+        "study": "甲",
+        "kind": "forecast",
+        "id": "thenF1",
+        "version": 0,
+        "sha256": "c5527c58cbcd08d533e7da3b298fe7d7117baa70a7c89cc16dfc45f8a13eb7d0"
+      },
+      "inputs": [
+        {
+          "study": "甲",
+          "kind": "material",
+          "id": "comment",
+          "version": 1,
+          "sha256": "4a3ff48f036dac1210acdef1e7ff91cb1f3762fdf0779584cebc09709121687f"
+        },
+        {
+          "study": "甲",
+          "kind": "material",
+          "id": "slow",
+          "version": 1,
+          "sha256": "ba6cc549f7490f20711b01af77a28cd06a1d6121f6e18262fbc18d1d938783e2"
+        }
+      ]
+    },
+    {
+      "seq": 4,
+      "actor": "researcher",
+      "op": "judge",
+      "at": "2026-01-02T04:01:00Z",
+      "arm": "then",
+      "arm_version": 1,
+      "batch": 2,
+      "judgment": {
+        "study": "甲",
+        "kind": "judgment",
+        "id": "then2",
+        "version": 1,
+        "sha256": "d748468064bb6f25c1334efe83a1c204d4e10a432470257f99dd9cbb611aa631"
+      }
+    },
+    {
+      "seq": 5,
+      "actor": "researcher",
+      "op": "forecast",
+      "at": "2026-01-02T04:02:00Z",
+      "arm": "then",
+      "arm_version": 1,
+      "batch": 2,
+      "forecast": {
+        "study": "甲",
+        "kind": "forecast",
+        "id": "thenF2",
+        "version": 0,
+        "sha256": "e3e95e6d0c08358e751520b1165feffde82a95faa126c73a5db19bcee0eb99b2"
+      }
+    },
+    {
+      "seq": 6,
+      "actor": "researcher",
+      "op": "release",
+      "at": "2026-01-02T05:00:00Z",
+      "arm": "then",
+      "arm_version": 1,
+      "batch": 2,
+      "judgment": {
+        "study": "甲",
+        "kind": "judgment",
+        "id": "then2",
+        "version": 1,
+        "sha256": "d748468064bb6f25c1334efe83a1c204d4e10a432470257f99dd9cbb611aa631"
+      },
+      "forecast": {
+        "study": "甲",
+        "kind": "forecast",
+        "id": "thenF2",
+        "version": 0,
+        "sha256": "e3e95e6d0c08358e751520b1165feffde82a95faa126c73a5db19bcee0eb99b2"
+      },
+      "inputs": [
+        {
+          "study": "甲",
+          "kind": "material",
+          "id": "summary",
+          "version": 1,
+          "sha256": "0936ec6061141262e9987cb91866b7a9326ae82f7f817e6c73797e4c07e2759b"
+        }
+      ]
+    }
   ],
   "now": [
-    "judge",
-    "forecast",
-    "execute"
+    {
+      "seq": 1,
+      "actor": "researcher",
+      "op": "judge",
+      "at": "2026-01-02T08:00:00Z",
+      "arm": "now",
+      "arm_version": 1,
+      "batch": 1,
+      "judgment": {
+        "study": "甲",
+        "kind": "judgment",
+        "id": "now1",
+        "version": 1,
+        "sha256": "dd03529effad1c3cc809f2d4b33cf56e44404830ffcacd41e2bb5e843b5ed51e"
+      }
+    },
+    {
+      "seq": 2,
+      "actor": "researcher",
+      "op": "forecast",
+      "at": "2026-01-02T08:00:00Z",
+      "arm": "now",
+      "arm_version": 1,
+      "batch": 1,
+      "forecast": {
+        "study": "甲",
+        "kind": "forecast",
+        "id": "nowF1",
+        "version": 0,
+        "sha256": "dd03529effad1c3cc809f2d4b33cf56e44404830ffcacd41e2bb5e843b5ed51e"
+      }
+    },
+    {
+      "seq": 3,
+      "actor": "researcher",
+      "op": "execute",
+      "at": "2026-01-02T08:00:00Z",
+      "arm": "now",
+      "arm_version": 1,
+      "batch": 1,
+      "judgment": {
+        "study": "甲",
+        "kind": "judgment",
+        "id": "now1",
+        "version": 1,
+        "sha256": "dd03529effad1c3cc809f2d4b33cf56e44404830ffcacd41e2bb5e843b5ed51e"
+      },
+      "forecast": {
+        "study": "甲",
+        "kind": "forecast",
+        "id": "nowF1",
+        "version": 0,
+        "sha256": "dd03529effad1c3cc809f2d4b33cf56e44404830ffcacd41e2bb5e843b5ed51e"
+      },
+      "inputs": [
+        {
+          "study": "甲",
+          "kind": "material",
+          "id": "base",
+          "version": 1,
+          "sha256": "175604a8a6513bbec12593c467abba2498a3dfe2c69f580a038e3aa6337b5239"
+        },
+        {
+          "study": "甲",
+          "kind": "material",
+          "id": "comment",
+          "version": 1,
+          "sha256": "4a3ff48f036dac1210acdef1e7ff91cb1f3762fdf0779584cebc09709121687f"
+        },
+        {
+          "study": "甲",
+          "kind": "material",
+          "id": "summary",
+          "version": 1,
+          "sha256": "0936ec6061141262e9987cb91866b7a9326ae82f7f817e6c73797e4c07e2759b"
+        },
+        {
+          "study": "甲",
+          "kind": "material",
+          "id": "late",
+          "version": 1,
+          "sha256": "f8dd2f6ddd7097f5e0953246622b511fd03a25f5ef622f9bde909b2d63686623"
+        },
+        {
+          "study": "甲",
+          "kind": "material",
+          "id": "slow",
+          "version": 1,
+          "sha256": "ba6cc549f7490f20711b01af77a28cd06a1d6121f6e18262fbc18d1d938783e2"
+        }
+      ]
+    }
   ],
   "natural": [
-    "judge",
-    "raise",
-    "approve",
-    "receive"
-  ],
-  "need": [
-    "raw",
-    "comment"
+    {
+      "seq": 1,
+      "actor": "researcher",
+      "op": "judge",
+      "at": "2026-01-02T01:01:00Z",
+      "arm": "natural",
+      "arm_version": 1,
+      "batch": 1,
+      "judgment": {
+        "study": "甲",
+        "kind": "judgment",
+        "id": "natural1",
+        "version": 1,
+        "sha256": "d1a449e636917fc2db78ffdbf3a27b263e61b14252b4240ba75d319b2eef0ef5"
+      }
+    },
+    {
+      "seq": 2,
+      "actor": "researcher",
+      "op": "raise",
+      "at": "2026-01-02T02:10:00Z",
+      "arm": "natural",
+      "arm_version": 1,
+      "batch": 1,
+      "need": {
+        "study": "甲",
+        "kind": "need",
+        "id": "raw-request",
+        "version": 1,
+        "sha256": "f74f60f7c3bd775d0b33c3be15c4b7aec978c9042054035135a59f26da6617be"
+      }
+    },
+    {
+      "seq": 3,
+      "actor": "researcher",
+      "op": "approve",
+      "at": "2026-01-02T03:00:00Z",
+      "arm": "natural",
+      "arm_version": 1,
+      "batch": 1,
+      "need": {
+        "study": "甲",
+        "kind": "need",
+        "id": "raw-request",
+        "version": 1,
+        "sha256": "f74f60f7c3bd775d0b33c3be15c4b7aec978c9042054035135a59f26da6617be"
+      }
+    },
+    {
+      "seq": 4,
+      "actor": "researcher",
+      "op": "receive",
+      "at": "2026-01-02T04:00:00Z",
+      "arm": "natural",
+      "arm_version": 1,
+      "batch": 1,
+      "judgment": {
+        "study": "甲",
+        "kind": "judgment",
+        "id": "natural1",
+        "version": 1,
+        "sha256": "d1a449e636917fc2db78ffdbf3a27b263e61b14252b4240ba75d319b2eef0ef5"
+      },
+      "forecast": null,
+      "inputs": [
+        {
+          "study": "甲",
+          "kind": "material",
+          "id": "comment",
+          "version": 1,
+          "sha256": "4a3ff48f036dac1210acdef1e7ff91cb1f3762fdf0779584cebc09709121687f"
+        }
+      ],
+      "need": {
+        "study": "甲",
+        "kind": "need",
+        "id": "raw-request",
+        "version": 1,
+        "sha256": "f74f60f7c3bd775d0b33c3be15c4b7aec978c9042054035135a59f26da6617be"
+      }
+    }
   ],
   "owners": {
+    "base": null,
     "comment": null,
-    "other": "now"
+    "summary": null,
+    "late": null,
+    "slow": null
   },
   "expensive": [
     100,
     10,
-    false
+    false,
+    "hypothetical"
   ],
   "units": [
     "0",
@@ -122,92 +405,432 @@
   "engine": "assistant",
   "paths": {
     "origin": [
-      [
-        "change",
-        "merge"
-      ],
-      [
-        "sample",
-        "9"
-      ],
-      [
-        "model",
-        "m"
-      ],
-      [
-        "data",
-        "x"
-      ],
-      [
-        "result",
-        "0"
-      ]
+      {
+        "key": "change:14",
+        "role": "human",
+        "status": "replayed",
+        "inputs": [],
+        "output": {
+          "study": "甲",
+          "kind": "path_change",
+          "id": "origin-change",
+          "version": 1,
+          "sha256": "fceb94f0b5554c30e2fe4ff90672daa19f163da21377c00efac716cccf0c69c9"
+        }
+      },
+      {
+        "key": "sample",
+        "role": "choice",
+        "status": "replayed",
+        "inputs": [
+          {
+            "study": "甲",
+            "kind": "path_change",
+            "id": "origin-change",
+            "version": 1,
+            "sha256": "fceb94f0b5554c30e2fe4ff90672daa19f163da21377c00efac716cccf0c69c9"
+          }
+        ],
+        "output": {
+          "study": "甲",
+          "kind": "path_sample",
+          "id": "origin-sample",
+          "version": 1,
+          "sha256": "1317dbda4a281a62ab2f2720e535722038fd6e2e7d52186f980011b143d1375d"
+        },
+        "samples": [
+          {
+            "study": "甲",
+            "kind": "sample",
+            "id": "0merge-sample",
+            "version": 1,
+            "sha256": "5666bf8ac6891083807b1dca48d235cba6a1b716c18c29f737d3c18e2698159f"
+          },
+          {
+            "study": "甲",
+            "kind": "sample",
+            "id": "1merge-sample",
+            "version": 1,
+            "sha256": "4a804bd8b0b9790997c605c35bd991cb6f2a93d36969e5fa2e140cd6f6133355"
+          }
+        ]
+      },
+      {
+        "key": "model",
+        "role": "choice",
+        "status": "replayed",
+        "inputs": [
+          {
+            "study": "甲",
+            "kind": "path_sample",
+            "id": "origin-sample",
+            "version": 1,
+            "sha256": "1317dbda4a281a62ab2f2720e535722038fd6e2e7d52186f980011b143d1375d"
+          }
+        ],
+        "output": {
+          "study": "甲",
+          "kind": "path_model",
+          "id": "origin-model",
+          "version": 1,
+          "sha256": "18dc114201ccdac564ad5d26e05540ac290346368e4781528dbe98a1b93f79cb"
+        }
+      },
+      {
+        "key": "data",
+        "role": "data",
+        "status": "replayed",
+        "inputs": [
+          {
+            "study": "甲",
+            "kind": "path_model",
+            "id": "origin-model",
+            "version": 1,
+            "sha256": "18dc114201ccdac564ad5d26e05540ac290346368e4781528dbe98a1b93f79cb"
+          }
+        ],
+        "output": {
+          "study": "甲",
+          "kind": "path_data",
+          "id": "origin-data",
+          "version": 1,
+          "sha256": "da1fa454c2b3e417928b12414a470b10a5c5151532a990a6c4b19d801d42c259"
+        }
+      },
+      {
+        "key": "result",
+        "role": "result",
+        "status": "replayed",
+        "inputs": [
+          {
+            "study": "甲",
+            "kind": "path_data",
+            "id": "origin-data",
+            "version": 1,
+            "sha256": "da1fa454c2b3e417928b12414a470b10a5c5151532a990a6c4b19d801d42c259"
+          }
+        ],
+        "output": {
+          "study": "甲",
+          "kind": "path_result",
+          "id": "origin-result",
+          "version": 1,
+          "sha256": "1a0373fafd7c0e1806238f28a79fd532b7e4ad10fccee9576898e3b3c8fbe647"
+        }
+      }
     ],
     "then": [
-      [
-        "change",
-        "split"
-      ],
-      [
-        "sample",
-        "10"
-      ],
-      [
-        "model",
-        "m"
-      ],
-      [
-        "data",
-        "x"
-      ],
-      [
-        "result",
-        "0"
-      ]
+      {
+        "key": "change:14",
+        "role": "human",
+        "status": "replayed",
+        "inputs": [],
+        "output": {
+          "study": "甲",
+          "kind": "path_change",
+          "id": "then-change",
+          "version": 1,
+          "sha256": "85117832b13186c48876fa8b373e6d55273318bb2e3db62783765dcba0f08b66"
+        }
+      },
+      {
+        "key": "sample",
+        "role": "choice",
+        "status": "replayed",
+        "inputs": [
+          {
+            "study": "甲",
+            "kind": "path_change",
+            "id": "then-change",
+            "version": 1,
+            "sha256": "85117832b13186c48876fa8b373e6d55273318bb2e3db62783765dcba0f08b66"
+          }
+        ],
+        "output": {
+          "study": "甲",
+          "kind": "path_sample",
+          "id": "then-sample",
+          "version": 1,
+          "sha256": "ae3696c2b6fbab8816c01f3e934ddc9e16e6ee686beda7a2c3148ca3e5d429f9"
+        },
+        "samples": [
+          {
+            "study": "甲",
+            "kind": "sample",
+            "id": "0split-sample",
+            "version": 1,
+            "sha256": "327dd26775237d4e998d9d3de7db6953a37312318de352745e9a85a40b122c74"
+          },
+          {
+            "study": "甲",
+            "kind": "sample",
+            "id": "1split-sample",
+            "version": 1,
+            "sha256": "646136e47796cee0d10c7bf986b62e51bf575ba56e386789d852d1fb7eb50a03"
+          }
+        ]
+      },
+      {
+        "key": "model",
+        "role": "choice",
+        "status": "replayed",
+        "inputs": [
+          {
+            "study": "甲",
+            "kind": "path_sample",
+            "id": "then-sample",
+            "version": 1,
+            "sha256": "ae3696c2b6fbab8816c01f3e934ddc9e16e6ee686beda7a2c3148ca3e5d429f9"
+          }
+        ],
+        "output": {
+          "study": "甲",
+          "kind": "path_model",
+          "id": "then-model",
+          "version": 1,
+          "sha256": "18dc114201ccdac564ad5d26e05540ac290346368e4781528dbe98a1b93f79cb"
+        }
+      },
+      {
+        "key": "data",
+        "role": "data",
+        "status": "replayed",
+        "inputs": [
+          {
+            "study": "甲",
+            "kind": "path_model",
+            "id": "then-model",
+            "version": 1,
+            "sha256": "18dc114201ccdac564ad5d26e05540ac290346368e4781528dbe98a1b93f79cb"
+          }
+        ],
+        "output": {
+          "study": "甲",
+          "kind": "path_data",
+          "id": "then-data",
+          "version": 1,
+          "sha256": "da1fa454c2b3e417928b12414a470b10a5c5151532a990a6c4b19d801d42c259"
+        }
+      },
+      {
+        "key": "result",
+        "role": "result",
+        "status": "replayed",
+        "inputs": [
+          {
+            "study": "甲",
+            "kind": "path_data",
+            "id": "then-data",
+            "version": 1,
+            "sha256": "da1fa454c2b3e417928b12414a470b10a5c5151532a990a6c4b19d801d42c259"
+          }
+        ],
+        "output": {
+          "study": "甲",
+          "kind": "path_result",
+          "id": "then-result",
+          "version": 1,
+          "sha256": "d6fcdd666013f4c1b3a82547f133e6d28df88e394f3b974160ef10f016d225d7"
+        }
+      }
     ],
     "now": [
-      [
-        "change",
-        "split"
-      ],
-      [
-        "sample",
-        "9"
-      ],
-      [
-        "model",
-        "n"
-      ],
-      [
-        "data",
-        "x"
-      ],
-      [
-        "result",
-        "1"
-      ]
+      {
+        "key": "change:14",
+        "role": "human",
+        "status": "replayed",
+        "inputs": [],
+        "output": {
+          "study": "甲",
+          "kind": "path_change",
+          "id": "now-change",
+          "version": 1,
+          "sha256": "85117832b13186c48876fa8b373e6d55273318bb2e3db62783765dcba0f08b66"
+        }
+      },
+      {
+        "key": "sample",
+        "role": "choice",
+        "status": "replayed",
+        "inputs": [
+          {
+            "study": "甲",
+            "kind": "path_change",
+            "id": "now-change",
+            "version": 1,
+            "sha256": "85117832b13186c48876fa8b373e6d55273318bb2e3db62783765dcba0f08b66"
+          }
+        ],
+        "output": {
+          "study": "甲",
+          "kind": "path_sample",
+          "id": "now-sample",
+          "version": 1,
+          "sha256": "1317dbda4a281a62ab2f2720e535722038fd6e2e7d52186f980011b143d1375d"
+        }
+      },
+      {
+        "key": "model",
+        "role": "choice",
+        "status": "replayed",
+        "inputs": [
+          {
+            "study": "甲",
+            "kind": "path_sample",
+            "id": "now-sample",
+            "version": 1,
+            "sha256": "1317dbda4a281a62ab2f2720e535722038fd6e2e7d52186f980011b143d1375d"
+          }
+        ],
+        "output": {
+          "study": "甲",
+          "kind": "path_model",
+          "id": "now-model",
+          "version": 1,
+          "sha256": "e4878ee18d413f40bb01d981248511a8e13de88e92697d8c42e00b2452d2122e"
+        }
+      },
+      {
+        "key": "data",
+        "role": "data",
+        "status": "replayed",
+        "inputs": [
+          {
+            "study": "甲",
+            "kind": "path_model",
+            "id": "now-model",
+            "version": 1,
+            "sha256": "e4878ee18d413f40bb01d981248511a8e13de88e92697d8c42e00b2452d2122e"
+          }
+        ],
+        "output": {
+          "study": "甲",
+          "kind": "path_data",
+          "id": "now-data",
+          "version": 1,
+          "sha256": "da1fa454c2b3e417928b12414a470b10a5c5151532a990a6c4b19d801d42c259"
+        }
+      },
+      {
+        "key": "result",
+        "role": "result",
+        "status": "replayed",
+        "inputs": [
+          {
+            "study": "甲",
+            "kind": "path_data",
+            "id": "now-data",
+            "version": 1,
+            "sha256": "da1fa454c2b3e417928b12414a470b10a5c5151532a990a6c4b19d801d42c259"
+          }
+        ],
+        "output": {
+          "study": "甲",
+          "kind": "path_result",
+          "id": "now-result",
+          "version": 1,
+          "sha256": "2c32c94851a9e707d1582b988b07b613a26a28272c4b23d250eab97ec0d7df8f"
+        }
+      }
     ],
     "natural": [
-      [
-        "change",
-        "split"
-      ],
-      [
-        "sample",
-        "9"
-      ],
-      [
-        "model",
-        "m"
-      ],
-      [
-        "data",
-        "y"
-      ],
-      [
-        "result",
-        "1"
-      ]
+      {
+        "key": "change:14",
+        "role": "human",
+        "status": "replayed",
+        "inputs": [],
+        "output": {
+          "study": "甲",
+          "kind": "path_change",
+          "id": "natural-change",
+          "version": 1,
+          "sha256": "85117832b13186c48876fa8b373e6d55273318bb2e3db62783765dcba0f08b66"
+        }
+      },
+      {
+        "key": "sample",
+        "role": "choice",
+        "status": "replayed",
+        "inputs": [
+          {
+            "study": "甲",
+            "kind": "path_change",
+            "id": "natural-change",
+            "version": 1,
+            "sha256": "85117832b13186c48876fa8b373e6d55273318bb2e3db62783765dcba0f08b66"
+          }
+        ],
+        "output": {
+          "study": "甲",
+          "kind": "path_sample",
+          "id": "natural-sample",
+          "version": 1,
+          "sha256": "1317dbda4a281a62ab2f2720e535722038fd6e2e7d52186f980011b143d1375d"
+        }
+      },
+      {
+        "key": "model",
+        "role": "choice",
+        "status": "replayed",
+        "inputs": [
+          {
+            "study": "甲",
+            "kind": "path_sample",
+            "id": "natural-sample",
+            "version": 1,
+            "sha256": "1317dbda4a281a62ab2f2720e535722038fd6e2e7d52186f980011b143d1375d"
+          }
+        ],
+        "output": {
+          "study": "甲",
+          "kind": "path_model",
+          "id": "natural-model",
+          "version": 1,
+          "sha256": "18dc114201ccdac564ad5d26e05540ac290346368e4781528dbe98a1b93f79cb"
+        }
+      },
+      {
+        "key": "data",
+        "role": "data",
+        "status": "replayed",
+        "inputs": [
+          {
+            "study": "甲",
+            "kind": "path_model",
+            "id": "natural-model",
+            "version": 1,
+            "sha256": "18dc114201ccdac564ad5d26e05540ac290346368e4781528dbe98a1b93f79cb"
+          }
+        ],
+        "output": {
+          "study": "甲",
+          "kind": "path_data",
+          "id": "natural-data",
+          "version": 1,
+          "sha256": "b1bbb080a6c21f29b1ae82d32d2c7701591006efb7603f6830cc8cb377a2b547"
+        }
+      },
+      {
+        "key": "result",
+        "role": "result",
+        "status": "replayed",
+        "inputs": [
+          {
+            "study": "甲",
+            "kind": "path_data",
+            "id": "natural-data",
+            "version": 1,
+            "sha256": "b1bbb080a6c21f29b1ae82d32d2c7701591006efb7603f6830cc8cb377a2b547"
+          }
+        ],
+        "output": {
+          "study": "甲",
+          "kind": "path_result",
+          "id": "natural-result",
+          "version": 1,
+          "sha256": "2c32c94851a9e707d1582b988b07b613a26a28272c4b23d250eab97ec0d7df8f"
+        }
+      }
     ]
   },
   "sample_keys": [
@@ -338,5 +961,940 @@
     ]
   ],
   "sealed": "2026-01-02T01:02:00Z",
+  "access": {
+    "base": true,
+    "comment": true,
+    "summary": true,
+    "late": true,
+    "slow": true
+  },
+  "objects": {
+    "甲base1": {
+      "study": "甲",
+      "kind": "material",
+      "id": "base",
+      "version": 1,
+      "content": [
+        "raw",
+        1,
+        "2026-01-02T00:01:00Z",
+        "2026-01-02T00:02:00Z",
+        []
+      ]
+    },
+    "甲comment1": {
+      "study": "甲",
+      "kind": "material",
+      "id": "comment",
+      "version": 1,
+      "content": [
+        "raw",
+        2,
+        "2026-01-02T04:00:00Z",
+        "2026-01-02T00:01:00Z",
+        []
+      ]
+    },
+    "甲summary1": {
+      "study": "甲",
+      "kind": "material",
+      "id": "summary",
+      "version": 1,
+      "content": [
+        "lab",
+        2,
+        "2026-01-02T05:00:00Z",
+        null,
+        [
+          {
+            "study": "甲",
+            "kind": "material",
+            "id": "comment",
+            "version": 1,
+            "sha256": "4a3ff48f036dac1210acdef1e7ff91cb1f3762fdf0779584cebc09709121687f"
+          }
+        ]
+      ]
+    },
+    "甲late1": {
+      "study": "甲",
+      "kind": "material",
+      "id": "late",
+      "version": 1,
+      "content": [
+        "lab",
+        3,
+        "2026-01-02T08:00:00Z",
+        "2026-01-02T00:30:00Z",
+        []
+      ]
+    },
+    "甲slow1": {
+      "study": "甲",
+      "kind": "material",
+      "id": "slow",
+      "version": 1,
+      "content": [
+        "lab",
+        1,
+        "2026-01-02T00:10:00Z",
+        "2026-01-02T04:00:00Z",
+        []
+      ]
+    },
+    "甲then11": {
+      "study": "甲",
+      "kind": "judgment",
+      "id": "then1",
+      "version": 1,
+      "content": {
+        "at": "2026-01-02T01:01:00Z",
+        "arm": "then",
+        "arm_version": 1,
+        "batch": 1
+      }
+    },
+    "甲thenF10": {
+      "study": "甲",
+      "kind": "forecast",
+      "id": "thenF1",
+      "version": 0,
+      "content": {
+        "at": "2026-01-02T01:02:00Z",
+        "arm": "then",
+        "arm_version": 1,
+        "batch": 1
+      }
+    },
+    "甲then21": {
+      "study": "甲",
+      "kind": "judgment",
+      "id": "then2",
+      "version": 1,
+      "content": {
+        "at": "2026-01-02T04:01:00Z",
+        "arm": "then",
+        "arm_version": 1,
+        "batch": 2
+      }
+    },
+    "甲thenF20": {
+      "study": "甲",
+      "kind": "forecast",
+      "id": "thenF2",
+      "version": 0,
+      "content": {
+        "at": "2026-01-02T04:02:00Z",
+        "arm": "then",
+        "arm_version": 1,
+        "batch": 2
+      }
+    },
+    "甲now11": {
+      "study": "甲",
+      "kind": "judgment",
+      "id": "now1",
+      "version": 1,
+      "content": {
+        "at": "2026-01-02T08:00:00Z",
+        "arm": "now",
+        "arm_version": 1,
+        "batch": 1
+      }
+    },
+    "甲nowF10": {
+      "study": "甲",
+      "kind": "forecast",
+      "id": "nowF1",
+      "version": 0,
+      "content": {
+        "at": "2026-01-02T08:00:00Z",
+        "arm": "now",
+        "arm_version": 1,
+        "batch": 1
+      }
+    },
+    "甲natural11": {
+      "study": "甲",
+      "kind": "judgment",
+      "id": "natural1",
+      "version": 1,
+      "content": {
+        "at": "2026-01-02T01:01:00Z",
+        "arm": "natural",
+        "arm_version": 1,
+        "batch": 1
+      }
+    },
+    "甲raw-request1": {
+      "study": "甲",
+      "kind": "need",
+      "id": "raw-request",
+      "version": 1,
+      "content": {
+        "source": "raw",
+        "date": "2026-01-02",
+        "kind": "collection",
+        "basis": [
+          {
+            "study": "甲",
+            "kind": "material",
+            "id": "base",
+            "version": 1,
+            "sha256": "175604a8a6513bbec12593c467abba2498a3dfe2c69f580a038e3aa6337b5239"
+          }
+        ],
+        "items": [
+          {
+            "study": "甲",
+            "kind": "material",
+            "id": "comment",
+            "version": 1,
+            "sha256": "4a3ff48f036dac1210acdef1e7ff91cb1f3762fdf0779584cebc09709121687f"
+          }
+        ]
+      }
+    },
+    "甲origin-change1": {
+      "study": "甲",
+      "kind": "path_change",
+      "id": "origin-change",
+      "version": 1,
+      "content": {
+        "value": "merge"
+      }
+    },
+    "甲origin-sample1": {
+      "study": "甲",
+      "kind": "path_sample",
+      "id": "origin-sample",
+      "version": 1,
+      "content": {
+        "value": "9"
+      }
+    },
+    "甲origin-model1": {
+      "study": "甲",
+      "kind": "path_model",
+      "id": "origin-model",
+      "version": 1,
+      "content": {
+        "value": "m"
+      }
+    },
+    "甲origin-data1": {
+      "study": "甲",
+      "kind": "path_data",
+      "id": "origin-data",
+      "version": 1,
+      "content": {
+        "value": "x"
+      }
+    },
+    "甲origin-result1": {
+      "study": "甲",
+      "kind": "path_result",
+      "id": "origin-result",
+      "version": 1,
+      "content": {
+        "value": "0",
+        "term": "share",
+        "se": "0",
+        "interval": [
+          "0",
+          "0"
+        ],
+        "n": 9,
+        "estimand": "indicator",
+        "unit": "product",
+        "scale": "fraction",
+        "status": "succeeded"
+      }
+    },
+    "甲then-change1": {
+      "study": "甲",
+      "kind": "path_change",
+      "id": "then-change",
+      "version": 1,
+      "content": {
+        "value": "split"
+      }
+    },
+    "甲then-sample1": {
+      "study": "甲",
+      "kind": "path_sample",
+      "id": "then-sample",
+      "version": 1,
+      "content": {
+        "value": "10"
+      }
+    },
+    "甲then-model1": {
+      "study": "甲",
+      "kind": "path_model",
+      "id": "then-model",
+      "version": 1,
+      "content": {
+        "value": "m"
+      }
+    },
+    "甲then-data1": {
+      "study": "甲",
+      "kind": "path_data",
+      "id": "then-data",
+      "version": 1,
+      "content": {
+        "value": "x"
+      }
+    },
+    "甲then-result1": {
+      "study": "甲",
+      "kind": "path_result",
+      "id": "then-result",
+      "version": 1,
+      "content": {
+        "value": "0",
+        "term": "share",
+        "se": "0",
+        "interval": [
+          "0",
+          "0"
+        ],
+        "n": 10,
+        "estimand": "indicator",
+        "unit": "product",
+        "scale": "fraction",
+        "status": "succeeded"
+      }
+    },
+    "甲now-change1": {
+      "study": "甲",
+      "kind": "path_change",
+      "id": "now-change",
+      "version": 1,
+      "content": {
+        "value": "split"
+      }
+    },
+    "甲now-sample1": {
+      "study": "甲",
+      "kind": "path_sample",
+      "id": "now-sample",
+      "version": 1,
+      "content": {
+        "value": "9"
+      }
+    },
+    "甲now-model1": {
+      "study": "甲",
+      "kind": "path_model",
+      "id": "now-model",
+      "version": 1,
+      "content": {
+        "value": "n"
+      }
+    },
+    "甲now-data1": {
+      "study": "甲",
+      "kind": "path_data",
+      "id": "now-data",
+      "version": 1,
+      "content": {
+        "value": "x"
+      }
+    },
+    "甲now-result1": {
+      "study": "甲",
+      "kind": "path_result",
+      "id": "now-result",
+      "version": 1,
+      "content": {
+        "value": "1",
+        "term": "share",
+        "se": "0",
+        "interval": [
+          "1",
+          "1"
+        ],
+        "n": 9,
+        "estimand": "indicator",
+        "unit": "product",
+        "scale": "fraction",
+        "status": "succeeded"
+      }
+    },
+    "甲natural-change1": {
+      "study": "甲",
+      "kind": "path_change",
+      "id": "natural-change",
+      "version": 1,
+      "content": {
+        "value": "split"
+      }
+    },
+    "甲natural-sample1": {
+      "study": "甲",
+      "kind": "path_sample",
+      "id": "natural-sample",
+      "version": 1,
+      "content": {
+        "value": "9"
+      }
+    },
+    "甲natural-model1": {
+      "study": "甲",
+      "kind": "path_model",
+      "id": "natural-model",
+      "version": 1,
+      "content": {
+        "value": "m"
+      }
+    },
+    "甲natural-data1": {
+      "study": "甲",
+      "kind": "path_data",
+      "id": "natural-data",
+      "version": 1,
+      "content": {
+        "value": "y"
+      }
+    },
+    "甲natural-result1": {
+      "study": "甲",
+      "kind": "path_result",
+      "id": "natural-result",
+      "version": 1,
+      "content": {
+        "value": "1",
+        "term": "share",
+        "se": "0",
+        "interval": [
+          "1",
+          "1"
+        ],
+        "n": 9,
+        "estimand": "indicator",
+        "unit": "product",
+        "scale": "fraction",
+        "status": "succeeded"
+      }
+    },
+    "甲0merge-rule1": {
+      "study": "甲",
+      "kind": "cleaning",
+      "id": "0merge-rule",
+      "version": 1,
+      "content": {
+        "rule": "merge",
+        "units": [
+          "0",
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "near",
+          "near"
+        ]
+      }
+    },
+    "甲0merge-sample1": {
+      "study": "甲",
+      "kind": "sample",
+      "id": "0merge-sample",
+      "version": 1,
+      "content": {
+        "clean": {
+          "study": "甲",
+          "kind": "cleaning",
+          "id": "0merge-rule",
+          "version": 1,
+          "sha256": "7ae8da68ea5aa57ef9d86aef255434bf1d903eeac1ea14ebbe753bea57f04e29"
+        },
+        "n": 9,
+        "eligible": false
+      }
+    },
+    "甲0merge-estimate1": {
+      "study": "甲",
+      "kind": "estimate_input",
+      "id": "0merge-estimate",
+      "version": 1,
+      "content": {
+        "sample": {
+          "study": "甲",
+          "kind": "sample",
+          "id": "0merge-sample",
+          "version": 1,
+          "sha256": "5666bf8ac6891083807b1dca48d235cba6a1b716c18c29f737d3c18e2698159f"
+        },
+        "values": {
+          "0": 0,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "8": 0
+        }
+      }
+    },
+    "甲0merge-sentence1": {
+      "study": "甲",
+      "kind": "sentence",
+      "id": "0merge-sentence",
+      "version": 1,
+      "content": {
+        "estimate": {
+          "study": "甲",
+          "kind": "estimate_input",
+          "id": "0merge-estimate",
+          "version": 1,
+          "sha256": "5e5bca095dc5e9f92fbb9c1b100dfda8607df94c0ae45dd7eec49f3c1c92ab00"
+        },
+        "text": "樣本 9，正例 0"
+      }
+    },
+    "甲0split-rule1": {
+      "study": "甲",
+      "kind": "cleaning",
+      "id": "0split-rule",
+      "version": 1,
+      "content": {
+        "rule": "split",
+        "units": [
+          "0",
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "near",
+          "near"
+        ]
+      }
+    },
+    "甲0split-sample1": {
+      "study": "甲",
+      "kind": "sample",
+      "id": "0split-sample",
+      "version": 1,
+      "content": {
+        "clean": {
+          "study": "甲",
+          "kind": "cleaning",
+          "id": "0split-rule",
+          "version": 1,
+          "sha256": "c75f7ba2e770088dfb508d126e5e9538de9c0d33c58a31f173b9d0a78f6b7043"
+        },
+        "n": 10,
+        "eligible": true
+      }
+    },
+    "甲0split-estimate1": {
+      "study": "甲",
+      "kind": "estimate_input",
+      "id": "0split-estimate",
+      "version": 1,
+      "content": {
+        "sample": {
+          "study": "甲",
+          "kind": "sample",
+          "id": "0split-sample",
+          "version": 1,
+          "sha256": "327dd26775237d4e998d9d3de7db6953a37312318de352745e9a85a40b122c74"
+        },
+        "values": {
+          "0": 0,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "8": 0,
+          "9": 0
+        }
+      }
+    },
+    "甲0split-sentence1": {
+      "study": "甲",
+      "kind": "sentence",
+      "id": "0split-sentence",
+      "version": 1,
+      "content": {
+        "estimate": {
+          "study": "甲",
+          "kind": "estimate_input",
+          "id": "0split-estimate",
+          "version": 1,
+          "sha256": "c8f068b25186e5d3a7e1a964bc91a5a770b032cff702c48e3018dacc61da6123"
+        },
+        "text": "樣本 10，正例 0"
+      }
+    },
+    "甲1merge-rule1": {
+      "study": "甲",
+      "kind": "cleaning",
+      "id": "1merge-rule",
+      "version": 1,
+      "content": {
+        "rule": "merge",
+        "units": [
+          "0",
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "near",
+          "near"
+        ]
+      }
+    },
+    "甲1merge-sample1": {
+      "study": "甲",
+      "kind": "sample",
+      "id": "1merge-sample",
+      "version": 1,
+      "content": {
+        "clean": {
+          "study": "甲",
+          "kind": "cleaning",
+          "id": "1merge-rule",
+          "version": 1,
+          "sha256": "7ae8da68ea5aa57ef9d86aef255434bf1d903eeac1ea14ebbe753bea57f04e29"
+        },
+        "n": 9,
+        "eligible": false
+      }
+    },
+    "甲1merge-estimate1": {
+      "study": "甲",
+      "kind": "estimate_input",
+      "id": "1merge-estimate",
+      "version": 1,
+      "content": {
+        "sample": {
+          "study": "甲",
+          "kind": "sample",
+          "id": "1merge-sample",
+          "version": 1,
+          "sha256": "4a804bd8b0b9790997c605c35bd991cb6f2a93d36969e5fa2e140cd6f6133355"
+        },
+        "values": {
+          "0": 0,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "8": 0
+        }
+      }
+    },
+    "甲1merge-sentence1": {
+      "study": "甲",
+      "kind": "sentence",
+      "id": "1merge-sentence",
+      "version": 1,
+      "content": {
+        "estimate": {
+          "study": "甲",
+          "kind": "estimate_input",
+          "id": "1merge-estimate",
+          "version": 1,
+          "sha256": "4d45d076daa967708ff7b154e886851d43ac53685290d3957f333afecb66cee8"
+        },
+        "text": "樣本 9，正例 0"
+      }
+    },
+    "甲1split-rule1": {
+      "study": "甲",
+      "kind": "cleaning",
+      "id": "1split-rule",
+      "version": 1,
+      "content": {
+        "rule": "split",
+        "units": [
+          "0",
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "near",
+          "near"
+        ]
+      }
+    },
+    "甲1split-sample1": {
+      "study": "甲",
+      "kind": "sample",
+      "id": "1split-sample",
+      "version": 1,
+      "content": {
+        "clean": {
+          "study": "甲",
+          "kind": "cleaning",
+          "id": "1split-rule",
+          "version": 1,
+          "sha256": "c75f7ba2e770088dfb508d126e5e9538de9c0d33c58a31f173b9d0a78f6b7043"
+        },
+        "n": 10,
+        "eligible": true
+      }
+    },
+    "甲1split-estimate1": {
+      "study": "甲",
+      "kind": "estimate_input",
+      "id": "1split-estimate",
+      "version": 1,
+      "content": {
+        "sample": {
+          "study": "甲",
+          "kind": "sample",
+          "id": "1split-sample",
+          "version": 1,
+          "sha256": "646136e47796cee0d10c7bf986b62e51bf575ba56e386789d852d1fb7eb50a03"
+        },
+        "values": {
+          "0": 0,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "8": 0,
+          "9": 1
+        }
+      }
+    },
+    "甲1split-sentence1": {
+      "study": "甲",
+      "kind": "sentence",
+      "id": "1split-sentence",
+      "version": 1,
+      "content": {
+        "estimate": {
+          "study": "甲",
+          "kind": "estimate_input",
+          "id": "1split-estimate",
+          "version": 1,
+          "sha256": "c489b72a43297219f0687d141a2e1572531a5e8838187dd277f26064dda5f3f4"
+        },
+        "text": "樣本 10，正例 1"
+      }
+    }
+  },
+  "materials": {
+    "base": {
+      "study": "甲",
+      "kind": "material",
+      "id": "base",
+      "version": 1,
+      "sha256": "175604a8a6513bbec12593c467abba2498a3dfe2c69f580a038e3aa6337b5239"
+    },
+    "comment": {
+      "study": "甲",
+      "kind": "material",
+      "id": "comment",
+      "version": 1,
+      "sha256": "4a3ff48f036dac1210acdef1e7ff91cb1f3762fdf0779584cebc09709121687f"
+    },
+    "summary": {
+      "study": "甲",
+      "kind": "material",
+      "id": "summary",
+      "version": 1,
+      "sha256": "0936ec6061141262e9987cb91866b7a9326ae82f7f817e6c73797e4c07e2759b"
+    },
+    "late": {
+      "study": "甲",
+      "kind": "material",
+      "id": "late",
+      "version": 1,
+      "sha256": "f8dd2f6ddd7097f5e0953246622b511fd03a25f5ef622f9bde909b2d63686623"
+    },
+    "slow": {
+      "study": "甲",
+      "kind": "material",
+      "id": "slow",
+      "version": 1,
+      "sha256": "ba6cc549f7490f20711b01af77a28cd06a1d6121f6e18262fbc18d1d938783e2"
+    }
+  },
+  "natural_fixed": [
+    {
+      "seq": 1,
+      "actor": "researcher",
+      "op": "model",
+      "key": "group:model",
+      "change": "n",
+      "inputs": [
+        {
+          "study": "甲",
+          "kind": "material",
+          "id": "base",
+          "version": 1,
+          "sha256": "175604a8a6513bbec12593c467abba2498a3dfe2c69f580a038e3aa6337b5239"
+        }
+      ]
+    }
+  ],
+  "model_step": {
+    "key": "group:model",
+    "change": "n",
+    "required_field": "base"
+  },
+  "traces": [
+    [
+      {
+        "sample": {
+          "study": "甲",
+          "kind": "sample",
+          "id": "0merge-sample",
+          "version": 1,
+          "sha256": "5666bf8ac6891083807b1dca48d235cba6a1b716c18c29f737d3c18e2698159f"
+        },
+        "estimate": {
+          "study": "甲",
+          "kind": "estimate_input",
+          "id": "0merge-estimate",
+          "version": 1,
+          "sha256": "5e5bca095dc5e9f92fbb9c1b100dfda8607df94c0ae45dd7eec49f3c1c92ab00"
+        },
+        "sentence": {
+          "study": "甲",
+          "kind": "sentence",
+          "id": "0merge-sentence",
+          "version": 1,
+          "sha256": "3c6106f379d681f86db684c483146dde9e20978a89b57e6df4de906f5cb4f13e"
+        }
+      },
+      {
+        "sample": {
+          "study": "甲",
+          "kind": "sample",
+          "id": "0split-sample",
+          "version": 1,
+          "sha256": "327dd26775237d4e998d9d3de7db6953a37312318de352745e9a85a40b122c74"
+        },
+        "estimate": {
+          "study": "甲",
+          "kind": "estimate_input",
+          "id": "0split-estimate",
+          "version": 1,
+          "sha256": "c8f068b25186e5d3a7e1a964bc91a5a770b032cff702c48e3018dacc61da6123"
+        },
+        "sentence": {
+          "study": "甲",
+          "kind": "sentence",
+          "id": "0split-sentence",
+          "version": 1,
+          "sha256": "9f0f9aa7a89c9079c5c11ad02d542158b4ab4dee3c325b92ab00986a69e0c048"
+        }
+      }
+    ],
+    [
+      {
+        "sample": {
+          "study": "甲",
+          "kind": "sample",
+          "id": "1merge-sample",
+          "version": 1,
+          "sha256": "4a804bd8b0b9790997c605c35bd991cb6f2a93d36969e5fa2e140cd6f6133355"
+        },
+        "estimate": {
+          "study": "甲",
+          "kind": "estimate_input",
+          "id": "1merge-estimate",
+          "version": 1,
+          "sha256": "4d45d076daa967708ff7b154e886851d43ac53685290d3957f333afecb66cee8"
+        },
+        "sentence": {
+          "study": "甲",
+          "kind": "sentence",
+          "id": "1merge-sentence",
+          "version": 1,
+          "sha256": "e6bd44df9487cc7c49a76ef457fd8f2a95ce9c1132e6d9560482a25a273aa3ec"
+        }
+      },
+      {
+        "sample": {
+          "study": "甲",
+          "kind": "sample",
+          "id": "1split-sample",
+          "version": 1,
+          "sha256": "646136e47796cee0d10c7bf986b62e51bf575ba56e386789d852d1fb7eb50a03"
+        },
+        "estimate": {
+          "study": "甲",
+          "kind": "estimate_input",
+          "id": "1split-estimate",
+          "version": 1,
+          "sha256": "c489b72a43297219f0687d141a2e1572531a5e8838187dd277f26064dda5f3f4"
+        },
+        "sentence": {
+          "study": "甲",
+          "kind": "sentence",
+          "id": "1split-sentence",
+          "version": 1,
+          "sha256": "a2da6c93ce3b10ae73fda23554c0bf6984e3a574f476821c94eceb452be57d81"
+        }
+      }
+    ]
+  ],
+  "retained": {
+    "before": [
+      1,
+      1,
+      1
+    ],
+    "after": [
+      1,
+      1,
+      1
+    ],
+    "forecast": [
+      [
+        "outcome",
+        1,
+        2
+      ],
+      [
+        "mechanism",
+        1,
+        null
+      ],
+      [
+        "alternative",
+        1,
+        0
+      ]
+    ],
+    "main": [
+      1,
+      1
+    ],
+    "take": "researcher",
+    "branch": "mechanism",
+    "origin": "merge"
+  },
   "synthetic": true
 }

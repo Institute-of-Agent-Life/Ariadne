@@ -8,8 +8,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[2]
-PIN = "1d6895a5837bf5296c246a350e6558e34925ddeefab8afd383006f1d6a85fc54"
-MANDATORY = "faab0a34e33a9190a72d86ea2f46cdf763faa361727f9fc4a3a3db3e4ed0d265"
+PIN = "937efcb365cdbd5f2095db93a33fd3117ac57f6bf89391d3c70d334292de9de5"
+MANDATORY = "d30f5743c983c7f8a0386e183dcde690c6212e132f2a81a3551eef2ec296e7b1"
 REQUIRED = set("""R04.14 R06.15 R07.15 R08.14 R15.01 R15.02 R15.03 R15.04 R15.05 R15.06 R15.07 R15.08 R15.09
 R15.10 R15.11 R15.12 R15.13 R15.14 R17.01 R17.02 R17.03 R17.04 V93/01 V93/02 V93/03 V93/04
 V93/05 V93/06 V93/07 V95/01 V95/02 V95/03 V95/04 V95/05 V97/01 V97/02 V97/03 V97/04 V97/05
@@ -70,7 +70,7 @@ def playwright(suites):
                     yield ("playwright", "desktop/e2e/"+spec["file"], "", spec["title"]), status
 
 
-def go_events(path):
+def go_events(path, registered=()):
     packages, finished, started, running, ended = set(), set(), set(), set(), set()
     with path.open() as f:
         for n, line in enumerate(f, 1):
@@ -91,9 +91,11 @@ def go_events(path):
                 running.add(key)
             elif action in ("pass", "skip", "fail"):
                 if not name:
+                    need(package not in registered or action=="pass",location+" package terminal")
                     finished.add(package)
                     continue
                 need(key not in ended, location+" duplicate result")
+                need(key in running,location+" missing run")
                 ended.add(key)
                 running.discard(key)
                 yield key, "passed" if action=="pass" else action
@@ -101,10 +103,10 @@ def go_events(path):
     need(packages==finished, "go unfinished packages "+str(sorted(packages-finished)))
 
 
-def stream(folder, kind):
+def stream(folder, kind, registered=()):
     path = folder/(kind+".json")
     if kind=="go":
-        yield from go_events(path)
+        yield from go_events(path,registered)
         return
     report = load(path)
     if kind=="vitest":
@@ -120,8 +122,6 @@ def stream(folder, kind):
         for counter in ("numFailedTests","numFailedTestSuites"):
             need(report.get(counter,0)==0, "vitest "+counter)
     elif kind=="playwright":
-        need(not report.get("errors"), "playwright errors "+str(report.get("errors")))
-        need(report.get("stats",{}).get("unexpected",0)==0, "playwright stats.unexpected")
         yield from playwright(report["suites"])
     else:
         for t in report:
@@ -149,9 +149,23 @@ def fixtures(rows):
     results = defaultdict(list)
     for t in rows:
         results[identity(dict(t,kind="python"))].append(t["status"])
-    for t in mandatory():
+    scope = load(ROOT/"scope.json")
+    validate_scope(scope)
+    owners = {}
+    for label,row in scope.items():
+        if row["scope"]=="in_round":
+            for case,part in groups(label,row):
+                for t in part["tests"]:
+                    if t["type"]=="fixture":
+                        owners[identity(t)]=case
+    pins = mandatory()
+    for t in pins:
         key=identity(dict(t,kind="python"))
-        need(results[key]==["passed"],"mandatory "+" ".join(key)+" "+str(results[key] or "missing"))
+        need(results[key]==["passed"],owners.get(key,"")+" mandatory "+" ".join(key)+" "+str(results[key] or "missing"))
+    need(sha256((ROOT/"scope.json").read_bytes()).hexdigest()==PIN,"scope.json sha256")
+    expected={identity(dict(t,kind="python")) for t in pins}
+    for key in results.keys()-expected:
+        need(not key[1].startswith("examples/p14-atlas/test_"),"unexpected "+" ".join(key))
 
 
 def groups(key,row):
@@ -179,7 +193,8 @@ def validate_scope(scope):
         for case,part in groups(key,row):
             tests=part["tests"]
             for kind in ["fixture"]+expected:
-                need(sum(t["type"]==kind for t in tests)==1,case+" missing or duplicate "+kind)
+                count=sum(t["type"]==kind for t in tests)
+                need(count>0 if kind=="fixture" else count==1,case+" missing or duplicate "+kind)
             for t in tests:
                 typ = t["type"]
                 need(t["kind"]=={"core":"go","fixture":"python","e2e":"playwright"}.get(typ),case+" runner")
@@ -215,20 +230,30 @@ def annotations(suites):
 def verify_results(folder,wanted):
     rows = defaultdict(list)
     tags = defaultdict(list)
+    registered={t["package"] for case,t in wanted if t["kind"]=="go"}
+    errors=[]
     for kind in PROBES:
         try:
-            for key,state in stream(folder,kind):
+            for key,state in stream(folder,kind,registered):
                 rows[key].append(state)
         except (KeyError,ValueError,TypeError,OSError) as exc:
-            affected = [case+" "+t["name"] for case,t in wanted if t["name"] in str(exc)]
+            affected = [case+" "+t["name"] for case,t in wanted if t["name"] in str(exc)
+                        or t.get("package","?") in str(exc)]
             raise ValueError(kind+".json "+" ".join(affected)+" "+str(exc)) from exc
     for key,tag in annotations(load(folder/"playwright.json")["suites"]):
         tags[tag].append(key)
     for case,t in wanted:
         key = identity(t)
-        need(rows[key]==["passed"],case+" "+" ".join(key)+" "+str(rows[key] or "missing"))
+        if rows[key]!=["passed"]:
+            errors.append(case+" "+" ".join(key)+" "+str(rows[key] or "missing"))
         if "annotation" in t:
             need(tags[case]==[key],case+" annotation "+str(key))
+    report=load(folder/"playwright.json")
+    if report.get("errors"):
+        errors.append("playwright errors "+str(report["errors"]))
+    if report.get("stats",{}).get("unexpected")!=0:
+        errors.append("playwright stats.unexpected")
+    need(not errors,"\n".join(errors))
     fixtures(load(folder/"python.json"))
 
 
@@ -246,6 +271,7 @@ def check(results=None,final=False):
     for key,plan in scope.items():
         row=items[key]
         need(row.get("scope")==plan["scope"],key+" scope")
+        need(type(row.get("evidence")) is list,key+" evidence list")
         status=row.get("synthetic")
         if plan["scope"]=="deferred":
             need(status=="n/a" and row.get("reason")==REASON and row.get("evidence")==[],key+" deferred")

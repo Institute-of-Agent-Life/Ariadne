@@ -1,481 +1,360 @@
-# 合成 P14 測試身份與斷言
+# P14 合成情境與驗收身份
 
-fixture 為本輪執行的合成反例。core 與 e2e 為擬定身份，全部 pending。
+每一行列出一個獨立操作。fixture 在本輪直接核對合成推導。core 與 e2e 的身份保持原登記，狀態均為 pending。本文不作產品通過證據。
 
-|子項|負責|類型|套件或檔案|測試名|輸入與斷言|
-|---|---|---|---|---|---|
-|R04.14|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_R04_14_visible|share.json → share.visible 可見研究限乙|
-|R04.14|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_R04_14_visible|share.json → share.visible 可見研究限乙|
-|R04.14|D|e2e|desktop/e2e/p14-share.spec.ts|P14 R04.14 可見研究限乙|share.json → share.visible 可見研究限乙|
-|R06.15|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_R06_15_other_label|share.json → share.other_label 共用資料時乙的標籤不變|
-|R06.15|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_R06_15_other_label|share.json → share.other_label 共用資料時乙的標籤不變|
-|R06.15|D|e2e|desktop/e2e/p14-share.spec.ts|P14 R06.15 共用資料時乙的標籤不變|share.json → share.other_label 共用資料時乙的標籤不變|
-|R07.15|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_R07_15_propagation|share.json → share.propagation 乙變戊不變己待授權丙受限|
-|R07.15|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_R07_15_propagation|share.json → share.propagation 乙變戊不變己待授權丙受限|
-|R07.15|D|e2e|desktop/e2e/p14-share.spec.ts|P14 R07.15 乙變戊不變己待授權丙受限|share.json → share.propagation 乙變戊不變己待授權丙受限|
-|R08.14|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_R08_14_similar|share.json → share.similar 只有相似用途不可讀全文|
-|R08.14|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_R08_14_similar|share.json → share.similar 只有相似用途不可讀全文|
-|R08.14|D|e2e|desktop/e2e/p14-share.spec.ts|P14 R08.14 只有相似用途不可讀全文|share.json → share.similar 只有相似用途不可讀全文|
-|R15.01|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_R15_01_presets|atlas.json → atlas.presets 三個預設圖|
-|R15.01|A|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_R15_01_presets|atlas.json → atlas.presets 三個預設圖|
-|R15.01|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 R15.01 三個預設圖|atlas.json → atlas.presets 三個預設圖|
-|R15.02|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_R15_02_dynamic|atlas.json → atlas.dynamic 新值納入與待確認分列|
-|R15.02|A|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_R15_02_dynamic|atlas.json → atlas.dynamic 新值納入與待確認分列|
-|R15.02|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 R15.02 新值納入與待確認分列|atlas.json → atlas.dynamic 新值納入與待確認分列|
-|R15.03|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_R15_03_states|atlas.json → atlas.states 十一個目標狀態含門檻未達|
-|R15.03|A|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_R15_03_states|atlas.json → atlas.states 十一個目標狀態含門檻未達|
-|R15.03|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 R15.03 十一個目標狀態含門檻未達|atlas.json → atlas.states 十一個目標狀態含門檻未達|
-|R15.04|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_R15_04_coverage|atlas.json → atlas.coverage 完整目標組合才進分子|
-|R15.04|A|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_R15_04_coverage|atlas.json → atlas.coverage 完整目標組合才進分子|
-|R15.04|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 R15.04 完整目標組合才進分子|atlas.json → atlas.coverage 完整目標組合才進分子|
-|R15.05|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_R15_05_locked|explore.json → explore.locked 必做不被改派|
-|R15.05|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_R15_05_locked|explore.json → explore.locked 必做不被改派|
-|R15.05|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 R15.05 必做不被改派|explore.json → explore.locked 必做不被改派|
-|R15.06|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_R15_06_excess|explore.json → explore.excess 超額拒絕保存|
-|R15.06|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_R15_06_excess|explore.json → explore.excess 超額拒絕保存|
-|R15.06|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 R15.06 超額拒絕保存|explore.json → explore.excess 超額拒絕保存|
-|R15.07|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_R15_07_reads|explore.json → explore.reads 等權不讀計數|
-|R15.07|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_R15_07_reads|explore.json → explore.reads 等權不讀計數|
-|R15.07|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 R15.07 等權不讀計數|explore.json → explore.reads 等權不讀計數|
-|R15.08|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_R15_08_untestable|explore.json → explore.untestable 無檢驗不入候選|
-|R15.08|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_R15_08_untestable|explore.json → explore.untestable 無檢驗不入候選|
-|R15.08|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 R15.08 無檢驗不入候選|explore.json → explore.untestable 無檢驗不入候選|
-|R15.09|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_R15_09_late|retro.json → retro.late 08時補錄不倒填|
-|R15.09|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_R15_09_late|retro.json → retro.late 08時補錄不倒填|
-|R15.09|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 R15.09 08時補錄不倒填|retro.json → retro.late 08時補錄不倒填|
-|R15.10|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_R15_10_first|retro.json → retro.first 三支各自首個差異|
-|R15.10|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_R15_10_first|retro.json → retro.first 三支各自首個差異|
-|R15.10|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 R15.10 三支各自首個差異|retro.json → retro.first 三支各自首個差異|
-|R15.11|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_R15_11_natural|retro.json → retro.natural 需求與放行綁定|
-|R15.11|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_R15_11_natural|retro.json → retro.natural 需求與放行綁定|
-|R15.11|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 R15.11 需求與放行綁定|retro.json → retro.natural 需求與放行綁定|
-|R15.12|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_R15_12_verdicts|retro.json → retro.verdicts 結果與機制分開評分|
-|R15.12|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_R15_12_verdicts|retro.json → retro.verdicts 結果與機制分開評分|
-|R15.12|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 R15.12 結果與機制分開評分|retro.json → retro.verdicts 結果與機制分開評分|
-|R15.13|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_R15_13_report|explore.json → explore.report 停止後仍有重啟條件|
-|R15.13|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_R15_13_report|explore.json → explore.report 停止後仍有重啟條件|
-|R15.13|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 R15.13 停止後仍有重啟條件|explore.json → explore.report 停止後仍有重啟條件|
-|R15.14|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_R15_14_allocation|explore.json → explore.allocation 名額按三二一分配|
-|R15.14|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_R15_14_allocation|explore.json → explore.allocation 名額按三二一分配|
-|R15.14|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 R15.14 名額按三二一分配|explore.json → explore.allocation 名額按三二一分配|
-|R17.01|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_R17_01_after|share.json → share.after 撤權保留片段分開計|
-|R17.01|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_R17_01_after|share.json → share.after 撤權保留片段分開計|
-|R17.01|D|e2e|desktop/e2e/p14-share.spec.ts|P14 R17.01 撤權保留片段分開計|share.json → share.after 撤權保留片段分開計|
-|R17.02|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_R17_02_distinguish|paper.json → paper.distinguish 感受同變無法區分|
-|R17.02|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_R17_02_distinguish|paper.json → paper.distinguish 感受同變無法區分|
-|R17.02|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 R17.02 感受同變無法區分|paper.json → paper.distinguish 感受同變無法區分|
-|R17.03|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_R17_03_decide_by|paper.json → paper.decide_by 工期變更重算最遲日期|
-|R17.03|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_R17_03_decide_by|paper.json → paper.decide_by 工期變更重算最遲日期|
-|R17.03|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 R17.03 工期變更重算最遲日期|paper.json → paper.decide_by 工期變更重算最遲日期|
-|R17.04|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_R17_04_reopen|paper.json → paper.reopen 接回同摘要版本|
-|R17.04|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_R17_04_reopen|paper.json → paper.reopen 接回同摘要版本|
-|R17.04|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 R17.04 接回同摘要版本|paper.json → paper.reopen 接回同摘要版本|
-|V93/01|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V93_01_first|explore.json → explore.first 完成三個首批組合|
-|V93/01|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_V93_01_first|explore.json → explore.first 完成三個首批組合|
-|V93/01|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 V93/01 完成三個首批組合|explore.json → explore.first 完成三個首批組合|
-|V93/02|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V93_02_changed|explore.json → explore.changed 新證據觸發改排|
-|V93/02|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_V93_02_changed|explore.json → explore.changed 新證據觸發改排|
-|V93/02|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 V93/02 新證據觸發改排|explore.json → explore.changed 新證據觸發改排|
-|V93/03|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V93_03_adaptive|explore.json → explore.adaptive 依臨界樣本證據調整兩項|
-|V93/03|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_V93_03_adaptive|explore.json → explore.adaptive 依臨界樣本證據調整兩項|
-|V93/03|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 V93/03 依臨界樣本證據調整兩項|explore.json → explore.adaptive 依臨界樣本證據調整兩項|
-|V93/04|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V93_04_freedom|explore.json → explore.freedom 自由抽中一組|
-|V93/04|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_V93_04_freedom|explore.json → explore.freedom 自由抽中一組|
-|V93/04|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 V93/04 自由抽中一組|explore.json → explore.freedom 自由抽中一組|
-|V93/05|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V93_05_counts|explore.json → explore.counts 完成六組剩九組|
-|V93/05|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_V93_05_counts|explore.json → explore.counts 完成六組剩九組|
-|V93/05|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 V93/05 完成六組剩九組|explore.json → explore.counts 完成六組剩九組|
-|V93/06|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V93_06_branch|explore.json → explore.branch 意外可開支|
-|V93/06|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_V93_06_branch|explore.json → explore.branch 意外可開支|
-|V93/06|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 V93/06 意外可開支|explore.json → explore.branch 意外可開支|
-|V93/07|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V93_07_retained|explore.json → explore.retained 原排序仍可核對|
-|V93/07|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_V93_07_retained|explore.json → explore.retained 原排序仍可核對|
-|V93/07|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 V93/07 原排序仍可核對|explore.json → explore.retained 原排序仍可核對|
-|V95/01|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V95_01_percent|explore.json → explore.percent 四個正機率合計百分百|
-|V95/01|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_V95_01_percent|explore.json → explore.percent 四個正機率合計百分百|
-|V95/01|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 V95/01 四個正機率合計百分百|explore.json → explore.percent 四個正機率合計百分百|
-|V95/02|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V95_02_uniform|explore.json → explore.uniform 同一輪各百分之二十五|
-|V95/02|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_V95_02_uniform|explore.json → explore.uniform 同一輪各百分之二十五|
-|V95/02|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 V95/02 同一輪各百分之二十五|explore.json → explore.uniform 同一輪各百分之二十五|
-|V95/03|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V95_03_pool|explore.json → explore.pool 切換後名單一致|
-|V95/03|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_V95_03_pool|explore.json → explore.pool 切換後名單一致|
-|V95/03|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 V95/03 切換後名單一致|explore.json → explore.pool 切換後名單一致|
-|V95/04|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V95_04_draws|explore.json → explore.draws 固定種子重現四抽|
-|V95/04|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_V95_04_draws|explore.json → explore.draws 固定種子重現四抽|
-|V95/04|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 V95/04 固定種子重現四抽|explore.json → explore.draws 固定種子重現四抽|
-|V95/05|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V95_05_override|explore.json → explore.override 保留原抽中改選與執行|
-|V95/05|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_V95_05_override|explore.json → explore.override 保留原抽中改選與執行|
-|V95/05|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 V95/05 保留原抽中改選與執行|explore.json → explore.override 保留原抽中改選與執行|
-|V97/01|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V97_01_repeat|atlas.json → atlas.repeat 二十次合併為一次|
-|V97/01|A、X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_V97_01_repeat|atlas.json → atlas.repeat 二十次合併為一次|
-|V97/01|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 V97/01 二十次合併為一次|atlas.json → atlas.repeat 二十次合併為一次|
-|V97/02|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V97_02_overlap|atlas.json → atlas.overlap 平台重疊一半|
-|V97/02|A、X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_V97_02_overlap|atlas.json → atlas.overlap 平台重疊一半|
-|V97/02|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 V97/02 平台重疊一半|atlas.json → atlas.overlap 平台重疊一半|
-|V97/03|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V97_03_threshold_round|atlas.json → atlas.threshold_round 第八批達門檻|
-|V97/03|A、X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_V97_03_threshold_round|atlas.json → atlas.threshold_round 第八批達門檻|
-|V97/03|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 V97/03 第八批達門檻|atlas.json → atlas.threshold_round 第八批達門檻|
-|V97/04|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V97_04_raw|atlas.json → atlas.raw 追到第十條|
-|V97/04|A、X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_V97_04_raw|atlas.json → atlas.raw 追到第十條|
-|V97/04|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 V97/04 追到第十條|atlas.json → atlas.raw 追到第十條|
-|V97/05|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V97_05_disputed|atlas.json → atlas.disputed 保留平台分歧|
-|V97/05|A、X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_V97_05_disputed|atlas.json → atlas.disputed 保留平台分歧|
-|V97/05|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 V97/05 保留平台分歧|atlas.json → atlas.disputed 保留平台分歧|
-|V97/06|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V97_06_previous|atlas.json → atlas.previous 修訂後保留原判斷|
-|V97/06|A、X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_V97_06_previous|atlas.json → atlas.previous 修訂後保留原判斷|
-|V97/06|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 V97/06 修訂後保留原判斷|atlas.json → atlas.previous 修訂後保留原判斷|
-|V98/01|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V98_01_entries|atlas.json → atlas.entries 兩入口同一對格子|
-|V98/01|A、X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_V98_01_entries|atlas.json → atlas.entries 兩入口同一對格子|
-|V98/01|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 V98/01 兩入口同一對格子|atlas.json → atlas.entries 兩入口同一對格子|
-|V98/02|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V98_02_takeover|atlas.json → atlas.takeover 研究者可接管同一工作|
-|V98/02|A、X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_V98_02_takeover|atlas.json → atlas.takeover 研究者可接管同一工作|
-|V98/02|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 V98/02 研究者可接管同一工作|atlas.json → atlas.takeover 研究者可接管同一工作|
-|V98/03|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V98_03_saved|atlas.json → atlas.saved 重開收藏後座標與篩選|
-|V98/03|A、X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_V98_03_saved|atlas.json → atlas.saved 重開收藏後座標與篩選|
-|V98/03|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 V98/03 重開收藏後座標與篩選|atlas.json → atlas.saved 重開收藏後座標與篩選|
-|V99|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V99_included|atlas.json → atlas.included 新增兩項只有一項符合|
-|V99|A、X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_V99_included|atlas.json → atlas.included 新增兩項只有一項符合|
-|V99|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 V99 新增兩項只有一項符合|atlas.json → atlas.included 新增兩項只有一項符合|
-|V100/01|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V100_01_monthly|explore.json → explore.monthly 既有紀錄按月|
-|V100/01|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_V100_01_monthly|explore.json → explore.monthly 既有紀錄按月|
-|V100/01|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 V100/01 既有紀錄按月|explore.json → explore.monthly 既有紀錄按月|
-|V100/02|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V100_02_days|explore.json → explore.days 發版日起兩日|
-|V100/02|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_V100_02_days|explore.json → explore.days 發版日起兩日|
-|V100/02|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 V100/02 發版日起兩日|explore.json → explore.days 發版日起兩日|
-|V100/03|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V100_03_challenge|explore.json → explore.challenge 日窗附反證|
-|V100/03|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_V100_03_challenge|explore.json → explore.challenge 日窗附反證|
-|V100/03|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 V100/03 日窗附反證|explore.json → explore.challenge 日窗附反證|
-|V100/04|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V100_04_authorized|explore.json → explore.authorized 只有獲准才開支|
-|V100/04|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_V100_04_authorized|explore.json → explore.authorized 只有獲准才開支|
-|V100/04|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 V100/04 只有獲准才開支|explore.json → explore.authorized 只有獲准才開支|
-|V100/05|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V100_05_back|explore.json → explore.back 連回評論及版本日期|
-|V100/05|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_V100_05_back|explore.json → explore.back 連回評論及版本日期|
-|V100/05|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 V100/05 連回評論及版本日期|explore.json → explore.back 連回評論及版本日期|
-|V100/06|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V100_06_modified|explore.json → explore.modified 改窗並保留候選|
-|V100/06|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_V100_06_modified|explore.json → explore.modified 改窗並保留候選|
-|V100/06|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 V100/06 改窗並保留候選|explore.json → explore.modified 改窗並保留候選|
-|V100/07|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V100_07_draft|explore.json → explore.draft 採納只建草稿|
-|V100/07|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_V100_07_draft|explore.json → explore.draft 採納只建草稿|
-|V100/07|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 V100/07 採納只建草稿|explore.json → explore.draft 採納只建草稿|
-|V101/01|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V101_01_layers|atlas.json → atlas.layers 五層各自狀態|
-|V101/01|A|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_V101_01_layers|atlas.json → atlas.layers 五層各自狀態|
-|V101/01|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 V101/01 五層各自狀態|atlas.json → atlas.layers 五層各自狀態|
-|V101/02|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V101_02_isolated|atlas.json → atlas.isolated 收藏設定相互獨立|
-|V101/02|A|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_V101_02_isolated|atlas.json → atlas.isolated 收藏設定相互獨立|
-|V101/02|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 V101/02 收藏設定相互獨立|atlas.json → atlas.isolated 收藏設定相互獨立|
-|V101/03|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V101_03_hidden|atlas.json → atlas.hidden 受保護組合不洩露|
-|V101/03|A|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_V101_03_hidden|atlas.json → atlas.hidden 受保護組合不洩露|
-|V101/03|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 V101/03 受保護組合不洩露|atlas.json → atlas.hidden 受保護組合不洩露|
-|V102/01|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V102_01_changes|atlas.json → atlas.changes 跨午夜三類進展|
-|V102/01|A|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_V102_01_changes|atlas.json → atlas.changes 跨午夜三類進展|
-|V102/01|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 V102/01 跨午夜三類進展|atlas.json → atlas.changes 跨午夜三類進展|
-|V102/02|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V102_02_at_one|atlas.json → atlas.at_one 一時未見四時新增資料|
-|V102/02|A|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_V102_02_at_one|atlas.json → atlas.at_one 一時未見四時新增資料|
-|V102/02|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 V102/02 一時未見四時新增資料|atlas.json → atlas.at_one 一時未見四時新增資料|
-|V102/03|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V102_03_changes|atlas.json → atlas.changes 解決及重開均保留|
-|V102/03|A|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_V102_03_changes|atlas.json → atlas.changes 解決及重開均保留|
-|V102/03|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 V102/03 解決及重開均保留|atlas.json → atlas.changes 解決及重開均保留|
-|V102/04|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V102_04_resume|atlas.json → atlas.resume 恢復格子時間與圖層|
-|V102/04|A|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_V102_04_resume|atlas.json → atlas.resume 恢復格子時間與圖層|
-|V102/04|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 V102/04 恢復格子時間與圖層|atlas.json → atlas.resume 恢復格子時間與圖層|
-|V103/01|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V103_01_same_change|retro.json → retro.same_change 改選一致|
-|V103/01|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V103_01_same_change|retro.json → retro.same_change 改選一致|
-|V103/01|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V103/01 改選一致|retro.json → retro.same_change 改選一致|
-|V103/02|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V103_02_then|retro.json → retro.then 分四時及五時放行|
-|V103/02|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V103_02_then|retro.json → retro.then 分四時及五時放行|
-|V103/02|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V103/02 分四時及五時放行|retro.json → retro.then 分四時及五時放行|
-|V103/03|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V103_03_now|retro.json → retro.now 八時可見全部當期來源|
-|V103/03|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V103_03_now|retro.json → retro.now 八時可見全部當期來源|
-|V103/03|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V103/03 八時可見全部當期來源|retro.json → retro.now 八時可見全部當期來源|
-|V103/04|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V103_04_saved|retro.json → retro.saved 每批前封存判斷|
-|V103/04|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V103_04_saved|retro.json → retro.saved 每批前封存判斷|
-|V103/04|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V103/04 每批前封存判斷|retro.json → retro.saved 每批前封存判斷|
-|V104/01|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V104_01_counts|retro.json → retro.counts 九與十|
-|V104/01|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V104_01_counts|retro.json → retro.counts 九與十|
-|V104/01|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V104/01 九與十|retro.json → retro.counts 九與十|
-|V104/02|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V104_02_trace|retro.json → retro.trace 入樣追到方法與結果|
-|V104/02|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V104_02_trace|retro.json → retro.trace 入樣追到方法與結果|
-|V104/02|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V104/02 入樣追到方法與結果|retro.json → retro.trace 入樣追到方法與結果|
-|V104/03|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V104_03_endings|retro.json → retro.endings 同結論與改稿分開|
-|V104/03|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V104_03_endings|retro.json → retro.endings 同結論與改稿分開|
-|V104/03|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V104/03 同結論與改稿分開|retro.json → retro.endings 同結論與改稿分開|
-|V104/04|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V104_04_gaps|retro.json → retro.gaps 原線缺段可辨|
-|V104/04|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V104_04_gaps|retro.json → retro.gaps 原線缺段可辨|
-|V104/04|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V104/04 原線缺段可辨|retro.json → retro.gaps 原線缺段可辨|
-|V104/05|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V104_05_revision|retro.json → retro.revision 介入保留舊支|
-|V104/05|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V104_05_revision|retro.json → retro.revision 介入保留舊支|
-|V104/05|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V104/05 介入保留舊支|retro.json → retro.revision 介入保留舊支|
-|V105/01|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V105_01_then|retro.json → retro.then 原補採按時放行|
-|V105/01|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V105_01_then|retro.json → retro.then 原補採按時放行|
-|V105/01|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V105/01 原補採按時放行|retro.json → retro.then 原補採按時放行|
-|V105/02|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V105_02_now|retro.json → retro.now 當期支線可閱|
-|V105/02|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V105_02_now|retro.json → retro.now 當期支線可閱|
-|V105/02|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V105/02 當期支線可閱|retro.json → retro.now 當期支線可閱|
-|V105/03|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V105_03_natural|retro.json → retro.natural 無需求無資料|
-|V105/03|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V105_03_natural|retro.json → retro.natural 無需求無資料|
-|V105/03|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V105/03 無需求無資料|retro.json → retro.natural 無需求無資料|
-|V105/04|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V105_04_natural|retro.json → retro.natural 獨立提需求才接收|
-|V105/04|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V105_04_natural|retro.json → retro.natural 獨立提需求才接收|
-|V105/04|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V105/04 獨立提需求才接收|retro.json → retro.natural 獨立提需求才接收|
-|V105/05|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V105_05_expensive|retro.json → retro.expensive 預算夠仍等確認|
-|V105/05|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V105_05_expensive|retro.json → retro.expensive 預算夠仍等確認|
-|V105/05|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V105/05 預算夠仍等確認|retro.json → retro.expensive 預算夠仍等確認|
-|V105/06|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V105_06_takeover|retro.json → retro.takeover 接管後標暴露|
-|V105/06|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V105_06_takeover|retro.json → retro.takeover 接管後標暴露|
-|V105/06|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V105/06 接管後標暴露|retro.json → retro.takeover 接管後標暴露|
-|V106/01|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V106_01_evidence|retro.json → retro.evidence 同十條不同證據|
-|V106/01|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V106_01_evidence|retro.json → retro.evidence 同十條不同證據|
-|V106/01|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V106/01 同十條不同證據|retro.json → retro.evidence 同十條不同證據|
-|V106/02|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V106_02_method|retro.json → retro.method 方法段依據有別|
-|V106/02|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V106_02_method|retro.json → retro.method 方法段依據有別|
-|V106/02|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V106/02 方法段依據有別|retro.json → retro.method 方法段依據有別|
-|V106/03|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V106_03_model|retro.json → retro.model 固定資料拆出模型差|
-|V106/03|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V106_03_model|retro.json → retro.model 固定資料拆出模型差|
-|V106/03|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V106/03 固定資料拆出模型差|retro.json → retro.model 固定資料拆出模型差|
-|V106/04|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V106_04_findings|retro.json → retro.findings 三類發現分列|
-|V106/04|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V106_04_findings|retro.json → retro.findings 三類發現分列|
-|V106/04|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V106/04 三類發現分列|retro.json → retro.findings 三類發現分列|
-|V106/05|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V106_05_original|retro.json → retro.original 原決定保留|
-|V106/05|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V106_05_original|retro.json → retro.original 原決定保留|
-|V106/05|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V106/05 原決定保留|retro.json → retro.original 原決定保留|
-|V107/01|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V107_01_modes|retro.json → retro.modes 兩支單跑及並跑|
-|V107/01|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V107_01_modes|retro.json → retro.modes 兩支單跑及並跑|
-|V107/01|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V107/01 兩支單跑及並跑|retro.json → retro.modes 兩支單跑及並跑|
-|V107/02|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V107_02_initial|retro.json → retro.initial 起點甲與丙預印本|
-|V107/02|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V107_02_initial|retro.json → retro.initial 起點甲與丙預印本|
-|V107/02|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V107/02 起點甲與丙預印本|retro.json → retro.initial 起點甲與丙預印本|
-|V107/03|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V107_03_prediction_first|retro.json → retro.prediction_first 先封存再讀文獻|
-|V107/03|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V107_03_prediction_first|retro.json → retro.prediction_first 先封存再讀文獻|
-|V107/03|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V107/03 先封存再讀文獻|retro.json → retro.prediction_first 先封存再讀文獻|
-|V107/04|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V107_04_grouped|retro.json → retro.grouped 丙兩版同研究|
-|V107/04|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V107_04_grouped|retro.json → retro.grouped 丙兩版同研究|
-|V107/04|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V107/04 丙兩版同研究|retro.json → retro.grouped 丙兩版同研究|
-|V107/05|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V107_05_read_later|retro.json → retro.read_later 歷史支線禁止提前讀|
-|V107/05|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V107_05_read_later|retro.json → retro.read_later 歷史支線禁止提前讀|
-|V107/05|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V107/05 歷史支線禁止提前讀|retro.json → retro.read_later 歷史支線禁止提前讀|
-|V108/01|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V108_01_verdicts|retro.json → retro.verdicts 支持不延伸到機制|
-|V108/01|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V108_01_verdicts|retro.json → retro.verdicts 支持不延伸到機制|
-|V108/01|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V108/01 支持不延伸到機制|retro.json → retro.verdicts 支持不延伸到機制|
-|V108/02|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V108_02_verdicts|retro.json → retro.verdicts 另一預測被反駁|
-|V108/02|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V108_02_verdicts|retro.json → retro.verdicts 另一預測被反駁|
-|V108/02|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V108/02 另一預測被反駁|retro.json → retro.verdicts 另一預測被反駁|
-|V108/03|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V108_03_unknown|retro.json → retro.unknown 日期不明待核|
-|V108/03|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V108_03_unknown|retro.json → retro.unknown 日期不明待核|
-|V108/03|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V108/03 日期不明待核|retro.json → retro.unknown 日期不明待核|
-|V108/04|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V108_04_isolation|retro.json → retro.isolation 助手重建揭示限制|
-|V108/04|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V108_04_isolation|retro.json → retro.isolation 助手重建揭示限制|
-|V108/04|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V108/04 助手重建揭示限制|retro.json → retro.isolation 助手重建揭示限制|
-|V108/05|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V108_05_branch|retro.json → retro.branch 沿未解項開支|
-|V108/05|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V108_05_branch|retro.json → retro.branch 沿未解項開支|
-|V108/05|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V108/05 沿未解項開支|retro.json → retro.branch 沿未解項開支|
-|V108/06|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V108_06_remaining|retro.json → retro.remaining 保留被反駁預測|
-|V108/06|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V108_06_remaining|retro.json → retro.remaining 保留被反駁預測|
-|V108/06|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V108/06 保留被反駁預測|retro.json → retro.remaining 保留被反駁預測|
-|V110/01|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V110_01_distinguish|paper.json → paper.distinguish 同變不能分辨|
-|V110/01|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V110_01_distinguish|paper.json → paper.distinguish 同變不能分辨|
-|V110/01|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V110/01 同變不能分辨|paper.json → paper.distinguish 同變不能分辨|
-|V110/02|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V110_02_retained|paper.json → paper.retained 三種機制保留|
-|V110/02|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V110_02_retained|paper.json → paper.retained 三種機制保留|
-|V110/02|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V110/02 三種機制保留|paper.json → paper.retained 三種機制保留|
-|V110/03|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V110_03_destinations|paper.json → paper.destinations 延伸與獨立列兩種|
-|V110/03|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V110_03_destinations|paper.json → paper.destinations 延伸與獨立列兩種|
-|V110/03|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V110/03 延伸與獨立列兩種|paper.json → paper.destinations 延伸與獨立列兩種|
-|V110/04|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V110_04_waiting|paper.json → paper.waiting 高成本等授權|
-|V110/04|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V110_04_waiting|paper.json → paper.waiting 高成本等授權|
-|V110/04|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V110/04 高成本等授權|paper.json → paper.waiting 高成本等授權|
-|V110/05|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V110_05_defer|paper.json → paper.defer 可暫緩保留下次檢驗|
-|V110/05|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V110_05_defer|paper.json → paper.defer 可暫緩保留下次檢驗|
-|V110/05|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V110/05 可暫緩保留下次檢驗|paper.json → paper.defer 可暫緩保留下次檢驗|
-|V111/01|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V111_01_reviews|paper.json → paper.reviews 六份初評|
-|V111/01|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V111_01_reviews|paper.json → paper.reviews 六份初評|
-|V111/01|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V111/01 六份初評|paper.json → paper.reviews 六份初評|
-|V111/02|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V111_02_sealed|paper.json → paper.sealed 初評隔離|
-|V111/02|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V111_02_sealed|paper.json → paper.sealed 初評隔離|
-|V111/02|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V111/02 初評隔離|paper.json → paper.sealed 初評隔離|
-|V111/03|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V111_03_reply|paper.json → paper.reply 回應追到原證據|
-|V111/03|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V111_03_reply|paper.json → paper.reply 回應追到原證據|
-|V111/03|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V111/03 回應追到原證據|paper.json → paper.reply 回應追到原證據|
-|V111/04|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V111_04_absent|paper.json → paper.absent 缺席一份|
-|V111/04|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V111_04_absent|paper.json → paper.absent 缺席一份|
-|V111/04|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V111/04 缺席一份|paper.json → paper.absent 缺席一份|
-|V111/05|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V111_05_unsupported|paper.json → paper.unsupported 移走核查後總時間失據|
-|V111/05|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V111_05_unsupported|paper.json → paper.unsupported 移走核查後總時間失據|
-|V111/05|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V111/05 移走核查後總時間失據|paper.json → paper.unsupported 移走核查後總時間失據|
-|V111/06|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V111_06_changed|paper.json → paper.changed 新目標改變建議|
-|V111/06|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V111_06_changed|paper.json → paper.changed 新目標改變建議|
-|V111/06|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V111/06 新目標改變建議|paper.json → paper.changed 新目標改變建議|
-|V111/07|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V111_07_old|paper.json → paper.old 原架構仍可查|
-|V111/07|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V111_07_old|paper.json → paper.old 原架構仍可查|
-|V111/07|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V111/07 原架構仍可查|paper.json → paper.old 原架構仍可查|
-|V112|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V112_stale|paper.json → paper.stale 移動核查後評語失效|
-|V112|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V112_stale|paper.json → paper.stale 移動核查後評語失效|
-|V112|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V112 移動核查後評語失效|paper.json → paper.stale 移動核查後評語失效|
-|V219/01|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V219_01_other_label|share.json → share.other_label 改標只影響本研究|
-|V219/01|S、R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_V219_01_other_label|share.json → share.other_label 改標只影響本研究|
-|V219/01|D、G|e2e|desktop/e2e/p14-share.spec.ts|P14 V219/01 改標只影響本研究|share.json → share.other_label 改標只影響本研究|
-|V219/02|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V219_02_after|share.json → share.after 撤權後只保留標題|
-|V219/02|S、R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_V219_02_after|share.json → share.after 撤權後只保留標題|
-|V219/02|D、G|e2e|desktop/e2e/p14-share.spec.ts|P14 V219/02 撤權後只保留標題|share.json → share.after 撤權後只保留標題|
-|V219/03|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V219_03_figures|paper.json → paper.figures 同一圖兩處號碼|
-|V219/03|S、R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V219_03_figures|paper.json → paper.figures 同一圖兩處號碼|
-|V219/03|D、G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V219/03 同一圖兩處號碼|paper.json → paper.figures 同一圖兩處號碼|
-|V219/04|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V219_04_leak|paper.json → paper.leak 合稿綜合解釋不進單篇|
-|V219/04|S、R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V219_04_leak|paper.json → paper.leak 合稿綜合解釋不進單篇|
-|V219/04|D、G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V219/04 合稿綜合解釋不進單篇|paper.json → paper.leak 合稿綜合解釋不進單篇|
-|V219/05|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V219_05_reopen|paper.json → paper.reopen 按舊定義續接並對照|
-|V219/05|S、R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V219_05_reopen|paper.json → paper.reopen 按舊定義續接並對照|
-|V219/05|D、G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V219/05 按舊定義續接並對照|paper.json → paper.reopen 按舊定義續接並對照|
-|V219/06|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V219_06_placeholder|paper.json → paper.placeholder 待補標記仍可見|
-|V219/06|S、R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V219_06_placeholder|paper.json → paper.placeholder 待補標記仍可見|
-|V219/06|D、G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V219/06 待補標記仍可見|paper.json → paper.placeholder 待補標記仍可見|
-|V292|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V292_units|paper.json → paper.units 單位更正追到兩處|
-|V292|S、R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V292_units|paper.json → paper.units 單位更正追到兩處|
-|V292|D、G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V292 單位更正追到兩處|paper.json → paper.units 單位更正追到兩處|
-|V294|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_V294_reopen|paper.json → paper.reopen 半年後核對補回版本|
-|V294|S、R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_V294_reopen|paper.json → paper.reopen 半年後核對補回版本|
-|V294|D、G|e2e|desktop/e2e/p14-retro.spec.ts|P14 V294 半年後核對補回版本|paper.json → paper.reopen 半年後核對補回版本|
-|C01|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_C01_owner|share.json → share.owner 所屬研究分開|
-|C01|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_C01_owner|share.json → share.owner 所屬研究分開|
-|C01|D|e2e|desktop/e2e/p14-share.spec.ts|P14 C01 所屬研究分開|share.json → share.owner 所屬研究分開|
-|C02|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_C02_detail|share.json → share.detail 跨研究詳情只含授權欄|
-|C02|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_C02_detail|share.json → share.detail 跨研究詳情只含授權欄|
-|C03|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_C03_requests|share.json → share.requests 兩個研究同號分開|
-|C03|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_C03_requests|share.json → share.requests 兩個研究同號分開|
-|C04|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_C04_fields|share.json → share.fields 每欄全部有效授權|
-|C04|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_C04_fields|share.json → share.fields 每欄全部有效授權|
-|C04|D|e2e|desktop/e2e/p14-share.spec.ts|P14 C04 每欄全部有效授權|share.json → share.fields 每欄全部有效授權|
-|C05|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_C05_locks|share.json → share.locks 權限鎖最內層|
-|C05|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_C05_locks|share.json → share.locks 權限鎖最內層|
-|C06|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_C06_old_only|share.json → share.old_only 丙不得取得替代版|
-|C06|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_C06_old_only|share.json → share.old_only 丙不得取得替代版|
-|C06|D|e2e|desktop/e2e/p14-share.spec.ts|P14 C06 丙不得取得替代版|share.json → share.old_only 丙不得取得替代版|
-|C07|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_C07_summary|share.json → share.summary 己缺回執不能報未變|
-|C07|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_C07_summary|share.json → share.summary 己缺回執不能報未變|
-|C07|D|e2e|desktop/e2e/p14-share.spec.ts|P14 C07 己缺回執不能報未變|share.json → share.summary 己缺回執不能報未變|
-|C08|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_C08_cell|atlas.json → atlas.cell 不採多數|
-|C08|A|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_C08_cell|atlas.json → atlas.cell 不採多數|
-|C08|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 C08 不採多數|atlas.json → atlas.cell 不採多數|
-|C09|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_C09_start|retro.json → retro.start 逐來源截止|
-|C09|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_C09_start|retro.json → retro.start 逐來源截止|
-|C09|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 C09 逐來源截止|retro.json → retro.start 逐來源截止|
-|C10|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_C10_cost|explore.json → explore.cost 上限十拒絕第二個六|
-|C10|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_C10_cost|explore.json → explore.cost 上限十拒絕第二個六|
-|C10|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 C10 上限十拒絕第二個六|explore.json → explore.cost 上限十拒絕第二個六|
-|C11|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_C11_dropped|explore.json → explore.dropped 排除放棄項|
-|C11|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_C11_dropped|explore.json → explore.dropped 排除放棄項|
-|C11|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 C11 排除放棄項|explore.json → explore.dropped 排除放棄項|
-|C12|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_C12_first|retro.json → retro.first 技術資料差異也計|
-|C12|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_C12_first|retro.json → retro.first 技術資料差異也計|
-|C12|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 C12 技術資料差異也計|retro.json → retro.first 技術資料差異也計|
-|C13|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_C13_attention|explore.json → explore.attention 席位缺席無法核實|
-|C13|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_C13_attention|explore.json → explore.attention 席位缺席無法核實|
-|C13|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 C13 席位缺席無法核實|explore.json → explore.attention 席位缺席無法核實|
-|C14|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_C14_saved|retro.json → retro.saved 每批封存綁定|
-|C14|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_C14_saved|retro.json → retro.saved 每批封存綁定|
-|C14|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 C14 每批封存綁定|retro.json → retro.saved 每批封存綁定|
-|C15|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_C15_matched|retro.json → retro.matched 插入不錯配第二步|
-|C15|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_C15_matched|retro.json → retro.matched 插入不錯配第二步|
-|C15|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 C15 插入不錯配第二步|retro.json → retro.matched 插入不錯配第二步|
-|C16|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_C16_split_opinions|paper.json → paper.split_opinions 三席逐篇初評|
-|C16|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_C16_split_opinions|paper.json → paper.split_opinions 三席逐篇初評|
-|C16|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 C16 三席逐篇初評|paper.json → paper.split_opinions 三席逐篇初評|
-|D/same-request-id-dispatch-void-recover|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_same_request_id_dispatch_void_recover_requests|share.json → share.requests 同請求號隔離及恢復|
-|D/same-request-id-dispatch-void-recover|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_same_request_id_dispatch_void_recover_requests|share.json → share.requests 同請求號隔離及恢復|
-|D/refusal-and-sweep-interrupted-owner|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_refusal_and_sweep_interrupted_owner_owner|share.json → share.owner 中斷歸屬可重建|
-|D/refusal-and-sweep-interrupted-owner|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_refusal_and_sweep_interrupted_owner_owner|share.json → share.owner 中斷歸屬可重建|
-|D/only-similar|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_only_similar_similar|share.json → share.similar 相似可見全文不可見|
-|D/only-similar|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_only_similar_similar|share.json → share.similar 相似可見全文不可見|
-|D/only-similar|D|e2e|desktop/e2e/p14-share.spec.ts|P14 D/only-similar 相似可見全文不可見|share.json → share.similar 相似可見全文不可見|
-|D/ding-extra-event|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_ding_extra_event_private_equal|share.json → share.private_equal 增添丁的事件不改研究視圖|
-|D/ding-extra-event|C|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_ding_extra_event_private_equal|share.json → share.private_equal 增添丁的事件不改研究視圖|
-|D/ding-extra-event|D|e2e|desktop/e2e/p14-share.spec.ts|P14 D/ding-extra-event 增添丁的事件不改研究視圖|share.json → share.private_equal 增添丁的事件不改研究視圖|
-|D/share-revoked-after-approval|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_share_revoked_after_approval_effects|share.json → share.effects 提交與撤回順序|
-|D/share-revoked-after-approval|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_share_revoked_after_approval_effects|share.json → share.effects 提交與撤回順序|
-|D/share-revoked-after-approval|D|e2e|desktop/e2e/p14-share.spec.ts|P14 D/share-revoked-after-approval 提交與撤回順序|share.json → share.effects 提交與撤回順序|
-|D/rule-on-two-datasets-and-two-forks|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_rule_on_two_datasets_and_two_forks_targets|share.json → share.targets 四個不同處置對象|
-|D/rule-on-two-datasets-and-two-forks|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_rule_on_two_datasets_and_two_forks_targets|share.json → share.targets 四個不同處置對象|
-|D/rule-on-two-datasets-and-two-forks|D|e2e|desktop/e2e/p14-share.spec.ts|P14 D/rule-on-two-datasets-and-two-forks 四個不同處置對象|share.json → share.targets 四個不同處置對象|
-|D/six-borrow-kinds#1|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_six_borrow_kinds_1_copy_definition|share.json → share.borrow.definition.copy definition 來源不變與本地種類|
-|D/six-borrow-kinds#1|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_six_borrow_kinds_1_copy_definition|share.json → share.borrow.definition.copy definition 來源不變與本地種類|
-|D/six-borrow-kinds#1|D|e2e|desktop/e2e/p14-share.spec.ts|P14 D/six-borrow-kinds|share.json → share.borrow.definition.copy definition 來源不變與本地種類|
-|D/six-borrow-kinds#2|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_six_borrow_kinds_2_edit_definition|share.json → share.borrow.definition.edit definition 允許操作與核對|
-|D/six-borrow-kinds#2|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_six_borrow_kinds_2_edit_definition|share.json → share.borrow.definition.edit definition 允許操作與核對|
-|D/six-borrow-kinds#2|D|e2e|desktop/e2e/p14-share.spec.ts|P14 D/six-borrow-kinds|share.json → share.borrow.definition.edit definition 允許操作與核對|
-|D/six-borrow-kinds#3|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_six_borrow_kinds_3_stop_definition|share.json → share.borrow.definition.stop definition 撤權停用與歷史|
-|D/six-borrow-kinds#3|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_six_borrow_kinds_3_stop_definition|share.json → share.borrow.definition.stop definition 撤權停用與歷史|
-|D/six-borrow-kinds#3|D|e2e|desktop/e2e/p14-share.spec.ts|P14 D/six-borrow-kinds|share.json → share.borrow.definition.stop definition 撤權停用與歷史|
-|D/six-borrow-kinds#4|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_six_borrow_kinds_4_copy_ruleset|share.json → share.borrow.ruleset.copy ruleset 來源不變與本地種類|
-|D/six-borrow-kinds#4|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_six_borrow_kinds_4_copy_ruleset|share.json → share.borrow.ruleset.copy ruleset 來源不變與本地種類|
-|D/six-borrow-kinds#4|D|e2e|desktop/e2e/p14-share.spec.ts|P14 D/six-borrow-kinds|share.json → share.borrow.ruleset.copy ruleset 來源不變與本地種類|
-|D/six-borrow-kinds#5|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_six_borrow_kinds_5_edit_ruleset|share.json → share.borrow.ruleset.edit ruleset 允許操作與核對|
-|D/six-borrow-kinds#5|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_six_borrow_kinds_5_edit_ruleset|share.json → share.borrow.ruleset.edit ruleset 允許操作與核對|
-|D/six-borrow-kinds#5|D|e2e|desktop/e2e/p14-share.spec.ts|P14 D/six-borrow-kinds|share.json → share.borrow.ruleset.edit ruleset 允許操作與核對|
-|D/six-borrow-kinds#6|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_six_borrow_kinds_6_stop_ruleset|share.json → share.borrow.ruleset.stop ruleset 撤權停用與歷史|
-|D/six-borrow-kinds#6|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_six_borrow_kinds_6_stop_ruleset|share.json → share.borrow.ruleset.stop ruleset 撤權停用與歷史|
-|D/six-borrow-kinds#6|D|e2e|desktop/e2e/p14-share.spec.ts|P14 D/six-borrow-kinds|share.json → share.borrow.ruleset.stop ruleset 撤權停用與歷史|
-|D/six-borrow-kinds#7|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_six_borrow_kinds_7_copy_measure|share.json → share.borrow.measure.copy measure 來源不變與本地種類|
-|D/six-borrow-kinds#7|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_six_borrow_kinds_7_copy_measure|share.json → share.borrow.measure.copy measure 來源不變與本地種類|
-|D/six-borrow-kinds#7|D|e2e|desktop/e2e/p14-share.spec.ts|P14 D/six-borrow-kinds|share.json → share.borrow.measure.copy measure 來源不變與本地種類|
-|D/six-borrow-kinds#8|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_six_borrow_kinds_8_edit_measure|share.json → share.borrow.measure.edit measure 允許操作與核對|
-|D/six-borrow-kinds#8|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_six_borrow_kinds_8_edit_measure|share.json → share.borrow.measure.edit measure 允許操作與核對|
-|D/six-borrow-kinds#8|D|e2e|desktop/e2e/p14-share.spec.ts|P14 D/six-borrow-kinds|share.json → share.borrow.measure.edit measure 允許操作與核對|
-|D/six-borrow-kinds#9|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_six_borrow_kinds_9_stop_measure|share.json → share.borrow.measure.stop measure 撤權停用與歷史|
-|D/six-borrow-kinds#9|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_six_borrow_kinds_9_stop_measure|share.json → share.borrow.measure.stop measure 撤權停用與歷史|
-|D/six-borrow-kinds#9|D|e2e|desktop/e2e/p14-share.spec.ts|P14 D/six-borrow-kinds|share.json → share.borrow.measure.stop measure 撤權停用與歷史|
-|D/six-borrow-kinds#10|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_six_borrow_kinds_10_copy_judgment_event|share.json → share.borrow.judgment_event.copy judgment_event 來源不變與本地種類|
-|D/six-borrow-kinds#10|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_six_borrow_kinds_10_copy_judgment_event|share.json → share.borrow.judgment_event.copy judgment_event 來源不變與本地種類|
-|D/six-borrow-kinds#10|D|e2e|desktop/e2e/p14-share.spec.ts|P14 D/six-borrow-kinds|share.json → share.borrow.judgment_event.copy judgment_event 來源不變與本地種類|
-|D/six-borrow-kinds#11|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_six_borrow_kinds_11_edit_judgment_event|share.json → share.borrow.judgment_event.edit judgment_event 允許操作與核對|
-|D/six-borrow-kinds#11|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_six_borrow_kinds_11_edit_judgment_event|share.json → share.borrow.judgment_event.edit judgment_event 允許操作與核對|
-|D/six-borrow-kinds#11|D|e2e|desktop/e2e/p14-share.spec.ts|P14 D/six-borrow-kinds|share.json → share.borrow.judgment_event.edit judgment_event 允許操作與核對|
-|D/six-borrow-kinds#12|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_six_borrow_kinds_12_stop_judgment_event|share.json → share.borrow.judgment_event.stop judgment_event 撤權停用與歷史|
-|D/six-borrow-kinds#12|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_six_borrow_kinds_12_stop_judgment_event|share.json → share.borrow.judgment_event.stop judgment_event 撤權停用與歷史|
-|D/six-borrow-kinds#12|D|e2e|desktop/e2e/p14-share.spec.ts|P14 D/six-borrow-kinds|share.json → share.borrow.judgment_event.stop judgment_event 撤權停用與歷史|
-|D/six-borrow-kinds#13|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_six_borrow_kinds_13_copy_script|share.json → share.borrow.script.copy script 來源不變與本地種類|
-|D/six-borrow-kinds#13|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_six_borrow_kinds_13_copy_script|share.json → share.borrow.script.copy script 來源不變與本地種類|
-|D/six-borrow-kinds#13|D|e2e|desktop/e2e/p14-share.spec.ts|P14 D/six-borrow-kinds|share.json → share.borrow.script.copy script 來源不變與本地種類|
-|D/six-borrow-kinds#14|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_six_borrow_kinds_14_edit_script|share.json → share.borrow.script.edit script 允許操作與核對|
-|D/six-borrow-kinds#14|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_six_borrow_kinds_14_edit_script|share.json → share.borrow.script.edit script 允許操作與核對|
-|D/six-borrow-kinds#14|D|e2e|desktop/e2e/p14-share.spec.ts|P14 D/six-borrow-kinds|share.json → share.borrow.script.edit script 允許操作與核對|
-|D/six-borrow-kinds#15|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_six_borrow_kinds_15_stop_script|share.json → share.borrow.script.stop script 撤權停用與歷史|
-|D/six-borrow-kinds#15|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_six_borrow_kinds_15_stop_script|share.json → share.borrow.script.stop script 撤權停用與歷史|
-|D/six-borrow-kinds#15|D|e2e|desktop/e2e/p14-share.spec.ts|P14 D/six-borrow-kinds|share.json → share.borrow.script.stop script 撤權停用與歷史|
-|D/six-borrow-kinds#16|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_six_borrow_kinds_16_copy_claim|share.json → share.borrow.claim.copy claim 來源不變與本地種類|
-|D/six-borrow-kinds#16|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_six_borrow_kinds_16_copy_claim|share.json → share.borrow.claim.copy claim 來源不變與本地種類|
-|D/six-borrow-kinds#16|D|e2e|desktop/e2e/p14-share.spec.ts|P14 D/six-borrow-kinds|share.json → share.borrow.claim.copy claim 來源不變與本地種類|
-|D/six-borrow-kinds#17|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_six_borrow_kinds_17_edit_claim|share.json → share.borrow.claim.edit claim 允許操作與核對|
-|D/six-borrow-kinds#17|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_six_borrow_kinds_17_edit_claim|share.json → share.borrow.claim.edit claim 允許操作與核對|
-|D/six-borrow-kinds#17|D|e2e|desktop/e2e/p14-share.spec.ts|P14 D/six-borrow-kinds|share.json → share.borrow.claim.edit claim 允許操作與核對|
-|D/six-borrow-kinds#18|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_six_borrow_kinds_18_stop_claim|share.json → share.borrow.claim.stop claim 撤權停用與歷史|
-|D/six-borrow-kinds#18|S|core|github.com/Institute-of-Agent-Life/Ariadne/internal/share|TestP14_D_six_borrow_kinds_18_stop_claim|share.json → share.borrow.claim.stop claim 撤權停用與歷史|
-|D/six-borrow-kinds#18|D|e2e|desktop/e2e/p14-share.spec.ts|P14 D/six-borrow-kinds|share.json → share.borrow.claim.stop claim 撤權停用與歷史|
-|D/supported-plus-insufficient|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_supported_plus_insufficient_partial|atlas.json → atlas.partial 部分完成不進覆蓋分子|
-|D/supported-plus-insufficient|A|core|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas|TestP14_D_supported_plus_insufficient_partial|atlas.json → atlas.partial 部分完成不進覆蓋分子|
-|D/supported-plus-insufficient|D|e2e|desktop/e2e/p14-atlas.spec.ts|P14 D/supported-plus-insufficient 部分完成不進覆蓋分子|atlas.json → atlas.partial 部分完成不進覆蓋分子|
-|D/late-arrived-at|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_late_arrived_at_at_one|retro.json → retro.at_one 到達晚於截點不可閱|
-|D/late-arrived-at|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_D_late_arrived_at_at_one|retro.json → retro.at_one 到達晚於截點不可閱|
-|D/late-arrived-at|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 D/late-arrived-at 到達晚於截點不可閱|retro.json → retro.at_one 到達晚於截點不可閱|
-|D/one-slot-two-grants|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_one_slot_two_grants_registrations|explore.json → explore.registrations 兩授權只登記一次|
-|D/one-slot-two-grants|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_D_one_slot_two_grants_registrations|explore.json → explore.registrations 兩授權只登記一次|
-|D/one-slot-two-grants|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 D/one-slot-two-grants 兩授權只登記一次|explore.json → explore.registrations 兩授權只登記一次|
-|D/restore-record-without-selection|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_restore_record_without_selection_setup|explore.json → explore.setup 無選區待準備|
-|D/restore-record-without-selection|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_D_restore_record_without_selection_setup|explore.json → explore.setup 無選區待準備|
-|D/restore-record-without-selection|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 D/restore-record-without-selection 無選區待準備|explore.json → explore.setup 無選區待準備|
-|D/original-decision-not-deletion|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_original_decision_not_deletion_human|retro.json → retro.human 原決定為人為改動|
-|D/original-decision-not-deletion|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_D_original_decision_not_deletion_human|retro.json → retro.human 原決定為人為改動|
-|D/original-decision-not-deletion|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 D/original-decision-not-deletion 原決定為人為改動|retro.json → retro.human 原決定為人為改動|
-|D/missed-judgment-in-scope|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_missed_judgment_in_scope_scope|explore.json → explore.scope 漏一判斷無法核實|
-|D/missed-judgment-in-scope|X|core|github.com/Institute-of-Agent-Life/Ariadne/internal/explore|TestP14_D_missed_judgment_in_scope_scope|explore.json → explore.scope 漏一判斷無法核實|
-|D/missed-judgment-in-scope|D|e2e|desktop/e2e/p14-explore.spec.ts|P14 D/missed-judgment-in-scope 漏一判斷無法核實|explore.json → explore.scope 漏一判斷無法核實|
-|D/no-opening-judgment|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_no_opening_judgment_opening|retro.json → retro.opening 無起點判斷拒執行|
-|D/no-opening-judgment|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_D_no_opening_judgment_opening|retro.json → retro.opening 無起點判斷拒執行|
-|D/no-opening-judgment|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 D/no-opening-judgment 無起點判斷拒執行|retro.json → retro.opening 無起點判斷拒執行|
-|D/other-arm-summary-received|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_other_arm_summary_received_foreign|retro.json → retro.foreign 其他支摘要拒收|
-|D/other-arm-summary-received|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_D_other_arm_summary_received_foreign|retro.json → retro.foreign 其他支摘要拒收|
-|D/other-arm-summary-received|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 D/other-arm-summary-received 其他支摘要拒收|retro.json → retro.foreign 其他支摘要拒收|
-|D/two-destinations-in-sequence|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_two_destinations_in_sequence_destinations|paper.json → paper.destinations 兩次決定依序保存|
-|D/two-destinations-in-sequence|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_D_two_destinations_in_sequence_destinations|paper.json → paper.destinations 兩次決定依序保存|
-|D/two-destinations-in-sequence|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 D/two-destinations-in-sequence 兩次決定依序保存|paper.json → paper.destinations 兩次決定依序保存|
-|D/pair-after-deadline-change|F|fixture|examples/p14-atlas/test_cases.py|Cases.test_D_pair_after_deadline_change_reuse|paper.json → paper.reuse 改工期後評語不沿用|
-|D/pair-after-deadline-change|R|core|github.com/Institute-of-Agent-Life/Ariadne/internal/retro|TestP14_D_pair_after_deadline_change_reuse|paper.json → paper.reuse 改工期後評語不沿用|
-|D/pair-after-deadline-change|G|e2e|desktop/e2e/p14-retro.spec.ts|P14 D/pair-after-deadline-change 改工期後評語不沿用|paper.json → paper.reuse 改工期後評語不沿用|
+|子項|操作與獨立預期|劇本與故障點|推導或拒絕規則|fixture · test_cases.py · Cases|core|e2e|
+|---|---|---|---|---|---|---|
+|R04.14|可見研究限乙|share.json · grants.8.items.0.uses → ['see', 'borrow', 'compare', 'similar']|share.visible|test_R04_14_visible|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_R04_14_visible|desktop/e2e/p14-share.spec.ts · P14 R04.14 可見研究限乙|
+|R06.15|共用資料時乙的標籤不變|share.json · labels.甲 → ['problem']|share.changed_labels|test_R06_15_other_label|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_R06_15_other_label|desktop/e2e/p14-share.spec.ts · P14 R06.15 共用資料時乙的標籤不變|
+|R07.15|乙變戊不變己待授權丙受限|share.json · grants.1.items.0.uses → ['borrow']|share.propagation.乙|test_R07_15_propagation|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_R07_15_propagation|desktop/e2e/p14-share.spec.ts · P14 R07.15 乙變戊不變己待授權丙受限|
+|R08.14|只有相似用途不可讀全文|share.json · grants.10.items.0.uses → ['see']|share.similar|test_R08_14_similar|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_R08_14_similar|desktop/e2e/p14-share.spec.ts · P14 R08.14 只有相似用途不可讀全文|
+|R15.01|三個預設圖|atlas.json · presets.2.0 → 'cleaning'|atlas.unchanged|test_R15_01_presets|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_R15_01_presets|desktop/e2e/p14-atlas.spec.ts · P14 R15.01 三個預設圖|
+|R15.02|新值納入與待確認分列|atlas.json · policies.0 → 'ask'|atlas.dynamic|test_R15_02_dynamic|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_R15_02_dynamic|desktop/e2e/p14-atlas.spec.ts · P14 R15.02 新值納入與待確認分列|
+|R15.03|十一個目標狀態含門檻未達|atlas.json · targets.4.threshold → 1|atlas.states.4|test_R15_03_states|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_R15_03_states|desktop/e2e/p14-atlas.spec.ts · P14 R15.03 十一個目標狀態含門檻未達|
+|R15.03|十一個目標狀態含門檻未達（atlas.states.4）|atlas.json · targets|below interval crosses zero|test_regressions.py · Maps.test_below_interval_crosses_zero|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_R15_03_states|desktop/e2e/p14-atlas.spec.ts · P14 R15.03 十一個目標狀態含門檻未達|
+|R15.03|十一個目標狀態含門檻未達（atlas.states.4）|atlas.json · targets|unregistered interval touches zero|test_regressions.py · Maps.test_unregistered_interval_touches_zero|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_R15_03_states|desktop/e2e/p14-atlas.spec.ts · P14 R15.03 十一個目標狀態含門檻未達|
+|R15.03|十一個目標狀態含門檻未達（atlas.states.4）|atlas.json · targets|nonzero not supported below threshold|test_regressions.py · Maps.test_nonzero_not_supported_below_threshold|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_R15_03_states|desktop/e2e/p14-atlas.spec.ts · P14 R15.03 十一個目標狀態含門檻未達|
+|R15.03|十一個目標狀態含門檻未達（atlas.states.4）|atlas.json · targets|unregistered|test_regressions.py · Maps.test_unregistered|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_R15_03_states|desktop/e2e/p14-atlas.spec.ts · P14 R15.03 十一個目標狀態含門檻未達|
+|R15.04|完整目標組合才進分子|atlas.json · targets.9.results → [[1, 8, 10]]|atlas.coverage|test_R15_04_coverage|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_R15_04_coverage|desktop/e2e/p14-atlas.spec.ts · P14 R15.04 完整目標組合才進分子|
+|R15.04|完整目標組合才進分子（atlas.coverage）|atlas.json · cells|cells partition|test_regressions.py · Maps.test_cells_partition|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_R15_04_coverage|desktop/e2e/p14-atlas.spec.ts · P14 R15.04 完整目標組合才進分子|
+|R15.04|完整目標組合才進分子（atlas.coverage）|atlas.json · cells|duplicate cell|test_regressions.py · Maps.test_duplicate_cell|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_R15_04_coverage|desktop/e2e/p14-atlas.spec.ts · P14 R15.04 完整目標組合才進分子|
+|R15.05|必做不被改派|explore.json · locked → ['ab']|拒絕 eligible|test_R15_05_locked|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_R15_05_locked|desktop/e2e/p14-explore.spec.ts · P14 R15.05 必做不被改派|
+|R15.06|超額拒絕保存|explore.json · quotas.0 → 4|拒絕 quotas|test_R15_06_excess|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_R15_06_excess|desktop/e2e/p14-explore.spec.ts · P14 R15.06 超額拒絕保存|
+|R15.07|等權不讀計數|explore.json · candidates.A.0 → 2|explore.percent|test_R15_07_reads|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_R15_07_reads|desktop/e2e/p14-explore.spec.ts · P14 R15.07 等權不讀計數|
+|R15.08|無檢驗不入候選|explore.json · challenge.falsifier → ''|explore.challenge|test_R15_08_untestable|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_R15_08_untestable|desktop/e2e/p14-explore.spec.ts · P14 R15.08 無檢驗不入候選|
+|R15.08|無檢驗不入候選（explore.challenge）|explore.json · challenge|no test|test_regressions.py · Explore.test_no_test|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_R15_08_untestable|desktop/e2e/p14-explore.spec.ts · P14 R15.08 無檢驗不入候選|
+|R15.08|無檢驗不入候選（explore.challenge）|explore.json · challenge|other proposal reference|test_regressions.py · Explore.test_other_proposal_reference|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_R15_08_untestable|desktop/e2e/p14-explore.spec.ts · P14 R15.08 無檢驗不入候選|
+|R15.09|08時補錄不倒填|retro.json · sources.late.2 → '2026-01-02T00:30:00Z'|拒絕 then|test_R15_09_late|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_R15_09_late|desktop/e2e/p14-retro.spec.ts · P14 R15.09 08時補錄不倒填|
+|R15.10|三支各自首個差異|retro.json · objects.甲now-model1.content.value → 'm'|retro.first.1|test_R15_10_first|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_R15_10_first|desktop/e2e/p14-retro.spec.ts · P14 R15.10 三支各自首個差異|
+|R15.11|需求與放行綁定|retro.json · natural.2.op → 'receive'|拒絕 need|test_R15_11_natural|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_R15_11_natural|desktop/e2e/p14-retro.spec.ts · P14 R15.11 需求與放行綁定|
+|R15.12|結果與機制分開評分|retro.json · forecasts.1.2 → 2|retro.verdicts.1|test_R15_12_verdicts|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_R15_12_verdicts|desktop/e2e/p14-retro.spec.ts · P14 R15.12 結果與機制分開評分|
+|R15.13|停止後仍有重啟條件|explore.json · report.1 → ''|explore.report|test_R15_13_report|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_R15_13_report|desktop/e2e/p14-explore.spec.ts · P14 R15.13 停止後仍有重啟條件|
+|R15.14|名額按三二一分配|explore.json · quotas → [2, 3, 1]|拒絕 eligible|test_R15_14_allocation|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_R15_14_allocation|desktop/e2e/p14-explore.spec.ts · P14 R15.14 名額按三二一分配|
+|R17.01|撤權保留片段分開計|share.json · grants.11.after_revoke → 'stop'|share.after|test_R17_01_after|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_R17_01_after|desktop/e2e/p14-share.spec.ts · P14 R17.01 撤權保留片段分開計|
+|R17.01|撤權保留片段分開計（share.after）|share.json · borrows|remove claim borrow|test_regressions.py · Sharing.test_remove_claim_borrow|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_R17_01_after|desktop/e2e/p14-share.spec.ts · P14 R17.01 撤權保留片段分開計|
+|R17.02|感受同變無法區分|paper.json · feelings.1.0 → 0|paper.distinguish|test_R17_02_distinguish|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_R17_02_distinguish|desktop/e2e/p14-retro.spec.ts · P14 R17.02 感受同變無法區分|
+|R17.03|工期變更重算最遲日期|paper.json · change → 60|paper.decide_by|test_R17_03_decide_by|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_R17_03_decide_by|desktop/e2e/p14-retro.spec.ts · P14 R17.03 工期變更重算最遲日期|
+|R17.04|接回同摘要版本|paper.json · restored → 'different'|拒絕 prerequisites|test_R17_04_reopen|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_R17_04_reopen|desktop/e2e/p14-retro.spec.ts · P14 R17.04 接回同摘要版本|
+|V93/01|完成三個首批組合|explore.json · first.0 → 'bc'|拒絕 combination|test_V93_01_first|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V93_01_first|desktop/e2e/p14-explore.spec.ts · P14 V93/01 完成三個首批組合|
+|V93/02|新證據觸發改排|explore.json · discovery.after → 'ab'|拒絕 discovery|test_V93_02_changed|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V93_02_changed|desktop/e2e/p14-explore.spec.ts · P14 V93/02 新證據觸發改排|
+|V93/03|依臨界樣本證據調整兩項|explore.json · discovery.priority → 'ae'|拒絕 combination|test_V93_03_adaptive|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V93_03_adaptive|desktop/e2e/p14-explore.spec.ts · P14 V93/03 依臨界樣本證據調整兩項|
+|V93/04|自由抽中一組|explore.json · seed → 15|拒絕 override|test_V93_04_freedom|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V93_04_freedom|desktop/e2e/p14-explore.spec.ts · P14 V93/04 自由抽中一組|
+|V93/05|完成六組剩九組|explore.json · actions.18.op → 'failed'|explore.counts|test_V93_05_counts|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V93_05_counts|desktop/e2e/p14-explore.spec.ts · P14 V93/05 完成六組剩九組|
+|V93/06|意外可開支|explore.json · discovery.evidence → ''|explore.branch|test_V93_06_branch|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V93_06_branch|desktop/e2e/p14-explore.spec.ts · P14 V93/06 意外可開支|
+|V93/07|原排序仍可核對|explore.json · review.plan.0 → 'bc'|explore.retained|test_V93_07_retained|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V93_07_retained|desktop/e2e/p14-explore.spec.ts · P14 V93/07 原排序仍可核對|
+|V95/01|四個正機率合計百分百|explore.json · candidates.B.0 → 3|explore.percent|test_V95_01_percent|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V95_01_percent|desktop/e2e/p14-explore.spec.ts · P14 V95/01 四個正機率合計百分百|
+|V95/02|同一輪各百分之二十五|explore.json · candidates.E → [0, 0, 0]|explore.uniform|test_V95_02_uniform|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V95_02_uniform|desktop/e2e/p14-explore.spec.ts · P14 V95/02 同一輪各百分之二十五|
+|V95/03|切換後名單一致|explore.json · candidates.D → []|拒絕 dimensions|test_V95_03_pool|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V95_03_pool|desktop/e2e/p14-explore.spec.ts · P14 V95/03 切換後名單一致|
+|V95/04|固定種子重現四抽|explore.json · candidates.D.2 → 0|explore.draws|test_V95_04_draws|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V95_04_draws|desktop/e2e/p14-explore.spec.ts · P14 V95/04 固定種子重現四抽|
+|V95/05|保留原抽中改選與執行|explore.json · actions.21.op → 'failed'|explore.override.2|test_V95_05_override|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V95_05_override|desktop/e2e/p14-explore.spec.ts · P14 V95/05 保留原抽中改選與執行|
+|V97/01|二十次合併為一次|atlas.json · seeds.0 → 6|atlas.repeat|test_V97_01_repeat|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V97_01_repeat|desktop/e2e/p14-atlas.spec.ts · P14 V97/01 二十次合併為一次|
+|V97/02|平台重疊一半|atlas.json · platforms.1.0 → 'a'|atlas.overlap|test_V97_02_overlap|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V97_02_overlap|desktop/e2e/p14-atlas.spec.ts · P14 V97/02 平台重疊一半|
+|V97/03|第八批達門檻|atlas.json · minimum → 9|atlas.threshold_round|test_V97_03_threshold_round|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V97_03_threshold_round|desktop/e2e/p14-atlas.spec.ts · P14 V97/03 第八批達門檻|
+|V97/04|追到第十條|atlas.json · batches.7.0 → 'r11'|atlas.raw|test_V97_04_raw|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V97_04_raw|desktop/e2e/p14-atlas.spec.ts · P14 V97/04 追到第十條|
+|V97/05|保留平台分歧|atlas.json · dispute → []|atlas.disputed|test_V97_05_disputed|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V97_05_disputed|desktop/e2e/p14-atlas.spec.ts · P14 V97/05 保留平台分歧|
+|V97/06|修訂後保留原判斷|atlas.json · review.1 → 'assistant:correct'|拒絕 review|test_V97_06_previous|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V97_06_previous|desktop/e2e/p14-atlas.spec.ts · P14 V97/06 修訂後保留原判斷|
+|V98/01|兩入口同一對格子|atlas.json · map_entries.0.0 → 'assistant'|atlas.entries|test_V98_01_entries|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V98_01_entries|desktop/e2e/p14-atlas.spec.ts · P14 V98/01 兩入口同一對格子|
+|V98/02|研究者可接管同一工作|atlas.json · session.control.1 → 'assistant'|atlas.takeover|test_V98_02_takeover|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V98_02_takeover|desktop/e2e/p14-atlas.spec.ts · P14 V98/02 研究者可接管同一工作|
+|V98/03|重開收藏後座標與篩選|atlas.json · session.reopened.0.y → 'group'|拒絕 reopened|test_V98_03_saved|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V98_03_saved|desktop/e2e/p14-atlas.spec.ts · P14 V98/03 重開收藏後座標與篩選|
+|V99|臨界產品的收藏只納入符合篩選的新增運行|atlas.json · incoming.1 → 'edge'|atlas.included|test_V99_included|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V99_included|desktop/e2e/p14-atlas.spec.ts · P14 V99 新增兩項只有一項符合|
+|V99|開啟清洗預設|atlas.json · presets.0.0 → 'model'|拒絕 source|test_V99_included_a|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V99_included|desktop/e2e/p14-atlas.spec.ts · P14 V99 新增兩項只有一項符合|
+|V99|保留理論預設|atlas.json · presets.1.1 → 'sample'|atlas.unchanged|test_V99_included_b|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V99_included|desktop/e2e/p14-atlas.spec.ts · P14 V99 新增兩項只有一項符合|
+|V99|保留方法預設|atlas.json · presets.2.1 → 'sample'|atlas.unchanged|test_V99_included_c|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V99_included|desktop/e2e/p14-atlas.spec.ts · P14 V99 新增兩項只有一項符合|
+|V99|重開平台縱軸|atlas.json · session.reopened.0.y → 'sample'|拒絕 reopened|test_V99_included_axis|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V99_included|desktop/e2e/p14-atlas.spec.ts · P14 V99 新增兩項只有一項符合|
+|V99|重開臨界篩選|atlas.json · session.reopened.0.group → 'high'|拒絕 reopened|test_V99_included_filter|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V99_included|desktop/e2e/p14-atlas.spec.ts · P14 V99 新增兩項只有一項符合|
+|V99|重開狀態色|atlas.json · session.reopened.0.color → 'direction'|拒絕 reopened|test_V99_included_color|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V99_included|desktop/e2e/p14-atlas.spec.ts · P14 V99 新增兩項只有一項符合|
+|V99|重開資訊量大小|atlas.json · session.reopened.0.size → 'runs'|拒絕 reopened|test_V99_included_size|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V99_included|desktop/e2e/p14-atlas.spec.ts · P14 V99 新增兩項只有一項符合|
+|V99|核對圖例|atlas.json · session.legend → 'runs'|拒絕 legend|test_V99_included_legend|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V99_included|desktop/e2e/p14-atlas.spec.ts · P14 V99 新增兩項只有一項符合|
+|V99|核對預設來源|atlas.json · session.source → 'method'|拒絕 source|test_V99_included_source|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V99_included|desktop/e2e/p14-atlas.spec.ts · P14 V99 新增兩項只有一項符合|
+|V99|保留歷史版本|atlas.json · session.versions.1 → 1|拒絕 versions|test_V99_included_versions|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V99_included|desktop/e2e/p14-atlas.spec.ts · P14 V99 新增兩項只有一項符合|
+|V99|拖動不重算|atlas.json · session.runs.1 → 1|拒絕 versions|test_V99_included_drag|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V99_included|desktop/e2e/p14-atlas.spec.ts · P14 V99 新增兩項只有一項符合|
+|V99|篩選外不更新|atlas.json · incoming.0 → 'high'|atlas.included|test_V99_included_excluded|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V99_included|desktop/e2e/p14-atlas.spec.ts · P14 V99 新增兩項只有一項符合|
+|V100/01|既有紀錄按月|explore.json · attention.4.2 → 'days'|explore.monthly|test_V100_01_monthly|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V100_01_monthly|desktop/e2e/p14-explore.spec.ts · P14 V100/01 既有紀錄按月|
+|V100/02|發版日起兩日|explore.json · challenge.comments.1 → '2026-01-03T00:00:00Z'|explore.days|test_V100_02_days|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V100_02_days|desktop/e2e/p14-explore.spec.ts · P14 V100/02 發版日起兩日|
+|V100/03|日窗附反證|explore.json · challenge.why → ''|拒絕 basis|test_V100_03_challenge|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V100_03_challenge|desktop/e2e/p14-explore.spec.ts · P14 V100/03 日窗附反證|
+|V100/04|只有獲准才開支|explore.json · permissions.0 → False|explore.authorized|test_V100_04_authorized|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V100_04_authorized|desktop/e2e/p14-explore.spec.ts · P14 V100/04 只有獲准才開支|
+|V100/05|連回評論及版本日期|explore.json · review.back → 'month'|explore.back|test_V100_05_back|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V100_05_back|desktop/e2e/p14-explore.spec.ts · P14 V100/05 連回評論及版本日期|
+|V100/06|改窗並保留候選|explore.json · challenge.edit → 1|explore.modified|test_V100_06_modified|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V100_06_modified|desktop/e2e/p14-explore.spec.ts · P14 V100/06 改窗並保留候選|
+|V100/06|研究者接管|explore.json · review.control.1 → 'assistant'|explore.modified|test_V100_06_modified_takeover|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V100_06_modified|desktop/e2e/p14-explore.spec.ts · P14 V100/06 改窗並保留候選|
+|V100/06|可以拒絕|explore.json · review.decision → 'accept'|explore.veto|test_V100_06_modified_veto|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V100_06_modified|desktop/e2e/p14-explore.spec.ts · P14 V100/06 改窗並保留候選|
+|V100/07|採納只建立草稿|explore.json · review.actions.1 → 'reject'|explore.draft|test_V100_07_draft|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V100_07_draft|desktop/e2e/p14-explore.spec.ts · P14 V100/07 採納只建草稿|
+|V100/07|原收藏保留|explore.json · review.after.0 → 2|explore.preserved.0|test_V100_07_draft_favorite|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V100_07_draft|desktop/e2e/p14-explore.spec.ts · P14 V100/07 採納只建草稿|
+|V100/07|主線保留|explore.json · review.after.1 → 2|explore.preserved.1|test_V100_07_draft_main|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_V100_07_draft|desktop/e2e/p14-explore.spec.ts · P14 V100/07 採納只建草稿|
+|V101/01|五層各自狀態|atlas.json · layers.1 → True|atlas.layers.1|test_V101_01_layers|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V101_01_layers|desktop/e2e/p14-atlas.spec.ts · P14 V101/01 五層各自狀態|
+|V101/02|收藏設定相互獨立|atlas.json · session.reopened.1.layers → ['reviewed']|拒絕 reopened|test_V101_02_isolated|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V101_02_isolated|desktop/e2e/p14-atlas.spec.ts · P14 V101/02 收藏設定相互獨立|
+|V101/03|受保護組合不洩露|atlas.json · locked → []|atlas.hidden|test_V101_03_hidden|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V101_03_hidden|desktop/e2e/p14-atlas.spec.ts · P14 V101/03 受保護組合不洩露|
+|V102/01|跨午夜三類進展|atlas.json · history.0.0 → '2026-01-02T01:30:00Z'|拒絕 history|test_V102_01_changes|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V102_01_changes|desktop/e2e/p14-atlas.spec.ts · P14 V102/01 跨午夜三類進展|
+|V102/02|一時未見四時新增資料|atlas.json · history.1.0 → '2026-01-02T04:00:00Z'|拒絕 history|test_V102_02_at_one|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V102_02_at_one|desktop/e2e/p14-atlas.spec.ts · P14 V102/02 一時未見四時新增資料|
+|V102/03|解決及重開均保留|atlas.json · history.3.1 → 'reopened'|atlas.changes.2|test_V102_03_changes|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V102_03_changes|desktop/e2e/p14-atlas.spec.ts · P14 V102/03 解決及重開均保留|
+|V102/03|解決及重開均保留（atlas.changes.2）|contract.json · operations|changes cause|test_regressions.py · Schema.test_changes_cause|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V102_03_changes|desktop/e2e/p14-atlas.spec.ts · P14 V102/03 解決及重開均保留|
+|V102/03|解決及重開均保留（atlas.changes.2）|contract.json · operations|changes at|test_regressions.py · Schema.test_changes_at|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V102_03_changes|desktop/e2e/p14-atlas.spec.ts · P14 V102/03 解決及重開均保留|
+|V102/03|解決及重開均保留（atlas.changes.2）|contract.json · operations|changes seq|test_regressions.py · Schema.test_changes_seq|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V102_03_changes|desktop/e2e/p14-atlas.spec.ts · P14 V102/03 解決及重開均保留|
+|V102/03|解決及重開均保留（atlas.changes.2）|contract.json · operations|changes cell|test_regressions.py · Schema.test_changes_cell|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V102_03_changes|desktop/e2e/p14-atlas.spec.ts · P14 V102/03 解決及重開均保留|
+|V102/03|解決及重開均保留（atlas.changes.2）|contract.json · operations|changes from|test_regressions.py · Schema.test_changes_from|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V102_03_changes|desktop/e2e/p14-atlas.spec.ts · P14 V102/03 解決及重開均保留|
+|V102/03|解決及重開均保留（atlas.changes.2）|contract.json · operations|changes to|test_regressions.py · Schema.test_changes_to|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V102_03_changes|desktop/e2e/p14-atlas.spec.ts · P14 V102/03 解決及重開均保留|
+|V102/04|恢復格子時間與圖層|atlas.json · session.resumed → 'other'|atlas.resume|test_V102_04_resume|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_V102_04_resume|desktop/e2e/p14-atlas.spec.ts · P14 V102/04 恢復格子時間與圖層|
+|V103/01|改選一致|retro.json · objects.甲then-change1.content.value → 'merge'|retro.same_change|test_V103_01_same_change|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V103_01_same_change|desktop/e2e/p14-retro.spec.ts · P14 V103/01 改選一致|
+|V103/02|分四時及五時放行|retro.json · then.2.at → '2026-01-02T03:59:00Z'|拒絕 available_at|test_V103_02_then|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V103_02_then|desktop/e2e/p14-retro.spec.ts · P14 V103/02 分四時及五時放行|
+|V103/03|八時可見全部當期來源|retro.json · owners.summary → 'then'|拒絕 now|test_V103_03_now|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V103_03_now|desktop/e2e/p14-retro.spec.ts · P14 V103/03 八時可見全部當期來源|
+|V103/03|八時可見全部當期來源（拒絕 now）|retro.json · now|now order|test_regressions.py · Replay.test_now_order|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V103_03_now|desktop/e2e/p14-retro.spec.ts · P14 V103/03 八時可見全部當期來源|
+|V103/03|八時可見全部當期來源（拒絕 now）|retro.json · now|now second|test_regressions.py · Replay.test_now_second|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V103_03_now|desktop/e2e/p14-retro.spec.ts · P14 V103/03 八時可見全部當期來源|
+|V103/03|八時可見全部當期來源（拒絕 now）|retro.json · now|now without comment|test_regressions.py · Replay.test_now_without_comment|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V103_03_now|desktop/e2e/p14-retro.spec.ts · P14 V103/03 八時可見全部當期來源|
+|V103/03|八時可見全部當期來源（拒絕 now）|retro.json · now|now revoked|test_regressions.py · Replay.test_now_revoked|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V103_03_now|desktop/e2e/p14-retro.spec.ts · P14 V103/03 八時可見全部當期來源|
+|V103/03|八時可見全部當期來源（拒絕 now）|retro.json · now|now foreign|test_regressions.py · Replay.test_now_foreign|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V103_03_now|desktop/e2e/p14-retro.spec.ts · P14 V103/03 八時可見全部當期來源|
+|V103/04|每批前封存判斷|retro.json · then.5.judgment → None|拒絕 judgment|test_V103_04_saved|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V103_04_saved|desktop/e2e/p14-retro.spec.ts · P14 V103/04 每批前封存判斷|
+|V104/01|九與十|retro.json · objects.甲then-sample1.content.value → 999|拒絕 sample|test_V104_01_counts|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V104_01_counts|desktop/e2e/p14-retro.spec.ts · P14 V104/01 九與十|
+|V104/01|九與十（拒絕 sample）|contract.json · operations|divergence category|test_regressions.py · Schema.test_divergence_category|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V104_01_counts|desktop/e2e/p14-retro.spec.ts · P14 V104/01 九與十|
+|V104/01|九與十（拒絕 sample）|contract.json · operations|divergence|test_regressions.py · Schema.test_divergence|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V104_01_counts|desktop/e2e/p14-retro.spec.ts · P14 V104/01 九與十|
+|V104/02|入樣追到方法與結果|retro.json · objects.甲0merge-sentence1.content.text → ''|拒絕 sentence|test_V104_02_trace|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V104_02_trace|desktop/e2e/p14-retro.spec.ts · P14 V104/02 入樣追到方法與結果|
+|V104/02|入樣追到方法與結果（拒絕 sentence）|retro.json · traces|wrong estimate|test_regressions.py · Replay.test_wrong_estimate|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V104_02_trace|desktop/e2e/p14-retro.spec.ts · P14 V104/02 入樣追到方法與結果|
+|V104/02|入樣追到方法與結果（拒絕 sentence）|retro.json · traces|other trace|test_regressions.py · Replay.test_other_trace|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V104_02_trace|desktop/e2e/p14-retro.spec.ts · P14 V104/02 入樣追到方法與結果|
+|V104/03|同結論與改稿分開|retro.json · objects.甲1split-estimate1.content.values.9 → 0|拒絕 sentence|test_V104_03_endings|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V104_03_endings|desktop/e2e/p14-retro.spec.ts · P14 V104/03 同結論與改稿分開|
+|V104/04|原線缺段可辨|retro.json · logs.1 → [1, 2, 3]|retro.gaps.1|test_V104_04_gaps|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V104_04_gaps|desktop/e2e/p14-retro.spec.ts · P14 V104/04 原線缺段可辨|
+|V104/05|介入保留舊支|retro.json · retained.after.1 → 2|retro.revision|test_V104_05_revision|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V104_05_revision|desktop/e2e/p14-retro.spec.ts · P14 V104/05 介入保留舊支|
+|V104/05|原歷程保留|retro.json · retained.after.0 → 2|retro.revision|test_V104_05_revision_original|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V104_05_revision|desktop/e2e/p14-retro.spec.ts · P14 V104/05 介入保留舊支|
+|V104/05|舊稿可查|retro.json · retained.after.2 → 2|retro.revision|test_V104_05_revision_draft|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V104_05_revision|desktop/e2e/p14-retro.spec.ts · P14 V104/05 介入保留舊支|
+|V105/01|原補採按時放行|retro.json · then.5.at → '2026-01-02T04:59:00Z'|拒絕 available_at|test_V105_01_then|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V105_01_then|desktop/e2e/p14-retro.spec.ts · P14 V105/01 原補採按時放行|
+|V105/02|當期支線可閱|retro.json · now.2.inputs → [r for r in d["now"][2]["inputs"] if r["id"]!="comment"]|拒絕 now|test_V105_02_now|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V105_02_now|desktop/e2e/p14-retro.spec.ts · P14 V105/02 當期支線可閱|
+|V105/03|無需求無資料|retro.json · natural.1.op → 'receive'|拒絕 need|test_V105_03_natural|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V105_03_natural|desktop/e2e/p14-retro.spec.ts · P14 V105/03 無需求無資料|
+|V105/03|無需求無資料（拒絕 need）|retro.json · natural|natural other parent|test_regressions.py · Replay.test_natural_other_parent|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V105_03_natural|desktop/e2e/p14-retro.spec.ts · P14 V105/03 無需求無資料|
+|V105/03|無需求無資料（拒絕 need）|retro.json · natural|natural repeat|test_regressions.py · Replay.test_natural_repeat|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V105_03_natural|desktop/e2e/p14-retro.spec.ts · P14 V105/03 無需求無資料|
+|V105/04|獨立提需求才接收|retro.json · objects.甲raw-request1.content.source → 'lab'|拒絕 need_mismatch|test_V105_04_natural|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V105_04_natural|desktop/e2e/p14-retro.spec.ts · P14 V105/04 獨立提需求才接收|
+|V105/04|獨立提需求才接收（拒絕 need_mismatch）|retro.json · natural|one need no forecast|test_regressions.py · Replay.test_one_need_no_forecast|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V105_04_natural|desktop/e2e/p14-retro.spec.ts · P14 V105/04 獨立提需求才接收|
+|V105/04|獨立提需求才接收（拒絕 need_mismatch）|retro.json · natural|natural missing source|test_regressions.py · Replay.test_natural_missing_source|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V105_04_natural|desktop/e2e/p14-retro.spec.ts · P14 V105/04 獨立提需求才接收|
+|V105/04|獨立提需求才接收（拒絕 need_mismatch）|retro.json · natural|natural foreign|test_regressions.py · Replay.test_natural_foreign|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V105_04_natural|desktop/e2e/p14-retro.spec.ts · P14 V105/04 獨立提需求才接收|
+|V105/04|獨立提需求才接收（拒絕 need_mismatch）|retro.json · natural|natural revoked|test_regressions.py · Replay.test_natural_revoked|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V105_04_natural|desktop/e2e/p14-retro.spec.ts · P14 V105/04 獨立提需求才接收|
+|V105/04|獨立提需求才接收（拒絕 need_mismatch）|retro.json · natural|reused need|test_regressions.py · Replay.test_reused_need|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V105_04_natural|desktop/e2e/p14-retro.spec.ts · P14 V105/04 獨立提需求才接收|
+|V105/05|預算夠仍等確認|retro.json · expensive.3 → 'executed'|拒絕 authorization|test_V105_05_expensive|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V105_05_expensive|desktop/e2e/p14-retro.spec.ts · P14 V105/05 預算夠仍等確認|
+|V105/06|接管後標暴露|retro.json · exposure → []|retro.takeover|test_V105_06_takeover|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V105_06_takeover|desktop/e2e/p14-retro.spec.ts · P14 V105/06 接管後標暴露|
+|V106/01|同十條不同證據|retro.json · users.1 → 'p'|retro.evidence.3|test_V106_01_evidence|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V106_01_evidence|desktop/e2e/p14-retro.spec.ts · P14 V106/01 同十條不同證據|
+|V106/02|方法段依據有別|retro.json · methods.1.1 → False|retro.method|test_V106_02_method|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V106_02_method|desktop/e2e/p14-retro.spec.ts · P14 V106/02 方法段依據有別|
+|V106/03|固定資料拆出模型差|retro.json · models.1.1 → 4|retro.model|test_V106_03_model|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V106_03_model|desktop/e2e/p14-retro.spec.ts · P14 V106/03 固定資料拆出模型差|
+|V106/03|固定資料拆出模型差（retro.model）|retro.json · natural_fixed|fixed forecast|test_regressions.py · Replay.test_fixed_forecast|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V106_03_model|desktop/e2e/p14-retro.spec.ts · P14 V106/03 固定資料拆出模型差|
+|V106/03|固定資料拆出模型差（retro.model）|retro.json · natural_fixed|fixed release|test_regressions.py · Replay.test_fixed_release|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V106_03_model|desktop/e2e/p14-retro.spec.ts · P14 V106/03 固定資料拆出模型差|
+|V106/03|固定資料拆出模型差（retro.model）|retro.json · natural_fixed|fixed score|test_regressions.py · Replay.test_fixed_score|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V106_03_model|desktop/e2e/p14-retro.spec.ts · P14 V106/03 固定資料拆出模型差|
+|V106/03|固定資料拆出模型差（retro.model）|retro.json · natural_fixed|fixed data|test_regressions.py · Replay.test_fixed_data|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V106_03_model|desktop/e2e/p14-retro.spec.ts · P14 V106/03 固定資料拆出模型差|
+|V106/03|固定資料拆出模型差（retro.model）|retro.json · natural_fixed|fixed setup|test_regressions.py · Replay.test_fixed_setup|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V106_03_model|desktop/e2e/p14-retro.spec.ts · P14 V106/03 固定資料拆出模型差|
+|V106/04|三類發現分列|retro.json · findings.1.1 → True|拒絕 evidence|test_V106_04_findings|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V106_04_findings|desktop/e2e/p14-retro.spec.ts · P14 V106/04 三類發現分列|
+|V106/05|原決定保留|retro.json · retained.origin → 'split'|retro.original|test_V106_05_original|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V106_05_original|desktop/e2e/p14-retro.spec.ts · P14 V106/05 原決定保留|
+|V107/01|兩支單跑及並跑|retro.json · sessions → [['A'], ['B']]|retro.modes|test_V107_01_modes|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V107_01_modes|desktop/e2e/p14-retro.spec.ts · P14 V107/01 兩支單跑及並跑|
+|V107/02|起點甲與丙預印本|retro.json · papers.0.2 → '2026-01-03T00:00:00Z'|retro.initial|test_V107_02_initial|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V107_02_initial|desktop/e2e/p14-retro.spec.ts · P14 V107/02 起點甲與丙預印本|
+|V107/03|先封存再讀文獻|retro.json · sealed → '2026-07-03T01:00:00Z'|retro.prediction_first|test_V107_03_prediction_first|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V107_03_prediction_first|desktop/e2e/p14-retro.spec.ts · P14 V107/03 先封存再讀文獻|
+|V107/04|丙兩版同研究|retro.json · papers.3.0 → '丁'|拒絕 sequence|test_V107_04_grouped|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V107_04_grouped|desktop/e2e/p14-retro.spec.ts · P14 V107/04 丙兩版同研究|
+|V107/05|歷史支線禁止提前讀|retro.json · papers.3.3 → True|拒絕 historical|test_V107_05_read_later|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V107_05_read_later|desktop/e2e/p14-retro.spec.ts · P14 V107/05 歷史支線禁止提前讀|
+|V108/01|支持不延伸到機制|retro.json · forecasts.1.2 → 1|retro.verdicts.1|test_V108_01_verdicts|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V108_01_verdicts|desktop/e2e/p14-retro.spec.ts · P14 V108/01 支持不延伸到機制|
+|V108/02|另一預測被反駁|retro.json · forecasts.2.2 → 1|retro.verdicts.2|test_V108_02_verdicts|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V108_02_verdicts|desktop/e2e/p14-retro.spec.ts · P14 V108/02 另一預測被反駁|
+|V108/03|日期不明待核|retro.json · papers.4.2 → '2026-08-02T01:00:00Z'|retro.unknown|test_V108_03_unknown|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V108_03_unknown|desktop/e2e/p14-retro.spec.ts · P14 V108/03 日期不明待核|
+|V108/04|助手重建揭示限制|retro.json · engine → 'researcher'|retro.isolation|test_V108_04_isolation|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V108_04_isolation|desktop/e2e/p14-retro.spec.ts · P14 V108/04 助手重建揭示限制|
+|V108/04|核對實際保存日期|retro.json · sealed → '2026-08-01T00:00:00Z'|retro.prediction_first|test_V108_04_isolation_sealed|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V108_04_isolation|desktop/e2e/p14-retro.spec.ts · P14 V108/04 助手重建揭示限制|
+|V108/05|沿未解項開支|retro.json · retained.branch → 'alternative'|retro.branch|test_V108_05_branch|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V108_05_branch|desktop/e2e/p14-retro.spec.ts · P14 V108/05 沿未解項開支|
+|V108/05|研究者介入|retro.json · retained.take → 'assistant'|retro.takeover|test_V108_05_branch_takeover|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V108_05_branch|desktop/e2e/p14-retro.spec.ts · P14 V108/05 沿未解項開支|
+|V108/06|原預測與反駁紀錄可回查|retro.json · retained.forecast.2.1 → 2|retro.remaining|test_V108_06_remaining|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V108_06_remaining|desktop/e2e/p14-retro.spec.ts · P14 V108/06 保留被反駁預測|
+|V108/06|原主線保留|retro.json · retained.main.1 → 2|retro.remaining|test_V108_06_remaining_main|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V108_06_remaining|desktop/e2e/p14-retro.spec.ts · P14 V108/06 保留被反駁預測|
+|V110/01|同變不能分辨|paper.json · feelings.1.1 → 0|paper.distinguish|test_V110_01_distinguish|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V110_01_distinguish|desktop/e2e/p14-retro.spec.ts · P14 V110/01 同變不能分辨|
+|V110/02|三種機制保留|paper.json · mechanisms → ['effort', 'accuracy']|paper.retained|test_V110_02_retained|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V110_02_retained|desktop/e2e/p14-retro.spec.ts · P14 V110/02 三種機制保留|
+|V110/03|延伸與獨立列兩種|paper.json · destinations.0.kind → 'separate_study'|paper.destinations.0|test_V110_03_destinations|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V110_03_destinations|desktop/e2e/p14-retro.spec.ts · P14 V110/03 延伸與獨立列兩種|
+|V110/03|去向的核心問題|paper.json · destinations.0.core_question → ''|拒絕 question|test_V110_03_destinations_question|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V110_03_destinations|desktop/e2e/p14-retro.spec.ts · P14 V110/03 延伸與獨立列兩種|
+|V110/03|交叉證據|paper.json · destinations.1.overlap → []|拒絕 question|test_V110_03_destinations_overlap|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V110_03_destinations|desktop/e2e/p14-retro.spec.ts · P14 V110/03 延伸與獨立列兩種|
+|V110/03|待補檢驗|paper.json · destinations.1.missing → ''|拒絕 missing|test_V110_03_destinations_missing|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V110_03_destinations|desktop/e2e/p14-retro.spec.ts · P14 V110/03 延伸與獨立列兩種|
+|V110/03|成本對照|paper.json · destinations.1.cost → 14|paper.costs.1|test_V110_03_destinations_cost|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V110_03_destinations|desktop/e2e/p14-retro.spec.ts · P14 V110/03 延伸與獨立列兩種|
+|V110/03|期限對照|paper.json · destinations.0.due → '2027-01-01T00:00:00Z'|拒絕 due|test_V110_03_destinations_due|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V110_03_destinations|desktop/e2e/p14-retro.spec.ts · P14 V110/03 延伸與獨立列兩種|
+|V110/04|高成本等授權|paper.json · confirmed → True|paper.waiting|test_V110_04_waiting|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V110_04_waiting|desktop/e2e/p14-retro.spec.ts · P14 V110/04 高成本等授權|
+|V110/05|可暫緩保留下次檢驗|paper.json · decisions.2.actor → 'assistant'|拒絕 actor|test_V110_05_defer|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V110_05_defer|desktop/e2e/p14-retro.spec.ts · P14 V110/05 可暫緩保留下次檢驗|
+|V111/01|六份初評|paper.json · rounds.0.1.op → 'absent'|拒絕 absent|test_V111_01_reviews|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V111_01_reviews|desktop/e2e/p14-retro.spec.ts · P14 V111/01 六份初評|
+|V111/02|初評隔離|paper.json · rounds.0.6.at → '2026-06-01T04:30:00Z'|拒絕 open|test_V111_02_sealed|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V111_02_sealed|desktop/e2e/p14-retro.spec.ts · P14 V111/02 初評隔離|
+|V111/03|回應追到原證據|paper.json · rounds.0.7.evidence → d["rounds"][0][7]["on"]|拒絕 evidence|test_V111_03_reply|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V111_03_reply|desktop/e2e/p14-retro.spec.ts · P14 V111/03 回應追到原證據|
+|V111/03|回應追到原證據（拒絕 evidence）|paper.json · rounds|unknown opinion|test_regressions.py · Paper.test_unknown_opinion|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V111_03_reply|desktop/e2e/p14-retro.spec.ts · P14 V111/03 回應追到原證據|
+|V111/04|缺席一份|paper.json · rounds.1.5.op → 'seal'|拒絕 missing|test_V111_04_absent|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V111_04_absent|desktop/e2e/p14-retro.spec.ts · P14 V111/04 缺席一份|
+|V111/04|缺席一份（拒絕 missing）|paper.json · rounds|absent codex|test_regressions.py · Paper.test_absent_codex|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V111_04_absent|desktop/e2e/p14-retro.spec.ts · P14 V111/04 缺席一份|
+|V111/04|缺席一份（拒絕 missing）|paper.json · rounds|absent with reply|test_regressions.py · Paper.test_absent_with_reply|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V111_04_absent|desktop/e2e/p14-retro.spec.ts · P14 V111/04 缺席一份|
+|V111/04|缺席一份（拒絕 missing）|paper.json · rounds|absent opinion|test_regressions.py · Paper.test_absent_opinion|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V111_04_absent|desktop/e2e/p14-retro.spec.ts · P14 V111/04 缺席一份|
+|V111/05|移走核查後總時間失據|paper.json · moved → 'total'|paper.unsupported|test_V111_05_unsupported|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V111_05_unsupported|desktop/e2e/p14-retro.spec.ts · P14 V111/05 移走核查後總時間失據|
+|V111/06|新目標改變建議|paper.json · goals.1 → 'speed'|paper.changed|test_V111_06_changed|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V111_06_changed|desktop/e2e/p14-retro.spec.ts · P14 V111/06 新目標改變建議|
+|V111/07|原架構仍可查|paper.json · history.after.0 → 2|paper.old|test_V111_07_old|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V111_07_old|desktop/e2e/p14-retro.spec.ts · P14 V111/07 原架構仍可查|
+|V112|移動核查後標出受影響評語|paper.json · moved → 'total'|paper.stale|test_V112_stale|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V112_stale|desktop/e2e/p14-retro.spec.ts · P14 V112 移動核查後評語失效|
+|V112|近期交付|paper.json · history.constraints.0 → 'long'|拒絕 constraints|test_V112_stale_short|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V112_stale|desktop/e2e/p14-retro.spec.ts · P14 V112 移動核查後評語失效|
+|V112|長期方向|paper.json · history.constraints.1 → 'short'|拒絕 constraints|test_V112_stale_long|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V112_stale|desktop/e2e/p14-retro.spec.ts · P14 V112 移動核查後評語失效|
+|V112|待補核查實驗|paper.json · destinations.0.missing → ''|拒絕 missing|test_V112_stale_missing|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V112_stale|desktop/e2e/p14-retro.spec.ts · P14 V112 移動核查後評語失效|
+|V112|成本與資源|paper.json · destinations.0.cost → 9|paper.costs.0|test_V112_stale_cost|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V112_stale|desktop/e2e/p14-retro.spec.ts · P14 V112 移動核查後評語失效|
+|V112|移動核查後總用時失據|paper.json · moved → 'total'|paper.unsupported|test_V112_stale_support|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V112_stale|desktop/e2e/p14-retro.spec.ts · P14 V112 移動核查後評語失效|
+|V112|目標改動影響建議|paper.json · goals.1 → 'speed'|paper.changed|test_V112_stale_goal|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V112_stale|desktop/e2e/p14-retro.spec.ts · P14 V112 移動核查後評語失效|
+|V112|原架構可查|paper.json · history.after.1 → 2|paper.old|test_V112_stale_old|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V112_stale|desktop/e2e/p14-retro.spec.ts · P14 V112 移動核查後評語失效|
+|V112|原意見可查|paper.json · history.after.2 → 2|paper.old|test_V112_stale_reviews|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V112_stale|desktop/e2e/p14-retro.spec.ts · P14 V112 移動核查後評語失效|
+|V112|主線不變|paper.json · history.after.0 → 2|paper.old|test_V112_stale_main|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V112_stale|desktop/e2e/p14-retro.spec.ts · P14 V112 移動核查後評語失效|
+|V112|排期不變|paper.json · history.schedule.1 → 2|paper.old|test_V112_stale_schedule|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V112_stale|desktop/e2e/p14-retro.spec.ts · P14 V112 移動核查後評語失效|
+|V219/01|改標只影響本研究|share.json · labels.乙.0 → 'fixed'|share.other_label|test_V219_01_other_label|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_V219_01_other_label|desktop/e2e/p14-share.spec.ts · P14 V219/01 改標只影響本研究|
+|V219/02|撤權後只保留標題|share.json · grants.11.items.0.uses → []|share.after|test_V219_02_after|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_V219_02_after|desktop/e2e/p14-share.spec.ts · P14 V219/02 撤權後只保留標題|
+|V219/03|同一圖兩處號碼|paper.json · figures.0 → ['plot', 'other']|paper.figures|test_V219_03_figures|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V219_03_figures|desktop/e2e/p14-retro.spec.ts · P14 V219/03 同一圖兩處號碼|
+|V219/04|合稿綜合解釋不進單篇|paper.json · structures.split.p1 → ['draft', 'total']|paper.leak|test_V219_04_leak|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V219_04_leak|desktop/e2e/p14-retro.spec.ts · P14 V219/04 合稿綜合解釋不進單篇|
+|V219/05|按舊定義續接並對照|paper.json · history.original → 'current'|paper.reopen|test_V219_05_reopen|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V219_05_reopen|desktop/e2e/p14-retro.spec.ts · P14 V219/05 按舊定義續接並對照|
+|V219/06|待補標記仍可見|paper.json · history.draft → ''|paper.placeholder|test_V219_06_placeholder|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V219_06_placeholder|desktop/e2e/p14-retro.spec.ts · P14 V219/06 待補標記仍可見|
+|V292|圖的單位更正可追到合稿與分稿|paper.json · unit.1 → 'hours'|paper.units|test_V292_units|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V292_units|desktop/e2e/p14-retro.spec.ts · P14 V292 單位更正追到兩處|
+|V292|分稿圖號|paper.json · figures.1 → ['other', 'plot']|paper.figures.1|test_V292_units_figure|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V292_units|desktop/e2e/p14-retro.spec.ts · P14 V292 單位更正追到兩處|
+|V292|合稿圖號|paper.json · figures.0 → ['plot']|paper.figures.0|test_V292_units_joint|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V292_units|desktop/e2e/p14-retro.spec.ts · P14 V292 單位更正追到兩處|
+|V292|分稿不收入綜合解釋|paper.json · structures.split.p2 → ['check', 'total']|paper.leak|test_V292_units_synthesis|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V292_units|desktop/e2e/p14-retro.spec.ts · P14 V292 單位更正追到兩處|
+|V294|重開間隔須達半年|paper.json · reopen.1 → '2026-01-01T00:00:01Z'|paper.reopen|test_V294_reopen|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V294_reopen|desktop/e2e/p14-retro.spec.ts · P14 V294 半年後核對補回版本|
+|V294|重新關聯需摘要相符|paper.json · restored → 'different'|拒絕 prerequisites|test_V294_reopen_restore|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V294_reopen|desktop/e2e/p14-retro.spec.ts · P14 V294 半年後核對補回版本|
+|V294|對照今天的核查|paper.json · history.latest → 'old'|paper.reopen|test_V294_reopen_latest|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V294_reopen|desktop/e2e/p14-retro.spec.ts · P14 V294 半年後核對補回版本|
+|V294|沿用原定義|paper.json · history.original → 'current'|paper.reopen|test_V294_reopen_original|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V294_reopen|desktop/e2e/p14-retro.spec.ts · P14 V294 半年後核對補回版本|
+|V294|佔位句仍有標記|paper.json · history.draft → ''|paper.placeholder|test_V294_reopen_draft|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V294_reopen|desktop/e2e/p14-retro.spec.ts · P14 V294 半年後核對補回版本|
+|V294|擱置原因|paper.json · history.reason → ''|拒絕 prerequisites|test_V294_reopen_shelved|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V294_reopen|desktop/e2e/p14-retro.spec.ts · P14 V294 半年後核對補回版本|
+|V294|最後決定|paper.json · history.last → 'adopt'|拒絕 prerequisites|test_V294_reopen_decision|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V294_reopen|desktop/e2e/p14-retro.spec.ts · P14 V294 半年後核對補回版本|
+|V294|新增版本|paper.json · history.added → ''|拒絕 prerequisites|test_V294_reopen_added|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V294_reopen|desktop/e2e/p14-retro.spec.ts · P14 V294 半年後核對補回版本|
+|V294|待複核主張|paper.json · history.review → 'unknown'|拒絕 prerequisites|test_V294_reopen_review|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_V294_reopen|desktop/e2e/p14-retro.spec.ts · P14 V294 半年後核對補回版本|
+|C01|拒絕及掃描只憑首次 study 還原兩個同號請求|share.json · refusal.0.study → '乙'|拒絕 refusal|test_C01_owner|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C01_owner|desktop/e2e/p14-share.spec.ts · P14 C01 所屬研究分開|
+|C01|掃描歸屬|share.json · sweep.0.study → ''|拒絕 study|test_C01_owner_sweep|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C01_owner|desktop/e2e/p14-share.spec.ts · P14 C01 所屬研究分開|
+|C02|逐一核對批量內每個巢狀物件，任一不可見則整批 not_found|share.json · batch.0.items.1.ref → reference(d["objects"]["丙D1"])|share.batch|test_C02_detail|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C02_detail|—|
+|C02|巢狀任一不可見|share.json · batch.0.items.0.ref → reference(d["objects"]["丙D1"])|share.batch|test_C02_detail_hidden|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C02_detail|—|
+|C02|逐一核對批量內每個巢狀物件，任一不可見則整批 not_found（share.batch）|share.json · batch|missing and unseen batch|test_regressions.py · Sharing.test_missing_and_unseen_batch|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C02_detail|—|
+|C02|逐一核對批量內每個巢狀物件，任一不可見則整批 not_found（share.batch）|contract.json · operations|study|test_regressions.py · Schema.test_study|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C02_detail|—|
+|C02|逐一核對批量內每個巢狀物件，任一不可見則整批 not_found（share.batch）|contract.json · operations|selector|test_regressions.py · Schema.test_selector|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C02_detail|—|
+|C02|逐一核對批量內每個巢狀物件，任一不可見則整批 not_found（share.batch）|contract.json · operations|ruleset|test_regressions.py · Schema.test_ruleset|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C02_detail|—|
+|C02|逐一核對批量內每個巢狀物件，任一不可見則整批 not_found（share.batch）|contract.json · operations|received|test_regressions.py · Schema.test_received|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C02_detail|—|
+|C03|兩個研究同號分開|share.json · requests.1.0 → '甲'|拒絕 study|test_C03_requests|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C03_requests|—|
+|C04|每欄全部有效授權|share.json · grants.11.items.0.level → 'full'|share.fields|test_C04_fields|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C04_fields|desktop/e2e/p14-share.spec.ts · P14 C04 每欄全部有效授權|
+|C04|每欄全部有效授權（share.fields）|share.json · sources|derived source|test_regressions.py · Sharing.test_derived_source|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C04_fields|desktop/e2e/p14-share.spec.ts · P14 C04 每欄全部有效授權|
+|C04|每欄全部有效授權（share.fields）|share.json · sources|nested paragraph|test_regressions.py · Sharing.test_nested_paragraph|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C04_fields|desktop/e2e/p14-share.spec.ts · P14 C04 每欄全部有效授權|
+|C04|每欄全部有效授權（share.fields）|share.json · sources|search without excerpt|test_regressions.py · Sharing.test_search_without_excerpt|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C04_fields|desktop/e2e/p14-share.spec.ts · P14 C04 每欄全部有效授權|
+|C04|每欄全部有效授權（share.fields）|share.json · sources|compare only|test_regressions.py · Sharing.test_compare_only|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C04_fields|desktop/e2e/p14-share.spec.ts · P14 C04 每欄全部有效授權|
+|C05|權限鎖最內層|share.json · phases.0.2.locks → ['access', 'coding', 'share']|拒絕 locks|test_C05_locks|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C05_locks|—|
+|C05|權限鎖最內層（拒絕 locks）|share.json · phases|prepared interruption|test_regressions.py · Sharing.test_prepared_interruption|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C05_locks|—|
+|C05|權限鎖最內層（拒絕 locks）|share.json · phases|recommit after revoke|test_regressions.py · Sharing.test_recommit_after_revoke|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C05_locks|—|
+|C05|權限鎖最內層（拒絕 locks）|share.json · phases|recovery after revoke|test_regressions.py · Sharing.test_recovery_after_revoke|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C05_locks|—|
+|C05|權限鎖最內層（拒絕 locks）|share.json · phases|unwritable|test_regressions.py · Sharing.test_unwritable|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C05_locks|—|
+|C05|權限鎖最內層（拒絕 locks）|share.json · phases|recheck before commit|test_regressions.py · Sharing.test_recheck_before_commit|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C05_locks|—|
+|C06|丙不得取得替代版|share.json · grants.6.items.0.select.ref → reference(d["objects"]["甲R2"])|拒絕 old|test_C06_old_only|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C06_old_only|desktop/e2e/p14-share.spec.ts · P14 C06 丙不得取得替代版|
+|C07|己缺回執不能報未變|share.json · adoptions.己.authorized → True|拒絕 missing|test_C07_summary|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C07_summary|desktop/e2e/p14-share.spec.ts · P14 C07 己缺回執不能報未變|
+|C07|己缺回執不能報未變（拒絕 missing）|share.json · adoptions|no ji binding|test_regressions.py · Sharing.test_no_ji_binding|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_C07_summary|desktop/e2e/p14-share.spec.ts · P14 C07 己缺回執不能報未變|
+|C08|不採多數|atlas.json · cells.16 → [12, 13, 2]|拒絕 duplicate|test_C08_cell|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_C08_cell|desktop/e2e/p14-atlas.spec.ts · P14 C08 不採多數|
+|C08|多數仍須混合|atlas.json · combinations.12 → [2]|atlas.cell.16|test_C08_cell_majority|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_C08_cell|desktop/e2e/p14-atlas.spec.ts · P14 C08 不採多數|
+|C08|不採多數（拒絕 duplicate）|atlas.json · cells|missing cell 0|test_regressions.py · Schema.test_missing_cell_0|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_C08_cell|desktop/e2e/p14-atlas.spec.ts · P14 C08 不採多數|
+|C08|不採多數（拒絕 duplicate）|atlas.json · cells|missing cell 1|test_regressions.py · Schema.test_missing_cell_1|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_C08_cell|desktop/e2e/p14-atlas.spec.ts · P14 C08 不採多數|
+|C08|不採多數（拒絕 duplicate）|atlas.json · cells|missing cell 2|test_regressions.py · Schema.test_missing_cell_2|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_C08_cell|desktop/e2e/p14-atlas.spec.ts · P14 C08 不採多數|
+|C08|不採多數（拒絕 duplicate）|atlas.json · cells|missing cell 3|test_regressions.py · Schema.test_missing_cell_3|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_C08_cell|desktop/e2e/p14-atlas.spec.ts · P14 C08 不採多數|
+|C08|不採多數（拒絕 duplicate）|atlas.json · cells|missing cell 4|test_regressions.py · Schema.test_missing_cell_4|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_C08_cell|desktop/e2e/p14-atlas.spec.ts · P14 C08 不採多數|
+|C08|不採多數（拒絕 duplicate）|atlas.json · cells|missing cell 5|test_regressions.py · Schema.test_missing_cell_5|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_C08_cell|desktop/e2e/p14-atlas.spec.ts · P14 C08 不採多數|
+|C08|不採多數（拒絕 duplicate）|atlas.json · cells|missing cell 6|test_regressions.py · Schema.test_missing_cell_6|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_C08_cell|desktop/e2e/p14-atlas.spec.ts · P14 C08 不採多數|
+|C08|不採多數（拒絕 duplicate）|atlas.json · cells|missing cell 7|test_regressions.py · Schema.test_missing_cell_7|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_C08_cell|desktop/e2e/p14-atlas.spec.ts · P14 C08 不採多數|
+|C08|不採多數（拒絕 duplicate）|atlas.json · cells|missing cell 8|test_regressions.py · Schema.test_missing_cell_8|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_C08_cell|desktop/e2e/p14-atlas.spec.ts · P14 C08 不採多數|
+|C08|不採多數（拒絕 duplicate）|atlas.json · cells|missing cell 9|test_regressions.py · Schema.test_missing_cell_9|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_C08_cell|desktop/e2e/p14-atlas.spec.ts · P14 C08 不採多數|
+|C08|不採多數（拒絕 duplicate）|atlas.json · cells|missing cell 10|test_regressions.py · Schema.test_missing_cell_10|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_C08_cell|desktop/e2e/p14-atlas.spec.ts · P14 C08 不採多數|
+|C08|不採多數（拒絕 duplicate）|atlas.json · cells|missing cell 11|test_regressions.py · Schema.test_missing_cell_11|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_C08_cell|desktop/e2e/p14-atlas.spec.ts · P14 C08 不採多數|
+|C08|不採多數（拒絕 duplicate）|atlas.json · cells|missing cell 12|test_regressions.py · Schema.test_missing_cell_12|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_C08_cell|desktop/e2e/p14-atlas.spec.ts · P14 C08 不採多數|
+|C08|不採多數（拒絕 duplicate）|atlas.json · cells|missing cell 13|test_regressions.py · Schema.test_missing_cell_13|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_C08_cell|desktop/e2e/p14-atlas.spec.ts · P14 C08 不採多數|
+|C08|不採多數（拒絕 duplicate）|atlas.json · cells|missing cell 14|test_regressions.py · Schema.test_missing_cell_14|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_C08_cell|desktop/e2e/p14-atlas.spec.ts · P14 C08 不採多數|
+|C08|不採多數（拒絕 duplicate）|atlas.json · cells|missing cell 15|test_regressions.py · Schema.test_missing_cell_15|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_C08_cell|desktop/e2e/p14-atlas.spec.ts · P14 C08 不採多數|
+|C08|不採多數（拒絕 duplicate）|atlas.json · cells|missing cell 16|test_regressions.py · Schema.test_missing_cell_16|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_C08_cell|desktop/e2e/p14-atlas.spec.ts · P14 C08 不採多數|
+|C09|逐來源截止|retro.json · heads.raw → 0|拒絕 then|test_C09_start|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_C09_start|desktop/e2e/p14-retro.spec.ts · P14 C09 逐來源截止|
+|C10|上限十拒絕第二個六|explore.json · caps.0 → 12|explore.cost|test_C10_cost|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_C10_cost|desktop/e2e/p14-explore.spec.ts · P14 C10 上限十拒絕第二個六|
+|C10|上限十拒絕第二個六（explore.cost）|explore.json · actions|stop without execution|test_regressions.py · Explore.test_stop_without_execution|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_C10_cost|desktop/e2e/p14-explore.spec.ts · P14 C10 上限十拒絕第二個六|
+|C10|上限十拒絕第二個六（explore.cost）|explore.json · actions|ten two sixes|test_regressions.py · Explore.test_ten_two_sixes|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_C10_cost|desktop/e2e/p14-explore.spec.ts · P14 C10 上限十拒絕第二個六|
+|C10|上限十拒絕第二個六（explore.cost）|explore.json · actions|refund|test_regressions.py · Explore.test_refund|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_C10_cost|desktop/e2e/p14-explore.spec.ts · P14 C10 上限十拒絕第二個六|
+|C10|上限十拒絕第二個六（explore.cost）|explore.json · actions|minutes|test_regressions.py · Explore.test_minutes|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_C10_cost|desktop/e2e/p14-explore.spec.ts · P14 C10 上限十拒絕第二個六|
+|C10|上限十拒絕第二個六（explore.cost）|explore.json · actions|void after override|test_regressions.py · Explore.test_void_after_override|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_C10_cost|desktop/e2e/p14-explore.spec.ts · P14 C10 上限十拒絕第二個六|
+|C11|排除放棄項|explore.json · dropped → ['ad']|拒絕 eligible|test_C11_dropped|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_C11_dropped|desktop/e2e/p14-explore.spec.ts · P14 C11 排除放棄項|
+|C12|技術步驟先換資料時先報資料分歧，技術操作不算研究選擇|retro.json · paths.then.3.role → 'choice'|拒絕 role|test_C12_first|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_C12_first|desktop/e2e/p14-retro.spec.ts · P14 C12 技術資料差異也計|
+|C12|技術步驟先換資料時先報資料分歧，技術操作不算研究選擇（拒絕 role）|retro.json · paths|technical first|test_regressions.py · Replay.test_technical_first|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_C12_first|desktop/e2e/p14-retro.spec.ts · P14 C12 技術資料差異也計|
+|C12|技術步驟先換資料時先報資料分歧，技術操作不算研究選擇（拒絕 role）|retro.json · paths|technical equivalent|test_regressions.py · Replay.test_technical_equivalent|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_C12_first|desktop/e2e/p14-retro.spec.ts · P14 C12 技術資料差異也計|
+|C12|技術步驟先換資料時先報資料分歧，技術操作不算研究選擇（拒絕 role）|retro.json · paths|result time|test_regressions.py · Replay.test_result_time|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_C12_first|desktop/e2e/p14-retro.spec.ts · P14 C12 技術資料差異也計|
+|C13|席位缺席無法核實|explore.json · attention.0.1 → 'filter'|explore.attention.0|test_C13_attention|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_C13_attention|desktop/e2e/p14-explore.spec.ts · P14 C13 席位缺席無法核實|
+|C13|依據必須可讀|explore.json · attention.4.2 → 'days'|explore.attention.0|test_C13_attention_run|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_C13_attention|desktop/e2e/p14-explore.spec.ts · P14 C13 席位缺席無法核實|
+|C13|討論命中|explore.json · attention.5.2 → 'days'|explore.attention.0|test_C13_attention_discussion|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_C13_attention|desktop/e2e/p14-explore.spec.ts · P14 C13 席位缺席無法核實|
+|C13|篩選命中|explore.json · attention.6.2 → 'days'|explore.attention.0|test_C13_attention_filter|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_C13_attention|desktop/e2e/p14-explore.spec.ts · P14 C13 席位缺席無法核實|
+|C13|席位缺席無法核實（explore.attention.0）|explore.json · attention|run seen|test_regressions.py · Explore.test_run_seen|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_C13_attention|desktop/e2e/p14-explore.spec.ts · P14 C13 席位缺席無法核實|
+|C13|席位缺席無法核實（explore.attention.0）|explore.json · attention|no judgment|test_regressions.py · Explore.test_no_judgment|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_C13_attention|desktop/e2e/p14-explore.spec.ts · P14 C13 席位缺席無法核實|
+|C13|席位缺席無法核實（explore.attention.0）|explore.json · attention|discontinuous|test_regressions.py · Explore.test_discontinuous|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_C13_attention|desktop/e2e/p14-explore.spec.ts · P14 C13 席位缺席無法核實|
+|C14|每批封存綁定|retro.json · then.2.forecast → None|拒絕 forecast|test_C14_saved|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_C14_saved|desktop/e2e/p14-retro.spec.ts · P14 C14 每批封存綁定|
+|C14|預測不能跨批|retro.json · then.5.forecast → d["then"][2]["forecast"]|拒絕 forecast|test_C14_saved_reuse|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_C14_saved|desktop/e2e/p14-retro.spec.ts · P14 C14 每批封存綁定|
+|C14|每批封存綁定（拒絕 forecast）|contract.json · operations|forecast batch|test_regressions.py · Schema.test_forecast_batch|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_C14_saved|desktop/e2e/p14-retro.spec.ts · P14 C14 每批封存綁定|
+|C15|插入不錯配第二步|retro.json · sample_keys.1.2 → 'insert'|retro.matched|test_C15_matched|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_C15_matched|desktop/e2e/p14-retro.spec.ts · P14 C15 插入不錯配第二步|
+|C15|插入後不錯配|retro.json · sample_keys.1.0 → 'extra'|retro.matched|test_C15_matched_insert|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_C15_matched|desktop/e2e/p14-retro.spec.ts · P14 C15 插入不錯配第二步|
+|C15|插入不錯配第二步（retro.matched）|retro.json · paths|insert|test_regressions.py · Replay.test_insert|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_C15_matched|desktop/e2e/p14-retro.spec.ts · P14 C15 插入不錯配第二步|
+|C15|插入不錯配第二步（retro.matched）|retro.json · paths|unfinished|test_regressions.py · Replay.test_unfinished|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_C15_matched|desktop/e2e/p14-retro.spec.ts · P14 C15 插入不錯配第二步|
+|C15|插入不錯配第二步（retro.matched）|retro.json · paths|missing|test_regressions.py · Replay.test_missing|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_C15_matched|desktop/e2e/p14-retro.spec.ts · P14 C15 插入不錯配第二步|
+|C15|插入不錯配第二步（retro.matched）|retro.json · paths|skip|test_regressions.py · Replay.test_skip|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_C15_matched|desktop/e2e/p14-retro.spec.ts · P14 C15 插入不錯配第二步|
+|C16|三席逐篇初評|paper.json · rounds.0.1.opinions → d["rounds"][0][1]["opinions"][:1]|拒絕 missing|test_C16_split_opinions|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_C16_split_opinions|desktop/e2e/p14-retro.spec.ts · P14 C16 三席逐篇初評|
+|C16|評審身份|paper.json · rounds.0.1.actor → 'researcher'|拒絕 actor|test_C16_split_opinions_seat|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_C16_split_opinions|desktop/e2e/p14-retro.spec.ts · P14 C16 三席逐篇初評|
+|D/same-request-id-dispatch-void-recover|同請求號隔離及恢復|share.json · requests.1.1 → 'different'|拒絕 refusal|test_D_same_request_id_dispatch_void_recover_requests|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_same_request_id_dispatch_void_recover_requests|—|
+|D/refusal-and-sweep-interrupted-owner|中斷歸屬可重建|share.json · sweep.0.study → '乙'|拒絕 sweep|test_D_refusal_and_sweep_interrupted_owner_owner|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_refusal_and_sweep_interrupted_owner_owner|—|
+|D/refusal-and-sweep-interrupted-owner|中斷歸屬可重建（拒絕 sweep）|share.json · refusal,sweep|refusal deleted study|test_regressions.py · Sharing.test_refusal_deleted_study|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_refusal_and_sweep_interrupted_owner_owner|—|
+|D/refusal-and-sweep-interrupted-owner|中斷歸屬可重建（拒絕 sweep）|share.json · refusal,sweep|sweep deleted study|test_regressions.py · Sharing.test_sweep_deleted_study|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_refusal_and_sweep_interrupted_owner_owner|—|
+|D/only-similar|只授權 similar 可見已確認摘錄，無 see 不能開全文|share.json · grants.10.items.0.level → 'summary'|share.excerpt|test_D_only_similar_similar|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_only_similar_similar|desktop/e2e/p14-share.spec.ts · P14 D/only-similar 相似可見全文不可見|
+|D/only-similar|只授權 similar 可見已確認摘錄，無 see 不能開全文（share.excerpt）|share.json · grants|remove confirmed|test_regressions.py · Sharing.test_remove_confirmed|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_only_similar_similar|desktop/e2e/p14-share.spec.ts · P14 D/only-similar 相似可見全文不可見|
+|D/only-similar|只授權 similar 可見已確認摘錄，無 see 不能開全文（share.excerpt）|share.json · grants|unconfirmed|test_regressions.py · Sharing.test_unconfirmed|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_only_similar_similar|desktop/e2e/p14-share.spec.ts · P14 D/only-similar 相似可見全文不可見|
+|D/only-similar|只授權 similar 可見已確認摘錄，無 see 不能開全文（share.excerpt）|share.json · grants|ungranted excerpt|test_regressions.py · Sharing.test_ungranted_excerpt|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_only_similar_similar|desktop/e2e/p14-share.spec.ts · P14 D/only-similar 相似可見全文不可見|
+|D/ding-extra-event|雙生目錄在丁多一筆工作時逐操作同值|share.json · grants.8.to → '丁'|share.visible|test_D_ding_extra_event_private_equal|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_ding_extra_event_private_equal|desktop/e2e/p14-share.spec.ts · P14 D/ding-extra-event 增添丁的事件不改研究視圖|
+|D/ding-extra-event|雙生目錄在丁多一筆工作時逐操作同值（share.visible）|share.json · projections|subject|test_regressions.py · Sharing.test_subject|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_ding_extra_event_private_equal|desktop/e2e/p14-share.spec.ts · P14 D/ding-extra-event 增添丁的事件不改研究視圖|
+|D/ding-extra-event|雙生目錄在丁多一筆工作時逐操作同值（share.visible）|share.json · projections|dispatch|test_regressions.py · Sharing.test_dispatch|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_ding_extra_event_private_equal|desktop/e2e/p14-share.spec.ts · P14 D/ding-extra-event 增添丁的事件不改研究視圖|
+|D/ding-extra-event|雙生目錄在丁多一筆工作時逐操作同值（share.visible）|share.json · projections|rerun|test_regressions.py · Sharing.test_rerun|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_ding_extra_event_private_equal|desktop/e2e/p14-share.spec.ts · P14 D/ding-extra-event 增添丁的事件不改研究視圖|
+|D/ding-extra-event|雙生目錄在丁多一筆工作時逐操作同值（share.visible）|share.json · projections|hidden field|test_regressions.py · Sharing.test_hidden_field|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_ding_extra_event_private_equal|desktop/e2e/p14-share.spec.ts · P14 D/ding-extra-event 增添丁的事件不改研究視圖|
+|D/ding-extra-event|雙生目錄在丁多一筆工作時逐操作同值（share.visible）|share.json · projections|hidden header|test_regressions.py · Sharing.test_hidden_header|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_ding_extra_event_private_equal|desktop/e2e/p14-share.spec.ts · P14 D/ding-extra-event 增添丁的事件不改研究視圖|
+|D/ding-extra-event|雙生目錄在丁多一筆工作時逐操作同值（share.visible）|share.json · projections|hidden count|test_regressions.py · Sharing.test_hidden_count|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_ding_extra_event_private_equal|desktop/e2e/p14-share.spec.ts · P14 D/ding-extra-event 增添丁的事件不改研究視圖|
+|D/ding-extra-event|雙生目錄在丁多一筆工作時逐操作同值（share.visible）|share.json · projections|hidden error|test_regressions.py · Sharing.test_hidden_error|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_ding_extra_event_private_equal|desktop/e2e/p14-share.spec.ts · P14 D/ding-extra-event 增添丁的事件不改研究視圖|
+|D/ding-extra-event|雙生目錄在丁多一筆工作時逐操作同值（share.visible）|share.json · projections|hidden vs missing|test_regressions.py · Sharing.test_hidden_vs_missing|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_ding_extra_event_private_equal|desktop/e2e/p14-share.spec.ts · P14 D/ding-extra-event 增添丁的事件不改研究視圖|
+|D/share-revoked-after-approval|提交與撤回順序|share.json · phases.2.2.op → 'recover'|share.effects.2|test_D_share_revoked_after_approval_effects|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_share_revoked_after_approval_effects|desktop/e2e/p14-share.spec.ts · P14 D/share-revoked-after-approval 提交與撤回順序|
+|D/rule-on-two-datasets-and-two-forks|同一資料集的兩個 fork 各用獨立的目標身份與回執|share.json · targets.1.events.2.request_id → 'other'|拒絕 request_id|test_D_rule_on_two_datasets_and_two_forks_targets|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_rule_on_two_datasets_and_two_forks_targets|desktop/e2e/p14-share.spec.ts · P14 D/rule-on-two-datasets-and-two-forks 四個不同處置對象|
+|D/rule-on-two-datasets-and-two-forks|首份目標獨立回執|share.json · targets.0.events.5.request_id → 'wrong'|拒絕 request_id|test_D_rule_on_two_datasets_and_two_forks_targets_first|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_rule_on_two_datasets_and_two_forks_targets|desktop/e2e/p14-share.spec.ts · P14 D/rule-on-two-datasets-and-two-forks 四個不同處置對象|
+|D/rule-on-two-datasets-and-two-forks|第二資料集第一分支|share.json · targets.2.events.5.request_id → 'wrong'|拒絕 request_id|test_D_rule_on_two_datasets_and_two_forks_targets_third|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_rule_on_two_datasets_and_two_forks_targets|desktop/e2e/p14-share.spec.ts · P14 D/rule-on-two-datasets-and-two-forks 四個不同處置對象|
+|D/rule-on-two-datasets-and-two-forks|第二資料集第二分支|share.json · targets.3.events.5.request_id → 'wrong'|拒絕 request_id|test_D_rule_on_two_datasets_and_two_forks_targets_fourth|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_rule_on_two_datasets_and_two_forks_targets|desktop/e2e/p14-share.spec.ts · P14 D/rule-on-two-datasets-and-two-forks 四個不同處置對象|
+|D/rule-on-two-datasets-and-two-forks|同一資料集的兩個 fork 各用獨立的目標身份與回執（拒絕 request_id）|share.json · targets|target retry|test_regressions.py · Sharing.test_target_retry|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_rule_on_two_datasets_and_two_forks_targets|desktop/e2e/p14-share.spec.ts · P14 D/rule-on-two-datasets-and-two-forks 四個不同處置對象|
+|D/rule-on-two-datasets-and-two-forks|同一資料集的兩個 fork 各用獨立的目標身份與回執（拒絕 request_id）|share.json · targets|other fork receipt|test_regressions.py · Sharing.test_other_fork_receipt|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_rule_on_two_datasets_and_two_forks_targets|desktop/e2e/p14-share.spec.ts · P14 D/rule-on-two-datasets-and-two-forks 四個不同處置對象|
+|D/rule-on-two-datasets-and-two-forks|同一資料集的兩個 fork 各用獨立的目標身份與回執（拒絕 request_id）|share.json · targets|second fork retry|test_regressions.py · Sharing.test_second_fork_retry|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_rule_on_two_datasets_and_two_forks_targets|desktop/e2e/p14-share.spec.ts · P14 D/rule-on-two-datasets-and-two-forks 四個不同處置對象|
+|D/rule-on-two-datasets-and-two-forks|同一資料集的兩個 fork 各用獨立的目標身份與回執（拒絕 request_id）|share.json · targets|second dataset retry|test_regressions.py · Sharing.test_second_dataset_retry|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_rule_on_two_datasets_and_two_forks_targets|desktop/e2e/p14-share.spec.ts · P14 D/rule-on-two-datasets-and-two-forks 四個不同處置對象|
+|D/rule-on-two-datasets-and-two-forks|同一資料集的兩個 fork 各用獨立的目標身份與回執（拒絕 request_id）|share.json · targets|second dataset fork retry|test_regressions.py · Sharing.test_second_dataset_fork_retry|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_rule_on_two_datasets_and_two_forks_targets|desktop/e2e/p14-share.spec.ts · P14 D/rule-on-two-datasets-and-two-forks 四個不同處置對象|
+|D/six-borrow-kinds#1|definition 來源不變與本地種類，移除借用用途|share.json · borrows.definition → 移除借用用途|share.borrow.definition|test_D_six_borrow_kinds_1_copy_definition|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_1_copy_definition|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#1|
+|D/six-borrow-kinds#1|definition 來源不變與本地種類，降為摘要|share.json · borrows.definition → 降為摘要|share.borrow.definition|test_D_six_borrow_kinds_1_copy_definition_summary|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_1_copy_definition|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#1|
+|D/six-borrow-kinds#1|definition 來源不變與本地種類，換未授權版本|share.json · borrows.definition → 換未授權版本|share.borrow.definition|test_D_six_borrow_kinds_1_copy_definition_version|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_1_copy_definition|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#1|
+|D/six-borrow-kinds#1|definition 來源不變與本地種類，撤權後再借|share.json · borrows.definition → 撤權後再借|share.borrow.definition|test_D_six_borrow_kinds_1_copy_definition_revoked|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_1_copy_definition|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#1|
+|D/six-borrow-kinds#2|definition 允許操作與核對，改寫禁止欄位|share.json · edits.definition → 改寫禁止欄位|share.borrow.definition|test_D_six_borrow_kinds_2_edit_definition|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_2_edit_definition|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#2|
+|D/six-borrow-kinds#3|definition 撤權停用與歷史，改為保留|share.json · borrows.definition → 改為保留|share.borrow.definition|test_D_six_borrow_kinds_3_stop_definition|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_3_stop_definition|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#3|
+|D/six-borrow-kinds#4|ruleset 來源不變與本地種類，移除借用用途|share.json · borrows.ruleset → 移除借用用途|share.borrow.ruleset|test_D_six_borrow_kinds_4_copy_ruleset|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_4_copy_ruleset|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#4|
+|D/six-borrow-kinds#4|ruleset 來源不變與本地種類，降為摘要|share.json · borrows.ruleset → 降為摘要|share.borrow.ruleset|test_D_six_borrow_kinds_4_copy_ruleset_summary|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_4_copy_ruleset|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#4|
+|D/six-borrow-kinds#4|ruleset 來源不變與本地種類，換未授權版本|share.json · borrows.ruleset → 換未授權版本|share.borrow.ruleset|test_D_six_borrow_kinds_4_copy_ruleset_version|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_4_copy_ruleset|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#4|
+|D/six-borrow-kinds#4|ruleset 來源不變與本地種類，撤權後再借|share.json · borrows.ruleset → 撤權後再借|share.borrow.ruleset|test_D_six_borrow_kinds_4_copy_ruleset_revoked|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_4_copy_ruleset|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#4|
+|D/six-borrow-kinds#5|ruleset 允許操作與核對，改寫禁止欄位|share.json · edits.ruleset → 改寫禁止欄位|share.borrow.ruleset|test_D_six_borrow_kinds_5_edit_ruleset|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_5_edit_ruleset|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#5|
+|D/six-borrow-kinds#6|ruleset 撤權停用與歷史，改為保留|share.json · borrows.ruleset → 改為保留|share.borrow.ruleset|test_D_six_borrow_kinds_6_stop_ruleset|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_6_stop_ruleset|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#6|
+|D/six-borrow-kinds#7|measure 來源不變與本地種類，移除借用用途|share.json · borrows.measure → 移除借用用途|share.borrow.measure|test_D_six_borrow_kinds_7_copy_measure|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_7_copy_measure|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#7|
+|D/six-borrow-kinds#7|measure 來源不變與本地種類，降為摘要|share.json · borrows.measure → 降為摘要|share.borrow.measure|test_D_six_borrow_kinds_7_copy_measure_summary|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_7_copy_measure|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#7|
+|D/six-borrow-kinds#7|measure 來源不變與本地種類，換未授權版本|share.json · borrows.measure → 換未授權版本|share.borrow.measure|test_D_six_borrow_kinds_7_copy_measure_version|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_7_copy_measure|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#7|
+|D/six-borrow-kinds#7|measure 來源不變與本地種類，撤權後再借|share.json · borrows.measure → 撤權後再借|share.borrow.measure|test_D_six_borrow_kinds_7_copy_measure_revoked|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_7_copy_measure|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#7|
+|D/six-borrow-kinds#8|measure 允許操作與核對，改寫禁止欄位|share.json · edits.measure → 改寫禁止欄位|share.borrow.measure|test_D_six_borrow_kinds_8_edit_measure|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_8_edit_measure|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#8|
+|D/six-borrow-kinds#9|measure 撤權停用與歷史，改為保留|share.json · borrows.measure → 改為保留|share.borrow.measure|test_D_six_borrow_kinds_9_stop_measure|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_9_stop_measure|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#9|
+|D/six-borrow-kinds#10|judgment_event 來源不變與本地種類，移除借用用途|share.json · borrows.judgment_event → 移除借用用途|share.borrow.judgment_event|test_D_six_borrow_kinds_10_copy_judgment_event|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_10_copy_judgment_event|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#10|
+|D/six-borrow-kinds#10|judgment_event 來源不變與本地種類，降為摘要|share.json · borrows.judgment_event → 降為摘要|share.borrow.judgment_event|test_D_six_borrow_kinds_10_copy_judgment_event_summary|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_10_copy_judgment_event|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#10|
+|D/six-borrow-kinds#10|judgment_event 來源不變與本地種類，換未授權版本|share.json · borrows.judgment_event → 換未授權版本|share.borrow.judgment_event|test_D_six_borrow_kinds_10_copy_judgment_event_version|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_10_copy_judgment_event|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#10|
+|D/six-borrow-kinds#10|judgment_event 來源不變與本地種類，撤權後再借|share.json · borrows.judgment_event → 撤權後再借|share.borrow.judgment_event|test_D_six_borrow_kinds_10_copy_judgment_event_revoked|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_10_copy_judgment_event|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#10|
+|D/six-borrow-kinds#11|judgment_event 允許操作與核對，改寫禁止欄位|share.json · edits.judgment_event → 改寫禁止欄位|share.borrow.judgment_event|test_D_six_borrow_kinds_11_edit_judgment_event|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_11_edit_judgment_event|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#11|
+|D/six-borrow-kinds#12|judgment_event 撤權停用與歷史，改為保留|share.json · borrows.judgment_event → 改為保留|share.borrow.judgment_event|test_D_six_borrow_kinds_12_stop_judgment_event|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_12_stop_judgment_event|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#12|
+|D/six-borrow-kinds#13|script 來源不變與本地種類，移除借用用途|share.json · borrows.script → 移除借用用途|share.borrow.script|test_D_six_borrow_kinds_13_copy_script|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_13_copy_script|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#13|
+|D/six-borrow-kinds#13|script 來源不變與本地種類，降為摘要|share.json · borrows.script → 降為摘要|share.borrow.script|test_D_six_borrow_kinds_13_copy_script_summary|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_13_copy_script|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#13|
+|D/six-borrow-kinds#13|script 來源不變與本地種類，換未授權版本|share.json · borrows.script → 換未授權版本|share.borrow.script|test_D_six_borrow_kinds_13_copy_script_version|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_13_copy_script|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#13|
+|D/six-borrow-kinds#13|script 來源不變與本地種類，撤權後再借|share.json · borrows.script → 撤權後再借|share.borrow.script|test_D_six_borrow_kinds_13_copy_script_revoked|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_13_copy_script|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#13|
+|D/six-borrow-kinds#14|script 允許操作與核對，改寫禁止欄位|share.json · edits.script → 改寫禁止欄位|share.borrow.script|test_D_six_borrow_kinds_14_edit_script|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_14_edit_script|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#14|
+|D/six-borrow-kinds#15|script 撤權停用與歷史，改為保留|share.json · borrows.script → 改為保留|share.borrow.script|test_D_six_borrow_kinds_15_stop_script|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_15_stop_script|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#15|
+|D/six-borrow-kinds#16|claim 來源不變與本地種類，移除借用用途|share.json · borrows.claim → 移除借用用途|share.borrow.claim|test_D_six_borrow_kinds_16_copy_claim|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_16_copy_claim|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#16|
+|D/six-borrow-kinds#16|claim 來源不變與本地種類，降為摘要|share.json · borrows.claim → 降為摘要|share.borrow.claim|test_D_six_borrow_kinds_16_copy_claim_summary|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_16_copy_claim|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#16|
+|D/six-borrow-kinds#16|claim 來源不變與本地種類，換未授權版本|share.json · borrows.claim → 換未授權版本|share.borrow.claim|test_D_six_borrow_kinds_16_copy_claim_version|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_16_copy_claim|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#16|
+|D/six-borrow-kinds#16|claim 來源不變與本地種類，撤權後再借|share.json · borrows.claim → 撤權後再借|share.borrow.claim|test_D_six_borrow_kinds_16_copy_claim_revoked|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_16_copy_claim|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#16|
+|D/six-borrow-kinds#17|claim 允許操作與核對，改寫禁止欄位|share.json · edits.claim → 改寫禁止欄位|share.borrow.claim|test_D_six_borrow_kinds_17_edit_claim|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_17_edit_claim|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#17|
+|D/six-borrow-kinds#18|claim 撤權停用與歷史，改為保留|share.json · borrows.claim → 改為保留|share.borrow.claim|test_D_six_borrow_kinds_18_stop_claim|github.com/Institute-of-Agent-Life/Ariadne/internal/share · TestP14_D_six_borrow_kinds_18_stop_claim|desktop/e2e/p14-share.spec.ts · P14 D/six-borrow-kinds · D/six-borrow-kinds#18|
+|D/supported-plus-insufficient|部分完成不進覆蓋分子|atlas.json · targets.9.results → [[1, 8, 10]]|atlas.partial|test_D_supported_plus_insufficient_partial|github.com/Institute-of-Agent-Life/Ariadne/internal/atlas · TestP14_D_supported_plus_insufficient_partial|desktop/e2e/p14-atlas.spec.ts · P14 D/supported-plus-insufficient 部分完成不進覆蓋分子|
+|D/late-arrived-at|到達晚於截點不可閱|retro.json · sources.slow.3 → '2026-01-02T00:30:00Z'|拒絕 then|test_D_late_arrived_at_at_one|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_D_late_arrived_at_at_one|desktop/e2e/p14-retro.spec.ts · P14 D/late-arrived-at 到達晚於截點不可閱|
+|D/one-slot-two-grants|兩授權只登記一次|explore.json · actions.1.grant → d["actions"][0]["grant"]|拒絕 duplicate|test_D_one_slot_two_grants_registrations|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_D_one_slot_two_grants_registrations|desktop/e2e/p14-explore.spec.ts · P14 D/one-slot-two-grants 兩授權只登記一次|
+|D/one-slot-two-grants|兩授權只登記一次（拒絕 duplicate）|explore.json · actions|unknown grant|test_regressions.py · Explore.test_unknown_grant|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_D_one_slot_two_grants_registrations|desktop/e2e/p14-explore.spec.ts · P14 D/one-slot-two-grants 兩授權只登記一次|
+|D/one-slot-two-grants|兩授權只登記一次（拒絕 duplicate）|explore.json · actions|other proposal|test_regressions.py · Explore.test_other_proposal|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_D_one_slot_two_grants_registrations|desktop/e2e/p14-explore.spec.ts · P14 D/one-slot-two-grants 兩授權只登記一次|
+|D/one-slot-two-grants|兩授權只登記一次（拒絕 duplicate）|explore.json · actions|two grants one slot|test_regressions.py · Explore.test_two_grants_one_slot|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_D_one_slot_two_grants_registrations|desktop/e2e/p14-explore.spec.ts · P14 D/one-slot-two-grants 兩授權只登記一次|
+|D/restore-record-without-selection|無選區待準備|explore.json · setup.selection → 'record'|explore.setup|test_D_restore_record_without_selection_setup|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_D_restore_record_without_selection_setup|desktop/e2e/p14-explore.spec.ts · P14 D/restore-record-without-selection 無選區待準備|
+|D/restore-record-without-selection|無選區待準備（explore.setup）|explore.json · setup|restore without selection|test_regressions.py · Explore.test_restore_without_selection|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_D_restore_record_without_selection_setup|desktop/e2e/p14-explore.spec.ts · P14 D/restore-record-without-selection 無選區待準備|
+|D/restore-record-without-selection|無選區待準備（explore.setup）|explore.json · challenge|selection reason independent|test_regressions.py · Explore.test_selection_reason_independent|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_D_restore_record_without_selection_setup|desktop/e2e/p14-explore.spec.ts · P14 D/restore-record-without-selection 無選區待準備|
+|D/original-decision-not-deletion|原決定為人為改動|retro.json · paths.origin.0.role → 'choice'|拒絕 role|test_D_original_decision_not_deletion_human|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_D_original_decision_not_deletion_human|desktop/e2e/p14-retro.spec.ts · P14 D/original-decision-not-deletion 原決定為人為改動|
+|D/original-decision-not-deletion|原決定為人為改動（拒絕 role）|retro.json · paths|numbered human|test_regressions.py · Replay.test_numbered_human|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_D_original_decision_not_deletion_human|desktop/e2e/p14-retro.spec.ts · P14 D/original-decision-not-deletion 原決定為人為改動|
+|D/missed-judgment-in-scope|漏一判斷無法核實|explore.json · readable → False|explore.attention.0|test_D_missed_judgment_in_scope_scope|github.com/Institute-of-Agent-Life/Ariadne/internal/explore · TestP14_D_missed_judgment_in_scope_scope|desktop/e2e/p14-explore.spec.ts · P14 D/missed-judgment-in-scope 漏一判斷無法核實|
+|D/no-opening-judgment|無起點判斷拒執行|retro.json · now.2.judgment → None|拒絕 judgment|test_D_no_opening_judgment_opening|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_D_no_opening_judgment_opening|desktop/e2e/p14-retro.spec.ts · P14 D/no-opening-judgment 無起點判斷拒執行|
+|D/other-arm-summary-received|其他支摘要拒收|retro.json · owners.summary → 'now'|拒絕 then|test_D_other_arm_summary_received_foreign|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_D_other_arm_summary_received_foreign|desktop/e2e/p14-retro.spec.ts · P14 D/other-arm-summary-received 其他支摘要拒收|
+|D/two-destinations-in-sequence|兩次決定依序保存|paper.json · decisions.0.destination → 'sep'|paper.destinations.0|test_D_two_destinations_in_sequence_destinations|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_D_two_destinations_in_sequence_destinations|desktop/e2e/p14-retro.spec.ts · P14 D/two-destinations-in-sequence 兩次決定依序保存|
+|D/two-destinations-in-sequence|兩次決定依序保存（paper.destinations.0）|paper.json · decisions|assistant mechanism|test_regressions.py · Paper.test_assistant_mechanism|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_D_two_destinations_in_sequence_destinations|desktop/e2e/p14-retro.spec.ts · P14 D/two-destinations-in-sequence 兩次決定依序保存|
+|D/pair-after-deadline-change|改工期後評語不沿用|paper.json · change → 0|paper.reuse|test_D_pair_after_deadline_change_reuse|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_D_pair_after_deadline_change_reuse|desktop/e2e/p14-retro.spec.ts · P14 D/pair-after-deadline-change 改工期後評語不沿用|
+|D/pair-after-deadline-change|改工期後評語不沿用（paper.reuse）|paper.json · history|stale pair|test_regressions.py · Paper.test_stale_pair|github.com/Institute-of-Agent-Life/Ariadne/internal/retro · TestP14_D_pair_after_deadline_change_reuse|desktop/e2e/p14-retro.spec.ts · P14 D/pair-after-deadline-change 改工期後評語不沿用|
+|R15.08/real_helper|延後|需要真實助手、真實評審或真實補採，本輪沒有這些前提；合成樣例的通過不能填寫本項|—|—|—|—|
+|R17.03/real_reviewers|延後|需要真實助手、真實評審或真實補採，本輪沒有這些前提；合成樣例的通過不能填寫本項|—|—|—|—|
+|R15.11/real_collection|延後|需要真實助手、真實評審或真實補採，本輪沒有這些前提；合成樣例的通過不能填寫本項|—|—|—|—|

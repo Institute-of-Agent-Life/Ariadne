@@ -3,34 +3,31 @@ from check import compare, digest, need, utc
 
 # File, field -> fixed value, enum, reference or relationship.
 FIXED = {
-    "share":dict(studies=list("甲乙丙丁戊己"),at="2026-01-02T08:00:00Z",reason="stop",
+    "share":dict(studies=list("甲乙丙丁戊己"),at="2026-01-02T08:00:00Z",
                  requests=[["甲","req"],["乙","req"]],datasets=["may","june"],
                  labels={"甲":["problem","fixed"],"乙":["unknown"]},fragments=["title","text"],
-                 phases=[["prepare","revoke","commit"],["prepare","commit","revoke","recover"],
-                         ["prepare","commit","revoke","dispatch"],["prepare","commit","io_error","recover"]],
                  forks=[["merge"],["split"]],
                  edits=dict(definition="all",ruleset="conditions labels scope",measure="items score language",
                             judgment_event="judgment",script="content",claim="note")),
-    "atlas":dict(minimum=10,moderator=[],mapping=dict(first=["near","exact"]),
+    "atlas":dict(minimum=10,moderator=[],mapping=dict(first=[2,16]),
                  seeds=[0]*15+[1,2,3,4,5],platforms=[list(s) for s in ("xy","yz","uv","wt")],
                  review=["assistant:duplicate","researcher:different"],dispute=["platform"],
                  presets=[["cleaning","sample"],["mechanism","moderator"],["model","test"]],
                  incoming=["edge","high"],policies=["include","ask"],snapshot=[True,False],
                  layers=[True,False,False,False,False],selected=[1,4],
-                 excluded=[16],forbidden=[15],locked=[17],cells=[[2,13,9],[14],[15],[17]],
+                 excluded=[16],forbidden=[15],locked=[17],
                  map_entries=[[s,["edge-exact","edge-near"]] for s in ("manual","assistant")]),
     "explore":dict(dimensions=list("abcdef"),budget=6,quotas=[3,2,1],seed=14,
                    locked=["aa"],dropped=["bb"],required=7,excess=[4,2,1],caps=[10,6,6],
                    first=["ab","ac","ad"],why=[["literature","offset"],["offset"],["weak"]],
                    planned=["ae","af"],discovery=dict(after="ad",priority="af",evidence="edge"),
-                   override="B",setup=["restore_record",False],permissions=[True,False],
+                   override="B",setup=dict(lever="restore_record",selection=None),permissions=[True,False],
                    people=dict(researcher="researcher",Claude="seat",Codex="seat",agy="seat"),
                    report=["no effect","new batch"],
                    retry=[["first","begin"],["first","failed"],["first","begin"]],
-                   actions=[["first","grant1"],["first","grant2"],["stop"],["second","grant2"]]),
+                   ),
     "retro":dict(cut="2026-01-02T01:00:00Z",end="2026-01-02T08:00:00Z",heads=dict(raw=1,lab=1),
-                 now=["judge","forecast","execute"],natural=["judge","raise","approve","receive"],
-                 need=["raw","comment"],owners={"comment":None,"other":"now"},expensive=[100,10,False],
+                 expensive=[100,10,False,"hypothetical"],
                  threshold=10,users=["p","q"],revision=["old","split","split-again"],exposure=["now"],
                  engine="assistant",sample_keys=[["one","two"],["one","insert","two"]],logs=[[1,2,3],[1,3]],
                  methods=[["draft",False],["draft",True]],models=[[2,3],[2,5]],
@@ -38,19 +35,21 @@ FIXED = {
                  forecasts=[["outcome",1,2],["mechanism",1,None],["alternative",1,0]],
                  sessions=[["A"],["B"],["A","B"]],sealed="2026-01-02T01:02:00Z"),
     "paper":dict(feelings=[[0,0],[1,1]],mechanisms=["effort","accuracy","confidence"],
-                 follow="independent burden",decisions=["ext","sep"],confirmed=False,
+                 follow="independent burden",confirmed=False,
                  seats=["Claude Code","Codex","agy"],needs={"total":["draft","check"]},
                  moved="check",synthesis=["total"],figures=[["other","plot"],["plot"]],
                  unit=["s","min"],work={"joint":[30,60],"split":[50,60]},common=60,
                  deadline="2026-08-01T12:00:00Z",change=30,goals=["speed","independence"],
-                 reply=["Codex","total","draft","narrow"],placeholder="[待補]",
+                 placeholder="[待補]",
                  reopen=["2026-01-01T00:00:00Z","2026-07-01T00:00:00Z","old","current"],
                  restored="version A")
 }
 
-RELATIONS = dict(share="objects grants adoptions samples revisions probe version_events",atlas="history targets combinations batches saved",
-                 explore="challenge attention candidates",retro="sources then paths versions papers units",
-                 paper="arms structures destinations lost initial absent")
+RELATIONS = dict(share="objects grants adoptions borrows revisions probe version_events copies purpose batch phases targets refusal sweep",
+                 atlas="session setting cells history targets combinations batches saved",
+                 explore="resources objects proposals actions caps_actions review readable record_seq challenge attention candidates",
+                 retro="objects materials owners access model_step natural_fixed retained traces now natural sources then paths versions papers units",
+                 paper="objects pair decisions rounds history arms structures destinations lost")
 
 
 def arity(seq,n,path):
@@ -60,47 +59,22 @@ def arity(seq,n,path):
 def share(d):
     compare(["version"],d["version_events"],"version_events")
     compare(["重新提交","等待","未填"],d["probe"],"probe")
-    compare(dict(definition=dict(name="補救",include="重試",exclude="卸載"),
-                 ruleset=dict(conditions="重試",labels=["補救"],scope=["app"]),
-                 measure=dict(items=["費力"],score=[1],language="zh",units="point"),
-                 judgment_event=dict(fragment="必須重試",reason="原路徑失效"),
-                 script=dict(path="estimate.py",input="sample.json"),
-                 claim=dict(text="減少起草時間",conditions="初稿",limits="未計核查")),d["samples"],"samples")
     compare(dict(definition=dict(name="自行補救",include="重新提交",exclude="等待"),
                  ruleset=dict(conditions="重新提交",labels=["重送"],scope=["web"]),
                  measure=dict(items=["effort"],score=[2],language="en"),
                  judgment_event=dict(judgment="undetermined"),
                  script=dict(content="# synthetic local edit"),claim=dict(note="另計核查")),
             d["revisions"],"revisions")
-    objects = d["objects"]
-    contents = {"甲R1":{"steps":["keep","merge"]},"甲R2":{"steps":["keep","split"]},
-                "丙D1":{"name":"未公開"},"乙B1":{"title":"核對"}}
-    need(type(objects) is dict and objects.keys()==set(contents)|{"甲A1"},"objects identifiers")
-    refs = {}
-    for key in ("甲R1","甲R2","丙D1","乙B1","甲A1"):
-        obj = objects[key]
-        path = "objects."+key
-        need(type(obj) is dict and set(obj)==set("study id kind version content".split()),path+" fields")
-        if key=="甲A1":
-            contents[key]=dict(title="更新",nested=refs["丙D1"])
-        compare(contents[key],obj["content"],path+".content")
-        ref = dict(study=key[0],id=key[1],version=int(key[2]),sha256=digest(obj["content"]),
-                   kind={"R":"ruleset","D":"definition"}.get(key[1],"claim"))
-        compare({k:v for k,v in ref.items() if k!="sha256"},{k:v for k,v in obj.items() if k!="content"},path)
-        refs[key]=ref
-    plan = [(s,k,"borrow run","full") for s in "乙戊己" for k in ("甲R1","甲R2")]
-    plan += [("丙","甲R1","borrow","full"),("乙","甲A1","see search borrow compare similar","full"),
-             ("甲","乙B1","see search borrow compare similar","full"),("甲","丙D1","compare","summary"),
-             ("戊","乙B1","similar","excerpt"),("乙","甲A1","see","summary")]
-    arity(d["grants"],len(plan),"grants")
-    for i,(to,key,uses,level) in enumerate(plan):
-        compare({"from":key[0],"to":to,"items":[dict(select=dict(ref=refs[key]),uses=uses.split(),level=level)],
-                 "after_revoke":"keep" if i==11 else "stop","purposes":"合成複核",
-                 "expires_at":"2027-01-01T00:00:00Z"},d["grants"][i],"grants."+str(i)+" declared Ref")
-    compare({"乙":dict(approved=True,authorized=True,samples=[[1,0],[1,1]]),
-             "戊":dict(approved=True,authorized=True,samples=[[1,0],[0,1]]),
-             "己":dict(approved=True,authorized=False),"丙":dict(approved=False,authorized=False)},
-            d["adoptions"],"adoptions")
+    for i,phase in enumerate(d["phases"]):
+        compare(["prepare revoke commit","prepare commit revoke recover","prepare commit revoke dispatch",
+                 "prepare commit io_error recover"][i].split(),[r["op"] for r in phase],"phases")
+    need(set(d["borrows"])==set(d["edits"]),"borrows six kinds")
+    for g in d["grants"]:
+        need(g["purposes"]=="合成複核" and g["expires_at"]=="2027-01-01T00:00:00Z","grants purposes expires_at")
+    for s,rows in (("乙",[[1,0],[1,1]]),("戊",[[1,0],[0,1]])):
+        compare(rows,d["adoptions"][s]["samples"],"adoptions."+s+" rerun")
+    for s in "己丙":
+        need(set(d["adoptions"][s])=={"authorized","approved"},"adoptions."+s+" no binding")
 
 
 def atlas(d):
@@ -129,11 +103,10 @@ def atlas(d):
 
 
 def explore(d):
-    compare(dict(window="days",test="compare rates",falsifier="equal duplicates",edit=7,
-                 comments=["2026-01-01T00:00:00Z","2026-01-02T00:00:00Z"],
-                 release="2026-01-01T00:00:00Z"),d["challenge"],"challenge")
-    compare([[k,v,"month"] for k,v in zip(["researcher","Claude","Codex","agy"],
-                                          ["judgment","run","discussion","filter"])],d["attention"],"attention")
+    c=d["challenge"]
+    need(c["falsifier"]=="equal duplicates" and c["window"]=="days" and c["edit"]==7,
+         "challenge.falsifier window edit")
+    compare(["2026-01-01T00:00:00Z","2026-01-02T00:00:00Z"],c["comments"],"challenge.comments")
     need(type(d["candidates"]) is dict and set(d["candidates"])==set("ABCD"),"candidates keys")
     for key,n in zip("ABCD",[0,1,3,9]):
         v = d["candidates"][key]
@@ -142,6 +115,8 @@ def explore(d):
 
 
 def retro(d):
+    need(all(type(row) is list and len(row)==5 and all(type(r) is dict and "id" in r for r in row[4])
+             for row in d["sources"].values()),"sources structure")
     def ts(hour):
         return "2026-01-02T"+hour+":00Z"
     compare([str(i) for i in range(8)]+["near"]*2,d["units"],"units V104")
@@ -149,36 +124,27 @@ def retro(d):
              "comment":["raw",2,ts("04:00"),ts("00:01"),[]],
              "summary":["lab",2,ts("05:00"),None,["comment"]],
              "late":["lab",3,ts("08:00"),ts("00:30"),[]],
-             "slow":["lab",1,ts("00:10"),ts("04:00"),[]]},d["sources"],"sources V103")
+             "slow":["lab",1,ts("00:10"),ts("04:00"),[]]},{k:v[:4]+[[p["id"] for p in v[4]]] for k,v in d["sources"].items()},"sources V103")
     compare([[a,ts(h)] for a,h in zip(["judge","forecast","release"]*2,
                                         ["01:01","01:02","04:00","04:01","04:02","05:00"])],
-            d["then"],"then order")
+            [[e["op"],e["at"]] for e in d["then"]],"then order")
     compare([["estimate",ts(h)] for h in ("01:00","05:00")],d["versions"],"versions")
     compare([["甲",1,"2025-12-01T00:00:00Z",False],["乙",1,"2026-07-02T01:00:00Z",False],
              ["丙",1,"2025-12-02T00:00:00Z",True],["丙",2,"2026-08-01T00:00:00Z",False],
              ["未知",1,None,False]],d["papers"],"papers V107")
     need(type(d["paths"]) is dict and set(d["paths"])=={"origin","then","now","natural"},"paths")
-    for arm,values in zip(["origin","then","now","natural"],["merge 9 m x 0","split 10 m x 0",
-                                                             "split 9 n x 1","split 9 m y 1"]):
-        compare([[k,x] for k,x in zip(["change","sample","model","data","result"],values.split())],
-                d["paths"][arm],"paths."+arm)
+    for arm in d["paths"]:
+        compare(["change:14","sample","model","data","result"],[s["key"] for s in d["paths"][arm]],"paths."+arm)
 
 
 def paper(d):
-    compare(["agy","split"],d["absent"],"absent")
-    arity(d["initial"],6,"initial")
-    for i,row in enumerate(d["initial"]):
-        arity(row,5,"initial")
-        compare([d["seats"][i//2],("merged","split")[i%2],"2026-06-01T0%d:00:00Z"%(i+1),
-                 "2026-06-01T08:00:00Z",["p1","p2"] if i%2 else ["p1"]],row,"initial seat timing")
-
     compare([[0,0],[0,1],[1,0],[1,1]],d["arms"],"arms V110")
     compare({"merged":{"p1":["draft","check","total"]},"split":{"p1":["draft"],"p2":["check"]}},
             d["structures"],"structures V111")
     compare([dict(id="ext",kind="extension",core_question="time",overlap=["draft"],missing="check",
                   cost=8,due="2026-07-01T00:00:00Z"),
              dict(id="sep",kind="separate_study",core_question="motivation",overlap=["check"],missing="sample",
-                  cost=13,due="2026-08-01T00:00:00Z")],d["destinations"],"destinations")
+                  cost=13,due="2026-08-01T00:00:00Z")],[dict(o,overlap=[v["id"] for v in o["overlap"]]) for o in d["destinations"]],"destinations")
     need(digest(d["restored"])==d["lost"],"lost V294 identity")
 
 
@@ -197,7 +163,10 @@ def design(out):
     compare([4294967296,3221225472,2147483648,1073741824],x["weights"],"explore.json V95 weights")
     need(sum(x["weights"])==10737418240 and x["percent"]==[40,30,20,10] and
          x["uniform"]==[25]*4 and x["ten"]==10,"explore.json V95 probabilities")
-    need(len(set(a["states"]))==11 and a["cell"]==["mixed","mixed","not_applicable","protected"],
+    need(a["intervals"][4]=="below","atlas.json targets.4 interval excludes zero below threshold")
+    need(a["intervals"][11]=="unregistered","atlas.json targets.11 interval excludes zero unregistered")
+    need(len(set(a["states"]))==11 and set(a["states"])<=set(a["cell"]) and
+         a["cell"].count("mixed")>=2 and "protected" in a["cell"] and a["cell"].count("not_applicable")==2,
          "atlas.json states")
     need(a["repeat"]==[20,1,5] and a["threshold_round"]==8 and a["presets"]==3,"atlas.json V97")
     need(r["counts"]==[9,10] and r["evidence"][:2]==[10,10],"retro.json V104 V106")

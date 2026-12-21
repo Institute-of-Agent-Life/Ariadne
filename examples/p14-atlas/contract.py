@@ -70,7 +70,7 @@ POST retro/mechanisms study see write - retro.mechanism model:&model evidence/*:
 POST retro/mechanisms/{id}/decide study see write - - option:&mechanism_option action:adopt|defer|reject destination:@destination? reopen_when:text reason:text
 POST retro/{id}/origin study see write - retro.origin branch:&branch head:int
 POST retro/{id}/arms/{arm}/start study see write - retro.start
-POST retro/{id}/arms/{arm}/forecast study see write - retro.forecast step:@step hypotheses:array predictions/*/id:@prediction predictions/*/claim:text predictions/*/metric:text predictions/*/condition/op:operator predictions/*/condition/value:number inputs/*:&object
+POST retro/{id}/arms/{arm}/forecast study see write - retro.forecast batch:int step:@step hypotheses:array predictions/*/id:@prediction predictions/*/claim:text predictions/*/metric:text predictions/*/condition/op:operator predictions/*/condition/value:number inputs/*:&object
 POST retro/{id}/arms/{arm}/judge study see write - retro.judge
 POST retro/{id}/arms/{arm}/advance study see write - retro.advance
 POST retro/{id}/arms/{arm}/revise study see write - retro.revise at_step:@step change:change reason:text
@@ -104,11 +104,28 @@ RESPONSES = {
     "list":["items","next"],"detail":["ref","version","latest","body","state","basis"],
     "replay":["at","cut_id","view_cursor"],"preview":["preview_sha256"],
     "report":["excluded","basis","untested","reopen_when"],
-    "comparison":["human_change","first_data_divergence","first_choice_divergence","first_result_divergence"],
+    "comparison":["human_change","first_data_divergence","first_choice_divergence","first_result_divergence","first_divergence","category"],
     "reopen":["reason","decision","data","needs_review"],"token":["token"],"write":[]
 }
 KINDS = dict(grants="grant",links="link",borrows="borrow",propagations="propagation",maps="map",
              explorations="exploration",retro="retro",mechanisms="mechanism_option",papers="paper")
+
+
+TYPES = dict(items="array",next="cursor?",ref="Ref",version="int",latest="int",body="object",
+             state="state",basis="Ref[]",at="utc",cut_id="id",view_cursor="cursor",preview_sha256="sha256",
+             excluded="array",untested="array",reopen_when="text",human_change="step",
+             first_data_divergence="step?",first_choice_divergence="step?",first_result_divergence="step?",
+             first_divergence="step?",category="data|choice|result|null",reason="text",decision="Ref",
+             data="Ref[]",needs_review="Ref[]",token="text",original_decision="Ref",
+             original_result="Ref",corrected_result="Ref")
+ELEMENTS = {
+    "maps/{id}/changes":dict(at="utc",seq="int",cell="cell",**{"from":"state","to":"state"},cause="Ref"),
+    "maps/{id}/cells":dict(state="state",combinations="array"),
+    "retro/{id}/arms/natural/needs":dict(arm="id",need="text",basis="Ref[]",source="source",date="date",
+                                         kind="literature|collection|experiment",state="state"),
+}
+CROSS_TYPES = dict(ref="Ref",fields="object",title="text",construct="text",conclusion_status="state",
+                   estimates="array",definitions="array",authorized_version="object")
 
 
 def required():
@@ -149,6 +166,12 @@ def required():
             response = ["original_decision","original_result","corrected_result"]
         row = dict(view=view,use=use,level=level,cross=allowed if view!="admin" else [],
                    request=fields,scope=scope,confirm=confirmation=="+",response=response,shape=shape)
+        local = {k:TYPES[k] for k in response}
+        if method=="GET" and shape=="list":
+            local.update({"items/*/"+k:v for k,v in ELEMENTS.get(path,{}).items()})
+        row["responses"]=dict(study=local if view!="admin" else {},
+                              admin=local if view=="admin" else {},
+                              cross={k:CROSS_TYPES[k] for k in row["cross"]})
         if not scope:
             row["reason"]="no object selector"
         if not response:
@@ -177,6 +200,9 @@ def operation(key,actual):
             refs = [r for r in actual["scope"] if type(r) is dict and r.get("pointer")==field["pointer"]
                     and r.get("at")==field["at"]]
             need(len(refs)==1,path+" "+pointer+" scope")
+    for view,fields in RULES["operations"][key]["responses"].items():
+        for name,kind in fields.items():
+            need(actual.get("responses",{}).get(view,{}).get(name)==kind,path+" "+view+" "+name+" required "+kind)
     compare(RULES["operations"][key],actual,path)
 
 

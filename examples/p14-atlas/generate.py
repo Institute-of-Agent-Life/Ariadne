@@ -1,5 +1,7 @@
 """Synthetic P14 sources and worked answers. No reads from the checker or its outputs."""
 import hashlib
+import sys
+sys.dont_write_bytecode = True
 import itertools
 import json
 from pathlib import Path
@@ -155,11 +157,20 @@ def make_paper():
                 restored="version A", lost=sha("version A"), placeholder="[待補]")
 
 
+sys.path.insert(0, str(ROOT))
+import scenes
+
+
+def sources_for_examples():
+    return dict(share=scenes.sharing(make_share()),atlas=scenes.maps(make_atlas()),
+                explore=scenes.exploration(make_explore()),retro=scenes.replay(make_retro()),
+                paper=scenes.writing(make_paper()))
+
+
 def generate():
     if hashlib.sha256((ROOT/"estimate.py").read_bytes()).hexdigest() != "d169c1c1dda4223ed9f0d8ed10ac667081012a607e79d3c59f35e4ffba88fa6a":
         raise ValueError("estimate.py synthetic indicator source changed")
-    sources = dict(share=make_share(),atlas=make_atlas(),explore=make_explore(),
-                   retro=make_retro(),paper=make_paper())
+    sources = sources_for_examples()
     for doc in sources.values():
         doc["synthetic"] = True
     # Validate every in-memory source before publishing any file.
@@ -172,12 +183,7 @@ def generate():
     for name,data in encoded.items():
         (ROOT/(name+".json")).write_text(data,encoding="utf8")
 
-SOURCE = {'share': '5182f5d21c547b046102e1d36065b0d59c55e2ff30d1fe6b0fbd8df6b285a7a5',
-          'atlas': 'f3515ba4be47219f4d4ee0ac14979b1bf3880e3387a660fe73e6a51d2725660b',
-          'explore': '4a4bd86393821f4cd197b5919d5aec1f7c42257f663c1755390ba6b415b9bddf',
-          'retro': '7c553852d205843836f26d3a2a2f7930e81e7e0f81d581a4001e81baf0333cbd',
-          'paper': 'dc799fd63762266282be0a0f470cce593603ae833ab3e7a343eb10372387e120'}
-
+SOURCE = {'share': 'ef1dac227d1f4870b6ff22771b2ce072392e9c1835ce8dee483b74edf188867c', 'atlas': '9a4d607718c6ca0c817dfc1e58075e1cf592f2100609f690bc29a2834f1d71c9', 'explore': 'a5b59dab5a85fefdffb89f9542ee8b379766c888def67a17261741bb276ecd25', 'retro': 'a58e089a5ecd422022ddc848c8cfb9b3b195faf671a99dddcb0b1d4cfecca913', 'paper': 'd025f5cbae0ac55aa449e9d689d5c4574089f0d577a71ec77f4e9df7977a3262'}
 
 def answers(sources):
     a=sources["atlas"]
@@ -203,7 +209,9 @@ def answers(sources):
             ("script","script_copy","preview","no_proposal"),
             ("claim","borrowed_claim","annotate","restricted")]:
         borrow[kind] = dict(copy=[local,True],edit=edit,stop=[stop,True])
-    share = dict(borrow=borrow,requests=2, owner=["甲","乙"],nested=False, visible=["乙"],
+    share = dict(retained_permissions=2,inadequate=1,probe_size=3,access_counts=dict(see=3,search=3,similar=4,borrow=16,run=6,export=0,cite=0,compare=3),
+                 excerpt=True,checked=2,changed_labels=True,batch="ok", publications=[[0,None],[1,"撤回前已提交"],[0,"撤回前已提交"],[1,None]],
+                 target_results=[status["乙"] for _ in sources["share"]["targets"]],borrow=borrow,requests=2, owner=["甲","乙"],nested=False, visible=["乙"],
                  denied=[False]*3,similar=[True,False],after=["title"], fields=[2,1],
                  propagation=status,
                  stages={"己":"待授權"},summary="not_run", old_only=False,
@@ -211,25 +219,33 @@ def answers(sources):
                  inherited=[True,False],targets=4,other_label="unknown", new_only=True,
                  private_equal=True, direct_equal=True, detail=["fields","ref"], hidden_count=False,
                  locks=["coding","share","access"], announcement=False)
-    atlas = dict(widths=[row[-1]-row[1] for t in a["targets"] for row in t["results"]],states="not_comparable conflicting supported not_supported unresolved running awaiting failed cancelled insufficient_data untried unresolved not_supported supported".split(),
-                 cell=["mixed","mixed","not_applicable","protected"],partial=[1,2],
+    atlas = dict(no_threshold_zero_distance=[11],negative_gaps=[[hi+row["threshold"] for _,lo,hi in row["results"]]
+                                  for row in a["targets"] if row["results"] and row["threshold"] is not None],
+                 partial_states=[["supported","insufficient_data"]],sample_positive=1,threshold_gaps=[[lo-row["threshold"] for _,lo,hi in row["results"]]
+                                   for row in a["targets"] if row["results"] and row["threshold"] is not None],
+                 registered=13,mapped_cells=2,all_platforms=7,excluded_incoming=1,seed_only=5,snapshot_revoked=True,
+                 intervals=["reached"]*4+["below"]+[None]*6+["unregistered","contains_zero","reached"],states="not_comparable conflicting supported not_supported unresolved running awaiting failed cancelled insufficient_data untried unresolved not_supported supported".split(),
+                 partial=[1,2],
                  coverage=[8,16],progress=None, repeat=[len(a["seeds"]),1,len(set(a["seeds"][15:]))],overlap="1/2",threshold_round=8,
                  mapped=1,moderator="none",disputed=True,previous=True,raw="r10",presets=3,
                  saved=["cleaning","platform","edge","state","information"],included=1,snapshot="restricted",
                  dynamic=["included","pending"],layers=["trial","pending","unknown","branch","unverified"],
                  isolated=True, hidden=True, entries=True,takeover=True,unchanged=True,
                  at_one=["closed","trial"], changes=["trial","question","resolved","reopened"],resume=True)
-    explore = dict(n=len(pool),allocation=[3,2,1],first=["ab","ac","ad"],changed=True,
+    atlas["combination_states"] = atlas["states"]+["mixed","not_applicable","not_applicable","protected"]
+    atlas["cell"] = atlas["states"][:12]+["mixed","not_applicable","not_applicable","protected","mixed"]
+    explore = dict(multiple_reasons=1,withheld=2,n=len(pool),allocation=[3,2,1],first=["ab","ac","ad"],changed=True,
                    adaptive=["af","ae"],freedom="df",counts=[6,9],branch=True, retained=True,
                    weights=weights,percent=[w*100//sum(weights) for w in weights],uniform=[25]*4,
                    pool=True,draws=[[9832686616,5696495146,4834681464,4147880349],"DBCA"],
                    equal=[[3,1,0,0],"DBAC"],override=["D","B","B"],ten=10,reads=0,
-                   excess=1,required=1,locked=True,dropped=True,cost="exploration_budget",unknown=4,
-                   registrations=1,stopped="exploration_stopped",setup="needs_setup",attempts=[1,2],
-                   challenge=True,untestable=False,attention=["confirmed","cannot_verify","already_seen"],
+                   excess=1,required=1,locked=True,dropped=True,cost="exploration_budget",unknown=4,remaining=[5,30,10],reserved_minutes=2,
+                   registrations=7,spent=[6,36,12],available=[0,0,0],dispatch=["registered","occupied"]+["registered"]*6+["exploration_stopped"],
+                   hits=[],preserved=[True,True],veto=True,setup_reason="先選一條記錄",stopped="exploration_stopped",setup="needs_setup",attempts=[1,2],
+                   challenge_state="direct",challenge_next=None,remaining_days=6,challenge=True,untestable=False,attention=["confirmed","cannot_verify","already_seen"],
                    scope="cannot_verify",monthly=True,days=[0,1],authorized=[True,False],
                    back=True,modified=True,draft=True,report=True)
-    retro = dict(start=["base"], at_one=["base"], late=[False,True],
+    retro = dict(cut_pending=3,budget_left=90,missing_seq=[[],[2]],compared_until=[3,3],unread=1,versions_count=3,price_ok=True,scored=[False],fixed="matched",categories=["choice","choice","data"],exposed_now=True,start=["base"], at_one=["base"], late=[False,True],
                  then=[["comment","slow"],["summary"]],now=["base","comment","late","slow","summary"],
                  natural=[[],["comment"]],opening=False,foreign=False,expensive="awaiting_authorization",
                  saved=True,same_change=True,first=["sample","model","data"],counts=[len(r["units"])-1,len(r["units"])],
@@ -240,7 +256,7 @@ def answers(sources):
                  initial=["甲","丙"],grouped=2,unknown=1,read_later=False,
                  verdicts=["supported","unanswered","refuted"],isolation=True,
                  modes=3,prediction_first=True,branch=True,remaining=True,protected=True)
-    paper = dict(groups=4, distinguish=False,retained=3,destinations=["extension","separate_study"],
+    paper = dict(questions=2,evidence_gaps=1,critical_gap=20,unreturned=[["agy","split"]],groups=4, distinguish=False,retained=3,destinations=["extension","separate_study"],
                  costs=[8,13],waiting=True,defer=True,reviews=6,split_opinions=6,sealed=True,
                  reply=True,absent=1,unsupported=["total"],stale=True,changed=True,old=True,
                  figures=[2,1],units=["min","min"],leak=False,minutes=[sum(work["split"])+t for t in (0,sources["paper"]["change"])],

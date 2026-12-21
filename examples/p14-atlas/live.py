@@ -90,6 +90,10 @@ def run(cli,runs,root,study,values,seed):
 
 
 def verify(root):
+    from sharing import decide, interrupted
+    from records import resolve
+    from replay import chain
+    retro = read(root/"retro.json")
     atlas = read(root/"atlas.json")
     share = read(root/"share.json")
     expected = read(root/"expected.json")
@@ -103,7 +107,9 @@ def verify(root):
             if not entry["authorized"]:
                 need("samples" not in entry,"unbound "+study)
                 continue
-            rows = [run(cli,runs,root,study,dict(zip(["x","y"],sample)),0) for sample in entry["samples"]]
+            rerun=resolve(share,entry["run"],"adoptions.run","rerun")
+            need(entry["run"]["study"]==study and rerun["samples"]==entry["samples"],"rerun binding")
+            rows = [run(cli,runs,root,study,dict(zip(["x","y"],sample)),0) for sample in rerun["samples"]]
             bindings[study] = [r[0] for r in rows]
             result = "changed" if abs(rows[0][1]-rows[1][1])>Decimal("1e-9") else "unchanged"
             need(result==expected["share"]["propagation"][study],study+" rerun")
@@ -117,6 +123,14 @@ def verify(root):
         source = archive/"evidence/files"/item["path"]
         script_ref = dict(study="乙",kind="script",id=origin+"/"+item["path"],version=0,sha256=sha(source))
         need(script_ref["sha256"]==item["sha256"],"borrow script source")
+        request=share["borrows"]["script"]
+        template=resolve(share,request["grant"],"script.grant","grant")
+        need(template["items"][0]["select"]["ref"]==request["source"] and
+             template in decide(share,request["viewer"],request["source"],"borrow","text"),"script.borrow")
+        # Bind the selected synthetic input to the run id allocated by P01.
+        need(resolve(share,request["source"],"script.source")["path"]==item["path"],"script.path")
+        actual=dict(template,items=[dict(template["items"][0],select=dict(ref=script_ref))])
+        need(decide(dict(share,grants=[actual]),"甲",script_ref,"borrow","text"),"script.archive borrow")
         folder = Path(tmp)/"share"/"甲"/"scripts"/"indicator"/"v1"
         folder.mkdir(parents=True)
         local = folder/item["path"]
@@ -130,7 +144,7 @@ def verify(root):
         preview=read(revised/"out/metrics.json")
         need(preview["rate"]==Decimal("0.5") and preview["n"]==2 and sha(source)==sha(local)==item["sha256"],
              "script_copy preview or source changed")
-        repeats = [run(cli,runs,root,"甲",{"a":0,"b":1},seed) for seed in atlas["seeds"]]
+        repeats = [run(cli,runs,root,"甲",atlas["setting"]["input"],seed) for seed in atlas["seeds"]]
         compare([len({row[0]["id"] for row in repeats}),len({row[2] for row in repeats}),
                  len({row[3] for row in repeats})-1],expected["atlas"]["repeat"],"V97")
         for platform in atlas["platforms"]:
@@ -140,9 +154,14 @@ def verify(root):
             data.update({k:int(k=="r10") for k in batch})
             run(cli,runs,root,"丙",data,0)
         endpoints = {False:[], True:[]}
-        for sample in (9,10):
-            for changed in endpoints:
-                result=run(cli,runs,root,"甲",{str(i):int(changed and i==9) for i in range(sample)},0)
+        for changed,pair in zip(endpoints,retro["traces"]):
+            for row in pair:
+                values=chain(retro,row)
+                result=run(cli,runs,root,"甲",values,0)
+                sentence=resolve(retro,row["sentence"],"traces.sentence")
+                need(sentence["estimate"]==row["estimate"] and result[0]["study"]==row["estimate"]["study"],
+                     "V104 sentence receipt")
+                print("V104",result[0]["id"],row["estimate"]["id"],sentence["text"])
                 endpoints[changed].append(result[1])
         compare([abs(v[1]-v[0])<=Decimal("1e-9") for v in endpoints.values()],
                 expected["retro"]["endings"],"V104 historical rerun")
@@ -167,11 +186,37 @@ def selection_control(cli,runs,folder,root):
     work = folder/"workspace"
     work.mkdir()
     proposal = folder/"input.json"
-    proposal.write_bytes(canonical(dict(base=dict(run=run_id),request_id="p14",scope="record",
+    proposal.write_bytes(canonical(dict(base=dict(run=run_id),request_id="req",scope="record",
                                         reason="synthetic",label="synthetic",purpose="test",created_by="researcher",
                                         changes=[dict(lever="restore_record",add=["c00650"])])))
     p = subprocess.run([cli,"branch","propose","-runs",runs,"-workspace",work,"-in",proposal],
                        capture_output=True,text=True)
     need(p.returncode==2 and "提案范围不符" in p.stderr and not list(work.glob("proposals/*/proposal.json")),
          "missing selection "+p.stdout+p.stderr)
+    from sharing import interrupted
+    from records import resolve
+    share=read(root/"share.json")
+    refusal,=[read_line for read_line in (work/"refusals.jsonl").read_bytes().splitlines()]
+    from check import parse
+    refusal=parse(refusal)
+    subprocess.run(["go","run",root/"events.go","sweep",runs,work,"req",run_id],check=True)
+    sweep=read(work/"http-requests/sweep/req.json")
+    need(not sweep["complete"] and not (work/"sweeps"/sweep["id"]/"sweep.json").exists(),"sweep prepublish")
+    for kind,record in (("refusal",refusal),("sweep",sweep)):
+        records = [dict(record,study=row["study"]) for row in share[kind]]
+        need(interrupted(dict(share,**{kind:records}),kind)==interrupted(share,kind),kind+" interrupted owner")
+    explore=read(root/"explore.json")
+    test=explore["challenge"]["test"]
+    plan=resolve(explore,test["proposal"],"challenge.test.proposal")
+    need(plan==test["combination"] and plan["base"]["id"]=="t01","P03 test proposal")
+    args=dict(base=dict(run=run_id),request_id="challenge",scope="batch",reason=explore["challenge"]["why"],
+              label="synthetic",purpose=test["analysis"],created_by="researcher",
+              changes=[{k:plan[k] for k in ("lever","old","new")}])
+    proposal.write_bytes(canonical(args))
+    proc=subprocess.run([cli,"branch","propose","-runs",runs,"-workspace",work,"-in",proposal],
+                        text=True,capture_output=True)
+    need(proc.returncode==0,"P03 proposal "+proc.stderr)
+    bound=parse(proc.stdout)
+    need(bound["base"]["run"]==run_id and bound["changes"][0]["new"]==plan["new"],"P03 change binding")
+    print("P03 validated",bound["id"],"refusal/sweep interrupted",sweep["id"])
     print("P03",run_id,"exit 0 succeeded compare 0 reproduced true; restore_record",p.returncode,p.stderr.strip())

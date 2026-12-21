@@ -36,7 +36,14 @@
       "response": [
         "token"
       ],
-      "shape": "token"
+      "shape": "token",
+      "responses": {
+        "study": {},
+        "admin": {
+          "token": "text"
+        },
+        "cross": {}
+      }
     },
     "POST /v1/share/enable": {
       "view": "admin",
@@ -69,6 +76,11 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {}
+      },
       "reason": "no object selector",
       "response_schema": {
         "unspecified": true,
@@ -111,6 +123,11 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {}
+      },
       "reason": "no object selector",
       "response_schema": {
         "unspecified": true,
@@ -144,6 +161,11 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {}
+      },
       "reason": "no object selector",
       "response_schema": {
         "unspecified": true,
@@ -176,6 +198,11 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {}
+      },
       "reason": "no object selector",
       "response_schema": {
         "unspecified": true,
@@ -212,6 +239,14 @@
         "next"
       ],
       "shape": "list",
+      "responses": {
+        "study": {},
+        "admin": {
+          "items": "array",
+          "next": "cursor?"
+        },
+        "cross": {}
+      },
       "reason": "no object selector"
     },
     "GET /v1/share/grants/{id}": {
@@ -244,7 +279,19 @@
         "state",
         "basis"
       ],
-      "shape": "detail"
+      "shape": "detail",
+      "responses": {
+        "study": {},
+        "admin": {
+          "ref": "Ref",
+          "version": "int",
+          "latest": "int",
+          "body": "object",
+          "state": "state",
+          "basis": "Ref[]"
+        },
+        "cross": {}
+      }
     },
     "POST /v1/share/grants": {
       "view": "admin",
@@ -376,6 +423,11 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {}
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -516,6 +568,11 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {}
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -571,6 +628,11 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {}
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -625,6 +687,11 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {}
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -695,6 +762,11 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {}
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -764,6 +836,11 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {}
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -803,6 +880,18 @@
         "next"
       ],
       "shape": "list",
+      "responses": {
+        "study": {
+          "items": "array",
+          "next": "cursor?"
+        },
+        "admin": {},
+        "cross": {
+          "title": "text",
+          "construct": "text",
+          "conclusion_status": "state"
+        }
+      },
       "reason": "no object selector"
     },
     "POST /v1/share/links": {
@@ -898,6 +987,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -1001,6 +1098,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -1049,6 +1154,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -1087,6 +1200,18 @@
         "next"
       ],
       "shape": "list",
+      "responses": {
+        "study": {
+          "items": "array",
+          "next": "cursor?"
+        },
+        "admin": {},
+        "cross": {
+          "title": "text",
+          "construct": "text",
+          "conclusion_status": "state"
+        }
+      },
       "reason": "no object selector"
     },
     "GET /v1/share/borrows/{id}": {
@@ -1122,7 +1247,22 @@
         "state",
         "basis"
       ],
-      "shape": "detail"
+      "shape": "detail",
+      "responses": {
+        "study": {
+          "ref": "Ref",
+          "version": "int",
+          "latest": "int",
+          "body": "object",
+          "state": "state",
+          "basis": "Ref[]"
+        },
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      }
     },
     "POST /v1/share/borrows": {
       "view": "study",
@@ -1207,6 +1347,13 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "authorized_version": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -1300,6 +1447,13 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "authorized_version": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -1357,6 +1511,13 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "authorized_version": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -1426,6 +1587,14 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -1495,6 +1664,14 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -1530,6 +1707,14 @@
         "next"
       ],
       "shape": "list",
+      "responses": {
+        "study": {},
+        "admin": {
+          "items": "array",
+          "next": "cursor?"
+        },
+        "cross": {}
+      },
       "reason": "no object selector"
     },
     "GET /v1/share/propagations/{id}": {
@@ -1562,7 +1747,19 @@
         "state",
         "basis"
       ],
-      "shape": "detail"
+      "shape": "detail",
+      "responses": {
+        "study": {},
+        "admin": {
+          "ref": "Ref",
+          "version": "int",
+          "latest": "int",
+          "body": "object",
+          "state": "state",
+          "basis": "Ref[]"
+        },
+        "cross": {}
+      }
     },
     "GET /v1/share/propagations/{id}/compare": {
       "view": "source",
@@ -1594,7 +1791,19 @@
         "original_result",
         "corrected_result"
       ],
-      "shape": "comparison"
+      "shape": "comparison",
+      "responses": {
+        "study": {
+          "original_decision": "Ref",
+          "original_result": "Ref",
+          "corrected_result": "Ref"
+        },
+        "admin": {},
+        "cross": {
+          "estimates": "array",
+          "definitions": "array"
+        }
+      }
     },
     "ariadne share compare": {
       "view": "source",
@@ -1627,6 +1836,18 @@
         "corrected_result"
       ],
       "shape": "comparison",
+      "responses": {
+        "study": {
+          "original_decision": "Ref",
+          "original_result": "Ref",
+          "corrected_result": "Ref"
+        },
+        "admin": {},
+        "cross": {
+          "estimates": "array",
+          "definitions": "array"
+        }
+      },
       "operation": "GET /v1/share/propagations/{id}/compare"
     },
     "POST /v1/share/propagations": {
@@ -1693,6 +1914,14 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -1767,6 +1996,14 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -1827,6 +2064,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -1874,6 +2119,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -1912,6 +2165,18 @@
         "next"
       ],
       "shape": "list",
+      "responses": {
+        "study": {
+          "items": "array",
+          "next": "cursor?"
+        },
+        "admin": {},
+        "cross": {
+          "title": "text",
+          "construct": "text",
+          "conclusion_status": "state"
+        }
+      },
       "reason": "no object selector"
     },
     "GET /v1/share/incoming/{target_id}": {
@@ -1947,7 +2212,22 @@
         "state",
         "basis"
       ],
-      "shape": "detail"
+      "shape": "detail",
+      "responses": {
+        "study": {
+          "ref": "Ref",
+          "version": "int",
+          "latest": "int",
+          "body": "object",
+          "state": "state",
+          "basis": "Ref[]"
+        },
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      }
     },
     "POST /v1/share/incoming/{target_id}/preview": {
       "view": "target",
@@ -1986,7 +2266,16 @@
       "response": [
         "preview_sha256"
       ],
-      "shape": "preview"
+      "shape": "preview",
+      "responses": {
+        "study": {
+          "preview_sha256": "sha256"
+        },
+        "admin": {},
+        "cross": {
+          "authorized_version": "object"
+        }
+      }
     },
     "POST /v1/share/incoming/{target_id}/accept": {
       "view": "target",
@@ -2051,6 +2340,13 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "authorized_version": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -2113,6 +2409,14 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -2157,6 +2461,11 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {}
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -2195,6 +2504,18 @@
         "next"
       ],
       "shape": "list",
+      "responses": {
+        "study": {
+          "items": "array",
+          "next": "cursor?"
+        },
+        "admin": {},
+        "cross": {
+          "title": "text",
+          "construct": "text",
+          "conclusion_status": "state"
+        }
+      },
       "reason": "no object selector"
     },
     "ariadne map list": {
@@ -2225,6 +2546,18 @@
         "next"
       ],
       "shape": "list",
+      "responses": {
+        "study": {
+          "items": "array",
+          "next": "cursor?"
+        },
+        "admin": {},
+        "cross": {
+          "title": "text",
+          "construct": "text",
+          "conclusion_status": "state"
+        }
+      },
       "reason": "no object selector",
       "operation": "GET /v1/maps"
     },
@@ -2261,7 +2594,22 @@
         "state",
         "basis"
       ],
-      "shape": "detail"
+      "shape": "detail",
+      "responses": {
+        "study": {
+          "ref": "Ref",
+          "version": "int",
+          "latest": "int",
+          "body": "object",
+          "state": "state",
+          "basis": "Ref[]"
+        },
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      }
     },
     "ariadne map show": {
       "view": "study",
@@ -2297,6 +2645,21 @@
         "basis"
       ],
       "shape": "detail",
+      "responses": {
+        "study": {
+          "ref": "Ref",
+          "version": "int",
+          "latest": "int",
+          "body": "object",
+          "state": "state",
+          "basis": "Ref[]"
+        },
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "operation": "GET /v1/maps/{id}"
     },
     "GET /v1/maps/{id}/versions": {
@@ -2339,7 +2702,19 @@
         "items",
         "next"
       ],
-      "shape": "list"
+      "shape": "list",
+      "responses": {
+        "study": {
+          "items": "array",
+          "next": "cursor?"
+        },
+        "admin": {},
+        "cross": {
+          "title": "text",
+          "construct": "text",
+          "conclusion_status": "state"
+        }
+      }
     },
     "GET /v1/maps/snapshots": {
       "view": "study",
@@ -2369,6 +2744,18 @@
         "next"
       ],
       "shape": "list",
+      "responses": {
+        "study": {
+          "items": "array",
+          "next": "cursor?"
+        },
+        "admin": {},
+        "cross": {
+          "title": "text",
+          "construct": "text",
+          "conclusion_status": "state"
+        }
+      },
       "reason": "no object selector"
     },
     "GET /v1/maps/{id}/cells": {
@@ -2411,7 +2798,21 @@
         "items",
         "next"
       ],
-      "shape": "list"
+      "shape": "list",
+      "responses": {
+        "study": {
+          "items": "array",
+          "next": "cursor?",
+          "items/*/state": "state",
+          "items/*/combinations": "array"
+        },
+        "admin": {},
+        "cross": {
+          "title": "text",
+          "construct": "text",
+          "conclusion_status": "state"
+        }
+      }
     },
     "GET /v1/maps/{id}/cell": {
       "view": "study",
@@ -2446,7 +2847,22 @@
         "state",
         "basis"
       ],
-      "shape": "detail"
+      "shape": "detail",
+      "responses": {
+        "study": {
+          "ref": "Ref",
+          "version": "int",
+          "latest": "int",
+          "body": "object",
+          "state": "state",
+          "basis": "Ref[]"
+        },
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      }
     },
     "GET /v1/maps/{id}/at": {
       "view": "study",
@@ -2483,7 +2899,19 @@
         "cut_id",
         "view_cursor"
       ],
-      "shape": "replay"
+      "shape": "replay",
+      "responses": {
+        "study": {
+          "at": "utc",
+          "cut_id": "id",
+          "view_cursor": "cursor"
+        },
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      }
     },
     "ariadne map at": {
       "view": "study",
@@ -2521,6 +2949,18 @@
         "view_cursor"
       ],
       "shape": "replay",
+      "responses": {
+        "study": {
+          "at": "utc",
+          "cut_id": "id",
+          "view_cursor": "cursor"
+        },
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "operation": "GET /v1/maps/{id}/at"
     },
     "GET /v1/maps/{id}/changes": {
@@ -2573,7 +3013,25 @@
         "items",
         "next"
       ],
-      "shape": "list"
+      "shape": "list",
+      "responses": {
+        "study": {
+          "items": "array",
+          "next": "cursor?",
+          "items/*/at": "utc",
+          "items/*/seq": "int",
+          "items/*/cell": "cell",
+          "items/*/from": "state",
+          "items/*/to": "state",
+          "items/*/cause": "Ref"
+        },
+        "admin": {},
+        "cross": {
+          "title": "text",
+          "construct": "text",
+          "conclusion_status": "state"
+        }
+      }
     },
     "POST /v1/maps": {
       "view": "study",
@@ -2692,6 +3150,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -2819,6 +3285,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -2926,6 +3400,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -2973,6 +3455,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -3020,6 +3510,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -3059,6 +3557,18 @@
         "next"
       ],
       "shape": "list",
+      "responses": {
+        "study": {
+          "items": "array",
+          "next": "cursor?"
+        },
+        "admin": {},
+        "cross": {
+          "title": "text",
+          "construct": "text",
+          "conclusion_status": "state"
+        }
+      },
       "reason": "no object selector"
     },
     "ariadne explore list": {
@@ -3089,6 +3599,18 @@
         "next"
       ],
       "shape": "list",
+      "responses": {
+        "study": {
+          "items": "array",
+          "next": "cursor?"
+        },
+        "admin": {},
+        "cross": {
+          "title": "text",
+          "construct": "text",
+          "conclusion_status": "state"
+        }
+      },
       "reason": "no object selector",
       "operation": "GET /v1/explorations"
     },
@@ -3125,7 +3647,22 @@
         "state",
         "basis"
       ],
-      "shape": "detail"
+      "shape": "detail",
+      "responses": {
+        "study": {
+          "ref": "Ref",
+          "version": "int",
+          "latest": "int",
+          "body": "object",
+          "state": "state",
+          "basis": "Ref[]"
+        },
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      }
     },
     "GET /v1/explorations/{id}/report": {
       "view": "study",
@@ -3158,7 +3695,20 @@
         "untested",
         "reopen_when"
       ],
-      "shape": "report"
+      "shape": "report",
+      "responses": {
+        "study": {
+          "excluded": "array",
+          "basis": "Ref[]",
+          "untested": "array",
+          "reopen_when": "text"
+        },
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      }
     },
     "ariadne explore report": {
       "view": "study",
@@ -3192,6 +3742,19 @@
         "reopen_when"
       ],
       "shape": "report",
+      "responses": {
+        "study": {
+          "excluded": "array",
+          "basis": "Ref[]",
+          "untested": "array",
+          "reopen_when": "text"
+        },
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "operation": "GET /v1/explorations/{id}/report"
     },
     "GET /v1/explorations/suggestions": {
@@ -3222,6 +3785,18 @@
         "next"
       ],
       "shape": "list",
+      "responses": {
+        "study": {
+          "items": "array",
+          "next": "cursor?"
+        },
+        "admin": {},
+        "cross": {
+          "title": "text",
+          "construct": "text",
+          "conclusion_status": "state"
+        }
+      },
       "reason": "no object selector"
     },
     "ariadne explore suggestions": {
@@ -3252,6 +3827,18 @@
         "next"
       ],
       "shape": "list",
+      "responses": {
+        "study": {
+          "items": "array",
+          "next": "cursor?"
+        },
+        "admin": {},
+        "cross": {
+          "title": "text",
+          "construct": "text",
+          "conclusion_status": "state"
+        }
+      },
       "reason": "no object selector",
       "operation": "GET /v1/explorations/suggestions"
     },
@@ -3406,6 +3993,14 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -3567,6 +4162,14 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -3729,6 +4332,14 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -3784,6 +4395,11 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {}
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -3838,6 +4454,11 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {}
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -3896,6 +4517,14 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -3953,6 +4582,14 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -4011,6 +4648,14 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -4068,6 +4713,14 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -4126,6 +4779,14 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -4183,6 +4844,14 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -4231,6 +4900,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -4278,6 +4955,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -4330,6 +5015,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -4368,6 +5061,18 @@
         "next"
       ],
       "shape": "list",
+      "responses": {
+        "study": {
+          "items": "array",
+          "next": "cursor?"
+        },
+        "admin": {},
+        "cross": {
+          "title": "text",
+          "construct": "text",
+          "conclusion_status": "state"
+        }
+      },
       "reason": "no object selector"
     },
     "GET /v1/retro/{id}": {
@@ -4403,7 +5108,22 @@
         "state",
         "basis"
       ],
-      "shape": "detail"
+      "shape": "detail",
+      "responses": {
+        "study": {
+          "ref": "Ref",
+          "version": "int",
+          "latest": "int",
+          "body": "object",
+          "state": "state",
+          "basis": "Ref[]"
+        },
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      }
     },
     "GET /v1/retro/{id}/compare": {
       "view": "study",
@@ -4458,9 +5178,26 @@
         "human_change",
         "first_data_divergence",
         "first_choice_divergence",
-        "first_result_divergence"
+        "first_result_divergence",
+        "first_divergence",
+        "category"
       ],
-      "shape": "comparison"
+      "shape": "comparison",
+      "responses": {
+        "study": {
+          "human_change": "step",
+          "first_data_divergence": "step?",
+          "first_choice_divergence": "step?",
+          "first_result_divergence": "step?",
+          "first_divergence": "step?",
+          "category": "data|choice|result|null"
+        },
+        "admin": {},
+        "cross": {
+          "estimates": "array",
+          "definitions": "array"
+        }
+      }
     },
     "ariadne retro compare": {
       "view": "study",
@@ -4515,9 +5252,26 @@
         "human_change",
         "first_data_divergence",
         "first_choice_divergence",
-        "first_result_divergence"
+        "first_result_divergence",
+        "first_divergence",
+        "category"
       ],
       "shape": "comparison",
+      "responses": {
+        "study": {
+          "human_change": "step",
+          "first_data_divergence": "step?",
+          "first_choice_divergence": "step?",
+          "first_result_divergence": "step?",
+          "first_divergence": "step?",
+          "category": "data|choice|result|null"
+        },
+        "admin": {},
+        "cross": {
+          "estimates": "array",
+          "definitions": "array"
+        }
+      },
       "operation": "GET /v1/retro/{id}/compare"
     },
     "GET /v1/retro/reopen": {
@@ -4551,7 +5305,20 @@
         "data",
         "needs_review"
       ],
-      "shape": "reopen"
+      "shape": "reopen",
+      "responses": {
+        "study": {
+          "reason": "text",
+          "decision": "Ref",
+          "data": "Ref[]",
+          "needs_review": "Ref[]"
+        },
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      }
     },
     "GET /v1/retro/cuts": {
       "view": "study",
@@ -4593,7 +5360,19 @@
         "items",
         "next"
       ],
-      "shape": "list"
+      "shape": "list",
+      "responses": {
+        "study": {
+          "items": "array",
+          "next": "cursor?"
+        },
+        "admin": {},
+        "cross": {
+          "title": "text",
+          "construct": "text",
+          "conclusion_status": "state"
+        }
+      }
     },
     "GET /v1/retro/mechanisms": {
       "view": "study",
@@ -4623,6 +5402,18 @@
         "next"
       ],
       "shape": "list",
+      "responses": {
+        "study": {
+          "items": "array",
+          "next": "cursor?"
+        },
+        "admin": {},
+        "cross": {
+          "title": "text",
+          "construct": "text",
+          "conclusion_status": "state"
+        }
+      },
       "reason": "no object selector"
     },
     "POST /v1/retro": {
@@ -4682,6 +5473,14 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -4749,6 +5548,14 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -4824,6 +5631,14 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -4898,6 +5713,14 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -4978,6 +5801,14 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -5057,6 +5888,14 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -5215,6 +6054,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -5372,6 +6219,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -5459,6 +6314,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -5523,6 +6386,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -5587,6 +6458,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -5647,6 +6526,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -5706,6 +6593,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -5738,6 +6633,11 @@
           "type": "id",
           "nullable": false
         },
+        "body:/batch": {
+          "at": "body",
+          "pointer": "/batch",
+          "type": "int"
+        },
         "body:/step": {
           "at": "body",
           "pointer": "/step",
@@ -5827,6 +6727,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -5858,6 +6766,11 @@
           "type": "id",
           "nullable": false
         },
+        "body:/batch": {
+          "at": "body",
+          "pointer": "/batch",
+          "type": "int"
+        },
         "body:/step": {
           "at": "body",
           "pointer": "/step",
@@ -5947,6 +6860,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -6007,6 +6928,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -6066,6 +6995,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -6126,6 +7063,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -6185,6 +7130,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -6267,6 +7220,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -6348,6 +7309,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -6425,6 +7394,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -6501,6 +7478,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -6566,6 +7551,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -6630,6 +7623,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -6724,6 +7725,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -6817,6 +7826,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -6894,6 +7911,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -6970,6 +7995,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -7021,7 +8054,26 @@
         "items",
         "next"
       ],
-      "shape": "list"
+      "shape": "list",
+      "responses": {
+        "study": {
+          "items": "array",
+          "next": "cursor?",
+          "items/*/arm": "id",
+          "items/*/need": "text",
+          "items/*/basis": "Ref[]",
+          "items/*/source": "source",
+          "items/*/date": "date",
+          "items/*/kind": "literature|collection|experiment",
+          "items/*/state": "state"
+        },
+        "admin": {},
+        "cross": {
+          "title": "text",
+          "construct": "text",
+          "conclusion_status": "state"
+        }
+      }
     },
     "POST /v1/retro/{id}/arms/natural/needs": {
       "view": "study",
@@ -7092,6 +8144,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -7171,6 +8231,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -7251,6 +8319,14 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -7322,6 +8398,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -7372,7 +8456,19 @@
         "items",
         "next"
       ],
-      "shape": "list"
+      "shape": "list",
+      "responses": {
+        "study": {
+          "items": "array",
+          "next": "cursor?"
+        },
+        "admin": {},
+        "cross": {
+          "title": "text",
+          "construct": "text",
+          "conclusion_status": "state"
+        }
+      }
     },
     "GET /v1/papers/{id}/structures/{sid}": {
       "view": "study",
@@ -7419,7 +8515,22 @@
         "state",
         "basis"
       ],
-      "shape": "detail"
+      "shape": "detail",
+      "responses": {
+        "study": {
+          "ref": "Ref",
+          "version": "int",
+          "latest": "int",
+          "body": "object",
+          "state": "state",
+          "basis": "Ref[]"
+        },
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      }
     },
     "POST /v1/papers/{id}/structures": {
       "view": "study",
@@ -7635,6 +8746,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -7859,6 +8978,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -8006,6 +9133,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -8099,6 +9234,14 @@
       "confirm": false,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [
@@ -8207,6 +9350,14 @@
       "confirm": true,
       "response": [],
       "shape": "write",
+      "responses": {
+        "study": {},
+        "admin": {},
+        "cross": {
+          "ref": "Ref",
+          "fields": "object"
+        }
+      },
       "response_schema": {
         "unspecified": true,
         "checked": [

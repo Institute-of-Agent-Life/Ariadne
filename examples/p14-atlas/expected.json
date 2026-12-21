@@ -1,5 +1,46 @@
 {
   "share": {
+    "retained_permissions": 2,
+    "inadequate": 1,
+    "probe_size": 3,
+    "access_counts": {
+      "see": 3,
+      "search": 3,
+      "similar": 4,
+      "borrow": 16,
+      "run": 6,
+      "export": 0,
+      "cite": 0,
+      "compare": 3
+    },
+    "excerpt": true,
+    "checked": 2,
+    "changed_labels": true,
+    "batch": "ok",
+    "publications": [
+      [
+        0,
+        null
+      ],
+      [
+        1,
+        "撤回前已提交"
+      ],
+      [
+        0,
+        "撤回前已提交"
+      ],
+      [
+        1,
+        null
+      ]
+    ],
+    "target_results": [
+      "changed",
+      "changed",
+      "changed",
+      "changed"
+    ],
     "borrow": {
       "definition": {
         "copy": [
@@ -133,17 +174,87 @@
     "announcement": false
   },
   "atlas": {
-    "widths": [
-      2,
-      2,
-      3,
-      5,
-      2,
-      3,
-      2,
-      1,
-      0,
-      1
+    "no_threshold_zero_distance": [
+      11
+    ],
+    "negative_gaps": [
+      [
+        16,
+        15
+      ],
+      [
+        17,
+        2
+      ],
+      [
+        15
+      ],
+      [
+        -2
+      ],
+      [
+        8
+      ],
+      [
+        5
+      ],
+      [
+        14
+      ]
+    ],
+    "partial_states": [
+      [
+        "supported",
+        "insufficient_data"
+      ]
+    ],
+    "sample_positive": 1,
+    "threshold_gaps": [
+      [
+        4,
+        3
+      ],
+      [
+        4,
+        -13
+      ],
+      [
+        3
+      ],
+      [
+        -15
+      ],
+      [
+        -4
+      ],
+      [
+        -5
+      ],
+      [
+        3
+      ]
+    ],
+    "registered": 13,
+    "mapped_cells": 2,
+    "all_platforms": 7,
+    "excluded_incoming": 1,
+    "seed_only": 5,
+    "snapshot_revoked": true,
+    "intervals": [
+      "reached",
+      "reached",
+      "reached",
+      "reached",
+      "below",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "unregistered",
+      "contains_zero",
+      "reached"
     ],
     "states": [
       "not_comparable",
@@ -160,12 +271,6 @@
       "unresolved",
       "not_supported",
       "supported"
-    ],
-    "cell": [
-      "mixed",
-      "mixed",
-      "not_applicable",
-      "protected"
     ],
     "partial": [
       1,
@@ -224,9 +329,50 @@
       "resolved",
       "reopened"
     ],
-    "resume": true
+    "resume": true,
+    "combination_states": [
+      "not_comparable",
+      "conflicting",
+      "supported",
+      "not_supported",
+      "unresolved",
+      "running",
+      "awaiting",
+      "failed",
+      "cancelled",
+      "insufficient_data",
+      "untried",
+      "unresolved",
+      "not_supported",
+      "supported",
+      "mixed",
+      "not_applicable",
+      "not_applicable",
+      "protected"
+    ],
+    "cell": [
+      "not_comparable",
+      "conflicting",
+      "supported",
+      "not_supported",
+      "unresolved",
+      "running",
+      "awaiting",
+      "failed",
+      "cancelled",
+      "insufficient_data",
+      "untried",
+      "unresolved",
+      "mixed",
+      "not_applicable",
+      "not_applicable",
+      "protected",
+      "mixed"
+    ]
   },
   "explore": {
+    "multiple_reasons": 1,
+    "withheld": 2,
     "n": 15,
     "allocation": [
       3,
@@ -300,13 +446,50 @@
     "dropped": true,
     "cost": "exploration_budget",
     "unknown": 4,
-    "registrations": 1,
+    "remaining": [
+      5,
+      30,
+      10
+    ],
+    "reserved_minutes": 2,
+    "registrations": 7,
+    "spent": [
+      6,
+      36,
+      12
+    ],
+    "available": [
+      0,
+      0,
+      0
+    ],
+    "dispatch": [
+      "registered",
+      "occupied",
+      "registered",
+      "registered",
+      "registered",
+      "registered",
+      "registered",
+      "registered",
+      "exploration_stopped"
+    ],
+    "hits": [],
+    "preserved": [
+      true,
+      true
+    ],
+    "veto": true,
+    "setup_reason": "先選一條記錄",
     "stopped": "exploration_stopped",
     "setup": "needs_setup",
     "attempts": [
       1,
       2
     ],
+    "challenge_state": "direct",
+    "challenge_next": null,
+    "remaining_days": 6,
     "challenge": true,
     "untestable": false,
     "attention": [
@@ -330,6 +513,31 @@
     "report": true
   },
   "retro": {
+    "cut_pending": 3,
+    "budget_left": 90,
+    "missing_seq": [
+      [],
+      [
+        2
+      ]
+    ],
+    "compared_until": [
+      3,
+      3
+    ],
+    "unread": 1,
+    "versions_count": 3,
+    "price_ok": true,
+    "scored": [
+      false
+    ],
+    "fixed": "matched",
+    "categories": [
+      "choice",
+      "choice",
+      "data"
+    ],
+    "exposed_now": true,
     "start": [
       "base"
     ],
@@ -439,6 +647,15 @@
     "protected": true
   },
   "paper": {
+    "questions": 2,
+    "evidence_gaps": 1,
+    "critical_gap": 20,
+    "unreturned": [
+      [
+        "agy",
+        "split"
+      ]
+    ],
     "groups": 4,
     "distinguish": false,
     "retained": 3,

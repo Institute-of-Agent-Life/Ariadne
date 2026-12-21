@@ -221,9 +221,40 @@
   ],
   "cells": [
     [
-      2,
-      13,
+      0
+    ],
+    [
+      1
+    ],
+    [
+      2
+    ],
+    [
+      3
+    ],
+    [
+      4
+    ],
+    [
+      5
+    ],
+    [
+      6
+    ],
+    [
+      7
+    ],
+    [
+      8
+    ],
+    [
       9
+    ],
+    [
+      10
+    ],
+    [
+      11
     ],
     [
       14
@@ -232,7 +263,14 @@
       15
     ],
     [
+      16
+    ],
+    [
       17
+    ],
+    [
+      12,
+      13
     ]
   ],
   "seeds": [
@@ -306,8 +344,8 @@
   "minimum": 10,
   "mapping": {
     "first": [
-      "near",
-      "exact"
+      2,
+      16
     ]
   },
   "moderator": [],
@@ -414,5 +452,78 @@
     false,
     false
   ],
+  "setting": {
+    "input": {
+      "a": 0,
+      "b": 1
+    },
+    "script": "estimate.py",
+    "command": "indicator",
+    "sample": [
+      "a",
+      "b"
+    ]
+  },
+  "session": {
+    "before": [
+      [
+        "cleaning",
+        "sample"
+      ],
+      [
+        "mechanism",
+        "moderator"
+      ],
+      [
+        "model",
+        "test"
+      ]
+    ],
+    "reopened": [
+      {
+        "y": "platform",
+        "group": "edge",
+        "layers": [
+          "reviewed"
+        ],
+        "color": "state",
+        "size": "information"
+      },
+      {
+        "y": "sample",
+        "group": "high",
+        "layers": [
+          "mainline",
+          "confirmed"
+        ],
+        "color": "state",
+        "size": "runs"
+      }
+    ],
+    "bookmark": [
+      1,
+      4
+    ],
+    "branch": "edge-near",
+    "resumed": "edge-near",
+    "control": [
+      "assistant",
+      "researcher"
+    ],
+    "main": [
+      1,
+      1
+    ],
+    "legend": "information",
+    "source": "cleaning",
+    "runs": [
+      0,
+      0
+    ],
+    "versions": [
+      1,
+      2
+    ]
+  },
   "synthetic": true
 }

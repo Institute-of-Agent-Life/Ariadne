@@ -21,20 +21,28 @@ python3 -I examples/p14-atlas/acceptance/check.py
 |檔案|欄位、值域與合成例|
 |---|---|
 |share.json|studies 為甲乙丙丁戊己。objects 以研究、物件 ID、版本合鍵，content 為授權測試投影。Ref 固定 study、kind、id、version、sha256，內容以 UTF-8、鍵排序、緊湊 JSON 計 SHA-256。grants 的 from、to 指研究，items 指 select.ref、uses、level，expires_at 與 at 比較。after_revoke 取 keep 或 stop，fragments 例 title 與 text。|
-|share.json|requests 為研究與外部號，phases 是有序的準備、提交、撤回、派發或恢復操作。version_events 單測改版。datasets、forks 是資料集與步驟名單。adoptions 的 approved、authorized 表示採用及執行資格，samples 是前後二元觀測。己沒有 samples。labels 按研究分列。samples、edits、revisions、probe 分別為六類借用的內容投影、編輯欄、編輯內容與小樣。reason 供撤權對照。|
+|share.json|requests 為研究與外部號，phases 是有序的準備、提交、撤回、派發或恢復操作。version_events 單測改版。datasets、forks 是資料集與步驟名單。adoptions 的 approved、authorized 表示採用及執行資格，samples 是前後二元觀測。己沒有 samples。labels 按研究分列。borrows、copies、edits、revisions、probe 分別為來源與授權、本地版本、編輯欄、改動與小樣。refusal、sweep 是中斷綁定，batch 逐層核權，targets 的 target、events 連接四份處置。|
 |atlas.json|targets 各有 results、attempts、missing、threshold。結果列依次為口徑代號、下界、上界，例如 [1,1,3]。threshold 為 null 表示未登記。combinations 引用目標序號，cells 引用組合序號。excluded、forbidden、locked 記明列排除、約束及保護。mapping 是運行到格子。seeds、platforms、batches、minimum 供重複、重疊、增量核對。moderator 空陣列對應 none。|
 |atlas.json|presets 為三對維度，saved 含 y、group、layers、color、size。incoming 是新增組別，policies 取 include、ask。snapshot 為兩次核權，history 為時點與事件，selected 是區間索引。map_entries 比較 manual、assistant 兩個入口。layers 為五層開關，review 與 dispute 保留判斷、爭議。|
 |explore.json|dimensions 為六個決策鍵，budget 是名額，quotas 與 excess 依文獻、適應、自由排列。first、why、planned、discovery 指首批、理由、次批原案、發現的 after、priority、evidence。locked、dropped 為額外對照，required 為超量必做數。caps 為總額與兩筆預留。actions 是名額、授權或停止，retry 為同名額嘗試。|
 |explore.json|candidates 每鍵有三個維度的實質檢驗數。seed 和 override 指種子與改選。people 登記研究者及三席，attention 列參與者、紀錄類型、時間窗。challenge 含 window、falsifier、test、comments、release、edit。permissions 與 setup 為核權對照及槓桿、選區條件，report 列排除解釋與重開條件。|
-|retro.json|cut、end 是歷史與現在，heads 是內部各來源序號上限。sources 各列依序為日誌、序號、寫入、資料到達或判斷自稱時間、依據鍵。then 是動作與封存時間，now、natural 為操作序列，need 為來源和物件，owners 指支線。expensive 為預算、費用、確認。units、threshold、users 表示評論鍵、門檻與核實身份。|
-|retro.json|paths 各步為對應鍵與內容，sample_keys 為插入對照，logs 為序號對照，versions 比較文字與時間。revision、exposure、engine 表示修改、接管及重建者。methods 為文字與身份可核實性，models 為兩組估計，findings 按來源及有無證據區分。papers 各列為研究、版本、公開時間、是否讀過。forecasts 為預測、界值、觀測值，null 表示未測。sessions、sealed 為啟動組合與封存時間。|
+|retro.json|cut、end 是歷史與現在，heads 是內部各來源序號上限。sources 各列依序為日誌、序號、寫入、資料到達或判斷自稱時間、依據鍵。then 是動作與封存時間，now、natural 為操作序列，need 引用需求來源與核准物件，owners 指支線。expensive 為預算、費用、確認。units、threshold、users 表示評論鍵、門檻與核實身份。|
+|retro.json|paths 各步有 key、role、status、inputs、output。traces 以固定引用連接清洗、樣本、估計輸入及句子，natural_fixed 只有起點資料和同步模型鍵。retained 對照原預測、主線與改版，sample_keys 為插入對照，logs 為序號對照，versions 比較文字與時間。revision、exposure、engine 表示修改、接管及重建者。methods 為文字與身份可核實性，models 為兩組估計，findings 按來源及有無證據區分。papers 各列為研究、版本、公開時間、是否讀過。forecasts 為預測、界值、觀測值，null 表示未測。sessions、sealed 為啟動組合與封存時間。|
 |paper.json|arms 為兩因素四組，feelings 為感受配對。mechanisms、follow、destinations、decisions、confirmed 為解釋、下一檢驗、去向、決定序列、確認狀態。destinations 每項有 id、kind、core_question、overlap、missing、cost、due。|
-|paper.json|seats、initial、absent 為席位、初評及缺席對照。初評列依序為席位、架構、交回、開放及已評篇鍵。structures 分 merged 與 split，needs 為主張所需實驗，moved、synthesis 指移動項與綜合主張。figures 是各篇圖序，unit 為舊新單位。work、common、deadline、change、goals 是選擇後分鐘、共用分鐘、期限、工期增量及目標。reply 列評審、主張、證據、修訂。reopen 列擱置與恢復時點及兩版定義。restored、lost、placeholder 為補版內容、原摘要及佔位句。|
+|paper.json|seats 登記席位，rounds 分開記錄六份交回與一份缺席。每輪依封存、展開、回應、改判摺疊，pair 引用受評配對。structures 分 merged 與 split，needs 為主張所需實驗，moved、synthesis 指移動項與綜合主張。figures 是各篇圖序，unit 為舊新單位。work、common、deadline、change、goals 是選擇後分鐘、共用分鐘、期限、工期增量及目標。reply 事件以 on 指向意見，evidence 指向原依據。reopen 列擱置與恢復時點及兩版定義。restored、lost、placeholder 為補版內容、原摘要及佔位句。|
 |expected.json|五個同名區段，只由生成器發布。例 atlas.coverage 是分子和分母，retro.first 依 then、now、natural 排列，share.propagation 按研究可查。欄位與對應測試逐項見身份表。|
 |contract.json|operations 以 HTTP 方法加完整路徑或命令列名為鍵。view、use、level、cross、confirm、request、scope、response、shape 指視圖、用途、最低等級、跨研究欄位、確認、輸入、核權位置與輸出。request 以 at 和 pointer 定位，type 為 id、Ref、int、utc 等，nullable 只用於可空引用。scope 陣列每項含 at、pointer、kind、use。CLI 以 operation 指對應 HTTP。policy、paging、errors 固定用途表、分頁與錯誤。|
 |acceptance/scope.json|每鍵有 scope、required_kinds、tests。在輪各項有 input、fault、expectation、responsibility、earliest。測試身份含 kind、type、package 或 file、name、assertion。Python 另有 class。六類借用的 tests 在各自 cases 內，Playwright 共用測試逐項要求 annotation。|
 |acceptance/p14.json|final、items。每項有 scope、synthetic、evidence。pending 的 evidence 為空，延後項另有 reason。|
 |acceptance/mandatory.json|檔案、類別、測試名三元組。與 scope 各有獨立 SHA-256 常數。CI 逐筆核對本次 python.json，任何未收集、略過、重複或失敗均拒絕。|
+
+### 共用紀錄與核對界線
+
+- records.py 解析版本引用，事件用 seq、op、actor 表示先後、動作與操作者。scenes.py 只建構合成輸入。已存在的封存、拒絕、掃描與工作事件由現有套件或命令產生，首次寫入的 study 由樣例模擬。
+- sharing.py 和 twins.py 共用逐欄判定。phases 從事件取得鎖次序，保留提交與補發布關係。exploration.py 逐名額核對提案、授權、資源和回執，主計畫與改選示例各計各的預算。
+- atlas.setting 含輸入、樣本、命令、腳本。設定摘要排除種子。session 比較收藏前後的圖例、版本、執行與主線。replay.py 逐支按批次重建可見集合，以共同子序列對齊步驟。reviews.py 核對配對、評語、採納與延期事件。
+- 兩輪普查均直接呼叫推導。第一輪逐葉與列表改動，包含接口與答案。第二輪對五份劇本優先使用另一個列舉、有效 UTC 日期、摘要格式或同型值。允許項逐欄列於 test_census.py，新增或消失都會失敗。
+- 0B、0A、0、1–8 尚未完整規定 49 個 HTTP 寫入與 33 個 CLI 映射的成功回應封套。可在 contract.json 逐操作查 response_schema.unspecified。此處的工作、提案輸入與放行紀錄是合成推導條件。實際執行核對限於下表列明的既有入口。
 
 ## 計畫對照
 
@@ -56,7 +64,7 @@ python3 -I examples/p14-atlas/acceptance/check.py
 |0A.17、0B.17|acceptance/，143＋3，五項只要求 core 及 fixture，18 細項各自核對|Acceptance.test_scope、test_cases、test_results、test_collector|驗收清單|
 |9 普查|test_census.py，分檔逐葉與列表，更新外層摘要，30 次另起進程|Census.test_census、test_isolated_30|現在可執行|
 
-`check.py` 的內部步驟為結構、前提、推導、答案比較及設計斷言。用 `--json` 可寫出單次核對結果。測試由 CI 的本機方法收集器登記。`test_cases.py` 逐項破壞答案和相應來源，`harness.py` 隔離並還原每次變動。`test_contract.py` 覆蓋多種具體錯答，`test_fixture.py` 跑真實依賴。`test_acceptance.py` 在副本中寫合成報告，測試 Go、Vitest、Playwright、Python 的身份核對。
+`check.py` 的內部步驟為結構、前提、推導、設計斷言及答案比較。用 `--json` 可寫出單次核對結果。測試由 CI 的本機方法收集器登記。`test_cases.py` 與 `test_regressions.py` 先驗正常對照，改動單一條件並同步外層引用，直接呼叫推導函式，跳過前提表。表中「拒絕」對應具名語義錯誤，指定新值對應合法變體，同值比對用於等價變體。答案竄改另由普查與合成錯誤測試驗證。`test_contract.py` 覆蓋多種具體錯答，`test_fixture.py` 跑真實依賴。`test_acceptance.py` 在副本中寫合成報告，測試 Go、Vitest、Playwright、Python 的身份核對。
 
 ## 抽選手算
 
@@ -81,5 +89,3 @@ V93 自定六鍵 a 到 f，首批 ab、ac、ad。留出兩個尚未填入的名�
 - 0B 優先於 0A，再取一般章節。跨研究詳情採 0B.3，截止外部只投影 0B.4，合成傳播的己沒有任何運行綁定。P01 的資料角色採 input。合成空樣本腳本退出 1，CLI 退出 1，run.json 為 failed，stderr 必須完整相符於 synthetic empty sample。其餘 41 份為 succeeded、退出 0、比較 reproduced 為 true。沒有 derivation 清單。
 - P02 至 P13 的既有路由與命令列（含 baseline verify）由 P14-C 在疊放後依 routes.go 與子命令表核對。0B.14 列出的歸組寫入為 groups，沒有另訂撤銷路徑。CLI 的多用途命令只列已命名子命令及主要對應操作。寫入成功回應沒有完整封套規格，contract.json 的 response_schema 逐項標示 unspecified 與查核章節。V99 的 size 按第 3 節列舉採 information，原始數量仍由樣本提供。
 - 雙生資料夾實際建立，P04 日誌取自原套件。時鐘與識別固定在合成投影層。P14 尚未提供真實端點，HTTP、CLI、事件及匯出目前比對合成欄位投影。回看與傳播情境用操作數描述，正式的跨研究鎖、實際介面、個別路由的真實輸出、完整使用邊與派發回執仍需各負責任務核實。
-
-[本機測試與運行紀錄](REPORT.md) 列出兩版逐項耗時、運行 ID、乙戊封存摘要及待確認的回應封套。

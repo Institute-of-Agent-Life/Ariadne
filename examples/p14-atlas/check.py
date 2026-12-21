@@ -13,6 +13,7 @@ import sys
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT))
+from records import resolve, check_refs
 
 
 def need(condition, rule):
@@ -50,6 +51,10 @@ def integer(x):
     return x
 
 
+from functools import lru_cache
+
+
+@lru_cache(maxsize=512)
 def utc(s):
     need(isinstance(s,str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z",s),
          "UTC time")
@@ -179,10 +184,30 @@ def mix(seq):
 
 
 def atlas(d):
-    states = [target(**t) for t in d["targets"]]
+    states = []
+    for i,row in enumerate(d["targets"]):
+        path = "targets."+str(i)
+        limit = row["threshold"]
+        need(limit is None or integer(limit)>0,path+" threshold")
+        need(set(row["attempts"])<={"running","awaiting","failed","cancelled"} and
+             set(row["missing"])<={"user","time","measurement"},path+" attempts missing")
+        need(all(isinstance(r,list) and len(r)==3 for r in row["results"]),path+" results shape")
+        for est,lo,hi in row["results"]:
+            need(all(type(n) is int for n in (est,lo,hi)) and lo<=hi,path+" results interval")
+        states.append(target(**row))
+    groups = d["combinations"]
+    need(all(len(r)==len(set(r)) and r and all(re.fullmatch(r"r[1-9][0-9]*",k) for k in r)
+             for r in d["batches"]),"batches record keys")
+    need(len(d["review"])==2 and all(r.split(":")[-1] in ("duplicate","different") for r in d["review"]),
+         "review decision")
+    need(d["mapping"],"mapping")
+    need(groups and all(g and len(set(g))==len(g) and all(integer(j)<len(states) for j in g)
+                        for g in groups),"combinations target")
+    all_cells = [j for cell in d["cells"] for j in cell]
+    need(all(d["cells"]) and sorted(all_cells)==list(range(len(groups))),"cells missing or duplicate combination")
     status,partial = [],[]
     full = total = 0
-    for i,group in enumerate(d["combinations"]):
+    for i,group in enumerate(groups):
         if i in d["forbidden"]+d["excluded"]:
             status.append("not_applicable")
             continue
@@ -200,8 +225,17 @@ def atlas(d):
     for group in d["cells"]:
         visible = [status[j] for j in group if status[j]!="not_applicable"]
         cells.append(mix(visible) if visible else "not_applicable")
-    specs = [digest(["panel","indicator",seed]) for seed in d["seeds"]]
-    settings = {digest(["panel","indicator"]) for _ in specs}
+    setting = d["setting"]
+    need(set(setting["input"])==set(setting["sample"]) and setting["script"]=="estimate.py" and
+         setting["command"]=="indicator" and all(v in (0,1) for v in setting["input"].values()),"setting sample")
+    specs = [digest([dict(setting,**d.get("variants",{}).get(str(i),{})),integer(seed)])
+             for i,seed in enumerate(d["seeds"])]
+    settings = {digest(dict(setting,**d.get("variants",{}).get(str(i),{}))) for i in range(len(specs))}
+    for targets in d["mapping"].values():
+        need(len(set(targets))==len(targets) and all(integer(i)<len(cells) for i in targets),"mapping cells")
+        need(set.intersection(*[{states[t] for j in d["cells"][i] for t in groups[j]} for i in targets]),
+             "mapping incomparable evidence")
+    need(len(d["platforms"])>=2 and all(row and len(row)==len(set(row)) for row in d["platforms"]),"platforms members")
     a,b = map(set,d["platforms"][:2])
     records = []
     crossings = []
@@ -211,36 +245,72 @@ def atlas(d):
         if before<d["minimum"]<=len(records):
             crossings.append((i,records[d["minimum"]-1]))
     history = [(utc(t),x) for t,x in d["history"]]
+    need(len(d["selected"])==2 and all(i<len(history) for i in d["selected"]),"selected history")
     start,end = (history[i][0] for i in d["selected"])
     selected = [x for t,x in history if start<=t<=end]
     saved = parse(canonical(d["saved"]))
+    need(len(saved)==len(d["map_entries"])==2,"map_entries pair")
+    need(set(d["policies"])<={"include","ask"} and set(d["incoming"])<={s["group"] for s in saved},
+         "policies incoming")
     first,second = saved
-    opened = parse(canonical(first))
+    session=d["session"]
+    need(all(len(session[k])==2 for k in ("runs","main","versions")),"session versions pair")
+    need(saved==session["reopened"],"session.reopened saved settings")
+    opened=session["reopened"][0]
+    need(session["source"]==d["presets"][0][0] and session["legend"]==opened["size"],"session.legend source")
+    need(session["versions"][1]==session["versions"][0]+1 and session["runs"][0]==session["runs"][1],
+         "session.versions drag without execution")
     first["layers"].extend(second["layers"])
+    need(len(d["review"])==2 and d["review"][0].startswith("assistant:") and
+         d["review"][1].startswith("researcher:"),"review actor")
+    need(d["dispute"]==[] or set(d["dispute"])<={"platform","measurement","sample"},"dispute type")
+    need(all(all(t in ("cleaning","sample","mechanism","moderator","model","test") for t in row)
+             for row in d["presets"]),"presets dimensions")
+    need(all(a[0]<b[0] for a,b in zip(history,history[1:])),"history time")
     labels = [("trial","untried"),("reviewed","pending"),("disputed","unknown"),
               ("mainline","branch"),("confirmed","unverified")]
     entries = [entry for actor,entry in d["map_entries"]]
-    return dict(widths=[hi-lo for t in d["targets"] for _,lo,hi in t["results"]],
-                states=states,cell=cells,partial=partial[0],coverage=[full,total],
+    def property_of(t):
+        if not t["results"]:
+            return None
+        _,lo,hi=t["results"][0]
+        if lo<=0<=hi:
+            return "contains_zero"
+        if t["threshold"] is None:
+            return "unregistered"
+        return "below" if max(abs(lo),abs(hi))<t["threshold"] else "reached"
+    threshold_gaps=[]
+    for row in d["targets"]:
+        if row["threshold"] is not None and row["results"]:
+            threshold_gaps.append([lo-row["threshold"] for _,lo,hi in row["results"]])
+    return dict(no_threshold_zero_distance=[min(abs(lo),abs(hi)) if lo*hi>0 else 0
+                                             for t in d["targets"] if t["threshold"] is None
+                                             for _,lo,hi in t["results"]],
+                negative_gaps=[[hi+row["threshold"] for _,lo,hi in row["results"]]
+                               for row in d["targets"] if row["threshold"] is not None and row["results"]],
+                partial_states=[[states[t] for t in group] for group in groups if len(group)>1],
+                sample_positive=sum(setting["input"].values()),threshold_gaps=threshold_gaps,registered=sum(t["threshold"] is not None for t in d["targets"]),
+                mapped_cells=sum(len(set(x)) for x in d["mapping"].values()),
+                all_platforms=len(set().union(*map(set,d["platforms"]))),
+                excluded_incoming=len(d["incoming"])-d["incoming"].count(opened["group"]),
+                seed_only=sum(x!=specs[0] for x in specs),snapshot_revoked=d["snapshot"]==[True,False],
+                intervals=[property_of(t) for t in d["targets"]],
+                combination_states=status,
+                states=states,cell=cells,partial=partial[0] if partial else [],coverage=[full,total],
                 progress=None if "protected" in cells else total,repeat=[len(specs),len(settings),len(set(specs))-1],
-                overlap="%d/%d"%(len(a&b),len(a)),threshold_round=crossings[0][0],
+                overlap="%d/%d"%(len(a&b),len(a)),threshold_round=crossings[0][0] if crossings else None,
                 mapped=len({k for k,vs in d["mapping"].items() for v in vs}),
                 moderator=d["moderator"] or "none",disputed=bool(d["dispute"]),
-                previous=d["review"][0]!=d["review"][-1],raw=crossings[0][1],presets=len(d["presets"]),
+                previous=d["review"][0]!=d["review"][-1],raw=crossings[0][1] if crossings else None,presets=len(d["presets"]),
                 saved=[d["presets"][0][0],opened["y"],opened["group"],opened["color"],opened["size"]],
                 included=d["incoming"].count(opened["group"]),snapshot="visible" if all(d["snapshot"]) else "restricted",
                 dynamic=["included" if mode=="include" else "pending" for mode in d["policies"]],
                 layers=[names[not value] for names,value in zip(labels,d["layers"])],
                 isolated=second==d["saved"][1] and first!=opened, hidden="protected" in cells,
-                entries=entries[0]==entries[1],takeover=bool(set(entries[0])&set(entries[1])),
-                unchanged=d["presets"][0][1]!=opened["y"],at_one=[x for t,x in history if t<=start],
-                changes=selected,resume=parse(canonical([selected,opened]))==[selected,opened])
-
-
-def attention(people,records,window,listed):
-    if not people or {r[0] for r in records}!=set(people) or listed!=records:
-        return "cannot_verify"
-    return "already_seen" if any(r[2]==window for r in records) else "confirmed"
+                entries=entries[0]==entries[1] and [a for a,e in d["map_entries"]]==["manual","assistant"],
+                takeover=session["control"]==["assistant","researcher"] and session["main"][0]==session["main"][1],
+                unchanged=d["presets"]==session["before"] and d["presets"][0][1]!=opened["y"],at_one=[x for t,x in history if t<=start],
+                changes=selected,resume=session["bookmark"]==d["selected"] and session["branch"]==session["resumed"])
 
 
 def occupancy(actions,limit):
@@ -273,26 +343,6 @@ def occupancy(actions,limit):
     return states
 
 
-def dispatch(actions,cap):
-    occupied = set()
-    stopped = False
-    result = []
-    for row in actions:
-        slot = row[0]
-        if slot=="stop":
-            stopped=True
-        elif stopped:
-            result.append("exploration_stopped")
-        elif slot in occupied:
-            result.append("occupied")
-        elif len(occupied)>=cap:
-            result.append("exploration_budget")
-        else:
-            occupied.add(slot)
-            result.append("registered")
-    return result
-
-
 def explore(d):
     pool = ["".join(p) for p in combinations(d["dimensions"],2)]
     need(budget(d["budget"],d["quotas"],[],[])=="saved","quotas")
@@ -313,6 +363,7 @@ def explore(d):
     adaptive = [x for x in order if x in next_pool][:quotas[1]]
     done = set(first+adaptive+picked)
     candidates = d["candidates"]
+    need(candidates and len({len(v) for v in candidates.values()})==1,"candidates dimensions")
     coordinates = {name:{dim:name+dim for dim in ("cleaning","group","model")} for name in candidates}
     weighted = draw(candidates,d["seed"],coordinates=coordinates)
     class Blind(dict):
@@ -332,61 +383,47 @@ def explore(d):
     replacement = d["override"]
     need(replacement!=old and replacement in candidates,"override")
     cap,c1,c2 = d["caps"]
-    events = dispatch(d["actions"],d["budget"])
-    people,records,c = d["people"],d["attention"],d["challenge"]
-    def offer(challenge):
-        return bool(challenge["test"].strip() and challenge["falsifier"].strip())
-    def check_scope(rows,window):
-        return attention(people,rows,window,rows)
-    completed = [i for i in first if i in eligible]
-    history = [d["planned"][:],adaptive[:]]
-    need(quotas==list(map(len,(completed,adaptive,picked))),"quota counts")
-    return dict(n=len(pool),allocation=quotas,first=completed,changed=history[0]!=history[1],
-                adaptive=adaptive,freedom=picked[0],counts=[len(done),len(set(pool)-done)],
-                branch=bool(discovery["evidence"] and picked),retained=history[0]==d["planned"] and history[0]!=history[1],
+    from exploration import dispatch, evidence
+    need(quotas==list(map(len,(first,adaptive,picked))),"quota counts")
+    chosen=first+adaptive+picked
+    need(len(set(chosen))==len(chosen) and not set(chosen)&set(d["locked"]+d["dropped"]),"locked dropped")
+    need(d["discovery"]["evidence"] in ("edge","high",""),"discovery evidence")
+    need(all(re.fullmatch("[a-z]{2}",k) for k in d["locked"]+d["dropped"]),"locked dropped key")
+    need(len(d["why"])==len(first) and all(row and set(row)<={"literature","offset","weak"}
+         for row in d["why"]),"first.why")
+    need(d["resources"]["runs"]==d["budget"],"resources.runs")
+    ledger=dispatch(d,chosen+[replacement])
+    actual=ledger["done"].pop(len(chosen),None)
+    done=set(ledger["done"].values())
+    completed=[x for x in first if x in done]
+    need(not done or discovery["after"] in done,"discovery.after completed")
+    history=[d["review"]["plan"],adaptive]
+    caplog=dispatch(d,chosen,d["caps_actions"],
+                    dict(d["resources"],cost=cap))
+    need([c1,c2]==[r["cost"] for r in d["caps_actions"]],"caps reservation")
+    return dict(multiple_reasons=sum(len(row)>1 for row in d["why"]),
+                withheld=len(frame-eligible),n=len(pool),allocation=quotas,first=completed,changed=history[0]!=history[1],
+                adaptive=[x for x in adaptive if x in done],freedom=picked[0] if picked[0] in done else None,counts=[len(done),len(set(pool)-done)],
+                branch=bool(discovery["evidence"] and picked[0] in done),retained=history[0]==d["planned"] and history[0]!=history[1],
                 weights=weighted[0]["weights"],percent=pct(weighted),uniform=pct(uniform),
                 pool=weighted[0]["candidates"]==uniform[0]["candidates"],
-                draws=sequence(weighted),equal=sequence(uniform),override=[old,replacement,replacement],
+                draws=sequence(weighted),equal=sequence(uniform),override=[old,replacement,actual],
                 ten=100//(len(pool)-len(first)-len(adaptive)),reads=blind.reads,
                 excess=max(0,sum(d["excess"])-d["budget"]), required=max(0,d["required"]-d["budget"]),
                 locked=not eligible.intersection(d["locked"]) and
                 budget(d["budget"],[0],d["locked"],d["locked"])=="locked",
                 dropped=not eligible.intersection(d["dropped"]),
-                cost="exploration_budget" if c1+c2>cap else "ok",unknown=cap-c1,
-                registrations=events.count("registered"),stopped=events[-1],
-                setup="needs_setup" if not d["setup"][1] else "direct",
-                attempts=occupancy(d["retry"],d["budget"]),
-                challenge=offer(c),untestable=offer(dict(c,test="")),
-                attention=[check_scope(records,c["window"]),check_scope(records[:-1],c["window"]),
-                           check_scope(records,records[0][2])],
-                scope=attention(people,records,c["window"],records[1:]),
-                monthly={r[2] for r in records}=={"month"},
-                days=[(utc(t)-utc(c["release"])).days for t in c["comments"]],
-                authorized=[p and offer(c) for p in d["permissions"]],
-                back=bool(c["comments"] and c["release"]),modified=c["edit"]>1,
-                draft=offer(c) and c["edit"]>0,report=len(d["report"])==2)
+                cost=caplog["results"][-1],unknown=cap-c1,
+                remaining=ledger["override_balance"],reserved_minutes=caplog["spent"][2],
+                registrations=ledger["registrations"],spent=ledger["spent"],available=ledger["available"],dispatch=ledger["results"],
+                stopped=ledger["results"][-1] if ledger["results"] else None,
+                attempts=occupancy(d["retry"],d["budget"]),report=all(d["report"]) and len(d["report"])==2,
+                **evidence(d))
 
 
-def grants_for(d,viewer,ref,use,field,revoked=False,local=False):
-    allowed = []
-    for grant in d["grants"]:
-        if grant["to"]!=viewer or grant["from"]!=ref["study"]:
-            continue
-        if revoked or utc(grant["expires_at"])<=utc(d["at"]):
-            if not local or grant["after_revoke"]!="keep" or use in ("borrow","export"):
-                continue
-        for item in grant["items"]:
-            select=item["select"]
-            matches=(select.get("ref")==ref or select.get("kind")==ref["kind"] and
-                     (select.get("all") is True or select.get("id")==ref["id"] and select.get("versions")=="all"))
-            if not matches or use not in item["uses"]:
-                continue
-            if use in ("borrow","compare","run") and item["level"]!="full":
-                continue
-            if item["level"]=="full" or field in ("title","construct","status") or (
-                    field=="excerpt" and item["level"]=="excerpt"):
-                allowed.append(grant)
-    return allowed
+def grants_for(*args,**kwargs):
+    from sharing import decide
+    return decide(*args,**kwargs)
 
 
 def local_copy(kind,edit,revoke,source=None,revision=None,probe=None):
@@ -405,7 +442,7 @@ def local_copy(kind,edit,revoke,source=None,revision=None,probe=None):
     copy = parse(original)
     history = [canonical(copy)]
     if kind=="definition":
-        ref = dict(study="甲",kind=kind,id=kind,version=1,sha256=digest(source))
+        ref = dict(study="乙",kind=kind,id=kind,version=1,sha256=digest(source))
         copy["parent"]=ref
         need(copy["parent"]["sha256"]==digest(source),"definition parent")
     if kind in ("judgment_event","claim"):
@@ -432,73 +469,13 @@ def local_copy(kind,edit,revoke,source=None,revision=None,probe=None):
 
 
 def recover(events):
-    rights,prepared,committed = True,False,False
-    state = None
-    for event in events:
-        if event=="prepare":
-            prepared=True
-        if event=="revoke":
-            rights=False
-        if event=="commit":
-            committed=prepared and rights
-            state="committed" if committed else "void"
-        if event=="io_error":
-            state="pending"
-        if event=="recover" and committed:
-            state="published"
-        if event=="dispatch":
-            state="running" if committed and rights else "blocked"
-    return state
+    from sharing import recovery
+    return recovery(events)[0]
 
 
 def share(d):
-    refs = {}
-    for name,obj in d["objects"].items():
-        refs[name] = {k:v for k,v in obj.items() if k!="content"}
-        refs[name]["sha256"]=digest(obj["content"])
-    def can(s,key,use,f="text"):
-        return bool(grants_for(d,s,refs[key],use,f))
-    results, stages = {},{}
-    for study,a in d["adoptions"].items():
-        need(can(study,"甲R1","borrow"),"adoptions old version")
-        if not can(study,"甲R2","borrow"):
-            results[study]="restricted"
-        elif not a["approved"] or not a["authorized"] or not can(study,"甲R2","run"):
-            results[study]="not_run"
-            stages[study]="待授權" if a["approved"] else "待採用"
-        else:
-            left,right = [Decimal(sum(row))/len(row) for row in a["samples"]]
-            results[study]=compare_results([(left,right)],"1e-9")
-    # Every shared step of the withdrawn version counts, even if its replacement keeps it.
-    withdrawn = set(d["objects"]["甲R1"]["content"]["steps"])
-    inherited = [bool(withdrawn.intersection(f)) for f in d["forks"]]
-    targets = {digest([dataset,fork])[:40] for dataset in d["datasets"] for fork in d["forks"]}
-    fields = d["fragments"]
-    version_events = d["version_events"]
-    for events in d["phases"]:
-        need(events.index("prepare")<events.index("commit"),"phases commit before prepare")
-    owners = {"s"+sha256((s+"\0"+req).encode()).hexdigest()[:40]:s for s,req in d["requests"]}
-    nested = d["objects"]["甲A1"]["content"]["nested"]
-    visible = sorted({o["study"] for k,o in refs.items() if can("甲",k,"search","title")})
-    from twins import projections
-    twin = projections(d,True)
-    base = projections(d,False)
-    return dict(borrow={k:local_copy(k,v,d["reason"],d["samples"][k],d["revisions"][k],d["probe"])
-                        for k,v in d["edits"].items()},
-                requests=len(owners),owner=list(owners.values()),
-                nested=bool(grants_for(d,"乙",nested,"see","text")),visible=visible,
-                denied=[can("甲","丙D1",u) for u in ("similar","borrow","see")],
-                similar=[can("戊","乙B1","similar","title"),can("戊","乙B1","see")],
-                after=[f for f in fields if grants_for(d,"乙",refs["甲A1"],"see",f,revoked=True,local=True)],
-                fields=[len(grants_for(d,"乙",refs["甲A1"],"see",f)) for f in fields],
-                propagation=results,stages=stages,summary="not_run" if stages else "complete",
-                old_only=can("丙","甲R2","borrow"),effects=[recover(e) for e in d["phases"]],
-                independent="丁" not in results,inherited=inherited,targets=len(targets),
-                other_label=d["labels"]["乙"][-1],new_only="version" in version_events and "revoke" not in version_events,
-                private_equal=canonical(twin)==canonical(base),direct_equal=twin["direct"]==twin["missing"],
-                detail=sorted(twin["detail"]),hidden_count="restricted" in twin["list"],
-                locks=sorted(["access","coding","share"],key=["coding","share","access"].index),
-                announcement="latest" in twin["detail"])
+    from sharing import derive
+    return derive(d)
 
 
 def align(a,b):
@@ -510,21 +487,9 @@ def align(a,b):
     return table[-1][-1]
 
 
-def divergence(origin,arm):
-    left,right = dict(origin),dict(arm)
-    keys = align(list(left),list(right))
-    need(keys and len(origin)==len(left) and len(arm)==len(right),"paths unique keys")
-    out = {"human_change":[],"data":[],"choice":[],"result":[],"reordered":[]}
-    for k in dict.fromkeys(list(left)+list(right)):
-        if k in left and k in right and k not in keys:
-            out["reordered"].append(k)
-        if left.get(k)!=right.get(k):
-            category = ("human_change" if k=="change" else "data" if k=="data"
-                        else "result" if k=="result" else "choice")
-            out[category].append(k)
-            if category!="human_change":
-                out.setdefault("first",k)
-    return out
+def divergence(*args,**kwargs):
+    from replay import divergence as compare_paths
+    return compare_paths(*args,**kwargs)
 
 
 def visible_at(sources,heads,at):
@@ -538,6 +503,8 @@ def visible_at(sources,heads,at):
         if arrived and utc(arrived)>at:
             return False
         for p in parents:
+            if isinstance(p,dict):
+                p=p["id"]
             if not available(p,stack+[name]):
                 return False
         return True
@@ -559,49 +526,79 @@ def release(events):
 
 
 def retro(d):
+    from replay import fold,context,fixed,paths
     start,now = utc(d["cut"]),utc(d["end"])
-    def visible(t,heads=None):
-        return visible_at(d["sources"],heads,t)
-    initial = visible(start,d["heads"])
-    prior = set(initial)
-    then = []
-    clock=start
-    for action,ts in d["then"]:
-        need(clock<=utc(ts)<=now,"then causal order")
-        clock=utc(ts)
-        if action=="release":
-            batch = set(visible(utc(ts)))-prior
-            prior.update(batch)
-            then.append(sorted(batch))
-    paths = d["paths"]
-    diffs = [divergence(paths["origin"],paths[name]) for name in ("then","now","natural")]
-    counts = [len(set(d["units"])),len(d["units"])]
+    need(all(len(row)==5 for row in d["sources"].values()),"sources row")
+    for log in d["heads"]:
+        seq=sorted(r[1] for r in d["sources"].values() if r[0]==log)
+        need(seq==list(range(1,len(seq)+1)),"sources."+log+" sequence")
+    need(all(row[0] in d["heads"] for row in d["sources"].values()),"sources log")
+    need(all(len(row)==3 for row in d["forecasts"]),"forecasts row")
+    need(len(d["expensive"])==4 and all(integer(v)>0 for v in d["expensive"][:2]),"expensive budget")
+    need(len(d["sample_keys"])==2 and len(d["methods"])==len(d["models"])==len(d["versions"])==2
+         and all(len(row)==2 for row in d["models"]+d["methods"]+d["versions"]),"methods models versions pairs")
+    need(all(len(r)==4 and (r[2] or not r[3]) and type(r[1]) is int and r[1]>0
+             for r in d["papers"]),"papers version availability")
+    need(len({tuple(s) for s in d["sessions"]})==len(d["sessions"]),"sessions duplicate")
+    need(all(len(row)==len(set(row)) and row for row in d["logs"]),"logs.seq duplicate")
+    need(all(t=="draft" for t,_ in d["methods"]),"methods draft evidence")
+    need(d["models"][0][0]==d["models"][1][0],"models common baseline")
+    need(len(d["retained"]["main"])==2,"retained.main")
+    need(all(isinstance(ref,dict) for row in d["sources"].values() for ref in row[4]),"sources parents Ref")
+    need(all(row[2] is None or type(row[2]) is int for row in d["forecasts"]),"forecasts observation")
+    need(all(row and set(row)<={"A","B"} and len(set(row))==len(row) for row in d["sessions"]),"sessions modes")
+    need(all(k in d["paths"] for k in d["exposure"]),"exposure arm")
+    need(all(utc(t) for _,t in d["versions"]),"versions at")
+    need(all(len(row)==2 and row[1]==(row[0]!="hypothetical") for row in d["findings"]) and
+         "hypothetical" in dict(d["findings"]),"findings evidence")
+    initial=context(d,start,"then",d["heads"])
+    for key,ref in d["materials"].items():
+        need(key==ref["id"] and resolve(d,ref,"sources."+key)==d["sources"][key],"sources."+key+" content")
+    then,_=fold(d,"then")
+    current,_=fold(d,"now")
+    natural,scored=fold(d,"natural")
+    fixed_state=fixed(d,initial)
+    need(d["expensive"][2] or d["expensive"][3]=="hypothetical","expensive authorization")
+    diffs,counts,endings=paths(d)
+    retained=d["retained"]
+    choices={name:resolve(d,row[0]["output"],"paths."+name)["value"] for name,row in d["paths"].items()}
     logs = ["absent" if log==list(range(1,max(log)+1)) else "missing" for log in d["logs"]]
     before,after = d["models"]
     methods = [len(set(d["users"]))>1 and flag for text,flag in d["methods"]]
     papers = [(k,v,utc(t),read) for k,v,t,read in d["papers"] if t]
+    need(len({(k,v) for k,v,t,r in papers})==len(papers) and
+         all(not read or t<=start for k,v,t,read in papers),"papers version historical read")
+    for k in {row[0] for row in d["papers"]}:
+        versions=sorted(v for name,v,t,r in d["papers"] if name==k)
+        need(versions==list(range(1,len(versions)+1)),"papers version sequence")
     early = [k for k,v,t,r in papers if t<=start]
     historical = [(k,v) for k,v,t,read in papers if t<=start]
     later = [(k,v) for k,v,t,read in papers if t>start]
     forecasts = ["unanswered" if x is None else "supported" if x>=cut else "refuted"
                  for k,cut,x in d["forecasts"]]
-    def natural(events):
-        if events[:4]!=["judge","raise","approve","receive"] or not release(events):
-            return []
-        source,k = d["need"]
-        return [k] if d["sources"][k][0]==source and not d["owners"][k] and k in visible(now) else []
     origins = Counter(k for k,v in d["findings"])
-    return dict(start=initial,at_one=visible(start),late=["late" in visible(t) for t in (start,now)],
-                then=then,now=visible(now),natural=[natural([]),natural(d["natural"])],
-                opening=release(d["now"][1:]),foreign=d["owners"]["other"] in ("natural",None),
+    return dict(cut_pending=sum(1 for log,seq,*_ in d["sources"].values() if seq>d["heads"][log]),
+                budget_left=d["expensive"][0]-d["expensive"][1],
+                missing_seq=[sorted(set(range(1,max(row)+1))-set(row)) for row in d["logs"]],
+                compared_until=[max(row) for row in d["logs"]],
+                unread=sum(not read for k,v,t,read in papers if t<=start),
+                versions_count=len(set(d["revision"])),price_ok=d["expensive"][1]<=d["expensive"][0],
+                start=initial,at_one=context(d,start,"then"),late=["late" in context(d,t,"then") for t in (start,now)],
+                then=then,now=current[0],natural=[[],natural[0]],scored=scored,fixed=fixed_state,
+                opening=release([e["op"] for e in d["now"][1:]]),
+                foreign=any(d["owners"][k] not in (None,"natural") for k in natural[0]),
                 expensive="executed" if d["expensive"][2] else "awaiting_authorization",
-                saved=release([a for a,t in d["then"]]) and release(d["now"]),
-                same_change=len({dict(paths[a])["change"] for a in ("then","now","natural")})==1,
-                first=[x["first"] for x in diffs],counts=counts,eligibility=[n>=d["threshold"] for n in counts],
-                trace=[diffs[0]["first"],"method",paths["origin"][-1][0]],
-                endings=[not diff["result"] for diff in diffs[:2]],
-                original=paths["origin"][0]!=paths["then"][0],revision=len(set(d["revision"]))==len(d["revision"]),
-                takeover=bool(d["exposure"]),matched=align(*d["sample_keys"]),gaps=logs,
+                saved=all(e.get("judgment") for arm in ("then","now","natural") for e in d[arm]
+                          if e["op"] in ("execute","release","receive")),
+                same_change=len({choices[a] for a in ("then","now","natural")})==1,
+                first=[x.get("first") for x in diffs],categories=[x.get("category") for x in diffs],
+                counts=counts,eligibility=[n>=d["threshold"] for n in counts],
+                trace=[diffs[0].get("first"),"method",d["paths"]["origin"][-1]["key"]],endings=endings,
+                original=choices["origin"]==retained["origin"]!=choices["then"],
+                revision=len(set(d["revision"]))==len(d["revision"]) and retained["before"]==retained["after"],
+                exposed_now="now" in d["exposure"],
+                takeover=bool(d["exposure"]) and retained["take"]=="researcher",
+                matched=align(*d["sample_keys"]),gaps=logs,
                 time_equal=len({x[0] for x in d["versions"]})==1,
                 human="human_change" if diffs[0]["human_change"] else "deletion",
                 hypothetical="unknown" if not dict(d["findings"])["hypothetical"] else "executed",
@@ -611,49 +608,24 @@ def retro(d):
                 read_later=bool(set(historical)&set(later)),
                 verdicts=forecasts,isolation=d["engine"]=="assistant",modes=len(d["sessions"]),
                 prediction_first=utc(d["sealed"])<min(t for k,v,t,r in papers if t>start),
-                branch="unanswered" in forecasts,remaining="refuted" in forecasts,
-                protected=all(d["owners"][k]!="now" for k in natural(d["natural"])))
+                branch=retained["branch"] in [r[0] for r in d["forecasts"] if r[2] is None],
+                remaining=retained["forecast"]==d["forecasts"] and len(set(retained["main"]))==1,
+                protected=all(d["owners"][k]!="now" for k in natural[0]))
 
 
 def paper(d):
-    options = {o["id"]:o for o in d["destinations"]}
-    participants = set(d["seats"])
-    reviews = {}
-    for seat,kind,submitted,opened,opinions in d["initial"]:
-        need(seat in participants and kind in d["structures"],"initial reviewer")
-        need((seat,kind) not in reviews and set(opinions)==set(d["structures"][kind]),"initial missing paper")
-        need(utc(submitted)<utc(opened),"initial timing")
-        reviews[seat,kind]=opinions
-    need(reviews and len(reviews)==len(participants)*len(d["structures"]),"initial coverage")
-    sealed = max(utc(r[2]) for r in d["initial"]) < min(utc(r[3]) for r in d["initial"])
-    returned = [key for key in reviews if list(key)!=d["absent"]]
-    need(len(returned)<len(reviews),"absent reviewer")
-    merged = d["structures"]["merged"]["p1"]
-    split = d["structures"]["split"]
-    lost = [k for k,v in d["needs"].items() if k in merged and not set(v)<=set(merged)-{d["moved"]}]
-    end = utc(d["deadline"])
-    changed_work = parse(canonical(d["work"]))
-    changed_work["split"][-1]+=d["change"]
-    pairs = [digest([d["structures"],jobs,d["goals"],d["deadline"]]) for jobs in (d["work"],changed_work)]
-    work = [max(sum(v) for v in jobs.values()) for jobs in (d["work"],changed_work)]
-    old,new,a,b = d["reopen"]
-    reviewer,claim,basis,reason = d["reply"]
-    return dict(groups=len(set(map(tuple,d["arms"]))),
-                distinguish=any(x!=y for x,y in d["feelings"]),retained=len(set(d["mechanisms"])),
-                destinations=[options[i]["kind"] for i in d["decisions"]],
-                costs=[options[i]["cost"] for i in d["decisions"]],waiting=not d["confirmed"],
-                defer=not d["confirmed"] and bool(d["follow"]),reviews=len(reviews),
-                split_opinions=sum(len(v) for (s,k),v in reviews.items() if k=="split"),
-                sealed=sealed,
-                reply=bool((reviewer,"merged") in reviews and claim in merged and basis in merged and reason),
-                absent=len(reviews)-len(returned),unsupported=lost,stale=claim in lost,
-                changed=d["goals"][0]!=d["goals"][-1],old=d["moved"] in merged,
-                figures=[row.index("plot")+1 for row in d["figures"]],
-                units=[d["unit"][-1] for row in d["figures"] if "plot" in row],
-                leak=any(set(items)&set(d["synthesis"]) for items in split.values()),
-                minutes=work,decide_by=[(end-timedelta(minutes=t)).strftime("%Y-%m-%dT%H:%M:%SZ") for t in work],
-                reuse=pairs[0]==pairs[-1],reopen=utc(new)>utc(old) and a!=b and digest(d["restored"])==d["lost"],
-                placeholder=d["placeholder"].startswith("["))
+    from reviews import derive
+    return derive(d)
+
+
+def derive(name,data):
+    try:
+        need(data.get("synthetic") is True,"synthetic flag")
+        answer=SOLVERS[name](data)
+        check_refs(data)
+        return answer
+    except ValueError as exc:
+        raise ValueError(name+".json "+str(exc)) from exc
 
 
 SOLVERS = dict(share=share,atlas=atlas,explore=explore,retro=retro,paper=paper)
@@ -663,18 +635,18 @@ def solve(name,data):
     from premises import validate
     try:
         validate(name,data)
-        return SOLVERS[name](data)
     except ValueError as exc:
         raise ValueError(name+".json "+str(exc)) from exc
+    return derive(name,data)
 
 
 def check(root):
     from contract import verify
     verify(read(root/"contract.json"))
     computed = {k:solve(k,read(root/(k+".json"))) for k in SOLVERS}
-    compare(computed,read(root/"expected.json"),"expected.json")
     from premises import design
     design(computed)
+    compare(computed,read(root/"expected.json"),"expected.json")
     return computed
 
 

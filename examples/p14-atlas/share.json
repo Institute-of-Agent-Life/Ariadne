@@ -63,7 +63,671 @@
       "id": "B",
       "version": 1,
       "content": {
-        "title": "核對"
+        "title": "核對",
+        "excerpt": "確認摘錄",
+        "confirmed": true,
+        "estimates": [
+          1
+        ],
+        "definitions": [
+          "初稿"
+        ]
+      }
+    },
+    "乙definition1": {
+      "study": "乙",
+      "kind": "definition",
+      "id": "definition",
+      "version": 1,
+      "content": {
+        "name": "補救",
+        "include": "重試",
+        "exclude": "卸載"
+      }
+    },
+    "乙grant-definition1": {
+      "study": "乙",
+      "kind": "grant",
+      "id": "grant-definition",
+      "version": 1,
+      "content": {
+        "items": [
+          {
+            "select": {
+              "ref": {
+                "study": "乙",
+                "kind": "definition",
+                "id": "definition",
+                "version": 1,
+                "sha256": "77c8ad91f9a3d082c910642911a03b31c2157a9134e0d631911e844c21a5623c"
+              }
+            },
+            "uses": [
+              "borrow"
+            ],
+            "level": "full"
+          }
+        ],
+        "to": "甲",
+        "purposes": "合成複核",
+        "after_revoke": "stop",
+        "expires_at": "2027-01-01T00:00:00Z",
+        "from": "乙"
+      }
+    },
+    "乙ruleset1": {
+      "study": "乙",
+      "kind": "ruleset",
+      "id": "ruleset",
+      "version": 1,
+      "content": {
+        "conditions": "重試",
+        "labels": [
+          "補救"
+        ],
+        "scope": [
+          "app"
+        ]
+      }
+    },
+    "乙grant-ruleset1": {
+      "study": "乙",
+      "kind": "grant",
+      "id": "grant-ruleset",
+      "version": 1,
+      "content": {
+        "items": [
+          {
+            "select": {
+              "ref": {
+                "study": "乙",
+                "kind": "ruleset",
+                "id": "ruleset",
+                "version": 1,
+                "sha256": "63301ab268fdd928f43a504fdb7b74aa71690ee20ebf22fc39c3891b8621d139"
+              }
+            },
+            "uses": [
+              "borrow"
+            ],
+            "level": "full"
+          }
+        ],
+        "to": "甲",
+        "purposes": "合成複核",
+        "after_revoke": "stop",
+        "expires_at": "2027-01-01T00:00:00Z",
+        "from": "乙"
+      }
+    },
+    "乙measure1": {
+      "study": "乙",
+      "kind": "measure",
+      "id": "measure",
+      "version": 1,
+      "content": {
+        "items": [
+          "費力"
+        ],
+        "score": [
+          1
+        ],
+        "language": "zh",
+        "units": "point"
+      }
+    },
+    "乙grant-measure1": {
+      "study": "乙",
+      "kind": "grant",
+      "id": "grant-measure",
+      "version": 1,
+      "content": {
+        "items": [
+          {
+            "select": {
+              "ref": {
+                "study": "乙",
+                "kind": "measure",
+                "id": "measure",
+                "version": 1,
+                "sha256": "7b85cb21c76816be71aee3fcf6a62cef19342d4b3c7ece03e469345af3f650a5"
+              }
+            },
+            "uses": [
+              "borrow"
+            ],
+            "level": "full"
+          }
+        ],
+        "to": "甲",
+        "purposes": "合成複核",
+        "after_revoke": "stop",
+        "expires_at": "2027-01-01T00:00:00Z",
+        "from": "乙"
+      }
+    },
+    "乙judgment_event0": {
+      "study": "乙",
+      "kind": "judgment_event",
+      "id": "judgment_event",
+      "version": 0,
+      "content": {
+        "fragment": "必須重試",
+        "reason": "原路徑失效"
+      }
+    },
+    "乙grant-judgment_event1": {
+      "study": "乙",
+      "kind": "grant",
+      "id": "grant-judgment_event",
+      "version": 1,
+      "content": {
+        "items": [
+          {
+            "select": {
+              "ref": {
+                "study": "乙",
+                "kind": "judgment_event",
+                "id": "judgment_event",
+                "version": 0,
+                "sha256": "233a73a8a690a37c764923147bb9c6fe783d9f768c6b76c80779886f22e19470"
+              }
+            },
+            "uses": [
+              "borrow"
+            ],
+            "level": "full"
+          }
+        ],
+        "to": "甲",
+        "purposes": "合成複核",
+        "after_revoke": "stop",
+        "expires_at": "2027-01-01T00:00:00Z",
+        "from": "乙"
+      }
+    },
+    "乙script0": {
+      "study": "乙",
+      "kind": "script",
+      "id": "script",
+      "version": 0,
+      "content": {
+        "path": "estimate.py",
+        "input": "sample.json"
+      }
+    },
+    "乙grant-script1": {
+      "study": "乙",
+      "kind": "grant",
+      "id": "grant-script",
+      "version": 1,
+      "content": {
+        "items": [
+          {
+            "select": {
+              "ref": {
+                "study": "乙",
+                "kind": "script",
+                "id": "script",
+                "version": 0,
+                "sha256": "6988400a94aec17eba7a8ff2e36259be70322e1026edd41cb33a05e090fee703"
+              }
+            },
+            "uses": [
+              "borrow"
+            ],
+            "level": "full"
+          }
+        ],
+        "to": "甲",
+        "purposes": "合成複核",
+        "after_revoke": "stop",
+        "expires_at": "2027-01-01T00:00:00Z",
+        "from": "乙"
+      }
+    },
+    "乙claim1": {
+      "study": "乙",
+      "kind": "claim",
+      "id": "claim",
+      "version": 1,
+      "content": {
+        "text": "減少起草時間",
+        "conditions": "初稿",
+        "limits": "未計核查"
+      }
+    },
+    "乙grant-claim1": {
+      "study": "乙",
+      "kind": "grant",
+      "id": "grant-claim",
+      "version": 1,
+      "content": {
+        "items": [
+          {
+            "select": {
+              "ref": {
+                "study": "乙",
+                "kind": "claim",
+                "id": "claim",
+                "version": 1,
+                "sha256": "bc294e6313d9020920d9b23f23c2b0662b322d05de79024a01b42bb71049af2f"
+              }
+            },
+            "uses": [
+              "borrow"
+            ],
+            "level": "full"
+          }
+        ],
+        "to": "甲",
+        "purposes": "合成複核",
+        "after_revoke": "stop",
+        "expires_at": "2027-01-01T00:00:00Z",
+        "from": "乙"
+      }
+    },
+    "甲copy-definition1": {
+      "study": "甲",
+      "kind": "borrow",
+      "id": "copy-definition",
+      "version": 1,
+      "content": {
+        "source": {
+          "study": "乙",
+          "kind": "definition",
+          "id": "definition",
+          "version": 1,
+          "sha256": "77c8ad91f9a3d082c910642911a03b31c2157a9134e0d631911e844c21a5623c"
+        },
+        "before": {
+          "name": "補救",
+          "include": "重試",
+          "exclude": "卸載"
+        },
+        "after": {
+          "name": "自行補救",
+          "include": "重新提交",
+          "exclude": "等待"
+        }
+      }
+    },
+    "甲copy-ruleset1": {
+      "study": "甲",
+      "kind": "borrow",
+      "id": "copy-ruleset",
+      "version": 1,
+      "content": {
+        "source": {
+          "study": "乙",
+          "kind": "ruleset",
+          "id": "ruleset",
+          "version": 1,
+          "sha256": "63301ab268fdd928f43a504fdb7b74aa71690ee20ebf22fc39c3891b8621d139"
+        },
+        "before": {
+          "conditions": "重試",
+          "labels": [
+            "補救"
+          ],
+          "scope": [
+            "app"
+          ]
+        },
+        "after": {
+          "conditions": "重新提交",
+          "labels": [
+            "重送"
+          ],
+          "scope": [
+            "web"
+          ]
+        }
+      }
+    },
+    "甲copy-measure1": {
+      "study": "甲",
+      "kind": "borrow",
+      "id": "copy-measure",
+      "version": 1,
+      "content": {
+        "source": {
+          "study": "乙",
+          "kind": "measure",
+          "id": "measure",
+          "version": 1,
+          "sha256": "7b85cb21c76816be71aee3fcf6a62cef19342d4b3c7ece03e469345af3f650a5"
+        },
+        "before": {
+          "items": [
+            "費力"
+          ],
+          "score": [
+            1
+          ],
+          "language": "zh",
+          "units": "point"
+        },
+        "after": {
+          "items": [
+            "effort"
+          ],
+          "score": [
+            2
+          ],
+          "language": "en",
+          "units": "point"
+        }
+      }
+    },
+    "甲copy-judgment_event1": {
+      "study": "甲",
+      "kind": "borrow",
+      "id": "copy-judgment_event",
+      "version": 1,
+      "content": {
+        "source": {
+          "study": "乙",
+          "kind": "judgment_event",
+          "id": "judgment_event",
+          "version": 0,
+          "sha256": "233a73a8a690a37c764923147bb9c6fe783d9f768c6b76c80779886f22e19470"
+        },
+        "before": {
+          "fragment": "必須重試",
+          "reason": "原路徑失效"
+        },
+        "after": {
+          "body": {
+            "fragment": "必須重試",
+            "reason": "原路徑失效"
+          },
+          "annotation": {
+            "judgment": "undetermined"
+          }
+        }
+      }
+    },
+    "甲copy-script1": {
+      "study": "甲",
+      "kind": "borrow",
+      "id": "copy-script",
+      "version": 1,
+      "content": {
+        "source": {
+          "study": "乙",
+          "kind": "script",
+          "id": "script",
+          "version": 0,
+          "sha256": "6988400a94aec17eba7a8ff2e36259be70322e1026edd41cb33a05e090fee703"
+        },
+        "before": {
+          "path": "estimate.py",
+          "input": "sample.json"
+        },
+        "after": {
+          "path": "estimate.py",
+          "input": "sample.json",
+          "content": "# synthetic local edit"
+        }
+      }
+    },
+    "甲copy-claim1": {
+      "study": "甲",
+      "kind": "borrow",
+      "id": "copy-claim",
+      "version": 1,
+      "content": {
+        "source": {
+          "study": "乙",
+          "kind": "claim",
+          "id": "claim",
+          "version": 1,
+          "sha256": "bc294e6313d9020920d9b23f23c2b0662b322d05de79024a01b42bb71049af2f"
+        },
+        "before": {
+          "text": "減少起草時間",
+          "conditions": "初稿",
+          "limits": "未計核查"
+        },
+        "after": {
+          "body": {
+            "text": "減少起草時間",
+            "conditions": "初稿",
+            "limits": "未計核查"
+          },
+          "annotation": {
+            "note": "另計核查"
+          }
+        }
+      }
+    },
+    "乙estimate1": {
+      "study": "乙",
+      "kind": "rerun",
+      "id": "estimate",
+      "version": 1,
+      "content": {
+        "samples": [
+          [
+            1,
+            0
+          ],
+          [
+            1,
+            1
+          ]
+        ]
+      }
+    },
+    "戊estimate1": {
+      "study": "戊",
+      "kind": "rerun",
+      "id": "estimate",
+      "version": 1,
+      "content": {
+        "samples": [
+          [
+            1,
+            0
+          ],
+          [
+            0,
+            1
+          ]
+        ]
+      }
+    },
+    "乙fork01": {
+      "study": "乙",
+      "kind": "ruleset",
+      "id": "fork0",
+      "version": 1,
+      "content": {
+        "steps": [
+          "merge"
+        ]
+      }
+    },
+    "乙fork11": {
+      "study": "乙",
+      "kind": "ruleset",
+      "id": "fork1",
+      "version": 1,
+      "content": {
+        "steps": [
+          "split"
+        ]
+      }
+    },
+    "乙may1": {
+      "study": "乙",
+      "kind": "dataset",
+      "id": "may",
+      "version": 1,
+      "content": {
+        "window": "may"
+      }
+    },
+    "乙may01": {
+      "study": "乙",
+      "kind": "borrow",
+      "id": "may0",
+      "version": 1,
+      "content": {
+        "local": {
+          "study": "乙",
+          "kind": "ruleset",
+          "id": "fork0",
+          "version": 1,
+          "sha256": "ce183dedb36f5eb87224bc7db23118ef6dd1918c505b7f2ab9656bdad5ec75d0"
+        },
+        "source": {
+          "study": "甲",
+          "kind": "ruleset",
+          "id": "R",
+          "version": 1,
+          "sha256": "3dda55c08caad2d2748140b75bf7a513cd21cb3fdffff63921469ec803b5a1c3"
+        }
+      }
+    },
+    "乙outcome-may00": {
+      "study": "乙",
+      "kind": "target_result",
+      "id": "outcome-may0",
+      "version": 0,
+      "content": {
+        "target_id": "c3abd37619de06bcf8b865a7401ac05bd0a725cb",
+        "rerun": {
+          "study": "乙",
+          "kind": "rerun",
+          "id": "estimate",
+          "version": 1,
+          "sha256": "5be60c29c384f9c84b704ff437fa8d78283823dc0cfcea7c475932d2daa545a5"
+        }
+      }
+    },
+    "乙may11": {
+      "study": "乙",
+      "kind": "borrow",
+      "id": "may1",
+      "version": 1,
+      "content": {
+        "local": {
+          "study": "乙",
+          "kind": "ruleset",
+          "id": "fork1",
+          "version": 1,
+          "sha256": "5f29dd5bd68a5a1b2bfd0a00b979a128d72f65f9cc6048928720ee0dec3fd019"
+        },
+        "source": {
+          "study": "甲",
+          "kind": "ruleset",
+          "id": "R",
+          "version": 1,
+          "sha256": "3dda55c08caad2d2748140b75bf7a513cd21cb3fdffff63921469ec803b5a1c3"
+        }
+      }
+    },
+    "乙outcome-may10": {
+      "study": "乙",
+      "kind": "target_result",
+      "id": "outcome-may1",
+      "version": 0,
+      "content": {
+        "target_id": "79aa9648ebdf3094fdf570a65b4ee60e820a96d3",
+        "rerun": {
+          "study": "乙",
+          "kind": "rerun",
+          "id": "estimate",
+          "version": 1,
+          "sha256": "5be60c29c384f9c84b704ff437fa8d78283823dc0cfcea7c475932d2daa545a5"
+        }
+      }
+    },
+    "乙june1": {
+      "study": "乙",
+      "kind": "dataset",
+      "id": "june",
+      "version": 1,
+      "content": {
+        "window": "june"
+      }
+    },
+    "乙june01": {
+      "study": "乙",
+      "kind": "borrow",
+      "id": "june0",
+      "version": 1,
+      "content": {
+        "local": {
+          "study": "乙",
+          "kind": "ruleset",
+          "id": "fork0",
+          "version": 1,
+          "sha256": "ce183dedb36f5eb87224bc7db23118ef6dd1918c505b7f2ab9656bdad5ec75d0"
+        },
+        "source": {
+          "study": "甲",
+          "kind": "ruleset",
+          "id": "R",
+          "version": 1,
+          "sha256": "3dda55c08caad2d2748140b75bf7a513cd21cb3fdffff63921469ec803b5a1c3"
+        }
+      }
+    },
+    "乙outcome-june00": {
+      "study": "乙",
+      "kind": "target_result",
+      "id": "outcome-june0",
+      "version": 0,
+      "content": {
+        "target_id": "cfcb106bb7839dda10d92e5d7933c1e9f01d5660",
+        "rerun": {
+          "study": "乙",
+          "kind": "rerun",
+          "id": "estimate",
+          "version": 1,
+          "sha256": "5be60c29c384f9c84b704ff437fa8d78283823dc0cfcea7c475932d2daa545a5"
+        }
+      }
+    },
+    "乙june11": {
+      "study": "乙",
+      "kind": "borrow",
+      "id": "june1",
+      "version": 1,
+      "content": {
+        "local": {
+          "study": "乙",
+          "kind": "ruleset",
+          "id": "fork1",
+          "version": 1,
+          "sha256": "5f29dd5bd68a5a1b2bfd0a00b979a128d72f65f9cc6048928720ee0dec3fd019"
+        },
+        "source": {
+          "study": "甲",
+          "kind": "ruleset",
+          "id": "R",
+          "version": 1,
+          "sha256": "3dda55c08caad2d2748140b75bf7a513cd21cb3fdffff63921469ec803b5a1c3"
+        }
+      }
+    },
+    "乙outcome-june10": {
+      "study": "乙",
+      "kind": "target_result",
+      "id": "outcome-june1",
+      "version": 0,
+      "content": {
+        "target_id": "81fe932e951c808e64e17792d295e521214ba30a",
+        "rerun": {
+          "study": "乙",
+          "kind": "rerun",
+          "id": "estimate",
+          "version": 1,
+          "sha256": "5be60c29c384f9c84b704ff437fa8d78283823dc0cfcea7c475932d2daa545a5"
+        }
       }
     }
   },
@@ -279,7 +943,7 @@
               "kind": "claim",
               "id": "B",
               "version": 1,
-              "sha256": "5e84d358e027494835164fd4a3fdcc8150dde645920c36db640b6117eba0aa53"
+              "sha256": "fc4cba9c91ba870c6a58938718cd95eb9a70f0476edc1972463fe11ab8067363"
             }
           },
           "uses": [
@@ -331,7 +995,7 @@
               "kind": "claim",
               "id": "B",
               "version": 1,
-              "sha256": "5e84d358e027494835164fd4a3fdcc8150dde645920c36db640b6117eba0aa53"
+              "sha256": "fc4cba9c91ba870c6a58938718cd95eb9a70f0476edc1972463fe11ab8067363"
             }
           },
           "uses": [
@@ -369,6 +1033,150 @@
       "after_revoke": "keep",
       "expires_at": "2027-01-01T00:00:00Z",
       "from": "甲"
+    },
+    {
+      "items": [
+        {
+          "select": {
+            "ref": {
+              "study": "乙",
+              "kind": "definition",
+              "id": "definition",
+              "version": 1,
+              "sha256": "77c8ad91f9a3d082c910642911a03b31c2157a9134e0d631911e844c21a5623c"
+            }
+          },
+          "uses": [
+            "borrow"
+          ],
+          "level": "full"
+        }
+      ],
+      "to": "甲",
+      "purposes": "合成複核",
+      "after_revoke": "stop",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "from": "乙"
+    },
+    {
+      "items": [
+        {
+          "select": {
+            "ref": {
+              "study": "乙",
+              "kind": "ruleset",
+              "id": "ruleset",
+              "version": 1,
+              "sha256": "63301ab268fdd928f43a504fdb7b74aa71690ee20ebf22fc39c3891b8621d139"
+            }
+          },
+          "uses": [
+            "borrow"
+          ],
+          "level": "full"
+        }
+      ],
+      "to": "甲",
+      "purposes": "合成複核",
+      "after_revoke": "stop",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "from": "乙"
+    },
+    {
+      "items": [
+        {
+          "select": {
+            "ref": {
+              "study": "乙",
+              "kind": "measure",
+              "id": "measure",
+              "version": 1,
+              "sha256": "7b85cb21c76816be71aee3fcf6a62cef19342d4b3c7ece03e469345af3f650a5"
+            }
+          },
+          "uses": [
+            "borrow"
+          ],
+          "level": "full"
+        }
+      ],
+      "to": "甲",
+      "purposes": "合成複核",
+      "after_revoke": "stop",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "from": "乙"
+    },
+    {
+      "items": [
+        {
+          "select": {
+            "ref": {
+              "study": "乙",
+              "kind": "judgment_event",
+              "id": "judgment_event",
+              "version": 0,
+              "sha256": "233a73a8a690a37c764923147bb9c6fe783d9f768c6b76c80779886f22e19470"
+            }
+          },
+          "uses": [
+            "borrow"
+          ],
+          "level": "full"
+        }
+      ],
+      "to": "甲",
+      "purposes": "合成複核",
+      "after_revoke": "stop",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "from": "乙"
+    },
+    {
+      "items": [
+        {
+          "select": {
+            "ref": {
+              "study": "乙",
+              "kind": "script",
+              "id": "script",
+              "version": 0,
+              "sha256": "6988400a94aec17eba7a8ff2e36259be70322e1026edd41cb33a05e090fee703"
+            }
+          },
+          "uses": [
+            "borrow"
+          ],
+          "level": "full"
+        }
+      ],
+      "to": "甲",
+      "purposes": "合成複核",
+      "after_revoke": "stop",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "from": "乙"
+    },
+    {
+      "items": [
+        {
+          "select": {
+            "ref": {
+              "study": "乙",
+              "kind": "claim",
+              "id": "claim",
+              "version": 1,
+              "sha256": "bc294e6313d9020920d9b23f23c2b0662b322d05de79024a01b42bb71049af2f"
+            }
+          },
+          "uses": [
+            "borrow"
+          ],
+          "level": "full"
+        }
+      ],
+      "to": "甲",
+      "purposes": "合成複核",
+      "after_revoke": "stop",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "from": "乙"
     }
   ],
   "adoptions": {
@@ -384,7 +1192,14 @@
           1,
           1
         ]
-      ]
+      ],
+      "run": {
+        "study": "乙",
+        "kind": "rerun",
+        "id": "estimate",
+        "version": 1,
+        "sha256": "5be60c29c384f9c84b704ff437fa8d78283823dc0cfcea7c475932d2daa545a5"
+      }
     },
     "戊": {
       "approved": true,
@@ -398,7 +1213,14 @@
           0,
           1
         ]
-      ]
+      ],
+      "run": {
+        "study": "戊",
+        "kind": "rerun",
+        "id": "estimate",
+        "version": 1,
+        "sha256": "848272bd806d9eba079e709426de5cff8fb2fb1472237ae181c9aa548752640c"
+      }
     },
     "己": {
       "approved": true,
@@ -422,27 +1244,523 @@
   ],
   "phases": [
     [
-      "prepare",
-      "revoke",
-      "commit"
+      {
+        "seq": 1,
+        "actor": "researcher",
+        "op": "prepare",
+        "study": "乙",
+        "target": {
+          "adoption": {
+            "study": "乙",
+            "kind": "borrow",
+            "id": "may0",
+            "version": 1,
+            "sha256": "394b43295fd03d5e5e39ccd9d620ec592080ef9c74e620d7cd78b5e979e72a76"
+          },
+          "local": {
+            "study": "乙",
+            "kind": "ruleset",
+            "id": "fork0",
+            "version": 1,
+            "sha256": "ce183dedb36f5eb87224bc7db23118ef6dd1918c505b7f2ab9656bdad5ec75d0"
+          },
+          "dataset": {
+            "study": "乙",
+            "kind": "dataset",
+            "id": "may",
+            "version": 1,
+            "sha256": "568abedce4852a28893c60277fefb08bef8777637b467f09d2fd287146fb92ec"
+          },
+          "scope": {
+            "window": "may"
+          }
+        },
+        "locks": []
+      },
+      {
+        "seq": 2,
+        "actor": "researcher",
+        "op": "revoke",
+        "study": "乙",
+        "target": {
+          "adoption": {
+            "study": "乙",
+            "kind": "borrow",
+            "id": "may0",
+            "version": 1,
+            "sha256": "394b43295fd03d5e5e39ccd9d620ec592080ef9c74e620d7cd78b5e979e72a76"
+          },
+          "local": {
+            "study": "乙",
+            "kind": "ruleset",
+            "id": "fork0",
+            "version": 1,
+            "sha256": "ce183dedb36f5eb87224bc7db23118ef6dd1918c505b7f2ab9656bdad5ec75d0"
+          },
+          "dataset": {
+            "study": "乙",
+            "kind": "dataset",
+            "id": "may",
+            "version": 1,
+            "sha256": "568abedce4852a28893c60277fefb08bef8777637b467f09d2fd287146fb92ec"
+          },
+          "scope": {
+            "window": "may"
+          }
+        },
+        "locks": []
+      },
+      {
+        "seq": 3,
+        "actor": "researcher",
+        "op": "commit",
+        "study": "乙",
+        "target": {
+          "adoption": {
+            "study": "乙",
+            "kind": "borrow",
+            "id": "may0",
+            "version": 1,
+            "sha256": "394b43295fd03d5e5e39ccd9d620ec592080ef9c74e620d7cd78b5e979e72a76"
+          },
+          "local": {
+            "study": "乙",
+            "kind": "ruleset",
+            "id": "fork0",
+            "version": 1,
+            "sha256": "ce183dedb36f5eb87224bc7db23118ef6dd1918c505b7f2ab9656bdad5ec75d0"
+          },
+          "dataset": {
+            "study": "乙",
+            "kind": "dataset",
+            "id": "may",
+            "version": 1,
+            "sha256": "568abedce4852a28893c60277fefb08bef8777637b467f09d2fd287146fb92ec"
+          },
+          "scope": {
+            "window": "may"
+          }
+        },
+        "locks": [
+          "coding",
+          "share",
+          "access"
+        ]
+      }
     ],
     [
-      "prepare",
-      "commit",
-      "revoke",
-      "recover"
+      {
+        "seq": 1,
+        "actor": "researcher",
+        "op": "prepare",
+        "study": "乙",
+        "target": {
+          "adoption": {
+            "study": "乙",
+            "kind": "borrow",
+            "id": "may1",
+            "version": 1,
+            "sha256": "fa47ad53be107e7d4e234d3d79efcb6951566cd8cba182f4c890e586296310c5"
+          },
+          "local": {
+            "study": "乙",
+            "kind": "ruleset",
+            "id": "fork1",
+            "version": 1,
+            "sha256": "5f29dd5bd68a5a1b2bfd0a00b979a128d72f65f9cc6048928720ee0dec3fd019"
+          },
+          "dataset": {
+            "study": "乙",
+            "kind": "dataset",
+            "id": "may",
+            "version": 1,
+            "sha256": "568abedce4852a28893c60277fefb08bef8777637b467f09d2fd287146fb92ec"
+          },
+          "scope": {
+            "window": "may"
+          }
+        },
+        "locks": []
+      },
+      {
+        "seq": 2,
+        "actor": "researcher",
+        "op": "commit",
+        "study": "乙",
+        "target": {
+          "adoption": {
+            "study": "乙",
+            "kind": "borrow",
+            "id": "may1",
+            "version": 1,
+            "sha256": "fa47ad53be107e7d4e234d3d79efcb6951566cd8cba182f4c890e586296310c5"
+          },
+          "local": {
+            "study": "乙",
+            "kind": "ruleset",
+            "id": "fork1",
+            "version": 1,
+            "sha256": "5f29dd5bd68a5a1b2bfd0a00b979a128d72f65f9cc6048928720ee0dec3fd019"
+          },
+          "dataset": {
+            "study": "乙",
+            "kind": "dataset",
+            "id": "may",
+            "version": 1,
+            "sha256": "568abedce4852a28893c60277fefb08bef8777637b467f09d2fd287146fb92ec"
+          },
+          "scope": {
+            "window": "may"
+          }
+        },
+        "locks": [
+          "coding",
+          "share",
+          "access"
+        ]
+      },
+      {
+        "seq": 3,
+        "actor": "researcher",
+        "op": "revoke",
+        "study": "乙",
+        "target": {
+          "adoption": {
+            "study": "乙",
+            "kind": "borrow",
+            "id": "may1",
+            "version": 1,
+            "sha256": "fa47ad53be107e7d4e234d3d79efcb6951566cd8cba182f4c890e586296310c5"
+          },
+          "local": {
+            "study": "乙",
+            "kind": "ruleset",
+            "id": "fork1",
+            "version": 1,
+            "sha256": "5f29dd5bd68a5a1b2bfd0a00b979a128d72f65f9cc6048928720ee0dec3fd019"
+          },
+          "dataset": {
+            "study": "乙",
+            "kind": "dataset",
+            "id": "may",
+            "version": 1,
+            "sha256": "568abedce4852a28893c60277fefb08bef8777637b467f09d2fd287146fb92ec"
+          },
+          "scope": {
+            "window": "may"
+          }
+        },
+        "locks": []
+      },
+      {
+        "seq": 4,
+        "actor": "researcher",
+        "op": "recover",
+        "study": "乙",
+        "target": {
+          "adoption": {
+            "study": "乙",
+            "kind": "borrow",
+            "id": "may1",
+            "version": 1,
+            "sha256": "fa47ad53be107e7d4e234d3d79efcb6951566cd8cba182f4c890e586296310c5"
+          },
+          "local": {
+            "study": "乙",
+            "kind": "ruleset",
+            "id": "fork1",
+            "version": 1,
+            "sha256": "5f29dd5bd68a5a1b2bfd0a00b979a128d72f65f9cc6048928720ee0dec3fd019"
+          },
+          "dataset": {
+            "study": "乙",
+            "kind": "dataset",
+            "id": "may",
+            "version": 1,
+            "sha256": "568abedce4852a28893c60277fefb08bef8777637b467f09d2fd287146fb92ec"
+          },
+          "scope": {
+            "window": "may"
+          }
+        },
+        "locks": []
+      }
     ],
     [
-      "prepare",
-      "commit",
-      "revoke",
-      "dispatch"
+      {
+        "seq": 1,
+        "actor": "researcher",
+        "op": "prepare",
+        "study": "乙",
+        "target": {
+          "adoption": {
+            "study": "乙",
+            "kind": "borrow",
+            "id": "june0",
+            "version": 1,
+            "sha256": "394b43295fd03d5e5e39ccd9d620ec592080ef9c74e620d7cd78b5e979e72a76"
+          },
+          "local": {
+            "study": "乙",
+            "kind": "ruleset",
+            "id": "fork0",
+            "version": 1,
+            "sha256": "ce183dedb36f5eb87224bc7db23118ef6dd1918c505b7f2ab9656bdad5ec75d0"
+          },
+          "dataset": {
+            "study": "乙",
+            "kind": "dataset",
+            "id": "june",
+            "version": 1,
+            "sha256": "9e5820198f1dd0b6150732c3e160fd39f1623612692da1b97e54fb0b2d8843d4"
+          },
+          "scope": {
+            "window": "june"
+          }
+        },
+        "locks": []
+      },
+      {
+        "seq": 2,
+        "actor": "researcher",
+        "op": "commit",
+        "study": "乙",
+        "target": {
+          "adoption": {
+            "study": "乙",
+            "kind": "borrow",
+            "id": "june0",
+            "version": 1,
+            "sha256": "394b43295fd03d5e5e39ccd9d620ec592080ef9c74e620d7cd78b5e979e72a76"
+          },
+          "local": {
+            "study": "乙",
+            "kind": "ruleset",
+            "id": "fork0",
+            "version": 1,
+            "sha256": "ce183dedb36f5eb87224bc7db23118ef6dd1918c505b7f2ab9656bdad5ec75d0"
+          },
+          "dataset": {
+            "study": "乙",
+            "kind": "dataset",
+            "id": "june",
+            "version": 1,
+            "sha256": "9e5820198f1dd0b6150732c3e160fd39f1623612692da1b97e54fb0b2d8843d4"
+          },
+          "scope": {
+            "window": "june"
+          }
+        },
+        "locks": [
+          "coding",
+          "share",
+          "access"
+        ]
+      },
+      {
+        "seq": 3,
+        "actor": "researcher",
+        "op": "revoke",
+        "study": "乙",
+        "target": {
+          "adoption": {
+            "study": "乙",
+            "kind": "borrow",
+            "id": "june0",
+            "version": 1,
+            "sha256": "394b43295fd03d5e5e39ccd9d620ec592080ef9c74e620d7cd78b5e979e72a76"
+          },
+          "local": {
+            "study": "乙",
+            "kind": "ruleset",
+            "id": "fork0",
+            "version": 1,
+            "sha256": "ce183dedb36f5eb87224bc7db23118ef6dd1918c505b7f2ab9656bdad5ec75d0"
+          },
+          "dataset": {
+            "study": "乙",
+            "kind": "dataset",
+            "id": "june",
+            "version": 1,
+            "sha256": "9e5820198f1dd0b6150732c3e160fd39f1623612692da1b97e54fb0b2d8843d4"
+          },
+          "scope": {
+            "window": "june"
+          }
+        },
+        "locks": []
+      },
+      {
+        "seq": 4,
+        "actor": "researcher",
+        "op": "dispatch",
+        "study": "乙",
+        "target": {
+          "adoption": {
+            "study": "乙",
+            "kind": "borrow",
+            "id": "june0",
+            "version": 1,
+            "sha256": "394b43295fd03d5e5e39ccd9d620ec592080ef9c74e620d7cd78b5e979e72a76"
+          },
+          "local": {
+            "study": "乙",
+            "kind": "ruleset",
+            "id": "fork0",
+            "version": 1,
+            "sha256": "ce183dedb36f5eb87224bc7db23118ef6dd1918c505b7f2ab9656bdad5ec75d0"
+          },
+          "dataset": {
+            "study": "乙",
+            "kind": "dataset",
+            "id": "june",
+            "version": 1,
+            "sha256": "9e5820198f1dd0b6150732c3e160fd39f1623612692da1b97e54fb0b2d8843d4"
+          },
+          "scope": {
+            "window": "june"
+          }
+        },
+        "locks": []
+      }
     ],
     [
-      "prepare",
-      "commit",
-      "io_error",
-      "recover"
+      {
+        "seq": 1,
+        "actor": "researcher",
+        "op": "prepare",
+        "study": "乙",
+        "target": {
+          "adoption": {
+            "study": "乙",
+            "kind": "borrow",
+            "id": "june1",
+            "version": 1,
+            "sha256": "fa47ad53be107e7d4e234d3d79efcb6951566cd8cba182f4c890e586296310c5"
+          },
+          "local": {
+            "study": "乙",
+            "kind": "ruleset",
+            "id": "fork1",
+            "version": 1,
+            "sha256": "5f29dd5bd68a5a1b2bfd0a00b979a128d72f65f9cc6048928720ee0dec3fd019"
+          },
+          "dataset": {
+            "study": "乙",
+            "kind": "dataset",
+            "id": "june",
+            "version": 1,
+            "sha256": "9e5820198f1dd0b6150732c3e160fd39f1623612692da1b97e54fb0b2d8843d4"
+          },
+          "scope": {
+            "window": "june"
+          }
+        },
+        "locks": []
+      },
+      {
+        "seq": 2,
+        "actor": "researcher",
+        "op": "commit",
+        "study": "乙",
+        "target": {
+          "adoption": {
+            "study": "乙",
+            "kind": "borrow",
+            "id": "june1",
+            "version": 1,
+            "sha256": "fa47ad53be107e7d4e234d3d79efcb6951566cd8cba182f4c890e586296310c5"
+          },
+          "local": {
+            "study": "乙",
+            "kind": "ruleset",
+            "id": "fork1",
+            "version": 1,
+            "sha256": "5f29dd5bd68a5a1b2bfd0a00b979a128d72f65f9cc6048928720ee0dec3fd019"
+          },
+          "dataset": {
+            "study": "乙",
+            "kind": "dataset",
+            "id": "june",
+            "version": 1,
+            "sha256": "9e5820198f1dd0b6150732c3e160fd39f1623612692da1b97e54fb0b2d8843d4"
+          },
+          "scope": {
+            "window": "june"
+          }
+        },
+        "locks": [
+          "coding",
+          "share",
+          "access"
+        ]
+      },
+      {
+        "seq": 3,
+        "actor": "researcher",
+        "op": "io_error",
+        "study": "乙",
+        "target": {
+          "adoption": {
+            "study": "乙",
+            "kind": "borrow",
+            "id": "june1",
+            "version": 1,
+            "sha256": "fa47ad53be107e7d4e234d3d79efcb6951566cd8cba182f4c890e586296310c5"
+          },
+          "local": {
+            "study": "乙",
+            "kind": "ruleset",
+            "id": "fork1",
+            "version": 1,
+            "sha256": "5f29dd5bd68a5a1b2bfd0a00b979a128d72f65f9cc6048928720ee0dec3fd019"
+          },
+          "dataset": {
+            "study": "乙",
+            "kind": "dataset",
+            "id": "june",
+            "version": 1,
+            "sha256": "9e5820198f1dd0b6150732c3e160fd39f1623612692da1b97e54fb0b2d8843d4"
+          },
+          "scope": {
+            "window": "june"
+          }
+        },
+        "locks": []
+      },
+      {
+        "seq": 4,
+        "actor": "researcher",
+        "op": "recover",
+        "study": "乙",
+        "target": {
+          "adoption": {
+            "study": "乙",
+            "kind": "borrow",
+            "id": "june1",
+            "version": 1,
+            "sha256": "fa47ad53be107e7d4e234d3d79efcb6951566cd8cba182f4c890e586296310c5"
+          },
+          "local": {
+            "study": "乙",
+            "kind": "ruleset",
+            "id": "fork1",
+            "version": 1,
+            "sha256": "5f29dd5bd68a5a1b2bfd0a00b979a128d72f65f9cc6048928720ee0dec3fd019"
+          },
+          "dataset": {
+            "study": "乙",
+            "kind": "dataset",
+            "id": "june",
+            "version": 1,
+            "sha256": "9e5820198f1dd0b6150732c3e160fd39f1623612692da1b97e54fb0b2d8843d4"
+          },
+          "scope": {
+            "window": "june"
+          }
+        },
+        "locks": []
+      }
     ]
   ],
   "forks": [
@@ -457,45 +1775,6 @@
     "may",
     "june"
   ],
-  "samples": {
-    "definition": {
-      "name": "補救",
-      "include": "重試",
-      "exclude": "卸載"
-    },
-    "ruleset": {
-      "conditions": "重試",
-      "labels": [
-        "補救"
-      ],
-      "scope": [
-        "app"
-      ]
-    },
-    "measure": {
-      "items": [
-        "費力"
-      ],
-      "score": [
-        1
-      ],
-      "language": "zh",
-      "units": "point"
-    },
-    "judgment_event": {
-      "fragment": "必須重試",
-      "reason": "原路徑失效"
-    },
-    "script": {
-      "path": "estimate.py",
-      "input": "sample.json"
-    },
-    "claim": {
-      "text": "減少起草時間",
-      "conditions": "初稿",
-      "limits": "未計核查"
-    }
-  },
   "revisions": {
     "definition": {
       "name": "自行補救",
@@ -559,6 +1838,498 @@
     "title",
     "text"
   ],
-  "reason": "stop",
+  "borrows": {
+    "definition": {
+      "source": {
+        "study": "乙",
+        "kind": "definition",
+        "id": "definition",
+        "version": 1,
+        "sha256": "77c8ad91f9a3d082c910642911a03b31c2157a9134e0d631911e844c21a5623c"
+      },
+      "grant": {
+        "study": "乙",
+        "kind": "grant",
+        "id": "grant-definition",
+        "version": 1,
+        "sha256": "2451fe38490b9f771c50653ae1a578b45a1c0f2a98aa8ea55c874bbf8b3c5212"
+      },
+      "viewer": "甲",
+      "history": true
+    },
+    "ruleset": {
+      "source": {
+        "study": "乙",
+        "kind": "ruleset",
+        "id": "ruleset",
+        "version": 1,
+        "sha256": "63301ab268fdd928f43a504fdb7b74aa71690ee20ebf22fc39c3891b8621d139"
+      },
+      "grant": {
+        "study": "乙",
+        "kind": "grant",
+        "id": "grant-ruleset",
+        "version": 1,
+        "sha256": "f7a45c63c0410aaa36ee7b0d21dd9f8758e6ee97e0a68ad731d3393be577f7ce"
+      },
+      "viewer": "甲",
+      "history": true
+    },
+    "measure": {
+      "source": {
+        "study": "乙",
+        "kind": "measure",
+        "id": "measure",
+        "version": 1,
+        "sha256": "7b85cb21c76816be71aee3fcf6a62cef19342d4b3c7ece03e469345af3f650a5"
+      },
+      "grant": {
+        "study": "乙",
+        "kind": "grant",
+        "id": "grant-measure",
+        "version": 1,
+        "sha256": "9f5a398eff0193653556b2a1558055983d4da22b6eb56342df861a6f01625746"
+      },
+      "viewer": "甲",
+      "history": true
+    },
+    "judgment_event": {
+      "source": {
+        "study": "乙",
+        "kind": "judgment_event",
+        "id": "judgment_event",
+        "version": 0,
+        "sha256": "233a73a8a690a37c764923147bb9c6fe783d9f768c6b76c80779886f22e19470"
+      },
+      "grant": {
+        "study": "乙",
+        "kind": "grant",
+        "id": "grant-judgment_event",
+        "version": 1,
+        "sha256": "7481c9292410ed65b6719412bf5b3a70a2fe8bc36972d47ef9f74763db0ddaa8"
+      },
+      "viewer": "甲",
+      "history": true
+    },
+    "script": {
+      "source": {
+        "study": "乙",
+        "kind": "script",
+        "id": "script",
+        "version": 0,
+        "sha256": "6988400a94aec17eba7a8ff2e36259be70322e1026edd41cb33a05e090fee703"
+      },
+      "grant": {
+        "study": "乙",
+        "kind": "grant",
+        "id": "grant-script",
+        "version": 1,
+        "sha256": "10d0c01217ab1750f86f3f7447af6e1190e9bc5124942dd337f50df9465553ac"
+      },
+      "viewer": "甲",
+      "history": true
+    },
+    "claim": {
+      "source": {
+        "study": "乙",
+        "kind": "claim",
+        "id": "claim",
+        "version": 1,
+        "sha256": "bc294e6313d9020920d9b23f23c2b0662b322d05de79024a01b42bb71049af2f"
+      },
+      "grant": {
+        "study": "乙",
+        "kind": "grant",
+        "id": "grant-claim",
+        "version": 1,
+        "sha256": "29c1149250dba059a20e8ae8b8f132ed3292557ed1615a164583213a04dbd8f1"
+      },
+      "viewer": "甲",
+      "history": true
+    }
+  },
+  "copies": {
+    "definition": {
+      "study": "甲",
+      "kind": "borrow",
+      "id": "copy-definition",
+      "version": 1,
+      "sha256": "94d031e25c699aed475dd806669440a715bce50fbbf62cd361e22b326d119d50"
+    },
+    "ruleset": {
+      "study": "甲",
+      "kind": "borrow",
+      "id": "copy-ruleset",
+      "version": 1,
+      "sha256": "844f2be9395c97c3915120ad89a05894ee167b32124ba4ac46e643ae33a6e4bc"
+    },
+    "measure": {
+      "study": "甲",
+      "kind": "borrow",
+      "id": "copy-measure",
+      "version": 1,
+      "sha256": "07182a374928bbb9a16025197585821ca2c42625f5d407813494edc90bed80b0"
+    },
+    "judgment_event": {
+      "study": "甲",
+      "kind": "borrow",
+      "id": "copy-judgment_event",
+      "version": 1,
+      "sha256": "428c84492b3e9dcac994bdce85024ab7207bc6928ada4ad3db2d8a4d17dc2a56"
+    },
+    "script": {
+      "study": "甲",
+      "kind": "borrow",
+      "id": "copy-script",
+      "version": 1,
+      "sha256": "102d611c25997c1cd50efc4a4783d6730edca05cb42f0e8aa0d22433554f55c8"
+    },
+    "claim": {
+      "study": "甲",
+      "kind": "borrow",
+      "id": "copy-claim",
+      "version": 1,
+      "sha256": "008e8accca51a47fdf6a7e205051c163f03ac74ed17a50226cfdb9bfd3c979ab"
+    }
+  },
+  "purpose": "合成複核",
+  "refusal": [
+    {
+      "study": "甲",
+      "request_id": "req"
+    },
+    {
+      "study": "乙",
+      "request_id": "req"
+    }
+  ],
+  "sweep": [
+    {
+      "study": "甲",
+      "request_id": "req"
+    },
+    {
+      "study": "乙",
+      "request_id": "req"
+    }
+  ],
+  "batch": [
+    {
+      "items": [
+        {
+          "ref": {
+            "study": "甲",
+            "kind": "claim",
+            "id": "A",
+            "version": 1,
+            "sha256": "90143d2587faa3483e6549309a8ff9cf900546042814b5dfe85bff2dc4f55e2c"
+          }
+        },
+        {
+          "ref": {
+            "study": "乙",
+            "kind": "claim",
+            "id": "B",
+            "version": 1,
+            "sha256": "fc4cba9c91ba870c6a58938718cd95eb9a70f0476edc1972463fe11ab8067363"
+          }
+        }
+      ]
+    }
+  ],
+  "targets": [
+    {
+      "target": {
+        "adoption": {
+          "study": "乙",
+          "kind": "borrow",
+          "id": "may0",
+          "version": 1,
+          "sha256": "394b43295fd03d5e5e39ccd9d620ec592080ef9c74e620d7cd78b5e979e72a76"
+        },
+        "local": {
+          "study": "乙",
+          "kind": "ruleset",
+          "id": "fork0",
+          "version": 1,
+          "sha256": "ce183dedb36f5eb87224bc7db23118ef6dd1918c505b7f2ab9656bdad5ec75d0"
+        },
+        "dataset": {
+          "study": "乙",
+          "kind": "dataset",
+          "id": "may",
+          "version": 1,
+          "sha256": "568abedce4852a28893c60277fefb08bef8777637b467f09d2fd287146fb92ec"
+        },
+        "scope": {
+          "window": "may"
+        }
+      },
+      "events": [
+        {
+          "seq": 1,
+          "actor": "researcher",
+          "op": "preview",
+          "request_id": "p:c3abd37619de06bcf8b865a7401ac05bd0a725cb:preview:v2"
+        },
+        {
+          "seq": 2,
+          "actor": "researcher",
+          "op": "check",
+          "request_id": "p:c3abd37619de06bcf8b865a7401ac05bd0a725cb:check:v2"
+        },
+        {
+          "seq": 3,
+          "actor": "researcher",
+          "op": "approve",
+          "request_id": "p:c3abd37619de06bcf8b865a7401ac05bd0a725cb:approve:v2"
+        },
+        {
+          "seq": 4,
+          "actor": "researcher",
+          "op": "commit",
+          "request_id": "p:c3abd37619de06bcf8b865a7401ac05bd0a725cb:commit:v2"
+        },
+        {
+          "seq": 5,
+          "actor": "researcher",
+          "op": "rerun",
+          "request_id": "p:c3abd37619de06bcf8b865a7401ac05bd0a725cb:rerun:v2"
+        },
+        {
+          "seq": 6,
+          "actor": "researcher",
+          "op": "result",
+          "request_id": "p:c3abd37619de06bcf8b865a7401ac05bd0a725cb:result:v2",
+          "receipt": {
+            "study": "乙",
+            "kind": "target_result",
+            "id": "outcome-may0",
+            "version": 0,
+            "sha256": "ddd246098717ef4dc62091483e7b076c38211d3f07d638297b4011f04c947eb5"
+          }
+        }
+      ]
+    },
+    {
+      "target": {
+        "adoption": {
+          "study": "乙",
+          "kind": "borrow",
+          "id": "may1",
+          "version": 1,
+          "sha256": "fa47ad53be107e7d4e234d3d79efcb6951566cd8cba182f4c890e586296310c5"
+        },
+        "local": {
+          "study": "乙",
+          "kind": "ruleset",
+          "id": "fork1",
+          "version": 1,
+          "sha256": "5f29dd5bd68a5a1b2bfd0a00b979a128d72f65f9cc6048928720ee0dec3fd019"
+        },
+        "dataset": {
+          "study": "乙",
+          "kind": "dataset",
+          "id": "may",
+          "version": 1,
+          "sha256": "568abedce4852a28893c60277fefb08bef8777637b467f09d2fd287146fb92ec"
+        },
+        "scope": {
+          "window": "may"
+        }
+      },
+      "events": [
+        {
+          "seq": 1,
+          "actor": "researcher",
+          "op": "preview",
+          "request_id": "p:79aa9648ebdf3094fdf570a65b4ee60e820a96d3:preview:v2"
+        },
+        {
+          "seq": 2,
+          "actor": "researcher",
+          "op": "check",
+          "request_id": "p:79aa9648ebdf3094fdf570a65b4ee60e820a96d3:check:v2"
+        },
+        {
+          "seq": 3,
+          "actor": "researcher",
+          "op": "approve",
+          "request_id": "p:79aa9648ebdf3094fdf570a65b4ee60e820a96d3:approve:v2"
+        },
+        {
+          "seq": 4,
+          "actor": "researcher",
+          "op": "commit",
+          "request_id": "p:79aa9648ebdf3094fdf570a65b4ee60e820a96d3:commit:v2"
+        },
+        {
+          "seq": 5,
+          "actor": "researcher",
+          "op": "rerun",
+          "request_id": "p:79aa9648ebdf3094fdf570a65b4ee60e820a96d3:rerun:v2"
+        },
+        {
+          "seq": 6,
+          "actor": "researcher",
+          "op": "result",
+          "request_id": "p:79aa9648ebdf3094fdf570a65b4ee60e820a96d3:result:v2",
+          "receipt": {
+            "study": "乙",
+            "kind": "target_result",
+            "id": "outcome-may1",
+            "version": 0,
+            "sha256": "7ee0bab541e13007ae5f15249ad4dcee87fd301cfc27f43aab39d467c43287ca"
+          }
+        }
+      ]
+    },
+    {
+      "target": {
+        "adoption": {
+          "study": "乙",
+          "kind": "borrow",
+          "id": "june0",
+          "version": 1,
+          "sha256": "394b43295fd03d5e5e39ccd9d620ec592080ef9c74e620d7cd78b5e979e72a76"
+        },
+        "local": {
+          "study": "乙",
+          "kind": "ruleset",
+          "id": "fork0",
+          "version": 1,
+          "sha256": "ce183dedb36f5eb87224bc7db23118ef6dd1918c505b7f2ab9656bdad5ec75d0"
+        },
+        "dataset": {
+          "study": "乙",
+          "kind": "dataset",
+          "id": "june",
+          "version": 1,
+          "sha256": "9e5820198f1dd0b6150732c3e160fd39f1623612692da1b97e54fb0b2d8843d4"
+        },
+        "scope": {
+          "window": "june"
+        }
+      },
+      "events": [
+        {
+          "seq": 1,
+          "actor": "researcher",
+          "op": "preview",
+          "request_id": "p:cfcb106bb7839dda10d92e5d7933c1e9f01d5660:preview:v2"
+        },
+        {
+          "seq": 2,
+          "actor": "researcher",
+          "op": "check",
+          "request_id": "p:cfcb106bb7839dda10d92e5d7933c1e9f01d5660:check:v2"
+        },
+        {
+          "seq": 3,
+          "actor": "researcher",
+          "op": "approve",
+          "request_id": "p:cfcb106bb7839dda10d92e5d7933c1e9f01d5660:approve:v2"
+        },
+        {
+          "seq": 4,
+          "actor": "researcher",
+          "op": "commit",
+          "request_id": "p:cfcb106bb7839dda10d92e5d7933c1e9f01d5660:commit:v2"
+        },
+        {
+          "seq": 5,
+          "actor": "researcher",
+          "op": "rerun",
+          "request_id": "p:cfcb106bb7839dda10d92e5d7933c1e9f01d5660:rerun:v2"
+        },
+        {
+          "seq": 6,
+          "actor": "researcher",
+          "op": "result",
+          "request_id": "p:cfcb106bb7839dda10d92e5d7933c1e9f01d5660:result:v2",
+          "receipt": {
+            "study": "乙",
+            "kind": "target_result",
+            "id": "outcome-june0",
+            "version": 0,
+            "sha256": "649f264c9e2fc0ff97c91fc6d184b4437788c99b89fab2169da78f276647f570"
+          }
+        }
+      ]
+    },
+    {
+      "target": {
+        "adoption": {
+          "study": "乙",
+          "kind": "borrow",
+          "id": "june1",
+          "version": 1,
+          "sha256": "fa47ad53be107e7d4e234d3d79efcb6951566cd8cba182f4c890e586296310c5"
+        },
+        "local": {
+          "study": "乙",
+          "kind": "ruleset",
+          "id": "fork1",
+          "version": 1,
+          "sha256": "5f29dd5bd68a5a1b2bfd0a00b979a128d72f65f9cc6048928720ee0dec3fd019"
+        },
+        "dataset": {
+          "study": "乙",
+          "kind": "dataset",
+          "id": "june",
+          "version": 1,
+          "sha256": "9e5820198f1dd0b6150732c3e160fd39f1623612692da1b97e54fb0b2d8843d4"
+        },
+        "scope": {
+          "window": "june"
+        }
+      },
+      "events": [
+        {
+          "seq": 1,
+          "actor": "researcher",
+          "op": "preview",
+          "request_id": "p:81fe932e951c808e64e17792d295e521214ba30a:preview:v2"
+        },
+        {
+          "seq": 2,
+          "actor": "researcher",
+          "op": "check",
+          "request_id": "p:81fe932e951c808e64e17792d295e521214ba30a:check:v2"
+        },
+        {
+          "seq": 3,
+          "actor": "researcher",
+          "op": "approve",
+          "request_id": "p:81fe932e951c808e64e17792d295e521214ba30a:approve:v2"
+        },
+        {
+          "seq": 4,
+          "actor": "researcher",
+          "op": "commit",
+          "request_id": "p:81fe932e951c808e64e17792d295e521214ba30a:commit:v2"
+        },
+        {
+          "seq": 5,
+          "actor": "researcher",
+          "op": "rerun",
+          "request_id": "p:81fe932e951c808e64e17792d295e521214ba30a:rerun:v2"
+        },
+        {
+          "seq": 6,
+          "actor": "researcher",
+          "op": "result",
+          "request_id": "p:81fe932e951c808e64e17792d295e521214ba30a:result:v2",
+          "receipt": {
+            "study": "乙",
+            "kind": "target_result",
+            "id": "outcome-june1",
+            "version": 0,
+            "sha256": "f62b349e9b8edf5cc88ce0541ee80c015dd3d87e4468c58d4580f073b5924f43"
+          }
+        }
+      ]
+    }
+  ],
   "synthetic": true
 }

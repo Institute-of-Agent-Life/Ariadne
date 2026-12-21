@@ -28,21 +28,21 @@ class Contract(Isolated,unittest.TestCase):
 
     def test_cross_fields(self):
         for key in ("body","basis","latest","state"):
-            self.fault("share.detail",["fields","ref",key])
+            self.answer_fault("share.detail",["fields","ref",key])
         for i in range(3):
             denied=[False]*3
             denied[i]=True
-            self.fault("share.denied",denied)
-        self.fault("share.direct_equal",False)
-        self.fault("share.nested",True)
-        self.fault("share.hidden_count",True)
+            self.answer_fault("share.denied",denied)
+        self.answer_fault("share.direct_equal",False)
+        self.answer_fault("share.nested",True)
+        self.answer_fault("share.hidden_count",True)
 
     def test_state_faults(self):
         data=json.loads((self.path/"expected.json").read_bytes())
         for i in (4,11):
             states=data["atlas"]["states"][:]
             states[i]="supported"
-            self.fault("atlas.states",states)
+            self.answer_fault("atlas.states",states)
         for key,value in [("atlas.progress",1),("retro.time_equal",False),("retro.hypothetical","executed"),
                           ("share.inherited",[False,False]),("share.new_only",False),
                           ("share.effects",["void","void","blocked","published"]),
@@ -52,7 +52,7 @@ class Contract(Isolated,unittest.TestCase):
                           ("retro.then",[[],["summary"]]),("explore.stopped","registered"),
                           ("explore.required",0),("explore.unknown",10),
                           ("atlas.snapshot","visible"),("atlas.mapped",2)]:
-            self.fault(key,value)
+            self.answer_fault(key,value)
 
     def test_rights_and_recovery(self):
         from check import recover, grants_for, read
@@ -67,9 +67,12 @@ class Contract(Isolated,unittest.TestCase):
         self.assertTrue(grants_for(d,"乙",ref,"run","text"))
         from check import share
         d["forks"]=[["keep"],["split"]]
+        from test_census import sync
+        d["objects"]["乙fork01"]["content"]["steps"]=["keep"]
+        sync("share",d,("objects","乙fork01","content"))
         self.assertEqual(share(d)["inherited"],[True,False])
         d["at"]="2028-01-01T00:00:00Z"
-        title=d["grants"][-1]["items"][0]["select"]["ref"]
+        title=d["grants"][11]["items"][0]["select"]["ref"]
         self.assertFalse(grants_for(d,"乙",title,"see","title"))
         self.assertTrue(grants_for(d,"乙",title,"see","title",local=True))
         self.assertFalse(grants_for(d,"乙",title,"export","title",local=True))
@@ -125,7 +128,7 @@ class Contract(Isolated,unittest.TestCase):
         variant=[["change",2],["b",0],["a",0]]
         diff=divergence(original,variant)
         self.assertEqual(len(diff["reordered"]),1)
-        self.assertNotIn("first",diff)
+        self.assertEqual(diff["first"],diff["reordered"][0])
 
 
 if __name__=="__main__":
