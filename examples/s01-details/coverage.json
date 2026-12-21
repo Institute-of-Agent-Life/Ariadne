@@ -47,14 +47,44 @@
       "2025-08"
     ],
     "sample": "original",
-    "engine": "python"
+    "engine": "python",
+    "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+    "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+    "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+    "command": [
+      "/usr/bin/python3",
+      "estimate.py",
+      "exclude",
+      "base"
+    ],
+    "sample_rule": "complete+listed",
+    "model": {
+      "outcome": "y",
+      "fixed_effects": [
+        "app"
+      ],
+      "intercept": false,
+      "correction": "cluster_g"
+    },
+    "settings": {
+      "weights": null,
+      "products": "original",
+      "cluster": "app",
+      "se_type": "cluster"
+    }
   },
   "cases": {
     "middle": {
-      "direction": "positive",
+      "base": {
+        "run": "middle-plain",
+        "sha256": "a8d2262d8fca10397b868cbf41b25c07d515e4907ebf20231a076e2a2334cca7"
+      },
       "constraints": [],
       "observations": [
         {
+          "run": "middle-plain",
+          "term": "x",
+          "changes": [],
           "argv": [
             "--spec",
             "plain"
@@ -69,9 +99,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "middle-plain",
+            "sha256": "a8d2262d8fca10397b868cbf41b25c07d515e4907ebf20231a076e2a2334cca7"
+          }
         },
         {
+          "run": "middle-control",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "control"
+            }
+          ],
           "argv": [
             "--spec",
             "control"
@@ -87,9 +154,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "middle-plain",
+            "sha256": "a8d2262d8fca10397b868cbf41b25c07d515e4907ebf20231a076e2a2334cca7"
+          }
         },
         {
+          "run": "middle-trend",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "trend"
+            }
+          ],
           "argv": [
             "--spec",
             "trend"
@@ -106,9 +210,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "middle-plain",
+            "sha256": "a8d2262d8fca10397b868cbf41b25c07d515e4907ebf20231a076e2a2334cca7"
+          }
         },
         {
+          "run": "middle-full",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "full"
+            }
+          ],
           "argv": [
             "--spec",
             "full"
@@ -126,15 +267,49 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "middle-plain",
+            "sha256": "a8d2262d8fca10397b868cbf41b25c07d515e4907ebf20231a076e2a2334cca7"
+          }
         }
       ]
     },
     "all": {
-      "direction": "positive",
+      "base": {
+        "run": "all-plain",
+        "sha256": "cb1e7927e01c54c88433d99a5f983dbf765a3163e3dbfe7e5db1b3d7c43788f9"
+      },
       "constraints": [],
       "observations": [
         {
+          "run": "all-plain",
+          "term": "x",
+          "changes": [],
           "argv": [
             "--spec",
             "plain"
@@ -149,9 +324,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "all-plain",
+            "sha256": "cb1e7927e01c54c88433d99a5f983dbf765a3163e3dbfe7e5db1b3d7c43788f9"
+          }
         },
         {
+          "run": "all-control",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "control"
+            }
+          ],
           "argv": [
             "--spec",
             "control"
@@ -167,9 +379,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "all-plain",
+            "sha256": "cb1e7927e01c54c88433d99a5f983dbf765a3163e3dbfe7e5db1b3d7c43788f9"
+          }
         },
         {
+          "run": "all-trend",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "trend"
+            }
+          ],
           "argv": [
             "--spec",
             "trend"
@@ -186,9 +435,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "all-plain",
+            "sha256": "cb1e7927e01c54c88433d99a5f983dbf765a3163e3dbfe7e5db1b3d7c43788f9"
+          }
         },
         {
+          "run": "all-full",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "full"
+            }
+          ],
           "argv": [
             "--spec",
             "full"
@@ -206,15 +492,49 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "all-plain",
+            "sha256": "cb1e7927e01c54c88433d99a5f983dbf765a3163e3dbfe7e5db1b3d7c43788f9"
+          }
         }
       ]
     },
     "ends": {
-      "direction": "positive",
+      "base": {
+        "run": "ends-plain",
+        "sha256": "9e0f95828e20363d0b1f1fba155bedc5fb26211add6d2701bd8a4a8d6db3a6d8"
+      },
       "constraints": [],
       "observations": [
         {
+          "run": "ends-plain",
+          "term": "x",
+          "changes": [],
           "argv": [
             "--spec",
             "plain"
@@ -229,9 +549,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "ends-plain",
+            "sha256": "9e0f95828e20363d0b1f1fba155bedc5fb26211add6d2701bd8a4a8d6db3a6d8"
+          }
         },
         {
+          "run": "ends-full",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "full"
+            }
+          ],
           "argv": [
             "--spec",
             "full"
@@ -249,15 +606,49 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "ends-plain",
+            "sha256": "9e0f95828e20363d0b1f1fba155bedc5fb26211add6d2701bd8a4a8d6db3a6d8"
+          }
         }
       ]
     },
     "zero": {
-      "direction": "positive",
+      "base": {
+        "run": "zero-plain",
+        "sha256": "fe2d013e950d4208e1ebe5e2d7446b12ae1466d1186846b959c447ccc6a63e3a"
+      },
       "constraints": [],
       "observations": [
         {
+          "run": "zero-plain",
+          "term": "x",
+          "changes": [],
           "argv": [
             "--spec",
             "plain"
@@ -272,9 +663,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "zero-plain",
+            "sha256": "fe2d013e950d4208e1ebe5e2d7446b12ae1466d1186846b959c447ccc6a63e3a"
+          }
         },
         {
+          "run": "zero-control",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "control"
+            }
+          ],
           "argv": [
             "--spec",
             "control"
@@ -290,9 +718,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "zero-plain",
+            "sha256": "fe2d013e950d4208e1ebe5e2d7446b12ae1466d1186846b959c447ccc6a63e3a"
+          }
         },
         {
+          "run": "zero-trend",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "trend"
+            }
+          ],
           "argv": [
             "--spec",
             "trend"
@@ -309,9 +774,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "zero-plain",
+            "sha256": "fe2d013e950d4208e1ebe5e2d7446b12ae1466d1186846b959c447ccc6a63e3a"
+          }
         },
         {
+          "run": "zero-full",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "full"
+            }
+          ],
           "argv": [
             "--spec",
             "full"
@@ -329,15 +831,49 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "zero-plain",
+            "sha256": "fe2d013e950d4208e1ebe5e2d7446b12ae1466d1186846b959c447ccc6a63e3a"
+          }
         }
       ]
     },
     "missing": {
-      "direction": "positive",
+      "base": {
+        "run": "missing-plain",
+        "sha256": "84c7dfb903f8ae43c61f5f9b5f9062640088833b0dbe2ecfc384eac3c97e9e7b"
+      },
       "constraints": [],
       "observations": [
         {
+          "run": "missing-plain",
+          "term": "x",
+          "changes": [],
           "argv": [
             "--spec",
             "plain"
@@ -352,9 +888,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "missing-plain",
+            "sha256": "84c7dfb903f8ae43c61f5f9b5f9062640088833b0dbe2ecfc384eac3c97e9e7b"
+          }
         },
         {
+          "run": "missing-trend",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "trend"
+            }
+          ],
           "argv": [
             "--spec",
             "trend"
@@ -371,9 +944,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "missing-plain",
+            "sha256": "84c7dfb903f8ae43c61f5f9b5f9062640088833b0dbe2ecfc384eac3c97e9e7b"
+          }
         },
         {
+          "run": "missing-full",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "full"
+            }
+          ],
           "argv": [
             "--spec",
             "full"
@@ -391,15 +1001,49 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "missing-plain",
+            "sha256": "84c7dfb903f8ae43c61f5f9b5f9062640088833b0dbe2ecfc384eac3c97e9e7b"
+          }
         }
       ]
     },
     "conflict": {
-      "direction": "positive",
+      "base": {
+        "run": "conflict-plain",
+        "sha256": "2df65de6563fa756b7c9916431a372c0c8586d21bc0e185f4abfaaa2a492a92f"
+      },
       "constraints": [],
       "observations": [
         {
+          "run": "conflict-plain",
+          "term": "x",
+          "changes": [],
           "argv": [
             "--spec",
             "plain"
@@ -414,9 +1058,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "conflict-plain",
+            "sha256": "2df65de6563fa756b7c9916431a372c0c8586d21bc0e185f4abfaaa2a492a92f"
+          }
         },
         {
+          "run": "conflict-control",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "control"
+            }
+          ],
           "argv": [
             "--spec",
             "control"
@@ -432,9 +1113,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "conflict-plain",
+            "sha256": "2df65de6563fa756b7c9916431a372c0c8586d21bc0e185f4abfaaa2a492a92f"
+          }
         },
         {
+          "run": "conflict-repeat",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "control"
+            }
+          ],
           "argv": [
             "--spec",
             "control"
@@ -450,9 +1168,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "conflict-plain",
+            "sha256": "2df65de6563fa756b7c9916431a372c0c8586d21bc0e185f4abfaaa2a492a92f"
+          }
         },
         {
+          "run": "conflict-trend",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "trend"
+            }
+          ],
           "argv": [
             "--spec",
             "trend"
@@ -469,9 +1224,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "conflict-plain",
+            "sha256": "2df65de6563fa756b7c9916431a372c0c8586d21bc0e185f4abfaaa2a492a92f"
+          }
         },
         {
+          "run": "conflict-full",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "full"
+            }
+          ],
           "argv": [
             "--spec",
             "full"
@@ -489,12 +1281,43 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "conflict-plain",
+            "sha256": "2df65de6563fa756b7c9916431a372c0c8586d21bc0e185f4abfaaa2a492a92f"
+          }
         }
       ]
     },
     "constrained": {
-      "direction": "positive",
+      "base": {
+        "run": "constrained-plain",
+        "sha256": "dffad4c7d43fc72b8e4e77736ee038ba2140c0b8d7a4e63d705ebd36f01c898d"
+      },
       "constraints": [
         {
           "when": {
@@ -509,6 +1332,9 @@
       ],
       "observations": [
         {
+          "run": "constrained-plain",
+          "term": "x",
+          "changes": [],
           "argv": [
             "--spec",
             "plain"
@@ -523,9 +1349,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "constrained-plain",
+            "sha256": "dffad4c7d43fc72b8e4e77736ee038ba2140c0b8d7a4e63d705ebd36f01c898d"
+          }
         },
         {
+          "run": "constrained-control",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "control"
+            }
+          ],
           "argv": [
             "--spec",
             "control"
@@ -541,9 +1404,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "constrained-plain",
+            "sha256": "dffad4c7d43fc72b8e4e77736ee038ba2140c0b8d7a4e63d705ebd36f01c898d"
+          }
         },
         {
+          "run": "constrained-full",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "full"
+            }
+          ],
           "argv": [
             "--spec",
             "full"
@@ -561,15 +1461,49 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "constrained-plain",
+            "sha256": "dffad4c7d43fc72b8e4e77736ee038ba2140c0b8d7a4e63d705ebd36f01c898d"
+          }
         }
       ]
     },
     "period": {
-      "direction": "positive",
+      "base": {
+        "run": "period-plain",
+        "sha256": "f27caae683ad8a7f238c914f88f7a41d1628006c1f05a76d28fb8723acaf6448"
+      },
       "constraints": [],
       "observations": [
         {
+          "run": "period-plain",
+          "term": "x",
+          "changes": [],
           "argv": [
             "--spec",
             "plain"
@@ -584,9 +1518,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "period-plain",
+            "sha256": "f27caae683ad8a7f238c914f88f7a41d1628006c1f05a76d28fb8723acaf6448"
+          }
         },
         {
+          "run": "period-control",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "control"
+            }
+          ],
           "argv": [
             "--spec",
             "control"
@@ -602,9 +1573,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "period-plain",
+            "sha256": "f27caae683ad8a7f238c914f88f7a41d1628006c1f05a76d28fb8723acaf6448"
+          }
         },
         {
+          "run": "period-trend",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "trend"
+            }
+          ],
           "argv": [
             "--spec",
             "trend"
@@ -621,9 +1629,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "period-plain",
+            "sha256": "f27caae683ad8a7f238c914f88f7a41d1628006c1f05a76d28fb8723acaf6448"
+          }
         },
         {
+          "run": "period-full",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "full"
+            }
+          ],
           "argv": [
             "--spec",
             "full"
@@ -641,15 +1686,49 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "period-plain",
+            "sha256": "f27caae683ad8a7f238c914f88f7a41d1628006c1f05a76d28fb8723acaf6448"
+          }
         }
       ]
     },
     "neutral": {
-      "direction": "none",
+      "base": {
+        "run": "neutral-plain",
+        "sha256": "f511d132b4ac1bcb716033d6b51bdfff982dfd1de7269d24f320fe6af058b57f"
+      },
       "constraints": [],
       "observations": [
         {
+          "run": "neutral-plain",
+          "term": "x",
+          "changes": [],
           "argv": [
             "--spec",
             "plain"
@@ -664,9 +1743,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "neutral-plain",
+            "sha256": "f511d132b4ac1bcb716033d6b51bdfff982dfd1de7269d24f320fe6af058b57f"
+          }
         },
         {
+          "run": "neutral-control",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "control"
+            }
+          ],
           "argv": [
             "--spec",
             "control"
@@ -682,9 +1798,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "neutral-plain",
+            "sha256": "f511d132b4ac1bcb716033d6b51bdfff982dfd1de7269d24f320fe6af058b57f"
+          }
         },
         {
+          "run": "neutral-trend",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "trend"
+            }
+          ],
           "argv": [
             "--spec",
             "trend"
@@ -701,9 +1854,46 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "neutral-plain",
+            "sha256": "f511d132b4ac1bcb716033d6b51bdfff982dfd1de7269d24f320fe6af058b57f"
+          }
         },
         {
+          "run": "neutral-full",
+          "term": "x",
+          "changes": [
+            {
+              "lever": "spec",
+              "old": "plain",
+              "new": "full"
+            }
+          ],
           "argv": [
             "--spec",
             "full"
@@ -721,9 +1911,38 @@
             "2025-08"
           ],
           "sample": "original",
-          "engine": "python"
+          "engine": "python",
+          "input_sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+          "script_sha256": "7d47468a2a635afb080ca1a144fe9ad65ec2874b49b7bb66db52c2776b4ff941",
+          "dependency_sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+          "command": [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "base"
+          ],
+          "sample_rule": "complete+listed",
+          "model": {
+            "outcome": "y",
+            "fixed_effects": [
+              "app"
+            ],
+            "intercept": false,
+            "correction": "cluster_g"
+          },
+          "settings": {
+            "weights": null,
+            "products": "original",
+            "cluster": "app",
+            "se_type": "cluster"
+          },
+          "base": {
+            "run": "neutral-plain",
+            "sha256": "f511d132b4ac1bcb716033d6b51bdfff982dfd1de7269d24f320fe6af058b57f"
+          }
         }
       ]
     }
-  }
+  },
+  "term": "x"
 }

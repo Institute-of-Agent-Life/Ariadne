@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import re
 
-from contracts import digest, equal, number, require
+from contracts import canonical, digest, equal, number, require
 from model_check import parse_table
 
 
@@ -29,6 +29,7 @@ def snapshot(folder):
 
 
 def inventory(files,skipped,tables):
+    require(tables["synthetic"] is True,"tables.json.synthetic","simulation only")
     hashes,basenames = defaultdict(list),defaultdict(list)
     missing = set()
     for path,raw in sorted(files.items()):
@@ -43,7 +44,7 @@ def inventory(files,skipped,tables):
     for path,original in tables["scripts"].items():
         mapped = tables["mapped"].get(path,path)
         if mapped in files:
-            if files[mapped]!=files[original]:
+            if digest(files[mapped])!=original:
                 state = "changed"
             else:
                 state = "same" if mapped==path else "renamed"
@@ -71,7 +72,47 @@ def bitmap(raw):
     return text.split(" ")
 
 
-def old_table(files,columns,manifest,ref,fit,period):
+def verify_scripts(scripts,archive):
+    equal(scripts,{path:digest(body) for path,body in archive.items()},"tables.json.scripts","sealed script")
+
+
+def locate(raw,manifest):
+    rule = manifest["extract"]
+    block,e,n = (rule[k] for k in ("block","estimate","n"))
+    selected = []
+    count,active = 0,False
+    for i,line in enumerate(raw.decode().splitlines(),1):
+        if active and re.search(block["end"],line):
+            active = False
+        if re.search(block["start"],line):
+            count += 1
+            if count==block["start_occurrence"]:
+                active = True
+        if active:
+            selected.append((i,line,re.findall(r"[^ \t]+",line)))
+    if not selected or any(not any(re.search(pattern,text) for _,text,_ in selected) for pattern in block["require"]):
+        return {},"block"
+    def read(rows,occurrence,index):
+        if len(rows)<occurrence:
+            return None
+        line,_,tokens = rows[occurrence-1]
+        if index>len(tokens):
+            return None
+        return dict(line=line,field=index,raw=tokens[index-1])
+    term = e["term_field"]
+    rows = [row for row in selected if len(row[2])>=term and row[2][term-1]==manifest["target"]["term"]]
+    counts = [row for row in selected if re.search(n["line"],row[1])]
+    result = {k:read(rows,e["occurrence"],e[k+"_field"]) for k in ("estimate","se")}
+    result["n"]=read(counts,n["occurrence"],n["field"])
+    if not result["estimate"] or not result["se"]:
+        return {},"target"
+    return (result,None) if result["n"] else ({},"n")
+
+
+def old_table(files,columns,manifest,ref,fit,period,comparison=None):
+    reads,failure = locate(ref,manifest)
+    gaps = {}
+    proof = comparison or {}
     expected = dict(spec=manifest["steps"][0]["pipeline"][0][-1],sample_period=period,script="estimate.py",source="panel.csv")
     rule = manifest["extract"]
     field = rule["estimate"]
@@ -80,8 +121,12 @@ def old_table(files,columns,manifest,ref,fit,period):
     for key,row in columns.items():
         where = "tables.json.columns."+key
         path = row["file"]
+        require(type(path) is str and path in files,where+".file","project file")
         raw = files[path]
         col = row["column"]
+        require(col in ("A","B"),where+".column","table column")
+        if "transcribed_by" in row:
+            require(row["transcribed_by"]=="researcher",where+".transcribed_by","researcher")
         if path.endswith(".csv"):
             target,cells,_ = parse_table(raw,path)
             shown = cells[col]
@@ -104,10 +149,24 @@ def old_table(files,columns,manifest,ref,fit,period):
             state = "contradicted"
         elif not all(checks):
             state = "candidate"
-        elif (all(row[k] for k in expected) and row["confirmed"] and "transcribed_by" not in row
-              and digest(raw)==digest(ref) and {"A":(3,5,3),"B":(7,9,7)}[col]==anchor):
-            state = "reproduced"
         else:
-            state = "numeric_match"
+            missing = []
+            if not all(row[k] for k in expected) or not row["confirmed"] or "transcribed_by" in row:
+                missing.append("metadata")
+            if proof.get("manifest")!=canonical(manifest):
+                missing.append("manifest")
+            if proof.get("reproduced") is not True:
+                missing.append("comparison")
+            if digest(raw)!=digest(ref) or proof.get("reference_sha256")!=digest(ref):
+                missing.append("reference")
+            if failure:
+                missing.append(failure)
+            elif proof.get("readings")!=reads or [reads[k]["raw"] for k in ("estimate","se","n")]!=shown:
+                missing.append("readings")
+            if {"A":(3,5,3),"B":(7,9,7)}[col]!=anchor:
+                missing.append("column")
+            state = "numeric_match" if missing else "reproduced"
+            if missing:
+                gaps[key]=missing
         outcome[key]=state
-    return outcome
+    return dict(outcome,gaps=gaps)

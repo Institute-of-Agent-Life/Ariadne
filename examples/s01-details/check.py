@@ -33,6 +33,9 @@ def documents(root):
     for source in (root/"sources").iterdir():
         if not source.name.startswith("._"):
             data["sources/"+source.name] = source.read_bytes()
+    for path in (root/"legacy").rglob("*"):
+        if path.is_file() and not path.name.startswith("._"):
+            data[str(path.relative_to(root))]=path.read_bytes()
     for folder in (root/"models").iterdir():
         if folder.name.startswith("._"):
             continue
@@ -92,8 +95,12 @@ def compute(data,skipped):
     premises.dispatch_rules(dispatch)
     premises.story_rules(story)
     premises.access_rules(access)
-    premises.coverage_rules(coverage)
-    events,obligations = premises.source_rules({k[8:]:v for k,v in data.items() if k.startswith("sources/")},story,access)
+    premises.coverage_rules(coverage,data)
+    raw = {k[8:]:v for k,v in data.items() if k.startswith("sources/")}
+    events = premises.source_rules(raw,story,access)
+    obligations = scenarios.source_items(raw)
+    dispatch["pending"]=parse(raw["pending.json"],"sources/pending.json")
+    access["usage"]=parse(raw[access["authorization"]["source"]],"sources/authorization-use.json")
     access["log"] = events
     operations = docs["operations.json"]
     equal(operations,{k:premises.intervention(k) for k in premises.CASES},"operations.json","isolated intervention")
@@ -122,10 +129,13 @@ def compute(data,skipped):
             "project scripts","only revised or moved")
     require(files["raw.dta"]==b"synthetic opaque\n","project/raw.dta","opaque sentinel")
     _,cells,_ = model_check.parse_table(original,"models/base/old.csv")
-    premises.tables_rules(tables,cells["A"])
+    premises.tables_rules(tables,cells["A"],original,base["manifest.json"])
+    legacy = {k[7:]:v for k,v in data.items() if k.startswith("legacy/")}
+    inventory.verify_scripts(tables["scripts"],{k:v for k,v in legacy.items() if k.endswith(".R")})
+    premises.history(legacy,base["manifest.json"])
     scan = inventory.inventory(files,skipped,tables)
     old = inventory.old_table(files,tables["columns"],base["manifest.json"],original,
-                              dict(models["base"],n=len(base["keys.csv"])),base["audit.json"]["time"]["range"])
+                              dict(models["base"],n=len(base["keys.csv"])),base["audit.json"]["time"]["range"],tables["comparison"])
     result = dict(synthetic=True,models=models,flow=main_flow,tree=scenarios.tree(story,obligations,dispatch),
                   support={k:scenarios.distribution(group) for k,group in story["support"].items()},
                   coverage={k:scenarios.coverage(coverage,c) for k,c in coverage["cases"].items()},

@@ -43,7 +43,21 @@ def build(docs,argv):
     listed = {r[products["key"]] for r in docs[products["table"]]
               if r[products["lists"][setting["products"]]["column"]]=="1"}
     frame,units,excluded = [],[],[]
-    design = {t["name"]:t["factors"] for t in model["design"]["terms"]}
+    spec = model["design"]
+    require(spec["intercept"] is False,"model.json.design.intercept","unsupported")
+    require(spec["correction"]=="cluster_g","model.json.design.correction","unsupported")
+    terms = unique(setting["terms"],"model.json.flags.terms")
+    unique([t["name"] for t in spec["terms"]],"model.json.design.terms")
+    available = {t["name"]:t["factors"] for t in spec["terms"]}
+    require(set(terms)<=available.keys(),"model.json.design.terms","missing selected term")
+    design = {k:available[k] for k in terms}
+    manifest = docs["manifest.json"]
+    target = manifest["target"]["term"]
+    require(target in design and docs["study.lineage.json"]["coefficient"]["term"]==target,
+            "manifest.json.target.term","not selected or lineage mismatch")
+    formula = setting["outcome"]+" ~ "+" + ".join(terms)+" | "+" + ".join(setting["fixed_effects"])
+    require(manifest["spec"]["model"]==formula,"manifest.json.spec.model","command formula")
+    require(setting["outcome"]=="y","model.json.base.outcome","unsupported response")
     for r in docs[candidates["table"]]:
         u = r[candidates["key"]]
         app,month = r[candidates["entity"]],r[candidates["time"]]
@@ -136,14 +150,50 @@ def parse_table(raw,path):
     return data[0],result,n
 
 
+def ambiguity(frame,candidates,target,design):
+    names = unique([t["name"] for t in candidates],"model.json.design.candidates")
+    if target not in names:
+        return []
+    matches = []
+    for c in candidates:
+        factors = c["factors"]
+        where = "model.json.design.candidates."+c["name"]
+        require(factors and all(type(f["power"]) is int and f["power"]>0 and
+                isinstance(f["column"],str) and f["column"] in frame[0] for f in factors),where,"factors")
+        if c["name"]==target:
+            equal(factors,design[target],where,"target factors")
+        if all(prod(number(row[f["column"]],where)**f["power"] for f in factors)==
+               number(row[target],where) for row in frame):
+            matches.append(c["name"])
+    return sorted(matches) if len(matches)>1 else []
+
+
 def derive(docs,raw,version,intervention,argv=None,outputs=None):
     m = docs["manifest.json"]
+    built = build(docs,argv or m["steps"][0]["pipeline"][0])
+    _,design,a,*_ = built
+    result,flow = _derive(docs,raw,version,intervention,built,outputs)
+    matches = ambiguity(a["frame.csv"],docs["model.json"]["design"]["candidates"],m["target"]["term"],design)
+    if matches:
+        result["ambiguous_in_sample"]=matches
+    return result,flow
+
+
+def _derive(docs,raw,version,intervention,built,outputs):
+    m = docs["manifest.json"]
     target = m["target"]["term"]
-    setting,design,a,flow,excluded,hits = build(docs,argv or m["steps"][0]["pipeline"][0])
+    setting,design,a,flow,excluded,hits = built
     frame = a["frame.csv"]
     equal(docs["keys.csv"],a["sample.csv"],"keys.csv","sample")
     def solve(data):
         return ols(data,design,setting["fixed_effects"],setting["inference"]["cluster"],setting["weights"])
+    for field in ("record","sample_swap"):
+        changes = intervention[field]
+        require(isinstance(changes,list) and all(type(pair) is list and len(pair)==2 and
+                all(type(i) is int and 0<=i<len(a["membership.csv"] if field=="record" else frame)
+                    for i in pair) for pair in changes),"operations.json."+field,"map index pairs")
+    if intervention["drop"]:
+        require(any(r["app"]==intervention["drop"] for r in frame),"operations.json.drop","unknown app")
     fit = solve(frame)
     info = dict(setting["inference"],groups=fit["df"]+1,df=fit["df"],level=.95,conditions=["synthetic G/(G-1)"])
     term = next((t for t in fit["terms"] if t["name"]==target),None)
@@ -228,10 +278,6 @@ def derive(docs,raw,version,intervention,argv=None,outputs=None):
         result.update(flow="no_step_evidence",correction=choices[0])
     if "complete-out.csv" in a:
         result["intermediate"] = len(a["complete-out.csv"])
-    if "z" in {f["column"] for f in design[target]}:
-        matches = [k for k in ("xw","xz") if all(r[k]==r[target] for r in frame)]
-        if len(matches)>1:
-            result["ambiguous_in_sample"]=matches
     if intervention["drop"]:
         smaller = [r for r in frame if r["app"]!=intervention["drop"]]
         after = solve(smaller)

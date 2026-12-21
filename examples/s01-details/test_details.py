@@ -102,7 +102,7 @@ class Details(unittest.TestCase):
             (["clock",2],"2025-07-01T14:00:00Z"),(["log",3,"settles"],1),
             (["log",2,"keep_derived"],False),(["captures",1,"text"],"另一版本"),
             (["interrupt"],1),(["erase",0],"raw"),(["replacements","visible"],"合成visible"),
-            (["later_missing"],[]),(["authorization","consumed"],[]),(["running"],[]),
+            (["later_missing"],[]),(["authorization","limit"],0),(["running"],[]),
             (["files",0,"via"],["may"]),(["files",1,"mixed"],False)]:
             inject("access.json",field,bad,"access.json."+field[0])
         inject("dispatch.json",["request","preview_attempts"],[2,1],"preview_attempts")

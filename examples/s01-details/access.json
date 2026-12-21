@@ -203,12 +203,41 @@
     "visible"
   ],
   "running": [
-    "base"
+    {
+      "id": "pending-run",
+      "kind": "job",
+      "input": "may"
+    },
+    {
+      "id": "share-lease",
+      "kind": "export",
+      "input": "may"
+    }
+  ],
+  "steps": [
+    {
+      "action": "request"
+    },
+    {
+      "action": "stop",
+      "id": "pending-run"
+    },
+    {
+      "action": "terminal",
+      "id": "pending-run",
+      "outcome": "access_revoked",
+      "quarantined": true
+    },
+    {
+      "action": "release",
+      "id": "share-lease"
+    },
+    {
+      "action": "delete"
+    }
   ],
   "authorization": {
     "limit": 1,
-    "consumed": [
-      "child"
-    ]
+    "source": "authorization-use.json"
   }
 }

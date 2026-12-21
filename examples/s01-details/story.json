@@ -11,19 +11,54 @@
       "id": "n1",
       "question": "合成需求",
       "kind": "proposal",
-      "parent": "n0"
+      "parent": "n0",
+      "request": {
+        "base": "base",
+        "changes": [
+          {
+            "lever": "dedupe",
+            "old": "exclude",
+            "new": "text"
+          }
+        ]
+      }
     },
     {
       "id": "n2",
       "question": "合成需求",
       "kind": "proposal",
-      "parent": "n0"
+      "parent": "n0",
+      "request": {
+        "base": "base",
+        "changes": [
+          {
+            "lever": "definition",
+            "old": "standard",
+            "new": "review"
+          }
+        ]
+      }
     },
     {
       "id": "n3",
       "question": "合成需求",
       "kind": "proposal",
-      "parent": null
+      "parent": null,
+      "request": {
+        "base": "base",
+        "changes": [
+          {
+            "lever": "dedupe",
+            "old": "exclude",
+            "new": "text"
+          },
+          {
+            "lever": "definition",
+            "old": "standard",
+            "new": "review"
+          }
+        ]
+      }
     },
     {
       "id": "n4",

@@ -87,11 +87,103 @@ class Acceptance(unittest.TestCase):
         go.extend(dict(Action="pass",Package=p) for p in {r["Package"] for r in go})
         (self.results/"go.json").write_text("".join(json.dumps(x)+"\n" for x in go))
         save(self.results/"vitest.json", dict(success=True,testResults=vit))
-        save(self.results/"playwright.json", dict(errors=[],stats=dict(unexpected=0),suites=[dict(specs=pw)]))
+        save(self.results/"playwright.json", dict(errors=[],stats=dict(unexpected=sum(
+            case["tests"][0]["results"][0]["status"]=="failed" for case in pw)),suites=[dict(specs=pw)]))
         save(self.results/"python.json", py)
 
     def mark(self):
         self.items[self.key].update(synthetic="pass", evidence=[x["id"] for x in self.tests])
+
+    def bad_evidence(self,fn):
+        self.mark()
+        self.streams(self.probes+self.tests)
+        row = self.items[self.key]
+        row["evidence"] = fn(row["evidence"])
+        self.assertIn("evidence",self.run_gate(self.key))
+
+    def test_object_evidence(self):
+        self.bad_evidence(lambda ids:dict.fromkeys(ids,False))
+
+    def test_nonstring_evidence(self):
+        self.bad_evidence(lambda ids:[{},*ids[1:]])
+
+    def test_duplicate_evidence(self):
+        self.bad_evidence(lambda ids:ids+ids[:1])
+
+    def test_playwright_failure(self):
+        self.mark()
+        pw = next(t for t in self.tests if t["kind"]=="playwright")
+        self.streams(self.probes+[dict(t,status="failed") if t==pw else t for t in self.tests])
+        err = self.run_gate(self.key)
+        for text in (pw["file"],pw["name"],"stats.unexpected"):
+            self.assertIn(text,err)
+
+    def collection(self,mode):
+        table = self.acc/"python.json"
+        rows = [dict(t,status="passed") for t in self.check.load(table)] if table.exists() else []
+        scope = self.scope
+        identity = next((t for t in scope[self.key]["tests"] if t["type"]=="fixture"),
+                        {"name":"test_pending_details"})
+        test = next((r for r in rows if r["name"]==identity["name"]),{})
+        if mode in ("remove","empty","absent"):
+            for key,plan in scope.items():
+                if key==self.key or mode=="empty":
+                    if mode=="absent":
+                        identity["name"]="test_not_found"
+                    else:
+                        plan["tests"]=[t for t in plan["tests"] if t["type"]!="fixture"]
+            save(self.acc/"scope.json",scope)
+            import hashlib
+            path = self.acc/"check.py"
+            path.write_text(path.read_text().replace(self.check.PIN,hashlib.sha256((self.acc/"scope.json").read_bytes()).hexdigest()))
+        elif mode=="delete":
+            rows = [r for r in rows if r!=test]
+        elif mode=="rename":
+            test["name"]="test_renamed"
+        elif mode=="extra":
+            rows.append(dict(test,name="test_extra"))
+        elif mode=="duplicate":
+            rows.append(test)
+        elif mode!="ok":
+            test["status"]=mode
+        file = self.results/"python.json"
+        save(file,rows)
+        p = subprocess.run([sys.executable,"-I",self.acc/"check.py","--python",file],text=True,capture_output=True)
+        self.assertEqual(p.returncode,int(mode!="ok"),p.stderr)
+        if mode!="ok":
+            self.assertIn("test_extra" if mode=="extra" else self.key,p.stderr)
+            if mode not in ("empty","remove","extra"):
+                self.assertIn(identity["name"],p.stderr)
+
+    def test_deleted(self):
+        self.collection("delete")
+
+    def test_renamed(self):
+        self.collection("rename")
+
+    def test_skipped(self):
+        self.collection("skipped")
+
+    def test_duplicate(self):
+        self.collection("duplicate")
+
+    def test_extra(self):
+        self.collection("extra")
+
+    def test_failed(self):
+        self.collection("failed")
+
+    def test_no_fixture(self):
+        self.collection("remove")
+
+    def test_empty_fixtures(self):
+        self.collection("empty")
+
+    def test_unknown_fixture(self):
+        self.collection("absent")
+
+    def test_complete(self):
+        self.collection("ok")
 
     def test_results(self):
         self.mark()

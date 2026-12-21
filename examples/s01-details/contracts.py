@@ -27,7 +27,10 @@ def canonical(obj):
 
 
 def unique(values,where):
-    require(values and len(values)==len(set(values)) and "" not in values,where,"unique nonempty keys")
+    require(type(values) is list and values,where,"nonempty list")
+    for i,v in enumerate(values):
+        require(type(v) is str and v,where+"."+str(i),"nonempty string")
+    require(len(values)==len(set(values)),where,"unique nonempty keys")
     return values
 
 

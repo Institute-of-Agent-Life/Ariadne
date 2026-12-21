@@ -1,5 +1,6 @@
 """Synthetic semantic census. Mutate sources in memory, plus thirty CLI replays."""
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 import csv
 import io
 import json
@@ -21,6 +22,79 @@ from contracts import Invalid,canonical,digest,equal,parse
 from test_acceptance import pending
 
 ALLOW = {}
+
+# Only these exact mutations can leave the derived result unchanged. A change
+# in either direction requires review. No regular expressions or path globs.
+UNUSED = {}
+
+
+def unchanged(file,reason,paths):
+    for path in paths.split():
+        key = file+".json."+path
+        if key in UNUSED:
+            raise ValueError(key)
+        UNUSED[key]=reason
+
+
+unchanged("operations","先以錯誤、不可重現或吸收終止，未執行變化分解。",
+          "inflated.variation inflated_legacy.variation mismatch.variation absorbed.variation "
+          "broken_map.variation swapped.variation weighted.variation script_failed.variation")
+unchanged("operations","樣本名改後仍與宣告不同。","mismatch.sample")
+unchanged("operations","映射、權重或腳本狀態優先於樣本比較。",
+          "broken_map.sample swapped.sample weighted.sample script_failed.sample")
+unchanged("operations","被吸收項沒有標準誤可放大。","absorbed.scale")
+unchanged("operations","替換目的仍屬另一單位，錯鍵仍為 r1。","broken_map.record.0.1")
+unchanged("dispatch","增加用量後仍超額。","request.amount")
+unchanged("dispatch","改成異步驟後仍引用舊預覽。","notices.2.same_step")
+unchanged("story","這些識別沒有下游引用，改名不改群組、循環或合併路徑。",
+          "nodes.9.id nodes.10.id nodes.19.id nodes.29.id nodes.39.id")
+unchanged("story","合併節點由雙親邊取代單親邊。","nodes.3.parent")
+unchanged("story","新增跨組單親邊不在合併節點的祖先路徑上，也未形成環。",
+          "nodes.10.parent nodes.20.parent nodes.30.parent")
+unchanged("story","否決理由改字後仍非空。","rejections.n2")
+unchanged("story","輪次識別由來源檔解析，摘要只核對義務種類。",
+          "rounds.0.id rounds.1.id rounds.2.id")
+unchanged("story","未展開時裁決欄不生效。","rounds.0.ruling")
+unchanged("story","已展開的輪次由裁決狀態決定待決。","rounds.1.protected rounds.2.protected")
+unchanged("story","已有裁決的輪次不產生待決。","rounds.2.ruling rounds")
+unchanged("story","未能合併的通知只計入來源不明總數。","notifications.1 notifications.2 notifications.3")
+unchanged("story","較小的游標加一後仍未超過同來源最大值。",
+          "progress.0.datasets/d2/events.jsonl progress.1.datasets/d1/events.jsonl")
+unchanged("story","少一次心跳後仍無實質進展。","signals")
+unchanged("tables","時期仍矛盾，其他條件無法提升狀態。",
+          "columns.different_period.spec columns.different_period.sample_period.0 "
+          "columns.different_period.sample_period.1 columns.different_period.sample_period "
+          "columns.different_period.script columns.different_period.source columns.different_period.confirmed")
+unchanged("tables","仍有腳本缺口、樣本數不符或人工轉錄，僅確認無法復現。",
+          "columns.no_script.confirmed columns.wrong_n.confirmed columns.image.confirmed")
+unchanged("access","到期時只列受影響路徑，續期後該來源不在刪除集合。",
+          "log.0.keep_original log.0.keep_derived")
+unchanged("access","說明文字不改變授權主體或效力。","log.0.basis log.1.reason log.2.reason log.4.basis")
+unchanged("access","這一筆已由 restore 結清。","log.1.keep_original log.1.keep_derived log.1.keep_citation")
+unchanged("access","改為結清另一筆同批次同政策的撤權，仍餘一筆。","log.3.settles")
+unchanged("access","續期權限在觀測截止時仍有效。","log.4.keep_original log.4.keep_derived log.4.keep_citation log.4.expires_at")
+unchanged("access","未刪路徑改字後仍無新增的同內容檔案。",
+          "files.1.content files.7.content files.8.content files.9.content files.10.content")
+unchanged("access","只有單一來源，無混合來源的分類。",
+          "files.2.mixed files.3.mixed files.4.mixed files.5.mixed files.6.mixed "
+          "files.7.mixed files.8.mixed files.10.mixed files.11.mixed")
+unchanged("access","替換內容仍異於原件。","replacements.visible")
+for case,indices in {"middle":"123","all":"123","ends":"1","zero":"123","missing":"12",
+                     "conflict":"1234","constrained":"12","period":"123","neutral":"123"}.items():
+    for i in indices:
+        unchanged("coverage","非基準觀測改名後仍唯一，配對依據是槓桿值。",
+                  f"cases.{case}.observations.{i}.run")
+for case,indices in {"middle":"023","all":"0123","ends":"01","zero":"023","missing":"012",
+                     "conflict":"034","constrained":"012","period":"023"}.items():
+    for i in indices:
+        unchanged("coverage","正值加一不跨零，且未提高所有並列最小值。",
+                  f"cases.{case}.observations.{i}.estimate")
+unchanged("coverage","改值後同一設定仍有兩個不同結果。",
+          "cases.conflict.observations.1.estimate cases.conflict.observations.2.estimate")
+unchanged("coverage","該觀測的時期仍然不符，未納入統計。",
+          "cases.period.observations.1.estimate cases.period.observations.1.se "
+          "cases.period.observations.1.period cases.period.observations.1.period.0 cases.period.observations.1.period.1")
+
 
 
 def mutations(obj,path=()):
@@ -70,12 +144,28 @@ def changes(name,raw):
         obj = dict(rows=[parse(row,name) for row in raw.splitlines()]) if lines else parse(raw,name)
         for path in variants(obj):
             integrity = path[-1] in ("sha256","digest","coverage_sha256","captures_sha256","binding_sha256") or "file_sha256" in path
+            if isinstance(path[-1],str) and path[-1].endswith("_sha256"):
+                integrity = True
             value = obj
+            if name=="coverage.json" and path[:1]==("cases",) and path[2:4]==("observations",0) and path[4]!="base":
+                groups = obj["cases"].copy()
+                group = groups[path[1]]
+                first = group["observations"][0]
+                base = dict(run=first["run"],sha256=canonical({k:v for k,v in first.items() if k!="base"}))
+                rows = [dict(row,base=base) for row in group["observations"]]
+                groups[path[1]] = dict(group,base=base,observations=rows)
+                value = dict(obj,cases=groups)
             if name.endswith("/manifest.json") and path[0] in ("spec","extract","target","tolerance"):
                 sha = canonical({k:obj[k] for k in ("spec","extract","target","tolerance")})
                 value = dict(obj,confirmation=dict(obj["confirmation"],digest=sha))
-            body = b"".join(json.dumps(v,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()+b"\n"
-                            for v in value["rows"]) if lines else encode(value)
+            if lines:
+                body = b"".join(json.dumps(v,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()+b"\n"
+                                for v in value["rows"])
+            elif name=="coverage.json" or name.startswith("models/"):
+                # These mutations are semantic. Rebind any manifest hashes in refresh.
+                body = json.dumps(value,ensure_ascii=False).encode()
+            else:
+                body = encode(value)
             yield ".".join(map(str,path)),body,integrity
     elif name.endswith(".csv") and not name.endswith("/old.csv"):
         rows = list(csv.reader(io.StringIO(raw.decode())))
@@ -104,8 +194,8 @@ def changes(name,raw):
 
 def refresh(sources,name,raw):
     dirty = {name:raw}
-    if name.startswith("models/"):
-        folder,file = name.rsplit("/",1)
+    if name.startswith(("models/","legacy/")):
+        folder,file = name.split("/",1) if name.startswith("legacy/") else name.rsplit("/",1)
         manifest = folder+"/manifest.json"
         m = json.loads(sources[manifest])
         for entry in m["files"]:
@@ -150,57 +240,76 @@ class Census(unittest.TestCase):
             indices = [i for i,case in enumerate(cases) if not case[-1]]
             samples = {indices[i*len(indices)//30] for i in range(30)}
             self.assertEqual(len(samples),30)
-            totals = defaultdict(lambda:[0]*6)
-            errors,used,bindings = [],set(),0
-            for i,(name,key,raw,integrity) in enumerate(cases):
-                dirty = refresh(clean,name,raw)
-                data = dict(clean,**dirty)
-                label = name+"."+key
-                self.assertNotEqual(clean[name],raw,label)
-                reason = ""
-                counts = totals[name]
-                try:
-                    if name.startswith("models/"):
-                        case = name.split("/")[1]
-                        prefix = "models/"+case+"/"
-                        entries = tuple(sorted((k[len(prefix):],v) for k,v in data.items() if k.startswith(prefix)))
-                        result,flow = check.fit_result(case,entries,json.dumps(check.premises.intervention(case),sort_keys=True))
-                        changed = result!=baseline["models"][case] or (case=="base" and flow!=baseline["flow"])
-                    else:
-                        changed = check.compute(data,skipped)!=baseline
-                except Invalid as exc:
-                    reason = str(exc)
-                    if not integrity and ("sha256" in reason or ".confirmation.digest" in reason or ":" not in reason):
-                        errors.append(label+" outer "+reason)
-                except Exception as exc:
-                    counts[0]+=1
-                    counts[5]+=1
-                    errors.append(label+" "+repr(exc))
-                    continue
-                if integrity:
-                    self.assertTrue(reason,label)
-                    bindings+=1
-                    continue
-                counts[0]+=1
-                if reason:
-                    counts[1]+=1
-                elif changed:
-                    counts[2]+=1
-                    reason="expected.json"
-                elif label in ALLOW:
-                    used.add(label)
-                    counts[3]+=1
-                else:
-                    counts[4]+=1
-                    errors.append(label+" survived")
-                if i in samples:
+            # Each worker has an isolated copy. Restore all references before the
+            # next mutation and launch a fresh interpreter for every replay.
+            def replay(slot):
+                folder = shutil.copytree(root,Path(tmp)/str(slot),symlinks=True)
+                results = {}
+                for i in sorted(samples)[slot::3]:
+                    name,_,raw,_ = cases[i]
+                    dirty = refresh(clean,name,raw)
                     for file,body in dirty.items():
-                        (root/file).write_bytes(body)
-                    proc = subprocess.run([sys.executable,"-I",root/"check.py"],capture_output=True,text=True)
-                    self.assertEqual(proc.returncode,int(bool(reason)),label+proc.stderr)
-                    self.assertIn(reason,proc.stderr,label)
+                        (folder/file).write_bytes(body)
+                    results[i] = subprocess.run([sys.executable,"-I",folder/"check.py"],
+                                                capture_output=True,text=True)
                     for file in dirty:
-                        (root/file).write_bytes(clean[file])
+                        (folder/file).write_bytes(clean[file])
+                return results
+
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                replays = [pool.submit(replay,i) for i in range(3)]
+                reasons = {}
+                totals = defaultdict(lambda:[0]*6)
+                errors,used,bindings = [],set(),0
+                for i,(name,key,raw,integrity) in enumerate(cases):
+                    dirty = refresh(clean,name,raw)
+                    data = dict(clean,**dirty)
+                    label = name+"."+key
+                    self.assertNotEqual(clean[name],raw,label)
+                    reason = ""
+                    counts = totals[name]
+                    try:
+                        if name.startswith("models/"):
+                            case = name.split("/")[1]
+                            prefix = "models/"+case+"/"
+                            entries = tuple(sorted((k[len(prefix):],v) for k,v in data.items() if k.startswith(prefix)))
+                            result,flow = check.fit_result(case,entries,json.dumps(check.premises.intervention(case),sort_keys=True))
+                            changed = result!=baseline["models"][case] or (case=="base" and flow!=baseline["flow"])
+                        else:
+                            changed = check.compute(data,skipped)!=baseline
+                    except Invalid as exc:
+                        reason = str(exc)
+                        if not integrity and ("sha256" in reason or ".confirmation.digest" in reason or ":" not in reason):
+                            errors.append(label+" outer "+reason)
+                    except Exception as exc:
+                        counts[0]+=1
+                        counts[5]+=1
+                        errors.append(label+" "+repr(exc))
+                        continue
+                    if integrity:
+                        self.assertTrue(reason,label)
+                        bindings+=1
+                        continue
+                    counts[0]+=1
+                    if reason:
+                        counts[1]+=1
+                    elif changed:
+                        counts[2]+=1
+                        reason="expected.json"
+                    elif label in ALLOW:
+                        used.add(label)
+                        counts[3]+=1
+                    else:
+                        counts[4]+=1
+                        errors.append(label+" survived")
+                    if i in samples:
+                        reasons[i] = (label,reason)
+                for future in replays:
+                    for i,proc in future.result().items():
+                        label,reason = reasons.pop(i)
+                        self.assertEqual(proc.returncode,int(bool(reason)),label+proc.stderr)
+                        self.assertIn(reason,proc.stderr,label)
+                self.assertFalse(reasons)
             print("檔案 總數 語義拒絕 結論改變 允許 存活 未具名例外")
             for name,counts in sorted(totals.items()):
                 print(name,*counts)
@@ -208,6 +317,91 @@ class Census(unittest.TestCase):
             self.assertEqual(set(ALLOW),used)
             self.assertFalse(errors,"\n".join(errors[:50]))
             self.assertLess(time.monotonic()-start,60)
+
+    def test_without_premises(self):
+        """Run every script field through the derivation, bypassing the fixed examples."""
+        import scenarios
+        import model_check
+        import inventory
+        from test_revision import model
+        raw,skipped = check.documents(ROOT)
+        scripts = {n:parse(raw[n],n) for n in raw if "/" not in n and n.endswith(".json")}
+        src = {k[8:]:v for k,v in raw.items() if k.startswith("sources/")}
+        obligations = scenarios.source_items(src)
+        pending_record = parse(src["pending.json"],"pending.json")
+        files = {k[8:]:v for k,v in raw.items() if k.startswith("project/") and not k.startswith("project/secrets/")}
+        args = {key:model(key)[:3] for key in scripts["operations.json"]}
+        base = args["base"][0]
+        fit = dict(model_check.derive(*args["base"],scripts["operations.json"]["base"])[0],n=len(base["keys.csv"]))
+
+        def derive(name,case):
+            doc = scripts[name]
+            if name=="story.json" or name=="dispatch.json":
+                story = scripts["story.json"]
+                tree = scenarios.tree(story,obligations,dict(scripts["dispatch.json"],pending=pending_record))
+                return tree,{k:scenarios.distribution(v) for k,v in story["support"].items()}
+            if name=="access.json":
+                source = doc["authorization"]["source"]
+                if source not in src:
+                    raise Invalid("access.json.authorization.source: reference")
+                return scenarios.access(dict(doc,usage=parse(src[source],source)))
+            if name=="tables.json":
+                inventory.verify_scripts(doc["scripts"],{k[7:]:v for k,v in raw.items()
+                                                        if k.startswith("legacy/") and k.endswith(".R")})
+                return (inventory.inventory(files,skipped,doc),
+                        inventory.old_table(files,doc["columns"],base["manifest.json"],raw["models/base/old.csv"],
+                        fit,base["audit.json"]["time"]["range"],doc["comparison"]))
+            if name=="coverage.json":
+                return {k:scenarios.coverage(doc,v) for k,v in doc["cases"].items() if case is None or k==case}
+            if name=="operations.json":
+                return model_check.derive(*args[case],doc[case])
+            self.fail("uncovered "+name)
+        totals = defaultdict(lambda:[0]*6)
+        missed,allowed = [],set()
+        for name,doc in scripts.items():
+            counts = totals[name]
+            baseline = {key:derive(name,key) for key in (doc if name=="operations.json" else
+                        [None,*doc["cases"]] if name=="coverage.json" else [None])}
+            for path in variants(doc):
+                case = path[0] if name=="operations.json" else path[1] if path[0]=="cases" else None
+                label = name+"."+".".join(map(str,path))
+                counts[0]+=1
+                try:
+                    if case and name=="coverage.json" and path[2:4]==("observations",0) and path[4]!="base":
+                        group = doc["cases"][case]
+                        refs = [group["base"]]+[r["base"] for r in group["observations"]]
+                        saved = [ref["sha256"] for ref in refs]
+                        try:
+                            for ref in refs:
+                                ref["sha256"]=canonical({k:v for k,v in group["observations"][0].items() if k!="base"})
+                            result = derive(name,case)
+                        finally:
+                            for ref,value in zip(refs,saved):
+                                ref["sha256"]=value
+                    else:
+                        result = derive(name,case)
+                except Invalid as exc:
+                    self.assertIn(":",str(exc))
+                    counts[1]+=1
+                except Exception as exc:
+                    counts[5]+=1
+                    print("ERROR",label,repr(exc))
+                else:
+                    if result!=baseline[case]:
+                        counts[2]+=1
+                    elif label in UNUSED:
+                        counts[3]+=1
+                        allowed.add(label)
+                        print(label,UNUSED[label])
+                    else:
+                        missed.append(label)
+                        print("UNUSED",label)
+                        counts[4]+=1
+        for name,counts in totals.items():
+            print(name,*counts)
+        print("無前提合計",*map(sum,zip(*totals.values())))
+        self.assertEqual(allowed,set(UNUSED))
+        self.assertFalse(missed or any(r[5] for r in totals.values()))
 
     def test_ledgers(self):
         with tempfile.TemporaryDirectory() as tmp:

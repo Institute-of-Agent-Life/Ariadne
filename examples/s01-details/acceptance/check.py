@@ -9,7 +9,10 @@ import unicodedata
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[2]
-PIN = "856342a3cc69e69edd27e73aa60e7de5824a889ea3d133132b8c1dde04a14029"
+PIN = "b9abeebc881ee19112d381d05cb621d745e49827e0de46cd2eea3e11beadd948"
+PYTHON_PIN = "52106bfb3234ae65cf6af6ea08775b16d281f716b714ba54ecf3deccd0612859"
+FIXTURES = set("R01.09 R01.10 R01.11 R01.19 R04.05 R09.01/csv-tex R18.06 R09.03 R09.04 R09.05 R09.07 R09.13 R10.08 R18.08/local".split())
+EXCEPTIONS = {"R01.12":"檢索沒有合成推導，僅核心與端到端驗證"}
 REQUIRED = set("R01.09 R01.10 R01.11 R01.12 R01.19 R04.05 R09.01/csv-tex R09.03 R09.04 R09.05 R09.07 R09.13 R10.08 R18.06 R18.08/local R09.01/dta R18.08/exported".split())
 MODULE = "github.com/Institute-of-Agent-Life/Ariadne/"
 PROBES = {
@@ -42,22 +45,70 @@ def identity(t):
     return k, t["package" if k == "go" else "file"], t.get("class", ""), t["name"]
 
 
+def mandatory():
+    path = ROOT/"python.json"
+    need(sha256(path.read_bytes()).hexdigest()==PYTHON_PIN,"python.json sha256")
+    table = load(path)
+    names = set()
+    for t in table:
+        key = identity(dict(t,kind="python"))
+        need(all(isinstance(v,str) and v for v in key) and key not in names,"python.json identity "+str(key))
+        names.add(key)
+    need(names,"empty python.json")
+    return names
+
+
+def check_python(path):
+    scope = load(ROOT/"scope.json")
+    validate_scope(scope)
+    need(sha256((ROOT/"scope.json").read_bytes()).hexdigest()==PIN,"scope sha256")
+    names = mandatory()
+    owners = defaultdict(list)
+    for item,plan in scope.items():
+        for t in plan["tests"]:
+            if t["type"]=="fixture":
+                owners[identity(t)].append(item)
+    results = defaultdict(list)
+    report = load(path) if path.exists() else []
+    need(type(report) is list,"python.json result list")
+    for i,t in enumerate(report):
+        need(all(isinstance(t.get(k),str) for k in ("file","class","name")),f"python.json.{i} identity")
+        if t["file"].startswith("examples/s01-details/"):
+            results[identity(dict(t,kind="python"))].append(t.get("status"))
+    errors = []
+    for key in sorted(names | results.keys()):
+        if key not in names or results[key]!=["passed"]:
+            errors.append(" ".join(owners[key]+list(key))+": "+str(results[key] or "missing"))
+    need(not errors,"python.json "+str(errors))
+    print("PASS synthetic S01 Python",len(names),"fixtures",len(FIXTURES))
+
+
 def validate_scope(scope):
     need(scope.keys() == REQUIRED, "scope "+str(scope.keys() ^ REQUIRED))
+    need({k for k,v in scope.items() if v["scope"]=="in_round"}==FIXTURES|EXCEPTIONS.keys(),"scope fixture coverage")
+    names = mandatory()
     shared = defaultdict(dict)
     for key, row in scope.items():
+        need(isinstance(row.get("tests"),list),key+" tests list")
         need(row["scope"] in ("deferred","real_pending","in_round"),key+" scope")
         if row["scope"] == "deferred":
             need(row["tests"] == [] and row["required_kinds"] == [],key+" deferred")
             continue
         need(row["required_kinds"] == ["core","e2e"],key+" minimum")
         for t in row["tests"]:
-            need(t.get("kind") in PROBES,key+" runner")
+            need(isinstance(t,dict) and isinstance(t.get("kind"),str) and t["kind"] in PROBES,key+" runner")
+            for field in ("name","type","id","assertion","package" if t["kind"]=="go" else "file"):
+                need(isinstance(t.get(field),str) and t[field].strip(),key+" "+field+" string")
+            need(isinstance(t.get("class",""),str),key+" class string")
             need(t.get("package" if t["kind"]=="go" else "file"),key+" location")
             need(t.get("assertion","").strip(),key+" assertion")
             seen = shared[identity(t)]
             need(t["assertion"] not in seen.values(),key+" "+str(list(seen))+" shared assertion")
             seen[key] = t["assertion"]
+        fixtures = [t for t in row["tests"] if t["type"]=="fixture"]
+        need(bool(fixtures)==(key in FIXTURES),key+" fixture required")
+        for test in fixtures:
+            need(identity(test) in names,key+" fixture "+str(identity(test)))
         for field in (identity, lambda t:t["id"]):
             need(len({field(t) for t in row["tests"]})==len(row["tests"]), key+" duplicate")
         kinds = {t["type"] for t in row["tests"]}
@@ -145,8 +196,6 @@ def stream(folder, kind):
         for counter in ("numFailedTests","numFailedTestSuites"):
             need(report.get(counter,0)==0, "vitest "+counter)
     elif kind=="playwright":
-        need(not report.get("errors"), "playwright errors "+str(report.get("errors")))
-        need(report.get("stats",{}).get("unexpected",0)==0, "playwright stats.unexpected")
         yield from playwright(report["suites"])
     else:
         for t in report:
@@ -165,13 +214,21 @@ def verify_results(folder, tests, index):
         except (ValueError, KeyError, TypeError, OSError, AttributeError) as exc:
             raise ValueError(kind+".json "+str(exc)) from exc
     required = {identity(t) for t in tests}
+    errors = []
     for key in sorted(required | results.keys()):
         statuses = results[key]
         location = key[0]+".json "+" ".join(key)
         if key in required:
-            need(statuses==["passed"], location+": "+str(statuses or "missing"))
+            if statuses!=["passed"]:
+                errors.append(location+": "+str(statuses or "missing"))
         elif key[0]=="python":
             need(len(statuses)==1, location+" duplicate")
+    report = load(folder/"playwright.json")
+    if report.get("errors"):
+        errors.append("playwright errors "+str(report["errors"]))
+    if report.get("stats",{}).get("unexpected")!=0:
+        errors.append("playwright stats.unexpected")
+    need(not errors," | ".join(errors))
 
 
 def check(results=None, final=False):
@@ -193,6 +250,9 @@ def check(results=None, final=False):
     tests = list(PROBES.values())
     for key, plan in scope.items():
         row = items[key]
+        evidence = row.get("evidence")
+        need(type(evidence) is list and all(type(v) is str and v for v in evidence)
+             and len(evidence)==len(set(evidence)),key+" evidence unique string list")
         s = plan["scope"]
         need(s == row["scope"], key+" scope")
         status = row["synthetic"]
@@ -230,10 +290,14 @@ def check(results=None, final=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    parser.add_argument("--python", type=Path)
     parser.add_argument("--results", type=Path)
     parser.add_argument("--final", action="store_true")
     args = parser.parse_args()
     try:
-        check(args.results, args.final)
+        if args.python:
+            check_python(args.python)
+        else:
+            check(args.results, args.final)
     except (ValueError, TypeError, KeyError, OSError, AttributeError, IndexError) as error:
         sys.exit(f"FAIL {error}")

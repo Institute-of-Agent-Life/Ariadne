@@ -61,7 +61,7 @@ def branch_flow(cli,tmp,base):
         return json.loads(p.stdout)
     def helper(stem,proposal):
         binary = tmp/stem/"ariadne"
-        subprocess.run(["go","build","-o",binary,HERE/(stem+".go")],check=True)
+        subprocess.run(["go","build","-o",binary,HERE.relative_to(Path.cwd())/(stem+".go")],check=True)
         return json.loads(subprocess.check_output([binary,proposal],env=dict(os.environ,TMPDIR=str(tmp))))
     def propose(scope,changes,parents=None):
         source = tmp/(scope+".json")
@@ -100,6 +100,11 @@ def branch_flow(cli,tmp,base):
          "branch run "+str(result))
     retry = execute("run","-proposal",cell,"-authorization",auth["id"],"-request-id","s01-run","-by","synthetic-fixture")
     need(retry==result,"branch request replay")
+    denied = subprocess.run([cli,"branch","run","-runs",runs,"-workspace",work,
+        "-proposal",cell,"-authorization",auth["id"],"-request-id","s01-second","-by","synthetic-fixture"],
+        capture_output=True,text=True)
+    need(denied.returncode==2 and "额度已用尽" in denied.stderr,"authorization reuse "+str(denied))
+    print("branch run replay 0 equal, new request",denied.returncode,denied.stderr.strip())
     jobs = [read(p) for p in work.glob("jobs/*/job.json")]
     need(not any(j.get("proposal") in (left,right) and j["kind"]=="run" for j in jobs),"unrun parents")
     need(not any(p["proposal"] in (left,right) for p in auth["items"]),"ungranted parents")
@@ -229,6 +234,15 @@ def obligations(work,ids,left,right,first,latest,recipe,expected):
     cost = obligation("budget_confirm",obj,budget["origin_step"],(work/"jobs"/ids[1]/"job.json").read_bytes())
     others = [dict(auth,origin_step=beat["origin_step"]),dict(auth,binding_sha256=sha(first))]
     need(len(pending([auth,*others],[]))==3,"preview and origin identities")
+    steps = {j["origin_step"]:j["step_key"] for j in (tool,budget,beat)}
+    need(len(steps)==3 and len(set(steps.values()))==3,"pending.json origin_step")
+    names = aliases(work,work.parent/"runs"/read(work/"proposals"/left/"proposal.json")["base"]["run"],
+                    read(HERE/"story.json"))
+    keys = {canonical(proposal):names[left],canonical(obj):budget["step_key"]}
+    hashes = {sha(source):names[left]+"/pending",sha(first):names[left]+"/preview/"+str(read(first)["version"]),
+              sha(latest):names[left]+"/preview/"+str(read(latest)["version"]),
+              cost["binding_sha256"]:budget["step_key"]+"/job"}
+    need(len(hashes)==4,"pending.json bindings")
     notices = []
     for n,note in enumerate(recipe["notices"]):
         what = None
@@ -252,6 +266,14 @@ def obligations(work,ids,left,right,first,latest,recipe,expected):
     need(sorted(r["identity"]["obligation"] for r in result.values() if "identity" in r)==
          sorted(k for k in expected["pending"] if k in ("tool_grant","run_authorization","budget_confirm")),
          "tree.pending from P03 P04")
+    labels = read(HERE/"story.json")["notifications"]
+    notice_names = {note["id"]:labels[i] for i,note in enumerate(notices)}
+    for identity in (auth,grant,cost):
+        fixed = dict(identity,object=keys[canonical(identity["object"])],
+                     origin_step=steps[identity["origin_step"]],binding_sha256=hashes[identity["binding_sha256"]])
+        detail = expected["details"][identity["obligation"]]
+        need(detail["identity"]==fixed and detail["also_from"]==[notice_names[i] for i in
+             result[canonical(identity)]["also_from"]],"tree.details "+str(fixed))
     for key in grant:
         bad = dict(grant)
         bad[key] = {"object":obj,"obligation":"researcher_input","origin_step":beat["origin_step"],
@@ -259,8 +281,165 @@ def obligations(work,ids,left,right,first,latest,recipe,expected):
         need(len(pending([grant],[dict(notices[0],refers_to=bad)]))==2,"refers_to."+key)
 
 
+
+
+def aliases(work,base,story):
+    from contracts import canonical
+    proposals = [read(p) for p in work.glob("proposals/*/proposal.json")]
+    requests = {canonical(n["request"]):n["id"] for n in story["nodes"] if n["kind"]=="proposal"}
+    result = {}
+    for proposal in proposals:
+        need(proposal["base"]["run"]==base.name and proposal["base"]["run_sha256"]==sha(base/"run.json"),
+             "story.json.nodes.request.base")
+        key = canonical(dict(base=read(base/"manifest.json")["steps"][0]["pipeline"][0][3],
+                             changes=proposal["changes"]))
+        need(key in requests and requests[key] not in result.values(),"story.json.nodes.request alias")
+        result[proposal["id"]]=requests[key]
+    need(len(proposals)==len(result)==len(requests),"story.json.nodes.request not bijective")
+    return result
+
+
+def usage(work,run,base,names):
+    """Verify exact bytes first. Replace volatile IDs and hashes only after all joins."""
+    from contracts import canonical
+    d = read(run/"run.json")["derivation"]
+    authdir = work/"authorizations"/d["authorization"]
+    auth = read(authdir/"authorization.json")
+    bound = auth["items"][d["item"]]
+    usefile, = authdir.glob("uses/*/*.json")
+    use = read(usefile)
+    req = read(work/"requests"/(d["request_id"]+".json"))
+    receiptfile = work/"jobs"/req["origin_step"]/"receipt.json"
+    receipt = read(receiptfile)
+    need(usefile.parent.name==str(d["item"]) and usefile.stem==d["request_id"] and
+         req["kind"]=="run" and req["origin_step"]==receipt["job_id"],"authorization-use.json request_id")
+    need(auth["id"]==d["authorization"] and bound["proposal"]==d["proposal"] and
+         bound["content_sha256"]==d["content_sha256"] and bound["base_run_sha256"]==sha(base/"run.json")
+         and bound["preview_sha256"]==d["preview"]["sha256"] and bound["version"]==d["preview"]["version"],
+         "authorization-use.json authorization")
+    need(d["base_run"]==base.name and d["base_run_sha256"]==sha(base/"run.json") and
+         read(base/"run.json")["status"]=="succeeded","authorization-use.json base")
+    need(receipt["run"]==run.name and receipt["run_sha256"]==sha(run/"run.json") and
+         use["result"]==dict(run=run.name,run_sha256=sha(run/"run.json"),status=receipt["outcome"]) and
+         receipt["outcome"]==read(run/"run.json")["status"]=="succeeded","authorization-use.json receipt")
+    key = names[d["proposal"]]
+    substitutions = {auth["id"]:"authorization/"+key,d["proposal"]:key,d["content_sha256"]:key+"/content",
+                     base.name:"base",sha(base/"run.json"):"base/run.json",run.name:"child",
+                     sha(run/"run.json"):"child/run.json",d["preview"]["sha256"]:key+"/preview/"+str(bound["version"])}
+    def project(row):
+        out = {}
+        for k in ("request_id","authorization","item","proposal","content_sha256","base_run","base_run_sha256","preview"):
+            need(row[k]==d[k],"authorization-use.json "+k)
+            if k=="preview":
+                out[k]=dict(version=row[k]["version"],sha256=substitutions[row[k]["sha256"]])
+            else:
+                out[k]=substitutions.get(row[k],row[k])
+        return out
+    def result(r):
+        return dict(run=substitutions[r["run"]],run_sha256=substitutions[r["run_sha256"]],status=r.get("status",r.get("outcome")))
+    normalized = dict(result(receipt),request_id=req["request_id"])
+    return dict(synthetic=True,limit=auth["limit"],request=project(req),
+                use=dict(project(use),result=result(use["result"])),
+                receipt=normalized,receipt_sha256=canonical(normalized),
+                base=dict(run=substitutions[base.name],run_sha256=substitutions[sha(base/"run.json")],
+                          status=read(base/"run.json")["status"]))
+
+
+def pending_record(work,names):
+    pendingfile, = (work/"pending").glob("*.json")
+    entry = read(pendingfile)
+    task = read(work/"jobs"/entry["tool_call"]/"job.json")
+    proposal = task["proposal"]
+    need(entry["origin_step"]==task["origin_step"] and task["job_id"]==entry["tool_call"]
+         and task["args"]["proposal"]==proposal and task["content_sha256"]==
+         read(work/"proposals"/proposal/"proposal.json")["content_sha256"],"pending.json proposal")
+    previews = [read(p) for p in (work/"proposals"/proposal/"previews").glob("*/preview.json")]
+    reqs = {}
+    for pid,alias in names.items():
+        actual = read(work/"proposals"/pid/"proposal.json")
+        source = work.parent/"runs"/actual["base"]["run"]
+        case = read(source/"manifest.json")["steps"][0]["pipeline"][0][3]
+        reqs[alias]=dict(base=case,changes=actual["changes"])
+    rules = read(source/"evidence/files/levers.json")["levers"]
+    argv = read(source/"manifest.json")["steps"][0]["pipeline"][0]
+    bases = {case:{r["id"]:dict(old=argv[r["position"]] if "position" in r else r["default"],
+                                values=sorted(r["values"])) for r in rules}}
+    return dict(synthetic=True,requests=reqs,bases=bases,proposal=names[proposal],origin_step=task["step_key"],
+                required=entry["required"],previews=sorted(p["version"] for p in previews))
+
+
+def historical(cli,root,runs):
+    from inventory import verify_scripts
+    source = root/"legacy"
+    p = subprocess.run([cli,"baseline","run","-manifest",source/"manifest.json","-runs",runs],
+                       capture_output=True,text=True,check=True)
+    _,rid,_,digest = p.stdout.splitlines()[-1].split()
+    run = runs/rid
+    receipt = read(run/"run.json")
+    need(sha(run/"run.json")==digest and receipt["status"]=="succeeded" and
+         receipt["manifest_sha256"]==sha(source/"manifest.json")==sha(run/"manifest.json"),"legacy run")
+    ledger = read(run/"manifest.json")
+    scripts = {}
+    for f in ledger["files"]:
+        path = run/"evidence/files"/f["path"]
+        need(sha(path)==f["sha256"],"legacy "+str(path))
+        if f["role"]=="script" and path.suffix==".R":
+            scripts[f["path"]]=path.read_bytes()
+    verify_scripts(read(root/"tables.json")["scripts"],scripts)
+    import csv
+    rows = list(csv.DictReader((run/"evidence/files/input.csv").read_text().splitlines()))
+    n = len(rows)
+    mean = sum(int(r["x"]) for r in rows)/n
+    expected = {"out/sample.csv":"unit\n"+"".join(r["unit"]+"\n" for r in rows),
+                "out/estimate.txt":f"term estimate se\nx {mean} 1\nN {n}\nEND\n"}
+    need({o["path"] for o in receipt["outputs"]}==expected.keys(),"legacy outputs")
+    for o in receipt["outputs"]:
+        path = run/"outputs"/o["path"]
+        need(sha(path)==o["sha256"] and path.read_text()==expected[o["path"]],"legacy "+o["path"])
+    subprocess.run([cli,"baseline","compare",run],check=True,capture_output=True)
+    proof = read(run/"comparison.json")
+    need(proof["reproduced"] is True and proof["run_json_sha256"]==digest,"legacy comparison")
+    print("baseline run legacy/ exit 0 succeeded reproduced=true archive",len(scripts),flush=True)
+
+
+def negative_comparisons(cli,root,tmp,runs):
+    from inventory import locate
+    import shutil
+    for key in ("separator","target","block"):
+        copy = shutil.copytree(root/"models/base",tmp/key,ignore=shutil.ignore_patterns("._*"))
+        path = copy/"manifest.json"
+        manifest = read(path)
+        old = copy/"old.csv"
+        if key=="separator":
+            lines = old.read_bytes().splitlines(keepends=True)
+            lines[1]=lines[1].replace(b" , ",b",")
+            old.write_bytes(b"".join(lines))
+        else:
+            if key=="target":
+                manifest["extract"]["estimate"]["occurrence"]=2
+            else:
+                manifest["extract"]["block"]["start_occurrence"]=2
+            manifest["confirmation"]=None
+            path.write_text(json.dumps(manifest))
+            token = subprocess.check_output([cli,"baseline","digest","-manifest",path],text=True).strip()
+            manifest["confirmation"]=dict(by="synthetic-fixture",digest=token)
+            path.write_text(json.dumps(manifest))
+        p = subprocess.run([cli,"baseline","run","-manifest",path,"-runs",runs],capture_output=True,text=True)
+        need(p.returncode==0,key+" "+str(p))
+        _,rid,_,digest = p.stdout.splitlines()[-1].split()
+        run = runs/rid
+        need(read(run/"run.json")["status"]=="succeeded" and sha(run/"run.json")==digest,key+" run")
+        p = subprocess.run([cli,"baseline","compare",run],capture_output=True,text=True)
+        comp = read(run/"comparison.json")
+        reason = comp["numeric_details"]["estimate"]["reference"].get("reason","")
+        local = locate(old.read_bytes(),manifest)[1]
+        need(comp["reproduced"] is False and comp["run_json_sha256"]==digest and reason
+             and local==("block" if key=="block" else "target"),key+" "+str(comp))
+        print("baseline run",key,"exit 0 succeeded compare",p.returncode,"reproduced=false",local,reason,flush=True)
+
+
 def verify(root,tmp):
-    from contracts import equal
+    from contracts import canonical,equal
     cli = tmp/"ariadne"
     subprocess.run(["go","build","-o",cli,"./cmd/ariadne"],check=True)
     runs = tmp/"runs"
@@ -276,6 +455,15 @@ def verify(root,tmp):
             base = run
             equal(expected["flow"],flow,"flow")
     run,work,ids,left,right,first,latest = branch_flow(cli,tmp,base)
+    names = aliases(work,base,read(root/"story.json"))
+    evidence = usage(work,run,base,names)
+    equal(evidence,read(root/"sources/authorization-use.json"),"sources/authorization-use.json")
+    from scenarios import consumption
+    need(consumption([evidence,evidence])==expected["access"]["used"]==1,"authorization replay count")
+    pending_alias = pending_record(work,names)
+    equal(pending_alias,read(root/"sources/pending.json"),"sources/pending.json")
+    need(pending_alias["proposal"]==read(root/"dispatch.json")["request"]["proposal"],"dispatch.json.request.proposal")
+    print("aliases",names,"uses",expected["access"]["used"],"item",evidence["use"]["item"],"replay identical")
     derived,_ = artifacts(run,ops["base"],sources["base"])
     equal(derived,expected["models"]["base"],"derived")
     obligations(work,ids,left,right,first,latest,read(root/"dispatch.json"),expected["tree"])
@@ -291,6 +479,17 @@ def verify(root,tmp):
              "P01 reference column A "+k)
     need(expected["old"]["confirmed"]=="reproduced" and expected["old"]["other_column"]=="numeric_match",
          "P01 distinct columns")
+    from inventory import locate
+    readings,error = locate((base/"evidence/reference/old.csv").read_bytes(),read(base/"manifest.json"))
+    need(not error,"P01 locate")
+    proof = dict(manifest=canonical(read(base/"manifest.json")),reproduced=comparison["reproduced"],reference_sha256=sha(base/"evidence/reference/old.csv"),
+                 readings=readings)
+    equal(proof,read(root/"tables.json")["comparison"],"tables.json.comparison")
+    for k,cell in readings.items():
+        ref = comparison["numeric_details"][k]["reference"]
+        need(cell["line"]==ref["line"] and cell["raw"]==ref["raw"],"P01 locate "+k)
+    historical(cli,root,runs)
+    negative_comparisons(cli,root,tmp,runs)
     # Damage one byte in the disposable runtime, then restore that byte and verify again.
     path = base/"outputs/out/frame.csv"
     raw = path.read_bytes()

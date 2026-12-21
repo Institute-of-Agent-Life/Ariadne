@@ -42,6 +42,11 @@ LEVELS = dict(sample=dict(file="outputs/out/sample.csv",key="unit"),
 INPUTS = "panel.csv products.csv records.csv estimate.py audit.json model.json study.lineage.json levers.json".split()
 
 
+def paths(files,name):
+    for i,row in enumerate(files):
+        require(type(row.get("path")) is str and row["path"],f"{name}.files.{i}.path","nonempty string")
+
+
 def declarations(case,docs,raw,version):
     extra,target,weight,scale,legacy,fault = CASES[case]
     terms = ["x","w","xz" if target=="xz" else "xw"]+([extra] if extra else [])
@@ -60,7 +65,9 @@ def declarations(case,docs,raw,version):
           products=dict(table="products.csv",key="app",lists=dict(original=dict(column="included"),
                         reselect=dict(rank_by="score",top=8))),samples=dict(original=dict(require=[])),
           variables={c:dict(column=c,source="panel") for c in columns},
-          design=dict(intercept=False,terms=design,correction="cluster_g")))
+          design=dict(intercept=False,terms=design,correction="cluster_g",
+                      candidates=[dict(name=t,factors=[dict(column=c,power=1) for c in factors[t]])
+                                  for t in ("xw","xz")])))
     question = "合成產品使用量有何變化？"
     coefficient = dict(term=target,label="合成 "+target)
     fixed("study.lineage.json",dict(schema="ariadne.lineage/v1",synthetic=True,study=dict(id="s01",question=question),
@@ -82,6 +89,7 @@ def declarations(case,docs,raw,version):
     files = docs["manifest.json"].get("files")
     require(isinstance(files,list) and files and all(isinstance(f,dict) for f in files),"manifest.json.files","object list")
     names = [f.get("path") for f in files]
+    paths(files,"manifest.json")
     require(set(names)==set(INPUTS) and len(names)==len(INPUTS),"manifest.json.files.path","file set")
     hashes = {k:digest(raw[k]) for k in names}
     entries = [dict(path=k,role="input",rows={"format":"csv"},sha256=hashes[k]) if k.endswith(".csv")
@@ -140,7 +148,11 @@ def story_rules(s):
     for i,node in enumerate(nodes):
         kind = ["run","proposal","proposal","proposal","run"][i] if i<5 else "branch"
         parent = None if i%10==0 or i==3 else "n12" if i==11 else "n0" if i==2 else names[i-1]
-        equal(node,dict(id=names[i],question=questions[i//10],kind=kind,parent=parent),
+        expected = dict(id=names[i],question=questions[i//10],kind=kind,parent=parent)
+        if kind=="proposal":
+            edits = [dict(lever="dedupe",old="exclude",new="text"),dict(lever="definition",old="standard",new="review")]
+            expected["request"]=dict(base="base",changes=edits if i==3 else [edits[i-1]])
+        equal(node,expected,
               "story.json.nodes."+str(i),"parent reference and question")
     # Fixed histograms are inputs. Never use them to infer support by case name.
     histograms = {"separate":({"0":10,"1":10},{"8":10,"9":10}),
@@ -184,6 +196,7 @@ def access_rules(data):
     routes = dict(passage=["paper"],child=["base"],grandchild=["child"],external=["other"])
     files = data.get("files")
     require(isinstance(files,list) and files and all(type(r)==dict for r in files),"access.json.files","object list")
+    paths(files,"access.json")
     names = unique([r.get("path") for r in files],"access.json.files.path")
     require(set(names)==set(" ".join(kinds.values()).split()),"access.json.files.path","impact paths")
     for row in files:
@@ -195,17 +208,25 @@ def access_rules(data):
     equal(data,dict(synthetic=True,log=log,clock=[time(n) for n in (9,11,8,12)],files=files,
           captures=[dict(batch=b,record="feed:01",text="合成相同文字",collected_at="2025-0%d-01T00:00:00Z"%i)
                     for i,b in enumerate(["may","june"],5)],erase="selection proposal visible share base".split(),
-          interrupt=2,replacements=dict(visible="新內容"),later_missing=["visible"],running=["base"],
-          authorization=dict(limit=1,consumed=["child"])),"access.json","fixed scenario")
+          interrupt=2,replacements=dict(visible="新內容"),later_missing=["visible"],running=[
+              dict(id="pending-run",input="may",kind="job"),dict(id="share-lease",input="may",kind="export")],
+          steps=[dict(action="request"),dict(action="stop",id="pending-run"),
+                 dict(action="terminal",id="pending-run",outcome="access_revoked",quarantined=True),
+                 dict(action="release",id="share-lease"),dict(action="delete")],
+          authorization=dict(limit=1,source="authorization-use.json")),"access.json","fixed scenario")
 
 
-def coverage_rules(d):
+def coverage_rules(d,data):
     names = ["plain","control","trend","full"]
     series = dict(middle="1-11",all="1111",ends="1..1",zero="1011",missing="1.11",
                   conflict="1111",constrained="11.1",period="1111",neutral="0-10")
     fixed = dict(period=["2025-01","2025-08"],sample="original",engine="python")
+    fixed.update(input_sha256=digest(data["models/base/panel.csv"]),script_sha256=digest(data["estimate.py"]),
+          dependency_sha256=digest(data["models/base/products.csv"]),command=["/usr/bin/python3","estimate.py","exclude","base"],
+          sample_rule="complete+listed",model=dict(outcome="y",fixed_effects=["app"],intercept=False,correction="cluster_g"),
+          settings=dict(weights=None,products="original",cluster="app",se_type="cluster"))
     flags = {v:dict(terms=["x","c0","c1","c2"][:i+1]) for i,v in enumerate(names)}
-    equal({k:v for k,v in d.items() if k!="cases"},dict(synthetic=True,flags=flags,fixed=fixed,
+    equal({k:v for k,v in d.items() if k!="cases"},dict(synthetic=True,term="x",flags=flags,fixed=fixed,
           levers=[dict(id="spec",target="command_flag",name="--spec",values=names)]),"coverage.json","fixed axis")
     require(type(d.get("cases"))==dict and d["cases"].keys()==series.keys(),"coverage.json.cases","case set")
     for k,pattern in series.items():
@@ -213,20 +234,34 @@ def coverage_rules(d):
         for v,ch in zip(names,pattern):
             if ch==".":
                 continue
-            r = dict(fixed,argv=["--spec",v],estimate=-1 if ch=="-" else int(ch),se="0.2",**flags[v])
+            changes = [] if v=="plain" else [dict(lever="spec",old="plain",new=v)]
+            r = dict(fixed,run=k+"-"+v,changes=changes,term="x",argv=["--spec",v],estimate=-1 if ch=="-" else int(ch),se="0.2",**flags[v])
             if k=="period" and v=="control":
                 r["period"]=["2025-02","2025-08"]
             rows.append(r)
             if k=="conflict" and v=="control":
-                rows.append(dict(r,estimate=-1))
+                rows.append(dict(r,run=k+"-repeat",estimate=-1))
         constraints = [dict(when=dict(spec="trend"),allow=dict(spec=["full"]))] if k=="constrained" else []
-        equal(d["cases"][k],dict(observations=rows,constraints=constraints,direction="none" if pattern[0]=="0" else "positive"),
+        base = dict(run=k+"-plain",sha256=canonical(rows[0]))
+        for row in rows:
+            row["base"]=base
+        require(type(d["cases"][k]) is dict,f"coverage.json.cases.{k}","case object")
+        observed = d["cases"][k].get("observations")
+        require(isinstance(observed,list) and observed and isinstance(observed[0],dict),
+                f"coverage.json.cases.{k}.observations","base observation")
+        equal({a:b for a,b in observed[0].items() if a!="base"},
+              {a:b for a,b in rows[0].items() if a!="base"},f"coverage.json.cases.{k}.observations.0","base inputs")
+        equal(d["cases"][k],dict(observations=rows,constraints=constraints,base=base),
               "coverage.json.cases."+k,"isolated spec, period and result")
 
 
-def tables_rules(data,values):
-    scripts = {k:"a/analyse.R" for k in ("a/analyse.R","b/analyse.R","c/analyse.R","old.R")}
-    scripts["gone.R"]="b/analyse.R"
+def tables_rules(data,values,original,manifest):
+    code = b'read.csv("absent.csv")\nread.csv(variable)\n'
+    scripts = {k:digest(code) for k in ("a/analyse.R","b/analyse.R","c/analyse.R","old.R")}
+    scripts["gone.R"]=digest(code+b"# revised\n")
+    proof = dict(manifest=canonical(manifest),reproduced=True,reference_sha256=digest(original),
+                 readings={key:dict(line=line,field=field,raw=value) for key,line,field,value in
+                           zip(("estimate","se","n"),(2,2,3),(3,5,3),values)})
     base = dict(spec="main",sample_period=["2025-01","2025-08"],script="estimate.py",
                 source="panel.csv",confirmed=True,file="a/old.csv",column="A")
     columns = dict(confirmed=base,different_period=dict(base,sample_period=["2025-02","2025-08"]),
@@ -234,7 +269,7 @@ def tables_rules(data,values):
                    image=dict(base,file="scan.pbm",transcribed_by="researcher",values=values),
                    other_column=dict(base,column="B"),latex=dict(base,file="table.tex"),
                    namesake=dict(base,column="B",file="b/old.csv"))
-    equal(data,dict(synthetic=True,scripts=scripts,mapped={"old.R":"new.R"},columns=columns),
+    equal(data,dict(synthetic=True,comparison=proof,scripts=scripts,mapped={"old.R":"new.R"},columns=columns),
           "tables.json","isolated column")
 
 
@@ -248,7 +283,7 @@ def intervention(case):
 
 def source_rules(raw,story,policies):
     from contracts import csv_rows,parse
-    from scenarios import obligation
+
     study = dict(id="s01",synthetic=True)
     seen = set()
     def get(name):
@@ -297,7 +332,6 @@ def source_rules(raw,story,policies):
             e["subject"] = aliases[e["subject"]["ref"]["id"]]
     verify("question.json",dict(study=study,request_id="issue",question="保留哪個設定？"))
     question = reference("question","issue","question.json",1)
-    items = []
     for r in story["rounds"]:
         k = r["id"]
         path = k+".round.json"
@@ -309,21 +343,27 @@ def source_rules(raw,story,policies):
             require(record["closed"],path,"closed before expanded")
             if ruling in raw:
                 verify(ruling,dict(request_id="rule-"+k,base_version=0,outcome=r["ruling"],basis=[],proposals=[],reason="合成覆核"))
-            else:
-                items.append(obligation("dispute",question,"",get(path)))
-        elif record["protected"] and record["closed"]:
-            items.append(obligation("researcher_input",reference("round",k,path,0),"",get(path)))
         require((expanded in raw)==r["expanded"] and (ruling in raw)==bool(r["ruling"]),path,"round events")
     verify("plan.json",dict(study=study,request_id="night",deadline=story["away"]["returned"]))
     plan = reference("plan","night","plan.json",1)
     for kind in story["decisions"]:
         fields = dict(study=study,batch="night",item="timing",reason=kind)
-        obj = obligation(kind,plan,"",get("plan.json"))
+        obj = dict(obligation=kind,object=plan,origin_step="",binding_sha256=plan["sha256"])
         notice = verify(kind+".notification.json",dict(fields,id=canonical(fields),kind="decision",status="pending",
                         request_id="notice-"+kind,refers_to=obj))
-        items.append(notice["refers_to"])
-    require(seen==raw.keys(),"sources","unexpected records")
-    return events,items
+    verify("pending.json",dict(synthetic=True,requests={n["id"]:n["request"] for n in story["nodes"] if n["kind"]=="proposal"},
+           bases=dict(base=dict(dedupe=dict(old="exclude",values=["exclude","text"]),
+                                definition=dict(old="standard",values=["review","standard"]))),proposal="n1",origin_step="tool",
+           required=["run_authorization","tool_grant"],previews=[1,2]))
+    request = dict(request_id="s01-run",authorization="authorization/n3",item=0,proposal="n3",
+                   content_sha256="n3/content",base_run="base",base_run_sha256="base/run.json",
+                   preview=dict(version=1,sha256="n3/preview/1"))
+    child = dict(run="child",run_sha256="child/run.json",status="succeeded")
+    receipt = dict(child,request_id=request["request_id"])
+    verify("authorization-use.json",dict(synthetic=True,limit=1,request=request,use=dict(request,result=child),
+           receipt=receipt,receipt_sha256=canonical(receipt),base=dict(run="base",run_sha256="base/run.json",status="succeeded")))
+    require(seen==raw.keys(),"sources","unexpected records "+str(sorted(raw.keys()-seen)))
+    return events
 
 
 def dispatch_rules(doc):
@@ -333,3 +373,30 @@ def dispatch_rules(doc):
                    dict(requirement="run_authorization",attempt=2,same_step=False),
                    dict(requirement="run_authorization",attempt=1,same_step=True),None]),
           "dispatch.json","trigger and preview order")
+
+
+def history(raw,base):
+    from contracts import parse
+    import copy
+    names = "a/analyse.R b/analyse.R c/analyse.R old.R gone.R input.csv estimate.py".split()
+    require(set(raw)==set(names+["old.csv","keys.csv","manifest.json"]),"legacy","archive files")
+    for k,content in {"input.csv":b"unit,x\nu,1\nv,3\n","keys.csv":b"unit\nu\nv\n",
+                      "old.csv":b"term estimate se\nx 2.0 1\nN 2\nEND\n"}.items():
+        require(raw[k]==content,"legacy/"+k,"synthetic mean")
+    m = copy.deepcopy(base)
+    m["study"]="合成歷史腳本"
+    m["target"]=dict(term="x",label="合成均值")
+    m["spec"]=dict(sample="original",model="mean(x)",parameters="synthetic")
+    m["files"]=[dict(path=k,sha256=digest(raw[k]),role="script") for k in names]
+    m["files"][-2].update(role="input",rows={"format":"csv"})
+    cmd = dict(workdir=".",pipeline=[["/usr/bin/python3","estimate.py"]])
+    m["steps"][0].update(cmd,outputs=["out/sample.csv"])
+    m["reference"].update(commands=dict(estimate=cmd),spec=m["spec"],file_sha256={k:digest(raw[k]) for k in names})
+    m["extract"]["estimate"].update(estimate_field=2,se_field=3)
+    m["extract"]["n"]["field"]=2
+    m["extract"]["block"]["end"]="^END"
+    m["confirmation"]["digest"]=canonical({k:m[k] for k in ("spec","extract","target","tolerance")})
+    observed = parse(raw["manifest.json"],"legacy/manifest.json")
+    for key in ("spec","target","extract","tolerance"):
+        equal(observed.get(key),m[key],"legacy/manifest.json."+key,"archive contract")
+    equal(observed,m,"legacy/manifest.json","archive contract")

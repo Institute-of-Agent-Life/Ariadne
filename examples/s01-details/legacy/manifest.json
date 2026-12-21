@@ -1,0 +1,158 @@
+{
+  "schema": "ariadne.baseline/v1",
+  "study": "合成歷史腳本",
+  "synthetic": true,
+  "confirmation": {
+    "by": "synthetic-fixture",
+    "digest": "6bd1149d89b7647cad9812a8c14a11f259f2e7e9f9a5bf8e1565a1d61a78b3c3"
+  },
+  "target": {
+    "term": "x",
+    "label": "合成均值"
+  },
+  "spec": {
+    "sample": "original",
+    "model": "mean(x)",
+    "parameters": "synthetic"
+  },
+  "files": [
+    {
+      "path": "a/analyse.R",
+      "sha256": "e85f7d962cfabc51d8af1a4631eba52686c03fc06058398a14a6568d2e03756a",
+      "role": "script"
+    },
+    {
+      "path": "b/analyse.R",
+      "sha256": "e85f7d962cfabc51d8af1a4631eba52686c03fc06058398a14a6568d2e03756a",
+      "role": "script"
+    },
+    {
+      "path": "c/analyse.R",
+      "sha256": "e85f7d962cfabc51d8af1a4631eba52686c03fc06058398a14a6568d2e03756a",
+      "role": "script"
+    },
+    {
+      "path": "old.R",
+      "sha256": "e85f7d962cfabc51d8af1a4631eba52686c03fc06058398a14a6568d2e03756a",
+      "role": "script"
+    },
+    {
+      "path": "gone.R",
+      "sha256": "296c8744006e7c32a67d2d1b6723ca59b3f4cc4c8ee9b28ec65b7830e2e1e9f4",
+      "role": "script"
+    },
+    {
+      "path": "input.csv",
+      "sha256": "46a98ab0818341462fbf5468ae35129320b9592277ae19800f226c2240df9371",
+      "role": "input",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "estimate.py",
+      "sha256": "e3469d0dda871e67068a66372c15e7dc239e7fa0cfc6bdb485a7d81b64f47e4a",
+      "role": "script"
+    }
+  ],
+  "env_probes": [
+    {
+      "name": "python_version",
+      "argv": [
+        "/usr/bin/python3",
+        "-c",
+        "import sys; print(sys.version.split()[0])"
+      ],
+      "timeout_seconds": 30
+    }
+  ],
+  "steps": [
+    {
+      "name": "estimate",
+      "role": "original",
+      "workdir": ".",
+      "pipeline": [
+        [
+          "/usr/bin/python3",
+          "estimate.py"
+        ]
+      ],
+      "stdout": "out/estimate.txt",
+      "timeout_seconds": 60,
+      "outputs": [
+        "out/sample.csv"
+      ]
+    }
+  ],
+  "extract": {
+    "block": {
+      "file": "out/estimate.txt",
+      "start": "^term ",
+      "start_occurrence": 1,
+      "end": "^END",
+      "require": [
+        "^N "
+      ]
+    },
+    "estimate": {
+      "occurrence": 1,
+      "term_field": 1,
+      "estimate_field": 2,
+      "se_field": 3
+    },
+    "n": {
+      "line": "^N ",
+      "occurrence": 1,
+      "field": 2
+    },
+    "fit": [],
+    "sample": {
+      "file": "out/sample.csv",
+      "key_cols": [
+        "unit"
+      ]
+    }
+  },
+  "tolerance": {
+    "estimate_abs": "1e-9",
+    "se_abs": "1e-9",
+    "block_abs": "1e-9"
+  },
+  "reference": {
+    "kind": "output",
+    "files": {
+      "out/estimate.txt": "old.csv"
+    },
+    "sample_file": "keys.csv",
+    "spec": {
+      "sample": "original",
+      "model": "mean(x)",
+      "parameters": "synthetic"
+    },
+    "commands": {
+      "estimate": {
+        "workdir": ".",
+        "pipeline": [
+          [
+            "/usr/bin/python3",
+            "estimate.py"
+          ]
+        ]
+      }
+    },
+    "file_sha256": {
+      "a/analyse.R": "e85f7d962cfabc51d8af1a4631eba52686c03fc06058398a14a6568d2e03756a",
+      "b/analyse.R": "e85f7d962cfabc51d8af1a4631eba52686c03fc06058398a14a6568d2e03756a",
+      "c/analyse.R": "e85f7d962cfabc51d8af1a4631eba52686c03fc06058398a14a6568d2e03756a",
+      "old.R": "e85f7d962cfabc51d8af1a4631eba52686c03fc06058398a14a6568d2e03756a",
+      "gone.R": "296c8744006e7c32a67d2d1b6723ca59b3f4cc4c8ee9b28ec65b7830e2e1e9f4",
+      "input.csv": "46a98ab0818341462fbf5468ae35129320b9592277ae19800f226c2240df9371",
+      "estimate.py": "e3469d0dda871e67068a66372c15e7dc239e7fa0cfc6bdb485a7d81b64f47e4a"
+    },
+    "env": {
+      "python_version": "3.9.6"
+    },
+    "values": null,
+    "image": null
+  }
+}

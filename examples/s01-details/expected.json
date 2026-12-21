@@ -37,7 +37,11 @@
           "remaining": 135.51177348954744,
           "share": 0.23046219981215552
         }
-      }
+      },
+      "ambiguous_in_sample": [
+        "xw",
+        "xz"
+      ]
     },
     "legacy": {
       "state": "target_only",
@@ -48,7 +52,11 @@
       ],
       "rank": 2,
       "flow": "no_step_evidence",
-      "correction": "cluster_g"
+      "correction": "cluster_g",
+      "ambiguous_in_sample": [
+        "xw",
+        "xz"
+      ]
     },
     "inflated": {
       "state": "not_reproduced",
@@ -56,7 +64,11 @@
         "report.se",
         "extract.se"
       ],
-      "fit_correct": true
+      "fit_correct": true,
+      "ambiguous_in_sample": [
+        "xw",
+        "xz"
+      ]
     },
     "inflated_legacy": {
       "state": "not_reproduced",
@@ -64,12 +76,20 @@
         "report.se",
         "extract.se"
       ],
-      "fit_correct": false
+      "fit_correct": false,
+      "ambiguous_in_sample": [
+        "xw",
+        "xz"
+      ]
     },
     "mismatch": {
       "state": "model_mismatch",
       "diffs": [
         "sample"
+      ],
+      "ambiguous_in_sample": [
+        "xw",
+        "xz"
       ]
     },
     "absorbed": {
@@ -129,7 +149,11 @@
             2.007265936322934
           ]
         }
-      }
+      },
+      "ambiguous_in_sample": [
+        "xw",
+        "xz"
+      ]
     },
     "rank_drop": {
       "state": "verified",
@@ -154,7 +178,11 @@
         "w"
       ],
       "rank": 2,
-      "intermediate": 71
+      "intermediate": 71,
+      "ambiguous_in_sample": [
+        "xw",
+        "xz"
+      ]
     },
     "ambiguous": {
       "state": "verified",
@@ -173,6 +201,10 @@
       "state": "flow_inconsistent",
       "keys": [
         "r1"
+      ],
+      "ambiguous_in_sample": [
+        "xw",
+        "xz"
       ]
     },
     "swapped": {
@@ -180,15 +212,27 @@
       "keys": [
         "a0-2025-01",
         "a0-2025-02"
+      ],
+      "ambiguous_in_sample": [
+        "xw",
+        "xz"
       ]
     },
     "weighted": {
       "state": "unsupported_model",
-      "alternative": "delete_refit_proposal"
+      "alternative": "delete_refit_proposal",
+      "ambiguous_in_sample": [
+        "xw",
+        "xz"
+      ]
     },
     "script_failed": {
       "state": "script_failed",
-      "reason": "synthetic failure after fit"
+      "reason": "synthetic failure after fit",
+      "ambiguous_in_sample": [
+        "xw",
+        "xz"
+      ]
     }
   },
   "tree": {
@@ -246,7 +290,145 @@
     "unseen": [
       "n4"
     ],
-    "heartbeat": null
+    "heartbeat": null,
+    "details": {
+      "budget_confirm": {
+        "identity": {
+          "obligation": "budget_confirm",
+          "object": "budget",
+          "origin_step": "budget",
+          "binding_sha256": "budget/job"
+        },
+        "also_from": [],
+        "question": null,
+        "options": null,
+        "reason": null,
+        "decide_by": null,
+        "evidence": null
+      },
+      "conflict": {
+        "identity": {
+          "obligation": "conflict",
+          "object": {
+            "study": {
+              "id": "s01",
+              "synthetic": true
+            },
+            "kind": "plan",
+            "id": "night",
+            "version": 1,
+            "sha256": "cfa64758034f45da362210dcb8c5a53fb086758f04bf8738d6830487428a35d6"
+          },
+          "origin_step": "",
+          "binding_sha256": "cfa64758034f45da362210dcb8c5a53fb086758f04bf8738d6830487428a35d6"
+        },
+        "also_from": [],
+        "question": null,
+        "options": null,
+        "reason": null,
+        "decide_by": null,
+        "evidence": null
+      },
+      "deadline": {
+        "identity": {
+          "obligation": "deadline",
+          "object": {
+            "study": {
+              "id": "s01",
+              "synthetic": true
+            },
+            "kind": "plan",
+            "id": "night",
+            "version": 1,
+            "sha256": "cfa64758034f45da362210dcb8c5a53fb086758f04bf8738d6830487428a35d6"
+          },
+          "origin_step": "",
+          "binding_sha256": "cfa64758034f45da362210dcb8c5a53fb086758f04bf8738d6830487428a35d6"
+        },
+        "also_from": [],
+        "question": null,
+        "options": null,
+        "reason": null,
+        "decide_by": null,
+        "evidence": null
+      },
+      "dispute": {
+        "identity": {
+          "obligation": "dispute",
+          "object": {
+            "kind": "question",
+            "id": "issue",
+            "study": {
+              "id": "s01",
+              "synthetic": true
+            },
+            "version": 1,
+            "sha256": "3f8accd86a4384bb9dd7dfeee292eb5857c3e0bd021a44a4abac81e1780db2e1"
+          },
+          "origin_step": "",
+          "binding_sha256": "3231fd20630b3b263d3d188d7bac9f4e5d3eeb5cd51bce5c49a22679c6dea516"
+        },
+        "also_from": [],
+        "question": null,
+        "options": null,
+        "reason": null,
+        "decide_by": null,
+        "evidence": null
+      },
+      "researcher_input": {
+        "identity": {
+          "obligation": "researcher_input",
+          "object": {
+            "study": {
+              "id": "s01",
+              "synthetic": true
+            },
+            "kind": "round",
+            "id": "sealed",
+            "version": 0,
+            "sha256": "7205121e55a5fecc0418c0a64631b09caa02467e85440c6eb3765c29f831e456"
+          },
+          "origin_step": "",
+          "binding_sha256": "7205121e55a5fecc0418c0a64631b09caa02467e85440c6eb3765c29f831e456"
+        },
+        "also_from": [],
+        "question": null,
+        "options": null,
+        "reason": null,
+        "decide_by": null,
+        "evidence": null
+      },
+      "run_authorization": {
+        "identity": {
+          "obligation": "run_authorization",
+          "object": "n1",
+          "origin_step": "tool",
+          "binding_sha256": "n1/preview/2"
+        },
+        "also_from": [],
+        "question": null,
+        "options": null,
+        "reason": null,
+        "decide_by": null,
+        "evidence": null
+      },
+      "tool_grant": {
+        "identity": {
+          "obligation": "tool_grant",
+          "object": "n1",
+          "origin_step": "tool",
+          "binding_sha256": "n1/pending"
+        },
+        "also_from": [
+          "exact"
+        ],
+        "question": null,
+        "options": null,
+        "reason": null,
+        "decide_by": null,
+        "evidence": null
+      }
+    }
   },
   "inventory": {
     "same_name": [
@@ -288,7 +470,26 @@
     "image": "numeric_match",
     "other_column": "numeric_match",
     "latex": "numeric_match",
-    "namesake": "numeric_match"
+    "namesake": "numeric_match",
+    "gaps": {
+      "no_script": [
+        "metadata"
+      ],
+      "image": [
+        "metadata",
+        "reference"
+      ],
+      "other_column": [
+        "column"
+      ],
+      "latex": [
+        "reference"
+      ],
+      "namesake": [
+        "reference",
+        "column"
+      ]
+    }
   },
   "coverage": {
     "middle": {
@@ -490,6 +691,112 @@
     }
   },
   "access": {
+    "refused": {
+      "status": "in_flight",
+      "running": [
+        "pending-run",
+        "share-lease"
+      ],
+      "events": []
+    },
+    "after_terminal": {
+      "status": "ready",
+      "running": [],
+      "events": [
+        {
+          "seq": 1,
+          "path": "selection",
+          "item": 0,
+          "sha256": "6708eeb221b6fac82064525d957bd087b4ba2430e680fc8353736f64766741bf",
+          "state": "deleting"
+        },
+        {
+          "seq": 2,
+          "path": "selection",
+          "item": 0,
+          "sha256": "6708eeb221b6fac82064525d957bd087b4ba2430e680fc8353736f64766741bf",
+          "state": "deleted"
+        },
+        {
+          "seq": 3,
+          "path": "proposal",
+          "item": 1,
+          "sha256": "4e3428dd251f2222a29b98a4c433a19abd93bd4424621e11503947ca252e8966",
+          "state": "deleting"
+        },
+        {
+          "seq": 4,
+          "path": "proposal",
+          "item": 1,
+          "sha256": "4e3428dd251f2222a29b98a4c433a19abd93bd4424621e11503947ca252e8966",
+          "state": "deleted"
+        },
+        {
+          "seq": 5,
+          "path": "visible",
+          "item": 2,
+          "sha256": "145d66af82d1437fffc8948f5676d9a6d9d93b3b9f20eb7f1325539e8214a7ef",
+          "state": "changed"
+        },
+        {
+          "seq": 6,
+          "path": "share",
+          "item": 3,
+          "sha256": "135296f7c6b2afc08d91fe02cafe5b882b65a9a7cc6dfcac4c761ca7559035b4",
+          "state": "deleting"
+        },
+        {
+          "seq": 7,
+          "path": "share",
+          "item": 3,
+          "sha256": "135296f7c6b2afc08d91fe02cafe5b882b65a9a7cc6dfcac4c761ca7559035b4",
+          "state": "deleted"
+        },
+        {
+          "seq": 8,
+          "path": "base",
+          "item": 4,
+          "sha256": "dcdb1b8dc0f4ddd3c0b47c98daf53a10dcbb036bd396fdd34218a7f12e7e51bd",
+          "state": "deleting"
+        },
+        {
+          "seq": 9,
+          "path": "base",
+          "item": 4,
+          "sha256": "dcdb1b8dc0f4ddd3c0b47c98daf53a10dcbb036bd396fdd34218a7f12e7e51bd",
+          "state": "deleted"
+        }
+      ],
+      "runs": [
+        {
+          "run": "base",
+          "run_sha256": "base/run.json",
+          "status": "succeeded",
+          "seq": 9,
+          "state": "deleted"
+        }
+      ],
+      "alternative_runs": [
+        {
+          "run": "child",
+          "run_sha256": "child/run.json",
+          "status": "succeeded",
+          "seq": 2,
+          "state": "deleted"
+        }
+      ]
+    },
+    "citations": [
+      "may",
+      "paper"
+    ],
+    "proposal_retained": [
+      {
+        "run": "child",
+        "erased": false,
+        "rerun_allowed": false
+      }
+    ],
     "proposal_after_erase": [
       {
         "run": "child",
@@ -510,7 +817,8 @@
     "before": {
       "status": "in_flight",
       "quarantine": [
-        "base"
+        "pending-run",
+        "share-lease"
       ]
     },
     "overlap": 1,
@@ -543,7 +851,8 @@
     "june": false,
     "used": 1,
     "running": [
-      "base"
+      "pending-run",
+      "share-lease"
     ],
     "retained": [
       "child",

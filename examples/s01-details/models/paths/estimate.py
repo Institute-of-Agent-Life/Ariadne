@@ -89,6 +89,18 @@ def main():
     model = json.loads(Path("model.json").read_bytes())
     target = json.loads(Path("study.lineage.json").read_bytes())["coefficient"]["term"]
     config = dict(model["base"],**model["flags"]["--spec"][args.spec])
+    design = model["design"]
+    if design["intercept"] is not False:
+        sys.exit("model.json.design.intercept: unsupported")
+    if design["correction"]!="cluster_g":
+        sys.exit("model.json.design.correction: unsupported")
+    terms = {t["name"]:t for t in design["terms"]}
+    selected = config["terms"]
+    if target not in selected:
+        sys.exit("study.lineage.json target.term: not selected")
+    if len(terms)!=len(design["terms"]) or len(set(selected))!=len(selected) or set(selected)-terms.keys():
+        sys.exit("model.json.design.terms: duplicate or missing")
+    design = dict(design,terms=[terms[name] for name in selected])
     raw, panel = rows("records.csv"), rows("panel.csv")
     eligible = {r["app"] for r in rows("products.csv") if r["included"]=="1"}
     counts = Counter((r["unit"],r["text"]) for r in raw)
@@ -117,13 +129,13 @@ def main():
             reasons.append("empty_unit")
         if r["app"] not in eligible:
             reasons.append("not_listed")
-        if not r["y"]:
+        if any(not r[k] for k in [config["outcome"],*selected]):
             reasons.append("missing_input")
         if reasons:
             exclusions.append(dict(key=u,reason="|".join(reasons)))
         else:
             row = dict(r)
-            for term in model["design"]["terms"]:
+            for term in design["terms"]:
                 row[term["name"]] = prod(int(r[f["column"]])**f["power"] for f in term["factors"])
             frame.append(row)
         units.append(dict(unit=u,app=r["app"],month=r["month"],rate=sum(t)*100//len(t) if t else "",
@@ -170,7 +182,7 @@ def main():
         write("flow",dict(schema="ariadne.flow/v1",steps=steps,maps=[
             {"from":"record","to":"unit","file":"out/record_map.csv"},
             {"from":"unit","to":"sample","file":"out/sample_map.csv"}]))
-    result = fit(frame,model["design"],config["weights"])
+    result = fit(frame,design,config["weights"])
     if args.mode not in ("legacy","inflated_legacy"):
         write("fit",result)
     info = dict(se_type="cluster",cluster="app",groups=result["df"]+1,df=result["df"],

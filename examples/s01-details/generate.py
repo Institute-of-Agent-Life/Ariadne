@@ -71,7 +71,9 @@ def declarations(case,terms,target):
                  products=dict(table="products.csv",key="app",lists=dict(original=dict(column="included"),
                                reselect=dict(rank_by="score",top=8))),
                  variables={k:dict(source="panel",column=k) for k in "x w z xw xz x2 rare wt y".split()},
-                 samples=dict(original=dict(require=[])),design=dict(intercept=False,terms=design,correction="cluster_g"))
+                 samples=dict(original=dict(require=[])),design=dict(intercept=False,terms=design,correction="cluster_g",
+                 candidates=[dict(name="x"+c,factors=[dict(column="x",power=1),dict(column=c,power=1)])
+                             for c in ("w","z")]))
     audit = dict(schema="ariadne.audit/v1",time=dict(column="month",format="YYYY-MM",range=["2025-01","2025-08"]),
                  candidates=dict(table="panel.csv",key="unit",entity="app",time="month"),
                  sources=[dict(id="panel",table="panel.csv",key=["app","month"])],frame=dict(file="out/frame.csv",key="unit"))
@@ -186,8 +188,6 @@ def model_answer(case,frame,model,report,flags):
                   se=estimates[target]["se"],absorbed=res["absorbed"],rank=res["rank"])
     if not flags["fit"]:
         result.update(flow="no_step_evidence",correction="cluster_g")
-    if case=="ambiguous":
-        result["ambiguous_in_sample"] = sorted(t for t in ("xw","xz") if all(r[t]==r[target] for r in frame))
     if case=="paths":
         result["intermediate"] = len([r for r in csv.DictReader(inputs()["panel.csv"].decode().splitlines()) if r["y"]])
     if case in ("base","rank_drop"):
@@ -241,13 +241,24 @@ def support(data):
                 near=[[sum(abs(x-y)<=h for y in g) for g in groups] for x in grid])
 
 
-def coverage():
+def identity(value):
+    return sha(json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode())
+
+
+def coverage(dest):
     values = ["plain","control","trend","full"]
     cases = dict(middle=[1,-1,1,1],all=[1]*4,ends=[1,None,None,1],zero=[1,0,1,1],missing=[1,None,1,1],
                  conflict=[1,1,1,1],constrained=[1,1,None,1],period=[1,1,1,1],neutral=[0,-1,1,0])
     doc = dict(synthetic=True,levers=[dict(id="spec",target="command_flag",name="--spec",values=values)],
                flags={v:dict(terms=["x"]+["c"+str(j) for j in range(i)]) for i,v in enumerate(values)},
                fixed=dict(period=["2025-01","2025-08"],sample="original",engine="python"),cases={})
+    doc["term"]="x"
+    model = dest/"models/base"
+    doc["fixed"].update(input_sha256=sha((model/"panel.csv").read_bytes()),
+        script_sha256=sha((model/"estimate.py").read_bytes()),dependency_sha256=sha((model/"products.csv").read_bytes()),
+        command=[PYTHON,"estimate.py","exclude","base"],sample_rule="complete+listed",
+        model=dict(outcome="y",fixed_effects=["app"],intercept=False,correction="cluster_g"),
+        settings=dict(weights=None,products="original",cluster="app",se_type="cluster"))
     answers = {}
     for name,bs in cases.items():
         rows,states,excluded = [],{},[]
@@ -259,12 +270,13 @@ def coverage():
                 if name=="period" and i==1:
                     opts["period"] = ["2025-02","2025-08"]
                     excluded.append(dict(index=i,fields=["period"]))
-                rows.append(dict(argv=["--spec",key],terms=doc["flags"][key]["terms"],estimate=b,se="0.2",**opts))
+                changes = [dict(lever="spec",old=values[0],new=key)] if i else []
+                rows.append(dict(run=name+"-"+key,term=doc["term"],changes=changes,argv=["--spec",key],terms=doc["flags"][key]["terms"],estimate=b,se="0.2",**opts))
             if b is None or name=="period" and i==1:
                 state = "no_result"
             elif name=="conflict" and i==1:
                 state = "conflict"
-                rows.append(dict(rows[-1],estimate=-1))
+                rows.append(dict(rows[-1],run=name+"-repeat",estimate=-1))
             elif b==0:
                 state = "zero"
             elif bs[0]==0:
@@ -273,7 +285,10 @@ def coverage():
                 state = "same" if b==bs[0] else "opposite"
             states[key] = state
         constraints = [dict(when=dict(spec="trend"),allow=dict(spec=["full"]))] if name=="constrained" else []
-        doc["cases"][name] = dict(direction="positive" if bs[0] else "none",constraints=constraints,observations=rows)
+        base = dict(run=rows[0]["run"],sha256=identity(rows[0]))
+        for row in rows:
+            row["base"]=base
+        doc["cases"][name] = dict(base=base,constraints=constraints,observations=rows)
         checked = [bs[values.index(k)] for k,v in states.items() if v not in ("no_result","conflict")]
         worst = min(checked) if bs[0] else None
         answers[name] = dict(legal=len(states),enumerated=True,checked=len(checked),states=states,not_comparable=excluded,
@@ -291,6 +306,10 @@ def story(dispatch):
         n = "n"+str(i)
         nodes.append(dict(id=n,question=questions[i//10],kind={0:"run",1:"proposal",2:"proposal",
                           3:"proposal",4:"run"}.get(i,"branch"),parent="n"+str(i-1) if i%10 and i!=3 else None))
+    left = dict(lever="dedupe",old="exclude",new="text")
+    right = dict(lever="definition",old="standard",new="review")
+    for i,changes in enumerate(([left],[right],[left,right]),1):
+        nodes[i]["request"]=dict(base="base",changes=changes)
     nodes[2]["parent"]="n0"
     nodes[11]["parent"]="n12"
     obj = dict(synthetic=True,nodes=nodes,merge=dict(cell="n3",parents=["n1","n2"],common_base="n0",produced=["n4"]),
@@ -343,7 +362,38 @@ def story(dispatch):
                     heartbeat=next((s for s in reversed(obj["signals"]) if s!="heartbeat"),None))
 
 
-def access():
+def waiting(folder,dispatch):
+    def ref(path,kind,key,version):
+        return dict(study=dict(id="s01",synthetic=True),kind=kind,id=key,version=version,sha256=sha((folder/path).read_bytes()))
+    rows = {}
+    def add(kind,obj,step,binding,notes=None):
+        ident = dict(obligation=kind,object=obj,origin_step=step,binding_sha256=binding)
+        rows[kind]=dict(identity=ident,also_from=notes or [],question=None,options=None,reason=None,decide_by=None,evidence=None)
+    for p in folder.glob("*.round.json"):
+        data = json.loads(p.read_bytes())
+        k = p.name.split(".")[0]
+        if data["closed"] and not (folder/(k+".ruling.json")).exists():
+            if (folder/(k+".round_events.jsonl")).exists():
+                add("dispute",data["question"],"",sha(p.read_bytes()))
+            elif data["protected"]:
+                add("researcher_input",ref(p.name,"round",k,0),"",sha(p.read_bytes()))
+    for p in folder.glob("*.notification.json"):
+        notice = json.loads(p.read_bytes())
+        obj = ref("plan.json","plan","night",1)
+        add(notice["reason"],obj,"",obj["sha256"])
+    source = json.loads((folder/"pending.json").read_bytes())
+    key = source["proposal"]
+    for kind in source["required"]:
+        preview = max(source["previews"]) if kind=="run_authorization" else None
+        suffix = "/preview/"+str(preview) if preview else "/pending"
+        matches = [name for name,n in zip(("exact","wrong_origin","old_preview","no_ref"),dispatch["notices"])
+                   if n and n["same_step"] and n["requirement"]==kind and n["attempt"]==preview]
+        add(kind,key,source["origin_step"],key+suffix,matches)
+    add("budget_confirm","budget","budget","budget/job")
+    return dict(sorted(rows.items()))
+
+
+def access(usage):
     def stamp(hour):
         return f"2025-07-01T{hour:02d}:00:00Z"
     def policy(what,subject,keep=False,**kw):
@@ -368,8 +418,12 @@ def access():
                 captures=[dict(batch=m,record="feed:01",text="合成相同文字",collected_at=f"2025-0{i}-01T00:00:00Z")
                           for i,m in ((5,"may"),(6,"june"))],
                 files=files,erase=["selection","proposal","visible","share","base"],interrupt=2,
-                replacements={"visible":"新內容"},later_missing=["visible"],running=["base"],
-                authorization=dict(limit=1,consumed=["child"]))
+                replacements={"visible":"新內容"},later_missing=["visible"],running=[
+                    dict(id="pending-run",kind="job",input="may"),dict(id="share-lease",kind="export",input="may")],
+                steps=[dict(action="request"),dict(action="stop",id="pending-run"),
+                       dict(action="terminal",id="pending-run",outcome="access_revoked",quarantined=True),
+                       dict(action="release",id="share-lease"),dict(action="delete")],
+                authorization=dict(limit=usage["limit"],source="authorization-use.json"))
     # Work from the remaining revocations after explicit settlements.
     revoked = [e for e in events if e["kind"]=="revoke" and not any(s.get("settles")==e["seq"] for s in events)]
     affected = {e["subject"] for e in revoked}
@@ -386,24 +440,95 @@ def access():
         high = max(when,high) if high else when
         lic = [e for e in events if e["kind"]=="license" and e["at"]<=high][-1]
         denied.append(bool(lic["expires_at"] and lic["expires_at"]<=high))
-    blocked = sorted(affected.intersection(data["running"]))
+    blocked = sorted(x["id"] for x in data["running"] if x["input"] in affected)
+    stopped = set()
+    waiting_ids = set(blocked)
+    for step in data["steps"]:
+        if step["action"]=="stop":
+            stopped.add(step["id"])
+        if step["action"]=="release" or (step["action"]=="terminal" and step["id"] in stopped
+                and step["quarantined"] and step["outcome"]=="access_revoked"):
+            waiting_ids.remove(step["id"])
+    if waiting_ids:
+        raise ValueError("access.json.steps: in_flight")
+    journal = []
+    for i,k in enumerate(data["erase"]):
+        for state in (["changed"] if k in data["replacements"] else ["deleting","deleted"]):
+            journal.append(dict(seq=len(journal)+1,path=k,item=i,sha256=sha(next(
+                f["content"].encode() for f in files if f["path"]==k)),state=state))
+    used = {usage["use"]["request_id"]:usage["use"]["result"]["run"]}
     eligible = [f["path"] for f in impacted if f["kind"]!="derived" and not f["mixed"] and f["path"] not in shared]
     erase_derived = [dict(run=k,erased=k in affected,rerun_allowed=k not in affected)
-                     for k in data["authorization"]["consumed"]]
+                     for k in used.values()]
     expired_paths = [f["path"] for f in files if "paper" in f["via"] and denied[1]]
-    return data,dict(proposal_after_erase=erase_derived,expired_only=expired_paths,erasable=sorted(eligible),
+    runs = [dict(usage["base"],seq=step["seq"],state="deleted") for step in journal
+            if step["path"]==usage["base"]["run"] and step["state"]=="deleted"]
+    other = [dict(usage["use"]["result"],seq=2,state="deleted") for row in erase_derived if row["erased"]]
+    return data,dict(refused=dict(status="in_flight",running=blocked,events=[]),
+                     after_terminal=dict(status="ready",running=[],events=journal,runs=runs,alternative_runs=other),
+                     citations=sorted({e["subject"] for e in revoked+[events[0]] if e["keep_citation"]}),
+                     proposal_retained=[dict(run=k,erased=k in erased,rerun_allowed=False) for k in used.values()],
+                     proposal_after_erase=erase_derived,expired_only=expired_paths,erasable=sorted(eligible),
                      before=dict(status="in_flight" if blocked else "ready",quarantine=blocked),
                      overlap=len(revoked),expired=denied[1],rollback=denied[2],renewed=not denied[3],
                      shared=sorted(shared),mixed=sorted(f["path"] for f in impacted if f["mixed"]),
                      changed=sorted(data["replacements"]),interrupted=data["erase"][:data["interrupt"]-1],
                      recovered=erased,missing=sorted(set(data["later_missing"])-set(erased)),
-                     may="may" in affected,june="june" in affected,used=len(data["authorization"]["consumed"]),
-                     running=sorted(affected.intersection(data["running"])),retained=sorted(f["path"] for f in impacted if f["kind"]=="derived"),
+                     may="may" in affected,june="june" in affected,used=len(used),
+                     running=blocked,retained=sorted(f["path"] for f in impacted if f["kind"]=="derived"),
                      descendants=sorted(k for k in affected if k in ("child","grandchild")),
                      same_content=sorted(f["path"] for f in files if f not in impacted and f["content"] in [g["content"] for g in impacted]))
 
 
-def project(folder,old):
+def legacy(dest,cli):
+    """Minimal synthetic archive for script history, independent of the model cases."""
+    folder = dest/"legacy"
+    body = b'read.csv("absent.csv")\nread.csv(variable)\n'
+    files = {k:body for k in ("a/analyse.R","b/analyse.R","c/analyse.R","old.R","gone.R")}
+    files["gone.R"]+=b"# revised\n"
+    scripts = {k:sha(v) for k,v in files.items()}
+    files["input.csv"]=b"unit,x\nu,1\nv,3\n"
+    files["estimate.py"]=b'''"""Synthetic historical script inventory."""
+import csv
+from pathlib import Path
+rows=list(csv.DictReader(Path("input.csv").read_text().splitlines()))
+Path("out").mkdir(exist_ok=True)
+Path("out/sample.csv").write_text("unit\\n"+"".join(r["unit"]+"\\n" for r in rows))
+print("term estimate se")
+print("x",sum(int(r["x"]) for r in rows)/len(rows),1)
+print("N",len(rows))
+print("END")
+'''
+    entries = []
+    for name,data in files.items():
+        path = folder/name
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_bytes(data)
+        entry = dict(path=name,sha256=sha(data),role="input" if name=="input.csv" else "script")
+        if name=="input.csv":
+            entry["rows"]=dict(format="csv")
+        entries.append(entry)
+    m = json.loads((dest/"models/base/manifest.json").read_bytes())
+    m.update(study="合成歷史腳本",files=entries,target=dict(term="x",label="合成均值"),
+             spec=dict(sample="original",model="mean(x)",parameters="synthetic"),confirmation=None)
+    cmd = dict(workdir=".",pipeline=[[PYTHON,"estimate.py"]])
+    m["steps"][0].update(cmd,outputs=["out/sample.csv"])
+    rule = m["extract"]
+    rule["estimate"].update(estimate_field=2,se_field=3)
+    rule["n"]["field"]=2
+    rule["block"]["end"]="^END"
+    m["reference"].update(commands=dict(estimate=cmd),spec=m["spec"],file_sha256={e["path"]:e["sha256"] for e in entries})
+    (folder/"old.csv").write_bytes(b"term estimate se\nx 2.0 1\nN 2\nEND\n")
+    (folder/"keys.csv").write_bytes(b"unit\nu\nv\n")
+    path = folder/"manifest.json"
+    path.write_bytes(dump(m))
+    value = subprocess.check_output([cli,"baseline","digest","-manifest",path],text=True).strip()
+    m["confirmation"]=dict(by="synthetic-fixture",digest=value)
+    path.write_bytes(dump(m))
+    return scripts
+
+
+def project(folder,old,scripts):
     a = old.decode().splitlines()
     term,b,se,_,_ = a[1].split(" , ")
     n = a[2].split(" , ")[1]
@@ -438,14 +563,29 @@ def project(folder,old):
         states[k] = ("contradicted" if item["sample_period"]!=metadata["sample_period"] else
                      "candidate" if src=="b/old.csv" and item["column"]=="A" else
                      "reproduced" if item["script"] and item["column"]=="A" and old==contents[src] else "numeric_match")
-    scripts = {"a/analyse.R":"a/analyse.R","b/analyse.R":"a/analyse.R","c/analyse.R":"a/analyse.R",
-               "old.R":"a/analyse.R","gone.R":"b/analyse.R"}
+    manifest = json.loads((folder.parent/"models/base/manifest.json").read_bytes())
+    comparison = dict(manifest=identity(manifest),reproduced=True,reference_sha256=sha(old),
+                      readings=dict(estimate=dict(line=2,field=3,raw=b),se=dict(line=2,field=5,raw=se),
+                                    n=dict(line=3,field=3,raw=n)))
+    gaps = {}
+    for k,state in states.items():
+        if state=="numeric_match":
+            row = columns[k]
+            reasons = []
+            if not row["script"] or row.get("transcribed_by"):
+                reasons.append("metadata")
+            if contents[row["file"]]!=old:
+                reasons.append("reference")
+            if row["column"]!="A":
+                reasons.append("column")
+            gaps[k]=reasons
+    states["gaps"]=gaps
     inventory = dict(same_name=[["a/analyse.R","b/analyse.R"],["a/old.csv","b/old.csv"]],
                      duplicates=[sorted(k for k in contents if contents[k]==code)],missing=["absent.csv"],
-                     skipped=["outside","secrets"],scripts={k:("same" if contents.get(k)==contents[v] else
+                     skipped=["outside","secrets"],scripts={k:("same" if sha(contents.get(k,b""))==v else
                      "changed" if k in contents else "moved_candidate" if k.endswith("/analyse.R") else
                      "renamed" if k=="old.R" else "missing") for k,v in scripts.items()})
-    return dict(synthetic=True,columns=columns,scripts=scripts,mapped={"old.R":"new.R"}),inventory,states
+    return dict(synthetic=True,columns=columns,comparison=comparison,scripts=scripts,mapped={"old.R":"new.R"}),inventory,states
 
 
 
@@ -513,9 +653,11 @@ def assemble(dest,cli):
                              dict(requirement="run_authorization",attempt=1,same_step=True),None])
     (dest/"dispatch.json").write_bytes(dump(dispatch))
     plot,tree = story(dispatch)
-    policies,impact = access()
+    policies,impact = access(json.loads((ROOT/"sources/authorization-use.json").read_bytes()))
     sources(dest/'sources',plot,policies)
-    switches,combinations = coverage()
+    for frozen in ("authorization-use.json","pending.json"):
+        shutil.copyfile(ROOT/"sources"/frozen,dest/"sources"/frozen)
+    tree["details"]=waiting(dest/"sources",dispatch)
     models = {}
     operations = {}
     for key in CASES:
@@ -529,7 +671,14 @@ def assemble(dest,cli):
     for case in CASES:
         frame,model,report,flags = build_case(dest/"models"/case,cli,case)
         models[case] = model_answer(case,frame,model,report,flags)
-    old,inventory,states = project(dest/"project",(dest/"models/base/old.csv").read_bytes())
+        target = report["term"]
+        cols = {c["name"]:[math.prod(int(row[f["column"]])**f["power"] for f in c["factors"])
+                           for row in frame] for c in model["design"]["candidates"]}
+        same = sorted(k for k,v in cols.items() if v==cols.get(target))
+        if len(same)>1:
+            models[case]["ambiguous_in_sample"]=same
+    switches,combinations = coverage(dest)
+    old,inventory,states = project(dest/"project",(dest/"models/base/old.csv").read_bytes(),legacy(dest,cli))
     raw = list(csv.DictReader(inputs()["records.csv"].decode().splitlines()))
     duplicates = [r for r in raw if sum(s["text"]==r["text"] for s in raw)>1]
     empty = sorted({r["unit"] for r in duplicates}-{r["unit"] for r in raw if r not in duplicates})
@@ -548,7 +697,64 @@ def assemble(dest,cli):
         (dest/(f+".json")).write_bytes(dump(obj))
 
 
+FROZEN = {'authorization-use.json': 'b8407bd623f88f5b278053359c6d8ca0e918a6b61c05d9714128b2964140d68e', 'pending.json': 'aaeeabefd506677eda83718c3bb6733743178714429ac84905c7a802c7fab25c'}
+
+
+def preflight():
+    # The only non-generated inputs here are projections of live evidence.
+    names = {"authorization-use.json","pending.json","question.json","plan.json","log.jsonl",
+             "source.json","feed.csv","decided.ruling.json"}
+    names.update(k+".round.json" for k in ("decided","argument","sealed"))
+    names.update(k+".round_events.jsonl" for k in ("decided","argument"))
+    names.update(k+".notification.json" for k in ("deadline","conflict"))
+    names.update(k+suffix for k in ("may","june") for suffix in (".batch.json",".coverage.json",".captures.jsonl"))
+    existing = {p.name for p in (ROOT/"sources").iterdir() if not p.name.startswith("._")}
+    if names!=existing:
+        sys.exit("sources/"+sorted(names^existing)[0]+" unexpected or missing record")
+    from contracts import parse, require, Invalid
+    def read(name):
+        return parse((ROOT/"sources"/name).read_bytes(),"sources/"+name)
+    try:
+        issue = read("question.json")
+        plan = read("plan.json")
+        for name in sorted(names):
+            path = ROOT/"sources"/name
+            if path.is_symlink() or not path.is_file():
+                sys.exit("sources/"+name+" regular record")
+            if name.endswith(".round.json"):
+                row = read(name)
+                ref = row["question"]
+                require(ref["id"]==issue["request_id"] and ref["kind"]=="question" and
+                        ref["sha256"]==sha((ROOT/"sources/question.json").read_bytes()),name+".question","round source")
+            elif name.endswith(".notification.json"):
+                row = read(name)
+                ref = row["refers_to"]
+                require(ref["obligation"]==row["reason"] and ref["object"]["id"]==plan["request_id"] and
+                        ref["object"]["sha256"]==ref["binding_sha256"]==sha((ROOT/"sources/plan.json").read_bytes()),
+                        name+".refers_to","plan binding")
+        usage = read("authorization-use.json")
+        use = usage["use"]
+        require(usage["request"]=={k:v for k,v in use.items() if k!="result"} and
+                usage["receipt"]==dict(use["result"],request_id=use["request_id"]) and
+                identity(usage["receipt"])==usage["receipt_sha256"] and
+                usage["base"]["run_sha256"]==use["base_run_sha256"],
+                "sources/authorization-use.json.use","request, receipt and baseline")
+    except (KeyError,TypeError,Invalid) as e:
+        sys.exit("sources/ "+str(e)+" invalid reference")
+    # Bind the two inputs to the independently observed P03/P04 projections.
+    for name,expected in FROZEN.items():
+        path = ROOT/"sources"/name
+        if path.is_symlink() or not path.is_file() or sha(path.read_bytes())!=expected:
+            sys.exit("sources/"+name+" normalized request or receipt")
+
+
+def contents(root):
+    return {p.relative_to(root) for directory in ("models","project","sources","legacy")
+            for p in (root/directory).rglob("*") if not p.name.startswith("._") and (p.is_file() or p.is_symlink())}
+
+
 def main():
+    preflight()
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         cli = tmp/"ariadne"
@@ -556,6 +762,9 @@ def main():
         dest = tmp/"fixture"
         dest.mkdir()
         assemble(dest,cli)
+        difference = contents(ROOT)^contents(dest)
+        if difference:
+            sys.exit(str(sorted(difference)[0])+" unexpected or missing source")
         # Validate all sources against the independently constructed scenario before publication.
         paths = [p.relative_to(dest) for p in dest.rglob("*") if p.is_file() or p.is_symlink()]
         for rel in paths:
@@ -566,7 +775,7 @@ def main():
                 if (path.is_symlink() or path.exists()) and not (path.is_symlink() and (dest/rel).is_symlink()
                         and os.readlink(path)==os.readlink(dest/rel)):
                     sys.exit(str(rel)+" external link")
-            elif path.exists() and path.read_bytes()!=(dest/rel).read_bytes():
+            elif not path.is_file() or path.read_bytes()!=(dest/rel).read_bytes():
                 sys.exit(str(rel)+" synthetic source differs")
         for rel in paths:
             path = ROOT/rel

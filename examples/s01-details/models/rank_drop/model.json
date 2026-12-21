@@ -156,6 +156,34 @@
         ]
       }
     ],
-    "correction": "cluster_g"
+    "correction": "cluster_g",
+    "candidates": [
+      {
+        "name": "xw",
+        "factors": [
+          {
+            "column": "x",
+            "power": 1
+          },
+          {
+            "column": "w",
+            "power": 1
+          }
+        ]
+      },
+      {
+        "name": "xz",
+        "factors": [
+          {
+            "column": "x",
+            "power": 1
+          },
+          {
+            "column": "z",
+            "power": 1
+          }
+        ]
+      }
+    ]
   }
 }
