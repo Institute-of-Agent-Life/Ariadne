@@ -1,0 +1,470 @@
+{"schema": "ariadne.p05-scenarios/v1",
+ "setup": [
+   {"op": "baseline", "name": "t01-base", "manifest": "t01/base"},
+   {"op": "proposal", "name": "all-proposal", "base": "t01-base", "scope": "batch", "changes": [{"lever": "dedupe", "old": "text", "new": "all"}], "reason": "合成对照，逐条计数"},
+   {"op": "preview", "name": "all-preview", "proposal": "all-proposal"},
+   {"op": "authorize", "name": "all-auth", "preview": "all-preview"},
+   {"op": "run", "name": "t01-all", "proposal": "all-proposal", "authorization": "all-auth"},
+   {"op": "baseline", "name": "t01-user", "manifest": "t01/user"},
+   {"op": "baseline", "name": "long-base", "manifest": "anchors/base"},
+   {"op": "baseline", "name": "long-split", "manifest": "anchors/split"},
+   {"op": "baseline", "name": "long-across", "manifest": "anchors/across"},
+   {"op": "baseline", "name": "long-rewritten", "manifest": "anchors/rewritten"},
+   {"op": "baseline", "name": "long-ambiguous", "manifest": "anchors/ambiguous"}],
+ "places": {
+   "B": {"run": "t01-base", "map": "tree", "object": {"kind": "record", "id": "c00650"}},
+   "C": {"run": "t01-base", "map": "tree", "object": {"kind": "coefficient", "id": "x"}},
+   "A": {"run": "t01-base", "map": "tree", "object": {"kind": "run", "id": "t01-base"}},
+   "resultA": {"run": "t01-all", "map": "tree", "object": {"kind": "coefficient", "id": "x"}},
+   "ideaC": {"run": "t01-user", "map": "theory", "object": {"kind": "theory_node", "id": "a"}, "branch": "user"},
+   "cleanB": {"run": "t01-base", "map": "flow", "object": {"kind": "flow_node", "id": "f-clean"}, "branch": "base"},
+   "pairB": {"run": "t01-base", "map": "tree", "object": {"kind": "selection", "id": "same-text"}},
+   "firstB": {"run": "t01-base", "map": "tree", "object": {"kind": "record", "id": "c00638"}},
+   "variableB": {"run": "t01-base", "map": "theory", "object": {"kind": "theory_node", "id": "x"}},
+   "relationB": {"run": "t01-base", "map": "theory", "object": {"kind": "theory_edge", "id": "e-x-y"}},
+   "long-base": {"run": "long-base", "map": "tree", "object": {"kind": "record", "id": "c00981"}},
+   "long-split": {"run": "long-split", "map": "tree", "object": {"kind": "record", "id": "c00981"}},
+   "long-across": {"run": "long-across", "map": "tree", "object": {"kind": "record", "id": "c00981"}},
+   "long-rewritten": {"run": "long-rewritten", "map": "tree", "object": {"kind": "record", "id": "c00981"}},
+   "long-ambiguous": {"run": "long-ambiguous", "map": "tree", "object": {"kind": "record", "id": "c00981"}},
+   "second-part": {"run": "long-across", "map": "tree", "object": {"kind": "record", "id": "c00982"}},
+   "candidate-1": {"run": "long-ambiguous", "map": "tree", "object": {"kind": "record", "id": "c00982"}},
+   "candidate-2": {"run": "long-ambiguous", "map": "tree", "object": {"kind": "record", "id": "c00983"}}},
+ "scenarios": [{
+   "id": "v327-browse-twice",
+   "rules": ["V327", "R01.24"],
+   "breakpoints": [
+     {"id": "bpB", "kind": "edit", "place": "B", "surface": "note"},
+     {"id": "bpC", "kind": "edit", "place": "C", "surface": "note"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpB"},
+     {"op": "mark_set", "mark_id": "m1", "breakpoint": "bpB", "condition": {"kind": "until_start"}},
+     {"op": "edit", "breakpoint": "bpC"},
+     {"op": "close"},
+     {"op": "reopen"}, {"op": "view", "place": "B"}, {"op": "close"},
+     {"op": "reopen"}, {"op": "view", "place": "B"}, {"op": "close"},
+     {"op": "reopen"}],
+   "expect": [
+     {"after": 11, "target": {"rule": "mark", "breakpoint": "bpB"},
+      "positions": {"last_edit": "bpC", "last_discussion": null, "last_view": "B"},
+      "mark": {"id": "m1", "state": "active"}}]},
+ {
+   "id": "v325-edit-browse-hint",
+   "rules": ["V325", "R01.01", "R01.03", "R01.17", "R01.18", "R01.21"],
+   "breakpoints": [
+     {"id": "bpA", "kind": "edit", "place": "resultA", "surface": "note"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpA", "text": "还需核对", "focus": {"field": "text", "start": 2, "end": 2, "direction": "none"}, "viewport": {"map": "tree", "x": 20, "y": -40, "zoom": 1.5}},
+     {"op": "view", "place": "cleanB"},
+     {"op": "close"},
+     {"op": "external", "kind": "work_complete", "place": "resultA"},
+     {"op": "reopen"},
+     {"op": "edit", "breakpoint": "bpA", "text": "再"},
+     {"op": "external", "kind": "suggest", "place": "ideaC"},
+     {"op": "switch", "to": "last_view"},
+     {"op": "switch", "to": "changes"},
+     {"op": "switch", "to": "bpA"}],
+   "expect": [
+     {"after": 5, "target": {"rule": "last_edit", "breakpoint": "bpA"}, "positions": {"last_edit": "bpA", "last_discussion": null, "last_view": "cleanB"}},
+     {"after": 7, "target": {"rule": "last_edit", "breakpoint": "bpA"}},
+     {"after": 10, "target": {"rule": "last_edit", "breakpoint": "bpA"}, "positions": {"last_edit": "bpA", "last_discussion": null, "last_view": "cleanB"}}]},
+ {
+   "id": "v327-start-edit",
+   "rules": ["V327", "R01.20", "R01.25"],
+   "breakpoints": [
+     {"id": "bpB", "kind": "edit", "place": "pairB", "surface": "note"},
+     {"id": "bpC", "kind": "edit", "place": "ideaC", "surface": "note"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpB"},
+     {"op": "mark_set", "mark_id": "m1", "breakpoint": "bpB", "condition": {"kind": "until_start"}},
+     {"op": "edit", "breakpoint": "bpC"},
+     {"op": "close"},
+     {"op": "reopen"},
+     {"op": "edit", "breakpoint": "bpB"},
+     {"op": "edit", "breakpoint": "bpC"},
+     {"op": "close"},
+     {"op": "reopen"}],
+   "expect": [
+     {"after": 5, "target": {"rule": "mark", "breakpoint": "bpB"}, "mark": {"id": "m1", "state": "active"}},
+     {"after": 6, "target": {"rule": "last_edit", "breakpoint": "bpB"}, "mark": {"id": "m1", "state": "released"}},
+     {"after": 9, "target": {"rule": "last_edit", "breakpoint": "bpC"}, "mark": {"id": "m1", "state": "released"}}]},
+ {
+   "id": "two-todos-one-breakpoint",
+   "rules": ["V327", "R01.26", "R01.33"],
+   "breakpoints": [
+     {"id": "bpB", "kind": "edit", "place": "pairB", "surface": "note"},
+     {"id": "bpC", "kind": "edit", "place": "ideaC", "surface": "note"},
+     {"id": "talkB", "kind": "discussion", "place": "pairB", "surface": "discussion"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpB"},
+     {"op": "todo_create", "todo_id": "todo1", "title": "合成核对 todo1", "breakpoint": "bpB"},
+     {"op": "todo_create", "todo_id": "todo2", "title": "合成核对 todo2", "breakpoint": "bpB"},
+     {"op": "mark_set", "mark_id": "m1", "breakpoint": "bpB", "condition": {"kind": "until_todo", "todo_id": "todo1"}},
+     {"op": "discuss_send", "breakpoint": "talkB", "task_id": "thread", "message_id": "q1"},
+     {"op": "todo_done", "todo_id": "todo2"},
+     {"op": "edit", "breakpoint": "bpC"},
+     {"op": "close"},
+     {"op": "reopen"},
+     {"op": "todo_done", "todo_id": "todo1"},
+     {"op": "close"},
+     {"op": "reopen"}],
+   "expect": [
+     {"after": 5, "target": {"rule": "mark", "breakpoint": "bpB"}, "mark": {"id": "m1", "state": "active"}},
+     {"after": 9, "target": {"rule": "mark", "breakpoint": "bpB"}, "mark": {"id": "m1", "state": "active"}},
+     {"after": 12, "target": {"rule": "last_edit", "breakpoint": "bpC"}, "mark": {"id": "m1", "state": "released"}}]},
+ {
+   "id": "changed-condition-old-todo",
+   "rules": ["V327", "R01.27", "R01.28", "R01.33"],
+   "breakpoints": [
+     {"id": "bpB", "kind": "edit", "place": "pairB", "surface": "note"},
+     {"id": "bpC", "kind": "edit", "place": "ideaC", "surface": "note"},
+     {"id": "talkB", "kind": "discussion", "place": "pairB", "surface": "discussion"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpB"},
+     {"op": "todo_create", "todo_id": "todo1", "title": "合成核对 todo1", "breakpoint": "bpB"},
+     {"op": "mark_set", "mark_id": "m1", "breakpoint": "bpB", "condition": {"kind": "until_todo", "todo_id": "todo1"}},
+     {"op": "mark_change", "mark_id": "m1", "condition": {"kind": "pinned"}},
+     {"op": "todo_done", "todo_id": "todo1"},
+     {"op": "discuss_send", "breakpoint": "talkB", "task_id": "thread", "message_id": "q1"},
+     {"op": "edit", "breakpoint": "bpC"},
+     {"op": "close"},
+     {"op": "reopen"}],
+   "expect": [
+     {"after": 5, "target": {"rule": "mark", "breakpoint": "bpB"}, "mark": {"id": "m1", "state": "active"}},
+     {"after": 9, "target": {"rule": "mark", "breakpoint": "bpB"}, "mark": {"id": "m1", "state": "active"}}]},
+ {
+   "id": "cancel-while-editing",
+   "rules": ["V327", "R01.29"],
+   "breakpoints": [
+     {"id": "bpB", "kind": "edit", "place": "pairB", "surface": "note"},
+     {"id": "bpC", "kind": "edit", "place": "ideaC", "surface": "note"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpB"},
+     {"op": "mark_set", "mark_id": "m1", "breakpoint": "bpB", "condition": {"kind": "pinned"}},
+     {"op": "edit", "breakpoint": "bpC"},
+     {"op": "mark_cancel", "mark_id": "m1"},
+     {"op": "close"},
+     {"op": "reopen"},
+     {"op": "switch", "to": "bpB"}],
+   "expect": [
+     {"after": 4, "target": {"rule": "last_edit", "breakpoint": "bpC"}, "mark": {"id": "m1", "state": "cancelled"}},
+     {"after": 6, "target": {"rule": "last_edit", "breakpoint": "bpC"}, "mark": {"id": "m1", "state": "cancelled"}},
+     {"after": 7, "target": {"rule": "last_edit", "breakpoint": "bpC"}, "mark": {"id": "m1", "state": "cancelled"}}]},
+ {
+   "id": "switch-drafts",
+   "rules": ["R01.22", "R01.23"],
+   "breakpoints": [
+     {"id": "bpA", "kind": "edit", "place": "resultA", "surface": "note"},
+     {"id": "bpB", "kind": "edit", "place": "pairB", "surface": "note"},
+     {"id": "bpC", "kind": "edit", "place": "ideaC", "surface": "note"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpA", "text": "定义"},
+     {"op": "edit", "breakpoint": "bpB", "text": "规则"},
+     {"op": "edit", "breakpoint": "bpC", "text": "想法"},
+     {"op": "switch", "to": "bpB"},
+     {"op": "switch", "to": "bpA"},
+     {"op": "switch", "to": "bpC"},
+     {"op": "switch", "to": "bpB"},
+     {"op": "close"},
+     {"op": "reopen"}],
+   "expect": [
+     {"after": 7, "target": {"rule": "last_edit", "breakpoint": "bpC"}},
+     {"after": 9, "target": {"rule": "last_edit", "breakpoint": "bpC"}}]},
+ {
+   "id": "flush-before-mark",
+   "rules": ["R01.20"],
+   "breakpoints": [
+     {"id": "bpB", "kind": "edit", "place": "pairB", "surface": "note"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpB", "text": "先"},
+     {"op": "wait", "seconds": 1},
+     {"op": "edit", "breakpoint": "bpB", "text": "核"},
+     {"op": "mark_set", "mark_id": "m1", "breakpoint": "bpB", "condition": {"kind": "until_start"}},
+     {"op": "close"},
+     {"op": "reopen"}],
+   "expect": [
+     {"after": 6, "target": {"rule": "mark", "breakpoint": "bpB"}, "mark": {"id": "m1", "state": "active"}, "positions": {"last_edit": "bpB", "last_discussion": null, "last_view": null}}]},
+ {
+   "id": "input-after-mark",
+   "rules": ["R01.25"],
+   "breakpoints": [
+     {"id": "bpB", "kind": "edit", "place": "pairB", "surface": "note"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpB"},
+     {"op": "mark_set", "mark_id": "m1", "breakpoint": "bpB", "condition": {"kind": "until_start"}},
+     {"op": "edit", "breakpoint": "bpB", "text": "再查"},
+     {"op": "close"},
+     {"op": "reopen"}],
+   "expect": [
+     {"after": 3, "target": {"rule": "last_edit", "breakpoint": "bpB"}, "mark": {"id": "m1", "state": "released"}},
+     {"after": 5, "target": {"rule": "last_edit", "breakpoint": "bpB"}, "mark": {"id": "m1", "state": "released"}}]},
+ {
+   "id": "todo-done-before-rebind",
+   "rules": ["R01.26", "R01.28"],
+   "breakpoints": [
+     {"id": "bpB", "kind": "edit", "place": "pairB", "surface": "note"},
+     {"id": "bpC", "kind": "edit", "place": "ideaC", "surface": "note"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpB"},
+     {"op": "todo_create", "todo_id": "todo1", "title": "合成核对 todo1", "breakpoint": "bpB"},
+     {"op": "todo_create", "todo_id": "todo2", "title": "合成核对 todo2", "breakpoint": "bpB"},
+     {"op": "mark_set", "mark_id": "m1", "breakpoint": "bpB", "condition": {"kind": "until_todo", "todo_id": "todo1"}},
+     {"op": "todo_done", "todo_id": "todo2", "window": "w2"},
+     {"op": "mark_change", "mark_id": "m1", "condition": {"kind": "until_todo", "todo_id": "todo2"}, "expect_error": 409},
+     {"op": "edit", "breakpoint": "bpC"},
+     {"op": "close"},
+     {"op": "reopen"}],
+   "expect": [
+     {"after": 6, "target": {"rule": "mark", "breakpoint": "bpB"}, "mark": {"id": "m1", "state": "active"}},
+     {"after": 9, "target": {"rule": "mark", "breakpoint": "bpB"}, "mark": {"id": "m1", "state": "active"}}]},
+ {
+   "id": "rebind-before-todo-done",
+   "rules": ["R01.26", "R01.28"],
+   "breakpoints": [
+     {"id": "bpB", "kind": "edit", "place": "pairB", "surface": "note"},
+     {"id": "bpC", "kind": "edit", "place": "ideaC", "surface": "note"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpB"},
+     {"op": "todo_create", "todo_id": "todo1", "title": "合成核对 todo1", "breakpoint": "bpB"},
+     {"op": "todo_create", "todo_id": "todo2", "title": "合成核对 todo2", "breakpoint": "bpB"},
+     {"op": "mark_set", "mark_id": "m1", "breakpoint": "bpB", "condition": {"kind": "until_todo", "todo_id": "todo1"}},
+     {"op": "mark_change", "mark_id": "m1", "condition": {"kind": "until_todo", "todo_id": "todo2"}},
+     {"op": "todo_done", "todo_id": "todo1", "window": "w2"},
+     {"op": "todo_done", "todo_id": "todo2"},
+     {"op": "edit", "breakpoint": "bpC"},
+     {"op": "close"},
+     {"op": "reopen"}],
+   "expect": [
+     {"after": 6, "target": {"rule": "mark", "breakpoint": "bpB"}, "mark": {"id": "m1", "state": "active"}},
+     {"after": 7, "target": {"rule": "last_edit", "breakpoint": "bpB"}, "mark": {"id": "m1", "state": "released"}},
+     {"after": 10, "target": {"rule": "last_edit", "breakpoint": "bpC"}, "mark": {"id": "m1", "state": "released"}}]},
+ {
+   "id": "two-windows-one-base",
+   "rules": ["R01.20"],
+   "breakpoints": [
+     {"id": "bpB", "kind": "edit", "place": "pairB", "surface": "note"},
+     {"id": "bpC", "kind": "edit", "place": "ideaC", "surface": "note"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpB"},
+     {"op": "edit", "breakpoint": "bpC"},
+     {"op": "mark_set", "mark_id": "m1", "breakpoint": "bpB", "condition": {"kind": "until_start"}, "mark_base": 0},
+     {"op": "mark_set", "mark_id": "m2", "breakpoint": "bpC", "condition": {"kind": "until_start"}, "mark_base": 0, "window": "w2", "expect_error": 409},
+     {"op": "close"},
+     {"op": "reopen"}],
+   "expect": [
+     {"after": 4, "target": {"rule": "mark", "breakpoint": "bpB"}, "mark": {"id": "m1", "state": "active"}},
+     {"after": 6, "target": {"rule": "mark", "breakpoint": "bpB"}, "mark": {"id": "m1", "state": "active"}}]},
+ {
+   "id": "zero-base-after-cancel",
+   "rules": ["R01.29"],
+   "breakpoints": [
+     {"id": "bpB", "kind": "edit", "place": "pairB", "surface": "note"},
+     {"id": "bpC", "kind": "edit", "place": "ideaC", "surface": "note"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpB"},
+     {"op": "edit", "breakpoint": "bpC"},
+     {"op": "mark_set", "mark_id": "m1", "breakpoint": "bpB", "condition": {"kind": "until_start"}},
+     {"op": "mark_cancel", "mark_id": "m1"},
+     {"op": "mark_set", "mark_id": "m2", "breakpoint": "bpC", "condition": {"kind": "until_start"}, "mark_base": 0, "window": "w2", "expect_error": 409},
+     {"op": "close"},
+     {"op": "reopen"}],
+   "expect": [
+     {"after": 5, "target": {"rule": "last_edit", "breakpoint": "bpC"}, "mark": {"id": "m1", "state": "cancelled"}},
+     {"after": 7, "target": {"rule": "last_edit", "breakpoint": "bpC"}, "mark": {"id": "m1", "state": "cancelled"}}]},
+ {
+   "id": "discussion-releases",
+   "rules": ["R01.30", "R01.34"],
+   "breakpoints": [
+     {"id": "bpB", "kind": "edit", "place": "pairB", "surface": "note"},
+     {"id": "talkB", "kind": "discussion", "place": "pairB", "surface": "discussion"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpB"},
+     {"op": "mark_set", "mark_id": "m1", "breakpoint": "bpB", "condition": {"kind": "until_start"}},
+     {"op": "discuss_send", "breakpoint": "talkB", "task_id": "thread", "message_id": "q1", "text": "为什么把这两条算成重复？"},
+     {"op": "close"},
+     {"op": "reopen"},
+     {"op": "switch", "to": "bpB"}],
+   "expect": [
+     {"after": 3, "target": {"rule": "last_discussion", "breakpoint": "talkB"}, "mark": {"id": "m1", "state": "released"}},
+     {"after": 5, "target": {"rule": "last_discussion", "breakpoint": "talkB"}, "mark": {"id": "m1", "state": "released"}}]},
+ {
+   "id": "classes-both-values",
+   "rules": ["R01.32"],
+   "breakpoints": [
+     {"id": "bpB", "kind": "edit", "place": "pairB", "surface": "note"},
+     {"id": "talkB", "kind": "discussion", "place": "pairB", "surface": "discussion"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpB"},
+     {"op": "mark_set", "mark_id": "m1", "breakpoint": "bpB", "condition": {"kind": "until_start"}},
+     {"op": "classes_set", "classes": {"discuss_send": "browse"}},
+     {"op": "discuss_send", "breakpoint": "talkB", "task_id": "thread", "message_id": "q1"},
+     {"op": "classes_set", "classes": {"discuss_send": "research"}},
+     {"op": "discuss_send", "breakpoint": "talkB", "task_id": "thread", "message_id": "q2"},
+     {"op": "close"},
+     {"op": "reopen"}],
+   "expect": [
+     {"after": 4, "target": {"rule": "mark", "breakpoint": "bpB"}, "mark": {"id": "m1", "state": "active"}},
+     {"after": 5, "target": {"rule": "mark", "breakpoint": "bpB"}, "mark": {"id": "m1", "state": "active"}},
+     {"after": 8, "target": {"rule": "last_discussion", "breakpoint": "talkB"}, "mark": {"id": "m1", "state": "released"}}]},
+ {
+   "id": "edit-as-browse-elsewhere",
+   "rules": ["R01.32", "R01.21"],
+   "breakpoints": [
+     {"id": "bpB", "kind": "edit", "place": "pairB", "surface": "note"},
+     {"id": "bpC", "kind": "edit", "place": "ideaC", "surface": "note"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpB"},
+     {"op": "classes_set", "classes": {"edit": "browse"}},
+     {"op": "edit", "breakpoint": "bpC"},
+     {"op": "close"},
+     {"op": "reopen"}],
+   "expect": [
+     {"after": 5, "target": {"rule": "last_edit", "breakpoint": "bpB"}, "positions": {"last_edit": "bpC", "last_discussion": null, "last_view": null}}]},
+ {
+   "id": "draft-preserves-edit",
+   "rules": ["R01.21"],
+   "breakpoints": [
+     {"id": "bpC", "kind": "edit", "place": "ideaC", "surface": "note"},
+     {"id": "talkB", "kind": "discussion", "place": "pairB", "surface": "discussion"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpC"},
+     {"op": "discuss_draft", "breakpoint": "talkB", "task_id": "thread", "message_id": null, "text": "为什么"},
+     {"op": "close"},
+     {"op": "reopen"}],
+   "expect": [
+     {"after": 4, "target": {"rule": "last_edit", "breakpoint": "bpC"}, "positions": {"last_edit": "bpC", "last_discussion": null, "last_view": null}}]},
+ {
+   "id": "draft-as-research",
+   "rules": ["R01.32"],
+   "breakpoints": [
+     {"id": "bpC", "kind": "edit", "place": "ideaC", "surface": "note"},
+     {"id": "talkB", "kind": "discussion", "place": "pairB", "surface": "discussion"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpC"},
+     {"op": "classes_set", "classes": {"discuss_draft": "research"}},
+     {"op": "discuss_draft", "breakpoint": "talkB", "task_id": "thread", "message_id": null, "text": "先核"},
+     {"op": "close"},
+     {"op": "reopen"}],
+   "expect": [
+     {"after": 5, "target": {"rule": "last_discussion", "breakpoint": "talkB", "message_id": null}, "positions": {"last_edit": "bpC", "last_discussion": null, "last_view": null}}]},
+ {
+   "id": "reread-other-message",
+   "rules": ["R01.31", "R01.35"],
+   "breakpoints": [
+     {"id": "talkB", "kind": "discussion", "place": "pairB", "surface": "discussion"}],
+   "steps": [
+     {"op": "discuss_send", "breakpoint": "talkB", "task_id": "thread", "message_id": "q1"},
+     {"op": "external", "kind": "reply", "message_id": "a1"},
+     {"op": "mark_set", "mark_id": "m1", "breakpoint": "talkB", "condition": {"kind": "until_start"}},
+     {"op": "discuss_read", "breakpoint": "talkB", "task_id": "thread", "message_id": "a1"},
+     {"op": "close"},
+     {"op": "reopen"}],
+   "expect": [
+     {"after": 6, "target": {"rule": "mark", "breakpoint": "talkB", "message_id": "q1"}, "mark": {"id": "m1", "state": "active"}, "positions": {"last_edit": null, "last_discussion": "talkB", "last_view": null}}]},
+ {
+   "id": "same-text-two-marks",
+   "rules": ["R01.20", "R01.31"],
+   "breakpoints": [
+     {"id": "talkB", "kind": "discussion", "place": "pairB", "surface": "discussion"}],
+   "steps": [
+     {"op": "discuss_send", "breakpoint": "talkB", "task_id": "thread", "message_id": "q1"},
+     {"op": "external", "kind": "reply", "message_id": "a1"},
+     {"op": "discuss_read", "breakpoint": "talkB", "task_id": "thread", "message_id": "a1"},
+     {"op": "mark_set", "mark_id": "m1", "breakpoint": "talkB", "condition": {"kind": "until_start"}},
+     {"op": "discuss_send", "breakpoint": "talkB", "task_id": "thread", "message_id": "q2"},
+     {"op": "external", "kind": "reply", "message_id": "a2"},
+     {"op": "discuss_read", "breakpoint": "talkB", "task_id": "thread", "message_id": "a2"},
+     {"op": "mark_set", "mark_id": "m2", "breakpoint": "talkB", "condition": {"kind": "until_start"}},
+     {"op": "discuss_read", "breakpoint": "talkB", "task_id": "thread", "message_id": "a1"},
+     {"op": "close"},
+     {"op": "reopen"}],
+   "expect": [
+     {"after": 4, "target": {"rule": "mark", "breakpoint": "talkB", "message_id": "a1"}, "mark": {"id": "m1", "state": "active"}},
+     {"after": 11, "target": {"rule": "mark", "breakpoint": "talkB", "message_id": "a2"}, "mark": {"id": "m2", "state": "active"}}]},
+ {
+   "id": "cursor-zoom-only",
+   "rules": ["R01.03", "R01.21"],
+   "breakpoints": [
+     {"id": "bpC", "kind": "edit", "place": "ideaC", "surface": "note"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpC", "text": "先核对原文"},
+     {"op": "cursor", "breakpoint": "bpC", "focus": {"field": "text", "start": 2, "end": 2, "direction": "none"}, "viewport": {"map": "theory", "x": -50, "y": 25, "zoom": 1.75}},
+     {"op": "close"},
+     {"op": "reopen"},
+     {"op": "edit", "breakpoint": "bpC", "text": "实"}],
+   "expect": [
+     {"after": 4, "target": {"rule": "last_edit", "breakpoint": "bpC"}},
+     {"after": 5, "target": {"rule": "last_edit", "breakpoint": "bpC"}}]},
+ {
+   "id": "v329-discussion-switch",
+   "rules": ["V329", "R01.01", "R01.34", "R01.35", "R01.38", "R01.39"],
+   "breakpoints": [
+     {"id": "bpC", "kind": "edit", "place": "ideaC", "surface": "note"},
+     {"id": "talkB", "kind": "discussion", "place": "pairB", "surface": "discussion"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpC", "text": "理论解释", "focus": {"field": "text", "start": 2, "end": 2, "direction": "none"}},
+     {"op": "discuss_send", "breakpoint": "talkB", "task_id": "thread", "message_id": "q1", "text": "为什么把这两条算成重复？", "materials": ["firstB", "B", "variableB", "relationB", "C", "excerpt"]},
+     {"op": "view", "place": "resultA"},
+     {"op": "close"},
+     {"op": "reopen"},
+     {"op": "switch", "to": "last_edit"},
+     {"op": "switch", "to": "last_view"},
+     {"op": "switch", "to": "last_discussion"},
+     {"op": "external", "kind": "suggest", "place": "resultA"},
+     {"op": "external", "kind": "reply", "message_id": "late"},
+     {"op": "switch", "to": "last_edit"},
+     {"op": "switch", "to": "last_view"},
+     {"op": "switch", "to": "last_discussion"}],
+   "expect": [
+     {"after": 5, "target": {"rule": "last_discussion", "breakpoint": "talkB", "message_id": "q1"}, "positions": {"last_edit": "bpC", "last_discussion": "talkB", "last_view": "resultA"}},
+     {"after": 9, "target": {"rule": "last_discussion", "breakpoint": "talkB", "message_id": "q1"}, "positions": {"last_edit": "bpC", "last_discussion": "talkB", "last_view": "resultA"}},
+     {"after": 13, "target": {"rule": "last_discussion", "breakpoint": "talkB", "message_id": "q1"}, "positions": {"last_edit": "bpC", "last_discussion": "talkB", "last_view": "resultA"}}]},
+ {
+   "id": "v329-pinned-edit",
+   "rules": ["V329", "R01.27", "R01.35"],
+   "breakpoints": [
+     {"id": "bpC", "kind": "edit", "place": "ideaC", "surface": "note"},
+     {"id": "talkB", "kind": "discussion", "place": "pairB", "surface": "discussion"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpC"},
+     {"op": "mark_set", "mark_id": "m1", "breakpoint": "bpC", "condition": {"kind": "pinned"}},
+     {"op": "discuss_send", "breakpoint": "talkB", "task_id": "thread", "message_id": "q1", "materials": ["firstB", "B", "variableB", "relationB", "C", "excerpt"]},
+     {"op": "view", "place": "resultA"},
+     {"op": "close"},
+     {"op": "reopen"},
+     {"op": "switch", "to": "last_discussion"}],
+   "expect": [
+     {"after": 6, "target": {"rule": "mark", "breakpoint": "bpC"}, "mark": {"id": "m1", "state": "active"}, "positions": {"last_edit": "bpC", "last_discussion": "talkB", "last_view": "resultA"}},
+     {"after": 7, "target": {"rule": "mark", "breakpoint": "bpC"}, "mark": {"id": "m1", "state": "active"}}]},
+ {
+   "id": "hint-keeps-position",
+   "rules": ["R01.18", "R01.39"],
+   "breakpoints": [
+     {"id": "bpC", "kind": "edit", "place": "ideaC", "surface": "note"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpC"},
+     {"op": "mark_set", "mark_id": "m1", "breakpoint": "bpC", "condition": {"kind": "pinned"}},
+     {"op": "view", "place": "cleanB"},
+     {"op": "external", "kind": "suggest", "place": "resultA"},
+     {"op": "assert", "target": {"rule": "mark", "breakpoint": "bpC"}, "mark": {"id": "m1", "state": "active"}},
+     {"op": "close"},
+     {"op": "reopen"}],
+   "expect": [
+     {"after": 4, "target": {"rule": "mark", "breakpoint": "bpC"}, "mark": {"id": "m1", "state": "active"}, "positions": {"last_edit": "bpC", "last_discussion": null, "last_view": "cleanB"}},
+     {"after": 7, "target": {"rule": "mark", "breakpoint": "bpC"}, "mark": {"id": "m1", "state": "active"}}]},
+ {
+   "id": "reread-keeps-last-discussion",
+   "rules": ["R01.31", "R01.35"],
+   "breakpoints": [
+     {"id": "bpC", "kind": "edit", "place": "ideaC", "surface": "note"},
+     {"id": "talkB", "kind": "discussion", "place": "pairB", "surface": "discussion"}],
+   "steps": [
+     {"op": "edit", "breakpoint": "bpC"},
+     {"op": "discuss_send", "breakpoint": "talkB", "task_id": "thread", "message_id": "q1"},
+     {"op": "external", "kind": "reply", "message_id": "a1"},
+     {"op": "discuss_send", "breakpoint": "talkB", "task_id": "thread", "message_id": "q2"},
+     {"op": "discuss_read", "breakpoint": "talkB", "task_id": "thread", "message_id": "a1"},
+     {"op": "close"},
+     {"op": "reopen"}],
+   "expect": [
+     {"after": 7, "target": {"rule": "last_discussion", "breakpoint": "talkB", "message_id": "q2"}, "positions": {"last_edit": "bpC", "last_discussion": "talkB", "last_view": null}}]}]}
