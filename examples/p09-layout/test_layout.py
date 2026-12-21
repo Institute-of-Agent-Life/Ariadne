@@ -1,17 +1,20 @@
-"""Synthetic P09. Real baseline archives, hand-built desktop/core evidence only."""
+"""Synthetic P09. Real archives, selections and store journal. Simulated desktop, P05 and layout traces."""
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import csv
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
 BRANCHES = ("jia/a", "jia/b", "yi/a")
@@ -145,6 +148,71 @@ class Fixtures(Timed):
         invoke(check, errors=("R01.13",))
 
 
+def prepare_selections(cli, base, bindings):
+    """Use the loopback API, retaining the exact bytes written by Ariadne."""
+    work = base / "workspace"
+    work.mkdir()
+    with subprocess.Popen([cli, "serve", "-runs", base / "runs", "-workspace", work],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as server:
+        try:
+            info = json.loads(server.stdout.readline())
+            addr = urlsplit(info["url"])
+            if addr.scheme != "http" or addr.hostname != "127.0.0.1":
+                raise AssertionError("local serve required")
+            for key in BRANCHES:
+                sid, branch = key.split("/")
+                rid = bindings["$run:"+key]
+                src = base / "runs" / rid / "evidence/files" / (sid+".csv")
+                with src.open(encoding="utf8", newline="") as stream:
+                    picks = [dict(run=rid, record=r["comment_id"], start=0, end=len(r["text"]))
+                             for r in list(csv.DictReader(stream))[:2]]
+                ctx = dict(study=sid, branch=branch, run=rid, map="flow",
+                           object=dict(kind="flow_node", id="f-clean"), anchor=None, sample=[], time=None)
+                data = dict(request_id=sha((rid+"/pair").encode())[:32], context=ctx, items=picks, note="synthetic")
+                conn = http.client.HTTPConnection(addr.hostname, addr.port, timeout=20)
+                try:
+                    conn.request("POST", "/v1/selections", json.dumps(data),
+                                 {"Content-Type":"application/json", "Authorization":"Bearer "+info["token"]})
+                    response = conn.getresponse()
+                    result = json.loads(response.read())
+                    if response.status not in (200, 201) or result.get("status") not in ("ok", "path_blocked"):
+                        raise AssertionError((key, response.status, result))
+                    path = work / "selections" / result["id"] / "selection.json"
+                    print(f"  selection {key} HTTP {response.status} {result['status']}", file=sys.stderr)
+                    if read(path) != result:
+                        raise AssertionError("selection archive differs from response")
+                finally:
+                    conn.close()
+        finally:
+            server.stdin.close()
+            server.wait(timeout=15)
+    if server.returncode:
+        raise AssertionError("serve failed")
+
+
+def selection_ref(root, run):
+    path, = [p for p in (root / "selections").glob("*/selection.json") if read(p)["context"]["run"] == run]
+    return dict(id=path.parent.name, sha256=sha(path.read_bytes()))
+
+
+def probe_jobs(base, ids):
+    work = base / "probe"
+    work.mkdir()
+    tasks = []
+    for key in ("jia/b", "yi/a"):
+        sid, branch = key.split("/")
+        ref = selection_ref(base / "workspace", ids["$run:"+key])
+        task = dict(task_id="task-"+sid, study=sid, branch=branch, selection=ref["id"],
+                    channel="mock", goal=read(ROOT / "strings.json")["strings"]["base"]["text"])
+        turns = []
+        for actor in ("one", "two", "three"):
+            response = read(ROOT / "model" / (actor+".json"))["turns"][0]["response"]
+            turns.append(dict(actor=actor, provider=response["request_id"], tokens=sum(response["usage"].values())))
+        tasks.append(dict(task=task, message="question-"+sid, turns=turns))
+    subprocess.run([base / "jobs_probe", work], input=canonical(tasks), check=True, timeout=30)
+    return work / "events.jsonl"
+
+
 class Evidence(Timed):
     @classmethod
     def setUpClass(cls):
@@ -172,6 +240,14 @@ class Evidence(Timed):
                 raise AssertionError(branch)
             cls.bindings["$run:" + branch] = rid
         write(cls.base / "bindings.json", dict(synthetic=True, ids=cls.bindings))
+        prepare_selections(cli, cls.base, cls.bindings)
+        # Only the archive corruption test needs a private writable copy.
+        cls.replay_runs = cls.base / "replay-runs"
+        shutil.copytree(runs, cls.replay_runs)
+        # Keep the file and go.mod under the same spelling of macOS /var or /private/var.
+        subprocess.run(["go", "build", "-o", cls.base / "jobs_probe", "./examples/p09-layout/jobs_probe.go"],
+                       cwd=ROOT.parents[1], env=env, check=True, timeout=120)
+        cls.real_jobs = probe_jobs(cls.base, cls.bindings)
         cls.doc = read(ROOT / "scenarios.json")
         cls.cases = {case["id"]: case for case in cls.doc["cases"]}
 
@@ -186,12 +262,13 @@ class Evidence(Timed):
         write(path, dict(synthetic=True, ids=self.bindings))
         invoke(ROOT / "check.py", "--bindings", self.base)
 
-    def fixture(self, name):
+    def fixture(self, name, history=False):
         tmp = tempfile.TemporaryDirectory(dir=self.base)
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
-        shutil.copytree(self.base / "runs", root / "runs")
-        assemble(root, self.doc, self.cases[name], self.bindings.copy())
+        (root / "runs").symlink_to(self.replay_runs, target_is_directory=True)
+        shutil.copytree(self.base / "workspace/selections", root / "selections")
+        assemble(root, self.doc, self.cases[name], self.bindings.copy(), self.real_jobs, history)
         return root
 
     def check(self, root, *errors):
@@ -443,6 +520,384 @@ class Evidence(Timed):
             self.check(root)
 
 
+    def test_store_journal_and_binding(self):
+        root = self.fixture("V332")
+        # The complete start prefix is the probe's real, unedited journal.
+        self.assertEqual((root / "events.jsonl").read_bytes(), self.real_jobs.read_bytes())
+        ledger = rows(self.real_jobs)
+        trio = [r for r in ledger if r["task_id"] == "task-jia" and r["type"] == "settled"]
+        self.assertEqual(len({r["job_id"] for r in trio}), 3)
+        self.check(root)
+        extra = deepcopy(ledger)
+        for r in extra:
+            r["data"]["future_metadata"] = "ignored"
+        lines(root / "events.jsonl", extra)
+        self.check(root)
+        for field in ("job_id", "outcome"):
+            with self.subTest(receipt=field):
+                bad = deepcopy(ledger)
+                next(r for r in bad if r["type"] == "exited")["data"]["receipt"][field] = "different"
+                lines(root / "events.jsonl", bad)
+                self.check(root, "start", "receipt", field)
+                lines(root / "events.jsonl", ledger)
+                self.check(root)
+        for field, value in (("step_key", "question-jia"), ("executor", "two"),
+                             ("request_id", "other"), ("context_id", "other"),
+                             ("context_sha256", "f"*64), ("origin_step", "other")):
+            with self.subTest(field=field):
+                bad = deepcopy(ledger)
+                for r in bad:
+                    if r["task_id"] != "task-jia" or r["type"] == "task":
+                        continue
+                    if field == "step_key" or (r["type"] == "started" and r["data"]["executor"] == "one"):
+                        r["data"][field] = value
+                lines(root / "events.jsonl", bad)
+                self.check(root, "start", field)
+                lines(root / "events.jsonl", ledger)
+                self.check(root)
+
+    def test_selection_archive_and_context(self):
+        root = self.fixture("V332")
+        request = root / "discussions/requests/question-jia.json"
+        original = read(request)
+        ref = original["selection"]
+        archive = root / "selections" / ref["id"] / "selection.json"
+        raw = archive.read_bytes()
+        self.assertTrue(ref["id"].startswith("sel-"))
+        self.assertEqual(ref["sha256"], sha(raw))
+        self.check(root)
+        snapshots = {f: read(f) for f in (root/"sessions/jia@synthetic/breakpoints/bp-jia").glob("v*.json")}
+        for change in ("jia/a", "yi/a", "text", "sha256", "end", "path_up", "status"):
+            with self.subTest(field=change):
+                altered = deepcopy(original)
+                if "/" in change:
+                    altered["selection"] = selection_ref(root, self.bindings["$run:"+change])
+                elif change == "sha256":
+                    altered["selection"]["sha256"] = "0"*64
+                else:
+                    item = read(archive)
+                    first = item["items"][0]
+                    if change == "text":
+                        first["text"] = "X"+first["text"][1:]
+                    elif change == "path_up":
+                        first["path_up"][0]["id"] = "yi1"
+                    elif change == "status":
+                        item["status"] = "ok" if item["status"] == "path_blocked" else "path_blocked"
+                    else:
+                        first["end"] -= 1
+                    write(archive, item)
+                    altered["selection"]["sha256"] = sha(archive.read_bytes())
+                del altered["request_sha256"]
+                write(request, dict(altered, request_sha256=sha(canonical(altered))))
+                self.refresh_hashes(root, request)
+                for f, snapshot in snapshots.items():
+                    body = dict(snapshot, selection=altered["selection"])
+                    body.pop("sha256")
+                    write(f, dict(body, sha256=sha(canonical({k:v for k,v in body.items() if k != "request_id"}))))
+                try:
+                    self.check(root, "start", "selection", "context" if "/" in change else change)
+                finally:
+                    archive.write_bytes(raw)
+                    for f, snapshot in snapshots.items():
+                        write(f, snapshot)
+                    write(request, original)
+                    self.refresh_hashes(root, request)
+                self.check(root)
+        path = root / "sessions/jia@synthetic/activity.jsonl"
+        data = rows(path)
+        original_events = deepcopy(data)
+        next(r for r in data if r["type"] == "discuss_send")["pos"]["place"]["context"] = dict(id="jia", synthetic=True)
+        lines(path, data)
+        self.check(root, "start", "context")
+        lines(path, original_events)
+        self.check(root)
+
+    def refresh_hashes(self, root, file):
+        for boundary in ("start", "end"):
+            path = root / (boundary+".json")
+            data = read(path)
+            data["requests"][str(file.relative_to(root))] = sha(file.read_bytes())
+            write(path, data)
+
+    def test_history_and_breakpoints(self):
+        for extra in (False, True):
+            root = self.fixture("V332", history=extra)
+            start = read(root / "start.json")["studies"]["jia@synthetic"]
+            self.assertEqual(start["breakpoint"]["version"], 3 if extra else 2)
+            self.check(root)
+        path = root / "sessions/jia@synthetic/activity.jsonl"
+        data = rows(path)
+        # A cursor can publish a later version of an existing draft, with a reading position.
+        cursor = deepcopy(data)
+        latest = next(e for e in cursor if e["type"] == "discuss_draft" and e["pos"]["version"] == 3)
+        latest["type"] = "cursor"
+        latest["pos"]["discussion"]["scroll"] = dict(message_id="question-jia", offset=12)
+        v2 = path.parent / "breakpoints/bp-jia/v2.json"
+        before = read(v2)
+        body = deepcopy(before)
+        body["editor"]["fields"] = read(v2.with_name("v3.json"))["editor"]["fields"]
+        body["sha256"] = sha(canonical({k:v for k,v in body.items() if k not in ("request_id", "sha256")}))
+        write(v2, body)
+        lines(path, cursor)
+        self.check(root)
+        write(v2, before)
+        lines(path, data)
+        for field in ("viewport", "selection", "row_key", "col_key", "scroll"):
+            bad = deepcopy(data)
+            pos = next(r["pos"] for r in reversed(bad[:start["p05_seq"]]) if r["type"] == "view")
+            if field == "viewport":
+                pos.clear()
+                pos["place"] = next(r["pos"]["place"] for r in reversed(data) if r["type"] == "view")
+            elif field == "selection":
+                pos["selection"]["pieces"][0]["run"] = self.bindings["$run:yi/a"]
+            else:
+                pos["table"][field] = "bad"
+            lines(path, bad)
+            self.check(root, "start", field)
+            lines(path, data)
+            self.check(root)
+        folder = path.parent / "breakpoints/bp-jia"
+        version = folder / "v4.json"
+        old = read(version)
+        write(version, dict(old, request_id=read(folder/"v3.json")["request_id"]))
+        self.check(root, "v332-03", "request_id")
+        write(version, old)
+        self.check(root)
+
+    def test_send_causality_and_interleaving(self):
+        root = self.fixture("V333-send")
+        path = root / "events.jsonl"
+        data = rows(path)
+        last = data[-18:]
+        data[-18:] = [last[i+6*j] for i in range(6) for j in range(3)]
+        for i, item in enumerate(data, 1):
+            item["seq"] = i
+        lines(path, data)
+        self.check(root)
+        for field in ("at", "step_key", "context_id", "request_id"):
+            bad = deepcopy(data)
+            if field == "at":
+                for item in bad[-18:]:
+                    item["at"] = rows(root/"trace.jsonl")[5]["at"]
+            elif field == "step_key":
+                for item in bad[-18:]:
+                    item["data"][field] = "question-jia/"+item["data"]["executor"]
+            else:
+                bad[-4]["data"][field] = "other"
+            lines(path, bad)
+            self.check(root, "v333-send-07", field)
+            lines(path, data)
+            self.check(root)
+
+    def test_feedback_authority_and_ignore(self):
+        root = self.fixture("V333")
+        self.check(root)
+        path = root / "sessions/jia@synthetic/activity.jsonl"
+        original = rows(path)
+        changed = deepcopy(original)
+        decision = next(r for r in changed if r["type"] == "decide")
+        decision["type"] = "open_study"
+        del decision["place"], decision["ref"]
+        lines(path, changed)
+        self.check(root, "v333-07", "decide")
+        lines(path, original)
+        self.check(root)
+        folder = root / "layouts/jia@synthetic"
+        feedback, layout, trace = rows(folder/"feedback.jsonl"), rows(folder/"events.jsonl"), rows(root/"trace.jsonl")
+        self.assertEqual(feedback[0]["round_id"]["decision_seq"], next(x["seq"] for x in original if x["type"] == "decide"))
+        wrong = deepcopy(feedback)
+        wrong[0]["round_id"]["decision_seq"] = 0
+        lines(folder/"feedback.jsonl", wrong)
+        self.check(root, "v333-08", "round_id", "decision_seq")
+        lines(folder/"feedback.jsonl", feedback)
+        self.check(root)
+        short = (datetime.fromisoformat(feedback[0]["at"].replace("Z", "+00:00")) +
+                 timedelta(seconds=1)).isoformat().replace("+00:00", "Z")
+        for file, content in ((folder/"feedback.jsonl", feedback), (folder/"events.jsonl", layout)):
+            bad = deepcopy(content)
+            bad[-1]["at"] = short
+            lines(file, bad)
+        self.check(root, "v333-09", "ignored")
+        trace[8]["focus_events"] = [{"at":short, "from":"source-input", "to":"discussion-input", "cause":"user"},
+                                    {"at":short, "from":"discussion-input", "to":"source-input", "cause":"user"}]
+        lines(root/"trace.jsonl", trace)
+        self.check(root)
+        root = self.fixture("V334")
+        path = root / "layouts/jia@synthetic/feedback.jsonl"
+        data = rows(path)
+        lines(path, [dict(row, suggestion_id="older") for row in data[:2]] + data)
+        self.check(root)
+        lines(path, data + [dict(data[-1], response="accepted")])
+        self.check(root, "feedback", "suggestion_id")
+        lines(path, data)
+        self.check(root)
+        for field in ("suggestion_id", "at"):
+            bad = deepcopy(data)
+            if field == "at":
+                bad[1]["at"] = rows(root/"trace.jsonl")[1]["at"]
+            else:
+                for event in bad[:2]:
+                    event[field] = data[2][field]
+            lines(path, bad)
+            self.check(root, "feedback", field)
+            lines(path, data)
+            self.check(root)
+
+    def test_settings_evidence(self):
+        cases = {}
+        for name, layer, field, value in (
+            ("V333", "jia@synthetic", "missing", None),
+            ("V333", "jia@synthetic", "surface", "table"),
+            ("V333", "jia@synthetic", "activity", "type"),
+            ("V334", "jia@synthetic", "surface", "source"),
+            ("V333-immediate", "_researcher", "preview", "icon"),
+            ("V333-send", "_researcher", "preview", "after_idle"),
+            ("V333-idle", "_researcher", "idle_seconds", 6),
+            ("V333-idle", "_researcher", "idle_seconds", 5.0),
+            ("V333", "jia@synthetic", "gap", None),
+        ):
+            if name not in cases:
+                cases[name] = self.fixture(name)
+            root = cases[name]
+            path = root / "layouts" / layer / "settings/v1.json"
+            data = read(path)
+            bad = deepcopy(data)
+            if field == "missing":
+                path.unlink()
+            elif field == "gap":
+                path.rename(path.with_name("v2.json"))
+            else:
+                target = bad["set"]["quiet"][0] if field in ("surface","activity") else bad["set"]
+                target[field] = value
+                write(path, bad)
+            self.check(root, "settings", field if value is not None else "v1")
+            if field == "gap":
+                path.with_name("v2.json").unlink()
+            write(path, data)
+            self.check(root)
+
+    def test_reading_state_and_focus_only_mutant(self):
+        module = runpy.run_path(str(ROOT/"check.py"))
+        reading = module["reading_state"]
+        def view(key):
+            return dict(type="view", pos=dict(place=dict(object=dict(kind="record", id=key))))
+        source = dict(surface="source", activity="read")
+        trace = dict(focus=dict(surface="source"), context=dict(compare=None))
+        for event, want in ((dict(type="decide"), source), (dict(type="run_request"), source),
+                            (dict(type="discuss_draft"), None), (view("jia2"), None)):
+            self.assertEqual(reading([view("jia1"), event], trace), want)
+        trace["focus"]["surface"] = "discussion"
+        self.assertIsNone(reading([view("jia1")], trace))
+        root = self.fixture("V333-typed")
+        self.check(root)
+        # A focus-only implementation must reject the valid typed replay.
+        fn = module["trace_check"]
+        fn.__globals__["reading_state"] = lambda activity, row: source if row["focus"]["surface"] == "source" else None
+        with self.assertRaisesRegex(ValueError, "免打擾"):
+            fn(root)
+
+    def test_quiet_variants_and_context(self):
+        for name in ("V333", "V333-elsewhere", "V333-typed"):
+            root = self.fixture(name)
+            self.check(root)
+            path = root / "trace.jsonl"
+            data = rows(path)
+            changed = deepcopy(data)
+            index = next(i for i,s in enumerate(self.cases[name]["steps"]) if s["op"] == "repeat")
+            frame = changed[index]
+            if name == "V333":
+                frame["focus"]["surface"] = "discussion"
+            else:
+                self.assertTrue(frame["advice"]["visible"])
+                frame["advice"] = dict(visible=False, suggestion_id=None)
+            lines(path, changed)
+            self.check(root, frame["step"], "advice", "免打擾條件不成立")
+            if name != "V333":
+                # A suppressed suggestion also lacks its binding and both log entries.
+                directory = root/"layouts/jia@synthetic"
+                paths = [root/"bindings.json", root/"end.json", directory/"events.jsonl", directory/"feedback.jsonl"]
+                saved = [file.read_bytes() for file in paths]
+                ids, end = read(paths[0]), read(paths[1])
+                ids["ids"].pop("$suggestion:"+frame["step"])
+                end["studies"]["jia@synthetic"]["layout_seq"] -= 2
+                write(paths[0], ids)
+                write(paths[1], end)
+                for file in paths[2:]:
+                    lines(file, rows(file)[:-2])
+                for offset, entry in enumerate(changed[index:], 1):
+                    entry["logs"]["layout_seq"] -= min(offset, 2)
+                lines(path, changed)
+                self.check(root, frame["step"], "advice", "免打擾條件不成立")
+                for file, raw in zip(paths, saved):
+                    file.write_bytes(raw)
+            lines(path, data)
+            self.check(root)
+        root = self.fixture("V334")
+        path = root / "trace.jsonl"
+        data = rows(path)
+        for field in ("null", "targets", "compare_id", "visibility", "ctx_seq"):
+            changed = deepcopy(data)
+            ctx = changed[-3]["context"]
+            if field == "null":
+                ctx["compare"] = None
+            elif field == "targets":
+                ctx["compare"]["targets"].pop()
+            elif field == "compare_id":
+                ctx["compare"]["compare_id"] = "other"
+            elif field == "ctx_seq":
+                ctx["ctx_seq"] = 0
+            else:
+                for t in ctx["visibility"]["targets"]:
+                    t["visible"] = True
+            lines(path, changed)
+            self.check(root, changed[-3]["step"], "context", "compare" if field == "null" else field)
+            lines(path, data)
+            self.check(root)
+
+    def test_archive_inventory_and_references(self):
+        root = Path(tempfile.mkdtemp(dir=self.base))
+        shutil.copytree(self.base/"runs", root/"runs")
+        shutil.copyfile(self.base/"bindings.json", root/"bindings.json")
+        folder = root/"runs"/self.bindings["$run:jia/b"]
+        ledger = root/"runs/RECEIPTS.jsonl"
+        for field in ("run.schema", "comparison.schema", "manifest.json", "outputs/out/estimate.txt",
+                      "host", "environment", "originals_unchanged", "evidence_changed", "undeclared_files",
+                      "gaps", "residual_risks", "numeric_details.estimate", "membership_details.reference",
+                      "runs", "numeric", "provenance", "membership", "evidence/reference/text.txt",
+                      "evidence/reference/jia-sample.csv"):
+            with self.subTest(field=field):
+                changed = [folder/"run.json", folder/"comparison.json", ledger]
+                record, comp = read(folder/"run.json"), read(folder/"comparison.json")
+                if field.endswith(".schema"):
+                    del (record if field.startswith("run.") else comp)["schema"]
+                elif field in record:
+                    del record[field]
+                elif field in comp:
+                    del comp[field]
+                elif "_details." in field:
+                    section, key = field.split(".")
+                    del comp[section][key]
+                else:
+                    record["inventory"] = [x for x in record["inventory"] if x["path"] != field]
+                    if field != "manifest.json":
+                        changed.append(folder/field)
+                        (folder/field).unlink()
+                write(folder/"run.json", record)
+                comp["run_json_sha256"] = sha((folder/"run.json").read_bytes())
+                write(folder/"comparison.json", comp)
+                entries = [json.loads(x) for x in ledger.read_bytes().splitlines() if x.strip()]
+                for item in entries:
+                    if item["run_id"] == folder.name:
+                        item["run_json_sha256"] = comp["run_json_sha256"]
+                lines(ledger, entries)
+                try:
+                    invoke(ROOT/"check.py", "--bindings", root, errors=("jia/b", field))
+                finally:
+                    for path in changed:
+                        shutil.copyfile(self.base/path.relative_to(root), path)
+                invoke(ROOT/"check.py", "--bindings", root)
+
+
 # Synthetic evidence writer. No imports from check.py or generate.py, no expected files.
 class Session:
     def __init__(self, root, doc, sid, initial, ids, clock, late=False):
@@ -456,6 +911,8 @@ class Session:
         self.task = ids[f"$task:{self.key}/1"] = "task-" + sid
         self.bp = ids["$bp:"+sid] = "bp-" + sid
         self.first = ids[f"$msg:{self.key}/1"] = "question-" + sid
+        task = next(r for r in clock.jobs if r["task_id"] == self.task and r["type"] == "task")
+        clock.at, self.initial_seq = task["at"], task["seq"]
         self.messages = [self.first]
         self.run = ids["$run:"+self.key]
         self.digest = sha((root / "runs" / self.run / "run.json").read_bytes())
@@ -479,7 +936,9 @@ class Session:
             ]
         self.versions, self.memory = {}, {}
         self.depth, self.table, self.tree = 0, "all", self.kind == "node"
-        self.narrow, self.quiet, self.preview, self.auto = False, False, False, False
+        self.narrow, self.quiet, self.preview, self.auto = False, None, False, False
+        self.ctx_seq = 0
+        self.reading = False
         self.advice = None
         self.materials = []
         with (ROOT / "baseline" / (sid+".csv")).open(encoding="utf8", newline="") as src:
@@ -487,45 +946,67 @@ class Session:
                 self.materials.append(dict(kind="record", run=self.run, run_sha256=self.digest,
                     id=record["comment_id"], version="v1", sha256=sha(record["text"].encode()),
                     start=0, end=len(record["text"]), label="synthetic"))
-        self.selection = dict(id="selection-"+sid, sha256=sha(canonical(self.materials)))
+        self.selection = selection_ref(root, self.run)
         write(root / "discussions" / self.task / "materials/v1.json", self.materials)
         self.request(self.first, self.strings["base"]["text"], True)
-        self.job("task", "", dict(task_id=self.task, study=self.study, branch=self.key[-1],
-                                 selection=self.selection["id"], channel="mock", goal=self.strings["base"]["text"]))
         for actor in doc["assistants"]:
-            self.turn(actor, self.first, "begin" if late and actor == "three" else "full")
+            job = next(e["job_id"] for e in clock.jobs if e["task_id"] == self.task and
+                       e["type"] == "registered" and e["data"]["executor"] == actor)
+            ids[f"$job:{self.key}/{actor}"] = job
+            if not (late and actor == "three"):
+                self.messages.append(job)
         self.event("open_study")
+        if clock.history:
+            self.event("view")
+        initial_text, initial_caret = self.draft, self.caret
+        self.draft, self.caret = "", 0
+        self.checkpoint()
         self.event("discuss_send", self.first)
-        if self.draft:
+        if initial_text:
+            if clock.history:
+                self.version += 1
+                self.draft, self.caret = initial_text[:1], 1
+                self.checkpoint()
+                self.event("discuss_draft")
+            self.version += 1
+            self.draft, self.caret = initial_text, initial_caret
+            self.checkpoint()
             self.event("discuss_draft")
         self.event("discuss_read", self.first)
         self.event("view")
-        self.checkpoint()
         if self.kind != "node":
             self.save("used")
 
-    def job(self, kind, job, data):
-        self.clock.jobs.append(dict(seq=len(self.clock.jobs)+1, at=self.clock.at, type=kind,
-                                    task_id=self.task, job_id=job, data=data))
+    def turn(self, actor, message):
+        # Delayed completion and the new turns use real event shapes on a synthetic timeline.
+        old = self.ids[f"$job:{self.key}/{actor}"]
+        delayed = message == self.first
+        turn = read(ROOT / "model" / (actor+".json"))["turns"][int(not delayed)]
+        rid = message+"-"+actor
+        job = "job-"+sha(rid.encode())[:32]
+        if not delayed:
+            self.ids[f"$job:v333/{actor}"] = job
+            if turn["expect"]["contains"] not in self.draft:
+                raise AssertionError("unmatched synthetic model turn")
+        for entry in self.clock.probe:
+            if entry["job_id"] != old or (delayed and entry["type"] not in ("exited", "settled")):
+                continue
+            row = deepcopy(entry)
+            row.update(seq=len(self.clock.jobs)+1, at=self.clock.at, job_id=job)
+            if not delayed:
+                data = row["data"]
+                step = message+"/"+actor
+                data.update(job_id=job, request_id=rid, step_key=step, origin_step=step,
+                            context_id=message, context_sha256=sha(self.draft.encode()))
+                if "accepted" in data:
+                    data["accepted"] = turn["response"]["request_id"]
+                if "receipt" in data:
+                    data["receipt"]["job_id"] = job
+                if row["type"] == "settled":
+                    data["usage"]["tokens"] = data["cost"] = sum(turn["response"]["usage"].values())
+            self.clock.jobs.append(row)
+        self.messages.append(job)
 
-    def turn(self, actor, message, phase="full"):
-        key = self.key if message == self.first else "v333"
-        prompt = self.strings["base"]["text"] if message == self.first else self.draft
-        turn = read(ROOT / "model" / (actor+".json"))["turns"][int(message != self.first)]
-        if turn["expect"]["contains"] not in prompt or turn["response"]["tool_calls"]:
-            raise AssertionError("unmatched synthetic model turn")
-        rid = message + "-" + actor
-        job = self.ids[f"$job:{key}/{actor}"] = "job-"+sha(rid.encode())[:32]
-        stages = ["registered", "reserved", "intent", "started", "exited", "settled"]
-        for stage in stages[:4] if phase == "begin" else stages[4:] if phase == "end" else stages:
-            done = stage in ("exited", "settled")
-            data = dict(kind="model_turn", job_id=job, request_id=rid, task_id=self.task,
-                        executor=actor, step_key=message, outcome="succeeded" if done else "pending")
-            if done:
-                data.update(usage=turn["response"]["usage"], note=turn["response"]["text"])
-            self.job(stage, job, data)
-        if phase != "begin":
-            self.messages.append(job)
 
     def request(self, mid, text, first=False):
         data = dict(task_id=self.task, request_id=mid, message_id=mid, channel="mock",
@@ -539,9 +1020,15 @@ class Session:
             data.update(text=text, pos=self.pos(mid))
         write(folder / (mid+".json"), dict(data, request_sha256=sha(canonical(data))))
 
+    def context(self, place):
+        obj = place["object"]
+        return dict(study=self.sid, branch=place["branch"], run=place["run"], map=place["map"],
+                    object=dict(kind=obj["kind"], id=obj["id"]), anchor=None, sample=[], time=None)
+
     def pos(self, mid=None):
         place = dict(branch=self.key[-1], run=self.run, run_sha256=self.digest, map="flow",
-                     object=dict(kind="flow_node", id="f-clean", version="v1"), context=self.study)
+                     object=dict(kind="flow_node", id="f-clean", version="v1"))
+        place["context"] = self.context(place)
         return dict(place=place, viewport=dict(map="flow", x=0, y=0, zoom=1), filters={},
                     breakpoint=self.bp, version=self.version,
                     discussion=dict(task_id=self.task, message_id=mid, start=self.caret, end=self.caret))
@@ -551,7 +1038,7 @@ class Session:
         run = self.ids[f"$run:{self.sid}/{branch}"]
         obj = dict(kind="flow_node", id="f-clean") if self.tree else dict(kind="run", id=run)
         table = None if self.tree else dict(table_id=self.table, row_key="x",
-                     col_key="N" if self.clock.compare else "coefficient", visible=not self.narrow)
+                     col_key="N" if self.clock.compare and self.sid == "jia" else "coefficient", visible=not self.narrow)
         return dict(branch=branch, object=dict(obj, version="v1"), depth=self.depth, table=table,
             viewport=dict(map="tree", x=24, y=40, zoom=1+self.depth),
             selection=dict(pieces=[dict(run=run, record=self.sid+"1", start=0, end=2)]))
@@ -566,16 +1053,22 @@ class Session:
                 item["pos"]["discussion"].update(scroll=dict(message_id=mid, offset=12))
         if kind in ("view", "decide"):
             c = self.canvas()
+            if self.focus == "source":
+                record = self.materials[0]
+                c = dict(branch=self.key[-1], object=dict(kind="record", id=record["id"], version=record["version"]),
+                         viewport=dict(map="flow", x=0, y=0, zoom=1), table=None, depth=0,
+                         selection=dict(pieces=[dict(run=self.run, record=record["id"], start=0, end=record["end"])]))
             run = c["selection"]["pieces"][0]["run"]
-            place = dict(branch=c["branch"], run=run, map="tree", object=c["object"], context=self.study,
+            place = dict(branch=c["branch"], run=run, map=c["viewport"]["map"], object=c["object"],
                          run_sha256=sha((self.root / "runs" / run / "run.json").read_bytes()))
+            place["context"] = self.context(place)
             if kind == "view":
                 item["pos"] = dict(place=place, viewport=c["viewport"], filters={}, breakpoint=None, version=None,
                     discussion=None, depth=c["depth"], selection=c["selection"],
                     table=dict({k: v for k, v in c["table"].items() if k != "visible"}, scroll=[0, 0])
                     if c["table"] else None)
             else:
-                item.update(place=place, ref="synthetic-decision")
+                item.update(place=place, ref="synthetic-decision-"+str(seq))
         if kind == "leave":
             item["events_seq"] = len(self.clock.jobs)
         self.activity.append(item)
@@ -585,7 +1078,7 @@ class Session:
         content = dict(kind="discussion", place=pos["place"], viewport=pos["viewport"], selection=self.selection,
                        editor=dict(surface="discussion", target=self.task, fields=dict(draft=self.draft),
                                    focus=dict(field="draft", start=self.caret, end=self.caret, direction="none")),
-                       anchors=[], events_seq=len(self.clock.jobs))
+                       anchors=[], events_seq=self.initial_seq if self.clock.preparing else len(self.clock.jobs))
         write(self.dir / "breakpoints" / self.bp / f"v{self.version}.json",
               dict(**content, request_id=self.bp+"-"+str(self.version), sha256=sha(canonical(content))))
 
@@ -683,9 +1176,16 @@ class Session:
         elif op in ("yi", "reopen"):
             self.focus = "discussion"
             self.event("open_study")
+        elif op == "source":
+            self.change("source")
+            self.reading = True
+            self.event("view")
+        elif op.startswith("focus-"):
+            self.change(op[6:])
         elif op in ("decide", "leave"):
             self.event(op)
         elif op == "type":
+            self.reading = False
             word = self.strings[step["insert"]]["text"]
             self.change("discussion")
             self.draft = self.draft[:self.caret] + word + self.draft[self.caret:]
@@ -702,18 +1202,26 @@ class Session:
                 self.turn(actor, msg)
             self.draft, self.caret, self.preview, self.auto = "", 0, True, True
         elif op == "reply":
-            self.turn("three", self.first, "end")
+            self.turn("three", self.first)
         elif op == "narrow":
             self.narrow = True
         elif op == "quiet":
-            self.quiet = True
-        elif op in ("suggest", "retry") and not self.quiet:
+            self.quiet = step["when"]
+            write(self.layout_dir/"settings/v1.json", dict(request_id="set-quiet", at=self.clock.at,
+                  target="study", study=self.study, base_version=0, set=dict(quiet=[self.quiet]), remove=[]))
+        elif op in ("suggest", "retry", "repeat"):
+            if self.quiet and self.quiet["surface"] == self.focus and (self.reading or self.clock.compare):
+                return
+            decision = next((r for r in reversed(self.activity) if r["type"] == "decide"), None)
+            place = decision["place"] if decision else self.activity[-1]["pos"]["place"]
+            task = "read_source" if self.focus == "source" else "write_draft"
             self.advice = self.ids["$suggestion:"+step["step"]] = "suggest-"+step["step"]
             self.layout_event("suggested", suggestion_id=self.advice, container="bottom",
                               targets=[dict(id=t+"/"+c, visible=True) for t in self.doc["tables"] for c in self.doc["targets"]])
             self.feedback.append(dict(type="shown", suggestion_id=self.advice, at=self.clock.at,
-                 round_id=dict(study=self.study, node=dict(branch="a", object=dict(kind="run", id=self.ids["$run:jia/a"])),
-                               decision_seq=0), scenario="compare_tables/difficulty" if self.narrow else "write_draft/after_decision",
+                 round_id=dict(study=self.study, node=dict(branch=place["branch"], object=place["context"]["object"]),
+                               decision_seq=decision["seq"] if decision else 0),
+                 scenario="compare_tables/difficulty" if self.narrow else task+"/after_decision",
                  layout_id=canonical(dict(container="bottom", display=0)).decode(), reason="synthetic"))
         elif op == "ignore":
             self.layout_event("feedback", suggestion_id=self.advice, response="ignored")
@@ -736,7 +1244,14 @@ class Session:
                     citations=[dict(id=m["id"], version=m["version"]) for m in self.materials],
                     input=dict(text=self.draft, caret=self.caret, selection=[self.caret]*2),
                     read_scroll=dict(message_id=self.first, offset=12))
-        return dict(step=step, at=self.clock.at, study=self.study, windows=self.windows(), canvas=self.canvas(),
+        self.ctx_seq += 1
+        context = dict(ctx_seq=self.ctx_seq, compare=None, visibility=None)
+        if self.clock.compare:
+            context.update(compare=self.doc["compare"], visibility=dict(compare_id="pair", targets=[
+                dict(id=t+"/"+c, visible=not (self.narrow and c == "N"))
+                for t in self.doc["tables"] for c in self.doc["targets"]]))
+        return dict(step=step, at=self.clock.at, study=self.study, context=context,
+                    windows=self.windows(), canvas=self.canvas(),
                     discussion=talk, panels=[dict(container=self.kind, window=who, rect=self.panel(self.kind),
                     visible=not (self.tree and self.kind == "node" and self.depth < 4))],
                     preview=dict(visible=self.preview, auto_opened=self.auto, options=options if self.preview else []),
@@ -747,11 +1262,19 @@ class Session:
                               breakpoint=dict(id=self.bp, version=self.version)))
 
 
-def assemble(root, doc, case, ids):
+def assemble(root, doc, case, ids, journal, history=False):
     class Clock:
         jobs = []
+        preparing = True
         compare = case["id"] == "V334"
-        at = "2026-06-01T00:00:00Z"
+        probe = rows(journal)
+        at = probe[0]["at"]
+    Clock.history = history
+    for event in Clock.probe:
+        if (case["id"] == "V333-send" and event["task_id"] == "task-jia" and
+                event["type"] in ("exited", "settled") and event["data"]["executor"] == "three"):
+            continue
+        Clock.jobs.append(dict(event, seq=len(Clock.jobs)+1))
     sessions = {"jia": Session(root, doc, "jia", case["initial"], ids, Clock, case["id"] == "V333-send"),
                 "yi": Session(root, doc, "yi", dict(screen="single", container="right", focus="discussion",
                               mode="icon", draft=None, caret=0), ids, Clock)}
@@ -761,12 +1284,18 @@ def assemble(root, doc, case, ids):
         for pattern in ("requests/*.json", "*/messages/*.json"):
             for path in (root / "discussions").glob(pattern):
                 requests[str(path.relative_to(root))] = sha(path.read_bytes())
-        return dict(synthetic=True, case=case["id"], studies={k+"@synthetic": v.edge() for k, v in sessions.items()},
+        return dict(synthetic=True, at=Clock.at, case=case["id"], studies={k+"@synthetic": v.edge() for k, v in sessions.items()},
                     p04_seq=len(Clock.jobs), requests=requests)
 
+    write(root/"layouts/_researcher/settings/v1.json", dict(request_id="set-preview", at=Clock.at,
+          target="researcher", base_version=0, set=dict(preview=case["initial"]["mode"],
+          idle_seconds=doc["idle_seconds"]), remove=[]))
+    Clock.preparing = False
+    Clock.at = Clock.probe[-1]["at"]
     write(root / "start.json", edge())
     current, trace = sessions["jia"], []
-    now = datetime(2026, 6, 1, tzinfo=timezone.utc)
+    now = datetime.strptime(Clock.probe[-1]["at"][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+    now += timedelta(seconds=1)
     for step in case["steps"]:
         op = step["op"]
         now += timedelta(seconds=step.get("seconds", 0.2 if op == "type" else 1))
@@ -779,7 +1308,10 @@ def assemble(root, doc, case, ids):
         lines(session.dir / "activity.jsonl", session.activity)
         lines(session.layout_dir / "events.jsonl", session.log)
         lines(session.layout_dir / "feedback.jsonl", session.feedback)
-    lines(root / "events.jsonl", Clock.jobs)
+    if case["id"] == "V333-send":
+        lines(root / "events.jsonl", Clock.jobs)
+    else:
+        shutil.copyfile(journal, root / "events.jsonl")
     lines(root / "trace.jsonl", trace)
     write(root / "bindings.json", dict(synthetic=True, ids=ids))
     write(root / "end.json", edge())

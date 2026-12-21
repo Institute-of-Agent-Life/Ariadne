@@ -13,6 +13,7 @@
     "if": {"kind":"source","rule":"V333","text":"如果订单不同"},
     "then": {"kind":"source","rule":"V333","text":"，就分开计数"},
     "conditional": {"kind":"derived","rule":"V333","base":"if","insert":"then","at":6,"text":"如果订单不同，就分开计数"},
+    "typed": {"kind":"derived","rule":"V333","base":"conditional","insert":"first","at":12,"text":"如果订单不同，就分开计数先"},
     "idleEdit": {"kind":"derived","rule":"V333","base":"if","insert":"first","at":6,"text":"如果订单不同先"}
   }
 }

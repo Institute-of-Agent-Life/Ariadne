@@ -8,6 +8,11 @@
       "trace": {
         "step": "v332-read-01",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -150,6 +155,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [],
         "messages": [],
         "p04": [],
@@ -163,6 +169,11 @@
       "trace": {
         "step": "v332-read-02",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -293,6 +304,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [],
         "messages": [],
         "p04": [],

@@ -23,11 +23,15 @@ PROGRAMS = {
     "V330": "tree model data evidence discussion evidence data model tree model data evidence discussion "
             "float resize +base view-a leave yi bottom leave reopen right bottom window node leave yi",
     "V331": "start save-lab bottom save-meeting lab unplug right save-dorm plug unplug +order "
-            "node right float suggest ignore plug meeting lab",
+            "node right float decide suggest ignore plug meeting lab",
     "V332": "start unplug +first preview apply +each plug unplug",
     "V332-read": "start unplug",
     "order-swapped": "start unplug preview +each apply +first plug unplug",
-    "V333": "start unplug pause wait +then suggest ignore quiet repeat preview dismiss",
+    "V333": "start unplug pause wait +then source decide suggest ignore quiet decide repeat preview dismiss",
+    "V333-elsewhere": "start unplug pause wait +then source decide suggest ignore quiet decide "
+                      "focus-discussion repeat ignore preview dismiss",
+    "V333-typed": "start unplug pause wait +then source decide suggest ignore quiet decide "
+                  "+first focus-source repeat ignore preview dismiss",
     "V333-immediate": "start unplug +then",
     "V333-idle": "start unplug near +first tick expire",
     "V333-send": "start unplug wait +then saved reply send +first",
@@ -38,9 +42,10 @@ SOURCES = dict(base="V332", order="V331", first="V332", each="V332", complete="V
                **{"if": "V333", "then": "V333"})
 DERIVED = {"middle": ("base", "order", 2), "early": ("base", "first", 2),
            "eachFirst": ("base", "each", 2), "swapped": ("eachFirst", "first", 4),
-           "conditional": ("if", "then", 6), "idleEdit": ("if", "first", 6)}
+           "typed": ("conditional", "first", 12), "conditional": ("if", "then", 6), "idleEdit": ("if", "first", 6)}
 TYPED = {(None, "base"): "base", ("base", "order"): "middle", ("base", "first"): "early",
          ("base", "each"): "eachFirst", ("eachFirst", "first"): "swapped", ("early", "each"): "complete",
+         ("conditional", "first"): "typed",
          ("if", "then"): "conditional", ("if", "first"): "idleEdit", (None, "first"): "first"}
 
 
@@ -139,7 +144,7 @@ def strings():
         equal(values[key], dict(kind="source", rule=rule, text=text[key]), key)
     for key, (base, insert, at) in DERIVED.items():
         composed = text[base][:at] + text[insert] + text[base][at:]
-        rule = "V331" if key == "middle" else "V333" if base == "if" else "V332"
+        rule = "V331" if key == "middle" else "V333" if base in ("if", "conditional") else "V332"
         entry = dict(kind="derived", rule=rule, text=composed, base=base, insert=insert, at=at)
         if key in ("eachFirst", "swapped"):
             entry["variant"] = "order-swapped"
@@ -205,6 +210,7 @@ def infer(case, text, geom):
     drafts = {"jia": (init["draft"], init["caret"]), "yi": (None, 0)}
     focus = init["focus"]
     advice = None
+    quiet = []
     total = 0
     result = []
     for action in case["steps"]:
@@ -234,7 +240,9 @@ def infer(case, text, geom):
         old_focus = focus
         if op in ("view-a", "text", "all"):
             focus = "table"
-        if op in DEPTH or op in ("view-a", "text", "all"):
+        if op in ("source", "focus-source", "focus-discussion"):
+            focus = op.split("-")[-1]
+        if op in DEPTH or op in ("view-a", "text", "all", "source"):
             activities = ["view"]
         elif op in ("reopen", "yi"):
             activities = ["open_study"]
@@ -257,7 +265,17 @@ def infer(case, text, geom):
             jobs = [dict(job="$job:v333/" + a, phases=PHASES) for a in ACTORS]
             messages = ["$msg:v333/1"]
             activities = ["discuss_send"]
-        if op == "suggest" or (op == "retry" and "quiet" not in ops):
+        settings = []
+        if op == "quiet":
+            quiet = [action["when"]]
+            settings = [dict(target="study", set=dict(quiet=quiet))]
+        recent = next((x for x in reversed(ops) if x in ("source", "type", "text", "all")), None)
+        active = None
+        if focus == "source" and recent == "source":
+            active = dict(surface="source", activity="read")
+        if focus == "table" and recent in ("text", "all"):
+            active = dict(surface="table", activity="compare")
+        if op in ("suggest", "repeat", "retry") and active not in quiet:
             advice = "$suggestion:" + step
             events = ["suggested"]
         if op == "ignore":
@@ -269,7 +287,7 @@ def infer(case, text, geom):
                         "cause": "handoff" if handoff else "user"}]
         total += sum(len(job["phases"]) for job in jobs)
         counts.update(p05=len(activities), layout=len(events))
-        delta = dict(layout=events, p05=activities, messages=messages, p04=jobs, used=f"+{counts[screen]}")
+        delta = dict(settings=settings, layout=events, p05=activities, messages=messages, p04=jobs, used=f"+{counts[screen]}")
         owner = "discussion" if external else "main"
         rect_key = "resized" if kind == "float" and "resize" in ops else kind
         rect = geom["local" if external and screen == "single" else rect_key]
@@ -303,7 +321,14 @@ def infer(case, text, geom):
         manual = ops.count("preview") > ops.count("dismiss") + ops.count("apply")
         auto = "expire" in ops or "send" in ops or (init["mode"] == "immediate" and "unplug" in ops)
         options = CONTAINERS[:4 if screen == "single" else 5] if manual or auto else []
-        trace = dict(step=step, at="$utc", study=study(sid), windows=windows, canvas=canvas, discussion=discussion,
+        group = visibility = None
+        if name == "V334":
+            group = comparison_group()
+            visibility = dict(compare_id="pair", targets=[
+                dict(id=t+"/"+c, visible=c == "coefficient" or "narrow" not in ops)
+                for t in ("all", "text") for c in ("coefficient", "N")])
+        context = dict(ctx_seq="$monotone", compare=group, visibility=visibility)
+        trace = dict(step=step, at="$utc", context=context, study=study(sid), windows=windows, canvas=canvas, discussion=discussion,
                      panels=[dict(container=kind, window=owner, rect=rect, visible=not tree or depth == 4 or kind != "node")],
                      preview=dict(visible=bool(options), auto_opened=auto, options=options),
                      advice=dict(visible=advice is not None, suggestion_id=advice),
@@ -313,6 +338,11 @@ def infer(case, text, geom):
                                breakpoint=dict(id="$bp:"+sid, version=f"+{ops.count('type')}")))
         result.append(dict(trace=trace, delta=delta, op=op, screen=screen))
     return result
+
+
+def comparison_group():
+    return dict(compare_id="pair", targets=[
+        dict(table_id=t, row_key="x", col_key=c) for t in ("all", "text") for c in ("coefficient", "N")])
 
 
 def sources():
@@ -328,9 +358,7 @@ def sources():
     equal(doc["tables"], ["all", "text"], "tables")
     equal(doc["targets"], ["coefficient", "N"], "targets")
     equal(doc["prior_feedback"], dict(scenario="compare_tables/difficulty", response="accepted"), "prior_feedback")
-    equal(doc["compare"], dict(compare_id="pair", targets=[
-        dict(table_id=t, row_key="x", col_key=c) for t in ("all", "text") for c in ("coefficient", "N")
-    ]), "compare")
+    equal(doc["compare"], comparison_group(), "compare")
     equal(doc["presets"], dict(lab="实验室", meeting="组会", dorm="宿舍"), "presets")
     equal(doc["idle_seconds"], 5, "idle_seconds")
     for k, v in doc["geometry"].items():
@@ -387,42 +415,104 @@ def archives(root, bindings, only=False):
     runs = root / "runs"
     if only:
         require(set(bindings) == {"$run:"+key for key in BRANCHES}, "bindings run keys")
-    digests = {}
+    digests, references, tables = {}, {}, {}
     for key in BRANCHES:
         label = "bindings $run:" + key
         rid = safe(bindings["$run:"+key], label)
         folder = runs / rid
         record = read(folder / "run.json")
         comparison = read(folder / "comparison.json")
+        equal(record.get("schema"), "ariadne.run/v1", label+".run.schema")
+        equal(comparison.get("schema"), "ariadne.comparison/v1", label+".comparison.schema")
+        for field in ("host", "environment"):
+            require(isinstance(record.get(field), dict) and record[field], label+".run."+field)
+        for field in ("os", "arch", "ariadne"):
+            require(isinstance(record["host"].get(field), str) and record["host"][field], label+".host."+field)
+        for field in ("originals_unchanged", "evidence_changed", "undeclared_files"):
+            equal(record.get(field), [], label+".run."+field)
+        equal(comparison.get("gaps"), [], label+".comparison.gaps")
+        require(isinstance(comparison.get("residual_risks"), list), label+".comparison.residual_risks")
+        for field in ("runs", "numeric", "provenance", "membership"):
+            equal(comparison.get(field), "pass", label+".comparison."+field)
+        for field in ("numeric_details", "membership_details", "provenance_details"):
+            require(isinstance(comparison.get(field), dict) and comparison[field], label+".comparison."+field)
         digest = sha((folder / "run.json").read_bytes())
         require(record["run_id"] == rid and record["status"] == "succeeded", label+".run_id/status")
         require(comparison["reproduced"] is True and comparison["run_json_sha256"] == digest,
                 label+".reproduced/run_json_sha256")
+        require(utc(record["started_at"], label) <= utc(record["ended_at"], label), label+".ended_at")
         source = ROOT / "baseline" / (key.replace("/", "-") + ".manifest.json")
         equal((folder / "manifest.json").read_bytes(), source.read_bytes(), label+".manifest")
         require(record["manifest_sha256"] == comparison["manifest_sha256"] == sha(source.read_bytes()),
                 label+".manifest_sha256")
+        manifest = read(folder / "manifest.json")
         inventory = {item["path"]: item["sha256"] for item in record["inventory"]}
+        require(not ({"run.json", "comparison.json", "acceptance.json"} & inventory.keys()), label+".inventory")
         require(len(inventory) == len(record["inventory"]), label+".inventory")
-        for path, checksum in inventory.items():
-            require(not Path(path).is_absolute() and ".." not in Path(path).parts, label+".inventory.path")
-            equal(sha((folder / path).read_bytes()), checksum, label+"."+path)
-        for item in read(source)["files"]:
+        equal(inventory.get("manifest.json"), record["manifest_sha256"], label+".inventory.manifest.json")
+        step, = manifest["steps"]
+        reference = manifest["reference"]
+        required = {"files": ("evidence/files/", [f["path"] for f in manifest["files"]]),
+                    "reference_files": ("evidence/reference/", [*reference["files"].values(), reference["sample_file"]]),
+                    "outputs": ("outputs/", [step["stdout"], *step["outputs"]])}
+        for field, (prefix, paths) in required.items():
+            entries = {item["path"]: item for item in record[field]}
+            for path in paths:
+                name = prefix+path
+                require(name in inventory and path in entries and (folder/name).is_file(), label+".missing "+name)
+                equal(entries[path]["sha256"], inventory[name], label+"."+name+".sha256")
+                equal(entries[path]["size"], (folder/name).stat().st_size, label+"."+name+".size")
+            equal(len(record[field]), len(paths), label+"."+field)
+        for item in manifest["files"]:
             equal(inventory["evidence/files/"+item["path"]], item["sha256"], label+".files")
+        actual, = record["steps"]
+        equal(actual["name"], step["name"], label+".steps.name")
+        equal(actual["timed_out"], False, label+".steps.timed_out")
+        for field in ("before", "after", "undeclared_files"):
+            equal(actual.get(field), [], label+".steps."+field)
+        for probe in record["env_probes"]:
+            equal(probe["timed_out"], False, label+".env_probes.timed_out")
+            require(probe["stdout"] in inventory, label+".env_probes.stdout")
+        equal(actual["outputs"], record["outputs"], label+".steps.outputs")
+        equal([stage["argv"] for stage in actual["stages"]], step["pipeline"], label+".steps.argv")
+        equal([stage["argv"] for stage in record["env_probes"]], [p["argv"] for p in manifest["env_probes"]],
+              label+".env_probes")
+        for stage in actual["stages"] + record["env_probes"]:
+            equal(stage["exit_code"], 0, label+".exit_code")
+            require(stage["stderr"] in inventory, label+".inventory.stderr")
+        present = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
+        require(present - {"run.json", "comparison.json", "acceptance.json"} == inventory.keys(),
+                label+".inventory files")
+        for path, checksum in inventory.items():
+            equal(sha((folder / path).read_bytes()), checksum, label+"."+path)
         decl = read(folder / "evidence/files" / (key.replace("/", "-") + ".lineage.json"))
         require(decl["synthetic"] is True and decl["study"]["id"]+"/"+decl["branch"]["id"] == key,
                 label+".lineage")
-        require("outputs/out/tables.csv" in inventory, label+".tables")
+        ref = reference["files"][step["stdout"]]
+        # Verify what the comparison actually cites, without reimplementing the estimator.
+        for name in ("estimate", "n", "se", "block"):
+            detail = comparison["numeric_details"].get(name, {})
+            where = label+".numeric_details."+name
+            equal(detail.get("status"), "pass", where+".status")
+            if name != "block":
+                equal(detail["run"]["file"], "outputs/"+step["stdout"], where+".run.file")
+                equal(detail["reference"]["file"], "evidence/reference/"+ref, where+".reference.file")
+        membership = comparison["membership_details"]
+        for side, path in (("run", "outputs/"+manifest["extract"]["sample"]["file"]),
+                           ("reference", "evidence/reference/"+reference["sample_file"])):
+            equal(membership.get(side, {}).get("file"), path, label+".membership_details."+side+".file")
+        for field in ("commands", "confirmation", "env", "files", "originals", "spec", "work_integrity"):
+            equal(comparison["provenance_details"].get(field), "pass", label+".provenance_details."+field)
+        value = (folder/"evidence/reference"/ref).read_text(encoding="utf8").splitlines()[2].split()[1]
+        equal(value, references.setdefault(Path(ref).stem, value), label+".reference.coefficient")
         with (folder / "outputs/out/tables.csv").open(encoding="utf8", newline="") as src:
-            rows = list(csv.DictReader(src))
-        equal([(r["table_id"], r["row_key"], r["N"], r["synthetic"]) for r in rows],
-              [("all", "x", "5", "1"), ("text", "x", "5", "1")], label+".tables")
-        for row in rows:
-            reference = (ROOT / "baseline" / (row["table_id"]+".txt")).read_text(encoding="utf8")
-            equal(row["coefficient"], reference.splitlines()[2].split()[1], label+".coefficient")
+            tables[key] = list(csv.DictReader(src))
         digests[key] = digest
+    for key, rows in tables.items():
+        equal(rows, [dict(table_id=t, row_key="x", N="5", coefficient=references[t], synthetic="1")
+                     for t in ("all", "text")], "bindings $run:"+key+".tables")
         if only:
-            print("PASS synthetic bindings", key, rid, "succeeded reproduced=true")
+            print("PASS synthetic bindings", key, bindings["$run:"+key], "succeeded reproduced=true")
     return digests
 
 
@@ -462,7 +552,7 @@ def resolve(value, ids, text):
         return [resolve(v, ids, text) for v in value]
     if isinstance(value, dict):
         return {k: resolve(v, ids, text) for k, v in value.items()}
-    if isinstance(value, str) and value.startswith("$") and value != "$utc":
+    if isinstance(value, str) and value.startswith("$") and value not in ("$utc", "$monotone"):
         return text[value[5:]] if value.startswith("$str:") else ids[value]
     return value
 
@@ -476,21 +566,135 @@ def request_hashes(root):
             for p in walk_paths(root / "discussions", ("requests/*.json", "*/messages/*.json"))}
 
 
-def material_list(sid, rid, digest):
-    with (ROOT / "baseline" / (sid+".csv")).open(encoding="utf8", newline="") as src:
+def material_list(archive, sid, rid, digest):
+    with (archive / "evidence/files" / (sid+".csv")).open(encoding="utf8", newline="") as src:
         records = list(csv.DictReader(src))
     return [dict(kind="record", id=r["comment_id"], run=rid, run_sha256=digest, version="v1",
                  sha256=sha(r["text"].encode()), start=0, end=len(r["text"]), label="synthetic")
             for r in records[:2]]
 
 
+def reading_state(activity, trace):
+    """Only a relevant activity can start or interrupt reading."""
+    kinds = {"view", "discuss_draft", "discuss_send", "discuss_read", "leave", "open_study"}
+    last = next((r for r in reversed(activity) if r["type"] in kinds), None)
+    if not last or last["type"] != "view":
+        return None
+    pos = last["pos"]
+    obj = pos["place"]["object"]
+    focus = trace["focus"]["surface"]
+    if focus == "source" and obj["kind"] == "record" and obj["id"] == "jia1":
+        return dict(surface="source", activity="read")
+    if (focus == "table" and (pos.get("table") or {}).get("table_id") in ("all", "text")
+            and trace["context"]["compare"] == comparison_group()):
+        return dict(surface="table", activity="compare")
+    return None
+
+
+class Settings:
+    def __init__(self, root, case, delay, start):
+        self.folder = root/"layouts"
+        self.paths = set()
+        self.layers = {}
+        self.versions = Counter()
+        self.requests = set()
+        self.apply("_researcher", dict(target="researcher", set=dict(preview=case["initial"]["mode"],
+                   idle_seconds=delay)), -10**30, start, "start")
+
+    def apply(self, layer, delta, since, until, step):
+        version = self.versions[layer] + 1
+        path = self.folder/layer/"settings"/f"v{version}.json"
+        where = f"{step}.{layer}.settings.v{version}"
+        require(path.is_file(), where+" missing")
+        entry = read(path)
+        request = safe(entry["request_id"], where+".request_id")
+        require((layer, request) not in self.requests, where+".request_id duplicate")
+        self.requests.add((layer, request))
+        require(since <= utc(entry["at"], where) <= until, where+".at")
+        expected = dict(delta, base_version=version-1, request_id=request, at=entry["at"], remove=[])
+        if layer != "_researcher":
+            expected["study"] = study(layer.split("@")[0])
+        equal(entry, expected, where)
+        self.layers.setdefault(layer, {}).update(entry["set"])
+        self.versions[layer] = version
+        self.paths.add(path)
+
+    def effective(self, layer):
+        return {**self.layers["_researcher"], **self.layers.get(layer, {})}
+
+    def finish(self):
+        actual = walk_paths(self.folder, ("*/settings/*.json",))
+        equal(sorted(map(str, actual)), sorted(map(str, self.paths)), "end.settings.versions")
+
+
+def intersects(rect, panel):
+    x, y, w, h = rect
+    a, b, c, d = panel
+    return a+c > x and x+w > a and b+d > y and y+h > b
+
+
+def context_check(row, expected, previous, geom, width):
+    ctx = row["context"]
+    seq = ctx["ctx_seq"]
+    require(type(seq) is int and seq >= previous, "context.ctx_seq")
+    # Order is immaterial. Keep duplicate targets so that the list comparison rejects them.
+    for key in ("compare", "visibility"):
+        if ctx[key] is not None and expected[key] is not None:
+            order = {canonical(t): i for i, t in enumerate(expected[key]["targets"])}
+            ctx[key]["targets"].sort(key=lambda t: order.get(canonical(t), len(order)))
+    equal(ctx["compare"], expected["compare"], "context.compare")
+    if ctx["compare"]:
+        # Both comparison tables have the same header-inclusive geometry.
+        x = geom["right"][0] - width
+        _, y, w, h = geom["target"]
+        left, top, mw, mh = row["windows"][0]["bounds"]
+        covers = [p["rect"] for p in row["panels"] if p["visible"] and p["window"] == "main"]
+        targets = []
+        for t in ctx["compare"]["targets"]:
+            span = w if t["col_key"] == "N" else 200
+            box = [x, y, span, h]
+            inside = left <= x and x+span <= left+mw and top <= y and y+h <= top+mh
+            visible = inside and not any(intersects(box, rect) for rect in covers)
+            targets.append(dict(id=t["table_id"]+"/"+t["col_key"], visible=visible))
+        equal(ctx["visibility"], dict(compare_id=ctx["compare"]["compare_id"], targets=targets),
+              "context.visibility vs panels.rect")
+    return seq
+
+
+def verify_advice(logs, row, op, settings, history, now):
+    active = reading_state(logs.activity[:logs.edge["p05_seq"]], row)
+    blocked = active in settings.get("quiet", [])
+    if op in ("suggest", "repeat", "retry"):
+        if op == "retry":
+            require(active == dict(surface="table", activity="compare") and
+                    any(not t["visible"] for t in row["context"]["visibility"]["targets"]),
+                    "context.visibility difficulty")
+        else:
+            require(logs.decision_seq > logs.last_trigger, "after_decision.decision_seq")
+            logs.last_trigger = logs.decision_seq
+        reason = "免打擾條件成立" if blocked else "免打擾條件不成立"
+        require(row["advice"]["visible"] is (not blocked), "advice.visible "+reason)
+    mode = settings["preview"]
+    auto = False
+    if "unplug" in history:
+        if mode == "immediate":
+            auto = True
+        elif mode == "after_idle":
+            last = max(history["unplug"], history.get("type", 0))
+            auto = now-last >= settings["idle_seconds"] * 10**9
+        elif mode == "after_send":
+            auto = "send" in history
+    equal(row["preview"]["auto_opened"], auto and not blocked, "preview.auto_opened")
+
+
+
 def verify_time(op, at, previous, history, where):
     second = 10**9
     if previous is not None:
         require(at >= previous, where+".at order")
-    if op in ("wait", "ignore", "near", "pause"):
+    if op in ("wait", "near", "pause"):
         elapsed = at - previous
-        lo, hi = {"wait": (5, None), "ignore": (60, None), "near": (4, 5), "pause": (0, 5)}[op]
+        lo, hi = {"wait": (5, None), "near": (4, 5), "pause": (0, 5)}[op]
         require(elapsed >= lo*second and (hi is None or elapsed < hi*second), where+".at interval")
     if op == "tick":
         require(at-history["unplug"] >= 5*second > at-history["type"] and
@@ -510,22 +714,29 @@ def compare_trace(row, frame, initial, ids, text, previous, geom):
     wanted["logs"]["breakpoint"]["version"] = (initial["breakpoint"]["version"]
                                                + int(wanted["logs"]["breakpoint"]["version"]))
     wanted["owner"]["epoch"] = initial["epoch"] + int(wanted["owner"]["epoch"])
+    wanted["context"]["ctx_seq"] = row["context"]["ctx_seq"]
+    if frame["op"] == "ignore" and row["focus_events"]:
+        # A user can visit a different surface and return before the snapshot.
+        origin = wanted["focus"]["testid"]
+        away = row["focus_events"][0]["to"]
+        require(away != origin and away in ("source-input", "table-input", "discussion-input"), step+".focus_events.to")
+        wanted["focus_events"] = [{"from":origin, "to":away, "cause":"user"},
+                                  {"from":away, "to":origin, "cause":"user"}]
     for actual, event in zip(row["focus_events"], wanted["focus_events"]):
         when = utc(actual["at"], step+".focus_events")
         require((previous is None or when >= previous) and when <= now, step+".focus_events.at")
+        previous = when
         event["at"] = actual["at"]
     if row["canvas"]["table"] and row["canvas"]["table"]["visible"] is True:
-        x, y, w, h = geom["target"]
         for panel in row["panels"]:
             if panel["visible"] and panel["window"] == "main" and panel["container"] == "float":
-                a, b, c, d = panel["rect"]
-                require(a+c <= x or x+w <= a or b+d <= y or y+h <= b, step+".panels.rect covers canvas.table")
+                require(not intersects(geom["target"], panel["rect"]), step+".panels.rect covers canvas.table")
     equal(row, wanted, step)
 
 
 class Logs:
     """Consume every journal exactly once. Prefix and tail are checked separately."""
-    def __init__(self, root, sid, ids, hashes, text, screens_by_name, geometry, start, frames):
+    def __init__(self, root, sid, ids, hashes, text, screens_by_name, geometry, start, frames, cutoff):
         self.root, self.sid, self.ids, self.hashes, self.text = root, sid, ids, hashes, text
         self.screens, self.geom = screens_by_name, geometry
         self.name = sid+"@synthetic"
@@ -535,7 +746,9 @@ class Logs:
         self.bp = ids["$bp:"+sid]
         self.task = ids["$task:"+self.key+"/1"]
         self.first = ids["$msg:"+self.key+"/1"]
-        self.materials = material_list(sid, ids["$run:"+self.key], hashes[self.key])
+        self.bp_requests, self.sends, self.decision_seq = {}, {}, 0
+        self.archive = root / "runs" / ids["$run:"+self.key]
+        self.materials = material_list(self.archive, sid, ids["$run:"+self.key], hashes[self.key])
         self.selection = self.request(self.first, text["base"], "start", create=True)["selection"]
         equal(read(root / "discussions" / self.task / "materials/v1.json"), self.materials,
               "start."+self.name+".materials")
@@ -548,15 +761,37 @@ class Logs:
         self.layout = journal(root, f"layouts/{self.name}/events.jsonl", steps=limits("layout_seq"))
         self.feedback = journal(root, f"layouts/{self.name}/feedback.jsonl", False) if (self.folder/"feedback.jsonl").exists() else []
         self.feedback_index = 0
+        self.last_trigger = self.ctx_seq = 0
+        self.shown = {}
+        responded, prior, accepted = set(), {}, set()
+        steps = {ids[f["trace"]["advice"]["suggestion_id"]]: f["trace"]["step"]
+                 for f in frames if f["trace"]["advice"]["suggestion_id"] in ids}
+        for entry in self.feedback:
+            at = utc(entry["at"], "feedback")
+            ident = safe(entry["suggestion_id"], "feedback.suggestion_id")
+            boundary = steps.get(ident, "start" if at <= cutoff else "end")
+            suffix = boundary+".feedback.suggestion_id"
+            if entry["type"] == "shown":
+                require(ident not in self.shown, suffix+" duplicate shown")
+                self.shown[ident] = at
+            elif entry["type"] == "response":
+                require(ident in self.shown and ident not in responded, suffix+" terminal")
+                responded.add(ident)
+            else:
+                require(entry["type"] == "reason" and ident in self.shown, suffix+" reason")
+            if at <= cutoff:
+                self.feedback_index += 1
+                if entry["type"] == "shown":
+                    equal(entry["round_id"]["study"], study(sid), "start.feedback.round_id.study")
+                    prior[ident] = entry
+                if entry.get("response") == "accepted":
+                    accepted.add(ident)
         if sid == "jia" and frames[0]["trace"]["step"] == "v334-01":
-            require(len(self.feedback) >= 2, "start.feedback")
-            shown, response = self.feedback[:2]
-            require(shown["type"] == "shown" and shown["scenario"] == "compare_tables/difficulty" and
-                    response["type"] == "response" and response["response"] == "accepted" and
-                    shown["suggestion_id"] == response["suggestion_id"], "start.feedback history")
-            equal(shown["round_id"], dict(study=study(sid), decision_seq=0, node=dict(
-                branch="b", object=dict(kind="flow_node", id="f-clean"))), "start.feedback.round_id")
-            self.feedback_index = 2
+            prior_round = dict(study=study(sid), decision_seq=0, node=dict(
+                branch="b", object=dict(kind="flow_node", id="f-clean")))
+            require(any(prior[i]["scenario"] == "compare_tables/difficulty" and prior[i]["round_id"] == prior_round
+                        for i in accepted), "start.feedback.at accepted history")
+
         self.edge = deepcopy(start)
         self.presets = set()
         self.float_rect = geometry["float"]
@@ -576,9 +811,9 @@ class Logs:
         label = where+".requests"
         checksum = row.pop("request_sha256")
         equal(checksum, sha(canonical(row)), label+".request_sha256")
-        equal(row["selection"]["sha256"], sha(canonical(self.materials)), label+".selection.sha256")
-        safe(row["selection"]["id"], label+".selection.id")
-        if not create:
+        if create:
+            self.selection_check(row["selection"], label+".selection")
+        else:
             equal(row["selection"], self.selection, label+".selection")
         for k, v in dict(task_id=self.task, message_id=mid, request_id=mid, materials=self.materials,
                          executor_sha256=sha(canonical(ACTORS)), channel="mock",
@@ -586,68 +821,167 @@ class Logs:
             equal(row[k], v, label+"."+k)
         return row
 
+    def selection_check(self, ref, where):
+        identifier = safe(ref["id"], where+".id")
+        path = self.root / "selections" / identifier / "selection.json"
+        raw = path.read_bytes()
+        saved = parse(raw, where)
+        equal(ref["sha256"], sha(raw), where+".sha256")
+        equal(saved["schema"], "ariadne.selection/v1", where+".schema")
+        equal(saved["synthetic"], True, where+".synthetic")
+        equal(saved["context"], self.place()["context"], where+".context")
+        require(re.fullmatch("[a-fA-F0-9]{32}", saved["request_id"]), where+".request_id")
+        expected = "sel-"+sha((saved["context"]["run"]+"\n"+saved["request_id"]).encode())[:32]
+        require(identifier == saved["id"] == expected, where+".id")
+        utc(saved["created_at"], where+".created_at")
+        equal(len(saved["items"]), len(self.materials), where+".items")
+        with (self.archive/"evidence/files"/(self.sid+".csv")).open(encoding="utf8", newline="") as src:
+            records = {item["comment_id"]:item for item in csv.DictReader(src)}
+        states = set()
+        for item, material in zip(saved["items"], self.materials):
+            key = material["id"]
+            source = records[key]
+            text = source["text"]
+            for field, value in dict(record=key, run=material["run"], unit=source["unit"],
+                                     start=0, end=len(text), text=text, record_sha256=sha(text.encode())).items():
+                equal(item[field], value, where+"."+key+"."+field)
+            # The saved excerpt is usable even when its path to the coefficient stops.
+            state = item["state"]
+            states.add(state)
+            path_up = item["path_up"]
+            levels = ["record", "membership", "unit", "coefficient"]
+            require(1 <= len(path_up) <= len(levels), where+".path_up")
+            for i, link in enumerate(path_up):
+                equal(link["level"], levels[i], where+".path_up.level")
+                if i < 3:
+                    equal(link["id"], source["unit"] if i == 2 else key, where+".path_up.id")
+            stop = item.get("stop")
+            if state == "ok":
+                require(not stop and len(path_up) == 4, where+".path_up")
+            else:
+                require(state == "path_blocked" and stop and len(path_up) < 4, where+".state")
+                equal(stop["at"], dict(level=path_up[-1]["level"], id=path_up[-1]["id"]), where+".stop.at")
+                require(stop["keys"] and stop["level"] and stop["reason"] and stop["detail"], where+".stop")
+        equal(saved["status"], "path_blocked" if "path_blocked" in states else "ok", where+".status")
+
     def place(self, canvas=None):
         branch = canvas["branch"] if canvas else self.key[-1]
         key = self.sid+"/"+branch
-        return dict(run=self.ids["$run:"+key], run_sha256=self.hashes[key], branch=branch,
-                    map="tree" if canvas else "flow", context=study(self.sid),
-                    object=canvas["object"] if canvas else dict(kind="flow_node", id="f-clean", version="v1"))
+        run = self.ids["$run:"+key]
+        obj = canvas["object"] if canvas else dict(kind="flow_node", id="f-clean", version="v1")
+        map_name = "tree" if canvas and obj["kind"] != "record" else "flow"
+        context = dict(study=self.sid, branch=branch, run=run, map=map_name,
+                       object=dict(kind=obj["kind"], id=obj["id"]), anchor=None, sample=[], time=None)
+        return dict(run=run, run_sha256=self.hashes[key], branch=branch, map=map_name, context=context, object=obj)
 
-    def checkpoint(self, draft, caret, where, p04):
-        bp = self.edge["breakpoint"]
-        path = self.session / "breakpoints" / self.bp / f"v{bp['version']}.json"
+    def checkpoint(self, draft, caret, where, p04, version=None):
+        version = version or self.edge["breakpoint"]["version"]
+        path = self.session / "breakpoints" / self.bp / f"v{version}.json"
         row = read(path)
+        label = where+f".breakpoint.v{version}"
         checksum = row.pop("sha256")
-        safe(row.pop("request_id"), where+".breakpoint.request_id")
+        request = safe(row.pop("request_id"), label+".request_id")
+        actual = sha(canonical(row))
+        equal(actual, self.bp_requests.setdefault(request, actual), label+".request_id")
+        if draft is None:
+            draft = row["editor"]["fields"]["draft"]
+            caret = row["editor"]["focus"]["start"]
+        require(isinstance(draft, str) and type(caret) is int and 0 <= caret <= len(draft), label+".editor.focus")
         equal(row["editor"], dict(surface="discussion", target=self.task, fields=dict(draft=draft),
                                   focus=dict(field="draft", start=caret, end=caret, direction="none")),
-              where+".breakpoint.editor")
-        equal(row["place"], self.place(), where+".breakpoint.place")
-        equal(row["selection"], self.selection, where+".breakpoint.selection")
-        equal(row["viewport"], dict(map="flow", x=0, y=0, zoom=1), where+".breakpoint.viewport")
-        equal(row["anchors"], [], where+".breakpoint.anchors")
-        equal(row["kind"], "discussion", where+".breakpoint.kind")
-        require(type(row["events_seq"]) is int and 0 <= row["events_seq"] <= p04, where+".breakpoint.events_seq")
-        equal(checksum, sha(canonical(row)), where+".breakpoint.sha256")
+              label+".editor")
+        equal(row["place"], self.place(), label+".place")
+        equal(row["selection"], self.selection, label+".selection")
+        equal(row["viewport"], dict(map="flow", x=0, y=0, zoom=1), label+".viewport")
+        equal(row["anchors"], [], label+".anchors")
+        equal(row["kind"], "discussion", label+".kind")
+        require(type(row["events_seq"]) is int and 0 <= row["events_seq"] <= p04, label+".events_seq vs p04_seq")
+        equal(checksum, actual, label+".sha256")
+        return caret
 
-    def position(self, pos, mid, caret, where):
+    def position(self, pos, mid, caret, where, version=None):
         equal(pos, dict(place=self.place(), viewport=dict(map="flow", x=0, y=0, zoom=1),
-                        filters={}, breakpoint=self.bp, version=self.edge["breakpoint"]["version"],
+                        filters={}, breakpoint=self.bp, version=version or self.edge["breakpoint"]["version"],
                         discussion=dict(task_id=self.task, message_id=mid, start=caret, end=caret)), where+".pos")
 
-    def prefix(self, draft, caret, screen, kind, p04):
+    def view(self, pos, canvas, where):
+        table = deepcopy(canvas["table"])
+        if table:
+            table.pop("visible")
+            table["scroll"] = [0, 0]
+        equal(pos, dict(place=self.place(canvas), viewport=canvas["viewport"], filters={}, breakpoint=None,
+                        version=None, discussion=None, table=table, depth=canvas["depth"], selection=canvas["selection"]),
+              where+".view.pos")
+
+    def prefix(self, draft, caret, screen, kind, p04, canvas):
         where = "start."+self.name
         self.screen = screen
-        types = ["open_study", "discuss_send"] + (["discuss_draft"] if draft else []) + ["discuss_read", "view"]
         same_fields(self.edge, "p05_seq layout_seq breakpoint epoch versions", where)
-        equal(self.edge["p05_seq"], len(types), where+".p05_seq")
-        equal(self.edge["breakpoint"], dict(id=self.bp, version=1), where+".breakpoint")
+        for field, stream in (("p05_seq", self.activity), ("layout_seq", self.layout)):
+            n = self.edge[field]
+            require(type(n) is int and 0 <= n <= len(stream), where+"."+field)
+        bp = self.edge["breakpoint"]
+        equal(bp["id"], self.bp, where+".breakpoint.id")
+        n = bp["version"]
+        require(type(n) is int and 1 <= n and (not draft or n > 1), where+".breakpoint.version")
         require(type(self.edge["epoch"]) is int and self.edge["epoch"] >= 0, where+".epoch")
-        for i, expected in enumerate(types):
-            row = self.activity[i]
-            equal(row["type"], expected, where+".activity.type")
+        positions = {}
+        for version in range(1, n+1):
+            body, point = (draft, caret) if version == n else (("", 0) if version == 1 else (None, None))
+            positions[version] = self.checkpoint(body, point, where, p04, version)
+        history = self.activity[:self.edge["p05_seq"]]
+        view = last_read = sent = scroll = None
+        latest = 0
+        for row in history:
+            op = row["type"]
             equal(row["actor"], "researcher", where+".actor")
-            if expected == "discuss_send":
-                equal(row["request_id"], self.first, where+".request_id")
-                self.position(row["pos"], self.first, caret, where)
-            if expected == "discuss_draft":
-                self.position(row["pos"], None, caret, where)
-            if expected == "discuss_read":
-                pos = deepcopy(row["pos"])
-                equal(pos["discussion"].pop("scroll"), dict(message_id=self.first, offset=12), where+".scroll")
-                self.position(pos, self.first, caret, where)
-            if expected == "view":
-                canvas = dict(branch="b" if kind == "node" else "a",
-                              object=dict(kind="flow_node", id="f-clean", version="v1") if kind == "node" else
-                              dict(kind="run", id=self.ids["$run:"+self.sid+"/a"], version="v1"))
-                equal(row["pos"]["place"], self.place(canvas), where+".view.place")
-        self.checkpoint(draft, caret, where, p04)
+            if op == "view":
+                view = row
+            if op in ("decide", "run_request"):
+                self.decision_seq = row["seq"]
+            if op == "discuss_send" and row["request_id"] == self.first:
+                self.position(row["pos"], self.first, 0, where, 1)
+                sent = row
+                self.sends[self.first] = utc(row["at"], where)
+            if op not in ("discuss_send", "discuss_draft", "discuss_read", "cursor"):
+                continue
+            pos = row["pos"]
+            if pos["breakpoint"] != self.bp:
+                continue
+            version = pos["version"]
+            require(type(version) is int and version in positions, where+".pos.version")
+            if op == "discuss_draft":
+                require(sent and version > 1, where+".discuss_draft.version")
+                self.position(pos, None, positions[version], where, version)
+            if op in ("discuss_read", "cursor"):
+                pos = deepcopy(pos)
+                if "scroll" in pos["discussion"]:
+                    scroll = pos["discussion"].pop("scroll")
+                if op == "discuss_read":
+                    last_read = pos
+            if op in ("discuss_draft", "discuss_send", "cursor"):
+                require(version >= latest, where+".breakpoint.version order")
+                latest = version
+                if op == "cursor":
+                    self.position(pos, None, positions[version], where, version)
+        require(sent and latest == n and view and last_read, where+".p05_seq/position")
+        equal(scroll, dict(message_id=self.first, offset=12), where+".scroll")
+        read_version = last_read["version"]
+        self.position(last_read, self.first, positions[read_version], where, read_version)
+        self.view(view["pos"], canvas, where)
         env = self.screens[screen][0]
-        versions = {} if kind == "node" else {env: 1}
-        equal(self.edge["versions"], versions, where+".versions")
-        equal(self.edge["layout_seq"], len(versions), where+".layout_seq")
-        if versions:
-            self.applied(self.layout[0], kind, "used", where)
+        counts = Counter()
+        for event in self.layout[:self.edge["layout_seq"]]:
+            if event["type"] == "applied":
+                counts[event["env"]] += 1
+                equal(event["data"]["version"], counts[event["env"]], where+".applied.version")
+        equal(self.edge["versions"], dict(counts), where+".versions")
+        require(bool(counts[env]) == (kind != "node"), where+".layout_seq")
+        if counts[env]:
+            last = next(e for e in reversed(self.layout[:self.edge["layout_seq"]])
+                        if e["type"] == "applied" and e["env"] == env)
+            self.applied(last, kind, last["data"]["source"], where)
+
 
     def applied(self, event, container, source, where):
         env, displays = self.screens[self.screen]
@@ -672,27 +1006,29 @@ class Logs:
 
     def consume_activity(self, row, kind, trace, previous, step):
         extra = {"leave":"events_seq", "open_study":"", "decide":"place ref"}.get(kind, "pos")
+        equal(row["type"], kind, step+".activity.type expected "+kind)
         same_fields(row, "seq at actor type request_id "+extra, step+".activity")
         equal(row["actor"], "researcher", step+".actor")
-        equal(row["type"], kind, step+".activity.type")
         if kind in ("view", "decide"):
             canvas = trace["canvas"]
+            if trace["focus"]["surface"] == "source":
+                first = self.materials[0]
+                piece = dict(run=first["run"], record=first["id"], start=first["start"], end=first["end"])
+                canvas = dict(branch=self.key[-1], object=dict(kind="record", id=first["id"], version=first["version"]),
+                              viewport=dict(map="flow", x=0, y=0, zoom=1), selection=dict(pieces=[piece]),
+                              depth=0, table=None)
             place = self.place(canvas)
             if kind == "decide":
                 equal(row["place"], place, step+".decide.place")
                 safe(row["ref"], step+".ref")
+                self.decision_seq = row["seq"]
             else:
-                table = deepcopy(canvas["table"])
-                if table:
-                    table.pop("visible")
-                    table["scroll"] = [0, 0]
-                equal(row["pos"], dict(place=place, viewport=canvas["viewport"], filters={}, breakpoint=None,
-                      version=None, discussion=None, table=table, depth=canvas["depth"], selection=canvas["selection"]),
-                      step+".view.pos")
+                self.view(row["pos"], canvas, step)
         elif kind == "discuss_send":
             mid = self.ids["$msg:v333/1"]
             equal(row["request_id"], mid, step+".request_id")
             self.position(row["pos"], mid, previous["caret"], step)
+            self.sends[mid] = utc(row["at"], step)
             request = self.request(mid, previous["text"], step)
             equal(request["pos"], row["pos"], step+".requests.pos")
         elif kind == "discuss_draft":
@@ -739,16 +1075,30 @@ class Logs:
                     equal(data["targets"], [dict(id=k+"/"+field, visible=True)
                           for k in ("all", "text") for field in ("coefficient", "N")], step+".suggested.targets")
                 equal(actual["type"], "shown", step+".feedback.type")
-                equal(actual["round_id"], dict(study=study(self.sid), decision_seq=0,
-                      node=dict(branch="a", object=dict(kind="run", id=self.ids["$run:jia/a"]))), step+".round_id")
-                equal(actual["scenario"], "compare_tables/difficulty" if op == "retry"
-                      else "write_draft/after_decision", step+".feedback.scenario")
+                if op == "retry":
+                    place = self.place(trace["canvas"])
+                    scenario = "compare_tables/difficulty"
+                else:
+                    decision = self.activity[self.decision_seq-1]
+                    require(decision["type"] in ("decide", "run_request") and
+                            utc(decision["at"], step) <= utc(actual["at"], step), step+".decision_seq")
+                    place = decision["place"]
+                    task = "read_source" if trace["focus"]["surface"] == "source" else "write_draft"
+                    scenario = task+"/after_decision"
+                node = dict(branch=place["branch"], object=place["context"]["object"])
+                equal(actual["round_id"], dict(study=study(self.sid), decision_seq=self.decision_seq,
+                      node=node), step+".feedback.round_id")
+                equal(actual["scenario"], scenario, step+".feedback.scenario")
                 equal(actual["layout_id"], canonical(dict(container="bottom", display=0)).decode(), step+".layout_id")
                 require(actual["reason"].strip(), step+".reason")
             else:
                 equal(actual["type"], "response", step+".feedback.type")
                 equal(actual["response"], "ignored", step+".feedback.response")
                 equal(data["response"], "ignored", step+".feedback.response")
+                shown = self.shown[self.last_advice]
+                answered = utc(actual["at"], step)
+                changed = any(shown <= utc(e["at"], step) <= answered for e in trace["focus_events"])
+                require(answered-shown >= 60*10**9 or changed, step+".feedback.ignored.at")
             equal(data["suggestion_id"], self.last_advice, step+".suggestion_id")
             equal(actual["suggestion_id"], self.last_advice, step+".feedback.suggestion_id")
             equal(actual["at"], event["at"], step+".feedback.at")
@@ -791,42 +1141,66 @@ class Logs:
         require(walk_paths(self.session, ("breakpoints/*/v*.json",)) == files, where+".breakpoint.version")
 
 
-def jobs_check(items, expected, ids, where, since, until, prefix=None):
-    # Jobs may interleave. Require all phases in order within each job.
+def jobs_check(items, expected, ids, where, since, until, sessions, bindings, prefix=False):
+    """Check per-job progress, including jobs that cross the start boundary."""
     by_id = {}
     for symbol, phases in expected.items():
         key, actor = symbol[5:].rsplit("/", 1)
         mid = ids["$msg:"+key+"/1"]
         task = ids["$task:"+("jia/b" if key == "v333" else key)+"/1"]
         turn = read(ROOT / "model" / (actor+".json"))["turns"][int(key == "v333")]
-        by_id[ids[symbol]] = (task, mid, actor, phases, turn["response"])
+        by_id[ids[symbol]] = (task, mid, actor, phases, turn["response"]["usage"])
     seen = {job: [] for job in by_id}
     tasks = set()
     for row in items:
-        same_fields(row, "seq at task_id job_id type data", where+".p04")
-        require(since <= utc(row["at"], where) <= until, where+".p04.at")
+        stamp = utc(row["at"], where)
+        require(since <= stamp <= until, where+".p04.at")
         job, data = row["job_id"], row["data"]
-        if prefix and row["type"] == "task":
-            require(row["task_id"] in prefix and row["task_id"] not in tasks and not job, where+".task_id")
-            session = prefix[row["task_id"]]
+        if prefix and row["type"] == "task" and row["task_id"] in sessions:
+            require(row["task_id"] not in tasks and not job, where+".task_id")
+            session = sessions[row["task_id"]]
             tasks.add(session.task)
-            for k, v in dict(study=study(session.sid), branch=session.key[-1], task_id=session.task,
+            for k, v in dict(study=session.sid, branch=session.key[-1], task_id=session.task,
                              channel="mock", selection=session.selection["id"], goal=session.text["base"]).items():
                 equal(data[k], v, where+".task."+k)
             continue
+        if prefix and job not in by_id:
+            # Unrelated historical jobs must not consume a scripted future binding.
+            require(not job or job not in ids.values(), where+".p04_seq.future job_id")
+            continue
         require(job in by_id, where+".p04.job_id")
-        task, mid, actor, phases, response = by_id[job]
-        equal(row["task_id"], task, where+".p04.task_id")
-        for k, v in dict(task_id=task, job_id=job, step_key=mid, kind="model_turn", executor=actor).items():
-            equal(data[k], v, where+".p04."+k)
-        safe(data["request_id"], where+".p04.request_id")
-        if row["type"] in ("exited", "settled"):
-            equal(data["outcome"], "succeeded", where+".p04.outcome")
-            equal(data["usage"], response["usage"], where+".p04.usage")
-            equal(data["note"], response["text"], where+".p04.note")
-        seen[job].append(row["type"])
+        task, mid, actor, phases, usage = by_id[job]
+        label = where+".p04."+actor
+        require(not prefix or task in tasks, label+".task_id order")
+        equal(row["task_id"], task, label+".task_id")
+        stage = row["type"]
+        equal(stage, phases[len(seen[job])] if len(seen[job]) < len(phases) else None, label+".phase")
+        for k, v in dict(schema="ariadne.job/v1", task_id=task, job_id=job, parent="", step_key=mid+"/"+actor,
+                         kind="model_turn", executor=actor, exec="exited" if stage == "settled" else stage,
+                         outcome="succeeded" if stage in ("exited", "settled") else "").items():
+            equal(data.get(k), v, label+"."+k)
+        request = safe(data["request_id"], label+".request_id")
+        equal(job, "job-"+sha(request.encode())[:32], label+".request_id")
+        require(isinstance(data["context_id"], str) and data["context_id"].strip(), label+".context_id")
+        require(re.fullmatch("[0-9a-f]{64}", data["context_sha256"]), label+".context_sha256")
+        require(isinstance(data["origin_step"], str) and data["origin_step"].strip(), label+".origin_step")
+        binding = {k: data[k] for k in ("request_id", "task_id", "step_key", "origin_step", "executor",
+                                         "context_id", "context_sha256")}
+        if stage == "registered":
+            require(job not in bindings and all(b["origin_step"] != binding["origin_step"]
+                    for b in bindings.values() if b["task_id"] == task), label+".origin_step")
+            sent = sessions[task].sends.get(mid)
+            require(sent is not None and stamp >= sent, label+".registered.at before discuss_send")
+            bindings[job] = binding
+        equal(binding, bindings[job], label)
+        if "receipt" in data:
+            equal(data["receipt"]["job_id"], job, label+".receipt.job_id")
+            equal(data["receipt"]["outcome"], data["outcome"], label+".receipt.outcome")
+        if stage == "settled":
+            equal(data["usage"], dict(tokens=sum(usage.values())), label+".usage")
+        seen[job].append(stage)
     if prefix:
-        require(tasks == set(prefix), where+".tasks")
+        require(tasks == set(sessions), where+".tasks")
     for job, (_, _, _, phases, _) in by_id.items():
         equal(seen[job], phases, where+".p04.phases")
 
@@ -837,7 +1211,7 @@ def trace_check(root):
     name = start["case"]
     require(name in PROGRAMS, "start.case")
     for boundary, edge in (("start", start), ("end", end)):
-        same_fields(edge, "synthetic case studies p04_seq requests", boundary)
+        same_fields(edge, "synthetic at case studies p04_seq requests", boundary)
         require(edge["synthetic"] is True and edge["case"] == name, boundary+".case")
         equal(sorted(edge["studies"]), ["jia@synthetic", "yi@synthetic"], boundary+".studies")
     case = next(c for c in doc["cases"] if c["id"] == name)
@@ -860,36 +1234,47 @@ def trace_check(root):
         delta = frame["delta"]
         required.update(delta["messages"])
         required.update(job["job"] for job in delta["p04"])
-        if frame["trace"]["advice"]["visible"]:
-            required.add(frame["trace"]["advice"]["suggestion_id"])
-    require(ids.keys() == required, f"bindings {sorted(ids.keys() ^ required)}")
+    require(required <= ids.keys(), f"bindings {sorted(required - ids.keys())}")
     requests = request_hashes(root)
     old = {"discussions/requests/"+ids["$msg:"+key+"/1"]+".json" for key in TALKS.values()}
-    require(set(start["requests"]) == old and old <= requests.keys(), "start.requests")
+    require(old <= start["requests"].keys() <= requests.keys(), "start.requests")
+    old = set(start["requests"])
+    if "$msg:v333/1" in ids:
+        require(f"discussions/{ids['$task:jia/b/1']}/messages/{ids['$msg:v333/1']}.json" not in old,
+                "start.requests future message")
     equal(start["requests"], {path: requests[path] for path in old}, "start.requests")
     equal(end["requests"], requests, "end.requests")
-    cursor = 2 + sum(len(phases) for phases in initial_jobs.values())
-    equal(start["p04_seq"], cursor, "start.p04_seq")
+    cursor = start["p04_seq"]
+    require(type(cursor) is int and cursor >= 0, "start.p04_seq")
     limits = [(cursor, "start")] + [(cursor+int(f["trace"]["logs"]["p04_seq"]), f["trace"]["step"])
                                     for f in frames]
     all_jobs = journal(root, "events.jsonl", steps=limits)
     equal(end["p04_seq"], len(all_jobs), "end.p04_seq")
+    cutoff = utc(start["at"], "start")
+    require(cutoff <= utc(rows[0]["at"], "first"), "start.at")
+    require(utc(rows[-1]["at"], "last") <= utc(end["at"], "end"), "end.at")
+    settings = Settings(root, case, doc["idle_seconds"], cutoff)
     sessions = {}
     for sid in TALKS:
         initial = start["studies"][sid+"@synthetic"]
-        logs = Logs(root, sid, ids, hashes, text, displays, doc["geometry"], initial, frames)
+        logs = Logs(root, sid, ids, hashes, text, displays, doc["geometry"], initial, frames, cutoff)
         setup = case["initial"] if sid == "jia" else dict(draft=None, caret=0, screen="single", container="right")
-        logs.prefix(text.get(setup["draft"], ""), setup["caret"], setup["screen"], setup["container"], cursor)
+        canvas = resolve(frames[0]["trace"]["canvas"], ids, text) if sid == "jia" else dict(
+            branch="a", object=dict(kind="run", id=ids["$run:yi/a"], version="v1"),
+            viewport=dict(map="tree", x=24, y=40, zoom=1), depth=0,
+            selection=dict(pieces=[dict(run=ids["$run:yi/a"], record="yi1", start=0, end=2)]),
+            table=dict(table_id="all", row_key="x", col_key="coefficient", visible=True))
+        logs.prefix(text.get(setup["draft"], ""), setup["caret"], setup["screen"], setup["container"], cursor, canvas)
         sessions[sid] = logs
-    first_at = utc(rows[0]["at"], frames[0]["trace"]["step"])
     for logs in sessions.values():
         for stream, field in ((logs.activity, "p05_seq"), (logs.layout, "layout_seq")):
             for entry in stream[:logs.edge[field]]:
-                require(utc(entry["at"], "start") <= first_at, "start."+field+".at")
-    jobs_check(all_jobs[:cursor], initial_jobs, ids, "start.p04_seq", -10**30, first_at,
-               {s.task:s for s in sessions.values()})
-    previous, input_state, history = None, {}, {}
-    for frame, row in zip(frames, rows):
+                require(utc(entry["at"], "start") <= cutoff, "start."+field+".at")
+    tasks, bindings = {s.task:s for s in sessions.values()}, {}
+    jobs_check(all_jobs[:cursor], initial_jobs, ids, "start.p04_seq", -10**30, cutoff, tasks, bindings, True)
+    previous, input_state, history = cutoff, {}, {}
+    width = doc["geometry"]["target"][2]
+    for frame, row, action in zip(frames, rows, case["steps"]):
         step = frame["trace"]["step"]
         sid = frame["trace"]["study"]["id"]
         logs = sessions[sid]
@@ -897,15 +1282,25 @@ def trace_check(root):
         try:
             now = utc(row["at"], step)
             verify_time(frame["op"], now, previous, history, step)
+            for change in frame["delta"]["settings"]:
+                settings.apply(logs.name, change, previous, now, step)
+            width = action.get("clip_width", width)
+            logs.ctx_seq = context_check(row, frame["trace"]["context"], logs.ctx_seq, doc["geometry"], width)
+            verify_advice(logs, row, frame["op"], settings.effective(logs.name), history, now)
+            # Diagnose suppression from actual context before looking for the missing binding.
+            suggestion = frame["trace"]["advice"]["suggestion_id"]
+            if suggestion:
+                require(suggestion in ids, "advice.suggestion_id binding")
+                required.add(suggestion)
             compare_trace(row, frame, dict(initial, p04_seq=start["p04_seq"]), ids, text, previous, doc["geometry"])
-            since = previous if previous is not None else -10**30
+            since = previous
             logs.consume(frame, row, input_state.get(sid), since)
             env = displays[frame["screen"]][0]
             equal(logs.edge["versions"].get(env, 0) - initial["versions"].get(env, 0),
                   int(frame["delta"]["used"]), step+".layout.version")
             jobs = {item["job"]:item["phases"] for item in frame["delta"]["p04"]}
             stop = row["logs"]["p04_seq"]
-            jobs_check(all_jobs[cursor:stop], jobs, ids, step, since, now)
+            jobs_check(all_jobs[cursor:stop], jobs, ids, step, since, now, tasks, bindings)
             cursor = stop
             for msg in frame["delta"]["messages"]:
                 old.add(f"discussions/{logs.task}/messages/{ids[msg]}.json")
@@ -914,6 +1309,8 @@ def trace_check(root):
         except (ValueError, KeyError, IndexError, TypeError, OSError) as exc:
             raise ValueError(f"{step} {exc}") from exc
     equal(cursor, len(all_jobs), "end.p04_seq")
+    require(ids.keys() == required, f"bindings {sorted(ids.keys() ^ required)}")
+    settings.finish()
     require(set(requests) == old, f"end.requests {sorted(old ^ requests.keys())}")
     for session in sessions.values():
         session.finish(end["studies"][session.name])

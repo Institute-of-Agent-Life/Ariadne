@@ -330,23 +330,27 @@
         },
         {
           "step": "v331-15",
-          "op": "suggest"
+          "op": "decide"
         },
         {
           "step": "v331-16",
+          "op": "suggest"
+        },
+        {
+          "step": "v331-17",
           "op": "ignore",
           "seconds": 61
         },
         {
-          "step": "v331-17",
+          "step": "v331-18",
           "op": "plug"
         },
         {
-          "step": "v331-18",
+          "step": "v331-19",
           "op": "meeting"
         },
         {
-          "step": "v331-19",
+          "step": "v331-20",
           "op": "lab"
         }
       ]
@@ -503,15 +507,23 @@
         },
         {
           "step": "v333-06",
-          "op": "suggest"
+          "op": "source"
         },
         {
           "step": "v333-07",
+          "op": "decide"
+        },
+        {
+          "step": "v333-08",
+          "op": "suggest"
+        },
+        {
+          "step": "v333-09",
           "op": "ignore",
           "seconds": 61
         },
         {
-          "step": "v333-08",
+          "step": "v333-10",
           "op": "quiet",
           "when": {
             "surface": "source",
@@ -519,15 +531,196 @@
           }
         },
         {
-          "step": "v333-09",
+          "step": "v333-11",
+          "op": "decide"
+        },
+        {
+          "step": "v333-12",
           "op": "repeat"
         },
         {
-          "step": "v333-10",
+          "step": "v333-13",
           "op": "preview"
         },
         {
-          "step": "v333-11",
+          "step": "v333-14",
+          "op": "dismiss"
+        }
+      ]
+    },
+    {
+      "id": "V333-elsewhere",
+      "initial": {
+        "screen": "dual",
+        "container": "window",
+        "draft": "if",
+        "caret": 6,
+        "focus": "discussion",
+        "mode": "icon"
+      },
+      "steps": [
+        {
+          "step": "v333-elsewhere-01",
+          "op": "start"
+        },
+        {
+          "step": "v333-elsewhere-02",
+          "op": "unplug"
+        },
+        {
+          "step": "v333-elsewhere-03",
+          "op": "pause",
+          "seconds": 1
+        },
+        {
+          "step": "v333-elsewhere-04",
+          "op": "wait",
+          "seconds": 12
+        },
+        {
+          "step": "v333-elsewhere-05",
+          "op": "type",
+          "insert": "then"
+        },
+        {
+          "step": "v333-elsewhere-06",
+          "op": "source"
+        },
+        {
+          "step": "v333-elsewhere-07",
+          "op": "decide"
+        },
+        {
+          "step": "v333-elsewhere-08",
+          "op": "suggest"
+        },
+        {
+          "step": "v333-elsewhere-09",
+          "op": "ignore",
+          "seconds": 61
+        },
+        {
+          "step": "v333-elsewhere-10",
+          "op": "quiet",
+          "when": {
+            "surface": "source",
+            "activity": "read"
+          }
+        },
+        {
+          "step": "v333-elsewhere-11",
+          "op": "decide"
+        },
+        {
+          "step": "v333-elsewhere-12",
+          "op": "focus-discussion"
+        },
+        {
+          "step": "v333-elsewhere-13",
+          "op": "repeat"
+        },
+        {
+          "step": "v333-elsewhere-14",
+          "op": "ignore",
+          "seconds": 61
+        },
+        {
+          "step": "v333-elsewhere-15",
+          "op": "preview"
+        },
+        {
+          "step": "v333-elsewhere-16",
+          "op": "dismiss"
+        }
+      ]
+    },
+    {
+      "id": "V333-typed",
+      "initial": {
+        "screen": "dual",
+        "container": "window",
+        "draft": "if",
+        "caret": 6,
+        "focus": "discussion",
+        "mode": "icon"
+      },
+      "steps": [
+        {
+          "step": "v333-typed-01",
+          "op": "start"
+        },
+        {
+          "step": "v333-typed-02",
+          "op": "unplug"
+        },
+        {
+          "step": "v333-typed-03",
+          "op": "pause",
+          "seconds": 1
+        },
+        {
+          "step": "v333-typed-04",
+          "op": "wait",
+          "seconds": 12
+        },
+        {
+          "step": "v333-typed-05",
+          "op": "type",
+          "insert": "then"
+        },
+        {
+          "step": "v333-typed-06",
+          "op": "source"
+        },
+        {
+          "step": "v333-typed-07",
+          "op": "decide"
+        },
+        {
+          "step": "v333-typed-08",
+          "op": "suggest"
+        },
+        {
+          "step": "v333-typed-09",
+          "op": "ignore",
+          "seconds": 61
+        },
+        {
+          "step": "v333-typed-10",
+          "op": "quiet",
+          "when": {
+            "surface": "source",
+            "activity": "read"
+          }
+        },
+        {
+          "step": "v333-typed-11",
+          "op": "decide"
+        },
+        {
+          "step": "v333-typed-12",
+          "op": "type",
+          "insert": "first"
+        },
+        {
+          "step": "v333-typed-13",
+          "op": "focus-source"
+        },
+        {
+          "step": "v333-typed-14",
+          "op": "repeat"
+        },
+        {
+          "step": "v333-typed-15",
+          "op": "ignore",
+          "seconds": 61
+        },
+        {
+          "step": "v333-typed-16",
+          "op": "preview"
+        },
+        {
+          "step": "v333-typed-17",
           "op": "dismiss"
         }
       ]

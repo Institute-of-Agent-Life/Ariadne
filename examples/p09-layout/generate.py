@@ -94,9 +94,19 @@ def expected(doc, case, strings):
             on_tree = False
             state.update(focus="table", depth=0, table="text" if op == "text" else "all")
             activity.append("view")
+        if op == "source":
+            state.update(focus="source", reading=True)
+            activity.append("view")
+        if op.startswith("focus-"):
+            state["focus"] = op[6:]
+        settings = []
+        if op == "quiet":
+            state["quiet"] = action["when"]
+            settings.append(dict(target="study", set=dict(quiet=[action["when"]])))
         if op == "narrow":
             state["narrow"] = True
         if op == "type":
+            state["reading"] = False
             fragment = strings[action["insert"]]["text"]
             old = strings[state["draft"]]["text"] if state["draft"] else ""
             i = state["caret"]
@@ -143,7 +153,19 @@ def expected(doc, case, strings):
                 events.append(dict(at="$utc", **{"from": "discussion-input", "to": "discussion-input"}, cause="handoff"))
         elif state["focus"] != before and op != "reopen":
             events.append(dict(at="$utc", **{"from": before + "-input", "to": state["focus"] + "-input"}, cause="user"))
-        if op == "suggest" or (op == "retry" and not any(f["op"] == "quiet" for f in frames)):
+        context = dict(ctx_seq="$monotone", compare=None, visibility=None)
+        activity_now = None
+        if case["id"] == "V334":
+            context["compare"] = doc["compare"]
+            context["visibility"] = dict(compare_id=doc["compare"]["compare_id"], targets=[
+                dict(id=t["table_id"]+"/"+t["col_key"], visible=not state["narrow"] or t["col_key"] != "N")
+                for t in doc["compare"]["targets"]])
+            if state["focus"] == "table":
+                activity_now = dict(surface="table", activity="compare")
+        if state["focus"] == "source" and state.get("reading"):
+            activity_now = dict(surface="source", activity="read")
+        blocked = activity_now is not None and activity_now == state.get("quiet")
+        if op in ("suggest", "retry", "repeat") and not blocked:
             suggestion = "$suggestion:" + step
             layout.append("suggested")
         if op == "ignore":
@@ -186,7 +208,7 @@ def expected(doc, case, strings):
                                 container=container, geometry="simulated"))
         caret = state["caret"]
         choices = ["node", "float", "right", "bottom"] + (["window"] if screen == "dual" else [])
-        trace = dict(step=step, at="$utc", study=dict(id=study, synthetic=True), windows=windows,
+        trace = dict(step=step, at="$utc", context=context, study=dict(id=study, synthetic=True), windows=windows,
                      canvas=dict(branch="b" if on_tree else "a", object=dict(obj, version="v1"),
                                  viewport=dict(map="tree", x=24, y=40, zoom=1+state["depth"]),
                                  selection=dict(pieces=[dict(run="$run:"+study+("/b" if on_tree else "/a"),
@@ -210,7 +232,7 @@ def expected(doc, case, strings):
                      logs=dict(p05_seq="+"+str(state["p05"]), p04_seq="+"+str(p04),
                                layout_seq="+"+str(state["layout"]),
                                breakpoint=dict(id="$bp:"+study, version="+"+str(state["bp"]))))
-        delta = dict(p05=activity, messages=sent, p04=jobs, layout=layout,
+        delta = dict(settings=settings, p05=activity, messages=sent, p04=jobs, layout=layout,
                      used="+"+str(state["used"].get(screen, 0)))
         frames.append(deepcopy(dict(op=op, screen=screen, trace=trace, delta=delta)))
     return dict(synthetic=True, case=case["id"], steps=frames)

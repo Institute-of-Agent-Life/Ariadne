@@ -1,15 +1,16 @@
 # P09 合成布局樣例
 
-這裡的兩項研究、輸入、螢幕、模型和劇本全為合成。運行封存由本機 CLI 真正執行產生。桌面痕跡與 P04、P05、P09 紀錄只在測試的暫存目錄手寫組裝。所有驗收結果保留待核狀態。
+這裡的兩項研究、輸入、螢幕、模型和劇本全為合成。本機 CLI 產生運行封存，`ariadne serve` 保存選區，Go 探針使用 `jobs.Store` 登記並完成工作。桌面痕跡、P05 活動與討論、P09 布局及設定均由測試在暫存目錄按劇本組裝。這些回放只驗證核對器。53 項本輪驗收仍為 pending。
 
 ## 離線執行
 
-在倉庫根目錄執行。需要本機 Go、系統 Python 3.9、標準庫及可執行的系統暫存目錄。測試自行在專用暫存目錄建置 CLI，缺工具即失敗。生成器使用已建置的 CLI 計算基準清單確認摘要。
+在倉庫根目錄執行。需要本機 Go、系統 Python 3.9、標準庫及可執行的系統暫存目錄。測試自行在專用暫存目錄建置 CLI 與探針，僅透過本機回環位址呼叫選區接口。合成回放的 `runs/` 連至同一份唯讀使用的暫存封存副本，刪改封存的反例另用獨立副本。缺工具即失敗。生成器使用已建置的 CLI 計算基準清單確認摘要。
 
 ```sh
 export TMPDIR="$(mktemp -d)"
 export GOTOOLCHAIN=local GOPROXY=off GIT_OPTIONAL_LOCKS=0 TEST_TELEMETRY_DIR="$(mktemp -d)"
 go build -o "$TMPDIR/ariadne" ./cmd/ariadne
+go build -o "$TMPDIR/jobs_probe" examples/p09-layout/jobs_probe.go
 python3 -I examples/p09-layout/check.py --self-test
 /usr/bin/python3 -I examples/p09-layout/test_layout.py -v
 /opt/anaconda3/bin/python3 -I examples/p09-layout/test_layout.py -v
@@ -22,39 +23,53 @@ python3 -I examples/p09-layout/acceptance/check.py
 
 - `baseline/{jia-a,jia-b,yi-a}.manifest.json` 各有一份同名 `.lineage.json`。前者用 `ariadne.baseline/v1`，`files` 登記 CSV、`estimate.py` 和單一來源聲明的路徑、角色、SHA-256，`steps` 執行分析，`extract` 抽取 x、標準誤、N 和樣本鍵，`reference` 指向手算的 `all.txt` 或 `text.txt` 及 `{jia,yi}-sample.csv`。後者用 `ariadne.lineage/v1`，`study.id/branch.id` 組合為 `jia/a`、`jia/b`、`yi/a`，`levels` 對應 sample、unit、membership、record，`flow` 含 `f-clean`，`theory` 和 `binds` 連到 x 與 y。
 - `baseline/{jia,yi}.csv` 每列是合成記錄，`comment_id` 如 `jia1`，`unit` 是產品月鍵，`text/account/seq/source_batch` 對應原文、帳戶、採集序和批次，`label` 取 0 或 1，`y` 是單位得分，`synthetic=1`。每個研究有五個單位。固定設計下前一單位的 x 分別是 2/3、1/2，其餘為 0、1、0、1。兩份手算參考採含截距的 OLS。封存 `outputs/out/tables.csv` 的 `table_id=all|text`，`row_key=x`，`coefficient` 與 `N` 是對照欄。甲 A 和乙 A 以 all 作基準，甲 B 用 text。共用原始資料不共用運行號。
-- `model/{one,two,three}.json` 各有兩個 P04 離線回合。按 `turns` 順序匹配 `expect.tools` 和 `expect.contains`，取 `response.text/tool_calls/usage/request_id`。工具調用為空，用量是合成整數。首輪用準備階段的問題，第二輪只供 V333-send。測試自行按劇本匹配，沒有連接服務或計費。
+- `model/{one,two,three}.json` 各有兩個 P04 離線回合。按 `turns` 順序匹配 `expect.tools` 和 `expect.contains`，取 `response.text/tool_calls/usage/request_id`。工具調用為空，用量是合成整數。首輪用準備階段的問題，第二輪只供 V333-send。測試自行按劇本匹配，無外部模型連線或計費。
 - `screens/single.json` 和 `dual.json` 含 `schema` 與 `displays`。各屏的 `size`、`work_area`、`scale`、`internal`、`origin` 用主屏左上為原點的 DIP。主屏 1512×982，副屏 2560×1440，依 origin 排序。去掉 work_area 後用排序鍵、緊湊 UTF-8 JSON 的 SHA-256 前 16 位作 env。`hotplug.json.sequence` 按檔名列出 dual、single、dual、single。
-- `strings.json.strings` 集中保存簡體輸入。每項有 `rule/kind/text`。原句用 `source`，組合用 `derived`，後者另含 `base/at/insert`，表示把 insert 的文字插到 base 的 at 處。例如 `early` 使用 `base`、2、`first`。V331 借用 base 作起句。V332 的 complete 本身是 source，核對時也重算。變體以 `variant=order-swapped` 區分，不對應額外驗收項。光標和選區為從零開始的 UTF-16 碼元，選區採左閉右開。本組沒有輔助平面字元，與相同字串的 Unicode 碼位索引相等。整合時另以本機原文核對 source。
+- `strings.json.strings` 集中保存簡體輸入。每項有 `rule/kind/text`。原句用 `source`，組合用 `derived`，後者另含 `base/at/insert`，表示把 insert 的文字插到 base 的 at 處。例如 `early` 使用 `base`、2、`first`。V331 借用 base 作起句。V332 的 complete 本身是 source，核對時也重算。變體以 `variant=order-swapped` 區分，不對應額外驗收項。光標和選區為從零開始的 UTF-16 碼元，選區採左閉右開。本組沒有輔助平面字元，與相同字串的 Unicode 碼位索引相等。`typed` 由 `conditional` 在 12 插入 `first` 得出，僅供反證閱讀狀態。整合時另以本機原文核對 source。
 - `scenarios.json` 的 `studies` 登記 id、synthetic、介面 label、分支、討論分支及兩個記錄鍵。甲的畫布用 a、討論用 b，乙兩者用 a。`assistants` 對應模型檔名，`compare` 指定對照組與四個目標，`prior_feedback` 給出 V334 起點前另一節點的 accepted 記錄，`presets` 將 lab、meeting、dorm 對應到顯示名稱。`geometry` 的每組數為 [x,y,w,h]，target 包含單元格和行列標題。主窗與面板採固定合成座標，副窗在第二屏時左上為 [1580,40]。
 - `cases[].initial` 給定 screen、container、draft 鍵或 null、caret、focus 和 mode。每步有唯一 `step` 和 `op`。例如 `{"step":"v332-03","op":"type","insert":"first"}`。輸入只接受字串鍵。`seconds` 指合成等待時長，`idle_seconds=5`。`clip_width` 為 200、240 或 300 DIP，`when` 指定免打擾的 surface 與 activity。
-- `expected/<case>.json` 包含 synthetic、case 與有序 steps，每步是 `{op,screen,trace,delta}`。trace 逐欄對應下表，`$utc` 表示只比對 UTC 順序和規定間隔，`$str:early` 取字串值，`+0`、`+1` 等是從起點累積的整數增量。`delta.p05/messages/p04/layout` 是本步的事件類型、新發言、工作及其階段、布局事件。`delta.used` 為本研究在該 env 已用布局版本的累積增量。預期只由劇本和字串計算。
+- `expected/<case>.json` 包含 synthetic、case 與有序 steps，每步是 `{op,screen,trace,delta}`。trace 逐欄對應下表，`$utc` 表示只比對 UTC 順序和規定間隔，`$str:early` 取字串值，`+0`、`+1` 等是從起點累積的整數增量。`$monotone` 指同一研究的非遞減整數。`delta.p05/messages/p04/layout/settings` 是本步的事件類型、新發言、工作及其階段、布局事件、設定變動。`delta.used` 為本研究在該 env 已用布局版本的累積增量。預期只由劇本和字串計算。
 
 | 劇本 | 操作與核對重點 |
 | --- | --- |
 | V330 | tree、model、data、evidence、discussion 對應 depth 0–4。往返後 float、resize、type、view-a，leave、yi、reopen 分開核對兩個研究，再切換容器。 |
-| V331 | save-lab、save-meeting、save-dorm 保存當前方案。plug、unplug 按環境恢復，type 後切換 node、right、float，suggest 後 ignore，最後選 meeting、lab。 |
+| V331 | save-lab、save-meeting、save-dorm 保存當前方案。plug、unplug 按環境恢復，type 後切換 node、right、float，decide、suggest 後 ignore，最後選 meeting、lab。 |
 | V332、V332-read | start、unplug 分別從輸入和讀表出發。輸入組執行 type、preview、apply、type，再 plug、unplug。 |
 | order-swapped | preview 後輸入 each，apply 後輸入 first，兩次輸入的位置分別為 2 和 4。 |
-| V333、V333-immediate | pause、wait、type 後注入合成建議，ignore、quiet、repeat、preview、dismiss 依序核對。immediate 的自動預覽緊接適配。 |
+| V333 | pause、wait、type 後以 source 打開甲 B 的 jia1。decide、suggest、ignore 後寫 quiet，再 decide、repeat、preview、dismiss。兩次決策各有一筆活動。原文面板不替換甲 A 的畫布。 |
+| V333-elsewhere、V333-typed | 設定與 V333 相同。第二次 decide 後，前者以 focus-discussion 移至討論，後者輸入 first，再以 focus-source 回原文，沒有新 view。兩者 repeat 均有提示，再 ignore。 |
+| V333-immediate | 適配後立即展開，續寫時保持焦點。 |
 | V333-idle、V333-send | near、type、tick、expire 分別觀察重計時前後。另一組 wait、type、saved、reply、send、type 區分保存、舊工作回覆、研究者發送和續寫。 |
 | V334 | 每輪 all、text、all、text。narrow 後依序 widen、retry。先檢查建議、ignore、browse 與 decide，再用 quiet 重複，最後手動 preview、dismiss。 |
 
 ## 暫存證據
 
-1. 在獨立暫存目錄建立 `runs/`。三份清單各執行 `"$TMPDIR/ariadne" baseline run -manifest <清單> -runs <目錄>/runs`，再執行 `"$TMPDIR/ariadne" baseline compare <目錄>/runs/<運行號>`。從 stdout 的 `run … sha256 …` 記錄取得運行號，核對 run.json 的摘要與狀態、comparison.json 的 reproduced。把三個符號放入 `bindings.json` 的 `{"synthetic":true,"ids":{…}}`，例如 `"$run:jia/a":"<運行號>"`。執行 `python3 -I examples/p09-layout/check.py --bindings <目錄>`。
+1. 在獨立暫存目錄建立 `runs/`。三份清單各執行 `"$TMPDIR/ariadne" baseline run -manifest <清單> -runs <目錄>/runs`，再執行 `"$TMPDIR/ariadne" baseline compare <目錄>/runs/<運行號>`。從 stdout 的 `run … sha256 …` 記錄取得運行號，核對 `ariadne.run/v1` 的摘要與 succeeded、`ariadne.comparison/v1` 的 reproduced=true 及 runs、numeric、provenance、membership 四項 pass。清冊須覆蓋 manifest.json、登記輸入、輸出、環境探測及 `evidence/reference/` 下的參考表和樣本鍵。核對器按封存中清單的 reference.files、sample_file 驗證檔案與摘要，只從封存取係數。把三個符號放入 `bindings.json` 的 `{"synthetic":true,"ids":{…}}`，例如 `"$run:jia/a":"<運行號>"`。執行 `python3 -I examples/p09-layout/check.py --bindings <目錄>`。
 2. 每個 case 用單獨的暫存工作區和痕跡目錄。前者設為 `ARIADNE_WORKSPACE`，後者設為 `ARIADNE_TRACE_DIR`。準備兩個研究和各自的一場討論。由核心回應補齊 ids，包括 `$task:jia/b/1`、`$msg:jia/b/1`、`$job:jia/b/one`、`$bp:jia`、乙的同類鍵、顯示建議的 `$suggestion:<step>`，發送組另有 `$msg:v333/1` 及 `$job:v333/<助手>`。不從畫面取綁定。
-3. 佇列排空後保存 `start.json`。每步採一行 `trace.jsonl`。完成後排空、正常關閉，等待核心退出，再複製該次運行封存、sessions、layouts、discussions 和 events.jsonl，寫 `end.json`。執行 `python3 -I examples/p09-layout/check.py --trace <目錄>`。預期檔與暫存實測分開，`real/` 留給 P09-I，本輪不提供真機資料。
+3. 佇列排空後保存 `start.json`。每步採一行 `trace.jsonl`。完成後排空、正常關閉，等待核心退出，再把該次的 `runs/`、`selections/`、`sessions/`、`layouts/`、`discussions/` 和 `events.jsonl` 複製到痕跡目錄，寫 `end.json`。執行 `python3 -I examples/p09-layout/check.py --trace <目錄>`。預期檔與暫存實測分開，`real/` 留給 P09-I，本輪不提供真機資料。
 
 ### 合成回放約定
 
-起訖檔的 `synthetic/case/p04_seq/studies/requests` 分別記錄合成標識、劇本、工作日誌末序號、各研究邊界及相對請求檔名到原始位元組 SHA-256 的映射。研究鍵形如 `jia@synthetic`，內容為 `p05_seq/layout_seq/breakpoint:{id,version}/epoch/versions`，versions 以 env 為鍵。範例起始斷點為 v1，已保存環境各有一版，V330 甲從無已存布局開始。所有 seq 從 1 連續，JSONL 每行以 LF 結束。時間採 UTC 的 ISO 日期、T、時分秒、可選 1–9 位小數及 Z。整數欄位拒絕布林值和浮點數。
+起訖檔的 `synthetic/case/at/p04_seq/studies/requests` 分別記錄合成標識、劇本、排空後的 UTC 邊界時間、工作日誌末序號、各研究邊界及相對請求檔名到原始位元組 SHA-256 的映射。研究鍵形如 `jia@synthetic`，內容為 `p05_seq/layout_seq/breakpoint:{id,version}/epoch/versions`，versions 以 env 為鍵。以 start.json 的各序號切分歷史與新增。建立討論寫 v1，之後保存草稿或游標另寫 v2、v3 等。起點使用指定版本，既有事件和版本數量不固定。V330 甲從無已存布局開始。所有 seq 從 1 連續，JSONL 每行以 LF 結束。時間採 UTC 的 ISO 日期、T、時分秒、可選 1–9 位小數及 Z。整數欄位拒絕布林值和浮點數。
 
 以下列出合成測試對接口未細定部分所採用的取值。整合前須用真實核心及桌面輸出確認。
 
-- `events.jsonl` 的 seq、at、task_id、job_id、type、data 來自 P04。初始 task、每位助手的 model_turn 都在起點核對。每個工作分 registered、reserved、intent、started、exited、settled，按工作各自核序。data 的 step_key 指向輸入發言、executor 指向助手，終態核對 outcome、usage 和 note。V333-send 的第三位助手在準備階段已 started，reply 只完成舊工作。send 增加一筆 discuss_send、一個請求和三個工作。
-- `sessions/<study>/activity.jsonl` 的 seq、at、actor、type、request_id 配合 view、discuss_* 的 pos，決定用 place/ref，leave 用 events_seq。pos 記 place、viewport、filters、breakpoint、version、discussion。place 帶 branch、run、run_sha256、map、object、context。討論用 flow/f-clean，畫布用 tree。初始為 open_study、discuss_send、有草稿時的 discuss_draft、discuss_read、view。`breakpoints/<id>/v<n>.json` 核對 kind、place、viewport、selection、editor.fields.draft、editor.focus、anchors、events_seq。合成 sha256 對移除 request_id 和 sha256 的規範內容計算。
+- `jobs_probe.go` 從標準輸入讀取合成任務陣列，每項有 task、message、turns，每回合指定 actor、provider、tokens。參數為空白暫存工作區路徑。探針將各任務的同一則發言交給三位助手。測試直接複製 `jobs.Store` 寫出的 `events.jsonl`，逐工作核對 registered、reserved、intent、started、exited、settled。不同助手可交錯。
+- P04 行包含 seq、at、task_id、job_id、type、data。task.study 是 jia 或 yi。各 model_turn 的 parent 為空，step_key 形如 `question-jia/one`，origin_step 各自獨立。每階段核對 request_id、task_id、job_id、step_key、origin_step、executor、context_id、context_sha256。exited 與 settled 核對 outcome，只有 settled 核對 usage.tokens。若有收據，核對其 job_id 和 outcome。未知擴充欄位忽略。登記時間不得早於相應的 discuss_send。
+- V333-send 的日誌使用真實事件形狀組成合成時間線。第三位助手在起點前已 started，reply 只完成舊工作。send 增加一筆 discuss_send、一個請求和三個工作。這部分時間及新增工作均屬模擬。
+- `sessions/<study>/activity.jsonl` 的 seq、at、actor、type、request_id 配合 view、discuss_* 的 pos，決定用 place/ref，leave 用 events_seq。pos 記 place、viewport、filters、breakpoint、version、discussion。place 帶 branch、run、run_sha256、map、object、context。context 取 study、branch、run、map、object.{kind,id}、anchor、sample、time，研究識別為字串。討論用 flow/f-clean，原文為 flow/record，畫布用 tree。初始歷史可含 open_study、discuss_send、discuss_draft、discuss_read、cursor、view。核對最後畫布位置的 depth、table（含 scroll）、selection 等完整快照，討論讀取 scroll 與輸入焦點分開核對。
+- `breakpoints/<id>/v<n>.json` 核對 kind、place、viewport、selection、editor.fields.draft、editor.focus、anchors、events_seq。合成 sha256 對移除 request_id 和 sha256 的規範內容計算。同一斷點若重用請求號，內容必須相同。
+- `selections/<id>/selection.json` 由 `POST /v1/selections` 取得。id 是 `sel-` 加上 `sha256(run + "\n" + request_id)` 前 32 位。selection.sha256 對檔案原始位元組計算。逐一核對 context、synthetic、items 的 run、record、unit、start、end、text、record_sha256、path_up 與狀態。材料另從對應運行封存的記錄計算。
 - `discussions/requests/<id>.json` 與 `discussions/<task>/messages/<id>.json` 核對 request_id、task_id、message_id、channel、executor_sha256、selection、materials 和 question 或 text/pos。request_sha256 對去掉該欄的規範 JSON 計算。`materials/v1.json` 為兩個 record，核對 run、run_sha256、id、version、sha256、start、end、label。只新增請求檔也會改變邊界。
-- `layouts/<study>/events.jsonl` 的 seq、at、request_id、type、env、actor、data 對應 env_changed、fit、window、handoff、applied、preset_applied、suggested、feedback。`envs/<env>/v<n>.json` 用 ariadne.layout/v1，逐版比對完整 displays、main、discussion 各容器尺寸、focus_mode、source、at、request_id 和 base_version。`presets/<name>/v1.json` 是布局陣列。`feedback.jsonl` 按 suggestion_id 配對 shown 和 response，示例終態為 ignored。預覽不增加布局版本。
+- `layouts/<study>/events.jsonl` 的 seq、at、request_id、type、env、actor、data 對應 env_changed、fit、window、handoff、applied、preset_applied、suggested、feedback。`envs/<env>/v<n>.json` 用 ariadne.layout/v1，逐版比對完整 displays、main、discussion 各容器尺寸、focus_mode、source、at、request_id 和 base_version。`presets/<name>/v1.json` 是布局陣列。`feedback.jsonl` 按 suggestion_id 配對 shown 和 response，每個識別只可有一次 shown 和至多一次終態。round_id 使用當時的節點、研究與最近已記錄 decide 或 run_request 的實際 seq。ignored 需要相隔至少 60 秒，或有使用者在回應之前切換焦點的事件。V334 既有 accepted 必須在起點前。預覽不增加布局版本。
+- `layouts/_researcher/settings/v1.json` 在起點前保存研究者層設定。合成版本使用 request_id、at、target、base_version、set、remove。研究者層 set 是 `{"preview":"after_idle","idle_seconds":5}` 等，preview 可取 icon、immediate、after_idle、after_send。研究層 `layouts/jia@synthetic/settings/v1.json` 加上 study，quiet 步的 set 如 `{"quiet":[{"surface":"source","activity":"read"}]}`。研究層按欄覆蓋研究者層，起始 base_version 為 0。核對逐步時間、版本與設定檔全集。
+- 每步 `trace.context` 包含 ctx_seq、compare、visibility。端到端測試須直接抄錄應用 `subscribeContext` 的快照與後續事件，禁止由劇本 compare、表格切換或截圖推定。每研究 ctx_seq 不遞減。無對照時後兩欄均為 null。V334 的 compare_id 為 pair，compare.targets 包含 all、text 各自的 x 列與 coefficient、N 欄。visibility.targets 使用如 `{"id":"all/N","visible":false}` 的格式。
+- V334 兩表使用相同的合成量測尺寸。含標題的矩形從側欄預設左緣減去 clip_width 處開始，y 和高度沿用 geometry.target。係數寬 200，樣本量連同行標題寬 420 DIP。初始可用寬度為 420。核對器拿主窗邊界和實測面板矩形重算遮擋。difficulty 時至少一項不可見。原文和表格情境取最近一次 view、discuss_draft、discuss_send、discuss_read、leave 或 open_study，配合當步焦點與對照組判定。決策不更新閱讀位置。
+
+### 待整合者確認
+
+- 模型回覆正文的保存位置尚未定稿。定稿後補一條斷言，按發言識別與助手 job_id 定位回覆，核對正文與指定模型回合的 response.text 逐碼位相同。目前只核對發言與工作身份及相應階段。
+- 三份合成基準的選區已由接口保存，狀態為 `path_blocked`。單位 x 採 0–1 比例，來源核驗以百分數計，路徑在 membership 後遇到 conflict。原文、範圍與選區摘要可核對，從原文到係數的完整路徑仍待整合者處理。
 
 ## 第 11 節與第 8 節核對表
 
@@ -67,6 +82,14 @@ python3 -I examples/p09-layout/acceptance/check.py
 | ① | V331–V333、order-swapped | strings.json、scenarios.json | strings、validate_case、infer 核對引用、組合、UTF-16 位置 | test_strings_and_order |
 | ① | 離線助手、劇本完整性 | model/*.json、scenarios.json | models、validate_case 核對兩輪、觸發片段及動作序 | test_self_test_and_recovery |
 | ① | 生成與獨立預期 | generate.py、expected/*.json | self_test 另算逐步結果和反例，重跑生成比較全檔摘要 | test_self_test_and_recovery、generate.py |
+| ① | 運行、比較、清冊與參考檔 | runs/*、bindings.json | archives 核對 schema、四項 pass、產物與逐檔摘要 | test_archive_inventory_and_references |
+| ① | 同一發言的三位助手 | jobs_probe.go、events.jsonl | jobs_check 核對真實登記、步驟鍵、階段綁定和收據 | test_store_journal_and_binding |
+| ①② | 選區原件及討論引用 | selections/*、discussions/*、activity.jsonl | selection_check、place 核對真實選區、材料、模擬討論與位置 | test_selection_archive_and_context |
+| ② | 起點歷史、完整位置與版本 | start.json、activity.jsonl、breakpoints/* | prefix、checkpoint 比對原文、選區、游標、重送與版本 | test_history_and_breakpoints |
+| ② | 發送與工作登記 | activity.jsonl、events.jsonl | jobs_check 由發言綁定核對時序與各自階段 | test_send_causality_and_interleaving |
+| ② | 決策、輪次與唯一終態 | activity.jsonl、feedback.jsonl、布局事件 | Logs、consume_layout 核對決策及回應順序、情境變化與間隔 | test_feedback_authority_and_ignore |
+| ② | 設定層與免打擾 | layouts/*/settings/*、expected/*.json | Settings、verify_advice 核對增量、有效設定和自動預覽 | test_settings_evidence |
+| ② | context.ctx_seq/compare/visibility、原文與對照 | trace.jsonl、activity.jsonl | reading_state、context_check 核對最近活動、焦點、對照組、可見矩形 | test_reading_state_and_focus_only_mutant、test_quiet_variants_and_context |
 | ② | 每步正例、反例、復原 | trace.jsonl、expected/*.json | trace_check 核對步數、次序、型別和精確欄集 | test_each_step_and_recovery |
 | ② | step、at | trace.jsonl | journal、utc、verify_time 核對步號、先後和重計時 | test_clock_and_timer |
 | ② | study.id、synthetic、windows[].role/display/bounds/container/geometry | trace.jsonl | compare_trace 比對研究、主副窗與 simulated 邊界 | test_rendered_identity_and_visibility |

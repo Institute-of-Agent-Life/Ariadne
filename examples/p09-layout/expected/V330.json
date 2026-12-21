@@ -8,6 +8,11 @@
       "trace": {
         "step": "v330-01",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -133,6 +138,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -148,6 +154,11 @@
       "trace": {
         "step": "v330-02",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -273,6 +284,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -288,6 +300,11 @@
       "trace": {
         "step": "v330-03",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -413,6 +430,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -428,6 +446,11 @@
       "trace": {
         "step": "v330-04",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -553,6 +576,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -568,6 +592,11 @@
       "trace": {
         "step": "v330-05",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -693,6 +722,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -708,6 +738,11 @@
       "trace": {
         "step": "v330-06",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -833,6 +868,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -848,6 +884,11 @@
       "trace": {
         "step": "v330-07",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -973,6 +1014,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -988,6 +1030,11 @@
       "trace": {
         "step": "v330-08",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -1113,6 +1160,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -1128,6 +1176,11 @@
       "trace": {
         "step": "v330-09",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -1253,6 +1306,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -1268,6 +1322,11 @@
       "trace": {
         "step": "v330-10",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -1393,6 +1452,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -1408,6 +1468,11 @@
       "trace": {
         "step": "v330-11",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -1533,6 +1598,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -1548,6 +1614,11 @@
       "trace": {
         "step": "v330-12",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -1673,6 +1744,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -1688,6 +1760,11 @@
       "trace": {
         "step": "v330-13",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -1813,6 +1890,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -1828,6 +1906,11 @@
       "trace": {
         "step": "v330-14",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -1953,6 +2036,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [],
         "messages": [],
         "p04": [],
@@ -1968,6 +2052,11 @@
       "trace": {
         "step": "v330-15",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -2093,6 +2182,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [],
         "messages": [],
         "p04": [],
@@ -2108,6 +2198,11 @@
       "trace": {
         "step": "v330-16",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -2240,6 +2335,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "discuss_draft"
         ],
@@ -2255,6 +2351,11 @@
       "trace": {
         "step": "v330-17",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -2392,6 +2493,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -2407,6 +2509,11 @@
       "trace": {
         "step": "v330-18",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -2537,6 +2644,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "leave"
         ],
@@ -2552,6 +2660,11 @@
       "trace": {
         "step": "v330-19",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "yi",
           "synthetic": true
@@ -2682,6 +2795,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "open_study"
         ],
@@ -2697,6 +2811,11 @@
       "trace": {
         "step": "v330-20",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "yi",
           "synthetic": true
@@ -2827,6 +2946,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [],
         "messages": [],
         "p04": [],
@@ -2842,6 +2962,11 @@
       "trace": {
         "step": "v330-21",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "yi",
           "synthetic": true
@@ -2972,6 +3097,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "leave"
         ],
@@ -2987,6 +3113,11 @@
       "trace": {
         "step": "v330-22",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -3117,6 +3248,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "open_study"
         ],
@@ -3132,6 +3264,11 @@
       "trace": {
         "step": "v330-23",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -3262,6 +3399,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [],
         "messages": [],
         "p04": [],
@@ -3277,6 +3415,11 @@
       "trace": {
         "step": "v330-24",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -3407,6 +3550,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [],
         "messages": [],
         "p04": [],
@@ -3422,6 +3566,11 @@
       "trace": {
         "step": "v330-25",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -3571,6 +3720,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [],
         "messages": [],
         "p04": [],
@@ -3588,6 +3738,11 @@
       "trace": {
         "step": "v330-26",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -3725,6 +3880,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [],
         "messages": [],
         "p04": [],
@@ -3742,6 +3898,11 @@
       "trace": {
         "step": "v330-27",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -3872,6 +4033,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "leave"
         ],
@@ -3887,6 +4049,11 @@
       "trace": {
         "step": "v330-28",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": null,
+          "visibility": null
+        },
         "study": {
           "id": "yi",
           "synthetic": true
@@ -4017,6 +4184,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "open_study"
         ],

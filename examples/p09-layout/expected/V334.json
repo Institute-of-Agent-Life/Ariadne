@@ -8,6 +8,55 @@
       "trace": {
         "step": "v334-01",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": true
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": true
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -138,6 +187,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [],
         "messages": [],
         "p04": [],
@@ -151,6 +201,55 @@
       "trace": {
         "step": "v334-02",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": true
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": true
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -281,6 +380,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -296,6 +396,55 @@
       "trace": {
         "step": "v334-03",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": true
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": true
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -426,6 +575,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -441,6 +591,55 @@
       "trace": {
         "step": "v334-04",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": true
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": true
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -571,6 +770,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -586,6 +786,55 @@
       "trace": {
         "step": "v334-05",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": true
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": true
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -716,6 +965,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -731,6 +981,55 @@
       "trace": {
         "step": "v334-06",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": false
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": false
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -861,6 +1160,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [],
         "messages": [],
         "p04": [],
@@ -874,6 +1174,55 @@
       "trace": {
         "step": "v334-07",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": false
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": false
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -1004,6 +1353,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -1019,6 +1369,55 @@
       "trace": {
         "step": "v334-08",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": false
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": false
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -1149,6 +1548,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -1164,6 +1564,55 @@
       "trace": {
         "step": "v334-09",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": false
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": false
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -1294,6 +1743,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -1309,6 +1759,55 @@
       "trace": {
         "step": "v334-10",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": false
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": false
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -1439,6 +1938,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -1454,6 +1954,55 @@
       "trace": {
         "step": "v334-11",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": false
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": false
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -1584,6 +2133,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [],
         "messages": [],
         "p04": [],
@@ -1597,6 +2147,55 @@
       "trace": {
         "step": "v334-12",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": false
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": false
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -1727,6 +2326,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [],
         "messages": [],
         "p04": [],
@@ -1742,6 +2342,55 @@
       "trace": {
         "step": "v334-13",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": false
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": false
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -1872,6 +2521,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [],
         "messages": [],
         "p04": [],
@@ -1887,6 +2537,55 @@
       "trace": {
         "step": "v334-14",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": false
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": false
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -2017,6 +2716,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [],
         "messages": [],
         "p04": [],
@@ -2030,6 +2730,55 @@
       "trace": {
         "step": "v334-15",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": false
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": false
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -2160,6 +2909,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "decide"
         ],
@@ -2175,6 +2925,55 @@
       "trace": {
         "step": "v334-16",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": false
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": false
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -2305,6 +3104,19 @@
         }
       },
       "delta": {
+        "settings": [
+          {
+            "target": "study",
+            "set": {
+              "quiet": [
+                {
+                  "surface": "table",
+                  "activity": "compare"
+                }
+              ]
+            }
+          }
+        ],
         "p05": [],
         "messages": [],
         "p04": [],
@@ -2318,6 +3130,55 @@
       "trace": {
         "step": "v334-17",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": false
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": false
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -2448,6 +3309,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [],
         "messages": [],
         "p04": [],
@@ -2461,6 +3323,55 @@
       "trace": {
         "step": "v334-18",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": false
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": false
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -2591,6 +3502,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -2606,6 +3518,55 @@
       "trace": {
         "step": "v334-19",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": false
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": false
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -2736,6 +3697,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -2751,6 +3713,55 @@
       "trace": {
         "step": "v334-20",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": false
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": false
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -2881,6 +3892,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -2896,6 +3908,55 @@
       "trace": {
         "step": "v334-21",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": false
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": false
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -3026,6 +4087,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [
           "view"
         ],
@@ -3041,6 +4103,55 @@
       "trace": {
         "step": "v334-22",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": false
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": false
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -3171,6 +4282,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [],
         "messages": [],
         "p04": [],
@@ -3184,6 +4296,55 @@
       "trace": {
         "step": "v334-23",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": false
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": false
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -3314,6 +4475,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [],
         "messages": [],
         "p04": [],
@@ -3327,6 +4489,55 @@
       "trace": {
         "step": "v334-24",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": false
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": false
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -3462,6 +4673,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [],
         "messages": [],
         "p04": [],
@@ -3475,6 +4687,55 @@
       "trace": {
         "step": "v334-25",
         "at": "$utc",
+        "context": {
+          "ctx_seq": "$monotone",
+          "compare": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "all",
+                "row_key": "x",
+                "col_key": "N"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "coefficient"
+              },
+              {
+                "table_id": "text",
+                "row_key": "x",
+                "col_key": "N"
+              }
+            ]
+          },
+          "visibility": {
+            "compare_id": "pair",
+            "targets": [
+              {
+                "id": "all/coefficient",
+                "visible": true
+              },
+              {
+                "id": "all/N",
+                "visible": false
+              },
+              {
+                "id": "text/coefficient",
+                "visible": true
+              },
+              {
+                "id": "text/N",
+                "visible": false
+              }
+            ]
+          }
+        },
         "study": {
           "id": "jia",
           "synthetic": true
@@ -3605,6 +4866,7 @@
         }
       },
       "delta": {
+        "settings": [],
         "p05": [],
         "messages": [],
         "p04": [],
