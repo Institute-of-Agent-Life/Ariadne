@@ -52,6 +52,34 @@ python3 -I examples/p09-layout/acceptance/check.py
 
 `verify_outputs` 從登記的評論按單位與同文規則重建成員、單位、樣本和雙表，逐列核對 membership.csv、units.csv、sample.csv、tables.csv 及參考樣本。另以有理數計算迴歸統計量，分別核對 estimate.txt 和封存參考表的 N、係數和標準誤，容差取自清單。選區每筆須為 ok，沿 record、membership、unit、coefficient 追至 x。甲 B 的 jia2 在各層保留排除標示。
 
+### 運行欄位與重現判定
+
+下表依本版 `internal/baseline` 的 Record、verify、recompute 及 provenance 整理，只說明三份合成運行。「前置」表示核心在計算 reproduced 前已要求封存與回執一致。「影響」表示欄位參與四項結果的計算。「補查」列出本樣例的額外約束。即使比較輸出逐位元組相同，也必須有 `gaps=[]`。輸入行數無法核對時，核心可以同時給出非空 gaps 和 reproduced=true。
+
+| run.json 路徑 | 核心對 reproduced 的覆蓋 | 本樣例的核對 |
+| --- | --- | --- |
+| schema、run_id、manifest_sha256 | 前置，核對格式、目錄、清單摘要與回執 | 對照綁定及登記的清單原件 |
+| inventory[].path、sha256 | 前置，核對重複、清冊與檔案全集及內容摘要 | 補查清單、輸入、必要產物、日誌及參考檔均已列入 |
+| derivation、refusal 及其子欄位 | 派生運行走另一流程，拒絕運行不會重現成功 | 兩者均須存在且為 null |
+| status | 前置並影響 runs | 必須 succeeded |
+| started_at、ended_at | ended_at 參與回執，先後次序不參與四項結果 | UTC，起點不晚於終點 |
+| root、host.os、host.arch、host.ariadne | 不影響 | 核對非空描述，不回讀源目錄或以核對機的主機資訊代替 |
+| environment.PATH、LANG、LC_ALL、R_LIBS、R_LIBS_USER、PYTHONPATH | 不影響，環境比對使用探測輸出 | 六個字串，沒有獨立的執行時環境副本 |
+| files[].path、sha256、size | 前兩者影響 provenance.files，size 未涵蓋 | 清單、清冊、實際位元組數和摘要一致 |
+| files[].role、rows、rows_reason | input 行數缺失只列入 gaps，來源比對依清單角色 | role 等於清單。已登記 CSV 的 rows 為去標題資料列數且無 rows_reason。script、support 為 null 並附「輸入行數未登記」 |
+| files[].git、head | 不影響 | 按核心列舉值。not_in_repo 無 head，倉庫內各檔的 head 格式有效且相同 |
+| reference_files[].path、sha256、size | 數值與樣本檢查使用封存實檔，未逐欄比對此陣列 | 每項快照須與指定檔、清冊及實際大小一致 |
+| env_probes[].name、stdout、exit_code、timed_out、error | 影響 provenance.env，探測成功且 stdout 內容符合登記 | 名稱與 stdout 路徑逐項相符，退出 0、無錯誤且未逾時 |
+| env_probes[].argv、program、stderr、duration_ms | 不直接影響 | 命令及程式對應清單，探測日誌為 logs/probe.名稱.stdout 與 logs/probe.名稱.stderr，時長為非負整數 |
+| steps[].name、role、workdir、stages[].argv | 影響 provenance.commands | 逐項對應清單 |
+| steps[].previous、timed_out、duration_ms、error | 未逐欄核對 | 本例無前序，未逾時、無錯誤，耗時為非負整數且不小於任何階段 |
+| steps[].stages[].program、exit_code、stderr、duration_ms、error | 不直接影響 | 程式對應 argv[0]，退出 0、無錯誤。stderr 為 logs/step.步驟名.階段序號.stderr，序號從 0 開始。無階段 stdout，步驟 stdout 依清單查產物 |
+| 探測與階段的 pid、pgid、started_at | 監管執行的可選欄位，本例未產生 | 若存在，程序號為正整數，時間為 UTC。無獨立程序日誌可重建實值 |
+| outputs[].path、sha256、error | 影響 runs 是否收集產物，摘要非空不保證逐項一致 | 頂層及 steps[].outputs 均逐項比對，產物大小與摘要對照清冊及檔案 |
+| outputs[].size、step，以及 steps[].outputs[].path、size、sha256、step、error | 未逐欄核對 | 兩處 step 都等於所屬步驟，無錯誤，兩份快照相同 |
+| steps[].before、after，evidence_changed、originals_unchanged、undeclared_files | 非空影響 provenance.work_integrity 或 originals | 均須空陣列，沒有合法的異動子項 |
+| steps[].undeclared_files、errors | 未獨立涵蓋 | 步驟未宣告檔案為空，運行 errors 省略或為空 |
+
 ### 合成回放約定
 
 起訖檔的 `synthetic/case/at/p04_seq/studies/requests` 分別記錄合成標識、劇本、排空後的 UTC 邊界時間、工作日誌末序號、各研究邊界及相對請求檔名到原始位元組 SHA-256 的映射。研究鍵形如 `jia@synthetic`，內容為 `p05_seq/layout_seq/breakpoint:{id,version}/epoch/versions`，versions 以 env 為鍵。以 start.json 的各序號切分歷史與新增。建立討論寫 v1，之後保存草稿或游標另寫 v2、v3 等。起點使用指定版本，既有事件和版本數量不固定。V330 甲從無已存布局開始。所有 seq 從 1 連續，JSONL 每行以 LF 結束。時間採 UTC 的 ISO 日期、T、時分秒、可選 1–9 位小數及 Z。整數欄位拒絕布林值和浮點數。
@@ -70,6 +98,19 @@ python3 -I examples/p09-layout/acceptance/check.py
 - 每步 `trace.context` 包含 ctx_seq、compare、visibility。端到端測試須直接抄錄應用 `subscribeContext` 的快照與後續事件，禁止由劇本 compare、表格切換或截圖推定。每研究 ctx_seq 不遞減。無對照時後兩欄均為 null。V334 的 compare_id 為 pair，compare.targets 包含 all、text 各自的 x 列與 coefficient、N 欄。visibility.targets 使用如 `{"id":"all/N","visible":false}` 的格式。
 - V334 兩表使用相同的合成量測尺寸。含標題的矩形從側欄預設左緣減去 clip_width 處開始，y 和高度沿用 geometry.target。係數寬 200，樣本量連同行標題寬 420 DIP。初始可用寬度為 420。核對器拿主窗邊界和實測面板矩形重算遮擋。difficulty 時至少一項不可見。原文和表格情境取最近一次 view、discuss_draft、discuss_send、discuss_read、leave 或 open_study，配合當步焦點與對照組判定。決策不更新閱讀位置。
 
+### 歷史事件與回饋
+
+- `jobs_probe.go <工作區> history` 在標準 38 行之後以同一 Store 產生 21 行未綁定工作，涵蓋 model_turn 的 unverified、resolved，tool_call 子工作，Yuki 的 unverified、abandoned 與後續 continues。僅呼叫本機 Store，沒有呼叫外部執行者。正常探針仍產生 38 行。
+- 核心寫入完整 Job 的事件有 registered、reserved、intent、started、exited、settled、waiting、blocked、reused、stop_requested、paused、resumed、unverified、resolved、abandoned。另接受 usage_conflict 形狀的 Job。所有快照都按登記核對身份、上下文、父子關係與延續關係。未知的 Job 事件報出類型和工作號。已綁定回合另依劇本核對進度。未綁定工作可只留下部分生命週期。
+- 非空 parent 指向同任務較早的登記。tool_call 必須有 model_turn 父工作，run、preview 有父工作時須為 tool_call。continues 指向較早且 origin_step 相同的登記，可跨任務。
+- 歷史每版獨立核對正縮放、地圖和焦點範圍。保存活動須與該版視野、游標相符，cursor 保留正文。篩選以當版活動為準，若斷點也保存 filters，兩者必須一致。舊版可有不同視野，僅最後狀態對照劇本。每次重讀均核對所屬任務、位置、已保存版本及發言是否已存在。P05 發言按活動順序判定，助手回覆以當時已完成的同任務 model_turn 核對，scroll 也核對其發言與非負 offset。
+- 歷史和新增 decide、run_request 先核對 researcher、有效 ref、完整 place 及版本。歷史非預置 shown 依顯示前最後的閱讀狀態活動判定。read_source 取評論 view，compare_tables 取已登記表格的 view，browse 取其他 view，write_draft 取 discuss_draft，discuss 取 discuss_send 或 discuss_read。leave、open_study 中斷證據。決策只更新輪次。歷史沒有調整及可見性證據，difficulty 唯一例外是 V334 的預置。新增步驟仍使用當步畫面和焦點。
+- 每個研究內，情境、節點、決策序號相同的觸發只消耗一次，歷史先消耗。按情境與終態統計回饋，同一建議只計一次。歷史無終態的顯示不計接受。
+
+### 普查識別與允許清單
+
+`test_census.py` 的 `ALLOWED` 按來源、紀錄種類、角色與欄位路徑逐項定義理由。V332、V334、history 各自枚舉，另以 run 枚舉甲 B 真實封存。例子包括 `history.activity.discuss_read.earlier1.pos.discussion.message_id`、`history.job.unverified.unbound.data.context_id`、`V334.feedback.shown.preset.reason`、`run.files.input.rows` 和 `run.steps.[].outputs.[].step`。列表索引以 [] 合併，同名欄位只在同一來源和角色內取一值。各類痕跡另刪除與重複一筆。普查依原始副本逐次更新引用摘要及連續序號，改運行紀錄時重建回執並實際重比。未修改的清冊實檔沿用原摘要，清冊本身是改動目標時保留該改動。每個來源復原後重驗，新增存活或既有允許項失效均報錯。從 Git 工作區匯出時可能沒有可選 head，實際總數以測試輸出為準。
+
 ### 待整合者確認
 
 - 模型回覆正文的保存位置尚未定稿。定稿後補一條斷言，按發言識別與助手 job_id 定位回覆，核對正文與指定模型回合的 response.text 逐碼位相同。目前只核對發言與工作身份及相應階段。
@@ -86,12 +127,12 @@ python3 -I examples/p09-layout/acceptance/check.py
 | ① | V331–V333、order-swapped | strings.json、scenarios.json | strings、validate_case、infer 核對引用、組合、UTF-16 位置 | test_strings_and_order |
 | ① | 離線助手、劇本完整性 | model/*.json、scenarios.json | models、validate_case 核對兩輪、觸發片段及動作序 | test_self_test_and_recovery |
 | ① | 生成與獨立預期 | generate.py、expected/*.json | self_test 另算逐步結果和反例，重跑生成比較全檔摘要 | test_self_test_and_recovery、generate.py |
-| ① | 運行、比較、清冊與參考檔 | runs/*、bindings.json | archives 核對 schema、四項 pass、產物與逐檔摘要 | test_archive_inventory_and_references、test_archive_recomparison_and_receipts、test_percentage_selection_paths |
-| ① | 同一發言的三位助手 | jobs_probe.go、events.jsonl | jobs_check 核對真實登記、步驟鍵、階段綁定和收據 | test_store_journal_and_binding、test_history_job_registration_and_context |
+| ① | 運行、比較、清冊與參考檔 | runs/*、bindings.json | archives 核對 schema、四項 pass、產物與逐檔摘要 | test_archive_inventory_and_references、test_archive_recomparison_and_receipts、test_recomputed_run_metadata、test_percentage_selection_paths |
+| ① | 同一發言的三位助手 | jobs_probe.go、events.jsonl | jobs_check 核對真實登記、步驟鍵、階段綁定和收據 | test_store_journal_and_binding、test_history_job_registration_and_context、test_job_recovery_and_ancestry |
 | ①② | 選區原件及討論引用 | selections/*、discussions/*、activity.jsonl | selection_check、place 核對真實選區、材料、模擬討論與位置 | test_selection_archive_and_context、test_all_selection_paths |
-| ② | 起點歷史、完整位置與版本 | start.json、activity.jsonl、breakpoints/* | prefix、checkpoint 比對原文、選區、游標、重送與版本 | test_history_and_breakpoints、test_saved_version_activity |
+| ② | 起點歷史、完整位置與版本 | start.json、activity.jsonl、breakpoints/* | prefix、checkpoint 比對原文、選區、游標、重送與版本 | test_history_and_breakpoints、test_saved_version_activity、test_version_viewports_and_earlier_reads |
 | ② | 發送與工作登記 | activity.jsonl、events.jsonl | jobs_check 由發言綁定核對時序與各自階段 | test_send_causality_and_interleaving |
-| ② | 決策、輪次與唯一終態 | activity.jsonl、feedback.jsonl、布局事件 | Logs、consume_layout 核對決策及回應順序、情境變化與間隔 | test_feedback_authority_and_ignore、test_historical_feedback |
+| ② | 決策、輪次與唯一終態 | activity.jsonl、feedback.jsonl、布局事件 | Logs、consume_layout 核對決策及回應順序、情境變化與間隔 | test_feedback_authority_and_ignore、test_historical_feedback、test_decision_authority_and_rounds、test_history_activity_scenarios |
 | ② | 設定層與免打擾 | layouts/*/settings/*、expected/*.json | Settings、verify_advice 核對增量、有效設定和自動預覽 | test_settings_evidence |
 | ② | context.ctx_seq/compare/visibility、原文與對照 | trace.jsonl、activity.jsonl | reading_state、context_check 核對最近活動、焦點、對照組、可見矩形 | test_reading_state_and_focus_only_mutant、test_quiet_variants_and_context |
 | ② | 每步正例、反例、復原 | trace.jsonl、expected/*.json | trace_check 核對步數、次序、型別和精確欄集 | test_each_step_and_recovery |
@@ -107,7 +148,7 @@ python3 -I examples/p09-layout/acceptance/check.py
 | ② | 任務、發言、工作綁定與新增量 | bindings.json、events.jsonl、activity.jsonl | jobs_check、consume_activity 比對任務、助手、階段與輸入 | test_extra_job_or_send、test_authoritative_events_and_recovery |
 | ② | 所有建立和後續請求 | discussions/*、起訖檔 | request_hashes、request 比對全集與摘要 | test_orphan_request_only、test_request_content_and_start_digest |
 | ② | 預覽、忽略、命名方案和已用版本 | layouts/* | applied、finish 比對已存幾何與實際檔案全集 | test_saved_layout_without_event、test_materials_breakpoint_and_layout |
-| ② | V332、V334 欄位普查 | test_census.py、兩套暫存證據 | 各類記錄逐路徑改值、刪除及重複，同步引用摘要和序號，存活集合須與 ALLOWED 逐項相同，復原後重驗 | test_trace_census |
+| ①② | V332、V334、history、run 欄位普查 | test_census.py、三套暫存痕跡及真實封存副本 | 各類記錄逐路徑改值、刪除及重複，同步引用摘要和序號，存活集合須與 ALLOWED 逐項相同，復原後重驗 | test_trace_census |
 | ③ | 55 項範圍與證據 | acceptance/{scope,p09}.json | acceptance/check.py 核對固定鍵、scope、終態門檻及倉庫測試名 | test_acceptance_scope_final_and_evidence |
 
 `scope.json.rules` 固定每個 rule 的 scope。`p09.json` 含 final 和 items，逐項有 rule、scope、synthetic、evidence、real、reason。53 筆 in_round 先用 pending，real-display-hotplug 為 real_pending，q-followups 為 deferred、synthetic=n/a。evidence 初始為空陣列，pass 至少要有可找到的測試名，之後可列運行號與正整數事件序號。real 取 pending 或 n/a。final=true 時所有 in_round 必須 pass。

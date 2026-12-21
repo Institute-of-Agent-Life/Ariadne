@@ -60,4 +60,42 @@ func main() {
 			must(store.Settle(id, "tokens", in.Turns[i].Tokens))
 		}
 	}
+	if len(os.Args) == 3 && os.Args[2] == "history" {
+		history(&store, inputs[0])
+	}
+}
+
+// Exercise recovery through Store without calling any executor.
+func history(store *jobs.Store, in input) {
+	begin := func(b jobs.Binding) string {
+		b.TaskID, b.StepKey, b.Executor = in.Task.ID, b.RequestID, "offline"
+		if b.OriginStep == "" {
+			b.OriginStep = b.StepKey
+		}
+		var job *jobs.Job
+		must(store.Locked(func() error {
+			var err error
+			job, _, err = store.Begin(b, in.Task, "", 0, nil)
+			return err
+		}))
+		return job.ID
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte("synthetic")))
+	parent := begin(jobs.Binding{RequestID: "past-turn", Kind: "model_turn",
+		ContextID: "past-context", ContextSHA256: digest})
+	must(store.Accept(parent, "offline-turn"))
+	must(store.Lost(parent))
+	must(store.Resolve(parent, jobs.Resolution{Outcome: "succeeded", ExitEvidence: "synthetic"}))
+	child := begin(jobs.Binding{RequestID: "past-tool", Kind: "tool_call", Parent: parent,
+		Tool: "suggest", ArgumentsSHA256: digest, CallID: "past-call"})
+	must(store.Accept(child, "offline-tool"))
+	must(store.FinishExternal(child, jobs.Receipt{Outcome: "succeeded"}))
+	prior := begin(jobs.Binding{RequestID: "past-lost", Kind: "yuki",
+		Yuki: &jobs.YukiBinding{Origin: "synthetic", Operation: "offline", PayloadHash: digest}})
+	must(store.Lost(prior))
+	must(store.Resolve(prior, jobs.Resolution{Outcome: "abandoned", NotFound: true}))
+	id := begin(jobs.Binding{RequestID: "past-retry", OriginStep: "past-lost", Continues: prior,
+		Kind: "model_turn", ContextID: "retry-context", ContextSHA256: digest})
+	must(store.Accept(id, "offline-retry"))
+	must(store.FinishExternal(id, jobs.Receipt{Outcome: "succeeded"}))
 }

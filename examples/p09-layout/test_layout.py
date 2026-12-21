@@ -215,8 +215,8 @@ def selection_ref(root, run):
     return dict(id=path.parent.name, sha256=sha(path.read_bytes()))
 
 
-def probe_jobs(base, ids):
-    work = base / "probe"
+def probe_jobs(base, ids, history=False):
+    work = base / ("probe-history" if history else "probe")
     work.mkdir()
     tasks = []
     for key in ("jia/b", "yi/a"):
@@ -229,7 +229,8 @@ def probe_jobs(base, ids):
             response = read(ROOT / "model" / (actor+".json"))["turns"][0]["response"]
             turns.append(dict(actor=actor, provider=response["request_id"], tokens=sum(response["usage"].values())))
         tasks.append(dict(task=task, message="question-"+sid, turns=turns))
-    subprocess.run([base / "jobs_probe", work], input=canonical(tasks), check=True, timeout=30)
+    command = [base / "jobs_probe", work] + (["history"] if history else [])
+    subprocess.run(command, input=canonical(tasks), check=True, timeout=30)
     return work / "events.jsonl"
 
 
@@ -300,12 +301,12 @@ def history_feedback(root, change):
         feedback.pop(1)
     elif change == "reason":
         response.update(type="reason", text="synthetic")
-    elif change in ("after_decision", "ignored", "extra"):
+    elif change == "ignored":
+        response["response"] = "ignored"
+    elif change in ("after_decision", "extra"):
         more = [dict(r, suggestion_id="other") for r in feedback[:2]]
         if change == "after_decision":
             more[0]["scenario"] = "compare_tables/after_decision"
-        if change == "ignored":
-            more[1]["response"] = "ignored"
         feedback[2:2] = more
     elif change == "scenario":
         shown["scenario"] = "write_draft/difficulty"
@@ -323,6 +324,154 @@ def history_feedback(root, change):
         feedback[2]["round_id"]["decision_seq"] = 2
     lines(file, feedback)
 
+
+
+def past_readings(root, change=None):
+    path = root/"sessions/jia@synthetic/activity.jsonl"
+    data = rows(path)
+    last = next(r for r in data if r["type"] == "discuss_read")
+    earlier = deepcopy(last)
+    earlier["request_id"] = "read-earlier"
+    pos = earlier["pos"]
+    discussion = pos["discussion"]
+    if change == "run":
+        pos["place"]["run"] = read(root/"bindings.json")["ids"]["$run:yi/a"]
+    elif change == "place":
+        del pos["place"]
+    elif change == "task_id":
+        discussion["task_id"] = "task-yi"
+    elif change in ("message_id", "future", "unknown"):
+        discussion["message_id"] = {"message_id":"question-yi", "unknown":"absent",
+                                    "future":rows(root/"events.jsonl")[1]["job_id"]}[change]
+    elif change == "scroll":
+        discussion["scroll"]["message_id"] = "question-yi"
+    elif change == "offset":
+        discussion["scroll"]["offset"] = -1
+    elif change == "version":
+        pos["version"] += 1
+    index = data.index(last)
+    data[index:index] = [earlier, dict(deepcopy(last), request_id="read-again")]
+    renumber(root, path, data, "p05_seq", 2)
+
+
+def zoom_history(root, change=None):
+    path = root/"sessions/jia@synthetic/activity.jsonl"
+    data = rows(path)
+    event = next(e for e in data if e["type"] == "discuss_draft")
+    pos = event["pos"]
+    file = path.parent/"breakpoints/bp-jia/v2.json"
+    version = read(file)
+    if change != "draft":
+        event["type"] = "cursor"
+        version["editor"]["fields"]["draft"] = ""
+        version["editor"]["focus"].update(start=0, end=0)
+        pos["discussion"].update(start=0, end=0)
+    zoom = 0 if change == "zero" else 2
+    pos["viewport"]["zoom"] = zoom
+    version["viewport"]["zoom"] = 3 if change == "mismatch" else zoom
+    if change == "filters":
+        pos["filters"] = {"unit": "a"}
+    version["sha256"] = sha(canonical({k:v for k,v in version.items() if k not in ("request_id", "sha256")}))
+    write(file, version)
+    lines(path, data)
+
+
+def past_decision(root, kind="decide", change=None):
+    path = root/"sessions/jia@synthetic/activity.jsonl"
+    data = rows(path)
+    ids = read(root/"bindings.json")["ids"]
+    clock = rows(root/"events.jsonl")
+    stamp = datetime.strptime(clock[0]["at"][:19], "%Y-%m-%dT%H:%M:%S")
+    early = (stamp-timedelta(seconds=2)).isoformat()+"Z"
+    later = (stamp-timedelta(seconds=1)).isoformat()+"Z"
+    place = deepcopy(next(r["pos"]["place"] for r in data if r["type"] == "discuss_send"))
+    place["object"] = dict(kind="record", id="jia1", version="v1")
+    place["context"]["object"] = dict(kind="record", id="jia1")
+    material = read(root/"discussions/task-jia/materials/v1.json")[0]
+    piece = {k:material[k] for k in ("run", "start", "end")}
+    piece["record"] = material["id"]
+    pos = dict(place=deepcopy(place), viewport=dict(map="flow", x=0, y=0, zoom=1), filters={},
+               breakpoint=None, version=None, discussion=None, depth=0, table=None, selection=dict(pieces=[piece]))
+    view = dict(type="view", actor="researcher", at=early, request_id="prior-view", pos=pos)
+    event = dict(type=kind, actor="researcher", at=early, request_id="prior-decision", place=place,
+                 ref="auth-0001" if kind == "run_request" else "decision-2")
+    node = dict(branch="b", object=deepcopy(place["context"]["object"]))
+    if change in ("study", "view-study"):
+        (pos["place"] if change.startswith("view") else place)["context"]["study"] = "yi"
+    if change in ("run", "view-run"):
+        (pos["place"] if change.startswith("view") else place)["run"] = ids["$run:yi/a"]
+    if change == "absent":
+        pos["place"]["object"]["id"] = pos["place"]["context"]["object"]["id"] = "absent"
+    if change in ("empty", "slash", "boolean"):
+        event["ref"] = {"empty":"", "slash":"bad/ref", "boolean":True}[change]
+    if change == "no-view":
+        view = dict(type="open_study", actor="researcher", request_id="prior-open", at=early)
+    data.insert(0, view)
+    index = 1
+    if change == "typed":
+        index = next(i for i,r in enumerate(data) if r["type"] == "discuss_read")
+        event["at"], later = clock[0]["at"], clock[1]["at"]
+        for row in data[index:index+2]:
+            row["at"] = clock[2]["at"]
+    data.insert(index, event)
+    renumber(root, path, data, "p05_seq", 2)
+    shown = dict(type="shown", suggestion_id="earlier", at=later, reason="synthetic",
+                 scenario="read_source/"+("difficulty" if change == "difficulty" else "after_decision"),
+                 layout_id=canonical(dict(container="bottom", display=0)).decode(),
+                 round_id=dict(study=dict(id="jia", synthetic=True), node=node, decision_seq=index+1))
+    accepted = dict(type="response", suggestion_id="earlier", at=later, response="accepted")
+    feedback = [shown, accepted]
+    if change in ("duplicate", "other-node"):
+        second = deepcopy(shown)
+        if change == "other-node":
+            second["round_id"]["node"]["object"]["id"] = "jia2"
+            other = deepcopy(view)
+            other["request_id"] = "other-view"
+            q = other["pos"]
+            q["place"]["object"]["id"] = q["place"]["context"]["object"]["id"] = "jia2"
+            selected = q["selection"]["pieces"][0]
+            selected.update(record="jia2", end=read(root/"discussions/task-jia/materials/v1.json")[1]["end"])
+            other["at"] = later
+            data.insert(2, other)
+            renumber(root, path, data, "p05_seq", 1)
+            second["at"] = clock[0]["at"]
+        feedback.extend([dict(second, suggestion_id="another"),
+                         dict(accepted, suggestion_id="another", at=second["at"])])
+    lines(root/"layouts/jia@synthetic/feedback.jsonl", feedback)
+
+
+def change_run(record, field):
+    source, script, _ = record["files"]
+    step = record["steps"][0]
+    stage = step["stages"][0]
+    if field == "rows":
+        source["rows"] = 999
+    elif field == "null":
+        source.update(rows=None, rows_reason="missing")
+    elif field == "rows_reason":
+        del script["rows_reason"]
+    elif field == "role":
+        del source["role"]
+    elif field == "duration_ms":
+        del step[field]
+    elif field == "short":
+        step["duration_ms"] = 0
+        stage["duration_ms"] = 1
+    elif field == "step":
+        for output in (record["outputs"], step["outputs"]):
+            output[0]["step"] = "other"
+    elif field == "stderr":
+        stage["stderr"] = "manifest.json"
+    elif field == "alias":
+        stage["stderr"] = record["env_probes"][0]["stderr"]
+    elif field == "stdout":
+        stage["stdout"] = "manifest.json"
+    elif field == "errors":
+        record["errors"] = ["failure"]
+    elif field == "error":
+        stage["error"] = "failure"
+    else:
+        raise AssertionError(field)
 
 
 def reseal(folder, record, comparison):
@@ -435,13 +584,164 @@ class Evidence(Timed):
         subprocess.run(["go", "build", "-o", cls.base / "jobs_probe", "./examples/p09-layout/jobs_probe.go"],
                        cwd=ROOT.parents[1], env=env, check=True, timeout=120)
         cls.real_jobs = probe_jobs(cls.base, cls.bindings)
+        cls.past_jobs = probe_jobs(cls.base, cls.bindings, history=True)
         cls.doc = read(ROOT / "scenarios.json")
         cls.cases = {case["id"]: case for case in cls.doc["cases"]}
 
+    def test_job_recovery_and_ancestry(self):
+        root = self.fixture("V332", extended=True)
+        path = root/"events.jsonl"
+        original = rows(path)
+        self.assertEqual([r["type"] for r in original[38:] if r["type"] in ("unverified", "resolved", "abandoned")],
+                         ["unverified", "resolved", "unverified", "abandoned"])
+        self.check(root)
+        by_request = {r["data"]["request_id"]:r["job_id"] for r in original if r["type"] == "registered"}
+        # A continuation may cross tasks if its origin matches.
+        cross = deepcopy(original)
+        other = next(r["data"] for r in original if r["job_id"] == by_request["question-yi-one"])
+        for row in cross[38:]:
+            if row["data"]["request_id"] == "past-retry":
+                row["data"].update(continues=other["job_id"], origin_step=other["origin_step"])
+        lines(path, cross)
+        self.check(root)
+        lines(path, original)
+        for change in ("context_id", "context_sha256", "parent-yi", "parent-later", "parent-missing",
+                       "tool-parent", "continues", "unknown", "resolved", "abandoned"):
+            with self.subTest(change=change):
+                data = deepcopy(original)
+                target = "past-tool" if change.startswith("parent") else "past-retry"
+                for row in data[38:]:
+                    d = row["data"]
+                    if change.startswith("context") and row["type"] == "unverified" and d["kind"] == "model_turn":
+                        d[change] = "question-yi" if change == "context_id" else "g"*64
+                    elif change in ("resolved", "abandoned") and row["type"] == change:
+                        d["request_id"] = "wrong"
+                    elif change == "unknown" and row["type"] == "unverified":
+                        row["type"] = "unknown_snapshot"
+                    elif d["request_id"] == target:
+                        if change.startswith("parent"):
+                            d["parent"] = {"parent-yi":by_request["question-yi-one"],
+                                           "parent-later":by_request["past-retry"],
+                                           "parent-missing":"job-absent"}[change]
+                        if change == "tool-parent":
+                            d.update(kind="tool_call", parent=by_request["past-tool"], tool="suggest",
+                                     call_id="second-call", arguments_sha256="0"*64)
+                        if change == "continues":
+                            d["continues"] = by_request["past-turn"]
+                lines(path, data)
+                field = "parent" if "parent" in change else ("request_id" if change in ("resolved", "abandoned") else change)
+                try:
+                    self.check(root, "job-", "unknown_snapshot" if change == "unknown" else field)
+                finally:
+                    lines(path, original)
+                self.check(root)
+
+    def test_version_viewports_and_earlier_reads(self):
+        for change in (None, "draft", "filters", "mismatch", "zero"):
+            with self.subTest(viewport=change):
+                root = self.fixture("V332", history=True)
+                zoom_history(root, change)
+                self.check(root, *(("zoom",) if change in ("zero", "mismatch") else ()))
+        for change in (None, "message_id", "task_id", "run", "place", "unknown", "future", "scroll", "offset", "version"):
+            with self.subTest(earlier=change):
+                root = self.fixture("V332")
+                past_readings(root, change)
+                field = "message_id" if change in ("unknown", "future") else change
+                self.check(root, *(("activity", field) if change else ()))
+        self.check(self.fixture("V332"))
+
+    def test_decision_authority_and_rounds(self):
+        for kind in ("decide", "run_request"):
+            for change, field in ((None, None), ("study", "study"), ("run", "run"), ("boolean", "ref"),
+                                  ("empty", "ref"), ("slash", "ref"), ("no-view", "read_source"),
+                                  ("typed", "read_source"), ("view-study", "study"), ("view-run", "run"),
+                                  ("absent", "object"), ("difficulty", "trigger"), ("duplicate", "round"),
+                                  ("other-node", None)):
+                with self.subTest(kind=kind, change=change):
+                    root = self.fixture("V332")
+                    past_decision(root, kind, change)
+                    self.check(root, *(("start", field) if field else ()))
+                    if not field:
+                        counts = CHECKER["trace_check"](root, replay=True)
+                        self.assertEqual(counts["jia"]["read_source/after_decision", "accepted"],
+                                         2 if change == "other-node" else 1)
+            self.check(self.fixture("V334"))
+
+    def test_history_activity_scenarios(self):
+        for task, kind in (("compare_tables", "view"), ("browse", "view"),
+                           ("write_draft", "discuss_draft"), ("discuss", "discuss_read")):
+            with self.subTest(task=task):
+                root = self.fixture("V332")
+                past_decision(root)
+                path = root/"sessions/jia@synthetic/activity.jsonl"
+                data = rows(path)
+                event = next(row for row in data[2:] if row["type"] == kind)
+                place = event["pos"]["place"]
+                times = rows(root/"events.jsonl")
+                if kind == "view":
+                    data[0]["pos"] = deepcopy(event["pos"])
+                    if task == "browse":
+                        data[0]["pos"]["table"] = None
+                else:
+                    # Put shown after the chosen activity but before the next.
+                    for item in data[2:data.index(event)+1]:
+                        item["at"] = times[0]["at"]
+                    for item in data[data.index(event)+1:read(root/"start.json")["studies"]["jia@synthetic"]["p05_seq"]]:
+                        item["at"] = times[2]["at"]
+                lines(path, data)
+                file = root/"layouts/jia@synthetic/feedback.jsonl"
+                shown, response = rows(file)
+                if kind != "view":
+                    shown["at"] = response["at"] = times[1]["at"]
+                shown["scenario"] = task+"/after_decision"
+                shown["round_id"]["node"] = dict(branch=place["branch"], object=place["context"]["object"])
+                lines(file, [shown, response])
+                self.check(root)
+                if task == "compare_tables":
+                    data[0]["pos"]["table"]["table_id"] = "missing"
+                    lines(path, data)
+                    self.check(root, "table_id")
+
+    def test_recomputed_run_metadata(self):
+        root = Path(tempfile.mkdtemp(dir=self.base))
+        shutil.copytree(self.base/"runs", root/"runs")
+        shutil.copyfile(self.base/"bindings.json", root/"bindings.json")
+        ledger = root/"runs/RECEIPTS.jsonl"
+        for branch in BRANCHES:
+            folder = root/"runs"/self.bindings["$run:"+branch]
+            for field in ("rows", "null", "rows_reason", "role", "duration_ms", "short", "step",
+                          "stderr", "alias", "stdout", "errors", "error"):
+                with self.subTest(branch=branch, field=field):
+                    record = read(folder/"run.json")
+                    change_run(record, field)
+                    reseal(folder, record, read(folder/"comparison.json"))
+                    try:
+                        reproduced = regenerate_comparison(self.base/"ariadne", folder)
+                        gaps = read(folder/"comparison.json")["gaps"]
+                        print(f"  {branch} {field} reproduced={reproduced} gaps={len(gaps)}", file=sys.stderr)
+                        if field == "null":
+                            self.assertTrue(gaps)
+                        error = {"null":"gaps", "short":"duration_ms", "alias":"stderr"}.get(field, field)
+                        errors = (error, "rows") if field == "null" else (error,)
+                        invoke(ROOT/"check.py", "--bindings", root, errors=errors)
+                    finally:
+                        for dest in (ledger, folder/"run.json", folder/"comparison.json"):
+                            shutil.copyfile(self.base/dest.relative_to(root), dest)
+            invoke(ROOT/"check.py", "--bindings", root)
+
     def test_trace_census(self):
+        history = self.fixture("V332", history=True, extended=True)
+        zoom_history(history)
+        past_readings(history)
+        past_decision(history)
+        archive = Path(tempfile.mkdtemp(dir=self.base))
+        shutil.copytree(self.base/"runs", archive/"runs")
+        shutil.copyfile(self.base/"bindings.json", archive/"bindings.json")
         runpy.run_path(str(ROOT/"test_census.py"))["census"](
-            [self.fixture("V332"), self.fixture("V334")],
-            lambda root: run_checker(["--trace", root], replay=True))
+            {"V332": self.fixture("V332"), "V334": self.fixture("V334"), "history":history},
+            lambda root: run_checker(["--trace", root], replay=True),
+            archive/"runs"/self.bindings["$run:jia/b"], self.base/"ariadne",
+            lambda root: run_checker(["--bindings", root]))
 
     def test_history_job_registration_and_context(self):
         for duplicate in (False, True):
@@ -579,13 +879,14 @@ class Evidence(Timed):
         write(path, dict(synthetic=True, ids=self.bindings))
         invoke(ROOT / "check.py", "--bindings", self.base)
 
-    def fixture(self, name, history=False):
+    def fixture(self, name, history=False, extended=False):
         tmp = tempfile.TemporaryDirectory(dir=self.base)
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         (root / "runs").symlink_to(self.replay_runs, target_is_directory=True)
         shutil.copytree(self.base / "workspace/selections", root / "selections")
-        assemble(root, self.doc, self.cases[name], self.bindings.copy(), self.real_jobs, history)
+        assemble(root, self.doc, self.cases[name], self.bindings.copy(),
+                 self.past_jobs if extended else self.real_jobs, history)
         return root
 
     def check(self, root, *errors):

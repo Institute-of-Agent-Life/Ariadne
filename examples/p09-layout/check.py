@@ -530,6 +530,55 @@ def verify_outputs(folder, manifest, decl, label):
     return reference_coefficient, {row[0]: row[2] for row in tables}
 
 
+def file_metadata(folder, manifest, record, label):
+    registered = {item["path"]:item for item in manifest["files"]}
+    heads = set()
+    for item in record["files"]:
+        name = item["path"]
+        spec = registered[name]
+        where = label+".files."+name
+        equal(item.get("role"), spec["role"], where+".role")
+        require("rows" in item, where+".rows")
+        if "rows" in spec:
+            with (folder/"evidence/files"/name).open(encoding="utf8", newline="") as src:
+                reader = csv.reader(src, strict=True)
+                require(next(reader, None), where+".rows header")
+                equal(item["rows"], sum(1 for row in reader if row), where+".rows")
+            require("rows_reason" not in item, where+".rows_reason")
+        else:
+            equal(item["rows"], None, where+".rows")
+            equal(item.get("rows_reason"), "輸入行數未登記", where+".rows_reason")
+        state = item.get("git")
+        require(state in ("tracked_clean", "tracked_modified", "untracked", "ignored", "not_in_repo"), where+".git")
+        head = item.get("head")
+        if state == "not_in_repo":
+            require(head is None, where+".head")
+        else:
+            require(isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", head), where+".head")
+        heads.add(head)
+        require(len(heads) == 1, where+".head inconsistent")
+
+
+def check_stage(stage, argv, prefix, inventory, where, step_ms=None):
+    equal(stage.get("argv"), argv, where+".argv")
+    equal(stage.get("program"), argv[0], where+".program")
+    equal(stage.get("exit_code"), 0, where+".exit_code")
+    equal(stage.get("error", ""), "", where+".error")
+    elapsed = stage.get("duration_ms")
+    require(type(elapsed) is int and elapsed >= 0, where+".duration_ms")
+    if step_ms is not None:
+        require(elapsed <= step_ms, where+".duration_ms exceeds step.duration_ms")
+        require("stdout" not in stage, where+".stdout")
+    for stream in (("stderr",) if step_ms is not None else ("stderr", "stdout")):
+        equal(stage.get(stream), prefix+"."+stream, where+"."+stream)
+        require(stage[stream] in inventory, where+".inventory."+stream)
+    for name in ("pid", "pgid"):
+        if name in stage:
+            require(type(stage[name]) is int and stage[name] > 0, where+"."+name)
+    if "started_at" in stage:
+        utc(stage["started_at"], where+".started_at")
+
+
 def archives(root, bindings, only=False):
     runs = root / "runs"
     if only:
@@ -559,7 +608,14 @@ def archives(root, bindings, only=False):
         require(record["run_id"] == rid and record["status"] == "succeeded", label+".run_id/status")
         require(comparison["reproduced"] is True and comparison["run_json_sha256"] == digest,
                 label+".reproduced/run_json_sha256")
-        require(utc(record["started_at"], label) <= utc(record["ended_at"], label), label+".ended_at")
+        gaps = comparison.get("gaps")
+        require(gaps == [], label+".comparison.gaps "+str(gaps))
+        equal(record.get("errors", []), [], label+".errors")
+        require(utc(record.get("started_at"), label+".started_at") <=
+                utc(record.get("ended_at"), label+".ended_at"), label+".ended_at")
+        same_fields(record["environment"], "PATH LANG LC_ALL R_LIBS R_LIBS_USER PYTHONPATH", label+".environment")
+        for var, value in record["environment"].items():
+            require(isinstance(value, str), label+".environment."+var)
         source = ROOT / "baseline" / (key.replace("/", "-") + ".manifest.json")
         equal((folder / "manifest.json").read_bytes(), source.read_bytes(), label+".manifest")
         require(record["manifest_sha256"] == comparison["manifest_sha256"] == sha(source.read_bytes()),
@@ -584,24 +640,33 @@ def archives(root, bindings, only=False):
             equal(len(record[field]), len(paths), label+"."+field)
         for item in manifest["files"]:
             equal(inventory["evidence/files/"+item["path"]], item["sha256"], label+".files")
+        file_metadata(folder, manifest, record, label)
         actual, = record["steps"]
         for key_field in ("name", "role", "workdir"):
             equal(actual.get(key_field), step[key_field], label+".steps."+key_field)
         equal(actual["timed_out"], False, label+".steps.timed_out")
         for field in ("before", "after", "undeclared_files"):
             equal(actual.get(field), [], label+".steps."+field)
-        for probe in record["env_probes"]:
-            equal(probe["timed_out"], False, label+".env_probes.timed_out")
-            require(probe["stdout"] in inventory, label+".env_probes.stdout")
+        step_ms = actual.get("duration_ms")
+        require(type(step_ms) is int and step_ms >= 0, label+".steps.duration_ms")
+        equal(actual.get("error", ""), "", label+".steps.error")
+        equal(actual.get("previous", ""), step.get("previous", ""), label+".steps.previous")
+        for owner, outputs in (("outputs", record["outputs"]), ("steps.outputs", actual["outputs"])):
+            for output in outputs:
+                where = label+"."+owner+"."+output["path"]
+                equal(output.get("step"), step["name"], where+".step")
+                equal(output.get("error", ""), "", where+".error")
         equal(actual["outputs"], record["outputs"], label+".steps.outputs")
-        equal([stage["argv"] for stage in actual["stages"]], step["pipeline"], label+".steps.argv")
-        equal([stage["argv"] for stage in record["env_probes"]], [p["argv"] for p in manifest["env_probes"]],
-              label+".env_probes")
-        for stage in actual["stages"] + record["env_probes"]:
-            equal(stage.get("program"), stage["argv"][0], label+".program")
-            equal(stage["exit_code"], 0, label+".exit_code")
-            require(type(stage["duration_ms"]) is int and stage["duration_ms"] >= 0, label+".duration_ms")
-            require(stage["stderr"] in inventory, label+".inventory.stderr")
+        equal(len(actual["stages"]), len(step["pipeline"]), label+".steps.stages")
+        for i, stage in enumerate(actual["stages"]):
+            check_stage(stage, step["pipeline"][i], f'logs/step.{step["name"]}.{i}', inventory,
+                        f"{label}.steps.stages[{i}]", step_ms)
+        equal(len(record["env_probes"]), len(manifest["env_probes"]), label+".env_probes")
+        for probe, spec in zip(record["env_probes"], manifest["env_probes"]):
+            where = label+".env_probes."+spec["name"]
+            equal(probe.get("name"), spec["name"], where+".name")
+            equal(probe.get("timed_out"), False, where+".timed_out")
+            check_stage(probe, spec["argv"], "logs/probe."+spec["name"], inventory, where)
         present = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
         require(present - {"run.json", "comparison.json", "acceptance.json"} == inventory.keys(),
                 label+".inventory files")
@@ -680,10 +745,12 @@ def material_list(archive, sid, rid, digest):
             for r in records[:2]]
 
 
+READING = {"view", "discuss_draft", "discuss_send", "discuss_read", "leave", "open_study"}
+
+
 def reading_state(activity, trace):
     """Only a relevant activity can start or interrupt reading."""
-    kinds = {"view", "discuss_draft", "discuss_send", "discuss_read", "leave", "open_study"}
-    last = next((r for r in reversed(activity) if r["type"] in kinds), None)
+    last = next((r for r in reversed(activity) if r["type"] in READING), None)
     if not last or last["type"] != "view":
         return None
     pos = last["pos"]
@@ -853,7 +920,7 @@ class Logs:
         self.task = ids["$task:"+self.key+"/1"]
         self.first = ids["$msg:"+self.key+"/1"]
         self.bp_requests, self.sends, self.decision_seq = {}, {}, 0
-        self.drafts, self.watermarks = {}, {}
+        self.drafts, self.watermarks, self.saved = {}, {}, {}
         self.archive = root / "runs" / ids["$run:"+self.key]
         self.materials = material_list(self.archive, sid, ids["$run:"+self.key], hashes[self.key])
         self.selection = self.request(self.first, text["base"], "start", create=True)["selection"]
@@ -869,36 +936,12 @@ class Logs:
         self.feedback = journal(root, f"layouts/{self.name}/feedback.jsonl", False) if (self.folder/"feedback.jsonl").exists() else []
         self.feedback_index = 0
         self.last_trigger = self.ctx_seq = 0
-        self.shown, self.responses = {}, {}
+        self.shown, self.responses, self.scenarios = {}, {}, {}
+        self.response_counts = Counter()
         self.edge = deepcopy(start)
-        preset = sid == "jia" and frames[0]["trace"]["step"] == "v334-01"
-        pending = []
-        for entry in self.feedback:
-            if utc(entry["at"], "start.feedback") >= cutoff:
-                break
-            self.feedback_index += 1
-            self.feedback_event(entry, "start")
-            if entry["type"] == "shown":
-                pending.append(entry)
-        prior = None
-        for entry in pending:
-            ident = entry["suggestion_id"]
-            trigger = entry["scenario"].split("/")[-1]
-            if preset and prior is None and entry["scenario"] == "compare_tables/difficulty":
-                equal(entry["round_id"]["node"], dict(branch="b", object=dict(kind="flow_node", id="f-clean")),
-                      "start.feedback.round_id.node")
-                prior = ident
-            elif trigger == "after_decision":
-                decision = self.activity[entry["round_id"]["decision_seq"]-1]
-                place = decision["place"]
-                equal(entry["round_id"]["node"], dict(branch=place["branch"], object=place["context"]["object"]),
-                      "start.feedback.after_decision.node")
-            else:
-                # No trace of visibility or resize attempts exists before start.
-                raise ValueError("start.feedback.scenario trigger evidence missing "+ident)
-        if preset:
-            require(prior and self.responses.get(prior) == "accepted", "start.feedback.at accepted history")
-
+        self.triggers = set()
+        self.cutoff = cutoff
+        self.has_preset = sid == "jia" and frames[0]["trace"]["step"] == "v334-01"
         self.presets = set()
         self.float_rect = geometry["float"]
         self.screen = "single"
@@ -911,6 +954,107 @@ class Logs:
         self.latest = {}
         self.last_advice = None
 
+    def historical_feedback(self, cutoff, preset):
+        prior = None
+        for entry in self.feedback:
+            at = utc(entry["at"], "start.feedback")
+            if at >= cutoff:
+                break
+            self.feedback_index += 1
+            self.feedback_event(entry, "start")
+            if entry["type"] != "shown":
+                continue
+            node = entry["round_id"]["node"]
+            scenario = entry["scenario"]
+            if preset and prior is None and scenario == "compare_tables/difficulty":
+                equal(node, dict(branch="b", object=dict(kind="flow_node", id="f-clean")),
+                      "start.feedback.round_id.node")
+                prior = entry["suggestion_id"]
+                continue
+            task, trigger = scenario.split("/")
+            require(trigger == "after_decision", "start.feedback.scenario trigger evidence missing")
+            evidence = next((e for e in reversed(self.activity[:self.edge["p05_seq"]])
+                             if e["type"] in READING and utc(e["at"], "start.feedback") < at), None)
+            where = "start.feedback."+scenario
+            require(evidence and "pos" in evidence, where+" missing activity")
+            pos = evidence["pos"]
+            if evidence["type"] == "view":
+                actual = ("read_source" if pos["place"]["object"]["kind"] == "record"
+                          else "compare_tables" if pos.get("table") else "browse")
+            else:
+                actual = "write_draft" if evidence["type"] == "discuss_draft" else "discuss"
+            equal(actual, task, where+".activity")
+            place = pos["place"]
+            equal(node, dict(branch=place["branch"], object=place["context"]["object"]), where+".node")
+        if preset:
+            require(prior and self.responses.get(prior) == "accepted", "start.feedback.at accepted history")
+
+    def validate_place(self, place, where):
+        require(isinstance(place, dict), where+".place")
+        branch = place.get("branch")
+        key = self.sid+"/"+str(branch)
+        require(key in self.hashes, where+".place.branch")
+        run = self.ids["$run:"+key]
+        folder = self.root/"runs"/run
+        obj = place["object"]
+        kind, ident = obj["kind"], obj["id"]
+        decl = read(folder/"evidence/files"/(key.replace("/", "-")+".lineage.json"))
+        with (folder/"evidence/files"/(self.sid+".csv")).open(encoding="utf8", newline="") as src:
+            records = {r["comment_id"]:r["text"] for r in csv.DictReader(src)}
+        objects = {"run":{run}, "record":records, "coefficient":{decl["coefficient"]["term"]},
+                   "flow_node":{n["id"] for n in decl["flow"]["nodes"]},
+                   "theory_node":{n["id"] for n in decl["theory"]["nodes"]},
+                   "theory_edge":{e["id"] for e in decl["theory"]["edges"]}}
+        require(kind in objects and ident in objects[kind], where+".place.object.id")
+        expected = self.place(dict(branch=branch, object=dict(kind=kind, id=ident, version="v1")))
+        if kind.startswith("theory_"):
+            expected["map"] = expected["context"]["map"] = "theory"
+        elif kind == "flow_node" and place.get("map") == "flow":
+            expected["map"] = expected["context"]["map"] = "flow"
+        equal(place, expected, where+".place")
+        return folder, records
+
+    def validate_view(self, pos, where):
+        folder, records = self.validate_place(pos.get("place"), where)
+        place = pos["place"]
+        self.viewport(pos["viewport"], place["map"], where+".viewport")
+        require(isinstance(pos["filters"], dict), where+".filters")
+        for field in ("breakpoint", "version", "discussion"):
+            equal(pos[field], None, where+"."+field)
+        depth = pos.get("depth", 0)
+        require(type(depth) is int and 0 <= depth <= 4, where+".depth")
+        selection = pos.get("selection")
+        if selection and "pieces" in selection:
+            require(selection["pieces"], where+".selection.pieces")
+            for piece in selection["pieces"]:
+                equal(piece["run"], place["run"], where+".selection.run")
+                rid = piece["record"]
+                require(rid in records, where+".selection.record")
+                if place["object"]["kind"] == "record":
+                    equal(rid, place["object"]["id"], where+".selection.record")
+                a, b = piece["start"], piece["end"]
+                require(type(a) is int and type(b) is int and 0 <= a < b <= len(records[rid]),
+                        where+".selection.start/end")
+        if pos.get("table") is not None:
+            table = pos["table"]
+            same_fields(table, "table_id row_key col_key scroll", where+".table")
+            require(len(table["scroll"]) == 2 and all(type(x) is int and x >= 0 for x in table["scroll"]),
+                    where+".table.scroll")
+            equal(place["object"]["kind"], "run", where+".table.object")
+            with (folder/"outputs/out/tables.csv").open(encoding="utf8", newline="") as src:
+                require(any(r["table_id"] == table["table_id"] and r["row_key"] == table["row_key"]
+                            and table["col_key"] in ("coefficient", "N") for r in csv.DictReader(src)),
+                        where+".table.table_id/row_key/col_key")
+
+    def decision(self, row, where, expected=None):
+        equal(row.get("actor"), "researcher", where+".actor")
+        safe(row.get("ref"), where+".ref")
+        if expected is None:
+            self.validate_place(row.get("place"), where)
+        else:
+            equal(row.get("place"), expected, where+".place")
+        self.decision_seq = row["seq"]
+
     def feedback_event(self, entry, where, focus_events=()):
         label = where+".feedback"
         kind = entry["type"]
@@ -920,11 +1064,15 @@ class Logs:
             require("response" not in entry, label+".shown.response")
             require(ident not in self.shown, label+".suggestion_id duplicate shown")
             self.shown[ident] = at
+            self.scenarios[ident] = entry["scenario"]
             round_id = entry["round_id"]
             equal(round_id["study"], study(self.sid), label+".round_id.study")
             latest = next((e for e in reversed(self.activity[:self.edge["p05_seq"]])
                            if e["type"] in ("decide", "run_request") and utc(e["at"], label) < at), None)
             equal(round_id["decision_seq"], latest["seq"] if latest else 0, label+".round_id.decision_seq")
+            key = (entry["scenario"], canonical(round_id["node"]), round_id["decision_seq"])
+            require(key not in self.triggers, label+".round_id trigger already consumed")
+            self.triggers.add(key)
             task, trigger = entry["scenario"].split("/")
             require(task in ("compare_tables", "read_source", "write_draft", "discuss", "browse"),
                     label+".scenario")
@@ -945,6 +1093,7 @@ class Logs:
                 changed = any(shown <= utc(e["at"], label) <= at for e in focus_events)
                 require(at-shown >= 60*10**9 or changed, label+".ignored.at")
             self.responses[ident] = response
+            self.response_counts[self.scenarios[ident], response] += 1
         else:
             require(kind == "reason" and ident in self.shown, label+".suggestion_id reason")
             require("response" not in entry and entry.get("text"), label+".reason.response")
@@ -1046,16 +1195,22 @@ class Logs:
         request = safe(row.pop("request_id"), label+".request_id")
         actual = sha(canonical(row))
         equal(actual, self.bp_requests.setdefault(request, actual), label+".request_id")
-        if draft is None:
+        intermediate = draft is None
+        if intermediate:
             draft = row["editor"]["fields"]["draft"]
             caret = row["editor"]["focus"]["start"]
         require(isinstance(draft, str) and type(caret) is int and 0 <= caret <= len(draft), label+".editor.focus")
+        end = row["editor"]["focus"]["end"] if intermediate else caret
+        direction = row["editor"]["focus"]["direction"] if intermediate else "none"
+        require(type(end) is int and caret <= end <= len(draft) and direction in ("none", "forward", "backward"),
+                label+".editor.focus")
         equal(row["editor"], dict(surface="discussion", target=self.task, fields=dict(draft=draft),
-                                  focus=dict(field="draft", start=caret, end=caret, direction="none")),
+                                  focus=dict(field="draft", start=caret, end=end, direction=direction)),
               label+".editor")
         equal(row["place"], self.place(), label+".place")
         equal(row["selection"], self.selection, label+".selection")
-        equal(row["viewport"], dict(map="flow", x=0, y=0, zoom=1), label+".viewport")
+        self.viewport(row["viewport"], "flow", label+".viewport")
+        self.saved[version] = row
         equal(row["anchors"], [], label+".anchors")
         equal(row["kind"], "discussion", label+".kind")
         require(type(row["events_seq"]) is int and 0 <= row["events_seq"] <= p04, label+".events_seq vs p04_seq")
@@ -1064,10 +1219,62 @@ class Logs:
         self.drafts[version] = draft
         return caret
 
+    @staticmethod
+    def viewport(view, map_name, where):
+        same_fields(view, "map x y zoom", where)
+        equal(view["map"], map_name, where+".map")
+        for name in ("x", "y", "zoom"):
+            require(type(view[name]) in (int, float) and math.isfinite(view[name]), where+"."+name)
+        require(view["zoom"] > 0, where+".zoom")
+
     def position(self, pos, mid, caret, where, version=None):
-        equal(pos, dict(place=self.place(), viewport=dict(map="flow", x=0, y=0, zoom=1),
-                        filters={}, breakpoint=self.bp, version=version or self.edge["breakpoint"]["version"],
+        version = version or self.edge["breakpoint"]["version"]
+        state = self.saved[version]
+        equal(pos, dict(place=self.place(), viewport=state["viewport"], filters=state.get("filters", {}),
+                        breakpoint=self.bp, version=version,
                         discussion=dict(task_id=self.task, message_id=mid, start=caret, end=caret)), where+".pos")
+
+    def discussion_position(self, row, history_jobs, latest, label):
+        pos = row["pos"]
+        version = pos["version"]
+        op = row["type"]
+        stamp = utc(row["at"], label)
+        equal(pos.get("place"), self.place(), label+".place")
+        self.viewport(pos["viewport"], "flow", label+".viewport")
+        require(isinstance(pos.get("filters"), dict), label+".filters")
+        state = self.saved[version]
+        if op in ("cursor", "discuss_draft") or (op == "discuss_send" and latest == 0):
+            # Filters normally live only in the event. If the snapshot also
+            # records them, both sources must describe the same save.
+            state.setdefault("filters", pos["filters"])
+        equal(pos["viewport"], state["viewport"], label+".viewport")
+        equal(pos["filters"], state.get("filters", {}), label+".filters")
+        discussion = pos["discussion"]
+        equal(discussion["task_id"], self.task, label+".task_id")
+        start, end = discussion["start"], discussion["end"]
+        require(type(start) is int and type(end) is int and 0 <= start <= end, label+".start/end")
+        if op in ("cursor", "discuss_draft"):
+            focus = state["editor"]["focus"]
+            equal([start, end], [focus["start"], focus["end"]], label+".focus")
+            equal(discussion["message_id"], None, label+".message_id")
+
+        def existing(mid, where):
+            safe(mid, where)
+            # P05 sends enter self.sends in journal order, including ties.
+            if mid in self.sends:
+                return
+            require(any(e["task_id"] == self.task and e["job_id"] == mid and
+                        e["type"] in ("exited", "resolved", "reused") and
+                        e["data"]["kind"] == "model_turn" and e["data"]["outcome"] == "succeeded" and
+                        utc(e["at"], where) < stamp for e in history_jobs), where+" unknown or future")
+
+        if op not in ("cursor", "discuss_draft", "discuss_send"):
+            existing(discussion["message_id"], label+".message_id")
+        if "scroll" in discussion:
+            scroll = discussion["scroll"]
+            existing(scroll["message_id"], label+".scroll.message_id")
+            require(type(scroll["offset"]) is int and scroll["offset"] >= 0, label+".scroll.offset")
+        return dict(pos, discussion={k:v for k,v in discussion.items() if k != "scroll"})
 
     def view(self, pos, canvas, where):
         table = deepcopy(canvas["table"])
@@ -1105,12 +1312,15 @@ class Logs:
                            "mark_set", "mark_change", "mark_cancel", "todo_create", "todo_done", "classes_set",
                            "discuss_send", "discuss_draft", "discuss_read"), label+".type")
             if op == "view":
+                if view:
+                    self.validate_view(view["pos"], where+".activity."+str(view["seq"]))
                 view = row
             if op in ("decide", "run_request"):
-                self.decision_seq = row["seq"]
+                self.decision(row, label+"."+op)
             pos = row.get("pos")
-            if op.startswith("discuss_"):
-                equal(pos["breakpoint"], self.bp, label+".breakpoint")
+            if op.startswith("discuss_") or (pos and pos.get("discussion") is not None):
+                require(isinstance(pos, dict) and isinstance(pos.get("discussion"), dict), label+".pos.discussion")
+                equal(pos.get("breakpoint"), self.bp, label+".breakpoint")
             if not pos or pos.get("breakpoint") != self.bp:
                 continue
             version = pos["version"]
@@ -1118,6 +1328,15 @@ class Logs:
             mark = self.watermarks[version]
             if mark:
                 require(utc(jobs[mark-1]["at"], label) <= utc(row["at"], label), label+".events_seq")
+            if op not in ("discuss_send", "discuss_draft", "cursor"):
+                require(1 <= version <= latest, label+"."+op+".unsaved version")
+            if op in ("cursor", "discuss_draft"):
+                require(latest and version == latest+1, label+"."+op+".version")
+                if op == "cursor":
+                    equal(self.drafts[version], self.drafts[latest], label+".cursor.draft")
+            pos = self.discussion_position(row, jobs[:p04], latest, label)
+            if op in ("cursor", "discuss_read") and "scroll" in row["pos"]["discussion"]:
+                scroll = row["pos"]["discussion"]["scroll"]
             if op == "discuss_send":
                 mid = safe(row["request_id"], label+".request_id")
                 equal(pos["discussion"]["message_id"], mid, label+".request.message_id")
@@ -1132,30 +1351,21 @@ class Logs:
                     require(1 <= version <= latest, label+".request.version")
                     self.position(pos, mid, positions[version], label, version)
                     request = self.request(mid, self.drafts[version], label)
-                    equal(request["pos"], pos, label+".request.pos")
+                    equal(request["pos"], row["pos"], label+".request.pos")
                 self.sends[mid] = utc(row["at"], label)
             elif op in ("discuss_draft", "cursor"):
-                require(latest >= 1 and version == latest+1, label+"."+op+".version")
-                if op == "cursor":
-                    equal(self.drafts[version], self.drafts[latest], label+".cursor.draft")
-                    pos = deepcopy(pos)
-                    if "scroll" in pos["discussion"]:
-                        scroll = pos["discussion"].pop("scroll")
-                self.position(pos, None, positions[version], label, version)
                 latest = version
-            else:
-                require(1 <= version <= latest, label+"."+op+".unsaved version")
-                if op == "discuss_read":
-                    last_read = deepcopy(pos)
-                    if "scroll" in last_read["discussion"]:
-                        scroll = last_read["discussion"].pop("scroll")
+            elif op == "discuss_read":
+                last_read = pos
         require(latest == n, where+".breakpoint.version missing save")
         require(view and last_read, where+".p05_seq/position")
 
+        equal(self.saved[n]["viewport"], dict(map="flow", x=0, y=0, zoom=1), where+".viewport")
         equal(scroll, dict(message_id=self.first, offset=12), where+".scroll")
         read_version = last_read["version"]
         self.position(last_read, self.first, positions[read_version], where, read_version)
         self.view(view["pos"], canvas, where)
+        self.historical_feedback(self.cutoff, self.has_preset)
         env = self.screens[screen][0]
         counts = Counter()
         for event in self.layout[:self.edge["layout_seq"]]:
@@ -1192,11 +1402,11 @@ class Logs:
         self.latest[env] = data
 
     def consume_activity(self, row, kind, trace, previous, step):
-        extra = {"leave":"events_seq", "open_study":"", "decide":"place ref"}.get(kind, "pos")
+        extra = {"leave":"events_seq", "open_study":"", "decide":"place ref", "run_request":"place ref"}.get(kind, "pos")
         equal(row["type"], kind, step+".activity.type expected "+kind)
         same_fields(row, "seq at actor type request_id "+extra, step+".activity")
         equal(row["actor"], "researcher", step+".actor")
-        if kind in ("view", "decide"):
+        if kind in ("view", "decide", "run_request"):
             canvas = trace["canvas"]
             if trace["focus"]["surface"] == "source":
                 first = self.materials[0]
@@ -1205,10 +1415,8 @@ class Logs:
                               viewport=dict(map="flow", x=0, y=0, zoom=1), selection=dict(pieces=[piece]),
                               depth=0, table=None)
             place = self.place(canvas)
-            if kind == "decide":
-                equal(row["place"], place, step+".decide.place")
-                safe(row["ref"], step+".ref")
-                self.decision_seq = row["seq"]
+            if kind in ("decide", "run_request"):
+                self.decision(row, step+"."+kind, place)
             else:
                 self.view(row["pos"], canvas, step)
         elif kind == "discuss_send":
@@ -1221,8 +1429,8 @@ class Logs:
         elif kind == "discuss_draft":
             current = trace["discussion"]["input"]
             self.edge["breakpoint"]["version"] += 1
-            self.position(row["pos"], None, current["caret"], step)
             self.checkpoint(current["text"], current["caret"], step, trace["logs"]["p04_seq"])
+            self.position(row["pos"], None, current["caret"], step)
         elif kind == "leave":
             equal(row["events_seq"], trace["logs"]["p04_seq"], step+".leave.events_seq")
 
@@ -1334,38 +1542,145 @@ def replay_context(context, message, where):
     equal(context, message, where+".context_id")
 
 
+# Store.save emits full snapshots. Other P04 event payloads are not Jobs.
+JOB_EVENTS = set(PHASES) | {"reused", "blocked", "waiting", "unverified", "resolved", "abandoned",
+                            "stop_requested", "paused", "resumed", "usage_conflict"}
+BINDING_FIELDS = ("request_id kind task_id parent step_key origin_step executor grant_ids policy_version "
+                  "conditions reuse_from rerun required continues proposal content_sha256 code_change "
+                  "context_id context_sha256 tool arguments_sha256 call_id copy_sha256 instruction_sha256 "
+                  "yuki args").split()
+
+
 class Registrations:
     def __init__(self, replay):
         self.replay = replay
-        self.steps, self.owners, self.contexts = {}, {}, {}
+        self.steps, self.owners, self.registered, self.previous = {}, {}, {}, {}
         self.bindings = {}
 
+    def register(self, job, data, label):
+        task, kind, parent = data["task_id"], data["kind"], data["parent"]
+        require(kind in ("run", "preview", "model_turn", "tool_call", "assist", "yuki"), label+".kind")
+        for field in ("step_key", "origin_step"):
+            require(isinstance(data.get(field), str) and data[field], label+"."+field)
+        key = task, parent, data["step_key"]
+        require(key not in self.steps, label+".step_key conflicts with "+self.steps.get(key, ""))
+        require(job not in self.registered, label+".job_id duplicate")
+        if parent or kind == "tool_call":
+            prior = self.registered.get(parent)
+            require(prior and prior["task_id"] == task, label+".parent missing, later or different task_id")
+            required = {"tool_call":"model_turn", "run":"tool_call", "preview":"tool_call"}.get(kind)
+            if required:
+                equal(prior["kind"], required, label+".parent.kind")
+        if data.get("continues"):
+            prior = self.registered.get(data["continues"])
+            require(prior and prior["origin_step"] == data["origin_step"], label+".continues.origin_step")
+        context = data.get("context_id")
+        digest = data.get("context_sha256")
+        if kind == "model_turn" or context is not None or digest is not None:
+            require(isinstance(context, str) and context.strip(), label+".context_id")
+            require(isinstance(digest, str) and re.fullmatch("[0-9a-fA-F]{64}", digest),
+                    label+".context_sha256")
+            equal(task, self.owners.setdefault(context, task), label+".context_id task_id")
+        self.steps[key] = job
+        self.registered[job] = data
+
     def observe(self, row, where):
-        job, data, task = row["job_id"], row["data"], row["task_id"]
-        label = where+".p04."+job
-        if row["type"] == "registered":
-            equal(data["task_id"], task, label+".task_id")
-            equal(data["job_id"], job, label+".job_id")
-            key = task, data["parent"], data["step_key"]
-            require(key not in self.steps, label+".step_key conflicts with "+self.steps.get(key, ""))
-            self.steps[key] = job
-            require(job not in self.contexts, label+".job_id duplicate")
-            context = data.get("context_id")
-            digest = data.get("context_sha256")
-            if data["kind"] == "model_turn" or context is not None or digest is not None:
-                require(isinstance(context, str) and context.strip(), label+".context_id")
-                require(isinstance(digest, str) and re.fullmatch("[0-9a-fA-F]{64}", digest),
-                        label+".context_sha256")
-                equal(task, self.owners.setdefault(context, task), label+".context_id task_id")
-            self.contexts[job] = (task, context, digest)
-        elif job and row["type"] in PHASES:
-            require(job in self.contexts, label+".job_id missing registered")
-            owner, context, digest = self.contexts[job]
-            equal(task, owner, label+".task_id")
-            equal(data["task_id"], owner, label+".task_id")
-            equal(data["job_id"], job, label+".job_id")
-            equal(data.get("context_id"), context, label+".context_id")
-            equal(data.get("context_sha256"), digest, label+".context_sha256")
+        job, data, stage = row["job_id"], row["data"], row["type"]
+        snapshot = isinstance(data, dict) and (data.get("schema") == "ariadne.job/v1" or
+                                              {"job_id", "request_id", "exec"} <= data.keys())
+        if stage not in JOB_EVENTS and not snapshot:
+            return
+        label = where+".p04."+safe(job, where+".job_id")
+        require(stage in JOB_EVENTS, label+".type unknown "+str(stage))
+        equal(data.get("schema"), "ariadne.job/v1", label+".schema")
+        equal(data.get("task_id"), row["task_id"], label+".task_id")
+        equal(data.get("job_id"), job, label+".job_id")
+        if stage == "registered":
+            self.register(job, data, label)
+            request = safe(data["request_id"], label+".request_id")
+            equal(job, "job-"+sha(request.encode())[:32], label+".request_id")
+        else:
+            require(job in self.registered, label+".job_id missing registered")
+            binding = self.registered[job]
+            for field in BINDING_FIELDS:
+                equal(data.get(field), binding.get(field), label+"."+field)
+        self.progress(stage, data, self.previous.get(job), label)
+        self.previous[job] = data
+
+    @staticmethod
+    def progress(stage, data, prior, label):
+        # Check what this event establishes. An unrelated history need not be
+        # complete, and recovery is not a six-stage scripted model turn.
+        if prior and stage in ("unverified", "exited", "abandoned"):
+            require(prior["exec"] != data["exec"], label+".duplicate "+stage)
+        if stage in ("reserved", "intent", "started"):
+            previous = {"reserved":"registered", "intent":"reserved", "started":"intent"}[stage]
+            equal(prior["exec"], previous, label+".phase."+stage)
+        if stage in ("registered", "reserved", "intent", "started", "unverified", "abandoned"):
+            equal(data.get("exec"), stage, label+".exec")
+        if stage in ("registered", "reserved", "intent", "started", "unverified"):
+            equal(data.get("outcome"), "", label+".outcome")
+        if stage in ("exited", "resolved", "blocked", "reused"):
+            equal(data.get("exec"), "exited", label+".exec")
+        if stage in ("exited", "reused"):
+            require(data.get("receipt"), label+".receipt")
+        if "receipt" in data:
+            for field in ("job_id", "outcome"):
+                equal(data["receipt"].get(field), data[field], label+".receipt."+field)
+        if stage in ("resolved", "abandoned"):
+            if stage == "resolved":
+                equal(prior["exec"], "unverified", label+".resolved prior")
+            else:
+                equal(data["outcome"], "abandoned", label+".outcome")
+            if stage == "resolved" or "resolution" in data:
+                resolution = data["resolution"]
+                require(data["outcome"] in ("abandoned", "succeeded", "stopped", "failed"), label+".outcome")
+                for name in ("exit_evidence", "artifact", "provider_id", "reason"):
+                    require(isinstance(resolution[name], str), label+".resolution."+name)
+                equal(resolution["outcome"], data["outcome"], label+".resolution.outcome")
+                for flag in ("accept_risk", "not_found"):
+                    require(type(resolution[flag]) is bool, label+".resolution."+flag)
+                amount = resolution["usage"]
+                require(amount is None or (type(amount) is int and amount >= 0 and resolution["provider_id"]),
+                        label+".resolution.usage")
+                if amount is not None and data.get("accepted"):
+                    equal(resolution["provider_id"], data["accepted"], label+".resolution.provider_id")
+                if stage == "abandoned" and data["kind"] == "yuki":
+                    require(resolution["not_found"], label+".resolution.not_found")
+                if stage == "resolved":
+                    risk = resolution["accept_risk"] and resolution["reason"].strip()
+                    proof = resolution["exit_evidence"] or resolution["artifact"] or amount is not None
+                    require(risk or (data["outcome"] != "abandoned" and proof), label+".resolution.proof")
+        if prior and stage != "started":
+            equal(data.get("accepted"), prior.get("accepted"), label+".accepted")
+        if stage in ("registered", "reserved", "intent", "started", "unverified", "resolved",
+                     "abandoned", "exited", "settled"):
+            script = data["kind"] in ("run", "preview")
+            state = {"registered":"", "reserved":"reserved", "intent":"reserved",
+                     "started":"reserved" if script else "committed", "unverified":"unknown",
+                     "exited":"reserved" if script else "unknown", "abandoned":"settled", "settled":"settled"}
+            if stage in state and "cost_state" in data:
+                equal(data["cost_state"], state[stage], label+".cost_state")
+            if stage == "resolved" and "cost_state" in data:
+                equal(data["cost_state"], prior["cost_state"], label+".cost_state")
+            if "cost" in data and stage != "settled":
+                equal(data["cost"], prior["cost"] if prior else 0, label+".cost")
+            if "stop_requested" in data:
+                equal(data["stop_requested"], False if not prior or stage == "resolved" else prior["stop_requested"],
+                      label+".stop_requested")
+            if "waiting" in data and not script:
+                equal(data["waiting"], None, label+".waiting")
+            if "evidence" in data:
+                evidence = dict(plan="present", command="missing", execution="missing", artifacts="missing",
+                                review="missing", adoption="missing") if not prior else prior["evidence"].copy()
+                if stage == "started" and script:
+                    evidence["command"] = "present"
+                if stage == "exited":
+                    evidence["execution"] = "present"
+                    if data["outcome"] == "succeeded":
+                        evidence["artifacts"] = "present"
+                for k, v in evidence.items():
+                    equal(data["evidence"].get(k), v, label+".evidence."+k)
 
 
 def jobs_check(items, expected, ids, where, since, until, sessions, registry, prefix=False):
@@ -1408,8 +1723,6 @@ def jobs_check(items, expected, ids, where, since, until, sessions, registry, pr
                          kind="model_turn", executor=actor, exec="exited" if stage == "settled" else stage,
                          outcome="succeeded" if stage in ("exited", "settled") else "").items():
             equal(data.get(k), v, label+"."+k)
-        request = safe(data["request_id"], label+".request_id")
-        equal(job, "job-"+sha(request.encode())[:32], label+".request_id")
         if registry.replay:
             replay_context(data["context_id"], mid, label+"."+job)
         require(isinstance(data["origin_step"], str) and data["origin_step"].strip(), label+".origin_step")
@@ -1425,24 +1738,13 @@ def jobs_check(items, expected, ids, where, since, until, sessions, registry, pr
             require(sent is not None and stamp >= sent, label+".registered.at before discuss_send")
             bindings[job] = binding
         equal(binding, bindings[job], label)
-        if "receipt" in data:
-            equal(data["receipt"]["job_id"], job, label+".receipt.job_id")
-            equal(data["receipt"]["outcome"], data["outcome"], label+".receipt.outcome")
-        # Only the scripted, successful model turns have this lifecycle.
-        tokens = sum(response["usage"].values())
         if stage == "settled":
+            tokens = sum(response["usage"].values())
             equal(data["usage"], dict(tokens=tokens), label+".usage")
-        cost_state = dict(registered="", reserved="reserved", intent="reserved",
-                          started="committed", exited="unknown", settled="settled")
-        for field, expected_value in dict(cost_state=cost_state[stage], waiting=None, stop_requested=False,
-                                          cost=tokens if stage == "settled" else 0,
-                                          accepted=response["request_id"]).items():
-            if field in data:
-                equal(data[field], expected_value, label+"."+field)
-        for field in ("plan", "command", "execution", "artifacts", "review", "adoption"):
-            if field in data.get("evidence", {}):
-                present = field == "plan" or (field in ("execution", "artifacts") and stage in ("exited", "settled"))
-                equal(data["evidence"][field], "present" if present else "missing", label+".evidence."+field)
+            if "cost" in data:
+                equal(data["cost"], tokens, label+".cost")
+        if "accepted" in data:
+            equal(data["accepted"], response["request_id"], label+".accepted")
         seen[job].append(stage)
     if prefix:
         require(tasks == set(sessions), where+".tasks")
@@ -1578,6 +1880,7 @@ def trace_check(root, replay=False):
     if name == "V334":
         print("V334 prior_feedback 預置，觸發依據未核對")
     print("PASS synthetic trace", name, len(rows), "steps")
+    return {sid: logs.response_counts for sid, logs in sessions.items()}
 
 
 def main(argv=None, replay=False):
