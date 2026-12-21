@@ -1,6 +1,6 @@
 """Synthetic P10 ledger. A test identity includes its runner and location."""
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -72,13 +72,17 @@ def playwright(suites):
     for suite in suites:
         yield from playwright(suite.get("suites", []))
         for spec in suite.get("specs", []):
-            need(spec["tests"], "playwright "+spec["file"]+" "+spec["title"]+" not registered")
+            key = ("playwright", "desktop/e2e/"+spec["file"], "", spec["title"])
+            location = " ".join(key)
+            need(spec.get("ok") is True,location+" spec.ok")
+            need(spec["tests"], location+" not registered")
             for test in spec["tests"]:
-                if not test["results"]:
-                    yield ("playwright", "desktop/e2e/"+spec["file"], "", spec["title"]), "not run"
+                need(test.get("status")=="expected",location+" test.status "+str(test.get("status")))
+                need(test["expectedStatus"]=="passed" and test["results"],location+" not run as passed")
                 for attempt in test["results"]:
-                    status = attempt["status"] if test["expectedStatus"] == "passed" else "unexpected"
-                    yield ("playwright", "desktop/e2e/"+spec["file"], "", spec["title"]), status
+                    need(attempt["status"]=="passed",location+" attempt "+str(attempt["status"]))
+                need(len(test["results"])==1,location+" duplicate attempt")
+                yield key, "passed"
 
 
 def registered(scope):
@@ -86,7 +90,11 @@ def registered(scope):
 
 
 def go_events(path):
-    packages, finished, started, running, ended = set(), set(), set(), set(), set()
+    packages, finished = defaultdict(dict), set()
+    transitions = {
+        "run": (None,"running"), "pause": ("running","paused"), "cont": ("paused","running"),
+        "pass": ("running","ended"), "skip": ("running","ended"),
+    }
     with path.open() as f:
         for n, line in enumerate(f, 1):
             event = json.loads(line, object_pairs_hook=unique)
@@ -96,24 +104,39 @@ def go_events(path):
             key = ("go", package or "?", "", name)
             location = " ".join(key)+f" line {n} {action}"
             need(action not in ("fail", "build-fail"), location)
-            if action == "build-output":
+            if action=="build-output" and "Test" not in event:
                 continue
             need(package and package not in finished, location+" after terminal or missing package")
-            packages.add(package)
-            if action == "run":
-                need(name and key not in started and key not in ended, location+" duplicate run")
-                started.add(key)
-                running.add(key)
-            elif action in ("pass", "skip"):
-                if not name:
-                    finished.add(package)
+            tests = packages[package]
+            if "Test" in event:
+                need(name,location+" empty Test")
+                state = tests.get(name)
+                if action in ("output","bench"):
+                    need(state in ("running","paused"),location+" outside run")
                     continue
-                need(key not in ended, location+" duplicate result")
-                ended.add(key)
-                running.discard(key)
-                yield key, "passed" if action=="pass" else "skip"
-    need(not running, "go unfinished tests "+str(sorted(running)))
-    need(packages==finished, "go unfinished packages "+str(sorted(packages-finished)))
+                need(action in transitions,location+" unknown test action")
+                before,after = transitions[action]
+                need(state==before,location+" requires "+str(before)+", got "+str(state))
+                tests[name] = after
+                if after=="ended":
+                    yield key, "passed" if action=="pass" else "skip"
+            elif action in ("pass","skip"):
+                if action=="skip":
+                    need(not tests,location+" package skip with tests "+str(sorted(tests)))
+                unfinished = [t for t,state in tests.items() if state!="ended"]
+                need(not unfinished,location+" unfinished tests "+str(unfinished))
+                finished.add(package)
+            else:
+                need(action in ("start","output","bench"),location+" missing Test or unknown action")
+    for package in packages.keys()-finished:
+        unfinished = [t for t,state in packages[package].items() if state!="ended"]
+        raise ValueError("go unfinished package "+package+" tests "+str(unfinished))
+
+
+def counts(report, expected, source):
+    for field,total in expected.items():
+        need(type(report.get(field)) is int and report[field]==total,
+             source+field+" expected "+str(total)+", got "+str(report.get(field)))
 
 
 def stream(folder, kind):
@@ -123,6 +146,7 @@ def stream(folder, kind):
         return
     report = load(path)
     if kind=="vitest":
+        statuses = Counter()
         for test in report["testResults"]:
             file = test["name"]
             need(test.get("status")=="passed", "vitest "+file+" status "+str(test.get("status")))
@@ -130,14 +154,20 @@ def stream(folder, kind):
                 key = ("vitest", file, "", case["fullName"])
                 status = case.get("status")
                 need(status in ("passed","skipped","todo"), " ".join(key)+" "+str(status))
+                statuses[status] += 1
                 yield key, status
+        counts(report,dict(numTotalTests=sum(statuses.values()),numPassedTests=statuses["passed"],
+                           numPendingTests=statuses["skipped"],numTodoTests=statuses["todo"]),"vitest ")
         need(report.get("success") is True, "vitest success")
         for counter in ("numFailedTests","numFailedTestSuites"):
             need(report.get(counter,0)==0, "vitest "+counter)
     elif kind=="playwright":
         need(not report.get("errors"), "playwright errors "+str(report.get("errors")))
-        need(report.get("stats",{}).get("unexpected",0)==0, "playwright stats.unexpected")
-        yield from playwright(report["suites"])
+        total = 0
+        for result in playwright(report["suites"]):
+            total += 1
+            yield result
+        counts(report.get("stats",{}),dict(expected=total,unexpected=0,flaky=0,skipped=0),"playwright stats.")
     else:
         for t in report:
             key = ("python", t["file"], t["class"], t["name"])

@@ -136,9 +136,15 @@ def lineage(decl, manifest, spec, terms):
          all(by_id[i]["file"]==decl["levels"]["record"]["file"] and by_id[i]["key"]=="unit" for i in inputs),
          spec+" flow input")
     need(all(by_id[i]["terms"]==terms for i in fit),spec+" flow terms")
-    need(flow["edges"] and all(e["from"] in inputs and e["to"] in fit for e in flow["edges"]),spec+" flow edge")
-    need(decl["binds"] and all(b["theory"] in edges and b["flow"] in fit and b["relation"]=="estimated_by"
-         and edges[b["theory"]]["term"]==manifest["target"]["term"] for b in decl["binds"]),spec+" binds")
+    edge_ids = {e["id"] for e in flow["edges"]}
+    need(len(edge_ids)==len(flow["edges"]) and edge_ids.isdisjoint(by_id),
+         spec+" flow.edges.id must be unique across nodes and edges")
+    need(all(e["from"] in inputs and e["to"] in fit for e in flow["edges"]),spec+" flow.edges input to estimate")
+    connected = {e["to"] for e in flow["edges"]}
+    need(decl["binds"] and all(b["theory"] in edges and b["flow"] in connected and b["relation"]=="estimated_by"
+         and edges[b["theory"]]["term"]==manifest["target"]["term"] for b in decl["binds"]),
+         spec+" binds.flow requires connected estimate for target")
+    need(connected==fit,spec+" flow.nodes estimate without input "+str(sorted(fit-connected)))
 
 
 def extraction(m, spec):

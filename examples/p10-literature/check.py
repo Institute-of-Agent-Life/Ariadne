@@ -193,9 +193,11 @@ def literature(root, doc):
     need(stat.get("interval") and stat.get("interval_span"),"survey interval")
     need(stat["passage"] in checks,"stat passage")
     survey = doc["claims"]["survey"]
-    need(survey["relation"]=="association" and stat["passage"] in survey["support"],"survey association")
+    need(survey["relation"]=="association" and stat["passage"] in survey["support"],
+         "literature.json claims.survey support "+stat["passage"]+" survey association")
     quote = doc["quotes"][stat["passage"]]
-    need(stat["kind"]=="corr" and matches(paragraphs[stat["passage"]],stat,quote["span"]), "survey value_mismatch")
+    need(stat["kind"]=="corr" and matches(paragraphs[stat["passage"]],stat,quote["span"]),
+         "literature.json stat.value_span/interval_span survey value_mismatch")
     cell = doc["cell"]
     row, col = cell["row"],cell["col"]
     need(all(type(cell[k]) is int and cell[k]>0 for k in ("row","col","table")), "table integer")
@@ -358,7 +360,10 @@ def drafts(s, nodes, edges):
             if f["kind"]=="measured":
                 need(not f["levels"],"measured levels")
                 continue
-            ids = [v["id"] for v in f["levels"] if v["element"]==key and contracts.nonempty(v["operation"])]
+            operations = [" ".join(v["operation"].split()) for v in f["levels"]]
+            need(all(operations) and len(set(operations))==len(operations),
+                 "story.json "+key+" levels.operation must be nonempty and distinct")
+            ids = [v["id"] for v in f["levels"] if v["element"]==key]
             need(f["kind"]=="manipulated" and len(ids)==len(set(ids))==len(f["levels"]) and ids,"factor operation")
             levels.append(ids)
         cells = ["-".join(x) for x in product(*levels)]
@@ -429,26 +434,30 @@ def preview(p, draft, edges):
     return "preview_stale" if affected else "valid"
 
 
-def group_candidates(candidates, aliases, relations, edges, nodes, times):
+def group_candidates(candidates, aliases, claims, edges, nodes, times, evidence):
     groups, clues = {}, {}
     for i,c in enumerate(candidates):
         fields = ("theory","indicator","competitor","test","draft","opposite")
-        need(c.get("claim") in relations,"candidate claim")
+        need(c.get("claim") in claims,"candidate claim")
+        claim = claims[c["claim"]]
+        need(claim["support"] and all(k in evidence for k in claim["support"]),"candidate support")
         need(c.get("edge") in edges and edges[c["edge"]]["kind"]!="moderation","candidate edge")
         node = aliases.get(c["node"],c["node"])
         need(node in nodes and c["indicator"]==node and type(c["time"]) is int and
              c["expected"] in ("+","-") and c["draft"] in ("measured","manipulated"),"candidate node/time")
         need(c["time"]==times[node],"candidate time")
-        if not all(contracts.nonempty(c.get(k)) for k in fields):
+        if all(evidence[k]=="association" for k in claim["support"]):
+            clues[str(i)] = "association_only"
+        elif not all(contracts.nonempty(c.get(k)) for k in fields):
             clues[str(i)] = "missing_fields"
-        elif relations[c["claim"]]=="association":
+        elif claim["relation"]=="association":
             clues[str(i)] = "association_only"
         else:
             groups.setdefault((node,c["edge"],c["expected"]),[]).append(i)
     return list(groups.values()), clues
 
 
-def story(s, lit, runs, relations, times):
+def story(s, lit, runs, claims, times, evidence):
     starts = {k:bool(v.get("original") or v.get("sources")) for k,v in s["starts"].items()}
     obs = s["starts"]["phenomenon"]
     need(not s["starts"]["empty"] and all(v is None for v in s["starts"]["question"]["question"].values()),
@@ -477,7 +486,7 @@ def story(s, lit, runs, relations, times):
     theory = runs[draft["model"]][1]
     edges = {e["id"]:e for e in theory["edges"]}
     nodes = {n["id"] for n in theory["nodes"]}
-    groups, clues = group_candidates(s["candidates"],s["aliases"],relations,edges,nodes,times)
+    groups, clues = group_candidates(s["candidates"],s["aliases"],claims,edges,nodes,times,evidence)
     versions,refusals = drafts(s,nodes,edges)
     initial,timing = exposure(s,runs)
     status = preview(s["preview"],draft,edges)
@@ -660,6 +669,7 @@ def manifests(root, data, reports, valid):
                        fixed_effects=model["base"]["fixed_effects"])
         check_manifest(m,lineage,step,probe,spec)
         contracts.lineage(lineage,m,name,setting["terms"])
+        premises.fit_flow(lineage,name)
         limits.add((step["timeout_seconds"],probe["timeout_seconds"]))
         report = reports[spec] if reports else read(root/"reference"/(spec+".json"))
         equal(report["formula"],formula,spec+" report formula")
@@ -711,10 +721,12 @@ def derive(root, data, reports=None):
     valid,shuffled = table(root,model,data["audit"])
     lit = literature(root,data["literature"])
     runs = manifests(root,data,reports,valid)
-    relations = {k:v["relation"] for k,v in data["literature"]["claims"].items()}
-    need(all(r in ("theoretical","causal","association","definition","descriptive") for r in relations.values()),
+    claims = data["literature"]["claims"]
+    evidence = premises.support_types(data["literature"])
+    premises.candidates(data["story"],claims)
+    need(all(c["relation"] in ("theoretical","causal","association","definition","descriptive") for c in claims.values()),
          "claim relation")
-    story_result = story(data["story"],lit["work"],runs,relations,data["graph"]["time"])
+    story_result = story(data["story"],lit["work"],runs,claims,data["graph"]["time"],evidence)
     premises.verdicts(story_result)
     result = replay.replay(data["graph"],model,lever,valid,shuffled,runs)
 

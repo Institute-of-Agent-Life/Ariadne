@@ -61,6 +61,34 @@ class Fixture(unittest.TestCase):
     def test_runs(self):
         import live
         live.verify(ROOT, self.tmp)
+        clone = self.tmp/"control"
+        path = clone/"outputs/out/membership.csv"
+        original = path.read_bytes()
+        with self.subTest(case="rules.all.weights versus membership"):
+            try:
+                rows = list(csv.reader(path.read_text().splitlines()))
+                rows[1][rows[0].index("weight")] = "2"
+                with path.open("w",newline="") as f:
+                    csv.writer(f).writerows(rows)
+                command = """
+from pathlib import Path
+import sys
+sys.path.insert(0,sys.argv[1])
+import live
+try:
+    live.artifacts(Path(sys.argv[2]))
+except ValueError as exc:
+    sys.exit(str(exc))
+"""
+                result = subprocess.run([sys.executable,"-I","-B","-c",command,ROOT,clone],
+                                        capture_output=True,text=True)
+                self.assertEqual(result.returncode,1,result.stderr)
+                self.assertIn("out/membership.csv",result.stderr)
+                self.assertIn("rules.all.weights",result.stderr)
+                self.assertNotIn("Traceback",result.stderr)
+            finally:
+                path.write_bytes(original)
+                live.artifacts(clone)
 
     def test_literature(self):
         for v in ("0.21", "-0.21"):

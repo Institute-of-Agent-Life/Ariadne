@@ -50,8 +50,23 @@ def artifacts(run):
                 if ":" in t:
                     a,b = t.split(":")
                     frame[k][t] = str(int(r[a])*int(r[b]))
-    for name,key,wanted in [("units","unit",units),("membership","record",members),
-                            ("sample","unit",{k:dict(unit=k) for k in valid}),("frame","unit",frame)]:
+    lineage, = [f["path"] for f in m["files"] if f["path"].endswith(".lineage.json")]
+    rules = read(src/lineage)["rules"]["all"]
+    actual = records(out/"membership.csv","record")
+    observed = records(out/"units.csv","unit")
+    need(rules["weights"]=="等權" and setting["weights"] is None and all(
+         r["weight"]=="1" for r in actual.values()),
+         "out/membership.csv weight=1 required by rules.all.weights and model.weights=null")
+    need(rules["dedupe"]=="保留全部" and actual.keys()==members.keys() and all(
+         r["group"]==r["representative"]==rid for rid,r in actual.items()),
+         "out/membership.csv rules.all.dedupe retain each record")
+    need(rules["threshold"]=="無" and all(r["kept"]=="1" and r["reason_code"]=="kept"
+         for r in actual.values()),"out/membership.csv rules.all.threshold no exclusions")
+    need(rules["missing"]=="完整個案" and {k for k,r in observed.items() if r["in_sample"]=="1"}==valid.keys(),
+         "out/units.csv in_sample rules.all.missing complete cases among eligible people")
+    equal(actual,members,"out/membership")
+    equal(observed,units,"out/units")
+    for name,key,wanted in [("sample","unit",{k:dict(unit=k) for k in valid}),("frame","unit",frame)]:
         equal(records(out/(name+".csv"),key),wanted,"out/"+name)
     engine = model["engines"][setting["engine"]]
     probe, = [p for p in receipt["env_probes"] if p["name"]==engine["probe"]]

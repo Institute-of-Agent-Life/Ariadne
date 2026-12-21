@@ -84,17 +84,94 @@ class Acceptance(unittest.TestCase):
                 vit.append(dict(status="passed",name=t["file"], assertionResults=[dict(fullName=name, status=state)]))
             elif t["kind"] == "playwright":
                 pw.append(dict(file=t["file"].split("desktop/e2e/")[1], title=name,
-                               tests=[dict(expectedStatus="passed", results=[dict(status=state)])]))
+                               ok=True, tests=[dict(status="expected", expectedStatus="passed", results=[dict(status=state)])]))
             else:
                 py.append({"file": t["file"], "class": t["class"], "name": name, "status": state})
         go.extend(dict(Action="pass",Package=p) for p in {r["Package"] for r in go})
         (self.results/"go.json").write_text("".join(json.dumps(x)+"\n" for x in go))
-        save(self.results/"vitest.json", dict(success=True,testResults=vit))
-        save(self.results/"playwright.json", dict(errors=[],stats=dict(unexpected=0),suites=[dict(specs=pw)]))
+        states = [row["assertionResults"][0]["status"] for row in vit]
+        save(self.results/"vitest.json", dict(success=True,testResults=vit,numTotalTests=len(states),
+             numPassedTests=states.count("passed"),numPendingTests=states.count("skipped"),
+             numTodoTests=states.count("todo")))
+        save(self.results/"playwright.json", dict(errors=[],stats=dict(expected=len(pw),unexpected=0,flaky=0,skipped=0),suites=[dict(specs=pw)]))
         save(self.results/"python.json", py)
 
     def mark(self):
         self.items[self.key].update(synthetic="pass", evidence=[x["id"] for x in self.tests])
+
+    def test_r15_go(self):
+        registered = [t for row in self.scope.values() for t in row["tests"] if t["kind"]=="go"]
+        self.streams(self.probes+registered+[t for t in self.tests if t["kind"]!="go"])
+        self.mark()
+        path = self.results/"go.json"
+        with path.open("a") as out:
+            for package,actions in (("empty",["start","skip"]),("external",["start","pass"])):
+                print(json.dumps(dict(Package=package,Action=actions[0])),file=out)
+                if package=="external":
+                    for action in ("run","pause","cont","output","bench","pass"):
+                        print(json.dumps(dict(Package=package,Test="TestExtra",Action=action)),file=out)
+                print(json.dumps(dict(Package=package,Action=actions[1])),file=out)
+        self.run_gate()
+        original = path.read_bytes()
+        events = list(map(json.loads,original.splitlines()))
+        target, = [t for t in self.tests if t["kind"]=="go"]
+        name = target["name"]
+        i = next(i for i,e in enumerate(events) if e.get("Test")==name)
+        for order in ("pause","output","pass","run pause pass","run cont pass",
+                      "run pause pause cont pass","run pass output","package skip"):
+            with self.subTest(order=order):
+                rows = copy.deepcopy(events)
+                if order=="package skip":
+                    terminal = next(e for e in rows if e["Package"]==target["package"] and "Test" not in e)
+                    terminal["Action"] = "skip"
+                else:
+                    rows[i:i+2] = [dict(events[i],Action=a) for a in order.split()]
+                # Orphan identities must fail even while the ledger is pending.
+                self.items[self.key].update(synthetic="pending",evidence=[])
+                if order not in ("pause","output"):
+                    self.mark()
+                path.write_text("".join(json.dumps(e)+"\n" for e in rows))
+                try:
+                    error = self.run_gate("go.json")
+                    self.assertIn(name,error)
+                finally:
+                    path.write_bytes(original)
+                    self.mark()
+                    self.run_gate()
+
+    def test_r15_reports(self):
+        self.mark()
+        self.streams(self.probes+self.tests)
+        self.run_gate()
+        def corrupt(kind,field,edit,identity=None):
+            path = self.results/(kind+".json")
+            with self.subTest(source=kind,field=field):
+                original = path.read_bytes()
+                obj = json.loads(original)
+                edit(obj)
+                save(path,obj)
+                try:
+                    error = self.run_gate(path.name)
+                    self.assertIn(field,error)
+                    if identity:
+                        self.assertIn(identity,error)
+                finally:
+                    path.write_bytes(original)
+                    self.run_gate()
+        for index in (0,1):
+            def spec(r):
+                return r["suites"][0]["specs"][index]
+            title = json.loads((self.results/"playwright.json").read_bytes())["suites"][0]["specs"][index]["title"]
+            corrupt("playwright","spec.ok",lambda r:spec(r).update(ok=False),title)
+            for status in ("unexpected","skipped","flaky"):
+                with self.subTest(status=status):
+                    corrupt("playwright","test.status",lambda r:spec(r)["tests"][0].update(status=status),title)
+        for key in ("unexpected","flaky","skipped","expected"):
+            corrupt("playwright","stats."+key,lambda r:r["stats"].update({key:1}))
+        corrupt("vitest","numTotalTests",lambda r:r.update(numTotalTests=2,numPassedTests=2))
+        for key in ("numTotalTests","numPassedTests","numPendingTests","numTodoTests"):
+            corrupt("vitest",key,lambda r:r.update({key:r[key]+1}))
+            corrupt("vitest",key,lambda r:r.pop(key))
 
     def test_offline(self):
         # The integration run supplies fresh Go, Vitest and Python reports.
@@ -116,11 +193,12 @@ class Acceptance(unittest.TestCase):
             ("vitest","success",lambda r:r.update(success=False)),
             ("vitest","numFailedTests",lambda r:r.update(numFailedTests=1)),
             ("vitest","numFailedTestSuites",lambda r:r.update(numFailedTestSuites=1)),
-            ("vitest","suite",lambda r:r["testResults"][0].update(status="failed")),
+            ("vitest","suite",lambda r:next(t for t in r["testResults"]
+                if t["name"]==self.check.PROBES["vitest"]["file"]).update(status="failed")),
             ("playwright","errors",lambda r:r.update(errors=[{"message":"interrupted"}])),
-            ("playwright","unexpected",lambda r:r.update(stats=dict(unexpected=1))),
+            ("playwright","unexpected",lambda r:r["stats"].update(unexpected=1)),
             ("playwright","skip",lambda r:r["suites"][0]["specs"].append(
-                dict(file="outside.spec.ts",title="external",tests=[dict(expectedStatus="skipped",
+                dict(file="outside.spec.ts",title="external",ok=True,tests=[dict(status="expected",expectedStatus="skipped",
                      results=[dict(status="skipped")])]))),
             ("python","error",lambda r:r.append(dict(r[0],name="test_extra",status="error"))),
         ]
@@ -144,6 +222,8 @@ class Acceptance(unittest.TestCase):
                     else:
                         obj = json.loads(before)
                         edit(obj)
+                        if case=="skip":
+                            obj["stats"]["expected"] += 1
                         save(path,obj)
                     error = self.run_gate(path.name)
                     if kind=="go":
@@ -156,11 +236,14 @@ class Acceptance(unittest.TestCase):
                     path.write_bytes(before)
                 self.run_gate()
         with (self.results/"go.json").open("a") as f:
+            print(json.dumps(dict(Package="extra",Test="TestOther",Action="run")),file=f)
             print(json.dumps(dict(Package="extra",Test="TestOther",Action="skip")),file=f)
             print(json.dumps(dict(Package="extra",Action="pass")),file=f)
         path = self.results/"vitest.json"
         obj = json.loads(path.read_bytes())
-        obj["numPendingTests"] = 1
+        obj["numTotalTests"] += 2
+        obj["numPendingTests"] += 1
+        obj["numTodoTests"] += 1
         for status in ("skipped","todo"):
             obj["testResults"][0]["assertionResults"].append(dict(fullName="other "+status,status=status))
         save(path,obj)
@@ -374,14 +457,17 @@ with tempfile.TemporaryDirectory() as tmp:
         obj = json.loads(path.read_bytes())
         attempts = obj["suites"][0]["specs"][0]["tests"]
         for results in ([],[dict(status="skipped")],[dict(status="passed")]):
-            attempts.append(dict(expectedStatus="passed",results=results))
+            attempts.append(dict(status="expected",expectedStatus="passed",results=results))
+            obj["stats"]["expected"] += 1
             save(path,obj)
             self.run_gate(self.check.PROBES["playwright"]["name"])
             attempts.pop()
+            obj["stats"]["expected"] -= 1
             save(path,obj)
             self.run_gate()
         obj["suites"][0]["specs"].append(dict(file="extra.spec.ts",title="extra",
-                                             tests=[dict(expectedStatus="passed",results=[])]))
+                                             ok=True, tests=[dict(status="expected",expectedStatus="passed",results=[])]))
+        obj["stats"]["expected"] += 1
         save(path,obj)
         self.run_gate("extra.spec.ts")
 

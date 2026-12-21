@@ -22,6 +22,7 @@ from test_acceptance import pending
 
 
 # Exact paths, including array indices. Reasons apply to the specific mutation only.
+# rules.all.label 與 restore 無法從資料獨立複核。前提表固定原文，兩者改字均須拒絕。
 ALLOW = {}
 
 
@@ -67,9 +68,6 @@ allow(" ".join(f"story.json.searches.{i}.id" for i in (0,1,3,4,5)),
 allow("story.json.searches.1.discipline", "加字後仍屬未授權學科")
 allow("story.json.searches.5.library", "加字後仍屬未授權資料庫")
 allow("story.json.searches.4.query", "合成服務仍回空集合，沒有失聯核實要配對")
-for prefix in ("draft.factors.0","draft_edits.0"):
-    allow(" ".join(f"story.json.{prefix}.levels.{i}.operation" for i in range(2)),
-          "操作說明仍非空，操縱水平與節點未變")
 allow("story.json.draft.planned_contrasts.0.id", "測得時的對照仍可估，未涉及缺組")
 for prefix,n in (("draft",1),("draft_edits.0",3)):
 

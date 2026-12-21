@@ -178,6 +178,21 @@ def verdicts(result):
              "story.json events."+name+" exposure verdict")
 
 
+def design(story):
+    draft = story["draft"]
+    speeds = [f for f in draft["factors"] if f["node"]=="speed"]
+    need(len(speeds)==1,"story.json draft.factors one speed")
+    for factor,wanted in ((speeds[0],{"slow":"隔日回信","fast":"立刻回信"}),
+                          (story["draft_edits"][0],{"low":"一個月後到職","high":"翌日到職"})):
+        levels = factor["levels"]
+        need(len(levels)==len(wanted) and {v["id"]:v["operation"] for v in levels}==wanted,
+             "story.json "+factor["node"]+" levels.operation must match level ids")
+    tests = draft["planned_contrasts"]
+    path = "story.json draft.planned_contrasts"
+    need(len(tests)==1 and tests[0]["elements"]==["speed-resp"],path+" contrast element speed-resp")
+    need(tests[0]["weights"]=={"slow":-1,"fast":1},path+" weights fast minus slow")
+
+
 def contrasts(rows):
     path = "story.json draft_edits.0.planned_contrasts"
     tests = {c["id"]:c for c in rows}
@@ -191,6 +206,27 @@ def contrasts(rows):
     high, low = tests["high"]["weights"], tests["low"]["weights"]
     delta = {cell:high.get(cell,0)-low.get(cell,0) for cell in high.keys() | low.keys()}
     need(joint["weights"] in (delta,{k:-v for k,v in delta.items()}),path+".interaction weights difference")
+
+
+# The survey explicitly limits the entire source to associations.
+PASSAGES = {
+    ("s2",1,2):"other", ("s2",1,3):"other", ("s2",1,4):"other",
+    ("s5",1,1):"association", ("s5",1,2):"association",
+}
+
+
+def support_types(lit):
+    kinds = {}
+    for name,claim in lit["claims"].items():
+        path = "literature.json claims."+name+".support"
+        for key in claim["support"]:
+            q = lit["quotes"][key]
+            location = q["source"],q["page"],q["paragraph"]
+            need(location in PASSAGES,path+" "+key+" unknown evidence "+str(location))
+            kinds[key] = PASSAGES[location]
+        if all(kinds[k]=="association" for k in claim["support"]):
+            need(claim["relation"]=="association",path+" "+str(claim["support"])+" association only")
+    return kinds
 
 
 def candidates(story, claims):
@@ -259,8 +295,18 @@ AUDIT_RULES = {"sources.*.key":unique,"time.format":"YYYY-MM"}
 LEVER_RULES = {"preview.outputs":unique,"levers.*.default":"@spec","levers.*.flag":"--spec"}
 
 
+def fit_flow(decl, name):
+    nodes = decl["flow"]["nodes"]
+    need(len(nodes)==2 and {n["id"] for n in nodes if n["kind"]=="estimate"}=={"fit"},
+         name+" flow.nodes requires one input and one estimate fit")
+    need(len(decl["flow"]["edges"])==1,name+" flow.edges requires one input edge")
+    need(all(b["flow"]=="fit" for b in decl["binds"]),name+" binds.flow must target fit")
+
+
 def lineage_rules():
-    return {"synthetic":True,"binds":distinct,"flow.edges":unique_ids,"theory.nodes.*.id":"@node",
+    return {"rules.all.label":"單次回信","rules.all.dedupe":"保留全部","rules.all.missing":"完整個案",
+            "rules.all.threshold":"無","rules.all.restore":"無","rules.all.weights":"等權",
+            "synthetic":True,"binds":distinct,"flow.edges":unique_ids,"theory.nodes.*.id":"@node",
             "theory.edges.*.from":"@node","theory.edges.*.kind":{"moderation","mediation","effect"},
             "binds.*.relation":"estimated_by","flow.nodes.*.kind":{"input","estimate"}}
 
@@ -321,8 +367,9 @@ def validate(data):
                 elif isinstance(rule,str) and rule.startswith("@"):
                     need(value in refs[rule[1:]],path+" unresolved "+rule[1:])
                 else:
-                    need(value==rule,path+" required "+str(rule))
+                    detail = " (membership.weight=1, model.weights=null)" if pattern=="rules.all.weights" else ""
+                    need(value==rule,path+" required "+str(rule)+detail)
     require_ols(data["model"]["base"])
     contrasts(story["draft_edits"][0]["planned_contrasts"])
-    candidates(story,lit["claims"])
+    design(story)
     exposures(story)

@@ -53,6 +53,115 @@ class Premises(unittest.TestCase):
             self.assertIn(file, p.stderr)
             self.assertIn(rule, p.stderr)
 
+    def test_r15_spans(self):
+        for name,first,value in (("minus","－0.37","0.37"),("percent","−0.37","−0.37"),
+                                 ("opaque","x-1,234.56","234.56"),("decimal","1.96","96")):
+            def change(doc):
+                line = first+" to −0.05 β = −0.21"+("％" if name=="percent" else "")
+                text = line[1:] if name=="minus" else line
+                q = doc["quotes"]["survey"]
+                src = self.root/"sources/s5.html"
+                src.write_text(src.read_text().replace(q["quote"],line))
+                doc["sources"]["s5"]["sha256"] = check.sha(src)
+                q.update(quote=text,span=[len(line)-len(text),len(line)])
+                i = text.index("−0.21")
+                doc["stat"].update(value_span=[i,i+5],interval=[value,"−0.05"],
+                                   interval_span=[text.index(value),text.index("−0.05")+5])
+            self.case(name,"literature.json","span" if name=="minus" else "value_mismatch",change)
+
+    def all_lineages(self, primary, edit):
+        edit(primary)
+        for spec in ("reduced","missing"):
+            path = self.root/(spec+".lineage.json")
+            doc = check.read(path)
+            edit(doc)
+            write(path,doc)
+            bind(self.root,path)
+
+    def test_r15_flow(self):
+        for mode,field in (("same id","flow.edges"),("isolated","flow.nodes"),("bind isolated","binds"),
+                           ("bind input","binds"),("two connected","flow.nodes")):
+            def change(doc):
+                def edit(d):
+                    flow = d["flow"]
+                    if mode=="same id":
+                        flow["edges"][0]["id"] = "fit"
+                    elif mode!="bind input":
+                        flow["nodes"].append(dict(flow["nodes"][1],id="unused"))
+                        if mode=="two connected":
+                            flow["edges"].append(dict(flow["edges"][0],id="more",to="unused"))
+                self.all_lineages(doc,edit)
+                if mode.startswith("bind"):
+                    doc["binds"][0]["flow"] = "panel" if mode=="bind input" else "unused"
+            self.case(mode,"t05.lineage.json",field,change)
+
+    def test_r15_rules(self):
+        for field in ("weights","missing","threshold","dedupe","restore","label"):
+            for sync in (True,False):
+                def change(doc):
+                    def edit(d):
+                        d["rules"]["all"][field] = "依 trust 加權" if field=="weights" else "替換"
+                    if sync:
+                        self.all_lineages(doc,edit)
+                    else:
+                        edit(doc)
+                self.case((field,sync),"t05.lineage.json","rules.all."+field,change)
+
+    def test_r15_design(self):
+        theory = check.read(ROOT/"t05.lineage.json")["theory"]
+        for node in ("speed","urgency"):
+            for mode in ("same","whitespace","swap"):
+                def change(s):
+                    f = s["draft"]["factors"][0] if node=="speed" else s["draft_edits"][0]
+                    a,b = f["levels"]
+                    if mode=="swap":
+                        a["operation"],b["operation"] = b["operation"],a["operation"]
+                    elif mode=="whitespace":
+                        a["operation"],b["operation"] = " A  B", "A B "
+                    else:
+                        b["operation"] = a["operation"]
+                self.case((node,mode),"story.json","operation",change)
+                if mode!="swap":
+                    s = check.read(ROOT/"story.json")
+                    change(s)
+                    with self.subTest(generic=node,mode=mode), self.assertRaisesRegex(ValueError,node+".*operation"):
+                        check.drafts(s,{n["id"] for n in theory["nodes"]},{e["id"]:e for e in theory["edges"]})
+        for field,value in (("elements",["w-trust"]),("weights",{"slow":1,"fast":-1})):
+            self.case(field,"story.json","draft.planned_contrasts",
+                      lambda d:d["draft"]["planned_contrasts"][0].update({field:value}))
+
+    def test_r15_support(self):
+        def change(doc):
+            if mode=="relation":
+                doc["claims"]["survey"]["relation"] = "causal"
+                return
+            story = check.read(self.root/"story.json")
+            for i in (0,2,3,4):
+                story["candidates"][i]["claim"] = "stable"
+            write(self.root/"story.json",story)
+            claim = doc["claims"]["stable"]
+            claim.update(support=["survey"],relation="causal" if mode=="causal" else "theoretical")
+            if mode=="background":
+                claim["background"].append("other")
+            elif mode=="unregistered":
+                claim["support"] = ["interview"]
+            elif mode in ("alias","first paragraph"):
+                q = doc["quotes"]["other"] = deepcopy(doc["quotes"]["survey"])
+                if mode=="first paragraph":
+                    text = "合成調查只報告相關。"
+                    q.update(paragraph=1,quote=text,span=[0,len(text)])
+                claim["support"] = ["other"]
+            elif mode=="mixed":
+                claim["support"].append("other")
+        for mode in ("causal","theoretical","relation","background","alias","first paragraph","unregistered"):
+            self.case(mode,"literature.json","claims."+("survey" if mode=="relation" else "stable"),change)
+        with self.restored():
+            mode = "mixed"
+            doc = check.read(self.root/"literature.json")
+            change(doc)
+            write(self.root/"literature.json",doc)
+            check.compute(self.root,check.documents(self.root))
+
     def test_quote_edges(self):
         for left in (False, True):
             def truncate(doc):
@@ -249,11 +358,25 @@ class Premises(unittest.TestCase):
                           (3,dict(node="urgency",indicator="urgency")),(4,dict(claim="survey"))):
             self.case(str(patch),"story.json","candidates",lambda s:s["candidates"][idx].update(patch))
 
+    def test_r15_group_support(self):
+        row = check.read(ROOT/"story.json")["candidates"][0]
+        for relation in ("causal","theoretical","association"):
+            for mixed in (False,True):
+                with self.subTest(relation=relation,mixed=mixed):
+                    claim = dict(relation=relation,support=["alias"],background=["other"])
+                    if mixed:
+                        claim.update(support=["alias","other"],background=[])
+                    groups,clues = check.group_candidates([dict(row,claim="renamed")],{},{"renamed":claim},
+                        {row["edge"]:{"kind":"effect"}},{row["node"]},{row["node"]:row["time"]},
+                        {"alias":"association","other":"other"})
+                    self.assertEqual((groups,clues),([[0]],{}) if mixed and relation!="association"
+                                     else ([],{"0":"association_only"}))
+
     def test_new_candidates(self):
         c = dict(check.read(ROOT/"story.json")["candidates"][0],node="a",indicator="a",edge="ab",claim="lit")
         rows = [c,dict(c,expected="-"),dict(c,node="alias")]
-        groups, clues = check.group_candidates(rows,{"alias":"a"},{"lit":"theoretical"},
-                                              {"ab":{"kind":"effect"}},{"a","b"},{"a":0})
+        groups, clues = check.group_candidates(rows,{"alias":"a"},{"lit":dict(relation="theoretical",support=["q"])},
+                                              {"ab":{"kind":"effect"}},{"a","b"},{"a":0},{"q":"other"})
         self.assertEqual(groups,[[0,2],[1]])
         self.assertEqual(clues,{})
 
