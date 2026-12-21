@@ -1116,6 +1116,18 @@ test('P03-F 重挂载列表失败后保留完成回执、原授权及重读入�
   }
   completed()
   expect(document.body.textContent).toContain('列表暂不可读')
+  const listReads = () => request.mock.calls.filter(([,path]) => path === '/v1/proposals').length
+  const before = listReads()
+  for (const [name,role] of [['读取拦截记录','refusals'],['读取采纳记录','adoptions']]) {
+    replies.set('GET /v1/' + role,fixture(role))
+    const button = Array.from(document.querySelectorAll('button')).find(b => b.textContent === name)!
+    await act(async () => button.click())
+    expect(request.mock.calls.at(-1)?.slice(0,2)).toEqual(['GET','/v1/' + role])
+    expect(listReads()).toBe(before)
+    expect.soft(document.querySelector('.derive [role=alert]')?.textContent ?? '').toContain('列表暂不可读')
+    expect(disabled('sweep-refresh')).toBe(false)
+    completed()
+  }
   replies.set(sweepGet,fixture('after'))
   await click('sweep-refresh')
   completed()
@@ -1127,4 +1139,77 @@ test('P03-F 重挂载列表失败后保留完成回执、原授权及重读入�
   expect(document.querySelector('option[value="' + grantA + '"]:checked')).toBeTruthy()
   expect(posts()).toHaveLength(1)
   expect(intents()).toHaveLength(0)
+})
+
+
+const selectedGrant = () => document.querySelector<HTMLOptionElement>('option[value^="auth-"]:checked')?.value
+test('P03-F 多份扫描授权初次载入时等待研究者选择', async () => {
+  replies.set('GET /v1/proposals',fixture('proposals_dual_unused'))
+  await desk()
+  expect(selectedGrant()).toBeUndefined()
+  expect(document.querySelector('[data-testid="sweep-run"]')).toBeNull()
+  await selectGrant(grantA)
+  expect(selectedGrant()).toBe(grantA)
+  expect(disabled('sweep-run')).toBe(false)
+  expect(posts()).toHaveLength(0)
+  expect(intents()).toHaveLength(0)
+})
+
+async function completeDuringOutage(id:string, result:string) {
+  replies.set('GET /v1/proposals',fixture('proposals_dual_unused'))
+  await desk()
+  await selectGrant(id)
+  const finish = delayed(sweepPost)
+  await click('sweep-run')
+  expect(body()).toMatchObject({authorization:id})
+  await desk(keep)
+  replies.set('GET /v1/proposals',failure('internal','列表暂不可读'))
+  await desk()
+  await finish(result)
+  expect(el('sweep-summary').textContent).toContain('48 / 48')
+  await click('branch-reload')
+  expect(document.body.textContent).toContain('列表暂不可读')
+}
+
+function checkLockedSweep() {
+  expect(el('sweep-summary').textContent).toContain('48 / 48')
+  expect(disabled('sweep-run')).toBe(true)
+  expect(disabled('check-' + sweep.id)).toBe(true)
+  expect(disabled('authorize')).toBe(true)
+  expect(disabled('sweep-refresh')).toBe(false)
+  expect(posts()).toHaveLength(1)
+  expect(intents()).toHaveLength(0)
+}
+
+test('P03-F 完整重读失败后恢复原授权的完成摘要，不改选未使用授权', async () => {
+  await completeDuringOutage(grantA,'sweep_result')
+  checkLockedSweep()
+  replies.set('GET /v1/proposals',fixture('proposals_dual_ready'))
+  replies.set(sweepGet,fixture('after'))
+  await click('branch-reload')
+  expect(selectedGrant()).toBe(grantA)
+  expect(document.body.textContent).not.toContain('列表暂不可读')
+  checkLockedSweep()
+})
+
+test('P03-F 完整重读仅剩另一份未使用授权时保留原回执，原授权恢复才解锁核验', async () => {
+  // The single-grant HTTP snapshot contains only grantA, so select grantB here.
+  await completeDuringOutage(grantB,'sweep_result_b')
+  replies.set('GET /v1/proposals',fixture('proposals_sweep_ready'))
+  replies.set(sweepGet,fixture('after_b'))
+  await click('branch-reload')
+  expect(selectedGrant()).not.toBe(grantA)
+  expect(document.body.textContent).toContain('缺少扫描授权 · ' + grantB)
+  expect(document.body.textContent).toContain('列表暂不可读')
+  checkLockedSweep()
+  replies.set('GET /v1/proposals',fixture('proposals_dual_done'))
+  const verify = delayed(sweepGet)
+  await click('branch-reload')
+  expect(selectedGrant()).toBeUndefined()
+  expect(document.body.textContent).toContain('列表暂不可读')
+  expect(el('sweep-summary').textContent).toContain('48 / 48')
+  await verify('after_b')
+  expect(selectedGrant()).toBe(grantB)
+  expect(document.querySelector('.derive [role=alert]')).toBeNull()
+  checkLockedSweep()
 })

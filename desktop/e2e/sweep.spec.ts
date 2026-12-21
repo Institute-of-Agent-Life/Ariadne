@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
+import { chmodSync, renameSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { expect } from '@playwright/test'
@@ -46,15 +47,14 @@ async function seedPair(d:Study, sweep:Sweep) {
   }
 }
 
-test('T01 扫描双授权：同一挂载内完成 A、B 后往返选择，只有两次执行',async ({study:d}) => {
-  test.setTimeout(360_000)
+async function readyPair(d:Study) {
   await d.open(d.ids.base)
   const sweep = await d.createSweep()
   const [a,b] = await seedPair(d,sweep)
   await d.launch()
   await d.open(d.ids.base)
   const select = d.page.getByLabel('已授权扫描')
-  await expect(select.locator('option')).toHaveCount(2)
+  await expect(select.locator('option[value^="auth-"]')).toHaveCount(2)
   const generated = d.page.locator('article[data-testid^="generated-"]')
   await expect(generated).toHaveCount(48)
   const cards = await generated.allTextContents()
@@ -65,6 +65,12 @@ test('T01 扫描双授权：同一挂载内完成 A、B 后往返选择，只有
       expect(matches[0]).toContain('授权 '+id+' · desktop '+sweep.id+' · 预览 v1 · 已用 0 / 1')
     }
   }
+  return {sweep,select,a,b}
+}
+
+test('T01 扫描双授权：同一挂载内完成 A、B 后往返选择，只有两次执行',async ({study:d}) => {
+  test.setTimeout(360_000)
+  const {sweep,select,a,b} = await readyPair(d)
   const target = 'sweeps/'+sweep.id+'/runs'
   const summary = d.id('sweep-summary')
   const button = d.id('sweep-run')
@@ -98,4 +104,61 @@ test('T01 扫描双授权：同一挂载内完成 A、B 后往返选择，只有
   expect(await d.posts(target)).toBe(2)
   expect(await d.posts('authorizations')).toBe(0)
   expect(d.authorizations()).toHaveLength(2)
+})
+
+test('T01 完整重读失败、原授权缺失及恢复，全程只执行 A 一次',async ({study:d}) => {
+  test.setTimeout(300_000)
+  const {sweep,select,a,b} = await readyPair(d)
+  const reload = d.id('branch-reload')
+  const summary = d.id('sweep-summary')
+  const button = d.id('sweep-run')
+  const error = d.page.locator('aside > .derive > [role=alert]')
+  const check = async () => {
+    await expect(reload).toBeEnabled({timeout:30_000})
+    await expect(summary).toContainText('完成 48 / 48 · complete')
+    await expect(button).toBeDisabled()
+    await expect(d.id('check-'+sweep.id)).toBeDisabled()
+    await expect(d.id('authorize')).toBeDisabled()
+    await expect(d.id('sweep-refresh')).toBeEnabled()
+    expect(await d.posts('sweeps/'+sweep.id+'/runs')).toBe(1)
+    expect(await d.posts('authorizations')).toBe(0)
+  }
+  await select.selectOption(a)
+  await expect(select).toHaveValue(a)
+  await button.click()
+  await expect(summary).toContainText('完成 48 / 48 · complete',{timeout:180_000})
+  await check()
+  // Only disturb this test's synthetic files, after the execution has finished.
+  const file = join(d.workspace,'proposals',sweep.entries[0].proposal,'proposal.json')
+  const mode = statSync(file).mode & 0o777
+  try {
+    chmodSync(file,0)
+    await reload.click()
+    await expect(error).toContainText('无法读取证据或保存选区')
+    await check()
+    await d.shot('01-reload-failed',summary.locator('h3'))
+  } finally {
+    chmodSync(file,mode)
+  }
+  const original = join(d.workspace,'authorizations',a)
+  const absent = join(d.root,'absent-grant')
+  try {
+    renameSync(original,absent)
+    await reload.click()
+    await expect(error).toContainText('缺少扫描授权 · '+a,{timeout:30_000})
+    await expect(select.locator('option[value^="auth-"]')).toHaveCount(1)
+    await expect(select.locator('option[value="'+b+'"]')).toHaveCount(1)
+    await expect(select).not.toHaveValue(b)
+    const cards = d.page.locator('article[data-testid^="generated-"]')
+    await expect(cards.filter({hasText:'授权 '+b+' · desktop '+sweep.id+' · 预览 v1 · 已用 0 / 1'})).toHaveCount(48)
+    await check()
+    await d.shot('02-grant-missing',error)
+  } finally {
+    renameSync(absent,original)
+  }
+  await reload.click()
+  await expect(select).toHaveValue(a,{timeout:30_000})
+  await expect(error).toHaveCount(0)
+  await check()
+  await d.shot('03-grant-restored',select)
 })
