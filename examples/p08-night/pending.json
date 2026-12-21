@@ -1,0 +1,1964 @@
+{
+  "items": [
+    {
+      "id": "q00",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010100",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010100"
+      },
+      "rule": "rule-0"
+    },
+    {
+      "id": "q01",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010101",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010101"
+      },
+      "rule": "rule-1"
+    },
+    {
+      "id": "q02",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010102",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010102"
+      },
+      "rule": "rule-2"
+    },
+    {
+      "id": "q03",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010103",
+        "note": "合成核對"
+      },
+      "explained": true,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010103"
+      },
+      "rule": "rule-3"
+    },
+    {
+      "id": "q04",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010104",
+        "note": "合成核對"
+      },
+      "explained": true,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010104"
+      },
+      "rule": "rule-4"
+    },
+    {
+      "id": "q05",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010105",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010105"
+      },
+      "rule": "rule-0"
+    },
+    {
+      "id": "q06",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010106",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010106"
+      },
+      "rule": "rule-1"
+    },
+    {
+      "id": "q07",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010107",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 3,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010107"
+      },
+      "rule": "rule-2"
+    },
+    {
+      "id": "q08",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010108",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": true,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010108"
+      },
+      "rule": "rule-3"
+    },
+    {
+      "id": "q09",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010200",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-22T07:10:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010200"
+      },
+      "rule": "rule-4"
+    },
+    {
+      "id": "q10",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010201",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010201"
+      },
+      "rule": "rule-0"
+    },
+    {
+      "id": "q11",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010202",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010202"
+      },
+      "rule": "rule-1"
+    },
+    {
+      "id": "q12",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010203",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010203"
+      },
+      "rule": "rule-2"
+    },
+    {
+      "id": "q13",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010204",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010204"
+      },
+      "rule": "rule-3"
+    },
+    {
+      "id": "q14",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010205",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010205"
+      },
+      "rule": "rule-4"
+    },
+    {
+      "id": "q15",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010206",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010206"
+      },
+      "rule": "rule-0"
+    },
+    {
+      "id": "q16",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010207",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010207"
+      },
+      "rule": "rule-1"
+    },
+    {
+      "id": "q17",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010300",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010300"
+      },
+      "rule": "rule-2"
+    },
+    {
+      "id": "q18",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010301",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010301"
+      },
+      "rule": "rule-3"
+    },
+    {
+      "id": "q19",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010302",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010302"
+      },
+      "rule": "rule-4"
+    },
+    {
+      "id": "q20",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010303",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010303"
+      },
+      "rule": "rule-0"
+    },
+    {
+      "id": "q21",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010304",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010304"
+      },
+      "rule": "rule-1"
+    },
+    {
+      "id": "q22",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010305",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010305"
+      },
+      "rule": "rule-2"
+    },
+    {
+      "id": "q23",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010306",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010306"
+      },
+      "rule": "rule-3"
+    },
+    {
+      "id": "q24",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010307",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010307"
+      },
+      "rule": "rule-4"
+    },
+    {
+      "id": "q25",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010400",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010400"
+      },
+      "rule": "rule-0"
+    },
+    {
+      "id": "q26",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010401",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010401"
+      },
+      "rule": "rule-1"
+    },
+    {
+      "id": "q27",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010402",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010402"
+      },
+      "rule": "rule-2"
+    },
+    {
+      "id": "q28",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010403",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010403"
+      },
+      "rule": "rule-3"
+    },
+    {
+      "id": "q29",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010404",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010404"
+      },
+      "rule": "rule-4"
+    },
+    {
+      "id": "q30",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010405",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010405"
+      },
+      "rule": "rule-0"
+    },
+    {
+      "id": "q31",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010406",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010406"
+      },
+      "rule": "rule-1"
+    },
+    {
+      "id": "q32",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010407",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010407"
+      },
+      "rule": "rule-2"
+    },
+    {
+      "id": "q33",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010500",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010500"
+      },
+      "rule": "rule-3"
+    },
+    {
+      "id": "q34",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010501",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010501"
+      },
+      "rule": "rule-4"
+    },
+    {
+      "id": "q35",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010502",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010502"
+      },
+      "rule": "rule-0"
+    },
+    {
+      "id": "q36",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010503",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010503"
+      },
+      "rule": "rule-1"
+    },
+    {
+      "id": "q37",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010504",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010504"
+      },
+      "rule": "rule-2"
+    },
+    {
+      "id": "q38",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010505",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010505"
+      },
+      "rule": "rule-3"
+    },
+    {
+      "id": "q39",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010506",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010506"
+      },
+      "rule": "rule-4"
+    },
+    {
+      "id": "q40",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010507",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010507"
+      },
+      "rule": "rule-0"
+    },
+    {
+      "id": "q41",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010508",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010508"
+      },
+      "rule": "rule-1"
+    },
+    {
+      "id": "q42",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010600",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010600"
+      },
+      "rule": "rule-2"
+    },
+    {
+      "id": "q43",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010601",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010601"
+      },
+      "rule": "rule-3"
+    },
+    {
+      "id": "q44",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010602",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010602"
+      },
+      "rule": "rule-4"
+    },
+    {
+      "id": "q45",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010603",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010603"
+      },
+      "rule": "rule-0"
+    },
+    {
+      "id": "q46",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010604",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010604"
+      },
+      "rule": "rule-1"
+    },
+    {
+      "id": "q47",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010605",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010605"
+      },
+      "rule": "rule-2"
+    },
+    {
+      "id": "q48",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010606",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010606"
+      },
+      "rule": "rule-3"
+    },
+    {
+      "id": "q49",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010607",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010607"
+      },
+      "rule": "rule-4"
+    },
+    {
+      "id": "q50",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010700",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010700"
+      },
+      "rule": "rule-0"
+    },
+    {
+      "id": "q51",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010701",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010701"
+      },
+      "rule": "rule-1"
+    },
+    {
+      "id": "q52",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010702",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010702"
+      },
+      "rule": "rule-2"
+    },
+    {
+      "id": "q53",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010703",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010703"
+      },
+      "rule": "rule-3"
+    },
+    {
+      "id": "q54",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010704",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010704"
+      },
+      "rule": "rule-4"
+    },
+    {
+      "id": "q55",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010705",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010705"
+      },
+      "rule": "rule-0"
+    },
+    {
+      "id": "q56",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010706",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010706"
+      },
+      "rule": "rule-1"
+    },
+    {
+      "id": "q57",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010707",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010707"
+      },
+      "rule": "rule-2"
+    },
+    {
+      "id": "q58",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010800",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010800"
+      },
+      "rule": "rule-3"
+    },
+    {
+      "id": "q59",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010801",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010801"
+      },
+      "rule": "rule-4"
+    },
+    {
+      "id": "q60",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010802",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010802"
+      },
+      "rule": "rule-0"
+    },
+    {
+      "id": "q61",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010803",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010803"
+      },
+      "rule": "rule-1"
+    },
+    {
+      "id": "q62",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010804",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010804"
+      },
+      "rule": "rule-2"
+    },
+    {
+      "id": "q63",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010805",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010805"
+      },
+      "rule": "rule-3"
+    },
+    {
+      "id": "q64",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010806",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010806"
+      },
+      "rule": "rule-4"
+    },
+    {
+      "id": "q65",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n010807",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n010807"
+      },
+      "rule": "rule-0"
+    },
+    {
+      "id": "q66",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n020100",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n020100"
+      },
+      "rule": "rule-1"
+    },
+    {
+      "id": "q67",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n020101",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n020101"
+      },
+      "rule": "rule-2"
+    },
+    {
+      "id": "q68",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n020102",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n020102"
+      },
+      "rule": "rule-3"
+    },
+    {
+      "id": "q69",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n020103",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n020103"
+      },
+      "rule": "rule-4"
+    },
+    {
+      "id": "q70",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n020104",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n020104"
+      },
+      "rule": "rule-0"
+    },
+    {
+      "id": "q71",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n020105",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n020105"
+      },
+      "rule": "rule-1"
+    },
+    {
+      "id": "q72",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n020106",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n020106"
+      },
+      "rule": "rule-2"
+    },
+    {
+      "id": "q73",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n020107",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n020107"
+      },
+      "rule": "rule-3"
+    },
+    {
+      "id": "q74",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n020200",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n020200"
+      },
+      "rule": "rule-4"
+    },
+    {
+      "id": "q75",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n020201",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n020201"
+      },
+      "rule": "rule-0"
+    },
+    {
+      "id": "q76",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n020202",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n020202"
+      },
+      "rule": "rule-1"
+    },
+    {
+      "id": "q77",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n020203",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n020203"
+      },
+      "rule": "rule-2"
+    },
+    {
+      "id": "q78",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n020204",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n020204"
+      },
+      "rule": "rule-3"
+    },
+    {
+      "id": "q79",
+      "branch": "review",
+      "scope": "batch",
+      "evidence": {
+        "unit": "n020205",
+        "note": "合成核對"
+      },
+      "explained": false,
+      "remaining": false,
+      "shake_core": 0,
+      "immediate": false,
+      "latest": "2026-12-23T14:00:00Z",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "kind": "anomaly",
+      "object": {
+        "kind": "record",
+        "id": "n020205"
+      },
+      "rule": "rule-4"
+    }
+  ],
+  "reads": [
+    {
+      "at": "2026-12-21T21:55:00Z",
+      "item": {
+        "kind": "evidence",
+        "id": "e6a16c859bcc46fae52cd0bb70f9a06b1648d5fa2823c2eb59a4f619e51e31ef",
+        "version": "d719ba89908e5a2e88523cd35a20979af99b133be01698ffd0e239922a2eeebe"
+      },
+      "via": "open"
+    },
+    {
+      "at": "2026-12-21T21:55:00Z",
+      "item": {
+        "kind": "evidence",
+        "id": "29ec9f85849928759b1c9ad1b7278c26b42f87a34c0c1753f0ab9b29c601026e",
+        "version": "91079b988dbee3dae1c3a677cceb0e2dab61aa43b3531e86017f7d2ffc021b91"
+      },
+      "via": "open"
+    },
+    {
+      "at": "2026-12-21T21:55:00Z",
+      "item": {
+        "kind": "evidence",
+        "id": "475ae63b23f70618976c6812fb88cc24735f64d09c83a364e0bfdef1f6faf68b",
+        "version": "260a0672c99edcf47071d3789a16984d64aac332bee4c582f75b7d2ed18c6e28"
+      },
+      "via": "open"
+    }
+  ],
+  "now": "2026-12-22T07:00:00Z",
+  "validation": {
+    "until": "2026-12-22T08:00:00Z"
+  },
+  "exclude": [
+    {
+      "id": "q10",
+      "reason": "合成個別排除"
+    }
+  ],
+  "via": "list"
+}

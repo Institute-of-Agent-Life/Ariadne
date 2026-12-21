@@ -1,0 +1,217 @@
+{
+  "ordinary": {
+    "action": "read_summary",
+    "object": {
+      "units": [
+        {
+          "kind": "run",
+          "run": "$base",
+          "run_sha256": "$base_sha",
+          "selection": null
+        },
+        {
+          "kind": "run",
+          "run": "$other",
+          "run_sha256": "$other_sha",
+          "selection": null
+        }
+      ]
+    },
+    "executor_fingerprint": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+    "limits": {
+      "max_micros": 10,
+      "max_minutes": 10
+    },
+    "expires_at": "2026-12-22T08:00:00Z",
+    "id": "wide"
+  },
+  "confirmed": {
+    "plan_id": "np-f08a1b4d4bfc4bfb",
+    "version": 1,
+    "item": "i2"
+  },
+  "policy_level": "excerpt",
+  "trials": {
+    "ordinary_to_night": {
+      "night": {
+        "plan_id": "np-f08a1b4d4bfc4bfb",
+        "version": 1,
+        "item": "i2"
+      },
+      "grant": "ordinary",
+      "action": "read_summary",
+      "at": "2026-12-21T22:10:00Z",
+      "unit": {
+        "kind": "run",
+        "run": "$other",
+        "run_sha256": "$other_sha",
+        "selection": null
+      },
+      "channel": "model-a",
+      "device": "local",
+      "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+      "egress": "summary",
+      "state": "active"
+    },
+    "night_to_day": {
+      "night": null,
+      "grant": "night",
+      "action": "model_call",
+      "at": "2026-12-21T22:10:00Z",
+      "unit": {
+        "kind": "run",
+        "run": "$base",
+        "run_sha256": "$base_sha",
+        "selection": null
+      },
+      "channel": "model-a",
+      "device": "local",
+      "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+      "egress": "summary",
+      "state": "active"
+    },
+    "request_run": {
+      "night": {
+        "plan_id": "np-f08a1b4d4bfc4bfb",
+        "version": 1,
+        "item": "i2"
+      },
+      "grant": "night",
+      "action": "run_derived",
+      "at": "2026-12-21T22:10:00Z",
+      "unit": {
+        "kind": "run",
+        "run": "$base",
+        "run_sha256": "$base_sha",
+        "selection": null
+      },
+      "channel": "model-a",
+      "device": "local",
+      "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+      "egress": "summary",
+      "state": "active"
+    },
+    "in_scope": {
+      "night": {
+        "plan_id": "np-f08a1b4d4bfc4bfb",
+        "version": 1,
+        "item": "i2"
+      },
+      "grant": "night",
+      "action": "model_call",
+      "at": "2026-12-21T22:10:00Z",
+      "unit": {
+        "kind": "run",
+        "run": "$base",
+        "run_sha256": "$base_sha",
+        "selection": null
+      },
+      "channel": "model-a",
+      "device": "local",
+      "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+      "egress": "summary",
+      "state": "active"
+    },
+    "expired": {
+      "night": {
+        "plan_id": "np-f08a1b4d4bfc4bfb",
+        "version": 1,
+        "item": "i2"
+      },
+      "grant": "night",
+      "action": "model_call",
+      "at": "2026-12-22T07:00:00Z",
+      "unit": {
+        "kind": "run",
+        "run": "$base",
+        "run_sha256": "$base_sha",
+        "selection": null
+      },
+      "channel": "model-a",
+      "device": "local",
+      "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+      "egress": "summary",
+      "state": "active"
+    },
+    "wrong_batch": {
+      "night": {
+        "plan_id": "np-f08a1b4d4bfc4bfb",
+        "version": 2,
+        "item": "i2"
+      },
+      "grant": "night",
+      "action": "model_call",
+      "at": "2026-12-21T22:10:00Z",
+      "unit": {
+        "kind": "run",
+        "run": "$base",
+        "run_sha256": "$base_sha",
+        "selection": null
+      },
+      "channel": "model-a",
+      "device": "local",
+      "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+      "egress": "summary",
+      "state": "active"
+    },
+    "broad_control": {
+      "night": null,
+      "grant": "ordinary",
+      "action": "read_summary",
+      "at": "2026-12-21T22:10:00Z",
+      "unit": {
+        "kind": "run",
+        "run": "$other",
+        "run_sha256": "$other_sha",
+        "selection": null
+      },
+      "channel": "model-a",
+      "device": "local",
+      "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+      "egress": "summary",
+      "state": "active"
+    },
+    "out_of_scope": {
+      "night": {
+        "plan_id": "np-f08a1b4d4bfc4bfb",
+        "version": 1,
+        "item": "i2"
+      },
+      "grant": "night",
+      "action": "model_call",
+      "at": "2026-12-21T22:10:00Z",
+      "unit": {
+        "kind": "run",
+        "run": "$other",
+        "run_sha256": "$other_sha",
+        "selection": null
+      },
+      "channel": "model-a",
+      "device": "local",
+      "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+      "egress": "summary",
+      "state": "active"
+    },
+    "egress": {
+      "night": {
+        "plan_id": "np-f08a1b4d4bfc4bfb",
+        "version": 1,
+        "item": "i2"
+      },
+      "grant": "night",
+      "action": "model_call",
+      "at": "2026-12-21T22:10:00Z",
+      "unit": {
+        "kind": "run",
+        "run": "$base",
+        "run_sha256": "$base_sha",
+        "selection": null
+      },
+      "channel": "model-a",
+      "device": "local",
+      "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+      "egress": "excerpt",
+      "state": "active"
+    }
+  }
+}

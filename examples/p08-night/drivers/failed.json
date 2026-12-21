@@ -1,0 +1,13 @@
+{
+  "synthetic": true,
+  "actions": {
+    "a": {
+      "tool_error": "合成工具故障",
+      "found": "probe"
+    },
+    "b": {
+      "tool_error": "合成工具故障",
+      "found": ""
+    }
+  }
+}

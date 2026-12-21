@@ -1,0 +1,229 @@
+{
+  "synthetic": true,
+  "nodes": {
+    "A": {
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "branch": "base",
+      "run": "$base",
+      "map": "tree",
+      "object": {
+        "kind": "coefficient",
+        "id": "x"
+      }
+    },
+    "B": {
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "branch": "review",
+      "run": "$other",
+      "map": "tree",
+      "object": {
+        "kind": "coefficient",
+        "id": "x"
+      }
+    }
+  },
+  "sources": [
+    {
+      "id": "edit",
+      "type": "edit",
+      "node": "A",
+      "record_at": "2026-12-21T21:00:00Z",
+      "deps": [],
+      "payload": {
+        "surface": "note",
+        "text": "合成昨日草稿"
+      }
+    },
+    {
+      "id": "view",
+      "type": "view",
+      "node": "B",
+      "record_at": "2026-12-21T21:10:00Z",
+      "deps": [],
+      "payload": {}
+    },
+    {
+      "id": "decide",
+      "type": "decide",
+      "node": "A",
+      "record_at": "2026-12-22T01:20:00Z",
+      "deps": [
+        "edit"
+      ],
+      "payload": {
+        "kind": "defer",
+        "reason": "等待核對"
+      }
+    },
+    {
+      "id": "pause",
+      "type": "pause",
+      "node": "A",
+      "record_at": "2026-12-22T02:00:00Z",
+      "deps": [],
+      "payload": {
+        "job": "$local"
+      }
+    },
+    {
+      "id": "update",
+      "type": "update",
+      "node": "B",
+      "record_at": "2026-12-22T03:00:00Z",
+      "deps": [
+        "view"
+      ],
+      "payload": {
+        "text": "合成另一支更新"
+      }
+    },
+    {
+      "id": "return",
+      "type": "return",
+      "node": "B",
+      "record_at": "2026-12-22T03:30:00Z",
+      "deps": [
+        "update"
+      ],
+      "payload": {
+        "job": "$remote",
+        "requested": "2026-12-22T00:30:00Z",
+        "takeover": "2026-12-22T03:10:00Z",
+        "run": "$other"
+      }
+    },
+    {
+      "id": "withdraw",
+      "type": "withdraw",
+      "node": "A",
+      "record_at": "2026-12-22T03:40:00Z",
+      "deps": [
+        "decide"
+      ],
+      "payload": {
+        "target_decision": "decide",
+        "reason": "已補資料",
+        "carried": [
+          "edit"
+        ],
+        "not_carried": []
+      }
+    },
+    {
+      "id": "result",
+      "type": "result",
+      "node": "A",
+      "record_at": "2026-12-22T05:00:00Z",
+      "deps": [
+        "withdraw"
+      ],
+      "payload": {
+        "run": "$base",
+        "run_sha256": "$base_sha"
+      }
+    }
+  ],
+  "leave": {
+    "events_seq": 1,
+    "cutoff_seq": 2
+  },
+  "actions": [
+    {
+      "type": "replay_start",
+      "from_seq": 1
+    },
+    {
+      "type": "replay_pause",
+      "cursor": 4,
+      "pos": {
+        "place": {
+          "study": {
+            "id": "p07-app",
+            "synthetic": true
+          },
+          "branch": "base",
+          "run": "$base",
+          "map": "tree",
+          "object": {
+            "kind": "coefficient",
+            "id": "x",
+            "version": 1
+          },
+          "run_sha256": "$base_sha",
+          "context": null
+        },
+        "viewport": {
+          "map": "tree",
+          "x": 7,
+          "y": 8,
+          "zoom": 2
+        },
+        "filters": [],
+        "breakpoint": "draft",
+        "version": 1,
+        "discussion": null
+      }
+    },
+    {
+      "type": "replay_expand",
+      "node": "A",
+      "to_seq": 8
+    },
+    {
+      "type": "replay_compare",
+      "node": "A",
+      "a": 4,
+      "b": 8
+    },
+    {
+      "type": "replay_mode",
+      "node": "A",
+      "mode": "then"
+    },
+    {
+      "type": "replay_mode",
+      "node": "A",
+      "mode": "latest"
+    },
+    {
+      "type": "replay_collapse",
+      "node": "A"
+    },
+    {
+      "type": "replay_resume",
+      "cursor": 4
+    },
+    {
+      "type": "replay_skip"
+    }
+  ],
+  "fork": {
+    "request_id": "synthetic-fork",
+    "study": {
+      "id": "p07-app",
+      "synthetic": true
+    },
+    "node": {
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "branch": "base",
+      "run": "$base",
+      "map": "tree",
+      "object": {
+        "kind": "coefficient",
+        "id": "x"
+      }
+    },
+    "cursor": 4,
+    "local_cursor": 8,
+    "basis": "then"
+  }
+}

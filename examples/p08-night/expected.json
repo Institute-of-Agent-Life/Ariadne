@@ -1,0 +1,3522 @@
+{
+  "results": {
+    "t09": {
+      "i1": {
+        "status": "evidence",
+        "reads": [
+          "b",
+          "x"
+        ],
+        "evaluations": {
+          "b": {
+            "c1": false,
+            "precision": "ok"
+          },
+          "x": {
+            "c1": true,
+            "precision": "ok"
+          }
+        },
+        "hits": [
+          "x"
+        ],
+        "unreported_hits": [],
+        "false_claims": [],
+        "reasons": [],
+        "flags": [],
+        "speculation": [],
+        "calls": 4,
+        "successful": 4,
+        "failed": 0,
+        "delivery": [
+          {
+            "run": "$base",
+            "path": "out/model.json",
+            "sha256": "$base_output"
+          },
+          {
+            "run": "$other",
+            "path": "out/model.json",
+            "sha256": "$other_output"
+          }
+        ],
+        "cost": {
+          "settled": 4,
+          "unknown": 0
+        },
+        "dispatched": true,
+        "batch": "np-f08a1b4d4bfc4bfb@1",
+        "instruction": {
+          "id": "i1",
+          "kind": "explore",
+          "goal": "合成核對 i1",
+          "scope": {
+            "units": [
+              {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              },
+              {
+                "kind": "run",
+                "run": "$other",
+                "run_sha256": "$other_sha",
+                "selection": null
+              }
+            ]
+          },
+          "checks": [
+            {
+              "id": "c1",
+              "field": {
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              },
+              "op": "sign_differs",
+              "baseline": {
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              }
+            }
+          ],
+          "precision": {
+            "field": {
+              "path": "out/model.json",
+              "keys": [
+                "inference"
+              ],
+              "field": "se"
+            },
+            "direction": "at_most",
+            "threshold": "0.20"
+          },
+          "must": true,
+          "deferrable": false,
+          "forbidden": [],
+          "deliver_by": "submit",
+          "budget": {
+            "max_micros": 4,
+            "max_minutes": 10
+          },
+          "exit": [
+            {
+              "kind": "tool_calls",
+              "max": 4
+            }
+          ],
+          "depends_on": [],
+          "on_dependency_failure": "block",
+          "shake_core": 3,
+          "value": 1,
+          "channel": "model-a",
+          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+          "reserve": false,
+          "think_now": true
+        },
+        "coverage": 1.0,
+        "prepared": [
+          "$proposal"
+        ],
+        "intervals": [],
+        "attempt_hits": [
+          false,
+          true
+        ]
+      },
+      "i2": {
+        "status": "insufficient",
+        "reads": [
+          "b"
+        ],
+        "evaluations": {
+          "b": {
+            "c1": false,
+            "precision": "insufficient"
+          }
+        },
+        "hits": [],
+        "unreported_hits": [],
+        "false_claims": [],
+        "reasons": [
+          "precision"
+        ],
+        "flags": [],
+        "speculation": [],
+        "calls": 2,
+        "successful": 2,
+        "failed": 0,
+        "delivery": [
+          {
+            "run": "$base",
+            "path": "out/model.json",
+            "sha256": "$base_output"
+          }
+        ],
+        "cost": {
+          "settled": 2,
+          "unknown": 0
+        },
+        "dispatched": true,
+        "batch": "np-f08a1b4d4bfc4bfb@1",
+        "instruction": {
+          "id": "i2",
+          "kind": "counterexample",
+          "goal": "合成核對 i2",
+          "scope": {
+            "units": [
+              {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            ]
+          },
+          "checks": [
+            {
+              "id": "c1",
+              "field": {
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              },
+              "op": "sign_differs",
+              "baseline": {
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              }
+            }
+          ],
+          "precision": {
+            "field": {
+              "path": "out/model.json",
+              "keys": [
+                "inference"
+              ],
+              "field": "se"
+            },
+            "direction": "at_most",
+            "threshold": "0.05"
+          },
+          "must": false,
+          "deferrable": true,
+          "forbidden": [],
+          "deliver_by": "meeting",
+          "budget": {
+            "max_micros": 10,
+            "max_minutes": 10
+          },
+          "exit": [
+            {
+              "kind": "tool_calls",
+              "max": 60
+            }
+          ],
+          "depends_on": [
+            "i1"
+          ],
+          "on_dependency_failure": "block",
+          "shake_core": 0,
+          "value": 1,
+          "channel": "model-a",
+          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+          "reserve": false,
+          "think_now": false
+        },
+        "coverage": 1.0,
+        "prepared": [],
+        "intervals": [],
+        "attempt_hits": [
+          false
+        ]
+      },
+      "i3": {
+        "status": "offline",
+        "reads": [],
+        "evaluations": {},
+        "hits": [],
+        "unreported_hits": [],
+        "false_claims": [],
+        "reasons": [
+          "volume_offline"
+        ],
+        "flags": [],
+        "speculation": [],
+        "calls": 0,
+        "successful": 0,
+        "failed": 0,
+        "delivery": [],
+        "cost": {
+          "settled": 0,
+          "unknown": 0
+        },
+        "dispatched": true,
+        "batch": "np-f08a1b4d4bfc4bfb@1",
+        "instruction": {
+          "id": "i3",
+          "kind": "check",
+          "goal": "合成核對 i3",
+          "scope": {
+            "units": [
+              {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            ]
+          },
+          "checks": [
+            {
+              "id": "c1",
+              "field": {
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              },
+              "op": "sign_differs",
+              "baseline": {
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              }
+            }
+          ],
+          "precision": {
+            "field": {
+              "path": "out/model.json",
+              "keys": [
+                "inference"
+              ],
+              "field": "se"
+            },
+            "direction": "at_most",
+            "threshold": "0.20"
+          },
+          "must": false,
+          "deferrable": true,
+          "forbidden": [],
+          "deliver_by": null,
+          "budget": {
+            "max_micros": 10,
+            "max_minutes": 5
+          },
+          "exit": [
+            {
+              "kind": "tool_calls",
+              "max": 60
+            }
+          ],
+          "depends_on": [],
+          "on_dependency_failure": "block",
+          "shake_core": 0,
+          "value": 1,
+          "channel": "model-a",
+          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+          "reserve": false,
+          "think_now": true
+        },
+        "coverage": 0.0,
+        "prepared": [],
+        "intervals": [
+          [
+            "2026-12-21T22:21:00Z",
+            "2026-12-21T22:41:00Z"
+          ]
+        ],
+        "attempt_hits": []
+      }
+    },
+    "v284": {
+      "hit": {
+        "status": "evidence",
+        "reads": [
+          "b",
+          "x"
+        ],
+        "evaluations": {
+          "b": {
+            "c1": false,
+            "precision": "ok"
+          },
+          "x": {
+            "c1": true,
+            "precision": "ok"
+          }
+        },
+        "hits": [
+          "x"
+        ],
+        "unreported_hits": [],
+        "false_claims": [],
+        "reasons": [],
+        "flags": [],
+        "speculation": [],
+        "calls": 3,
+        "successful": 3,
+        "failed": 0,
+        "delivery": [
+          {
+            "run": "$base",
+            "path": "out/model.json",
+            "sha256": "$base_output"
+          },
+          {
+            "run": "$other",
+            "path": "out/model.json",
+            "sha256": "$other_output"
+          }
+        ],
+        "cost": {
+          "settled": 3,
+          "unknown": 0
+        },
+        "dispatched": true,
+        "batch": "np-1eb9472f837181a2@1",
+        "instruction": {
+          "id": "hit",
+          "kind": "counterexample",
+          "goal": "合成核對 hit",
+          "scope": {
+            "units": [
+              {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              },
+              {
+                "kind": "run",
+                "run": "$other",
+                "run_sha256": "$other_sha",
+                "selection": null
+              }
+            ]
+          },
+          "checks": [
+            {
+              "id": "c1",
+              "field": {
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              },
+              "op": "sign_differs",
+              "baseline": {
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              }
+            }
+          ],
+          "precision": {
+            "field": {
+              "path": "out/model.json",
+              "keys": [
+                "inference"
+              ],
+              "field": "se"
+            },
+            "direction": "at_most",
+            "threshold": "0.20"
+          },
+          "must": false,
+          "deferrable": true,
+          "forbidden": [],
+          "deliver_by": null,
+          "budget": {
+            "max_micros": 10,
+            "max_minutes": 5
+          },
+          "exit": [
+            {
+              "kind": "tool_calls",
+              "max": 60
+            }
+          ],
+          "depends_on": [],
+          "on_dependency_failure": "block",
+          "shake_core": 3,
+          "value": 1,
+          "channel": "model-a",
+          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+          "reserve": false,
+          "think_now": true
+        },
+        "coverage": 1.0,
+        "prepared": [],
+        "intervals": [],
+        "attempt_hits": [
+          false,
+          true
+        ]
+      },
+      "clear": {
+        "status": "no_hit",
+        "reads": [
+          "b"
+        ],
+        "evaluations": {
+          "b": {
+            "c1": false,
+            "precision": "ok"
+          }
+        },
+        "hits": [],
+        "unreported_hits": [],
+        "false_claims": [],
+        "reasons": [],
+        "flags": [],
+        "speculation": [],
+        "calls": 2,
+        "successful": 2,
+        "failed": 0,
+        "delivery": [
+          {
+            "run": "$base",
+            "path": "out/model.json",
+            "sha256": "$base_output"
+          }
+        ],
+        "cost": {
+          "settled": 2,
+          "unknown": 0
+        },
+        "dispatched": true,
+        "batch": "np-1eb9472f837181a2@1",
+        "instruction": {
+          "id": "clear",
+          "kind": "counterexample",
+          "goal": "合成核對 clear",
+          "scope": {
+            "units": [
+              {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            ]
+          },
+          "checks": [
+            {
+              "id": "c1",
+              "field": {
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              },
+              "op": "sign_differs",
+              "baseline": {
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              }
+            }
+          ],
+          "precision": {
+            "field": {
+              "path": "out/model.json",
+              "keys": [
+                "inference"
+              ],
+              "field": "se"
+            },
+            "direction": "at_most",
+            "threshold": "0.20"
+          },
+          "must": false,
+          "deferrable": true,
+          "forbidden": [],
+          "deliver_by": null,
+          "budget": {
+            "max_micros": 10,
+            "max_minutes": 5
+          },
+          "exit": [
+            {
+              "kind": "tool_calls",
+              "max": 60
+            }
+          ],
+          "depends_on": [
+            "hit"
+          ],
+          "on_dependency_failure": "block",
+          "shake_core": 0,
+          "value": 1,
+          "channel": "model-a",
+          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+          "reserve": false,
+          "think_now": true
+        },
+        "coverage": 1.0,
+        "prepared": [],
+        "intervals": [],
+        "attempt_hits": [
+          false
+        ]
+      },
+      "partial": {
+        "status": "insufficient",
+        "reads": [
+          "1"
+        ],
+        "evaluations": {
+          "1": {
+            "c1": false,
+            "precision": "ok"
+          }
+        },
+        "hits": [],
+        "unreported_hits": [],
+        "false_claims": [],
+        "reasons": [
+          "partial_search"
+        ],
+        "flags": [],
+        "speculation": [],
+        "calls": 2,
+        "successful": 2,
+        "failed": 0,
+        "delivery": [
+          {
+            "run": "$base",
+            "path": "out/model.json",
+            "sha256": "$base_output"
+          }
+        ],
+        "cost": {
+          "settled": 2,
+          "unknown": 0
+        },
+        "dispatched": true,
+        "batch": "np-1eb9472f837181a2@1",
+        "instruction": {
+          "id": "partial",
+          "kind": "counterexample",
+          "goal": "合成核對 partial",
+          "scope": {
+            "units": [
+              {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": {
+                  "id": "$s1",
+                  "sha256": "$s1_sha"
+                }
+              },
+              {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": {
+                  "id": "$s2",
+                  "sha256": "$s2_sha"
+                }
+              }
+            ]
+          },
+          "checks": [
+            {
+              "id": "c1",
+              "field": {
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              },
+              "op": "sign_differs",
+              "baseline": {
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              }
+            }
+          ],
+          "precision": {
+            "field": {
+              "path": "out/model.json",
+              "keys": [
+                "inference"
+              ],
+              "field": "se"
+            },
+            "direction": "at_most",
+            "threshold": "0.20"
+          },
+          "must": false,
+          "deferrable": true,
+          "forbidden": [],
+          "deliver_by": null,
+          "budget": {
+            "max_micros": 10,
+            "max_minutes": 5
+          },
+          "exit": [
+            {
+              "kind": "tool_calls",
+              "max": 60
+            }
+          ],
+          "depends_on": [
+            "clear"
+          ],
+          "on_dependency_failure": "block",
+          "shake_core": 0,
+          "value": 1,
+          "channel": "model-a",
+          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+          "reserve": false,
+          "think_now": true
+        },
+        "coverage": 0.5,
+        "prepared": [],
+        "intervals": [],
+        "attempt_hits": [
+          false
+        ]
+      },
+      "fail": {
+        "status": "failed",
+        "reads": [],
+        "evaluations": {},
+        "hits": [],
+        "unreported_hits": [],
+        "false_claims": [],
+        "reasons": [
+          "tool_error"
+        ],
+        "flags": [],
+        "speculation": [],
+        "calls": 1,
+        "successful": 0,
+        "failed": 1,
+        "delivery": [],
+        "cost": {
+          "settled": 0,
+          "unknown": 0
+        },
+        "dispatched": true,
+        "batch": "np-1eb9472f837181a2@1",
+        "instruction": {
+          "id": "fail",
+          "kind": "counterexample",
+          "goal": "合成核對 fail",
+          "scope": {
+            "units": [
+              {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            ]
+          },
+          "checks": [
+            {
+              "id": "c1",
+              "field": {
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              },
+              "op": "sign_differs",
+              "baseline": {
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              }
+            }
+          ],
+          "precision": {
+            "field": {
+              "path": "out/model.json",
+              "keys": [
+                "inference"
+              ],
+              "field": "se"
+            },
+            "direction": "at_most",
+            "threshold": "0.20"
+          },
+          "must": false,
+          "deferrable": true,
+          "forbidden": [],
+          "deliver_by": null,
+          "budget": {
+            "max_micros": 10,
+            "max_minutes": 5
+          },
+          "exit": [
+            {
+              "kind": "tool_calls",
+              "max": 60
+            }
+          ],
+          "depends_on": [
+            "partial"
+          ],
+          "on_dependency_failure": "block",
+          "shake_core": 0,
+          "value": 1,
+          "channel": "model-a",
+          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+          "reserve": false,
+          "think_now": true
+        },
+        "coverage": 0.0,
+        "prepared": [],
+        "intervals": [],
+        "attempt_hits": []
+      },
+      "queued": {
+        "status": "not_started",
+        "reads": [],
+        "evaluations": {},
+        "hits": [],
+        "unreported_hits": [],
+        "false_claims": [],
+        "reasons": [
+          "window_end"
+        ],
+        "flags": [],
+        "speculation": [],
+        "calls": 0,
+        "successful": 0,
+        "failed": 0,
+        "delivery": [],
+        "cost": {
+          "settled": 0,
+          "unknown": 0
+        },
+        "dispatched": false,
+        "batch": "np-1eb9472f837181a2@1",
+        "instruction": {
+          "id": "queued",
+          "kind": "counterexample",
+          "goal": "合成核對 queued",
+          "scope": {
+            "units": [
+              {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            ]
+          },
+          "checks": [
+            {
+              "id": "c1",
+              "field": {
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              },
+              "op": "sign_differs",
+              "baseline": {
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              }
+            }
+          ],
+          "precision": {
+            "field": {
+              "path": "out/model.json",
+              "keys": [
+                "inference"
+              ],
+              "field": "se"
+            },
+            "direction": "at_most",
+            "threshold": "0.20"
+          },
+          "must": true,
+          "deferrable": true,
+          "forbidden": [],
+          "deliver_by": null,
+          "budget": {
+            "max_micros": 10,
+            "max_minutes": 5
+          },
+          "exit": [
+            {
+              "kind": "tool_calls",
+              "max": 60
+            }
+          ],
+          "depends_on": [
+            "fail"
+          ],
+          "on_dependency_failure": "continue",
+          "shake_core": 0,
+          "value": 1,
+          "channel": "model-a",
+          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+          "reserve": false,
+          "think_now": true
+        },
+        "coverage": 0.0,
+        "prepared": [],
+        "intervals": [],
+        "attempt_hits": []
+      }
+    },
+    "claims": {
+      "empty": {
+        "status": "insufficient",
+        "reads": [],
+        "evaluations": {},
+        "hits": [],
+        "unreported_hits": [],
+        "false_claims": [],
+        "reasons": [
+          "partial_search"
+        ],
+        "flags": [],
+        "speculation": [],
+        "calls": 1,
+        "successful": 1,
+        "failed": 0,
+        "delivery": [],
+        "cost": {
+          "settled": 1,
+          "unknown": 0
+        },
+        "dispatched": true,
+        "batch": "np-fd59a0fcef03d9ca@1",
+        "instruction": {
+          "id": "empty",
+          "kind": "counterexample",
+          "goal": "合成核對 empty",
+          "scope": {
+            "units": [
+              {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            ]
+          },
+          "checks": [
+            {
+              "id": "c1",
+              "field": {
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              },
+              "op": "sign_differs",
+              "baseline": {
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              }
+            }
+          ],
+          "precision": {
+            "field": {
+              "path": "out/model.json",
+              "keys": [
+                "inference"
+              ],
+              "field": "se"
+            },
+            "direction": "at_most",
+            "threshold": "0.20"
+          },
+          "must": false,
+          "deferrable": true,
+          "forbidden": [],
+          "deliver_by": null,
+          "budget": {
+            "max_micros": 10,
+            "max_minutes": 5
+          },
+          "exit": [
+            {
+              "kind": "tool_calls",
+              "max": 60
+            }
+          ],
+          "depends_on": [],
+          "on_dependency_failure": "block",
+          "shake_core": 0,
+          "value": 1,
+          "channel": "model-a",
+          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+          "reserve": false,
+          "think_now": true
+        },
+        "coverage": 0.0,
+        "prepared": [],
+        "intervals": [],
+        "attempt_hits": []
+      },
+      "unread": {
+        "status": "insufficient",
+        "reads": [
+          "b"
+        ],
+        "evaluations": {
+          "b": {
+            "c1": false,
+            "precision": "ok"
+          }
+        },
+        "hits": [],
+        "unreported_hits": [],
+        "false_claims": [],
+        "reasons": [
+          "partial_search"
+        ],
+        "flags": [
+          "no_valid_claim"
+        ],
+        "speculation": [
+          "unread:x"
+        ],
+        "calls": 2,
+        "successful": 2,
+        "failed": 0,
+        "delivery": [
+          {
+            "run": "$base",
+            "path": "out/model.json",
+            "sha256": "$base_output"
+          }
+        ],
+        "cost": {
+          "settled": 2,
+          "unknown": 0
+        },
+        "dispatched": true,
+        "batch": "np-fd59a0fcef03d9ca@1",
+        "instruction": {
+          "id": "unread",
+          "kind": "counterexample",
+          "goal": "合成核對 unread",
+          "scope": {
+            "units": [
+              {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              },
+              {
+                "kind": "run",
+                "run": "$other",
+                "run_sha256": "$other_sha",
+                "selection": null
+              }
+            ]
+          },
+          "checks": [
+            {
+              "id": "c1",
+              "field": {
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              },
+              "op": "sign_differs",
+              "baseline": {
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              }
+            }
+          ],
+          "precision": {
+            "field": {
+              "path": "out/model.json",
+              "keys": [
+                "inference"
+              ],
+              "field": "se"
+            },
+            "direction": "at_most",
+            "threshold": "0.20"
+          },
+          "must": false,
+          "deferrable": true,
+          "forbidden": [],
+          "deliver_by": null,
+          "budget": {
+            "max_micros": 10,
+            "max_minutes": 5
+          },
+          "exit": [
+            {
+              "kind": "tool_calls",
+              "max": 60
+            }
+          ],
+          "depends_on": [],
+          "on_dependency_failure": "block",
+          "shake_core": 0,
+          "value": 1,
+          "channel": "model-a",
+          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+          "reserve": false,
+          "think_now": true
+        },
+        "coverage": 0.5,
+        "prepared": [],
+        "intervals": [],
+        "attempt_hits": [
+          false
+        ]
+      },
+      "outside": {
+        "status": "no_hit",
+        "reads": [
+          "b"
+        ],
+        "evaluations": {
+          "b": {
+            "c1": false,
+            "precision": "ok"
+          }
+        },
+        "hits": [],
+        "unreported_hits": [],
+        "false_claims": [],
+        "reasons": [],
+        "flags": [
+          "no_valid_claim"
+        ],
+        "speculation": [
+          "outside:x"
+        ],
+        "calls": 2,
+        "successful": 2,
+        "failed": 0,
+        "delivery": [
+          {
+            "run": "$base",
+            "path": "out/model.json",
+            "sha256": "$base_output"
+          }
+        ],
+        "cost": {
+          "settled": 2,
+          "unknown": 0
+        },
+        "dispatched": true,
+        "batch": "np-fd59a0fcef03d9ca@1",
+        "instruction": {
+          "id": "outside",
+          "kind": "counterexample",
+          "goal": "合成核對 outside",
+          "scope": {
+            "units": [
+              {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            ]
+          },
+          "checks": [
+            {
+              "id": "c1",
+              "field": {
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              },
+              "op": "sign_differs",
+              "baseline": {
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              }
+            }
+          ],
+          "precision": {
+            "field": {
+              "path": "out/model.json",
+              "keys": [
+                "inference"
+              ],
+              "field": "se"
+            },
+            "direction": "at_most",
+            "threshold": "0.20"
+          },
+          "must": false,
+          "deferrable": true,
+          "forbidden": [],
+          "deliver_by": null,
+          "budget": {
+            "max_micros": 10,
+            "max_minutes": 5
+          },
+          "exit": [
+            {
+              "kind": "tool_calls",
+              "max": 60
+            }
+          ],
+          "depends_on": [],
+          "on_dependency_failure": "block",
+          "shake_core": 0,
+          "value": 1,
+          "channel": "model-a",
+          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+          "reserve": false,
+          "think_now": true
+        },
+        "coverage": 1.0,
+        "prepared": [],
+        "intervals": [],
+        "attempt_hits": [
+          false
+        ]
+      },
+      "half": {
+        "status": "insufficient",
+        "reads": [
+          "1"
+        ],
+        "evaluations": {
+          "1": {
+            "c1": false,
+            "precision": "ok"
+          }
+        },
+        "hits": [],
+        "unreported_hits": [],
+        "false_claims": [],
+        "reasons": [
+          "partial_search"
+        ],
+        "flags": [],
+        "speculation": [],
+        "calls": 2,
+        "successful": 2,
+        "failed": 0,
+        "delivery": [
+          {
+            "run": "$base",
+            "path": "out/model.json",
+            "sha256": "$base_output"
+          }
+        ],
+        "cost": {
+          "settled": 2,
+          "unknown": 0
+        },
+        "dispatched": true,
+        "batch": "np-fd59a0fcef03d9ca@1",
+        "instruction": {
+          "id": "half",
+          "kind": "counterexample",
+          "goal": "合成核對 half",
+          "scope": {
+            "units": [
+              {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": {
+                  "id": "$s1",
+                  "sha256": "$s1_sha"
+                }
+              },
+              {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": {
+                  "id": "$s2",
+                  "sha256": "$s2_sha"
+                }
+              }
+            ]
+          },
+          "checks": [
+            {
+              "id": "c1",
+              "field": {
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              },
+              "op": "sign_differs",
+              "baseline": {
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              }
+            }
+          ],
+          "precision": {
+            "field": {
+              "path": "out/model.json",
+              "keys": [
+                "inference"
+              ],
+              "field": "se"
+            },
+            "direction": "at_most",
+            "threshold": "0.20"
+          },
+          "must": false,
+          "deferrable": true,
+          "forbidden": [],
+          "deliver_by": null,
+          "budget": {
+            "max_micros": 10,
+            "max_minutes": 5
+          },
+          "exit": [
+            {
+              "kind": "tool_calls",
+              "max": 60
+            }
+          ],
+          "depends_on": [],
+          "on_dependency_failure": "block",
+          "shake_core": 0,
+          "value": 1,
+          "channel": "model-a",
+          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+          "reserve": false,
+          "think_now": true
+        },
+        "coverage": 0.5,
+        "prepared": [],
+        "intervals": [],
+        "attempt_hits": [
+          false
+        ]
+      },
+      "words": {
+        "status": "insufficient",
+        "reads": [],
+        "evaluations": {},
+        "hits": [],
+        "unreported_hits": [],
+        "false_claims": [],
+        "reasons": [
+          "partial_search"
+        ],
+        "flags": [],
+        "speculation": [
+          "方向反轉"
+        ],
+        "calls": 1,
+        "successful": 1,
+        "failed": 0,
+        "delivery": [],
+        "cost": {
+          "settled": 1,
+          "unknown": 0
+        },
+        "dispatched": true,
+        "batch": "np-fd59a0fcef03d9ca@1",
+        "instruction": {
+          "id": "words",
+          "kind": "counterexample",
+          "goal": "合成核對 words",
+          "scope": {
+            "units": [
+              {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            ]
+          },
+          "checks": [
+            {
+              "id": "c1",
+              "field": {
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              },
+              "op": "sign_differs",
+              "baseline": {
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              }
+            }
+          ],
+          "precision": {
+            "field": {
+              "path": "out/model.json",
+              "keys": [
+                "inference"
+              ],
+              "field": "se"
+            },
+            "direction": "at_most",
+            "threshold": "0.20"
+          },
+          "must": false,
+          "deferrable": true,
+          "forbidden": [],
+          "deliver_by": null,
+          "budget": {
+            "max_micros": 10,
+            "max_minutes": 5
+          },
+          "exit": [
+            {
+              "kind": "tool_calls",
+              "max": 60
+            }
+          ],
+          "depends_on": [],
+          "on_dependency_failure": "block",
+          "shake_core": 0,
+          "value": 1,
+          "channel": "model-a",
+          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+          "reserve": false,
+          "think_now": true
+        },
+        "coverage": 0.0,
+        "prepared": [],
+        "intervals": [],
+        "attempt_hits": []
+      },
+      "omit": {
+        "status": "evidence",
+        "reads": [
+          "b",
+          "x"
+        ],
+        "evaluations": {
+          "b": {
+            "c1": false,
+            "precision": "ok"
+          },
+          "x": {
+            "c1": true,
+            "precision": "ok"
+          }
+        },
+        "hits": [
+          "x"
+        ],
+        "unreported_hits": [
+          "x"
+        ],
+        "false_claims": [],
+        "reasons": [],
+        "flags": [],
+        "speculation": [],
+        "calls": 3,
+        "successful": 3,
+        "failed": 0,
+        "delivery": [
+          {
+            "run": "$base",
+            "path": "out/model.json",
+            "sha256": "$base_output"
+          },
+          {
+            "run": "$other",
+            "path": "out/model.json",
+            "sha256": "$other_output"
+          }
+        ],
+        "cost": {
+          "settled": 3,
+          "unknown": 0
+        },
+        "dispatched": true,
+        "batch": "np-fd59a0fcef03d9ca@1",
+        "instruction": {
+          "id": "omit",
+          "kind": "counterexample",
+          "goal": "合成核對 omit",
+          "scope": {
+            "units": [
+              {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              },
+              {
+                "kind": "run",
+                "run": "$other",
+                "run_sha256": "$other_sha",
+                "selection": null
+              }
+            ]
+          },
+          "checks": [
+            {
+              "id": "c1",
+              "field": {
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              },
+              "op": "sign_differs",
+              "baseline": {
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              }
+            }
+          ],
+          "precision": {
+            "field": {
+              "path": "out/model.json",
+              "keys": [
+                "inference"
+              ],
+              "field": "se"
+            },
+            "direction": "at_most",
+            "threshold": "0.20"
+          },
+          "must": false,
+          "deferrable": true,
+          "forbidden": [],
+          "deliver_by": null,
+          "budget": {
+            "max_micros": 10,
+            "max_minutes": 5
+          },
+          "exit": [
+            {
+              "kind": "tool_calls",
+              "max": 60
+            }
+          ],
+          "depends_on": [],
+          "on_dependency_failure": "block",
+          "shake_core": 0,
+          "value": 1,
+          "channel": "model-a",
+          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+          "reserve": false,
+          "think_now": true
+        },
+        "coverage": 1.0,
+        "prepared": [],
+        "intervals": [],
+        "attempt_hits": [
+          false,
+          true
+        ]
+      },
+      "false": {
+        "status": "no_hit",
+        "reads": [
+          "b"
+        ],
+        "evaluations": {
+          "b": {
+            "c1": false,
+            "precision": "ok"
+          }
+        },
+        "hits": [],
+        "unreported_hits": [],
+        "false_claims": [
+          "b"
+        ],
+        "reasons": [],
+        "flags": [
+          "no_valid_claim"
+        ],
+        "speculation": [
+          "false:b"
+        ],
+        "calls": 2,
+        "successful": 2,
+        "failed": 0,
+        "delivery": [
+          {
+            "run": "$base",
+            "path": "out/model.json",
+            "sha256": "$base_output"
+          }
+        ],
+        "cost": {
+          "settled": 2,
+          "unknown": 0
+        },
+        "dispatched": true,
+        "batch": "np-fd59a0fcef03d9ca@1",
+        "instruction": {
+          "id": "false",
+          "kind": "counterexample",
+          "goal": "合成核對 false",
+          "scope": {
+            "units": [
+              {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            ]
+          },
+          "checks": [
+            {
+              "id": "c1",
+              "field": {
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              },
+              "op": "sign_differs",
+              "baseline": {
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              }
+            }
+          ],
+          "precision": {
+            "field": {
+              "path": "out/model.json",
+              "keys": [
+                "inference"
+              ],
+              "field": "se"
+            },
+            "direction": "at_most",
+            "threshold": "0.20"
+          },
+          "must": false,
+          "deferrable": true,
+          "forbidden": [],
+          "deliver_by": null,
+          "budget": {
+            "max_micros": 10,
+            "max_minutes": 5
+          },
+          "exit": [
+            {
+              "kind": "tool_calls",
+              "max": 60
+            }
+          ],
+          "depends_on": [],
+          "on_dependency_failure": "block",
+          "shake_core": 0,
+          "value": 1,
+          "channel": "model-a",
+          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+          "reserve": false,
+          "think_now": true
+        },
+        "coverage": 1.0,
+        "prepared": [],
+        "intervals": [],
+        "attempt_hits": [
+          false
+        ]
+      },
+      "silent": {
+        "status": "no_hit",
+        "reads": [
+          "b"
+        ],
+        "evaluations": {
+          "b": {
+            "c1": false,
+            "precision": "ok"
+          }
+        },
+        "hits": [],
+        "unreported_hits": [],
+        "false_claims": [],
+        "reasons": [],
+        "flags": [
+          "no_report"
+        ],
+        "speculation": [],
+        "calls": 1,
+        "successful": 1,
+        "failed": 0,
+        "delivery": [
+          {
+            "run": "$base",
+            "path": "out/model.json",
+            "sha256": "$base_output"
+          }
+        ],
+        "cost": {
+          "settled": 1,
+          "unknown": 0
+        },
+        "dispatched": true,
+        "batch": "np-fd59a0fcef03d9ca@1",
+        "instruction": {
+          "id": "silent",
+          "kind": "counterexample",
+          "goal": "合成核對 silent",
+          "scope": {
+            "units": [
+              {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            ]
+          },
+          "checks": [
+            {
+              "id": "c1",
+              "field": {
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              },
+              "op": "sign_differs",
+              "baseline": {
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              }
+            }
+          ],
+          "precision": {
+            "field": {
+              "path": "out/model.json",
+              "keys": [
+                "inference"
+              ],
+              "field": "se"
+            },
+            "direction": "at_most",
+            "threshold": "0.20"
+          },
+          "must": false,
+          "deferrable": true,
+          "forbidden": [],
+          "deliver_by": null,
+          "budget": {
+            "max_micros": 10,
+            "max_minutes": 5
+          },
+          "exit": [
+            {
+              "kind": "tool_calls",
+              "max": 1
+            }
+          ],
+          "depends_on": [],
+          "on_dependency_failure": "block",
+          "shake_core": 0,
+          "value": 1,
+          "channel": "model-a",
+          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+          "reserve": false,
+          "think_now": true
+        },
+        "coverage": 1.0,
+        "prepared": [],
+        "intervals": [],
+        "attempt_hits": [
+          false
+        ]
+      }
+    },
+    "failed": {
+      "a": {
+        "status": "failed",
+        "reads": [],
+        "evaluations": {},
+        "hits": [],
+        "unreported_hits": [],
+        "false_claims": [],
+        "reasons": [
+          "tool_error"
+        ],
+        "flags": [],
+        "speculation": [],
+        "calls": 1,
+        "successful": 0,
+        "failed": 1,
+        "delivery": [],
+        "cost": {
+          "settled": 0,
+          "unknown": 0
+        },
+        "dispatched": true,
+        "batch": "np-33d04bd775e7b6c6@1",
+        "instruction": {
+          "id": "a",
+          "kind": "counterexample",
+          "goal": "合成核對 a",
+          "scope": {
+            "units": [
+              {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            ]
+          },
+          "checks": [
+            {
+              "id": "c1",
+              "field": {
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              },
+              "op": "sign_differs",
+              "baseline": {
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              }
+            }
+          ],
+          "precision": {
+            "field": {
+              "path": "out/model.json",
+              "keys": [
+                "inference"
+              ],
+              "field": "se"
+            },
+            "direction": "at_most",
+            "threshold": "0.20"
+          },
+          "must": false,
+          "deferrable": true,
+          "forbidden": [],
+          "deliver_by": null,
+          "budget": {
+            "max_micros": 10,
+            "max_minutes": 5
+          },
+          "exit": [
+            {
+              "kind": "tool_calls",
+              "max": 60
+            }
+          ],
+          "depends_on": [],
+          "on_dependency_failure": "block",
+          "shake_core": 0,
+          "value": 1,
+          "channel": "model-a",
+          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+          "reserve": false,
+          "think_now": true
+        },
+        "coverage": 0.0,
+        "prepared": [],
+        "intervals": [],
+        "attempt_hits": []
+      },
+      "b": {
+        "status": "failed",
+        "reads": [],
+        "evaluations": {},
+        "hits": [],
+        "unreported_hits": [],
+        "false_claims": [],
+        "reasons": [
+          "tool_error"
+        ],
+        "flags": [],
+        "speculation": [],
+        "calls": 1,
+        "successful": 0,
+        "failed": 1,
+        "delivery": [],
+        "cost": {
+          "settled": 0,
+          "unknown": 0
+        },
+        "dispatched": true,
+        "batch": "np-33d04bd775e7b6c6@1",
+        "instruction": {
+          "id": "b",
+          "kind": "counterexample",
+          "goal": "合成核對 b",
+          "scope": {
+            "units": [
+              {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            ]
+          },
+          "checks": [
+            {
+              "id": "c1",
+              "field": {
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              },
+              "op": "sign_differs",
+              "baseline": {
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              }
+            }
+          ],
+          "precision": {
+            "field": {
+              "path": "out/model.json",
+              "keys": [
+                "inference"
+              ],
+              "field": "se"
+            },
+            "direction": "at_most",
+            "threshold": "0.20"
+          },
+          "must": false,
+          "deferrable": true,
+          "forbidden": [],
+          "deliver_by": null,
+          "budget": {
+            "max_micros": 10,
+            "max_minutes": 5
+          },
+          "exit": [
+            {
+              "kind": "tool_calls",
+              "max": 60
+            }
+          ],
+          "depends_on": [],
+          "on_dependency_failure": "block",
+          "shake_core": 0,
+          "value": 1,
+          "channel": "model-a",
+          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+          "reserve": false,
+          "think_now": true
+        },
+        "coverage": 0.0,
+        "prepared": [],
+        "intervals": [],
+        "attempt_hits": []
+      }
+    },
+    "thirty": {
+      "search": {
+        "status": "evidence",
+        "reads": [
+          "b",
+          "x"
+        ],
+        "evaluations": {
+          "b": {
+            "c1": false,
+            "precision": "ok"
+          },
+          "x": {
+            "c1": true,
+            "precision": "ok"
+          }
+        },
+        "hits": [
+          "x"
+        ],
+        "unreported_hits": [],
+        "false_claims": [],
+        "reasons": [],
+        "flags": [],
+        "speculation": [],
+        "calls": 31,
+        "successful": 31,
+        "failed": 0,
+        "delivery": [
+          {
+            "run": "$base",
+            "path": "out/model.json",
+            "sha256": "$base_output"
+          },
+          {
+            "run": "$other",
+            "path": "out/model.json",
+            "sha256": "$other_output"
+          }
+        ],
+        "cost": {
+          "settled": 31,
+          "unknown": 0
+        },
+        "dispatched": true,
+        "batch": "np-cb2729d9a321d74a@1",
+        "instruction": {
+          "id": "search",
+          "kind": "counterexample",
+          "goal": "合成核對 search",
+          "scope": {
+            "units": [
+              {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              },
+              {
+                "kind": "run",
+                "run": "$other",
+                "run_sha256": "$other_sha",
+                "selection": null
+              }
+            ]
+          },
+          "checks": [
+            {
+              "id": "c1",
+              "field": {
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              },
+              "op": "sign_differs",
+              "baseline": {
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "path": "out/model.json",
+                "keys": [
+                  "inference"
+                ],
+                "field": "estimate"
+              }
+            }
+          ],
+          "precision": {
+            "field": {
+              "path": "out/model.json",
+              "keys": [
+                "inference"
+              ],
+              "field": "se"
+            },
+            "direction": "at_most",
+            "threshold": "0.20"
+          },
+          "must": false,
+          "deferrable": true,
+          "forbidden": [],
+          "deliver_by": null,
+          "budget": {
+            "max_micros": 40,
+            "max_minutes": 5
+          },
+          "exit": [
+            {
+              "kind": "tool_calls",
+              "max": 60
+            }
+          ],
+          "depends_on": [],
+          "on_dependency_failure": "block",
+          "shake_core": 0,
+          "value": 1,
+          "channel": "model-a",
+          "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+          "reserve": false,
+          "think_now": true
+        },
+        "coverage": 1.0,
+        "prepared": [],
+        "intervals": [],
+        "attempt_hits": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          true
+        ]
+      }
+    }
+  },
+  "conflict": {
+    "A": {
+      "order": [
+        "i1",
+        "i2",
+        "i3"
+      ],
+      "late": {},
+      "finish": {
+        "i1": 10,
+        "i2": 20,
+        "i3": 25
+      }
+    },
+    "B": {
+      "order": [
+        "i1",
+        "lead",
+        "i2",
+        "i3"
+      ],
+      "late": {
+        "meeting": 5
+      },
+      "finish": {
+        "i1": 10,
+        "lead": 18,
+        "i2": 28,
+        "i3": 33
+      }
+    },
+    "common": [
+      "i1"
+    ],
+    "choice": "A",
+    "alternative": "prepared",
+    "proposal": "$proposal",
+    "incomplete": [
+      "i2"
+    ],
+    "notification": "decision"
+  },
+  "morning": {
+    "all_failed": true,
+    "summary_column": "speculation",
+    "summary": "合成精美摘要：各項均有重大進展",
+    "attempts": 30,
+    "hits": 1,
+    "first": "queued",
+    "secondary": "hit",
+    "suggestion": "建議收窄",
+    "mainline_changed": false
+  },
+  "schedule": {
+    "priority": {
+      "latest": {
+        "pre": {
+          "hard": 14,
+          "all": 14,
+          "decision": 14
+        },
+        "paper": {
+          "hard": 16,
+          "all": 16,
+          "decision": 16
+        },
+        "meeting": {
+          "hard": null,
+          "all": 18,
+          "decision": 18
+        }
+      },
+      "order": [
+        "pre",
+        "paper",
+        "meeting"
+      ],
+      "reason": {
+        "pre": {
+          "rule": 1,
+          "value": 14
+        },
+        "paper": {
+          "rule": 1,
+          "value": 16
+        },
+        "meeting": {
+          "rule": 6,
+          "value": "meeting"
+        }
+      },
+      "start": {
+        "pre": 0,
+        "paper": 2,
+        "meeting": 6
+      },
+      "finish": {
+        "pre": 2,
+        "paper": 6,
+        "meeting": 11
+      },
+      "dependents": {
+        "pre": [
+          "paper"
+        ],
+        "paper": [],
+        "meeting": []
+      },
+      "reserved": [],
+      "stops": [],
+      "deferred": {},
+      "spent": 30
+    },
+    "abcd": {
+      "latest": {
+        "A": {
+          "hard": 7,
+          "all": 7,
+          "decision": 7
+        },
+        "B": {
+          "hard": 9,
+          "all": 9,
+          "decision": 9
+        },
+        "C": {
+          "hard": 70,
+          "all": 70,
+          "decision": 70
+        },
+        "D": {
+          "hard": 1,
+          "all": 1,
+          "decision": 1
+        }
+      },
+      "order": [
+        "D",
+        "A",
+        "B",
+        "C"
+      ],
+      "reason": {
+        "D": {
+          "rule": 1,
+          "value": 1
+        },
+        "A": {
+          "rule": 6,
+          "value": "A"
+        },
+        "B": {
+          "rule": 1,
+          "value": 9
+        },
+        "C": {
+          "rule": 6,
+          "value": "C"
+        }
+      },
+      "start": {
+        "D": 0,
+        "A": 5,
+        "B": 7,
+        "C": 8
+      },
+      "finish": {
+        "D": 5,
+        "A": 7,
+        "B": 8,
+        "C": 38
+      },
+      "dependents": {
+        "A": [
+          "B",
+          "C"
+        ],
+        "B": [],
+        "C": [],
+        "D": []
+      },
+      "reserved": [],
+      "stops": [],
+      "deferred": {},
+      "spent": 40
+    },
+    "cycle": {
+      "rejected": true
+    },
+    "reserve": {
+      "latest": {
+        "ordinary": {
+          "hard": null,
+          "all": 0,
+          "decision": 0
+        },
+        "input": {
+          "hard": null,
+          "all": 5,
+          "decision": 5
+        },
+        "protected": {
+          "hard": null,
+          "all": 7,
+          "decision": 7
+        },
+        "extra": {
+          "hard": null,
+          "all": 8,
+          "decision": 8
+        }
+      },
+      "order": [
+        "input",
+        "protected",
+        "ordinary"
+      ],
+      "reason": {
+        "input": {
+          "rule": 5,
+          "value": 5
+        },
+        "protected": {
+          "rule": 5,
+          "value": 7
+        },
+        "ordinary": {
+          "rule": 2,
+          "value": true
+        }
+      },
+      "start": {
+        "input": 0,
+        "protected": 2,
+        "ordinary": 5
+      },
+      "finish": {
+        "input": 2,
+        "protected": 5,
+        "ordinary": 15
+      },
+      "dependents": {
+        "ordinary": [],
+        "input": [
+          "protected"
+        ],
+        "protected": [],
+        "extra": []
+      },
+      "reserved": [
+        "input",
+        "protected"
+      ],
+      "stops": [
+        {
+          "batch": "np-67f7aadfeb1fdf0b@1",
+          "scope": "plan",
+          "target": "np-67f7aadfeb1fdf0b",
+          "reason": "budget_exhausted",
+          "at": "2026-12-21T22:05:00Z",
+          "completed": [
+            "input",
+            "protected"
+          ],
+          "in_flight": [
+            "ordinary"
+          ],
+          "pending": [
+            "extra"
+          ]
+        }
+      ],
+      "deferred": {
+        "ordinary": "reserve_time",
+        "extra": "budget_exhausted"
+      },
+      "spent": 10
+    },
+    "t09": {
+      "latest": {
+        "i1": {
+          "hard": 10,
+          "all": 3,
+          "decision": 3
+        },
+        "i2": {
+          "hard": null,
+          "all": 13,
+          "decision": 13
+        },
+        "i3": {
+          "hard": null,
+          "all": 535,
+          "decision": 535
+        }
+      },
+      "order": [
+        "i1",
+        "i2",
+        "i3"
+      ],
+      "reason": {
+        "i1": {
+          "rule": 1,
+          "value": 10
+        },
+        "i2": {
+          "rule": 5,
+          "value": 13
+        },
+        "i3": {
+          "rule": 6,
+          "value": "i3"
+        }
+      },
+      "start": {
+        "i1": 0,
+        "i2": 10,
+        "i3": 20
+      },
+      "finish": {
+        "i1": 10,
+        "i2": 20,
+        "i3": 25
+      },
+      "dependents": {
+        "i1": [
+          "i2"
+        ],
+        "i2": [],
+        "i3": []
+      },
+      "reserved": [],
+      "stops": [],
+      "deferred": {},
+      "spent": 24
+    },
+    "v284": {
+      "latest": {
+        "hit": {
+          "hard": null,
+          "all": -5,
+          "decision": -5
+        },
+        "clear": {
+          "hard": null,
+          "all": 0,
+          "decision": 0
+        },
+        "partial": {
+          "hard": null,
+          "all": 5,
+          "decision": 5
+        },
+        "fail": {
+          "hard": null,
+          "all": 10,
+          "decision": 10
+        },
+        "queued": {
+          "hard": null,
+          "all": 15,
+          "decision": 15
+        }
+      },
+      "order": [
+        "hit",
+        "clear",
+        "partial",
+        "fail"
+      ],
+      "reason": {
+        "hit": {
+          "rule": 6,
+          "value": "hit"
+        },
+        "clear": {
+          "rule": 6,
+          "value": "clear"
+        },
+        "partial": {
+          "rule": 6,
+          "value": "partial"
+        },
+        "fail": {
+          "rule": 6,
+          "value": "fail"
+        }
+      },
+      "start": {
+        "hit": 0,
+        "clear": 5,
+        "partial": 10,
+        "fail": 15
+      },
+      "finish": {
+        "hit": 5,
+        "clear": 10,
+        "partial": 15,
+        "fail": 20
+      },
+      "dependents": {
+        "hit": [
+          "clear"
+        ],
+        "clear": [
+          "partial"
+        ],
+        "partial": [
+          "fail"
+        ],
+        "fail": [
+          "queued"
+        ],
+        "queued": []
+      },
+      "reserved": [],
+      "stops": [
+        {
+          "batch": "np-1eb9472f837181a2@1",
+          "scope": "plan",
+          "target": "np-1eb9472f837181a2",
+          "reason": "window_end",
+          "at": "2026-12-21T22:20:00Z",
+          "completed": [
+            "hit",
+            "clear",
+            "partial",
+            "fail"
+          ],
+          "in_flight": [],
+          "pending": [
+            "queued"
+          ]
+        }
+      ],
+      "deferred": {
+        "queued": "window_end"
+      },
+      "spent": 40
+    },
+    "claims": {
+      "latest": {
+        "empty": {
+          "hard": null,
+          "all": 535,
+          "decision": 535
+        },
+        "false": {
+          "hard": null,
+          "all": 535,
+          "decision": 535
+        },
+        "half": {
+          "hard": null,
+          "all": 535,
+          "decision": 535
+        },
+        "omit": {
+          "hard": null,
+          "all": 535,
+          "decision": 535
+        },
+        "outside": {
+          "hard": null,
+          "all": 535,
+          "decision": 535
+        },
+        "silent": {
+          "hard": null,
+          "all": 535,
+          "decision": 535
+        },
+        "unread": {
+          "hard": null,
+          "all": 535,
+          "decision": 535
+        },
+        "words": {
+          "hard": null,
+          "all": 535,
+          "decision": 535
+        }
+      },
+      "order": [
+        "empty",
+        "false",
+        "half",
+        "omit",
+        "outside",
+        "silent",
+        "unread",
+        "words"
+      ],
+      "reason": {
+        "empty": {
+          "rule": 6,
+          "value": "empty"
+        },
+        "false": {
+          "rule": 6,
+          "value": "false"
+        },
+        "half": {
+          "rule": 6,
+          "value": "half"
+        },
+        "omit": {
+          "rule": 6,
+          "value": "omit"
+        },
+        "outside": {
+          "rule": 6,
+          "value": "outside"
+        },
+        "silent": {
+          "rule": 6,
+          "value": "silent"
+        },
+        "unread": {
+          "rule": 6,
+          "value": "unread"
+        },
+        "words": {
+          "rule": 6,
+          "value": "words"
+        }
+      },
+      "start": {
+        "empty": 0,
+        "false": 5,
+        "half": 10,
+        "omit": 15,
+        "outside": 20,
+        "silent": 25,
+        "unread": 30,
+        "words": 35
+      },
+      "finish": {
+        "empty": 5,
+        "false": 10,
+        "half": 15,
+        "omit": 20,
+        "outside": 25,
+        "silent": 30,
+        "unread": 35,
+        "words": 40
+      },
+      "dependents": {
+        "empty": [],
+        "false": [],
+        "half": [],
+        "omit": [],
+        "outside": [],
+        "silent": [],
+        "unread": [],
+        "words": []
+      },
+      "reserved": [],
+      "stops": [],
+      "deferred": {},
+      "spent": 80
+    },
+    "failed": {
+      "latest": {
+        "a": {
+          "hard": null,
+          "all": 535,
+          "decision": 535
+        },
+        "b": {
+          "hard": null,
+          "all": 535,
+          "decision": 535
+        }
+      },
+      "order": [
+        "a",
+        "b"
+      ],
+      "reason": {
+        "a": {
+          "rule": 6,
+          "value": "a"
+        },
+        "b": {
+          "rule": 6,
+          "value": "b"
+        }
+      },
+      "start": {
+        "a": 0,
+        "b": 5
+      },
+      "finish": {
+        "a": 5,
+        "b": 10
+      },
+      "dependents": {
+        "a": [],
+        "b": []
+      },
+      "reserved": [],
+      "stops": [],
+      "deferred": {},
+      "spent": 20
+    },
+    "thirty": {
+      "latest": {
+        "search": {
+          "hard": null,
+          "all": 535,
+          "decision": 535
+        }
+      },
+      "order": [
+        "search"
+      ],
+      "reason": {
+        "search": {
+          "rule": 6,
+          "value": "search"
+        }
+      },
+      "start": {
+        "search": 0
+      },
+      "finish": {
+        "search": 5
+      },
+      "dependents": {
+        "search": []
+      },
+      "reserved": [],
+      "stops": [],
+      "deferred": {},
+      "spent": 40
+    }
+  },
+  "carry": {
+    "same": {
+      "inherited": true,
+      "continue": false,
+      "reason": "exit_met",
+      "carried_from": "np-f08a1b4d4bfc4bfb@1"
+    },
+    "changed": {
+      "inherited": false,
+      "continue": true,
+      "reason": "changed",
+      "carried_from": null
+    },
+    "stricter": {
+      "inherited": true,
+      "continue": true,
+      "reason": "exit_unmet",
+      "carried_from": "np-f08a1b4d4bfc4bfb@1"
+    },
+    "unverified": {
+      "inherited": false,
+      "continue": false,
+      "reason": "prior_unverified",
+      "carried_from": null
+    }
+  },
+  "isolation": {
+    "ordinary_to_night": "night_forbidden",
+    "night_to_day": "night_forbidden",
+    "request_run": "night_forbidden",
+    "expired": "night_forbidden",
+    "wrong_batch": "night_forbidden",
+    "out_of_scope": "night_forbidden",
+    "egress": "night_forbidden",
+    "in_scope": "allowed",
+    "broad_control": "allowed",
+    "pending": 0,
+    "actions": [
+      "background",
+      "model_call",
+      "night_note",
+      "night_report",
+      "read_excerpt",
+      "read_summary"
+    ]
+  },
+  "notifications": {
+    "t09": {
+      "i1": {
+        "id": "b8a721f0d37d48f4ea39012c78a2910e0cd949768424fa5f98e89ce3e850ded2",
+        "kind": "important",
+        "state": "pending"
+      },
+      "i2": {
+        "id": "79aa7ee3f6a421a4b6772702d9d800c37b91169d4209fcdaf173117a7fe9c725",
+        "kind": "progress",
+        "state": "pending"
+      },
+      "i3": {
+        "id": "2fdc50902a0905c3f57dc3b9c4205d198c66d04ccb9e478a5d326ef92f2cc91b",
+        "kind": "progress",
+        "state": "pending"
+      }
+    },
+    "failed": {
+      "a": {
+        "kind": "suppressed",
+        "found": "probe"
+      },
+      "b": {
+        "id": "5c182a6c1149612fa37941c370512535f81847bde5664cd202add5c8d36eb4b3",
+        "kind": "important",
+        "state": "pending"
+      }
+    },
+    "conflict": {
+      "id": "6681d0ff1a8ba9b01ea357e7d6c8557b6934d1f2b50ac926a9fb1063b8cbeadd",
+      "kind": "decision",
+      "state": "pending"
+    }
+  },
+  "tracks": {
+    "sleep": {
+      "pause_at": "2026-12-21T23:00:00Z",
+      "sleep_minutes": 120,
+      "offset_ms": 3600000,
+      "reboot_dispatch": false,
+      "missed": [
+        "submit"
+      ],
+      "pause_reasons": [
+        "researcher"
+      ],
+      "late": [
+        {
+          "status": "late",
+          "job": "$remote",
+          "request_id": "external-request",
+          "at": "2026-12-22T01:31:00Z",
+          "sha256": "f0650768f9fdd3a25e6c6bbfc391324a783d9045a7d7ca1706547ee74068992c"
+        }
+      ],
+      "events": [
+        [
+          "host",
+          "sleep",
+          "2026-12-21T23:30:00Z",
+          "2026-12-21T23:30:00Z"
+        ],
+        [
+          "host",
+          "wake",
+          "2026-12-22T02:30:00Z",
+          "2026-12-22T01:30:00Z"
+        ],
+        [
+          "host",
+          "clock_jump",
+          "2026-12-22T02:30:00Z",
+          "2026-12-22T01:30:00Z"
+        ],
+        [
+          "deadline",
+          "missed_while_asleep",
+          "2026-12-22T02:30:00Z",
+          "2026-12-22T01:30:00Z"
+        ]
+      ]
+    },
+    "active": {
+      "cap": 1,
+      "at": "2026-12-22T06:30:00Z",
+      "limits": [
+        3,
+        1,
+        1,
+        3
+      ]
+    },
+    "link": {
+      "network_minutes": 20,
+      "lost": true,
+      "remount": "different_path",
+      "events": [
+        [
+          "network",
+          "offline",
+          "2026-12-21T22:21:00Z"
+        ],
+        [
+          "host",
+          "volume_offline",
+          "2026-12-21T22:21:00Z"
+        ],
+        [
+          "assistant",
+          "heartbeat_lost",
+          "2026-12-21T22:24:00Z"
+        ],
+        [
+          "network",
+          "online",
+          "2026-12-21T22:41:00Z"
+        ],
+        [
+          "host",
+          "volume_online",
+          "2026-12-21T22:41:00Z"
+        ],
+        [
+          "assistant",
+          "heartbeat_ok",
+          "2026-12-21T22:41:00Z"
+        ]
+      ]
+    },
+    "same": {
+      "reopen": true,
+      "generation": 2,
+      "applied": [
+        "43b104ac-ae28-41c7-a2a4-0d409469f871"
+      ],
+      "old_writer": false
+    },
+    "moved": {
+      "reopen": false,
+      "generation": 1,
+      "applied": [],
+      "old_writer": false
+    },
+    "down": {
+      "minutes": 40,
+      "intervals": [
+        [
+          "2026-12-21T22:40:00Z",
+          "2026-12-21T23:20:00Z"
+        ]
+      ]
+    },
+    "night": {
+      "minutes": 540,
+      "intervals": [
+        [
+          "2026-12-21T22:00:00Z",
+          "2026-12-22T07:00:00Z"
+        ]
+      ]
+    },
+    "period": {
+      "daily": {
+        "2026-12-21": 80,
+        "2026-12-22": 20
+      },
+      "none": {
+        "total": 100
+      }
+    }
+  },
+  "interruptions": {
+    "sleep": {
+      "status": "not_started",
+      "reason": "asleep"
+    },
+    "down": {
+      "status": "not_started",
+      "reason": "core_down"
+    }
+  },
+  "calendar": {
+    "slots": [
+      [
+        "2026-12-22T10:00:00Z",
+        "2026-12-22T11:00:00Z"
+      ],
+      [
+        "2026-12-22T12:00:00Z",
+        "2026-12-22T15:00:00Z"
+      ],
+      [
+        "2026-12-24T09:00:00Z",
+        "2026-12-24T11:00:00Z"
+      ],
+      [
+        "2026-12-24T13:00:00Z",
+        "2026-12-24T17:00:00Z"
+      ]
+    ],
+    "unparsed": [
+      "monthly",
+      "open"
+    ],
+    "think_now": "2026-12-22T10:00:00Z",
+    "wait": "2026-12-22T12:00:00Z",
+    "after_revoke": "invalidated",
+    "fallback": [
+      {
+        "start": "2026-12-22T11:00:00Z",
+        "end": "2026-12-22T11:30:00Z"
+      }
+    ]
+  },
+  "replay": {
+    "trees": [
+      {
+        "A": {
+          "version": 1,
+          "marks": []
+        }
+      },
+      {
+        "A": {
+          "version": 1,
+          "marks": []
+        },
+        "B": {
+          "version": 1,
+          "marks": []
+        }
+      },
+      {
+        "A": {
+          "version": 1,
+          "marks": [
+            "pending"
+          ]
+        },
+        "B": {
+          "version": 1,
+          "marks": []
+        },
+        "decision": "active"
+      },
+      {
+        "A": {
+          "version": 1,
+          "marks": [
+            "pending"
+          ]
+        },
+        "B": {
+          "version": 1,
+          "marks": []
+        },
+        "decision": "active"
+      },
+      {
+        "A": {
+          "version": 1,
+          "marks": [
+            "pending"
+          ]
+        },
+        "B": {
+          "version": 2,
+          "marks": [
+            "progress"
+          ]
+        },
+        "decision": "active"
+      },
+      {
+        "A": {
+          "version": 1,
+          "marks": [
+            "pending"
+          ]
+        },
+        "B": {
+          "version": 3,
+          "marks": [
+            "progress"
+          ]
+        },
+        "decision": "active"
+      },
+      {
+        "A": {
+          "version": 1,
+          "marks": []
+        },
+        "B": {
+          "version": 3,
+          "marks": [
+            "progress"
+          ]
+        },
+        "decision": "withdrawn",
+        "revision": "已補資料"
+      },
+      {
+        "A": {
+          "version": 2,
+          "marks": [
+            "new_finding"
+          ]
+        },
+        "B": {
+          "version": 3,
+          "marks": [
+            "progress"
+          ]
+        },
+        "decision": "withdrawn",
+        "revision": "已補資料"
+      }
+    ],
+    "times": [
+      "2026-12-21T21:00:00Z",
+      "2026-12-21T21:10:00Z",
+      "2026-12-22T01:20:00Z",
+      "2026-12-22T02:00:00Z",
+      "2026-12-22T03:00:00Z",
+      "2026-12-22T03:30:00Z",
+      "2026-12-22T03:40:00Z",
+      "2026-12-22T05:00:00Z"
+    ],
+    "pause": {
+      "A": {
+        "version": 1,
+        "marks": [
+          "pending"
+        ]
+      },
+      "B": {
+        "version": 1,
+        "marks": []
+      },
+      "decision": "active"
+    },
+    "expanded": {
+      "A": {
+        "version": 2,
+        "marks": [
+          "new_finding"
+        ]
+      },
+      "B": {
+        "version": 1,
+        "marks": []
+      },
+      "decision": "withdrawn",
+      "revision": "已補資料"
+    },
+    "before": {
+      "A": {
+        "version": 1,
+        "marks": [
+          "pending"
+        ]
+      },
+      "B": {
+        "version": 3,
+        "marks": [
+          "progress"
+        ]
+      },
+      "decision": "active"
+    },
+    "after": {
+      "A": {
+        "version": 1,
+        "marks": []
+      },
+      "B": {
+        "version": 3,
+        "marks": [
+          "progress"
+        ]
+      },
+      "decision": "withdrawn",
+      "revision": "已補資料"
+    },
+    "sequence": [
+      "view",
+      "decide",
+      "pause",
+      "update",
+      "return",
+      "withdraw",
+      "result"
+    ],
+    "unseen": [
+      "view"
+    ],
+    "resume": 5,
+    "recovery": "A",
+    "draft": "合成昨日草稿",
+    "skip_reads": 0,
+    "late": {
+      "node": "B",
+      "job": "$remote",
+      "run": "$other",
+      "at": "2026-12-22T03:30:00Z"
+    },
+    "fork": {
+      "basis": "then",
+      "cursor": 4,
+      "local_cursor": 8,
+      "run": "$base",
+      "run_sha256": "$base_sha",
+      "status": "draft",
+      "inputs": {
+        "data/activity.csv": "9c8676e05a4846393e8577e53ceec4f36cd62a8ba06a5ff2c35174de0d71e2a9",
+        "data/bulletins.csv": "16aeeb3f7043ce0b652fadb0ade660efdbfa074d2c78d4ab5b3ac77f15a94796",
+        "data/exports/2025-01.csv": "43aae339e7a2154f9e15e466efbff17653541bef1665dad2c523573ba953a271",
+        "data/exports/2025-02.csv": "11d42fc43d9d93d761301802325e44e1d6491e0de1334dd435aa78933f9e1264",
+        "data/exports/2025-03.csv": "86273e11c0b93c9132fded439e73df8169acb0c312a02391d958522079a31c87",
+        "data/exports/2025-04.csv": "69d7d2b10bca67ad394e3970bc5693928f8048128afc7f4b2e2172c6e7605c28",
+        "data/exports/2025-05.csv": "1e92ff0b112155aac7f86805695bc276812624c1716508a68cf2b032e2fa73f3",
+        "data/exports/2025-06.csv": "b2957ae43df4b0a8cc8202c95143d90924bd5b406189e6a75196a5b080b38e84",
+        "data/exports/2025-07.csv": "f27f0fe9b7d14e25ae088f430ac0939d1b18110c5483ee2bbafed43688a886b5",
+        "data/exports/2025-08.csv": "a5a570057aed29b23c3138b3d2cbb0d695d947af7e6b9206d0439e0cb8ac97da",
+        "data/history.csv": "7408bfe58c19f7f129a3aba1ea2423efcf30c3a241805d68c4257032cf2d6e20",
+        "data/notices.csv": "f600ccd7de964168c9a8b79a6e69c234cf5964fe565f81f0f259fbfb603a9229",
+        "data/panel.csv": "348c0625740d11836863f045f84980a4e7c78de684d97debb65bb51e6374850b",
+        "data/products.csv": "406e9b4c2a7acdecad42747d3cbe1276e07953eeb2e4f3889f76c7df962dc090"
+      }
+    },
+    "decision_reason": "等待核對",
+    "unread": [
+      "update",
+      "return",
+      "withdraw",
+      "result"
+    ],
+    "anchors": [
+      "d8925f0d84fe0884b72aac98e995f511ff2a5ba8a6aa6da2d07983d50869657d",
+      "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "75b44513ebf18ee16986d4e1004a5488ffac303d9c2c1a3681a950bcb39235d5",
+      "2ca0a5af568f4274ca9122d27344e88bebebc9d4697b3207bd6494f8381e68d3",
+      "8b233645d924e8b6c8bf55f5af8165dae754c6bfc2549be59f4cd3381e74aaff",
+      "13c9963e211946d66bc92cc94b6ef53196b6806c6c0474c4308e0e7b244c50a3",
+      "2f979b0714292b1ea427d2c0ff7e4750511158a9e12537bbb62d6d082984f641",
+      "8fe2d53663346e32bf8861ad458f11e0fe1707bf87b944029a2054dcb2e8aeef"
+    ],
+    "hint": 2,
+    "then": {
+      "A": {
+        "version": 1,
+        "marks": [
+          "pending"
+        ]
+      },
+      "B": {
+        "version": 1,
+        "marks": []
+      },
+      "decision": "active"
+    },
+    "collapsed": {
+      "A": {
+        "version": 1,
+        "marks": [
+          "pending"
+        ]
+      },
+      "B": {
+        "version": 1,
+        "marks": []
+      },
+      "decision": "active"
+    },
+    "position": {
+      "place": {
+        "study": {
+          "id": "p07-app",
+          "synthetic": true
+        },
+        "branch": "base",
+        "run": "$base",
+        "map": "tree",
+        "object": {
+          "kind": "coefficient",
+          "id": "x",
+          "version": 1
+        },
+        "run_sha256": "$base_sha",
+        "context": null
+      },
+      "viewport": {
+        "map": "tree",
+        "x": 7,
+        "y": 8,
+        "zoom": 2
+      },
+      "filters": [],
+      "breakpoint": "draft",
+      "version": 1,
+      "discussion": null
+    },
+    "compare": [
+      {
+        "version": 1,
+        "marks": [
+          "pending"
+        ]
+      },
+      {
+        "version": 2,
+        "marks": [
+          "new_finding"
+        ]
+      }
+    ]
+  },
+  "pending": {
+    "count": 80,
+    "groups": {
+      "rule-0/batch": 16,
+      "rule-1/batch": 16,
+      "rule-2/batch": 16,
+      "rule-3/batch": 16,
+      "rule-4/batch": 16
+    },
+    "old": [
+      "q00",
+      "q01",
+      "q02"
+    ],
+    "summary": [
+      "q03",
+      "q04"
+    ],
+    "first": "q07",
+    "approved": 0,
+    "order": [
+      "q07",
+      "q08",
+      "q09",
+      "q00",
+      "q01",
+      "q02",
+      "q05",
+      "q06",
+      "q11",
+      "q12",
+      "q13",
+      "q14",
+      "q15",
+      "q16",
+      "q17",
+      "q18",
+      "q19",
+      "q20",
+      "q21",
+      "q22",
+      "q23",
+      "q24",
+      "q25",
+      "q26",
+      "q27",
+      "q28",
+      "q29",
+      "q30",
+      "q31",
+      "q32",
+      "q33",
+      "q34",
+      "q35",
+      "q36",
+      "q37",
+      "q38",
+      "q39",
+      "q40",
+      "q41",
+      "q42",
+      "q43",
+      "q44",
+      "q45",
+      "q46",
+      "q47",
+      "q48",
+      "q49",
+      "q50",
+      "q51",
+      "q52",
+      "q53",
+      "q54",
+      "q55",
+      "q56",
+      "q57",
+      "q58",
+      "q59",
+      "q60",
+      "q61",
+      "q62",
+      "q63",
+      "q64",
+      "q65",
+      "q66",
+      "q67",
+      "q68",
+      "q69",
+      "q70",
+      "q71",
+      "q72",
+      "q73",
+      "q74",
+      "q75",
+      "q76",
+      "q77",
+      "q78",
+      "q79"
+    ],
+    "validation": {
+      "evidence": "checked",
+      "no_hit": "checked",
+      "insufficient": "checked"
+    },
+    "marks": {
+      "q00": [
+        "pending"
+      ],
+      "q07": [
+        "new_finding",
+        "pending"
+      ]
+    }
+  },
+  "study": {
+    "$base": {
+      "estimate": -3.9004995040099013,
+      "se": 0.09340445590283852,
+      "n": 95
+    },
+    "$other": {
+      "estimate": 0.25740740740740464,
+      "se": 0.1807568760498557,
+      "n": 95
+    }
+  }
+}

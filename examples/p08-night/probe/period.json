@@ -1,0 +1,63 @@
+{
+  "synthetic": true,
+  "samples": [
+    {
+      "wall": "2026-12-21T23:59:00Z",
+      "mono_ms": 7200000,
+      "boot_session": "a",
+      "network": true,
+      "idle_seconds": 500,
+      "sleep_wake": null,
+      "volumes": {
+        "/external": "data-vol"
+      },
+      "workspace": {
+        "path": "/work",
+        "volume_uuid": "work-vol",
+        "workspace_id": "synthetic-a",
+        "generation": 1
+      }
+    },
+    {
+      "wall": "2026-12-22T00:00:00Z",
+      "mono_ms": 7260000,
+      "boot_session": "a",
+      "network": true,
+      "idle_seconds": 500,
+      "sleep_wake": null,
+      "volumes": {
+        "/external": "data-vol"
+      },
+      "workspace": {
+        "path": "/work",
+        "volume_uuid": "work-vol",
+        "workspace_id": "synthetic-a",
+        "generation": 1
+      }
+    }
+  ],
+  "periods": [
+    {
+      "reset": "none",
+      "at": "00:00",
+      "tz": "UTC"
+    },
+    {
+      "reset": "daily",
+      "at": "00:00",
+      "tz": "UTC"
+    }
+  ],
+  "charges": [
+    {
+      "at": "2026-12-21T23:59:00Z",
+      "micros": 80,
+      "cost_state": "unknown"
+    },
+    {
+      "at": "2026-12-22T00:00:00Z",
+      "micros": 20,
+      "cost_state": "reserved"
+    }
+  ]
+}
