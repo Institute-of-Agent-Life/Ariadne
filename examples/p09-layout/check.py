@@ -4,11 +4,16 @@ from collections import Counter
 from copy import deepcopy
 import csv
 from datetime import datetime, timezone
+from fractions import Fraction
 import hashlib
 import json
+import math
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parent
 BRANCHES = ("jia/a", "jia/b", "yi/a")
@@ -399,6 +404,10 @@ def self_test():
         for frame, stored in zip(frames, data["steps"]):
             step = frame["trace"]["step"]
             equal(stored, frame, "expected/"+step)
+            for job in stored["delta"]["p04"]:
+                if "registered" in job["phases"]:
+                    context = "$msg:"+job["job"][5:].rsplit("/", 1)[0]+"/1"
+                    replay_context(context, stored["delta"]["messages"][0], step)
             bad = deepcopy(frame)
             bad["trace"]["discussion"]["node"]["branch"] = "wrong"
             try:
@@ -409,12 +418,126 @@ def self_test():
                 raise ValueError(step+" missed counterexample")
             count += 1
     print(f"PASS synthetic P09 {len(PROGRAMS)} cases, {count} steps, {count} counterexamples")
+    print("V334 prior_feedback 預置，觸發依據未核對")
+
+
+# This cache lives only for one verifier process. Re-read every byte before a hit.
+COMPARED = set()
+
+
+def compare_copy(folder, ledger, label):
+    binary = os.environ.get("ARIADNE_BIN")
+    if not binary:
+        require(os.environ.get("TMPDIR"), label+".TMPDIR/ariadne missing")
+        binary = str(Path(os.environ["TMPDIR"])/"ariadne")
+    require(Path(binary).is_file() and os.access(binary, os.X_OK), label+".ariadne executable missing")
+    files = {}
+    for file in folder.rglob("*"):
+        require(not file.is_symlink(), label+" symlink "+file.name)
+        if file.is_file():
+            files[file.relative_to(folder)] = file.read_bytes()
+    fingerprint = (binary, folder.name, sha(ledger), tuple(sorted((str(p), sha(b)) for p, b in files.items())))
+    if fingerprint in COMPARED:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp)/folder.name
+        (copy.parent/"RECEIPTS.jsonl").write_bytes(ledger)
+        for path, raw in files.items():
+            if path != Path("comparison.json"):
+                (copy/path).parent.mkdir(parents=True, exist_ok=True)
+                (copy/path).write_bytes(raw)
+        result = subprocess.run([binary, "baseline", "compare", copy], capture_output=True, text=True, timeout=30)
+        require(result.returncode == 0, label+".RECEIPTS.jsonl/compare "+result.stderr.strip())
+        fresh = (copy/"comparison.json").read_bytes()
+        report = parse(fresh, label+".comparison")
+        require(report["reproduced"] is True, label+".comparison.reproduced "+str(report["gaps"]))
+        stored = files[Path("comparison.json")]
+        if fresh != stored:
+            actual = parse(stored, label)
+            for key in report:
+                require(key in actual, label+".comparison."+key)
+            for name in ("numeric_details", "membership_details"):
+                for field in report[name]:
+                    require(field in actual.get(name, {}), label+"."+name+"."+field)
+            equal(actual, report, label+".comparison")
+            raise ValueError(label+".comparison.json bytes")
+    COMPARED.add(fingerprint)
+
+
+def regression(records, rule):
+    # Independent sufficient statistics, using exact rational percentage values.
+    first, groups, members = {}, {}, []
+    for row in records:
+        unit, key = row["unit"], row["comment_id"]
+        rep = first.setdefault((unit, row["text"]), key)
+        kept = rule == "all" or rep == key
+        groups.setdefault(unit, []).append((row, kept))
+        flag = str(int(kept))
+        members.append([key, unit, flag, "kept" if kept else "duplicate_text",
+                        "合成保留" if kept else "合成同文", flag, row["label"], rep, rep,
+                        rule, rule+"/v1", "synthetic/v1"])
+    units, xs, ys = [], [], []
+    for key, group in groups.items():
+        votes = [int(r["label"]) for r, keep in group if keep]
+        yes, total = sum(votes), len(votes)
+        x, y = Fraction(100*yes, total), int(group[0][0]["y"])
+        xs.append(x)
+        ys.append(y)
+        units.append([key, key, "2026-01", str(float(x)), str(yes), str(total), "computable", "1", str(y)])
+    n = len(xs)
+    xx = sum(x*x for x in xs) - sum(xs)**2/n
+    xy = sum(x*y for x, y in zip(xs, ys)) - sum(xs)*sum(ys)/n
+    yy = sum(y*y for y in ys) - Fraction(sum(ys)**2, n)
+    slope = xy/xx
+    se = math.sqrt((yy-xy*slope)/(n-2)/xx)
+    return members, units, (float(slope), se, n)
+
+
+def verify_outputs(folder, manifest, decl, label):
+    sid = decl["study"]["id"]
+    rule, = decl["rules"]
+    with (folder/"evidence/files"/(sid+".csv")).open(encoding="utf8", newline="") as src:
+        records = list(csv.DictReader(src))
+    fit = {name: regression(records, name) for name in ("all", "text")}
+    members, units, (beta, se, n) = fit[rule]
+    reference = manifest["reference"]
+    step, = manifest["steps"]
+    ref = "evidence/reference/"+reference["files"][step["stdout"]]
+    out = "outputs/out/"
+    tables = [[name, "x", f"{result[2][0]:.10f}", str(n), "1"] for name, result in fit.items()]
+    samples = [[u[0]] for u in units]
+    for path, header, data in (
+            (out+"membership.csv", "comment_id unit kept reason_code reason weight in_numerator group "
+             "representative rule rule_version label_version", members),
+            (out+"units.csv", "unit product month x numerator denominator status in_sample y", units),
+            (out+"tables.csv", "table_id row_key coefficient N synthetic", tables),
+            (out+"sample.csv", "unit", samples),
+            ("evidence/reference/"+reference["sample_file"], "unit", samples)):
+        with (folder/path).open(encoding="utf8", newline="") as src:
+            equal(list(csv.reader(src)), [header.split()]+data, label+"."+path)
+    for path in (ref, "outputs/"+step["stdout"]):
+        where = label+"."+path
+        data = (folder/path).read_text(encoding="utf8").splitlines()
+        require(len(data) == 4 and data[1] == "term estimate se" and data[-1] == "END MODEL", where+".block")
+        equal(data[0], f"N= {n}", where+".N")
+        fields = data[2].split()
+        require(len(fields) == 3 and fields[0] == decl["coefficient"]["term"], where+".term")
+        if path == ref:
+            reference_coefficient = fields[1]
+        for metric, value, actual in (("estimate", beta, fields[1]), ("se", se, fields[2])):
+            tolerance = float(manifest["tolerance"][metric+"_abs"])
+            require(abs(float(actual)-value) <= tolerance, where+"."+metric)
+    return reference_coefficient, {row[0]: row[2] for row in tables}
 
 
 def archives(root, bindings, only=False):
     runs = root / "runs"
     if only:
         require(set(bindings) == {"$run:"+key for key in BRANCHES}, "bindings run keys")
+    receipts = runs/"RECEIPTS.jsonl"
+    require(receipts.is_file() and not receipts.is_symlink(), "bindings runs/RECEIPTS.jsonl missing")
+    ledger = receipts.read_bytes()
+    require(ledger, "bindings runs/RECEIPTS.jsonl empty")
     digests, references, tables = {}, {}, {}
     for key in BRANCHES:
         label = "bindings $run:" + key
@@ -423,19 +546,15 @@ def archives(root, bindings, only=False):
         record = read(folder / "run.json")
         comparison = read(folder / "comparison.json")
         equal(record.get("schema"), "ariadne.run/v1", label+".run.schema")
-        equal(comparison.get("schema"), "ariadne.comparison/v1", label+".comparison.schema")
+        for field in ("derivation", "root", "refusal"):
+            require(field in record, label+".run."+field)
+        require(record["root"] and record["refusal"] is None and record["derivation"] is None, label+".run")
         for field in ("host", "environment"):
             require(isinstance(record.get(field), dict) and record[field], label+".run."+field)
         for field in ("os", "arch", "ariadne"):
             require(isinstance(record["host"].get(field), str) and record["host"][field], label+".host."+field)
         for field in ("originals_unchanged", "evidence_changed", "undeclared_files"):
             equal(record.get(field), [], label+".run."+field)
-        equal(comparison.get("gaps"), [], label+".comparison.gaps")
-        require(isinstance(comparison.get("residual_risks"), list), label+".comparison.residual_risks")
-        for field in ("runs", "numeric", "provenance", "membership"):
-            equal(comparison.get(field), "pass", label+".comparison."+field)
-        for field in ("numeric_details", "membership_details", "provenance_details"):
-            require(isinstance(comparison.get(field), dict) and comparison[field], label+".comparison."+field)
         digest = sha((folder / "run.json").read_bytes())
         require(record["run_id"] == rid and record["status"] == "succeeded", label+".run_id/status")
         require(comparison["reproduced"] is True and comparison["run_json_sha256"] == digest,
@@ -466,7 +585,8 @@ def archives(root, bindings, only=False):
         for item in manifest["files"]:
             equal(inventory["evidence/files/"+item["path"]], item["sha256"], label+".files")
         actual, = record["steps"]
-        equal(actual["name"], step["name"], label+".steps.name")
+        for key_field in ("name", "role", "workdir"):
+            equal(actual.get(key_field), step[key_field], label+".steps."+key_field)
         equal(actual["timed_out"], False, label+".steps.timed_out")
         for field in ("before", "after", "undeclared_files"):
             equal(actual.get(field), [], label+".steps."+field)
@@ -478,7 +598,9 @@ def archives(root, bindings, only=False):
         equal([stage["argv"] for stage in record["env_probes"]], [p["argv"] for p in manifest["env_probes"]],
               label+".env_probes")
         for stage in actual["stages"] + record["env_probes"]:
+            equal(stage.get("program"), stage["argv"][0], label+".program")
             equal(stage["exit_code"], 0, label+".exit_code")
+            require(type(stage["duration_ms"]) is int and stage["duration_ms"] >= 0, label+".duration_ms")
             require(stage["stderr"] in inventory, label+".inventory.stderr")
         present = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
         require(present - {"run.json", "comparison.json", "acceptance.json"} == inventory.keys(),
@@ -488,29 +610,13 @@ def archives(root, bindings, only=False):
         decl = read(folder / "evidence/files" / (key.replace("/", "-") + ".lineage.json"))
         require(decl["synthetic"] is True and decl["study"]["id"]+"/"+decl["branch"]["id"] == key,
                 label+".lineage")
+        value, tables[key] = verify_outputs(folder, manifest, decl, label)
         ref = reference["files"][step["stdout"]]
-        # Verify what the comparison actually cites, without reimplementing the estimator.
-        for name in ("estimate", "n", "se", "block"):
-            detail = comparison["numeric_details"].get(name, {})
-            where = label+".numeric_details."+name
-            equal(detail.get("status"), "pass", where+".status")
-            if name != "block":
-                equal(detail["run"]["file"], "outputs/"+step["stdout"], where+".run.file")
-                equal(detail["reference"]["file"], "evidence/reference/"+ref, where+".reference.file")
-        membership = comparison["membership_details"]
-        for side, path in (("run", "outputs/"+manifest["extract"]["sample"]["file"]),
-                           ("reference", "evidence/reference/"+reference["sample_file"])):
-            equal(membership.get(side, {}).get("file"), path, label+".membership_details."+side+".file")
-        for field in ("commands", "confirmation", "env", "files", "originals", "spec", "work_integrity"):
-            equal(comparison["provenance_details"].get(field), "pass", label+".provenance_details."+field)
-        value = (folder/"evidence/reference"/ref).read_text(encoding="utf8").splitlines()[2].split()[1]
         equal(value, references.setdefault(Path(ref).stem, value), label+".reference.coefficient")
-        with (folder / "outputs/out/tables.csv").open(encoding="utf8", newline="") as src:
-            tables[key] = list(csv.DictReader(src))
+        compare_copy(folder, ledger, label)
         digests[key] = digest
-    for key, rows in tables.items():
-        equal(rows, [dict(table_id=t, row_key="x", N="5", coefficient=references[t], synthetic="1")
-                     for t in ("all", "text")], "bindings $run:"+key+".tables")
+    for key in BRANCHES:
+        equal(tables[key], references, "bindings $run:"+key+".tables")
         if only:
             print("PASS synthetic bindings", key, bindings["$run:"+key], "succeeded reproduced=true")
     return digests
@@ -747,6 +853,7 @@ class Logs:
         self.task = ids["$task:"+self.key+"/1"]
         self.first = ids["$msg:"+self.key+"/1"]
         self.bp_requests, self.sends, self.decision_seq = {}, {}, 0
+        self.drafts, self.watermarks = {}, {}
         self.archive = root / "runs" / ids["$run:"+self.key]
         self.materials = material_list(self.archive, sid, ids["$run:"+self.key], hashes[self.key])
         self.selection = self.request(self.first, text["base"], "start", create=True)["selection"]
@@ -762,37 +869,36 @@ class Logs:
         self.feedback = journal(root, f"layouts/{self.name}/feedback.jsonl", False) if (self.folder/"feedback.jsonl").exists() else []
         self.feedback_index = 0
         self.last_trigger = self.ctx_seq = 0
-        self.shown = {}
-        responded, prior, accepted = set(), {}, set()
-        steps = {ids[f["trace"]["advice"]["suggestion_id"]]: f["trace"]["step"]
-                 for f in frames if f["trace"]["advice"]["suggestion_id"] in ids}
-        for entry in self.feedback:
-            at = utc(entry["at"], "feedback")
-            ident = safe(entry["suggestion_id"], "feedback.suggestion_id")
-            boundary = steps.get(ident, "start" if at <= cutoff else "end")
-            suffix = boundary+".feedback.suggestion_id"
-            if entry["type"] == "shown":
-                require(ident not in self.shown, suffix+" duplicate shown")
-                self.shown[ident] = at
-            elif entry["type"] == "response":
-                require(ident in self.shown and ident not in responded, suffix+" terminal")
-                responded.add(ident)
-            else:
-                require(entry["type"] == "reason" and ident in self.shown, suffix+" reason")
-            if at <= cutoff:
-                self.feedback_index += 1
-                if entry["type"] == "shown":
-                    equal(entry["round_id"]["study"], study(sid), "start.feedback.round_id.study")
-                    prior[ident] = entry
-                if entry.get("response") == "accepted":
-                    accepted.add(ident)
-        if sid == "jia" and frames[0]["trace"]["step"] == "v334-01":
-            prior_round = dict(study=study(sid), decision_seq=0, node=dict(
-                branch="b", object=dict(kind="flow_node", id="f-clean")))
-            require(any(prior[i]["scenario"] == "compare_tables/difficulty" and prior[i]["round_id"] == prior_round
-                        for i in accepted), "start.feedback.at accepted history")
-
+        self.shown, self.responses = {}, {}
         self.edge = deepcopy(start)
+        preset = sid == "jia" and frames[0]["trace"]["step"] == "v334-01"
+        pending = []
+        for entry in self.feedback:
+            if utc(entry["at"], "start.feedback") >= cutoff:
+                break
+            self.feedback_index += 1
+            self.feedback_event(entry, "start")
+            if entry["type"] == "shown":
+                pending.append(entry)
+        prior = None
+        for entry in pending:
+            ident = entry["suggestion_id"]
+            trigger = entry["scenario"].split("/")[-1]
+            if preset and prior is None and entry["scenario"] == "compare_tables/difficulty":
+                equal(entry["round_id"]["node"], dict(branch="b", object=dict(kind="flow_node", id="f-clean")),
+                      "start.feedback.round_id.node")
+                prior = ident
+            elif trigger == "after_decision":
+                decision = self.activity[entry["round_id"]["decision_seq"]-1]
+                place = decision["place"]
+                equal(entry["round_id"]["node"], dict(branch=place["branch"], object=place["context"]["object"]),
+                      "start.feedback.after_decision.node")
+            else:
+                # No trace of visibility or resize attempts exists before start.
+                raise ValueError("start.feedback.scenario trigger evidence missing "+ident)
+        if preset:
+            require(prior and self.responses.get(prior) == "accepted", "start.feedback.at accepted history")
+
         self.presets = set()
         self.float_rect = geometry["float"]
         self.screen = "single"
@@ -804,6 +910,44 @@ class Logs:
                 keys.add(key)
         self.latest = {}
         self.last_advice = None
+
+    def feedback_event(self, entry, where, focus_events=()):
+        label = where+".feedback"
+        kind = entry["type"]
+        ident = safe(entry["suggestion_id"], label+".suggestion_id")
+        at = utc(entry["at"], label)
+        if kind == "shown":
+            require("response" not in entry, label+".shown.response")
+            require(ident not in self.shown, label+".suggestion_id duplicate shown")
+            self.shown[ident] = at
+            round_id = entry["round_id"]
+            equal(round_id["study"], study(self.sid), label+".round_id.study")
+            latest = next((e for e in reversed(self.activity[:self.edge["p05_seq"]])
+                           if e["type"] in ("decide", "run_request") and utc(e["at"], label) < at), None)
+            equal(round_id["decision_seq"], latest["seq"] if latest else 0, label+".round_id.decision_seq")
+            task, trigger = entry["scenario"].split("/")
+            require(task in ("compare_tables", "read_source", "write_draft", "discuss", "browse"),
+                    label+".scenario")
+            if trigger == "after_decision":
+                require(latest and latest["actor"] == "researcher" and latest["ref"],
+                        label+".scenario.after_decision missing decision")
+            require(isinstance(entry["reason"], str) and entry["reason"].strip(), label+".reason")
+            layout = parse(entry["layout_id"], label+".layout_id")
+            require(layout["container"] in CONTAINERS and type(layout["display"]) is int and
+                    layout["display"] >= 0 and canonical(layout).decode() == entry["layout_id"], label+".layout_id")
+        elif kind == "response":
+            require(ident in self.shown and ident not in self.responses, label+".suggestion_id terminal")
+            response = entry["response"]
+            require(response in ("accepted", "ignored", "closed", "rejected"), label+".response")
+            shown = self.shown[ident]
+            require(at >= shown, label+".response.at")
+            if response == "ignored":
+                changed = any(shown <= utc(e["at"], label) <= at for e in focus_events)
+                require(at-shown >= 60*10**9 or changed, label+".ignored.at")
+            self.responses[ident] = response
+        else:
+            require(kind == "reason" and ident in self.shown, label+".suggestion_id reason")
+            require("response" not in entry and entry.get("text"), label+".reason.response")
 
     def request(self, mid, message, where, create=False):
         path = "requests" if create else self.task + "/messages"
@@ -821,48 +965,67 @@ class Logs:
             equal(row[k], v, label+"."+k)
         return row
 
-    def selection_check(self, ref, where):
+    def selection_check(self, ref, where, branch=None):
+        key = branch or self.key
         identifier = safe(ref["id"], where+".id")
-        path = self.root / "selections" / identifier / "selection.json"
-        raw = path.read_bytes()
+        raw = (self.root/"selections"/identifier/"selection.json").read_bytes()
         saved = parse(raw, where)
         equal(ref["sha256"], sha(raw), where+".sha256")
         equal(saved["schema"], "ariadne.selection/v1", where+".schema")
         equal(saved["synthetic"], True, where+".synthetic")
-        equal(saved["context"], self.place()["context"], where+".context")
+        run = self.ids["$run:"+key]
+        archive = self.root/"runs"/run
+        context = dict(self.place()["context"], branch=key[-1], run=run)
+        equal(saved["context"], context, where+".context")
         require(re.fullmatch("[a-fA-F0-9]{32}", saved["request_id"]), where+".request_id")
-        expected = "sel-"+sha((saved["context"]["run"]+"\n"+saved["request_id"]).encode())[:32]
+        expected = "sel-"+sha((run+"\n"+saved["request_id"]).encode())[:32]
         require(identifier == saved["id"] == expected, where+".id")
         utc(saved["created_at"], where+".created_at")
+        decl = read(archive/"evidence/files"/(key.replace("/", "-")+".lineage.json"))
+        equal(saved.get("question"), decl["study"]["question"], where+".question")
+        require(saved["question"] and 1 <= len(saved["items"]) <= 20, where+".items")
         equal(len(saved["items"]), len(self.materials), where+".items")
-        with (self.archive/"evidence/files"/(self.sid+".csv")).open(encoding="utf8", newline="") as src:
+        with (archive/"evidence/files"/(self.sid+".csv")).open(encoding="utf8", newline="") as src:
             records = {item["comment_id"]:item for item in csv.DictReader(src)}
-        states = set()
+        with (archive/"outputs/out/membership.csv").open(encoding="utf8", newline="") as src:
+            members = {item["comment_id"]:item for item in csv.DictReader(src)}
         for item, material in zip(saved["items"], self.materials):
-            key = material["id"]
-            source = records[key]
+            rid = material["id"]
+            source, member = records[rid], members[rid]
             text = source["text"]
-            for field, value in dict(record=key, run=material["run"], unit=source["unit"],
+            label = where+"."+rid
+            for field, value in dict(record=rid, run=run, unit=source["unit"], source=source["source_batch"],
+                                     rule_version=member["rule_version"], label_version=member["label_version"],
                                      start=0, end=len(text), text=text, record_sha256=sha(text.encode())).items():
-                equal(item[field], value, where+"."+key+"."+field)
-            # The saved excerpt is usable even when its path to the coefficient stops.
-            state = item["state"]
-            states.add(state)
-            path_up = item["path_up"]
-            levels = ["record", "membership", "unit", "coefficient"]
-            require(1 <= len(path_up) <= len(levels), where+".path_up")
-            for i, link in enumerate(path_up):
-                equal(link["level"], levels[i], where+".path_up.level")
-                if i < 3:
-                    equal(link["id"], source["unit"] if i == 2 else key, where+".path_up.id")
+                equal(item.get(field), value, label+"."+field)
+            for field in ("verified", "saved_path_up"):
+                require(item.get(field) is None, label+"."+field)
+            path = item["path_up"]
+            require(isinstance(path, list) and 1 <= len(path) <= 4, label+".path_up")
+            excluded = member["kept"] == "0"
+            levels = [("record", rid, "原始记录"), ("membership", rid, "清洗成员"),
+                      ("unit", source["unit"], "单位"),
+                      ("coefficient", decl["coefficient"]["term"], decl["coefficient"]["label"])]
+            for link, (level, identity, title) in zip(path, levels):
+                point = label+".path_up."+level
+                equal(link["level"], level, point+".level")
+                equal(link["id"], identity, point+".id")
+                if excluded:
+                    title += "（未参与估计）"
+                equal(link.get("label"), title, point+".label"+(".excluded" if excluded else ""))
             stop = item.get("stop")
-            if state == "ok":
-                require(not stop and len(path_up) == 4, where+".path_up")
-            else:
-                require(state == "path_blocked" and stop and len(path_up) < 4, where+".state")
-                equal(stop["at"], dict(level=path_up[-1]["level"], id=path_up[-1]["id"]), where+".stop.at")
-                require(stop["keys"] and stop["level"] and stop["reason"] and stop["detail"], where+".stop")
-        equal(saved["status"], "path_blocked" if "path_blocked" in states else "ok", where+".status")
+            if item["state"] == "path_blocked":
+                require(stop and len(path) < 4, label+".stop")
+                equal(stop["at"], dict(level=path[-1]["level"], id=path[-1]["id"]), label+".stop.at")
+                require(isinstance(stop["keys"], list) and stop["keys"] and
+                        all(isinstance(stop[k], str) and stop[k] for k in ("level", "detail")), label+".stop")
+                require(stop["reason"] in ("missing_level", "missing_column", "invalid_value",
+                                           "unresolved_key", "conflict"), label+".stop.reason")
+            # The API can persist a blocked path. The percentage fixture requires a complete one.
+            equal(item["state"], "ok", label+".state")
+            require(stop is None and len(path) == 4, label+".path_up/stop")
+        equal(saved["status"], "ok", where+".status")
+
 
     def place(self, canvas=None):
         branch = canvas["branch"] if canvas else self.key[-1]
@@ -897,6 +1060,8 @@ class Logs:
         equal(row["kind"], "discussion", label+".kind")
         require(type(row["events_seq"]) is int and 0 <= row["events_seq"] <= p04, label+".events_seq vs p04_seq")
         equal(checksum, actual, label+".sha256")
+        self.watermarks[version] = row["events_seq"]
+        self.drafts[version] = draft
         return caret
 
     def position(self, pos, mid, caret, where, version=None):
@@ -913,7 +1078,7 @@ class Logs:
                         version=None, discussion=None, table=table, depth=canvas["depth"], selection=canvas["selection"]),
               where+".view.pos")
 
-    def prefix(self, draft, caret, screen, kind, p04, canvas):
+    def prefix(self, draft, caret, screen, kind, p04, canvas, jobs):
         where = "start."+self.name
         self.screen = screen
         same_fields(self.edge, "p05_seq layout_seq breakpoint epoch versions", where)
@@ -930,41 +1095,63 @@ class Logs:
             body, point = (draft, caret) if version == n else (("", 0) if version == 1 else (None, None))
             positions[version] = self.checkpoint(body, point, where, p04, version)
         history = self.activity[:self.edge["p05_seq"]]
-        view = last_read = sent = scroll = None
+        view = last_read = scroll = None
         latest = 0
         for row in history:
             op = row["type"]
-            equal(row["actor"], "researcher", where+".actor")
+            label = where+".activity."+str(row["seq"])
+            equal(row["actor"], "researcher", label+".actor")
+            require(op in ("open_study", "switch", "leave", "view", "cursor", "edit", "decide", "run_request",
+                           "mark_set", "mark_change", "mark_cancel", "todo_create", "todo_done", "classes_set",
+                           "discuss_send", "discuss_draft", "discuss_read"), label+".type")
             if op == "view":
                 view = row
             if op in ("decide", "run_request"):
                 self.decision_seq = row["seq"]
-            if op == "discuss_send" and row["request_id"] == self.first:
-                self.position(row["pos"], self.first, 0, where, 1)
-                sent = row
-                self.sends[self.first] = utc(row["at"], where)
-            if op not in ("discuss_send", "discuss_draft", "discuss_read", "cursor"):
-                continue
-            pos = row["pos"]
-            if pos["breakpoint"] != self.bp:
+            pos = row.get("pos")
+            if op.startswith("discuss_"):
+                equal(pos["breakpoint"], self.bp, label+".breakpoint")
+            if not pos or pos.get("breakpoint") != self.bp:
                 continue
             version = pos["version"]
-            require(type(version) is int and version in positions, where+".pos.version")
-            if op == "discuss_draft":
-                require(sent and version > 1, where+".discuss_draft.version")
-                self.position(pos, None, positions[version], where, version)
-            if op in ("discuss_read", "cursor"):
-                pos = deepcopy(pos)
-                if "scroll" in pos["discussion"]:
-                    scroll = pos["discussion"].pop("scroll")
-                if op == "discuss_read":
-                    last_read = pos
-            if op in ("discuss_draft", "discuss_send", "cursor"):
-                require(version >= latest, where+".breakpoint.version order")
-                latest = version
+            require(type(version) is int and version in positions, label+".pos.version")
+            mark = self.watermarks[version]
+            if mark:
+                require(utc(jobs[mark-1]["at"], label) <= utc(row["at"], label), label+".events_seq")
+            if op == "discuss_send":
+                mid = safe(row["request_id"], label+".request_id")
+                equal(pos["discussion"]["message_id"], mid, label+".request.message_id")
+                if mid == self.first:
+                    require(latest == 0 and version == 1, label+".creation.version")
+                    self.position(pos, mid, 0, label, 1)
+                    latest = 1
+                else:
+                    # A send references a saved version. It never creates a new one.
+                    path = self.root/"discussions"/self.task/"messages"/(mid+".json")
+                    require(path.is_file(), label+".request missing "+mid)
+                    require(1 <= version <= latest, label+".request.version")
+                    self.position(pos, mid, positions[version], label, version)
+                    request = self.request(mid, self.drafts[version], label)
+                    equal(request["pos"], pos, label+".request.pos")
+                self.sends[mid] = utc(row["at"], label)
+            elif op in ("discuss_draft", "cursor"):
+                require(latest >= 1 and version == latest+1, label+"."+op+".version")
                 if op == "cursor":
-                    self.position(pos, None, positions[version], where, version)
-        require(sent and latest == n and view and last_read, where+".p05_seq/position")
+                    equal(self.drafts[version], self.drafts[latest], label+".cursor.draft")
+                    pos = deepcopy(pos)
+                    if "scroll" in pos["discussion"]:
+                        scroll = pos["discussion"].pop("scroll")
+                self.position(pos, None, positions[version], label, version)
+                latest = version
+            else:
+                require(1 <= version <= latest, label+"."+op+".unsaved version")
+                if op == "discuss_read":
+                    last_read = deepcopy(pos)
+                    if "scroll" in last_read["discussion"]:
+                        scroll = last_read["discussion"].pop("scroll")
+        require(latest == n, where+".breakpoint.version missing save")
+        require(view and last_read, where+".p05_seq/position")
+
         equal(scroll, dict(message_id=self.first, offset=12), where+".scroll")
         read_version = last_read["version"]
         self.position(last_read, self.first, positions[read_version], where, read_version)
@@ -1066,7 +1253,9 @@ class Logs:
             equal(data, dict(state=state, epoch=self.edge["epoch"], version=self.edge["breakpoint"]["version"]),
                   step+".handoff")
         elif kind in ("suggested", "feedback"):
+            require(self.feedback_index < len(self.feedback), step+".feedback missing")
             actual = self.feedback[self.feedback_index]
+            self.feedback_event(actual, step, trace["focus_events"])
             self.feedback_index += 1
             if kind == "suggested":
                 self.last_advice = trace["advice"]["suggestion_id"]
@@ -1095,10 +1284,6 @@ class Logs:
                 equal(actual["type"], "response", step+".feedback.type")
                 equal(actual["response"], "ignored", step+".feedback.response")
                 equal(data["response"], "ignored", step+".feedback.response")
-                shown = self.shown[self.last_advice]
-                answered = utc(actual["at"], step)
-                changed = any(shown <= utc(e["at"], step) <= answered for e in trace["focus_events"])
-                require(answered-shown >= 60*10**9 or changed, step+".feedback.ignored.at")
             equal(data["suggestion_id"], self.last_advice, step+".suggestion_id")
             equal(actual["suggestion_id"], self.last_advice, step+".feedback.suggestion_id")
             equal(actual["at"], event["at"], step+".feedback.at")
@@ -1132,6 +1317,9 @@ class Logs:
         where = "end."+self.name
         equal(len(self.activity), self.edge["p05_seq"], where+".p05_seq")
         equal(len(self.layout), self.edge["layout_seq"], where+".layout_seq")
+        for entry in self.feedback[self.feedback_index:]:
+            self.feedback_event(entry, where)
+            raise ValueError(where+".feedback trigger evidence missing")
         equal(len(self.feedback), self.feedback_index, where+".feedback")
         equal(end, self.edge, where)
         files = {self.folder/"envs"/env/f"v{i}.json" for env, n in self.edge["versions"].items() for i in range(1,n+1)}
@@ -1141,15 +1329,55 @@ class Logs:
         require(walk_paths(self.session, ("breakpoints/*/v*.json",)) == files, where+".breakpoint.version")
 
 
-def jobs_check(items, expected, ids, where, since, until, sessions, bindings, prefix=False):
+def replay_context(context, message, where):
+    # Only this synthetic writer chooses message IDs as its opaque context IDs.
+    equal(context, message, where+".context_id")
+
+
+class Registrations:
+    def __init__(self, replay):
+        self.replay = replay
+        self.steps, self.owners, self.contexts = {}, {}, {}
+        self.bindings = {}
+
+    def observe(self, row, where):
+        job, data, task = row["job_id"], row["data"], row["task_id"]
+        label = where+".p04."+job
+        if row["type"] == "registered":
+            equal(data["task_id"], task, label+".task_id")
+            equal(data["job_id"], job, label+".job_id")
+            key = task, data["parent"], data["step_key"]
+            require(key not in self.steps, label+".step_key conflicts with "+self.steps.get(key, ""))
+            self.steps[key] = job
+            require(job not in self.contexts, label+".job_id duplicate")
+            context = data.get("context_id")
+            digest = data.get("context_sha256")
+            if data["kind"] == "model_turn" or context is not None or digest is not None:
+                require(isinstance(context, str) and context.strip(), label+".context_id")
+                require(isinstance(digest, str) and re.fullmatch("[0-9a-fA-F]{64}", digest),
+                        label+".context_sha256")
+                equal(task, self.owners.setdefault(context, task), label+".context_id task_id")
+            self.contexts[job] = (task, context, digest)
+        elif job and row["type"] in PHASES:
+            require(job in self.contexts, label+".job_id missing registered")
+            owner, context, digest = self.contexts[job]
+            equal(task, owner, label+".task_id")
+            equal(data["task_id"], owner, label+".task_id")
+            equal(data["job_id"], job, label+".job_id")
+            equal(data.get("context_id"), context, label+".context_id")
+            equal(data.get("context_sha256"), digest, label+".context_sha256")
+
+
+def jobs_check(items, expected, ids, where, since, until, sessions, registry, prefix=False):
     """Check per-job progress, including jobs that cross the start boundary."""
+    bindings = registry.bindings
     by_id = {}
     for symbol, phases in expected.items():
         key, actor = symbol[5:].rsplit("/", 1)
         mid = ids["$msg:"+key+"/1"]
         task = ids["$task:"+("jia/b" if key == "v333" else key)+"/1"]
         turn = read(ROOT / "model" / (actor+".json"))["turns"][int(key == "v333")]
-        by_id[ids[symbol]] = (task, mid, actor, phases, turn["response"]["usage"])
+        by_id[ids[symbol]] = (task, mid, actor, phases, turn["response"])
     seen = {job: [] for job in by_id}
     tasks = set()
     for row in items:
@@ -1164,12 +1392,13 @@ def jobs_check(items, expected, ids, where, since, until, sessions, bindings, pr
                              channel="mock", selection=session.selection["id"], goal=session.text["base"]).items():
                 equal(data[k], v, where+".task."+k)
             continue
+        registry.observe(row, where)
         if prefix and job not in by_id:
             # Unrelated historical jobs must not consume a scripted future binding.
             require(not job or job not in ids.values(), where+".p04_seq.future job_id")
             continue
         require(job in by_id, where+".p04.job_id")
-        task, mid, actor, phases, usage = by_id[job]
+        task, mid, actor, phases, response = by_id[job]
         label = where+".p04."+actor
         require(not prefix or task in tasks, label+".task_id order")
         equal(row["task_id"], task, label+".task_id")
@@ -1181,11 +1410,14 @@ def jobs_check(items, expected, ids, where, since, until, sessions, bindings, pr
             equal(data.get(k), v, label+"."+k)
         request = safe(data["request_id"], label+".request_id")
         equal(job, "job-"+sha(request.encode())[:32], label+".request_id")
-        require(isinstance(data["context_id"], str) and data["context_id"].strip(), label+".context_id")
-        require(re.fullmatch("[0-9a-f]{64}", data["context_sha256"]), label+".context_sha256")
+        if registry.replay:
+            replay_context(data["context_id"], mid, label+"."+job)
         require(isinstance(data["origin_step"], str) and data["origin_step"].strip(), label+".origin_step")
         binding = {k: data[k] for k in ("request_id", "task_id", "step_key", "origin_step", "executor",
                                          "context_id", "context_sha256")}
+        for field in ("grant_ids", "policy_version"):
+            if field in data:
+                binding[field] = data[field]
         if stage == "registered":
             require(job not in bindings and all(b["origin_step"] != binding["origin_step"]
                     for b in bindings.values() if b["task_id"] == task), label+".origin_step")
@@ -1196,8 +1428,21 @@ def jobs_check(items, expected, ids, where, since, until, sessions, bindings, pr
         if "receipt" in data:
             equal(data["receipt"]["job_id"], job, label+".receipt.job_id")
             equal(data["receipt"]["outcome"], data["outcome"], label+".receipt.outcome")
+        # Only the scripted, successful model turns have this lifecycle.
+        tokens = sum(response["usage"].values())
         if stage == "settled":
-            equal(data["usage"], dict(tokens=sum(usage.values())), label+".usage")
+            equal(data["usage"], dict(tokens=tokens), label+".usage")
+        cost_state = dict(registered="", reserved="reserved", intent="reserved",
+                          started="committed", exited="unknown", settled="settled")
+        for field, expected_value in dict(cost_state=cost_state[stage], waiting=None, stop_requested=False,
+                                          cost=tokens if stage == "settled" else 0,
+                                          accepted=response["request_id"]).items():
+            if field in data:
+                equal(data[field], expected_value, label+"."+field)
+        for field in ("plan", "command", "execution", "artifacts", "review", "adoption"):
+            if field in data.get("evidence", {}):
+                present = field == "plan" or (field in ("execution", "artifacts") and stage in ("exited", "settled"))
+                equal(data["evidence"][field], "present" if present else "missing", label+".evidence."+field)
         seen[job].append(stage)
     if prefix:
         require(tasks == set(sessions), where+".tasks")
@@ -1205,7 +1450,7 @@ def jobs_check(items, expected, ids, where, since, until, sessions, bindings, pr
         equal(seen[job], phases, where+".p04.phases")
 
 
-def trace_check(root):
+def trace_check(root, replay=False):
     doc, text, displays = sources()
     start, end = read(root / "start.json"), read(root / "end.json")
     name = start["case"]
@@ -1239,6 +1484,8 @@ def trace_check(root):
     old = {"discussions/requests/"+ids["$msg:"+key+"/1"]+".json" for key in TALKS.values()}
     require(old <= start["requests"].keys() <= requests.keys(), "start.requests")
     old = set(start["requests"])
+    for path in sorted(old):
+        equal(read(root/path)["request_id"], Path(path).stem, "start.requests.request_id")
     if "$msg:v333/1" in ids:
         require(f"discussions/{ids['$task:jia/b/1']}/messages/{ids['$msg:v333/1']}.json" not in old,
                 "start.requests future message")
@@ -1264,14 +1511,26 @@ def trace_check(root):
             viewport=dict(map="tree", x=24, y=40, zoom=1), depth=0,
             selection=dict(pieces=[dict(run=ids["$run:yi/a"], record="yi1", start=0, end=2)]),
             table=dict(table_id="all", row_key="x", col_key="coefficient", visible=True))
-        logs.prefix(text.get(setup["draft"], ""), setup["caret"], setup["screen"], setup["container"], cursor, canvas)
+        logs.prefix(text.get(setup["draft"], ""), setup["caret"], setup["screen"], setup["container"], cursor, canvas, all_jobs)
         sessions[sid] = logs
+    # The canvas branch has a real selection too, without a discussion request.
+    canvas_run = ids["$run:jia/a"]
+    canvas_selections = []
+    for path in (root/"selections").glob("*/selection.json"):
+        selection = read(path)
+        equal(selection["id"], path.parent.name, "start.selection.id")
+        if selection["context"]["run"] == canvas_run:
+            canvas_selections.append(path)
+    require(canvas_selections, "start.selection jia/a missing")
+    for path in canvas_selections:
+        sessions["jia"].selection_check(dict(id=path.parent.name, sha256=sha(path.read_bytes())),
+                                        "start.selection.jia/a", "jia/a")
     for logs in sessions.values():
         for stream, field in ((logs.activity, "p05_seq"), (logs.layout, "layout_seq")):
             for entry in stream[:logs.edge[field]]:
                 require(utc(entry["at"], "start") <= cutoff, "start."+field+".at")
-    tasks, bindings = {s.task:s for s in sessions.values()}, {}
-    jobs_check(all_jobs[:cursor], initial_jobs, ids, "start.p04_seq", -10**30, cutoff, tasks, bindings, True)
+    tasks, registry = {s.task:s for s in sessions.values()}, Registrations(replay)
+    jobs_check(all_jobs[:cursor], initial_jobs, ids, "start.p04_seq", -10**30, cutoff, tasks, registry, True)
     previous, input_state, history = cutoff, {}, {}
     width = doc["geometry"]["target"][2]
     for frame, row, action in zip(frames, rows, case["steps"]):
@@ -1300,7 +1559,7 @@ def trace_check(root):
                   int(frame["delta"]["used"]), step+".layout.version")
             jobs = {item["job"]:item["phases"] for item in frame["delta"]["p04"]}
             stop = row["logs"]["p04_seq"]
-            jobs_check(all_jobs[cursor:stop], jobs, ids, step, since, now, tasks, bindings)
+            jobs_check(all_jobs[cursor:stop], jobs, ids, step, since, now, tasks, registry)
             cursor = stop
             for msg in frame["delta"]["messages"]:
                 old.add(f"discussions/{logs.task}/messages/{ids[msg]}.json")
@@ -1316,27 +1575,33 @@ def trace_check(root):
         session.finish(end["studies"][session.name])
     for folder, file in (("sessions", "activity.jsonl"), ("layouts", "events.jsonl")):
         require({p.parent.name for p in (root / folder).glob("*/"+file)} == set(end["studies"]), "end."+folder)
+    if name == "V334":
+        print("V334 prior_feedback 預置，觸發依據未核對")
     print("PASS synthetic trace", name, len(rows), "steps")
 
 
-def main():
+def main(argv=None, replay=False):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--self-test", action="store_true")
     mode.add_argument("--trace", type=Path)
     mode.add_argument("--bindings", type=Path)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.self_test:
         self_test()
     elif args.bindings:
         sources()
         archives(args.bindings, load_ids(args.bindings), True)
     else:
-        trace_check(args.trace)
+        trace_check(args.trace, replay)
+
+
+def cli(argv=None, replay=False):
+    try:
+        main(argv, replay)
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, OSError, OverflowError, subprocess.SubprocessError) as exc:
+        sys.exit(f"FAIL {exc}")
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except (ValueError, KeyError, IndexError, TypeError, AttributeError, OSError, OverflowError) as exc:
-        sys.exit(f"FAIL {exc}")
+    cli()

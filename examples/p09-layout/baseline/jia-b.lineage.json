@@ -13,7 +13,7 @@
   },
   "coefficient": {
     "term": "x",
-    "label": "合成好评占比与得分"
+    "label": "合成好评占比（%）与得分"
   },
   "rules": {
     "text": {
@@ -76,7 +76,7 @@
     "nodes": [
       {
         "id": "x",
-        "label": "合成好评占比",
+        "label": "合成好评占比（%）",
         "kind": "construct"
       },
       {
@@ -112,7 +112,7 @@
       {
         "id": "f-agg",
         "kind": "aggregate",
-        "label": "合成好评占比",
+        "label": "合成好评占比（%）",
         "level": "unit"
       },
       {

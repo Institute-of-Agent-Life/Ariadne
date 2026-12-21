@@ -1,5 +1,7 @@
 """Synthetic P09. Real archives, selections and store journal. Simulated desktop, P05 and layout traces."""
+from contextlib import redirect_stdout
 from copy import deepcopy
+import io
 from datetime import datetime, timedelta, timezone
 import csv
 import hashlib
@@ -47,12 +49,29 @@ def canonical(obj):
     return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
 
 
-def invoke(script, *args, errors=()):
-    p = subprocess.run([sys.executable, "-I", script, *args], capture_output=True, text=True, timeout=60)
-    output = p.stdout + p.stderr
-    if "Traceback" in output or (errors and (not p.returncode or any(e not in output for e in errors))):
-        raise AssertionError(f"expected refusal {errors}, got {p.returncode}: {output}")
-    if not errors and (p.returncode or "PASS" not in output):
+CHECKER = runpy.run_path(str(ROOT/"check.py"))
+
+
+def run_checker(args, replay=False):
+    # Use exactly the CLI entry point, keeping its content-keyed compare cache for this suite.
+    buf = io.StringIO()
+    try:
+        with redirect_stdout(buf):
+            CHECKER["cli"](list(map(str, args)), replay)
+    except SystemExit as exc:
+        return (exc.code if type(exc.code) is int else 1), buf.getvalue()+str(exc.code)
+    return 0, buf.getvalue()
+
+
+def invoke(script, *args, errors=(), replay=False):
+    if script == ROOT/"check.py" and (replay or args[0] == "--bindings"):
+        code, output = run_checker(args, replay)
+    else:
+        proc = subprocess.run([sys.executable, "-I", script, *args], capture_output=True, text=True, timeout=60)
+        code, output = proc.returncode, proc.stdout + proc.stderr
+    if "Traceback" in output or (errors and (not code or any(e not in output for e in errors))):
+        raise AssertionError(f"expected refusal {errors}, got {code}: {output}")
+    if not errors and (code or "PASS" not in output):
         raise AssertionError(output)
     return output
 
@@ -148,9 +167,9 @@ class Fixtures(Timed):
         invoke(check, errors=("R01.13",))
 
 
-def prepare_selections(cli, base, bindings):
+def prepare_selections(cli, base, bindings, branches=BRANCHES, phase="workspace", expected="ok"):
     """Use the loopback API, retaining the exact bytes written by Ariadne."""
-    work = base / "workspace"
+    work = base / phase
     work.mkdir()
     with subprocess.Popen([cli, "serve", "-runs", base / "runs", "-workspace", work],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as server:
@@ -159,7 +178,7 @@ def prepare_selections(cli, base, bindings):
             addr = urlsplit(info["url"])
             if addr.scheme != "http" or addr.hostname != "127.0.0.1":
                 raise AssertionError("local serve required")
-            for key in BRANCHES:
+            for key in branches:
                 sid, branch = key.split("/")
                 rid = bindings["$run:"+key]
                 src = base / "runs" / rid / "evidence/files" / (sid+".csv")
@@ -168,14 +187,14 @@ def prepare_selections(cli, base, bindings):
                              for r in list(csv.DictReader(stream))[:2]]
                 ctx = dict(study=sid, branch=branch, run=rid, map="flow",
                            object=dict(kind="flow_node", id="f-clean"), anchor=None, sample=[], time=None)
-                data = dict(request_id=sha((rid+"/pair").encode())[:32], context=ctx, items=picks, note="synthetic")
+                data = dict(request_id=sha((rid+"/"+phase).encode())[:32], context=ctx, items=picks, note="synthetic")
                 conn = http.client.HTTPConnection(addr.hostname, addr.port, timeout=20)
                 try:
                     conn.request("POST", "/v1/selections", json.dumps(data),
                                  {"Content-Type":"application/json", "Authorization":"Bearer "+info["token"]})
                     response = conn.getresponse()
                     result = json.loads(response.read())
-                    if response.status not in (200, 201) or result.get("status") not in ("ok", "path_blocked"):
+                    if response.status not in (200, 201) or result.get("status") != expected:
                         raise AssertionError((key, response.status, result))
                     path = work / "selections" / result["id"] / "selection.json"
                     print(f"  selection {key} HTTP {response.status} {result['status']}", file=sys.stderr)
@@ -188,6 +207,7 @@ def prepare_selections(cli, base, bindings):
             server.wait(timeout=15)
     if server.returncode:
         raise AssertionError("serve failed")
+    return work
 
 
 def selection_ref(root, run):
@@ -213,6 +233,167 @@ def probe_jobs(base, ids):
     return work / "events.jsonl"
 
 
+def renumber(root, path, data, field, delta, sid="jia"):
+    """Move a history boundary and all subsequent trace counters together."""
+    for seq, item in enumerate(data, 1):
+        item["seq"] = seq
+    lines(path, data)
+    for key in ("start", "end"):
+        file = root/(key+".json")
+        edge = read(file)
+        owner = edge if field == "p04_seq" else edge["studies"][sid+"@synthetic"]
+        owner[field] += delta
+        write(file, edge)
+    trace = rows(root/"trace.jsonl")
+    for row in trace:
+        if field == "p04_seq" or row["study"]["id"] == sid:
+            row["logs"][field] += delta
+    lines(root/"trace.jsonl", trace)
+
+
+def alter_history(root, change):
+    path = root/"sessions/jia@synthetic/activity.jsonl"
+    data = rows(path)
+    history = data[:read(root/"start.json")["studies"]["jia@synthetic"]["p05_seq"]]
+    drafts = [row for row in history if row["type"] == "discuss_draft"]
+    draft = drafts[0]
+    if change == "missing":
+        data.remove(draft)
+        renumber(root, path, data, "p05_seq", -1)
+        return
+    if change == "shared":
+        draft["pos"] = drafts[1]["pos"]
+    if change == "cursor":
+        draft["type"] = "cursor"
+    if change == "read":
+        draft["type"] = "discuss_read"
+        draft["pos"] = next(row["pos"] for row in history if row["type"] == "discuss_read")
+    if change == "send":
+        draft["type"] = "discuss_send"
+        draft["pos"]["discussion"]["message_id"] = draft["request_id"]
+    lines(path, data)
+
+
+def append_job(root, duplicate):
+    path = root/"events.jsonl"
+    data = rows(path)
+    request = "extra-historical"
+    job = "job-"+sha(request.encode())[:32]
+    extra = [deepcopy(r) for r in data if r["job_id"] == data[1]["job_id"]]
+    for row in extra:
+        row.update(at=data[-1]["at"], job_id=job)
+        d = row["data"]
+        d.update(request_id=request, job_id=job, origin_step=request)
+        if not duplicate:
+            d["step_key"] = "another-step"
+        if "receipt" in d:
+            d["receipt"]["job_id"] = job
+    renumber(root, path, data+extra, "p04_seq", len(extra))
+
+
+def history_feedback(root, change):
+    file = root/"layouts/jia@synthetic/feedback.jsonl"
+    feedback = rows(file)
+    shown, response = feedback[:2]
+    if change == "shown":
+        shown["response"] = "accepted"
+        feedback.pop(1)
+    elif change == "reason":
+        response.update(type="reason", text="synthetic")
+    elif change in ("after_decision", "ignored", "extra"):
+        more = [dict(r, suggestion_id="other") for r in feedback[:2]]
+        if change == "after_decision":
+            more[0]["scenario"] = "compare_tables/after_decision"
+        if change == "ignored":
+            more[1]["response"] = "ignored"
+        feedback[2:2] = more
+    elif change == "scenario":
+        shown["scenario"] = "write_draft/difficulty"
+    elif change == "late":
+        response["at"] = rows(root/"trace.jsonl")[0]["at"]
+    elif change in ("decision", "stale"):
+        path = root/"sessions/jia@synthetic/activity.jsonl"
+        data = rows(path)
+        place = data[1]["pos"]["place"]
+        data.insert(1, dict(type="decide", place=place, at=data[0]["at"], actor="researcher",
+                            request_id="early-decision", ref="decision-2"))
+        renumber(root, path, data, "p05_seq", 1)
+        shown["at"] = response["at"] = rows(root/"events.jsonl")[1]["at"]
+        shown["round_id"]["decision_seq"] = 2 if change == "decision" else 0
+        feedback[2]["round_id"]["decision_seq"] = 2
+    lines(file, feedback)
+
+
+
+def reseal(folder, record, comparison):
+    """Update all integrity references after a deliberate change on a private copy."""
+    for entry in record["inventory"]:
+        name = entry["path"]
+        raw = (folder/name).read_bytes()
+        entry["sha256"] = sha(raw)
+        for prefix, snapshots in (("outputs/", record["outputs"] + record["steps"][0]["outputs"]),
+                                  ("evidence/reference/", record["reference_files"])):
+            for item in snapshots:
+                if prefix+item["path"] == name:
+                    item.update(sha256=sha(raw), size=len(raw))
+    write(folder/"run.json", record)
+    digest = sha((folder/"run.json").read_bytes())
+    comparison["run_json_sha256"] = digest
+    (folder/"comparison.json").write_text(json.dumps(comparison, ensure_ascii=False, indent=2)+"\n")
+    ledger = folder.parent/"RECEIPTS.jsonl"
+    entries = [json.loads(line) for line in ledger.read_bytes().splitlines() if line.strip()]
+    for entry in entries:
+        if entry["run_id"] == folder.name:
+            entry["run_json_sha256"] = digest
+    lines(ledger, entries)
+
+
+def regenerate_comparison(cli, folder):
+    (folder/"comparison.json").unlink()
+    subprocess.run([cli, "baseline", "compare", folder], check=True, capture_output=True, timeout=30)
+    return read(folder/"comparison.json")["reproduced"]
+
+
+def corrupt_archive(cli, folder, field):
+    record, comparison = read(folder/"run.json"), read(folder/"comparison.json")
+    step = record["steps"][0]
+    if field in ("role", "workdir"):
+        del step[field]
+    elif field == "program":
+        del step["stages"][0][field]
+    elif field in ("estimate.txt", "sample.csv", "membership.csv", "units.csv", "tables.csv"):
+        (folder/"outputs/out"/field).write_bytes(b"")
+    elif field == "other-unit":
+        path = folder/"outputs/out/units.csv"
+        data = list(csv.reader(path.read_text().splitlines()))
+        unit = next(row for row in data[2:] if int(row[4]) > 0)
+        unit[3] = str(int(unit[4])/int(unit[5]))
+        with path.open("w", newline="") as stream:
+            csv.writer(stream, lineterminator="\n").writerows(data)
+    elif field == "jia-sample.csv":
+        (folder/"evidence/reference"/field).write_bytes(b"")
+    elif field == "both-se":
+        for file in ("outputs/out/estimate.txt", "evidence/reference/text.txt"):
+            path = folder/file
+            path.write_text(path.read_text().replace(comparison["numeric_details"]["se"]["run"]["raw"], "999"))
+    elif field in ("raw", "line", "text"):
+        del comparison["numeric_details"]["estimate"]["run"][field]
+    elif field == "estimate":
+        comparison["numeric_details"]["estimate"]["run"]["raw"] = "999"
+    elif field == "added_count":
+        comparison["membership_details"]["added_count"] = 1
+    else:
+        raise AssertionError(field)
+    reseal(folder, record, comparison)
+    if field in ("both-se", "other-unit") and not regenerate_comparison(cli, folder):
+        raise AssertionError("mutated sides must still agree")
+
+
+ARCHIVE_CASES = ("estimate.txt", "sample.csv", "membership.csv", "units.csv", "tables.csv",
+                 "jia-sample.csv", "role", "workdir", "program", "raw", "line", "text",
+                 "estimate", "added_count", "both-se", "other-unit")
+
+
 class Evidence(Timed):
     @classmethod
     def setUpClass(cls):
@@ -224,6 +405,12 @@ class Evidence(Timed):
                    GIT_OPTIONAL_LOCKS="0", TEST_TELEMETRY_DIR=tempfile.mkdtemp(dir=temp.name))
         subprocess.run(["go", "build", "-o", cli, "./cmd/ariadne"], check=True,
                        cwd=ROOT.parents[1], env=env, timeout=120)
+        old_binary = os.environ.get("ARIADNE_BIN")
+        os.environ["ARIADNE_BIN"] = str(cli)
+        if old_binary is None:
+            cls.addClassCleanup(os.environ.pop, "ARIADNE_BIN")
+        else:
+            cls.addClassCleanup(os.environ.__setitem__, "ARIADNE_BIN", old_binary)
         runs = cls.base / "runs"
         runs.mkdir()
         cls.bindings = {}
@@ -251,6 +438,136 @@ class Evidence(Timed):
         cls.doc = read(ROOT / "scenarios.json")
         cls.cases = {case["id"]: case for case in cls.doc["cases"]}
 
+    def test_trace_census(self):
+        runpy.run_path(str(ROOT/"test_census.py"))["census"](
+            [self.fixture("V332"), self.fixture("V334")],
+            lambda root: run_checker(["--trace", root], replay=True))
+
+    def test_history_job_registration_and_context(self):
+        for duplicate in (False, True):
+            root = self.fixture("V332")
+            append_job(root, duplicate)
+            self.check(root, *(("step_key", "job-") if duplicate else ()))
+        for field in ("task_id", "registered", "context_sha256"):
+            root = self.fixture("V332")
+            append_job(root, False)
+            path = root/"events.jsonl"
+            data = rows(path)
+            if field == "task_id":
+                data[-1]["task_id"] = data[-1]["data"]["task_id"] = "task-yi"
+            elif field == "registered":
+                del data[-6]
+            else:
+                for row in data[-6:]:
+                    row["data"]["context_sha256"] = "g"*64
+            renumber(root, path, data, "p04_seq", -1 if field == "registered" else 0)
+            self.check(root, "start", field, "job-")
+        root = self.fixture("V333-send")
+        path = root/"events.jsonl"
+        data = rows(path)
+        for task in ("task-yi", "task-jia"):
+            bad = deepcopy(data)
+            old = next(r["data"] for r in data if r["task_id"] == task and r["type"] == "registered")
+            for row in bad[-18:]:
+                row["data"].update(context_id=old["context_id"], context_sha256=old["context_sha256"])
+            lines(path, bad)
+            if task == "task-jia":
+                # A real context is opaque, even when the same task reuses an ID.
+                invoke(ROOT/"check.py", "--trace", root)
+            self.check(root, "v333-send-07", "context_id", "job-")
+            lines(path, data)
+            self.check(root)
+
+    def test_saved_version_activity(self):
+        for change, field in (("missing", "version"), ("read", "version"), ("shared", "version"),
+                              ("cursor", "cursor"), ("send", "request")):
+            with self.subTest(change=change):
+                root = self.fixture("V332", history=change == "shared")
+                alter_history(root, change)
+                self.check(root, "start", field)
+        self.check(self.fixture("V332"))
+
+    def test_historical_feedback(self):
+        for change, field in (("shown", "response"), ("reason", "response"), ("after_decision", "decision"),
+                              ("ignored", "ignored"), ("extra", "trigger"), ("scenario", "scenario"),
+                              ("late", "at"), ("stale", "decision_seq"), ("decision", None)):
+            with self.subTest(change=change):
+                root = self.fixture("V334")
+                history_feedback(root, change)
+                self.check(root, *(("feedback", field) if field else ()))
+        self.check(self.fixture("V334"))
+
+
+    def test_archive_recomparison_and_receipts(self):
+        root = Path(tempfile.mkdtemp(dir=self.base))
+        shutil.copytree(self.base/"runs", root/"runs")
+        shutil.copyfile(self.base/"bindings.json", root/"bindings.json")
+        folder = root/"runs"/self.bindings["$run:jia/b"]
+        ledger = root/"runs/RECEIPTS.jsonl"
+        invoke(ROOT/"check.py", "--bindings", root)
+        for field in ARCHIVE_CASES + ("missing", "mismatch"):
+            with self.subTest(field=field):
+                if field == "missing":
+                    ledger.unlink()
+                elif field == "mismatch":
+                    ledger.write_bytes(ledger.read_bytes().replace(sha((folder/"run.json").read_bytes()).encode(),
+                                                                   b"0"*64))
+                else:
+                    corrupt_archive(self.base/"ariadne", folder, field)
+                error = {"both-se":"se", "estimate":"raw", "other-unit":"units.csv",
+                         "missing":"RECEIPTS", "mismatch":"RECEIPTS"}.get(field, field)
+                try:
+                    invoke(ROOT/"check.py", "--bindings", root, errors=(error,))
+                finally:
+                    for path in [ledger, folder/"run.json", folder/"comparison.json",
+                                 *list((folder/"outputs/out").iterdir()), *list((folder/"evidence/reference").iterdir())]:
+                        src = self.base/path.relative_to(root)
+                        if not path.exists() or path.read_bytes() != src.read_bytes():
+                            shutil.copyfile(src, path)
+                invoke(ROOT/"check.py", "--bindings", root)
+
+    def test_percentage_selection_paths(self):
+        for key in BRANCHES:
+            sid = key.split("/")[0]
+            rid = self.bindings["$run:"+key]
+            root = Path(tempfile.mkdtemp(dir=self.base))
+            shutil.copytree(self.base/"runs", root/"runs")
+            shutil.copyfile(self.base/"bindings.json", root/"bindings.json")
+            folder = root/"runs"/rid
+            units = folder/"outputs/out/units.csv"
+            original = units.read_bytes()
+            for phase in ("normal", "ratio", "recovered"):
+                if phase == "ratio":
+                    table = list(csv.reader(original.decode().splitlines()))
+                    self.assertEqual(table[1][0], "a" if sid == "jia" else "p")
+                    self.assertGreater(int(table[1][4]), 0)
+                    table[1][3] = str(int(table[1][4])/int(table[1][5]))
+                    with units.open("w", newline="") as stream:
+                        csv.writer(stream, lineterminator="\n").writerows(table)
+                    reseal(folder, read(folder/"run.json"), read(folder/"comparison.json"))
+                    self.assertTrue(regenerate_comparison(self.base/"ariadne", folder))
+                elif phase == "recovered":
+                    for path in (units, folder/"run.json", folder/"comparison.json", root/"runs/RECEIPTS.jsonl"):
+                        shutil.copyfile(self.base/path.relative_to(root), path)
+                expected = "path_blocked" if phase == "ratio" else "ok"
+                work = prepare_selections(self.base/"ariadne", root, self.bindings, (key,), phase, expected)
+                ref = selection_ref(work, rid)
+                result = read(work/"selections"/ref["id"]/"selection.json")
+                for i, item in enumerate(result["items"]):
+                    self.assertEqual(item["state"], expected)
+                    if expected == "ok":
+                        self.assertEqual([s["level"] for s in item["path_up"]],
+                                         ["record", "membership", "unit", "coefficient"])
+                        self.assertEqual(item["path_up"][-1]["id"], "x")
+                        for node in item["path_up"]:
+                            self.assertEqual("未参与估计" in node["label"], key == "jia/b" and i == 1)
+                    else:
+                        self.assertEqual(item["stop"]["reason"], "conflict")
+                invoke(ROOT/"check.py", "--bindings", root, errors=("units.csv",) if phase == "ratio" else ())
+                print(f"  {key} {phase} selection={expected} bindings={'rejected' if phase == 'ratio' else 'PASS'}",
+                      file=sys.stderr)
+
+
     def test_archives_and_cross_binding(self):
         invoke(ROOT / "check.py", "--bindings", self.base)
         path = self.base / "bindings.json"
@@ -272,7 +589,7 @@ class Evidence(Timed):
         return root
 
     def check(self, root, *errors):
-        invoke(ROOT / "check.py", "--trace", root, errors=errors)
+        invoke(ROOT / "check.py", "--trace", root, errors=errors, replay=True)
 
     def test_each_step_and_recovery(self):
         for name, case in self.cases.items():
@@ -525,6 +842,8 @@ class Evidence(Timed):
         # The complete start prefix is the probe's real, unedited journal.
         self.assertEqual((root / "events.jsonl").read_bytes(), self.real_jobs.read_bytes())
         ledger = rows(self.real_jobs)
+        self.assertEqual(len(ledger), 38)
+        self.assertEqual(len({r["data"]["context_sha256"] for r in ledger if r["type"] == "registered"}), 1)
         trio = [r for r in ledger if r["task_id"] == "task-jia" and r["type"] == "settled"]
         self.assertEqual(len({r["job_id"] for r in trio}), 3)
         self.check(root)
@@ -556,6 +875,20 @@ class Evidence(Timed):
                 lines(root / "events.jsonl", ledger)
                 self.check(root)
 
+    def test_all_selection_paths(self):
+        root = self.fixture("V332")
+        corpus = runpy.run_path(str(ROOT/"test_census.py"))["Corpus"](root)
+        for key in BRANCHES:
+            ref = selection_ref(root, self.bindings["$run:"+key])
+            file = Path("selections")/ref["id"]/"selection.json"
+            for field, transform in (
+                    ("question", lambda d: d.pop("question")),
+                    ("label", lambda d: d["items"][0]["path_up"][1].pop("label")),
+                    ("coefficient.id", lambda d: d["items"][0]["path_up"][-1].update(id="wrong"))):
+                with self.subTest(branch=key, field=field):
+                    corpus.exercise(file, None, (), lambda base: self.check(base, "selection", field), transform)
+                    self.check(root)
+
     def test_selection_archive_and_context(self):
         root = self.fixture("V332")
         request = root / "discussions/requests/question-jia.json"
@@ -567,7 +900,8 @@ class Evidence(Timed):
         self.assertEqual(ref["sha256"], sha(raw))
         self.check(root)
         snapshots = {f: read(f) for f in (root/"sessions/jia@synthetic/breakpoints/bp-jia").glob("v*.json")}
-        for change in ("jia/a", "yi/a", "text", "sha256", "end", "path_up", "status"):
+        for change in ("jia/a", "yi/a", "text", "sha256", "end", "path_up", "status",
+                       "question", "label", "coefficient", "reason", "verified", "saved_path_up", "excluded"):
             with self.subTest(field=change):
                 altered = deepcopy(original)
                 if "/" in change:
@@ -577,7 +911,22 @@ class Evidence(Timed):
                 else:
                     item = read(archive)
                     first = item["items"][0]
-                    if change == "text":
+                    if change == "question":
+                        del item["question"]
+                    elif change == "label":
+                        del first["path_up"][0]["label"]
+                    elif change == "coefficient":
+                        first["path_up"][-1]["id"] = "wrong"
+                    elif change == "reason":
+                        item["status"] = first["state"] = "path_blocked"
+                        first["path_up"] = first["path_up"][:2]
+                        first["stop"] = dict(at=dict(level="membership", id=first["record"]), level="unit",
+                                             keys=[first["unit"]], reason="bogus", detail="synthetic")
+                    elif change in ("verified", "saved_path_up"):
+                        first[change] = True if change == "verified" else first["path_up"]
+                    elif change == "excluded":
+                        item["items"][1]["path_up"][0]["label"] = first["path_up"][0]["label"]
+                    elif change == "text":
                         first["text"] = "X"+first["text"][1:]
                     elif change == "path_up":
                         first["path_up"][0]["id"] = "yi1"
@@ -725,8 +1074,6 @@ class Evidence(Timed):
         root = self.fixture("V334")
         path = root / "layouts/jia@synthetic/feedback.jsonl"
         data = rows(path)
-        lines(path, [dict(row, suggestion_id="older") for row in data[:2]] + data)
-        self.check(root)
         lines(path, data + [dict(data[-1], response="accepted")])
         self.check(root, "feedback", "suggestion_id")
         lines(path, data)

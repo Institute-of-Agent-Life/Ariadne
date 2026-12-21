@@ -4,11 +4,11 @@
   "synthetic": true,
   "confirmation": {
     "by": "synthetic-fixture",
-    "digest": "7771630a3089c7a663b00b1ed6ecf4d1712ac856f4101fdf8012c62fcce7a02e"
+    "digest": "a08611ba58d52b3096ab10f382a0d42df15d7a74c3d4bb5f30e94401e0d4f045"
   },
   "target": {
     "term": "x",
-    "label": "合成好评占比与得分"
+    "label": "合成好评占比（%）与得分"
   },
   "spec": {
     "sample": "五个合成单位",
@@ -27,12 +27,12 @@
     {
       "path": "estimate.py",
       "role": "script",
-      "sha256": "81ee50dc691588ec141ebc0265389905e20dea470de0c517c02874d7714825e1"
+      "sha256": "67a80a599d67608860612fd303000a9cdf1f940bcbc3b233a16fa319988fc350"
     },
     {
       "path": "jia-b.lineage.json",
       "role": "support",
-      "sha256": "84342f5eb4a0aaf5ec2e5c2d41f468175633bc209171465176724671c268c976"
+      "sha256": "4a65d7d6ba2f6a2627f15bf3a73caf65a2462882f238fa304dbd7760f4798682"
     }
   ],
   "env_probes": [
@@ -131,8 +131,8 @@
     },
     "file_sha256": {
       "jia.csv": "e05ef89006342343432bb300cad77a4250f1d6b96373599344ff41ede0d78e36",
-      "estimate.py": "81ee50dc691588ec141ebc0265389905e20dea470de0c517c02874d7714825e1",
-      "jia-b.lineage.json": "84342f5eb4a0aaf5ec2e5c2d41f468175633bc209171465176724671c268c976"
+      "estimate.py": "67a80a599d67608860612fd303000a9cdf1f940bcbc3b233a16fa319988fc350",
+      "jia-b.lineage.json": "4a65d7d6ba2f6a2627f15bf3a73caf65a2462882f238fa304dbd7760f4798682"
     },
     "env": {
       "python": "Python 3.9.6"

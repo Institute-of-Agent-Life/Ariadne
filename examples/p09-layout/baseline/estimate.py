@@ -27,7 +27,7 @@ def fit(rule):
             members.append([key, unit, keep, "kept" if keep else "duplicate_text",
                             "合成保留" if keep else "合成同文", keep, r["label"], representative,
                             representative, rule, rule + "/v1", "synthetic/v1"])
-        units.append([unit, unit, "2026-01", sum(labels)/len(labels), sum(labels), len(labels),
+        units.append([unit, unit, "2026-01", 100*sum(labels)/len(labels), sum(labels), len(labels),
                       "computable", 1, int(rows[0]["y"])])
     n = len(units)
     mx = sum(u[3] for u in units)/n
