@@ -68,6 +68,47 @@ def trial_cases():
     yield "incomplete", ("per_criterion",0,"sessions",0,"end_sha256"), "0"*64, "decision session"
 
 
+def answer_cases():
+    yield "old40", ("answers","explanation"), "先改设定，再换样本", "two_steps 答錯"
+    yield "demo", ("retell","change"), "没有恢复任何记录", "retell.change 答錯"
+    yield "demo", ("retell","number_source"), "问卷", "retell.number_source 答錯"
+    yield "demo", ("retell","unknown"), "已确认因果效应", "retell.unknown 答錯"
+    yield "demo-partial", ("retell","unknown"), "已确认因果效应", "retell.unknown 答錯"
+    for key in ("question","basis","next_step"):
+        yield "retell", ("retell",key), "其他文字", key+" 答錯"
+    for key in ("viewed_version","target_version"):
+        yield "next-ok", ("answers",key), True, key
+    yield "next-ok", ("help_requests",), False, "help_requests"
+    yield "next-ok", ("external_reminders",), False, "external_reminders"
+    yield "stop", ("criteria","version"), True, "decision lock"
+
+
+def evidence_cases():
+    yield "retell","reject","reason","其他理由","refusal 答錯"
+    yield "next-wrong","view","viewed_version",None,"viewed_version"
+    yield "next-wrong","view","viewed_version",3,"viewed_version"
+    yield "next-ok","view","viewed_version",True,"viewed_version"
+    yield "next-ok","withdraw","from_version",True,"from_version"
+    yield "demo","run","kept",True,"kept"
+    yield "rescue","run","version",True,"evidence version"
+    yield "next-ok","withdraw","decided_at","2025-09-08T23:30:00-10:00","timestamp"
+    yield "next-ok","view","at","2025-09-09T09:11:00+12:00","timestamp"
+    yield "next-ok","withdraw","decided_at","2025-09-08T99:99:99Z","timestamp"
+    yield "next-ok","withdraw","decided_at","2025-09-08T9:00:00Z","timestamp"
+    yield "next-ok","view","at","2025-09-09T09:25:30Z","view binding"
+    yield "next-ok","view","at","2025-09-09T09:09:00Z","view binding"
+
+
+def trial_field_cases():
+    feedback = json.loads((ROOT/"trials/adoption/interest.json").read_bytes())["demo_feedback"]
+    yield "adoption/interest.json","demo_feedback",dict(feedback,at="2025-02-30T09:00:00Z"),"timestamp"
+    yield "adoption/interest.json","demo_feedback",dict(feedback,observed=1),"V321"
+    yield "decisions/stop.json","at","2025-09-25T99:00:00Z","timestamp"
+    yield "sessions/next-reminder/corrections/v1.json","at","2025-09-26T09:00:60Z","timestamp"
+    yield "sessions/next-ok/start.json","criteria_lock",dict(
+        version=True,sha256=hashlib.sha256((ROOT/"trials/criteria/v1.json").read_bytes()).hexdigest()),"criteria lock"
+
+
 def prior_cases():
     yield "data/products.csv", lambda r:r.append(dict(app="a16",in_original="0",score="1")), "15 products"
     yield "data/products.csv", lambda r:r[-1].update(app="a16"), "panel products"
@@ -197,7 +238,7 @@ class App(unittest.TestCase):
 
     def test_required_evidence(self):
         root = self.copy()
-        for sid,keys,value,error in trial_cases():
+        for sid,keys,value,error in (*trial_cases(), *answer_cases()):
             with self.subTest(sid=sid,keys=keys):
                 path,original = trial_mutation(root,sid,keys,value)
                 try:
@@ -212,13 +253,14 @@ class App(unittest.TestCase):
     def test_evidence_content(self):
         root = self.copy()
         cases = [
+            *evidence_cases(),
             ("old40","audit","mismatch",[], "mismatch"),
             ("rescue","run","kept",0, "restored"),
             ("retell","reject","reason","", "refusal"),
             ("next-ok","withdraw","decided_at","2025-09-09T09:01:00Z", "previous day"),
         ]
         for sid,kind,key,value,error in cases:
-            with self.subTest(sid=sid,key=key):
+            with self.subTest(sid=sid,key=key,value=value):
                 p = root/"trials/evidence"/f"{sid}-{kind}.json"
                 e = root/"trials/sessions"/sid/"end.json"
                 original, end = p.read_bytes(), e.read_bytes()
@@ -227,9 +269,11 @@ class App(unittest.TestCase):
                     record[key] = value
                     p.write_text(json.dumps(record))
                     obj = json.loads(end)
+                    if sid=="next-wrong" and key=="viewed_version":
+                        obj["answers"][key] = value
                     for item in obj["checks"].values():
                         for ref in item["evidence"]:
-                            if ref["kind"]==kind:
+                            if ref["id"]==record["id"]:
                                 ref["sha256"] = hashlib.sha256(p.read_bytes()).hexdigest()
                     e.write_text(json.dumps(obj))
                     result = trial_result(root)
@@ -300,6 +344,24 @@ class App(unittest.TestCase):
                 invoke(root, "oracle.py", error=error)
                 path.write_bytes(original)
         invoke(root, "oracle.py")
+
+    def test_trial_fields(self):
+        root = self.copy()
+        for file,field,value,error in trial_field_cases():
+            with self.subTest(file=file,field=field,value=value):
+                path = root/"trials"/file
+                original = path.read_bytes()
+                obj = json.loads(original)
+                obj[field] = value
+                try:
+                    path.write_text(json.dumps(obj))
+                    result = trial_result(root)
+                    self.assertEqual(result.returncode,1,result.stdout)
+                    self.assertIn("FAIL "+error,result.stderr)
+                finally:
+                    path.write_bytes(original)
+                restored = trial_result(root)
+                self.assertEqual(restored.returncode,0,restored.stderr)
 
     def test_trial_counterexamples(self):
         root = self.copy()

@@ -1,6 +1,6 @@
 """Offline CLI and data checks for synthetic T04. No live research or external service."""
 from contextlib import contextmanager
-from datetime import date, timedelta
+from datetime import datetime, timedelta
 import hashlib
 import http.client
 import json
@@ -570,6 +570,31 @@ FAILURES = {**ABSENT, "miss-june":{"exited_months"}, "next-wrong":{"old_version"
             "next-reminder":{"independent"}, "unfinished":set(REQUIRED["t04_handover"])}
 
 
+# Literal answers are a contract of the synthetic records only.
+ANSWERS = {
+    "sequence": {("sample","spec"): "先固定设定换样本，再固定共同样本加滞后项"},
+    "run": {(RESTORE,1): "恢复一条转发"},
+    "demo": dict(number_source="合成通报", unknown="无法识别因果效应"),
+    "retell": dict(question="通报与结果如何关联", basis="月度样本", next_step="核对来源"),
+    "reject": "合成证据不足",
+}
+
+
+def timestamp(value, field):
+    fmt = "%Y-%m-%dT%H:%M:%SZ"
+    try:
+        parsed = datetime.strptime(value,fmt)
+    except (TypeError,ValueError):
+        raise ValueError("timestamp "+field) from None
+    require(parsed.strftime(fmt)==value, "timestamp "+field)
+    return parsed
+
+
+def integer(value, field, minimum=1):
+    require(type(value) is int and value>=minimum,field)
+    return value
+
+
 def trial_evidence(root, sid, start, end, observer):
     required = REQUIRED[start["task"]]
     checks = end["checks"]
@@ -587,8 +612,14 @@ def trial_evidence(root, sid, start, end, observer):
             require(ref["id"]==sid+"-"+kind, "evidence id "+sid+" "+name)
             path = root/"evidence"/(ref["id"]+".json")
             record = read(path)
+            record["at"] = timestamp(record["at"],ref["id"]+".at")
+            require(integer(record["version"],"evidence version "+sid)==1, "evidence version "+sid)
+            if kind=="withdraw":
+                integer(record["from_version"],"from_version "+sid)
+            elif kind=="run":
+                integer(record["kept"],"kept "+sid,0)
             require(record["synthetic"] is True and record["session"]==sid and
-                    record["study"]==dict(id="t04",synthetic=True) and record["version"]==1 and
+                    record["study"]==dict(id="t04",synthetic=True) and
                     record["kind"]==kind and record["id"]==ref["id"] and digest(path)==ref["sha256"]
                     and start["started_at"]<=record["at"]<=end["ended_at"], "trial binding "+sid)
             records[kind] = record
@@ -599,31 +630,46 @@ def trial_outcome(root, sid, start, end, observer):
     task = start["task"]
     records = trial_evidence(root,sid,start,end,observer)
     answers, retell = end["answers"],end["retell"]
-    def filled(fields,key):
-        return isinstance(fields.get(key),str) and bool(fields[key].strip())
+
+    def answer(label, value, expected):
+        if sid=="demo-partial" and label=="retell.unknown":
+            require(value=="",label+" 答錯 "+sid)
+            return False
+        require(isinstance(value,str) and value.strip(),label+" 未答 "+sid)
+        require(value==expected,label+" 答錯 "+sid)
+        return True
 
     if task=="t04_handover":
         seq = records["sequence"]
         require(seq["exits"]==["2025-01","2025-06"], "exited_months sequence "+sid)
+        steps = seq["steps"]
+        require(isinstance(steps,list) and all(isinstance(x,str) for x in steps)
+                and tuple(steps) in ANSWERS["sequence"], "two_steps evidence "+sid)
         result = dict(exited_months=sorted(answers["exited_months"])==seq["exits"],
-                      two_steps=seq["steps"]==["sample","spec"] and filled(answers,"explanation"),
+                      two_steps=answer("two_steps",answers.get("explanation"),ANSWERS["sequence"][tuple(steps)]),
                       mismatch=records["audit"]["mismatch"]==["a02-2025-03","a02-2025-06"])
     elif task=="v324_next_day":
         withdrawal,view = records["withdraw"],records["view"]
-        day = date.fromisoformat(start["started_at"][:10])
-        require(date.fromisoformat(withdrawal["decided_at"][:10])==day-timedelta(days=1),
+        decided = timestamp(withdrawal["decided_at"],sid+".decided_at")
+        require(decided.date()==start["started_at"].date()-timedelta(days=1),
                 "previous day withdrawal "+sid)
-        require(view["withdrawal"]==withdrawal["id"] and withdrawal["at"]<=view["at"], "view binding "+sid)
-        require(answers["target_version"]==withdrawal["from_version"]==1, "target_version "+sid)
-        require(answers["viewed_version"]==view["viewed_version"], "viewed_version "+sid)
+        require(view["withdrawal"]==withdrawal["id"] and withdrawal["at"]<=view["at"]<=end["adopted_at"],
+                "view binding "+sid)
+        require(integer(answers["target_version"],"target_version "+sid)==withdrawal["from_version"]==1,
+                "target_version "+sid)
+        expected = 2 if sid=="next-wrong" else 1
+        require(integer(answers["viewed_version"],"viewed_version "+sid)==
+                integer(view["viewed_version"],"viewed_version "+sid)==expected, "viewed_version "+sid)
+        for key in ("external_reminders","help_requests"):
+            integer(end[key],key+" "+sid,0)
         if sid=="next-wrong":
             require(end["external_reminders"]==0, "wrong version must be isolated")
         result = dict(old_version=view["viewed_version"]==withdrawal["from_version"],
                       night=records["changes"].get("events")==[],
                       independent=end["external_reminders"]==end["help_requests"]==0)
     elif task=="r18_10_retell":
-        result = {key:filled(retell,key) for key in ("question","basis","next_step")}
-        result["refusal"] = filled(records.get("reject",{}),"reason")
+        result = {key:answer(key,retell.get(key),text) for key,text in ANSWERS["retell"].items()}
+        result["refusal"] = "reject" in records and answer("refusal",records["reject"].get("reason"),ANSWERS["reject"])
     else:
         run = records.get("run",{})
         restored = run.get("record")==RESTORE and run.get("kept")==1
@@ -632,8 +678,13 @@ def trial_outcome(root, sid, start, end, observer):
             result = dict(restored=restored, preview="preview" in records,
                           executed="run" in records, withdrawn=withdrawn)
         else:
+            fact = (run.get("record"),run.get("kept"))
+            require(restored and fact in ANSWERS["run"],"retell.change evidence "+sid)
+            change = ANSWERS["run"][fact]
+            parts = [answer("retell."+k,retell.get(k),v)
+                     for k,v in dict(ANSWERS["demo"],change=change).items()]
             result = dict(tree=restored, replacement=restored, comparison=restored, original=withdrawn,
-                          retell=all(filled(retell,k) for k in ("number_source","change","unknown")))
+                          retell=all(parts))
 
     if sid=="unfinished":
         require(end["adopted_at"] is None and end["adopted_confirmed_by"] is None, "unfinished adoption")
@@ -650,6 +701,7 @@ def trial_outcome(root, sid, start, end, observer):
 
 def check_decision(root, name, lock, observer, sessions):
     decision = read(root/"decisions"/(name+".json"))
+    integer(decision["criteria"]["version"],"decision lock "+name)
     require(decision["criteria"]==lock and decision["decided_by"]==observer, "decision lock "+name)
     criteria = decision["per_criterion"]
     require(len(criteria)==1 and criteria[0]["id"]=="independent" and criteria[0]["met"] is False,
@@ -662,7 +714,9 @@ def check_decision(root, name, lock, observer, sessions):
     end = sessions[sid][1]
     require(ref["end_sha256"]==digest(folder/"end.json") and ref["correction"] is None,
             "decision session digest "+name)
-    require(end["ended_at"]<=decision["at"]<read(folder/"corrections/v1.json")["at"], "correction order")
+    decided = timestamp(decision["at"],name+".at")
+    corrected = timestamp(read(folder/"corrections/v1.json")["at"],sid+".correction.at")
+    require(end["ended_at"]<=decided<corrected, "correction order")
     require(end["external_reminders"]>0, "decision evidence "+name)
     if name=="incomplete":
         require(decision["outcome"]=="rework" and decision["retest"] is None, "retest_missing")
@@ -674,7 +728,8 @@ def check_trials():
     root = ROOT/"trials"
     criteria = root/"criteria/v1.json"
     lock = dict(version=1,sha256=digest(criteria))
-    observer = read(criteria)["chosen_by"]
+    initial = read(criteria)
+    observer = initial["chosen_by"]
     require(observer=="synthetic-observer", "researcher identity")
     later = read(root/"criteria/v2.json")
     sessions, pairs, outcomes = {}, {}, {}
@@ -682,6 +737,12 @@ def check_trials():
     for p in (root/"sessions").glob("*/start.json"):
         sid = p.parent.name
         start,end = read(p),read(p.parent/"end.json")
+        start["started_at"] = timestamp(start["started_at"],sid+".started_at")
+        for key in ("goal_set_at","ended_at","adopted_at"):
+            if key=="adopted_at" and sid=="unfinished":
+                continue
+            end[key] = timestamp(end[key],sid+"."+key)
+        integer(start["criteria_lock"]["version"],"criteria lock "+sid)
         sessions[sid] = start,end
         require(start["synthetic"] and end["synthetic"] and start["criteria_lock"]==lock,"criteria lock")
         mat = materials[start["material"]]
@@ -693,7 +754,7 @@ def check_trials():
                                                "r18_16_demo","t04_handover")}, "trial task coverage")
     require(sorted(s["seq"] for s,e in sessions.values())==list(range(1,len(sessions)+1)) and
             sessions["old40"][0]["seq"]==1 and later["after_start"] and
-            read(criteria)["at"]<sessions["old40"][0]["started_at"]<later["at"], "late criteria")
+            timestamp(initial["at"],"v1.at")<sessions["old40"][0]["started_at"]<timestamp(later["at"],"v2.at"), "late criteria")
     for pair in ("time","reverse"):
         a,b = sorted(pairs[pair],key=lambda s:s["order_index"])
         require(a["participant"]==b["participant"] and a["task"]==b["task"] and
@@ -710,8 +771,13 @@ def check_trials():
             "unpaired controls")
     require(FAILURES.keys()<=sessions.keys(), "missing negative trial")
     adoption = read(root/"adoption/interest.json")
-    require([adoption[k]["observed"] for k in ("demo_feedback","real_question","independent_reuse",
-            "procurement_proposal","budget","payment")]==[True,True,False,None,None,None], "V321")
+    stages = ("demo_feedback","real_question","independent_reuse","procurement_proposal","budget","payment")
+    for key, expected in zip(stages,(True,True,False,None,None,None)):
+        require(adoption[key]["observed"] is expected, "V321 "+key)
+        if expected is None:
+            require(adoption[key]["at"] is None,"timestamp "+key)
+        else:
+            timestamp(adoption[key]["at"],key+".at")
     for name in ("incomplete","stop"):
         check_decision(root,name,lock,observer,sessions)
     print("PASS trials",len(sessions),"synthetic sessions, 5 tasks, 40 vs 50 plus 7 waiting",flush=True)
