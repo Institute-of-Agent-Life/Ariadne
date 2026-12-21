@@ -22,7 +22,7 @@ func (s *Store) WriteBreakpoint(w Write) (*Version, *Event, error) {
 	if err := w.Place.check(s.Study); err != nil {
 		return nil, nil, err
 	}
-	if !w.Editor.validJSON() || !w.Editor.validNewFocus() {
+	if !w.Editor.validJSON(fs.UniqueJSON) || !w.Editor.validNewFocus() {
 		return nil, nil, ErrInvalid
 	}
 	if w.Event != nil {

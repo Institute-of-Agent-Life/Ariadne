@@ -25,6 +25,15 @@ func focusKey(segment string) (string, bool) {
 	return strings.ReplaceAll(strings.ReplaceAll(segment, "~1", "/"), "~0", "~"), true
 }
 
+// A focused container still carries the identity of the array item.
+func scalar(value any) bool {
+	switch value.(type) {
+	case string, json.Number, bool, nil:
+		return true
+	}
+	return false
+}
+
 // Resolve against a private decoded tree. When an index is involved retain
 // the outermost array with just the focused leaf masked, so every other
 // element and sibling field must agree before reusing an index.
@@ -37,7 +46,7 @@ func (e Editor) focusValue(f Focus) (value any, array []any, ok bool) {
 		return nil, nil, false
 	}
 	key, valid := focusKey(parts[0])
-	if !valid {
+	if !valid || !fs.UniqueJSON(e.Fields[key]) {
 		return nil, nil, false
 	}
 	d := json.NewDecoder(bytes.NewReader(e.Fields[key]))
@@ -57,7 +66,7 @@ func (e Editor) focusValue(f Focus) (value any, array []any, ok bool) {
 			if !ok {
 				return nil, nil, false
 			}
-			if last && array != nil {
+			if last && array != nil && scalar(value) {
 				parent[k] = nil
 			}
 		case []any:
@@ -69,7 +78,7 @@ func (e Editor) focusValue(f Focus) (value any, array []any, ok bool) {
 				array = parent
 			}
 			value = parent[index]
-			if last {
+			if last && scalar(value) {
 				parent[index] = nil
 			}
 		default:
@@ -92,6 +101,9 @@ func (e Editor) validNewFocus() bool {
 }
 
 func restoredFocus(original, snapshot, latest Editor) string {
+	if !fs.UniqueJSON(original.Target) || !fs.UniqueJSON(snapshot.Target) || !fs.UniqueJSON(latest.Target) {
+		return "out_of_range"
+	}
 	target := fs.Digest(original.Target)
 	if fs.Digest(snapshot.Target) != target || fs.Digest(latest.Target) != target {
 		return "target_changed"

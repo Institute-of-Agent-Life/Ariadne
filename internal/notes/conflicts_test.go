@@ -119,3 +119,61 @@ func TestNotePreflight(t *testing.T) {
 		})
 	}
 }
+
+// r14 F1 揭露缺陷。只更新基準不改變副本識別，另一份正文才取得新編號。
+func TestNoteConflictIdentity(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	w := req("same")
+	latest, err := Save(dir, w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := filepath.Join(dir, "notes/t01/base/x")
+	file := filepath.Join(d, "v1.json")
+	saved := readFile(t, file)
+	first := filepath.Join(d, "conflicts/1.json")
+	second := filepath.Join(d, "conflicts/2.json")
+	reject := func() {
+		t.Helper()
+		_, err := Save(dir, w)
+		var c *Conflict
+		if !errors.As(err, &c) || c.Latest == nil || *c.Latest != *latest {
+			t.Fatal("wrong latest")
+		}
+	}
+	check := func(file string, n int) {
+		t.Helper()
+		var v storedVersion
+		if json.Unmarshal(readFile(t, file), &v) != nil || !v.valid(w.Key) || v.Note != w.Note || v.Version != n {
+			t.Error("wrong note copy", n)
+		}
+	}
+	w.Text = "second"
+	reject()
+	check(first, 1)
+	original := readFile(t, first)
+	w.BaseVersion = 1
+	reject()
+	reject()
+	if _, err := os.Stat(second); !os.IsNotExist(err) {
+		t.Error("base-only retry created a second copy")
+	}
+	w.Text = "third"
+	reject()
+	reject()
+	check(second, 2)
+	if _, err := os.Stat(filepath.Join(d, "conflicts/3.json")); !os.IsNotExist(err) {
+		t.Error("unexpected third copy")
+	}
+	if _, err := os.Stat(filepath.Join(d, "v2.json")); !os.IsNotExist(err) {
+		t.Error("unexpected v2")
+	}
+	if !bytes.Equal(saved, readFile(t, file)) || !bytes.Equal(original, readFile(t, first)) {
+		t.Fatal("rewrote existing note")
+	}
+	w.Text = latest.Text
+	if got, err := Save(dir, w); err != nil || *got != *latest {
+		t.Fatal("successful retry lost")
+	}
+}

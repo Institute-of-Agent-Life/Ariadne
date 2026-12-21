@@ -100,14 +100,14 @@ func (e Event) checkPosition(study string) error {
 func validSurface(s string) bool {
 	return slices.Contains([]string{"note", "proposal", "judgment", "discussion"}, s)
 }
-func validRaw(raw json.RawMessage) bool { return utf8.Valid(raw) && json.Valid(raw) }
+func validRaw(raw []byte) bool { return utf8.Valid(raw) && json.Valid(raw) }
 
-func (e Editor) validJSON() bool {
-	if !validRaw(e.Target) {
+func (e Editor) validJSON(valid func([]byte) bool) bool {
+	if !valid(e.Target) {
 		return false
 	}
 	for k, v := range e.Fields {
-		if !utf8.ValidString(k) || !validRaw(v) {
+		if !utf8.ValidString(k) || !valid(v) {
 			return false
 		}
 	}
@@ -156,7 +156,7 @@ func (p *Position) checkFilters() error {
 	}
 	for k, v := range p.Filters {
 		check := filterRules[k]
-		if check == nil || !validRaw(v) || !check(v) {
+		if check == nil || !fs.UniqueJSON(v) || !check(v) {
 			if !fs.ID(k) {
 				return fmt.Errorf("%w: filters", ErrInvalid)
 			}
@@ -306,7 +306,7 @@ func (b Breakpoint) valid(study string, n int) bool {
 	if !validSurface(e.Surface) || b.Kind != "edit" && b.Kind != "discussion" || (b.Kind == "discussion") != (e.Surface == "discussion") {
 		return false
 	}
-	if len(e.Fields) == 0 || !e.validJSON() || f.Field == "" || f.Start < 0 || f.End < f.Start || !slices.Contains([]string{"none", "forward", "backward"}, f.Direction) {
+	if len(e.Fields) == 0 || !e.validJSON(validRaw) || f.Field == "" || f.Start < 0 || f.End < f.Start || !slices.Contains([]string{"none", "forward", "backward"}, f.Direction) {
 		return false
 	}
 	if e.Surface == "note" || e.Surface == "discussion" {

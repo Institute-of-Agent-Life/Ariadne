@@ -191,8 +191,8 @@ func (r *replay) check(point row) {
 	}
 	if _, ok := point["mark"]; ok {
 		m := take[struct {
-			ID    string
-			State MarkStatus
+			ID    string     `json:"id"`
+			State MarkStatus `json:"state"`
 		}](t, point, "mark")
 		if s.Mark == nil || m.ID != s.Mark.ID || m.State != s.Mark.State {
 			t.Fatal("mark", r.step)

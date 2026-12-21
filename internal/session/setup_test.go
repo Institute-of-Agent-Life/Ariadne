@@ -55,20 +55,27 @@ func exhausted(t *testing.T, r row) {
 }
 
 type scenario struct {
-	ID          string
-	Rules       []string
-	Breakpoints []struct{ ID, Kind, Place, Surface string }
-	Steps       []row
-	Expect      []row
+	ID          string   `json:"id"`
+	Rules       []string `json:"rules"`
+	Breakpoints []struct {
+		ID      string `json:"id"`
+		Kind    string `json:"kind"`
+		Place   string `json:"place"`
+		Surface string `json:"surface"`
+	} `json:"breakpoints"`
+	Steps  []row `json:"steps"`
+	Expect []row `json:"expect"`
 }
 type suite struct {
-	Schema string
-	Setup  []row
+	Schema string `json:"schema"`
+	Setup  []row  `json:"setup"`
 	Places map[string]struct {
-		Run, Map, Branch string
-		Object           lineage.Object
-	}
-	Scenarios []scenario
+		Run    string         `json:"run"`
+		Map    string         `json:"map"`
+		Branch string         `json:"branch"`
+		Object lineage.Object `json:"object"`
+	} `json:"places"`
+	Scenarios []scenario `json:"scenarios"`
 }
 type fixtures struct {
 	source        string

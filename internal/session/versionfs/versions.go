@@ -1,6 +1,7 @@
 package versionfs
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -56,6 +57,21 @@ type Conflicts[T any] struct {
 
 func (c *Conflicts[T]) name(n int) string { return path.Join(c.dir, fmt.Sprintf("%d.json", n)) }
 
+// conflictIdentity projects only the outer envelope of a validated version.
+// The stored key, request and submitted body remain intact, including any
+// nested version references. The first copy retains all publication metadata.
+func conflictIdentity(v any) string {
+	raw, err := json.Marshal(v)
+	var fields map[string]json.RawMessage
+	if err != nil || json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return ""
+	}
+	delete(fields, "version")
+	delete(fields, "sha256")
+	delete(fields, "event_sha256")
+	return Digest(fields)
+}
+
 // ReadConflicts decodes the complete sequence before cleanup or repair.
 // Never stop at the first matching copy: a later one may be damaged.
 func ReadConflicts[T any](r *os.Root, dir string, valid func(T) bool) (*Conflicts[T], error) {
@@ -85,7 +101,11 @@ func ReadConflicts[T any](r *os.Root, dir string, valid func(T) bool) (*Conflict
 		if err := Read(r, c.name(i), &old); err != nil || valid != nil && !valid(old) {
 			return nil, Damaged
 		}
-		c.seen[Digest(old)] = true
+		id := conflictIdentity(old)
+		if id == "" {
+			return nil, Damaged
+		}
+		c.seen[id] = true
 	}
 	return c, nil
 }
@@ -93,7 +113,10 @@ func ReadConflicts[T any](r *os.Root, dir string, valid func(T) bool) (*Conflict
 // Plan reserves the copy number in memory. A pending recovery and the new
 // request share the index and can never publish the same copy twice.
 func (c *Conflicts[T]) Plan(r *os.Root, v T) func() error {
-	digest := Digest(v)
+	digest := conflictIdentity(v)
+	if digest == "" {
+		return func() error { return Invalid }
+	}
 	if c.seen[digest] {
 		return func() error { return nil }
 	}

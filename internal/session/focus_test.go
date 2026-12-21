@@ -141,3 +141,49 @@ func TestInvalidFocusPaths(t *testing.T) {
 		})
 	}
 }
+
+// r14 F2 揭露缺陷。陣列項目或其子容器變更時不得沿用零位置控制焦點。
+func TestArrayControlFocus(t *testing.T) {
+	for _, tc := range []struct{ name, field, old, now, want string }{
+		{"object-id", "changes/0", `[{"lever":"a","new":"A"}]`, `[{"lever":"b","new":"A"}]`, "out_of_range"},
+		{"object-child", "changes/0", `[{"lever":"a","new":"A"}]`, `[{"lever":"a","new":"B"}]`, "out_of_range"},
+		{"object-insert", "changes/0", `[{"lever":"a"}]`, `[{"lever":"b"},{"lever":"a"}]`, "out_of_range"},
+		{"object-swap", "changes/0", `[{"lever":"a"},{"lever":"b"}]`, `[{"lever":"b"},{"lever":"a"}]`, "out_of_range"},
+		{"array-id", "changes/0", `[[{"lever":"a","new":"A"}]]`, `[[{"lever":"b","new":"A"}]]`, "out_of_range"},
+		{"array-child", "changes/0", `[["a","A"]]`, `[["a","B"]]`, "out_of_range"},
+		{"array-insert", "changes/0", `[["a"]]`, `[["b"],["a"]]`, "out_of_range"},
+		{"array-swap", "changes/0", `[["a"],["b"]]`, `[["b"],["a"]]`, "out_of_range"},
+		{"object-member", "changes/0/new", `[{"new":{"id":"a"}}]`, `[{"new":{"id":"b"}}]`, "out_of_range"},
+		{"array-member", "changes/0/new", `[{"new":[1]}]`, `[{"new":[2]}]`, "out_of_range"},
+		{"text", "changes/0/new", `[{"lever":"a","new":"A"}]`, `[{"lever":"a","new":"B"}]`, "ok"},
+		{"boolean", "changes/0/new", `[{"new":false}]`, `[{"new":true}]`, "ok"},
+		{"number", "changes/0", `[1]`, `[2]`, "ok"},
+		{"null", "changes/0", `[null]`, `[true]`, "ok"},
+		{"no-array", "changes/item", `{"item":{"id":"a"}}`, `{"item":{"id":"b"}}`, "ok"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			write := func(value string) Write {
+				w := formFocus(t, `{"changes":`+value+`}`, tc.field, 0)
+				w.Editor.Surface = "proposal"
+				w.Event.Surface = "proposal"
+				return w
+			}
+			first := write(tc.old)
+			s := fresh(t)
+			pinned(t, s, first)
+			latest := write(tc.old)
+			latest.RequestID = "same"
+			latest.BaseVersion = 1
+			latest.Event = nil
+			put(t, s, latest)
+			focusState(t, s, "ok", first.Editor.Focus, latest)
+			latest = write(tc.now)
+			latest.RequestID = "changed"
+			latest.BaseVersion = 2
+			latest.Event = nil
+			put(t, s, latest)
+			focusState(t, s, tc.want, first.Editor.Focus, latest)
+		})
+	}
+}

@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -157,10 +159,37 @@ func Lock(r *os.Root, p string) (*os.File, error) {
 	}
 	return f, nil
 }
+
+// UniqueJSON checks exactly one value. The token decoder tracks decoded
+// member names per object (including escaped names) and nesting depth.
+func UniqueJSON(data []byte) bool {
+	d := jsontext.NewDecoder(bytes.NewReader(data))
+	for {
+		if _, err := d.ReadToken(); err != nil {
+			return false
+		}
+		if d.StackDepth() == 0 {
+			_, err := d.ReadToken()
+			return err == io.EOF
+		}
+	}
+}
+
+// Keep historical editor values opaque. Only the inside of each raw value
+// can have legacy duplicates, never the fields map or any record envelope.
+var historicalValues = jsonv2.WithUnmarshalers(jsonv2.UnmarshalFromFunc(func(d *jsontext.Decoder, raw *json.RawMessage) error {
+	p := d.StackPointer()
+	target := strings.HasSuffix(string(p), "/editor/target")
+	field := strings.HasSuffix(string(p.Parent()), "/editor/fields")
+	if !target && !field {
+		return errors.ErrUnsupported
+	}
+	return jsonv2.UnmarshalDecode(d, raw, jsontext.AllowDuplicateNames(true), jsonv2.WithUnmarshalers(nil))
+}))
+
 func Decode(data []byte, out any) error {
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.DisallowUnknownFields()
-	if !utf8.Valid(data) || d.Decode(out) != nil || d.Decode(new(any)) != io.EOF {
+	// v2 rejects duplicate names and matches declared names case-sensitively.
+	if !utf8.Valid(data) || jsonv2.Unmarshal(data, out, jsonv2.RejectUnknownMembers(true), historicalValues) != nil {
 		return Damaged
 	}
 	return nil

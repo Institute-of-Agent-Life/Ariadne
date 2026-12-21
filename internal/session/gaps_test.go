@@ -85,9 +85,12 @@ func expectedGaps() gaps {
 }
 func checkGaps(t *testing.T, got gaps) {
 	var ui struct {
-		Synthetic bool
-		Ops       map[string]struct{ TestID, Action string }
-		External  map[string]string
+		Synthetic bool `json:"synthetic"`
+		Ops       map[string]struct {
+			TestID string `json:"testid"`
+			Action string `json:"action"`
+		} `json:"ops"`
+		External map[string]string `json:"external"`
 	}
 	must(t, fs.Decode(data(t, samples+"/ui-steps.json"), &ui))
 	if !ui.Synthetic {
