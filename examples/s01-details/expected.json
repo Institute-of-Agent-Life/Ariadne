@@ -269,7 +269,9 @@
     ],
     "progress": {
       "datasets/d1/events.jsonl": 8,
-      "datasets/d2/events.jsonl": 4
+      "datasets/d2/events.jsonl": 4,
+      "jobs/n4/events.jsonl": 2,
+      "jobs/n0/events.jsonl": 3
     },
     "pending": [
       "budget_confirm",
@@ -291,8 +293,9 @@
       "n4"
     ],
     "heartbeat": null,
-    "details": {
-      "budget_confirm": {
+    "details": [
+      {
+        "obligation": "budget_confirm",
         "identity": {
           "obligation": "budget_confirm",
           "object": "budget",
@@ -306,7 +309,8 @@
         "decide_by": null,
         "evidence": null
       },
-      "conflict": {
+      {
+        "obligation": "conflict",
         "identity": {
           "obligation": "conflict",
           "object": {
@@ -329,7 +333,8 @@
         "decide_by": null,
         "evidence": null
       },
-      "deadline": {
+      {
+        "obligation": "deadline",
         "identity": {
           "obligation": "deadline",
           "object": {
@@ -352,7 +357,8 @@
         "decide_by": null,
         "evidence": null
       },
-      "dispute": {
+      {
+        "obligation": "dispute",
         "identity": {
           "obligation": "dispute",
           "object": {
@@ -375,7 +381,8 @@
         "decide_by": null,
         "evidence": null
       },
-      "researcher_input": {
+      {
+        "obligation": "researcher_input",
         "identity": {
           "obligation": "researcher_input",
           "object": {
@@ -398,7 +405,8 @@
         "decide_by": null,
         "evidence": null
       },
-      "run_authorization": {
+      {
+        "obligation": "run_authorization",
         "identity": {
           "obligation": "run_authorization",
           "object": "n1",
@@ -412,7 +420,8 @@
         "decide_by": null,
         "evidence": null
       },
-      "tool_grant": {
+      {
+        "obligation": "tool_grant",
         "identity": {
           "obligation": "tool_grant",
           "object": "n1",
@@ -428,7 +437,7 @@
         "decide_by": null,
         "evidence": null
       }
-    }
+    ]
   },
   "inventory": {
     "same_name": [
@@ -778,10 +787,17 @@
       ],
       "alternative_runs": [
         {
+          "run": "base",
+          "run_sha256": "base/run.json",
+          "status": "succeeded",
+          "seq": 9,
+          "state": "deleted"
+        },
+        {
           "run": "child",
           "run_sha256": "child/run.json",
           "status": "succeeded",
-          "seq": 2,
+          "seq": 11,
           "state": "deleted"
         }
       ]

@@ -167,9 +167,11 @@ def story_rules(s):
           rounds=[dict(id=k,protected=True,closed=True,expanded=i>0,ruling="keep" if i==2 else None)
                   for i,k in enumerate(["sealed","argument","decided"])],
           decisions=["deadline","conflict"],notifications=["exact","wrong_origin","old_preview","no_ref"],
-          progress=[{"datasets/d1/events.jsonl":a,"datasets/d2/events.jsonl":b} for a,b in [(8,2),(3,4)]],
+          progress=[{"datasets/d1/events.jsonl":a,"datasets/d2/events.jsonl":b,
+                     "jobs/n4/events.jsonl":x,"jobs/n0/events.jsonl":y} for a,b,x,y in [(8,2,1,1),(3,4,2,3)]],
           away=dict(left="2025-05-01T01:00:00Z",returned="2025-05-01T03:00:00Z",
-                    completions=dict(n0="2025-05-01T00:00:00Z",n4="2025-05-01T02:00:00Z")),
+                    completions=dict(n0=dict(at="2025-05-01T00:00:00Z",source="jobs/n0/events.jsonl",seq=3),
+                                     n4=dict(at="2025-05-01T02:00:00Z",source="jobs/n4/events.jsonl",seq=3))),
           signals=["heartbeat","heartbeat"]),"story.json","fixed scenario")
     for node in nodes:
         require(node["parent"] is None or node["parent"] in names,"story.json.nodes.parent","reference")
@@ -358,6 +360,8 @@ def source_rules(raw,story,policies):
     request = dict(request_id="s01-run",authorization="authorization/n3",item=0,proposal="n3",
                    content_sha256="n3/content",base_run="base",base_run_sha256="base/run.json",
                    preview=dict(version=1,sha256="n3/preview/1"))
+    verify("authorization.json",dict(id=request["authorization"],limit=1,
+           items=[{k:request[k] for k in ("proposal","content_sha256","base_run","base_run_sha256","preview")}]))
     child = dict(run="child",run_sha256="child/run.json",status="succeeded")
     receipt = dict(child,request_id=request["request_id"])
     verify("authorization-use.json",dict(synthetic=True,limit=1,request=request,use=dict(request,result=child),
@@ -397,6 +401,7 @@ def history(raw,base):
     m["extract"]["block"]["end"]="^END"
     m["confirmation"]["digest"]=canonical({k:m[k] for k in ("spec","extract","target","tolerance")})
     observed = parse(raw["manifest.json"],"legacy/manifest.json")
+    require(type(observed) is dict,"legacy/manifest.json","object")
     for key in ("spec","target","extract","tolerance"):
         equal(observed.get(key),m[key],"legacy/manifest.json."+key,"archive contract")
     equal(observed,m,"legacy/manifest.json","archive contract")

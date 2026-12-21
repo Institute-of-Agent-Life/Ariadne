@@ -52,18 +52,15 @@ unchanged("story","合併節點由雙親邊取代單親邊。","nodes.3.parent")
 unchanged("story","新增跨組單親邊不在合併節點的祖先路徑上，也未形成環。",
           "nodes.10.parent nodes.20.parent nodes.30.parent")
 unchanged("story","否決理由改字後仍非空。","rejections.n2")
-unchanged("story","輪次識別由來源檔解析，摘要只核對義務種類。",
-          "rounds.0.id rounds.1.id rounds.2.id")
-unchanged("story","未展開時裁決欄不生效。","rounds.0.ruling")
-unchanged("story","已展開的輪次由裁決狀態決定待決。","rounds.1.protected rounds.2.protected")
-unchanged("story","已有裁決的輪次不產生待決。","rounds.2.ruling rounds")
 unchanged("story","未能合併的通知只計入來源不明總數。","notifications.1 notifications.2 notifications.3")
 unchanged("story","較小的游標加一後仍未超過同來源最大值。",
-          "progress.0.datasets/d2/events.jsonl progress.1.datasets/d1/events.jsonl")
+          "progress.0.datasets/d2/events.jsonl progress.1.datasets/d1/events.jsonl "
+          "progress.0.jobs/n0/events.jsonl progress.0.jobs/n4/events.jsonl")
+unchanged("story","序號增加後仍大於該工作已見進度。","away.completions.n4.seq")
 unchanged("story","少一次心跳後仍無實質進展。","signals")
 unchanged("tables","時期仍矛盾，其他條件無法提升狀態。",
           "columns.different_period.spec columns.different_period.sample_period.0 "
-          "columns.different_period.sample_period.1 columns.different_period.sample_period "
+          "columns.different_period.sample_period.1 "
           "columns.different_period.script columns.different_period.source columns.different_period.confirmed")
 unchanged("tables","仍有腳本缺口、樣本數不符或人工轉錄，僅確認無法復現。",
           "columns.no_script.confirmed columns.wrong_n.confirmed columns.image.confirmed")
@@ -93,7 +90,7 @@ unchanged("coverage","改值後同一設定仍有兩個不同結果。",
           "cases.conflict.observations.1.estimate cases.conflict.observations.2.estimate")
 unchanged("coverage","該觀測的時期仍然不符，未納入統計。",
           "cases.period.observations.1.estimate cases.period.observations.1.se "
-          "cases.period.observations.1.period cases.period.observations.1.period.0 cases.period.observations.1.period.1")
+          "cases.period.observations.1.period.0 cases.period.observations.1.period.1")
 
 
 
@@ -219,7 +216,90 @@ def refresh(sources,name,raw):
     return dirty
 
 
+def wrong_types(doc):
+    # Include the document root, intermediate containers and list positions.
+    holder=[doc]
+    def visit(parent,key,path):
+        old=parent[key]
+        for value in (["x"],None):
+            if old==value:
+                continue  # An identical value is not a mutation.
+            parent[key]=value
+            try:
+                yield path,holder[0]
+            finally:
+                parent[key]=old
+        if type(old) in (dict,list):
+            for k in old if isinstance(old,dict) else range(len(old)):
+                yield from visit(old,k,path+"."+str(k))
+    yield from visit(holder,0,"")
+
+
 class Census(unittest.TestCase):
+    def test_type_census(self):
+        import contracts as c
+        from test_acceptance import module
+        gate=module(ROOT/"acceptance/check.py")
+        clean,skip=check.documents(ROOT)
+        totals=defaultdict(lambda:[0]*6)
+        errors=[]
+        def exercise(name,obj,verify):
+            counts=totals[name]
+            verify(obj)
+            for path,new in wrong_types(obj):
+                counts[0]+=1
+                try:
+                    verify(new)
+                except (Invalid,ValueError) as exc:
+                    if not str(exc) or (not isinstance(exc,Invalid) and not name.startswith("acceptance/")):
+                        counts[5]+=1
+                        errors.append((name+path,repr(exc)))
+                    else:
+                        counts[1]+=1
+                except Exception as exc:
+                    counts[5]+=1
+                    errors.append((name+path,repr(exc)))
+                else:
+                    counts[4]+=1
+                    errors.append((name+path,"survived"))
+        for name,raw in sorted(clean.items()):
+            if name.endswith(".csv"):
+                # Parsed CSV cells are strings, including empty cells. Exercise every row.
+                for row in c.csv_rows(raw,name):
+                    exercise(name,row,lambda r:c.shape(r,dict.fromkeys(row,"text"),name))
+                continue
+            if not name.endswith((".json",".jsonl")):
+                continue
+            lines=name.endswith(".jsonl")
+            obj=[parse(r,name) for r in raw.splitlines()] if lines else parse(raw,name)
+            def verify(doc):
+                if name.startswith("models/"):
+                    case=name.split("/")[1]
+                    prefix="models/"+case+"/"
+                    c.shape(doc,c.MODEL_DOCS[name.split("/")[-1]],name)
+                    data=refresh(clean,name,encode(doc))
+                    entries=tuple(sorted((k[len(prefix):],data.get(k,v)) for k,v in clean.items() if k.startswith(prefix)))
+                    check.case_result(case,entries)
+                    return
+                if lines:
+                    c.shape(doc,[dict,1],name)
+                    payload=b"".join(json.dumps(r,ensure_ascii=False).encode()+b"\n" for r in doc)
+                else:
+                    payload=json.dumps(doc,ensure_ascii=False).encode()
+                check.compute(dict(clean,**refresh(clean,name,payload)),skip)
+            exercise(name,obj,verify)
+        scope=gate.load(ROOT/"acceptance/scope.json")
+        ledger=pending(scope)
+        exercise("acceptance/scope.json",scope,gate.validate_scope)
+        exercise("acceptance/s01.json",ledger,lambda d:gate.validate_ledger(scope,d))
+        report=[dict(t,status="passed") for t in gate.load(ROOT/"acceptance/python.json")]
+        exercise("acceptance/results/python.json",report,lambda r:list(gate.python_rows(r)))
+        print("型別 檔案 總數 語義拒絕 結論改變 允許 存活 未具名例外")
+        for name,counts in sorted(totals.items()):
+            print(name,*counts)
+        print("型別合計",*map(sum,zip(*totals.values())))
+        self.assertFalse(errors,str(errors[:30]))
+
     def test_semantic_census(self):
         start = time.monotonic()
         with tempfile.TemporaryDirectory() as tmp:
@@ -344,7 +424,7 @@ class Census(unittest.TestCase):
                 source = doc["authorization"]["source"]
                 if source not in src:
                     raise Invalid("access.json.authorization.source: reference")
-                return scenarios.access(dict(doc,usage=parse(src[source],source)))
+                return scenarios.access(dict(doc,usage=parse(src[source],source),grant=parse(src["authorization.json"],"authorization.json")))
             if name=="tables.json":
                 inventory.verify_scripts(doc["scripts"],{k[7:]:v for k,v in raw.items()
                                                         if k.startswith("legacy/") and k.endswith(".R")})

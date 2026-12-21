@@ -150,13 +150,13 @@
         "assertion": "兩份日誌獨立前進且返回恢復焦點"
       },
       {
-        "file": "examples/s01-details/test_revision.py",
-        "class": "Tree",
-        "name": "test_away",
+        "file": "examples/s01-details/test_replay.py",
+        "class": "Evidence",
+        "name": "test_change_progress_after",
         "id": "R01.19-fixture-away",
         "type": "fixture",
         "kind": "python",
-        "assertion": "依來源進度與離開時間列出新增 n4"
+        "assertion": "只推進 n4 的工作日誌游標，完成時間不變，新增由 n4 變成空集合"
       }
     ]
   },

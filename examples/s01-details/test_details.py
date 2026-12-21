@@ -86,7 +86,7 @@ class Details(unittest.TestCase):
             (["progress",1,"datasets/d2/events.jsonl"],2),(["signals",1],"receipt"),
             (["rounds",1,"expanded"],False),(["rounds",0,"protected"],False),
             (["seat","role"],"assistant"),(["seat","participated"],False),(["seat","exposed"],True),
-            (["away","returned"],"2025-05-01T00:00:00Z"),(["away","completions","n4"],"2025-05-01T04:00:00Z")]:
+            (["away","returned"],"2025-05-01T00:00:00Z"),(["away","completions","n4","at"],"2025-05-01T04:00:00Z")]:
             inject("story.json",field,bad,"story.json."+field[0])
         for group,row in json.loads(clean["story.json"])["support"].items():
             inject("story.json",["support",group,0,next(iter(row[0]))],1,"support."+group)

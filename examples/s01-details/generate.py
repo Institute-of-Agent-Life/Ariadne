@@ -319,10 +319,11 @@ def story(dispatch):
                        dict(id="argument",protected=True,closed=True,expanded=True,ruling=None),
                        dict(id="decided",protected=True,closed=True,expanded=True,ruling="keep")],
                decisions=["deadline","conflict"],notifications=["exact","wrong_origin","old_preview","no_ref"],
-               progress=[{"datasets/d1/events.jsonl":8,"datasets/d2/events.jsonl":2},
-                         {"datasets/d1/events.jsonl":3,"datasets/d2/events.jsonl":4}],
+               progress=[{"datasets/d1/events.jsonl":8,"datasets/d2/events.jsonl":2,"jobs/n4/events.jsonl":1,"jobs/n0/events.jsonl":1},
+                         {"datasets/d1/events.jsonl":3,"datasets/d2/events.jsonl":4,"jobs/n4/events.jsonl":2,"jobs/n0/events.jsonl":3}],
                away=dict(left="2025-05-01T01:00:00Z",returned="2025-05-01T03:00:00Z",
-                         completions={"n4":"2025-05-01T02:00:00Z","n0":"2025-05-01T00:00:00Z"}),
+                         completions={n:dict(source="jobs/"+n+"/events.jsonl",seq=3,at=at) for n,at in
+                                      (("n4","2025-05-01T02:00:00Z"),("n0","2025-05-01T00:00:00Z"))}),
                signals=["heartbeat","heartbeat"],support=terrain())
     cycle = set()
     for n in nodes:
@@ -358,17 +359,17 @@ def story(dispatch):
                     progress={k:max(row[k] for row in obj["progress"]) for k in obj["progress"][0]},
                     pending=sorted(pending),unknown=len(dispatch["notices"])-len(merged),
                     groups=[sum(n["question"]==q for n in nodes) for q in questions],
-                    unseen=sorted(n for n,t in away["completions"].items() if away["left"]<t<away["returned"]),
+                    unseen=sorted(n for n,t in away["completions"].items() if all(t["seq"]>snap.get(t["source"],0) for snap in obj["progress"])),
                     heartbeat=next((s for s in reversed(obj["signals"]) if s!="heartbeat"),None))
 
 
 def waiting(folder,dispatch):
     def ref(path,kind,key,version):
         return dict(study=dict(id="s01",synthetic=True),kind=kind,id=key,version=version,sha256=sha((folder/path).read_bytes()))
-    rows = {}
+    rows = []
     def add(kind,obj,step,binding,notes=None):
         ident = dict(obligation=kind,object=obj,origin_step=step,binding_sha256=binding)
-        rows[kind]=dict(identity=ident,also_from=notes or [],question=None,options=None,reason=None,decide_by=None,evidence=None)
+        rows.append(dict(obligation=kind,identity=ident,also_from=notes or [],question=None,options=None,reason=None,decide_by=None,evidence=None))
     for p in folder.glob("*.round.json"):
         data = json.loads(p.read_bytes())
         k = p.name.split(".")[0]
@@ -390,7 +391,8 @@ def waiting(folder,dispatch):
                    if n and n["same_step"] and n["requirement"]==kind and n["attempt"]==preview]
         add(kind,key,source["origin_step"],key+suffix,matches)
     add("budget_confirm","budget","budget","budget/job")
-    return dict(sorted(rows.items()))
+    return sorted(rows,key=lambda r:(r["obligation"],identity(r["identity"]["object"]),
+                                     r["identity"]["origin_step"],r["identity"]["binding_sha256"]))
 
 
 def access(usage):
@@ -463,7 +465,15 @@ def access(usage):
     expired_paths = [f["path"] for f in files if "paper" in f["via"] and denied[1]]
     runs = [dict(usage["base"],seq=step["seq"],state="deleted") for step in journal
             if step["path"]==usage["base"]["run"] and step["state"]=="deleted"]
-    other = [dict(usage["use"]["result"],seq=2,state="deleted") for row in erase_derived if row["erased"]]
+    other = runs.copy()
+    seq = len(journal)
+    for path in sorted(f["path"] for f in impacted if f["kind"]=="derived"):
+        if path in data["replacements"]:
+            seq+=1
+            continue
+        seq+=2
+        if path in used.values():
+            other.append(dict(usage["use"]["result"],seq=seq,state="deleted"))
     return data,dict(refused=dict(status="in_flight",running=blocked,events=[]),
                      after_terminal=dict(status="ready",running=[],events=journal,runs=runs,alternative_runs=other),
                      citations=sorted({e["subject"] for e in revoked+[events[0]] if e["keep_citation"]}),
@@ -655,7 +665,7 @@ def assemble(dest,cli):
     plot,tree = story(dispatch)
     policies,impact = access(json.loads((ROOT/"sources/authorization-use.json").read_bytes()))
     sources(dest/'sources',plot,policies)
-    for frozen in ("authorization-use.json","pending.json"):
+    for frozen in FROZEN:
         shutil.copyfile(ROOT/"sources"/frozen,dest/"sources"/frozen)
     tree["details"]=waiting(dest/"sources",dispatch)
     models = {}
@@ -697,12 +707,13 @@ def assemble(dest,cli):
         (dest/(f+".json")).write_bytes(dump(obj))
 
 
-FROZEN = {'authorization-use.json': 'b8407bd623f88f5b278053359c6d8ca0e918a6b61c05d9714128b2964140d68e', 'pending.json': 'aaeeabefd506677eda83718c3bb6733743178714429ac84905c7a802c7fab25c'}
+FROZEN = {'authorization.json': '183fc9ed0e4e8971e96daeba56dd1ca51cbea9c18bd15cb01d59e2c84d043de1',
+          'authorization-use.json': 'b8407bd623f88f5b278053359c6d8ca0e918a6b61c05d9714128b2964140d68e', 'pending.json': 'aaeeabefd506677eda83718c3bb6733743178714429ac84905c7a802c7fab25c'}
 
 
 def preflight():
     # The only non-generated inputs here are projections of live evidence.
-    names = {"authorization-use.json","pending.json","question.json","plan.json","log.jsonl",
+    names = {*FROZEN,"question.json","plan.json","log.jsonl",
              "source.json","feed.csv","decided.ruling.json"}
     names.update(k+".round.json" for k in ("decided","argument","sealed"))
     names.update(k+".round_events.jsonl" for k in ("decided","argument"))
@@ -741,7 +752,7 @@ def preflight():
                 "sources/authorization-use.json.use","request, receipt and baseline")
     except (KeyError,TypeError,Invalid) as e:
         sys.exit("sources/ "+str(e)+" invalid reference")
-    # Bind the two inputs to the independently observed P03/P04 projections.
+    # Bind the inputs to the independently observed P03/P04 projections.
     for name,expected in FROZEN.items():
         path = ROOT/"sources"/name
         if path.is_symlink() or not path.is_file() or sha(path.read_bytes())!=expected:
@@ -749,11 +760,48 @@ def preflight():
 
 
 def contents(root):
-    return {p.relative_to(root) for directory in ("models","project","sources","legacy")
-            for p in (root/directory).rglob("*") if not p.name.startswith("._") and (p.is_file() or p.is_symlink())}
+    paths=set()
+    for name in ("models","project","sources","legacy"):
+        if (root/name).is_symlink():
+            sys.exit(name+" symbolic link")
+        paths.add(Path(name))
+        for parent,dirs,files in os.walk(root/name):
+            dirs[:]=[d for d in dirs if not d.startswith("._")]
+            for item in dirs+files:
+                if not item.startswith("._"):
+                    paths.add((Path(parent)/item).relative_to(root))
+    return paths
+
+
+def destinations():
+    seen={}
+    for rel in sorted(contents(ROOT)|{Path(n) for n in ("expected.json","operations.json","story.json",
+                        "tables.json","dispatch.json","coverage.json","access.json","estimate.py")}):
+        path=ROOT/rel
+        if rel==Path("project/outside") and path.is_symlink() and os.readlink(path)=="../story.json":
+            continue
+        if path.is_symlink():
+            sys.exit(str(rel)+" symbolic link")
+        if path.is_dir() and rel.parts[0] in ("models","project","sources","legacy"):
+            continue
+        if rel==Path("expected.json") and not path.exists():
+            continue
+        if not path.is_file():
+            sys.exit(str(rel)+" regular file required")
+        stat=path.stat()
+        inode=stat.st_dev,stat.st_ino
+        if inode in seen:
+            sys.exit(str(rel)+" same file as "+str(seen[inode]))
+        seen[inode]=rel
+        # A source such as contracts.py need not itself be a generated file.
+        if stat.st_nlink>1:
+            for other in ROOT.rglob("*"):
+                if other!=path and not other.is_symlink() and path.samefile(other):
+                    sys.exit(str(rel)+" same file as "+str(other.relative_to(ROOT)))
 
 
 def main():
+    destinations()
     preflight()
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -762,6 +810,7 @@ def main():
         dest = tmp/"fixture"
         dest.mkdir()
         assemble(dest,cli)
+        destinations()
         difference = contents(ROOT)^contents(dest)
         if difference:
             sys.exit(str(sorted(difference)[0])+" unexpected or missing source")

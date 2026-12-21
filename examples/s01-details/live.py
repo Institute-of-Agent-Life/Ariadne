@@ -271,7 +271,7 @@ def obligations(work,ids,left,right,first,latest,recipe,expected):
     for identity in (auth,grant,cost):
         fixed = dict(identity,object=keys[canonical(identity["object"])],
                      origin_step=steps[identity["origin_step"]],binding_sha256=hashes[identity["binding_sha256"]])
-        detail = expected["details"][identity["obligation"]]
+        detail, = [row for row in expected["details"] if row["identity"]==fixed]
         need(detail["identity"]==fixed and detail["also_from"]==[notice_names[i] for i in
              result[canonical(identity)]["also_from"]],"tree.details "+str(fixed))
     for key in grant:
@@ -338,7 +338,15 @@ def usage(work,run,base,names):
     def result(r):
         return dict(run=substitutions[r["run"]],run_sha256=substitutions[r["run_sha256"]],status=r.get("status",r.get("outcome")))
     normalized = dict(result(receipt),request_id=req["request_id"])
-    return dict(synthetic=True,limit=auth["limit"],request=project(req),
+    # P03 stores the base digest in the item. Resolve the base ID via the bound proposal.
+    proposal=read(work/"proposals"/bound["proposal"]/"proposal.json")
+    need(len(auth["items"])==1 and proposal["content_sha256"]==bound["content_sha256"] and
+         proposal["base"]["run_sha256"]==bound["base_run_sha256"],"authorization.json item")
+    item=dict(proposal=names[bound["proposal"]],content_sha256=substitutions[bound["content_sha256"]],
+              base_run=substitutions[proposal["base"]["run"]],base_run_sha256=substitutions[bound["base_run_sha256"]],
+              preview=dict(version=bound["version"],sha256=substitutions[bound["preview_sha256"]]))
+    grant=dict(id=substitutions[auth["id"]],limit=auth["limit"],items=[item])
+    return grant,dict(synthetic=True,limit=auth["limit"],request=project(req),
                 use=dict(project(use),result=result(use["result"])),
                 receipt=normalized,receipt_sha256=canonical(normalized),
                 base=dict(run=substitutions[base.name],run_sha256=substitutions[sha(base/"run.json")],
@@ -405,12 +413,17 @@ def historical(cli,root,runs):
 def negative_comparisons(cli,root,tmp,runs):
     from inventory import locate
     import shutil
-    for key in ("separator","target","block"):
+    for key in ("separator","target","block","b_separator","end_space"):
         copy = shutil.copytree(root/"models/base",tmp/key,ignore=shutil.ignore_patterns("._*"))
         path = copy/"manifest.json"
         manifest = read(path)
         old = copy/"old.csv"
-        if key=="separator":
+        if key in ("b_separator","end_space"):
+            lines=old.read_bytes().splitlines(keepends=True)
+            idx=1 if key=="b_separator" else 3
+            lines[idx]=b",".join(lines[idx].rsplit(b" , ",1))
+            old.write_bytes(b"".join(lines))
+        elif key=="separator":
             lines = old.read_bytes().splitlines(keepends=True)
             lines[1]=lines[1].replace(b" , ",b",")
             old.write_bytes(b"".join(lines))
@@ -433,6 +446,20 @@ def negative_comparisons(cli,root,tmp,runs):
         comp = read(run/"comparison.json")
         reason = comp["numeric_details"]["estimate"]["reference"].get("reason","")
         local = locate(old.read_bytes(),manifest)[1]
+        if key in ("b_separator","end_space"):
+            from inventory import block_difference
+            block=comp["numeric_details"]["block"]
+            diff=block_difference((run/"outputs/out/estimate.txt").read_bytes(),old.read_bytes(),manifest)
+            same=key=="end_space"
+            need(p.returncode==0 and comp["run_json_sha256"]==digest and comp["reproduced"] is same
+                 and block["status"]==("pass" if same else "fail") and not local,key+" P01 block")
+            if not same:
+                first=block["first_difference"]
+                need(diff==f"line {first['run_line']} column {first['column']}"=="line 2 column 7",key+" first difference")
+            else:
+                need(diff is None,key+" END excluded")
+            print("baseline",key,"0 succeeded compare",p.returncode,block["status"],"reproduced",same,diff)
+            continue
         need(comp["reproduced"] is False and comp["run_json_sha256"]==digest and reason
              and local==("block" if key=="block" else "target"),key+" "+str(comp))
         print("baseline run",key,"exit 0 succeeded compare",p.returncode,"reproduced=false",local,reason,flush=True)
@@ -453,10 +480,12 @@ def verify(root,tmp):
         equal(expected["models"][name],actual,"models."+name)
         if name=="base":
             base = run
+            base_fit = actual
             equal(expected["flow"],flow,"flow")
     run,work,ids,left,right,first,latest = branch_flow(cli,tmp,base)
     names = aliases(work,base,read(root/"story.json"))
-    evidence = usage(work,run,base,names)
+    grant,evidence = usage(work,run,base,names)
+    equal(grant,read(root/"sources/authorization.json"),"sources/authorization.json")
     equal(evidence,read(root/"sources/authorization-use.json"),"sources/authorization-use.json")
     from scenarios import consumption
     need(consumption([evidence,evidence])==expected["access"]["used"]==1,"authorization replay count")
@@ -469,7 +498,14 @@ def verify(root,tmp):
     obligations(work,ids,left,right,first,latest,read(root/"dispatch.json"),expected["tree"])
     need(sha(base/"evidence/reference/old.csv")==sha(root/"project/a/old.csv"),"confirmed reference file")
     comparison = read(base/"comparison.json")
-    extract = read(base/"manifest.json")["extract"]
+    from inventory import block_difference,output_table
+    manifest=read(base/"manifest.json")
+    extract = manifest["extract"]
+    frame=read(base/"outputs/out/model.json")
+    reconstructed=output_table(manifest["target"]["term"],dict(base_fit,n=frame["n"]))
+    need(comparison["numeric_details"]["block"]["status"]=="pass" and
+         block_difference(reconstructed,(base/"outputs/out/estimate.txt").read_bytes(),manifest) is None,
+         "P01 full estimate block")
     for k,index,line in (("estimate",3,2),("se",5,2),("n",3,3)):
         cell = comparison["numeric_details"][k]
         ref = cell["reference"]

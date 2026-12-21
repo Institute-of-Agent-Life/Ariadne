@@ -294,10 +294,10 @@ class Coverage(unittest.TestCase):
         self.fault("dependency_sha256",digest(b"other"))
 
     def test_model(self):
-        self.fault("model",{"intercept":True})
+        self.fault("model",dict(self.row["model"],intercept=True))
 
     def test_settings(self):
-        self.fault("settings",{"weights":"wt"})
+        self.fault("settings",dict(self.row["settings"],weights="wt"))
 
     def test_term(self):
         self.fault("term","z")
@@ -321,6 +321,7 @@ class Coverage(unittest.TestCase):
 class Access(unittest.TestCase):
     def setUp(self):
         self.doc = read("access.json")
+        self.doc["grant"]=read("sources/authorization.json")
         self.doc["usage"]=read("sources/authorization-use.json")
 
     def blocked(self,action,replace=None):
@@ -399,10 +400,14 @@ class Access(unittest.TestCase):
     def test_wrong_authorization(self):
         self.misuse("use.authorization","other")
 
+    def account(self,deleted):
+        frozen=scenarios.resolve_account(self.doc["usage"],self.doc["grant"],self.doc["files"])
+        return scenarios.account(self.doc["usage"],deleted,frozen,self.doc["grant"]["limit"])
+
     def test_wrong_deletion(self):
         entry = dict(self.doc["usage"]["base"],state="deleted",seq=2,run_sha256=digest(b"wrong"))
         with self.assertRaisesRegex(Invalid,r"deletions.0.run_sha256"):
-            scenarios.account(self.doc["usage"],[entry])
+            self.account([entry])
 
     def test_retained(self):
         r = scenarios.access(self.doc)
@@ -411,7 +416,7 @@ class Access(unittest.TestCase):
         self.assertFalse(r["proposal_retained"][0]["rerun_allowed"])
         base, = r["after_terminal"]["runs"]
         self.assertEqual(base["run_sha256"],self.doc["usage"]["request"]["base_run_sha256"])
-        self.assertEqual(scenarios.account(self.doc["usage"],[base]),r["proposal_retained"])
+        self.assertEqual(self.account([base]),r["proposal_retained"])
         self.assertEqual(scenarios.consumption([self.doc["usage"]]*2),1)
 
     def test_citation(self):
@@ -488,10 +493,10 @@ class Tree(unittest.TestCase):
         self.dispatch["notices"][1]["same_step"]=True
         result = self.tree()
         self.assertEqual(result["unknown"],2)
-        self.assertTrue(result["details"]["run_authorization"]["also_from"])
+        self.assertTrue(next(r for r in result["details"] if r["obligation"]=="run_authorization")["also_from"])
 
     def test_pending_details(self):
-        details = self.tree()["details"]
+        details = {r["obligation"]:r for r in self.tree()["details"]}
         self.assertEqual(set(details["tool_grant"]["identity"]),{"object","origin_step","binding_sha256","obligation"})
         self.assertEqual(len(details["tool_grant"]["also_from"]),1)
         self.assertEqual(details["run_authorization"]["also_from"],[])
@@ -502,8 +507,8 @@ class Tree(unittest.TestCase):
         actual = self.tree()
         fake = copy.deepcopy(actual)
         if "details" in fake:
-            fake["details"]["budget_confirm"][key]="2025-05-01T00:00:00Z"
-        with self.assertRaisesRegex(Invalid,"budget_confirm."+key):
+            next(r for r in fake["details"] if r["obligation"]=="budget_confirm")[key]="2025-05-01T00:00:00Z"
+        with self.assertRaisesRegex(Invalid,"details.0."+key):
             equal(fake,actual,"expected.json.tree")
 
     def test_invented_reason(self):
@@ -536,7 +541,7 @@ class Tree(unittest.TestCase):
     def test_away(self):
         result = self.tree()
         self.assertEqual(result["unseen"],["n4"])
-        self.assertEqual(sorted(result["progress"].values()),[4,8])
+        self.assertEqual(sorted(v for k,v in result["progress"].items() if k.startswith("datasets/")),[4,8])
 
 
 class Validation(unittest.TestCase):

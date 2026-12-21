@@ -1,5 +1,6 @@
 """Pure computations on synthetic scenario inputs, independent of scenario premises."""
 from collections import Counter, defaultdict
+import contracts as c
 
 from contracts import Invalid, equal, parse, canonical, digest, number, require, unique, utc
 
@@ -26,6 +27,9 @@ def distribution(histograms):
 
 
 def coverage(doc,case):
+    c.shape(doc,c.COVERAGE,"coverage.json")
+    if not any(case is obj for obj in doc["cases"].values()):
+        c.shape(case,c.CASE,"coverage.json.case")
     require(doc.get("synthetic") is True,"coverage.json.synthetic","simulation only")
     require(len(doc["levers"])==1,"coverage.json.levers","one command axis")
     lever, = doc["levers"]
@@ -36,6 +40,7 @@ def coverage(doc,case):
         require(set(unique(constraint["allow"][lever["id"]],"coverage.json.constraints.allow"))<=set(lever["values"]),
                 "coverage.json.constraints.allow","lever values")
     values = unique(lever["values"],"coverage.values")
+    require(set(values)==doc["flags"].keys(),"coverage.json.flags","all command values")
     legal = {}
     for value in values:
         if all(c["when"][lever["id"]]!=value or value in c["allow"][lever["id"]] for c in case["constraints"]):
@@ -54,6 +59,9 @@ def coverage(doc,case):
     anchor = anchors[0]
     require(base["sha256"]==canonical({k:v for k,v in anchor.items() if k!="base"}),
             "coverage.json.base.sha256","observation reference")
+    selected = doc["flags"].get(anchor["argv"][1],{}).get("terms",[])
+    require(anchor["term"]==doc["term"] and doc["term"] in selected and doc["term"] in anchor["terms"],
+            "coverage.json.base.term","target must be selected")
     sign = (anchor["estimate"]>0)-(anchor["estimate"]<0)
     rejected = []
     for index,row in enumerate(case["observations"]):
@@ -65,6 +73,8 @@ def coverage(doc,case):
             diff.append("argv")
         elif row["terms"]!=doc["flags"][value]["terms"]:
             diff.append("terms")
+        elif row["term"] not in row["terms"] and "term" not in diff:
+            diff.append("term")
         if diff:
             rejected.append(dict(index=index,fields=diff))
             continue
@@ -143,35 +153,62 @@ def rounds(data):
     return states
 
 
+class Obligations(list):
+    """Keep the source state of settled rounds too, even when no item is due."""
+    def __init__(self):
+        super().__init__()
+        self.rounds = {}
+
+
 def source_items(raw):
     """Resolve synthetic P07 rounds and P08 plan records at their actual versions."""
+    c.shape(raw,c.mapping(bytes),"sources")
     def get(name):
         require(name in raw,"sources/"+name,"missing record")
-        return parse(raw[name],"sources/"+name)
+        value = parse(raw[name],"sources/"+name)
+        rules = {"question.json":dict(study=c.STUDY,request_id=str,question=str),
+                 "plan.json":dict(study=c.STUDY,request_id=str,deadline="utc")}
+        sub = rules.get(name,c.ROUND if name.endswith(".round.json") else
+                        c.RULING if name.endswith(".ruling.json") else c.NOTICE)
+        c.shape(value,sub,"sources/"+name)
+        return value
     def ref(kind,name,path,version):
         data = get(path)
         return dict(study=data["study"],kind=kind,id=name,version=version,sha256=digest(raw[path]))
     question = ref("question",get("question.json")["request_id"],"question.json",1)
-    items = []
+    items = Obligations()
+    for path in raw:
+        if path.endswith((".round_events.jsonl",".ruling.json")):
+            require(path.split(".")[0]+".round.json" in raw,"sources/"+path,"missing round")
     for path in sorted(raw):
         if not path.endswith(".round.json"):
             continue
         key = path.split(".")[0]
         row = get(path)
         equal(row["question"],question,"sources/"+path+".question","question ref")
-        if not row["closed"]:
-            continue
-        events = key+".round_events.jsonl"
+        c.alias(row["request_id"],"round-"+key,"sources/"+path+".request_id")
+        events,ruling = key+".round_events.jsonl",key+".ruling.json"
+        state = dict(id=key,protected=row["protected"],closed=row["closed"],expanded=events in raw,ruling=None)
+        items.rounds[key]=state
         if events in raw:
-            expanded = [parse(line,events) for line in raw[events].splitlines()]
-            require(any(e["type"]=="expanded" for e in expanded),events,"expanded event")
-            ruling = key+".ruling.json"
+            where = "sources/"+events
+            require(row["closed"],where,"close before expansion")
+            lines = raw[events].splitlines()
+            require(len(lines)==1,where,"one expansion")
+            event=parse(lines[0],where)
+            c.shape(event,dict(type=c.enum("expanded"),request_id=str),where+".0")
+            c.alias(event["request_id"],"reveal-"+key,where+".0.request_id")
             if ruling not in raw:
                 items.append(obligation("dispute",row["question"],"",raw[path]))
             else:
-                require(get(ruling)["outcome"],ruling+".outcome","ruling")
-        elif row["protected"]:
-            items.append(obligation("researcher_input",ref("round",key,path,0),"",raw[path]))
+                decision=get(ruling)
+                c.alias(decision["request_id"],"rule-"+key,"sources/"+ruling+".request_id")
+                require(decision["base_version"]==0,"sources/"+ruling+".base_version","first ruling")
+                state["ruling"]=decision["outcome"]
+        else:
+            require(ruling not in raw,"sources/"+ruling,"expand before ruling")
+            if row["closed"] and row["protected"]:
+                items.append(obligation("researcher_input",ref("round",key,path,0),"",raw[path]))
     plan = ref("plan",get("plan.json")["request_id"],"plan.json",1)
     for path in sorted(raw):
         if path.endswith(".notification.json"):
@@ -206,12 +243,9 @@ def details(data,items,dispatch):
     equal(req["needs"],source["required"],"dispatch.json.request.needs","pending requirements")
     equal(req["preview_attempts"],source["previews"],"dispatch.json.request.preview_attempts","preview order")
     due = set(req["needs"])-set(req["granted"])
-    by_kind = {}
-    for i in items:
-        key_name = i["obligation"]
-        require(key_name not in by_kind,"sources/"+str(key_name),"multiple pending objects for one scenario slot")
-        by_kind[key_name]=i
-    require(sorted(by_kind)==sorted(rounds(data["rounds"])+data["decisions"]),"story.json.rounds","source obligations")
+    obligations = list(items)
+    require(sorted(i["obligation"] for i in items)==sorted(rounds(data["rounds"])+data["decisions"]),
+            "story.json.rounds","source obligations")
     def identity(kind,step,attempt):
         if kind=="budget_confirm":
             obj,binding = "budget","budget/job"
@@ -221,9 +255,9 @@ def details(data,items,dispatch):
         return dict(obligation=kind,object=obj,origin_step=step,binding_sha256=binding)
     for kind in due:
         attempt = req["preview_attempts"][-1] if kind=="run_authorization" else None
-        by_kind[kind]=identity(kind,source["origin_step"],attempt)
+        obligations.append(identity(kind,source["origin_step"],attempt))
     if req["available"]<req["amount"]:
-        by_kind["budget_confirm"]=identity("budget_confirm","budget",None)
+        obligations.append(identity("budget_confirm","budget",None))
     notes = []
     for i,n in enumerate(dispatch["notices"]):
         note = dict(kind="decision",id=data["notifications"][i])
@@ -233,13 +267,26 @@ def details(data,items,dispatch):
             step = source["origin_step"] if n["same_step"] else "heartbeat"
             note["refers_to"]=identity(n["requirement"],step,n["attempt"])
         notes.append(note)
-    merged = pending(by_kind.values(),notes)
+    merged = pending(obligations,notes)
     fields = ("question","options","reason","decide_by","evidence")
-    rows = {k:dict(merged[canonical(v)],**dict.fromkeys(fields)) for k,v in by_kind.items()}
+    rows = [dict(row,obligation=row["identity"]["obligation"],**dict.fromkeys(fields))
+            for row in merged.values() if "identity" in row]
+    rows.sort(key=lambda row:tuple(canonical(row["identity"][k]) if k=="object" else row["identity"][k]
+              for k in ("obligation","object","origin_step","binding_sha256")))
     return rows,sum(bool(r.get("unknown")) for r in merged.values())
 
 
 def tree(data,items,dispatch):
+    c.shape(data,c.STORY,"story.json")
+    c.shape(dispatch,dict(c.DISPATCH,pending=c.PENDING),"dispatch.json")
+    require(isinstance(items,Obligations),"sources/rounds","resolved obligations")
+    c.shape(list(items),[c.OBLIGATION],"sources/obligations")
+    ids=unique([r["id"] for r in data["rounds"]],"story.json.rounds")
+    for i,row in enumerate(data["rounds"]):
+        here=f"story.json.rounds.{i}"
+        require(row["id"] in items.rounds,here+".id","missing round source")
+        equal(row,items.rounds[row["id"]],here,"round source")
+    require(set(ids)==items.rounds.keys(),"story.json.rounds","all round sources")
     require(data["synthetic"] is True,"story.json.synthetic","simulation only")
     nodes = data["nodes"]
     for i,n in enumerate(nodes):
@@ -278,7 +325,14 @@ def tree(data,items,dispatch):
     away = data["away"]
     left,back = (utc(away[k],"story.json.away."+k) for k in ("left","returned"))
     require(left<back,"story.json.away","causality")
-    unseen = [n for n,t in away["completions"].items() if left<utc(t,"story.json.away.completions")<back]
+    unseen=[]
+    for node,event in away["completions"].items():
+        path="story.json.away.completions."+node
+        require(node in graph,path,"node reference")
+        c.alias(event["source"],"jobs/"+node+"/events.jsonl",path+".source")
+        require(utc(event["at"],path+".at")<=back,path+".at","no later than return")
+        if event["seq"]>progress.get(event["source"],0):
+            unseen.append(node)
     detail,unknown = details(data,items,dispatch)
     paths = sorted(ancestors(graph,merge["produced"][0])[0])
     return dict(ancestor_paths=paths,parents=graph[merge["cell"]],cycles=sorted(cycles),conflicts=conflicts,
@@ -286,7 +340,7 @@ def tree(data,items,dispatch):
                 archived=sorted(set(data["archive"]) & graph.keys()),unseen=sorted(unseen),
                 heartbeat=next((k for k in reversed(data["signals"]) if k in ("receipt","decision","edit","preview")),None),
                 progress=dict(progress),groups=list(Counter(n["question"] for n in nodes).values()),
-                pending=sorted(detail),unknown=unknown,details=detail)
+                pending=sorted(r["obligation"] for r in detail),unknown=unknown,details=detail)
 
 
 def fold(log,clock):
@@ -382,26 +436,52 @@ def consumption(records):
     return len(seen)
 
 
-def account(record,deleted):
-    """Only the normalized use, receipt and pre-deletion metadata are needed here."""
+def resolve_account(record,grant,files):
+    """Resolve the independent grant and archive inventory before any erasure."""
+    c.shape(record,c.USAGE,"sources/authorization-use.json")
+    c.shape(grant,c.AUTH,"sources/authorization.json")
     path = "sources/authorization-use.json."
     req,use,receipt = record["request"],record["use"],record["receipt"]
+    require(record["synthetic"],path+"synthetic","synthetic projection")
+    require(req["item"]<len(grant["items"]),path+"request.item","authorization index")
+    bound=grant["items"][req["item"]]
+    proposal=bound["proposal"]
+    c.alias(grant["id"],"authorization/"+proposal,"sources/authorization.json.id")
+    c.alias(req["authorization"],grant["id"],path+"request.authorization")
+    for field in bound:
+        equal(req[field],bound[field],path+"request."+field,"authorization item")
+    c.alias(req["content_sha256"],proposal+"/content",path+"request.content_sha256")
+    c.alias(req["preview"]["sha256"],proposal+"/preview/"+str(req["preview"]["version"]),
+            path+"request.preview.sha256")
     for key,value in req.items():
         equal(use.get(key),value,path+"use."+key,"request binding")
-    require(type(req["item"]) is int and req["item"]>=0,path+"request.item","authorization index")
     equal(record["receipt_sha256"],canonical(receipt),path+"receipt_sha256","receipt binding")
     equal(receipt["request_id"],req["request_id"],path+"receipt.request_id","request binding")
     equal(use["result"],{k:receipt[k] for k in ("run","run_sha256","status")},path+"use.result","receipt")
     equal(record["base"],dict(run=req["base_run"],run_sha256=req["base_run_sha256"],status="succeeded"),
           path+"base","frozen baseline")
     require(receipt["status"]=="succeeded",path+"receipt.status","terminal")
-    require(type(record["limit"]) is int and record["limit"]>0,path+"limit","positive integer")
-    frozen = (record["base"],use["result"])
+    equal(record["limit"],grant["limit"],path+"limit","authorization")
+    base=bound["base_run"]
+    c.alias(bound["base_run_sha256"],base+"/run.json",path+"request.base_run_sha256")
+    c.alias(receipt["run_sha256"],receipt["run"]+"/run.json",path+"receipt.run_sha256")
+    by_id={f["path"]:i for i,f in enumerate(files)}
+    require(base in by_id and files[by_id[base]]["kind"]=="original",path+"base.run","original archive")
+    child=receipt["run"]
+    require(child in by_id,path+"receipt.run","missing derived file")
+    i=by_id[child]
+    require(files[i]["kind"]=="derived" and files[i]["via"]==[base],f"access.json.files.{i}.via","direct base only")
+    return {k:dict(run=k,run_sha256=k+"/run.json",status="succeeded") for k in (base,child)}
+
+
+def account(record,deleted,frozen,limit):
+    req,receipt=record["request"],record["receipt"]
+    c.shape(deleted,[dict(c.RUN,seq="positive",state=c.enum("deleted"))],"access.json.deletions")
     erased = set()
     for i,entry in enumerate(deleted):
         where = f"access.json.deletions.{i}"
         require(type(entry) is dict and type(entry.get("run")) is str,where+".run","run reference")
-        matches = [r for r in frozen if r["run"]==entry["run"]]
+        matches = [r for r in frozen.values() if r["run"]==entry["run"]]
         require(len(matches)==1 and entry["run"] not in erased,where+".run","unique frozen run")
         require(entry.get("state")=="deleted" and type(entry.get("seq")) is int and entry["seq"]>0,
                 where+".state","completed deletion")
@@ -410,7 +490,7 @@ def account(record,deleted):
         erased.add(entry["run"])
     return [dict(run=receipt["run"],erased=receipt["run"] in erased,
                  rerun_allowed=receipt["run"] not in erased and req["base_run"] not in erased and
-                               consumption([record])<record["limit"])]
+                               consumption([record])<limit)]
 
 
 def barrier(doc,subjects):
@@ -443,6 +523,11 @@ def barrier(doc,subjects):
 
 
 def access(doc):
+    from contracts import shape,ACCESS
+    shape(doc,dict(ACCESS,usage=dict,grant=dict),"access.json")
+    record,grant=doc["usage"],doc["grant"]
+    frozen=resolve_account(record,grant,doc["files"])
+    equal(grant["limit"],doc["authorization"]["limit"],"access.json.authorization.limit","grant")
     require(doc["synthetic"] is True,"access.json.synthetic","simulation only")
     require(len(doc["clock"])>=4,"access.json.clock","expiry, rollback and renewal observations")
     captures = doc["captures"]
@@ -456,7 +541,8 @@ def access(doc):
     for i,e in enumerate(doc["log"]):
         require("subject" not in e or e["subject"] in allowed,f"access.json.log.{i}.subject","policy ref")
     unique([r["id"] for r in doc["running"]],"access.json.running.id")
-    for r in doc["running"]:
+    for i,r in enumerate(doc["running"]):
+        require(r["id"] not in files and r["id"] not in frozen,f"access.json.running.{i}.id","already archived")
         require(r["input"] in batches and r["kind"] in ("job","export"),"access.json.running","lease input")
     require(len({(c["record"],digest(c["text"].encode())) for c in captures})==1,
             "access.json.captures","shared version")
@@ -468,9 +554,6 @@ def access(doc):
     blocks = fold(doc["log"],doc["clock"])
     denied = [{e["subject"] for e in b} for b in blocks]
     initial,refused,after = barrier(doc,denied[-1])
-    record = doc["usage"]
-    account(record,[])
-    frozen = {record["base"]["run"]:record["base"],record["receipt"]["run"]:record["use"]["result"]}
     before = dict(status=refused["status"],quarantine=initial)
     if after["running"]:
         return dict(before=before,refused=refused,after_terminal=after,recovered=[],interrupted=[],
@@ -481,7 +564,9 @@ def access(doc):
     for path in doc["erase"]:
         require(verdicts.get(path)=="erasable","access.json.erase."+path,"exclusive")
     current = {k:f["content"] for k,f in files.items()}
+    require(doc["replacements"].keys()<=files.keys(),"access.json.replacements","file reference")
     current.update(doc["replacements"])
+    archive=current.copy()
     events = after["events"]
     erase(doc["erase"],files,current,events,doc["interrupt"])
     def paths(state):
@@ -495,7 +580,7 @@ def access(doc):
         current.pop(k,None)
     affected = {files[k]["content"] for k in verdicts}
     same = [k for k,v in files.items() if k not in verdicts and v["content"] in affected]
-    desc,frontier = set(),{"base"}
+    desc,frontier = set(),{record["base"]["run"]}
     while frontier:
         frontier = {k for k,v in files.items() if frontier.intersection(v["via"])}-desc
         desc.update(frontier)
@@ -503,7 +588,7 @@ def access(doc):
         return [dict(frozen[e["path"]],seq=e["seq"],state=e["state"]) for e in log
                 if e["state"]=="deleted" and e["path"] in frozen]
     after["runs"]=deletion_log(events)
-    saved = account(record,after["runs"])
+    saved = account(record,after["runs"],frozen,grant["limit"])
     used = {r["run"] for r in saved}
     require(record["limit"]==doc["authorization"]["limit"],"sources/authorization-use.json.limit","authorization")
     require(used<=desc and len(used)<=doc["authorization"]["limit"],"access.json.authorization","usage")
@@ -511,21 +596,22 @@ def access(doc):
         return sorted(k for k,v in verdicts.items() if v==state)
     # A separate erasure replay uses the same authorization with retention disabled.
     alternative = impact(doc["files"],[dict(e,keep_derived=False) for e in blocks[-1]])
-    candidates = sorted(k for k in used if alternative[k]=="erasable")
-    archive = {k:files[k]["content"] for k in used}
-    journal = []
+    candidates=doc["erase"]+sorted(k for k in desc if k not in doc["erase"] and alternative.get(k)=="erasable")
+    journal=[]
+    erase(candidates,files,archive,journal,doc["interrupt"])
     erase(candidates,files,archive,journal)
     lost = used-archive.keys()
     require(not confirmed(files,lost,journal),"access.json.authorization","erasure evidence")
     after["alternative_runs"]=deletion_log(journal)
-    receipts = account(record,after["alternative_runs"])
+    receipts = account(record,after["alternative_runs"],frozen,grant["limit"])
+    changed=list(dict.fromkeys(e["path"] for e in events+journal if e["state"]=="changed"))
     during_expiry = impact(doc["files"],blocks[1])
     citations = sorted({e["subject"] for group in blocks for e in group if e.get("keep_citation")})
     return dict(proposal_retained=saved,refused=refused,after_terminal=after,citations=citations,
                 proposal_after_erase=receipts,before=before,expired_only=sorted(during_expiry.keys()-verdicts.keys()),
                 erasable=keys("erasable"),overlap=sum(e["kind"]=="revoke" for e in blocks[-1]),expired="paper" in denied[1],
                 rollback="paper" in denied[2],renewed="paper" not in denied[3],shared=keys("shared"),
-                mixed=keys("mixed"),changed=paths("changed"),interrupted=interrupted,recovered=paths("deleted"),
+                mixed=keys("mixed"),changed=changed,interrupted=interrupted,recovered=paths("deleted"),
                 missing=sorted(confirmed(files,files.keys()-current.keys(),events)),used=consumption([record]),
                 running=initial,retained=keys("retained"),
                 descendants=sorted(desc),same_content=sorted(same),

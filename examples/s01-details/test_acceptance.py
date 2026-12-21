@@ -118,6 +118,45 @@ class Acceptance(unittest.TestCase):
         for text in (pw["file"],pw["name"],"stats.unexpected"):
             self.assertIn(text,err)
 
+    def pending_failure(self,unexpected):
+        pw=next(t for t in self.tests if t["kind"]=="playwright")
+        self.streams(self.probes+[dict(pw,status="failed")])
+        path=self.results/"playwright.json"
+        report=self.check.load(path)
+        report["stats"]["unexpected"]=unexpected
+        save(path,report)
+        err=self.run_gate(self.key)
+        for field in (pw["file"],pw["name"],"stats.unexpected"):
+            self.assertIn(field,err)
+        if not unexpected:
+            self.assertIn("inconsistent",err)
+
+    def test_reject_pending_playwright(self):
+        self.pending_failure(1)
+
+    def test_reject_false_zero(self):
+        self.pending_failure(0)
+
+    def test_reject_package_skip(self):
+        go=next(t for t in self.tests if t["kind"]=="go")
+        self.streams(self.probes+[go])
+        self.run_gate()
+        path=self.results/"go.json"
+        events=[json.loads(line) for line in path.read_text().splitlines()]
+        for e in events:
+            if e["Package"]==go["package"] and "Test" not in e:
+                e["Action"]="skip"
+        path.write_text("".join(json.dumps(e)+"\n" for e in events))
+        err=self.run_gate(self.key)
+        for field in (go["package"],go["name"],"skip"):
+            self.assertIn(field,err)
+
+    def test_reject_python_name_type(self):
+        self.streams(self.probes)
+        path=self.results/"python.json"
+        save(path,[dict(self.check.load(path)[0],name=[])])
+        self.run_gate("python.json.0.name")
+
     def collection(self,mode):
         table = self.acc/"python.json"
         rows = [dict(t,status="passed") for t in self.check.load(table)] if table.exists() else []

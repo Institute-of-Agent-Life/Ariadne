@@ -20,12 +20,12 @@ python3 -I examples/s01-details/acceptance/check.py
 
 |合成輸入|欄位、取值和例子|
 |---|---|
-|`story.json`|nodes 以 id、kind、question、parent 宣告節點。提案 request 以 base 案例及 changes 的 lever、old、new 配對。merge 的 cell、parents、common_base、produced 分別連到提案、兩個父提案、共同基準與產出。alternate 是另一來源的父關係。archive、rejections、seat、rounds、decisions、notifications、signals 設定樹狀態與身份。away 的 left、returned、completions 用 UTC。progress 每次按日誌路徑列已見序號。support 的每組是 x 到筆數的直方圖。|
+|`story.json`|nodes 以 id、kind、question、parent 宣告節點。提案 request 以 base 案例及 changes 的 lever、old、new 配對。merge 的 cell、parents、common_base、produced 分別連到提案、兩個父提案、共同基準與產出。alternate 是另一來源的父關係。archive、rejections、seat、rounds、decisions、notifications、signals 設定樹狀態與身份。away 的 left、returned 和 completions 各項的 at 用 UTC。每項完成紀錄的 source 是 jobs/<節點>/events.jsonl，seq 必須大於該來源在 progress 的最大已見序號才算新增。缺席來源從 0 起算。support 的每組是 x 到筆數的直方圖。|
 |`dispatch.json`|request 指示 proposal、先後 preview_attempts、needs、granted、amount 與 available。notices 逐筆指明 requirement、attempt、same_step 或留空。兩版預覽及工作摘要於真實運行取得。|
-|`sources/question.json`、`*.round.json`、`*.round_events.jsonl`、`*.ruling.json`|P07 合成問題、輪次、展開事件、裁決。question 是固定引用。protected 與 closed 為布林，展開依 expanded 事件，裁決按 base_version 和 outcome。sealed 尚未展開，argument 待裁決，decided 已裁決。|
+|`sources/question.json`、`*.round.json`、`*.round_events.jsonl`、`*.ruling.json`|P07 合成問題、輪次、展開事件、裁決。question 是固定引用。protected 與 closed 為布林，展開依 expanded 事件，輪次、展開與裁決的 request_id 依檔名分別加 round-、reveal-、rule-。首次裁決的 base_version 為 0。待決明細依 obligation、object、origin_step、binding_sha256 排列，同類不同綁定分列。sealed 尚未展開，argument 待裁決，decided 已裁決。|
 |`sources/plan.json`、`*.notification.json`|P08 合成計畫與 decision 通知。deadline 是 UTC。通知 id 取 study、batch、item、reason 的規範 JSON 摘要。refers_to 的 obligation、object、origin_step、binding_sha256 必須全部相同。缺資料時保留來源不明。|
 |`project/`、`tables.json`|a 與 b 各有 analyse.R、old.csv。new.R 和 a 的腳本相同，b 有修改。absent.csv 為字面缺件，variable 為動態路徑。outside 指向課題目錄外的合成 story.json。secrets/marker.txt 的占位字串為合成的 `SYNTHETIC-S01-PRIVATE-71F`。raw.dta 是合成不透明位元組。scan.pbm 是 P1 點陣字形，table.tex 是單列 tabular。columns 按情境保存 file、column、spec、sample_period、script、source、confirmed。圖像另有 transcribed_by、values。scripts 以歷史路徑索引封存摘要，mapped 是研究者指定的改名。comparison 保存 P01 的 reproduced、清單規範摘要 manifest、參考表摘要 reference_sha256 和 readings 的 line、field、raw。|
-|`models/<案例>/manifest.json`|P01 的 files、role、sha256、env_probes、steps、extract、tolerance、reference、confirmation。確認摘要經 baseline digest 取得。old.csv 是參考表，A 與 B 各有估計、標準誤與 N，空白分隔後第 3、5 欄和 N 行第 3 欄對應 A。keys.csv 是參考樣本 unit。|
+|`models/<案例>/manifest.json`|P01 的 files、role、sha256、env_probes、steps、extract、tolerance、reference、confirmation。確認摘要經 baseline digest 取得。模型變量與 column 必須同名。old.csv 是參考表，A 與 B 各有估計、標準誤與 N，空白分隔後第 3、5 欄和 N 行第 3 欄對應 A。keys.csv 是參考樣本 unit。|
 |`models/*/model.json`、`audit.json`|P06 的 base、flags、engines、products、samples、variables、stage 與 design。模型旗標 --spec 選出 terms。design.candidates 只參與樣本內逐列乘積比較，包含 xw 與 xz。設計以 column 及整數 power 相乘，無截距，固定效果 app，按 app 聚類，correction 為 cluster_g。audit 的 candidates、sources、time、frame 固定來源、月份範圍和樣本鍵。|
 |`models/*/study.lineage.json`、`levers.json`|P02 的 study、branch、coefficient、rules、levels、theory、flow、binds。P03 清洗槓桿 dedupe 位於 argv[2]，exclude 改 text，definition 由 standard 改 review。preview 只輸出成員、單位與樣本。|
 |`models/*/products.csv`、`panel.csv`、`records.csv`|產品 app、included、score。候選鍵 unit 為 app-YYYY-MM。x 是解釋變量，w、z 是同值的調節量，xw、xz、x2 為設計列，rare 只有 a7 有變化，wt 是正權重，y 是結果。record、unit、text、account、seq、positive 決定同文群組、代表與分子。空白表示缺值。|
@@ -39,6 +39,7 @@ python3 -I examples/s01-details/acceptance/check.py
 |合成補充輸入|欄位與例子|
 |---|---|
 |legacy/|獨立 P01 合成基準，input.csv 的 unit、x 由 estimate.py 求均值。五份歷史 R 腳本以 script 登記，僅供封存比對。old.csv 和 keys.csv 是對照用輸出與樣本。此目錄獨立於 models/legacy。|
+|sources/authorization.json|從真實授權投影 id、limit 和 items。每項用 proposal、content_sha256、base_run、base_run_sha256、preview 綁定提案、基準及預覽。access 以 grant 讀此檔，另以 usage 讀使用紀錄。|
 |sources/authorization-use.json|真實合成 P03 的固定投影。request 與 use 共用 request_id、authorization、item、proposal、content_sha256、base_run、base_run_sha256、preview。use.result 為 run、run_sha256、status。receipt 另帶請求號，receipt_sha256 取規範化後的回執摘要。base 固定刪除前運行、摘要和終態。item 從 0 起，計量按已使用請求去重。|
 |sources/pending.json|真實合成提案和待授權項投影。bases 為槓桿舊值與領域，requests 按節點列基準與修改。proposal、origin_step、required、previews 固定提案、步驟、所需權限、預覽序列。|
 |acceptance/python.json|逐列固定 file、class、name，--python 比對同次收集的 S01 結果。|
@@ -70,11 +71,11 @@ tree.details 按義務列四欄 identity、also_from，以及 question、options
 |---|---|---|---|
 |A 重建與來源|generate.py、全部輸入|重跑逐位元組相同，來源有誤不發布|test_regeneration、test_zero_writes|
 |A 反例普查|test_census.py、contracts.py|逐檔逐路徑更新外層摘要，另改答案每個葉值，30 例另開進程。直接摘要變異另計。另以 test_without_premises 停用前提並逐項核對 UNUSED|test_semantic_census、test_malformed、test_other_inputs|
-|A 真實執行|live.py、models/*|14 個模型基準、獨立歷史基準、三個定位反例及雙親派生、P01 一位元組拒絕和復原、選區、提案、工作、回執與逐項產物|test_live|
+|A 真實執行|live.py、models/*|14 個模型基準、獨立歷史基準、定位及區塊反例、雙親派生、P01 一位元組拒絕和復原、選區、提案、工作、回執與逐項產物|test_live|
 |B R01.09、R01.10|dispatch.json、story.json、sources/|同提案兩義務，四欄一致才合併，錯步驟與舊預覽分開，來源不明、等待、待裁決、僅心跳|test_live、test_counterexamples、test_false_conclusions|
-|B R01.11、R01.12、R01.19|story.json|40 節點、4 組、無運行的父提案、共同基準、否決、歸檔、衝突、循環終止、離開期間完成、兩份日誌各取最大|test_counterexamples、test_false_conclusions|
+|B R01.11、R01.12、R01.19|story.json|40 節點、4 組、無運行的父提案、共同基準、否決、歸檔、衝突、循環終止、離開期間完成、逐來源取最大游標|test_change_progress_after、test_change_empty_progress、test_counterexamples、test_false_conclusions|
 |B R04.05、R18.06|project/、tables.json|重複與同名異檔分列，缺件、改名、外連與 secrets，輸出無占位文字與摘要|test_secrets、test_counterexamples|
-|B R09.01/csv-tex|a、b/old.csv、table.tex、scan.pbm|同檔同欄、另一欄、時期、缺腳本、N、圖像和同名表分開，A 欄另有真實 P01 對照|test_counterexamples、test_false_conclusions、test_live|
+|B R09.01/csv-tex|a、b/old.csv、table.tex、scan.pbm|同檔同欄、另一欄、時期、缺腳本、N、圖像和同名表分開，由估計、標準誤與 N 重建雙欄表，依 P01 抽取規則逐行逐欄比較，END 不入區塊|test_change_b_separator、test_same_end_separator、test_live|
 |B R09.03|base、paths、broken_map、swapped|三層名單、kept=0、空單位、原因重疊、不同中間步、錯單位與交換目的鍵|test_counterexamples、test_live、test_false_conclusions|
 |B R09.04、R09.05|base、absorbed、ambiguous|組內不變的 w、可估的乘積、同列異因子與吸收缺值|test_false_conclusions、test_other_inputs、test_live|
 |B 模型一致性|legacy、mismatch、inflated、inflated_legacy、script_failed|無 fit、命令矛盾、報告和抽取同步放大 1.01、腳本失敗分開|test_live、test_false_conclusions|
@@ -86,10 +87,10 @@ tree.details 按義務列四欄 identity、also_from，以及 question、options
 
 ## 回歸與測試定位
 
-[逐項結果與完整例外表](REVISION.md) 列出修正前後結果、反例方法、清單定位與兩次普查。固定清單覆蓋本目錄的全部測試方法。14 項須有合成測試定位，R01.12 的檢索由核心與介面驗收。合成結果不改驗收狀態。
+固定清單覆蓋本目錄的全部測試方法。14 項須有合成測試定位，R01.12 的檢索由核心與介面驗收。合成結果不改驗收狀態。test_replay.py 的 reject、change、same 分別驗證拒絕、結論改變和等價輸入。test_census.py 分開統計來源變異、停用固定前提的推導與型別替換。
 
 ## 待整合者確認
 
 - P04 目前可產生 budget_confirm 和待授權項。researcher_input 的真實工作寫入入口尚缺，這項義務由 P07 受保護輪次示範。P08 的 refers_to 仍為合成欄位。P07 裁決的 keep、輪次檔名、計畫與通知的精簡內容需與後續套件核對。
-- 目前 P03 的可用槓桿是 dedupe 和 definition。--spec 覆蓋以合成觀測計算，不手寫派生封存。覆蓋的 period 使用首尾月份，舊表採十進位半入，分位數線性插值。fit 的 factors 採含 column、power 的宣告形式，k、rank 是去固定效果後的可估列數。
-- P11 批次鍵使用扁平的規範 JSON。暫存的提案、工作引用按不可變物件記 version=0。刪基準且保留派生與刪除已使用授權的派生是兩種保存情境。B 的刪除只重演記憶體中的檔案狀態。前置 final 階段按 P07 至 P11 設定，S01 宣告 final 時才檢查。
+- 目前 P03 的可用槓桿是 dedupe 和 definition。--spec 覆蓋以合成觀測計算，基準必須包含目標項，其他組合缺目標項時列為不可比較。覆蓋的 period 使用首尾月份，舊表採十進位半入，分位數線性插值。fit 的 factors 採含 column、power 的宣告形式，k、rank 是去固定效果後的可估列數。
+- P11 批次鍵使用扁平的規範 JSON。暫存的提案、工作引用按不可變物件記 version=0。刪基準且保留派生與刪除已使用授權的派生是兩種保存情境。B 的刪除只重演記憶體中的檔案狀態。兩個情境從同一份含 replacements 的狀態起算。停用保留時，grandchild 是普通派生檔，alternative_runs 只列已刪除的封存運行 base 和 child。前置 final 階段按 P07 至 P11 設定，S01 宣告 final 時才檢查。

@@ -87,6 +87,9 @@ def main():
     args = parser.parse_args()
     Path("out").mkdir(exist_ok=True)
     model = json.loads(Path("model.json").read_bytes())
+    for name,variable in model["variables"].items():
+        if variable.get("column")!=name:
+            sys.exit(f"model.json.variables.{name}.column: same-name column required")
     target = json.loads(Path("study.lineage.json").read_bytes())["coefficient"]["term"]
     config = dict(model["base"],**model["flags"]["--spec"][args.spec])
     design = model["design"]

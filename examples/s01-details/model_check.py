@@ -4,16 +4,23 @@ from decimal import Decimal
 from math import prod, sqrt
 import re
 
+import contracts as c
 from contracts import csv_rows, equal, number, parse, require, unique
 from numeric import ols, critical, variation, contrast, linear
 
 
 def build(docs,argv):
     model = docs["model.json"]
+    for name,variable in model["variables"].items():
+        require(variable.get("column")==name,f"model.json.variables.{name}.column","same-name column required")
     setting = dict(model["base"])
+    c.shape(argv,[str,6],"manifest.json.argv")
+    require(len(argv) in (6,8),"manifest.json.argv","six or eight arguments")
     require(argv[4]=="--spec" and argv[5] in model["flags"]["--spec"],"manifest.json.argv","flag reference")
     setting.update(model["flags"][argv[4]][argv[5]])
     rules = docs["levers.json"]["levers"]
+    require([r["kind"] for r in rules]==["enum","option"] and rules[0]["position"]<len(argv),
+            "levers.json.levers","enum position followed by option")
     definition = rules[1]["default"] if len(argv)==6 else argv[7]
     rule = argv[rules[0]["position"]]
     require(argv[6:] in ([],["--definition",definition]) and definition in rules[1]["values"]
@@ -40,6 +47,11 @@ def build(docs,argv):
                        in_numerator=r["positive"],group=first,representative=first))
     candidates = docs["audit.json"]["candidates"]
     products = model["products"]
+    require(products["table"]=="products.csv" and products["key"]=="app" and
+            setting["products"]=="original" and products["lists"]["original"]["column"]=="included",
+            "model.json.products","product references")
+    require(candidates==dict(table="panel.csv",key="unit",entity="app",time="month"),
+            "audit.json.candidates","panel references")
     listed = {r[products["key"]] for r in docs[products["table"]]
               if r[products["lists"][setting["products"]]["column"]]=="1"}
     frame,units,excluded = [],[],[]
@@ -58,6 +70,14 @@ def build(docs,argv):
     formula = setting["outcome"]+" ~ "+" + ".join(terms)+" | "+" + ".join(setting["fixed_effects"])
     require(manifest["spec"]["model"]==formula,"manifest.json.spec.model","command formula")
     require(setting["outcome"]=="y","model.json.base.outcome","unsupported response")
+    columns=docs["panel.csv"][0].keys()
+    for name in [setting["outcome"],*terms]:
+        require(name in model["variables"] and name in columns,"model.json.variables."+name,"panel variable")
+    for term,fs in design.items():
+        for f in fs:
+            require(f["column"] in columns,"model.json.design."+term,"factor column")
+    require(set(setting["fixed_effects"]+[setting["inference"]["cluster"]])<=columns and
+            (setting["weights"] is None or setting["weights"] in columns),"model.json.base","design columns")
     for r in docs[candidates["table"]]:
         u = r[candidates["key"]]
         app,month = r[candidates["entity"]],r[candidates["time"]]
@@ -169,6 +189,13 @@ def ambiguity(frame,candidates,target,design):
 
 
 def derive(docs,raw,version,intervention,argv=None,outputs=None):
+    c.shape(docs,c.MODEL_DOCS,"")
+    c.shape(intervention,c.OPERATION,"operations.json")
+    c.shape(raw,c.mapping(bytes),"inputs")
+    require("old.csv" in raw,"old.csv","required reference")
+    if outputs is not None:
+        c.shape(outputs,c.mapping(bytes),"out")
+        require("estimate.txt" in outputs,"out/estimate.txt","required output")
     m = docs["manifest.json"]
     built = build(docs,argv or m["steps"][0]["pipeline"][0])
     _,design,a,*_ = built

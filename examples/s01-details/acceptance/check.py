@@ -9,8 +9,8 @@ import unicodedata
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[2]
-PIN = "b9abeebc881ee19112d381d05cb621d745e49827e0de46cd2eea3e11beadd948"
-PYTHON_PIN = "52106bfb3234ae65cf6af6ea08775b16d281f716b714ba54ecf3deccd0612859"
+PIN = "18edd9f9992b0890cee12620a55c5053fd2e1df85535fae8b781576c63070a11"
+PYTHON_PIN = "fcf4d5203e8dbbec7ee7a686eba00e07b587b1a4080adfc699ff227cd01e0f0a"
 FIXTURES = set("R01.09 R01.10 R01.11 R01.19 R04.05 R09.01/csv-tex R18.06 R09.03 R09.04 R09.05 R09.07 R09.13 R10.08 R18.08/local".split())
 EXCEPTIONS = {"R01.12":"檢索沒有合成推導，僅核心與端到端驗證"}
 REQUIRED = set("R01.09 R01.10 R01.11 R01.12 R01.19 R04.05 R09.01/csv-tex R09.03 R09.04 R09.05 R09.07 R09.13 R10.08 R18.06 R18.08/local R09.01/dta R18.08/exported".split())
@@ -58,6 +58,17 @@ def mandatory():
     return names
 
 
+def python_rows(report):
+    need(type(report) is list,"python.json result list")
+    for i,t in enumerate(report):
+        where=f"python.json.{i}"
+        need(type(t) is dict,where+" object")
+        for k in ("file","class","name","status"):
+            need(type(t.get(k)) is str and t[k],where+"."+k+" required string")
+        need(set(t)=={"file","class","name","status"},where+" result fields")
+        yield identity(dict(t,kind="python")),t["status"]
+
+
 def check_python(path):
     scope = load(ROOT/"scope.json")
     validate_scope(scope)
@@ -70,11 +81,9 @@ def check_python(path):
                 owners[identity(t)].append(item)
     results = defaultdict(list)
     report = load(path) if path.exists() else []
-    need(type(report) is list,"python.json result list")
-    for i,t in enumerate(report):
-        need(all(isinstance(t.get(k),str) for k in ("file","class","name")),f"python.json.{i} identity")
-        if t["file"].startswith("examples/s01-details/"):
-            results[identity(dict(t,kind="python"))].append(t.get("status"))
+    for key,status in python_rows(report):
+        if key[1].startswith("examples/s01-details/"):
+            results[key].append(status)
     errors = []
     for key in sorted(names | results.keys()):
         if key not in names or results[key]!=["passed"]:
@@ -84,6 +93,12 @@ def check_python(path):
 
 
 def validate_scope(scope):
+    need(type(scope) is dict,"scope.json object")
+    for key,row in scope.items():
+        need(type(row) is dict and type(row.get("scope")) is str,key+" scope.json object and scope")
+        need(type(row.get("required_kinds")) is list,key+" required_kinds list")
+        if row["scope"]=="deferred":
+            need(type(row.get("reason")) is str,key+" reason string")
     need(scope.keys() == REQUIRED, "scope "+str(scope.keys() ^ REQUIRED))
     need({k for k,v in scope.items() if v["scope"]=="in_round"}==FIXTURES|EXCEPTIONS.keys(),"scope fixture coverage")
     names = mandatory()
@@ -142,10 +157,14 @@ def playwright(suites):
 
 
 def registered(scope):
-    return {identity(t) for row in scope.values() for t in row["tests"]}
+    index=defaultdict(list)
+    for key,row in scope.items():
+        for t in row["tests"]:
+            index[identity(t)].append(key)
+    return index
 
 
-def go_events(path):
+def go_events(path,index):
     packages, finished, started, running, ended = set(), set(), set(), set(), set()
     with path.open() as f:
         for n, line in enumerate(f, 1):
@@ -154,7 +173,11 @@ def go_events(path):
             package = event.get("Package") or event.get("ImportPath")
             name = event.get("Test", "")
             key = ("go", package or "?", "", name)
-            location = " ".join(key)+f" line {n} {action}"
+            location = " ".join(index.get(key,[])+list(key))+f" line {n} {action}"
+            if not name and action in ("skip","fail"):
+                for test,owners in index.items():
+                    if test[:2]==("go",package):
+                        raise ValueError(" ".join(owners+list(test))+" package "+action)
             need(action not in ("fail", "build-fail"), location)
             if action == "build-output":
                 continue
@@ -177,10 +200,10 @@ def go_events(path):
     need(packages==finished, "go unfinished packages "+str(sorted(packages-finished)))
 
 
-def stream(folder, kind):
+def stream(folder, kind, index):
     path = folder/(kind+".json")
     if kind=="go":
-        yield from go_events(path)
+        yield from go_events(path,index)
         return
     report = load(path)
     if kind=="vitest":
@@ -198,18 +221,17 @@ def stream(folder, kind):
     elif kind=="playwright":
         yield from playwright(report["suites"])
     else:
-        for t in report:
-            key = ("python", t["file"], t["class"], t["name"])
-            status = t.get("status")
-            need(status in ("passed","skipped"), " ".join(key)+" "+str(status))
-            yield key, status
+        yield from python_rows(report)
 
 
 def verify_results(folder, tests, index):
     results = defaultdict(list)
+    index=dict(index)
+    for probe in PROBES.values():
+        index[identity(probe)]=["probe"]
     for kind in PROBES:
         try:
-            for key, status in stream(folder,kind):
+            for key, status in stream(folder,kind,index):
                 results[key].append(status)
         except (ValueError, KeyError, TypeError, OSError, AttributeError) as exc:
             raise ValueError(kind+".json "+str(exc)) from exc
@@ -217,25 +239,28 @@ def verify_results(folder, tests, index):
     errors = []
     for key in sorted(required | results.keys()):
         statuses = results[key]
-        location = key[0]+".json "+" ".join(key)
-        if key in required:
+        location = key[0]+".json "+" ".join(index.get(key,[])+list(key))
+        if key in required or key in index:
             if statuses!=["passed"]:
                 errors.append(location+": "+str(statuses or "missing"))
         elif key[0]=="python":
-            need(len(statuses)==1, location+" duplicate")
+            if statuses not in (["passed"],["skipped"]):
+                errors.append(location+" duplicate or failed "+str(statuses))
     report = load(folder/"playwright.json")
     if report.get("errors"):
         errors.append("playwright errors "+str(report["errors"]))
-    if report.get("stats",{}).get("unexpected")!=0:
-        errors.append("playwright stats.unexpected")
+    count = report.get("stats",{}).get("unexpected")
+    failures = sum(status in ("failed","timedOut","interrupted","unexpected")
+                   for key,rows in results.items() if key[0]=="playwright" for status in rows)
+    if count!=0:
+        errors.append("playwright stats.unexpected "+str(count))
+    if type(count) is not int or count!=failures:
+        errors.append(f"playwright stats.unexpected inconsistent {count} vs {failures}")
     need(not errors," | ".join(errors))
 
 
-def check(results=None, final=False):
-    scope = load(ROOT/"scope.json")
-    validate_scope(scope)
-    need(sha256((ROOT/"scope.json").read_bytes()).hexdigest() == PIN, "scope sha256")
-    doc = load(ROOT/"s01.json")
+def validate_ledger(scope,doc,final=False):
+    need(type(doc) is dict and type(doc.get("items")) is dict,"s01.json.items object")
     need(set(doc) == {"items", "final"} and type(doc["final"]) is bool, "final")
     need(not final or doc["final"], "final required")
     if doc["final"]:
@@ -250,6 +275,7 @@ def check(results=None, final=False):
     tests = list(PROBES.values())
     for key, plan in scope.items():
         row = items[key]
+        need(type(row) is dict,key+" object")
         evidence = row.get("evidence")
         need(type(evidence) is list and all(type(v) is str and v for v in evidence)
              and len(evidence)==len(set(evidence)),key+" evidence unique string list")
@@ -278,12 +304,18 @@ def check(results=None, final=False):
                 paths = ((REPO/t["package"].split(MODULE)[1]).glob("[!.]*_test.go")
                          if t["kind"] == "go" else [REPO/t["file"]])
                 need(any(p.is_file() for p in paths), key+" missing file "+str(identity(t)))
+    return tests
+
+
+def check(results=None, final=False):
+    scope=load(ROOT/"scope.json")
+    validate_scope(scope)
+    need(sha256((ROOT/"scope.json").read_bytes()).hexdigest() == PIN, "scope sha256")
+    doc=load(ROOT/"s01.json")
+    tests=validate_ledger(scope,doc,final)
+    items=doc["items"]
     if results is not None:
-        try:
-            verify_results(results, tests, registered(scope))
-        except ValueError as exc:
-            keys = [k for k, row in scope.items() for t in row["tests"] if t["name"] in str(exc)]
-            raise ValueError(" ".join(keys)+" "+str(exc)) from exc
+        verify_results(results, tests, registered(scope))
     print("PASS synthetic S01", len(items), "final", doc["final"],
           "four probes and evidence verified" if results else "未驗證執行結果")
 

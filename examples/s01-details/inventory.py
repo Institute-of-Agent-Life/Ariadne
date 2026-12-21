@@ -1,6 +1,8 @@
 """Read-only synthetic project scan and column-level comparisons."""
 from collections import defaultdict
 from decimal import Decimal, ROUND_HALF_UP
+from fractions import Fraction
+import contracts as c
 import os
 from pathlib import Path
 import re
@@ -76,21 +78,63 @@ def verify_scripts(scripts,archive):
     equal(scripts,{path:digest(body) for path,body in archive.items()},"tables.json.scripts","sealed script")
 
 
+def section(raw,block):
+    selected=[]
+    count,active=0,False
+    try:
+        start,end=re.compile(block["start"]),re.compile(block["end"])
+        required=[re.compile(pattern) for pattern in block["require"]]
+    except re.error as exc:
+        raise c.Invalid("manifest.json.extract.block: regex "+str(exc)) from exc
+    for i,line in enumerate(raw.decode().removesuffix("\n").split("\n"),1):
+        text=line.removesuffix("\r")
+        if active and end.search(text):
+            active=False
+        if start.search(text):
+            count+=1
+            if count==block["start_occurrence"]:
+                active=True
+        if active:
+            selected.append((i,text,re.findall(r"[^ \t]+",text)))
+    if any(not any(pattern.search(text) for _,text,_ in selected) for pattern in required):
+        return count,[]
+    return count,selected
+
+
+def output_table(term,fit):
+    b,se,n=fit["estimate"],fit["se"],fit["n"]
+    return ("term , estimate_A , se_A , estimate_B , se_B\n"
+            f"{term} , {b:.12f} , {se:.12f} , {b:.12f} , {se:.12f}\n"
+            f"N , {n} , - , {n} , -\nEND , - , - , - , -\n").encode()
+
+
+def block_difference(observed,reference,manifest):
+    rule=manifest["extract"]["block"]
+    starts,left=section(observed,rule)
+    others,right=section(reference,rule)
+    if not left or not right or starts!=others:
+        return "block selection"
+    tol=Fraction(number(manifest["tolerance"]["block_abs"],"manifest.json.tolerance.block_abs"))
+    numeric=re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+    for i in range(max(len(left),len(right))):
+        a=left[i][2] if i<len(left) else []
+        b=right[i][2] if i<len(right) else []
+        for j in range(max(len(a),len(b))):
+            if j<min(len(a),len(b)):
+                if a[j]==b[j] or (numeric.fullmatch(a[j]) and numeric.fullmatch(b[j])
+                                 and abs(Fraction(a[j])-Fraction(b[j]))<=tol):
+                    continue
+            return f"line {i+1} column {j+1}"
+        if i>=min(len(left),len(right)):
+            return f"line {i+1} column 1"
+    return None
+
+
 def locate(raw,manifest):
     rule = manifest["extract"]
     block,e,n = (rule[k] for k in ("block","estimate","n"))
-    selected = []
-    count,active = 0,False
-    for i,line in enumerate(raw.decode().splitlines(),1):
-        if active and re.search(block["end"],line):
-            active = False
-        if re.search(block["start"],line):
-            count += 1
-            if count==block["start_occurrence"]:
-                active = True
-        if active:
-            selected.append((i,line,re.findall(r"[^ \t]+",line)))
-    if not selected or any(not any(re.search(pattern,text) for _,text,_ in selected) for pattern in block["require"]):
+    _,selected=section(raw,block)
+    if not selected:
         return {},"block"
     def read(rows,occurrence,index):
         if len(rows)<occurrence:
@@ -110,7 +154,19 @@ def locate(raw,manifest):
 
 
 def old_table(files,columns,manifest,ref,fit,period,comparison=None):
+    c.shape(files,c.mapping(bytes),"project")
+    c.shape(columns,c.mapping(c.COLUMN),"tables.json.columns")
+    c.shape(manifest,c.MANIFEST,"manifest.json")
+    c.shape(ref,bytes,"models/base/old.csv")
+    c.shape(period,[str,2],"audit.json.time.range")
+    c.shape(fit,dict(estimate="number",se="number",n="positive",state=c.optional(str),
+            absorbed=c.optional([str]),rank=c.optional(int),ambiguous_in_sample=c.optional([str]),
+            variation=c.optional(dict),delete_a7=c.optional(dict)),"fit")
+    if comparison is not None and comparison!={}:
+        c.shape(comparison,c.PROOF,"tables.json.comparison")
+    require(columns,"tables.json.columns","nonempty")
     reads,failure = locate(ref,manifest)
+    diff=block_difference(output_table(manifest["target"]["term"],fit),ref,manifest)
     gaps = {}
     proof = comparison or {}
     expected = dict(spec=manifest["steps"][0]["pipeline"][0][-1],sample_period=period,script="estimate.py",source="panel.csv")
@@ -137,6 +193,7 @@ def old_table(files,columns,manifest,ref,fit,period,comparison=None):
             target,*shown = lines[1][:-3].split(" & ")
         else:
             target = manifest["target"]["term"]
+            require("values" in row and "transcribed_by" in row,where+".values","image transcription")
             shown = row["values"]
             equal(shown,bitmap(raw),where,"transcribed image")
         require(len(shown)==3,where,"three cells")
@@ -163,6 +220,8 @@ def old_table(files,columns,manifest,ref,fit,period,comparison=None):
                 missing.append(failure)
             elif proof.get("readings")!=reads or [reads[k]["raw"] for k in ("estimate","se","n")]!=shown:
                 missing.append("readings")
+            if diff and not failure:
+                missing.extend(["block",diff])
             if {"A":(3,5,3),"B":(7,9,7)}[col]!=anchor:
                 missing.append("column")
             state = "numeric_match" if missing else "reproduced"
