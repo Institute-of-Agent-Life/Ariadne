@@ -1,5 +1,6 @@
 """Synthetic P07 regressions. All negative controls live in temporary copies."""
 import csv
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -19,7 +20,257 @@ def run_check(folder):
                           capture_output=True, timeout=60)
 
 
+def edits(value, key=""):
+    """Mutate one scalar or container per case, without changing any sibling."""
+    if isinstance(value,dict):
+        if not value:
+            yield "", {"extra":1}
+        for field,child in value.items():
+            for suffix,changed in edits(child,field):
+                yield "."+field+suffix, {**value,field:changed}
+    elif isinstance(value,list):
+        yield "[]", value[:-1] if value else ["extra"]
+        for i,child in enumerate(value):
+            for suffix,changed in edits(child,key):
+                yield f"[{i}]"+suffix, value[:i]+[changed]+value[i+1:]
+    elif value is None:
+        h = hashlib.sha256(key.encode()).hexdigest()
+        yield "", {"cluster":"app","weights":"x","selection":{"id":"s1","sha256":h},
+                   "proposal":{"base":{"run":"$base"},"scope":"batch","changes":[{"lever":"dedupe","old":"text","new":"all"}]},
+                   "revises":"$a_sha"}.get(key,h)
+    elif type(value) is bool:
+        yield "", not value
+    elif type(value) is str:
+        yield "", value+"x"
+    else:
+        yield "", value+1
+
+
+def module_at(path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("synthetic_oracle",path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def mutation_count(value):
+    if isinstance(value,dict) and value:
+        return sum(map(mutation_count,value.values()))
+    if isinstance(value,list):
+        return 1+sum(map(mutation_count,value))
+    return 1
+
+
+def survey(root, files, allowed):
+    # Invoke the same computation and whole-result comparison in process for every edit.
+    oracle = module_at(root/"check.py")
+    expected = json.loads((root/"expected.json").read_bytes())
+
+    def check():
+        actual = oracle.compute()
+        if hasattr(oracle,"equal"):
+            oracle.equal(expected,actual,"expected")
+        else:
+            oracle.need(oracle.canonical(expected)==oracle.canonical(actual),"expected")
+
+    check()
+    unexpected = []
+    for rel in files:
+        path = root/rel
+        raw = path.read_bytes()
+        original = json.loads(raw)
+        cases = edits(original)
+        passed = []
+        due = mutation_count(original)
+        tested = 0
+        try:
+            for field,changed in cases:
+                path.write_text(json.dumps(changed,ensure_ascii=False,indent=2)+"\n")
+                observed = json.loads(path.read_bytes())
+                if observed!=changed or observed==original:
+                    raise AssertionError(f"unchanged {rel}{field}")
+                tested += 1
+                try:
+                    check()
+                except (KeyError,ValueError,OSError,TypeError,IndexError):
+                    continue
+                passed.append(field)
+        finally:
+            path.write_bytes(raw)
+        exempt = allowed.get(rel,{})
+        print(f"survey {rel} due={due} tested={tested} pass={len(passed)} exempt={len(exempt)}",
+              " ".join(passed),flush=True)
+        if tested!=due:
+            raise AssertionError(f"{rel} {tested} of {due} mutations")
+        if set(passed)!=set(exempt) or not all(exempt.values()):
+            unexpected.append((rel,sorted(set(passed)^set(exempt))))
+    check()
+    if unexpected:
+        raise AssertionError(str(unexpected))
+
+
+def declarations(root):
+    names = {"model.json","audit.json","levers.json","timing.json","group.json","attempts.json","specgrid.json"}
+    return sorted(p.relative_to(root).as_posix() for p in root.rglob("*.json") if p.name in names)
+
+
+def sample_cases():
+    for key,value in (("top",12),("top",9.0),("rank_by","in_original")):
+        yield "model.json",lambda d,k=key,v=value:d["products"]["lists"]["reselect"].update({k:v}),"reselect."+key
+    for var in ("lag_active","lag_x"):
+        yield "model.json",lambda d,k=var:d["variables"][k]["lag"].update(step=True),var+".lag.step"
+    yield "data/panel.csv",lambda d:d.pop(),"audit.json candidates"
+
+
+def controls(test, root, folder, cases):
+    for rel,edit,reason in cases:
+        with test.subTest(file=rel,reason=reason):
+            path = folder/rel
+            original = path.read_bytes()
+            try:
+                if rel.endswith(".csv"):
+                    with path.open() as f:
+                        rows = list(csv.DictReader(f))
+                    prior = json.dumps(rows)
+                    edit(rows)
+                    test.assertNotEqual(prior,json.dumps(rows))
+                    with path.open("w",newline="") as f:
+                        writer = csv.DictWriter(f,fieldnames=list(rows[0]))
+                        writer.writeheader()
+                        writer.writerows(rows)
+                else:
+                    obj = json.loads(original)
+                    edit(obj)
+                    test.assertNotEqual(json.dumps(obj),json.dumps(json.loads(original)))
+                    path.write_text(json.dumps(obj,ensure_ascii=False,indent=2)+"\n")
+                result = run_check(root)
+                print(rel,reason,result.returncode,(result.stderr or result.stdout).strip().splitlines()[0],flush=True)
+                test.assertEqual(result.returncode,1,result.stdout+result.stderr)
+                test.assertIn(rel,result.stderr)
+                test.assertIn(reason,result.stderr)
+                test.assertNotIn("Traceback",result.stderr)
+            finally:
+                path.write_bytes(original)
+    recovered = run_check(root)
+    print("recovered",recovered.returncode,recovered.stdout.strip(),flush=True)
+    test.assertEqual(recovered.returncode,0,recovered.stderr)
+
+
 class App(unittest.TestCase):
+    def fixture(self):
+        return shutil.copytree(ROOT,self.tmp/"study",ignore=shutil.ignore_patterns("._*","scripts","__pycache__"))
+
+    def test_sample_declarations(self):
+        root = self.fixture()
+        controls(self,root,root,sample_cases())
+
+    def test_joint_model_edits(self):
+        root = self.fixture()
+        files = {p:p.read_bytes() for p in root.rglob("model.json")}
+        self.assertEqual(len(files),8)
+        for rel,edit,field in sample_cases():
+            if rel!="model.json":
+                continue
+            with self.subTest(field=field):
+                try:
+                    for path,raw in files.items():
+                        obj = json.loads(raw)
+                        edit(obj)
+                        path.write_text(json.dumps(obj,ensure_ascii=False,indent=2)+"\n")
+                    result = run_check(root)
+                    print("eight copies",field,result.returncode,result.stderr.strip())
+                    self.assertEqual(result.returncode,1)
+                    self.assertIn(field,result.stderr)
+                finally:
+                    for path,raw in files.items():
+                        path.write_bytes(raw)
+        self.assertEqual(run_check(root).returncode,0)
+
+    def test_exceptions(self):
+        root = self.fixture()
+        f = root/"group.json"
+        source = json.loads(f.read_bytes())
+        exp = root/"expected.json"
+        raw = exp.read_bytes()
+        for app,actions in [("a03",["exclude"]),("a01",["include"]),("a01",["exclude","include"]),
+                            ("a01",["include","exclude"]),("a09",["include"])]:
+            with self.subTest(app=app,actions=actions):
+                rules = [dict(product=app,action=k,reason="合成指定") for k in actions]
+                f.write_text(json.dumps(dict(source,exceptions=rules)))
+                result = run_check(root)
+                print(app,actions,result.returncode,(result.stderr or result.stdout).splitlines()[0])
+                if app=="a09":
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    continue
+                expected = json.loads(raw)
+                branch = expected["track"]["dynamic"]
+                if app=="a03":
+                    branch["new"].remove(app)
+                elif "exclude" in actions:
+                    branch["exited"][app] = dict(reason="exception")
+                else:
+                    del branch["exited"][app]
+                    branch["persistent"].insert(0,app)
+                exp.write_text(json.dumps(expected))
+                changed = run_check(root)
+                exp.write_bytes(raw)
+                print("corresponding expected",changed.returncode,(changed.stderr or changed.stdout).splitlines()[0])
+                self.assertEqual(result.returncode,1)
+                self.assertIn("group.json dynamic",result.stderr)
+                self.assertEqual(changed.returncode,0,changed.stderr)
+        f.write_text(json.dumps(source))
+        ex = dict(product="a03",action="exclude",reason="合成指定")
+        controls(self,root,root,[("group.json",lambda v:v.update(exceptions=[dict(ex,reason=" ")]),"reason"),
+                                 ("group.json",lambda v:v.update(exceptions=[ex,ex]),"duplicate")])
+
+    def test_event_inputs(self):
+        root = self.fixture()
+        def move(rows,a,month,day):
+            for r in rows:
+                if r["app"]==a and r["notice_date"].startswith(month):
+                    r["notice_date"] = day
+        controls(self,root,root,[
+            ("data/notices.csv",lambda v:move(v,"a01","2025-01","2024-01-31"),"notice_date"),
+            ("timing.json",lambda v:v["events"].update(date="absent"),"events.date"),
+            ("data/notices.csv",lambda v:v[0].update(notice_date="2025-1-31"),"notice_date"),
+            ("timing.json",lambda v:v["window"].update(pre=1),"window.pre"),
+            ("timing.json",lambda v:v.update(month_end_days=0),"month_end_days"),
+            ("data/notices.csv",lambda v:move(v,"a02","2025-03","2025-03-31"),"controls"),
+            ("data/notices.csv",lambda v:move(v,"a07","2025-03","2025-03-31"),"overlap")])
+
+    def test_attempt_order(self):
+        root = self.fixture()
+        def reorder(v,order):
+            paths = v["manifests"]
+            paths[-3:] = [paths[-3+i] for i in order]
+        def reverse_spec(v):
+            paths = v["manifests"]
+            paths[4],paths[5] = paths[5],paths[4]
+        controls(self,root,root,[("attempts.json",lambda v,i=order:reorder(v,i),"retry")
+                                for order in ((1,0,2),(0,2,1),(2,1,0),(0,1))]+[
+                                ("attempts.json",reverse_spec,"supersedes")])
+
+    def test_leaf_survey(self):
+        root = shutil.copytree(ROOT,self.tmp/"study",ignore=shutil.ignore_patterns("._*","scripts","__pycache__"))
+        files = declarations(root)
+        self.assertEqual(len(files),35)
+        survey(root,files,{})
+
+    def test_month_and_exclusions(self):
+        oracle = module_at(ROOT/"check.py")
+        jan = oracle.month_index("2025-01")
+        self.assertEqual(oracle.month_name(jan-1),"2024-12")
+        self.assertEqual(oracle.month_name(oracle.month_index("2025-12")+1),"2026-01")
+        data = oracle.Data(ROOT)
+        _,excluded = oracle.biased_sample(data)
+        self.assertEqual(data.missing,["a12-2025-08"])
+        self.assertEqual(set(excluded),{f"a{a:02}-2025-{m:02}" for a in (4,5,6) for m in range(1,9)})
+        for spec,field in (("active","lag_active"),("lag","lag_x")):
+            _,dropped = data.rebuild(dict(oracle.BASE,spec=spec))
+            self.assertEqual(dropped,{app+"-2025-01":dict(reason="first_month",missing=[field])
+                                      for app in data.products})
+
     def test_design(self):
         result = run_check(ROOT)
         self.assertEqual(result.returncode, 0, result.stderr)

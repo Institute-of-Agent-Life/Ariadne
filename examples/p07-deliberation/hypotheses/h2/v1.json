@@ -1,0 +1,48 @@
+{
+  "synthetic": true,
+  "statement": "合成方向檢驗",
+  "prediction": {
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "direction": "zero",
+    "equivalence": {
+      "low": -0.01,
+      "high": 0.01
+    },
+    "level": 0.95,
+    "settings": {
+      "outcome": "y",
+      "terms": [
+        "x",
+        "x_dev3"
+      ],
+      "fixed_effects": [
+        "app",
+        "month"
+      ],
+      "weights": null,
+      "sample": "original",
+      "inference": {
+        "se_type": "iid",
+        "cluster": null
+      },
+      "engine": "r",
+      "products": "original"
+    },
+    "sample": {
+      "kind": "frame_keys",
+      "sha256": "ff3e95ba2e3a39e780675e7659614bd63436af45f8b4b34789b7f2df8f204b5c"
+    }
+  },
+  "would_change_mind": [
+    {
+      "id": "alt",
+      "description": "合成區間反向",
+      "evidence_kind": "run"
+    }
+  ],
+  "registered_at": "2025-10-01T00:00:00Z",
+  "timing": "ex_ante"
+}

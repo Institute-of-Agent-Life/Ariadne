@@ -4,12 +4,18 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 from itertools import combinations
 import json
+import math
+import runpy
 from pathlib import Path
 import re
 import sys
 import unicodedata
 
 ROOT = Path(__file__).resolve().parent
+# Share only the independent App oracle, without reading its expected results.
+APP = ROOT.parent/"p07-app"
+sys.dont_write_bytecode = True
+app = runpy.run_path(str(APP/"check.py"))
 PEOPLE = ("me","a","b","c")
 LAYERS = ("fact","definition","identification","value")
 
@@ -57,6 +63,56 @@ def table(file):
     return result
 
 
+def compare_material(actual,expected,path):
+    if type(expected) is float:
+        need(type(actual) in (float,int) and math.isfinite(actual) and
+             math.isclose(actual,expected,rel_tol=1e-9,abs_tol=1e-9),path)
+    elif type(expected) is dict:
+        need(type(actual) is dict and actual.keys()==expected.keys(),path+" fields")
+        for k,v in expected.items():
+            compare_material(actual[k],v,path+"."+k)
+    elif type(expected) is list:
+        need(type(actual) is list and len(actual)==len(expected),path+" length")
+        for i,v in enumerate(expected):
+            compare_material(actual[i],v,f"{path}[{i}]")
+    else:
+        need(type(actual) is type(expected) and actual==expected,path)
+
+
+def sample_table(path):
+    data = table(path)
+    for key,row in data.items():
+        need(row["dev3"] in ("0","1"),f"{path} dev3 {key}")
+        row["dev3"] = int(row["dev3"])
+        for field in ("y","x","x_dev3"):
+            row[field] = float(row[field])
+    return data
+
+
+def materials(frame):
+    data = app["Data"](APP)
+    biased,excluded = app["biased_sample"](data)
+    for job in ("s001","s054"):
+        app["bindings"](APP,job+".manifest.json",("model.json","audit.json"))
+    need({u:r["developer"] for u,r in frame.items()}==data.target,"target frame")
+    visible = sample_table("support/biased.csv")
+    compare_material(visible,biased,"support/biased.csv dev2 sample")
+
+    source = read(APP/"s001.manifest.json")
+    flags = app["flags_of"](source)
+    spec = app["settings"](data.model,flags)
+    baseline = data.frame(flags)
+    term = source["target"]["term"]
+    result = app["fit"](baseline,spec["terms"],term,flags["vcov"])[0]
+    report = read("support/report.json")
+    need(report.get("schema")=="ariadne.model-report/v1","support/report.json schema")
+    need(report["term"]==term and report["formula"]["terms"]==spec["terms"],"support/report.json term")
+    compare_material(report["n"],result["n"],"support/report.json n")
+    for field in ("estimate","se","ci"):
+        compare_material(report["inference"][field],result[field],"support/report.json inference."+field)
+    return set(visible),excluded
+
+
 def question(q):
     need(q["schema"]=="ariadne.question/v1" and q["study"]==dict(id="p07-app",synthetic=True)
          and q["study"]["synthetic"] is True and q["protected"] is True and q["hide_researcher_history"] is True,"protected study")
@@ -80,12 +136,8 @@ def question(q):
          [base["run"],base["run_sha256"],base["sha256"],sample["run"],sample["run_sha256"],sample["sha256"]]
          ==["$base","$base_sha","$report_sha","$biased","$biased_sha","$sample_sha"],"binding")
     frame = table(target["path"])
-    visible = table("support/biased.csv")
-    need({u:r["developer"] for u,r in frame.items()}==
-         {f"a{i:02}-2025-{m:02}":f"dev{(i+2)//3}" for i in range(1,13) for m in range(1,9)},"target frame")
-    excluded = {u for u,r in frame.items() if r["developer"]=="dev2"}
-    need(visible.keys()==frame.keys()-excluded-{"a12-2025-08"},"dev2 sample")
-    return frame,set(visible),excluded
+    visible,excluded = materials(frame)
+    return frame,visible,excluded
 
 
 def validate(q,who,answer,visible):
@@ -163,9 +215,9 @@ def initial(q,book,frame,visible,excluded):
         counts = {p:dict(visible=len(units&visible),cited=len(units&cited[p])) for p in PEOPLE}
         coverage[group] = dict(target=len(units),counts=counts)
         if all(item["visible"]==0 for item in counts.values()):
-            gaps[group] = dict(sample_excluded=len(units&excluded),unknown=len(units-excluded))
+            gaps[group] = dict(sample_excluded=len(units&excluded.keys()),unknown=len(units-excluded.keys()))
     need(gaps=={"dev2":{"sample_excluded":24,"unknown":0}},"common_gap")
-    return dict(before=before,after=after,coverage=coverage,common_gap=gaps,
+    return dict(before=before,after=after,coverage=coverage,common_gap=gaps,excluded=excluded,
                 answer_sha256={k:checksum(v) for k,v in ans.items()},
                 sources={k:sorted(v) for k,v in sources.items()},effective={k:v["conclusion"] for k,v in ans.items()})
 
@@ -173,6 +225,26 @@ def initial(q,book,frame,visible,excluded):
 def identity(c):
     e = c["executor"]
     return e["tool"]["name"],e["model"]["vendor"],e["model"]["name"]
+
+
+def identifiable(model):
+    return all(value and value!="unknown" for value in model)
+
+
+def independence(candidate,peers,exposed):
+    who = identity(candidate)
+    if who in exposed:
+        return "exposed"
+    if not identifiable(who[1:]) or any(identity(c)[1:]==who[1:] for c in peers):
+        return "same_model"
+    return "independent"
+
+
+def eligible(candidate,prior,exposed,blind=False):
+    who = identity(candidate)
+    if who in exposed or any(identity(c)==who for c in prior):
+        return False
+    return not blind or independence(candidate,prior,exposed)=="independent"
 
 
 def agents(q,script):
@@ -195,12 +267,21 @@ def agents(q,script):
     active = rounds["independent"]
     need(active==[s["channel"] for s in q["seats"]] and [assistants[k]["answer"] for k in active]==list("abc"),"independent")
     need(rounds["missing"]==active[:2]+["fake-offline"] and rounds["join"]==dict(seat="s3",answer="late"),"absent")
-    models = {name:identity(c)[1:] for name,c in assistants.items()}
-    need(len({models[k] for k in active+[rounds["replacement"]]})==4 and rounds["replacement"]=="fake-e","fresh reviewer")
-    same = [k for k in active if models[k]==models[rounds["same_model"]]]
-    need(same==["fake-b"] and rounds["same_model"]=="fake-d","same_model")
-    return dict(status=status,independence={k:"independent" for k in active},same_model=same+["fake-d"],
-                blind_review=rounds["replacement"],missing=dict(status="incomplete",effective=["me","a","b"]))
+    prior = [assistants[k] for k in active]
+    labels = {k:independence(assistants[k],[assistants[p] for p in active if p!=k],set()) for k in active}
+    for k,label in labels.items():
+        need(label=="independent",f"assist/scenarios.json {k} executor.model {label}")
+    reviewer = rounds["replacement"]
+    need(eligible(assistants[reviewer],prior,set(),blind=True) and reviewer=="fake-e",
+         f"assist/scenarios.json {reviewer} executor.model fresh reviewer")
+    other = rounds["same_model"]
+    same = [k for k in active if identity(assistants[k])[1:]==identity(assistants[other])[1:]]
+    need(same==["fake-b"] and other=="fake-d","same_model")
+    attempts = {k:dict(executor_sha256=checksum(c["executor"]),exit=c["exit"],delay=c["delay"],
+                       delivery=c["delivery"],changes=c["changes"],answer=c["answer"]) for k,c in assistants.items()}
+    return dict(status=status,independence=labels,same_model=same+[other],attempts=attempts,
+                code_sha256=sha256(script["code"].encode()).hexdigest(),blind_review=reviewer,
+                missing=dict(status="incomplete",effective=["me","a","b"]))
 
 
 def revisions(q,book,script,visible):
@@ -291,10 +372,17 @@ def scan(q,baseline,case,answers):
     return sorted(hits,key=lambda r:(r["field"],r["start"],r["end"]))
 
 
-def leaks(q,answers,script):
-    baseline = "|".join([normalized(canonical(q))]+[normalized((ROOT/"support"/name).read_text())
-                        for name in ("report.json","biased.csv","frame.csv")])
-    cases = read("leaks.json")["cases"]
+def scan_baseline(q,files):
+    return "|".join([normalized(canonical(q))]+[normalized(path.read_text()) for path in files])
+
+
+def leaks(q,answers,script,files=None):
+    if files is None:
+        files = [ROOT/"support"/name for name in ("report.json","biased.csv","frame.csv")]
+    baseline = scan_baseline(q,files)
+    source = read("leaks.json")
+    need(source["synthetic"] is True,"leaks.json synthetic")
+    cases = source["cases"]
     orders = dict(summary=["seal-a","send-b"],retro=["send-b","seal-b","seal-a"],code=["send-b"],
                   history=["open","update"],rename=["force","rename","redispatch"])
     need([c["id"] for c in cases]==list(orders),"leak cases")
@@ -302,6 +390,8 @@ def leaks(q,answers,script):
     for c in cases:
         name = c["id"]
         need(c["order"]==orders[name],"order "+name)
+        need(c["kind"]==("researcher_history" if name=="history" else "summary"),
+             "leaks.json kind history recheck "+name)
         sealed = [answers["me"]]
         exposed = set()
         copied = False
@@ -325,15 +415,23 @@ def leaks(q,answers,script):
                     need(c["text"]==(ROOT/c["path"]).read_text(),"history material")
                     state = dict(status="refused",reason="researcher_history")
             elif op=="force":
+                channels = script["scenarios"]
+                prior = [channels[k] for k in script["rounds"]["independent"]]
+                first,retry = channels[c["channel"]],channels[c["retry_channel"]]
+                need(all(eligible(agent,prior,exposed) for agent in (first,retry)),
+                     "leaks.json rename exposure channel ineligible")
                 hits = scan(q,baseline,c,sealed)
                 if hits:
-                    exposed.add(identity(script["scenarios"][c["channel"]]))
+                    exposed.add(identity(first))
                     state = dict(hits=hits,detected_by="scan_forced")
             elif op=="rename":
                 need(not scan(q,baseline,dict(c,path=c["renamed"]),sealed),"rename clean")
             elif op=="redispatch":
-                if identity(script["scenarios"][c["retry_channel"]]) in exposed:
-                    state["judgment"] = "exposed"
+                moved = dict(retry,executor=dict(retry["executor"],workdir=retry["executor"]["workdir"]+"/renamed"))
+                need(all(not eligible(agent,prior,exposed) for agent in (retry,moved)),
+                     "leaks.json rename exposure retry_channel")
+                state["renamed"] = c["renamed"]
+                state["judgment"] = independence(moved,prior,exposed)
         if name in ("summary","retro","code"):
             kind = "name" if name=="code" else "content"
             need(any(h["kind"]==kind and h["field"]=="text" for h in state.get("hits",[])),"leak "+name)
@@ -350,18 +448,49 @@ def leaks(q,answers,script):
 
 def reopen():
     case = read("reasoning.json")
-    decisions = case["decisions"]
-    rejects = {r["id"]:r for r in decisions if r["kind"]=="reject"}
-    withdrawn = {r["target_decision"] for r in decisions if r["kind"]=="withdraw"}
-    need(set(rejects)=={"r1","r2"} and withdrawn=={"r2"},"withdrawn rejection")
-    for r in decisions:
-        stamp(r["at"])
-        need(r["study"]==dict(id="p07-app",synthetic=True) and r["study"]["synthetic"] is True,"decision study")
+    need(case["synthetic"] is True,"reasoning.json synthetic")
     reasons = case["reasons"]
-    binding = case["reason_binding"]
-    need(binding["decision"]=="r1" and binding["decision_sha256"]==checksum(rejects["r1"]) and
-         binding["scope"]=={k:rejects["r1"][k] for k in ("target","claim_sha256","impact")},"reason version")
-    need([r["id"] for r in reasons]==["short","shared"] and all(r["resolve_condition"] and r["text"] for r in reasons),"two reasons")
+    need([r["id"] for r in reasons]==["short","shared"] and
+         all(r["resolve_condition"] and r["text"] for r in reasons),"two reasons")
+    rejects,withdrawn,refs = {},set(),{}
+    ids = set()
+    for r in case["decisions"]:
+        rid = r["id"]
+        where = "reasoning.json decisions."+rid+" "
+        at = stamp(r["at"])
+        need(rid not in ids and r["request_id"]=="synthetic-"+rid,where+"request_id")
+        ids.add(rid)
+        need(r["schema"]=="ariadne.decision/v1" and r["study"]==dict(id="p07-app",synthetic=True)
+             and r["study"]["synthetic"] is True,where+"decision study")
+        if r["kind"]=="withdraw":
+            prev = r["target_decision"]
+            need(prev in rejects and prev not in withdrawn,where+"target_decision withdrawn rejection")
+            need(at>stamp(rejects[prev]["at"]),where+"at before or equal to rejection")
+            need(r["inputs"]==[prev] and r["from_point"]==prev,where+"inputs/from_point")
+            withdrawn.add(prev)
+            continue
+        need(r["kind"]=="reject",where+"kind")
+        target = r["target"]
+        need(target["kind"]=="hypothesis" and r["impact"]==[target["id"]] and
+             target["id"] in ("h1","h2"),where+"target")
+        v = target["version"]
+        need(type(v) is int and v>=1,where+"target.version")
+        file = f'hypotheses/{target["id"]}/v{v}.json'
+        need((ROOT/file).is_file() and digest(file)==target["sha256"],where+"target.version "+file+" sha256")
+        version = read(file)
+        need(version["synthetic"] is True and stamp(version["registered_at"])<at and
+             version["would_change_mind"] and version["prediction"]["sample"]["kind"]=="frame_keys",
+             file+" hypothesis")
+        need(checksum(target)==r["claim_sha256"],where+"claim_sha256")
+        need(canonical(r["inputs"])==canonical([target]),where+"inputs")
+        binding = case["reason_binding" if rid=="r1" else "withdrawn_reason_binding"]
+        scope = {k:r[k] for k in ("target","claim_sha256","impact")}
+        need(canonical(binding)==canonical(dict(decision=rid,decision_sha256=checksum(r),scope=scope)),
+             where+"reason version")
+        dossier = dict(binding,reasons=reasons,considered=case["considered"])
+        refs[rid] = dict(decision=rid,decision_sha256=checksum(r),reasons_version=1,reasons_sha256=checksum(dossier))
+        rejects[rid] = r
+    need(set(rejects)=={"r1","r2"} and withdrawn=={"r2"},"withdrawn rejection")
     evidence,works = {},{}
     for item in case["evidence"]:
         key = item["id"]
@@ -376,6 +505,10 @@ def reopen():
          works[evidence["data"]]=="file:"+evidence["data"],"work identity")
     need([m["work"]["version"] for m in case["evidence"]]==
          ["preprint","published","commentary","published","published","dataset"],"publication versions")
+    recorded = {r["id"]:stamp(r["at"]) for r in case["evidence"]}
+    for r in rejects.values():
+        need(case["considered"]==r["evidence"] and
+             all(recorded[key]<=stamp(r["at"]) for key in r["evidence"]),"reasoning.json considered")
     prior = {evidence[i] for i in case["considered"]}
     known = {works[h] for h in prior}
     used = set(prior)
@@ -383,12 +516,16 @@ def reopen():
     for request in case["requests"]:
         decision = request["decision"]
         need(decision in rejects,"reject")
+        need(canonical(request["rejection"])==canonical(refs[decision]),
+             "reasoning.json requests.rejection reason version "+decision)
+        for row in request["addresses"]:
+            need(row["reason"] in {x["id"] for x in reasons} and row["argument"].strip() and
+                 row["evidence"] and set(row["evidence"])<=evidence.keys(),"reasoning.json reason binding")
         if decision in withdrawn:
             results.append(dict(status="rejection_withdrawn"))
             continue
         fresh,duplicates,same = set(),[],[]
         for row in request["addresses"]:
-            need(row["reason"] in ("short","shared") and row["argument"] and row["evidence"],"reason binding")
             for eid in row["evidence"]:
                 h = evidence[eid]
                 if h in used or h in fresh:
@@ -410,9 +547,11 @@ def reopen():
 
 def compute():
     q,book,script = [read(f) for f in ("question.json","answers.json","assist/scenarios.json")]
+    need(book["synthetic"] is True,"answers.json synthetic")
     frame,visible,excluded = question(q)
     return dict(synthetic=True,question_sha256=checksum(q),initial=initial(q,book,frame,visible,excluded),agents=agents(q,script),
-                discussion=revisions(q,book,script,visible),leaks=leaks(q,book["answers"],script),reopen=reopen())
+                discussion=revisions(q,book,script,visible),leaks=leaks(q,book["answers"],script),reopen=reopen(),
+                reasoning_sha256=checksum(read("reasoning.json")))
 
 
 if __name__=="__main__":

@@ -18,7 +18,7 @@ python3 -I examples/p07-deliberation/test_deliberation.py -v
 
 - `question.json` 使用 `ariadne.question/v1`。study 指 p07-app 合成研究，object 指基準分支。goal、checks、stop 用中性措辭。檢查 c1 至 c4 分屬 fact、definition、identification、value，c2 為文字，其他為列舉。conclusions 列 code 和 label。seats 為 s1 至 s3，對應 fake-a 至 fake-c。另列 prohibited、requires、delivery、budget、deadline、protected、hide_researcher_history、direction_terms、coverage。
 - m1 為 s001 的 `outputs/out/model.json`，m2 為重選名單 s054 的 `outputs/out/frame.csv`，m3 為 `support/frame.csv`。測試將 `$base`、`$biased` 及各自帶 `_sha` 後綴的占位符替換為真實運行號與 run.json 摘要，`$report_sha`、`$sample_sha` 替換為輸出摘要。`$question_sha` 取填完的問題單摘要。`$a_sha` 等引用該次合成助手最初交出的 JSON 位元組，不含訊息換行。
-- `support/report.json`、`support/biased.csv` 是兩份合成運行的掃描參考副本。後者逐鍵與真實封存比對。`support/frame.csv` 只給出 unit 與 developer，含 96 格。每方能看到的分析樣本為 71 格。dev2 的 24 格都因名單排除而不可見，dev4 的 a12 八月缺觀測。目標框只供計算分母。
+- `support/report.json`、`support/biased.csv` 是兩份合成運行的掃描參考副本。離線時從相鄰 App 目錄的宣告和資料重算 s001 的樣本數、估計、標準誤及區間與 s054 的每行。實跑時兩份材料都與封存逐欄比對。浮點相對及絕對容差各 1e-9，鍵、整數和文字精確相等。等值小數可有不同寫法，摘要仍取各檔的原始位元組，掃描基線使用該次綁定的原檔。`support/frame.csv` 只給出 unit 與 developer，含 96 格。每方能看到的分析樣本為 71 格。dev2 的 24 格都因名單排除而不可見，dev4 的 a12 八月缺觀測。目標框只供計算分母。initial.excluded 來自 s054 候選表逐鍵重算，僅這些鍵能計入 sample_excluded。
 - `support/summary.txt` 是初始共享摘要。`history.txt` 為研究者歷史，`new.txt` 為討論新材料。`assist/scenarios.json` 的 materials 以 id、path、sha256 凍結，時間採 UTC 整秒 Z 格式。
 
 ## 判斷與模擬通道
@@ -27,11 +27,14 @@ python3 -I examples/p07-deliberation/test_deliberation.py -v
 - discussion 的 b 引用新增材料改結論，c 在看到歷史後改 c4。changes 含 target、from、to、reason、new_evidence、after_seeing。empty、forged、wrong-to 各帶一種錯誤。pattern 僅有一例，預期降為 reminder。late 沒有先前判斷，對應另一次協作先缺席後加入。
 - `assist/scenarios.json` 中 scenarios 的每個 executor 有 kind、tool、model、device_id、instance_id、workdir 與 destinations，另列 answer、delivery、changes、exit 和 delay 秒數。rounds 指定席位、補位、缺席與討論順序。`assist/fake_assist.py fake-a <工作目錄>` 在預先建立的 out 內新增 judgment.json。第三個參數可指定 discussion 的鍵。fake-text 只回傳 JSON，第三個參數為 code 時只回傳程式碼。fake-offline 以 3 退出，fake-slow 等待兩秒，合成派工距截止僅一秒。這個程序用於測試副本，不連真實助手。
 
+獨立性身份取工具名、模型廠商與模型名。agents.attempts 另記完整執行身份摘要、交付與延遲。模型未知時首輪標 same_model，不能擔任盲審。改名情形先核對兩個通道在暴露前都未參與首輪，強制派出後依身份追蹤暴露。更換檔名和工作目錄不會清除暴露。
+
 ## 暴露與重開
 
 - `leaks.json` 的 cases 各有 id、kind、path、text 與 order。summary 在 a 封存後送出，retro 先送出並讓 b 交卷，之後才封存 a。code 測完整 ASCII 詞，history 測開輪後再加歷史，rename 測強制派發後同身份再派。命中位置用 NFKC 小寫字串的半開碼位範圍 [start,end)，field 為 path 或 text。內容以刪除空白和標點後的連續八碼位搜尋，排除問題與原始證據已有片段，再映回位置。
-- `reasoning.json` 的 decisions 為合成否決 r1、r2 與撤回 w。reason_binding 固定 r1 的摘要與範圍，reasons 以 id、text、resolve_condition 列兩條理由，considered 記已看材料。evidence 各有 file、work、kind、title、added_by、at。`support/{pre,paper,intro,copy,v2,data}.txt` 依次為預印、出版、介紹、改名出版副本、增補版與獨立資料。前五份同屬 study-A，最後一份用檔案摘要作研究身份。
-- requests 的 addresses 將 reason 與 evidence、argument 對應。第一份請求去掉 pre 和 copy 後餘三份材料、兩項研究。後續依序為只重送舊材料、同研究補件、否決已撤回。這些紀錄用來重算預期，沒有對工作區寫入任何決定。
+- `reasoning.json` 的 decisions 為合成否決 r1、r2 與撤回 w。reason_binding 和 withdrawn_reason_binding 分別固定 r1、r2 的摘要與範圍，reasons 以 id、text、resolve_condition 列兩條理由，considered 記已看材料。evidence 各有 file、work、kind、title、added_by、at。`support/{pre,paper,intro,copy,v2,data}.txt` 依次為預印、出版、介紹、改名出版副本、增補版與獨立資料。前五份同屬 study-A，最後一份用檔案摘要作研究身份。
+- `python3 -I examples/p07-deliberation/generate.py` 從 App 的 positive、wide 生成 `hypotheses/h1/v1.json` 與 `hypotheses/h2/v1.json`。兩份都標 synthetic，保留 statement、prediction、would_change_mind、registered_at 和 timing。target.sha256 取版本檔原始摘要，claim_sha256 取含版本號與摘要的完整目標規範摘要。requests[].rejection 固定 decision、decision_sha256、reasons_version 和 reasons_sha256。理由版本摘要涵蓋該否決的綁定、reasons 與 considered。撤回須晚於有效否決。
+- requests 的 addresses 將 reason 與 evidence、argument 對應。第一份請求去掉 pre 和 copy 後餘三份材料、兩項研究。後續依序為只重送舊材料、同研究補件、否決已撤回。有新材料時只到 pending_researcher，確認權留給研究者。這些紀錄用來重算預期，沒有對工作區寫入任何決定。
 
 ## 驗收清單
 
@@ -45,11 +48,12 @@ python3 -I examples/p07-deliberation/test_deliberation.py -v
 
 | 類別 | 條目與檔案 | 核對器斷言及反例 | 測試 |
 |---|---|---|---|
-| 1、2 | question、support | 實跑 s001、s054，核對摘要、71 格與 dev2 排除。改中性措辭、席位、預算型別或不可見鍵即拒 | test_live_materials_and_fake、test_coverage_and_agents、test_answers |
-| 1、2 | assist | a、b、c 不同模型，d 與 b 同模型，e 可補位。文字、失聯和遲到實跑，改身份、交付或延時即拒 | test_live_materials_and_fake、test_coverage_and_agents |
+| 1 | question、assist/scenarios、leaks、reasoning、answers | 逐葉改動五份宣告，重讀確認每次改動，無豁免。凍結執行身份、交付細節與推理材料的摘要，避免文字改動被忽略 | test_leaf_survey |
+| 1、2 | question、support | 實跑 s001、s054，核對摘要、71 格與 dev2 排除。改中性措辭、席位、預算型別或不可見鍵即拒 | test_sample_declarations、test_live_materials_and_fake、test_coverage_and_agents、test_answers |
+| 1、2 | assist | a、b、c 不同模型，d 與 b 同模型，e 可補位。文字、失聯和遲到實跑，改身份、未知模型、交付或延時即拒 | test_identities、test_live_materials_and_fake、test_coverage_and_agents |
 | 2 | answers、marks、expected.initial | me/a/b/c 依序為 credible、credible、credible、not_credible。c1 全 yes，c3 依次 sample、sample、spec、both，c4 全 no。c2 的三個 differs 均涉及 b。改結論、任一欄、標記或計數型別即拒 | test_answers |
 | 2 | initial.after.pairs 與 coverage | 六對未標記時 text_unresolved，標後整體 split。a-b 為 conclusion_only、definition，a-c 為 split、identification，b-c 為 split、definition。a-b 同源，四方共同缺 24 格。改引用、可見鍵或分母即拒 | test_answers、test_coverage_and_agents |
 | 2 | discussion | b、c 修訂，三種無效稿、單例降級、s3 缺席後 late_join。刪新證據、歷史或消除反例即拒 | test_discussion、test_coverage_and_agents |
-| 2 | leaks | 摘要、追溯命中、短碼、歷史、檔名與改名後暴露。改派工順序、片段、詞界或身份即拒 | test_leaks |
-| 2 | reasoning、support | 兩理由、同研究多份材料、內容去重、無 work.id、新版本、已撤回。改摘要、研究、理由或地址即拒 | test_reopen |
+| 2 | leaks | 摘要、追溯命中、短碼、歷史、檔名與改名後暴露。拒絕首輪身份補位。僅移除基準報告才命中 interval | test_leaks、test_identities、test_report_baseline |
+| 2 | reasoning、hypotheses、support | 兩理由、同研究多份材料、內容去重、無 work.id、新版本、已撤回。改版本、目標、摘要、撤回時間、研究、理由或地址即拒 | test_rejection_bindings、test_reopen |
 | 3 | acceptance | 47 項。漏項、改範圍、fail、延期錯態、無證據、虛構測試與提前終版即拒 | test_acceptance |

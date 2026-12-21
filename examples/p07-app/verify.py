@@ -1,6 +1,8 @@
 """Real CLI checks, synthetic data and isolated workspaces only."""
 from contextlib import contextmanager
+from datetime import datetime
 import hashlib
+import re
 import http.client
 import json
 import os
@@ -13,7 +15,7 @@ import subprocess
 import time
 from urllib.parse import urlsplit
 
-from check import ROOT, Data, artifacts, equal, flags_of, read, require, rows
+from check import ROOT, RETRY, Data, artifacts, equal, flags_of, read, require, rows
 
 CLI = Path(os.environ["TMPDIR"])/"ariadne"
 AUTHOR = "synthetic-p07"
@@ -157,6 +159,16 @@ def derive(run,work):
     return child
 
 
+def utc_stamp(text):
+    match = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z",text)
+    require(match,"run timestamp "+text)
+    return datetime.strptime(match[1],"%Y-%m-%dT%H:%M:%S"),int((match[2] or "").ljust(9,"0"))
+
+
+def snapshot(run):
+    return {str(p.relative_to(run)):digest(p) for p in run.rglob("*") if p.is_file()}
+
+
 def exercise(tmp):
     work,runs = tmp/"workspace",tmp/"runs"
     grid = work/"specs/p07-app@synthetic/grid/v1.json"
@@ -170,9 +182,11 @@ def exercise(tmp):
         failure = "estimate" if path.startswith("broken/") else "publish" if "/crash/" in path else None
         run = baseline(source,runs,failure)
         manifest = read(run/"manifest.json")
+        log = read(run/"run.json")
+        require(log["run_id"]==run.name,"run id "+path)
         sid = versions.get(digest(run/"manifest.json"))
         if sid:
-            history.setdefault(sid,[]).append(read(run/"run.json")["status"])
+            history.setdefault(sid,[]).append((path,log["status"]))
         if failure=="estimate":
             continue
         flags,term = flags_of(manifest),manifest["target"]["term"]
@@ -183,7 +197,13 @@ def exercise(tmp):
             if failure=="publish":
                 equal(read(run/"run.json")["steps"][1]["stages"][0]["exit_code"],7,"helper exit")
             require(digest(out/"table.csv")==digest(out/"frame.csv"),"late failure table")
-            replay.append((run.name,digest(out/"frame.csv")))
+            require(path==RETRY[len(replay)],"attempts.json retry "+path)
+            start,end = utc_stamp(log["started_at"]),utc_stamp(log["ended_at"])
+            require(start<=end and (not replay or replay[-1]["end"]<start),"retry time "+path)
+            replay.append(dict(path=path,run=run.name,manifest=digest(source),archive=digest(run/"run.json"),
+                               status=log["status"],frame=digest(out/"frame.csv"),end=end))
+            if failure:
+                failed_archive = snapshot(run)
         else:
             key = (study.root.name,term,tuple((k,v) for k,v in flags.items() if k!="engine"))
             estimates.setdefault(key,{})[flags["engine"]] = point
@@ -196,9 +216,17 @@ def exercise(tmp):
             with serve(runs,work) as request:
                 request("runs/"+run.name+"/coefficient")
     expected = read(ROOT/"expected.json")["specs"]["by_term"]
-    equal(history,{s:[r["status"] for r in item["attempts"]] for group in expected.values()
+    equal(history,{s:[(r["manifest"],r["status"]) for r in item["attempts"]] for group in expected.values()
                    for s,item in group.items() if item["attempts"]},"archive history")
-    require(len(replay)==len(set(r[0] for r in replay))==3 and len(set(r[1] for r in replay))==1,"retry identity")
+    require([r["path"] for r in replay]==RETRY and len({r["run"] for r in replay})==3 and
+            len({r["frame"] for r in replay})==1,"retry identity")
+    for r,status in zip(replay,("succeeded","failed","succeeded")):
+        run = runs/r["run"]
+        require(digest(run/"run.json")==r["archive"] and digest(run/"manifest.json")==r["manifest"]
+                and status==r["status"] and digest(run/"outputs/out/frame.csv")==r["frame"],"retry "+r["path"])
+        print("retry",r["path"],r["run"],status,r["manifest"],r["archive"],r["frame"])
+    require(snapshot(runs/replay[1]["run"])==failed_archive,"crash archive changed")
+    print("PASS publish exit 7, failed archive unchanged")
     largest = max(abs(pair["r"]-pair["python"]) for pair in estimates.values())
     require(len(estimates)==22 and largest<=1e-9,"engine pairs")
     print(f"PASS 50 baselines (46 reproduced, 4 expected failures), P02, P03 synthetic dedupe; 22 engine pairs max {largest}")

@@ -67,31 +67,70 @@ def indexed(data, key):
     return result
 
 
+def month_index(value):
+    month = datetime.strptime(value,"%Y-%m")
+    require(month.strftime("%Y-%m")==value,"month "+value)
+    return month.year*12 + month.month-1
+
+
+def month_name(index):
+    year,month = divmod(index,12)
+    return f"{year:04}-{month+1:02}"
+
+
 class Data:
     def __init__(self, root):
         self.root = root
         self.model = read(root/"model.json")
         data = root/"data"
-        self.products = indexed(rows(data/"products.csv"),"app")
+        products = self.model["products"]
+        self.products = indexed(rows(root/products["table"]),products["key"])
         require(sorted(self.products)==APPS,"12 apps")
         require([self.products[a]["developer"] for a in APPS]==[f"dev{i//3+1}" for i in range(12)],"developers")
-        self.panel = indexed(rows(data/"panel.csv"),"unit")
-        months = 9 if root.name=="batch2" else 8
-        keys = {f"{a}-2025-{m:02}" for a in APPS for m in range(1,months+1)}
-        require(keys-self.panel.keys()=={"a12-2025-08"} and self.panel.keys()<=keys,"missing unit")
-        require(all(k==r["app"]+"-"+r["month"] for k,r in self.panel.items()),"unit mapping")
+        lists = products["lists"]
+        rank = lists["reselect"]
+        top = rank["top"]
+        require(type(top) is int and 0<top<=len(self.products),"model.json products.lists.reselect.top")
+        require(all(rank["rank_by"] in r for r in self.products.values()),"model.json products.lists.reselect.rank_by")
+        ranked = sorted(self.products,key=lambda a:(-int(self.products[a][rank["rank_by"]]),a))
+        self.lists = dict(original={a for a,r in self.products.items() if r[lists["original"]["column"]]=="1"},
+                          reselect=set(ranked[:top]))
         audit = read(root/"audit.json")
-        require(audit["time"]["range"]==["2025-01",f"2025-{months:02}"],"audit months")
+        candidate = audit["candidates"]
+        self.entity,self.time = candidate["entity"],candidate["time"]
+        self.panel = indexed(rows(root/candidate["table"]),candidate["key"])
+        first,last = map(month_index,audit["time"]["range"])
+        self.months = range(first,last+1)
+        require(first==month_index("2025-01") and len(self.months)==(9 if root.name=="batch2" else 8),"audit months")
+        self.target = {a+"-"+month_name(m):r["developer"] for a,r in self.products.items() for m in self.months}
+        self.missing = sorted(self.target.keys()-self.panel.keys())
+        require(self.missing==["a12-2025-08"] and self.panel.keys()<=self.target.keys(),
+                "audit.json candidates "+candidate["table"]+" missing unit")
+        require(all(k==r[self.entity]+"-"+r[self.time] for k,r in self.panel.items()),"unit mapping")
+        sources = indexed(audit["sources"],"id")
+        require(sources["panel"]["table"]==candidate["table"],"audit.json candidates.table")
         self.activity = {}
-        for m in range(1,months+1):
-            month = f"2025-{m:02}"
-            file = audit["sources"][1]["from"]["files"][month]
+        for m in self.months:
+            month = month_name(m)
+            file = sources["activity"]["from"]["files"][month]
             exported = indexed(rows(root/file),"app")
             require(sorted(exported)==APPS and all(r["month"]==month for r in exported.values()),"exports")
             self.activity.update({a+"-"+month:r["active"] for a,r in exported.items()})
-        activity = rows(data/"activity.csv")
-        require(len(activity)==len(self.activity) and
-                {r["app"]+"-"+r["month"]:r["active"] for r in activity}==self.activity,"activity")
+        tables = {}
+        for name in ("activity","history"):
+            src = sources[name]
+            entity,period = src["key"]
+            records = rows(root/src["table"])
+            tables[name] = {r[entity]+"-"+r[period]:r for r in records}
+            require(len(records)==len(tables[name]),"audit.json duplicate "+name)
+        require({k:r["active"] for k,r in tables["activity"].items()}==self.activity,"activity")
+        self.lags = {}
+        for name,var in self.model["variables"].items():
+            if "lag" in var:
+                lag = var["lag"]
+                equal(lag["step"],1,"model.json variables."+name+".lag.step")
+                values = {k:r[lag["value"]] for k,r in tables[lag["source"]].items()}
+                self.lags[name] = lag["step"],values
         self.labels = defaultdict(dict)
         self.all = defaultdict(list)
         self.notices = indexed(rows(data/"bulletins.csv"),"notice_id")
@@ -104,26 +143,33 @@ class Data:
         self.x = {k:sum(r.values())/len(r) for k,r in self.labels.items()}
         self.alt = {k:sum(v)/len(v) for k,v in self.all.items()}
         require(0<sum(self.alt[k]!=self.x[k] for k in self.x)<len(self.x),"dedupe sensitivity")
-        history = rows(data/"history.csv")
-        require(len(history)==len(self.x) and {r["app"]+"-"+r["month"]:float(r["x"]) for r in history}==self.x,"lag_x")
+        require({k:float(r["x"]) for k,r in tables["history"].items()}==self.x,"lag_x")
         require(self.model["variables"]["x"]=={"unit":"x","scale":.01},"unit scale")
 
     def frame(self, flags, swap=None):
+        return self.rebuild(flags,swap)[0]
+
+    def rebuild(self,flags,swap=None):
         names = set(self.model["flags"]["--spec"][flags["spec"]]["terms"])
         needed = names.union(self.model["samples"][flags["sample"]]["require"])
-        apps = {a for a,p in self.products.items() if p["in_original"]=="1"}
-        if flags["products"]=="reselect":
-            apps = set(sorted(APPS,key=lambda a:(-int(self.products[a]["score"]),a))[:9])
-            if self.root.name!="batch2":
-                require(set(APPS)-apps==set(APPS[3:6]),"biased dev2")
-        frame = {}
+        apps = self.lists[flags["products"]]
+        frame,excluded = {},{}
         for k,r in self.panel.items():
-            a,m = r["app"],r["month"]
+            a,m = r[self.entity],r[self.time]
             if a not in apps:
+                excluded[k] = dict(reason="not_listed",missing=[])
                 continue
-            previous = a+"-2025-%02d"%(int(m[-2:])-1)
-            lags = dict(lag_x=self.x.get(previous),lag_active=self.activity.get(previous))
-            if any(lags[v] is None for v in needed.intersection(lags)):
+            lags,missing = {},{}
+            for field in sorted(needed.intersection(self.lags)):
+                step,values = self.lags[field]
+                prev = month_index(m)-step
+                key = a+"-"+month_name(prev)
+                if not values.get(key):
+                    missing[field] = "first_month" if prev<self.months.start else "gap" if key not in values else "missing_input"
+                else:
+                    lags[field] = float(values[key])
+            if missing:
+                excluded[k] = dict(reason=next(iter(missing.values())),missing=sorted(missing))
                 continue
             x = self.alt[k] if swap in ("all",a) else self.x[k]
             indicator = int(self.products[a]["developer"]=="dev3")
@@ -131,7 +177,17 @@ class Data:
             row = dict(unit=k,app=a,month=m,y=float(r["y"]),x=x,dev3=indicator,x_dev3=x*indicator)
             row.update({v:float(lags[v]) for v in names.intersection(lags)})
             frame[k] = row
-        return frame
+        return frame,excluded
+
+
+def biased_sample(data):
+    flags = flags_of(read(data.root/"s054.manifest.json"))
+    frame,excluded = data.rebuild(flags)
+    dev2 = {k for k in data.panel if data.target[k]=="dev2"}
+    require(len(dev2)==24 and excluded.keys()==dev2 and len(frame)==71 and
+            all(v==dict(reason="not_listed",missing=[]) for v in excluded.values()),
+            "model.json reselect.rank_by/reselect.top biased dev2 exclusions")
+    return frame,excluded
 
 
 BASE = dict(spec="old",products="original",sample="original",vcov="iid",engine="r")
@@ -188,12 +244,19 @@ def flip(a,b):
     return signature(a)!=signature(b)
 
 
-def groups(data):
+def group_definition(data):
     spec = data.model["groupchecks"]["main"]
     require(spec["loo"]==APPS[:-1],"a12 not_requested")
     require(spec["clean"]==dict(lever="dedupe",value="all"),"dedupe")
     equal(spec["joint_limit"],4,"joint_limit")
     require([g["id"] for g in spec["joint"]]==["dev1","dev2","dev3","dev4","review"],"joint definitions")
+    review = spec["joint"][-1]["basis"]["researcher"]
+    require(review["reason"].strip() and review["products"]==["a01","a03"],"review basis")
+    return spec
+
+
+def groups(data):
+    spec = group_definition(data)
     frame = data.frame(BASE)
     apps = sorted({r["app"] for r in frame.values()})
     base,errors,residual = fit(frame)
@@ -220,7 +283,6 @@ def groups(data):
     for i,g in enumerate(spec["joint"]):
         basis = g["basis"]
         if i==4:
-            require(basis["researcher"]["reason"].strip() and basis["researcher"]["products"]==["a01","a03"],"review basis")
             skipped.append(dict(id=g["id"],products=basis["researcher"]["products"],reason="joint_limit"))
             continue
         require(basis==dict(field="developer",value=g["id"]),"joint basis")
@@ -252,10 +314,24 @@ def track(first, second, a, b):
     rule = read(ROOT/"group.json")
     require(rule["fixed"]==["a01","a07","a08","a09"],"fixed")
     equal(rule["dynamic"]["rule_version"],1,"rule_version")
-    def select(data, metrics):
+    actions = defaultdict(set)
+    for exception in rule["exceptions"]:
+        product,action = exception["product"],exception["action"]
+        require(product in first.products and action in ("exclude","include"),"group.json product/action")
+        require(isinstance(exception.get("reason"),str) and exception["reason"].strip(),"group.json exceptions.reason")
+        require(action not in actions[product],"group.json duplicate exception "+product)
+        actions[product].add(action)
+    def select(data, metrics, apply=False):
         result,missing,failed = set(),{},{}
         for app,cell in metrics["report"]["leave_one_out"].items():
+            if apply and actions.get(app):
+                if "exclude" in actions[app]:
+                    failed[app] = dict(reason="exception")
+                else:
+                    result.add(app)
+                continue
             for test in rule["dynamic"]["all"]:
+                require(type(test["value"]) is int,"group.json dynamic value")
                 field = test["field"]
                 if field=="leave_one_out.diff":
                     if "diff" not in cell:
@@ -267,60 +343,83 @@ def track(first, second, a, b):
                     value = int(data.products[app]["score"])
                 if not {">=":operator.ge,"<":operator.lt}[test["op"]](value,test["value"]):
                     failed[app] = dict(reason="condition_failed",field=field,value=value)
-            if app not in failed and app not in missing:
+            if app in failed:
+                missing.pop(app,None)
+            elif app not in missing:
                 result.add(app)
         return result,missing,failed
     original = set(rule["fixed"])
     require(select(first,a)[0]==original,"dynamic origin")
-    current,missing,failed = select(second,b)
+    current,missing,failed = select(second,b,True)
     present = set(b["report"]["leave_one_out"])
     fixed = dict(persistent=sorted(original&present),new=[],exited={k:"absent_from_sample" for k in original-present})
     dynamic = dict(persistent=sorted(original&current),new=sorted(current-original),undetermined=missing,
                    exited={k:failed.get(k,dict(reason="absent_from_sample")) for k in original-current-missing.keys()})
-    require(fixed["persistent"]==["a01","a07","a08"] and dynamic["persistent"]==["a07","a08"],"persistent")
-    require("a12" not in failed and missing=={"a12":"leave_one_out.diff"},"undetermined")
-    require(dynamic["new"]==["a03"],"dynamic new")
-    return dict(fixed=fixed,dynamic=dynamic)
+    return dict(fixed=fixed,dynamic=dynamic,condition=rule["dynamic"])
 
 
 def timing(data):
-    config = read(ROOT/"timing.json")
-    equal(config["window"],dict(pre=2,post=2),"window")
-    equal(config["month_end_days"],3,"month_end_days")
-    events = indexed(rows(data.root/config["events"]["path"]),"notice_id")
-    require(set(events)=={k for k,v in data.notices.items() if v["label"]=="1"},"events")
+    config = read(data.root/"timing.json")
+    spec = config["events"]
+    pre,post = config["window"]["pre"],config["window"]["post"]
+    end = config["month_end_days"]
+    for field,n in [("window.pre",pre),("window.post",post),("month_end_days",end)]:
+        require(type(n) is int and n>=0,"timing.json "+field)
+    source = rows(data.root/spec["path"])
+    require(source,"timing.json events empty")
+    for field in ("id","product","date"):
+        require(spec[field] in source[0],"timing.json events."+field)
+    events = indexed(source,spec["id"])
+    require(set(events)=={k for k,v in data.notices.items() if v["label"]=="1"},"timing.json events.id")
     out = {}
+    def unit(a,m):
+        return a+"-"+month_name(m)
     for assignment in ("current","next"):
         counts,ambiguous = Counter(),set()
         for key,row in events.items():
-            day = date.fromisoformat(row["notice_date"])
-            app,m = row["app"],day.month
-            require(day.isoformat()==row["notice_date"] and data.notices[key]["unit"]==f"{app}-2025-{m:02}","event month")
-            if calendar.monthrange(day.year,m)[1]-day.day<config["month_end_days"]:
+            raw = row[spec["date"]]
+            where = spec["path"]+" "+key+" "+spec["date"]
+            try:
+                day = date.fromisoformat(raw)
+            except (ValueError,TypeError):
+                raise ValueError(where+" format")
+            app,m = row[spec["product"]],month_index(day.isoformat()[:7])
+            require(day.isoformat()==raw and data.notices[key]["unit"]==unit(app,m),where+" event month")
+            if calendar.monthrange(day.year,day.month)[1]-day.day<end:
                 ambiguous.update([(app,m),(app,m+1)])
                 if assignment=="next":
                     m += 1
             counts[app,m] += 1
-        require(ambiguous=={("a01",1),("a01",2)} and max(counts.values())>=2,"month end / duplicate")
-        require(set(APPS)-{a for a,_ in counts}=={"a06","a12"},"never treated")
-        def unit(a,m):
-            return f"{a}-2025-{m:02}"
         cells,support = {},{}
-        for a in APPS:
-            for m in range(1,9):
-                offsets = [m-e for p,e in counts if p==a and abs(m-e)<=2]
+        for a in data.products:
+            for m in data.months:
+                offsets = [m-e for p,e in counts if p==a and -pre<=m-e<=post]
                 flags = dict(treated=0 in offsets,pre=any(d<0 for d in offsets),post=any(d>0 for d in offsets),
                              cross_exposed=len(offsets)>1,ambiguous=(a,m) in ambiguous,missing=unit(a,m) not in data.panel)
                 cells[unit(a,m)] = [k for k,v in flags.items() if v]
         for (a,m),count in sorted(counts.items()):
-            window = range(m-2,m+3)
-            controls = [q for q in APPS if q!=a and all(cells.get(unit(q,k))==[] for k in window)]
+            window = range(m-pre,m+post+1)
+            controls = [q for q in sorted(data.products) if q!=a and all(cells.get(unit(q,k))==[] for k in window)]
             support[unit(a,m)] = dict(count=count,observations=sum(unit(a,k) in data.panel for k in window),
                                       controls=controls,status="supported" if controls else "no_support")
+        out[assignment] = dict(cells=cells,events=support)
+        equal(config["window"],dict(pre=2,post=2),"timing.json window")
+        equal(end,3,"timing.json month_end_days")
+        require(len(cells)==96 and len(support)==18 and max(counts.values())>=2,"events count / duplicate")
+        require(set(data.products)-{a for a,_ in counts}=={"a06","a12"},"never treated")
         require(support["a05-2025-08"]["status"]=="no_support","no_support")
         require("cross_exposed" in cells["a07-2025-02"],"overlap")
-        out[assignment] = dict(cells=cells,events=support)
-    equal(out,read(ROOT/"timing-expected.json"),"timing")
+        require(all("ambiguous" in cells["a01-2025-0"+m] for m in "12"),"data/notices.csv month end")
+    manual = read(ROOT/"timing-expected.json")
+    for mode,projection in out.items():
+        for k,flags in projection["cells"].items():
+            require(("cross_exposed" in flags)==("cross_exposed" in manual[mode]["cells"][k]),
+                    spec["path"]+" "+mode+" overlap "+k)
+        reference = manual[mode]["events"]
+        for event,details in projection["events"].items():
+            require(event in reference,f'{spec["path"]} {mode} {event} controls {details["controls"]} unexpected event month')
+        equal(projection["events"],reference,spec["path"]+" "+mode+" controls")
+    equal(out,manual,spec["path"]+" timing")
     return out
 
 
@@ -330,14 +429,20 @@ def flags_of(manifest):
     return {k[2:]:v for k,v in zip(argv[3::2],argv[4::2])}
 
 
-def grid(data):
+RETRY = ["retry/"+k+"/table.manifest.json" for k in ("old","crash","fixed")]
+
+
+def specifications(data):
     specs = read(ROOT/"specgrid.json")
     require([s["spec_id"] for s in specs]==[f"s{i:03}" for i in range(1,101)],"100 specs")
-    jobs = read(ROOT/"attempts.json")["manifests"]
+    plan = read(ROOT/"attempts.json")
+    require(plan["synthetic"] is True,"attempts.json synthetic")
+    jobs = plan["manifests"]
+    require([p for p in jobs if p.startswith("retry/")]==RETRY,"attempts.json manifests retry order old/crash/fixed")
     require(len(set(jobs))==len(jobs),"duplicate attempts")
-    result,seen,targets,states = defaultdict(dict),set(),defaultdict(set),Counter()
-    broken = indexed(rows(ROOT/"broken/data/panel.csv"),"unit")
-    equal(broken,dict(data.panel,**{"a01-2025-02":dict(data.panel["a01-2025-02"],y="invalid")}),"broken input")
+    seen,targets = set(),defaultdict(set)
+    ordered,unbound = {},[]
+    known = set()
     for spec in specs:
         name,versions = spec["spec_id"],spec["versions"]
         require(len(versions)==(0 if name=="s100" else 2 if name=="s005" else 1),"versions "+name)
@@ -346,31 +451,33 @@ def grid(data):
         previous = None
         attempts = []
         for version in versions:
+            known.add(version["manifest"])
             path = ROOT/version["manifest"]
             digest = sha(path.read_bytes())
             require(digest==version["manifest_sha256"] and digest not in seen, "manifest_sha256 "+name)
             require(version["supersedes"]==previous and version["reason"].strip(),"supersedes "+name)
+            require(version["reason"]==("修正合成月度結果" if previous else "合成初版"),"specgrid.json reason "+name)
             previous = digest
             seen.add(digest)
             m = read(path)
             flags = flags_of(m)
             input_row, = (f for f in m["files"] if f["path"]=="data/panel.csv")
-            require(input_row["sha256"]==sha((path.parent/"data/panel.csv").read_bytes()),"panel binding "+name)
+            if input_row["sha256"]!=sha((path.parent/"data/panel.csv").read_bytes()):
+                unbound.append(name)
             terms = data.model["flags"]["--spec"][flags["spec"]]["terms"]
             require(term==m["target"]["term"] and term in terms,"target "+name)
             targets[tuple(flags.items())].add(term)
             if version["manifest"] in jobs:
                 attempt = dict(manifest=version["manifest"],status="failed" if path.parent.name=="broken" else "succeeded")
-                if attempt["status"]=="succeeded":
-                    frame = data.frame(flags)
-                    attempt.update(fit(frame,terms,term,flags["vcov"])[0],settings=flags)
                 attempts.append(attempt)
-        status = "not_attempted" if not attempts else attempts[-1]["status"]
-        states[status] += 1
-        result[term][name] = dict(status=status,attempts=attempts)
+        attempts.sort(key=lambda r:jobs.index(r["manifest"]))
+        expected_order = [v["manifest"] for v in versions if v["manifest"] in jobs]
+        require([r["manifest"] for r in attempts]==expected_order,"attempts.json supersedes "+name)
+        ordered[name] = term,attempts
     auxiliary = {"main-r.manifest.json","python/main-python.manifest.json","batch2/main-r.manifest.json",
-                 "batch2/python/main-python.manifest.json",*("retry/"+k+"/table.manifest.json" for k in ("old","crash","fixed"))}
+                 "batch2/python/main-python.manifest.json",*RETRY}
     require(auxiliary<=set(jobs),"group/retry manifests")
+    require(len(jobs)==50 and set(jobs)<=known|auxiliary,"attempts.json spec counts / retry")
     for name in auxiliary:
         src = ROOT/name
         manifest = read(src)
@@ -380,8 +487,25 @@ def grid(data):
         else:
             model = read(src.parent/"model.json")
             require(settings(model,flags_of(manifest))==dict(model["base"],groupcheck="main"),"group settings "+name)
-            equal(model,dict(data.model,base=dict(data.model["base"],engine=flags_of(manifest)["engine"])),"group model")
-    require(len(jobs)==50 and sum(len(s["attempts"]) for group in result.values() for s in group.values())==43,
+    return ordered,jobs,targets,unbound
+
+
+def grid(data,plan):
+    ordered,jobs,targets,unbound = plan
+    broken = indexed(rows(ROOT/"broken/data/panel.csv"),"unit")
+    equal(broken,dict(data.panel,**{"a01-2025-02":dict(data.panel["a01-2025-02"],y="invalid")}),"broken input")
+    require(not unbound,"panel binding "+str(unbound))
+    result,states = defaultdict(dict),Counter()
+    for name,(term,attempts) in ordered.items():
+        for attempt in attempts:
+            if attempt["status"]=="succeeded":
+                flags = flags_of(read(ROOT/attempt["manifest"]))
+                terms = data.model["flags"]["--spec"][flags["spec"]]["terms"]
+                attempt.update(fit(data.frame(flags),terms,term,flags["vcov"])[0],settings=flags)
+        status = "not_attempted" if not attempts else attempts[-1]["status"]
+        states[status] += 1
+        result[term][name] = dict(status=status,attempts=attempts)
+    require(sum(len(s["attempts"]) for group in result.values() for s in group.values())==43,
             "spec counts / retry")
     require(set(result)=={"x","lag_x","lag_active"} and any(len(v)>1 for v in targets.values()),"three estimands")
     require(states==dict(succeeded=40,failed=2,not_attempted=58),"spec counts")
@@ -391,7 +515,7 @@ def grid(data):
                           changes=[dict(lever="vcov",old="iid",new="cluster_app")],expected_spec="s100",
                           expected_estimate=derived["expected_estimate"]),"P06-L")
     equal(derived["expected_estimate"],fit(data.frame(BASE),vcov="cluster_app")[0]["estimate"],"P06-L estimate")
-    return dict(by_term=dict(result),counts=dict(states))
+    return dict(by_term=dict(result),counts=dict(states),order=jobs)
 
 
 def hypotheses(specs):
@@ -511,18 +635,39 @@ def artifacts(run,data,flags,term,swap=None):
     return real["inference"]["estimate"]
 
 
+def bindings(root,manifest,names):
+    files = indexed(read(root/manifest)["files"],"path")
+    for name in names:
+        require(files[name]["sha256"]==sha((root/name).read_bytes()),
+                f"{root.name}/{name} support sha256 in {manifest}")
+
+
 def compute():
     base,second = Data(ROOT),Data(ROOT/"batch2")
+    _,excluded = biased_sample(base)
+    group_definition(base)
+    support = ("model.json","audit.json","levers.json","timing.json")
+    for folder,file in [("broken","s005.manifest.json"),("python","main-python.manifest.json"),
+                        ("batch2/python","main-python.manifest.json"),("batch2","main-r.manifest.json"),
+                        *((str(Path(path).parent),"table.manifest.json") for path in RETRY)]:
+        model = base.model
+        if folder.endswith("python"):
+            model = dict(model,base=dict(model["base"],engine="python"))
+        equal(read(ROOT/folder/"model.json"),model,folder+"/model.json group settings")
+        bindings(ROOT/folder,file,support)
     lever, = read(ROOT/"levers.json")["levers"]
     require(lever["kind"]=="enum" and lever["id"]=="dedupe" and
             {k:v["argv"] for k,v in lever["values"].items()}=={"text":"text","all":"all"},"dedupe lever")
     equal(lever["position"],2,"dedupe position")
+    schedule = timing(base)
+    bindings(ROOT,"s001.manifest.json",support)
+    plan = specifications(base)
     groups_base = groups(base)
-    equal(second.model,base.model,"batch metric")
     require(all(second.panel[k]==r and second.x[k]==base.x[k] for k,r in base.panel.items()),"batch history")
     a,b = groups_base,groups(second)
-    specs = grid(base)
-    return dict(synthetic=True,main=a,batch2=b,track=track(base,second,a,b),timing=timing(base),
+    specs = grid(base,plan)
+    return dict(synthetic=True,main=a,batch2=b,track=track(base,second,a,b),timing=schedule,
+                s054=dict(excluded=excluded,missing_records=base.missing),
                 specs=specs,hypotheses=hypotheses(specs))
 
 
@@ -543,7 +688,10 @@ if __name__=="__main__":
         path = ROOT/"expected.json"
         if sys.argv[1:]==["--write"]:
             path.write_text(json.dumps(actual,ensure_ascii=False,indent=2,sort_keys=True,allow_nan=False)+"\n")
-        equal(read(path),actual,"expected")
+        frozen = read(path)
+        for field in ("undetermined","new","persistent","exited"):
+            equal(frozen["track"]["dynamic"][field],actual["track"]["dynamic"][field],"group.json dynamic "+field)
+        equal(frozen,actual,"expected")
         print("PASS synthetic App: 95 units, 12 single deletions checked, a06 zero, a12 not_requested, dev3 joint_only")
         print("PASS batch2, timing 192 cells, specs",actual["specs"]["counts"],"P06-L not_attempted")
     except (OSError,ValueError,KeyError,TypeError,IndexError) as e:

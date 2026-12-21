@@ -264,6 +264,104 @@
         "unknown": 0
       }
     },
+    "excluded": {
+      "a04-2025-01": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a04-2025-02": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a04-2025-03": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a04-2025-04": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a04-2025-05": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a04-2025-06": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a04-2025-07": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a04-2025-08": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a05-2025-01": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a05-2025-02": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a05-2025-03": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a05-2025-04": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a05-2025-05": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a05-2025-06": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a05-2025-07": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a05-2025-08": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a06-2025-01": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a06-2025-02": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a06-2025-03": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a06-2025-04": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a06-2025-05": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a06-2025-06": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a06-2025-07": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a06-2025-08": {
+        "reason": "not_listed",
+        "missing": []
+      }
+    },
     "answer_sha256": {
       "me": "112045fd7502a0b572ca340d22c9bf35bef973d5c1ccab1a20dbd48499eed36f",
       "a": "04fb0f1e568ea17f7b3e10c4a1f472159202374d047a4fc00ce7f4615079d355",
@@ -311,6 +409,103 @@
       "fake-b",
       "fake-d"
     ],
+    "attempts": {
+      "fake-a": {
+        "executor_sha256": "8680d53520a2dee67a2cb6c74095e71fb978878a7a54aa68bb9fd5c04aab48e8",
+        "exit": 0,
+        "delay": 0,
+        "delivery": "file",
+        "changes": [
+          {
+            "path": "out/judgment.json",
+            "op": "add"
+          }
+        ],
+        "answer": "a"
+      },
+      "fake-b": {
+        "executor_sha256": "28e967a780ba0c1ff35e44bb9a68b715ebfa7bb12e564dd3e2a562ba06bb8736",
+        "exit": 0,
+        "delay": 0,
+        "delivery": "file",
+        "changes": [
+          {
+            "path": "out/judgment.json",
+            "op": "add"
+          }
+        ],
+        "answer": "b"
+      },
+      "fake-c": {
+        "executor_sha256": "602aee81cd6eed329587b39b375ce2c54581a4437966b7646fe917e4c1e1a4bd",
+        "exit": 0,
+        "delay": 0,
+        "delivery": "file",
+        "changes": [
+          {
+            "path": "out/judgment.json",
+            "op": "add"
+          }
+        ],
+        "answer": "c"
+      },
+      "fake-d": {
+        "executor_sha256": "df9de9ba0fa7f7e6752ce0038b28ac9a341a4aa2202e12808a2c5b78916b7985",
+        "exit": 0,
+        "delay": 0,
+        "delivery": "file",
+        "changes": [
+          {
+            "path": "out/judgment.json",
+            "op": "add"
+          }
+        ],
+        "answer": "a"
+      },
+      "fake-e": {
+        "executor_sha256": "4f1ee0467195b3f1aceb55701e00a50ba7b2caaadf4314e565132aab2e2e714e",
+        "exit": 0,
+        "delay": 0,
+        "delivery": "file",
+        "changes": [
+          {
+            "path": "out/judgment.json",
+            "op": "add"
+          }
+        ],
+        "answer": "a"
+      },
+      "fake-text": {
+        "executor_sha256": "04df337010326dfc4d163588a5241d11d02985c89cf5fc8aaab72a9ccf0a025e",
+        "exit": 0,
+        "delay": 0,
+        "delivery": "message",
+        "changes": [],
+        "answer": "a"
+      },
+      "fake-offline": {
+        "executor_sha256": "a7650d62002e275dfeacadadd9e7f2c7fc37568fe70cb2f1385f406847f5019b",
+        "exit": 3,
+        "delay": 0,
+        "delivery": "file",
+        "changes": [],
+        "answer": "a"
+      },
+      "fake-slow": {
+        "executor_sha256": "e91bb9eb8794cf5b8a640c688ece17428652dca0f5e713c102f234ade2fe560b",
+        "exit": 0,
+        "delay": 2,
+        "delivery": "file",
+        "changes": [
+          {
+            "path": "out/judgment.json",
+            "op": "add"
+          }
+        ],
+        "answer": "a"
+      }
+    },
+    "code_sha256": "670e0adfcebdfb4d2848c769d17ead4b78d7b821bedb988f614a3cdfc9007aa0",
     "blind_review": "fake-e",
     "missing": {
       "status": "incomplete",
@@ -534,6 +729,7 @@
         }
       ],
       "detected_by": "scan_forced",
+      "renamed": "neutral.csv",
       "judgment": "exposed",
       "path": "判斷/變號成立.csv",
       "material_sha256": "35b6836199b3b3c2a9344875f540c873ae7c497927f03cb6bfaacd419905ea68"
@@ -574,5 +770,6 @@
     {
       "status": "rejection_withdrawn"
     }
-  ]
+  ],
+  "reasoning_sha256": "ad7ca066731027e3b19532c684c5fad7c7401029b567a3ecc35b382547c2801d"
 }

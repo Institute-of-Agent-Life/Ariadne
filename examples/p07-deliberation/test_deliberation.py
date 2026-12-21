@@ -12,12 +12,87 @@ import time
 ROOT = Path(__file__).resolve().parent
 
 
+sys.dont_write_bytecode = True
+sys.path.insert(0,str(ROOT.parent/"p07-app"))
+from test_app import controls, module_at, sample_cases, survey
+
+
 class Deliberation(unittest.TestCase):
+    def test_sample_declarations(self):
+        controls(self,self.root,self.app,sample_cases())
+
+    def test_identities(self):
+        oracle = module_at(self.root/"check.py")
+        script = oracle.read("assist/scenarios.json")
+        people = script["scenarios"]
+        prior = [people[k] for k in script["rounds"]["independent"]]
+        fresh = people["fake-e"]
+        self.assertEqual(oracle.independence(people["fake-d"],prior,set()),"same_model")
+        self.assertTrue(oracle.eligible(fresh,prior,set(),blind=True))
+        exposed = {oracle.identity(fresh)}
+        self.assertFalse(oracle.eligible(fresh,prior,exposed,blind=True))
+        self.assertFalse(oracle.eligible(fresh,prior,exposed))
+        self.assertEqual(oracle.independence(fresh,prior,exposed),"exposed")
+
+        def unknown(v,k):
+            v["scenarios"][k]["executor"]["model"]["name"] = "unknown"
+        controls(self,self.root,self.root,[
+            ("assist/scenarios.json",lambda v:unknown(v,"fake-a"),"fake-a"),
+            ("assist/scenarios.json",lambda v:unknown(v,"fake-e"),"fake-e"),
+            ("leaks.json",lambda v:v["cases"][-1].update(channel="fake-b",retry_channel="fake-b"),"channel")])
+
+    def test_rejection_bindings(self):
+        f = self.root/"hypotheses/h2/v1.json"
+        self.assertTrue(f.exists())
+        self.check()
+        cases = [("hypotheses/h2/v1.json",lambda v:v.update(statement=v["statement"]+"改"),"sha256")]
+        for edit,field in [
+            (lambda d:d[1].update(target=d[0]["target"]),"target"),
+            (lambda d:d[1].update(claim_sha256="0"*64),"claim_sha256"),
+            (lambda d:d[1]["target"].update(version=True),"version"),
+            (lambda d:d[1]["target"].update(version=1.0),"version"),
+            (lambda d:d[2].update(at="2026-11-01T00:00:00Z"),"at"),
+            (lambda d:d[2].update(target_decision="missing"),"target_decision"),
+            (lambda d:d[1]["inputs"][0].update(version=True),"inputs"),
+            (lambda d:d.append(dict(d[-1],id="w2",request_id="synthetic-w2")),"target_decision")]:
+            cases.append(("reasoning.json",lambda v,e=edit:e(v["decisions"]),field))
+        controls(self,self.root,self.root,cases)
+
+    def test_report_baseline(self):
+        controls(self,self.root,self.root,[
+            ("support/report.json",lambda v:v.clear(),"schema"),
+            ("support/report.json",lambda v:v["inference"].update(estimate=1),"estimate"),
+            ("support/report.json",lambda v:v.update(n=96),"n")])
+        oracle = module_at(self.root/"check.py")
+        q,book = oracle.read("question.json"),oracle.read("answers.json")
+        materials = [self.root/"support"/name for name in ("report.json","biased.csv","frame.csv")]
+        answer = book["answers"]["a"]
+        fragment = "interval"
+        self.assertIn(fragment,materials[0].read_text())
+        self.assertNotIn(fragment,oracle.scan_baseline(q,materials[1:]))
+        answer["reasons"] = fragment
+        case = dict(path="neutral.txt",text=fragment)
+        for files,detected in ((materials,False),(materials[1:],True)):
+            baseline = oracle.scan_baseline(q,files)
+            hits = oracle.scan(q,baseline,case,[answer])
+            self.assertEqual(hits,[dict(field="text",kind="content",start=0,end=8)] if detected else [])
+            print("report baseline",len(files)==3,hits)
+
+    def test_leaf_survey(self):
+        files = ["question.json","assist/scenarios.json","leaks.json","reasoning.json","answers.json"]
+        survey(self.root,files,{})
+
     def setUp(self):
         started = time.monotonic()
         self.addCleanup(lambda: print(f"{self.id()} {time.monotonic()-started:.3f}s"))
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
+        self.app = Path(t.name)/"p07-app"
+        src = ROOT.parent/"p07-app"
+        self.app.mkdir()
+        for name in ("check.py","audit.json","model.json","s001.manifest.json","s054.manifest.json"):
+            shutil.copyfile(src/name,self.app/name)
+        shutil.copytree(src/"data",self.app/"data",ignore=shutil.ignore_patterns("._*"))
         self.root = shutil.copytree(ROOT, Path(t.name)/"study", ignore=shutil.ignore_patterns("._*","__pycache__"))
 
     def check(self, error=None, script="check.py"):
@@ -136,7 +211,9 @@ class Deliberation(unittest.TestCase):
         import verify
         work = self.root.parent/"work"
         runs = self.root.parent/"runs"
+        oracle = module_at(self.root/"check.py")
         bound = {}
+        files = []
         q = json.loads((ROOT/"question.json").read_bytes())
         for i,(name,sid,content) in enumerate([("base","s001","report"),("biased","s054","sample")]):
             path = verify.ROOT/(sid+".manifest.json")
@@ -148,10 +225,17 @@ class Deliberation(unittest.TestCase):
             bound["$"+name] = run.name
             bound["$"+name+"_sha"] = verify.digest(run/"run.json")
             bound["$"+content+"_sha"] = verify.digest(file)
+            files.append(file)
             if i:
-                self.assertEqual(file.read_bytes(),(ROOT/"support/biased.csv").read_bytes())
-                excluded = set(data.panel)-data.frame(flags).keys()
-                self.assertEqual(excluded,{k for k in data.panel if data.products[k[:3]]["developer"]=="dev2"})
+                actual = oracle.sample_table(file)
+                oracle.compare_material(oracle.sample_table("support/biased.csv"),actual,"support/biased.csv")
+                frame,excluded = data.rebuild(flags)
+                oracle.compare_material(actual,frame,"s054 frame")
+                self.assertEqual(excluded,oracle.read("expected.json")["initial"]["excluded"])
+                self.assertEqual(len(excluded),24)
+                self.assertNotIn("a12-2025-08",excluded)
+            else:
+                oracle.compare_material(oracle.read("support/report.json"),verify.read(file),"support/report.json")
         def bind(text):
             for key in sorted(bound,key=len,reverse=True):
                 text = text.replace(key,bound[key])
@@ -170,6 +254,24 @@ class Deliberation(unittest.TestCase):
                 self.assertEqual(item["sha256"],verify.digest(runs/item["run"]/item["path"]))
         answers = json.loads(path.read_bytes())
         scenarios = json.loads((self.root/"assist/scenarios.json").read_bytes())
+        live = oracle.read("question.json")
+        files.append(self.root/live["evidence"][2]["path"])
+        expected = oracle.read("expected.json")["leaks"]
+        def scan_bound(materials):
+            for ref,file in zip(live["evidence"],materials):
+                self.assertEqual(ref["sha256"],verify.digest(file))
+            self.assertEqual(oracle.leaks(live,answers["answers"],scenarios,materials),expected)
+        scan_bound(files)
+        alternative = self.root/"support/biased.csv"
+        original = alternative.read_bytes()
+        alternative.write_bytes(original.replace(b"0.30125,",b"0.301250,",1))
+        self.assertNotEqual(original,alternative.read_bytes())
+        self.assertNotEqual(verify.digest(alternative),live["evidence"][1]["sha256"])
+        oracle.compare_material(oracle.sample_table(alternative),actual,"equivalent decimals")
+        live["evidence"][1]["sha256"] = verify.digest(alternative)
+        scan_bound([files[0],alternative,files[2]])
+        print("PASS live s001/s054, equivalent decimals, distinct sha256")
+
         def invoke(name,variant=None):
             dest = work/(name+"-"+str(variant))
             (dest/"out").mkdir(parents=True)
