@@ -1,5 +1,6 @@
 """Repository checks run in an isolated snapshot by macos.py."""
 import importlib.util
+import inspect
 import json
 import os
 from pathlib import Path
@@ -78,10 +79,66 @@ def unittest_main(script, output):
             super().stopTest(test)
 
     run = unittest.TextTestRunner(resultclass=Result, verbosity=2)
-    result = run.run(unittest.defaultTestLoader.loadTestsFromModule(module))
+    def local_tests(suite):
+        for case in suite:
+            if isinstance(case, unittest.TestSuite):
+                yield from local_tests(case)
+            else:
+                method = inspect.unwrap(getattr(type(case), case._testMethodName))
+                if (type(case).__module__ == module.__name__ and
+                        Path(inspect.getsourcefile(method)).resolve() == script.resolve()):
+                    yield case
+
+    suite = unittest.defaultTestLoader.loadTestsFromModule(module)
+    result = run.run(unittest.TestSuite(local_tests(suite)))
     output.write_text(json.dumps(rows, ensure_ascii=False, indent=2))
     if not result.wasSuccessful():
         sys.exit(1)
+
+
+def go_tests(folder, log):
+    command = ["go", "test", "-count=1", "-json", "-timeout=30m", "./..."]
+    pending = {}
+    with subprocess.Popen(command, cwd=folder, stdout=subprocess.PIPE) as proc:
+        for line in proc.stdout:
+            log.write(line)
+            event = json.loads(line)
+            action = event["Action"]
+            pkg = event.get("Package") or event.get("ImportPath")
+            test = event.get("Test")
+            if action.startswith("build-"):
+                print(pkg, event.get("Output", action).rstrip(), flush=True)
+            elif action == "output":
+                pending.setdefault((pkg, test), []).append(event["Output"])
+            elif action in ("pass", "fail", "skip"):
+                output = pending.pop((pkg, test), [])
+                if action == "fail":
+                    print("FAIL", pkg, test or "", flush=True)
+                    # A panic can terminate a package without a terminal test event.
+                    if not test:
+                        for key in list(pending):
+                            if key[0] == pkg:
+                                print("unfinished", *key)
+                                output.extend(pending.pop(key))
+                    print("".join(output), end="", flush=True)
+                elif not test:
+                    print(action.upper(), pkg, flush=True)
+        status = proc.wait()
+        if status:
+            raise subprocess.CalledProcessError(status, command)
+
+
+def normalize_vitest(path, desktop):
+    report = json.loads(path.read_bytes())
+    root = desktop.resolve()
+    for suite in report["testResults"]:
+        file = Path(suite["name"])
+        try:
+            relative = (root/file).resolve().relative_to(root)
+        except ValueError:
+            sys.exit(f"vitest file outside desktop: {file}")
+        suite["name"] = (Path("desktop")/relative).as_posix()
+    path.write_text(json.dumps(report, ensure_ascii=False))
 
 
 def check_go(files, results):
@@ -96,8 +153,7 @@ def check_go(files, results):
             print(f"{folder} | go {command} ./...", flush=True)
             if command == "test":
                 with (results/"go.json").open("ab") as log:
-                    subprocess.run(["go", "test", "-count=1", "-json", "-timeout=30m", "./..."],
-                                   cwd=folder, stdout=log, check=True)
+                    go_tests(folder, log)
             else:
                 subprocess.run(["go", command, "./..."], cwd=folder, check=True)
 
@@ -163,6 +219,8 @@ def check_desktop(results):
                 args.extend(["--", "--reporter=list,json"])
             print(f"desktop | npm {' '.join(args)}", flush=True)
             subprocess.run(["npm", *args], cwd="desktop", env=env, check=True)
+            if args[0] == "test":
+                normalize_vitest(results/"vitest.json", Path("desktop"))
 
 
 def check_p09_layout():

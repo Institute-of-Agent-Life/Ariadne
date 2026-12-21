@@ -1,13 +1,12 @@
 """Independent replay of the synthetic graph operations and sample audit."""
 from collections import defaultdict
 from copy import deepcopy
+from functools import lru_cache
 import math
 import unicodedata
 
 
-def require(ok, message):
-    if not ok:
-        raise ValueError(message)
+from contracts import need as require
 
 
 def independent(a, b, items_a, items_b):
@@ -27,9 +26,10 @@ def independent(a, b, items_a, items_b):
     return "no" if abs(abs(r)-1)<=1e-12 else "yes"
 
 
+@lru_cache(maxsize=128)
 def rank_ok(columns):
     # No fixed effects in this fixture. Partial out the intercept before pivoted QR.
-    work = [[x-sum(c)/len(c) for x in c] for c in columns]
+    work = [[x-mean for x in c] for c in columns for mean in [sum(c)/len(c)]]
     def norm(c):
         return math.sqrt(math.fsum(v*v for v in c))
     scale = max(map(norm,work))
@@ -50,6 +50,9 @@ def apply(parent, op):
     edges, mods = state["edges"],state["mods"]
     kind = op["kind"]
     node = op.get("node")
+    require(node is None or node in state["time"],kind+" node")
+    if "moderation" in op:
+        require(op["moderation"] in mods,kind+" moderation")
     def add(a,b):
         require(a in state["time"] and b in state["time"] and a!=b and (a,b) not in edges, "edge")
         edges.add((a,b))
@@ -60,9 +63,12 @@ def apply(parent, op):
         else:
             a,b = op["edge"].split("-")
         require((a,b) in edges,"insert edge")
+        require(type(op["keep_direct"]) is bool,"keep_direct boolean")
         if not op["keep_direct"]:
             edges.remove((a,b))
         if kind=="fork_order":
+            require(len(op["mediators"])==2 and op["branch"] in ("parallel","serial_a","serial_b"),
+                    "fork_order mediators/branch")
             m,n = op["mediators"]
             paths = {"parallel":[[m],[n]], "serial_a":[[m,n]], "serial_b":[[n,m]]}[op["branch"]]
         else:
@@ -74,13 +80,14 @@ def apply(parent, op):
         add(*op["edge"].split("-"))
     elif kind=="reverse_edge":
         a,b = op["edge"].split("-")
+        require((a,b) in edges,"reverse_edge target")
         edges.remove((a,b))
         add(b,a)
     elif kind in ("add_moderation","to_moderator"):
         if kind=="to_moderator":
             i,j = op["in_edge"].split("-")
             k,l = op["out_edge"].split("-")
-            require(j==k==node,"mediator endpoints")
+            require(j==k==node and (i,j) in edges and (k,l) in edges,"mediator endpoints")
             edges.remove((i,j))
             edges.remove((k,l))
         target = op.get("edge") or op["target"]
@@ -90,23 +97,25 @@ def apply(parent, op):
         del mods[op["moderation"]]
     elif kind=="add_joint":
         members = op["moderations"]
-        require(len(set(members))>=2 and len({mods[k][1] for k in members})==1,"joint members")
+        require(len(set(members))>=2 and set(members)<=mods.keys() and len({mods[k][1] for k in members})==1,"joint members")
         state["joint"] = members
     elif kind=="add_control":
-        require(op["reason"] and op["outcomes"], "control")
+        require(op["reason"] and op["outcomes"] and set(op["outcomes"])<=state["time"].keys(), "control")
         state["controls"][node] = op["outcomes"]
     elif kind=="remove_control":
+        require(node in state["controls"],"remove_control node")
         del state["controls"][node]
     elif kind=="redefine":
+        require(op["element"] in state["time"],"redefine element")
         state["columns"][op["element"]] = op["column"]
     elif kind=="set_time":
         require(type(op["time"]) is int, "integer time")
         state["time"][node] = op["time"]
     else:
-        raise ValueError("operation "+kind)
+        require(False,"operation "+kind)
     for key,(m,edge) in list(mods.items()):
         if tuple(edge.split("-")) not in edges:
-            state["pending"].add(m)
+            state["pending"][key] = dict(id=key,moderator=m,status="pending",was=edge,target=None)
             del mods[key]
     return state
 
@@ -129,6 +138,7 @@ def equations(state, rows, variables):
         children[a].add(b)
         x = names.get(a,a)
         if x not in variables:
+            require(a in state["dictionary"],"unknown measurement column "+x)
             item = state["dictionary"][a]
             if not item["definition"]:
                 blocked.add("no_definition")
@@ -166,8 +176,8 @@ def equations(state, rows, variables):
         required = columns_for(terms)|{names.get(y,y)}
         valid = {k:r for k,r in rows.items() if all(r.get(f) not in (None,"") for f in required)}
         samples[y] = set(valid)
-        if valid and not rank_ok([[math.prod(float(r[f]) for f in t.split(":")) for r in valid.values()]
-                                  for t in sorted(terms)]):
+        if valid and not rank_ok(tuple(tuple(math.prod(float(r[f]) for f in t.split(":"))
+                                          for r in valid.values()) for t in sorted(terms))):
             blocked.add("collinear")
     return {k:sorted(v) for k,v in eq.items()}, sorted(blocked), sorted(retime), samples
 
@@ -188,7 +198,7 @@ def proposal(terms, target, blocked, model, lever, old):
     return ("ready" if options else "spec_gap"),sorted(options)
 
 
-def match(state, terms, theory, model, report, file_same=True):
+def match(state, terms, theory, model, report, measures):
     y = model["base"]["outcome"]
     mids = {a for a,b in state["edges"]} & {b for a,b in state["edges"]}
     wanted = {(a,b,"mediation" if a in mids or b in mids else "effect")
@@ -202,6 +212,7 @@ def match(state, terms, theory, model, report, file_same=True):
     actual = {term(t) for t in formula.get("terms",[])}
     missing, extra = set(terms)-actual, actual-set(terms)
     factors = [model["variables"].get(k,{}) for k in columns_for(terms)]
+    file_same = all(measures.get(f,False) for f in columns_for(terms)|{y})
     if not file_same or wanted!=got or formula.get("outcome",y)!=y:
         verdict = "mismatch"
     elif not report or any("source" not in f for f in factors):
@@ -215,6 +226,7 @@ def match(state, terms, theory, model, report, file_same=True):
 
 def replay(graph, model, lever, rows, shuffled, runs):
     items = graph["items"]
+    require(items["warmth"]==items["copy"] and len(set(items.values()))==3,"copy item identity")
     independent_pairs = {}
     x = {k:r["warmth"] for k,r in rows.items()}
     for name in ("copy","shuffled","linear","ability"):
@@ -227,8 +239,14 @@ def replay(graph, model, lever, rows, shuffled, runs):
     require(list(shuffled)!=list(rows) and set(shuffled)==set(rows),"shuffled order")
     time = graph["time"]
     require(all(t is None or type(t) is int for t in time.values()),"integer time")
+    require(all(time[k] is not None and time[k]<time["speed"] for k in ("inside","outside")),
+            "control timing")
+    require(time["urgency"]<=time["speed"],"moderator timing")
     base = dict(edges={tuple(e.split("-")) for e in graph["initial"]},mods={},controls={},joint=[],
-                columns={},time=time,pending=set(),dictionary=graph["dictionary"])
+                columns={},time=time,pending={},dictionary=graph["dictionary"])
+    require(all(len(e)==2 and set(e)<=time.keys() for e in base["edges"]),"initial edge")
+    require(all(v["measure"] in (None,"scale","column","coding","manipulation")
+                for v in graph["dictionary"].values()),"dictionary measure kind")
     states, output, members, ids = {}, {}, {}, {}
     y = graph["focal"]
     require(y==model["base"]["outcome"], "equation")
@@ -238,7 +256,7 @@ def replay(graph, model, lever, rows, shuffled, runs):
         state = base if p is None else apply(states[p],step["op"])
         states[k] = state
         edges,mods,controls = state["edges"],state["mods"],state["controls"]
-        ids[k] = {"-".join(e) for e in edges}|set(mods)|{"ctl-"+c for c in controls}
+        ids[k] = {"-".join(e) for e in edges}|set(mods)|set(state["pending"])|{"ctl-"+c for c in controls}
         if state["joint"]:
             ids[k].add("joint")
         prev = ids.get(p,set())
@@ -254,31 +272,35 @@ def replay(graph, model, lever, rows, shuffled, runs):
             original = set(map(term,model["base"]["terms"]))
             gap = dict(missing_terms=sorted(set(eq[y])-original),extra_terms=sorted(original-set(eq[y])))
         output[k] = dict(gap=gap,roles=roles,equations=eq,blocked=blocked,retime=retime,proposal=status,
-                         pending=sorted(state["pending"]),options=options,
+                         pending=[state["pending"][i] for i in sorted(state["pending"])],
+                         unresolved={i:m["status"] for i,m in state["pending"].items()},options=options,
                          added=sorted(ids[k]-prev),removed=sorted(prev-ids[k]),before=len(old),
                          after=len(members[k]),excluded=sorted(old-members[k]),readmitted=sorted(members[k]-old))
+    require({"uncontrol","inside","outside","drop_target","joint","linear"}<=output.keys(),"graph steps")
     matches = {}
-    for spec,(_,theory,report) in runs.items():
+    for spec,(_,theory,report,measures) in runs.items():
         k = graph["mapping"][spec]
-        matches[spec] = match(states[k],output[k]["equations"][y],theory,model,report)
+        require(k in states and y in output[k]["equations"],"mapping "+spec)
+        matches[spec] = match(states[k],output[k]["equations"][y],theory,model,report,measures)
+        if spec in ("full","reduced"):
+            require(matches[spec]["state"]=="match",spec+" match")
     require(output["uncontrol"]["readmitted"]==output["inside"]["excluded"] and
             len(output["uncontrol"]["readmitted"])==1 and not output["outside"]["excluded"], "readmitted")
     require(output["drop_target"]["proposal"]=="target_removed" and output["joint"]["proposal"]=="spec_gap",
             "target_removed/spec_gap")
-    require(matches["missing"]["state"]=="partial" and matches["missing"]["missing"],"match missing must be partial")
+    require(matches["missing"]["state"]=="partial" and matches["missing"]["missing"]==["trust"]
+            and not matches["missing"]["extra"] and
+            set(runs["missing"][2]["formula"]["terms"])=={"speed","urgency","speed:urgency","speed:trust"},
+            "match missing must omit only trust")
     require("collinear" in output["linear"]["blocked"],"linear dependence")
     require(graph["order"]=="fixed","fixed order")
-    layouts, trail = [], []
+    layouts = []
     for move in graph["layout"]:
-        if move.get("undo") is True:
+        if "undo" in move:
+            require(move["undo"] is True and layouts,"layout undo")
             layouts.pop()
         else:
             require(move["node"] in time and type(move["x"]) is type(move["y"]) is int,"layout")
-            trail.append(move)
             layouts.append(move)
-    return dict(layout=dict(current=layouts[-1],trail=trail,runs=[]),
-                dictionary=base["dictionary"],models=output, match=matches, independent=independent_pairs,
-                schedule=base["time"], items=items,
-                controls={step["op"]["node"]:step["op"]["reason"] for step in graph["steps"]
-                          if step["op"]["kind"]=="add_control"},
-                retimed={n:t for state in states.values() for n,t in state["time"].items() if t!=time[n]})
+    require(layouts,"layout history")
+    return dict(layout=dict(current=layouts[-1],runs=[]),models=output,match=matches,independent=independent_pairs)

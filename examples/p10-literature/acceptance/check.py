@@ -5,10 +5,11 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sys
+import unicodedata
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[2]
-PIN = "f6db935be3f359966eba3f87f9f669d8bd263dd74ce56c726e8f5be0b87af5b4"
+PIN = "6fc986eacbe0e2c5e3a9a043ae189e24570ac71ccab7b5a732e7e7b52e1ed1e3"
 REQUIRED = set("""R01.02 R03.04 R03.06 R04.01 R04.02 R04.04 R04.06/page-image R04.07
 R04.08/fixture R04.09 R04.10 R04.11 R04.12 R04.13/model R04.15
 R05.01 R05.02 R05.03 R05.04 R05.05 R05.06 R05.07 R05.08 R05.09 R05.10
@@ -52,6 +53,12 @@ def validate_scope(scope):
         kinds = {t["type"] for t in row["tests"]}
         need(set(row["required_kinds"]) <= kinds, key+" required kinds")
         for t in row["tests"]:
+            need(t["kind"] in PROBES,key+" runner")
+            if t["kind"] == "go":
+                name = t["name"]
+                need(isinstance(name,str) and name.startswith("Test") and
+                     not name[4:5].islower() and all(c=="_" or c.isalpha() or
+                     unicodedata.category(c)=="Nd" for c in name), f"{key} invalid Go test {name}")
             need(identity(t) != identity(PROBES[t["kind"]]), key+" probe")
             need(t.get("assertion", "").strip(), key+" assertion")
             if t["type"] != "fixture":
@@ -65,7 +72,10 @@ def playwright(suites):
     for suite in suites:
         yield from playwright(suite.get("suites", []))
         for spec in suite.get("specs", []):
+            need(spec["tests"], "playwright "+spec["file"]+" "+spec["title"]+" not registered")
             for test in spec["tests"]:
+                if not test["results"]:
+                    yield ("playwright", "desktop/e2e/"+spec["file"], "", spec["title"]), "not run"
                 for attempt in test["results"]:
                     status = attempt["status"] if test["expectedStatus"] == "passed" else "unexpected"
                     yield ("playwright", "desktop/e2e/"+spec["file"], "", spec["title"]), status
@@ -80,8 +90,6 @@ def stream(folder):
     for test in load(folder/"vitest.json")["testResults"]:
         # A saved report may outlive the isolated CI checkout.
         file = test["name"]
-        if file.startswith("/") and "/desktop/" in file:
-            file = "desktop/"+file.rsplit("/desktop/", 1)[1]
         for case in test["assertionResults"]:
             yield ("vitest", file, "", case["fullName"]), case["status"]
     yield from playwright(load(folder/"playwright.json")["suites"])
@@ -98,6 +106,8 @@ def verify_results(folder, tests):
         statuses = results[key]
         need(statuses == ["passed"], " ".join(key)+": "+str(statuses or "missing"))
     for key, statuses in results.items():
+        if key[0] == "playwright":
+            need(statuses == ["passed"], " ".join(key)+": "+str(statuses))
         if key[0] == "python":
             need(len(statuses) == 1, "duplicate "+" ".join(key))
 

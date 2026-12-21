@@ -234,6 +234,32 @@
     "reduced": "drop_other",
     "missing": "full"
   },
+  "measurements": {
+    "speed": {
+      "source": "panel",
+      "column": "speed",
+      "table": "data/panel.csv",
+      "file_sha256": "ca901e34eb1df54d0f2caa85dbddebbbaa6835620fb2cc9f07b20d180f874a5c"
+    },
+    "urgency": {
+      "source": "panel",
+      "column": "urgency",
+      "table": "data/panel.csv",
+      "file_sha256": "ca901e34eb1df54d0f2caa85dbddebbbaa6835620fb2cc9f07b20d180f874a5c"
+    },
+    "trust": {
+      "source": "panel",
+      "column": "trust",
+      "table": "data/panel.csv",
+      "file_sha256": "ca901e34eb1df54d0f2caa85dbddebbbaa6835620fb2cc9f07b20d180f874a5c"
+    },
+    "resp": {
+      "source": "panel",
+      "column": "resp",
+      "table": "data/panel.csv",
+      "file_sha256": "ca901e34eb1df54d0f2caa85dbddebbbaa6835620fb2cc9f07b20d180f874a5c"
+    }
+  },
   "dictionary": {
     "blank": {
       "definition": null,

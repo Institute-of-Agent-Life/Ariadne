@@ -36,9 +36,16 @@ class Acceptance(unittest.TestCase):
         self.check = module(self.acc/"check.py")
         self.results = self.repo/"results"
         self.results.mkdir()
-        self.scope, self.ledger = [json.loads((self.acc/f).read_bytes())
-                                   for f in ("scope.json", "p10.json")]
-        self.items = self.ledger["items"]
+        self.scope = json.loads((self.acc/"scope.json").read_bytes())
+        self.items = {}
+        for key, plan in self.scope.items():
+            row = dict(scope=plan["scope"],synthetic="pending",evidence=[])
+            if plan["scope"]=="deferred":
+                prefix = {"R04.06/ocr":"依賴後續文字辨識階段","R04.13/manuscript":"依賴後續稿件階段"}
+                row.update(synthetic="n/a",reason=prefix.get(key,"追問的措辭建議")+"（"+plan["tests"][0]["assertion"]+"）")
+            self.items[key] = row
+        self.ledger = dict(final=False,items=self.items)
+        self.run_gate(results=False)
         self.key = "R04.07"
         self.tests = self.scope[self.key]["tests"]
         self.probes = list(self.check.PROBES.values())
@@ -90,8 +97,10 @@ class Acceptance(unittest.TestCase):
         real["synthetic"] = "pass"
         self.run_gate("R04.08/real", results=False)
         real["synthetic"] = "pending"
-        self.items.pop(self.key)
+        removed = self.items.pop(self.key)
         self.run_gate(self.key, results=False)
+        self.items[self.key] = removed
+        self.run_gate(results=False)
         self.scope.pop(self.key)
         save(self.acc/"scope.json", self.scope)
         self.run_gate(self.key, results=False)
@@ -126,10 +135,14 @@ class Acceptance(unittest.TestCase):
                 path.parent.mkdir(parents=True,exist_ok=True)
                 path.touch()
         self.run_gate(results=False,final=True)
+        self.streams(self.probes + [t for row in self.scope.values() if row["scope"]=="in_round"
+                                    for t in row["tests"]])
+        self.run_gate(final=True)
         file = self.repo/"desktop/e2e/p10.spec.ts"
         file.unlink()
         self.run_gate("missing file",results=False,final=True)
         file.touch()
+        self.run_gate(final=True)
         self.items["T05"]["evidence"].pop()
         self.run_gate("T05 evidence",results=False)
 
@@ -197,6 +210,99 @@ class Status(unittest.TestCase):
                 rows = json.loads((self.results/"python.json").read_bytes())
                 self.assertEqual(len(rows), len({(r["file"], r["class"], r["name"]) for r in rows}))
                 self.run_gate(None if mode == "pass" else fixture["name"])
+
+    def test_go_names(self):
+        key = "R04.06/page-image"
+        self.check.validate_scope(self.scope)
+        self.scope[key]["tests"][0]["name"] = "TestP10_R04_06_page-image_Scan"
+        with self.assertRaisesRegex(ValueError,key):
+            self.check.validate_scope(self.scope)
+
+    def test_go_diagnostics(self):
+        import os
+        shutil.copyfile(REPO/"go.mod",self.repo/"go.mod")
+        for name in ("internal/bounds","examples/p03-bounds"):
+            shutil.copytree(REPO/name,self.repo/name,ignore=shutil.ignore_patterns("._*"))
+        f = self.repo/"internal/bounds/bounds_test.go"
+        original = f.read_text()
+        name = "TestLimitAndConstraints"
+        signature = "func "+name+"(t *testing.T) {"
+        self.assertIn(signature,original)
+        code = """
+from pathlib import Path
+import runpy,sys,tempfile
+with tempfile.TemporaryDirectory() as tmp:
+    runpy.run_path(sys.argv[1])["check_go"]([Path("go.mod")],Path(tmp))
+"""
+        for change, message in [("", "internal/bounds"), ('t.Fatal("r7 control")',"r7 control"),
+                                ("undefinedR7(t)","undefinedR7"), ("","internal/bounds")]:
+            with self.subTest(change=change):
+                f.write_text(original.replace(signature,signature+"\n"+change))
+                env = dict(os.environ)
+                env.pop("ARIADNE_CI_RESULTS",None)
+                p = subprocess.run([sys.executable,"-I","-c",code,REPO/"ci/checks.py"],
+                                   cwd=self.repo,capture_output=True,text=True,env=env)
+                text = p.stdout+p.stderr
+                self.assertEqual(p.returncode,int(bool(change)),text)
+                self.assertIn("go test",text)
+                self.assertIn("internal/bounds",text)
+                self.assertIn(message,text)
+                if change:
+                    self.assertIn("bounds_test.go:",text)
+                if change.startswith("t.Fatal"):
+                    self.assertIn(name,text)
+                    self.assertEqual(text.count("r7 control"),1)
+
+    def test_empty_attempt(self):
+        self.streams(self.probes)
+        self.run_gate()
+        path = self.results/"playwright.json"
+        obj = json.loads(path.read_bytes())
+        attempts = obj["suites"][0]["specs"][0]["tests"]
+        for results in ([],[dict(status="skipped")],[dict(status="passed")]):
+            attempts.append(dict(expectedStatus="passed",results=results))
+            save(path,obj)
+            self.run_gate(self.check.PROBES["playwright"]["name"])
+            attempts.pop()
+            save(path,obj)
+            self.run_gate()
+        obj["suites"][0]["specs"].append(dict(file="extra.spec.ts",title="extra",
+                                             tests=[dict(expectedStatus="passed",results=[])]))
+        save(path,obj)
+        self.run_gate("extra.spec.ts")
+
+    def test_nested_desktop(self):
+        self.streams(self.probes)
+        self.run_gate()
+        path = self.results/"vitest.json"
+        obj = json.loads(path.read_bytes())
+        ci = module(REPO/"ci/checks.py")
+        desktop = self.repo/"desktop"
+        for nested in (False,True,False):
+            actual = desktop/("another/desktop" if nested else ".")/"test/core.test.ts"
+            obj["testResults"][0]["name"] = str(actual)
+            save(path,obj)
+            ci.normalize_vitest(path,desktop)
+            self.run_gate(self.check.PROBES["vitest"]["name"] if nested else None)
+
+    def test_reimport(self):
+        ci = module(REPO/"ci/checks.py")
+        self.mark()
+        fixture, = [t for t in self.tests if t["type"]=="fixture"]
+        self.streams(self.probes+[t for t in self.tests if t!=fixture])
+        file = self.repo/fixture["file"]
+        moved = file.with_name("test_moved.py")
+        shutil.copyfile(ROOT/"numbers_check.py",self.root/"numbers_check.py")
+        shutil.copyfile(REPO/fixture["file"],moved)
+        file.write_text("import sys\nfrom pathlib import Path\nsys.path.insert(0,str(Path(__file__).parent))\n"
+                        "from test_moved import Numbers\n")
+        ci.collect_python(file.relative_to(self.repo),self.results,cwd=self.repo)
+        self.run_gate(fixture["name"])
+        ci.collect_python(moved.relative_to(self.repo),self.results,cwd=self.repo)
+        rows = json.loads((self.results/"python.json").read_bytes())
+        self.assertEqual([r["file"] for r in rows if r["name"]==fixture["name"]],
+                         [moved.relative_to(self.repo).as_posix()])
+        self.run_gate(fixture["name"])
 
 
 if __name__ == "__main__":

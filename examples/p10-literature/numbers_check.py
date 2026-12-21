@@ -3,7 +3,7 @@ import re
 from decimal import Decimal
 
 NUMBER = r"([-−＋+]?)((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?)(%?)"
-TOKEN = re.compile(r"(?<![\w.+＋−-])"+NUMBER+r"(?![\w.%]|,[0-9])")
+TOKEN = re.compile(r"(?<![\w.+＋−-])"+NUMBER+r"(?![\w.%+＋−-]|,[0-9])")
 INTERVAL = re.compile(r"(?:\[(.+?),\s+(.+?)\]|\((.+?),\s+(.+?)\)|(.+?)\s+(?:至|to)\s+(.+?))")
 
 
@@ -13,25 +13,34 @@ def number(token):
 
 
 def matches(text, stat):
-    def compare(token, value):
-        a, b, percent = number(token)
+    def valid(span):
+        return (type(span) is list and len(span)==2 and all(type(i) is int for i in span)
+                and 0 <= span[0] < span[1] <= len(text))
+
+    # Match both endpoints against the original line, never just a cropped span.
+    tokens = {m.span():m.group() for m in TOKEN.finditer(text)}
+
+    def compare(span, value):
+        if span not in tokens:
+            return False
+        a, b, percent = number(tokens[span])
         sign, amount, suffix = number(value)
         return ((a, b) == (sign, amount) and percent == (stat["unit"] == "percent")
                 and (not suffix or percent))
 
     try:
-        if stat["unit"] not in ("raw","percent"):
+        if stat["unit"] not in ("raw","percent") or not valid(stat["value_span"]):
             return False
-        match = next(m for m in TOKEN.finditer(text) if list(m.span()) == stat["value_span"])
-        if not compare(match.group(), stat["value"]):
+        if not compare(tuple(stat["value_span"]), stat["value"]):
             return False
         if stat["interval"] is None:
             return stat.get("interval_span") is None
-        start, end = stat["interval_span"]
-        if not 0 <= start < end <= len(text):
+        if not valid(stat["interval_span"]) or type(stat["interval"]) is not list:
             return False
-        pair = INTERVAL.fullmatch(text[start:end])
-        values = [v for v in pair.groups() if v is not None]
-        return len(stat["interval"]) == 2 and all(map(compare, values, stat["interval"]))
-    except (StopIteration, AttributeError, ValueError):
+        pair = INTERVAL.fullmatch(text,*stat["interval_span"])
+        if not pair or len(stat["interval"]) != 2:
+            return False
+        spans = [pair.span(i) for i in range(1,7) if pair[i] is not None]
+        return all(map(compare,spans,stat["interval"]))
+    except (KeyError, TypeError, AttributeError, ValueError):
         return False

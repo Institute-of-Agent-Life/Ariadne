@@ -69,7 +69,8 @@
         "full",
         "abstract",
         "none"
-      ]
+      ],
+      "id": "q0"
     },
     {
       "library": "fixture",
@@ -79,7 +80,8 @@
       "reply": null,
       "lookup": "supported",
       "lost": false,
-      "access": []
+      "access": [],
+      "id": "q1"
     },
     {
       "library": "fixture",
@@ -93,17 +95,24 @@
         "full",
         "abstract",
         "none"
-      ]
+      ],
+      "id": "q2",
+      "verification": {
+        "client_token": "q2",
+        "at": "2026-10-01T12:01:00Z",
+        "state": "found"
+      }
     },
     {
-      "library": "fixture",
+      "library": "offline",
       "discipline": "psychology",
       "query": "reply",
       "request": "2026-10-01T12:00:00Z",
       "reply": null,
       "lookup": "unsupported",
       "lost": true,
-      "access": []
+      "access": [],
+      "id": "q3"
     },
     {
       "library": "fixture",
@@ -113,12 +122,29 @@
       "reply": "2026-10-01T12:01:00Z",
       "lookup": "supported",
       "lost": false,
-      "access": []
+      "access": [],
+      "id": "q4"
+    },
+    {
+      "library": "other",
+      "discipline": "psychology",
+      "query": "reply",
+      "request": "2026-10-01T12:00:00Z",
+      "reply": null,
+      "lookup": "supported",
+      "lost": false,
+      "access": [],
+      "id": "q5"
     }
   ],
-  "disciplines": [
-    "psychology"
-  ],
+  "libraries": {
+    "fixture": [
+      "psychology"
+    ],
+    "offline": [
+      "psychology"
+    ]
+  },
   "candidates": [
     {
       "theory": "理論推演",
@@ -134,7 +160,7 @@
       "draft": "measured"
     },
     {
-      "theory": null,
+      "theory": "理論推演",
       "claim": "survey",
       "edge": "speed-resp",
       "indicator": "trust",
@@ -171,13 +197,28 @@
       "expected": "-",
       "opposite": "信任較高時減弱",
       "draft": "measured"
+    },
+    {
+      "theory": null,
+      "claim": "mixed",
+      "edge": "speed-resp",
+      "indicator": "trust",
+      "time": 0,
+      "competitor": "招聘時間壓力",
+      "test": "固定緊迫性後比較",
+      "node": "trust",
+      "expected": "+",
+      "opposite": "信任較高時減弱",
+      "draft": "measured"
     }
   ],
   "aliases": {
     "信賴": "trust"
   },
   "draft": {
+    "id": "experiment",
     "by": "bot",
+    "model": "full",
     "n": null,
     "factors": [
       {
@@ -199,59 +240,21 @@
       {
         "node": "urgency",
         "kind": "measured",
-        "levels": [
-          {
-            "id": "low",
-            "operation": "一個月後到職",
-            "element": "urgency"
-          },
-          {
-            "id": "high",
-            "operation": "翌日到職",
-            "element": "urgency"
-          }
-        ]
+        "levels": []
       }
     ],
     "planned_contrasts": [
       {
-        "id": "low",
+        "id": "speed",
         "elements": [
           "speed-resp"
         ],
-        "failure": "快速組不較高",
         "weights": {
-          "slow-low": -1,
-          "fast-low": 1
-        }
-      },
-      {
-        "id": "high",
-        "elements": [
-          "speed-resp"
-        ],
-        "failure": "快速組不較高",
-        "weights": {
-          "slow-high": -1,
-          "fast-high": 1
-        }
-      },
-      {
-        "id": "interaction",
-        "elements": [
-          "w-urgency"
-        ],
-        "failure": "兩差相同",
-        "weights": {
-          "slow-low": 1,
-          "slow-high": -1,
-          "fast-low": -1,
-          "fast-high": 1
-        }
+          "slow": -1,
+          "fast": 1
+        },
+        "failure": "快速組不較高"
       }
-    ],
-    "removed": [
-      "fast-high"
     ],
     "order_conditions": [
       [
@@ -278,19 +281,110 @@
     ]
   },
   "display_n": 312,
-  "assistant_n": 312,
+  "submissions": [
+    {
+      "by": "bot",
+      "patch": {
+        "n": 312
+      }
+    },
+    {
+      "by": "bot",
+      "patch": {
+        "discriminant": "pass"
+      }
+    },
+    {
+      "by": "bot",
+      "patch": {
+        "order_evidence": "sufficient"
+      }
+    },
+    {
+      "by": "author",
+      "patch": {
+        "discriminant": "pass"
+      },
+      "basis": []
+    }
+  ],
+  "draft_edits": [
+    {
+      "node": "urgency",
+      "kind": "manipulated",
+      "levels": [
+        {
+          "id": "low",
+          "operation": "一個月後到職",
+          "element": "urgency"
+        },
+        {
+          "id": "high",
+          "operation": "翌日到職",
+          "element": "urgency"
+        }
+      ],
+      "planned_contrasts": [
+        {
+          "id": "low",
+          "elements": [
+            "speed-resp"
+          ],
+          "failure": "快速組不較高",
+          "weights": {
+            "slow-low": -1,
+            "fast-low": 1
+          }
+        },
+        {
+          "id": "high",
+          "elements": [
+            "speed-resp"
+          ],
+          "failure": "快速組不較高",
+          "weights": {
+            "slow-high": -1,
+            "fast-high": 1
+          }
+        },
+        {
+          "id": "interaction",
+          "elements": [
+            "w-urgency"
+          ],
+          "failure": "兩差相同",
+          "weights": {
+            "slow-low": 1,
+            "slow-high": -1,
+            "fast-low": -1,
+            "fast-high": 1
+          }
+        }
+      ]
+    },
+    {
+      "remove_group": "fast-high"
+    }
+  ],
+  "runs": {
+    "current": "full",
+    "legacy": null
+  },
   "views": {
     "tree": {
       "surface": "tree",
-      "spec": "full"
+      "run": "current",
+      "object": "run"
     },
     "coefficient": {
       "surface": "coefficient",
-      "spec": "full"
+      "run": "current",
+      "object": "speed:urgency"
     },
     "older": {
       "surface": "tree",
-      "spec": null
+      "run": "legacy",
+      "object": "run"
     }
   },
   "events": {
@@ -298,25 +392,37 @@
       "coverage_started",
       "tree",
       "set",
-      "link"
+      {
+        "run": "current",
+        "edge": "speed-resp"
+      }
     ],
     "coefficient": [
       "coverage_started",
       "coefficient",
       "set",
-      "link"
+      {
+        "run": "current",
+        "edge": "speed-resp"
+      }
     ],
     "before": [
       "coverage_started",
       "set",
       "tree",
-      "link"
+      {
+        "run": "current",
+        "edge": "speed-resp"
+      }
     ],
     "late": [
       "coverage_started",
       "older",
       "set",
-      "link"
+      {
+        "run": "legacy",
+        "edge": "speed-resp"
+      }
     ],
     "gap": [
       "set",
@@ -325,11 +431,10 @@
   },
   "setter": "author",
   "preview": {
-    "before": [
-      "edge"
-    ],
-    "after": [
-      "edge",
+    "model": "full",
+    "element": "speed-resp",
+    "before": [],
+    "added": [
       "experiment"
     ]
   }

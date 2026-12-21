@@ -106,7 +106,7 @@
       {
         "id": "trust",
         "label": "信任感",
-        "kind": "moderator"
+        "kind": "construct"
       }
     ],
     "edges": [

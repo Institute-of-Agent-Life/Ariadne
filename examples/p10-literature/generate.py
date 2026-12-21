@@ -25,7 +25,7 @@ def save(path, value):
     p.parent.mkdir(parents=True, exist_ok=True)
     if isinstance(value, list) and p.suffix == ".csv":
         with p.open("w", newline="") as f:
-            w = csv.DictWriter(f, value[0].keys())
+            w = csv.DictWriter(f, value[0].keys(), lineterminator="\n")
             w.writeheader()
             w.writerows(value)
     elif isinstance(value, bytes):
@@ -110,10 +110,14 @@ def declarations(rows, people):
                           edges=[{"id":"fit-data", "from":"panel", "to":"fit"}]),
                 binds=[dict(theory="w-urgency", flow="fit", relation="estimated_by")])
     save("t05.lineage.json", decl)
-    reduced = dict(decl, theory=dict(nodes=nodes, edges=[e for e in edges if e["id"]!="w-trust"]),
-                   flow=dict(decl["flow"], nodes=[decl["flow"]["nodes"][0],
-                              dict(decl["flow"]["nodes"][1], terms=variants["reduced"])]))
-    save("reduced.lineage.json", reduced)
+    for spec in ("reduced","missing"):
+        active = [e for e in edges if spec!="reduced" or e["id"]!="w-trust"]
+        moderators = {e["from"] for e in active if e["kind"]=="moderation"}
+        roles = [dict(n,kind="construct") if n["kind"]=="moderator" and n["id"] not in moderators
+                 else n for n in nodes]
+        flow = dict(decl["flow"], nodes=[decl["flow"]["nodes"][0],
+                    dict(decl["flow"]["nodes"][1], terms=variants[spec])])
+        save(spec+".lineage.json",dict(decl,theory=dict(nodes=roles,edges=active),flow=flow))
     return model, decl
 
 
@@ -130,7 +134,7 @@ def manifests(cli, model, decl):
     engine = model["engines"]["python"]
     version = subprocess.check_output(engine["argv"], text=True).strip()
     for spec, fields in model["flags"]["--spec"].items():
-        lineage = "reduced.lineage.json" if spec=="reduced" else "t05.lineage.json"
+        lineage = "t05.lineage.json" if spec=="full" else spec+".lineage.json"
         for f in files:
             if f["path"].endswith(".lineage.json"):
                 f.update(path=lineage, sha256=sha(ROOT/lineage))
@@ -194,11 +198,6 @@ def pdf(lines):
     return buf+("trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % pos).encode()
 
 
-def fingerprint(value):
-    data = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",",":"))
-    return hashlib.sha256(data.encode()).hexdigest()
-
-
 def literature():
     common = "Synthetic hiring study."
     base = [common, "Delay coefficient 0.42.", "Response scale: expected reply.", "Same population."]
@@ -235,6 +234,9 @@ def literature():
     claims = dict(effect=dict(support=["coef"], background=[]),
                   mixed=dict(support=["coef","scale","other"], background=[]),
                   stable=dict(support=["other"], background=["coef"]))
+    for claim in claims.values():
+        claim["relation"] = "theoretical"
+    claims["survey"] = dict(support=["survey"], background=[], relation="association")
     uses = dict(path=["effect"], construct=["mixed"], measure=["construct","scale"],
                 fork=["coef"], experiment=["path","measure","coef"])
     doc = dict(synthetic=True, sources=sources, links=links, quotes=quotes,
@@ -242,58 +244,64 @@ def literature():
                stat=dict(kind="corr",value="−0.21",unit="raw",interval=["−0.37","−0.05"],
                          passage="survey",value_span=[4,9],interval_span=[17,len(survey)]),
                claims=claims, uses=uses, corrections=[dict(source="s2",by_diff="s4",reason="係數誤植"),
-                                                      dict(source="s2",passages=["scale"],reason="量表說明撤回")],
+                                                      dict(source="s2",passages=["scale"],reason="量表說明撤回",
+                                                           status="retracted",passage_sha256=hashlib.sha256(
+                                                               lines["s2"][2].encode()).hexdigest())],
                reviews=[dict(settles=[1],keep=["other"]),dict(settles=[2],keep=["other"])],
-               survey_relation="association", interview=dict(refutes="所有應聘者都在意回覆速度", form="universal",
+               interview=dict(refutes="所有應聘者都在意回覆速度", form="universal",
                                                             inference_scope="僅此受訪者", statistics=[]))
     save("literature.json", doc)
     # Producer uses the authoring text, never the checker or an extraction cache.
-    versions = {}
-    for a, _, b in links:
-        if sources[a]["edition"] in ("preprint","correction"):
-            versions[a] = [i+1 for i,(x,y) in enumerate(zip(lines[a],lines[b])) if x != y]
+    versions = {a:[n for n,pair in enumerate(zip(lines[a],lines[b]),1) if pair[0]!=pair[1]]
+                for a,relation,b in links if relation!="shares_data"}
     work = {k:k for k in sources}
     for a, _, b in links:
         old = work[a], work[b]
         work = {k:min(old) if v in old else v for k,v in work.items()}
-    correction = doc["corrections"][0]
-    touched = {k for k,q in quotes.items() if q["source"]==correction["source"] and
-               q["paragraph"] in versions[correction["by_diff"]]}
-    removed = touched.copy()
-    for k, c in claims.items():
-        if touched.intersection(c["support"]):
-            touched.add(k)
-    for k, deps in uses.items():
-        if touched.intersection(deps):
-            touched.add(k)
-    pending = [i for i,c in enumerate(doc["corrections"],1)
-               if set(c.get("passages",removed)).intersection(claims["mixed"]["support"])]
-    outstanding = []
+    changes = []
+    for change in doc["corrections"]:
+        if "by_diff" in change:
+            affected = {k for k,q in quotes.items() if q["source"]==change["source"]
+                        and q["paragraph"] in versions[change["by_diff"]]}
+        else:
+            affected = set(change["passages"])
+        states, hints, reached = {}, [], set(affected)
+        for k,c in claims.items():
+            lost = affected.intersection(c["support"])
+            states[k] = ("needs_review" if lost==set(c["support"]) else
+                         "partly_affected" if lost else "unchanged")
+            if lost:
+                reached.add(k)
+            if affected.intersection(c["background"]):
+                hints.append(k)
+        direct = []
+        for k,deps in uses.items():
+            if reached.intersection(deps):
+                reached.add(k)
+            if affected.intersection(deps):
+                direct.append(k)
+        changes.append(dict(passages=sorted(affected),status=states,hints=hints,direct=sorted(direct),
+                            indirect=sorted(reached.intersection(uses)-set(direct)),impact=sorted(reached)))
+    opened = {i for i,c in enumerate(changes,1) if c["status"]["mixed"]!="unchanged"}
     for review in doc["reviews"]:
-        pending = [i for i in pending if i not in review["settles"]]
-        outstanding.append(len(pending))
+        opened.difference_update(review["settles"])
+        for seq in review["settles"]:
+            changes[seq-1].update(unsettled=len(opened),kept=sorted(set(review["keep"]) &
+                                  set(claims["mixed"]["support"])-set.union(*(set(c["passages"]) for c in changes))))
     stat = doc["stat"]
     quoted = lines[quotes[stat["passage"]]["source"]][quotes[stat["passage"]]["paragraph"]-1]
     span = lambda limits: quoted[limits[0]:limits[1]]
     valid = span(stat["value_span"])==stat["value"] and span(stat["interval_span"])=="["+", ".join(stat["interval"])+"]"
-    return dict(catalog={k:[v["edition"],v["data_id"]] for k,v in sources.items()},
-                reasons=[c["reason"] for c in doc["corrections"]],
-                dependencies=sorted([p,k] for k,refs in uses.items() for p in refs),
-                support={k:c["support"] for k,c in claims.items()},
-                interview=[doc["interview"]["refutes"],doc["interview"]["inference_scope"]],
-                articles=len(lines), independent=len(set(work.values())), work=work, changed=versions,
+    return dict(articles=len(lines), independent=len(set(work.values())), work=work, changed=versions,
                 quotes={k:"ok" if (lines[q["source"]] or [q["corrected"]["text"]])[q["paragraph"]-1]
                         [slice(*q["span"])]==q["quote"] else "quote_mismatch" for k,q in quotes.items()},
-                scan="text" if lines["s7"] else "none", statistic="ok" if valid else "value_mismatch",
-                cell=table[doc["cell"]["row"]-1][0],
-                causal="待檢驗", prevalence=False, impact=sorted(touched), manuscripts=[],
-                status={k:("needs_review" if set(c["support"]) <= removed else
-                           "partly_affected" if removed.intersection(c["support"]) else "unchanged") for k,c in claims.items()},
-                hints=[k for k,c in claims.items() if removed.intersection(c["background"])],
-                open_after_review=outstanding)
+                scan="text" if lines["s7"] else "none",statistic="ok" if valid else "value_mismatch",
+                cell_verified=table[doc["cell"]["row"]-1][0]==doc["cell"]["row_header"],
+                causal="待檢驗" if doc["claims"]["survey"]["relation"]=="association" else "unknown",
+                prevalence=bool(doc["interview"]["statistics"]), changes=changes, manuscripts=[])
 
 
-def story(model):
+def story(model,claims):
     people = dict(author=dict(role="researcher", participates=True), bot=dict(role="assistant", participates=True))
     starts = dict(question=dict(original="回覆會影響錄用嗎？",
                                 question=dict(subject=None,comparison=None,expected_difference=None,
@@ -311,73 +319,121 @@ def story(model):
     rec = dict(theory="理論推演", claim="mixed", edge="speed-resp", indicator="trust", time=0,
                competitor="招聘時間壓力", test="固定緊迫性後比較", node="trust", expected="+",
                opposite="信任較高時減弱", draft="measured")
-    candidates = [rec,dict(rec,theory=None,claim="survey"),dict(rec,node="信賴"),dict(rec,expected="-")]
+    query_claim = "survey"
+    candidates = [rec,dict(rec,claim=query_claim),dict(rec,node="信賴"),dict(rec,expected="-"),dict(rec,theory=None)]
     slow = dict(id="slow",operation="隔日回信",element="speed")
     fast = dict(id="fast",operation="立刻回信",element="speed")
     low = dict(id="low",operation="一個月後到職",element="urgency")
     high = dict(id="high",operation="翌日到職",element="urgency")
+    # The initial assistant submission and two edits describe the three draft versions.
     factors = [dict(node="speed",kind="manipulated",levels=[slow,fast]),
-               dict(node="urgency",kind="measured",levels=[low,high])]
+               dict(node="urgency",kind="measured",levels=[])]
     groups = [a["id"]+"-"+b["id"] for a in (slow,fast) for b in (low,high)]
     contrasts = [dict(id=b["id"], elements=["speed-resp"],failure="快速組不較高",
                       weights={a["id"]+"-"+b["id"]:w for a,w in ((slow,-1),(fast,1))}) for b in (low,high)]
     contrasts.append(dict(id="interaction",elements=["w-urgency"],failure="兩差相同",
                           weights=dict(zip(groups,[1,-1,-1,1]))))
-    draft = dict(by="bot", n=None, factors=factors, planned_contrasts=contrasts, removed=[groups[-1]],
+    draft = dict(id="experiment", by="bot", model="full", n=None, factors=factors,
+                 planned_contrasts=[dict(id="speed",elements=["speed-resp"],
+                                    weights=dict(slow=-1,fast=1),failure="快速組不較高")],
                  order_conditions=[["warmth","ability"],["ability","warmth"]],
                  rule=dict(text="先查區分效度與時序",on_missing="undetermined",
-                           discriminant="untested",order_evidence="unreviewed"))
-    # Actions to perform, not fabricated activity logs. The late case initially
-    # has no formula. Its later association tightens unknown to after.
-    views = dict(tree=dict(surface="tree",spec="full"),coefficient=dict(surface="coefficient",spec="full"),
-                 older=dict(surface="tree",spec=None))
-    draft.update(columns=["speed","urgency"],edges=["speed-resp"])
-    events = dict(tree=["coverage_started","tree","set","link"],
-                  coefficient=["coverage_started","coefficient","set","link"],
-                  before=["coverage_started","set","tree","link"],
-                  late=["coverage_started","older","set","link"],
+                           discriminant="untested",order_evidence="unreviewed"),
+                 columns=["speed","urgency"],edges=["speed-resp"])
+    edits = [dict(node="urgency",kind="manipulated",levels=[low,high],planned_contrasts=contrasts),
+             dict(remove_group=groups[-1])]
+    submissions = [dict(by="bot",patch=dict(n=312)),dict(by="bot",patch=dict(discriminant="pass")),
+                   dict(by="bot",patch=dict(order_evidence="sufficient")),
+                   dict(by="author",patch=dict(discriminant="pass"),basis=[])]
+    # These are selectors in the scenario, not run receipts or activity records.
+    views = dict(tree=dict(surface="tree",run="current",object="run"),
+                 coefficient=dict(surface="coefficient",run="current",object=TARGET),
+                 older=dict(surface="tree",run="legacy",object="run"))
+    catalog = dict(current="full",legacy=None)
+    link = dict(run="current",edge="speed-resp")
+    events = dict(tree=["coverage_started","tree","set",link],
+                  coefficient=["coverage_started","coefficient","set",link],
+                  before=["coverage_started","set","tree",link],
+                  late=["coverage_started","older","set",dict(run="legacy",edge="speed-resp")],
                   gap=["set","tree"])
-    preview = dict(before=["edge"], after=["edge","experiment"])
-    s = dict(synthetic=True, people=people, starts=starts, direction=direction, searches=searches,
-             disciplines=["psychology"], candidates=candidates, aliases={"信賴":"trust"}, draft=draft,
-             display_n=312, assistant_n=312, views=views, events=events, setter="author", preview=preview)
+    preview = dict(model="full",element="speed-resp",before=[],added=[draft["id"]])
+    libraries = dict(fixture=["psychology"],offline=["psychology"])
+    searches[3]["library"]="offline"
+    searches.append(dict(query,library="other",reply=None,access=[]))
+    for i,q in enumerate(searches):
+        q["id"] = "q"+str(i)
+        if q["lost"] and q["lookup"]=="supported":
+            q["verification"] = dict(client_token=q["id"],at=q["reply"],state="found")
+    s = dict(synthetic=True,people=people,starts=starts,direction=direction,searches=searches,
+             libraries=libraries,candidates=candidates,aliases={"信賴":"trust"},draft=draft,
+             display_n=312,submissions=submissions,draft_edits=edits,runs=catalog,views=views,events=events,
+             setter="author",preview=preview)
     save("story.json",s)
-    clusters = {}
+    clusters, reasons = {}, {}
     for i,c in enumerate(candidates):
-        if c["theory"]:
-            clusters.setdefault(c["expected"],[]).append(i)
-    timing, initial = {}, {}
+        if not c["theory"]:
+            reasons[str(i)] = "missing_fields"
+        elif claims[c["claim"]]["relation"]=="association":
+            reasons[str(i)] = "association_only"
+        else:
+            clusters.setdefault((c["edge"],s["aliases"].get(c["node"],c["node"]),c["expected"]),[]).append(i)
+    timing,initial = {},{}
     for key,seq in events.items():
         past = seq[:seq.index("set")]
-        seen = [views[e]["spec"] for e in past if e in views]
-        used = {factor for spec in seen if spec for term in model["flags"]["--spec"][spec]["terms"]
+        seen = {views[e]["run"] for e in past if e in views}
+        used = {factor for run in seen if catalog[run] for term in model["flags"]["--spec"][catalog[run]]["terms"]
                 for factor in term.split(":")}
         initial[key] = ("after" if used.intersection(draft["columns"]) else
-                        "unknown" if None in seen or "coverage_started" not in past else "before")
-        timing[key] = "after" if seen and "link" in seq else initial[key]
+                        "unknown" if any(catalog[r] is None for r in seen) or "coverage_started" not in past else "before")
+        linked = any(isinstance(a,dict) and a["run"] in seen and a["edge"] in draft["edges"] for a in seq)
+        timing[key] = "after" if linked else initial[key]
     predicted = direction["predictions"][direction["next_test"]]
     distinct = len(set(predicted))>1 and "?" not in predicted
     evidence = direction["evidence"] if distinct else []
-    missing = [c["id"] for c in contrasts if set(c["weights"]).intersection(draft["removed"])]
-    return dict(initial_timing=initial,views=views,
-                start_text={k:v["original"] for k,v in starts.items() if "original" in v},
-                start_sources=starts["literature"]["sources"],
-                direction_sha256=fingerprint(direction),
-                requests=[fingerprint(q) for q in searches],
-                suggestions=[fingerprint(c) for c in candidates],
-                design_sha256=fingerprint(draft),
-                displayed=s["display_n"], refused_n=s["assistant_n"],
-                snapshots=[fingerprint(refs) for refs in preview.values()],
-                starts={k:bool(v) for k,v in starts.items()}, autonomy="pending" if "自主感" not in direction["measured"] else "measured",
-                direction=dict(distinguishes=distinct, supported=evidence, both=not evidence),
-                search=[("denied" if q["discipline"] not in s["disciplines"] else
-                         "unverified" if q["lost"] and q["lookup"]=="unsupported" else
-                         "recovered" if q["lost"] else q["access"] or "not_found") for q in searches],
-                candidates=list(clusters.values()), clues=[i for i,c in enumerate(candidates) if not c["theory"]],
-                sample_n=draft["n"], assistant="rejected" if s["assistant_n"] is not None else "candidate", groups=dict(measured=[slow["id"],fast["id"]],crossed=groups),
-                missing=missing,
-                incomplete_factorial=bool(draft["removed"]), order=draft["rule"]["on_missing"], timing=timing,
-                preview="preview_stale" if preview["before"]!=preview["after"] else "valid")
+    versions = []
+    current = {f["node"]:f for f in factors}
+    deleted = set()
+    tests = draft["planned_contrasts"]
+    for op in [{},*edits]:
+        if "node" in op:
+            current[op["node"]] = op
+            tests = op["planned_contrasts"]
+        elif op:
+            deleted.add(op["remove_group"])
+        cells = [""]
+        for f in current.values():
+            if f["kind"]=="manipulated":
+                cells = [(a+"-"+l["id"]).lstrip("-") for a in cells for l in f["levels"]]
+        versions.append(dict(groups=[c for c in cells if c not in deleted],
+                             missing=[c["id"] for c in tests if deleted.intersection(c["weights"])],
+                             incomplete_factorial=bool(deleted.intersection(cells))))
+    refusals = []
+    for submission in submissions:
+        field, = submission["patch"]
+        if people[submission["by"]]["role"]=="assistant":
+            refusals.append("sample.n" if field=="n" else field)
+        elif not submission["basis"]:
+            refusals.append("basis")
+    outcomes = []
+    for q in searches:
+        if q["discipline"] not in libraries.get(q["library"],[]):
+            result = "denied"
+        elif q.get("verification",{}).get("client_token")==q["id"]:
+            result = "recovered"
+        elif q["lost"]:
+            result = "unverified"
+        else:
+            result = ["僅摘要" if a=="abstract" else "未取得" if a=="none" else "全文"
+                      for a in q["access"]] or "not_found"
+        outcomes.append(result)
+    return dict(initial_timing=initial,timing=timing,starts={k:bool(v) for k,v in starts.items()},
+                autonomy="pending" if "自主感" not in direction["measured"] else "measured",
+                direction=dict(distinguishes=distinct,supported=evidence,both=not evidence),
+                search=outcomes,candidates=list(clusters.values()),clues=reasons,
+                drafts=versions,rejections=refusals,order=draft["rule"]["on_missing"],
+                preview="preview_stale" if draft["id"] in preview["added"] and
+                preview["element"] in draft["edges"] else "valid")
+
 
 def graph(rows, people, model):
     times = dict(speed=0, resp=2, warmth=3, ability=3, intent=5, urgency=0, trust=0,
@@ -386,6 +442,9 @@ def graph(rows, people, model):
     graph = dict(synthetic=True, time=times, items=items, initial=["speed-resp","resp-intent"],
                  focal="resp", steps=[], order="fixed",
                  mapping=dict(full="full",reduced="drop_other",missing="full"))
+    graph["measurements"] = {k:dict(source="panel",column=k,table="data/panel.csv",
+                                         file_sha256=sha(ROOT/"data/panel.csv"))
+                             for k in ("speed","urgency","trust","resp")}
     graph["dictionary"] = dict(blank=dict(definition=None,measure=None),
                                scale=dict(definition="原文量表",measure="scale"))
     graph["layout"] = [dict(node="trust",x=10,y=30),dict(node="trust",x=40,y=50),dict(undo=True)]
@@ -406,6 +465,9 @@ def graph(rows, people, model):
         if parent:
             graph["steps"].append(dict(id=key,parent=parent,op=op))
         parts = set(edges) | {"w-"+m for m in mods} | {"ctl-"+c for c in controls}
+        waiting = [dict(id="w-"+m,moderator=m,target=None,was="speed-resp",status="pending")
+                   for m in sorted(pending)]
+        parts.update(m["id"] for m in waiting)
         if joint:
             parts.add("joint")
         before = elements.get(parent,set())
@@ -436,7 +498,8 @@ def graph(rows, people, model):
                     extra_terms=sorted(set(specs["full"]["terms"])-eq[target]))
                if state=="spec_gap" else None)
         history[key] = dict(gap=gap,added=sorted(parts-before),removed=sorted(before-parts),
-                            pending=sorted(pending), equations={k:sorted(v) for k,v in eq.items()},
+                            pending=waiting, unresolved={m["id"]:"pending" for m in waiting},
+                            equations={k:sorted(v) for k,v in eq.items()},
                             roles=dict(mediator=sorted(lhs & rhs),moderator=sorted(mods),control=sorted(controls)),
                             blocked=sorted(blocked),retime=sorted(retime),proposal=state,
                             options=options if state=="ready" else [],before=len(old),after=len(sample),
@@ -491,11 +554,14 @@ def graph(rows, people, model):
             a,b,*tail = sorted(pairs)
             affine = all((x-a[0])*(b[1]-a[1])==(y-a[1])*(b[0]-a[0]) for x,y in tail)
         measurements[column] = "no" if affine or items[name]==items["warmth"] else "yes"
-    return dict(layout=dict(current=graph["layout"][0],trail=graph["layout"][:-1],runs=[]),
-                dictionary=graph["dictionary"],models=history,match=comparisons,independent=measurements,
-                schedule=times,items=items,controls={s["op"]["node"]:s["op"]["reason"]
-                for s in graph["steps"] if s["op"]["kind"]=="add_control"},
-                retimed={s["op"]["node"]:s["op"]["time"] for s in graph["steps"] if s["op"]["kind"]=="set_time"})
+    history_layout = []
+    for move in graph["layout"]:
+        if move.get("undo"):
+            history_layout.pop()
+        else:
+            history_layout.append(move)
+    return dict(layout=dict(current=history_layout[-1],runs=[]),
+                models=history,match=comparisons,independent=measurements)
 
 
 def main():
@@ -505,7 +571,9 @@ def main():
         cli = Path(tmp)/"ariadne"
         subprocess.run(["go","build","-o",cli,"./cmd/ariadne"],check=True)
         manifests(cli, model, decl)
-    answer = dict(synthetic=True, literature=literature(), story=story(model), **graph(rows,people,model))
+    library = literature()
+    claims = json.loads((ROOT/"literature.json").read_bytes())["claims"]
+    answer = dict(synthetic=True, literature=library, story=story(model,claims), **graph(rows,people,model))
     save("expected.json", answer)
     print("PASS synthetic P10 sources, scenarios, T05 manifests and expected.json")
 

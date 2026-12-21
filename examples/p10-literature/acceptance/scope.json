@@ -161,7 +161,7 @@
         "type": "core",
         "kind": "go",
         "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/library",
-        "name": "TestP10_R04_06_page-image_Scan",
+        "name": "TestP10_R04_06_page_image_Scan",
         "assertion": "無文字層時由頁圖修訂"
       },
       {

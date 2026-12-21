@@ -179,7 +179,8 @@
       "support": [
         "coef"
       ],
-      "background": []
+      "background": [],
+      "relation": "theoretical"
     },
     "mixed": {
       "support": [
@@ -187,7 +188,8 @@
         "scale",
         "other"
       ],
-      "background": []
+      "background": [],
+      "relation": "theoretical"
     },
     "stable": {
       "support": [
@@ -195,7 +197,15 @@
       ],
       "background": [
         "coef"
-      ]
+      ],
+      "relation": "theoretical"
+    },
+    "survey": {
+      "support": [
+        "survey"
+      ],
+      "background": [],
+      "relation": "association"
     }
   },
   "uses": {
@@ -229,7 +239,9 @@
       "passages": [
         "scale"
       ],
-      "reason": "量表說明撤回"
+      "reason": "量表說明撤回",
+      "status": "retracted",
+      "passage_sha256": "3720374b34f2f5ed72432666213abc7dfe259fbc0270515e4d2983c3c382b5b5"
     }
   ],
   "reviews": [
@@ -250,7 +262,6 @@
       ]
     }
   ],
-  "survey_relation": "association",
   "interview": {
     "refutes": "所有應聘者都在意回覆速度",
     "form": "universal",

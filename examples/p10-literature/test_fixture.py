@@ -39,6 +39,7 @@ class Fixture(unittest.TestCase):
 
     def change(self, name, edit, reason):
         with self.subTest(name=name, reason=reason):
+            self.check()
             path = self.root/name
             raw = path.read_bytes()
             try:
@@ -49,6 +50,7 @@ class Fixture(unittest.TestCase):
                 self.check(reason)
             finally:
                 path.write_bytes(raw)
+            self.check()
 
     def test_generation(self):
         before = files(self.root)
@@ -67,7 +69,7 @@ class Fixture(unittest.TestCase):
         self.change("literature.json", lambda x: x["cell"].update(row=2), "row_header")
         self.change("literature.json", lambda x: x["quotes"]["scan"].update(quote="9"), "quote_mismatch")
         self.change("expected.json", lambda x: x["literature"].update(independent=8), "independent")
-        self.change("expected.json", lambda x: x["literature"]["impact"].pop(), "impact")
+        self.change("expected.json", lambda x: x["literature"]["changes"][0]["impact"].pop(), "impact")
         self.change("literature.json", lambda x: x["reviews"].reverse(), "settles")
         self.change("expected.json", lambda x: x["story"].update(autonomy="supported"), "autonomy")
 
@@ -88,7 +90,7 @@ class Fixture(unittest.TestCase):
         self.change("graph.json", lambda x: x["time"].update(resp=1.0), "integer")
 
     def test_story(self):
-        for field in ("starts", "search", "groups", "missing", "candidates", "timing", "preview", "direction"):
+        for field in ("starts", "search", "drafts", "rejections", "candidates", "timing", "preview", "direction"):
             self.change("expected.json", lambda x: x["story"].update({field:None}), field)
         self.change("story.json", lambda x: x["draft"].update(n=x["display_n"]), "sample.n")
         self.change("story.json", lambda x: x["searches"][0].update(reply="2025-01-01T00:00:00Z"), "reply")
@@ -112,6 +114,7 @@ class Fixture(unittest.TestCase):
         ]
         for filename,edit,why in tests:
             with self.subTest(file=filename,reason=why):
+                self.check()
                 path = self.root/filename
                 manifests = list(self.root.glob("*.manifest.json"))
                 try:
@@ -124,19 +127,14 @@ class Fixture(unittest.TestCase):
                             obj = list(csv.DictReader(f))
                         edit(obj)
                         with path.open("w",newline="") as f:
-                            writer = csv.DictWriter(f,obj[0].keys())
+                            writer = csv.DictWriter(f,obj[0].keys(),lineterminator="\n")
                             writer.writeheader()
                             writer.writerows(obj)
-                    for manifest in manifests:
-                        m = json.loads(manifest.read_bytes())
-                        for entry in m["files"]:
-                            if entry["path"]==filename:
-                                entry["sha256"] = digest(path)
-                                m["reference"]["file_sha256"][filename] = digest(path)
-                        manifest.write_text(json.dumps(m))
+                    from test_revision import bind
+                    bind(self.root,path)
                     self.check(why)
                 finally:
-                    for p in [path]+manifests:
+                    for p in [path,self.root/"graph.json"]+manifests:
                         shutil.copyfile(ROOT/p.relative_to(self.root),p)
         self.check()
 
@@ -157,13 +155,13 @@ class Fixture(unittest.TestCase):
         self.change("story.json",lambda x:x["draft"]["order_conditions"].pop(),"order_conditions")
         self.change("story.json",lambda x:x["draft"]["planned_contrasts"][0].update(failure=""),"failure")
         self.change("story.json",lambda x:x["candidates"][3].update(expected="+"),"candidates")
-        self.change("story.json",lambda x:x["direction"]["predictions"]["恢復選擇後抱怨減少"].reverse(),
-                    "direction_sha256")
+        self.change("story.json",lambda x:x["direction"]["predictions"]["恢復選擇後抱怨減少"].__setitem__(1,"+"),
+                    "opposite predictions")
         self.change("story.json",lambda x:x["people"]["author"].update(participates=False),"researcher")
         self.change("story.json",lambda x:x["searches"][3].update(reply="2026-10-01T12:01:00Z"),
                     "unsupported recovery")
         self.change("story.json",lambda x:x["searches"][1].update(access=["full"]),"denied search")
-        self.change("expected.json",lambda x:x["story"].update(assistant="accepted"),"assistant")
+        self.change("expected.json",lambda x:x["story"].update(rejections=[]),"rejections")
         self.change("expected.json",lambda x:x["story"].update(clues=[]),"clues")
         self.check()
 
