@@ -1,0 +1,71 @@
+{
+  "synthetic": true,
+  "goal_set_at": "2025-09-05T09:00:00Z",
+  "adopted_at": "2025-09-05T09:25:00Z",
+  "adopted_confirmed_by": "synthetic-observer",
+  "ended_at": "2025-09-05T09:26:00Z",
+  "segments": [
+    {
+      "kind": "hands_on",
+      "minutes": 20
+    },
+    {
+      "kind": "checking",
+      "minutes": 5
+    }
+  ],
+  "errors_found": 0,
+  "help_requests": 0,
+  "external_reminders": 0,
+  "answers": {
+    "exited_months": [
+      "2025-01",
+      "2025-06"
+    ],
+    "explanation": "先固定设定换样本，再固定共同样本加滞后项"
+  },
+  "retell": {
+    "number_source": "合成通报",
+    "change": "恢复一条转发",
+    "unknown": "无法识别因果效应",
+    "question": "通报与结果如何关联",
+    "basis": "月度样本",
+    "next_step": "核对来源",
+    "misunderstood_step": null
+  },
+  "checks": {
+    "exited_months": {
+      "passed": true,
+      "evidence": [
+        {
+          "kind": "sequence",
+          "id": "old-last-sequence",
+          "sha256": "4633ca844862f2ddbd66f8427f9226e9aef792b017b0bf11a8bb1b313b61a865"
+        }
+      ],
+      "confirmed_by": "synthetic-observer"
+    },
+    "two_steps": {
+      "passed": true,
+      "evidence": [
+        {
+          "kind": "sequence",
+          "id": "old-last-sequence",
+          "sha256": "4633ca844862f2ddbd66f8427f9226e9aef792b017b0bf11a8bb1b313b61a865"
+        }
+      ],
+      "confirmed_by": "synthetic-observer"
+    },
+    "mismatch": {
+      "passed": true,
+      "evidence": [
+        {
+          "kind": "audit",
+          "id": "old-last-audit",
+          "sha256": "989dcebeaeaf6bfdda68018c2782b9e9f2dbf4ac22af5801cf787cb0f49524b1"
+        }
+      ],
+      "confirmed_by": "synthetic-observer"
+    }
+  }
+}

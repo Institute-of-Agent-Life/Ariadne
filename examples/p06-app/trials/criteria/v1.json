@@ -1,0 +1,15 @@
+{
+  "synthetic": true,
+  "schema": "ariadne.trial-criteria/v1",
+  "criteria": [
+    {
+      "id": "independent",
+      "text": "合成次日复核",
+      "measure": "external_reminders",
+      "threshold": 0
+    }
+  ],
+  "chosen_by": "synthetic-observer",
+  "at": "2025-09-01T09:00:00Z",
+  "after_start": false
+}
