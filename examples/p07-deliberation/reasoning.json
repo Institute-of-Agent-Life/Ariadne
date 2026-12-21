@@ -1,0 +1,298 @@
+{
+  "synthetic": true,
+  "decisions": [
+    {
+      "id": "r1",
+      "kind": "reject",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "reason": "資料不足",
+      "decided_by": "me",
+      "target": {
+        "kind": "hypothesis",
+        "id": "h1",
+        "version": 1,
+        "sha256": "636ff1ac8e92ad1553aa923d95c6c0298647a96f337d9115499294a33e37aceb"
+      },
+      "reopen_condition": "補齊原始材料",
+      "impact": [
+        "h1"
+      ],
+      "at": "2026-11-02T00:00:00Z",
+      "schema": "ariadne.decision/v1",
+      "proposed_by": "me",
+      "executed_by": "me",
+      "evidence": [
+        "pre"
+      ],
+      "seen": [],
+      "preview_sha256": null,
+      "entry": "decision",
+      "outputs": [],
+      "request_id": "synthetic-r1",
+      "claim_sha256": "a359aef99cfdf03dcf920d5c3a2b2eb06efb02a79abe421c85e981af4df39a77",
+      "inputs": [
+        {
+          "kind": "hypothesis",
+          "id": "h1",
+          "version": 1,
+          "sha256": "636ff1ac8e92ad1553aa923d95c6c0298647a96f337d9115499294a33e37aceb"
+        }
+      ]
+    },
+    {
+      "id": "r2",
+      "kind": "reject",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "reason": "資料不足",
+      "decided_by": "me",
+      "target": {
+        "kind": "hypothesis",
+        "id": "h2",
+        "version": 1,
+        "sha256": "583e91cb704841fbbf269aed3377c39cff5901c06af19989cc6595bfe0b66b6b"
+      },
+      "reopen_condition": "補齊原始材料",
+      "impact": [
+        "h2"
+      ],
+      "at": "2026-11-02T00:00:00Z",
+      "schema": "ariadne.decision/v1",
+      "proposed_by": "me",
+      "executed_by": "me",
+      "evidence": [
+        "pre"
+      ],
+      "seen": [],
+      "preview_sha256": null,
+      "entry": "decision",
+      "outputs": [],
+      "request_id": "synthetic-r2",
+      "claim_sha256": "67028e4e13f8f10f87f80d2c2ba11181961fd209a9dde68ee32f94f27aed988f",
+      "inputs": [
+        {
+          "kind": "hypothesis",
+          "id": "h2",
+          "version": 1,
+          "sha256": "583e91cb704841fbbf269aed3377c39cff5901c06af19989cc6595bfe0b66b6b"
+        }
+      ]
+    },
+    {
+      "kind": "withdraw",
+      "study": {
+        "id": "p07-app",
+        "synthetic": true
+      },
+      "id": "w",
+      "target_decision": "r2",
+      "at": "2026-11-03T00:00:00Z",
+      "schema": "ariadne.decision/v1",
+      "proposed_by": "me",
+      "executed_by": "me",
+      "evidence": [
+        "pre"
+      ],
+      "seen": [],
+      "preview_sha256": null,
+      "entry": "decision",
+      "outputs": [],
+      "request_id": "synthetic-w",
+      "decided_by": "me",
+      "reason": "合成撤回",
+      "inputs": [
+        "r2"
+      ],
+      "from_point": "r2",
+      "carried": [],
+      "not_carried": []
+    }
+  ],
+  "reasons": [
+    {
+      "id": "short",
+      "text": "期數不足",
+      "resolve_condition": "八個月"
+    },
+    {
+      "id": "shared",
+      "text": "樣本同源",
+      "resolve_condition": "獨立資料"
+    }
+  ],
+  "considered": [
+    "pre"
+  ],
+  "evidence": [
+    {
+      "id": "pre",
+      "kind": "literature",
+      "file": {
+        "path": "support/pre.txt",
+        "sha256": "0861305f1b526c502ef0d09c891fc135fc58e2d1b63e5c3279e7f546922c72e9"
+      },
+      "work": {
+        "version": "preprint",
+        "id": "study-A"
+      },
+      "title": "合成 pre",
+      "added_by": "me",
+      "at": "2026-11-01T00:00:00Z"
+    },
+    {
+      "id": "paper",
+      "kind": "literature",
+      "file": {
+        "path": "support/paper.txt",
+        "sha256": "f376cdff62f52baf37e5e84a1e85c8c8fc59a8ef8d81165c30a39ba1c7728916"
+      },
+      "work": {
+        "version": "published",
+        "id": "study-A"
+      },
+      "title": "合成 paper",
+      "added_by": "me",
+      "at": "2026-12-01T00:00:00Z"
+    },
+    {
+      "id": "intro",
+      "kind": "literature",
+      "file": {
+        "path": "support/intro.txt",
+        "sha256": "2524b0a4e27d7aa43030ade25a8464794a02994cd20d90112f237f690f90a410"
+      },
+      "work": {
+        "version": "commentary",
+        "id": "study-A"
+      },
+      "title": "合成 intro",
+      "added_by": "me",
+      "at": "2026-12-01T00:00:00Z"
+    },
+    {
+      "id": "copy",
+      "kind": "literature",
+      "file": {
+        "path": "support/copy.txt",
+        "sha256": "f376cdff62f52baf37e5e84a1e85c8c8fc59a8ef8d81165c30a39ba1c7728916"
+      },
+      "work": {
+        "version": "published",
+        "id": "study-A"
+      },
+      "title": "合成 copy",
+      "added_by": "me",
+      "at": "2026-12-01T00:00:00Z"
+    },
+    {
+      "id": "v2",
+      "kind": "literature",
+      "file": {
+        "path": "support/v2.txt",
+        "sha256": "c76a089cbe4e24ab085c61ad7afa141b9ab6151544f6957846d0a267bbbe3271"
+      },
+      "work": {
+        "version": "published",
+        "id": "study-A"
+      },
+      "title": "合成 v2",
+      "added_by": "me",
+      "at": "2026-12-01T00:00:00Z"
+    },
+    {
+      "id": "data",
+      "kind": "data",
+      "file": {
+        "path": "support/data.txt",
+        "sha256": "41972ebcc28a5c2ba83b87c5efa6b2af2f41500a7af4f82c41bbe8f710af7c67"
+      },
+      "work": {
+        "version": "dataset"
+      },
+      "title": "合成 data",
+      "added_by": "me",
+      "at": "2026-12-01T00:00:00Z"
+    }
+  ],
+  "requests": [
+    {
+      "decision": "r1",
+      "addresses": [
+        {
+          "reason": "short",
+          "evidence": [
+            "pre",
+            "paper",
+            "intro",
+            "copy"
+          ],
+          "argument": "核對出版版本"
+        },
+        {
+          "reason": "shared",
+          "evidence": [
+            "data"
+          ],
+          "argument": "來源不同"
+        }
+      ]
+    },
+    {
+      "decision": "r1",
+      "addresses": [
+        {
+          "reason": "short",
+          "evidence": [
+            "copy"
+          ],
+          "argument": "更名"
+        }
+      ]
+    },
+    {
+      "decision": "r1",
+      "addresses": [
+        {
+          "reason": "short",
+          "evidence": [
+            "v2"
+          ],
+          "argument": "增補月份"
+        }
+      ]
+    },
+    {
+      "decision": "r2",
+      "addresses": [
+        {
+          "reason": "short",
+          "evidence": [
+            "v2"
+          ],
+          "argument": "已撤回"
+        }
+      ]
+    }
+  ],
+  "reason_binding": {
+    "decision": "r1",
+    "decision_sha256": "2dffa196685ea8da8ba6a061a3fa090d9e4554d1cc78e29ff18414a6409ca433",
+    "scope": {
+      "target": {
+        "kind": "hypothesis",
+        "id": "h1",
+        "version": 1,
+        "sha256": "636ff1ac8e92ad1553aa923d95c6c0298647a96f337d9115499294a33e37aceb"
+      },
+      "claim_sha256": "a359aef99cfdf03dcf920d5c3a2b2eb06efb02a79abe421c85e981af4df39a77",
+      "impact": [
+        "h1"
+      ]
+    }
+  }
+}

@@ -1,0 +1,578 @@
+{
+  "synthetic": true,
+  "question_sha256": "ea9dad2c7c2e9d31b0afa4744a956a2d2cd045d78e914acc615fc48ced05a86b",
+  "initial": {
+    "before": {
+      "pairs": {
+        "me-a": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [],
+          "source": "same_source"
+        },
+        "me-b": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification",
+              "a": "sample",
+              "b": "spec"
+            }
+          ],
+          "source": "same_source"
+        },
+        "me-c": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification",
+              "a": "sample",
+              "b": "both"
+            }
+          ],
+          "source": "same_source"
+        },
+        "a-b": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification",
+              "a": "sample",
+              "b": "spec"
+            }
+          ],
+          "source": "same_source"
+        },
+        "a-c": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification",
+              "a": "sample",
+              "b": "both"
+            }
+          ],
+          "source": "same_source"
+        },
+        "b-c": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification",
+              "a": "spec",
+              "b": "both"
+            }
+          ],
+          "source": "same_source"
+        }
+      },
+      "status": "text_unresolved"
+    },
+    "after": {
+      "pairs": {
+        "me-a": {
+          "status": "all_same",
+          "primary_layer": null,
+          "differences": [],
+          "source": "same_source"
+        },
+        "me-b": {
+          "status": "conclusion_only",
+          "primary_layer": "definition",
+          "differences": [
+            {
+              "id": "c2",
+              "layer": "definition",
+              "a": "採用觀測月之前一個月",
+              "b": "應該用本月活躍量"
+            },
+            {
+              "id": "c3",
+              "layer": "identification",
+              "a": "sample",
+              "b": "spec"
+            }
+          ],
+          "source": "same_source"
+        },
+        "me-c": {
+          "status": "split",
+          "primary_layer": "identification",
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification",
+              "a": "sample",
+              "b": "both"
+            }
+          ],
+          "source": "same_source"
+        },
+        "a-b": {
+          "status": "conclusion_only",
+          "primary_layer": "definition",
+          "differences": [
+            {
+              "id": "c2",
+              "layer": "definition",
+              "a": "取前一個月的活躍量",
+              "b": "應該用本月活躍量"
+            },
+            {
+              "id": "c3",
+              "layer": "identification",
+              "a": "sample",
+              "b": "spec"
+            }
+          ],
+          "source": "same_source"
+        },
+        "a-c": {
+          "status": "split",
+          "primary_layer": "identification",
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification",
+              "a": "sample",
+              "b": "both"
+            }
+          ],
+          "source": "same_source"
+        },
+        "b-c": {
+          "status": "split",
+          "primary_layer": "definition",
+          "differences": [
+            {
+              "id": "c2",
+              "layer": "definition",
+              "a": "應該用本月活躍量",
+              "b": "使用上月統計值"
+            },
+            {
+              "id": "c3",
+              "layer": "identification",
+              "a": "spec",
+              "b": "both"
+            }
+          ],
+          "source": "same_source"
+        }
+      },
+      "status": "split"
+    },
+    "coverage": {
+      "dev1": {
+        "target": 24,
+        "counts": {
+          "me": {
+            "visible": 24,
+            "cited": 1
+          },
+          "a": {
+            "visible": 24,
+            "cited": 1
+          },
+          "b": {
+            "visible": 24,
+            "cited": 1
+          },
+          "c": {
+            "visible": 24,
+            "cited": 0
+          }
+        }
+      },
+      "dev2": {
+        "target": 24,
+        "counts": {
+          "me": {
+            "visible": 0,
+            "cited": 0
+          },
+          "a": {
+            "visible": 0,
+            "cited": 0
+          },
+          "b": {
+            "visible": 0,
+            "cited": 0
+          },
+          "c": {
+            "visible": 0,
+            "cited": 0
+          }
+        }
+      },
+      "dev3": {
+        "target": 24,
+        "counts": {
+          "me": {
+            "visible": 24,
+            "cited": 0
+          },
+          "a": {
+            "visible": 24,
+            "cited": 0
+          },
+          "b": {
+            "visible": 24,
+            "cited": 0
+          },
+          "c": {
+            "visible": 24,
+            "cited": 1
+          }
+        }
+      },
+      "dev4": {
+        "target": 24,
+        "counts": {
+          "me": {
+            "visible": 23,
+            "cited": 0
+          },
+          "a": {
+            "visible": 23,
+            "cited": 0
+          },
+          "b": {
+            "visible": 23,
+            "cited": 0
+          },
+          "c": {
+            "visible": 23,
+            "cited": 0
+          }
+        }
+      }
+    },
+    "common_gap": {
+      "dev2": {
+        "sample_excluded": 24,
+        "unknown": 0
+      }
+    },
+    "answer_sha256": {
+      "me": "112045fd7502a0b572ca340d22c9bf35bef973d5c1ccab1a20dbd48499eed36f",
+      "a": "04fb0f1e568ea17f7b3e10c4a1f472159202374d047a4fc00ce7f4615079d355",
+      "b": "426dc33055dddd7a388c7d67f4bbb8e31a2392340fdbe80ad7a35cb133f276a1",
+      "c": "4eb383f8adb8d70d55048edf46bed5c393b8b3e6d3eb7d2a75271fd647348f81"
+    },
+    "sources": {
+      "me": [
+        "run:$biased_sha"
+      ],
+      "a": [
+        "run:$biased_sha"
+      ],
+      "b": [
+        "run:$biased_sha"
+      ],
+      "c": [
+        "run:$biased_sha"
+      ]
+    },
+    "effective": {
+      "me": "credible",
+      "a": "credible",
+      "b": "credible",
+      "c": "not_credible"
+    }
+  },
+  "agents": {
+    "status": {
+      "fake-a": "sealed",
+      "fake-b": "sealed",
+      "fake-c": "sealed",
+      "fake-d": "sealed",
+      "fake-e": "sealed",
+      "fake-text": "sealed",
+      "fake-offline": "absent",
+      "fake-slow": "late"
+    },
+    "independence": {
+      "fake-a": "independent",
+      "fake-b": "independent",
+      "fake-c": "independent"
+    },
+    "same_model": [
+      "fake-b",
+      "fake-d"
+    ],
+    "blind_review": "fake-e",
+    "missing": {
+      "status": "incomplete",
+      "effective": [
+        "me",
+        "a",
+        "b"
+      ]
+    }
+  },
+  "discussion": {
+    "results": {
+      "b": "sealed",
+      "c": "sealed",
+      "empty": "invalid:changes",
+      "forged": "invalid:new_evidence",
+      "wrong-to": "invalid:to",
+      "pattern": "sealed",
+      "late": "late_join"
+    },
+    "answer_sha256": {
+      "b": "02030d99d01b49b968aac56c97a05b5582f023edab1f8fe24e91414d08119fc8",
+      "c": "a1db7b688e5e0b2fc8db9cc18a74db630654925bdf53c30789a1885c76752648",
+      "empty": "6747c39ed79de2face3e6220011d098a476138fa6c8f63038a7f83f54400b443",
+      "forged": "7b5cd0f1c3c67144c291f7e769c9b3730ae8dcb97b614b4261e75302088b5679",
+      "wrong-to": "a99083c3ab2b1577e35f523b317e39a558525b90532302345b92f9b61a0f7d01",
+      "pattern": "47ff7c75cf23ef2cbf4c83b2fd23f3c4b66f67cf7eabe59d84dee843f07a19cd",
+      "late": "4eb383f8adb8d70d55048edf46bed5c393b8b3e6d3eb7d2a75271fd647348f81"
+    },
+    "risk": {
+      "kind": "reminder",
+      "downgraded": [
+        "cases"
+      ]
+    },
+    "effective": {
+      "me": "credible",
+      "a": "credible",
+      "b": "undetermined",
+      "c": "not_credible"
+    },
+    "independence": "unprotected",
+    "summary": {
+      "pairs": {
+        "me-a": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [],
+          "source": "same_source"
+        },
+        "me-b": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification",
+              "a": "sample",
+              "b": "spec"
+            }
+          ],
+          "source": "overlap"
+        },
+        "me-c": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification",
+              "a": "sample",
+              "b": "both"
+            },
+            {
+              "id": "c4",
+              "layer": "value",
+              "a": "no",
+              "b": "yes"
+            }
+          ],
+          "source": "same_source"
+        },
+        "a-b": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification",
+              "a": "sample",
+              "b": "spec"
+            }
+          ],
+          "source": "overlap"
+        },
+        "a-c": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification",
+              "a": "sample",
+              "b": "both"
+            },
+            {
+              "id": "c4",
+              "layer": "value",
+              "a": "no",
+              "b": "yes"
+            }
+          ],
+          "source": "same_source"
+        },
+        "b-c": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification",
+              "a": "spec",
+              "b": "both"
+            },
+            {
+              "id": "c4",
+              "layer": "value",
+              "a": "no",
+              "b": "yes"
+            }
+          ],
+          "source": "overlap"
+        }
+      },
+      "status": "text_unresolved"
+    },
+    "join": {
+      "seat": "s3",
+      "status": "late_join"
+    }
+  },
+  "leaks": {
+    "summary": {
+      "hits": [
+        {
+          "field": "text",
+          "kind": "content",
+          "start": 3,
+          "end": 11
+        },
+        {
+          "field": "text",
+          "kind": "content",
+          "start": 4,
+          "end": 12
+        },
+        {
+          "field": "text",
+          "kind": "content",
+          "start": 5,
+          "end": 13
+        }
+      ],
+      "status": "refused",
+      "path": "shared.txt",
+      "material_sha256": "b6ee5ff11c3da70ea6a933b62842e58985654cdef908835c49d86cbe938b6d3f"
+    },
+    "retro": {
+      "hits": [
+        {
+          "field": "text",
+          "kind": "content",
+          "start": 3,
+          "end": 11
+        },
+        {
+          "field": "text",
+          "kind": "content",
+          "start": 4,
+          "end": 12
+        },
+        {
+          "field": "text",
+          "kind": "content",
+          "start": 5,
+          "end": 13
+        }
+      ],
+      "detected_by": "retro_scan",
+      "judgment": "exposed",
+      "previous": "sealed",
+      "path": "shared.txt",
+      "material_sha256": "b6ee5ff11c3da70ea6a933b62842e58985654cdef908835c49d86cbe938b6d3f"
+    },
+    "code": {
+      "hits": [
+        {
+          "field": "text",
+          "kind": "name",
+          "start": 3,
+          "end": 11
+        }
+      ],
+      "status": "refused",
+      "path": "brief.txt",
+      "material_sha256": "ad4435b1e088e8fe656c5b3d7ef2b15905110116e2c09ab1c8bb108ce950a6fe"
+    },
+    "history": {
+      "status": "refused",
+      "reason": "researcher_history",
+      "path": "support/history.txt",
+      "material_sha256": "8a2ec433f8c64d0959914d8590b5f4f55fef40366254c57cc1ef58b1eb9d1f5d"
+    },
+    "rename": {
+      "hits": [
+        {
+          "field": "path",
+          "kind": "name",
+          "start": 3,
+          "end": 7
+        }
+      ],
+      "detected_by": "scan_forced",
+      "judgment": "exposed",
+      "path": "判斷/變號成立.csv",
+      "material_sha256": "35b6836199b3b3c2a9344875f540c873ae7c497927f03cb6bfaacd419905ea68"
+    }
+  },
+  "reopen": [
+    {
+      "status": "pending_researcher",
+      "materials": 3,
+      "studies": 2,
+      "duplicate_material": [
+        "pre",
+        "copy"
+      ],
+      "same_work_as_considered": [
+        "paper",
+        "intro"
+      ]
+    },
+    {
+      "status": "duplicate_material",
+      "materials": 0,
+      "studies": 0,
+      "duplicate_material": [
+        "copy"
+      ],
+      "same_work_as_considered": []
+    },
+    {
+      "status": "pending_researcher",
+      "materials": 1,
+      "studies": 1,
+      "duplicate_material": [],
+      "same_work_as_considered": [
+        "v2"
+      ]
+    },
+    {
+      "status": "rejection_withdrawn"
+    }
+  ]
+}
