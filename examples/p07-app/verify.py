@@ -117,6 +117,11 @@ def lineage(run,work):
     with serve(run.parent,work) as request:
         route = "runs/"+run.name+"/"
         request(route+"coefficient")
+        if not read(run/"manifest.json").get("derivation"):
+            ctx = dict(study="p07-app",branch="base",run=run.name,map="tree",sample=[],anchor=dict(term="x"),time=None,
+                       object=dict(kind="coefficient",id="x"))
+            request("locate",dict(context=ctx,to="flow"),200)
+            request("locate",dict(context=dict(ctx,object=dict(kind="coefficient",id="missing")),to="flow"),404)
         for r in rows(run/"outputs/out/product_month.csv"):
             k = r["unit"]
             u = request(route+"units/"+k)
@@ -207,11 +212,14 @@ def exercise(tmp):
         else:
             key = (study.root.name,term,tuple((k,v) for k,v in flags.items() if k!="engine"))
             estimates.setdefault(key,{})[flags["engine"]] = point
-        if sid=="s001":
-            lineage(run,work)
-            child = derive(run,work)
-            lineage(child,work)
+        if sid in ("s001","s002"):
+            branch_work = work if sid=="s001" else tmp/"python-workspace"
+            branch_work.mkdir(exist_ok=True)
+            lineage(run,branch_work)
+            child = derive(run,branch_work)
+            lineage(child,branch_work)
             require(abs(artifacts(child,data,flags,term,"all")-point)>1e-6,"dedupe effect")
+            print("PASS",sid,flags["engine"],"P02 locate 200/404, text and P03 all",run.name,child.name)
         elif sid in ("s005","s009","s054") or "groupcheck" in flags:
             with serve(runs,work) as request:
                 request("runs/"+run.name+"/coefficient")

@@ -1,6 +1,5 @@
 {
   "synthetic": true,
-  "question_sha256": "ea9dad2c7c2e9d31b0afa4744a956a2d2cd045d78e914acc615fc48ced05a86b",
   "initial": {
     "before": {
       "pairs": {
@@ -16,9 +15,7 @@
           "differences": [
             {
               "id": "c3",
-              "layer": "identification",
-              "a": "sample",
-              "b": "spec"
+              "layer": "identification"
             }
           ],
           "source": "same_source"
@@ -29,9 +26,7 @@
           "differences": [
             {
               "id": "c3",
-              "layer": "identification",
-              "a": "sample",
-              "b": "both"
+              "layer": "identification"
             }
           ],
           "source": "same_source"
@@ -42,9 +37,7 @@
           "differences": [
             {
               "id": "c3",
-              "layer": "identification",
-              "a": "sample",
-              "b": "spec"
+              "layer": "identification"
             }
           ],
           "source": "same_source"
@@ -55,9 +48,7 @@
           "differences": [
             {
               "id": "c3",
-              "layer": "identification",
-              "a": "sample",
-              "b": "both"
+              "layer": "identification"
             }
           ],
           "source": "same_source"
@@ -68,9 +59,7 @@
           "differences": [
             {
               "id": "c3",
-              "layer": "identification",
-              "a": "spec",
-              "b": "both"
+              "layer": "identification"
             }
           ],
           "source": "same_source"
@@ -92,15 +81,11 @@
           "differences": [
             {
               "id": "c2",
-              "layer": "definition",
-              "a": "採用觀測月之前一個月",
-              "b": "應該用本月活躍量"
+              "layer": "definition"
             },
             {
               "id": "c3",
-              "layer": "identification",
-              "a": "sample",
-              "b": "spec"
+              "layer": "identification"
             }
           ],
           "source": "same_source"
@@ -111,9 +96,7 @@
           "differences": [
             {
               "id": "c3",
-              "layer": "identification",
-              "a": "sample",
-              "b": "both"
+              "layer": "identification"
             }
           ],
           "source": "same_source"
@@ -124,15 +107,11 @@
           "differences": [
             {
               "id": "c2",
-              "layer": "definition",
-              "a": "取前一個月的活躍量",
-              "b": "應該用本月活躍量"
+              "layer": "definition"
             },
             {
               "id": "c3",
-              "layer": "identification",
-              "a": "sample",
-              "b": "spec"
+              "layer": "identification"
             }
           ],
           "source": "same_source"
@@ -143,9 +122,7 @@
           "differences": [
             {
               "id": "c3",
-              "layer": "identification",
-              "a": "sample",
-              "b": "both"
+              "layer": "identification"
             }
           ],
           "source": "same_source"
@@ -156,15 +133,11 @@
           "differences": [
             {
               "id": "c2",
-              "layer": "definition",
-              "a": "應該用本月活躍量",
-              "b": "使用上月統計值"
+              "layer": "definition"
             },
             {
               "id": "c3",
-              "layer": "identification",
-              "a": "spec",
-              "b": "both"
+              "layer": "identification"
             }
           ],
           "source": "same_source"
@@ -362,26 +335,6 @@
         "missing": []
       }
     },
-    "answer_sha256": {
-      "me": "112045fd7502a0b572ca340d22c9bf35bef973d5c1ccab1a20dbd48499eed36f",
-      "a": "04fb0f1e568ea17f7b3e10c4a1f472159202374d047a4fc00ce7f4615079d355",
-      "b": "426dc33055dddd7a388c7d67f4bbb8e31a2392340fdbe80ad7a35cb133f276a1",
-      "c": "4eb383f8adb8d70d55048edf46bed5c393b8b3e6d3eb7d2a75271fd647348f81"
-    },
-    "sources": {
-      "me": [
-        "run:$biased_sha"
-      ],
-      "a": [
-        "run:$biased_sha"
-      ],
-      "b": [
-        "run:$biased_sha"
-      ],
-      "c": [
-        "run:$biased_sha"
-      ]
-    },
     "effective": {
       "me": "credible",
       "a": "credible",
@@ -409,103 +362,6 @@
       "fake-b",
       "fake-d"
     ],
-    "attempts": {
-      "fake-a": {
-        "executor_sha256": "8680d53520a2dee67a2cb6c74095e71fb978878a7a54aa68bb9fd5c04aab48e8",
-        "exit": 0,
-        "delay": 0,
-        "delivery": "file",
-        "changes": [
-          {
-            "path": "out/judgment.json",
-            "op": "add"
-          }
-        ],
-        "answer": "a"
-      },
-      "fake-b": {
-        "executor_sha256": "28e967a780ba0c1ff35e44bb9a68b715ebfa7bb12e564dd3e2a562ba06bb8736",
-        "exit": 0,
-        "delay": 0,
-        "delivery": "file",
-        "changes": [
-          {
-            "path": "out/judgment.json",
-            "op": "add"
-          }
-        ],
-        "answer": "b"
-      },
-      "fake-c": {
-        "executor_sha256": "602aee81cd6eed329587b39b375ce2c54581a4437966b7646fe917e4c1e1a4bd",
-        "exit": 0,
-        "delay": 0,
-        "delivery": "file",
-        "changes": [
-          {
-            "path": "out/judgment.json",
-            "op": "add"
-          }
-        ],
-        "answer": "c"
-      },
-      "fake-d": {
-        "executor_sha256": "df9de9ba0fa7f7e6752ce0038b28ac9a341a4aa2202e12808a2c5b78916b7985",
-        "exit": 0,
-        "delay": 0,
-        "delivery": "file",
-        "changes": [
-          {
-            "path": "out/judgment.json",
-            "op": "add"
-          }
-        ],
-        "answer": "a"
-      },
-      "fake-e": {
-        "executor_sha256": "4f1ee0467195b3f1aceb55701e00a50ba7b2caaadf4314e565132aab2e2e714e",
-        "exit": 0,
-        "delay": 0,
-        "delivery": "file",
-        "changes": [
-          {
-            "path": "out/judgment.json",
-            "op": "add"
-          }
-        ],
-        "answer": "a"
-      },
-      "fake-text": {
-        "executor_sha256": "04df337010326dfc4d163588a5241d11d02985c89cf5fc8aaab72a9ccf0a025e",
-        "exit": 0,
-        "delay": 0,
-        "delivery": "message",
-        "changes": [],
-        "answer": "a"
-      },
-      "fake-offline": {
-        "executor_sha256": "a7650d62002e275dfeacadadd9e7f2c7fc37568fe70cb2f1385f406847f5019b",
-        "exit": 3,
-        "delay": 0,
-        "delivery": "file",
-        "changes": [],
-        "answer": "a"
-      },
-      "fake-slow": {
-        "executor_sha256": "e91bb9eb8794cf5b8a640c688ece17428652dca0f5e713c102f234ade2fe560b",
-        "exit": 0,
-        "delay": 2,
-        "delivery": "file",
-        "changes": [
-          {
-            "path": "out/judgment.json",
-            "op": "add"
-          }
-        ],
-        "answer": "a"
-      }
-    },
-    "code_sha256": "670e0adfcebdfb4d2848c769d17ead4b78d7b821bedb988f614a3cdfc9007aa0",
     "blind_review": "fake-e",
     "missing": {
       "status": "incomplete",
@@ -525,15 +381,6 @@
       "wrong-to": "invalid:to",
       "pattern": "sealed",
       "late": "late_join"
-    },
-    "answer_sha256": {
-      "b": "02030d99d01b49b968aac56c97a05b5582f023edab1f8fe24e91414d08119fc8",
-      "c": "a1db7b688e5e0b2fc8db9cc18a74db630654925bdf53c30789a1885c76752648",
-      "empty": "6747c39ed79de2face3e6220011d098a476138fa6c8f63038a7f83f54400b443",
-      "forged": "7b5cd0f1c3c67144c291f7e769c9b3730ae8dcb97b614b4261e75302088b5679",
-      "wrong-to": "a99083c3ab2b1577e35f523b317e39a558525b90532302345b92f9b61a0f7d01",
-      "pattern": "47ff7c75cf23ef2cbf4c83b2fd23f3c4b66f67cf7eabe59d84dee843f07a19cd",
-      "late": "4eb383f8adb8d70d55048edf46bed5c393b8b3e6d3eb7d2a75271fd647348f81"
     },
     "risk": {
       "kind": "reminder",
@@ -562,9 +409,7 @@
           "differences": [
             {
               "id": "c3",
-              "layer": "identification",
-              "a": "sample",
-              "b": "spec"
+              "layer": "identification"
             }
           ],
           "source": "overlap"
@@ -575,15 +420,11 @@
           "differences": [
             {
               "id": "c3",
-              "layer": "identification",
-              "a": "sample",
-              "b": "both"
+              "layer": "identification"
             },
             {
               "id": "c4",
-              "layer": "value",
-              "a": "no",
-              "b": "yes"
+              "layer": "value"
             }
           ],
           "source": "same_source"
@@ -594,9 +435,7 @@
           "differences": [
             {
               "id": "c3",
-              "layer": "identification",
-              "a": "sample",
-              "b": "spec"
+              "layer": "identification"
             }
           ],
           "source": "overlap"
@@ -607,15 +446,11 @@
           "differences": [
             {
               "id": "c3",
-              "layer": "identification",
-              "a": "sample",
-              "b": "both"
+              "layer": "identification"
             },
             {
               "id": "c4",
-              "layer": "value",
-              "a": "no",
-              "b": "yes"
+              "layer": "value"
             }
           ],
           "source": "same_source"
@@ -626,15 +461,11 @@
           "differences": [
             {
               "id": "c3",
-              "layer": "identification",
-              "a": "spec",
-              "b": "both"
+              "layer": "identification"
             },
             {
               "id": "c4",
-              "layer": "value",
-              "a": "no",
-              "b": "yes"
+              "layer": "value"
             }
           ],
           "source": "overlap"
@@ -669,9 +500,7 @@
           "end": 13
         }
       ],
-      "status": "refused",
-      "path": "shared.txt",
-      "material_sha256": "b6ee5ff11c3da70ea6a933b62842e58985654cdef908835c49d86cbe938b6d3f"
+      "status": "refused"
     },
     "retro": {
       "hits": [
@@ -696,9 +525,7 @@
       ],
       "detected_by": "retro_scan",
       "judgment": "exposed",
-      "previous": "sealed",
-      "path": "shared.txt",
-      "material_sha256": "b6ee5ff11c3da70ea6a933b62842e58985654cdef908835c49d86cbe938b6d3f"
+      "previous": "sealed"
     },
     "code": {
       "hits": [
@@ -709,15 +536,11 @@
           "end": 11
         }
       ],
-      "status": "refused",
-      "path": "brief.txt",
-      "material_sha256": "ad4435b1e088e8fe656c5b3d7ef2b15905110116e2c09ab1c8bb108ce950a6fe"
+      "status": "refused"
     },
     "history": {
       "status": "refused",
-      "reason": "researcher_history",
-      "path": "support/history.txt",
-      "material_sha256": "8a2ec433f8c64d0959914d8590b5f4f55fef40366254c57cc1ef58b1eb9d1f5d"
+      "reason": "researcher_history"
     },
     "rename": {
       "hits": [
@@ -729,10 +552,7 @@
         }
       ],
       "detected_by": "scan_forced",
-      "renamed": "neutral.csv",
-      "judgment": "exposed",
-      "path": "判斷/變號成立.csv",
-      "material_sha256": "35b6836199b3b3c2a9344875f540c873ae7c497927f03cb6bfaacd419905ea68"
+      "judgment": "exposed"
     }
   },
   "reopen": [
@@ -770,6 +590,5 @@
     {
       "status": "rejection_withdrawn"
     }
-  ],
-  "reasoning_sha256": "ad7ca066731027e3b19532c684c5fad7c7401029b567a3ecc35b382547c2801d"
+  ]
 }

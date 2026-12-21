@@ -110,6 +110,17 @@ def materials(frame):
     compare_material(report["n"],result["n"],"support/report.json n")
     for field in ("estimate","se","ci"):
         compare_material(report["inference"][field],result[field],"support/report.json inference."+field)
+    engine = data.model["engines"][flags["engine"]]
+    version = re.fullmatch(engine["version"],source["reference"]["env"][engine["probe"]])[1]
+    model = dict(schema="ariadne.model-report/v1",term=term,n=len(baseline),
+                 formula={k:spec[k] for k in ("outcome","terms","fixed_effects")},
+                 engine=dict(name=spec["engine"],algorithm="qr",defaults={"interval":"normal"},
+                             version=version,precision="double",missing="listwise"),
+                 weights=spec["weights"],products=spec["products"],sample=spec["sample"],
+                 inference=dict(spec["inference"],df=len(baseline)-len(data.products)-len(data.months)+1-len(spec["terms"]),
+                                groups=None,level=.95,conditions=["合成常態近似 "+flags["vcov"]],
+                                **{k:result[k] for k in ("estimate","ci","se")}))
+    compare_material(report,model,"support/report.json")
     return set(visible),excluded
 
 
@@ -121,12 +132,19 @@ def question(q):
              for text in [q["goal"],*q["stop"],*(c["prompt"] for c in q["checks"])]),"neutral question")
     need([c["layer"] for c in q["checks"]]==list(LAYERS) and
          [c["id"] for c in q["checks"]]==["c1","c2","c3","c4"] and q["checks"][1]["answer"]["type"]=="text","layers")
+    for rule,values in zip(q["checks"],(["yes","no"],None,["sample","spec","both"],["yes","no"])):
+        expected = dict(type="enum",values=values) if values else dict(type="text")
+        need(rule["answer"]==expected,"question.json "+rule["id"]+" answer.type/values")
+    need(all(isinstance(c["label"],str) and c["label"].strip() for c in q["conclusions"]),"conclusions label")
     need([c["code"] for c in q["conclusions"]]==["credible","not_credible","undetermined"],"conclusions")
     need(q["seats"]==[dict(seat="s"+str(i),channel="fake-"+k) for i,k in enumerate("abc",1)],"seats")
     need(q["prohibited"] and q["stop"] and q["delivery"]=="file" and
          set(q["requires"])=={"read_files","explain","write_file","verifiable"} and
          canonical(q["budget"])==canonical(dict(max_cost=0,max_minutes=20)),"requirements budget")
+    need(len(q["evidence"])==3,"question.json evidence count")
+    need(len(q["prohibited"])==2 and all(v.strip() for v in q["prohibited"]),"question.json prohibited")
     base,sample,target = q["evidence"]
+    need(target["path"]=="support/frame.csv","question.json evidence frame path")
     need(base["kind"]=="run_output" and base["path"]=="outputs/out/model.json" and
          q["object"]==dict(branch="base",run=base["run"],run_sha256=base["run_sha256"],selection=None)
          and sample["kind"]=="record_set" and sample["path"]=="outputs/out/frame.csv" and sample["key"]=="unit"
@@ -143,6 +161,7 @@ def question(q):
 def validate(q,who,answer,visible):
     need(answer["schema"]=="ariadne.judgment/v1" and answer["question_sha256"]=="$question_sha","question binding")
     need(answer["reasons"] and answer["title"] and answer["conclusion"] in {c["code"] for c in q["conclusions"]},"conclusion")
+    need(answer["findings"]==[] and answer["proposal"] is None,"answers.json findings/proposal")
     checks = answer["checks"]
     need(checks.keys()=={c["id"] for c in q["checks"]},"checks")
     keys,sources = set(),set()
@@ -150,7 +169,9 @@ def validate(q,who,answer,visible):
         item = checks[rule["id"]]
         spec = rule["answer"]
         need(item["answer"] and (spec["type"]=="text" or item["answer"] in spec["values"]),rule["id"])
+        need(len(item["evidence"])==1 and item["note"].strip(),"answers.json "+rule["id"]+" evidence/note")
         for ref in item["evidence"]:
+            need(len(ref["keys"])==1,"answers.json evidence keys")
             sample = q["evidence"][1]
             if who=="me":
                 need(ref.get("id")==sample["id"],"researcher evidence")
@@ -178,7 +199,7 @@ def pairs(q,answers,marks,sources):
                 unresolved = pair not in marks
                 different = marks.get(pair)=="differs"
             if different:
-                diff.append(dict(id=k,layer=rule["layer"],a=u,b=v))
+                diff.append(dict(id=k,layer=rule["layer"]))
         split = x["conclusion"]!=y["conclusion"]
         agreement = "text_unresolved" if unresolved else "split" if split else "conclusion_only" if diff else "all_same"
         layer = None if unresolved else diff[0]["layer"] if diff else "value" if split else None
@@ -201,6 +222,10 @@ def initial(q,book,frame,visible,excluded):
         for j,value in enumerate(("yes",None,("sample","sample","spec","both")[i],"no"),1):
             if value:
                 need(a["checks"][f"c{j}"]["answer"]==value,who+f" c{j}")
+        need(a["risk_notes"]==[],"answers.json initial risk_notes")
+        phrase = a["checks"]["c2"]["answer"]
+        need(("本月" in phrase if who=="b" else "上月" in phrase or "前一個月" in phrase),
+             "answers.json initial c2 marks")
         need(a["revises"] is None and a["changes"]==[],"initial revision")
     ordered = {p:ans[p] for p in PEOPLE}
     before,after = [pairs(q,ordered,m,sources) for m in ({},marks)]
@@ -218,8 +243,7 @@ def initial(q,book,frame,visible,excluded):
             gaps[group] = dict(sample_excluded=len(units&excluded.keys()),unknown=len(units-excluded.keys()))
     need(gaps=={"dev2":{"sample_excluded":24,"unknown":0}},"common_gap")
     return dict(before=before,after=after,coverage=coverage,common_gap=gaps,excluded=excluded,
-                answer_sha256={k:checksum(v) for k,v in ans.items()},
-                sources={k:sorted(v) for k,v in sources.items()},effective={k:v["conclusion"] for k,v in ans.items()})
+                effective={k:v["conclusion"] for k,v in ans.items()})
 
 
 def identity(c):
@@ -240,28 +264,42 @@ def independence(candidate,peers,exposed):
     return "independent"
 
 
-def eligible(candidate,prior,exposed,blind=False):
-    who = identity(candidate)
-    if who in exposed or any(identity(c)==who for c in prior):
-        return False
-    return not blind or independence(candidate,prior,exposed)=="independent"
+def delivery_status(candidate,q,script):
+    start = stamp(script["start"])
+    deadline = min(stamp(q["deadline"]),start+timedelta(minutes=q["budget"]["max_minutes"]))
+    if candidate["exit"]:
+        return "absent"
+    return "late" if start+timedelta(seconds=candidate["delay"])>deadline else "sealed"
+
+
+def eligible(candidate,prior,exposed,q,script):
+    return (identity(candidate) not in {identity(c) for c in prior}
+            and independence(candidate,prior,exposed)=="independent"
+            and candidate["delivery"]==q["delivery"]
+            and delivery_status(candidate,q,script)=="sealed")
 
 
 def agents(q,script):
     assistants = script["scenarios"]
     rounds = script["rounds"]
-    start = stamp(script["start"])
-    deadline = min(stamp(q["deadline"]),start+timedelta(minutes=q["budget"]["max_minutes"]))
     expected = {"fake-"+k for k in ("a","b","c","d","e","text","offline","slow")}
     need(set(assistants)==expected and script["synthetic"] is True,"assistants")
     status = {}
     for name,c in assistants.items():
         need(type(c["delay"]) is int and c["delay"]>=0 and type(c["exit"]) is int,"integer delay/exit")
-        status[name] = "absent" if c["exit"] else "late" if start+timedelta(seconds=c["delay"])>deadline else "sealed"
+        status[name] = delivery_status(c,q,script)
+        e = c["executor"]
+        need(e["tool"]["path"]=="assist/fake_assist.py" and e["instance_id"]==name[5:] and
+             e["device_id"]=="fixture" and e["workdir"]=="work" and e["destinations"]==[]
+             and e["model"]["vendor"]=="synthetic" and all(v["version"].isdigit() for v in (e["tool"],e["model"])),
+             "assist/scenarios.json "+name+" executor")
+        need(c["answer"] in ("a","b","c"),"assist/scenarios.json "+name+" answer")
         need(c["executor"]["kind"]=="fake" and identity(c)[0]==name and c["answer"] in "abc","executor")
         if name=="fake-text":
-            need(not c["changes"] and c["delivery"]=="message" and "python" in script["code"],"text only")
-        elif status[name]!="absent":
+            need(not c["changes"] and c["delivery"]=="message" and script["code"].startswith("```python\n") and script["code"].endswith("\n```"),"text only")
+        elif status[name]=="absent":
+            need(c["delivery"]=="file" and c["changes"]==[],"offline changes")
+        else:
             need(c["delivery"]=="file" and c["changes"]==[dict(path="out/judgment.json",op="add")],"file")
     need(status=={k:"late" if k=="fake-slow" else "absent" if k=="fake-offline" else "sealed" for k in assistants},"offline/slow")
     active = rounds["independent"]
@@ -272,31 +310,39 @@ def agents(q,script):
     for k,label in labels.items():
         need(label=="independent",f"assist/scenarios.json {k} executor.model {label}")
     reviewer = rounds["replacement"]
-    need(eligible(assistants[reviewer],prior,set(),blind=True) and reviewer=="fake-e",
+    need(reviewer in assistants,"assist/scenarios.json replacement channel")
+    need(eligible(assistants[reviewer],prior,set(),q,script) and reviewer=="fake-e",
          f"assist/scenarios.json {reviewer} executor.model fresh reviewer")
     other = rounds["same_model"]
+    need(other in assistants,"assist/scenarios.json same_model channel")
     same = [k for k in active if identity(assistants[k])[1:]==identity(assistants[other])[1:]]
     need(same==["fake-b"] and other=="fake-d","same_model")
-    attempts = {k:dict(executor_sha256=checksum(c["executor"]),exit=c["exit"],delay=c["delay"],
-                       delivery=c["delivery"],changes=c["changes"],answer=c["answer"]) for k,c in assistants.items()}
-    return dict(status=status,independence=labels,same_model=same+[other],attempts=attempts,
-                code_sha256=sha256(script["code"].encode()).hexdigest(),blind_review=reviewer,
+    for name,c in assistants.items():
+        suffix = "b" if name=="fake-d" else name[5:]
+        need(c["executor"]["model"]["name"]=="model-"+suffix,"assist/scenarios.json "+name+" model.name")
+    return dict(status=status,independence=labels,same_model=same+[other],blind_review=reviewer,
                 missing=dict(status="incomplete",effective=["me","a","b"]))
 
 
 def revisions(q,book,script,visible):
     materials = {m["id"]:m for m in script["materials"]}
-    need(set(materials)=={"summary","new","researcher_history"} and
+    need(all(m["path"]=="support/"+("history" if k=="researcher_history" else k)+".txt"
+             for k,m in materials.items()),"assist/scenarios.json material path")
+    need(len(script["materials"])==3 and set(materials)=={"summary","new","researcher_history"} and
          all(digest(m["path"])==m["sha256"] for m in materials.values()),"materials")
     available = {("additional/"+Path(m["path"]).name,m["sha256"]) for k,m in materials.items() if k!="summary"}
     old = {m["sha256"] for m in q["evidence"]}|{materials["summary"]["sha256"]}
     results = {}
     current = book["discussion"]
+    need(set(current)=={"b","c","late","pattern","empty","forged","wrong-to"},"discussion cases")
     for name,answer in current.items():
+        need(name=="pattern" or answer["risk_notes"]==[],"discussion risk_notes")
         who = {"late":"c","pattern":"a","c":"c"}.get(name,"b")
         validate(q,who,answer,visible)
         if name=="late":
             need(answer["revises"] is None and answer["changes"]==[],"late_join")
+            need(answer["checks"]==book["answers"][who]["checks"] and
+                 answer["conclusion"]==book["answers"][who]["conclusion"],"late_join answers")
             results[name] = "late_join"
             continue
         prev = book["answers"][who]
@@ -307,10 +353,15 @@ def revisions(q,book,script,visible):
         diff = {k for k in before if before[k]!=after[k]}
         changes = answer["changes"]
         reason = None
+        need(all(isinstance(d,dict) and all(isinstance(r,dict) for r in d["new_evidence"])
+                 for d in changes),"answers.json changes/new_evidence")
         if sorted(d["target"] for d in changes)!=sorted(diff):
             reason = "changes"
         for d in changes:
             k = d["target"]
+            need(k in before and d["from"]==before[k] and d["reason"].strip(),"changes target/from/reason")
+            valid = [c["code"] for c in q["conclusions"]] if k=="conclusion" else ["yes","no"]
+            need(d["to"] in valid,"changes to")
             if d["from"]!=before[k] or d["to"]!=after[k] or not d["reason"].strip():
                 reason = "to"
             if any((ref["path"],ref["content_sha256"]) not in available or ref["content_sha256"] in old
@@ -323,9 +374,22 @@ def revisions(q,book,script,visible):
         if name=="c":
             need(diff=={"c4"} and changes and changes[0]["after_seeing"]==["researcher_history"],"c history")
         results[name] = "invalid:"+reason if reason else "sealed"
+        if name in ("forged","wrong-to","empty"):
+            need(after==values(current["b"]),"answers.json invalid revision answers")
+            if name!="empty" and changes:
+                need(changes[0]["after_seeing"]==["new"] and len(changes[0]["new_evidence"])==1,
+                     "answers.json revision results new_evidence")
+                ref = changes[0]["new_evidence"][0]
+                need(ref["path"]=="additional/new.txt" and re.fullmatch("[0-9a-f]{64}",ref["content_sha256"]),
+                     "answers.json new_evidence path/digest")
+        if name=="b":
+            need(changes[0]["after_seeing"]==["new"],"b after_seeing")
     need(results==dict(b="sealed",c="sealed",empty="invalid:changes",forged="invalid:new_evidence",
                        pattern="sealed",late="late_join",**{"wrong-to":"invalid:to"}),"revision results "+str(results))
+    need(len(current["pattern"]["risk_notes"])==1,"pattern risk_notes")
     risk, = current["pattern"]["risk_notes"]
+    need(risk["counterexamples"]["found"]==[] and risk["cases"] and
+         risk["cases"][0]["ref"]=="deliberation:trial","pattern case")
     missing = []
     if len({v["ref"] for v in risk["cases"]})<2:
         missing.append("cases")
@@ -339,7 +403,7 @@ def revisions(q,book,script,visible):
     final = dict(me=book["answers"]["me"],**final)
     src = {k:validate(q,k,v,visible)[1] for k,v in final.items()}
     src["b"].add("file:"+materials["new"]["sha256"])
-    return dict(results=results,answer_sha256={k:checksum(v) for k,v in current.items()},risk=dict(kind="reminder",downgraded=missing),
+    return dict(results=results,risk=dict(kind="reminder",downgraded=missing),
                 effective={k:v["conclusion"] for k,v in final.items()},independence="unprotected",
                 summary=pairs(q,final,{},src),join=dict(seat="s3",status=results["late"]))
 
@@ -412,14 +476,17 @@ def leaks(q,answers,script,files=None):
                     state = dict(hits=hits,status="refused")
             elif op=="update":
                 if c["kind"]=="researcher_history" and q["hide_researcher_history"]:
+                    need(c["path"]=="support/history.txt","leaks.json history path")
                     need(c["text"]==(ROOT/c["path"]).read_text(),"history material")
                     state = dict(status="refused",reason="researcher_history")
             elif op=="force":
                 channels = script["scenarios"]
                 prior = [channels[k] for k in script["rounds"]["independent"]]
+                for field in ("channel","retry_channel"):
+                    name_id = c[field]
+                    need(name_id in channels and eligible(channels[name_id],prior,exposed,q,script),
+                         f"leaks.json rename exposure {field} ineligible {name_id}")
                 first,retry = channels[c["channel"]],channels[c["retry_channel"]]
-                need(all(eligible(agent,prior,exposed) for agent in (first,retry)),
-                     "leaks.json rename exposure channel ineligible")
                 hits = scan(q,baseline,c,sealed)
                 if hits:
                     exposed.add(identity(first))
@@ -428,9 +495,8 @@ def leaks(q,answers,script,files=None):
                 need(not scan(q,baseline,dict(c,path=c["renamed"]),sealed),"rename clean")
             elif op=="redispatch":
                 moved = dict(retry,executor=dict(retry["executor"],workdir=retry["executor"]["workdir"]+"/renamed"))
-                need(all(not eligible(agent,prior,exposed) for agent in (retry,moved)),
+                need(all(not eligible(agent,prior,exposed,q,script) for agent in (retry,moved)),
                      "leaks.json rename exposure retry_channel")
-                state["renamed"] = c["renamed"]
                 state["judgment"] = independence(moved,prior,exposed)
         if name in ("summary","retro","code"):
             kind = "name" if name=="code" else "content"
@@ -440,8 +506,6 @@ def leaks(q,answers,script,files=None):
         else:
             need(state.get("judgment")=="exposed" and any(h["field"]=="path" and h["kind"]=="name"
                  for h in state["hits"]),"rename exposure")
-        state["path"] = c["path"]
-        state["material_sha256"] = sha256(c["text"].encode()).hexdigest()
         result[name] = state
     return result
 
@@ -452,6 +516,7 @@ def reopen():
     reasons = case["reasons"]
     need([r["id"] for r in reasons]==["short","shared"] and
          all(r["resolve_condition"] and r["text"] for r in reasons),"two reasons")
+    sources = app["hypothesis_sources"](read(APP/"hypotheses.json"))
     rejects,withdrawn,refs = {},set(),{}
     ids = set()
     for r in case["decisions"]:
@@ -462,22 +527,31 @@ def reopen():
         ids.add(rid)
         need(r["schema"]=="ariadne.decision/v1" and r["study"]==dict(id="p07-app",synthetic=True)
              and r["study"]["synthetic"] is True,where+"decision study")
+        need(r.get("decided_by")=="me",where+"decided_by")
+        need(r["entry"]=="decision" and r["proposed_by"]==r["executed_by"]=="me" and
+             r["seen"]==r["outputs"]==[] and r["preview_sha256"] is None and r["reason"].strip(),
+             where+"entry/actors/seen/outputs/preview")
         if r["kind"]=="withdraw":
+            need(r["carried"]==r["not_carried"]==[] and r["evidence"]==case["considered"],where+"withdraw scope")
             prev = r["target_decision"]
             need(prev in rejects and prev not in withdrawn,where+"target_decision withdrawn rejection")
             need(at>stamp(rejects[prev]["at"]),where+"at before or equal to rejection")
             need(r["inputs"]==[prev] and r["from_point"]==prev,where+"inputs/from_point")
             withdrawn.add(prev)
             continue
-        need(r["kind"]=="reject",where+"kind")
+        need(r["kind"]=="reject" and rid in ("r1","r2"),where+"kind/id")
+        need(r["reopen_condition"].strip(),where+"reopen_condition")
         target = r["target"]
         need(target["kind"]=="hypothesis" and r["impact"]==[target["id"]] and
-             target["id"] in ("h1","h2"),where+"target")
+             target["id"]=={"r1":"h1","r2":"h2"}[rid],where+"target")
         v = target["version"]
         need(type(v) is int and v>=1,where+"target.version")
         file = f'hypotheses/{target["id"]}/v{v}.json'
         need((ROOT/file).is_file() and digest(file)==target["sha256"],where+"target.version "+file+" sha256")
         version = read(file)
+        app["hypothesis_format"](version,file)
+        source = sources["positive" if rid=="r1" else "wide"]
+        compare_material(version,dict(synthetic=True,**{k:v for k,v in source.items() if k not in ("id","spec")}),file)
         need(version["synthetic"] is True and stamp(version["registered_at"])<at and
              version["would_change_mind"] and version["prediction"]["sample"]["kind"]=="frame_keys",
              file+" hypothesis")
@@ -495,11 +569,15 @@ def reopen():
     for item in case["evidence"]:
         key = item["id"]
         stamp(item["at"])
+        need(item["kind"]==("data" if key=="data" else "literature") and item["added_by"]=="me",
+             "reasoning.json evidence kind/added_by")
+        need(item["file"]["path"]=="support/"+key+".txt","renamed material path")
         h = digest(item["file"]["path"])
         need(h==item["file"]["sha256"] and key not in evidence,"evidence sha "+key)
         evidence[key] = h
         work = item["work"].get("id","file:"+h)
         need(works.setdefault(h,work)==work,"work identity")
+    need(list(evidence)==["pre","paper","intro","copy","v2","data"],"reasoning.json evidence id")
     need(evidence["paper"]==evidence["copy"] and len(works)==5,"renamed material")
     need(len({works[evidence[k]] for k in ("pre","paper","intro","v2")})==1 and
          works[evidence["data"]]=="file:"+evidence["data"],"work identity")
@@ -513,9 +591,13 @@ def reopen():
     known = {works[h] for h in prior}
     used = set(prior)
     results = []
+    need(len(case["requests"])==4,"reasoning.json reopen materials requests")
     for request in case["requests"]:
+        need(request["addresses"],"reasoning.json reopen materials addresses")
         decision = request["decision"]
         need(decision in rejects,"reject")
+        need(request["rejection"]["decision"]==decision and type(request["rejection"]["reasons_version"]) is int
+             and request["rejection"]["reasons_version"]==1,"reasoning.json rejection reason version")
         need(canonical(request["rejection"])==canonical(refs[decision]),
              "reasoning.json requests.rejection reason version "+decision)
         for row in request["addresses"]:
@@ -538,6 +620,8 @@ def reopen():
                             materials=len(fresh),studies=len({works[h] for h in fresh}),
                             duplicate_material=duplicates,same_work_as_considered=same))
         used.update(fresh)
+    need(all(row["reason"]=="short" for req in case["requests"][1:] for row in req["addresses"]),
+         "reasoning.json reopen materials short")
     need([row["reason"] for row in case["requests"][0]["addresses"]]==["short","shared"] and
          case["requests"][0]["addresses"][1]["evidence"]==["data"],"reopen materials by reason")
     need([r.get("materials") for r in results]==[3,0,1,None] and results[0]["studies"]==2 and
@@ -545,13 +629,35 @@ def reopen():
     return results
 
 
+def digest_fields(obj,path):
+    if isinstance(obj,dict):
+        for key,value in obj.items():
+            if "sha256" in key and value is not None and not (isinstance(value,str) and value.startswith("$")):
+                need(isinstance(value,str) and re.fullmatch("[0-9a-f]{64}",value),path+" "+key+" format")
+            digest_fields(value,path+"."+key)
+    elif isinstance(obj,list):
+        for i,value in enumerate(obj):
+            digest_fields(value,f"{path}[{i}]")
+
+
 def compute():
     q,book,script = [read(f) for f in ("question.json","answers.json","assist/scenarios.json")]
+    for name,doc in [("reasoning.json",read("reasoning.json")),("answers.json",book),
+                     ("question.json",q),("assist/scenarios.json",script)]:
+        digest_fields(doc,name)
     need(book["synthetic"] is True,"answers.json synthetic")
     frame,visible,excluded = question(q)
-    return dict(synthetic=True,question_sha256=checksum(q),initial=initial(q,book,frame,visible,excluded),agents=agents(q,script),
-                discussion=revisions(q,book,script,visible),leaks=leaks(q,book["answers"],script),reopen=reopen(),
-                reasoning_sha256=checksum(read("reasoning.json")))
+    result = dict(synthetic=True,initial=initial(q,book,frame,visible,excluded),agents=agents(q,script),
+                discussion=revisions(q,book,script,visible),leaks=leaks(q,book["answers"],script),reopen=reopen())
+    # Keep the frozen input identities separate from the analytical conclusions.
+    frozen = read("bindings.json")
+    need(frozen["synthetic"] is True,"bindings.json synthetic")
+    names = {"question.json","answers.json","assist/scenarios.json","reasoning.json","leaks.json"}
+    need(frozen["files"].keys()==names,"bindings.json files")
+    for filename,h in frozen["files"].items():
+        need(re.fullmatch("[0-9a-f]{64}",h),"bindings.json sha256 format "+filename)
+        need(checksum(read(filename))==h,"bindings.json integrity "+filename)
+    return result
 
 
 if __name__=="__main__":

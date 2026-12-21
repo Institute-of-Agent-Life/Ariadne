@@ -1,5 +1,7 @@
 """Synthetic P07 collaboration, evidence and acceptance controls."""
 import json
+import csv
+from decimal import Decimal
 import hashlib
 from pathlib import Path
 import shutil
@@ -14,10 +16,14 @@ ROOT = Path(__file__).resolve().parent
 
 sys.dont_write_bytecode = True
 sys.path.insert(0,str(ROOT.parent/"p07-app"))
-from test_app import controls, module_at, sample_cases, survey
+from test_app import controls, module_at, sample_cases, edits
 
 
 class Deliberation(unittest.TestCase):
+    def test_rebound(self):
+        from test_census import collaboration_controls
+        collaboration_controls(self,self.root,self.app)
+
     def test_sample_declarations(self):
         controls(self,self.root,self.app,sample_cases())
 
@@ -28,10 +34,9 @@ class Deliberation(unittest.TestCase):
         prior = [people[k] for k in script["rounds"]["independent"]]
         fresh = people["fake-e"]
         self.assertEqual(oracle.independence(people["fake-d"],prior,set()),"same_model")
-        self.assertTrue(oracle.eligible(fresh,prior,set(),blind=True))
+        self.assertTrue(oracle.eligible(fresh,prior,set(),oracle.read("question.json"),script))
         exposed = {oracle.identity(fresh)}
-        self.assertFalse(oracle.eligible(fresh,prior,exposed,blind=True))
-        self.assertFalse(oracle.eligible(fresh,prior,exposed))
+        self.assertFalse(oracle.eligible(fresh,prior,exposed,oracle.read("question.json"),script))
         self.assertEqual(oracle.independence(fresh,prior,exposed),"exposed")
 
         def unknown(v,k):
@@ -78,9 +83,9 @@ class Deliberation(unittest.TestCase):
             self.assertEqual(hits,[dict(field="text",kind="content",start=0,end=8)] if detected else [])
             print("report baseline",len(files)==3,hits)
 
-    def test_leaf_survey(self):
-        files = ["question.json","assist/scenarios.json","leaks.json","reasoning.json","answers.json"]
-        survey(self.root,files,{})
+    def test_census(self):
+        from test_census import census
+        census(self,self.root,module_at(self.root/"check.py"),edits)
 
     def setUp(self):
         started = time.monotonic()
@@ -90,7 +95,7 @@ class Deliberation(unittest.TestCase):
         self.app = Path(t.name)/"p07-app"
         src = ROOT.parent/"p07-app"
         self.app.mkdir()
-        for name in ("check.py","audit.json","model.json","s001.manifest.json","s054.manifest.json"):
+        for name in ("check.py","hypotheses.json","audit.json","model.json","s001.manifest.json","s054.manifest.json"):
             shutil.copyfile(src/name,self.app/name)
         shutil.copytree(src/"data",self.app/"data",ignore=shutil.ignore_patterns("._*"))
         self.root = shutil.copytree(ROOT, Path(t.name)/"study", ignore=shutil.ignore_patterns("._*","__pycache__"))
@@ -122,10 +127,10 @@ class Deliberation(unittest.TestCase):
             ("answers.json",lambda x:x["answers"]["a"]["checks"]["c3"].update(answer="both"),"c3"),
             ("answers.json",lambda x:x["marks"].update({"a-b":"same"}),"marks"),
             ("answers.json",lambda x:x["marks"].pop("b-c"),"marks"),
-            ("answers.json",lambda x:x["answers"]["me"]["checks"]["c2"].update(answer="本月"),"expected.json initial"),
+            ("answers.json",lambda x:x["answers"]["me"]["checks"]["c2"].update(answer="本月"),"initial"),
             ("answers.json",lambda x:x["answers"]["me"]["checks"]["c1"].update(answer="no"),"c1"),
             ("answers.json",lambda x:x["answers"]["c"]["checks"]["c4"].update(answer="yes"),"c4"),
-            ("expected.json",lambda x:x["initial"]["coverage"]["dev2"].update(target=24.0),"expected.json initial"),
+            ("expected.json",lambda x:x["initial"]["coverage"]["dev2"].update(target=24.0),"initial"),
             ("question.json",lambda x:x.update(goal="變號成立"),"neutral"),
         ])
 
@@ -257,19 +262,44 @@ class Deliberation(unittest.TestCase):
         live = oracle.read("question.json")
         files.append(self.root/live["evidence"][2]["path"])
         expected = oracle.read("expected.json")["leaks"]
-        def scan_bound(materials):
-            for ref,file in zip(live["evidence"],materials):
+        def scan_bound(question_file,initial,materials):
+            q = json.loads(question_file.read_bytes())
+            for ref,file in zip(q["evidence"],materials):
                 self.assertEqual(ref["sha256"],verify.digest(file))
-            self.assertEqual(oracle.leaks(live,answers["answers"],scenarios,materials),expected)
-        scan_bound(files)
-        alternative = self.root/"support/biased.csv"
-        original = alternative.read_bytes()
-        alternative.write_bytes(original.replace(b"0.30125,",b"0.301250,",1))
-        self.assertNotEqual(original,alternative.read_bytes())
+            for who,answer in initial.items():
+                self.assertEqual(answer["question_sha256"],verify.digest(question_file))
+                if who!="me":
+                    for item in answer["checks"].values():
+                        for ref in item["evidence"]:
+                            self.assertEqual(ref["content_sha256"],q["evidence"][1]["sha256"])
+            self.assertEqual(oracle.leaks(q,initial,scenarios,materials),expected)
+        scan_bound(question,answers["answers"],files)
+        source = self.root/"support/biased.csv"
+        alternative = self.root/"equivalent.csv"
+        with source.open(newline="") as f:
+            rows = list(csv.DictReader(f))
+        row = next(r for r in rows if r["unit"]=="a01-2025-01")
+        old_value = Decimal(row["y"])
+        def write_sample(value):
+            row["y"] = value
+            with alternative.open("w",newline="") as f:
+                writer = csv.DictWriter(f,fieldnames=list(row),lineterminator="\n")
+                writer.writeheader()
+                writer.writerows(rows)
+        write_sample(format(old_value,"."+str(max(0,-old_value.as_tuple().exponent)+1)+"f"))
+        self.assertEqual(Decimal(row["y"]),old_value)
+        self.assertNotEqual(verify.digest(source),verify.digest(alternative))
         self.assertNotEqual(verify.digest(alternative),live["evidence"][1]["sha256"])
         oracle.compare_material(oracle.sample_table(alternative),actual,"equivalent decimals")
-        live["evidence"][1]["sha256"] = verify.digest(alternative)
-        scan_bound([files[0],alternative,files[2]])
+        alt_question = self.root/"equivalent-question.json"
+        bound["$sample_sha"] = verify.digest(alternative)
+        alt_question.write_text(bind((ROOT/"question.json").read_text()))
+        bound["$question_sha"] = verify.digest(alt_question)
+        initial = json.loads(bind((ROOT/"answers.json").read_text()))["answers"]
+        scan_bound(alt_question,initial,[files[0],alternative,files[2]])
+        write_sample(str(old_value+Decimal("0.001")))
+        with self.assertRaisesRegex(ValueError,"a01-2025-01.y"):
+            oracle.compare_material(oracle.sample_table(alternative),actual,"changed decimals")
         print("PASS live s001/s054, equivalent decimals, distinct sha256")
 
         def invoke(name,variant=None):

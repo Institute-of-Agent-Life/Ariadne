@@ -35,7 +35,9 @@ def edits(value, key=""):
                 yield f"[{i}]"+suffix, value[:i]+[changed]+value[i+1:]
     elif value is None:
         h = hashlib.sha256(key.encode()).hexdigest()
-        yield "", {"cluster":"app","weights":"x","selection":{"id":"s1","sha256":h},
+        yield "", {"equivalence":{"low":-.01,"high":.01},"image":"reference/table.png",
+                   "values":{"estimate":"1"},"sample_file":"reference/sample.csv",
+                   "groups":12,"parent":"other","cluster":"app","weights":"x","selection":{"id":"s1","sha256":h},
                    "proposal":{"base":{"run":"$base"},"scope":"batch","changes":[{"lever":"dedupe","old":"text","new":"all"}]},
                    "revises":"$a_sha"}.get(key,h)
     elif type(value) is bool:
@@ -52,67 +54,6 @@ def module_at(path):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-def mutation_count(value):
-    if isinstance(value,dict) and value:
-        return sum(map(mutation_count,value.values()))
-    if isinstance(value,list):
-        return 1+sum(map(mutation_count,value))
-    return 1
-
-
-def survey(root, files, allowed):
-    # Invoke the same computation and whole-result comparison in process for every edit.
-    oracle = module_at(root/"check.py")
-    expected = json.loads((root/"expected.json").read_bytes())
-
-    def check():
-        actual = oracle.compute()
-        if hasattr(oracle,"equal"):
-            oracle.equal(expected,actual,"expected")
-        else:
-            oracle.need(oracle.canonical(expected)==oracle.canonical(actual),"expected")
-
-    check()
-    unexpected = []
-    for rel in files:
-        path = root/rel
-        raw = path.read_bytes()
-        original = json.loads(raw)
-        cases = edits(original)
-        passed = []
-        due = mutation_count(original)
-        tested = 0
-        try:
-            for field,changed in cases:
-                path.write_text(json.dumps(changed,ensure_ascii=False,indent=2)+"\n")
-                observed = json.loads(path.read_bytes())
-                if observed!=changed or observed==original:
-                    raise AssertionError(f"unchanged {rel}{field}")
-                tested += 1
-                try:
-                    check()
-                except (KeyError,ValueError,OSError,TypeError,IndexError):
-                    continue
-                passed.append(field)
-        finally:
-            path.write_bytes(raw)
-        exempt = allowed.get(rel,{})
-        print(f"survey {rel} due={due} tested={tested} pass={len(passed)} exempt={len(exempt)}",
-              " ".join(passed),flush=True)
-        if tested!=due:
-            raise AssertionError(f"{rel} {tested} of {due} mutations")
-        if set(passed)!=set(exempt) or not all(exempt.values()):
-            unexpected.append((rel,sorted(set(passed)^set(exempt))))
-    check()
-    if unexpected:
-        raise AssertionError(str(unexpected))
-
-
-def declarations(root):
-    names = {"model.json","audit.json","levers.json","timing.json","group.json","attempts.json","specgrid.json"}
-    return sorted(p.relative_to(root).as_posix() for p in root.rglob("*.json") if p.name in names)
 
 
 def sample_cases():
@@ -160,6 +101,16 @@ def controls(test, root, folder, cases):
 class App(unittest.TestCase):
     def fixture(self):
         return shutil.copytree(ROOT,self.tmp/"study",ignore=shutil.ignore_patterns("._*","scripts","__pycache__"))
+
+    def test_rebound(self):
+        from test_census import app_controls
+        app_controls(self,self.fixture())
+
+    def test_archived_tables(self):
+        import verify
+        from test_census import archive_controls
+        run = verify.baseline(ROOT/"python/main-python.manifest.json",self.tmp/"runs")
+        archive_controls(self,shutil.copytree(run,self.tmp/"copy"))
 
     def test_sample_declarations(self):
         root = self.fixture()
@@ -251,11 +202,31 @@ class App(unittest.TestCase):
                                 for order in ((1,0,2),(0,2,1),(2,1,0),(0,1))]+[
                                 ("attempts.json",reverse_spec,"supersedes")])
 
-    def test_leaf_survey(self):
-        root = shutil.copytree(ROOT,self.tmp/"study",ignore=shutil.ignore_patterns("._*","scripts","__pycache__"))
-        files = declarations(root)
-        self.assertEqual(len(files),35)
-        survey(root,files,{})
+    def test_census(self):
+        from test_census import census
+        root = self.fixture()
+        census(self,root,module_at(root/"check.py"),edits)
+
+    def test_manifest_digest(self):
+        import verify
+        paths = [p for p in ROOT.rglob("*.manifest.json") if not p.name.startswith("._")]
+        self.assertEqual(len(paths),107)
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertEqual(verify.cli("baseline","digest","-manifest",path).strip(),
+                                 verify.read(path)["confirmation"]["digest"])
+        # An unattempted manifest has no run or P02 verification to fall back on.
+        untried = verify.read(ROOT/"s037.manifest.json")
+        invalid = self.tmp/"s037.manifest.json"
+        invalid.write_text(json.dumps(dict(untried,schema="ariadne.baseline/v1x")))
+        bad = subprocess.run([verify.CLI,"baseline","digest","-manifest",invalid],capture_output=True,text=True)
+        self.assertEqual(bad.returncode,2)
+        self.assertIn("schema",bad.stderr)
+        untried["spec"]["parameters"] += "x"
+        invalid.write_text(json.dumps(untried))
+        self.assertNotEqual(verify.cli("baseline","digest","-manifest",invalid).strip(),
+                            untried["confirmation"]["digest"])
+        print("PASS baseline digest 107, s037 invalid schema exit 2 and changed confirmation")
 
     def test_month_and_exclusions(self):
         oracle = module_at(ROOT/"check.py")
@@ -303,7 +274,9 @@ class App(unittest.TestCase):
                         data = json.loads(original)
                         edit(data)
                         path.write_text(json.dumps(data))
-                    result = run_check(root)
+                    from test_census import linked,patch
+                    with patch(root,linked(root,file,None) if path.suffix==".csv" else {}):
+                        result = run_check(root)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(reason, result.stderr)
                     self.assertNotIn("Traceback", result.stderr)

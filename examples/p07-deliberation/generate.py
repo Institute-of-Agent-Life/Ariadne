@@ -1,6 +1,8 @@
 """Rebuild synthetic hypothesis versions and freeze the associated rejection references."""
 from hashlib import sha256
 import json
+import runpy
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -17,7 +19,9 @@ def save(path,obj):
 
 
 def generate():
-    cases = {h["id"]:h for h in json.loads((ROOT.parent/"p07-app/hypotheses.json").read_bytes())}
+    app = ROOT.parent/"p07-app"
+    oracle = runpy.run_path(str(app/"check.py"))
+    cases = oracle["hypothesis_sources"](oracle["read"](app/"hypotheses.json"))
     path = ROOT/"reasoning.json"
     case = json.loads(path.read_bytes())
     decisions = {r["id"]:r for r in case["decisions"]}
@@ -38,7 +42,13 @@ def generate():
     for request in case["requests"]:
         request["rejection"] = refs[request["decision"]]
     save(path,case)
+    names = ("question.json","answers.json","assist/scenarios.json","reasoning.json","leaks.json")
+    hashes = {name:checksum(json.loads((ROOT/name).read_bytes())) for name in names}
+    save(ROOT/"bindings.json",dict(synthetic=True,files=hashes))
 
 
 if __name__=="__main__":
-    generate()
+    try:
+        generate()
+    except (ValueError,KeyError,TypeError) as err:
+        sys.exit("FAIL "+str(err))

@@ -1,0 +1,10 @@
+{
+  "synthetic": true,
+  "files": {
+    "question.json": "ea9dad2c7c2e9d31b0afa4744a956a2d2cd045d78e914acc615fc48ced05a86b",
+    "answers.json": "f3d3f9cd8ac6f3dbb194e0a6b7898e4bbbfa54ab894bef3a9c413cb1823f941b",
+    "assist/scenarios.json": "b5df4a693dcc32fc12ba7bc95aa20f59bd1b321b097e79d52d2d34b1c5a2f9dc",
+    "reasoning.json": "ad7ca066731027e3b19532c684c5fad7c7401029b567a3ecc35b382547c2801d",
+    "leaks.json": "502b2de5b3aac467448fdb70fabb83a070251b787f58fce06bb7ae25d6e06169"
+  }
+}

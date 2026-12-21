@@ -2367,59 +2367,7 @@
       "failed": 2,
       "not_attempted": 58,
       "succeeded": 40
-    },
-    "order": [
-      "s001.manifest.json",
-      "s002.manifest.json",
-      "s003.manifest.json",
-      "s004.manifest.json",
-      "broken/s005.manifest.json",
-      "s005.manifest.json",
-      "s006.manifest.json",
-      "s007.manifest.json",
-      "s008.manifest.json",
-      "s009.manifest.json",
-      "s010.manifest.json",
-      "s011.manifest.json",
-      "s012.manifest.json",
-      "s013.manifest.json",
-      "s014.manifest.json",
-      "s015.manifest.json",
-      "s016.manifest.json",
-      "s017.manifest.json",
-      "s018.manifest.json",
-      "s019.manifest.json",
-      "s020.manifest.json",
-      "s021.manifest.json",
-      "s022.manifest.json",
-      "s023.manifest.json",
-      "s024.manifest.json",
-      "s025.manifest.json",
-      "s026.manifest.json",
-      "s027.manifest.json",
-      "s028.manifest.json",
-      "s029.manifest.json",
-      "s030.manifest.json",
-      "s031.manifest.json",
-      "s032.manifest.json",
-      "s033.manifest.json",
-      "s034.manifest.json",
-      "s035.manifest.json",
-      "s036.manifest.json",
-      "s038.manifest.json",
-      "s039.manifest.json",
-      "s054.manifest.json",
-      "s055.manifest.json",
-      "broken/s098.manifest.json",
-      "broken/s099.manifest.json",
-      "main-r.manifest.json",
-      "batch2/main-r.manifest.json",
-      "python/main-python.manifest.json",
-      "batch2/python/main-python.manifest.json",
-      "retry/old/table.manifest.json",
-      "retry/crash/table.manifest.json",
-      "retry/fixed/table.manifest.json"
-    ]
+    }
   },
   "synthetic": true,
   "timing": {
@@ -3203,21 +3151,6 @@
     }
   },
   "track": {
-    "condition": {
-      "all": [
-        {
-          "field": "products.score",
-          "op": ">=",
-          "value": 80
-        },
-        {
-          "field": "leave_one_out.diff",
-          "op": "<",
-          "value": 10
-        }
-      ],
-      "rule_version": 1
-    },
     "dynamic": {
       "exited": {
         "a01": {

@@ -244,8 +244,8 @@ def flip(a,b):
     return signature(a)!=signature(b)
 
 
-def group_definition(data):
-    spec = data.model["groupchecks"]["main"]
+def group_definition(model):
+    spec = model["groupchecks"]["main"]
     require(spec["loo"]==APPS[:-1],"a12 not_requested")
     require(spec["clean"]==dict(lever="dedupe",value="all"),"dedupe")
     equal(spec["joint_limit"],4,"joint_limit")
@@ -256,7 +256,7 @@ def group_definition(data):
 
 
 def groups(data):
-    spec = group_definition(data)
+    spec = group_definition(data.model)
     frame = data.frame(BASE)
     apps = sorted({r["app"] for r in frame.values()})
     base,errors,residual = fit(frame)
@@ -315,7 +315,10 @@ def track(first, second, a, b):
     require(rule["fixed"]==["a01","a07","a08","a09"],"fixed")
     equal(rule["dynamic"]["rule_version"],1,"rule_version")
     actions = defaultdict(set)
+    equal(rule["dynamic"]["all"],[dict(field="products.score",op=">=",value=80),
+                                  dict(field="leave_one_out.diff",op="<",value=10)],"group.json undetermined conditions")
     for exception in rule["exceptions"]:
+        require(isinstance(exception,dict),"group.json exception object")
         product,action = exception["product"],exception["action"]
         require(product in first.products and action in ("exclude","include"),"group.json product/action")
         require(isinstance(exception.get("reason"),str) and exception["reason"].strip(),"group.json exceptions.reason")
@@ -355,7 +358,7 @@ def track(first, second, a, b):
     fixed = dict(persistent=sorted(original&present),new=[],exited={k:"absent_from_sample" for k in original-present})
     dynamic = dict(persistent=sorted(original&current),new=sorted(current-original),undetermined=missing,
                    exited={k:failed.get(k,dict(reason="absent_from_sample")) for k in original-current-missing.keys()})
-    return dict(fixed=fixed,dynamic=dynamic,condition=rule["dynamic"])
+    return dict(fixed=fixed,dynamic=dynamic)
 
 
 def timing(data):
@@ -432,38 +435,238 @@ def flags_of(manifest):
 RETRY = ["retry/"+k+"/table.manifest.json" for k in ("old","crash","fixed")]
 
 
-def specifications(data):
-    specs = read(ROOT/"specgrid.json")
+FOLDERS = ("","broken","python","batch2","batch2/python","retry/old","retry/crash","retry/fixed")
+SUPPORT = ("model.json","audit.json","timing.json","levers.json")
+OUTPUTS = ["out/"+name for name in ("membership.csv","product_month.csv","sample.csv","model.json","frame.csv")]
+
+
+def declarations(folder):
+    names = ["app.lineage.json",*SUPPORT]
+    if folder in ("","broken"):
+        names.extend(["lag_active.lineage.json","lag_x.lineage.json"])
+    return {name:read(ROOT/folder/name) for name in names}
+
+
+def validate_declarations(folder,docs,base):
+    """Validate each local interface, then check that only batch and engine vary."""
+    prefix = folder+"/" if folder else ""
+    model,audit,clock,levers = (docs[k] for k in SUPPORT)
+    engine = "python" if folder.endswith("python") else "r"
+    last = 9 if folder.startswith("batch2") else 8
+    path = prefix+"model.json "
+    equal(model["schema"],"ariadne.model-decl/v1",path+"schema")
+    group_definition(model)
+    equal(model["stage"],dict(step=0,stage=0),path+"stage")
+    equal(model["output"],"out/model.json",path+"output")
+    equal(model["base"],dict(outcome="y",terms=["x"],fixed_effects=["app","month"],weights=None,
+                            sample="original",products="original",engine=engine,
+                            inference=dict(se_type="iid",cluster=None)),path+"group settings base")
+    equal(model["products"],dict(table="data/products.csv",key="app",lists=dict(
+        original=dict(column="in_original"),reselect=dict(rank_by="score",top=9))),path+"products")
+    equal(model["samples"],dict(original=dict(require=[]),common_lag=dict(require=["lag_active"])),path+"samples")
+    variables = {k:dict(source="panel",column=k) for k in ("y","x_dev3")}
+    variables["x"] = dict(unit="x",scale=.01)
+    for var,source,value in (("lag_active","activity","active"),("lag_x","history","x")):
+        variables[var] = dict(lag=dict(source=source,value=value,step=1))
+    equal(model["variables"],variables,path+"variables")
+    terms = dict(old=["x"],active=["x","lag_active"],lag=["x","lag_x"],
+                 both=["x","lag_active","lag_x"],interaction=["x","x_dev3"])
+    flags = {"--spec":{k:dict(terms=v) for k,v in terms.items()},
+             "--vcov":{k:dict(inference=dict(se_type=k,cluster=None)) for k in ("iid","hc1")}}
+    flags["--vcov"]["cluster_app"] = dict(inference=dict(se_type="cluster",cluster="app"))
+    for key,values in [("sample",model["samples"]),("products",model["products"]["lists"]),
+                       ("engine",("r","python")),("groupcheck",("main",))]:
+        flags["--"+key] = {v:{key:v} for v in values}
+    equal(model["flags"],flags,path+"flags")
+    for name,eng in model["engines"].items():
+        require(name in ("r","python") and eng["probe"]==name+"_version",path+"engines probe")
+        equal(eng["files"],["scripts/estimate."+("R" if name=="r" else "py")],path+"engines files")
+        equal(eng["argv"],["Rscript","--vanilla","-e","cat(R.version.string)"] if name=="r" else
+              ["/usr/bin/python3","-c","import sys; print(sys.version.split()[0])"],path+"engines argv")
+    require(set(model["engines"])=={"r","python"},path+"engines")
+    path = prefix+"audit.json "
+    equal(audit["schema"],"ariadne.audit/v1",path+"schema")
+    equal(audit["time"],dict(column="month",format="YYYY-MM",range=["2025-01",f"2025-{last:02}"]),path+"time")
+    equal(audit["frame"],dict(file="out/frame.csv",key="unit"),path+"frame")
+    equal(audit["candidates"],dict(table="data/panel.csv",key="unit",entity="app",time="month"),path+"candidates")
+    sources = [dict(id=k,table="data/"+k+".csv",key=["app","month"]) for k in ("panel","activity","history")]
+    exports = {f"2025-{i:02}":f"data/exports/2025-{i:02}.csv" for i in range(1,last+1)}
+    sources[1].update(values=["active"],label=dict(product="app",month="month"))
+    sources[1]["from"] = dict(by="month",files=exports,key=["app"],values=["active"])
+    equal(audit["sources"],sources,path+"sources")
+    equal(clock,dict(events=dict(path="data/notices.csv",id="notice_id",product="app",date="notice_date"),
+                     window=dict(pre=2,post=2),month_end_days=3),prefix+"timing.json")
+    path = prefix+"levers.json "
+    rules = docs["app.lineage.json"]["rules"]
+    equal(levers["stage"],0,path+"stage")
+    equal(levers["gap_exit"],3,path+"gap_exit")
+    equal(levers["preview"],dict(append=["--preview"],outputs=OUTPUTS[:3]),path+"preview")
+    require(levers["schema"]=="ariadne.levers/v1" and levers["study"]=="p07-app" and
+            levers["step"]=="estimate",path+"schema/study/step")
+    require(len(levers["levers"])==1,path+"dedupe lever")
+    lever = levers["levers"][0]
+    equal(lever["values"],{k:dict(argv=k,rule=rules[k]) for k in ("text","all")},path+"dedupe lever values")
+    require(lever["kind"]=="enum" and lever["id"]=="dedupe" and lever["label"].strip(),path+"dedupe lever")
+    equal(lever["position"],2,path+"position")
+    origin = docs["app.lineage.json"]
+    for filename,decl in docs.items():
+        if filename.endswith(".lineage.json"):
+            term = "x" if filename=="app.lineage.json" else filename.split(".")[0]
+            path = prefix+filename
+            require(decl["schema"]=="ariadne.lineage/v1" and decl["synthetic"] is True and
+                    decl["study"]["id"]=="p07-app" and decl["branch"]["id"]=="base" and
+                    decl["branch"]["parent"] is None,path+" study/branch")
+            equal(decl["coefficient"]["term"],term,path+" coefficient.term")
+            require(len(origin["theory"]["edges"])==1,path+" theory.edges")
+            edges = [dict(origin["theory"]["edges"][0],term=term)]
+            equal(decl,dict(origin,coefficient=decl["coefficient"],theory=dict(origin["theory"],edges=edges)),path)
+        if folder:
+            expected = base[filename]
+            if filename=="model.json":
+                expected = dict(expected,base=dict(expected["base"],engine=engine))
+            if filename=="audit.json" and last==9:
+                continue  # Every field, including the ninth export, was checked above.
+            equal(decl,expected,prefix+filename)
+
+
+def manifest_context(folder,docs):
+    root = ROOT/folder
+    inputs = {p.relative_to(root).as_posix() for p in (root/"data").rglob("[a-z0-9]*.csv")}
+    scripts = {"scripts/"+k for k in ("pipeline.py","estimate.py","estimate.R")}
+    if folder.startswith("retry/"):
+        scripts.update("scripts/"+k for k in ("helper.py","renderer.py","publish.py"))
+    hashes = {k:sha((root/k).read_bytes()) for k in inputs.union(docs)}
+    keys = ["out/groupcheck/clean-"+r["app"]+".keys" for r in rows(root/"data/products.csv") if r["in_original"]=="1"]
+    return inputs,scripts,hashes,keys
+
+
+def validate_manifest(rel,m,docs,context,term):
+    inputs,scripts,hashes,keys = context
+    model = docs["model.json"]
+    name = Path(rel).name.split(".")[0]
+    main = name.startswith("main-")
+    retry = rel.startswith("retry/")
+    broken = rel.startswith("broken/")
+    lineage = ("app" if term=="x" else term)+".lineage.json"
+    require(lineage in docs,rel+" target.term")
+    decl = docs[lineage]
+    require("derivation" not in m,rel+" baseline only")
+    equal(m["schema"],"ariadne.baseline/v1",rel+" schema")
+    equal(m["synthetic"],True,rel+" synthetic")
+    equal(m["study"],decl["study"]["question"],rel+" study")
+    equal(m["target"],decl["coefficient"],rel+" target")
+    equal(m["confirmation"]["by"],"synthetic-fixture",rel+" confirmation.by")
+    ref = m["reference"]
+    require(len(m["steps"])==(2 if retry else 1),rel+" two-step")
+    step = m["steps"][0]
+    flags = {}
+    for field,command in (("steps",step),("reference.commands",ref["commands"]["estimate"])):
+        path = rel+" "+field
+        require(command["workdir"]=="." and len(command["pipeline"])==1,path+" workdir/pipeline")
+        args = command["pipeline"][0]
+        equal(args[:3],["/usr/bin/python3","scripts/pipeline.py","text"],path+" pipeline")
+        options = set(model["flags"])
+        if not main:
+            options.remove("--groupcheck")
+        require(len(args)==3+2*len(options) and set(args[3::2])==options,path+" flag names")
+        flags = {}
+        for key,value in zip(args[3::2],args[4::2]):
+            require(value in model["flags"][key],path+" "+key+" value "+str(value))
+            flags[key[2:]] = value
+        state = settings(model,flags)
+        require(term in state["terms"],path+" target.term/spec")
+        for kind,spec in (("spec",m["spec"]),("reference.spec",ref["spec"])):
+            equal(spec["parameters"],"合成同文轉載 "+flags["engine"]+" "+flags["vcov"],path+" "+kind+" engine/vcov")
+            equal(spec["sample"],state["products"]+" / "+state["sample"],path+" "+kind+" products/sample")
+            equal(spec["model"],"y ~ "+" + ".join(state["terms"])+" + factor(app) + factor(month)",path+" "+kind+" model")
+    equal(ref["commands"],dict(estimate=dict(workdir=".",pipeline=step["pipeline"])),rel+" reference.commands")
+    outputs = OUTPUTS+(["out/groupcheck.json"]+keys if main else [])
+    equal(step,dict(name="estimate",role="original",pipeline=step["pipeline"],workdir=".",
+                    stdout="out/estimate.txt",timeout_seconds=60,outputs=outputs),rel+" steps")
+    if retry:
+        equal(m["steps"][1],dict(name="publish",role="adapter",workdir=".",timeout_seconds=60,
+              pipeline=[["/usr/bin/python3","-B","scripts/publish.py"]],stdout="out/publish.txt",
+              outputs=["out/table.csv"]),rel+" steps.publish")
+    equal(m["env_probes"],[dict(name=e["probe"],argv=e["argv"],timeout_seconds=30)
+                          for e in model["engines"].values()],rel+" env_probes")
+    require(set(ref["env"])=={p["name"] for p in m["env_probes"]},rel+" reference.env")
+    for e in model["engines"].values():
+        require(re.fullmatch(e["version"],ref["env"][e["probe"]]),rel+" reference.env version")
+    equal(ref["kind"],"output",rel+" reference.kind")
+    equal(ref["files"],{} if broken else {"out/estimate.txt":f"reference/{name}.txt"},rel+" reference.files")
+    equal(ref["sample_file"],None if broken else f"reference/{name}.csv",rel+" reference.sample_file")
+    require(ref["values"] is None and ref["image"] is None,rel+" reference.values/image")
+    equal(m["tolerance"],dict.fromkeys(("estimate_abs","se_abs","block_abs"),"1e-9"),rel+" tolerance")
+    equal(m["extract"],dict(block=dict(file="out/estimate.txt",start="^N= ",start_occurrence=1,end="^END MODEL$",
+                                      require=["^term estimate se$","^"+term+r"\s"]),
+                            estimate=dict(occurrence=1,term_field=1,estimate_field=2,se_field=3),
+                            n=dict(line="^N= ",occurrence=1,field=2),fit=[],
+                            sample=dict(file="out/sample.csv",key_cols=["unit"])),rel+" extract")
+    expected = inputs|scripts|set(SUPPORT)|{lineage}
+    files = indexed(m["files"],"path")
+    require(files.keys()==expected==ref["file_sha256"].keys(),rel+" files.path")
+    for k,row in files.items():
+        role = "input" if k in inputs else "script" if k in scripts else "support"
+        require(row["role"]==role,rel+" files.role "+k)
+        if role=="input":
+            equal(row["rows"],{"format":"csv"},rel+" files.rows "+k)
+        for h in (row["sha256"],ref["file_sha256"][k]):
+            require(re.fullmatch("[0-9a-f]{64}",h),rel+" files sha256 format "+k)
+        require(row["sha256"]==ref["file_sha256"][k],rel+" reference.file_sha256 "+k)
+        if k not in scripts:
+            require(hashes[k]==row["sha256"],rel+" files binding "+k)
+    require(re.fullmatch("[0-9a-f]{64}",m["confirmation"]["digest"]),rel+" confirmation.digest format")
+    require(m["confirmation"]["digest"]==canonical({k:m[k] for k in ("target","spec","extract","tolerance")}),
+            rel+" confirmation.digest")
+    return flags
+
+
+def spec_index(specs,plan):
     require([s["spec_id"] for s in specs]==[f"s{i:03}" for i in range(1,101)],"100 specs")
-    plan = read(ROOT/"attempts.json")
     require(plan["synthetic"] is True,"attempts.json synthetic")
     jobs = plan["manifests"]
     require([p for p in jobs if p.startswith("retry/")]==RETRY,"attempts.json manifests retry order old/crash/fixed")
     require(len(set(jobs))==len(jobs),"duplicate attempts")
-    seen,targets = set(),defaultdict(set)
-    ordered,unbound = {},[]
-    known = set()
+    terms = {}
     for spec in specs:
         name,versions = spec["spec_id"],spec["versions"]
         require(len(versions)==(0 if name=="s100" else 2 if name=="s005" else 1),"versions "+name)
         term = spec["estimand"]["term"]
         require(spec["estimand"]["outcome"]=="y","estimand")
-        previous = None
+        require(term in ("x","lag_active","lag_x"),"specgrid.json target "+name)
+        paths = [("broken/" if name in ("s098","s099") or (name=="s005" and i==0) else "")+name+".manifest.json"
+                 for i in range(len(versions))]
+        require([v["manifest"] for v in versions]==paths,"specgrid.json manifest "+name)
+        for i,v in enumerate(versions):
+            require(re.fullmatch("[0-9a-f]{64}",v["manifest_sha256"]),"specgrid.json manifest_sha256 format")
+            require(v["supersedes"]==(versions[i-1]["manifest_sha256"] if i else None),"specgrid.json supersedes "+name)
+            require(v["reason"]==("修正合成月度結果" if i else "合成初版"),"specgrid.json reason "+name)
+            terms[v["manifest"]] = term
+    require(len(jobs)==50 and set(jobs)<=terms.keys()|AUXILIARY,"attempts.json spec counts / retry")
+    require(AUXILIARY<=set(jobs),"group/retry manifests")
+    return terms
+
+
+AUXILIARY = {"main-r.manifest.json","python/main-python.manifest.json","batch2/main-r.manifest.json",
+             "batch2/python/main-python.manifest.json",*RETRY}
+
+
+def specifications(data):
+    specs,plan = read(ROOT/"specgrid.json"),read(ROOT/"attempts.json")
+    jobs = plan["manifests"]
+    seen,targets = set(),defaultdict(set)
+    ordered = {}
+    for spec in specs:
+        name,versions = spec["spec_id"],spec["versions"]
+        term = spec["estimand"]["term"]
         attempts = []
         for version in versions:
-            known.add(version["manifest"])
             path = ROOT/version["manifest"]
             digest = sha(path.read_bytes())
-            require(digest==version["manifest_sha256"] and digest not in seen, "manifest_sha256 "+name)
-            require(version["supersedes"]==previous and version["reason"].strip(),"supersedes "+name)
-            require(version["reason"]==("修正合成月度結果" if previous else "合成初版"),"specgrid.json reason "+name)
-            previous = digest
+            require(digest==version["manifest_sha256"] and digest not in seen,"manifest_sha256 "+name)
             seen.add(digest)
             m = read(path)
             flags = flags_of(m)
-            input_row, = (f for f in m["files"] if f["path"]=="data/panel.csv")
-            if input_row["sha256"]!=sha((path.parent/"data/panel.csv").read_bytes()):
-                unbound.append(name)
             terms = data.model["flags"]["--spec"][flags["spec"]]["terms"]
             require(term==m["target"]["term"] and term in terms,"target "+name)
             targets[tuple(flags.items())].add(term)
@@ -474,27 +677,18 @@ def specifications(data):
         expected_order = [v["manifest"] for v in versions if v["manifest"] in jobs]
         require([r["manifest"] for r in attempts]==expected_order,"attempts.json supersedes "+name)
         ordered[name] = term,attempts
-    auxiliary = {"main-r.manifest.json","python/main-python.manifest.json","batch2/main-r.manifest.json",
-                 "batch2/python/main-python.manifest.json",*RETRY}
-    require(auxiliary<=set(jobs),"group/retry manifests")
-    require(len(jobs)==50 and set(jobs)<=known|auxiliary,"attempts.json spec counts / retry")
-    for name in auxiliary:
-        src = ROOT/name
-        manifest = read(src)
-        if name.startswith("retry/"):
-            require([step["name"] for step in manifest["steps"]]==["estimate","publish"] and
-                    manifest["steps"][1]["outputs"]==["out/table.csv"],"two-step "+name)
-        else:
-            model = read(src.parent/"model.json")
+    for name in AUXILIARY:
+        manifest = read(ROOT/name)
+        if name not in RETRY:
+            model = read((ROOT/name).parent/"model.json")
             require(settings(model,flags_of(manifest))==dict(model["base"],groupcheck="main"),"group settings "+name)
-    return ordered,jobs,targets,unbound
+    return ordered,targets
 
 
 def grid(data,plan):
-    ordered,jobs,targets,unbound = plan
+    ordered,targets = plan
     broken = indexed(rows(ROOT/"broken/data/panel.csv"),"unit")
     equal(broken,dict(data.panel,**{"a01-2025-02":dict(data.panel["a01-2025-02"],y="invalid")}),"broken input")
-    require(not unbound,"panel binding "+str(unbound))
     result,states = defaultdict(dict),Counter()
     for name,(term,attempts) in ordered.items():
         for attempt in attempts:
@@ -511,29 +705,85 @@ def grid(data,plan):
     require(states==dict(succeeded=40,failed=2,not_attempted=58),"spec counts")
     require([r["status"] for r in result["lag_active"]["s005"]["attempts"]]==["failed","succeeded"],"retry")
     derived = read(ROOT/"derived.json")
-    require(derived==dict(synthetic=True,requires="P06-L",status="not_attempted",base_manifest="s001.manifest.json",
+    require(derived["synthetic"] is True and derived==dict(synthetic=True,requires="P06-L",status="not_attempted",base_manifest="s001.manifest.json",
                           changes=[dict(lever="vcov",old="iid",new="cluster_app")],expected_spec="s100",
                           expected_estimate=derived["expected_estimate"]),"P06-L")
     equal(derived["expected_estimate"],fit(data.frame(BASE),vcov="cluster_app")[0]["estimate"],"P06-L estimate")
-    return dict(by_term=dict(result),counts=dict(states),order=jobs)
+    return dict(by_term=dict(result),counts=dict(states))
+
+
+def hypothesis_format(case, path, allow_missing=False):
+    def check(ok,field):
+        require(ok,path+" "+field)
+
+    def text(value):
+        return isinstance(value,str) and bool(value.strip())
+
+    def number(value):
+        return type(value) in (int,float) and isfinite(value)
+
+    check(text(case.get("statement")),"statement")
+    pred = case.get("prediction")
+    check(isinstance(pred,dict),"prediction")
+    direction = pred.get("direction")
+    check(direction in ("positive","negative","zero"),"prediction direction")
+    check("equivalence" in pred,"prediction.equivalence")
+    band = pred["equivalence"]
+    if direction=="zero" and not allow_missing:
+        check(isinstance(band,dict) and set(band)=={"low","high"} and
+              all(number(v) for v in band.values()) and band["low"]<band["high"],"prediction.equivalence")
+    else:
+        check(band is None,"hypotheses.invalid equivalence" if allow_missing else "prediction.equivalence")
+    check(pred.get("estimand")==dict(outcome="y",term="x"),"prediction.estimand")
+    check(number(pred.get("level")) and 0<pred["level"]<1,"prediction.level")
+    sample_ref = pred.get("sample")
+    check(isinstance(sample_ref,dict) and sample_ref.get("kind")=="frame_keys","prediction.sample.kind")
+    check(isinstance(sample_ref.get("sha256"),str) and re.fullmatch("[0-9a-f]{64}",sample_ref["sha256"]),"prediction.sample.sha256")
+    criteria = case.get("would_change_mind")
+    check(isinstance(criteria,list) and criteria,"would_change_mind")
+    ids = set()
+    for row in criteria:
+        check(isinstance(row,dict) and text(row.get("id")) and row["id"] not in ids,"would_change_mind.id")
+        ids.add(row["id"])
+        check(text(row.get("description")),"would_change_mind.description")
+        check(row.get("evidence_kind") in ("literature","data","run","note"),"would_change_mind.evidence_kind")
+    try:
+        registered = datetime.strptime(case.get("registered_at"),"%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError,ValueError):
+        raise ValueError(path+" UTC registered_at")
+    check(registered.strftime("%Y-%m-%dT%H:%M:%SZ")==case["registered_at"],"UTC registered_at")
+    timing = "post_hoc" if registered>datetime(2025,11,1) else "ex_ante"
+    check(case.get("timing")==timing,"hypothesis timing")
+
+
+def hypothesis_sources(cases):
+    targets = dict(positive="s001",changed="s003",level="s019",later="s001",wide="s017",invalid="s017")
+    base = read(ROOT/"model.json")["base"]
+    require(len(cases)==len(targets) and {h.get("id") for h in cases}==targets.keys(),"hypotheses.json id")
+    for case in cases:
+        name = case["id"]
+        path = "hypotheses.json "+name
+        require(case.get("spec")==targets[name],path+" spec")
+        hypothesis_format(case,path,name=="invalid")
+        pred = case["prediction"]
+        zero = name in ("wide","invalid")
+        require(pred["direction"]==("zero" if zero else "positive"),path+" prediction direction")
+        state = dict(base,terms=["x","x_dev3"]) if zero else base
+        equal(pred.get("settings"),state,path+" prediction.settings")
+    return indexed(cases,"id")
 
 
 def hypotheses(specs):
-    cases = read(ROOT/"hypotheses.json")
+    cases = hypothesis_sources(read(ROOT/"hypotheses.json")).values()
+    model = read(ROOT/"model.json")
     result = {}
     for case in cases:
         name = case["id"]
         pred = case["prediction"]
         cell = specs["by_term"]["x"][case["spec"]]["attempts"][-1]
         level = .90 if cell["settings"]["vcov"]=="hc1" else .95
-        try:
-            registered = datetime.strptime(case["registered_at"],"%Y-%m-%dT%H:%M:%SZ")
-        except (TypeError,ValueError):
-            raise ValueError("UTC registered_at")
-        require(registered.strftime("%Y-%m-%dT%H:%M:%SZ")==case["registered_at"],"UTC")
         lo,hi = cell["ci"]
         status = "consistent" if lo>0 else "contradicts" if hi<0 else "inconclusive"
-        require(pred["direction"]==("zero" if name in ("invalid","wide") else "positive"),"prediction direction")
         if pred["direction"]=="zero":
             require(lo<0<hi,"wide interval")
             band = pred["equivalence"]
@@ -542,15 +792,13 @@ def hypotheses(specs):
             status = "invalid" if band is None else ("consistent" if band["low"]<=lo<=hi<=band["high"]
                       else "contradicts" if lo>band["high"] or hi<band["low"] else "inconclusive")
         deviations = []
-        if pred["settings"]!=settings(read(ROOT/"model.json"),cell["settings"]):
+        if pred["settings"]!=settings(model,cell["settings"]):
             deviations.append("settings")
         if pred["sample"]["sha256"]!=cell["sample_sha256"]:
             deviations.append("sample")
         if pred["level"]!=level:
             deviations.append("level")
-        timing = "post_hoc" if registered>datetime(2025,11,1) else "ex_ante"
-        require(case["timing"]==timing and case["would_change_mind"] and pred["estimand"]==dict(outcome="y",term="x"),"hypothesis")
-        result[name] = [timing,status,deviations]
+        result[name] = [case["timing"],status,deviations]
     equal(result,dict(positive=["ex_ante","contradicts",[]],changed=["ex_ante","contradicts",["settings","sample"]],
                       level=["ex_ante","contradicts",["settings","level"]],later=["post_hoc","contradicts",[]],
                       wide=["ex_ante","inconclusive",[]],invalid=["ex_ante","invalid",[]]),"hypotheses")
@@ -562,6 +810,56 @@ def settings(model,flags):
     for name,value in flags.items():
         state.update(model["flags"]["--"+name][value])
     return state
+
+
+def check_table(path, key, expected):
+    columns = set(next(iter(expected.values())))
+    seen = set()
+    with path.open(encoding="utf8",newline="") as f:
+        reader = csv.DictReader(f)
+        header = reader.fieldnames or []
+        require(len(header)==len(columns) and set(header)==columns,
+                f"{path.name} columns {sorted(set(header)^columns)}")
+        for row in reader:
+            k = row[key]
+            where = f"{path.name}.{k}"
+            require(k in expected and k not in seen,where+" duplicate or unknown "+key)
+            seen.add(k)
+            require(None not in row and None not in row.values(),where+" columns")
+            for field,value in expected[k].items():
+                raw = row[field]
+                if type(value) is float:
+                    try:
+                        raw = float(raw)
+                    except ValueError:
+                        raise ValueError(where+"."+field)
+                equal(raw,value,where+"."+field)
+    require(seen==expected.keys(),f"{path.name} missing {sorted(expected.keys()-seen)}")
+
+
+def verify_tables(out,data,frame,mode):
+    groups = defaultdict(list)
+    for row in data.notices.values():
+        groups[row["unit"],row["text"]].append(row)
+    members = {}
+    for (unit,_),records in groups.items():
+        first = min(records,key=lambda r:int(r["seq"]))["notice_id"]
+        for r in records:
+            key = r["notice_id"]
+            keep = mode=="all" or key==first
+            members[key] = dict(notice_id=key,unit=unit,group=first,representative=first,
+                                kept=str(int(keep)),weight=str(int(keep)),in_numerator=r["label"],
+                                reason_code="kept" if keep else "duplicate_text",
+                                reason="合成計入" if keep else "合成同文轉載",
+                                rule=mode,rule_version=mode+"/v1",label_version="v1")
+    check_table(out/"membership.csv","notice_id",members)
+    units = {}
+    for k,row in data.panel.items():
+        labels = data.all[k] if mode=="all" else data.labels[k].values()
+        units[k] = dict(unit=k,product=row[data.entity],month=row[data.time],status="computable",
+                        numerator=str(sum(labels)),denominator=str(len(labels)),x=100.*sum(labels)/len(labels),
+                        in_sample=str(int(k in frame)))
+    check_table(out/"product_month.csv","unit",units)
 
 
 def artifacts(run,data,flags,term,swap=None):
@@ -577,22 +875,9 @@ def artifacts(run,data,flags,term,swap=None):
         require(abs(actual["x_dev3"]-actual["x"]*actual["dev3"])<=1e-12,"frame interaction "+k)
         equal(actual,row,"frame."+k)
     require(indexed(rows(out/"sample.csv"),"unit").keys()==frame.keys(),"sample.csv")
-    units = indexed(rows(out/"product_month.csv"),"unit")
-    require(units.keys()==data.panel.keys(),"units")
-    for k,u in units.items():
-        labs = data.all[k] if swap else data.labels[k].values()
-        require(u["product"]==k[:3] and u["month"]==k[4:] and int(u["in_sample"])==int(k in frame)
-                and int(u["denominator"])==len(labs) and int(u["numerator"])==sum(labs),"unit "+k)
-        equal(float(u["x"]),100.*sum(labs)/len(labs),"unit x "+k)
-    members = indexed(rows(out/"membership.csv"),"notice_id")
-    require(members.keys()==data.notices.keys(),"membership")
-    seen = set()
-    for nid,r in sorted(data.notices.items(),key=lambda p:int(p[1]["seq"])):
-        key = r["unit"],r["text"]
-        m = members[nid]
-        require(m["kept"]==m["weight"]==str(int(bool(swap) or key not in seen)) and
-                m["unit"]==r["unit"] and m["in_numerator"]==r["label"],"membership "+nid)
-        seen.add(key)
+    mode = read(run/"manifest.json")["steps"][0]["pipeline"][0][2]
+    require(mode==("all" if swap=="all" else "text"),"manifest.json dedupe")
+    verify_tables(out,data,frame,mode)
     state = settings(data.model,flags)
     terms = state["terms"]
     cell = fit(frame,terms,term,flags["vcov"])[0]
@@ -643,28 +928,22 @@ def bindings(root,manifest,names):
 
 
 def compute():
+    docs = {folder:declarations(folder) for folder in FOLDERS}
+    for folder,local in docs.items():
+        validate_declarations(folder,local,docs[""])
     base,second = Data(ROOT),Data(ROOT/"batch2")
     _,excluded = biased_sample(base)
-    group_definition(base)
-    support = ("model.json","audit.json","levers.json","timing.json")
-    for folder,file in [("broken","s005.manifest.json"),("python","main-python.manifest.json"),
-                        ("batch2/python","main-python.manifest.json"),("batch2","main-r.manifest.json"),
-                        *((str(Path(path).parent),"table.manifest.json") for path in RETRY)]:
-        model = base.model
-        if folder.endswith("python"):
-            model = dict(model,base=dict(model["base"],engine="python"))
-        equal(read(ROOT/folder/"model.json"),model,folder+"/model.json group settings")
-        bindings(ROOT/folder,file,support)
-    lever, = read(ROOT/"levers.json")["levers"]
-    require(lever["kind"]=="enum" and lever["id"]=="dedupe" and
-            {k:v["argv"] for k,v in lever["values"].items()}=={"text":"text","all":"all"},"dedupe lever")
-    equal(lever["position"],2,"dedupe position")
     schedule = timing(base)
-    bindings(ROOT,"s001.manifest.json",support)
-    plan = specifications(base)
+    manifest_terms = spec_index(read(ROOT/"specgrid.json"),read(ROOT/"attempts.json"))
+    manifest_terms.update(dict.fromkeys(AUXILIARY,"x"))
+    contexts = {folder:manifest_context(folder,local) for folder,local in docs.items()}
     groups_base = groups(base)
     require(all(second.panel[k]==r and second.x[k]==base.x[k] for k,r in base.panel.items()),"batch history")
     a,b = groups_base,groups(second)
+    for rel,term in manifest_terms.items():
+        folder = rel.rpartition("/")[0]
+        validate_manifest(rel,read(ROOT/rel),docs[folder],contexts[folder],term)
+    plan = specifications(base)
     specs = grid(base,plan)
     return dict(synthetic=True,main=a,batch2=b,track=track(base,second,a,b),timing=schedule,
                 s054=dict(excluded=excluded,missing_records=base.missing),
