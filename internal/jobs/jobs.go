@@ -124,6 +124,10 @@ type Store struct {
 	// Hooks run under dispatch.lock. Reserve and release are keyed by job;
 	// charging is keyed by (job, usage source) even across a process crash.
 	Check, Reserve, Release func(*Job) error
+	CheckStorage            func(*Job) error
+	CheckGrant              func(*Job) error
+	RequireIdentity         bool
+	PreviewIdentity         func(Binding) bool
 	Charge                  func(*Job, string, int64) error
 	Query                   func(*Job) (string, *Receipt, error)
 	// P03-specific reservation and evidence operations.
@@ -309,6 +313,9 @@ func (s *Store) dispatch(b Binding, run func(*Job) error) (*Job, error) {
 		if e := s.load("tasks/"+b.TaskID+"/task.json", &t); e != nil && !errors.Is(e, os.ErrNotExist) {
 			return e
 		}
+		if run != nil && s.RequireIdentity && b.Executor == "" {
+			return ErrConflict
+		}
 		j, nonce, err = s.Begin(b, t, "", 0, nil)
 		if err != nil || nonce == "" || run == nil {
 			return err
@@ -429,6 +436,13 @@ func (s *Store) Begin(b Binding, t Task, runs string, version int, register func
 }
 func (s *Store) issue(j *Job, nonce string) (*Job, string, error) {
 	if e := s.review(j); e != nil {
+		if errors.Is(e, ErrRisk) {
+			if err := s.write(j.dir()+"pending-nonce.json", nonce, false); err != nil {
+				return nil, "", err
+			}
+			j.Waiting = "paused"
+			return j, "", s.save(j, "waiting")
+		}
 		j.Exec = "exited"
 		j.Outcome = "blocked"
 		j.CostState = "settled"
@@ -479,6 +493,9 @@ func (s *Store) issue(j *Job, nonce string) (*Job, string, error) {
 	return j, g.Nonce, s.save(j, "intent")
 }
 func (s *Store) Continue(id string) (*Job, error) {
+	return s.continueWaiting(id, "budget_confirm", "budget_confirmed", nil)
+}
+func (s *Store) continueWaiting(id string, waiting Wait, event string, check func(*Job) error) (*Job, error) {
 	l, err := s.lock("dispatch.lock", false)
 	if err != nil {
 		return nil, err
@@ -491,7 +508,7 @@ func (s *Store) Continue(id string) (*Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	if j.Exec != "registered" || j.Waiting != "budget_confirm" {
+	if j.Exec != "registered" || j.Waiting != waiting {
 		return nil, ErrConflict
 	}
 	var nonce string
@@ -503,8 +520,13 @@ func (s *Store) Continue(id string) (*Job, error) {
 			return nil, err
 		}
 	}
+	if check != nil {
+		if err = check(j); err != nil {
+			return nil, err
+		}
+	}
 	j.Waiting = ""
-	if err = s.save(j, "budget_confirmed"); err != nil {
+	if err = s.save(j, event); err != nil {
 		return nil, err
 	}
 	j, nonce, err = s.issue(j, nonce)

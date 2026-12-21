@@ -11,6 +11,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 )
 
 func jobCommand(args []string, out, stderr io.Writer) int {
@@ -48,6 +49,7 @@ func jobCommand(args []string, out, stderr io.Writer) int {
 			return fail(e)
 		}
 		s := jobs.Store{Root: root}
+		policy.Attach(&s, nil)
 		if op == "recover" {
 			list, err := s.Active()
 			if err != nil {

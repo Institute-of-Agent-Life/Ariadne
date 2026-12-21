@@ -12,6 +12,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 )
 
 // The P03 reservation stays comparable. Only the immutable registration
@@ -42,7 +43,14 @@ func (b Binding) record() []byte {
 		return encode(b)
 	}
 	j := jobBinding(b.RequestID, "run", b.Proposal, b.ContentSHA256, nil)
-	return encode(registration{Binding: b, Kind: j.Kind, TaskID: j.TaskID, StepKey: j.StepKey, OriginStep: j.OriginStep, Executor: j.Executor, GrantIDs: j.GrantIDs})
+	if b.Executor != "" {
+		j.Executor = string(b.Executor)
+		j.PolicyVersion = b.PolicyVersion
+		if b.GrantIDs != "" {
+			j.GrantIDs = strings.Split(string(b.GrantIDs), ",")
+		}
+	}
+	return encode(registration{Binding: b, PolicyVersion: j.PolicyVersion, Kind: j.Kind, TaskID: j.TaskID, StepKey: j.StepKey, OriginStep: j.OriginStep, Executor: j.Executor, GrantIDs: j.GrantIDs})
 }
 func task(p *Proposal, b *baseData, j jobs.Binding) jobs.Task {
 	t := jobs.Task{ID: j.TaskID, Study: b.commands.Study, Branch: p.ID, Goal: p.Purpose, Channel: "local", By: p.CreatedBy}
@@ -56,13 +64,25 @@ func decodeRun(j *jobs.Job) (execution, error) {
 	if json.Unmarshal(j.Args, &x) != nil || !x.valid() || x.Proposal != j.Proposal || x.RequestID != j.RequestID || x.ContentSHA256 != j.ContentSHA256 {
 		return x, ErrConflict
 	}
+	if x.Executor != "" && (string(x.Executor) != j.Executor || string(x.GrantIDs) != strings.Join(j.GrantIDs, ",") || x.PolicyVersion != j.PolicyVersion) {
+		return x, ErrConflict
+	}
+	if x.Executor == "" && j.Executor != policy.Local() {
+		return x, ErrConflict
+	}
 	return x, nil
 }
 func (d *Dispatcher) store() *jobs.Store {
 	s := &jobs.Store{Root: d.work, Fault: d.interrupt, Restore: d.restoreJobRegistration, Started: d.recordStart, Debit: d.debit, CheckVoid: func(j *jobs.Job) error { return d.void(j, false) }, Void: func(j *jobs.Job) error { return d.void(j, true) }, Validate: d.validateGrant, Inspect: d.inspect, Commit: d.commitJob}
+	policy.Attach(s, d.policyObject)
 	s.CheckConflict = d.checkConflict
 	s.CheckDebit = d.checkDebit
 	s.VerifyReuse = func(j *jobs.Job) error { _, e := d.reuseResult(j); return e }
+	s.PreviewIdentity = func(b jobs.Binding) bool {
+		want := jobBinding(b.RequestID, "preview", b.Proposal, b.ContentSHA256, nil)
+		d.identify(&want)
+		return want.Executor == b.Executor && want.PolicyVersion == b.PolicyVersion && reflect.DeepEqual(want.GrantIDs, b.GrantIDs)
+	}
 	if d.Configure != nil {
 		d.Configure(s)
 	}
@@ -303,6 +323,7 @@ func (d *Dispatcher) previewJob(owner previewOwner, p *Proposal, b *baseData, n 
 	}
 	request := owner.jobRequest()
 	binding := jobBinding(request, "preview", p.ID, p.ContentSHA256, owner)
+	d.identify(&binding)
 	s := d.store()
 	j, nonce, e := s.Begin(binding, task(p, b, binding), d.runs.Name(), n, nil)
 	if e != nil {
@@ -315,6 +336,12 @@ func (d *Dispatcher) previewJob(owner previewOwner, p *Proposal, b *baseData, n 
 	if e != nil {
 		return nil, e
 	}
+	if j.Waiting == "paused" {
+		return nil, jobs.ErrRisk
+	}
+	if j.Outcome == "blocked" {
+		return nil, policy.ErrDenied
+	}
 	if j.Receipt != nil && j.Receipt.Reason == ErrPreviewName.Error() {
 		return nil, ErrPreviewName
 	}
@@ -325,6 +352,7 @@ func (d *Dispatcher) previewJob(owner previewOwner, p *Proposal, b *baseData, n 
 }
 func (d *Dispatcher) runJob(p *Proposal, b *baseData, x Binding, name, digest string, opt RunOptions, c *jobs.Conditions) (*Result, error) {
 	binding := jobBinding(x.RequestID, "run", x.Proposal, x.ContentSHA256, execution{x, name, digest})
+	d.identify(&binding)
 	s := d.store()
 	binding.Conditions = c
 	binding.Rerun = opt.Rerun
@@ -709,4 +737,87 @@ func (d *Dispatcher) verifyJobReceipt(b Binding, run, digest, status string, rep
 		return ErrStale
 	}
 	return nil
+}
+
+// Agent carries the caller's policy snapshot, never the local researcher identity.
+type Agent struct {
+	Executor      string
+	GrantIDs      []string
+	PolicyVersion int
+}
+
+func (a Agent) valid() bool {
+	if len(a.Executor) != 64 || a.Executor == policy.Local() || a.PolicyVersion < 1 {
+		return false
+	}
+	for _, ch := range a.Executor {
+		if !strings.ContainsRune("0123456789abcdef", ch) {
+			return false
+		}
+	}
+	for _, id := range a.GrantIDs {
+		if !valid(id) {
+			return false
+		}
+	}
+	return true
+}
+func (d *Dispatcher) AgentPreview(a Agent, request, proposal string) (*Preview, error) {
+	if !a.valid() {
+		return nil, ErrInvalid
+	}
+	c := *d
+	c.actor = &a
+	return c.PreviewRequest(request, proposal)
+}
+func (d *Dispatcher) AgentRun(a Agent, r Request) (*Result, error) {
+	if !a.valid() {
+		return nil, ErrInvalid
+	}
+	c := *d
+	c.actor = &a
+	return c.Run(r)
+}
+func (d *Dispatcher) identify(b *jobs.Binding) {
+	if a := d.actor; a != nil {
+		b.Executor = a.Executor
+		b.GrantIDs = append([]string{}, a.GrantIDs...)
+		b.PolicyVersion = a.PolicyVersion
+	}
+}
+func (d *Dispatcher) policyObject(j *jobs.Job) (policy.Object, error) {
+	p, b, e := d.checked(j.Proposal)
+	if e != nil || p.ContentSHA256 != j.ContentSHA256 || j.Runs != "" && j.Runs != d.runs.Name() {
+		return policy.Object{}, ErrStale
+	}
+	o := policy.Object{Study: b.commands.Study, BaseRunSHA256: p.Base.RunSHA256, Scopes: []string{p.Scope}}
+	for _, step := range b.manifest.Steps {
+		o.WallSeconds += int64(step.TimeoutSeconds)
+		if j.Kind == "preview" {
+			break
+		}
+	}
+	if p.Selection != nil {
+		o.Selection = p.Selection.ID
+		o.SelectionVersion = p.Selection.Version
+	}
+	scripts := make(map[string]string)
+	for _, file := range b.manifest.Files {
+		if file.Role == "script" {
+			scripts[file.Path] = file.SHA256
+			o.Scripts = append(o.Scripts, file.SHA256)
+		}
+	}
+	if j.CodeChange != "" {
+		if !valid(j.CodeChange) {
+			return policy.Object{}, policy.ErrDenied
+		}
+		data, err := readFile(d.work, "code_changes/"+j.CodeChange+".json")
+		if err != nil {
+			return policy.Object{}, policy.ErrDenied
+		}
+		return policy.ChangedObject(o, scripts, data)
+	}
+
+	return o, nil
 }

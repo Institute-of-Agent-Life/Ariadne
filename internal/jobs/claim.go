@@ -120,7 +120,7 @@ func (s *Store) CheckPreviewClaim(request, proposal, content string) error {
 	} else {
 		var b Binding
 		if e := s.load("requests/"+request+".json", &b); e == nil {
-			if b.RequestID != request || b.Kind != "preview" || b.Proposal != proposal || b.ContentSHA256 != content {
+			if b.RequestID != request || b.Kind != "preview" || s.PreviewIdentity != nil && !s.PreviewIdentity(b) || b.Proposal != proposal || b.ContentSHA256 != content {
 				return ErrConflict
 			}
 		} else if !errors.Is(e, os.ErrNotExist) {

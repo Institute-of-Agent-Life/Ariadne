@@ -55,6 +55,7 @@ func canonical(v any) string {
 func token() string { return strings.ToLower(rand.Text()) }
 
 type Dispatcher struct {
+	actor         *Agent
 	verifiedProbe *reuseProbe
 	held          *os.File
 	group         *jobs.Group
@@ -185,8 +186,13 @@ func readJSONHook[T any](r *os.Root, p string, hook func() error) (*T, error) {
 	if e = json.Unmarshal(b, &x); e != nil {
 		return nil, e
 	}
-	if reg, ok := any(x).(Binding); ok && bytes.Equal(reg.record(), b) {
-		return &x, nil
+	if reg, ok := any(&x).(*Binding); ok {
+		if string(reg.Executor) == hash([]byte("ariadne-local")) && reg.GrantIDs == "" && reg.PolicyVersion == 0 {
+			reg.Executor = ""
+		}
+		if bytes.Equal(reg.record(), b) {
+			return &x, nil
+		}
 	}
 	if !bytes.Equal(encode(x), b) {
 		return nil, fmt.Errorf("%w: %s", ErrStale, p)

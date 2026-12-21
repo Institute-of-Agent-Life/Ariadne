@@ -230,6 +230,11 @@ func (s *Store) recoverOne(j *Job) error {
 	if !j.script() {
 		return s.external(j, false)
 	}
+	if s.CheckStorage != nil && j.Runs != "" {
+		if err := s.CheckStorage(j); err != nil {
+			return err
+		}
+	}
 	if j.Exec == "intent" {
 		var g Grant
 		_, err := s.Root.Lstat(j.dir() + "started")
