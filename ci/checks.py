@@ -273,6 +273,40 @@ def acceptance_p11(results=None):
     subprocess.run(cmd, check=True)
 
 
+P12 = Path("examples/p12-experiment")
+
+
+def p12_ledger(results=None):
+    cmd = [sys.executable, "-I", P12/"acceptance/check.py"]
+    if results is not None:
+        cmd.extend(["--results", results])
+    for phase in FINAL_PHASES:
+        cmd.extend(["--phase", phase])
+    if "p12" in FINAL_PHASES:
+        cmd.append("--final")
+    return cmd
+
+
+def check_p12(results):
+    with tempfile.TemporaryDirectory(prefix="ariadne-p12-") as tmp:
+        env = dict(os.environ, TMPDIR=tmp)
+        # Collect only this invocation before appending to the shared report.
+        local = Path(tmp)/"python.json"
+        rows = []
+        for cmd in ([sys.executable, "-I", P12/"check.py"], p12_ledger()+["--suite"]):
+            subprocess.run(cmd, check=True, env=env)
+            rows.append({"file": cmd[2].as_posix(), "class": "Checker",
+                         "name": "main", "status": "passed"})
+        local.write_text(json.dumps(rows))
+        for script in sorted(P12.glob("test_*.py")):
+            collect_python(script, Path(tmp), env)
+        subprocess.run([sys.executable, "-I", P12/"acceptance/check.py", "--fixture", local],
+                       env=env, check=True)
+        shared = results/"python.json"
+        previous = json.loads(shared.read_bytes()) if shared.exists() else []
+        shared.write_text(json.dumps(previous + json.loads(local.read_bytes()), ensure_ascii=False, indent=2))
+
+
 def acceptance(results):
     cmd = [sys.executable, "-I", P10/"acceptance/check.py", "--results", results]
     if "p10" in FINAL_PHASES:
@@ -312,7 +346,7 @@ def check_desktop(results):
 
 # Every suite builds its own binary and temporary files, so they do not depend on
 # each other. The order here is only the order of the report.
-SUITES = ["p07", "p08", "p09_layout", "p10", "p11"]
+SUITES = ["p07", "p08", "p09_layout", "p10", "p11", "p12"]
 
 
 def run_suite(name, folder):
@@ -390,3 +424,4 @@ if __name__ == "__main__":
             check_desktop(results)
         acceptance(results)
         acceptance_p11(results)
+        subprocess.run(p12_ledger(results), check=True)

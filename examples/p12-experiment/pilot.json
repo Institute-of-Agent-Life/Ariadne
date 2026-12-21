@@ -1,0 +1,46 @@
+{
+  "material": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "material",
+    "id": "material",
+    "version": 1,
+    "sha256": "449058bb8889ecf0db35978c038d1b87ee75e2d195f70618c535066bf26db0bd"
+  },
+  "issue": "comprehension",
+  "change": "說明回覆日數",
+  "next_version": 2,
+  "domain": "person",
+  "batch": "pilot",
+  "keys": [
+    "t02-2"
+  ],
+  "normalize": "casefold",
+  "explore": [
+    "T03-1"
+  ],
+  "formal_batch": "main",
+  "formal_domain": "person",
+  "findings": [
+    {
+      "outcome_kind": "behaviour",
+      "population": "candidate",
+      "operation": "speed",
+      "time": "day1",
+      "measure": "click",
+      "estimand": "association",
+      "supports": "點擊相關"
+    },
+    {
+      "outcome_kind": "intention",
+      "population": "candidate",
+      "operation": "speed",
+      "time": "day1",
+      "measure": "survey",
+      "estimand": "effect",
+      "supports": "意願差"
+    }
+  ]
+}

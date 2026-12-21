@@ -1,0 +1,79 @@
+{
+  "design": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "design",
+    "id": "design",
+    "version": 1,
+    "sha256": "3e75f57fc324f8c851cde0f60bb7554256b14abf14c2becacf15e5f6158fe360"
+  },
+  "materials": [
+    {
+      "study": {
+        "id": "speed",
+        "synthetic": true
+      },
+      "kind": "material",
+      "id": "material",
+      "version": 1,
+      "sha256": "449058bb8889ecf0db35978c038d1b87ee75e2d195f70618c535066bf26db0bd"
+    }
+  ],
+  "analysis": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "analysis",
+    "id": "analysis",
+    "version": 1,
+    "sha256": "a9f95407b5079a4bdbc82a434fb6e1ec1acc94231c589755c66bfc0c907e0724"
+  },
+  "assignment": {
+    "file": "assignment.csv",
+    "seed": [
+      17,
+      29
+    ],
+    "unit": "team"
+  },
+  "handling": "去識別後保存",
+  "review": {
+    "state": "not_needed",
+    "document_sha256": null,
+    "by": "researcher"
+  },
+  "missing": [],
+  "decisions": [
+    {
+      "action": "recruit",
+      "scope": "speed",
+      "amount_micros": 0,
+      "by": "researcher",
+      "reason": "合成預算"
+    },
+    {
+      "action": "pay",
+      "scope": "speed",
+      "amount_micros": 240,
+      "by": "researcher",
+      "reason": "合成預算"
+    }
+  ],
+  "notice": "系統不會執行",
+  "swap": [
+    "T03",
+    "T07"
+  ],
+  "submitted_exclusion": "T03",
+  "imputation": {
+    "seed": 23,
+    "draws": 2
+  },
+  "hashes": {
+    "units.csv": "73ae98e163eb417af836afd4b9169612fb74fa7cdef2804bd04bdad41e300575",
+    "assignment.csv": "a3f5380010ab1db7c103985a4331e92b60e30ea1f5f4a81375b4ee8d5f4eebff"
+  }
+}

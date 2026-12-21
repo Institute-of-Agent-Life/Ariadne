@@ -1,0 +1,237 @@
+[
+  {
+    "file": "examples/p12-experiment/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_results"
+  },
+  {
+    "file": "examples/p12-experiment/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_scope"
+  },
+  {
+    "file": "examples/p12-experiment/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_final_and_real"
+  },
+  {
+    "file": "examples/p12-experiment/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_collector"
+  },
+  {
+    "file": "examples/p12-experiment/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_discovery"
+  },
+  {
+    "file": "examples/p12-experiment/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_mandatory"
+  },
+  {
+    "file": "examples/p12-experiment/test_cases.py",
+    "class": "Cases",
+    "name": "test_design"
+  },
+  {
+    "file": "examples/p12-experiment/test_cases.py",
+    "class": "Cases",
+    "name": "test_power"
+  },
+  {
+    "file": "examples/p12-experiment/test_cases.py",
+    "class": "Cases",
+    "name": "test_simulation"
+  },
+  {
+    "file": "examples/p12-experiment/test_cases.py",
+    "class": "Cases",
+    "name": "test_population"
+  },
+  {
+    "file": "examples/p12-experiment/test_cases.py",
+    "class": "Cases",
+    "name": "test_decisions"
+  },
+  {
+    "file": "examples/p12-experiment/test_cases.py",
+    "class": "Cases",
+    "name": "test_twins"
+  },
+  {
+    "file": "examples/p12-experiment/test_cases.py",
+    "class": "Cases",
+    "name": "test_protocol"
+  },
+  {
+    "file": "examples/p12-experiment/test_cases.py",
+    "class": "Cases",
+    "name": "test_exposure"
+  },
+  {
+    "file": "examples/p12-experiment/test_cases.py",
+    "class": "Cases",
+    "name": "test_recovery"
+  },
+  {
+    "file": "examples/p12-experiment/test_cases.py",
+    "class": "Cases",
+    "name": "test_premises"
+  },
+  {
+    "file": "examples/p12-experiment/test_cases.py",
+    "class": "Cases",
+    "name": "test_input_controls"
+  },
+  {
+    "file": "examples/p12-experiment/test_cases.py",
+    "class": "Cases",
+    "name": "test_assignment_inputs"
+  },
+  {
+    "file": "examples/p12-experiment/test_cases.py",
+    "class": "Cases",
+    "name": "test_parsers"
+  },
+  {
+    "file": "examples/p12-experiment/test_cases.py",
+    "class": "Cases",
+    "name": "test_generate"
+  },
+  {
+    "file": "examples/p12-experiment/test_census.py",
+    "class": "Census",
+    "name": "test_census"
+  },
+  {
+    "file": "examples/p12-experiment/test_census.py",
+    "class": "Census",
+    "name": "test_subprocess"
+  },
+  {
+    "file": "examples/p12-experiment/test_census.py",
+    "class": "Census",
+    "name": "test_answers"
+  },
+  {
+    "file": "examples/p12-experiment/test_census.py",
+    "class": "Census",
+    "name": "test_pins"
+  },
+  {
+    "file": "examples/p12-experiment/test_live.py",
+    "class": "Live",
+    "name": "test_bad_decimal"
+  },
+  {
+    "file": "examples/p12-experiment/test_live.py",
+    "class": "Live",
+    "name": "test_simulation"
+  },
+  {
+    "file": "examples/p12-experiment/test_live.py",
+    "class": "Live",
+    "name": "test_formal"
+  },
+  {
+    "file": "examples/p12-experiment/test_live.py",
+    "class": "Live",
+    "name": "test_bad_script"
+  },
+  {
+    "file": "examples/p12-experiment/test_live.py",
+    "class": "Live",
+    "name": "test_script_failure"
+  },
+  {
+    "file": "examples/p12-experiment/test_rules.py",
+    "class": "Rules",
+    "name": "test_power_domain"
+  },
+  {
+    "file": "examples/p12-experiment/test_rules.py",
+    "class": "Rules",
+    "name": "test_predictions"
+  },
+  {
+    "file": "examples/p12-experiment/test_rules.py",
+    "class": "Rules",
+    "name": "test_gate_and_stops"
+  },
+  {
+    "file": "examples/p12-experiment/test_rules.py",
+    "class": "Rules",
+    "name": "test_authority"
+  },
+  {
+    "file": "examples/p12-experiment/test_rules.py",
+    "class": "Rules",
+    "name": "test_order"
+  },
+  {
+    "file": "examples/p12-experiment/test_rules.py",
+    "class": "Rules",
+    "name": "test_precision_and_equivalence"
+  },
+  {
+    "file": "examples/p12-experiment/test_rules.py",
+    "class": "Rules",
+    "name": "test_launch_and_population"
+  },
+  {
+    "file": "examples/p12-experiment/test_rules.py",
+    "class": "Rules",
+    "name": "test_visibility_and_order"
+  },
+  {
+    "file": "examples/p12-experiment/test_rules.py",
+    "class": "Rules",
+    "name": "test_rebinding"
+  },
+  {
+    "file": "examples/p12-experiment/test_rules.py",
+    "class": "Rules",
+    "name": "test_two_mechanisms"
+  },
+  {
+    "file": "examples/p12-experiment/test_rules.py",
+    "class": "Rules",
+    "name": "test_seed_controls"
+  },
+  {
+    "file": "examples/p12-experiment/test_rules.py",
+    "class": "Rules",
+    "name": "test_publication_and_retry"
+  },
+  {
+    "file": "examples/p12-experiment/test_rules.py",
+    "class": "Rules",
+    "name": "test_correct_and_reveal"
+  },
+  {
+    "file": "examples/p12-experiment/test_rules.py",
+    "class": "Rules",
+    "name": "test_validation_context"
+  },
+  {
+    "file": "examples/p12-experiment/test_rules.py",
+    "class": "Rules",
+    "name": "test_noise_and_attrition"
+  },
+  {
+    "file": "examples/p12-experiment/test_rules.py",
+    "class": "Rules",
+    "name": "test_domain_and_imputation"
+  },
+  {
+    "file": "examples/p12-experiment/check.py",
+    "class": "Checker",
+    "name": "main"
+  },
+  {
+    "file": "examples/p12-experiment/acceptance/check.py",
+    "class": "Checker",
+    "name": "main"
+  }
+]

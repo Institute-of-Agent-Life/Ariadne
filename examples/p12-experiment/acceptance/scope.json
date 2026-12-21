@@ -1,0 +1,1119 @@
+{
+  "R11.02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R11.02-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_R11_02_NewBranch",
+        "assertion": "保留探索來源並檢出共用樣本"
+      },
+      {
+        "id": "R11.02-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R11.02 NewBranch",
+        "assertion": "保留探索來源並檢出共用樣本"
+      }
+    ]
+  },
+  "R11.03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R11.03-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_R11_03_BlindCases",
+        "assertion": "雙區並列時盲序不受結果影響"
+      },
+      {
+        "id": "R11.03-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R11.03 BlindCases",
+        "assertion": "雙區並列時盲序不受結果影響"
+      }
+    ]
+  },
+  "R11.04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R11.04-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_R11_04_FrozenProtocol",
+        "assertion": "鎖定後改動須另立版本。設定 A 通過而分支用 B、方案覆寫 primary 都拒絕"
+      },
+      {
+        "id": "R11.04-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R11.04 FrozenProtocol",
+        "assertion": "鎖定後改動須另立版本。設定 A 通過而分支用 B、方案覆寫 primary 都拒絕"
+      }
+    ]
+  },
+  "R11.05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R11.05-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_R11_05_Isolation",
+        "assertion": "身份與翻譯同源證據不全時顯示未核實"
+      },
+      {
+        "id": "R11.05-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R11.05 Isolation",
+        "assertion": "身份與翻譯同源證據不全時顯示未核實"
+      }
+    ]
+  },
+  "R11.06": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R11.06-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_R11_06_ExposureIdentity",
+        "assertion": "改名換窗口後仍追蹤暴露。已完成才暴露不重跑，確認資格後才能揭曉"
+      },
+      {
+        "id": "R11.06-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R11.06 ExposureIdentity",
+        "assertion": "改名換窗口後仍追蹤暴露。已完成才暴露不重跑，確認資格後才能揭曉"
+      }
+    ]
+  },
+  "R11.07": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R11.07-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_R11_07_PeekImpact",
+        "assertion": "先提示並記錄影響再開放內容。狀態查看先留暴露，未揭曉不准利用重試分辨成敗"
+      },
+      {
+        "id": "R11.07-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R11.07 PeekImpact",
+        "assertion": "先提示並記錄影響再開放內容。狀態查看先留暴露，未揭曉不准利用重試分辨成敗"
+      }
+    ]
+  },
+  "R11.08": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R11.08-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_R11_08_Readiness",
+        "assertion": "準備頁不開啟封存內容。事前代號及公開摘要不受結果影響，同大小替換在複製時拒絕"
+      },
+      {
+        "id": "R11.08-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R11.08 Readiness",
+        "assertion": "準備頁不開啟封存內容。事前代號及公開摘要不受結果影響，同大小替換在複製時拒絕"
+      }
+    ]
+  },
+  "R11.09": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R11.09-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_R11_09_Binding",
+        "assertion": "派發前差異令原授權失效。單次預留防雙發，驗四個恢復窗口及複製撤回，手寫 confirm 無效"
+      },
+      {
+        "id": "R11.09-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R11.09 Binding",
+        "assertion": "派發前差異令原授權失效。單次預留防雙發，驗四個恢復窗口及複製撤回，手寫 confirm 無效"
+      }
+    ]
+  },
+  "R11.10": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R11.10-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_R11_10_Reveal",
+        "assertion": "揭曉雙支偏離但不採納。無關輪次與尚封存集合不解鎖，放棄及重新授權分列"
+      },
+      {
+        "id": "R11.10-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R11.10 Reveal",
+        "assertion": "揭曉雙支偏離但不採納。無關輪次與尚封存集合不解鎖，放棄及重新授權分列"
+      }
+    ]
+  },
+  "R11.11": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R11.11-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_R11_11_CorrectVersion",
+        "assertion": "錯版保留並重算修正資格"
+      },
+      {
+        "id": "R11.11-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R11.11 CorrectVersion",
+        "assertion": "錯版保留並重算修正資格"
+      }
+    ]
+  },
+  "R11.12": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R11.12-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_R11_12_Criterion",
+        "assertion": "依條件身份與先後分列三種改判。延遲匯入、時鐘待核、同文換分析及改門檻分別判定"
+      },
+      {
+        "id": "R11.12-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R11.12 Criterion",
+        "assertion": "依條件身份與先後分列三種改判。延遲匯入、時鐘待核、同文換分析及改門檻分別判定"
+      }
+    ]
+  },
+  "R11.13": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R11.13-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_R11_13_SharedExposure",
+        "assertion": "共用快照影響 B 而 C 不變"
+      },
+      {
+        "id": "R11.13-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R11.13 SharedExposure",
+        "assertion": "共用快照影響 B 而 C 不變"
+      }
+    ]
+  },
+  "R12.01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R12.01-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/design",
+        "name": "TestP12_R12_01_SourcePath",
+        "assertion": "回到原邊並標示缺口"
+      },
+      {
+        "id": "R12.01-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R12.01 SourcePath",
+        "assertion": "回到原邊並標示缺口"
+      }
+    ]
+  },
+  "R12.02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R12.02-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/design",
+        "name": "TestP12_R12_02_Predictions",
+        "assertion": "共同與區分預測及相容結果。兩個區分觀測以完整向量計分"
+      },
+      {
+        "id": "R12.02-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R12.02 Predictions",
+        "assertion": "共同與區分預測及相容結果。兩個區分觀測以完整向量計分"
+      }
+    ]
+  },
+  "R12.03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R12.03-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/design",
+        "name": "TestP12_R12_03_Cells",
+        "assertion": "移除一格後重算對照與成本"
+      },
+      {
+        "id": "R12.03-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R12.03 Cells",
+        "assertion": "移除一格後重算對照與成本"
+      }
+    ]
+  },
+  "R12.04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R12.04-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/design",
+        "name": "TestP12_R12_04_Moderator",
+        "assertion": "測量改操縱後拆組"
+      },
+      {
+        "id": "R12.04-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R12.04 Moderator",
+        "assertion": "測量改操縱後拆組"
+      }
+    ]
+  },
+  "R12.05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R12.05-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/design",
+        "name": "TestP12_R12_05_Tone",
+        "assertion": "保留原句並定位額外語氣差"
+      },
+      {
+        "id": "R12.05-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R12.05 Tone",
+        "assertion": "保留原句並定位額外語氣差"
+      }
+    ]
+  },
+  "R12.06": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R12.06-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/design",
+        "name": "TestP12_R12_06_Timing",
+        "assertion": "列出提示效應與回憶報告"
+      },
+      {
+        "id": "R12.06-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R12.06 Timing",
+        "assertion": "列出提示效應與回憶報告"
+      }
+    ]
+  },
+  "R12.07": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R12.07-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/design",
+        "name": "TestP12_R12_07_Power",
+        "assertion": "團隊設計效應與可行預算互逆。檢查零邊際成本和每組不足十隊"
+      },
+      {
+        "id": "R12.07-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R12.07 Power",
+        "assertion": "團隊設計效應與可行預算互逆。檢查零邊際成本和每組不足十隊"
+      }
+    ]
+  },
+  "R12.08": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R12.08-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/simulate",
+        "name": "TestP12_R12_08_Gates",
+        "assertion": "核實錯誤分母與同類全過。拒絕全部 fails 和手寫 simulated，等價兩界及真值零各驗一次"
+      },
+      {
+        "id": "R12.08-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R12.08 Gates",
+        "assertion": "核實錯誤分母與同類全過。拒絕全部 fails 和手寫 simulated，等價兩界及真值零各驗一次"
+      }
+    ]
+  },
+  "R12.09": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R12.09-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/simulate",
+        "name": "TestP12_R12_09_Resume",
+        "assertion": "續跑不重複計費且達精度停止。400 次全符合加深到 600，零有效到 1000 次停止"
+      },
+      {
+        "id": "R12.09-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R12.09 Resume",
+        "assertion": "續跑不重複計費且達精度停止。400 次全符合加深到 600，零有效到 1000 次停止"
+      }
+    ]
+  },
+  "R12.10": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R12.10-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/design",
+        "name": "TestP12_R12_10_Pilot",
+        "assertion": "預試樣本相交阻止未確認鎖定。兩批同一人、鍵域未知和研究者確認重疊分列"
+      },
+      {
+        "id": "R12.10-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R12.10 Pilot",
+        "assertion": "預試樣本相交阻止未確認鎖定。兩批同一人、鍵域未知和研究者確認重疊分列"
+      }
+    ]
+  },
+  "R12.11/materials": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R12.11/materials-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/design",
+        "name": "TestP12_R12_11_materials_RecruitPayIndependent",
+        "assertion": "材料、分配、腳本、資料承諾及審查逐項核對。確認設計、清單完整、審查通過皆不自動決定。僅研究者可分別記錄 recruit 與 pay，拒絕助手及互相推定，明示系統不會執行"
+      },
+      {
+        "id": "R12.11/materials-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R12.11/materials RecruitPayIndependent",
+        "assertion": "材料、分配、腳本、資料承諾及審查逐項核對。確認設計、清單完整、審查通過皆不自動決定。僅研究者可分別記錄 recruit 與 pay，拒絕助手及互相推定，明示系統不會執行"
+      }
+    ]
+  },
+  "R12.12": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R12.12-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/design",
+        "name": "TestP12_R12_12_Assigned",
+        "assertion": "人群逐鍵核對，曝光比較不得冒充原分配。換兩隊、個人失訪及不依從排除逐鍵核對"
+      },
+      {
+        "id": "R12.12-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R12.12 Assigned",
+        "assertion": "人群逐鍵核對，曝光比較不得冒充原分配。換兩隊、個人失訪及不依從排除逐鍵核對"
+      }
+    ]
+  },
+  "R12.13": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R12.13-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/design",
+        "name": "TestP12_R12_13_Alignment",
+        "assertion": "意願與行為分開解讀"
+      },
+      {
+        "id": "R12.13-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R12.13 Alignment",
+        "assertion": "意願與行為分開解讀"
+      }
+    ]
+  },
+  "R12.14": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R12.14-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/design",
+        "name": "TestP12_R12_14_Comprehension",
+        "assertion": "理解失敗只重做材料"
+      },
+      {
+        "id": "R12.14-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 R12.14 Comprehension",
+        "assertion": "理解失敗只重做材料"
+      }
+    ]
+  },
+  "T05/speed-urgency-measured": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "T05/speed-urgency-measured-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/design",
+        "name": "TestP12_T05_speed_urgency_measured_Measured",
+        "assertion": "測得緊迫性保留兩組"
+      },
+      {
+        "id": "T05/speed-urgency-measured-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 T05/speed-urgency-measured Measured",
+        "assertion": "測得緊迫性保留兩組"
+      }
+    ]
+  },
+  "T05/urgency-manipulated": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "T05/urgency-manipulated-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/design",
+        "name": "TestP12_T05_urgency_manipulated_Crossed",
+        "assertion": "操縱緊迫性列出四格"
+      },
+      {
+        "id": "T05/urgency-manipulated-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 T05/urgency-manipulated Crossed",
+        "assertion": "操縱緊迫性列出四格"
+      }
+    ]
+  },
+  "T05/missing-cell": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "T05/missing-cell-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/design",
+        "name": "TestP12_T05_missing_cell_MissingCell",
+        "assertion": "缺少一格失去交互"
+      },
+      {
+        "id": "T05/missing-cell-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 T05/missing-cell MissingCell",
+        "assertion": "缺少一格失去交互"
+      }
+    ]
+  },
+  "T05/duplicated-item": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "T05/duplicated-item-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/design",
+        "name": "TestP12_T05_duplicated_item_CopiedItem",
+        "assertion": "複製題項無法區分"
+      },
+      {
+        "id": "T05/duplicated-item-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 T05/duplicated-item CopiedItem",
+        "assertion": "複製題項無法區分"
+      }
+    ]
+  },
+  "T05/planned-n-blank": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "T05/planned-n-blank-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/design",
+        "name": "TestP12_T05_planned_n_blank_BlankN",
+        "assertion": "圖中人數不預填"
+      },
+      {
+        "id": "T05/planned-n-blank-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 T05/planned-n-blank BlankN",
+        "assertion": "圖中人數不預填"
+      }
+    ]
+  },
+  "V202": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "V202-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/simulate",
+        "name": "TestP12_V202_TeamCounts",
+        "assertion": "隊數與人數分列且保留失敗與未覆蓋"
+      },
+      {
+        "id": "V202-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 V202 TeamCounts",
+        "assertion": "隊數與人數分列且保留失敗與未覆蓋"
+      }
+    ]
+  },
+  "V300": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "V300-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_V300_HiddenStatus",
+        "assertion": "方向、耗時及成敗雙生輸出一致。599 和 601 秒間的普通事件不跳號，揭曉後補發"
+      },
+      {
+        "id": "V300-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 V300 HiddenStatus",
+        "assertion": "方向、耗時及成敗雙生輸出一致。599 和 601 秒間的普通事件不跳號，揭曉後補發"
+      }
+    ]
+  },
+  "Q342": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "Q342-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/design",
+        "name": "TestP12_Q342_AssignmentUnit",
+        "assertion": "功效以獨立隊數計"
+      }
+    ]
+  },
+  "Q1322": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "Q1322-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_Q1322_NeutralView",
+        "assertion": "揭曉前只允許白名單"
+      }
+    ]
+  },
+  "Q9072": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q9072-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_Q9072_Color",
+        "assertion": "色標只隨階段改變"
+      },
+      {
+        "id": "Q9072-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 Q9072 Color",
+        "assertion": "色標只隨階段改變"
+      }
+    ]
+  },
+  "Q9073": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q9073-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_Q9073_FileSize",
+        "assertion": "省略檔案大小"
+      },
+      {
+        "id": "Q9073-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 Q9073 FileSize",
+        "assertion": "省略檔案大小"
+      }
+    ]
+  },
+  "Q9074": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q9074-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_Q9074_Order",
+        "assertion": "順序依鎖定次序"
+      },
+      {
+        "id": "Q9074-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 Q9074 Order",
+        "assertion": "順序依鎖定次序"
+      }
+    ]
+  },
+  "Q9075": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q9075-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_Q9075_Notification",
+        "assertion": "固定公布時間與通知"
+      },
+      {
+        "id": "Q9075-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 Q9075 Notification",
+        "assertion": "固定公布時間與通知"
+      }
+    ]
+  },
+  "Q9076": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q9076-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_Q9076_SharedNote",
+        "assertion": "共享便箋命中後扣留"
+      },
+      {
+        "id": "Q9076-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 Q9076 SharedNote",
+        "assertion": "共享便箋命中後扣留"
+      }
+    ]
+  },
+  "Q9077": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q9077-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_Q9077_Arrow",
+        "assertion": "箭頭不洩露方向"
+      },
+      {
+        "id": "Q9077-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 Q9077 Arrow",
+        "assertion": "箭頭不洩露方向"
+      }
+    ]
+  },
+  "Q9078": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q9078-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_Q9078_Count",
+        "assertion": "只顯示事前公布人數"
+      },
+      {
+        "id": "Q9078-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 Q9078 Count",
+        "assertion": "只顯示事前公布人數"
+      }
+    ]
+  },
+  "Q9079": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q9079-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_Q9079_Judgment",
+        "assertion": "他人封存判斷拒絕讀取"
+      },
+      {
+        "id": "Q9079-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 Q9079 Judgment",
+        "assertion": "他人封存判斷拒絕讀取"
+      }
+    ]
+  },
+  "Q9080": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q9080-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_Q9080_Role",
+        "assertion": "不顯示支持者"
+      },
+      {
+        "id": "Q9080-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 Q9080 Role",
+        "assertion": "不顯示支持者"
+      }
+    ]
+  },
+  "Q9081": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q9081-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
+        "name": "TestP12_Q9081_ErrorLog",
+        "assertion": "日誌不顯示統計與耗時"
+      },
+      {
+        "id": "Q9081-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p12.spec.ts",
+        "name": "P12 Q9081 ErrorLog",
+        "assertion": "日誌不顯示統計與耗時"
+      }
+    ]
+  },
+  "R12.11/recruit-pay": {
+    "scope": "deferred",
+    "required_kinds": [],
+    "tests": []
+  },
+  "real-experiment": {
+    "scope": "real_pending",
+    "required_kinds": [],
+    "tests": []
+  }
+}

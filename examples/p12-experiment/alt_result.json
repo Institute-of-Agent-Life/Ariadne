@@ -1,0 +1,66 @@
+{
+  "simulated": true,
+  "analysis": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "analysis",
+    "id": "alternative",
+    "version": 1,
+    "sha256": "4d7322e748350403484e940de6cbb39fc6b4355bbb166bee4dc51b185a830d81"
+  },
+  "plan": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "simulation",
+    "id": "alt_plan",
+    "version": 1,
+    "sha256": "fb6e894bcc0c72b6f9ce13596af5a1e25dd0f722f966371677055d17fa2a3b16"
+  },
+  "scenarios": [
+    {
+      "id": "zero",
+      "valid": 400,
+      "verdict": "pass",
+      "reps": 400,
+      "power": 0.025,
+      "mc_se": 0.007806247497997998
+    },
+    {
+      "id": "known",
+      "valid": 400,
+      "verdict": "pass",
+      "reps": 400,
+      "power": 1.0,
+      "mc_se": 0.0
+    },
+    {
+      "id": "loss",
+      "valid": 400,
+      "verdict": "pass",
+      "reps": 400,
+      "power": 1.0,
+      "mc_se": 0.0
+    },
+    {
+      "id": "bad",
+      "valid": 0,
+      "verdict": "pass",
+      "reps": 600,
+      "power": null,
+      "mc_se": null
+    },
+    {
+      "id": "unequal",
+      "valid": 400,
+      "verdict": "report_only",
+      "reps": 400,
+      "power": 1.0,
+      "mc_se": 0.0
+    }
+  ],
+  "verdict": "pass"
+}

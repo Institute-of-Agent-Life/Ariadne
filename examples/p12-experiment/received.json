@@ -1,0 +1,17 @@
+{
+  "launch": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "launch",
+    "id": "launch",
+    "version": 1,
+    "sha256": "8f92496c845e6392834626423be80d09b1eda927bb6722ee3ddc800cf36464bc"
+  },
+  "protocol_version": 1,
+  "hashes": {
+    "received.csv": "9523e008a632f9823d8c1d5a92f53ebc13b4964bcb85cac195760f06f66326fd",
+    "attrition.csv": "ab358ea79ba89cefe2c18eff60e4a6d667f8ec1b6a3f38980fbd84f5bf4fead7"
+  }
+}

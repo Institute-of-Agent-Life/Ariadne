@@ -1,0 +1,364 @@
+{
+  "study": {
+    "id": "speed",
+    "synthetic": true
+  },
+  "arms": [
+    {
+      "id": "main",
+      "analysis": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "analysis",
+        "id": "analysis",
+        "version": 1,
+        "sha256": "a9f95407b5079a4bdbc82a434fb6e1ec1acc94231c589755c66bfc0c907e0724"
+      },
+      "simulation_result": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "simulation_result",
+        "id": "simulation_result",
+        "version": 0,
+        "sha256": "33fa528602e1768b803d25cdd4308f563073d52c4de5409d06ab0c3e904429bf"
+      }
+    },
+    {
+      "id": "alt",
+      "analysis": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "analysis",
+        "id": "alternative",
+        "version": 1,
+        "sha256": "4d7322e748350403484e940de6cbb39fc6b4355bbb166bee4dc51b185a830d81"
+      },
+      "simulation_result": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "simulation_result",
+        "id": "alt_result",
+        "version": 0,
+        "sha256": "cbbae002985f4a2cffe04b5f205351c61b3e6226dcc9d863d9f8007ebf9a283b"
+      }
+    }
+  ],
+  "data": {
+    "snapshot": {
+      "study": {
+        "id": "speed",
+        "synthetic": true
+      },
+      "kind": "snapshot",
+      "id": "snapshot",
+      "version": 0,
+      "sha256": "bb0f335d46416fe95c19a3f66b477388c301b9cfe9550673a3b0c89b61c2f5bd"
+    },
+    "published_n": 24
+  },
+  "simulation": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "simulation",
+    "id": "simulation",
+    "version": 1,
+    "sha256": "d5b5163d1c1c0716608bd67ee304bcb13bff9bdba3a1544f80dc8a751c482ceb"
+  },
+  "stop_rule": "one attempt",
+  "revision_criteria": [
+    {
+      "id": "k1",
+      "arm": "main",
+      "comparison": "primary",
+      "kind": "mechanical",
+      "test": {
+        "metric": "estimate",
+        "op": ">=",
+        "value": "1"
+      },
+      "evidence": "團隊差",
+      "would_change": "收窄"
+    },
+    {
+      "id": "k2",
+      "arm": "alt",
+      "comparison": "primary",
+      "kind": "mechanical",
+      "test": {
+        "metric": "estimate",
+        "op": ">=",
+        "value": "1"
+      },
+      "evidence": "團隊差",
+      "would_change": "收窄"
+    }
+  ],
+  "snapshot": "formal.csv",
+  "caps": {
+    "attempts": 1,
+    "cost_micros": 100,
+    "minutes": 11
+  },
+  "changes": {
+    "data": "simulation.csv",
+    "code": "inflated.py",
+    "caps": 101,
+    "threshold": "0",
+    "override": "slow"
+  },
+  "correction": {
+    "selected": "main",
+    "used": "alt",
+    "viewed_by": [
+      "person"
+    ],
+    "reason": "合成錯用單尾版本"
+  },
+  "rounds": {
+    "required": "blind",
+    "submitted": [
+      "other"
+    ]
+  },
+  "sealed": [
+    "T01-1"
+  ],
+  "actors": [
+    {
+      "name": "observer",
+      "identity": "person",
+      "window": 0,
+      "label": "seen"
+    },
+    {
+      "name": "alias",
+      "identity": "person",
+      "window": 1,
+      "label": "seen"
+    },
+    {
+      "name": "alias",
+      "identity": "person",
+      "window": 2,
+      "label": "seen"
+    },
+    {
+      "name": "alias",
+      "identity": "person",
+      "window": 3,
+      "label": "blind"
+    }
+  ],
+  "events": [
+    {
+      "action": "authorize",
+      "arm": "main",
+      "at": "2026-01-02T12:00:00Z"
+    },
+    {
+      "action": "dispatch",
+      "arm": "main",
+      "at": "2026-01-02T12:01:00Z"
+    },
+    {
+      "action": "authorize",
+      "arm": "alt",
+      "at": "2026-01-02T12:02:00Z"
+    },
+    {
+      "action": "dispatch",
+      "arm": "alt",
+      "at": "2026-01-02T12:03:00Z"
+    },
+    {
+      "action": "done",
+      "arm": "main",
+      "at": "2026-01-02T12:04:00Z"
+    },
+    {
+      "action": "done",
+      "arm": "alt",
+      "at": "2026-01-02T12:05:00Z"
+    }
+  ],
+  "abandon": [
+    {
+      "action": "authorize",
+      "arm": "main",
+      "at": "2026-01-02T12:00:00Z"
+    },
+    {
+      "action": "dispatch",
+      "arm": "main",
+      "at": "2026-01-02T12:01:00Z"
+    },
+    {
+      "action": "abandon",
+      "arm": "alt",
+      "at": "2026-01-02T12:02:00Z"
+    },
+    {
+      "action": "done",
+      "arm": "main",
+      "at": "2026-01-02T12:03:00Z"
+    }
+  ],
+  "retry": [
+    {
+      "action": "authorize",
+      "arm": "main",
+      "at": "2026-01-02T12:00:00Z"
+    },
+    {
+      "action": "dispatch",
+      "arm": "main",
+      "at": "2026-01-02T12:01:00Z"
+    },
+    {
+      "action": "fail",
+      "arm": "main",
+      "at": "2026-01-02T12:02:00Z"
+    },
+    {
+      "action": "authorize",
+      "arm": "main",
+      "at": "2026-01-02T12:03:00Z"
+    },
+    {
+      "action": "dispatch",
+      "arm": "main",
+      "at": "2026-01-02T12:04:00Z"
+    },
+    {
+      "action": "done",
+      "arm": "main",
+      "at": "2026-01-02T12:05:00Z"
+    },
+    {
+      "action": "abandon",
+      "arm": "alt",
+      "at": "2026-01-02T12:06:00Z"
+    }
+  ],
+  "views": {
+    "A": "formal.csv",
+    "B": "formal.csv",
+    "C": "independent.csv"
+  },
+  "peek": {
+    "actor": "observer",
+    "scope": "result",
+    "via": "A"
+  },
+  "exposure": {
+    "source": "reads.jsonl",
+    "seq": 5,
+    "recorded_at": "2026-01-02T11:59:00Z",
+    "seen_at": "2026-01-02T11:58:00Z",
+    "imported_at": "2026-01-02T12:30:00Z"
+  },
+  "revision": {
+    "locked": "2026-01-02T12:00:00Z",
+    "shown": "2026-01-02T12:12:00Z",
+    "amended": "2026-01-02T12:15:00Z",
+    "root": "A",
+    "result": {
+      "main": 2,
+      "alt": -2
+    }
+  },
+  "recovery": {
+    "reserve": {
+      "state": "reserved",
+      "started": false,
+      "receipt": false,
+      "live": false
+    },
+    "consume": {
+      "state": "consumed",
+      "started": false,
+      "receipt": false,
+      "live": false
+    },
+    "copy": {
+      "state": "consumed",
+      "started": false,
+      "receipt": false,
+      "live": false
+    },
+    "receipt": {
+      "state": "consumed",
+      "started": true,
+      "receipt": true,
+      "live": false
+    },
+    "live": {
+      "state": "consumed",
+      "started": true,
+      "receipt": false,
+      "live": true
+    },
+    "dead": {
+      "state": "consumed",
+      "started": true,
+      "receipt": false,
+      "live": false
+    },
+    "unreadable": {
+      "state": "consumed",
+      "started": null,
+      "receipt": false,
+      "live": false
+    }
+  },
+  "requests": [
+    "first",
+    "first",
+    "second"
+  ],
+  "interrupt": [
+    "reserve",
+    "consume",
+    "copy",
+    "start"
+  ],
+  "operations": {
+    "copy_revoke": [
+      "copy",
+      "revoked",
+      "start"
+    ],
+    "status": [
+      "preview",
+      "expose",
+      "read_status"
+    ],
+    "late_peek": [
+      "done",
+      "peek",
+      "acknowledge",
+      "reveal"
+    ]
+  },
+  "candidate": {
+    "entry": "baseline run",
+    "field": "confirm"
+  },
+  "external": {
+    "identity": "person",
+    "keys": [
+      "T01-1"
+    ],
+    "outcome": "y"
+  }
+}

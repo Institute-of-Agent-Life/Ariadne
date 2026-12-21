@@ -1,0 +1,117 @@
+{
+  "target": "intention",
+  "path": [
+    "speed",
+    "response",
+    "intention"
+  ],
+  "factors": [
+    {
+      "node": "speed",
+      "kind": "manipulated",
+      "levels": [
+        "slow",
+        "fast"
+      ]
+    },
+    {
+      "node": "urgency",
+      "kind": "measured",
+      "levels": [
+        "low",
+        "high"
+      ]
+    }
+  ],
+  "change": {
+    "node": "urgency",
+    "kind": "manipulated"
+  },
+  "delete": "fast-high",
+  "graph_n": 240,
+  "planned_n": null,
+  "groups": {
+    "n": 10,
+    "price_micros": 10,
+    "fixed_micros": 100,
+    "exclude": "none",
+    "replace": "none"
+  },
+  "predictions": [
+    {
+      "observation": "unique",
+      "item": "warmth",
+      "column": "unique",
+      "expected": {
+        "warm": "+",
+        "skill": "-"
+      }
+    },
+    {
+      "observation": "second",
+      "item": "ability",
+      "column": "second",
+      "expected": {
+        "warm": "-",
+        "skill": "+"
+      }
+    },
+    {
+      "observation": "shared",
+      "item": "intention",
+      "column": "shared",
+      "expected": {
+        "warm": "+",
+        "skill": "+"
+      }
+    },
+    {
+      "observation": "unknown",
+      "item": "trust",
+      "column": "unknown",
+      "expected": {
+        "warm": "+",
+        "skill": "unspecified"
+      }
+    }
+  ],
+  "duplicate": {
+    "item": "intention",
+    "column": "intention_copy",
+    "source": "shared"
+  },
+  "discriminant": "pass",
+  "order": [
+    "assign",
+    "present",
+    "check",
+    "trust",
+    "mediator",
+    "outcome",
+    "follow"
+  ],
+  "materials": [
+    {
+      "version": 1,
+      "text": "您好。回覆需 5 天。"
+    },
+    {
+      "version": 2,
+      "text": "您好。回覆需 1 天。"
+    },
+    {
+      "version": 3,
+      "text": "快點！回覆需 1 天。"
+    }
+  ],
+  "material": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "material",
+    "id": "material",
+    "version": 1,
+    "sha256": "449058bb8889ecf0db35978c038d1b87ee75e2d195f70618c535066bf26db0bd"
+  }
+}
