@@ -1,0 +1,29 @@
+{
+  "from_unit": "sun",
+  "to_unit": "moon",
+  "forms": [
+    "增加 1 個百分點",
+    "相對增加 5%",
+    "增加 1%",
+    "相對增加 1%"
+  ],
+  "rounding": [
+    "0.21",
+    "0.215",
+    "0.23"
+  ],
+  "digits": 2,
+  "cell": {
+    "status": "not_estimable",
+    "reason": "missing lag",
+    "estimate": null
+  },
+  "locator": {
+    "comparison": {
+      "table": "cells",
+      "key": "D",
+      "field": "estimate"
+    }
+  },
+  "denominator": 0
+}

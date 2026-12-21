@@ -1,0 +1,57 @@
+[
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_scope"
+  },
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_results"
+  },
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_collection"
+  },
+  {
+    "file": "examples/p13-paper/test_census.py",
+    "class": "Census",
+    "name": "test_answers"
+  },
+  {
+    "file": "examples/p13-paper/test_census.py",
+    "class": "Census",
+    "name": "test_premises"
+  },
+  {
+    "file": "examples/p13-paper/test_census.py",
+    "class": "Census",
+    "name": "test_inputs"
+  },
+  {
+    "file": "examples/p13-paper/test_paper.py",
+    "class": "Paper",
+    "name": "test_live"
+  },
+  {
+    "file": "examples/p13-paper/test_paper.py",
+    "class": "Paper",
+    "name": "test_regenerate"
+  },
+  {
+    "file": "examples/p13-paper/test_paper.py",
+    "class": "Paper",
+    "name": "test_counterexamples"
+  },
+  {
+    "file": "examples/p13-paper/test_paper.py",
+    "class": "Paper",
+    "name": "test_text"
+  },
+  {
+    "file": "examples/p13-paper/test_paper.py",
+    "class": "Paper",
+    "name": "test_rules"
+  }
+]

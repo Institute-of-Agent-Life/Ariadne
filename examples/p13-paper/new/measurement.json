@@ -1,0 +1,17 @@
+{
+  "study": {
+    "id": "north",
+    "synthetic": true
+  },
+  "measurement": {
+    "study": {
+      "id": "north",
+      "synthetic": true
+    },
+    "kind": "measurement",
+    "id": "reply",
+    "version": 2,
+    "sha256": "9f317a0b40f5c02e4bf8cb0ef10ec520075e0a65e658ec6c88ae3073d0ba5408"
+  },
+  "csv_sha256": "ff3a1e1baaa455e3852d38c0c3a316645938b780238fef7e8aca91e95aba0d81"
+}

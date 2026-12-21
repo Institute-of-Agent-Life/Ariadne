@@ -1,0 +1,3205 @@
+{
+  "R16.01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R16.01-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_R16_01",
+        "assertion": "跨研究共用歸屬鎖"
+      },
+      {
+        "id": "R16.01-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 R16.01",
+        "assertion": "跨研究共用歸屬鎖"
+      },
+      {
+        "id": "R16.01-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "incoming · 跨研究共用歸屬鎖"
+      }
+    ]
+  },
+  "R16.02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R16.02-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_R16_02",
+        "assertion": "調節與主體分開傳播"
+      },
+      {
+        "id": "R16.02-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 R16.02",
+        "assertion": "調節與主體分開傳播"
+      },
+      {
+        "id": "R16.02-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "impact · 調節與主體分開傳播"
+      }
+    ]
+  },
+  "R16.03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R16.03-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_R16_03",
+        "assertion": "七處只接受結果句"
+      },
+      {
+        "id": "R16.03-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 R16.03",
+        "assertion": "七處只接受結果句"
+      },
+      {
+        "id": "R16.03-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "T08 · 七處只接受結果句"
+      }
+    ]
+  },
+  "R16.04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R16.04-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_R16_04",
+        "assertion": "斷言各有缺口"
+      },
+      {
+        "id": "R16.04-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 R16.04",
+        "assertion": "斷言各有缺口"
+      },
+      {
+        "id": "R16.04-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V288 · 斷言各有缺口"
+      }
+    ]
+  },
+  "R16.05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R16.05-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_R16_05",
+        "assertion": "逐處檢查單位和捨入"
+      },
+      {
+        "id": "R16.05-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 R16.05",
+        "assertion": "逐處檢查單位和捨入"
+      },
+      {
+        "id": "R16.05-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "numbers · 逐處檢查單位和捨入"
+      }
+    ]
+  },
+  "R16.06": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R16.06-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_R16_06",
+        "assertion": "移位後拆段與腳註"
+      },
+      {
+        "id": "R16.06-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 R16.06",
+        "assertion": "移位後拆段與腳註"
+      },
+      {
+        "id": "R16.06-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V287 · 移位後拆段與腳註"
+      }
+    ]
+  },
+  "R16.07": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R16.07-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_R16_07",
+        "assertion": "前半撤回後半保留"
+      },
+      {
+        "id": "R16.07-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 R16.07",
+        "assertion": "前半撤回後半保留"
+      },
+      {
+        "id": "R16.07-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "decisions · 前半撤回後半保留"
+      }
+    ]
+  },
+  "R16.08": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R16.08-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_R16_08",
+        "assertion": "復核精確收窄範圍"
+      },
+      {
+        "id": "R16.08-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 R16.08",
+        "assertion": "復核精確收窄範圍"
+      },
+      {
+        "id": "R16.08-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "narrow · 復核精確收窄範圍"
+      }
+    ]
+  },
+  "R16.09": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R16.09-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_R16_09",
+        "assertion": "首次組合與事後恢復"
+      },
+      {
+        "id": "R16.09-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 R16.09",
+        "assertion": "首次組合與事後恢復"
+      },
+      {
+        "id": "R16.09-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "history · 首次組合與事後恢復"
+      }
+    ]
+  },
+  "R16.10": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R16.10-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_R16_10",
+        "assertion": "核查回覆由可信運行推導"
+      },
+      {
+        "id": "R16.10-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 R16.10",
+        "assertion": "核查回覆由可信運行推導"
+      },
+      {
+        "id": "R16.10-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "review · 核查回覆由可信運行推導"
+      }
+    ]
+  },
+  "R16.11": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R16.11-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_R16_11",
+        "assertion": "來稿數字與表號分開"
+      },
+      {
+        "id": "R16.11-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 R16.11",
+        "assertion": "來稿數字與表號分開"
+      },
+      {
+        "id": "R16.11-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "incoming · 來稿數字與表號分開"
+      }
+    ]
+  },
+  "R16.12": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R16.12-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_R16_12",
+        "assertion": "外發與核對包分流"
+      },
+      {
+        "id": "R16.12-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 R16.12",
+        "assertion": "外發與核對包分流"
+      },
+      {
+        "id": "R16.12-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "export · 外發與核對包分流"
+      }
+    ]
+  },
+  "R16.13": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R16.13-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_R16_13",
+        "assertion": "互斥估計目標並存"
+      },
+      {
+        "id": "R16.13-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 R16.13",
+        "assertion": "互斥估計目標並存"
+      },
+      {
+        "id": "R16.13-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "review · 互斥估計目標並存"
+      }
+    ]
+  },
+  "R03.13": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R03.13-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_R03_13",
+        "assertion": "註釋和入樣分類"
+      },
+      {
+        "id": "R03.13-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 R03.13",
+        "assertion": "註釋和入樣分類"
+      },
+      {
+        "id": "R03.13-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "scripts · 註釋和入樣分類"
+      }
+    ]
+  },
+  "R18.07": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R18.07-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_R18_07",
+        "assertion": "補件不補造係數"
+      },
+      {
+        "id": "R18.07-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 R18.07",
+        "assertion": "補件不補造係數"
+      },
+      {
+        "id": "R18.07-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "card · 補件不補造係數"
+      }
+    ]
+  },
+  "T08/rule-in-two-studies": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "T08/rule-in-two-studies-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_T08_rule_in_two_studies",
+        "assertion": "七處跨兩研究"
+      },
+      {
+        "id": "T08/rule-in-two-studies-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 T08/rule-in-two-studies",
+        "assertion": "七處跨兩研究"
+      },
+      {
+        "id": "T08/rule-in-two-studies-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "T08 · 七處跨兩研究"
+      }
+    ]
+  },
+  "T08/stop-and-fork": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "T08/stop-and-fork-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_T08_stop_and_fork",
+        "assertion": "撤回後僅授權研究分叉"
+      },
+      {
+        "id": "T08/stop-and-fork-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 T08/stop-and-fork",
+        "assertion": "撤回後僅授權研究分叉"
+      },
+      {
+        "id": "T08/stop-and-fork-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "T08 · 撤回後僅授權研究分叉"
+      }
+    ]
+  },
+  "T08/accept-one-result-sentence": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "T08/accept-one-result-sentence-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_T08_accept_one_result_sentence",
+        "assertion": "結果句單獨採納"
+      },
+      {
+        "id": "T08/accept-one-result-sentence-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 T08/accept-one-result-sentence",
+        "assertion": "結果句單獨採納"
+      },
+      {
+        "id": "T08/accept-one-result-sentence-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "T08 · 結果句單獨採納"
+      }
+    ]
+  },
+  "T08/single-pane-and-back": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "T08/single-pane-and-back-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_T08_single_pane_and_back",
+        "assertion": "雙欄返回結果位置"
+      },
+      {
+        "id": "T08/single-pane-and-back-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 T08/single-pane-and-back",
+        "assertion": "雙欄返回結果位置"
+      },
+      {
+        "id": "T08/single-pane-and-back-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "T08 · 雙欄返回結果位置"
+      }
+    ]
+  },
+  "T08/states-kept": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "T08/states-kept-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_T08_states_kept",
+        "assertion": "已採納矛盾無關狀態並存"
+      },
+      {
+        "id": "T08/states-kept-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 T08/states-kept",
+        "assertion": "已採納矛盾無關狀態並存"
+      },
+      {
+        "id": "T08/states-kept-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "T08 · 已採納矛盾無關狀態並存"
+      }
+    ]
+  },
+  "V285": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "V285-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_V285",
+        "assertion": "七處轉述和低信心命中"
+      },
+      {
+        "id": "V285-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 V285",
+        "assertion": "七處轉述和低信心命中"
+      },
+      {
+        "id": "V285-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V285 · 七處轉述和低信心命中"
+      }
+    ]
+  },
+  "V287": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "V287-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_V287",
+        "assertion": "三段移動保留原句"
+      },
+      {
+        "id": "V287-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 V287",
+        "assertion": "三段移動保留原句"
+      },
+      {
+        "id": "V287-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V287 · 三段移動保留原句"
+      }
+    ]
+  },
+  "V288": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "V288-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_V288",
+        "assertion": "實際錄用詞界"
+      },
+      {
+        "id": "V288-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 V288",
+        "assertion": "實際錄用詞界"
+      },
+      {
+        "id": "V288-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V288 · 實際錄用詞界"
+      }
+    ]
+  },
+  "Q1172": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "Q1172-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q1172",
+        "assertion": "錨點與補撈分開"
+      },
+      {
+        "id": "Q1172-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V285 · 錨點與補撈分開"
+      }
+    ]
+  },
+  "Q1192": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "Q1192-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q1192",
+        "assertion": "先按論點後按位置"
+      },
+      {
+        "id": "Q1192-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "align · 先按論點後按位置"
+      }
+    ]
+  },
+  "Q1202": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "Q1202-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q1202",
+        "assertion": "四斷言獨立核查"
+      },
+      {
+        "id": "Q1202-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V288 · 四斷言獨立核查"
+      }
+    ]
+  },
+  "Q7572": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7572-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7572",
+        "assertion": "方向詞使候選暫停"
+      },
+      {
+        "id": "Q7572-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7572",
+        "assertion": "方向詞使候選暫停"
+      },
+      {
+        "id": "Q7572-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V285 · 方向詞使候選暫停"
+      }
+    ]
+  },
+  "Q7573": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7573-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7573",
+        "assertion": "兩處圖說版本不同"
+      },
+      {
+        "id": "Q7573-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7573",
+        "assertion": "兩處圖說版本不同"
+      },
+      {
+        "id": "Q7573-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V285 · 兩處圖說版本不同"
+      }
+    ]
+  },
+  "Q7574": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7574-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7574",
+        "assertion": "強因果詞局部標記"
+      },
+      {
+        "id": "Q7574-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7574",
+        "assertion": "強因果詞局部標記"
+      },
+      {
+        "id": "Q7574-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V285 · 強因果詞局部標記"
+      }
+    ]
+  },
+  "Q7575": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7575-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7575",
+        "assertion": "百分點與相對增幅"
+      },
+      {
+        "id": "Q7575-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7575",
+        "assertion": "百分點與相對增幅"
+      },
+      {
+        "id": "Q7575-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "numbers · 百分點與相對增幅"
+      }
+    ]
+  },
+  "Q7577": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7577-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7577",
+        "assertion": "只換標準誤"
+      },
+      {
+        "id": "Q7577-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7577",
+        "assertion": "只換標準誤"
+      },
+      {
+        "id": "Q7577-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V285 · 只換標準誤"
+      }
+    ]
+  },
+  "Q7578": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7578-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7578",
+        "assertion": "全樣本轉述需重查"
+      },
+      {
+        "id": "Q7578-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7578",
+        "assertion": "全樣本轉述需重查"
+      },
+      {
+        "id": "Q7578-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V285 · 全樣本轉述需重查"
+      }
+    ]
+  },
+  "Q7579": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7579-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7579",
+        "assertion": "引言到新估計與樣本最短鏈"
+      },
+      {
+        "id": "Q7579-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7579",
+        "assertion": "引言到新估計與樣本最短鏈"
+      },
+      {
+        "id": "Q7579-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V285 · 引言到新估計與樣本最短鏈"
+      }
+    ]
+  },
+  "Q7580": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7580-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7580",
+        "assertion": "中英別名指向不同構念"
+      },
+      {
+        "id": "Q7580-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7580",
+        "assertion": "中英別名指向不同構念"
+      },
+      {
+        "id": "Q7580-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V285 · 中英別名指向不同構念"
+      }
+    ]
+  },
+  "Q7581": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7581-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7581",
+        "assertion": "未掛錨截圖列為未檢索"
+      },
+      {
+        "id": "Q7581-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7581",
+        "assertion": "未掛錨截圖列為未檢索"
+      },
+      {
+        "id": "Q7581-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V285 · 未掛錨截圖列為未檢索"
+      }
+    ]
+  },
+  "Q7772": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7772-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7772",
+        "assertion": "分拆跨章且手寫不變"
+      },
+      {
+        "id": "Q7772-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7772",
+        "assertion": "分拆跨章且手寫不變"
+      },
+      {
+        "id": "Q7772-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "align · 分拆跨章且手寫不變"
+      }
+    ]
+  },
+  "Q7773": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7773-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7773",
+        "assertion": "同祖先首句雙改"
+      },
+      {
+        "id": "Q7773-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7773",
+        "assertion": "同祖先首句雙改"
+      },
+      {
+        "id": "Q7773-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "incoming · 同祖先首句雙改"
+      }
+    ]
+  },
+  "Q7774": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7774-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7774",
+        "assertion": "跨語錨點仍可對齊"
+      },
+      {
+        "id": "Q7774-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7774",
+        "assertion": "跨語錨點仍可對齊"
+      },
+      {
+        "id": "Q7774-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "align · 跨語錨點仍可對齊"
+      }
+    ]
+  },
+  "Q7775": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7775-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7775",
+        "assertion": "上一節指代移位"
+      },
+      {
+        "id": "Q7775-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7775",
+        "assertion": "上一節指代移位"
+      },
+      {
+        "id": "Q7775-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V287 · 上一節指代移位"
+      }
+    ]
+  },
+  "Q7776": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7776-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7776",
+        "assertion": "腳註與論斷分離"
+      },
+      {
+        "id": "Q7776-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7776",
+        "assertion": "腳註與論斷分離"
+      },
+      {
+        "id": "Q7776-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V287 · 腳註與論斷分離"
+      }
+    ]
+  },
+  "Q7777": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7777-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7777",
+        "assertion": "一個否定詞改變語義"
+      },
+      {
+        "id": "Q7777-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7777",
+        "assertion": "一個否定詞改變語義"
+      },
+      {
+        "id": "Q7777-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "align · 一個否定詞改變語義"
+      }
+    ]
+  },
+  "Q7778": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7778-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7778",
+        "assertion": "半采半撤逐項重核"
+      },
+      {
+        "id": "Q7778-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7778",
+        "assertion": "半采半撤逐項重核"
+      },
+      {
+        "id": "Q7778-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "decisions · 半采半撤逐項重核"
+      }
+    ]
+  },
+  "Q7779": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7779-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7779",
+        "assertion": "跨頁圖只在圖說變更再提示"
+      },
+      {
+        "id": "Q7779-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7779",
+        "assertion": "跨頁圖只在圖說變更再提示"
+      },
+      {
+        "id": "Q7779-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "literature · 跨頁圖只在圖說變更再提示"
+      }
+    ]
+  },
+  "Q7780": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7780-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7780",
+        "assertion": "反證墓碑及結論凍結"
+      },
+      {
+        "id": "Q7780-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7780",
+        "assertion": "反證墓碑及結論凍結"
+      },
+      {
+        "id": "Q7780-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V287 · 反證墓碑及結論凍結"
+      }
+    ]
+  },
+  "Q7781": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7781-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7781",
+        "assertion": "手批隨舊錨點移動"
+      },
+      {
+        "id": "Q7781-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7781",
+        "assertion": "手批隨舊錨點移動"
+      },
+      {
+        "id": "Q7781-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V287 · 手批隨舊錨點移動"
+      }
+    ]
+  },
+  "Q7872": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7872-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7872",
+        "assertion": "方向支持不延伸到中介"
+      },
+      {
+        "id": "Q7872-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7872",
+        "assertion": "方向支持不延伸到中介"
+      },
+      {
+        "id": "Q7872-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V288 · 方向支持不延伸到中介"
+      }
+    ]
+  },
+  "Q7873": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7873-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7873",
+        "assertion": "連通三文算一份"
+      },
+      {
+        "id": "Q7873-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7873",
+        "assertion": "連通三文算一份"
+      },
+      {
+        "id": "Q7873-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "literature · 連通三文算一份"
+      }
+    ]
+  },
+  "Q7874": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7874-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7874",
+        "assertion": "意願誤作行為的版本差異"
+      },
+      {
+        "id": "Q7874-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7874",
+        "assertion": "意願誤作行為的版本差異"
+      },
+      {
+        "id": "Q7874-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V288 · 意願誤作行為的版本差異"
+      }
+    ]
+  },
+  "Q7875": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7875-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7875",
+        "assertion": "兩處預印本引用"
+      },
+      {
+        "id": "Q7875-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7875",
+        "assertion": "兩處預印本引用"
+      },
+      {
+        "id": "Q7875-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "literature · 兩處預印本引用"
+      }
+    ]
+  },
+  "Q7876": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7876-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7876",
+        "assertion": "子群相符與全樣本衝突"
+      },
+      {
+        "id": "Q7876-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7876",
+        "assertion": "子群相符與全樣本衝突"
+      },
+      {
+        "id": "Q7876-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "literature · 子群相符與全樣本衝突"
+      }
+    ]
+  },
+  "Q7877": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7877-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7877",
+        "assertion": "團隊至個人層級越界"
+      },
+      {
+        "id": "Q7877-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7877",
+        "assertion": "團隊至個人層級越界"
+      },
+      {
+        "id": "Q7877-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "literature · 團隊至個人層級越界"
+      }
+    ]
+  },
+  "Q7878": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7878-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7878",
+        "assertion": "二手證據仍待核"
+      },
+      {
+        "id": "Q7878-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7878",
+        "assertion": "二手證據仍待核"
+      },
+      {
+        "id": "Q7878-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "states · 二手證據仍待核"
+      }
+    ]
+  },
+  "Q7879": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7879-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7879",
+        "assertion": "模型不同凍結"
+      },
+      {
+        "id": "Q7879-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7879",
+        "assertion": "模型不同凍結"
+      },
+      {
+        "id": "Q7879-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "literature · 模型不同凍結"
+      }
+    ]
+  },
+  "Q7880": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7880-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7880",
+        "assertion": "補充反證導致衝突"
+      },
+      {
+        "id": "Q7880-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7880",
+        "assertion": "補充反證導致衝突"
+      },
+      {
+        "id": "Q7880-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "states · 補充反證導致衝突"
+      }
+    ]
+  },
+  "Q7881": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q7881-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_Q7881",
+        "assertion": "僅標過強動詞"
+      },
+      {
+        "id": "Q7881-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 Q7881",
+        "assertion": "僅標過強動詞"
+      },
+      {
+        "id": "Q7881-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V285 · 僅標過強動詞"
+      }
+    ]
+  },
+  "C15/preview-ok-member-added": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C15/preview-ok-member-added-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_C15_preview_ok_member_added",
+        "assertion": "入樣增加仍核驗"
+      },
+      {
+        "id": "C15/preview-ok-member-added-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C15/preview-ok-member-added",
+        "assertion": "入樣增加仍核驗"
+      },
+      {
+        "id": "C15/preview-ok-member-added-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "preview · 入樣增加仍核驗"
+      }
+    ]
+  },
+  "C15/csv-only-sidecar-kept": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C15/csv-only-sidecar-kept-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_C15_csv_only_sidecar_kept",
+        "assertion": "缺旁附檔拒絕"
+      },
+      {
+        "id": "C15/csv-only-sidecar-kept-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C15/csv-only-sidecar-kept",
+        "assertion": "缺旁附檔拒絕"
+      },
+      {
+        "id": "C15/csv-only-sidecar-kept-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "rerun · 缺旁附檔拒絕"
+      }
+    ]
+  },
+  "C15/levers-as-support-role": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "C15/levers-as-support-role-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_C15_levers_as_support_role",
+        "assertion": "控制檔不可換"
+      },
+      {
+        "id": "C15/levers-as-support-role-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "rerun · 控制檔不可換"
+      }
+    ]
+  },
+  "C15/rerun-without-declared-source": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C15/rerun-without-declared-source-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_C15_rerun_without_declared_source",
+        "assertion": "缺來源須先設定"
+      },
+      {
+        "id": "C15/rerun-without-declared-source-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C15/rerun-without-declared-source",
+        "assertion": "缺來源須先設定"
+      },
+      {
+        "id": "C15/rerun-without-declared-source-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "rerun · 缺來源須先設定"
+      }
+    ]
+  },
+  "C15/one-proposal-two-trusted-runs": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "C15/one-proposal-two-trusted-runs-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_C15_one_proposal_two_trusted_runs",
+        "assertion": "授權唯一選定"
+      },
+      {
+        "id": "C15/one-proposal-two-trusted-runs-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "rerun · 授權唯一選定"
+      }
+    ]
+  },
+  "C15/one-element-two-parts": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C15/one-element-two-parts-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_C15_one_element_two_parts",
+        "assertion": "依映射傳播"
+      },
+      {
+        "id": "C15/one-element-two-parts-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C15/one-element-two-parts",
+        "assertion": "依映射傳播"
+      },
+      {
+        "id": "C15/one-element-two-parts-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "impact · 依映射傳播"
+      }
+    ]
+  },
+  "C15/two-runs-same-bytes": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C15/two-runs-same-bytes-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_C15_two_runs_same_bytes",
+        "assertion": "多重產生者待確認"
+      },
+      {
+        "id": "C15/two-runs-same-bytes-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C15/two-runs-same-bytes",
+        "assertion": "多重產生者待確認"
+      },
+      {
+        "id": "C15/two-runs-same-bytes-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "impact · 多重產生者待確認"
+      }
+    ]
+  },
+  "C15/figure-title-only": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C15/figure-title-only-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_C15_figure_title_only",
+        "assertion": "標題變更未決"
+      },
+      {
+        "id": "C15/figure-title-only-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C15/figure-title-only",
+        "assertion": "標題變更未決"
+      },
+      {
+        "id": "C15/figure-title-only-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "figures · 標題變更未決"
+      }
+    ]
+  },
+  "C15/figure-unit-only": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C15/figure-unit-only-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_C15_figure_unit_only",
+        "assertion": "單位為數值變化"
+      },
+      {
+        "id": "C15/figure-unit-only-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C15/figure-unit-only",
+        "assertion": "單位為數值變化"
+      },
+      {
+        "id": "C15/figure-unit-only-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "figures · 單位為數值變化"
+      }
+    ]
+  },
+  "C15/figure-font-only": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C15/figure-font-only-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_C15_figure_font_only",
+        "assertion": "字體為版式"
+      },
+      {
+        "id": "C15/figure-font-only-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C15/figure-font-only",
+        "assertion": "字體為版式"
+      },
+      {
+        "id": "C15/figure-font-only-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "figures · 字體為版式"
+      }
+    ]
+  },
+  "C15/incoming-move-and-edit": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C15/incoming-move-and-edit-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_C15_incoming_move_and_edit",
+        "assertion": "來稿移位與改寫分開"
+      },
+      {
+        "id": "C15/incoming-move-and-edit-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C15/incoming-move-and-edit",
+        "assertion": "來稿移位與改寫分開"
+      },
+      {
+        "id": "C15/incoming-move-and-edit-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "align · 來稿移位與改寫分開"
+      }
+    ]
+  },
+  "C15/split-across-chapters": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C15/split-across-chapters-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_C15_split_across_chapters",
+        "assertion": "跨章仍配對"
+      },
+      {
+        "id": "C15/split-across-chapters-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C15/split-across-chapters",
+        "assertion": "跨章仍配對"
+      },
+      {
+        "id": "C15/split-across-chapters-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "align · 跨章仍配對"
+      }
+    ]
+  },
+  "C15/only-counterevidence-deleted": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C15/only-counterevidence-deleted-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_C15_only_counterevidence_deleted",
+        "assertion": "刪除唯一反證留下舊文"
+      },
+      {
+        "id": "C15/only-counterevidence-deleted-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C15/only-counterevidence-deleted",
+        "assertion": "刪除唯一反證留下舊文"
+      },
+      {
+        "id": "C15/only-counterevidence-deleted-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V287 · 刪除唯一反證留下舊文"
+      }
+    ]
+  },
+  "C15/two-items-overlap": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C15/two-items-overlap-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_C15_two_items_overlap",
+        "assertion": "不同替換交疊衝突"
+      },
+      {
+        "id": "C15/two-items-overlap-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C15/two-items-overlap",
+        "assertion": "不同替換交疊衝突"
+      },
+      {
+        "id": "C15/two-items-overlap-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "render · 不同替換交疊衝突"
+      }
+    ]
+  },
+  "C15/withdrawn-twice-one-settled": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C15/withdrawn-twice-one-settled-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_C15_withdrawn_twice_one_settled",
+        "assertion": "第二次變化仍未結"
+      },
+      {
+        "id": "C15/withdrawn-twice-one-settled-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C15/withdrawn-twice-one-settled",
+        "assertion": "第二次變化仍未結"
+      },
+      {
+        "id": "C15/withdrawn-twice-one-settled-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "decisions · 第二次變化仍未結"
+      }
+    ]
+  },
+  "C15/revoke-between-check-and-rename": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "C15/revoke-between-check-and-rename-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_C15_revoke_between_check_and_rename",
+        "assertion": "改名前撤權拒發"
+      },
+      {
+        "id": "C15/revoke-between-check-and-rename-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "races · 改名前撤權拒發"
+      }
+    ]
+  },
+  "C15/revoke-after-committed-recover": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "C15/revoke-after-committed-recover-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_C15_revoke_after_committed_recover",
+        "assertion": "恢復僅補內部紀錄"
+      },
+      {
+        "id": "C15/revoke-after-committed-recover-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "races · 恢復僅補內部紀錄"
+      }
+    ]
+  },
+  "C15/secondhand-plus-partial-firsthand": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C15/secondhand-plus-partial-firsthand-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_C15_secondhand_plus_partial_firsthand",
+        "assertion": "一手部分優先"
+      },
+      {
+        "id": "C15/secondhand-plus-partial-firsthand-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C15/secondhand-plus-partial-firsthand",
+        "assertion": "一手部分優先"
+      },
+      {
+        "id": "C15/secondhand-plus-partial-firsthand-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "states · 一手部分優先"
+      }
+    ]
+  },
+  "C15/all-unchecked-unrelated": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C15/all-unchecked-unrelated-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_C15_all_unchecked_unrelated",
+        "assertion": "無關不計支持"
+      },
+      {
+        "id": "C15/all-unchecked-unrelated-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C15/all-unchecked-unrelated",
+        "assertion": "無關不計支持"
+      },
+      {
+        "id": "C15/all-unchecked-unrelated-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "states · 無關不計支持"
+      }
+    ]
+  },
+  "C15/post-hoc-under-old-id": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C15/post-hoc-under-old-id-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_C15_post_hoc_under_old_id",
+        "assertion": "沿用編號仍為探索"
+      },
+      {
+        "id": "C15/post-hoc-under-old-id-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C15/post-hoc-under-old-id",
+        "assertion": "沿用編號仍為探索"
+      },
+      {
+        "id": "C15/post-hoc-under-old-id-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "history · 沿用編號仍為探索"
+      }
+    ]
+  },
+  "C15/choose-before-shared-check-done": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C15/choose-before-shared-check-done-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_C15_choose_before_shared_check_done",
+        "assertion": "共用核查阻止選定"
+      },
+      {
+        "id": "C15/choose-before-shared-check-done-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C15/choose-before-shared-check-done",
+        "assertion": "共用核查阻止選定"
+      },
+      {
+        "id": "C15/choose-before-shared-check-done-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "review · 共用核查阻止選定"
+      }
+    ]
+  },
+  "C15/free-text-claims-done": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C15/free-text-claims-done-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_C15_free_text_claims_done",
+        "assertion": "未確認自由文字不匯出"
+      },
+      {
+        "id": "C15/free-text-claims-done-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C15/free-text-claims-done",
+        "assertion": "未確認自由文字不匯出"
+      },
+      {
+        "id": "C15/free-text-claims-done-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "review · 未確認自由文字不匯出"
+      }
+    ]
+  },
+  "C15/withdrawal-found-without-registration": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C15/withdrawal-found-without-registration-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_C15_withdrawal_found_without_registration",
+        "assertion": "不需人手登記"
+      },
+      {
+        "id": "C15/withdrawal-found-without-registration-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C15/withdrawal-found-without-registration",
+        "assertion": "不需人手登記"
+      },
+      {
+        "id": "C15/withdrawal-found-without-registration-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "impact · 不需人手登記"
+      }
+    ]
+  },
+  "C17/preview-ok-estimate-changes": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C17/preview-ok-estimate-changes-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_C17_preview_ok_estimate_changes",
+        "assertion": "預覽不承諾估計"
+      },
+      {
+        "id": "C17/preview-ok-estimate-changes-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C17/preview-ok-estimate-changes",
+        "assertion": "預覽不承諾估計"
+      },
+      {
+        "id": "C17/preview-ok-estimate-changes-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "preview · 預覽不承諾估計"
+      }
+    ]
+  },
+  "C17/one-of-two-upstream-outputs": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C17/one-of-two-upstream-outputs-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_C17_one_of_two_upstream_outputs",
+        "assertion": "僅重做一側"
+      },
+      {
+        "id": "C17/one-of-two-upstream-outputs-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C17/one-of-two-upstream-outputs",
+        "assertion": "僅重做一側"
+      },
+      {
+        "id": "C17/one-of-two-upstream-outputs-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "rerun · 僅重做一側"
+      }
+    ]
+  },
+  "C17/reselect-a2-redo-downstream": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C17/reselect-a2-redo-downstream-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_C17_reselect_a2_redo_downstream",
+        "assertion": "所有後代新代次"
+      },
+      {
+        "id": "C17/reselect-a2-redo-downstream-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C17/reselect-a2-redo-downstream",
+        "assertion": "所有後代新代次"
+      },
+      {
+        "id": "C17/reselect-a2-redo-downstream-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "rerun · 所有後代新代次"
+      }
+    ]
+  },
+  "C17/ruleset-withdrawal-reaches-figure": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C17/ruleset-withdrawal-reaches-figure-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_C17_ruleset_withdrawal_reaches_figure",
+        "assertion": "規則經運行到圖"
+      },
+      {
+        "id": "C17/ruleset-withdrawal-reaches-figure-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C17/ruleset-withdrawal-reaches-figure",
+        "assertion": "規則經運行到圖"
+      },
+      {
+        "id": "C17/ruleset-withdrawal-reaches-figure-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "impact · 規則經運行到圖"
+      }
+    ]
+  },
+  "C17/plot-script-drops-group": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C17/plot-script-drops-group-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_C17_plot_script_drops_group",
+        "assertion": "腳本篩點未決"
+      },
+      {
+        "id": "C17/plot-script-drops-group-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C17/plot-script-drops-group",
+        "assertion": "腳本篩點未決"
+      },
+      {
+        "id": "C17/plot-script-drops-group-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "figures · 腳本篩點未決"
+      }
+    ]
+  },
+  "C17/two-incoming-same-base": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C17/two-incoming-same-base-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_C17_two_incoming_same_base",
+        "assertion": "兩份來稿不改主線"
+      },
+      {
+        "id": "C17/two-incoming-same-base-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C17/two-incoming-same-base",
+        "assertion": "兩份來稿不改主線"
+      },
+      {
+        "id": "C17/two-incoming-same-base-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "incoming · 兩份來稿不改主線"
+      }
+    ]
+  },
+  "C17/split-85-15-moved-apart": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C17/split-85-15-moved-apart-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_C17_split_85_15_moved_apart",
+        "assertion": "長短片段各歸原位"
+      },
+      {
+        "id": "C17/split-85-15-moved-apart-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C17/split-85-15-moved-apart",
+        "assertion": "長短片段各歸原位"
+      },
+      {
+        "id": "C17/split-85-15-moved-apart-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "align · 長短片段各歸原位"
+      }
+    ]
+  },
+  "C17/one-of-two-assertions-accepted": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C17/one-of-two-assertions-accepted-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_C17_one_of_two_assertions_accepted",
+        "assertion": "結清僅限明列鍵"
+      },
+      {
+        "id": "C17/one-of-two-assertions-accepted-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C17/one-of-two-assertions-accepted",
+        "assertion": "結清僅限明列鍵"
+      },
+      {
+        "id": "C17/one-of-two-assertions-accepted-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "decisions · 結清僅限明列鍵"
+      }
+    ]
+  },
+  "C17/overlap-same-text": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C17/overlap-same-text-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_C17_overlap_same_text",
+        "assertion": "同文字異範圍仍衝突"
+      },
+      {
+        "id": "C17/overlap-same-text-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C17/overlap-same-text",
+        "assertion": "同文字異範圍仍衝突"
+      },
+      {
+        "id": "C17/overlap-same-text-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "render · 同文字異範圍仍衝突"
+      }
+    ]
+  },
+  "C17/reverse-lookup-under-lock": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "C17/reverse-lookup-under-lock-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_C17_reverse_lookup_under_lock",
+        "assertion": "持鎖反查只見已發布"
+      },
+      {
+        "id": "C17/reverse-lookup-under-lock-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "races · 持鎖反查只見已發布"
+      }
+    ]
+  },
+  "C17/revoke-committed-vs-export": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "C17/revoke-committed-vs-export-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/impact",
+        "name": "TestP13_C17_revoke_committed_vs_export",
+        "assertion": "撤權交錯不補外發"
+      },
+      {
+        "id": "C17/revoke-committed-vs-export-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "races · 撤權交錯不補外發"
+      }
+    ]
+  },
+  "C17/cite-not-estimable-cell": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C17/cite-not-estimable-cell-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_C17_cite_not_estimable_cell",
+        "assertion": "無法估計不取數"
+      },
+      {
+        "id": "C17/cite-not-estimable-cell-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C17/cite-not-estimable-cell",
+        "assertion": "無法估計不取數"
+      },
+      {
+        "id": "C17/cite-not-estimable-cell-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "numbers · 無法估計不取數"
+      }
+    ]
+  },
+  "C17/unbound-direction-word": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C17/unbound-direction-word-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_C17_unbound_direction_word",
+        "assertion": "方向待綁定"
+      },
+      {
+        "id": "C17/unbound-direction-word-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C17/unbound-direction-word",
+        "assertion": "方向待綁定"
+      },
+      {
+        "id": "C17/unbound-direction-word-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "V285 · 方向待綁定"
+      }
+    ]
+  },
+  "C17/new-meaning-combination": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C17/new-meaning-combination-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_C17_new_meaning_combination",
+        "assertion": "完整組合首次時間"
+      },
+      {
+        "id": "C17/new-meaning-combination-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C17/new-meaning-combination",
+        "assertion": "完整組合首次時間"
+      },
+      {
+        "id": "C17/new-meaning-combination-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "history · 完整組合首次時間"
+      }
+    ]
+  },
+  "C17/same-check-proposal-and-step": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C17/same-check-proposal-and-step-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_C17_same_check_proposal_and_step",
+        "assertion": "同目標須合併確認"
+      },
+      {
+        "id": "C17/same-check-proposal-and-step-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C17/same-check-proposal-and-step",
+        "assertion": "同目標須合併確認"
+      },
+      {
+        "id": "C17/same-check-proposal-and-step-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "review · 同目標須合併確認"
+      }
+    ]
+  },
+  "C17/numbers-in-free-text": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C17/numbers-in-free-text-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_C17_numbers_in_free_text",
+        "assertion": "含數字段落須確認"
+      },
+      {
+        "id": "C17/numbers-in-free-text-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C17/numbers-in-free-text",
+        "assertion": "含數字段落須確認"
+      },
+      {
+        "id": "C17/numbers-in-free-text-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "review · 含數字段落須確認"
+      }
+    ]
+  },
+  "C17/none-level-source-study": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C17/none-level-source-study-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_C17_none_level_source_study",
+        "assertion": "跨研究取最嚴級別"
+      },
+      {
+        "id": "C17/none-level-source-study-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C17/none-level-source-study",
+        "assertion": "跨研究取最嚴級別"
+      },
+      {
+        "id": "C17/none-level-source-study-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "export · 跨研究取最嚴級別"
+      }
+    ]
+  },
+  "C17/abandon-then-render": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "C17/abandon-then-render-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/manuscript",
+        "name": "TestP13_C17_abandon_then_render",
+        "assertion": "放棄後排除衝突"
+      },
+      {
+        "id": "C17/abandon-then-render-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p13.spec.ts",
+        "name": "P13 C17/abandon-then-render",
+        "assertion": "放棄後排除衝突"
+      },
+      {
+        "id": "C17/abandon-then-render-fixture",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p13-paper/test_paper.py",
+        "class": "Paper",
+        "name": "test_counterexamples",
+        "assertion": "render · 放棄後排除衝突"
+      }
+    ]
+  },
+  "Q7576": {
+    "scope": "deferred",
+    "required_kinds": [],
+    "tests": []
+  },
+  "Q7774/wording": {
+    "scope": "deferred",
+    "required_kinds": [],
+    "tests": []
+  },
+  "Q7873/wording": {
+    "scope": "deferred",
+    "required_kinds": [],
+    "tests": []
+  },
+  "real-paper": {
+    "scope": "real_pending",
+    "required_kinds": [],
+    "tests": []
+  }
+}

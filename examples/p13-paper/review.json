@@ -1,0 +1,99 @@
+{
+  "hypothesis": "H1",
+  "versions": [
+    [
+      "回覆",
+      "正",
+      "全部",
+      "急迫"
+    ],
+    [
+      "回覆",
+      "正",
+      "部分",
+      "信任"
+    ],
+    [
+      "回覆",
+      "正",
+      "全部",
+      "信任"
+    ],
+    [
+      "回覆",
+      "正",
+      "全部",
+      "急迫"
+    ]
+  ],
+  "dates": [
+    "2026-01-01T00:00:00Z",
+    "2026-01-02T00:00:00Z",
+    "2026-01-03T00:00:00Z",
+    "2026-01-04T00:00:00Z"
+  ],
+  "available": "2026-01-03T00:00:00Z",
+  "locked": [],
+  "reviewers": [
+    {
+      "option": "加入控制",
+      "target": "proposal",
+      "estimand": "conditional"
+    },
+    {
+      "option": "避免過度控制",
+      "target": "step",
+      "estimand": "total"
+    }
+  ],
+  "targets": {
+    "proposal": "p",
+    "step": "p"
+  },
+  "declared": "done",
+  "trusted": [],
+  "rights": {
+    "home": [
+      "north",
+      "south"
+    ],
+    "levels": {
+      "north": "full",
+      "south": "none"
+    },
+    "sources": {
+      "draft": [
+        "comparison"
+      ],
+      "comparison": [
+        "north",
+        "south"
+      ]
+    },
+    "states": [
+      "full",
+      "neutral",
+      "revoked"
+    ],
+    "content": "係數為正 0.21，屬相關"
+  },
+  "free": [
+    "已完成穩健檢驗",
+    "估計為 0.21",
+    "謝謝提問"
+  ],
+  "confirmed": [
+    "謝謝提問"
+  ],
+  "export": [
+    "paper",
+    "figure",
+    "dependencies"
+  ],
+  "redact": [
+    "account",
+    "quote",
+    "path",
+    "person"
+  ]
+}

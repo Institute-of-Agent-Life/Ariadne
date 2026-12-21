@@ -1,0 +1,277 @@
+{
+  "sources": {
+    "a": [
+      "supports",
+      true,
+      true,
+      "full"
+    ],
+    "b": [
+      "supports",
+      true,
+      true,
+      "full"
+    ],
+    "c": [
+      "partly_supports",
+      true,
+      true,
+      "young"
+    ],
+    "d": [
+      "contradicts",
+      true,
+      true,
+      "full"
+    ],
+    "e": [
+      "does_not_address",
+      false,
+      false,
+      "full"
+    ],
+    "f": [
+      "supports",
+      false,
+      true,
+      "full"
+    ],
+    "g": [
+      "supports",
+      true,
+      false,
+      "full"
+    ]
+  },
+  "groups": [
+    [
+      "a"
+    ],
+    [
+      "b"
+    ],
+    [
+      "b",
+      "c"
+    ],
+    [
+      "a",
+      "b"
+    ]
+  ],
+  "sentence": "方向相關，中介成立，所有人，回覆速度。",
+  "assertions": [
+    {
+      "text": "方向相關",
+      "span": [
+        0,
+        4
+      ]
+    },
+    {
+      "text": "中介成立",
+      "span": [
+        5,
+        9
+      ]
+    },
+    {
+      "text": "所有人",
+      "span": [
+        10,
+        13
+      ]
+    },
+    {
+      "text": "回覆速度",
+      "span": [
+        14,
+        18
+      ]
+    }
+  ],
+  "cases": {
+    "secondary_partial": [
+      "f",
+      "c"
+    ],
+    "irrelevant": [
+      "e"
+    ],
+    "only_secondary": [
+      "f"
+    ],
+    "unchecked": [
+      "g"
+    ],
+    "supplement": [
+      "a",
+      "d"
+    ],
+    "subgroup": [
+      "c",
+      "d"
+    ],
+    "negative": [
+      "d"
+    ],
+    "positive": [
+      "a"
+    ],
+    "partial": [
+      "c"
+    ]
+  },
+  "invalid": [
+    "a",
+    "b",
+    "c"
+  ],
+  "outcomes": [
+    "intention",
+    "behaviour"
+  ],
+  "four": [
+    [
+      "a"
+    ],
+    [
+      "b"
+    ],
+    [],
+    []
+  ],
+  "three": [
+    [
+      "a"
+    ],
+    [
+      "b"
+    ],
+    [
+      "d"
+    ]
+  ],
+  "mixed": {
+    "n": "old",
+    "estimate": "new"
+  },
+  "levels": [
+    "team",
+    "individual"
+  ],
+  "works": [
+    [
+      "preprint",
+      "journal"
+    ],
+    [
+      "journal",
+      "replication"
+    ]
+  ],
+  "citations": [
+    "preprint",
+    "journal",
+    "replication"
+  ],
+  "reuse": [
+    "literature",
+    "conclusion"
+  ],
+  "subgroup": "young",
+  "mentions": [
+    "回覆越快意願越高",
+    "回覆與意願相關",
+    "回覆 20%",
+    "正文 20%",
+    "圖說 20%",
+    "演講 20%",
+    "表 20%"
+  ],
+  "bound": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+  ],
+  "direction": "越高",
+  "variable": "回覆",
+  "sample": [
+    "全樣本",
+    "年輕組"
+  ],
+  "discussion": "全樣本皆適用",
+  "aliases": {
+    "回覆": "speed",
+    "reply": "length"
+  },
+  "screenshots": [
+    false,
+    true
+  ],
+  "versions": [
+    "old",
+    "new"
+  ],
+  "strengths": [
+    "相關",
+    "促進"
+  ],
+  "chain": {
+    "intro": [
+      "interaction"
+    ],
+    "interaction": [
+      "old",
+      "new"
+    ],
+    "new": [
+      "sample",
+      "model"
+    ]
+  },
+  "history": [
+    [
+      "0.20",
+      "0.04"
+    ],
+    [
+      "0.20",
+      "0.07"
+    ]
+  ],
+  "captions": [
+    [
+      "figure-1",
+      "old"
+    ],
+    [
+      "figure-2",
+      "new"
+    ]
+  ],
+  "revision": [
+    [
+      "v1",
+      "behaviour"
+    ],
+    [
+      "v2",
+      "intention"
+    ]
+  ],
+  "moderated": [
+    "trust",
+    "speed"
+  ],
+  "handwritten": "相關的理論仍須驗證",
+  "introductions": [
+    "intro",
+    "sample",
+    "model"
+  ],
+  "candidate": "回覆促進意願"
+}

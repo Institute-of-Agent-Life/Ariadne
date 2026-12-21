@@ -1,0 +1,242 @@
+{
+  "uses": {
+    "ruleset": {
+      "coding": null,
+      "south-coding": null
+    },
+    "coding": {
+      "measure": null
+    },
+    "south-coding": {
+      "south-measure": null
+    },
+    "measure": {
+      "run": null
+    },
+    "south-measure": {
+      "south-run": null
+    },
+    "south-run": {
+      "talk": null
+    },
+    "run": {
+      "table": null,
+      "figure": null,
+      "hypothesis": null
+    },
+    "table": {
+      "result": null
+    },
+    "figure": {
+      "abstract": null,
+      "discussion": null
+    },
+    "hypothesis": {
+      "element": {
+        "relation": "body",
+        "moderator": "interaction"
+      },
+      "theory": null
+    },
+    "element": {
+      "background": {
+        "body": "a"
+      },
+      "method": {
+        "body": "a"
+      },
+      "summary": {
+        "body": "a"
+      },
+      "condition": {
+        "interaction": "a"
+      },
+      "conclusion": {
+        "interaction": "a"
+      }
+    }
+  },
+  "changed": [
+    "moderator"
+  ],
+  "locations": [
+    "table",
+    "figure",
+    "abstract",
+    "theory",
+    "result",
+    "discussion",
+    "talk"
+  ],
+  "outputs": {
+    "source1": "a,b\n1,2\n",
+    "source2": "a,b\n1,2\n"
+  },
+  "input": "a,b\n1,2\n",
+  "effects": [
+    {
+      "seq": 1,
+      "kind": "approved"
+    },
+    {
+      "seq": 2,
+      "kind": "withdrawn"
+    }
+  ],
+  "studies": [
+    "north",
+    "south"
+  ],
+  "fork": {
+    "north": true,
+    "south": false
+  },
+  "actions": [
+    [
+      "result",
+      "accept"
+    ],
+    [
+      "abstract",
+      "discuss"
+    ]
+  ],
+  "read": [
+    "dual",
+    "single",
+    "dual"
+  ],
+  "cursor": "result",
+  "files": {
+    "input.csv": "input",
+    "measurement.json": "input",
+    "levers.json": "support"
+  },
+  "replacements": [
+    [
+      "input.csv",
+      "measurement.json"
+    ],
+    [
+      "input.csv"
+    ],
+    [
+      "levers.json"
+    ]
+  ],
+  "deps": {
+    "A": {},
+    "B": {
+      "A": [
+        "unit"
+      ]
+    },
+    "C": {
+      "A": [
+        "sample"
+      ]
+    },
+    "D": {
+      "B": [
+        "table"
+      ]
+    }
+  },
+  "changes": [
+    [
+      "A",
+      [
+        "unit"
+      ]
+    ],
+    [
+      "A",
+      "all"
+    ]
+  ],
+  "authorizations": {
+    "A1": "own",
+    "A2": "another"
+  },
+  "selected": "A2",
+  "attempts": [
+    "failed",
+    "succeeded"
+  ],
+  "report_term": "mean",
+  "tables": [
+    "membership",
+    "unit",
+    "sample"
+  ],
+  "tolerances": [
+    "0.001",
+    "0.0001"
+  ],
+  "races": {
+    "check_revoke": [
+      "commit",
+      "recover",
+      "check",
+      "revoke",
+      "rename"
+    ],
+    "resume": [
+      "commit",
+      "revoke",
+      "recover",
+      "check",
+      "rename"
+    ],
+    "lock": [
+      "lock",
+      "snapshot",
+      "commit",
+      "recover",
+      "unlock"
+    ],
+    "committed_export": [
+      "commit",
+      "check",
+      "revoke",
+      "recover",
+      "rename"
+    ],
+    "after": [
+      "commit",
+      "recover",
+      "check",
+      "rename",
+      "revoke"
+    ],
+    "normal": [
+      "commit",
+      "recover",
+      "snapshot",
+      "check",
+      "rename"
+    ]
+  },
+  "pending": [
+    {
+      "path": "upstream.csv",
+      "role": "input",
+      "source": {
+        "pending": {
+          "step": "A",
+          "path": "unit"
+        }
+      }
+    }
+  ],
+  "available": {
+    "A": {
+      "unit": "fresh",
+      "sample": "same"
+    }
+  },
+  "inputs": {
+    "upstream.csv": "input"
+  },
+  "missing_path": "missing"
+}

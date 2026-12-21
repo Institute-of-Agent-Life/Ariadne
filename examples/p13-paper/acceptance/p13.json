@@ -1,0 +1,508 @@
+{
+  "items": {
+    "R16.01": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R16.02": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R16.03": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R16.04": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R16.05": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R16.06": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R16.07": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R16.08": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R16.09": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R16.10": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R16.11": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R16.12": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R16.13": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R03.13": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R18.07": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "T08/rule-in-two-studies": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "T08/stop-and-fork": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "T08/accept-one-result-sentence": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "T08/single-pane-and-back": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "T08/states-kept": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "V285": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "V287": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "V288": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q1172": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q1192": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q1202": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7572": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7573": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7574": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7575": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7577": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7578": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7579": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7580": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7581": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7772": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7773": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7774": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7775": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7776": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7777": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7778": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7779": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7780": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7781": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7872": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7873": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7874": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7875": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7876": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7877": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7878": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7879": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7880": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7881": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/preview-ok-member-added": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/csv-only-sidecar-kept": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/levers-as-support-role": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/rerun-without-declared-source": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/one-proposal-two-trusted-runs": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/one-element-two-parts": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/two-runs-same-bytes": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/figure-title-only": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/figure-unit-only": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/figure-font-only": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/incoming-move-and-edit": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/split-across-chapters": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/only-counterevidence-deleted": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/two-items-overlap": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/withdrawn-twice-one-settled": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/revoke-between-check-and-rename": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/revoke-after-committed-recover": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/secondhand-plus-partial-firsthand": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/all-unchecked-unrelated": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/post-hoc-under-old-id": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/choose-before-shared-check-done": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/free-text-claims-done": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C15/withdrawal-found-without-registration": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C17/preview-ok-estimate-changes": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C17/one-of-two-upstream-outputs": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C17/reselect-a2-redo-downstream": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C17/ruleset-withdrawal-reaches-figure": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C17/plot-script-drops-group": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C17/two-incoming-same-base": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C17/split-85-15-moved-apart": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C17/one-of-two-assertions-accepted": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C17/overlap-same-text": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C17/reverse-lookup-under-lock": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C17/revoke-committed-vs-export": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C17/cite-not-estimable-cell": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C17/unbound-direction-word": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C17/new-meaning-combination": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C17/same-check-proposal-and-step": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C17/numbers-in-free-text": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C17/none-level-source-study": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "C17/abandon-then-render": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7576": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "evidence": [],
+      "reason": "由助手候選承擔，沒有可核對的預期"
+    },
+    "Q7774/wording": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "evidence": [],
+      "reason": "由助手候選承擔，沒有可核對的預期"
+    },
+    "Q7873/wording": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "evidence": [],
+      "reason": "由助手候選承擔，沒有可核對的預期"
+    },
+    "real-paper": {
+      "scope": "real_pending",
+      "synthetic": "pending",
+      "evidence": []
+    }
+  },
+  "final": false
+}

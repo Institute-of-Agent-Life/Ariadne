@@ -1,0 +1,281 @@
+{
+  "plans": {
+    "move": [
+      [
+        "合成研究的回覆速度和意願相關。",
+        "上一節列出同一群人的觀察。",
+        "手寫推理仍需要排除其他解釋。",
+        "唯一反證是另一組的反向訪談。"
+      ],
+      [
+        "手寫推理仍需要排除其他解釋。",
+        "合成研究的回覆速度和意願不相關。",
+        "上一節列出同一群人的觀察。"
+      ],
+      [
+        [
+          0,
+          1
+        ]
+      ]
+    ],
+    "split": [
+      [
+        "本研究比較快覆和慢覆時的錄用意願，只有核對樣本資料與原始紀錄後，才能判斷分組差異是否來自回覆速度，並且必須區分錄用意願與錄用行為的差異，仍需另行查證實際錄用情形",
+        "合成研究的回覆速度和意願相關。"
+      ],
+      [
+        "仍需另行查證實際錄用情形",
+        "合成研究的回覆速度和意願相關。",
+        "本研究比較快覆和慢覆時的錄用意願，只有核對樣本資料與原始紀錄後，才能判斷分組差異是否來自回覆速度，並且必須區分錄用意願與錄用行為的差異，"
+      ],
+      []
+    ],
+    "merge": [
+      [
+        "本研究比較快覆和慢覆時的錄用意願，只有核對樣本資料與原始紀錄後，才能判斷分組差異是否來自回覆速度，並且必須區分錄用意願與錄用行為的差異，",
+        "仍需另行查證實際錄用情形"
+      ],
+      [
+        "本研究比較快覆和慢覆時的錄用意願，只有核對樣本資料與原始紀錄後，才能判斷分組差異是否來自回覆速度，並且必須區分錄用意願與錄用行為的差異，仍需另行查證實際錄用情形"
+      ],
+      []
+    ],
+    "translation": [
+      [
+        "手寫推理仍需要排除其他解釋。"
+      ],
+      [
+        "Other explanations remain possible."
+      ],
+      [
+        [
+          0,
+          0
+        ]
+      ]
+    ]
+  },
+  "quotes": [
+    {
+      "text": "快覆提升溫暖",
+      "span": [
+        1,
+        7
+      ]
+    },
+    {
+      "text": "溫暖促實際錄用率",
+      "span": [
+        8,
+        16
+      ]
+    },
+    {
+      "text": "中介成立",
+      "span": [
+        17,
+        21
+      ]
+    },
+    {
+      "text": "急迫時更強",
+      "span": [
+        22,
+        27
+      ]
+    }
+  ],
+  "incoming": [
+    {
+      "id": "L",
+      "ancestor": "main",
+      "first": "合成研究的回覆速度和意願不相關。",
+      "table": 2,
+      "estimate": "0.25"
+    },
+    {
+      "id": "R",
+      "ancestor": "main",
+      "first": "合成研究的回覆速度和意願正相關。",
+      "table": 1,
+      "estimate": "0.20"
+    }
+  ],
+  "source": {
+    "first": "合成研究的回覆速度和意願相關。",
+    "table": 1,
+    "estimate": "0.20"
+  },
+  "handwritten": 2,
+  "note_anchor": 1,
+  "incoming_note": 0,
+  "chapters": [
+    "method",
+    "result",
+    "discussion"
+  ],
+  "counter": 3,
+  "margin": 2,
+  "base": 1,
+  "latest": 2,
+  "keys": [
+    "withdraw1/s/a/v1",
+    "withdraw1/s/b/v1",
+    "withdraw2/s/a/v1"
+  ],
+  "text": "結果段仍待核對",
+  "decisions": [
+    [
+      "A",
+      "accept",
+      [
+        0,
+        3
+      ],
+      "修訂",
+      [
+        "withdraw1/s/a/v1"
+      ]
+    ],
+    [
+      "B",
+      "reject",
+      [
+        3,
+        6
+      ],
+      "",
+      [
+        "withdraw1/s/a/v1"
+      ]
+    ],
+    [
+      "A",
+      "withdraw",
+      [
+        0,
+        3
+      ],
+      "",
+      []
+    ],
+    [
+      "B",
+      "withdraw",
+      [
+        3,
+        6
+      ],
+      "",
+      []
+    ],
+    [
+      "A",
+      "edit",
+      [
+        0,
+        3
+      ],
+      "手改",
+      [
+        "withdraw1/s/a/v1"
+      ]
+    ],
+    [
+      "A",
+      "edit",
+      [
+        0,
+        3
+      ],
+      "再改",
+      [
+        "withdraw1/s/a/v1"
+      ]
+    ]
+  ],
+  "candidates": [
+    "修訂段仍待核對",
+    "改寫段仍待核對"
+  ],
+  "edits": [
+    [
+      0,
+      3,
+      "修訂"
+    ],
+    [
+      2,
+      5,
+      "修訂"
+    ]
+  ],
+  "cut": 68,
+  "order": [
+    1,
+    0
+  ],
+  "roles": {
+    "editor": "researcher",
+    "helper": "assistant"
+  },
+  "actor": "editor",
+  "home": "north",
+  "entries": [
+    "north",
+    "south"
+  ],
+  "card": {
+    "visible": "上升",
+    "claim": "有因果",
+    "supply": [
+      "sample",
+      "data"
+    ]
+  },
+  "destinations": [
+    [
+      "method",
+      2
+    ],
+    [
+      "result",
+      0
+    ],
+    [
+      "discussion",
+      1
+    ]
+  ],
+  "figure_pages": [
+    4,
+    5
+  ],
+  "figure_anchor": "plot",
+  "caption": "fast",
+  "new_caption": "slow",
+  "rejected": [
+    "rejected",
+    "page",
+    "caption",
+    "primary",
+    "export"
+  ],
+  "revisit_on": [
+    "primary",
+    "caption",
+    "export"
+  ],
+  "paragraphs": [
+    [
+      0,
+      1,
+      2
+    ],
+    [
+      3
+    ]
+  ],
+  "manual_note": "此處需要對照"
+}
