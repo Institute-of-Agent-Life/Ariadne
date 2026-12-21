@@ -1,0 +1,159 @@
+{
+  "synthetic": true,
+  "rows": [
+    {
+      "item": "out",
+      "language": "en",
+      "text": "fix",
+      "group": "x",
+      "score": 1
+    },
+    {
+      "item": "except",
+      "language": "zh",
+      "text": "補",
+      "group": "p",
+      "score": 1
+    },
+    {
+      "item": "drop",
+      "language": "zh",
+      "text": "略",
+      "group": "d",
+      "score": 0
+    },
+    {
+      "item": "dup",
+      "language": "zh",
+      "text": "補",
+      "group": "a",
+      "score": 1
+    },
+    {
+      "item": "maybe",
+      "language": "zh",
+      "text": "補",
+      "group": "m",
+      "score": null
+    },
+    {
+      "item": "both",
+      "language": "zh",
+      "text": "補好",
+      "group": "b",
+      "score": 1
+    },
+    {
+      "item": "ok",
+      "language": "zh",
+      "text": "補",
+      "group": "a",
+      "score": 2
+    },
+    {
+      "item": "none",
+      "language": "zh",
+      "text": "好嗎",
+      "group": "n",
+      "score": 1
+    }
+  ],
+  "language": "zh",
+  "exceptions": [
+    "except"
+  ],
+  "drop": "略",
+  "labels": [
+    "補",
+    "補好"
+  ],
+  "exclusive": [
+    "negative",
+    "positive"
+  ],
+  "swap": [
+    {
+      "item": "A",
+      "g": "g1",
+      "h": "h1",
+      "rank": 0
+    },
+    {
+      "item": "B",
+      "g": "g1",
+      "h": "h1",
+      "rank": 1
+    },
+    {
+      "item": "C",
+      "g": "g2",
+      "h": "h1",
+      "rank": 2
+    }
+  ],
+  "order": [
+    0,
+    1,
+    2
+  ],
+  "steps": [
+    "dedupe:g",
+    "filter:A",
+    "dedupe:h"
+  ],
+  "manual": [
+    "m1",
+    "m2"
+  ],
+  "later": [
+    "new"
+  ],
+  "locked": {
+    "item": "m3",
+    "by": "researcher",
+    "reason": "引用他人"
+  },
+  "comments": {
+    "m1": "補",
+    "m2": "補",
+    "m3": "補",
+    "new": "補"
+  },
+  "studies": [
+    "jia",
+    "yi"
+  ],
+  "actions": [
+    "approve",
+    "prepare",
+    "withdraw",
+    "publish"
+  ],
+  "corrections": {
+    "jia": "keep_original",
+    "yi": "accept_correction"
+  },
+  "version": 1,
+  "script": {
+    "min_score": 1
+  },
+  "accept": "items",
+  "misuse": {
+    "item": "old",
+    "actual": "positive",
+    "reviewed": "negative",
+    "version": 1
+  },
+  "adoptions": [
+    {
+      "study": "jia",
+      "version": 1,
+      "preview": true
+    },
+    {
+      "study": "yi",
+      "version": 1,
+      "preview": true
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "synthetic": true,
+  "accounts": {
+    "a": "a",
+    "b": "b",
+    "c": "c",
+    "d": "d",
+    "e": "e",
+    "f": "f",
+    "g": "g",
+    "h": "h",
+    "i": "i",
+    "j": "j"
+  },
+  "prior": [
+    "i"
+  ],
+  "translations": {
+    "j": "i"
+  },
+  "strata": [
+    {
+      "id": "X",
+      "members": [
+        "a",
+        "b",
+        "c"
+      ],
+      "n": 1
+    },
+    {
+      "id": "Y",
+      "members": [
+        "a",
+        "d",
+        "e"
+      ],
+      "n": 1
+    },
+    {
+      "id": "Z",
+      "members": [
+        "f",
+        "g",
+        "h"
+      ],
+      "n": 1
+    }
+  ],
+  "seed": 1,
+  "random_n": 4,
+  "errors": [
+    "a",
+    "c",
+    "e",
+    "h"
+  ],
+  "purposive": [
+    "g"
+  ],
+  "zero": [
+    1,
+    0,
+    1
+  ],
+  "public": [
+    {
+      "role": "check",
+      "counts": [
+        1,
+        1,
+        1
+      ],
+      "names": [
+        "X",
+        "Y",
+        "Z"
+      ],
+      "items_seal": "3e68a4839806e5fdb6418624c61b3c4ad124f334411b87d00df470a22006aba3"
+    },
+    {
+      "role": "check",
+      "counts": [
+        1,
+        1,
+        1
+      ],
+      "names": [
+        "X",
+        "Y",
+        "Z"
+      ],
+      "items_seal": "5a292d6db7c75cb3b466feca903fe7f0bc46f7e0bfc26795f730d7d334145e8e"
+    }
+  ]
+}

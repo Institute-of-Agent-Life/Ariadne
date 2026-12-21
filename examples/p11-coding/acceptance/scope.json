@@ -1,0 +1,1224 @@
+{
+  "R04.03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R04.03-core",
+        "type": "core",
+        "assertion": "一行意義與排除人群",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata",
+        "name": "TestP11_R04_03_Population"
+      },
+      {
+        "id": "R04.03-e2e",
+        "type": "e2e",
+        "assertion": "一行意義與排除人群",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R04.03 Population"
+      }
+    ]
+  },
+  "R06.01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R06.01-core",
+        "type": "core",
+        "assertion": "同鍵重導不增",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata",
+        "name": "TestP11_R06_01_Batch"
+      },
+      {
+        "id": "R06.01-e2e",
+        "type": "e2e",
+        "assertion": "同鍵重導不增",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R06.01 Batch"
+      }
+    ]
+  },
+  "R06.02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R06.02-core",
+        "type": "core",
+        "assertion": "兩檔同列異鍵",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata",
+        "name": "TestP11_R06_02_Temporary"
+      },
+      {
+        "id": "R06.02-e2e",
+        "type": "e2e",
+        "assertion": "兩檔同列異鍵",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R06.02 Temporary"
+      }
+    ]
+  },
+  "R06.03/utf": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R06.03/utf-core",
+        "type": "core",
+        "assertion": "前導零與日期歧義",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata",
+        "name": "TestP11_R06_03_utf_Encoding"
+      },
+      {
+        "id": "R06.03/utf-e2e",
+        "type": "e2e",
+        "assertion": "前導零與日期歧義",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R06.03/utf Encoding"
+      }
+    ]
+  },
+  "R06.04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R06.04-core",
+        "type": "core",
+        "assertion": "缺頁不推刪除",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata",
+        "name": "TestP11_R06_04_Coverage"
+      },
+      {
+        "id": "R06.04-e2e",
+        "type": "e2e",
+        "assertion": "缺頁不推刪除",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R06.04 Coverage"
+      }
+    ]
+  },
+  "R06.05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R06.05-core",
+        "type": "core",
+        "assertion": "補錄不回寫",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata",
+        "name": "TestP11_R06_05_Visibility"
+      },
+      {
+        "id": "R06.05-e2e",
+        "type": "e2e",
+        "assertion": "補錄不回寫",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R06.05 Visibility"
+      }
+    ]
+  },
+  "R06.06": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R06.06-core",
+        "type": "core",
+        "assertion": "改寫新增與刪句",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata",
+        "name": "TestP11_R06_06_Revision"
+      },
+      {
+        "id": "R06.06-e2e",
+        "type": "e2e",
+        "assertion": "改寫新增與刪句",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R06.06 Revision"
+      }
+    ]
+  },
+  "R06.09": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R06.09-core",
+        "type": "core",
+        "assertion": "同名換包分段",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata",
+        "name": "TestP11_R06_09_Package"
+      },
+      {
+        "id": "R06.09-e2e",
+        "type": "e2e",
+        "assertion": "同名換包分段",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R06.09 Package"
+      }
+    ]
+  },
+  "R06.10": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R06.10-core",
+        "type": "core",
+        "assertion": "一對多加權警示",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata",
+        "name": "TestP11_R06_10_Cardinality"
+      },
+      {
+        "id": "R06.10-e2e",
+        "type": "e2e",
+        "assertion": "一對多加權警示",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R06.10 Cardinality"
+      }
+    ]
+  },
+  "R06.11": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R06.11-core",
+        "type": "core",
+        "assertion": "調換右表錯鍵",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata",
+        "name": "TestP11_R06_11_Carry"
+      },
+      {
+        "id": "R06.11-e2e",
+        "type": "e2e",
+        "assertion": "調換右表錯鍵",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R06.11 Carry"
+      }
+    ]
+  },
+  "R06.12": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R06.12-core",
+        "type": "core",
+        "assertion": "跨月參與名單",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata",
+        "name": "TestP11_R06_12_Month"
+      },
+      {
+        "id": "R06.12-e2e",
+        "type": "e2e",
+        "assertion": "跨月參與名單",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R06.12 Month"
+      }
+    ]
+  },
+  "R06.13": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R06.13-core",
+        "type": "core",
+        "assertion": "缺失碼與零",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata",
+        "name": "TestP11_R06_13_Missing"
+      },
+      {
+        "id": "R06.13-e2e",
+        "type": "e2e",
+        "assertion": "缺失碼與零",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R06.13 Missing"
+      }
+    ]
+  },
+  "R06.14": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R06.14-core",
+        "type": "core",
+        "assertion": "增月保留基線",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata",
+        "name": "TestP11_R06_14_Arrival"
+      },
+      {
+        "id": "R06.14-e2e",
+        "type": "e2e",
+        "assertion": "增月保留基線",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R06.14 Arrival"
+      }
+    ]
+  },
+  "R06.16": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R06.16-core",
+        "type": "core",
+        "assertion": "活躍分母與退出假設",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata",
+        "name": "TestP11_R06_16_Exit"
+      },
+      {
+        "id": "R06.16-e2e",
+        "type": "e2e",
+        "assertion": "活躍分母與退出假設",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R06.16 Exit"
+      }
+    ]
+  },
+  "R06.17": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R06.17-core",
+        "type": "core",
+        "assertion": "三次兩版一現況",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata",
+        "name": "TestP11_R06_17_Captures"
+      },
+      {
+        "id": "R06.17-e2e",
+        "type": "e2e",
+        "assertion": "三次兩版一現況",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R06.17 Captures"
+      }
+    ]
+  },
+  "R07.01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R07.01-core",
+        "type": "core",
+        "assertion": "上下文定位",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata",
+        "name": "TestP11_R07_01_Span"
+      },
+      {
+        "id": "R07.01-e2e",
+        "type": "e2e",
+        "assertion": "上下文定位",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R07.01 Span"
+      }
+    ]
+  },
+  "R07.02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R07.02-core",
+        "type": "core",
+        "assertion": "同句分題狀態",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata",
+        "name": "TestP11_R07_02_Issue"
+      },
+      {
+        "id": "R07.02-e2e",
+        "type": "e2e",
+        "assertion": "同句分題狀態",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R07.02 Issue"
+      }
+    ]
+  },
+  "R07.04/lexical": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R07.04/lexical-core",
+        "type": "core",
+        "assertion": "字面與模板對照",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/ruleset",
+        "name": "TestP11_R07_04_lexical_Similar"
+      },
+      {
+        "id": "R07.04/lexical-e2e",
+        "type": "e2e",
+        "assertion": "字面與模板對照",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R07.04/lexical Similar"
+      }
+    ]
+  },
+  "R07.04/assistant-fixture": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R07.04/assistant-fixture-core",
+        "type": "core",
+        "assertion": "類別與原句證據",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/ruleset",
+        "name": "TestP11_R07_04_assistant_fixture_Suggested"
+      },
+      {
+        "id": "R07.04/assistant-fixture-e2e",
+        "type": "e2e",
+        "assertion": "類別與原句證據",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R07.04/assistant-fixture Suggested"
+      }
+    ]
+  },
+  "R07.05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R07.05-core",
+        "type": "core",
+        "assertion": "首批來源與抽法",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/coding",
+        "name": "TestP11_R07_05_First"
+      },
+      {
+        "id": "R07.05-e2e",
+        "type": "e2e",
+        "assertion": "首批來源與抽法",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R07.05 First"
+      }
+    ]
+  },
+  "R07.06": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R07.06-core",
+        "type": "core",
+        "assertion": "先判後看與已見",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/coding",
+        "name": "TestP11_R07_06_Seen"
+      },
+      {
+        "id": "R07.06-e2e",
+        "type": "e2e",
+        "assertion": "先判後看與已見",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R07.06 Seen"
+      }
+    ]
+  },
+  "R07.07": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R07.07-core",
+        "type": "core",
+        "assertion": "換組斷電續判",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/coding",
+        "name": "TestP11_R07_07_Progress"
+      },
+      {
+        "id": "R07.07-e2e",
+        "type": "e2e",
+        "assertion": "換組斷電續判",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R07.07 Progress"
+      }
+    ]
+  },
+  "R07.08": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R07.08-core",
+        "type": "core",
+        "assertion": "同判異因",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/coding",
+        "name": "TestP11_R07_08_Disagreements"
+      },
+      {
+        "id": "R07.08-e2e",
+        "type": "e2e",
+        "assertion": "同判異因",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R07.08 Disagreements"
+      }
+    ]
+  },
+  "R07.09": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R07.09-core",
+        "type": "core",
+        "assertion": "只採兩項",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/ruleset",
+        "name": "TestP11_R07_09_Preview"
+      },
+      {
+        "id": "R07.09-e2e",
+        "type": "e2e",
+        "assertion": "只採兩項",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R07.09 Preview"
+      }
+    ]
+  },
+  "R07.11": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R07.11-core",
+        "type": "core",
+        "assertion": "同數換項",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/ruleset",
+        "name": "TestP11_R07_11_Swap"
+      },
+      {
+        "id": "R07.11-e2e",
+        "type": "e2e",
+        "assertion": "同數換項",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R07.11 Swap"
+      }
+    ]
+  },
+  "R07.12": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R07.12-core",
+        "type": "core",
+        "assertion": "八去向互斥",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/ruleset",
+        "name": "TestP11_R07_12_Queues"
+      },
+      {
+        "id": "R07.12-e2e",
+        "type": "e2e",
+        "assertion": "八去向互斥",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R07.12 Queues"
+      }
+    ]
+  },
+  "R07.13": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R07.13-core",
+        "type": "core",
+        "assertion": "兩種合併分母升降",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/ruleset",
+        "name": "TestP11_R07_13_Wilson"
+      },
+      {
+        "id": "R07.13-e2e",
+        "type": "e2e",
+        "assertion": "兩種合併分母升降",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R07.13 Wilson"
+      }
+    ]
+  },
+  "R07.14": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R07.14-core",
+        "type": "core",
+        "assertion": "手改優先與差項",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/ruleset",
+        "name": "TestP11_R07_14_Script"
+      },
+      {
+        "id": "R07.14-e2e",
+        "type": "e2e",
+        "assertion": "手改優先與差項",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R07.14 Script"
+      }
+    ]
+  },
+  "R07.16": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R07.16-core",
+        "type": "core",
+        "assertion": "撤回後禁止寫入",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/ruleset",
+        "name": "TestP11_R07_16_Withdraw"
+      },
+      {
+        "id": "R07.16-e2e",
+        "type": "e2e",
+        "assertion": "撤回後禁止寫入",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R07.16 Withdraw"
+      }
+    ]
+  },
+  "R07.17": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R07.17-core",
+        "type": "core",
+        "assertion": "模板個人分段",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata",
+        "name": "TestP11_R07_17_Template"
+      },
+      {
+        "id": "R07.17-e2e",
+        "type": "e2e",
+        "assertion": "模板個人分段",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R07.17 Template"
+      }
+    ]
+  },
+  "R07.18": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R07.18-core",
+        "type": "core",
+        "assertion": "僅退回一項",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/ruleset",
+        "name": "TestP11_R07_18_Return"
+      },
+      {
+        "id": "R07.18-e2e",
+        "type": "e2e",
+        "assertion": "僅退回一項",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R07.18 Return"
+      }
+    ]
+  },
+  "R08.01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R08.01-core",
+        "type": "core",
+        "assertion": "行為非抱怨",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/coding",
+        "name": "TestP11_R08_01_Definition"
+      },
+      {
+        "id": "R08.01-e2e",
+        "type": "e2e",
+        "assertion": "行為非抱怨",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R08.01 Definition"
+      }
+    ]
+  },
+  "R08.02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R08.02-core",
+        "type": "core",
+        "assertion": "轉發者與說話人",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/coding",
+        "name": "TestP11_R08_02_Quote"
+      },
+      {
+        "id": "R08.02-e2e",
+        "type": "e2e",
+        "assertion": "轉發者與說話人",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R08.02 Quote"
+      }
+    ]
+  },
+  "R08.05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R08.05-core",
+        "type": "core",
+        "assertion": "多標次數與去重",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/coding",
+        "name": "TestP11_R08_05_Labels"
+      },
+      {
+        "id": "R08.05-e2e",
+        "type": "e2e",
+        "assertion": "多標次數與去重",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R08.05 Labels"
+      }
+    ]
+  },
+  "R08.06": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R08.06-core",
+        "type": "core",
+        "assertion": "雙向隔離",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/coding",
+        "name": "TestP11_R08_06_Seal"
+      },
+      {
+        "id": "R08.06-e2e",
+        "type": "e2e",
+        "assertion": "雙向隔離",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R08.06 Seal"
+      }
+    ]
+  },
+  "R08.07": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R08.07-core",
+        "type": "core",
+        "assertion": "首判與漏收代價",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/measure",
+        "name": "TestP11_R08_07_Errors"
+      },
+      {
+        "id": "R08.07-e2e",
+        "type": "e2e",
+        "assertion": "首判與漏收代價",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R08.07 Errors"
+      }
+    ]
+  },
+  "R08.08": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R08.08-core",
+        "type": "core",
+        "assertion": "權重與等號",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/measure",
+        "name": "TestP11_R08_08_Score"
+      },
+      {
+        "id": "R08.08-e2e",
+        "type": "e2e",
+        "assertion": "權重與等號",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R08.08 Score"
+      }
+    ]
+  },
+  "R08.09": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R08.09-core",
+        "type": "core",
+        "assertion": "原文與適用期",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/coding",
+        "name": "TestP11_R08_09_Language"
+      },
+      {
+        "id": "R08.09-e2e",
+        "type": "e2e",
+        "assertion": "原文與適用期",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R08.09 Language"
+      }
+    ]
+  },
+  "R08.11": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R08.11-core",
+        "type": "core",
+        "assertion": "依據及反轉",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/measure",
+        "name": "TestP11_R08_11_Bounds"
+      },
+      {
+        "id": "R08.11-e2e",
+        "type": "e2e",
+        "assertion": "依據及反轉",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R08.11 Bounds"
+      }
+    ]
+  },
+  "R08.12": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R08.12-core",
+        "type": "core",
+        "assertion": "七日缺一日",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/measure",
+        "name": "TestP11_R08_12_Rolling"
+      },
+      {
+        "id": "R08.12-e2e",
+        "type": "e2e",
+        "assertion": "七日缺一日",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R08.12 Rolling"
+      }
+    ]
+  },
+  "R08.13": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R08.13-core",
+        "type": "core",
+        "assertion": "選擇升級兩項",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/measure",
+        "name": "TestP11_R08_13_Upgrade"
+      },
+      {
+        "id": "R08.13-e2e",
+        "type": "e2e",
+        "assertion": "選擇升級兩項",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R08.13 Upgrade"
+      }
+    ]
+  },
+  "R08.15": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R08.15-core",
+        "type": "core",
+        "assertion": "三時點與屏蔽",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/measure",
+        "name": "TestP11_R08_15_Leak"
+      },
+      {
+        "id": "R08.15-e2e",
+        "type": "e2e",
+        "assertion": "三時點與屏蔽",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R08.15 Leak"
+      }
+    ]
+  },
+  "R08.16": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R08.16-core",
+        "type": "core",
+        "assertion": "十變九",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/measure",
+        "name": "TestP11_R08_16_Threshold"
+      },
+      {
+        "id": "R08.16-e2e",
+        "type": "e2e",
+        "assertion": "十變九",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 R08.16 Threshold"
+      }
+    ]
+  },
+  "T02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "T02-core",
+        "type": "core",
+        "assertion": "身份定義四格及缺口",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/measure",
+        "name": "TestP11_T02_Cross"
+      },
+      {
+        "id": "T02-e2e",
+        "type": "e2e",
+        "assertion": "身份定義四格及缺口",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 T02 Cross"
+      }
+    ]
+  },
+  "T03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "T03-core",
+        "type": "core",
+        "assertion": "四組界限",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/measure",
+        "name": "TestP11_T03_Cases"
+      },
+      {
+        "id": "T03-e2e",
+        "type": "e2e",
+        "assertion": "四組界限",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 T03 Cases"
+      }
+    ]
+  },
+  "V179": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "V179-core",
+        "type": "core",
+        "assertion": "新批不套用",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/ruleset",
+        "name": "TestP11_V179_Draft"
+      },
+      {
+        "id": "V179-e2e",
+        "type": "e2e",
+        "assertion": "新批不套用",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 V179 Draft"
+      }
+    ]
+  },
+  "V193": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "V193-core",
+        "type": "core",
+        "assertion": "高信心衝突分組",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/coding",
+        "name": "TestP11_V193_Confidence"
+      },
+      {
+        "id": "V193-e2e",
+        "type": "e2e",
+        "assertion": "高信心衝突分組",
+        "kind": "playwright",
+        "file": "desktop/e2e/p11.spec.ts",
+        "name": "P11 V193 Confidence"
+      }
+    ]
+  },
+  "Q112": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "Q112-core",
+        "type": "core",
+        "assertion": "區分案例",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/ruleset",
+        "name": "TestP11_Q112_Discriminating"
+      }
+    ]
+  },
+  "Q252": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "Q252-core",
+        "type": "core",
+        "assertion": "分層及隨機",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/coding",
+        "name": "TestP11_Q252_Stratified"
+      }
+    ]
+  },
+  "R06.03/other-encodings": {
+    "scope": "deferred",
+    "required_kinds": [],
+    "tests": []
+  },
+  "R07.04/assistant-real": {
+    "scope": "real_pending",
+    "required_kinds": [],
+    "tests": []
+  },
+  "real-assistant-coding": {
+    "scope": "real_pending",
+    "required_kinds": [],
+    "tests": []
+  }
+}

@@ -1,0 +1,135 @@
+{
+  "synthetic": true,
+  "source": "store",
+  "batches": [
+    {
+      "id": "may",
+      "file": "may.csv",
+      "extra": [
+        "page2.csv"
+      ],
+      "mode": "full_snapshot",
+      "collected_at": "2025-05-03T00:00:00Z",
+      "arrived_at": "2025-05-03T00:00:00Z",
+      "expected_pages": 2,
+      "received_pages": [
+        1,
+        2
+      ],
+      "truncated": false,
+      "failures": []
+    },
+    {
+      "id": "june",
+      "file": "june.csv",
+      "extra": [],
+      "mode": "full_snapshot",
+      "collected_at": "2025-06-01T00:00:00Z",
+      "arrived_at": "2025-06-01T00:00:00Z",
+      "expected_pages": 2,
+      "received_pages": [
+        1
+      ],
+      "truncated": false,
+      "failures": []
+    },
+    {
+      "id": "edit",
+      "file": "edit.csv",
+      "extra": [],
+      "mode": "full_snapshot",
+      "collected_at": "2025-06-02T00:00:00Z",
+      "arrived_at": "2025-06-02T00:00:00Z",
+      "expected_pages": 2,
+      "received_pages": [
+        1,
+        2
+      ],
+      "truncated": false,
+      "failures": []
+    },
+    {
+      "id": "cut",
+      "file": "unknown1.csv",
+      "extra": [],
+      "mode": "full_snapshot",
+      "collected_at": "2025-06-03T00:00:00Z",
+      "arrived_at": "2025-06-03T00:00:00Z",
+      "expected_pages": 2,
+      "received_pages": [
+        1,
+        2
+      ],
+      "truncated": true,
+      "failures": []
+    },
+    {
+      "id": "fail",
+      "file": "unknown2.csv",
+      "extra": [],
+      "mode": "full_snapshot",
+      "collected_at": "2025-06-04T00:00:00Z",
+      "arrived_at": "2025-06-04T00:00:00Z",
+      "expected_pages": 2,
+      "received_pages": [
+        1
+      ],
+      "truncated": false,
+      "failures": [
+        2
+      ]
+    },
+    {
+      "id": "late",
+      "file": "late.csv",
+      "extra": [],
+      "mode": "incremental",
+      "collected_at": "2025-05-09T00:00:00Z",
+      "arrived_at": "2025-07-01T00:00:00Z",
+      "expected_pages": 2,
+      "received_pages": [
+        1,
+        2
+      ],
+      "truncated": false,
+      "failures": []
+    }
+  ],
+  "schemas": [
+    {
+      "id": "text",
+      "quantity": "integer",
+      "missing_codes": {
+        "-99": "unknown",
+        "NA": "not_applicable"
+      }
+    },
+    {
+      "id": "text",
+      "quantity": "integer",
+      "missing_codes": {
+        "-99": "not_visible",
+        "NA": "not_applicable"
+      }
+    }
+  ],
+  "frozen": {
+    "batches": [
+      "may"
+    ],
+    "schema": 1,
+    "as_of": "2025-05-31T00:00:00Z"
+  },
+  "product": [
+    {
+      "name": "星",
+      "platform_id": "old",
+      "developer": "lab"
+    },
+    {
+      "name": "星",
+      "platform_id": "new",
+      "developer": "lab"
+    }
+  ]
+}

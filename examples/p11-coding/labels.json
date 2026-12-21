@@ -1,0 +1,60 @@
+{
+  "synthetic": true,
+  "records": {
+    "r1": "閃退後被迫重寫",
+    "r2": "閃退後被迫重寫",
+    "r3": "只好補救",
+    "r4": "可用",
+    "r5": "更新",
+    "r6": "流暢",
+    "r7": "慢",
+    "r8": "尚可"
+  },
+  "versions": [
+    {
+      "r1": "positive",
+      "r2": "positive",
+      "r3": "positive",
+      "r4": "negative",
+      "r5": "negative",
+      "r6": "negative",
+      "r7": "negative",
+      "r8": "negative"
+    },
+    {
+      "r1": "positive",
+      "r2": null,
+      "r3": "negative",
+      "r4": "negative",
+      "r5": "negative",
+      "r6": "negative",
+      "r7": "negative",
+      "r8": "negative"
+    },
+    {
+      "r1": "positive",
+      "r2": "positive",
+      "r3": "negative",
+      "r4": "positive",
+      "r5": "negative",
+      "r6": "negative",
+      "r7": "negative",
+      "r8": "negative"
+    }
+  ],
+  "group": {
+    "members": [
+      "r1",
+      "r2"
+    ],
+    "representative": "r1",
+    "duplicate_capture": "yes"
+  },
+  "variant": {
+    "r2": "undetermined"
+  },
+  "timeline": [
+    "閃退",
+    "修好了"
+  ]
+}

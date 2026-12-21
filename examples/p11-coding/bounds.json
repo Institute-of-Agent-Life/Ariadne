@@ -1,0 +1,128 @@
+{
+  "synthetic": true,
+  "groups": [
+    {
+      "id": "a",
+      "label": "甲",
+      "positive": 4,
+      "denominator": 10,
+      "unknown": [
+        "a1",
+        "a2",
+        "a3",
+        "a4"
+      ]
+    },
+    {
+      "id": "b",
+      "label": "乙",
+      "positive": 2,
+      "denominator": 10,
+      "unknown": [
+        "b1",
+        "b2",
+        "b3",
+        "b4"
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "free",
+      "constraints": []
+    },
+    {
+      "id": "fixA",
+      "constraints": [
+        {
+          "kind": "fixed",
+          "item": "a1",
+          "value": 1,
+          "basis": "researcher"
+        }
+      ]
+    },
+    {
+      "id": "fixB",
+      "constraints": [
+        {
+          "kind": "fixed",
+          "item": "b1",
+          "value": 1,
+          "basis": "researcher"
+        },
+        {
+          "kind": "fixed",
+          "item": "b2",
+          "value": 1,
+          "basis": "researcher"
+        }
+      ]
+    },
+    {
+      "id": "paired",
+      "constraints": [
+        {
+          "kind": "equal",
+          "item": "a1",
+          "other": "b1",
+          "basis": "normalized_text"
+        },
+        {
+          "kind": "equal",
+          "item": "a2",
+          "other": "b2",
+          "basis": "normalized_text"
+        },
+        {
+          "kind": "equal",
+          "item": "a3",
+          "other": "b3",
+          "basis": "normalized_text"
+        },
+        {
+          "kind": "equal",
+          "item": "a4",
+          "other": "b4",
+          "basis": "normalized_text"
+        }
+      ]
+    }
+  ],
+  "text": {
+    "a1": "合成證詞1",
+    "a2": "合成證詞2",
+    "a3": "合成證詞3",
+    "a4": "合成證詞4",
+    "b1": "合成證詞1",
+    "b2": "合成證詞2",
+    "b3": "合成證詞3",
+    "b4": "合成證詞4"
+  },
+  "decisions": {
+    "a1": {
+      "value": 1,
+      "quote": "合成證詞1",
+      "span": [
+        0,
+        5
+      ]
+    },
+    "b1": {
+      "value": 1,
+      "quote": "合成證詞1",
+      "span": [
+        0,
+        5
+      ]
+    },
+    "b2": {
+      "value": 1,
+      "quote": "合成證詞2",
+      "span": [
+        0,
+        5
+      ]
+    }
+  }
+}

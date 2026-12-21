@@ -1,0 +1,4 @@
+N= 5
+term estimate se
+accuracy 0.400000000000 0.219089023002
+END MODEL

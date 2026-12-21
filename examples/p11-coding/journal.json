@@ -1,0 +1,262 @@
+{
+  "synthetic": true,
+  "text": {
+    "u": "補",
+    "v": "好",
+    "w": "慢",
+    "x": "穩"
+  },
+  "attempts": [
+    {
+      "item": "u",
+      "prev": 0,
+      "type": "judged",
+      "by": "researcher",
+      "quote": "補",
+      "label": "negative",
+      "request_id": "q0",
+      "at": "2025-06-01T00:00:00Z",
+      "window": "A",
+      "definition": 1
+    },
+    {
+      "item": "u",
+      "prev": 0,
+      "type": "judged",
+      "by": "researcher",
+      "quote": "補",
+      "label": "positive",
+      "request_id": "q1",
+      "at": "2025-06-02T00:00:00Z",
+      "window": "B",
+      "definition": 1
+    },
+    {
+      "item": "u",
+      "prev": 1,
+      "type": "returned",
+      "by": "researcher",
+      "quote": "補",
+      "label": null,
+      "request_id": "q2",
+      "at": "2025-06-03T00:00:00Z",
+      "window": "A",
+      "definition": 1
+    },
+    {
+      "item": "u",
+      "prev": 1,
+      "type": "judged",
+      "by": "researcher",
+      "quote": "補",
+      "label": "negative",
+      "request_id": "q3",
+      "at": "2025-06-04T00:00:00Z",
+      "window": "B",
+      "definition": 1
+    },
+    {
+      "item": "u",
+      "prev": 2,
+      "type": "judged",
+      "by": "researcher",
+      "quote": "補",
+      "label": "negative",
+      "request_id": "q4",
+      "at": "2025-06-05T00:00:00Z",
+      "window": "A",
+      "definition": 1
+    },
+    {
+      "type": "seen",
+      "item": "u",
+      "request_id": "q5",
+      "at": "2025-06-06T00:00:00Z",
+      "window": "A",
+      "definition": 1
+    },
+    {
+      "type": "batch",
+      "items": [
+        {
+          "item": "v",
+          "prev": 0,
+          "type": "judged",
+          "by": "researcher",
+          "quote": "好",
+          "label": "positive"
+        },
+        {
+          "item": "w",
+          "prev": 0,
+          "type": "judged",
+          "by": "researcher",
+          "quote": "慢",
+          "label": "negative"
+        }
+      ],
+      "delivery": "torn",
+      "request_id": "q6",
+      "at": "2025-06-07T00:00:00Z",
+      "window": "A",
+      "definition": 1
+    },
+    {
+      "type": "batch",
+      "items": [
+        {
+          "item": "v",
+          "prev": 0,
+          "type": "judged",
+          "by": "researcher",
+          "quote": "好",
+          "label": "positive"
+        },
+        {
+          "item": "w",
+          "prev": 0,
+          "type": "judged",
+          "by": "researcher",
+          "quote": "慢",
+          "label": "negative"
+        }
+      ],
+      "delivery": "lost_ack",
+      "request_id": "q7",
+      "at": "2025-06-08T00:00:00Z",
+      "window": "A",
+      "definition": 1
+    },
+    {
+      "type": "batch",
+      "items": [
+        {
+          "item": "v",
+          "prev": 0,
+          "type": "judged",
+          "by": "researcher",
+          "quote": "好",
+          "label": "positive"
+        },
+        {
+          "item": "w",
+          "prev": 0,
+          "type": "judged",
+          "by": "researcher",
+          "quote": "慢",
+          "label": "negative"
+        }
+      ],
+      "delivery": "lost_ack",
+      "request_id": "q7",
+      "at": "2025-06-08T00:00:00Z",
+      "window": "A",
+      "definition": 1
+    }
+  ],
+  "threshold": "0.90",
+  "definitions": [
+    {
+      "schema": "ariadne.definition/v1",
+      "construct": null,
+      "labels": [
+        {
+          "id": "positive",
+          "role": "topic"
+        },
+        {
+          "id": "negative",
+          "role": "topic"
+        }
+      ],
+      "statement": "合成語氣分類",
+      "include": [
+        "明示"
+      ],
+      "exclude": [
+        "未表達"
+      ],
+      "confusable": [],
+      "examples": [],
+      "constraints": [],
+      "roles": true,
+      "valid": {
+        "from": "2025-05-01T00:00:00Z",
+        "to": null,
+        "app_versions": null,
+        "languages": [
+          "zh"
+        ]
+      },
+      "language_notes": [],
+      "parent": null
+    },
+    {
+      "schema": "ariadne.definition/v1",
+      "construct": null,
+      "labels": [
+        {
+          "id": "positive",
+          "role": "topic"
+        },
+        {
+          "id": "negative",
+          "role": "topic"
+        }
+      ],
+      "statement": "合成語氣分類",
+      "include": [
+        "明示"
+      ],
+      "exclude": [
+        "未表達"
+      ],
+      "confusable": [],
+      "examples": [
+        {
+          "record": "u",
+          "version": 1,
+          "span": [
+            0,
+            1
+          ],
+          "role": "boundary",
+          "note": "補"
+        }
+      ],
+      "constraints": [],
+      "roles": true,
+      "valid": {
+        "from": "2025-05-01T00:00:00Z",
+        "to": null,
+        "app_versions": null,
+        "languages": [
+          "zh"
+        ]
+      },
+      "language_notes": [],
+      "parent": 1
+    }
+  ],
+  "revision": 2,
+  "suggestions": [
+    {
+      "item": "u",
+      "confidence": "0.98",
+      "quote": "補",
+      "label": "positive"
+    },
+    {
+      "item": "v",
+      "confidence": "0.70",
+      "quote": "好",
+      "label": "positive"
+    },
+    {
+      "item": "w",
+      "confidence": "0.85",
+      "quote": "慢",
+      "label": "negative"
+    }
+  ]
+}

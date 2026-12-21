@@ -1,0 +1,129 @@
+{
+  "schema": "ariadne.baseline/v1",
+  "study": "合成星級預測",
+  "synthetic": true,
+  "confirmation": {
+    "by": "synthetic-fixture",
+    "digest": "3a41f89f57ce67933dd8d79c553ed8de222bef4e2cf9026153513bd40a0d4c84"
+  },
+  "target": {
+    "term": "accuracy",
+    "label": "合成命中率"
+  },
+  "spec": {
+    "sample": "eligible",
+    "model": "one star",
+    "parameters": "synthetic"
+  },
+  "files": [
+    {
+      "path": "features.csv",
+      "sha256": "528a3694e0c22467dbad8fe36901d586b82ecff40d1fc0cf52715f4b80a79e9d",
+      "role": "input",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "metrics.py",
+      "sha256": "47e0761ac55c7f531706b14fd566a82eedc4197c0fd53e073aa7f17088a76364",
+      "role": "script"
+    }
+  ],
+  "env_probes": [
+    {
+      "name": "python_version",
+      "argv": [
+        "/usr/bin/python3",
+        "-V"
+      ],
+      "timeout_seconds": 30
+    }
+  ],
+  "steps": [
+    {
+      "name": "estimate",
+      "role": "original",
+      "workdir": ".",
+      "pipeline": [
+        [
+          "/usr/bin/python3",
+          "metrics.py"
+        ]
+      ],
+      "stdout": "out/estimate.txt",
+      "timeout_seconds": 60,
+      "outputs": [
+        "out/sample.csv",
+        "out/metrics.json"
+      ]
+    }
+  ],
+  "extract": {
+    "block": {
+      "file": "out/estimate.txt",
+      "start": "^N= ",
+      "start_occurrence": 1,
+      "end": "^END MODEL$",
+      "require": [
+        "^term estimate se$",
+        "^accuracy\\s"
+      ]
+    },
+    "estimate": {
+      "occurrence": 1,
+      "term_field": 1,
+      "estimate_field": 2,
+      "se_field": 3
+    },
+    "n": {
+      "line": "^N= ",
+      "occurrence": 1,
+      "field": 2
+    },
+    "fit": [],
+    "sample": {
+      "file": "out/sample.csv",
+      "key_cols": [
+        "unit"
+      ]
+    }
+  },
+  "tolerance": {
+    "estimate_abs": "1e-9",
+    "se_abs": "1e-9",
+    "block_abs": "1e-9"
+  },
+  "reference": {
+    "kind": "output",
+    "files": {
+      "out/estimate.txt": "reference.txt"
+    },
+    "sample_file": "sample.csv",
+    "spec": {
+      "sample": "eligible",
+      "model": "one star",
+      "parameters": "synthetic"
+    },
+    "commands": {
+      "estimate": {
+        "workdir": ".",
+        "pipeline": [
+          [
+            "/usr/bin/python3",
+            "metrics.py"
+          ]
+        ]
+      }
+    },
+    "file_sha256": {
+      "features.csv": "528a3694e0c22467dbad8fe36901d586b82ecff40d1fc0cf52715f4b80a79e9d",
+      "metrics.py": "47e0761ac55c7f531706b14fd566a82eedc4197c0fd53e073aa7f17088a76364"
+    },
+    "env": {
+      "python_version": "Python 3.9.6"
+    },
+    "values": null,
+    "image": null
+  }
+}

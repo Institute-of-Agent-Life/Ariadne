@@ -1,0 +1,8 @@
+unit,text,rank,target
+rank,排名,A,1
+cycle,循環,A,1
+stable,正常,A,1
+words,我只给一星,C,1
+past,已知,C,1
+near,相同訓練樣本原句,A,1
+missing,待查,C,0
