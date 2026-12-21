@@ -2,6 +2,7 @@
 from collections import namedtuple
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from pathlib import Path
 import math
 import operator
@@ -222,16 +223,33 @@ def exit_limits(row,label):
     return limits
 
 
-def reached(row,calls,claims,cost,minutes):
-    used = dict(tool_calls=calls,verified_claims=claims,micros=cost,minutes=minutes)
-    return (cost>=row["budget"]["max_micros"] or minutes>=row["budget"]["max_minutes"]
-            or any(used[k]>=limit for k,limit in exit_limits(row,row["id"])))
+SECOND = timedelta(seconds=1)
 
 
-def classify(name,p,r,control,models,volumes,times,prior):
+def minutes(seconds):
+    if seconds is None:
+        return None
+    return seconds//60 if seconds%60==0 else Fraction(seconds,60)
+
+
+def project_times(times):
+    return {k:minutes(v) for k,v in times.items()}
+
+
+def reached(row,calls,claims,cost,seconds):
+    used = dict(tool_calls=calls,verified_claims=claims,micros=cost,minutes=seconds)
+    return (cost>=row["budget"]["max_micros"] or seconds>=60*row["budget"]["max_minutes"]
+            or any(used[k]>=(60*limit if k=="minutes" else limit) for k,limit in exit_limits(row,row["id"])))
+
+
+def can_start(row,start,end,now,calls=0,claims=0,cost=0):
+    return now<end and not reached(row,calls,claims,cost,(now-start)//SECOND)
+
+
+def classify(name,p,r,control,models,volumes,times,prior,*,strict_driver=False,unit=timedelta(minutes=1)):
     k = r["id"]
     scheduled = times["start"].get(k)
-    start = (utc(p["window"]["start"])+timedelta(minutes=scheduled) if scheduled is not None
+    start = (utc(p["window"]["start"])+unit*scheduled if scheduled is not None
              else utc(p["window"]["end"]))
     if scheduled is None:
         control = {}
@@ -249,13 +267,14 @@ def classify(name,p,r,control,models,volumes,times,prior):
     missing = set(control.get("without_response",[]))
     require(missing<=responses.keys(),label+" without_response")
     now = start
-    finish = utc(p["window"]["start"])+timedelta(minutes=times["finish"].get(k,0))
+    finish = utc(p["window"]["start"])+unit*times["finish"].get(k,0)
     for dep in r["depends_on"]:
         require(dep not in times["finish"] or scheduled is None or times["finish"][dep]<=scheduled,
                 label+" dependency "+dep)
     calls = failed = pending = 0
     report = status = None
-    attempted = start<utc(p["window"]["end"])
+    end = utc(p["window"]["end"])
+    attempted = start<end
     dependencies = [prior[key]["status"] for key in r["depends_on"]]
     if any(v in ("running","offline","blocked","not_started","stopped") for v in dependencies):
         attempted,status,reasons = False,"blocked",["dependency_pending"]
@@ -268,25 +287,30 @@ def classify(name,p,r,control,models,volumes,times,prior):
         intervals = [[iso(a),iso(b)] for v,a,b in volumes if v==control["volume_uuid"] and start<stop and a<=stop<=b]
         require(intervals,label+".until must be in the offline interval after start")
         status,reasons = "offline",["volume_offline"]
-    def done():
-        return reached(r,calls,len(hits),calls-failed,(now-start).total_seconds()/60)
+    def allowed():
+        return can_start(r,start,end,now,calls,len(hits),calls-failed)
 
     for turn in script["turns"]:
-        if status or report or done():
+        if status or report or not allowed():
             break
         for action in turn["response"]["tool_calls"]:
-            if done():
+            response = responses.get(action["id"])
+            if response is not None:
+                sent = utc(response["sent"])
+                require(now<=sent,label+" response outside dispatch/completion")
+                now = sent
+            if not allowed():
+                if response is not None:
+                    require(not strict_driver,label+" 回應的調用不曾發出")
+                    del responses[action["id"]]
                 break
             calls += 1
             args = action["arguments"]
-            response = None
-            if action["id"] in responses:
+            if response is not None:
                 require(action["name"]=="describe_run",label+" response tool")
-                response = responses.pop(action["id"])
-                sent,arrived = utc(response["sent"]),utc(response["at"])
-                require(now<=sent<=arrived<=finish and sent<finish,label+" response outside dispatch/completion")
-                require(not reached(r,calls-1,len(hits),calls-1,(sent-start).total_seconds()/60),
-                        label+" response after exit")
+                del responses[action["id"]]
+                arrived = utc(response["at"])
+                require(sent<=arrived<=finish,label+" response outside dispatch/completion")
                 now = arrived
             elif "returns" in control and action["name"]=="describe_run":
                 pending,status = 1,"running"
@@ -351,8 +375,10 @@ def classify(name,p,r,control,models,volumes,times,prior):
             flags.append("no_valid_claim")
     if not status:
         if not report:
-            if done():
+            if reached(r,calls,len(hits),calls-failed,(now-start)//SECOND):
                 flags.append("no_report")
+            elif now>=end:
+                status,reasons = "stopped",["window_end"]
             else:
                 status = "running"
         if not status:
@@ -483,15 +509,14 @@ PriorityGraph = namedtuple("PriorityGraph","rank origin end rows parents childre
 def priorities(p):
     """Reverse DAG pass. No dispatch times or cost reservations."""
     origin = utc(p["window"]["start"])
-    minute = timedelta(minutes=1)
-    end = (utc(p["window"]["end"])-origin)//minute
+    end = (utc(p["window"]["end"])-origin)//SECOND
     rows = {i["id"]:i for i in p["items"]}
     require(len(rows)==len(p["items"]),"duplicate item")
     deadline = {d["id"]:d for d in p["deadlines"]}
     parents = {k:set(i["depends_on"]) for k,i in rows.items()}
     require(all(v<=rows.keys() for v in parents.values()),"missing dependency")
     children = {k:sorted(y for y in rows if k in parents[y]) for k in rows}
-    duration = {k:i["budget"]["max_minutes"] for k,i in rows.items()}
+    duration = {k:60*i["budget"]["max_minutes"] for k,i in rows.items()}
     price = {k:i["budget"]["max_micros"] for k,i in rows.items()}
     latest,eff = {},{}
     protected = {k for k,i in rows.items() if i["reserve"]}
@@ -503,7 +528,7 @@ def priorities(p):
         for k in ready:
             r = rows[k]
             d = deadline.get(r["deliver_by"])
-            own = (utc(d["at"])-origin)//minute-p["review_minutes"]-p["remedy_minutes"] if d else end
+            own = (utc(d["at"])-origin)//SECOND-60*(p["review_minutes"]+p["remedy_minutes"]) if d else end
             hard = bool(d and d["hard"])
             eff[k] = max([(hard,r["must"],r["shake_core"],r["value"])]+[eff[c] for c in children[k]])
             if k in protected:
@@ -526,12 +551,13 @@ def schedule(p):
     if graph is None:
         return dict(rejected=True)
     rank,origin,end,rows,parents,children,duration,price,latest,eff,protected = graph
-    minute,infinity = timedelta(minutes=1),math.inf
+    infinity = math.inf
 
     def reason(k,ready):
         other = [x for x in ready if x!=k]
         i = next((j for j,(a,b) in enumerate(zip(rank(k),rank(other[0]))) if a!=b),5) if other else 5
-        return dict(rule=i+1,value=(latest[k]["hard"],*eff[k][1:],latest[k]["all"],k)[i])
+        value = (latest[k]["hard"],*eff[k][1:],latest[k]["all"],k)[i]
+        return dict(rule=i+1,value=minutes(value) if i in (0,4) else value)
 
     cap = p["budget"]["max_micros"]
     ordinary_cap = cap*(1000-p["budget"]["reserve_permille"])//1000
@@ -579,7 +605,7 @@ def schedule(p):
             if running and now<end and spent<cap:
                 now = min(end,min(finish[k] for k in running))
                 continue
-            stops.append(dict(batch=batch(p),scope="plan",target=p["plan_id"],at=iso(origin+now*minute),
+            stops.append(dict(batch=batch(p),scope="plan",target=p["plan_id"],at=iso(origin+now*SECOND),
                               reason="window_end" if now>=end else "budget_exhausted",completed=completed,
                               in_flight=running,pending=pending))
             for k in pending:
@@ -595,11 +621,12 @@ def schedule(p):
     for v in latest.values():
         if v["hard"]==infinity:
             v["hard"] = None
-    return dict(order=order,latest=latest,start=start,finish=finish,reason=reasons,stops=stops,
+    return dict(order=order,latest={k:project_times(v) for k,v in latest.items()},
+                start=project_times(start),finish=project_times(finish),reason=reasons,stops=stops,
                 reserved=sorted(protected),deferred=deferred,spent=spent,dependents=children)
 
 
-def dispatch(name,p,controls,models,volumes):
+def dispatch(name,p,controls,models,volumes,*,strict_driver=False):
     """Settle actual replies before reserving the next item. Never consume a forecast."""
     graph = priorities(p)
     require(graph is not None,name+" dispatch dependency cycle")
@@ -607,7 +634,7 @@ def dispatch(name,p,controls,models,volumes):
     cap,slots = p["budget"]["max_micros"],p["concurrency"]["max"]
     start,finish,skipped,results = {},{},{},{}
     times = dict(start=start,finish=finish,deferred=skipped)
-    done,flying = [],[]
+    done,flying,stopped = [],[],[]
     now = committed = spent = 0
 
     def ready(k):
@@ -618,7 +645,11 @@ def dispatch(name,p,controls,models,volumes):
         for k in flying[:]:
             if finish[k] is not None and finish[k]<=now:
                 flying.remove(k)
-                done.append(k)
+                if results[k]["status"]=="stopped":
+                    stopped.append(k)
+                    finish[k] = None
+                else:
+                    done.append(k)
                 committed -= price[k]
                 spent += results[k]["cost"]["settled"]
         choices = [k for k in rows if k not in start and ready(k) and committed+spent+price[k]<=cap]
@@ -627,8 +658,13 @@ def dispatch(name,p,controls,models,volumes):
             flying.append(k)
             start[k],finish[k] = now,now+graph.duration[k]
             committed += price[k]
-            outcome = results[k] = classify(name,p,rows[k],controls.get(k,{}),models,volumes,times,results)
-            if outcome["status"] in ("offline","running"):
+            outcome = results[k] = classify(name,p,rows[k],controls.get(k,{}),models,volumes,times,results,
+                                           strict_driver=strict_driver,unit=SECOND)
+            if outcome["status"]=="stopped":
+                # Keep its reservation until the window closes, even if other
+                # slots become available before the last reply settles.
+                finish[k] = graph.end
+            elif outcome["status"] in ("offline","running"):
                 finish[k] = None
             continue
         times_left = [finish[k] for k in flying if finish[k] is not None]
@@ -643,17 +679,17 @@ def dispatch(name,p,controls,models,volumes):
                 continue
             skipped[k] = ("blocked" if not ready(k) else "window_end" if now>=graph.end or len(flying)>=slots
                           else "budget_exhausted")
-            results[k] = classify(name,p,rows[k],{},models,volumes,times,results)
+            results[k] = classify(name,p,rows[k],{},models,volumes,times,results,unit=SECOND)
     for k,r in results.items():
         terminal = r["status"] in ("evidence","insufficient","failed","no_hit")
         require(r["dispatched"]==(k in start) and terminal==(k in done) and
                 r["cost"]["settled"]+r["cost"]["unknown"]<=price[k] and
                 (k not in skipped or not r["calls"]),f"dispatch.{name}.{k} status/cost")
-    require(spent==sum(results[k]["cost"]["settled"] for k in done)
+    require(spent==sum(results[k]["cost"]["settled"] for k in done+stopped)
             and committed==sum(price[k] for k in flying) and spent+committed<=cap,
             f"dispatch.{name} committed/spent reconciliation")
-    return dict(order=list(start),start=start,finish=finish,completed=done,in_flight=flying,
-                not_dispatched=skipped,committed=committed,spent=spent),results
+    return dict(order=list(start),start=project_times(start),finish=project_times(finish),completed=done,
+                in_flight=flying,stopped=stopped,not_dispatched=skipped,committed=committed,spent=spent),results
 
 
 def conflict(plans):
@@ -675,10 +711,10 @@ def conflict(plans):
             k,target = r["id"],r["deliver_by"]
             if target:
                 d = next(x for x in p["deadlines"] if x["id"]==target)
-                diff = s["finish"][k]-(utc(d["at"])-utc(p["window"]["start"]))//timedelta(minutes=1)
+                diff = 60*s["finish"][k]-(utc(d["at"])-utc(p["window"]["start"]))//SECOND
                 if diff>0:
                     incomplete.append(k)
-                    late[target] = max(late.get(target,0),diff)
+                    late[target] = max(late.get(target,0),minutes(diff))
         require(not hard.intersection(late),"conflict hard")
         return dict(order=s["order"],finish=s["finish"],late=late)
     A,B = simulate(a),simulate(b)
@@ -780,7 +816,8 @@ def compute(models=None,paths=None,changed=None):
     plans = {f.stem:read(f) for f in paths if f.parent==ROOT/"plans"}
     def key(f):
         return f.relative_to(ROOT).as_posix()[:-5]
-    premises.verify(get,plans,{key(f) for f in paths},None if changed is None else {key(f) for f in changed})
+    premises.verify(get,plans,{key(f) for f in paths},None if changed is None else {key(f) for f in changed},
+                    can_start=can_start)
     for path in paths:
         if changed is None or path in changed:
             strict(read(path),path.name)
@@ -810,7 +847,7 @@ def compute(models=None,paths=None,changed=None):
         require(not grid.get("rejected"),"schedule."+name)
         rows = {r["id"]:r for r in p["items"]}
         require(control.keys()<=rows.keys(),"drivers."+name+".actions")
-        actual[name],results[name] = dispatch(name,p,control,models,volumes)
+        actual[name],results[name] = dispatch(name,p,control,models,volumes,strict_driver=True)
     premises.outcomes(results)
     choice = conflict(plans)
     require(choice["proposal"] in [v for r in results["t09"].values() for v in r["prepared"]],"conflict proposal")

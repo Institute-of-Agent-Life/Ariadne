@@ -134,6 +134,8 @@ class RoundEleven:
                         slots = [["2026-12-24T09:00:00Z","2026-12-24T11:00:00Z"],
                                  ["2026-12-24T13:00:00Z","2026-12-24T22:00:00Z"]]
                         self.assertEqual(obj["unparsed"],["cross","monthly","open"])
+                        slots.append(["2026-12-25T09:00:00Z","2026-12-25T11:00:00Z"])
+                    slots.append(["2026-12-25T12:00:00Z","2026-12-25T15:00:00Z"])
                     self.assertEqual(obj["slots"],slots)
                     self.assertEqual((obj["think_now"],obj["wait"],obj["waiting"]),
                                      (slots[0][0],slots[0][0],{"wait":slots[0][0]}))
@@ -170,7 +172,7 @@ class RoundEleven:
                 self.assertEqual(dispatch,dict(order=keys[:n],start={k:5*i for i,k in enumerate(keys[:n])},
                     finish={k:None if pending and k=="clear" else 5*i for i,k in enumerate(keys[:n],1)},
                     completed=keys[:n-int(pending)],in_flight=["clear"] if pending else [],
-                    not_dispatched=blocked,committed=10 if pending else 0,spent=spent))
+                    stopped=[],not_dispatched=blocked,committed=10 if pending else 0,spent=spent))
                 if mode!="budget":
                     self.assertEqual(results["clear"]["status"],dict(success="no_hit",missing="insufficient",
                                                                     pending="running",failed="failed")[mode])
@@ -184,7 +186,7 @@ class RoundEleven:
         keys = "empty false half omit outside silent unread words".split()
         starts = dict(zip(keys,[0,0,5,5,10,15,20,25]))
         self.assertEqual(run("claims",p,{})[0],dict(order=keys,start=starts,finish={k:t+5 for k,t in starts.items()},
-                        completed=keys,in_flight=[],not_dispatched={},committed=0,spent=14))
+                        completed=keys,in_flight=[],stopped=[],not_dispatched={},committed=0,spent=14))
         for kind in ("tool_calls","micros"):
             p = check.get("plans/v284")
             hit = p["items"][0]
@@ -242,7 +244,8 @@ class RoundEleven:
             with self.subTest(first=minute,duplicate=second):
                 p = check.get("probe/sleep")
                 for r,m in zip(p["receipts"],(minute,second)):
-                    r["wall"]=f"2026-12-22T02:{m}:00Z"
+                    r.update(wall=f"2026-12-22T02:{m}:00Z",boot_session="a" if m<32 else "b",
+                             mono_ms=12720000+(m-31)*60000)
                 result = timeline.sleep(p)
                 self.assertFalse(result["reboot_dispatch"])
                 self.assertEqual(len(result["late"]),1)
@@ -288,6 +291,6 @@ class RoundEleven:
                 bad = [key] if key in ("monthly","open") else []
                 self.assertEqual(spans(raw),(normal,bad))
                 self.assertEqual(spans(raw.replace(before,after,1)),(early,bad))
-        self.assertEqual(spans(events["open"].replace("20261225","20261222")),([(0,24)],["open"]))
+        self.assertEqual(spans(events["open"].replace("20261225","20261222")),([(15,24)],["open"]))
         unknown = events["cross"].replace("Asia/Tokyo:20261222T180000","No/Zone:20261221T180000")
         self.assertEqual(spans(unknown),([(0,24)],["cross"]))

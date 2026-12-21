@@ -123,12 +123,16 @@
     {
       "wall": "2026-12-22T02:31:00Z",
       "request_id": "external-request",
-      "body": "合成舊結果"
+      "body": "合成舊結果",
+      "boot_session": "a",
+      "mono_ms": 12720000
     },
     {
       "wall": "2026-12-22T02:32:00Z",
       "request_id": "external-request",
-      "body": "合成舊結果"
+      "body": "合成舊結果",
+      "boot_session": "b",
+      "mono_ms": 12780000
     }
   ],
   "deadlines": [

@@ -35,9 +35,10 @@ def hashes(root):
 
 from test_revision import Revision, edited
 from test_r11 import RoundEleven
+from test_r13 import RoundThirteen
 
 
-class Night(RoundEleven, Revision, unittest.TestCase):
+class Night(RoundThirteen, RoundEleven, Revision, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory()

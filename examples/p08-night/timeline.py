@@ -60,6 +60,11 @@ def effective(samples):
             anchor = s
         delta = s["mono_ms"]-anchor["mono_ms"]
         derived = utc(anchor["wall"])+timedelta(milliseconds=delta)
+        if not trusted and "request_id" in s:
+            # A receipt cannot restore trust or revise the host clock anchor.
+            previous = s
+            yield s,derived,None
+            continue
         drift = (wall-derived)//timedelta(milliseconds=1)
         trusted = trusted and abs(drift)<=30000
         if trusted:
@@ -77,6 +82,34 @@ def sleep_interval(samples,i,label):
     return w["sleep_ms"]
 
 
+def sleep_clock(samples,receipts):
+    # A receipt may share a clock reading with a host sample. Fold that
+    # instant once, without replacing the sample's sleep/wake information.
+    boots = {}
+    readings = {}
+    for s in samples:
+        boot = s["boot_session"]
+        key = boots.setdefault(boot,len(boots)),s["mono_ms"]
+        require(not readings or key>next(reversed(readings)),"tracks.sleep samples mono_ms order")
+        readings[key] = s
+    arrivals = []
+    previous = None
+    for r in receipts:
+        generation = boots.get(r.get("boot_session"))
+        if generation is None:
+            arrivals.append(None)
+            continue
+        key = generation,r["mono_ms"]
+        require(previous is None or previous<=key,"tracks.sleep receipts boot_session/mono_ms order")
+        previous = key
+        readings.setdefault(key,r)
+        arrivals.append(key)
+    keys = sorted(readings)
+    clock = dict(zip(keys,effective(readings[k] for k in keys)))
+    host = [clock[boots[s["boot_session"]],s["mono_ms"]] for s in samples]
+    return host,[clock[k][1] if k is not None else None for k in arrivals]
+
+
 def sleep(p):
     events,missed,late = [],[],{}
     pauses = {"$local":set(),"$remote":set()}
@@ -86,12 +119,10 @@ def sleep(p):
             "tracks.sleep pause.job/request.job")
     require(req["exec"]=="unverified","tracks.sleep request.exec")
     times = {}
-    invalid_from = None
     samples = p["samples"]
-    for i,(s,at,offset) in enumerate(effective(samples)):
+    host,arrivals = sleep_clock(samples,p["receipts"])
+    for i,(s,at,offset) in enumerate(host):
         if at is None:
-            if invalid_from is None:
-                invalid_from = utc(s["wall"])
             continue
         times[utc(s["wall"])] = at
         if at==utc(pause["at"]):
@@ -112,11 +143,7 @@ def sleep(p):
                     missed.append(d["id"])
                     events.append(["deadline","missed_while_asleep",s["wall"],iso(at)])
     require(wake is not None and jump,"tracks.sleep wake/clock_jump")
-    previous = None
-    for r in p["receipts"]:
-        when = utc(r["wall"])
-        require(previous is None or when>=previous,"tracks.sleep receipts.wall order")
-        previous = when
+    for r,arrived in zip(p["receipts"],arrivals):
         require(r["request_id"]==req["request_id"],"tracks.sleep receipt request_id")
         digest = hashlib.sha256(r["body"].encode()).hexdigest()
         if r["request_id"] in late:
@@ -124,10 +151,9 @@ def sleep(p):
             continue
         # After reboot the old monotonic anchor no longer describes this clock.
         entry = dict(status="late",job=req["job"],request_id=r["request_id"],sha256=digest)
-        if invalid_from is not None and when>=invalid_from:
+        if arrived is None:
             entry.update(wall=r["wall"],at=None)
         else:
-            arrived = times.get(when,when-timedelta(milliseconds=jump))
             require(utc(req["at"])<=wake<arrived,"receipt request/wake")
             entry.update(at=iso(arrived))
         late[r["request_id"]] = entry
@@ -534,8 +560,36 @@ def parse_when(entry,zone):
     return result
 
 
+def event_day(entry,zone):
+    # Prefer a converted instant. When only the written date can be
+    # recovered, reserve that calendar date in the working timezone.
+    if entry is None:
+        return None
+    try:
+        value = parse_when(entry,zone).astimezone(zone)
+    except (ValueError,OverflowError,ZoneInfoNotFoundError):
+        raw = entry[1][:8]
+        try:
+            value = datetime.strptime(raw,"%Y%m%d").replace(tzinfo=zone)
+        except ValueError:
+            return None
+        if value.strftime("%Y%m%d")!=raw:
+            return None
+    return value.replace(hour=0,minute=0,second=0)
+
+
 def busy(text,zone,start,end):
     intervals,unknown = [],[]
+
+    def daily(a,b):
+        # A prior day's occurrence can still cover the start of the query.
+        t = datetime.combine(start.astimezone(zone).date(),a.astimezone(zone).timetz())
+        while t-DAY+(b-a)>start:
+            t -= DAY
+        while t<end:
+            intervals.append((t,t+(b-a)))
+            t += DAY
+
     for block in text.split("BEGIN:VEVENT")[1:]:
         fields = {}
         for line in block.split("END:VEVENT")[0].strip().splitlines():
@@ -546,6 +600,7 @@ def busy(text,zone,start,end):
             continue
         uid = fields["UID"][1]
         recurring = "RRULE" in fields
+        a = b = None
         try:
             a = parse_when(fields["DTSTART"],zone)
             if "DTEND" in fields:
@@ -554,39 +609,29 @@ def busy(text,zone,start,end):
                 duration = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?",fields["DURATION"][1])
                 require(duration,"calendar duration")
                 b = a+timedelta(hours=int(duration[1] or 0),minutes=int(duration[2] or 0))
-            else:
-                b = a.replace(hour=0,minute=0,second=0)+DAY
-                if fields["DTSTART"][0].get("VALUE")!="DATE":
-                    unknown.append(uid)
-                    if not recurring:
-                        a = b-DAY
-            require(b>a,"calendar end")
-        except (KeyError,ValueError,OverflowError,ZoneInfoNotFoundError):
+            elif fields["DTSTART"][0].get("VALUE")=="DATE":
+                b = a+DAY
+            require(b is not None and b>a,"calendar end")
+        except (KeyError,ValueError,OverflowError,ZoneInfoNotFoundError) as exc:
             unknown.append(uid)
+            if a is None or isinstance(exc,ZoneInfoNotFoundError):
+                dates = [event_day(fields.get(k),zone) for k in ("DTSTART","DTEND")]
+                dates = [d for d in dates if d is not None]
+                if recurring or not dates:
+                    return None,sorted(set(unknown))
+                intervals.append((min(dates),max(dates)+DAY))
+                continue
+            a = a.astimezone(zone)
+            day = a.replace(hour=0,minute=0,second=0)
             if recurring:
-                return None,sorted(set(unknown))
-            dates = []
-            for key in ("DTSTART","DTEND"):
-                if key not in fields:
-                    continue
-                try:
-                    day = parse_when(fields[key],zone).astimezone(zone)
-                except (ValueError,OverflowError,ZoneInfoNotFoundError):
-                    try:
-                        day = datetime.strptime(fields[key][1][:8],"%Y%m%d").replace(tzinfo=zone)
-                    except ValueError:
-                        continue
-                dates.append(day.replace(hour=0,minute=0,second=0))
-            if not dates:
-                return None,sorted(set(unknown))
-            intervals.append((min(dates),max(dates)+DAY))
-            continue
+                daily(a,day+DAY)
+                continue
+            b = max(day,event_day(fields.get("DTEND"),zone) or day)+DAY
         if not recurring:
             intervals.append((a,b))
             continue
         days = "MO TU WE TH FR SA SU".split()
         excluded = set()
-        fallback = False
         try:
             parts = fields["RRULE"][1].split(";")
             rule = dict(k.split("=") for k in parts)
@@ -607,20 +652,17 @@ def busy(text,zone,start,end):
                 params,dates = fields["EXDATE"]
                 excluded = {parse_when((params,v),zone) for v in dates.split(",")}
         except (ValueError,OverflowError,ZoneInfoNotFoundError):
+            # An incomplete event and an unsupported rule have the same
+            # daily fallback. No exclusions or recurrence limits apply.
             unknown.append(uid)
-            fallback = True
-        # A conservative daily interval can start before the query and span midnight.
+            daily(a,b)
+            continue
         t = a
-        if fallback:
-            t = datetime.combine(start.astimezone(a.tzinfo).date(),a.timetz())
-            while t-DAY+(b-a)>start:
-                t -= DAY
-        while t<end and (fallback or (left and t<=until)):
-            if fallback or days[t.weekday()] in valid:
-                if fallback or t not in excluded:
+        while t<end and left and t<=until:
+            if days[t.weekday()] in valid:
+                if t not in excluded:
                     intervals.append((t,t+(b-a)))
-                if not fallback:
-                    left -= 1
+                left -= 1
             t += DAY
     return intervals,sorted(set(unknown))
 

@@ -1457,6 +1457,7 @@
       "in_flight": [
         "i3"
       ],
+      "stopped": [],
       "not_dispatched": {},
       "committed": 10,
       "spent": 6
@@ -1487,6 +1488,7 @@
         "fail"
       ],
       "in_flight": [],
+      "stopped": [],
       "not_dispatched": {
         "queued": "window_end"
       },
@@ -1535,6 +1537,7 @@
         "words"
       ],
       "in_flight": [],
+      "stopped": [],
       "not_dispatched": {},
       "committed": 0,
       "spent": 14
@@ -1557,6 +1560,7 @@
         "b"
       ],
       "in_flight": [],
+      "stopped": [],
       "not_dispatched": {},
       "committed": 0,
       "spent": 0
@@ -1575,6 +1579,7 @@
         "search"
       ],
       "in_flight": [],
+      "stopped": [],
       "not_dispatched": {},
       "committed": 0,
       "spent": 31
@@ -1906,6 +1911,14 @@
       [
         "2026-12-24T13:00:00Z",
         "2026-12-24T22:00:00Z"
+      ],
+      [
+        "2026-12-25T09:00:00Z",
+        "2026-12-25T11:00:00Z"
+      ],
+      [
+        "2026-12-25T12:00:00Z",
+        "2026-12-25T15:00:00Z"
       ]
     ],
     "unparsed": [

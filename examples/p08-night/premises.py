@@ -213,7 +213,9 @@ WINDOW = dict(start=stamp(0),end=stamp(540))
 PROBES = dict(active=dict(concurrency=dict(max=3,when_active=1)),
     sleep=dict(pause=dict(at=stamp(60),job="$local",reason="researcher"),
                request=dict(at=stamp(70),request_id="external-request",job="$remote",exec="unverified"),
-               receipts=[dict(wall=stamp(m),request_id="external-request",body=text) for m in (271,272)],
+               receipts=[dict(wall=stamp(m),request_id="external-request",body=text,
+                              boot_session=boot,mono_ms=mono)
+                         for m,boot,mono in ((271,"a",12720000),(272,"b",12780000))],
                deadlines=[dict(id="submit",at=stamp(140),hard=True)]),
     link=dict(progress=[stamp(21),stamp(41)],volume_uuid="data-vol"),
     period=dict(periods=[dict(reset=k,at="00:00",tz="UTC") for k in ("none","daily")],
@@ -351,13 +353,29 @@ def relations(get,plans):
                 f"pending.json reads.{i}.item evidence reference")
 
 
-def verify(get,plans,names,changed=None):
+def verify(get,plans,names,changed=None,*,can_start=None):
     expected = set(TABLES)|{"grants"}|{"plans/"+k for k in ROLES}
     expected.update("model/"+n+"/"+k for n,roles in ROLES.items() for k in roles.split())
     require(expected==names,"§12 script references "+str(sorted(expected^names)))
     def check(name,rules):
         if changed is None or name in changed:
-            match(get(name),rules,name+".json")
+            obj = get(name)
+            if name=="drivers/v284" and can_start is not None:
+                # Keep the fixed §12 send time, but report an impossible
+                # return before a mere timestamp mismatch. Match validates
+                # the containers before invoking this predicate.
+                def sent(value):
+                    start = utc(stamp(5))
+                    plan = plans["v284"]
+                    end = utc(plan["window"]["end"])
+                    require(can_start(plan["items"][1],start,end,utc(value)),
+                            name+".json.actions.clear.returns.sent 回應的調用不曾發出")
+                    return value==stamp(5)
+                actions = rules["actions"]
+                clear = actions["clear"]
+                reply = dict(clear["returns"][0],sent=sent)
+                rules = dict(rules,actions=dict(actions,clear=dict(clear,returns=[reply])))
+            match(obj,rules,name+".json")
     for name,rules in TABLES.items():
         check(name,rules)
     for name in ROLES:

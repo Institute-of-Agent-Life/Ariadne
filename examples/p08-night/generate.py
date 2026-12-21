@@ -236,7 +236,7 @@ for name,keys,starts,ends,spent in (
         ("failed","a b",[0,5],[5,10],0),("thirty","search",[0],[5],31)):
     order = keys.split()
     EXPECTED["dispatch"][name] = dict(order=order,start=dict(zip(order,starts)),finish=dict(zip(order,ends)),
-        completed=order[:2] if name=="t09" else order,in_flight=["i3"] if name=="t09" else [],
+        completed=order[:2] if name=="t09" else order,in_flight=["i3"] if name=="t09" else [],stopped=[],
         not_dispatched={"queued":"window_end"} if name=="v284" else {},committed=10 if name=="t09" else 0,spent=spent)
 
 for variant in ("changed","same","stricter","unverified"):
@@ -312,7 +312,9 @@ probe("sleep",[sample(0),sample(60),sample(90),sample(210,60,sleep_wake=wake),
                sample(211,60),sample(212,60,boot="b")],
       pause=dict(at=stamp(60),reason="researcher",job="$local"),
       request=dict(at=stamp(70),request_id="external-request",job="$remote",exec="unverified"),
-      receipts=[receipt,dict(receipt,wall=stamp(272))],deadlines=[dict(id="submit",hard=True,at=stamp(140))])
+      receipts=[dict(receipt,boot_session="a",mono_ms=12720000),
+                dict(receipt,wall=stamp(272),boot_session="b",mono_ms=12780000)],
+      deadlines=[dict(id="submit",hard=True,at=stamp(140))])
 probe("active",[sample(500),sample(510,idle=0),sample(515,idle=300),sample(516,idle=301)],
       concurrency=dict(max=3,when_active=1))
 probe("link",[sample(0),sample(21,network=False,volume=None),sample(24,network=False,volume=None),
@@ -373,7 +375,8 @@ write("plans/calendar.json",calendar_plan)
 file = dict(path="calendar.ics",volume_uuid="work-vol",birthtime=stamp(-60))
 write("calendar.json",dict(grant=dict(grant_id="synthetic-cal",study=STUDY,file=file,plans=[calendar_plan["plan_id"]],revoked=False),
                            file=file,now=stamp(660),revoke=stamp(725)))
-EXPECTED["calendar"] = dict(slots=[[stamp(a),stamp(b)] for a,b in [(720,780),(840,1440),(3540,3660),(3780,4320)]],
+EXPECTED["calendar"] = dict(slots=[[stamp(a),stamp(b)] for a,b in [(720,780),(840,1440),(3540,3660),(3780,4320),
+                                                                     (4980,5100),(5160,5340)]],
                             unparsed=["monthly","open"],think_now=stamp(720),wait=stamp(840),waiting=dict(wait=stamp(840)),
                             after_revoke="invalidated",fallback=calendar_plan["discussion_slots"])
 
