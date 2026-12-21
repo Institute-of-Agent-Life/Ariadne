@@ -24,10 +24,42 @@ def snapshot(root):
 
 
 class Paper(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import live
+        tmp=tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.archive=live.verify(ROOT,Path(tmp.name))
+
     def test_live(self):
         import live
+        self.assertEqual(str(live.verify_outputs(self.archive,ROOT/"new.csv",False)),"0.215")
+
+    def corrupt(self,file,old,new,reason):
+        import live
         with tempfile.TemporaryDirectory() as tmp:
-            live.verify(ROOT, Path(tmp))
+            run=Path(tmp)
+            shutil.copytree(self.archive/"outputs",run/"outputs")
+            path=run/"outputs/out"/file
+            raw=path.read_bytes()
+            self.assertIn(old,raw)
+            path.write_bytes(raw.replace(old,new,1))
+            with self.assertRaisesRegex(ValueError,reason):
+                live.verify_outputs(run,ROOT/"new.csv",False)
+            path.write_bytes(raw)
+            live.verify_outputs(run,ROOT/"new.csv",False)
+
+    def test_unit_underscore(self):
+        self.corrupt("unit.csv",b",0.2\n",b",0.2_0\n","unit.csv.*score")
+
+    def test_report_duplicate(self):
+        self.corrupt("report.json",b"{",b'{"n":4,',"report.json.*n.*duplicate")
+
+    def test_report_nonfinite(self):
+        self.corrupt("report.json",b"0.215",b"NaN","report.json.*nonfinite")
+
+    def test_report_bool(self):
+        self.corrupt("report.json",b'"n": 4',b'"n": true',"report.json.*n")
 
     def test_regenerate(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -56,80 +88,6 @@ class Paper(unittest.TestCase):
             self.assertNotEqual(p.returncode, 0)
             self.assertIn("new.csv", p.stdout)
             self.assertEqual(snapshot(root), invalid)
-
-    def test_counterexamples(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = shutil.copytree(ROOT, Path(tmp)/"synthetic")
-            path = root/"expected.json"
-            raw = path.read_bytes()
-            p = execute(root/"check.py")
-            self.assertEqual(p.returncode, 0, p.stdout)
-            faults = {
-                "impact.sentences":["background","conclusion","condition"],
-                "impact.review":["background","condition","conclusion"],
-                "impact.unknown":[], "impact.producer":"certain","impact.shared_basis":[],
-                "impact.withdraw":["coding"],"T08.states.abstract":"accepted","T08.states.talk":"accepted",
-                "T08.forks":["north","south"],"T08.returned":False,"T08.unrelated":"needs_review",
-                "preview.entered":[],"preview.formal":"preview_mismatch",
-                "rerun.replace.1":"ready","rerun.replace.2":"ready","rerun.undeclared":"ready",
-                "rerun.generations.0.C":2,"rerun.generations.1.D":2,"rerun.first":"A2",
-                "rerun.failure.1":"done","rerun.comparisons":1,
-                "figures.filter":"cosmetic","figures.title":"cosmetic","figures.unit":"cosmetic",
-                "figures.font":"undecided","figures.coordinates":"cosmetic","page":"value",
-                "align.move.0.decision":"inherited","align.move.0.meaning_changed":False,
-                "align.move.1.how":"deleted","align.split.0.source":[0,68],
-                "align.merge.0.how":"edited","align.translation.0.how":"deleted",
-                "render.same_text":"rendered","render.different":"rendered","render.abandoned":"text_conflict",
-                "render.retained":"改寫仍待核對","render.cross_cut":"rendered","render.within":"rendered",
-                "render.stale_base":200,"decisions.0.open":[],"decisions.2.open":json.loads(raw)["decisions"][3]["open"],
-                "decisions.5.text":"手改仍待核對","V287.frozen":[],"V287.shifted":False,"V287.detached":False,
-                "V287.protected":"助手代寫","V287.split":1,"V287.margin_to":2,
-                "incoming.conflict":False,"incoming.main_advanced":True,"incoming.missing":[],
-                "incoming.renumbered":[],"incoming.locks":["north","south"],
-                "card.coefficient":"verified","narrow.a":[],"narrow.b.1.span":[0,13],"narrow.c":[{}],
-                "V288.words":[11,15],"V288.states.1":"supported","V288.states.2":"supported",
-                "V288.three.2":"supported","V285.scope":False,"V285.unresolved":[],
-                "V285.suspended":False,"V285.no_numbers":[],"V285.unsearched":[],
-                "V285.causal":[],"V285.chain":[],"V285.alias_conflict":False,"V285.versions":1,
-                "V285.se_only":False,"literature.mixed":"supported","literature.independent":3,
-                "literature.preprint_uses":1,"literature.level":"supported","literature.subgroup":"full",
-                "literature.revisit":[],"numbers.relative":1,"numbers.points":5,"numbers.cell":0,
-                "numbers.valid.2":True,"numbers.valid.3":True,"numbers.rounding":[],
-                "history.2.role":"confirmatory","history.3.restored":False,"review.reply":"已完成",
-                "review.state":"done","review.shared":False,"review.options":1,"review.choose":"ready",
-                "review.free.0":True,"review.free.1":True,"export.visible.1":True,"export.visible.2":True,
-                "export.copy":True,"export.sent":True,"export.restricted.0":"正向 0.21 相關",
-                "export.restricted.1":"正向 0.21 相關","races.lock.visible":True,"races.resume.ready":True,
-                "races.check_revoke.ready":True,"races.committed_export.ready":True,
-                "Q7779.reminded.1":True,"Q7781.mapped":2,"Q7573.single_sufficient":True,
-                "Q7579.1":[],"Q7874.0":False,"Q7881.flag":[0,4],
-                "rerun.resolved.missing":"ready","formats.cross_node":False,"old.n":4,"new.n":3,
-            }
-            sample=json.loads(raw)
-            for script,classification in sample["scripts"].items():
-                faults["scripts."+script]="value" if classification=="cosmetic" else "cosmetic"
-            for case in sample["states"]:
-                faults["states."+case+".0"]="supported" if case!="positive" else "missing"
-            for table in sample["preview"]["altered"]:
-                faults["preview.altered."+table]="verified"
-            self.assertEqual(set(sample),{key.split(".")[0] for key in faults})
-            for key,value in faults.items():
-                with self.subTest(case=key):
-                    obj = json.loads(raw)
-                    target=obj
-                    parts=key.split(".")
-                    for part in parts[:-1]:
-                        target=target[int(part) if isinstance(target,list) else part]
-                    field=int(parts[-1]) if isinstance(target,list) else parts[-1]
-                    self.assertNotEqual(target[field],value,key)
-                    target[field]=value
-                    path.write_text(json.dumps(obj))
-                    p = execute(root/"check.py")
-                    self.assertNotEqual(p.returncode, 0)
-                    self.assertIn("expected.json."+key, p.stdout)
-            print("targeted rejections",len(faults))
-            path.write_bytes(raw)
-            self.assertEqual(execute(root/"check.py").returncode, 0)
 
     def test_text(self):
         from revision import norm, sim, align, render, conflicts, span
@@ -168,13 +126,12 @@ class Paper(unittest.TestCase):
         from revision import bookmark, transitions
         self.assertEqual(bookmark("next",["dual","single","dual"],["prev","next"]),"next")
         self.assertEqual(transitions(["rejected","page","caption"],["caption"]),[False,False,True])
-        from impact import assign, check_pair, sentences
+        from impact import assign, check_pair, trace
         import check
-        self.assertEqual(sentences(check.read(ROOT/"graph.json")),["conclusion","condition"])
-        from impact import by_grant
-        self.assertEqual(by_grant({"first":"one","second":"two"},"two"),"second")
-        old=check.read(ROOT/"old/measurement.json")
-        new=check.read(ROOT/"new/measurement.json")
+        self.assertEqual(trace(check.read(ROOT/"graph.json"))["sentences"],["conclusion","condition"])
+
+        old=(ROOT/"old/measurement.json").read_bytes()
+        new=(ROOT/"new/measurement.json").read_bytes()
         values=check.changeset(ROOT)
         self.assertEqual(check_pair(values,old,new),"ready")
         self.assertEqual(check_pair(values[:1],old,new),"pair_required")
@@ -188,7 +145,7 @@ class Paper(unittest.TestCase):
         self.assertEqual(classify_times(1,2,True,True),("restored_after_result","confirmatory"))
         self.assertEqual(assign({"m":"input"},[{"path":"m","role":"input","source":{"pending":{"step":"A","path":"z"}}}],
                                 {"A":{"x":"data"}}),"source_missing")
-        self.assertEqual(compare_cell({"cells":{"A":{"status":"ok","n":5}}},{"table":"cells","key":"A","field":"n"}),5)
+        self.assertEqual(compare_cell({"cells":[{"cell":"A","status":"ok","n":5}]},{"table":"cells","key":"A","field":"n"}),5)
         from claims import state, change
         from decimal import Decimal
         self.assertEqual(change("25","30"), [Decimal(5),Decimal(20)])

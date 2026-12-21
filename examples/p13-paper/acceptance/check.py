@@ -9,8 +9,8 @@ import unicodedata
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[2]
-PIN = "920445aeb6f8f5db006ff09a21ae0682ef8400f6e892056dfa04219129f083ec"
-FIXTURE_PIN = "6c3962cf12813e3823a6d1c656b5e4107d2c76f38b3a9ed933321bef78801da5"
+PIN = "10e23bc32a68c6a09e8aa06c8a37632d9a3d925eb044dc2a9a671068798ffd85"
+FIXTURE_PIN = "56fcf382824cc7b775ebb3aa718454eea2d864656f3761b49d3e6ba2afa8b55a"
 REQUIRED = set("""R16.01 R16.02 R16.03 R16.04 R16.05 R16.06 R16.07 R16.08 R16.09 R16.10 R16.11 R16.12 R16.13
 R03.13 R18.07 T08/rule-in-two-studies T08/stop-and-fork T08/accept-one-result-sentence
 T08/single-pane-and-back T08/states-kept V285 V287 V288 Q1172 Q1192 Q1202 Q7572 Q7573 Q7574
@@ -121,14 +121,19 @@ def go_events(path):
                 running.add(key)
             elif action in ("pass", "skip"):
                 if not name:
+                    names=sorted(k[-1] for k in started if k[1]==package)
+                    need(action=="pass" or not names, location+" skipped package "+str(names))
                     finished.add(package)
                     continue
                 need(key not in ended, location+" duplicate result")
+                need(key in running, location+" missing run")
                 ended.add(key)
                 running.discard(key)
                 yield key, "passed" if action=="pass" else "skip"
     need(not running, "go unfinished tests "+str(sorted(running)))
-    need(packages==finished, "go unfinished packages "+str(sorted(packages-finished)))
+    unfinished=packages-finished
+    need(not unfinished, "go unfinished packages "+str(sorted(unfinished))+
+         " tests "+str(sorted(k for k in started if k[1] in unfinished)))
 
 
 def stream(folder, kind):
@@ -150,9 +155,14 @@ def stream(folder, kind):
         for counter in ("numFailedTests","numFailedTestSuites"):
             need(report.get(counter,0)==0, "vitest "+counter)
     elif kind=="playwright":
-        need(not report.get("errors"), "playwright errors "+str(report.get("errors")))
-        need(report.get("stats",{}).get("unexpected",0)==0, "playwright stats.unexpected")
-        yield from playwright(report["suites"])
+        outcomes=list(playwright(report["suites"]))
+        failures=[" ".join(k)+" "+str(status) for k,status in outcomes if status!="passed"]
+        if report.get("errors"):
+            failures.append("playwright errors "+str(report["errors"]))
+        if report.get("stats",{}).get("unexpected",0)!=0:
+            failures.append("playwright stats.unexpected")
+        need(not failures," | ".join(failures))
+        yield from outcomes
     else:
         for t in report:
             key = ("python", t["file"], t["class"], t["name"])
@@ -187,9 +197,19 @@ def verify_fixture(rows):
     seen = defaultdict(list)
     for row in rows:
         seen[identity(dict(row,kind="python"))].append(row["status"])
-    for t in required:
-        key = identity(dict(t,kind="python"))
+    pinned = [identity(dict(t,kind="python")) for t in required]
+    need(len(set(pinned))==len(pinned),"fixtures.json duplicate identity")
+    for owner,plan in load(ROOT/"scope.json").items():
+        if plan["scope"]!="in_round":
+            continue
+        fixtures=[identity(t) for t in plan["tests"] if t["type"]=="fixture"]
+        need(fixtures, owner+" missing fixture")
+        for key in fixtures:
+            need(key in pinned,owner+" missing fixture registration "+" ".join(key))
+            need(seen[key]==["passed"],owner+" python.json "+" ".join(key)+" "+str(seen[key] or "missing"))
+    for key in pinned:
         need(seen[key]==["passed"],"python.json "+" ".join(key)+" "+str(seen[key] or "missing"))
+    print("fixture registrations",len(pinned),"verified")
 
 
 def check(results=None, final=False):

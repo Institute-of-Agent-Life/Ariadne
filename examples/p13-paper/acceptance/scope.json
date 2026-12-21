@@ -26,9 +26,9 @@
         "id": "R16.01-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_two_writers",
         "assertion": "incoming · 跨研究共用歸屬鎖"
       }
     ]
@@ -60,9 +60,9 @@
         "id": "R16.02-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_moderator",
         "assertion": "impact · 調節與主體分開傳播"
       }
     ]
@@ -94,9 +94,9 @@
         "id": "R16.03-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_accept_result",
         "assertion": "T08 · 七處只接受結果句"
       }
     ]
@@ -128,9 +128,9 @@
         "id": "R16.04-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_three",
         "assertion": "V288 · 斷言各有缺口"
       }
     ]
@@ -162,9 +162,9 @@
         "id": "R16.05-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_rounding",
         "assertion": "numbers · 逐處檢查單位和捨入"
       }
     ]
@@ -196,9 +196,9 @@
         "id": "R16.06-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_footnote",
         "assertion": "V287 · 移位後拆段與腳註"
       }
     ]
@@ -230,9 +230,9 @@
         "id": "R16.07-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_half_kept",
         "assertion": "decisions · 前半撤回後半保留"
       }
     ]
@@ -264,9 +264,9 @@
         "id": "R16.08-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_narrow",
         "assertion": "narrow · 復核精確收窄範圍"
       }
     ]
@@ -298,9 +298,9 @@
         "id": "R16.09-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_restored",
         "assertion": "history · 首次組合與事後恢復"
       }
     ]
@@ -332,9 +332,9 @@
         "id": "R16.10-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_untested_reply",
         "assertion": "review · 核查回覆由可信運行推導"
       }
     ]
@@ -366,9 +366,9 @@
         "id": "R16.11-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_incoming_number",
         "assertion": "incoming · 來稿數字與表號分開"
       }
     ]
@@ -400,9 +400,9 @@
         "id": "R16.12-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_redact",
         "assertion": "export · 外發與核對包分流"
       }
     ]
@@ -434,9 +434,9 @@
         "id": "R16.13-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_same_estimand",
         "assertion": "review · 互斥估計目標並存"
       }
     ]
@@ -468,9 +468,9 @@
         "id": "R03.13-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_py_note",
         "assertion": "scripts · 註釋和入樣分類"
       }
     ]
@@ -502,9 +502,9 @@
         "id": "R18.07-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_supply",
         "assertion": "card · 補件不補造係數"
       }
     ]
@@ -536,9 +536,9 @@
         "id": "T08/rule-in-two-studies-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_two_studies",
         "assertion": "T08 · 七處跨兩研究"
       }
     ]
@@ -570,9 +570,9 @@
         "id": "T08/stop-and-fork-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_fork_rights",
         "assertion": "T08 · 撤回後僅授權研究分叉"
       }
     ]
@@ -604,9 +604,9 @@
         "id": "T08/accept-one-result-sentence-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_accept_result",
         "assertion": "T08 · 結果句單獨採納"
       }
     ]
@@ -638,9 +638,9 @@
         "id": "T08/single-pane-and-back-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_return_anchor",
         "assertion": "T08 · 雙欄返回結果位置"
       }
     ]
@@ -672,9 +672,9 @@
         "id": "T08/states-kept-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_return_state",
         "assertion": "T08 · 已採納矛盾無關狀態並存"
       }
     ]
@@ -706,9 +706,9 @@
         "id": "V285-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_eighth_mention",
         "assertion": "V285 · 七處轉述和低信心命中"
       }
     ]
@@ -740,9 +740,9 @@
         "id": "V287-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_moved_only",
         "assertion": "V287 · 三段移動保留原句"
       }
     ]
@@ -774,9 +774,9 @@
         "id": "V288-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_measurement_change",
         "assertion": "V288 · 實際錄用詞界"
       }
     ]
@@ -799,9 +799,9 @@
         "id": "Q1172-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_direction_bound",
         "assertion": "V285 · 錨點與補撈分開"
       }
     ]
@@ -824,9 +824,9 @@
         "id": "Q1192-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_translation_anchor",
         "assertion": "align · 先按論點後按位置"
       }
     ]
@@ -849,9 +849,9 @@
         "id": "Q1202-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_direction_only",
         "assertion": "V288 · 四斷言獨立核查"
       }
     ]
@@ -883,9 +883,9 @@
         "id": "Q7572-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_direction_word",
         "assertion": "V285 · 方向詞使候選暫停"
       }
     ]
@@ -917,9 +917,9 @@
         "id": "Q7573-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_caption_versions",
         "assertion": "V285 · 兩處圖說版本不同"
       }
     ]
@@ -951,9 +951,9 @@
         "id": "Q7574-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_causal",
         "assertion": "V285 · 強因果詞局部標記"
       }
     ]
@@ -985,9 +985,9 @@
         "id": "Q7575-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_relative",
         "assertion": "numbers · 百分點與相對增幅"
       }
     ]
@@ -1019,9 +1019,9 @@
         "id": "Q7577-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_se_only",
         "assertion": "V285 · 只換標準誤"
       }
     ]
@@ -1053,9 +1053,9 @@
         "id": "Q7578-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_scope",
         "assertion": "V285 · 全樣本轉述需重查"
       }
     ]
@@ -1087,9 +1087,9 @@
         "id": "Q7579-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_chain",
         "assertion": "V285 · 引言到新估計與樣本最短鏈"
       }
     ]
@@ -1121,9 +1121,9 @@
         "id": "Q7580-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_alias",
         "assertion": "V285 · 中英別名指向不同構念"
       }
     ]
@@ -1155,9 +1155,9 @@
         "id": "Q7581-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_screenshot",
         "assertion": "V285 · 未掛錨截圖列為未檢索"
       }
     ]
@@ -1189,9 +1189,9 @@
         "id": "Q7772-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_cross_chapter",
         "assertion": "align · 分拆跨章且手寫不變"
       }
     ]
@@ -1223,9 +1223,9 @@
         "id": "Q7773-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_first_sentence",
         "assertion": "incoming · 同祖先首句雙改"
       }
     ]
@@ -1257,9 +1257,9 @@
         "id": "Q7774-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_translation_anchor",
         "assertion": "align · 跨語錨點仍可對齊"
       }
     ]
@@ -1291,9 +1291,9 @@
         "id": "Q7775-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_shift",
         "assertion": "V287 · 上一節指代移位"
       }
     ]
@@ -1325,9 +1325,9 @@
         "id": "Q7776-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_footnote",
         "assertion": "V287 · 腳註與論斷分離"
       }
     ]
@@ -1359,9 +1359,9 @@
         "id": "Q7777-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_negation",
         "assertion": "align · 一個否定詞改變語義"
       }
     ]
@@ -1393,9 +1393,9 @@
         "id": "Q7778-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_after_half",
         "assertion": "decisions · 半采半撤逐項重核"
       }
     ]
@@ -1427,9 +1427,9 @@
         "id": "Q7779-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_new_caption",
         "assertion": "literature · 跨頁圖只在圖說變更再提示"
       }
     ]
@@ -1461,9 +1461,9 @@
         "id": "Q7780-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_counter_restored",
         "assertion": "V287 · 反證墓碑及結論凍結"
       }
     ]
@@ -1495,9 +1495,9 @@
         "id": "Q7781-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_margin",
         "assertion": "V287 · 手批隨舊錨點移動"
       }
     ]
@@ -1529,9 +1529,9 @@
         "id": "Q7872-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_only_mechanism",
         "assertion": "V288 · 方向支持不延伸到中介"
       }
     ]
@@ -1563,9 +1563,9 @@
         "id": "Q7873-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_independent_sources",
         "assertion": "literature · 連通三文算一份"
       }
     ]
@@ -1597,9 +1597,9 @@
         "id": "Q7874-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_outcome_revised",
         "assertion": "V288 · 意願誤作行為的版本差異"
       }
     ]
@@ -1631,9 +1631,9 @@
         "id": "Q7875-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_preprint",
         "assertion": "literature · 兩處預印本引用"
       }
     ]
@@ -1665,9 +1665,9 @@
         "id": "Q7876-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_subgroup",
         "assertion": "literature · 子群相符與全樣本衝突"
       }
     ]
@@ -1699,9 +1699,9 @@
         "id": "Q7877-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_level",
         "assertion": "literature · 團隊至個人層級越界"
       }
     ]
@@ -1733,9 +1733,9 @@
         "id": "Q7878-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_secondary",
         "assertion": "states · 二手證據仍待核"
       }
     ]
@@ -1767,9 +1767,9 @@
         "id": "Q7879-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_mixed",
         "assertion": "literature · 模型不同凍結"
       }
     ]
@@ -1801,9 +1801,9 @@
         "id": "Q7880-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_supplement",
         "assertion": "states · 補充反證導致衝突"
       }
     ]
@@ -1835,9 +1835,9 @@
         "id": "Q7881-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_verb",
         "assertion": "V285 · 僅標過強動詞"
       }
     ]
@@ -1869,9 +1869,9 @@
         "id": "C15/preview-ok-member-added-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_member_added",
         "assertion": "preview · 入樣增加仍核驗"
       }
     ]
@@ -1903,9 +1903,9 @@
         "id": "C15/csv-only-sidecar-kept-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_pair",
         "assertion": "rerun · 缺旁附檔拒絕"
       }
     ]
@@ -1928,9 +1928,9 @@
         "id": "C15/levers-as-support-role-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_support",
         "assertion": "rerun · 控制檔不可換"
       }
     ]
@@ -1962,9 +1962,9 @@
         "id": "C15/rerun-without-declared-source-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_no_declaration",
         "assertion": "rerun · 缺來源須先設定"
       }
     ]
@@ -1987,9 +1987,9 @@
         "id": "C15/one-proposal-two-trusted-runs-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_owner",
         "assertion": "rerun · 授權唯一選定"
       }
     ]
@@ -2021,9 +2021,9 @@
         "id": "C15/one-element-two-parts-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_moderator",
         "assertion": "impact · 依映射傳播"
       }
     ]
@@ -2055,9 +2055,9 @@
         "id": "C15/two-runs-same-bytes-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_same_bytes",
         "assertion": "impact · 多重產生者待確認"
       }
     ]
@@ -2089,9 +2089,9 @@
         "id": "C15/figure-title-only-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_figure_title",
         "assertion": "figures · 標題變更未決"
       }
     ]
@@ -2123,9 +2123,9 @@
         "id": "C15/figure-unit-only-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_figure_unit",
         "assertion": "figures · 單位為數值變化"
       }
     ]
@@ -2157,9 +2157,9 @@
         "id": "C15/figure-font-only-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_figure_font",
         "assertion": "figures · 字體為版式"
       }
     ]
@@ -2191,9 +2191,9 @@
         "id": "C15/incoming-move-and-edit-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_moved_only",
         "assertion": "align · 來稿移位與改寫分開"
       }
     ]
@@ -2225,9 +2225,9 @@
         "id": "C15/split-across-chapters-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_cross_chapter",
         "assertion": "align · 跨章仍配對"
       }
     ]
@@ -2259,9 +2259,9 @@
         "id": "C15/only-counterevidence-deleted-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_counter_restored",
         "assertion": "V287 · 刪除唯一反證留下舊文"
       }
     ]
@@ -2293,9 +2293,9 @@
         "id": "C15/two-items-overlap-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_distinct_overlap",
         "assertion": "render · 不同替換交疊衝突"
       }
     ]
@@ -2327,9 +2327,9 @@
         "id": "C15/withdrawn-twice-one-settled-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_withdraw_twice",
         "assertion": "decisions · 第二次變化仍未結"
       }
     ]
@@ -2352,9 +2352,9 @@
         "id": "C15/revoke-between-check-and-rename-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_revoke_after_rename",
         "assertion": "races · 改名前撤權拒發"
       }
     ]
@@ -2377,9 +2377,9 @@
         "id": "C15/revoke-after-committed-recover-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_internal_recovery",
         "assertion": "races · 恢復僅補內部紀錄"
       }
     ]
@@ -2411,9 +2411,9 @@
         "id": "C15/secondhand-plus-partial-firsthand-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_secondary_partial",
         "assertion": "states · 一手部分優先"
       }
     ]
@@ -2445,9 +2445,9 @@
         "id": "C15/all-unchecked-unrelated-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_irrelevant",
         "assertion": "states · 無關不計支持"
       }
     ]
@@ -2479,9 +2479,9 @@
         "id": "C15/post-hoc-under-old-id-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_posthoc",
         "assertion": "history · 沿用編號仍為探索"
       }
     ]
@@ -2513,9 +2513,9 @@
         "id": "C15/choose-before-shared-check-done-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_shared_pending",
         "assertion": "review · 共用核查阻止選定"
       }
     ]
@@ -2547,9 +2547,9 @@
         "id": "C15/free-text-claims-done-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_untested_reply",
         "assertion": "review · 未確認自由文字不匯出"
       }
     ]
@@ -2581,9 +2581,9 @@
         "id": "C15/withdrawal-found-without-registration-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_withdrawal",
         "assertion": "impact · 不需人手登記"
       }
     ]
@@ -2615,9 +2615,9 @@
         "id": "C17/preview-ok-estimate-changes-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_estimate_only",
         "assertion": "preview · 預覽不承諾估計"
       }
     ]
@@ -2649,9 +2649,9 @@
         "id": "C17/one-of-two-upstream-outputs-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_replace_one_path",
         "assertion": "rerun · 僅重做一側"
       }
     ]
@@ -2683,9 +2683,9 @@
         "id": "C17/reselect-a2-redo-downstream-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_reselect",
         "assertion": "rerun · 所有後代新代次"
       }
     ]
@@ -2717,9 +2717,9 @@
         "id": "C17/ruleset-withdrawal-reaches-figure-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_figure_path",
         "assertion": "impact · 規則經運行到圖"
       }
     ]
@@ -2751,9 +2751,9 @@
         "id": "C17/plot-script-drops-group-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_group_filter",
         "assertion": "figures · 腳本篩點未決"
       }
     ]
@@ -2785,9 +2785,9 @@
         "id": "C17/two-incoming-same-base-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_ancestor",
         "assertion": "incoming · 兩份來稿不改主線"
       }
     ]
@@ -2819,9 +2819,9 @@
         "id": "C17/split-85-15-moved-apart-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_split_ratio",
         "assertion": "align · 長短片段各歸原位"
       }
     ]
@@ -2853,9 +2853,9 @@
         "id": "C17/one-of-two-assertions-accepted-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_settled_once",
         "assertion": "decisions · 結清僅限明列鍵"
       }
     ]
@@ -2887,9 +2887,9 @@
         "id": "C17/overlap-same-text-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_overlap",
         "assertion": "render · 同文字異範圍仍衝突"
       }
     ]
@@ -2912,9 +2912,9 @@
         "id": "C17/reverse-lookup-under-lock-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_snapshot_under_lock",
         "assertion": "races · 持鎖反查只見已發布"
       }
     ]
@@ -2937,9 +2937,9 @@
         "id": "C17/revoke-committed-vs-export-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_revoke_recovery",
         "assertion": "races · 撤權交錯不補外發"
       }
     ]
@@ -2971,9 +2971,9 @@
         "id": "C17/cite-not-estimable-cell-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_not_estimable",
         "assertion": "numbers · 無法估計不取數"
       }
     ]
@@ -3005,9 +3005,9 @@
         "id": "C17/unbound-direction-word-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_direction_word",
         "assertion": "V285 · 方向待綁定"
       }
     ]
@@ -3039,9 +3039,9 @@
         "id": "C17/new-meaning-combination-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_combination",
         "assertion": "history · 完整組合首次時間"
       }
     ]
@@ -3073,9 +3073,9 @@
         "id": "C17/same-check-proposal-and-step-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_unmerged",
         "assertion": "review · 同目標須合併確認"
       }
     ]
@@ -3107,9 +3107,9 @@
         "id": "C17/numbers-in-free-text-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_free_number",
         "assertion": "review · 含數字段落須確認"
       }
     ]
@@ -3141,9 +3141,9 @@
         "id": "C17/none-level-source-study-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_none",
         "assertion": "export · 跨研究取最嚴級別"
       }
     ]
@@ -3175,9 +3175,9 @@
         "id": "C17/abandon-then-render-fixture",
         "type": "fixture",
         "kind": "python",
-        "file": "examples/p13-paper/test_paper.py",
-        "class": "Paper",
-        "name": "test_counterexamples",
+        "file": "examples/p13-paper/test_design.py",
+        "class": "Design",
+        "name": "test_abandoned",
         "assertion": "render · 放棄後排除衝突"
       }
     ]

@@ -1,0 +1,134 @@
+{
+  "request": {
+    "original_old": {
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "id": "A1",
+      "kind": "run",
+      "version": 0,
+      "sha256": "bbd6d9c6b5c7153339f6835a0b69199b815ae38764f4654424f72daf16cb8154"
+    },
+    "common_old": {
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "id": "A2",
+      "kind": "run",
+      "version": 0,
+      "sha256": "813b8852ecfc7b208d2e250a3f470ecc2f4cf995e6b1815377872dd245a32f45"
+    },
+    "common_new": {
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "id": "A3",
+      "kind": "run",
+      "version": 0,
+      "sha256": "fb7d7afe179d66cb23a565486c0bf56ad8193942b5decb42a73f922fafe0da55"
+    },
+    "estimate_abs": "0.001",
+    "se_abs": "0.001"
+  },
+  "output": {
+    "schema": "ariadne.sequence/v1",
+    "cells": [
+      {
+        "cell": "A",
+        "run": "A1",
+        "run_sha256": "bbd6d9c6b5c7153339f6835a0b69199b815ae38764f4654424f72daf16cb8154",
+        "status": "ok",
+        "estimate": 0.215,
+        "n": 4,
+        "reason": null,
+        "missing": [],
+        "se": null,
+        "ci": null,
+        "level": null,
+        "groups": null,
+        "se_type": null,
+        "cluster": null
+      },
+      {
+        "cell": "B",
+        "run": "A2",
+        "run_sha256": "813b8852ecfc7b208d2e250a3f470ecc2f4cf995e6b1815377872dd245a32f45",
+        "status": "ok",
+        "estimate": 0.215,
+        "n": 4,
+        "reason": null,
+        "missing": [],
+        "se": null,
+        "ci": null,
+        "level": null,
+        "groups": null,
+        "se_type": null,
+        "cluster": null
+      },
+      {
+        "cell": "C",
+        "run": "A3",
+        "run_sha256": "fb7d7afe179d66cb23a565486c0bf56ad8193942b5decb42a73f922fafe0da55",
+        "status": "ok",
+        "estimate": 0.215,
+        "n": 4,
+        "reason": null,
+        "missing": [],
+        "se": null,
+        "ci": null,
+        "level": null,
+        "groups": null,
+        "se_type": null,
+        "cluster": null
+      },
+      {
+        "cell": "D",
+        "status": "not_estimable",
+        "reason": "missing lag",
+        "estimate": null,
+        "n": null,
+        "run": null,
+        "run_sha256": null,
+        "missing": [
+          "lag"
+        ],
+        "se": null,
+        "ci": null,
+        "level": null,
+        "groups": null,
+        "se_type": null,
+        "cluster": null
+      }
+    ],
+    "steps": [
+      {
+        "from": "A",
+        "to": "B",
+        "kind": "sample",
+        "delta": 0.0,
+        "interval": {
+          "status": "not_estimated"
+        },
+        "exits": []
+      },
+      {
+        "from": "B",
+        "to": "C",
+        "kind": "spec",
+        "delta": 0.0,
+        "interval": {
+          "status": "not_estimated"
+        },
+        "exits": []
+      }
+    ],
+    "total": {
+      "delta": 0
+    },
+    "order": "A→B→C",
+    "alternative": null
+  }
+}

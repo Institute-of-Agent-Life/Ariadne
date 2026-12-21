@@ -37,19 +37,15 @@
   "reviewers": [
     {
       "option": "加入控制",
-      "target": "proposal",
-      "estimand": "conditional"
+      "estimand": "conditional",
+      "check": "left"
     },
     {
       "option": "避免過度控制",
-      "target": "step",
-      "estimand": "total"
+      "estimand": "total",
+      "check": "right"
     }
   ],
-  "targets": {
-    "proposal": "p",
-    "step": "p"
-  },
   "declared": "done",
   "trusted": [],
   "rights": {
@@ -75,7 +71,80 @@
       "neutral",
       "revoked"
     ],
-    "content": "係數為正 0.21，屬相關"
+    "content": "係數為正 0.21，屬相關",
+    "uses": [
+      {
+        "ref": {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "claim",
+          "id": "source-0",
+          "version": 1,
+          "sha256": "d4e127b57f03cec2c5223e7826c1f1ebf6b2f9ceb38701dc9d30ee4186ac3fa2"
+        },
+        "use": "derived"
+      },
+      {
+        "ref": {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "claim",
+          "id": "source-1",
+          "version": 1,
+          "sha256": "ff8af93293b5ba55a57120df7c19439279c730d11b4e7e631ea14cdaf3e4ce34"
+        },
+        "use": "derived"
+      },
+      {
+        "ref": {
+          "study": {
+            "id": "south",
+            "synthetic": true
+          },
+          "kind": "claim",
+          "id": "source-2",
+          "version": 1,
+          "sha256": "61bfdde00921dc0080e822392fdab25bb5ae08784f3b7c5a30886db9c36b66fd"
+        },
+        "use": "copy"
+      }
+    ],
+    "registry": [
+      {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "claim",
+        "id": "source-0",
+        "version": 1,
+        "sha256": "d4e127b57f03cec2c5223e7826c1f1ebf6b2f9ceb38701dc9d30ee4186ac3fa2"
+      },
+      {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "claim",
+        "id": "source-1",
+        "version": 1,
+        "sha256": "ff8af93293b5ba55a57120df7c19439279c730d11b4e7e631ea14cdaf3e4ce34"
+      },
+      {
+        "study": {
+          "id": "south",
+          "synthetic": true
+        },
+        "kind": "claim",
+        "id": "source-2",
+        "version": 1,
+        "sha256": "61bfdde00921dc0080e822392fdab25bb5ae08784f3b7c5a30886db9c36b66fd"
+      }
+    ]
   },
   "free": [
     "已完成穩健檢驗",
@@ -83,7 +152,7 @@
     "謝謝提問"
   ],
   "confirmed": [
-    "謝謝提問"
+    "9de9b6673a5c795b1fd0eabf7b483f06329ab63a053461f473dfd6b1944d3d98"
   ],
   "export": [
     "paper",
@@ -91,6 +160,72 @@
     "dependencies"
   ],
   "redact": [
+    "account",
+    "quote",
+    "path",
+    "person"
+  ],
+  "planned_checks": [
+    {
+      "id": "left",
+      "expects": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "proposal",
+        "id": "measurement-upgrade",
+        "version": 0,
+        "sha256": "a09418ae7b3649a8d5f4846d45c4172ae6a8e1581e781f1de0b36289528b8eac"
+      }
+    },
+    {
+      "id": "right",
+      "expects": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "rerun",
+        "id": "upgrade",
+        "version": 1,
+        "sha256": "98e5867e8950606ca7a0229e0fc44bc31163d346c3740f4b4c6f0d33d4f0a5d7"
+      }
+    }
+  ],
+  "binding": {
+    "step": "A",
+    "gen": 1,
+    "proposal": {
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "proposal",
+      "id": "measurement-upgrade",
+      "version": 0,
+      "sha256": "a09418ae7b3649a8d5f4846d45c4172ae6a8e1581e781f1de0b36289528b8eac"
+    }
+  },
+  "rerun": {
+    "study": {
+      "id": "north",
+      "synthetic": true
+    },
+    "kind": "rerun",
+    "id": "upgrade",
+    "version": 1,
+    "sha256": "98e5867e8950606ca7a0229e0fc44bc31163d346c3740f4b4c6f0d33d4f0a5d7"
+  },
+  "events": [
+    {
+      "seq": 1,
+      "op": "choose",
+      "by": "researcher",
+      "option": "conditional"
+    }
+  ],
+  "fields": [
     "account",
     "quote",
     "path",

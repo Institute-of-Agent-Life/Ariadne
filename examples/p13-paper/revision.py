@@ -160,33 +160,53 @@ def render(text,edits,cuts,order,merge):
 def decide(text,keys,events):
     active={}
     history=[]
-    for item,action,bounds,value,settles in events:
-        span(text,bounds)
-        need(set(settles)<=set(keys),"settles key")
-        for prior in list(active):
-            name,x,y=prior
-            if name!=item:
-                continue
-            if bounds[0]<=x<=y<=bounds[1]:
-                del active[prior]
-            elif intersects(bounds,(x,y)):
-                raise ValueError("range_conflict")
-        if action!="withdraw":
-            active[(item,*bounds)]=(action,value,settles)
+    from records import sequence,sha
+    for e in sequence(events,"paper.json.decisions"):
+        need(e["op"]=="decide" and e["prev"]==e["seq"]-1,"paper.json.decisions prev/op")
+        need(e["old_sha256"]==sha(text.encode()),"paper.json.decisions old text")
+        item=e["item"]
+        withdrawn=False
+        for part in e["spans"]:
+            action,bounds,value,settles=(part[k] for k in ("action","span","text","settles"))
+            need(type(value) is str and bool(value)==(action in ("accept","edit")),
+                 "paper.json.decisions."+str(e["seq"]-1)+".spans.text action")
+            need(action!="withdraw" or not settles,"paper.json.decisions withdraw cannot add settles")
+            withdrawn|=action=="withdraw"
+            span(text,bounds)
+            need(set(settles)<=set(keys),"settles key")
+            for prior in list(active):
+                name,x,y=prior
+                if name!=item:
+                    continue
+                if bounds[0]<=x<=y<=bounds[1]:
+                    del active[prior]
+                elif intersects(bounds,(x,y)):
+                    raise ValueError("range_conflict")
+            if action!="withdraw":
+                active[(item,*bounds)]=(action,value,settles)
         edits=[(x,y,v) for (_,x,y),(act,v,_) in active.items() if act in ("accept","edit")]
         closed={k for act,_,ks in active.values() if act!="discuss" for k in ks}
-        history.append(dict(text=render(text,edits,[],[0],False)[0],open=sorted(set(keys)-closed)))
+        history.append(dict(text=render(text,edits,[],[0],False)[0],open=sorted(set(keys)-closed),
+                            recheck=withdrawn and bool(edits)))
     return history
 
 
+class Document(list):
+    """Visible paragraphs plus note. Anchor is a code point offset in the body."""
+
+
 def read_docs(root):
-    md=(root/"paper.md").read_text().strip().split("\n\n")
-    need(md[-2].endswith("[^1]") and md[-1].startswith("[^1]: "),"paper.md footnote")
-    md[-2]=md[-2][:-4]
-    md[-1]=md[-1][6:]
+    from hashlib import sha256
+    raw=(root/"paper.md").read_bytes()
+    body,note=raw.decode().strip().rsplit("\n\n",1)
+    need(body.count("[^1]")==1 and note.startswith("[^1]: "),"paper.md footnote")
+    md=Document(body.replace("[^1]","").split("\n\n")+[note[6:]])
+    md.anchor=body.index("[^1]")
+    md.digest=sha256(raw).hexdigest()
     tex=(root/"paper.tex").read_text().strip()
-    body,note=tex.rsplit("\\footnote{",1)
-    need(note.endswith("}") and md==body.split("\n\n")+[note[:-1]],"paper.tex paragraphs")
+    marks=list(re.finditer(r"\\footnote\{([^{}]+)\}",tex))
+    need(len(marks)==1 and marks[0].start()==md.anchor and marks[0][1]==md[-1],"paper.tex footnote")
+    need(tex[:md.anchor]+tex[marks[0].end():]=="\n\n".join(md[:-1]),"paper.tex paragraphs")
     with ZipFile(root/"paper.docx") as z:
         need(len(set(z.namelist()))==len(z.infolist())<=12 and
              sum(i.file_size for i in z.infolist())<1000000,"paper.docx limits")
@@ -194,8 +214,17 @@ def read_docs(root):
     ns="{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
     paras=list(doc.iter(ns+"p"))+list(foot.iter(ns+"p"))
     parsed=["".join(x.text or "" for x in p.iter(ns+"t")) for p in paras]
-    need(parsed==md and doc.find(".//"+ns+"footnoteReference").get(ns+"id")==
-         foot.find(ns+"footnote").get(ns+"id"),"paper.docx paragraphs/footnote")
+    offset=0
+    anchors=[]
+    for paragraph in doc.iter(ns+"p"):
+        for node in paragraph.iter():
+            if node.tag==ns+"t":
+                offset+=len(node.text or "")
+            if node.tag==ns+"footnoteReference":
+                anchors.append((offset,node.get(ns+"id")))
+        offset+=2
+    need(parsed==md and foot.find(ns+"footnote") is not None and
+         anchors==[(md.anchor,foot.find(ns+"footnote").get(ns+"id"))],"paper.docx paragraphs/footnote")
     def sentences(p):
         return re.findall(r".+?(?:[。！？!?]|(?<!\d)\.|\.(?!\d)|$)[”’）]*",p)
     first=list(paras[0].iter(ns+"t"))
@@ -204,6 +233,7 @@ def read_docs(root):
     return md
 
 def bookmark(sentence,modes,current):
+    need(sentence in current,'graph.json.reading sentence missing')
     saved=None
     prior=None
     for mode in modes:

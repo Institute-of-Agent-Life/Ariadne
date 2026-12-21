@@ -33,7 +33,7 @@
             "version": 1,
             "sha256": "de0989319b9afb4d060921de0afb11a0f6203c63d5cf7e86b56195054424ca1f"
           },
-          "run": "synthetic-labels",
+          "run": "labels-881d78a449ec7977",
           "output_sha256": "881d78a449ec7977ac343ebceb5b8fd7687f245e9e5b59a3d9ab85670e7aff7f"
         }
       ],

@@ -1,10 +1,15 @@
 """Dependency and preview calculations on synthetic observations."""
+import ast
 from collections import defaultdict
 from io import StringIO
 import re
 import tokenize
+from records import canonical,sha,need,sequence,decimal
+from records import checked
+from revision import bookmark
 
 
+@checked("graph.json")
 def propagate(edges,origin,parts):
     by_source=defaultdict(list)
     for e in edges:
@@ -24,6 +29,7 @@ def propagate(edges,origin,parts):
                 continue
             row=results.setdefault(dest,dict(paths=[],state="maybe_stale",unknown=False))
             row["paths"].append(path+[dest])
+            row["parts"]="all" if selected=="all" or row.get("parts")=="all" else sorted(set(row.get("parts",[]))|set(selected))
             if not uncertain:
                 row["state"]="needs_review"
                 row["unknown"] |= unknown
@@ -34,12 +40,13 @@ def propagate(edges,origin,parts):
 
 def reconcile(preview,actual,term,formal,n,inputs_match):
     if (not inputs_match or set(preview)!={"membership","unit","sample"} or
-        not all(preview.values()) or preview!=actual or term!=formal or
+        not all(preview.values()) or canonical(preview)!=canonical(actual) or term!=formal or
         type(n) is not int or n!=len(preview["sample"])):
         return "preview_mismatch"
     return "verified"
 
 
+@checked("graph.json")
 def generations(dependencies,changes):
     """Propagate changed output paths, or invalidate all descendants on reselection."""
     generations={node:1 for node in dependencies}
@@ -58,35 +65,60 @@ def generations(dependencies,changes):
     return history
 
 
+@checked("changes.json")
 def classify(lang,before,after):
     if lang not in ("py","R","do"):
         return "undecided"
     def tokens(src):
         if lang=="py":
+            # 3.9 can tokenize a malformed hex literal as separate NUMBER and NAME.
+            ast.parse(src)
             stream=tokenize.generate_tokens(StringIO(src).readline)
             skip=(tokenize.COMMENT,tokenize.NL,tokenize.ENDMARKER)
             return [(k,s if k!=tokenize.NEWLINE else "\n") for k,s,*_ in stream if k not in skip]
         pat = (r"""r"[(].*?[)]"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#[^\n]*"""
                if lang=="R" else r"""⟪.*?⟫|"[^"]*"|///[^\n]*|//[^\n]*|/\*.*?\*/""")
-        return [t for t in re.findall(pat+r"|\w+|\n|[^\s]",src)
-                if not (t.startswith("#") if lang=="R" else t.startswith(("//","/*")))]
+        out=[]
+        for t in re.findall(pat+r"|\w+|\n|[^\s]",src):
+            if (t.startswith("#") if lang=="R" else t.startswith(("//","/*"))):
+                continue
+            kind=tokenize.STRING if t.startswith(('"',"'",'r"','⟪')) else tokenize.NAME if t.isidentifier() else tokenize.OP
+            out.append((kind,t))
+        return out
     def directives(src):
         return (src.startswith("\ufeff"),set(re.findall(r"\r\n|\r|\n",src)),
                 [s for i,s in enumerate(src.splitlines()) if re.match(
                     r"\s*(?:#!|#\||#\s*%%|#\s*options|version\b|#delimit)",s)
-                 or i<2 and re.search(r"#.*coding[:=]",s)])
-    if directives(before)!=directives(after) or any(
-            re.search(r"\b(?:eval|exec)\s*\(|parse\s*\(\s*text\s*=|\bdo\s+[$\x60]",s) for s in (before,after)):
+                 or lang=="py" and i<2 and re.match(r"\s*#.*?coding[:=]",s)])
+    if directives(before)!=directives(after):
         return "undecided"
     try:
         a,b=tokens(before),tokens(after)
-    except (tokenize.TokenError,IndentationError):
+    except (tokenize.TokenError,SyntaxError,ValueError):
         return "undecided"
+    def code(stream):
+        return [v if k!=tokenize.STRING else "<string>" for k,v in stream]
+    for stream in (a,b):
+        lex=code(stream)
+        for i,v in enumerate(lex):
+            if (v in ("eval","exec") and lex[i+1:i+2]==["("] or
+                v=="parse" and lex[i+1:i+4]==["(","text","="] or
+                v=="do" and lex[i+1:i+2] in (["$"],["`"])):
+                return "undecided"
     if a==b:
         return "cosmetic"
-    return "sample" if re.search(r"\b(?:keep|sample|subset)\b",after) else "value"
+    def filters(stream):
+        lex=code(stream)
+        conditions=[]
+        for i,v in enumerate(lex):
+            if v in ("keep","sample","subset") and (lang=="do" or lex[i+1:i+2] in (["="],["("],["<"])):
+                end=next((j for j in range(i,len(lex)) if lex[j] in (";","\n")),len(lex))
+                conditions.append(stream[i:end])
+        return conditions
+    return "sample" if filters(a)!=filters(b) else "value"
 
 
+@checked("changes.json")
 def figure(old,new):
     if not old.get("spec") or not new.get("spec"):
         return "undecided"
@@ -99,6 +131,7 @@ def figure(old,new):
     return "cosmetic"
 
 
+@checked("graph.json")
 def replacement(files,changes,declared):
     if not declared:
         return "needs_setup"
@@ -112,59 +145,294 @@ def replacement(files,changes,declared):
         if (path not in files or path in ("levers.json","model.json") or path.endswith(".lineage.json")
             or files[path]!=c["role"] or c["role"]!="input"):
             return "out_of_scope"
-    pair={"input.csv","measurement.json"}
-    if paths&pair and (not pair<=paths or len({c["version"] for c in changes if c["path"] in pair})!=1):
+    pair={k for k,v in files.items() if v=="input"}
+    if paths&pair and (not pair<=paths):
         return "pair_required"
     return "ready"
 
 
+@checked("graph.json")
 def trace(graph):
+    """Resolve the recorded endpoints before traversing either direction."""
+    nodes=graph["nodes"]
+    origin,focus=graph["origin"],graph["focus"]
+    def kind(k):
+        need(k in nodes,"graph.json.nodes missing "+str(k))
+        return nodes[k]["kind"]
+    need(kind(origin)=="ruleset" and kind(focus)=="hypothesis","graph.json focus/origin")
+    reverse=defaultdict(list)
     edges=[]
-    for source,consumers in graph["uses"].items():
-        for c,mapping in consumers.items():
+    for src,group in graph["uses"].items():
+        for dst,record in group.items():
+            path="graph.json.uses."+src+"."+dst
+            if kind(dst)=="hypothesis":
+                need(kind(src)=="run",path+" support run gap")
+            if kind(dst)=="measurement":
+                need(kind(src)=="coding",path+" coding gap")
+            need(isinstance(record,dict) and record.get("ref")==nodes[src] and
+                 record.get("record")==record.get("consumer")==nodes[dst],path+" ref endpoints")
+            mapping=record["map"]
             pairs="unknown" if mapping is None else [
-                dict(source_part=k,consumer_part=v) for k,v in mapping.items()]
-            edges.append(dict(source=source,consumer=c,map=pairs,certainty="certain"))
-    def destinations(src,parts):
-        return sorted(propagate(edges,src,parts))
-    impact=propagate(edges,"hypothesis",graph["changed"])
-    rule=destinations("ruleset","all") if any(
-        e["kind"]=="withdrawn" for e in graph["effects"]) else []
-    direct=destinations("hypothesis","all")
-    shared=set(destinations("run","all"))-set(direct)-{"hypothesis"}
+                dict(source_part=a,consumer_part=b) for a,b in mapping.items()]
+            edges.append(dict(source=src,consumer=dst,map=pairs,certainty="certain"))
+            reverse[dst].append(src)
+    for key in nodes:
+        required={"coding":"ruleset","measurement":"coding","run":"measurement"}
+        if kind(key) in required:
+            dependency=required[kind(key)]
+            need(reverse[key] and all(kind(x)==dependency for x in reverse[key]),
+                 "graph.json.uses."+key+" "+dependency+" gap")
+    support=[k for k in reverse[focus] if kind(k)=="run"]
+    impact=propagate(edges,focus,graph["changed"]) if support else {}
+    direct=set(propagate(edges,focus,"all")) if support else set()
+    shared=set()
+    for run in support:
+        shared.update(propagate(edges,run,"all"))
+    shared-=direct|{focus}
+    revoked=False
+    for e in graph["effects"]:
+        need(e["ref"]==nodes[origin],"graph.json.effects ref")
+        need(not revoked,"graph.json.effects after withdrawal")
+        revoked=e["kind"]=="withdrawn"
+    rule=propagate(edges,origin,"all") if revoked else {}
+    places=set(graph["locations"])
+    need(places<=nodes.keys(),"graph.json.locations missing node")
+    for key in places.intersection(rule):
+        for path in rule[key]["paths"]:
+            need([kind(k) for k in path[:4]]==["ruleset","coding","measurement","run"],
+                 "graph.json.uses."+key+" coding/measurement/run gap")
     certainty=resolve(graph["outputs"],graph["input"])
     return dict(review=sorted(impact),unknown=sorted(k for k,v in impact.items() if v["unknown"]),
-                unaffected=sorted(set(direct)-set(impact)),shared_basis=sorted(shared),
-                paths={k:v["paths"] for k,v in impact.items()},withdraw=rule,
-                places=sorted(set(rule)&set(graph["locations"])),
-                producer="maybe_stale" if certainty=="possible" else certainty)
+        unaffected=sorted(direct-set(impact)),shared_basis=sorted(shared),
+        paths={k:v["paths"] for k,v in impact.items()},withdraw=sorted(rule),
+        places=sorted(places.intersection(rule)),gap=(sorted(places-set(rule)) if revoked else [])+
+        ([] if support else ["support run"]),withdraw_paths={k:rule[k]["paths"] for k in places if k in rule},
+        sentences=sorted(set(graph["uses"][graph["element"]])&set(impact)),
+        parts={k:v["parts"] for k,v in impact.items()},
+        certainty={k:"certain" if v["state"]=="needs_review" else "possible" for k,v in impact.items()},
+        producer="maybe_stale" if certainty=="possible" else certainty)
 
 
+@checked("graph.json")
+def reading(g,affected):
+    states={k:"needs_review" for k in affected["places"]}
+    grants={x["study"]:x["allow"] for x in g["grants"]}
+    need(len(grants)==len(g["grants"]) and set(grants)==set(g["studies"]),"graph.json.grants studies")
+    saved=None
+    modes=[]
+    for e in sequence(g["reading"],"graph.json.reading"):
+        s=e["sentence"]
+        need(s in states,"graph.json.reading sentence missing "+s)
+        if e["op"]=="decide":
+            states[s]={"accept":"accepted","discuss":"conflict"}[e["action"]]
+            continue
+        need(g["nodes"][s]["study"]["id"]==e["document"],"graph.json.reading document")
+        need(states[s]==e["state"],"graph.json.reading state "+s)
+        current=(e["document"],s,e["state"])
+        if not modes:
+            saved=current
+        elif e["op"]=="dual":
+            need(saved==current,"graph.json.reading returned sentence/state")
+        modes.append(e["op"])
+    need(modes and modes[0]==modes[-1]=="dual" and "switch" in modes and "single" in modes,"graph.json.reading mode")
+    return dict(forks=sorted(k for k in grants if grants[k] and affected["withdraw"]),states=states,
+        unrelated="unchanged" if "other" not in affected["withdraw"] else "needs_review",
+        returned=bookmark(saved[1],modes,states)==saved[1],auto_apply=g["effects"][-1]["kind"]=="approved")
+
+
+@checked("graph.json")
+def verify_receipt(preview,r):
+    # The score is numeric. Retain the byte-level output digest separately for propagation.
+    def semantic(tables):
+        units=[]
+        for row in tables["unit"]:
+            if len(row)!=4:
+                return dict(tables,unit=None)
+            score=decimal(row[-1],"graph.json.plan.receipts.tables.unit.score")
+            units.append(row[:-1]+[score.as_integer_ratio()])
+        return dict(tables,unit=units)
+    expected,actual=semantic(preview["tables"]),semantic(r["tables"])
+    if expected["unit"] is None or actual["unit"] is None:
+        return "preview_mismatch"
+    return reconcile(expected,actual,preview["term"],r["term"],r["n"],
+                     canonical(preview["inputs"])==canonical(r["inputs"]))
+
+
+@checked("graph.json")
+def fold(plan):
+    """Replay one authorization stream; immutable runs, idempotent seq, causal invalidation."""
+    where="graph.json.plan."
+    deps,root=plan["deps"],plan["root"]
+    need(root in deps and not deps[root],where+"root")
+    replay(deps,{})
+    receipts={}
+    auth=set()
+    for i,r in enumerate(plan["receipts"]):
+        field=where+"receipts."+str(i)
+        k=r["run"]
+        need(k not in receipts,field+" contradictory run "+k)
+        need(r["authorization"] not in auth,field+" authorization already used")
+        auth.add(r["authorization"])
+        need(type(r["n"]) is int and r["n"]>0,field+".n integer")
+        receipts[k]=r
+    need(set(plan["trusted"])<=receipts.keys() and len(plan["trusted"])==len(set(plan["trusted"])),
+         where+"trusted receipt reference")
+    need(len({x["job"] for x in receipts.values()})==len(receipts),where+"receipts duplicate job")
+    bindings={(x["authorization"],x["job"],x["proposal"]) for x in plan["grants"]}
+    need(len(bindings)==len(plan["grants"])==len(receipts),where+"grants coverage")
+    for k,r in receipts.items():
+        need((r["authorization"],r["job"],r["proposal"]) in bindings,where+"grants receipt authorization/job")
+        body={a:v for a,v in r.items() if a not in ("run","run_sha256")}
+        need(sha(canonical(body))==r["run_sha256"],where+k+" run receipt digest")
+    selected=first=None
+    generation=dict.fromkeys(deps,1)
+    states=dict.fromkeys(deps,"waiting")
+    owner=plan["owner"]
+    need(owner in auth,where+"owner authorization")
+    grants={owner}
+    superseded=[]
+    observed=set()
+    for e in sequence(plan["events"],where+"events"):
+        op=e["op"]
+        if op=="failed":
+            need(e["authorization"]==owner and not selected,where+"failed authorization")
+            states=replay(deps,{root:"failed"})
+            continue
+        if op=="retry":
+            need(states[root]=="failed" and e["authorization"] in auth-grants,where+"retry authorization")
+            owner=e["authorization"]
+            grants.add(owner)
+            superseded.append(root+":"+str(generation[root]))
+            generation[root]+=1
+            states=replay(deps,{})
+            continue
+        run=e["run"]
+        need(run in receipts,where+"unknown run "+run)
+        r=receipts[run]
+        if op=="receipt":
+            observed.add(run)
+            if r["authorization"]!=owner or selected or run not in plan["trusted"]:
+                continue
+            need(states[root]=="waiting",where+"receipt retry required")
+            selected=first=run
+            states[root]="done"
+            continue
+        need(selected and op in ("replace","reselect"),where+"selection before receipt")
+        need(run in plan["trusted"],where+"untrusted run "+run)
+        need(op!="reselect" or run in observed,where+"events reselect missing receipt")
+        prev=receipts[selected]
+        need((r["proposal"],r["content_sha256"])==(prev["proposal"],prev["content_sha256"]),
+             where+"proposal binding")
+        if selected==run:
+            continue
+        old,new=prev["outputs"],r["outputs"]
+        paths="all" if op=="reselect" else [p for p in old.keys()|new.keys() if old.get(p)!=new.get(p)]
+        updated=generations(deps,[(root,paths)])[0]
+        for k in sorted(updated):
+            if updated[k]>1:
+                superseded.append(k+":"+str(generation[k]))
+                generation[k]+=1
+                states[k]="waiting"
+        selected=run
+    return dict(first=first,generations=generation,states=states,superseded=superseded,
+                needs_authorization=sorted(k for k,s in states.items() if s=="waiting" and generation[k]>1))
+
+
+@checked("graph.json")
 def race(events):
-    rights=True
-    committed=published=ready=blocked=False
-    seen=False
-    for e in events:
-        if e=="commit":
-            committed=True
-        elif e=="recover":
-            published=committed
-        elif e=="revoke":
-            rights=False
-        elif e=="snapshot":
-            seen=published
-        elif e=="rename":
-            ready=rights and published
-            blocked=not ready
-    return dict(internal=published,ready=ready,refused=blocked,visible=seen and rights)
+    """Each intent owns a separate commit. Only a published revocation changes rights."""
+    owner=None
+    committed=set()
+    published=set()
+    interrupted=set()
+    waited=recovered=visible=ready=refused=renamed=looked=False
+    initial=checked=None
+    reads=0
+    recoveries=0
+    for e in sequence(events,"graph.json.races"):
+        who,op=e["intent"],e["op"]
+        msg="graph.json.races."+str(e["seq"])+"."+who+"."+op+" "
+        if op=="lock":
+            need(not owner,msg+"missing unlock, lock already held")
+            if who=="export":
+                need(initial is not None,msg+"precheck required")
+                checked=None
+            owner=who
+        elif op=="wait":
+            need(owner=="export" and who=="rights",msg+"lock")
+            waited=True
+        elif op=="precheck":
+            need(who=="export" and not owner and initial is None,msg+"precheck")
+            initial="rights" not in published
+        elif op=="interrupt" and who=="paper":
+            need(not owner and who in committed and who not in published,msg+"committed")
+            interrupted.add(who)
+        elif op=="recover" and who=="paper":
+            need(not owner and who in committed,msg+"recover committed paper")
+            published.add(who)
+            recoveries+=1
+        else:
+            need(owner==who,msg+"lock required")
+            if op=="unlock":
+                if who=="export":
+                    need(ready or refused,msg+"READY or refusal")
+                if who=="lookup":
+                    need(looked,msg+"snapshot required")
+                owner=None
+            elif op=="snapshot":
+                need(who=="lookup",msg+"lookup")
+                looked=True
+                visible="paper" in published and "rights" not in published
+            elif op=="commit":
+                need(who in ("rights","paper") and who not in committed,msg+"commit")
+                committed.add(who)
+            elif op=="interrupt":
+                need(who in committed and who not in published,msg+"committed")
+                interrupted.add(who)
+                owner=None
+            elif op in ("publish","recover"):
+                need(who=="rights" and who in committed,msg+"commit required")
+                need((op=="recover")==("rights" in interrupted),msg+"recover required")
+                recovered=op=="recover"
+                published.add(who)
+            elif op=="recheck":
+                need(who=="export" and "paper" in published,msg+"paper recover required")
+                checked="rights" not in published
+            elif op=="rename":
+                need(who=="export" and checked is True and not renamed,msg+"recheck required")
+                renamed=True
+            elif op=="read":
+                need(who=="export" and renamed and not ready,msg+"read before READY")
+                reads+=1
+            elif op=="ready":
+                need(who=="export" and renamed and not ready and checked and reads,msg+"rename/read required")
+                ready=True
+            elif op=="refuse":
+                need(who=="export" and checked is False and not renamed,msg+"recheck deny required")
+                refused=True
+            else:
+                raise ValueError(msg+"unknown operation")
+    need(not owner,"graph.json.races unlock required")
+    need(committed==published and "paper" in published,"graph.json.races recover/publish required")
+    need((looked if initial is None else ready or refused),"graph.json.races incomplete delivery")
+    return dict(internal="paper" in published,ready=ready,refused=refused,visible=visible,initial=initial,
+        waited=waited,interrupted="paper" in interrupted,recovered_rights=recovered,recoveries=recoveries,
+        publications=int("paper" in published),readable_before_ready=False)
 
+
+
+@checked("graph.json")
 def resolve(producers,content):
-    matches=[k for k,v in producers.items() if v==content]
+    need(isinstance(producers,dict) and producers and all(type(v) is str and v for v in producers.values()),
+         "graph.json.outputs nonempty bytes")
+    need(type(content) is str and content,"graph.json.input nonempty bytes")
+    matches=[k for k,v in producers.items() if sha(v.encode())==sha(content.encode())]
     if not matches:
         return "gap"
     return "possible" if len(matches)>1 else "certain"
 
 
+@checked("graph.json")
 def replay(deps,events):
     pending=set(deps)
     states={}
@@ -185,6 +453,7 @@ def selection(owner,attempts):
         raise ValueError("one grant selected multiple runs")
     return eligible[0] if eligible else None
 
+@checked("graph.json")
 def assign(files,changes,selected):
     result={}
     for c in changes:
@@ -198,32 +467,18 @@ def assign(files,changes,selected):
         result[path]=produced[source["path"]]
     return result
 
+@checked("graph.json")
 def check_pair(changes,old,new):
     """One measurement, two files. Their hashes differ from the version hash."""
-    import json
-    from hashlib import sha256
-
-    def hashes(sidecar):
-        raw=(json.dumps(sidecar,ensure_ascii=False,indent=2)+"\n").encode()
-        return {"input.csv":sidecar["csv_sha256"],"measurement.json":sha256(raw).hexdigest()}
-
-    before,after=hashes(old),hashes(new)
-    if len(changes)!=len(before) or {c["path"] for c in changes}!=before.keys():
+    from records import loads
+    before,after=loads(old,"old sidecar"),loads(new,"new sidecar")
+    if len(changes)!=2 or {x["source"]["file"] for x in changes}!={"csv","sidecar"}:
         return "pair_required"
     for c in changes:
-        path=c["path"]
-        if c["role"]!="input" or c["old_sha256"]!=before[path] or c["sha256"]!=after[path]:
+        kind=c["source"]["file"]
+        a,b=(before["csv_sha256"],after["csv_sha256"]) if kind=="csv" else (sha(old),sha(new))
+        if c["role"]!="input" or c["old_sha256"]!=a or c["sha256"]!=b:
             return "out_of_scope"
-        kind="csv" if path.endswith(".csv") else "sidecar"
-        if c["source"]!={"measurement":new["measurement"],"file":kind}:
+        if c["source"]["measurement"]!=after["measurement"]:
             return "pair_required"
     return "ready"
-
-def sentences(graph):
-    affected=trace(graph)
-    mapped=set(graph["uses"]["element"])
-    return sorted(mapped.intersection(affected["review"]))
-
-
-def by_grant(trusted,owner):
-    return selection(owner,[(k,v,True) for k,v in trusted.items()])

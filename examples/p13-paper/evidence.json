@@ -1,64 +1,132 @@
 {
   "sources": {
-    "a": [
-      "supports",
-      true,
-      true,
-      "full"
-    ],
-    "b": [
-      "supports",
-      true,
-      true,
-      "full"
-    ],
-    "c": [
-      "partly_supports",
-      true,
-      true,
-      "young"
-    ],
-    "d": [
-      "contradicts",
-      true,
-      true,
-      "full"
-    ],
-    "e": [
-      "does_not_address",
-      false,
-      false,
-      "full"
-    ],
-    "f": [
-      "supports",
-      false,
-      true,
-      "full"
-    ],
-    "g": [
-      "supports",
-      true,
-      false,
-      "full"
-    ]
+    "a": {
+      "ref": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "claim",
+        "id": "a",
+        "version": 1,
+        "sha256": "2b5110f1b9cd0eefb7205dde2a756be9f9adff10a60fe96520c1a10dc0886800"
+      },
+      "relation": "supports",
+      "primary": true,
+      "reviewed": true,
+      "scope": "full",
+      "level": "individual",
+      "outcome_type": "other"
+    },
+    "b": {
+      "ref": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "claim",
+        "id": "b",
+        "version": 1,
+        "sha256": "6a5ee5f87bda49270cdf909b03e6f57901cc9839d681119e2d3a2b3a1ff60d1b"
+      },
+      "relation": "supports",
+      "primary": true,
+      "reviewed": true,
+      "scope": "full",
+      "level": "individual",
+      "outcome_type": "intention"
+    },
+    "c": {
+      "ref": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "claim",
+        "id": "c",
+        "version": 1,
+        "sha256": "7c724976417b79e6f1fa54eeaa4e4978accef87e1ffb0ee2caf84f8cd1c6db3f"
+      },
+      "relation": "partly_supports",
+      "primary": true,
+      "reviewed": true,
+      "scope": "young",
+      "level": "individual",
+      "outcome_type": "other"
+    },
+    "d": {
+      "ref": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "claim",
+        "id": "d",
+        "version": 1,
+        "sha256": "63e3f806104787ad266bc8229358936c23fac8f8fbd10a1b2e306f74df72891c"
+      },
+      "relation": "contradicts",
+      "primary": true,
+      "reviewed": true,
+      "scope": "full",
+      "level": "individual",
+      "outcome_type": "other"
+    },
+    "e": {
+      "ref": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "claim",
+        "id": "e",
+        "version": 1,
+        "sha256": "69aa8b11b110b79c826b50a04df09e6ebce4e40f121b1b997241a6b6ab848c98"
+      },
+      "relation": "does_not_address",
+      "primary": false,
+      "reviewed": false,
+      "scope": "full",
+      "level": "individual",
+      "outcome_type": "other"
+    },
+    "f": {
+      "ref": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "claim",
+        "id": "f",
+        "version": 1,
+        "sha256": "c5d05367d99e543c66bf18c5f272096e135b414dc28fd0f33deee5303f30c244"
+      },
+      "relation": "supports",
+      "primary": false,
+      "reviewed": true,
+      "scope": "full",
+      "level": "individual",
+      "outcome_type": "other"
+    },
+    "g": {
+      "ref": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "claim",
+        "id": "g",
+        "version": 1,
+        "sha256": "4c27c5e1af761bda24d9566a3a0f1d7839feb68b7d7f3bcde5b0c7eb317e850e"
+      },
+      "relation": "supports",
+      "primary": true,
+      "reviewed": false,
+      "scope": "full",
+      "level": "individual",
+      "outcome_type": "other"
+    }
   },
-  "groups": [
-    [
-      "a"
-    ],
-    [
-      "b"
-    ],
-    [
-      "b",
-      "c"
-    ],
-    [
-      "a",
-      "b"
-    ]
-  ],
   "sentence": "方向相關，中介成立，所有人，回覆速度。",
   "assertions": [
     {
@@ -66,6 +134,35 @@
       "span": [
         0,
         4
+      ],
+      "word_span": [
+        0,
+        4
+      ],
+      "wording": {
+        "outcome_type": "other",
+        "scope": "full",
+        "level": "individual"
+      },
+      "evidence": [
+        {
+          "ref": {
+            "study": {
+              "id": "north",
+              "synthetic": true
+            },
+            "kind": "claim",
+            "id": "a",
+            "version": 1,
+            "sha256": "2b5110f1b9cd0eefb7205dde2a756be9f9adff10a60fe96520c1a10dc0886800"
+          },
+          "relation": "supports",
+          "primary": true,
+          "reviewed": true,
+          "scope": "full",
+          "level": "individual",
+          "outcome_type": "other"
+        }
       ]
     },
     {
@@ -73,6 +170,35 @@
       "span": [
         5,
         9
+      ],
+      "word_span": [
+        5,
+        9
+      ],
+      "wording": {
+        "outcome_type": "other",
+        "scope": "full",
+        "level": "individual"
+      },
+      "evidence": [
+        {
+          "ref": {
+            "study": {
+              "id": "north",
+              "synthetic": true
+            },
+            "kind": "claim",
+            "id": "b",
+            "version": 1,
+            "sha256": "6a5ee5f87bda49270cdf909b03e6f57901cc9839d681119e2d3a2b3a1ff60d1b"
+          },
+          "relation": "supports",
+          "primary": true,
+          "reviewed": true,
+          "scope": "full",
+          "level": "individual",
+          "outcome_type": "intention"
+        }
       ]
     },
     {
@@ -80,6 +206,53 @@
       "span": [
         10,
         13
+      ],
+      "word_span": [
+        10,
+        13
+      ],
+      "wording": {
+        "outcome_type": "other",
+        "scope": "full",
+        "level": "individual"
+      },
+      "evidence": [
+        {
+          "ref": {
+            "study": {
+              "id": "north",
+              "synthetic": true
+            },
+            "kind": "claim",
+            "id": "b",
+            "version": 1,
+            "sha256": "6a5ee5f87bda49270cdf909b03e6f57901cc9839d681119e2d3a2b3a1ff60d1b"
+          },
+          "relation": "supports",
+          "primary": true,
+          "reviewed": true,
+          "scope": "full",
+          "level": "individual",
+          "outcome_type": "intention"
+        },
+        {
+          "ref": {
+            "study": {
+              "id": "north",
+              "synthetic": true
+            },
+            "kind": "claim",
+            "id": "c",
+            "version": 1,
+            "sha256": "7c724976417b79e6f1fa54eeaa4e4978accef87e1ffb0ee2caf84f8cd1c6db3f"
+          },
+          "relation": "partly_supports",
+          "primary": true,
+          "reviewed": true,
+          "scope": "young",
+          "level": "individual",
+          "outcome_type": "other"
+        }
       ]
     },
     {
@@ -87,6 +260,53 @@
       "span": [
         14,
         18
+      ],
+      "word_span": [
+        14,
+        18
+      ],
+      "wording": {
+        "outcome_type": "other",
+        "scope": "full",
+        "level": "individual"
+      },
+      "evidence": [
+        {
+          "ref": {
+            "study": {
+              "id": "north",
+              "synthetic": true
+            },
+            "kind": "claim",
+            "id": "a",
+            "version": 1,
+            "sha256": "2b5110f1b9cd0eefb7205dde2a756be9f9adff10a60fe96520c1a10dc0886800"
+          },
+          "relation": "supports",
+          "primary": true,
+          "reviewed": true,
+          "scope": "full",
+          "level": "individual",
+          "outcome_type": "other"
+        },
+        {
+          "ref": {
+            "study": {
+              "id": "north",
+              "synthetic": true
+            },
+            "kind": "claim",
+            "id": "b",
+            "version": 1,
+            "sha256": "6a5ee5f87bda49270cdf909b03e6f57901cc9839d681119e2d3a2b3a1ff60d1b"
+          },
+          "relation": "supports",
+          "primary": true,
+          "reviewed": true,
+          "scope": "full",
+          "level": "individual",
+          "outcome_type": "intention"
+        }
       ]
     }
   ],
@@ -127,30 +347,223 @@
     "b",
     "c"
   ],
-  "outcomes": [
-    "intention",
-    "behaviour"
-  ],
   "four": [
-    [
-      "a"
-    ],
-    [
-      "b"
-    ],
-    [],
-    []
+    {
+      "text": "快覆提升溫暖",
+      "span": [
+        1,
+        7
+      ],
+      "word_span": [
+        1,
+        7
+      ],
+      "wording": {
+        "outcome_type": "other",
+        "scope": "full",
+        "level": "individual"
+      },
+      "evidence": [
+        {
+          "ref": {
+            "study": {
+              "id": "north",
+              "synthetic": true
+            },
+            "kind": "claim",
+            "id": "a",
+            "version": 1,
+            "sha256": "2b5110f1b9cd0eefb7205dde2a756be9f9adff10a60fe96520c1a10dc0886800"
+          },
+          "relation": "supports",
+          "primary": true,
+          "reviewed": true,
+          "scope": "full",
+          "level": "individual",
+          "outcome_type": "other"
+        }
+      ]
+    },
+    {
+      "text": "溫暖促實際錄用率",
+      "span": [
+        8,
+        16
+      ],
+      "word_span": [
+        11,
+        16
+      ],
+      "wording": {
+        "outcome_type": "behaviour",
+        "scope": "full",
+        "level": "individual"
+      },
+      "evidence": [
+        {
+          "ref": {
+            "study": {
+              "id": "north",
+              "synthetic": true
+            },
+            "kind": "claim",
+            "id": "b",
+            "version": 1,
+            "sha256": "6a5ee5f87bda49270cdf909b03e6f57901cc9839d681119e2d3a2b3a1ff60d1b"
+          },
+          "relation": "supports",
+          "primary": true,
+          "reviewed": true,
+          "scope": "full",
+          "level": "individual",
+          "outcome_type": "intention"
+        }
+      ]
+    },
+    {
+      "text": "中介成立",
+      "span": [
+        17,
+        21
+      ],
+      "word_span": [
+        17,
+        21
+      ],
+      "wording": {
+        "outcome_type": "other",
+        "scope": "full",
+        "level": "individual"
+      },
+      "evidence": []
+    },
+    {
+      "text": "急迫時更強",
+      "span": [
+        22,
+        27
+      ],
+      "word_span": [
+        22,
+        27
+      ],
+      "wording": {
+        "outcome_type": "other",
+        "scope": "full",
+        "level": "individual"
+      },
+      "evidence": []
+    }
   ],
   "three": [
-    [
-      "a"
-    ],
-    [
-      "b"
-    ],
-    [
-      "d"
-    ]
+    {
+      "text": "快覆提升溫暖",
+      "span": [
+        1,
+        7
+      ],
+      "word_span": [
+        1,
+        7
+      ],
+      "wording": {
+        "outcome_type": "other",
+        "scope": "full",
+        "level": "individual"
+      },
+      "evidence": [
+        {
+          "ref": {
+            "study": {
+              "id": "north",
+              "synthetic": true
+            },
+            "kind": "claim",
+            "id": "a",
+            "version": 1,
+            "sha256": "2b5110f1b9cd0eefb7205dde2a756be9f9adff10a60fe96520c1a10dc0886800"
+          },
+          "relation": "supports",
+          "primary": true,
+          "reviewed": true,
+          "scope": "full",
+          "level": "individual",
+          "outcome_type": "other"
+        }
+      ]
+    },
+    {
+      "text": "溫暖促實際錄用率",
+      "span": [
+        8,
+        16
+      ],
+      "word_span": [
+        11,
+        16
+      ],
+      "wording": {
+        "outcome_type": "behaviour",
+        "scope": "full",
+        "level": "individual"
+      },
+      "evidence": [
+        {
+          "ref": {
+            "study": {
+              "id": "north",
+              "synthetic": true
+            },
+            "kind": "claim",
+            "id": "b",
+            "version": 1,
+            "sha256": "6a5ee5f87bda49270cdf909b03e6f57901cc9839d681119e2d3a2b3a1ff60d1b"
+          },
+          "relation": "supports",
+          "primary": true,
+          "reviewed": true,
+          "scope": "full",
+          "level": "individual",
+          "outcome_type": "intention"
+        }
+      ]
+    },
+    {
+      "text": "中介成立",
+      "span": [
+        17,
+        21
+      ],
+      "word_span": [
+        17,
+        21
+      ],
+      "wording": {
+        "outcome_type": "other",
+        "scope": "full",
+        "level": "individual"
+      },
+      "evidence": [
+        {
+          "ref": {
+            "study": {
+              "id": "north",
+              "synthetic": true
+            },
+            "kind": "claim",
+            "id": "d",
+            "version": 1,
+            "sha256": "63e3f806104787ad266bc8229358936c23fac8f8fbd10a1b2e306f74df72891c"
+          },
+          "relation": "contradicts",
+          "primary": true,
+          "reviewed": true,
+          "scope": "full",
+          "level": "individual",
+          "outcome_type": "other"
+        }
+      ]
+    }
   ],
   "mixed": {
     "n": "old",
@@ -181,21 +594,310 @@
   ],
   "subgroup": "young",
   "mentions": [
-    "回覆越快意願越高",
-    "回覆與意願相關",
-    "回覆 20%",
-    "正文 20%",
-    "圖說 20%",
-    "演講 20%",
-    "表 20%"
-  ],
-  "bound": [
-    1,
-    2,
-    3,
-    4,
-    5,
-    6
+    {
+      "text": "回覆越快意願越高",
+      "span": [
+        0,
+        8
+      ],
+      "result": null,
+      "document": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "document",
+        "id": "paper/mentions",
+        "version": 1,
+        "sha256": "4d9c99c168b580278007c9ae51ed31e4698111b6224ed6c4081f13bf94c1efa9"
+      },
+      "sentence": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "sentence",
+        "id": "paper/mentions#0",
+        "version": 1,
+        "sha256": "3e95f16b10976fb9be12c03456fb78f71b61261410410d841216021902313400"
+      }
+    },
+    {
+      "text": "回覆與意願相關",
+      "span": [
+        0,
+        7
+      ],
+      "result": {
+        "ref": {
+          "kind": "comparison",
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "id": "9adac94305031da09450a32f2c47784545dd7694b69b899282d1475f595f5ea3",
+          "version": 0,
+          "sha256": "9adac94305031da09450a32f2c47784545dd7694b69b899282d1475f595f5ea3"
+        },
+        "locator": {
+          "comparison": {
+            "table": "cells",
+            "key": "A",
+            "field": "estimate"
+          }
+        }
+      },
+      "document": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "document",
+        "id": "paper/mentions",
+        "version": 1,
+        "sha256": "4d9c99c168b580278007c9ae51ed31e4698111b6224ed6c4081f13bf94c1efa9"
+      },
+      "sentence": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "sentence",
+        "id": "paper/mentions#1",
+        "version": 1,
+        "sha256": "fa81f4adb73e724df9ab1140cb7c2f82ff87594e2222c257c4dbf1b8701fb750"
+      }
+    },
+    {
+      "text": "回覆 20%",
+      "span": [
+        0,
+        6
+      ],
+      "result": {
+        "ref": {
+          "kind": "comparison",
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "id": "9adac94305031da09450a32f2c47784545dd7694b69b899282d1475f595f5ea3",
+          "version": 0,
+          "sha256": "9adac94305031da09450a32f2c47784545dd7694b69b899282d1475f595f5ea3"
+        },
+        "locator": {
+          "comparison": {
+            "table": "cells",
+            "key": "A",
+            "field": "estimate"
+          }
+        }
+      },
+      "document": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "document",
+        "id": "paper/mentions",
+        "version": 1,
+        "sha256": "4d9c99c168b580278007c9ae51ed31e4698111b6224ed6c4081f13bf94c1efa9"
+      },
+      "sentence": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "sentence",
+        "id": "paper/mentions#2",
+        "version": 1,
+        "sha256": "317385b99ef261d993ad6d18dfee072396e9b0d49ea74a7f266e24e9557ec5e4"
+      }
+    },
+    {
+      "text": "正文 20%",
+      "span": [
+        0,
+        6
+      ],
+      "result": {
+        "ref": {
+          "kind": "comparison",
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "id": "9adac94305031da09450a32f2c47784545dd7694b69b899282d1475f595f5ea3",
+          "version": 0,
+          "sha256": "9adac94305031da09450a32f2c47784545dd7694b69b899282d1475f595f5ea3"
+        },
+        "locator": {
+          "comparison": {
+            "table": "cells",
+            "key": "A",
+            "field": "estimate"
+          }
+        }
+      },
+      "document": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "document",
+        "id": "paper/mentions",
+        "version": 1,
+        "sha256": "4d9c99c168b580278007c9ae51ed31e4698111b6224ed6c4081f13bf94c1efa9"
+      },
+      "sentence": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "sentence",
+        "id": "paper/mentions#3",
+        "version": 1,
+        "sha256": "99b4c34fbe987d39d4ba1ce6903c4e516c0a1f1dd13f411783e36be8fea25539"
+      }
+    },
+    {
+      "text": "圖說 20%",
+      "span": [
+        0,
+        6
+      ],
+      "result": {
+        "ref": {
+          "kind": "comparison",
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "id": "9adac94305031da09450a32f2c47784545dd7694b69b899282d1475f595f5ea3",
+          "version": 0,
+          "sha256": "9adac94305031da09450a32f2c47784545dd7694b69b899282d1475f595f5ea3"
+        },
+        "locator": {
+          "comparison": {
+            "table": "cells",
+            "key": "A",
+            "field": "estimate"
+          }
+        }
+      },
+      "document": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "document",
+        "id": "paper/mentions",
+        "version": 1,
+        "sha256": "4d9c99c168b580278007c9ae51ed31e4698111b6224ed6c4081f13bf94c1efa9"
+      },
+      "sentence": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "sentence",
+        "id": "paper/mentions#4",
+        "version": 1,
+        "sha256": "cdd03170c9c9799d13faf0efd662aff287ab67c342c7078ba0b49bf8e549a46c"
+      }
+    },
+    {
+      "text": "演講 20%",
+      "span": [
+        0,
+        6
+      ],
+      "result": {
+        "ref": {
+          "kind": "comparison",
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "id": "9adac94305031da09450a32f2c47784545dd7694b69b899282d1475f595f5ea3",
+          "version": 0,
+          "sha256": "9adac94305031da09450a32f2c47784545dd7694b69b899282d1475f595f5ea3"
+        },
+        "locator": {
+          "comparison": {
+            "table": "cells",
+            "key": "A",
+            "field": "estimate"
+          }
+        }
+      },
+      "document": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "document",
+        "id": "paper/mentions",
+        "version": 1,
+        "sha256": "4d9c99c168b580278007c9ae51ed31e4698111b6224ed6c4081f13bf94c1efa9"
+      },
+      "sentence": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "sentence",
+        "id": "paper/mentions#5",
+        "version": 1,
+        "sha256": "a64458739a4438a2b34c555107f46755fff2f84f28d1354786fa40ef55955cf1"
+      }
+    },
+    {
+      "text": "表 20%",
+      "span": [
+        0,
+        5
+      ],
+      "result": {
+        "ref": {
+          "kind": "comparison",
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "id": "9adac94305031da09450a32f2c47784545dd7694b69b899282d1475f595f5ea3",
+          "version": 0,
+          "sha256": "9adac94305031da09450a32f2c47784545dd7694b69b899282d1475f595f5ea3"
+        },
+        "locator": {
+          "comparison": {
+            "table": "cells",
+            "key": "A",
+            "field": "estimate"
+          }
+        }
+      },
+      "document": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "document",
+        "id": "paper/mentions",
+        "version": 1,
+        "sha256": "4d9c99c168b580278007c9ae51ed31e4698111b6224ed6c4081f13bf94c1efa9"
+      },
+      "sentence": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "sentence",
+        "id": "paper/mentions#6",
+        "version": 1,
+        "sha256": "237270f924f1877d680b8313cbc04bb9a43f95deda0c5c9397dc9e16aef57c30"
+      }
+    }
   ],
   "direction": "越高",
   "variable": "回覆",
@@ -263,15 +965,69 @@
       "intention"
     ]
   ],
-  "moderated": [
-    "trust",
-    "speed"
-  ],
   "handwritten": "相關的理論仍須驗證",
   "introductions": [
     "intro",
     "sample",
     "model"
   ],
-  "candidate": "回覆促進意願"
+  "candidate": "回覆促進意願",
+  "document": [
+    "回覆越快意願越高",
+    "回覆與意願相關",
+    "回覆 20%",
+    "正文 20%",
+    "圖說 20%",
+    "演講 20%",
+    "表 20%"
+  ],
+  "result": {
+    "ref": {
+      "kind": "comparison",
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "id": "9adac94305031da09450a32f2c47784545dd7694b69b899282d1475f595f5ea3",
+      "version": 0,
+      "sha256": "9adac94305031da09450a32f2c47784545dd7694b69b899282d1475f595f5ea3"
+    },
+    "locator": {
+      "comparison": {
+        "table": "cells",
+        "key": "A",
+        "field": "estimate"
+      }
+    }
+  },
+  "claims": {
+    "a": [
+      "a",
+      "full"
+    ],
+    "b": [
+      "b",
+      "full"
+    ],
+    "c": [
+      "c",
+      "young"
+    ],
+    "d": [
+      "d",
+      "full"
+    ],
+    "e": [
+      "e",
+      "full"
+    ],
+    "f": [
+      "f",
+      "full"
+    ],
+    "g": [
+      "g",
+      "full"
+    ]
+  }
 }

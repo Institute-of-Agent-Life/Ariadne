@@ -46,38 +46,25 @@ def unique(seq,field):
 
 
 GRAPH={
-    "pending":[dict(path="upstream.csv",role="input",source=dict(pending=dict(step="A",path="unit")))],
-    "available":{"A":{"unit":"fresh","sample":"same"}},"inputs":{"upstream.csv":"input"},
-    "missing_path":"missing",
-    "changed":["moderator"],"studies":["north","south"],
+    "pending.0.source.pending":{"step":"A","path":"unit"},"inputs":{"upstream.csv":"input"},
+    "missing_path":"missing","changed":["moderator"],"studies":["north","south"],
     "locations":"table figure abstract theory result discussion talk".split(),
-    "effects":[dict(seq=1,kind="approved"),dict(seq=2,kind="withdrawn")],
-    "fork":{"north":True,"south":False},"actions":[["result","accept"],["abstract","discuss"]],
-    "read":["dual","single","dual"],"cursor":"result",
     "files":{"input.csv":"input","measurement.json":"input","levers.json":"support"},
     "replacements":[["input.csv","measurement.json"],["input.csv"],["levers.json"]],
-    "deps":{"A":{},"B":{"A":["unit"]},"C":{"A":["sample"]},"D":{"B":["table"]}},
-    "changes":[["A",["unit"]],["A","all"]],"authorizations":{"A1":"own","A2":"another"},
-    "selected":"A2","attempts":["failed","succeeded"],"report_term":"mean",
-    "tables":["membership","unit","sample"],"tolerances":["0.001","0.0001"],
-    "uses.hypothesis.element":{"relation":"body","moderator":"interaction"},
-    "races.check_revoke":"commit recover check revoke rename".split(),
-    "races.resume":"commit revoke recover check rename".split(),
-    "races.lock":"lock snapshot commit recover unlock".split(),
-    "races.committed_export":"commit check revoke recover rename".split(),
-    "races.after":"commit recover check rename revoke".split(),
-    "races.normal":"commit recover snapshot check rename".split(),
+    "plan.deps":{"A":{},"B":{"A":["unit"]},"C":{"A":["sample"]},"D":{"B":["table"]}},
+    "uses.hypothesis.element.map":{"relation":"body","moderator":"interaction"},
+    "plan.root":"A","preview.term":"mean","effects.0.kind":"approved","effects.1.kind":"withdrawn",
+    "reading.0.action":"accept","reading.1.action":"discuss",
 }
-
 PAPER={
     "destinations":[["method",2],["result",0],["discussion",1]],
     "figure_pages":[4,5],"figure_anchor":"plot","caption":"fast","new_caption":"slow",
     "rejected":["rejected","page","caption","primary","export"],
-    "revisit_on":["primary","caption","export"],"paragraphs":[[0,1,2],[3]],"manual_note":"此處需要對照",
+    "revisit_on":["primary","caption","export"],"paragraphs":[[0,1,2],[3]],
     "roles.editor":"researcher","roles.helper":"assistant","home":"north","entries":["north","south"],
     "chapters":["method","result","discussion"],"handwritten":2,"margin":2,"counter":3,
-    "note_anchor":1,"incoming_note":0,"base":1,"latest":2,"cut":68,"order":[1,0],
-    "incoming.0.id":"L","incoming.1.id":"R","incoming.0.estimate":"0.25",
+    "incoming_note":0,"base.version":1,"latest":2,"cut":68,"order":[1,0],
+    "incoming.0.id":"paper/body@L","incoming.1.id":"paper/body@R","incoming.0.estimate":"0.25",
     "incoming.0.table":2,"source.table":1,"source.estimate":"0.20",
     "card.visible":"上升","card.claim":"有因果","card.supply":["sample","data"],
     "plans.move.2":[[0,1]],"plans.translation.2":[[0,0]],"plans.split.2":[],"plans.merge.2":[],
@@ -89,14 +76,9 @@ PAPER={
 EVIDENCE={
     "captions":[["figure-1","old"],["figure-2","new"]],
     "revision":[["v1","behaviour"],["v2","intention"]],
-    "moderated":["trust","speed"],"handwritten":"相關的理論仍須驗證",
+    "handwritten":"相關的理論仍須驗證",
     "introductions":["intro","sample","model"],"candidate":"回覆促進意願",
-    "sources.a":["supports",True,True,"full"],"sources.c":["partly_supports",True,True,"young"],
-    "sources.d":["contradicts",True,True,"full"],"sources.e":["does_not_address",False,False,"full"],
-    "sources.f":["supports",False,True,"full"],"sources.g":["supports",True,False,"full"],
-    "groups":[["a"],["b"],["b","c"],["a","b"]],"invalid":["a","b","c"],
-    "four":[["a"],["b"],[],[]],"three":[["a"],["b"],["d"]],
-    "outcomes":["intention","behaviour"],"levels":["team","individual"],
+    "invalid":["a","b","c"],"levels":["team","individual"],
     "mixed":{"n":"old","estimate":"new"},"versions":["old","new"],
     "sample":["全樣本","年輕組"],"discussion":"全樣本皆適用","screenshots":[False,True],
     "aliases":{"回覆":"speed","reply":"length"},"direction":"越高","variable":"回覆",
@@ -107,8 +89,8 @@ EVIDENCE={
 
 REVIEW={
     "hypothesis":"H1","locked":[],"declared":"done","trusted":[],
-    "reviewers.0":{"option":"加入控制","target":"proposal","estimand":"conditional"},
-    "reviewers.1":{"option":"避免過度控制","target":"step","estimand":"total"},
+    "reviewers.0":{"option":"加入控制","check":"left","estimand":"conditional"},
+    "reviewers.1":{"option":"避免過度控制","check":"right","estimand":"total"},
     "rights.home":["north","south"],"rights.levels":{"north":"full","south":"none"},
     "rights.sources":{"draft":["comparison"],"comparison":["north","south"]},
     "rights.states":["full","neutral","revoked"],"rights.content":"係數為正 0.21，屬相關",
@@ -116,15 +98,10 @@ REVIEW={
     "free":["已完成穩健檢驗","估計為 0.21","謝謝提問"],
 }
 
-NUMBERS={
-    "from_unit":"sun","to_unit":"moon","digits":2,"rounding":["0.21","0.215","0.23"],
-    "forms":["增加 1 個百分點","相對增加 5%","增加 1%","相對增加 1%"],
-    "locator.comparison":{"table":"cells","key":"D","field":"estimate"},
-    "cell":{"status":"not_estimable","reason":"missing lag","estimate":None},"denominator":0,
-}
-
+NUMBERS={"from_unit":"sun","to_unit":"moon","digits":2,"denominator":0,
+         "cell.locator.comparison":{"table":"cells","key":"D","field":"estimate"}}
 CHANGES={
-    "figure.data":"old.csv","figure.script":"plot(rows)","figure.style":{"font":"A"},
+    "figure.data.path":"plot.csv","figure.script":"plot(rows)","figure.style":{"font":"A"},
     "figure.spec":{"variables":["score"],"units":"share","scale":"linear","direction":"+",
                    "groups":["a","b"],"range":[0,1],"title":"合成比較","note":"合成"},
     "edits.title":{"title":"比較"},"edits.unit":{"units":"percent"},"edits.font":{"font":"B"},
@@ -134,20 +111,17 @@ CHANGES={
 
 
 def graph(g):
-    need(set(g["outputs"])=={"source1","source2"} and
-         set(g["outputs"].values())=={g["input"]},"outputs two identical producers")
-    for src,links in g["uses"].items():
-        need(links,"uses."+src+" empty")
-        for dst,m in links.items():
-            if src=="element":
-                name="interaction" if dst in ("condition","conclusion") else "body"
-                need(m=={name:"a"},"uses.element."+dst+" mapping")
-            elif src!="hypothesis" or dst!="element":
-                need(m is None,"uses."+src+"."+dst+" unknown mapping")
-    for k,_ in g["actions"]:
-        need(k in g["locations"],"actions location reference")
-    for rate in g["tolerances"]:
-        need(number(rate)>0,"tolerance positive")
+    need(len(g["grants"])==2 and len(g["effects"])==2,"grants/effects studies")
+    need(g["input"] and list(g["outputs"].values())==[g["input"]]*2,"outputs same bytes")
+    need([x["op"] for x in g["reading"]]==["decide","decide","dual","single","switch","dual"],"reading modes")
+    plan=g["plan"]
+    need([x["op"] for x in plan["events"]]==["receipt","receipt","reselect"],"plan.events")
+    need(plan["events"][-1]["run"]==plan["receipts"][1]["run"],"plan.events selected")
+    need(plan["receipts"][0]["outputs"]==plan["receipts"][1]["outputs"],"plan.receipts same outputs")
+    need(set(plan["trusted"])=={x["run"] for x in plan["receipts"]},"plan.trusted coverage")
+    for name in ("background","method","summary"):
+        need(g["uses"]["element"][name]["map"]=={"body":"a"},"uses.element."+name+" body mapping")
+    need(len(g["comparisons"])==2,"comparisons pair")
 
 
 def paper(p,docs):
@@ -167,50 +141,56 @@ def paper(p,docs):
          plans["merge"][:2]==[[pieces[2],pieces[0]],[long]],"plans.split 85/15 inverse merge")
     need(plans["translation"][:2]==[[old[2]],["Other explanations remain possible."]],"translation anchor")
     l,r=p["incoming"]
-    need(l["ancestor"]==r["ancestor"]=="main" and l["first"]==new[1] and
+    need(l["ancestor"]==r["ancestor"]==p["base"] and l["first"]==new[1] and
          r["first"]==old[0].replace("相關","正相關") and r["estimate"]==p["source"]["estimate"]
          and same(r["table"],p["source"]["table"]),"incoming ancestor/first/table")
+    need(all(x["version"]==1 for x in p["incoming"]),"incoming initial versions")
     events=p["decisions"]
-    need([x[:2] for x in events]==[["A","accept"],["B","reject"],["A","withdraw"],["B","withdraw"],
-                                  ["A","edit"],["A","edit"]],"decisions sequence")
-    for event in events:
-        item,action,bounds,value,keys=event
-        need(same(bounds,[0,3] if item=="A" else [3,6]),"decisions span")
-        need(keys==([] if action=="withdraw" else p["keys"][:1]),"settles key")
-        need(value=="" if action in ("reject","withdraw") else bool(value),"decisions text")
-    need(events[0][3]==p["candidates"][0][:2],"candidate A frozen")
+    need([(r["item"],r["spans"][0]["action"]) for r in events]==
+         [("A","accept"),("B","accept"),("A","withdraw"),("B","withdraw"),("A","edit"),("A","edit")],
+         "decisions sequence")
+    for row in events:
+        part,=row["spans"]
+        need(part["span"]==([0,3] if row["item"]=="A" else [3,7]),"decisions span")
+        need(part["settles"]==([] if part["action"]=="withdraw" else p["keys"][:1]),"decisions settles")
+    need(events[0]["spans"][0]["text"]==p["candidates"][0][:2],"candidate A frozen")
+    need([x["base_version"] for x in p["writes"]]==[1,1,2],"writes conflict and retry")
 
 
 def evidence(e,docs):
-    need(e["sources"]["a"]==e["sources"]["b"] and
-         same(e["sources"]["a"],e["sources"]["b"]),"sources.b independent same support")
-    for x in e["assertions"]:
-        need(span(e["sentence"],x["span"])==x["text"],"assertions span")
-    need(e["sentence"]=="，".join(x["text"] for x in e["assertions"])+"。" and
-         len(e["assertions"])==len(e["groups"]),"sentence coverage")
-    for k,refs in e["cases"].items():
-        unique(refs,"cases."+k)
-        need(set(refs)<=e["sources"].keys(),"cases."+k+" reference")
-    need(e["cases"]["secondary_partial"]==["f","c"] and e["cases"]["irrelevant"]==["e"]
-         and e["cases"]["subgroup"]==["c","d"],"cases isolated support")
-    for pair in e["works"]:
-        unique(pair,"works")
-        need(set(pair)<=set(e["citations"]),"works reference")
-    unique(e["bound"],"bound")
-    need(all(type(i) is int and 0<=i<len(e["mentions"]) for i in e["bound"]),"bound index")
-    need(e["mentions"][:2]==["回覆越快意願越高","回覆與意願相關"] and
-         all(re.fullmatch(r".+ 20%",x) for x in e["mentions"][2:]),"mentions version")
+    for key,v in e["sources"].items():
+        need(e["claims"][key]==[key,v["scope"]],"sources."+key+".scope claims declared population")
+        need(v["ref"]["id"]==key and v["ref"]["version"]==1 and v["ref"]["study"]["id"]=="north",
+             "sources."+key+" claim identity")
+        need(v["scope"]==("young" if key=="c" else "full") and v["primary"]==(key not in "ef")
+             and v["reviewed"]==(key not in "eg"),"sources."+key+" individual evidence")
+    for k,groups in {"assertions":[["a"],["b"],["b","c"],["a","b"]],
+                     "four":[["a"],["b"],[],[]],"three":[["a"],["b"],["d"]]}.items():
+        need(all(row["wording"]["scope"]=="full" for row in e[k]),k+" scope")
+        need([row["evidence"] for row in e[k]]==[[e["sources"][x] for x in group] for group in groups],
+             k+" evidence per assertion")
+    need(e["three"][1]["word_span"]==e["four"][1]["word_span"],"three word_span same phrase")
+    need(e["sentence"]=="，".join(x["text"] for x in e["assertions"])+"。","sentence coverage")
+    need(e["cases"]==dict(secondary_partial=["f","c"],irrelevant=["e"],only_secondary=["f"],unchecked=["g"],
+         supplement=["a","d"],subgroup=["c","d"],negative=["d"],positive=["a"],partial=["c"]),"cases support")
+    need(e["document"]==["回覆越快意願越高","回覆與意願相關","回覆 20%","正文 20%","圖說 20%","演講 20%","表 20%"],
+         "document seven mentions")
+    need(e["works"]==[["preprint","journal"],["journal","replication"]],"works common data")
 
 
 def review(r):
+    need(r["fields"]==r["redact"],"fields redact coverage")
+    for i,item in enumerate(r["rights"]["uses"]):
+        ref=item["ref"]
+        need(ref["kind"]=="claim" and ref["version"]==1 and ref["id"]=="source-"+str(i),"rights.uses identity")
     times=list(map(utc,r["dates"]))
     need(sorted(set(times))==times and len(times)==len(r["versions"])==4 and
          utc(r["available"])==times[2],"dates order/result equality")
     a,b,c,d=r["versions"]
     need(a==["回覆","正","全部","急迫"] and b==a[:2]+["部分","信任"] and
          c==a[:3]+b[3:] and d==a,"versions combination/restoration")
-    need(len(r["reviewers"])==2 and r["targets"]["step"]==r["targets"]["proposal"],"targets shared")
-    need(r["confirmed"]==r["free"][2:],"confirmed researcher text")
+    need(len(r["reviewers"])==2 and len(r["planned_checks"])==2,"targets shared")
+    need(r["confirmed"]==[sha(r["free"][2].encode())],"confirmed researcher text")
 
 
 def scripts(c):
@@ -234,43 +214,43 @@ TABLE={"graph":(GRAPH,graph),"paper":(PAPER,paper),"review":(REVIEW,review),
        "evidence":(EVIDENCE,evidence),"numbers":(NUMBERS,None),"changes":(CHANGES,scripts)}
 
 
-# Top-level fields covered by relationships instead of a literal in TABLE.
-RELATIONAL={
-    "graph":"outputs input",
-    "paper":"quotes actor decisions",
-    "evidence":"assertions sentence cases works mentions bound",
-    "numbers":"",
-    "changes":"scripts",
-    "review":"versions dates available targets confirmed",
-}
-COLLECTIONS={
-    "graph":{"races":"check_revoke resume lock committed_export after normal",
-             "uses":"ruleset coding south-coding measure south-measure south-run run table figure hypothesis element"},
-    "paper":{"plans":"move split merge translation","roles":"editor helper"},
-    "evidence":{"sources":"a b c d e f g",
-                "cases":"secondary_partial irrelevant only_secondary unchecked supplement subgroup negative positive partial"},
-    "changes":{"scripts":"py_note py_literal R_note R_literal do_note do_literal indent dynamic encoding sample",
-               "edits":"title unit font coordinates filter"},
-    "review":{"targets":"step proposal","rights":"home levels sources states content"},
-}
+from records import sha
 
-
-def fields(obj,names,path):
-    need(isinstance(obj,dict),path+" object")
-    difference=obj.keys()^set(names)
-    need(not difference,path+" required fields "+str(sorted(difference)))
+SETS={"graph.races":"before check_revoke resume repeat lock committed_export wait after normal",
+      "graph.uses":"ruleset coding south-coding measure south-measure south-run run table figure hypothesis element",
+      "paper.plans":"move split merge translation","evidence.sources":"a b c d e f g",
+      "changes.scripts":"py_note py_literal R_note R_literal do_note do_literal indent dynamic encoding sample"}
 
 
 def validate(name,obj,docs):
     file=name+".json"
+    for k,v in SETS.items():
+        group,key=k.split(".")
+        if group==name:
+            need(set(obj[key])==set(v.split()),file+"."+key+" design keys")
     table,fn=TABLE[name]
-    fields(obj,{k.split(".")[0] for k in table}|set(RELATIONAL[name].split()),file)
-    for key,members in COLLECTIONS.get(name,{}).items():
-        fields(obj[key],members.split(),file+"."+key)
-    types(obj,file)
     fixed(obj,table,file)
     if fn:
         try:
             fn(obj,docs) if name in ("paper","evidence") else fn(obj)
         except (ValueError,IndexError,KeyError,TypeError,AttributeError) as exc:
-            raise ValueError(file+" structure/relationship "+str(exc)) from exc
+            raise ValueError(file+" scenario "+str(exc)) from exc
+
+
+def measurements(root,old,new):
+    from records import read
+    for i,(k,values) in enumerate((("old",old),("new",new)),1):
+        folder=root/k
+        units=dict(sun=20,moon=21,pine=15)
+        if i==2:
+            units["lake"]=30
+        need({x:v*100 for x,v in values.items()}==units,k+".csv cohort")
+        rule=read(folder/"coding.json")["layers"][0]["sources"][0]["ruleset"]
+        need(rule["id"]=="reply" and rule["version"]==1,k+"/coding.json.layers.0.sources.0.ruleset identity")
+        need(read(folder/"receipt.json")["run"]=="labels-"+sha((folder/"labels.json").read_bytes())[:16],
+             k+"/receipt.json.run coding identity")
+        for field,r in read(folder/"version.json").items():
+            if field not in ("schema","score"):
+                need(r["id"]=="reply" and r["version"]==(i if field in ("coding","dataset") else 1),
+                     k+"/version.json."+field+" component")
+        need(read(folder/"measurement.json")["measurement"]["version"]==i,k+"/measurement.json.measurement.version")

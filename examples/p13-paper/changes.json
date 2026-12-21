@@ -1,4 +1,13 @@
 {
+  "plot_inputs": {
+    "before": [
+      "a",
+      "b"
+    ],
+    "after": [
+      "b"
+    ]
+  },
   "scripts": {
     "py_note": [
       "py",
@@ -52,7 +61,10 @@
     ]
   },
   "figure": {
-    "data": "old.csv",
+    "data": {
+      "path": "plot.csv",
+      "sha256": "0253128aeebf4b6ec4c80ce790f618b420480e101a180036cf7a8e796cdaf298"
+    },
     "spec": {
       "variables": [
         "score"

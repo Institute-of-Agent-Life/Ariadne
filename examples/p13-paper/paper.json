@@ -88,15 +88,37 @@
   ],
   "incoming": [
     {
-      "id": "L",
-      "ancestor": "main",
+      "id": "paper/body@L",
+      "line": "incoming",
+      "version": 1,
+      "ancestor": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "document",
+        "id": "paper/body",
+        "version": 1,
+        "sha256": "fa44f777aff5030f4dfe9f331c24275032db2e532d57ebe1740dd97c8831546c"
+      },
       "first": "合成研究的回覆速度和意願不相關。",
       "table": 2,
       "estimate": "0.25"
     },
     {
-      "id": "R",
-      "ancestor": "main",
+      "id": "paper/body@R",
+      "line": "incoming",
+      "version": 1,
+      "ancestor": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "document",
+        "id": "paper/body",
+        "version": 1,
+        "sha256": "fa44f777aff5030f4dfe9f331c24275032db2e532d57ebe1740dd97c8831546c"
+      },
       "first": "合成研究的回覆速度和意願正相關。",
       "table": 1,
       "estimate": "0.20"
@@ -108,7 +130,6 @@
     "estimate": "0.20"
   },
   "handwritten": 2,
-  "note_anchor": 1,
   "incoming_note": 0,
   "chapters": [
     "method",
@@ -117,7 +138,16 @@
   ],
   "counter": 3,
   "margin": 2,
-  "base": 1,
+  "base": {
+    "study": {
+      "id": "north",
+      "synthetic": true
+    },
+    "kind": "document",
+    "id": "paper/body",
+    "version": 1,
+    "sha256": "fa44f777aff5030f4dfe9f331c24275032db2e532d57ebe1740dd97c8831546c"
+  },
   "latest": 2,
   "keys": [
     "withdraw1/s/a/v1",
@@ -126,78 +156,238 @@
   ],
   "text": "結果段仍待核對",
   "decisions": [
-    [
-      "A",
-      "accept",
-      [
-        0,
-        3
-      ],
-      "修訂",
-      [
-        "withdraw1/s/a/v1"
+    {
+      "seq": 1,
+      "op": "decide",
+      "item": "A",
+      "item_version": 1,
+      "prev": 0,
+      "base": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "document",
+        "id": "paper/body",
+        "version": 1,
+        "sha256": "fa44f777aff5030f4dfe9f331c24275032db2e532d57ebe1740dd97c8831546c"
+      },
+      "old_sha256": "ee8a18bbfa6aab9c89654157e45b660bc47c8f9d5db5e1aafeb7e92982d62532",
+      "candidate_sha256": "c06b3dbe83ed79470c32dfe3668a5fb8e59eac17abb0955999ad7c976b5bc37e",
+      "spans": [
+        {
+          "span": [
+            0,
+            3
+          ],
+          "action": "accept",
+          "text": "修訂",
+          "settles": [
+            "withdraw1/s/a/v1"
+          ]
+        }
       ]
-    ],
-    [
-      "B",
-      "reject",
-      [
-        3,
-        6
-      ],
-      "",
-      [
-        "withdraw1/s/a/v1"
+    },
+    {
+      "seq": 2,
+      "op": "decide",
+      "item": "B",
+      "item_version": 1,
+      "prev": 1,
+      "base": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "document",
+        "id": "paper/body",
+        "version": 1,
+        "sha256": "fa44f777aff5030f4dfe9f331c24275032db2e532d57ebe1740dd97c8831546c"
+      },
+      "old_sha256": "ee8a18bbfa6aab9c89654157e45b660bc47c8f9d5db5e1aafeb7e92982d62532",
+      "candidate_sha256": "c06b3dbe83ed79470c32dfe3668a5fb8e59eac17abb0955999ad7c976b5bc37e",
+      "spans": [
+        {
+          "span": [
+            3,
+            7
+          ],
+          "action": "accept",
+          "text": "已核對",
+          "settles": [
+            "withdraw1/s/a/v1"
+          ]
+        }
       ]
-    ],
-    [
-      "A",
-      "withdraw",
-      [
-        0,
-        3
-      ],
-      "",
-      []
-    ],
-    [
-      "B",
-      "withdraw",
-      [
-        3,
-        6
-      ],
-      "",
-      []
-    ],
-    [
-      "A",
-      "edit",
-      [
-        0,
-        3
-      ],
-      "手改",
-      [
-        "withdraw1/s/a/v1"
+    },
+    {
+      "seq": 3,
+      "op": "decide",
+      "item": "A",
+      "item_version": 1,
+      "prev": 2,
+      "base": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "document",
+        "id": "paper/body",
+        "version": 1,
+        "sha256": "fa44f777aff5030f4dfe9f331c24275032db2e532d57ebe1740dd97c8831546c"
+      },
+      "old_sha256": "ee8a18bbfa6aab9c89654157e45b660bc47c8f9d5db5e1aafeb7e92982d62532",
+      "candidate_sha256": "c06b3dbe83ed79470c32dfe3668a5fb8e59eac17abb0955999ad7c976b5bc37e",
+      "spans": [
+        {
+          "span": [
+            0,
+            3
+          ],
+          "action": "withdraw",
+          "text": "",
+          "settles": []
+        }
       ]
-    ],
-    [
-      "A",
-      "edit",
-      [
-        0,
-        3
-      ],
-      "再改",
-      [
-        "withdraw1/s/a/v1"
+    },
+    {
+      "seq": 4,
+      "op": "decide",
+      "item": "B",
+      "item_version": 1,
+      "prev": 3,
+      "base": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "document",
+        "id": "paper/body",
+        "version": 1,
+        "sha256": "fa44f777aff5030f4dfe9f331c24275032db2e532d57ebe1740dd97c8831546c"
+      },
+      "old_sha256": "ee8a18bbfa6aab9c89654157e45b660bc47c8f9d5db5e1aafeb7e92982d62532",
+      "candidate_sha256": "c06b3dbe83ed79470c32dfe3668a5fb8e59eac17abb0955999ad7c976b5bc37e",
+      "spans": [
+        {
+          "span": [
+            3,
+            7
+          ],
+          "action": "withdraw",
+          "text": "",
+          "settles": []
+        }
       ]
-    ]
+    },
+    {
+      "seq": 5,
+      "op": "decide",
+      "item": "A",
+      "item_version": 1,
+      "prev": 4,
+      "base": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "document",
+        "id": "paper/body",
+        "version": 1,
+        "sha256": "fa44f777aff5030f4dfe9f331c24275032db2e532d57ebe1740dd97c8831546c"
+      },
+      "old_sha256": "ee8a18bbfa6aab9c89654157e45b660bc47c8f9d5db5e1aafeb7e92982d62532",
+      "candidate_sha256": "c06b3dbe83ed79470c32dfe3668a5fb8e59eac17abb0955999ad7c976b5bc37e",
+      "spans": [
+        {
+          "span": [
+            0,
+            3
+          ],
+          "action": "edit",
+          "text": "手改",
+          "settles": [
+            "withdraw1/s/a/v1"
+          ]
+        }
+      ]
+    },
+    {
+      "seq": 6,
+      "op": "decide",
+      "item": "A",
+      "item_version": 1,
+      "prev": 5,
+      "base": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "document",
+        "id": "paper/body",
+        "version": 1,
+        "sha256": "fa44f777aff5030f4dfe9f331c24275032db2e532d57ebe1740dd97c8831546c"
+      },
+      "old_sha256": "ee8a18bbfa6aab9c89654157e45b660bc47c8f9d5db5e1aafeb7e92982d62532",
+      "candidate_sha256": "c06b3dbe83ed79470c32dfe3668a5fb8e59eac17abb0955999ad7c976b5bc37e",
+      "spans": [
+        {
+          "span": [
+            0,
+            3
+          ],
+          "action": "edit",
+          "text": "再改",
+          "settles": [
+            "withdraw1/s/a/v1"
+          ]
+        }
+      ]
+    }
   ],
   "candidates": [
     "修訂段仍待核對",
     "改寫段仍待核對"
+  ],
+  "branches": [
+    "open",
+    "abandoned"
+  ],
+  "fragments": [
+    {
+      "span": [
+        0,
+        68
+      ],
+      "chapter": "method"
+    },
+    {
+      "span": [
+        68,
+        80
+      ],
+      "chapter": "discussion"
+    }
+  ],
+  "writes": [
+    {
+      "seq": 1,
+      "op": "write",
+      "entry": "north",
+      "base_version": 1
+    },
+    {
+      "seq": 2,
+      "op": "write",
+      "entry": "south",
+      "base_version": 1
+    },
+    {
+      "seq": 3,
+      "op": "write",
+      "entry": "south",
+      "base_version": 2
+    }
   ],
   "edits": [
     [
@@ -276,6 +466,5 @@
     [
       3
     ]
-  ],
-  "manual_note": "此處需要對照"
+  ]
 }

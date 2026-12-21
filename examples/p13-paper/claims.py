@@ -4,6 +4,8 @@ from decimal import Decimal, ROUND_HALF_UP
 from hashlib import sha256
 import json
 import re
+from records import reference,resolve,locator,sha,canonical,sequence
+from records import checked
 from revision import norm, span, need
 
 
@@ -42,6 +44,7 @@ def vote(relation,primary,checked,scope):
     return {"supports":"P","partly_supports":"Q"}[relation]
 
 
+@checked("evidence.json")
 def components(ids,edges):
     groups=[{x} for x in ids]
     for a,b in edges:
@@ -56,6 +59,7 @@ def components(ids,edges):
     return len(groups)
 
 
+@checked("evidence.json")
 def shortest(graph,start,end):
     todo=[[start]]
     while todo:
@@ -66,74 +70,149 @@ def shortest(graph,start,end):
     return []
 
 
+def locations(rows,document,where,expected=None):
+    need(rows and len(rows)==len(document),where+"."+str(min(len(rows),len(document)))+" occurrence count")
+    seen=set()
+    for i,(row,text) in enumerate(zip(rows,document)):
+        path=where+"."+str(i)
+        doc=row["document"]
+        ref=row["sentence"]
+        reference(doc,path+".document","document")
+        key=reference(ref,path+".sentence","sentence")
+        need(key not in seen and key==doc["id"]+"#"+str(i) and doc["version"]==ref["version"]
+             and ref["study"]==doc["study"],path+" sentence binding")
+        seen.add(key)
+        need(doc["sha256"]==sha(canonical(document)) and ref["sha256"]==sha(text.encode()) and
+             span(text,row["span"])==row["text"],path+" text/span")
+        if row["result"] is not None:
+            locator(row["result"],path+".result")
+            need(expected is None or row["result"]==expected,path+" result version")
+
+
+@checked("evidence.json")
 def claims(e,p,line):
-    def rating(refs,over=False):
-        return state([vote(*e["sources"][k]) for k in refs],False,over)
+    book=e["sources"]
+    registry={k:v["ref"] for k,v in book.items()}
+    need(e["claims"].keys()==registry.keys(),"evidence.json.claims source set")
+    for k,ref in registry.items():
+        need(e["claims"][k][0]==k and sha(canonical(e["claims"][k]))==ref["sha256"],
+             "evidence.json.sources."+k+".ref claims content")
+        need(reference(ref,"evidence.json.sources."+k+".ref","claim")==k,"evidence.json.sources."+k+" identity")
+    def rating(rows,wording=None):
+        votes=[]
+        over=False
+        flags=set()
+        for x in rows:
+            resolve(x["ref"],registry,"evidence.json.evidence.ref","claim")
+            v=vote(x["relation"],x["primary"],x["reviewed"],x["scope"])
+            votes.append(v)
+            if v in ("S","U"):
+                flags.add("secondary" if v=="S" else "unreviewed")
+            if v=="P" and wording:
+                over|=any(val!="other" and val!=x[k] for k,val in wording.items())
+        status=state(votes,False,over)
+        return [status,status in ("pending","mixed_runs","conflict"),sorted(flags)]
+    need(e["subgroup"] in {x["scope"] for x in book.values()},"evidence.json.subgroup population")
     results={}
     for key,refs in e["cases"].items():
-        status=rating(refs)
-        results[key]=[status,status in ("pending","mixed_runs","conflict")]
-    before=[rating(g) for g in e["groups"]]
+        need(refs and set(refs)<=book.keys(),"evidence.json.cases."+key+" source")
+        results[key]=rating([book[k] for k in refs])
+    def assess(key,text):
+        out=[]
+        for i,row in enumerate(e[key]):
+            field="evidence.json."+key+"."+str(i)
+            need(span(text,row["span"])==row["text"],field+" text/span")
+            a,b=row["word_span"]
+            need(row["span"][0]<=a<b<=row["span"][1] and span(text,[a,b]),field+" word_span")
+            if row["wording"]["outcome_type"]=="other":
+                need(row["word_span"]==row["span"],field+" word_span whole assertion")
+            out.append(rating(row["evidence"],row["wording"])[0])
+        return out
+    before=assess("assertions",e["sentence"])
+    need(e["sentence"]=="，".join(x["text"] for x in e["assertions"])+"。",
+         "evidence.json.assertions sentence coverage")
     narrow={}
+    details={}
     for lost in e["invalid"]:
         changes=[]
-        for i,refs in enumerate(e["groups"]):
-            remaining=sorted(k for k in refs if k!=lost)
-            after=rating(remaining)
+        details[lost]=[]
+        for i,row in enumerate(e["assertions"]):
+            kept=[x for x in row["evidence"] if x["ref"]["id"]!=lost]
+            remaining=sorted(x["ref"]["id"] for x in kept)
+            after=rating(kept,row["wording"])[0]
+            details[lost].append(dict(before=before[i],after=after,remaining=remaining))
             if before[i]!=after and after!="supported":
-                scope=e["sources"][remaining[0]][3] if after=="partial" else after
-                changes.append(dict(assertion=i,span=e["assertions"][i]["span"],remaining=remaining,reason=scope))
+                reason=next((x["scope"] for x in kept if x["relation"]=="partly_supports"),after)
+                changes.append(dict(assertion=i,span=row["span"],remaining=remaining,reason=reason))
         narrow[lost]=changes
-    marker="實際錄用率"
-    index=line.index(marker)
-    def ratings(groups):
-        return [rating(refs,marker in span(line,p["quotes"][i]["span"]) and
-                       len(set(e["outcomes"]))>1) for i,refs in enumerate(groups)]
-    claims=dict(states=ratings(e["four"]),three=ratings(e["three"]),words=[index,index+len(marker)])
+    need(all(a["text"]==b["text"] and a["span"]==b["span"] for a,b in zip(e["four"],p["quotes"]))
+         and len(e["four"])==len(p["quotes"]),"paper.json.quotes evidence.json.four spans")
+    states=assess("four",line)
+    need(all(v["word_span"]==w["word_span"] for v,w in zip(e["three"],e["four"])
+             if v["text"]==w["text"] and v["wording"]==w["wording"]),
+         "evidence.json.three/four word_span shared phrase")
+    claims=dict(states=states,three=assess("three",line),
+                words=[x for row,v in zip(e["four"],states) if v=="out_of_scope" for x in row["word_span"]])
     mixed=state([],len(set(e["mixed"].values()))>1,False)
     lit=dict(independent=components(e["citations"],e["works"]),
              preprint_uses=len(e["reuse"]) if any(x=="preprint" for x,y in e["works"]) else 0,
              mixed=mixed,frozen=mixed=="mixed_runs",level=state(["P"],False,len(set(e["levels"]))>1),
-             subgroup=next(e["sources"][ref][3] for ref in e["cases"]["subgroup"]
-                           if vote(*e["sources"][ref])=="Q"),
-             revisit=[k for k,yes in (("primary",results["only_secondary"][0]=="pending"),
+             subgroup=next((book[k]["scope"] for k in e["cases"]["subgroup"]
+                           if rating([book[k]])[0]=="partial"),None),
+             revisit=[k for k,yes in (("primary","secondary" in results["only_secondary"][2]),
                      ("caption",len(set(e["versions"]))>1),("export",not all(e["screenshots"]))) if yes])
-    mentions=e["mentions"]
-    unresolved=[i for i,s in enumerate(mentions) if i not in e["bound"] and
+    locations(e["mentions"],e["document"],"evidence.json.mentions",e["result"])
+    bound={i for i,r in enumerate(e["mentions"]) if r["result"] is not None}
+    mentions=[r["text"] for r in e["mentions"]]
+    unresolved=[i for i,s in enumerate(mentions) if i not in bound and
                 e["variable"] in s and e["direction"] in s]
     history=e["history"]
-    paraphrase=dict(bound=len(set(e["bound"])),unresolved=unresolved,suspended=bool(unresolved),
+    paraphrase=dict(bound=len(set(bound)),unresolved=unresolved,suspended=bool(unresolved),
         no_numbers=[i for i,s in enumerate(mentions) if not re.search(r"\d",s)],
         scope=e["sample"][0] in e["discussion"] and e["sample"][0]!=e["sample"][1],
         alias_conflict=len(set(e["aliases"].values()))>1,
         unsearched=[i for i,v in enumerate(e["screenshots"]) if not v],
         versions=len(set(e["versions"])),causal=[i for i,s in enumerate(e["strengths"]) if re.search("促進|導致|cause",s)],
         se_only=len({x for x,y in history})==1 and len({y for x,y in history})>1,
-        chain=shortest(e["chain"],"intro","sample"))
+        chain=shortest(e["chain"],*e["introductions"][:2]))
     captions={v for _,v in e["captions"]}
     candidate=re.search("促進|導致",e["candidate"])
     paths=[shortest(e["chain"],e["introductions"][0],end) for end in e["introductions"][1:]]
-    return dict(states=results,narrow=narrow,V288=claims,literature=lit,V285=paraphrase,
+    return dict(states=results,remaining=details,narrow=narrow,V288=claims,literature=lit,V285=paraphrase,
         Q7573=dict(distinct=len(captions),single_sufficient=len(captions)==1),
-        Q7579=paths,Q7874=[e["outcomes"][0]!=v for _,v in e["revision"]],
-        Q7881=dict(flag=list(candidate.span()),protected=bool(e["handwritten"])))
+        Q7579=paths,Q7874=[e["four"][1]["evidence"][0]["outcome_type"]!=v for _,v in e["revision"]],
+        Q7881=dict(flag=list(candidate.span()) if candidate else [],protected=bool(e["handwritten"])))
 
 
-def numbers(n,values):
+@checked("numbers.json")
+def numbers(n,values,comparison):
+    rows=n["forms"]+n["rounding"]
+    locations(rows,[x["text"] for x in rows],"numbers.json.locations")
+    need(n["from_unit"] in values and n["to_unit"] in values,"numbers.json.from_unit/to_unit measurement")
+    for row in n["forms"]:
+        need(row["result"]["locator"].get("measurement")==dict(row=n["to_unit"],column="score"),
+             "numbers.json.forms measurement")
+    rounded=[]
+    for i,row in enumerate(n["rounding"]):
+        need(row["result"] and row["result"]["ref"]==n["cell"]["ref"],"numbers.json.rounding result numeric cell")
+        value=compare_cell(comparison,row["result"]["locator"]["comparison"])
+        need(value!="no_value","numbers.json.rounding result numeric cell")
+        fmt=Decimal(1).scaleb(-n["digits"])
+        if row["text"]!=str(Decimal(str(value)).quantize(fmt,ROUND_HALF_UP)):
+            rounded.append(i)
     a,b=(str(100*values[n[k]]) for k in ("from_unit","to_unit"))
     pts,rel=change(a,b)
     flags=[]
-    for s in n["forms"]:
+    for row in n["forms"]:
+        s=row["text"]
         m=re.fullmatch(r"(相對)?增加 ([0-9]+) *(%|個百分點)",s)
+        need(m,"numbers.json.forms percent token")
         relative=bool(m[1])
         flags.append((relative==(m[3]=="%")) and number(m[2])==(rel if relative else pts))
-    mean=sum(values.values())/len(values)
-    want=str(mean.quantize(Decimal(1).scaleb(-n["digits"]),ROUND_HALF_UP))
-    loc=n["locator"]["comparison"]
-    cell=n["cell"]
+    loc=n["cell"]["locator"]["comparison"]
     return dict(points=int(pts),relative=int(rel),valid=flags,
-                rounding=[i for i,v in enumerate(n["rounding"]) if v!=want],
-                cell=compare_cell({"cells":{"D":cell}},loc),
+                rounding=rounded,
+                cell=compare_cell(comparison,loc),
                 zero="no_value" if not n["denominator"] else "value")
 
 
@@ -142,13 +221,18 @@ def utc(s):
     return datetime.strptime(s,"%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
+@checked("review.json")
 def history(versions,dates,available,locked):
     first={}
     last=None
     rows=[]
+    need(versions and len(versions)==len(dates),"review.json.dates version count")
+    previous=None
     for parts,at in zip(versions,dates):
         key=sha256(json.dumps(list(map(norm,parts)),ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
         t=utc(at)
+        need(previous is None or previous<t,"review.json.dates order")
+        previous=t
         result=utc(available)
         restored=key in first and key!=last and t>=result
         first.setdefault(key,t)
@@ -158,27 +242,78 @@ def history(versions,dates,available,locked):
     return rows
 
 
-def expand(tree,root):
+@checked("review.json")
+def expand(tree,root,seen=()):
+    need(root not in seen,"review.json.rights.sources cycle")
     if root not in tree:
         return {root}
-    return set().union(*(expand(tree,x) for x in tree[root]))
+    return set().union(*(expand(tree,x,{*seen,root}) for x in tree[root]))
 
 
+@checked("review.json")
 def review(r):
-    targets=[r["targets"][x["target"]] for x in r["reviewers"]]
-    shared=len(set(targets))<len(targets)
-    done=set(targets)<=set(r["trusted"])
-    confirmed={sha256(x.encode()).digest() for x in r["confirmed"]}
-    status=dict(options=len({x["option"] for x in r["reviewers"]}),shared=shared,
-                choose="shared_checks_pending" if shared and not done else "ready",
+    where="review.json."
+    step=r["binding"]
+    proposal=step["proposal"]
+    reg={x["id"]:x for x in [proposal,r["rerun"]]}
+    need(r["rerun"]["sha256"]==sha(canonical(step)),where+"binding current generation")
+    checks={}
+    for i,x in enumerate(r["planned_checks"]):
+        path=where+"planned_checks."+str(i)+".expects"
+        key=resolve(x["expects"],reg,path)
+        need(x["id"] not in checks,path+" duplicate check")
+        checks[x["id"]]=proposal["id"] if key==r["rerun"]["id"] else key
+    ids={v["check"] for v in r["reviewers"]}
+    need(ids and ids<=checks.keys(),where+"reviewers.check unresolved")
+    targets={checks[k] for k in ids}
+    done=targets<={resolve(x,reg,where+"trusted","proposal") for x in r["trusted"]}
+    pending=len(ids)>len(targets)
+    shared=len(ids)<len(r["reviewers"])
+    choice=None
+    for event in sequence(r["events"],where+"events"):
+        need(event["by"]=="researcher",where+"events.by researcher")
+        if event["op"]=="merge":
+            need(pending and set(event["checks"])==ids,where+"events.merge checks")
+            pending=False
+            shared=True
+        else:
+            need(event["op"]=="choose" and event["option"] in {x["estimand"] for x in r["reviewers"]},
+                 where+"events.choose option")
+            choice="shared_checks_pending" if pending or (shared and not done) else "ready"
+    status=dict(options=len({x["estimand"] for x in r["reviewers"]}),shared=shared,merge_pending=pending,
+                choose=choice,false_claim=r["declared"]=="done" and not done,
                 state="done" if done else "not_run",reply="已完成" if done else "尚未執行",
-                free=[sha256(s.encode()).digest() in confirmed for s in r["free"]])
-    projected=[access([s],r["rights"]["content"]) for s in r["rights"]["states"]]
+                free=[sha(s.encode()) in r["confirmed"] for s in r["free"]])
     rights=r["rights"]
-    levels=[rights["levels"][s] for s in expand(rights["sources"],"draft")]
-    visible=[s=="full" for s in rights["states"]]
-    export=dict(visible=visible,copy=bool(levels) and "none" not in levels,
-                restricted=[access_text for access_text in projected if access_text!=rights["content"]],
+    reasons=set()
+    visible=[]
+    need(len(rights["states"])==len(rights["uses"])>0,where+"rights.uses coverage")
+    registry={r["id"]:r for r in rights["registry"]}
+    need(len(registry)==len(rights["registry"])==len(rights["uses"]),where+"rights.registry coverage")
+    roots=set(rights["sources"])-{child for children in rights["sources"].values() for child in children}
+    leaves={x for root in roots for x in expand(rights["sources"],root)}
+    need(leaves==set(rights["home"])=={x["ref"]["study"]["id"] for x in rights["uses"]},
+         where+"rights.sources coverage")
+    for i,(src,mode) in enumerate(zip(rights["uses"],rights["states"])):
+        ref=src["ref"]
+        resolve(ref,registry,where+"rights.uses.ref")
+        study=ref["study"]["id"]
+
+        need(study in rights["levels"],where+"rights.levels study")
+        level=rights["levels"][study]
+        if level=="none" or (src["use"]=="copy" and level!="full"):
+            reasons.add(level+":"+study)
+        if mode!="full":
+            reasons.add(mode)
+        visible.append(mode=="full")
+    need({src["ref"]["id"] for src in rights["uses"]}==set(registry),where+"rights.uses duplicate source")
+    if not status["free"] or not all(status["free"]):
+        reasons.add("unconfirmed")
+    if status["false_claim"]:
+        reasons.add("false_claim")
+    reasons.update("redact:"+f for f in set(r["fields"])-set(r["redact"]))
+    export=dict(visible=visible,copy=not reasons,reasons=sorted(reasons),
+                restricted=[access([s],rights["content"]) for s in rights["states"] if s!="full"],
                 submission=[x for x in r["export"] if x in ("paper","figure")],
                 review_files=len(r["export"]),sent=False)
     return dict(review=status,export=export,history=history(r["versions"],r["dates"],r["available"],r["locked"]))
@@ -187,9 +322,24 @@ def access(states,text):
     return text if states and set(states)=={"full"} else "依據已受限"
 
 
+@checked("numbers.json")
 def compare_cell(table,locator):
     kind=locator["table"]
-    row=table[kind] if kind=="total" else table[kind][locator["key"]]
+    fields={"cells":{"estimate","se","n","groups","ci.lo","ci.hi"},
+            "steps":{"delta","interval.lo","interval.hi"},"total":{"delta","interval.lo","interval.hi"}}
+    need(locator["field"] in fields.get(kind,set()),"comparison cells field")
+    need(kind in ("cells","steps","total") and kind in table,"comparison table")
+    if kind=="total":
+        row=table[kind]
+    else:
+        def key(x):
+            return x.get("cell") if kind=="cells" else f'{x.get("from")}>{x.get("to")}:{x.get("kind")}'
+        need(type(table[kind]) is list and all(type(x) is dict for x in table[kind]),"comparison rows")
+        matches=[x for x in table[kind] if key(x)==locator["key"]]
+        need(len(matches)==1,"comparison "+kind+" key "+str(locator["key"]))
+        row=matches[0]
+    if kind=="cells":
+        need(row.get("status") in ("ok","not_estimable","invalid","absent"),"comparison cells status")
     if row.get("status","ok")!="ok":
         return "no_value"
     value=row

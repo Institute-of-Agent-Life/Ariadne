@@ -1,5 +1,4 @@
 """Real synthetic baseline chain. Manifests and all receipts live in TMPDIR."""
-import csv
 from decimal import Decimal
 import hashlib
 import json
@@ -10,6 +9,11 @@ import subprocess
 import sys
 
 
+sys.dont_write_bytecode=True
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from records import loads, csv_rows, decimal, read as load, scores as score_rows
+
+
 def need(ok, why):
     if not ok:
         raise ValueError(why)
@@ -17,10 +21,6 @@ def need(ok, why):
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def load(path):
-    return json.loads(path.read_bytes())
 
 
 def link(up, down):
@@ -41,8 +41,7 @@ def link(up, down):
 
 
 def recalc(source, downstream):
-    with source.open(newline="") as f:
-        data = list(csv.DictReader(f))
+    data = score_rows(source,not downstream)
     scores = [Decimal(r["numerator"])/Decimal(r["denominator"])*(100 if downstream else 1) for r in data]
     n = len(scores)
     point = sum(scores)/n
@@ -53,25 +52,27 @@ def recalc(source, downstream):
 def verify_outputs(run, source, downstream):
     data,scores,point,error = recalc(source,downstream)
     out = run/"outputs/out"
-    def rows(name):
-        with (out/(name+".csv")).open(newline="") as f:
-            return list(csv.reader(f))
-    need(rows("membership")==[["record","unit","kept","weight"]]+
-         [[r["unit"]+"-aggregate",r["unit"],"1","1"] for r in data],"membership")
-    need(rows("sample")==[["unit"]]+[[r["unit"]] for r in data],"sample")
-    header,*units = rows("unit")
-    need(header==["unit","numerator","denominator","score"] and len(units)==len(data),"unit")
+    membership=csv_rows(out/"membership.csv",["record","unit","kept","weight"])
+    need(membership==[[r["unit"]+"-aggregate",r["unit"],"1","1"] for r in data],"membership.csv rows")
+    need(csv_rows(out/"sample.csv",["unit"])==[[r["unit"]] for r in data],"sample.csv rows")
+    header=["unit","numerator","denominator","score"]
+    units=csv_rows(out/"unit.csv",header)
+    need(len(units)==len(data),"unit.csv length")
     for r,y,row in zip(data,scores,units):
-        need(row[:-1]==[r[k] for k in header[:-1]] and Decimal(row[-1])==y,"unit."+r["unit"])
+        field="unit.csv."+r["unit"]
+        need(row[:-1]==[r[k] for k in header[:-1]],field+" counts")
+        need(decimal(row[-1],field+".score")==y,field+".score")
     report = load(out/"report.json")
     n = len(data)
     need(set(report)=={"n","estimate","se","term"} and type(report["n"]) is int and
-         report["n"]==n and report["term"]=="mean","report")
+         report["n"]==n and report["term"]=="mean","report.json n/term/fields")
+    for k in ("estimate","se"):
+        need(type(report[k]) in (int,float),"report.json."+k+" number")
     count,head,fit,end = (out/"estimate.txt").read_text().splitlines()
     term,b,se = fit.split()
     need([count,head,term,end]==["N= "+str(n),"term estimate se","mean","END MODEL"],"estimate.txt")
     for got,want in [(b,point),(se,error),(report["estimate"],point),(report["se"],error)]:
-        need(abs(Decimal(str(got))-want)<=Decimal("1e-12"),"estimate/se")
+        need(abs(decimal(str(got),"estimate.txt/report.json estimate/se")-want)<=Decimal("1e-12"),"estimate/se")
     return point
 
 
@@ -165,6 +166,7 @@ def verify(root,tmp):
     upstream("failed","new","fail")
     subprocess.run([sys.executable,"-I",root/"live.py",root.parent/"p07-app"],cwd=tmp,
                    env=dict(os.environ,TMPDIR=str(tmp)),check=True)
+    return new
 
 
 if __name__=="__main__":
@@ -195,9 +197,9 @@ if __name__=="__main__":
     rc,out,err=app.confirm([app.CLI,"branch","authorize",*args,"-preview",str(binding["preview"]["version"]),
                             "-by",app.AUTHOR,"-limit","1","-note","合成第二次授權"])
     need(rc==0 and "确认：" in err,"second authorization")
-    other=json.loads(out)["id"]
-    result=json.loads(app.cli("branch","run",*args,"-authorization",other,"-request-id",
-                               "p13-another","-by",app.AUTHOR))
+    other=loads(out,"branch authorize")["id"]
+    result=loads(app.cli("branch","run",*args,"-authorization",other,"-request-id",
+                               "p13-another","-by",app.AUTHOR),"branch run")
     peer=run.parent/result["run"]
     second=load(peer/"run.json")["derivation"]
     need(result["status"]=="succeeded" and digest(peer/"run.json")==result["run_sha256"]

@@ -89,7 +89,7 @@ class Acceptance(unittest.TestCase):
         go.extend(dict(Action="pass",Package=p) for p in {r["Package"] for r in go})
         (self.results/"go.json").write_text("".join(json.dumps(x)+"\n" for x in go))
         save(self.results/"vitest.json", dict(success=True,testResults=vit))
-        save(self.results/"playwright.json", dict(errors=[],stats=dict(unexpected=0),suites=[dict(specs=pw)]))
+        save(self.results/"playwright.json", dict(errors=[],stats=dict(unexpected=sum(x["tests"][0]["results"][0]["status"]=="failed" for x in pw)),suites=[dict(specs=pw)]))
         save(self.results/"python.json", py)
 
     def mark(self):
@@ -123,6 +123,58 @@ class Acceptance(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,self.key):
                     self.check.validate_scope(scope)
 
+    def go_fault(self, fault):
+        self.mark()
+        self.streams(self.probes+self.tests)
+        self.run_gate()
+        t=next(t for t in self.tests if t["kind"]=="go")
+        path=self.results/"go.json"
+        rows=list(map(json.loads,path.read_bytes().splitlines()))
+        i=next(i for i,r in enumerate(rows) if r.get("Test")==t["name"])
+        if fault=="missing":
+            rows.pop(i)
+        if fault=="reverse":
+            rows[i],rows[i+1]=rows[i+1],rows[i]
+        if fault=="skip":
+            next(r for r in rows if r["Package"]==t["package"] and not r.get("Test"))["Action"]="skip"
+        if fault=="duplicate":
+            rows.insert(i+2,rows[i+1])
+        if fault=="package_unfinished":
+            rows=[r for r in rows if r["Package"]!=t["package"] or r.get("Test")]
+        if fault=="unfinished":
+            rows.pop(i+1)
+        path.write_text("".join(json.dumps(x)+"\n" for x in rows))
+        self.assertIn(t["name"],self.run_gate(self.key))
+        self.streams(self.probes+self.tests)
+        self.run_gate()
+
+    def test_missing_run(self):
+        self.go_fault("missing")
+
+    def test_orphan_pass(self):
+        self.go_fault("reverse")
+
+    def test_skipped_package(self):
+        self.go_fault("skip")
+
+    def test_duplicate_terminal(self):
+        self.go_fault("duplicate")
+
+    def test_package_unfinished(self):
+        self.go_fault("package_unfinished")
+
+    def test_unfinished(self):
+        self.go_fault("unfinished")
+
+    def test_playwright_failure(self):
+        self.mark()
+        t=next(t for t in self.tests if t["kind"]=="playwright")
+        self.streams(self.probes+[dict(x,status="failed") if x==t else x for x in self.tests])
+        err=self.run_gate(self.key)
+        for token in (t["file"],t["name"],"stats.unexpected"):
+            self.assertIn(token,err)
+
+
     def test_results(self):
         self.mark()
         full = self.probes+self.tests
@@ -144,6 +196,55 @@ class Acceptance(unittest.TestCase):
                         self.assertIn(t["name"],error)
         self.streams(full)
         self.run_gate()
+
+    def missing_method(self,mutation):
+        ci=module(REPO/"ci/checks.py")
+        identity=next(t for t in self.tests if t["type"]=="fixture")
+        script=Path(identity["file"])
+        path=self.repo/script
+        name=identity["name"]
+        rows=[dict(t,status="passed") for t in self.check.load(self.acc/"fixtures.json")
+              if t["name"]!=name]
+        header="import unittest\nclass "+identity["class"]+"(unittest.TestCase):\n    def test_other(self): pass\n"
+        method="    def "+name+"(self): pass\n"
+        for fault in ("normal",mutation,"restored"):
+            source={"deleted":"","renamed":method.replace(name,"disabled_"+name),
+                    "skipped":"    @unittest.skip('synthetic')\n"+method}.get(fault,method)
+            path.write_text(header+source)
+            save(self.results/"python.json",rows)
+            ci.collect_python(script,self.results,cwd=self.repo)
+            proc=subprocess.run([sys.executable,"-I",self.acc/"check.py","--fixtures",self.results/"python.json"],
+                                capture_output=True,text=True)
+            if fault==mutation:
+                self.assertEqual(proc.returncode,1,proc.stdout)
+                self.assertIn(name,proc.stderr)
+                print(fault,proc.returncode,proc.stderr.strip())
+            else:
+                self.assertEqual(proc.returncode,0,proc.stderr)
+
+    def test_method_deleted(self):
+        self.missing_method("deleted")
+
+    def test_method_renamed(self):
+        self.missing_method("renamed")
+
+    def test_method_skipped(self):
+        self.missing_method("skipped")
+
+    def test_unpinned_fixture(self):
+        t=next(t for t in self.tests if t["type"]=="fixture")
+        t["name"]="test_missing_method"
+        save(self.acc/"scope.json",self.scope)
+        rows=[dict(t,status="passed") for t in self.check.load(self.acc/"fixtures.json")]
+        with self.assertRaisesRegex(ValueError,self.key+".*test_missing_method"):
+            self.check.verify_fixture(rows)
+
+    def test_missing_fixture(self):
+        self.scope[self.key]["tests"]=[x for x in self.tests if x["type"]!="fixture"]
+        save(self.acc/"scope.json",self.scope)
+        rows=[dict(t,status="passed") for t in self.check.load(self.acc/"fixtures.json")]
+        with self.assertRaisesRegex(ValueError,self.key+".*missing fixture"):
+            self.check.verify_fixture(rows)
 
     def test_collection(self):
         ci = module(REPO/"ci/checks.py")
