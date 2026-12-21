@@ -133,7 +133,7 @@ def inactive_paths():
         "product.1.name product.1.platform_id product.1.developer","改動後產品鍵仍不同，仍分兩段")
     add("windows","exchange.0","同一左鍵的另一右行與 b 對調，錯鍵集合仍是 a、b")
     add("windows","units.x.8 units.z.10","末筆改為未占用的行號，不在合併對中，計數相同")
-    add("labels","records.r1 records.r2 captures.c1 captures.c2","引文以外加字，原證據範圍和已作判斷仍有效")
+    add("labels","records.r1 records.r2","引文以外加字，原證據範圍和已作判斷仍有效")
     add("labels","records.r3 records.r4 records.r5 records.r6 records.r7 records.r8",
         "此項未作身份依據，既有判斷不由原文重新分類")
     add("labels","group.version group.judgments.0.id","改動識別不影響連通成員和代表")

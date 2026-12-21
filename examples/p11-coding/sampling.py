@@ -101,6 +101,7 @@ def audit_series(policy,baseline,batches):
         bound=None
         if waiting:
             state="pending"
+            clean.clear()  # A gap blocks lowering, never raising.
         elif not count:
             state="empty"
         elif not effective:
@@ -136,7 +137,12 @@ def audit(doc):
         need(doc[k],"audit.json."+k,"nonempty batch series")
         reports=audit_series(doc["policy"],doc["baseline"],doc[k])
         results[k]=reports if len(reports)>1 else reports[0]
+    return results
+
+
+def design_audit(results):
     big,small=results["large"],results["small"]
+    need(isinstance(big,list) and isinstance(small,list),"audit.json.large/small","series")
     need(len(big)==5 and len(small)==3 and big[2]["upper"] is not None and small[2]["upper"] is not None,
          "audit.json.large/small","three complete batches")
     need([r["n"] for r in big]==[40,40,40,20,40],"audit.json.large.n","batch sizes")
@@ -145,7 +151,6 @@ def audit(doc):
          abs(big[2]["upper"]-Decimal(".031"))<Decimal(".001") and
          abs(small[2]["upper"]-Decimal(".114"))<Decimal(".001") and
          big[3]["drift"]=="3/10" and small[2]["action"]=="hold","audit","Wilson and drift")
-    return results
 
 
 def probability(nh,Nh,n,N):
@@ -176,27 +181,66 @@ def groups(doc):
     return frame,members,overlaps,sorted(excluded)
 
 
+def fields(row,keys,path):
+    need(isinstance(row,dict),path,"object")
+    diff=sorted(set(row)^set(keys.split()))
+    need(not diff,path,"fields "+str(diff))
+
+
 def public_projection(public):
-    fields={"names","counts","role","items_seal"}
-    need(set(public)==fields and public["role"]=="check" and
-         re.fullmatch("[0-9a-f]{64}",public["items_seal"]),"sample.json.public","§0.4 sealed projection")
+    path="sample.json.public"
+    fields(public,"names counts role items_seal",path)
+    need(public["role"]=="check" and isinstance(public["items_seal"],str) and
+         re.fullmatch("[0-9a-f]{64}",public["items_seal"]),path,"§0.4 sealed projection")
 
 
 def public_sample(doc):
-    need(set(doc)==set("synthetic accounts prior translations strata seed random_n errors purposive zero public".split()),
-         "sample.json","public fields")
+    path="sample.json"
+    fields(doc,"synthetic accounts prior translations strata seed random_n errors purposive zero public",path)
+    need(doc["synthetic"] is True,path+".synthetic","required")
+    accounts=doc["accounts"]
+    need(isinstance(accounts,dict) and accounts,path+".accounts","nonempty frame")
+    for key,value in accounts.items():
+        need(isinstance(key,str) and key and isinstance(value,str) and value,
+             path+".accounts."+str(key),"item and account strings")
+    links=doc["translations"]
+    need(isinstance(links,dict),path+".translations","object")
+    for a,b in links.items():
+        need(a in accounts and isinstance(b,str) and b in accounts,path+".translations","frame references")
+
+    def items(values,field):
+        need(isinstance(values,list) and all(isinstance(k,str) and k in accounts for k in values)
+             and len(set(values))==len(values),field,"unique frame items")
+
+    for key in ("prior","errors","purposive"):
+        items(doc[key],path+"."+key)
+    strata=doc["strata"]
+    need(isinstance(strata,list) and strata,path+".strata","nonempty list")
+    for i,row in enumerate(strata):
+        field=f"{path}.strata.{i}"
+        fields(row,"id members n",field)
+        need(isinstance(row["id"],str) and row["id"],field+".id","name")
+        items(row["members"],field+".members")
+        integer(row["n"],field+".n")
+    need(isinstance(doc["zero"],list) and len(doc["zero"])==len(strata)
+         and all(type(n) is int for n in doc["zero"]),path+".zero","integer per stratum")
+    need(0<=integer(doc["seed"],path+".seed")<2**64,path+".seed","uint64")
     frame,members,_,_=groups(doc)
-    need(set(doc["purposive"])<=set(frame) and len(doc["zero"])==len(doc["strata"]),
-         "sample.json.purposive/zero","frame and strata")
-    names=[s["id"] for s in doc["strata"]]
-    counts=[integer(s["n"],"sample.json.strata.n") for s in doc["strata"]]
-    need(names and len(names)==len(set(names)) and frame and
-         all(0<=n<=len(members[key]) for n,key in zip(counts,names)),"sample.json.strata","frame")
-    need(doc["public"],"sample.json.public","nonempty")
+    need(frame and 0<=integer(doc["random_n"],path+".random_n")<=len(frame),path+".random_n","frame")
+    for key in ("errors","purposive"):
+        need(set(doc[key])<=set(frame),path+"."+key,"eligible frame")
+    names=[s["id"] for s in strata]
+    counts=[s["n"] for s in strata]
+    need(len(names)==len(set(names)),path+".strata.id","unique")
+    for i,name in enumerate(names):
+        size=len(members[name])
+        need(size and 0<=counts[i]<=size,f"{path}.strata.{i}.n","frame allocation")
+        need(0<=doc["zero"][i]<=size,f"{path}.zero.{i}","frame allocation")
+    need(isinstance(doc["public"],list) and doc["public"],path+".public","nonempty list")
     for row in doc["public"]:
         public_projection(row)
         need(row["names"]==names and row["counts"]==counts and all(type(n) is int for n in row["counts"]),
-             "sample.json.public.names/counts","frame allocation")
+             path+".public.names/counts","frame allocation")
 
 
 def draw(doc,seed):
@@ -215,19 +259,21 @@ def verify_draws(doc,private):
          len(private["draws"])==len(doc["public"]),path,"one per projection")
     numbers=set()
     strings=set()
-    def visit(x):
+    hidden={item for row in private["draws"] for item in row["items"] if isinstance(item,str)}
+    def visit(x,field):
         if type(x) is int:
             numbers.add(x)
         elif isinstance(x,str):
+            need(not any(k in x for k in hidden),field,"private item identifier")
             strings.add(x)
         elif isinstance(x,dict):
-            strings.update(x)
-            for val in x.values():
-                visit(val)
+            for key,val in x.items():
+                visit(key,field+".key")
+                visit(val,field+"."+key)
         elif isinstance(x,list):
-            for val in x:
-                visit(val)
-    visit(doc)
+            for i,val in enumerate(x):
+                visit(val,f"{field}.{i}")
+    visit(doc,"sample.json")
     for i in range(len(doc["public"])+1):
         strings.update((str(i),f"fixture salt {i}"))
     salts=strings|{digest(t.encode()) for t in strings}
@@ -250,23 +296,26 @@ def verify_draws(doc,private):
 
 
 def sample(doc):
+    public_sample(doc)
     frame,members,overlaps,excluded=groups(doc)
     strata=doc["strata"]
     random_n=doc["random_n"]
     pi={k:probability(s["n"],len(members[s["id"]]),random_n,len(frame))
         for s in strata for k in members[s["id"]]}
-    need(len(doc["zero"])==len(strata),"sample.json.zero","strata")
     need(set(pi)==set(frame) and frame,"sample.pi","coverage")
-    public_sample(doc)
     selected,both=draw(doc,integer(doc["seed"],"sample.json.seed"))
+    need(selected,"sample.json.random_n","nonempty selection")
     total=sum(1/pi[k] for k in selected)
     estimate=sum(int(k in doc["errors"])/pi[k] for k in selected)/total
-    need(pi["a"]==Fraction(2,3) and pi["d"]==Fraction(3,4) and estimate==Fraction(35,53),
-         "sample.main.pi","hand-weighted ratio")
-    missing=[s["id"] for s,n in zip(strata,doc["zero"]) if not probability(n,len(members[s["id"]]),0,len(frame))]
-    zero_prob={s["id"]:probability(n,len(members[s["id"]]),random_n,len(frame))
-               for s,n in zip(strata,doc["zero"]) if n==0}
-    need(len(zero_prob)==1 and missing==list(zero_prob),"sample.zero","one unsampled stratum")
+    missing=[s["id"] for s,n in zip(strata,doc["zero"]) if n==0]
+    with_random=str(Fraction(random_n,len(frame))) if missing else None
     return dict(main=dict(pi={k:str(v) for k,v in pi.items()},selected=selected,both=both,
-                          estimate=str(estimate),overlap=overlaps),zero=dict(estimable=not missing,missing=missing,with_random=str(zero_prob[missing[0]])),
+                          estimate=str(estimate),overlap=overlaps),zero=dict(estimable=not missing,missing=missing,with_random=with_random),
                 purpose=dict(estimable=not bool(doc["purposive"])),excluded=excluded,protected=len(doc["public"]))
+
+
+def design_sample(result):
+    main=result["main"]
+    need(main["pi"].get("a")=="2/3" and main["pi"].get("d")=="3/4" and main["estimate"]=="35/53",
+         "sample.main.pi","hand-weighted ratio")
+    need(len(result["zero"]["missing"])==1,"sample.zero","one unsampled stratum")

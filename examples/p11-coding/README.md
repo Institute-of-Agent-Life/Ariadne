@@ -2,8 +2,6 @@
 
 本目錄的資料、人物、決定、錯誤與指標全為合成。P01 運行與 P03 界限使用本機真實 CLI。P11 的計算目前只有獨立預期，尚未驗證核心、桌面、外發或真實模型。
 
-[本機核對紀錄](VERIFICATION.md) 收錄逐例狀態、測試耗時、合成身份差異與兩輪普查明細。
-
 ## 重跑
 
 從倉庫根目錄執行。Python 只用標準庫。P01 清單指定 /usr/bin/python3。需要本機 Go 與本提交的源碼，不下載依賴。
@@ -20,7 +18,7 @@ done
 python3 -I "$D/acceptance/check.py"
 ```
 
-只有 `python3 -I examples/p11-coding/generate.py` 更新合成輸入與答案。它從內建的劇本構造資料，先驗證腳本、抽取、設計數值和暫存清單，再發布。測試在副本重跑。生成端不讀運行結果、前提表或既有答案。核對端先查結構與前提，再重算並逐欄比對，不匯入生成器與測試。
+只有 `python3 -I examples/p11-coding/generate.py` 更新合成輸入與答案。它從內建的劇本構造資料，先驗證腳本、抽取、設計數值和暫存清單，再由獨立行程執行暫存目錄下的 check.py。整份樣例通過後才發布。測試在副本重跑。生成端不讀運行結果、前提表或既有答案。核對端先查結構與前提，再重算並逐欄比對，不匯入生成器與測試。
 
 ## 資料字典
 
@@ -28,23 +26,23 @@ python3 -I "$D/acceptance/check.py"
 
 | 檔案 | 欄位、取值與例子 |
 |---|---|
-| `raw.json` | `source` 為 store。各批以短名、file、extra、mode、collected_at、arrived_at 登記，expected_pages、received_pages、truncated、failures 給覆蓋依據。schemas 中 missing_codes 固定缺失語義，frozen 固定 batches、files 的逐檔 SHA-256、schema 版本、schema_sha256 與 as_of。product 以 platform_id、developer、name 判斷連續性。 |
+| `raw.json` | `source` 為 store。各批以短名、file、extra、mode、collected_at、arrived_at 登記，expected_pages、received_pages、truncated、failures 給覆蓋依據。schemas 中 missing_codes 固定缺失語義，frozen 固定 batches、files 的逐檔 SHA-256、schema 版本、schema_sha256 與 as_of。批次依 id 取用，採集歷程按 collected_at、arrived_at、檔案序、原行號、批次 id 排序。新版取 late 到達時點，新增鍵取兩次重放結果的差集。product 以 platform_id、developer、name 判斷連續性。 |
 | `history/measurement-v1.json` | binding 與原始 frozen 逐欄相等。records 以字串鍵保存 text_sha256、missing，numerator、denominator 為 1 與 3。規範 JSON 加一個 LF。重放只用 frozen，另外以補錄和第二版宣告算 1/4。 |
 | `may.csv`、`page2.csv`、`june.csv`、`edit.csv`、`late.csv`、`unknown1.csv`、`unknown2.csv` | id 以文字讀入，text 為原句，date 含 03/04/2025，quantity 含 -99、NA、0。五月另有 extra，六月只拿到相同第一頁。edit 用 UTF-16LE 與 BOM，兩個匿名檔用 UTF-8 BOM，其餘 UTF-8。 |
 | `windows.json` | left 為鍵與身份，right 多一個行鍵，exchange 交換兩行內容。days 為事件月的日，asof、event、tz 固定窗口，partial 指不足期假設。units 為過濾前成員，merge 給單位、代表與被合併行。threshold 的 count_basis 取 pre_filter 或 post_filter，op 為 >=，value 為 10。UTC 整筆計數只接受 precision=0、rounding=after。pre、post、eligible、reasons 以單位鍵定位，未入樣區分 below_threshold 與 merged。 |
-| `labels.json` | records 以 r1–r8 編號。versions 的 positive、negative、null 分別表示正、負、沒有事件。variant 單獨加入 undetermined。group 記版本、成員、代表和 judgments 的固定引用。record_versions 綁定記錄，judgments 記研究者、逐項證據及六問 yes／no／unknown。只有 duplicate_capture 或 same_event 為 yes 才連邊，合併須連通。timeline 以 capture 查 captures，state 為 persisting 或 resolved，basis 記 span、quote。第三層只檢驗抵消。 |
+| `labels.json` | records 以 r1–r8 編號。versions 的 positive、negative、null 分別表示正、負、沒有事件。variant 單獨加入 undetermined。group 記版本、成員、代表和 judgments 的固定引用。record_versions 綁定記錄，judgments 記研究者、逐項證據及六問 yes／no／unknown。只有 duplicate_capture 或 same_event 為 yes 才連邊，合併須連通。timeline 以 capture 查 captures，state 為 persisting 或 resolved，basis 的 span 和 quote 須涵蓋整次採集的文字。狀態取研究者判斷，其他身份與約束證據可用片段。第三層只檢驗抵消。 |
 | `bounds.json` | groups 給 positive、denominator、unknown。cases 依次為 free、fixA、fixB、paired。constraints 含 item、other 或 value 及 basis，versions、definitions、coding 與 label 固定判斷範圍。decisions 的 seq、item、by、quote、span、value 綁定事件，固定約束用 event 引用。核實後只把 kind、item 與 value 或 other 交給 bounds。 |
-| `rules.json`、`rule_trial.py` | rows 為項目、語言、文字、組與可空分數。labels 為條件詞，exclusive 給互斥標籤，exceptions 給例外。swap 與 order 指向 steps。manual、later、locked、misuse 用 dataset Ref 加 item。locked 另記 label、by、reason。accept.mode 為 items 時帶 items，為 rule 時帶 ruleset 及 scope.dataset。actions 逐筆記 study、op、ruleset、scope、effect_seq、intent。script.min_score 為手改試算門檻。adoptions、actions、misuse、corrections 描述兩研究在同版的採用、撤回與修正。獨立腳本讀標準輸入，回傳項目名單。 |
+| `rules.json`、`rule_trial.py` | rows 為項目、語言、文字、組與可空分數。labels 為條件詞，exclusive 給互斥標籤，exceptions 給例外。swap 與 order 指向 steps。manual、later、locked、misuse 用 dataset Ref 加 item。locked 另記 label、by、reason。accept.mode 為 items 時帶 items，為 rule 時帶 ruleset 及 scope.dataset。逐項採納只允許未鎖定且唯一命中的項目。整條採納時，範圍內互斥命中的新項進 conflicts，列出命中標籤。actions 逐筆記 study、op、ruleset、scope、effect_seq、intent。script.min_score 為手改試算門檻。adoptions、actions、misuse、corrections 描述兩研究在同版的採用、撤回與修正。獨立腳本讀標準輸入，回傳項目名單。 |
 | `audit.json` | policy 中比例用十進位文字。baseline 給批准時語言分布。large、small、pending、empty 分開起算。每批按 applied 展開 1 至 N，english 是英語項數，judgments 的 position 自 1 起，outcome 為 correct、error 或 unknown，缺項待判。candidates 記 item、by 與 reason。助手候選另有 review（decision、by、candidate_sha256），核准後優先，其餘依 near、low_confidence、rare 補足。high_risk.base 為 1，升率後 on_raise 為 2。重疊項共用 random_judgments 的位置引用。seed 決定 PCG 次序，不提供升降答案。 |
-| `sample.json`、`permutation.go` | accounts、prior、translations 推出資格。strata 的 members 可以重疊，各抽 n，random_n 為獨立全框抽取數。errors 是誤判項，zero 為另一套分層抽量，purposive 為有意選取。seed 只用於開發集。public 每份只列 role、names、counts、items_seal。生成端調用 Go 標準庫，核對端獨立重放 PCG-DXSM 與 Perm。 |
-| `protected/draws.json` | 合成核心私有儲存。每筆 draws 的 seed 為獨立 uint64、salt 為 32 位元組的十六進位文字，items、excluded 為揭開後的名單。兩組參數都是公開倉庫內的合成常數，不提供真實保密。先驗公開投影，再讀私有參數，檢查種子與公開整數的距離及鹽的獨立性，揭開後重算並核實摘要。沒有從公開值窮舉封存參數的測試。 |
-| `journal.json` | text 為原句。callers 登記窗口 id 與 role，attempts 只以 caller 指窗口，另記request_id、at、定義版本、項目、prev、動作及輸入。delivery 的 torn 與 lost_ack 指中斷位置。definitions 為兩版定義，revision 選新版例子。suggestions 為合成候選的 id、definition、項目、引文、信心及標籤。simulate 回傳正式行與 requests，各次記 request_id、outcome、seq，衝突另記 latest。outcome 可為 accepted、conflict、torn、lost_ack、replayed、content_differs。fold 只摺疊正式行，states 按版本及項目保存 seq、label、event，seen 記項目、版本、序號。event_line 展開資料集事件，set 為 null，判斷的 definition 含研究、種類、名稱、版本和該版規範 JSON 的 sha256。 |
+| `sample.json`、`permutation.go` | accounts 對應帳號字串，prior、translations 推出排除關係。所有項目均須在框內，同一份名單不可重複。strata 每列只含 id、members、n，各層 members 可以重疊，各抽 n，random_n 為獨立全框抽取數。errors 是誤判項，zero 為另一套分層抽量，purposive 為有意選取。seed 只用於開發集。public 每份只列 role、names、counts、items_seal。生成端調用 Go 標準庫，核對端獨立重放 PCG-DXSM 與 Perm。 |
+| `protected/draws.json` | 合成核心私有儲存。每筆 draws 的 seed 為獨立 uint64、salt 為 32 位元組的十六進位文字，items、excluded 為揭開後的名單。兩組參數都是公開倉庫內的合成常數，不提供真實保密。先驗公開投影，再讀私有參數，確認公開鍵和值均不含私有項目識別，檢查種子與公開整數的距離及鹽的獨立性，揭開後重算並核實摘要。沒有從公開值窮舉封存參數的測試。 |
+| `journal.json` | text 為原句。callers 登記窗口 id 與 role，attempts 只以 caller 指窗口，另記request_id、at、定義版本、項目、prev、動作及輸入。delivery 的 torn 與 lost_ack 指中斷位置。definitions 為兩版定義，revision 選新版例子。suggestions 為合成候選的 id、definition、項目、引文、信心及標籤。simulate 回傳正式行與 requests，各次記 request_id、outcome、seq，衝突另記 latest，按請求次序列出每項的 item、definition、seq，整批不寫。判斷與退回都要帶 prev，退回前必須有有效判斷。批次共用外層 by、at、set、seq、request_id。outcome 可為 accepted、conflict、torn、lost_ack、replayed、content_differs。fold 只摺疊正式行，states 按版本及項目保存 seq、label、event，seen 記項目、版本、序號。event_line 展開資料集事件，set 為 null，判斷的 definition 含研究、種類、名稱、版本和該版規範 JSON 的 sha256。 |
 | `leak.json` | units 給單位、原句、預測與目標時間及二元目標。history 保存 rank 各次 value、event_at、available_at、arrived_at，used 為實際採集的零起算索引。train、patterns 分別供近重複與直述比對。 |
 | `metrics.py`、`before/`、`after/` | 兩邊 manifest.json 指定同一腳本、命令與產物。features.csv 為 unit、text、rank、target。預測條件為直述或 rank 等於 A。reference.txt 為 N、accuracy、se，sample.csv 為單位鍵。正式運行另產生 out/metrics.json，含 synthetic、correct、n、accuracy、se。 |
 | `expected.json` | synthetic 與九組答案。原始記錄鍵、入選名單、差異鍵、原始鎖定理由、缺失碼與分子分母名單是要核對的定位結論。locked_reason 是顯示原話，普查不把它的文字變動算作結論改變。答案不含清單摘要或整份輸入副本。 |
 | `contracts.py`、`premises.py`、`check.py` | 通用值檢查不依賴合成前提。前提表以檔名和巢狀欄位定位，普通葉為固定值，enum 為列舉，ref 指到已宣告鍵，relation 為關係。例子為第三個右表行鍵須大於 2。失敗列檔案、欄位和規則。 |
 | `events.py`、`effects.py`、`sampling.py`、`preflight.py` | 前三個模組分別重算事件、效力和抽樣。preflight 只在生成端檢查來源。兩端共用 contracts 的值檢查及展開資格。 |
-| `live.py`、`report.py`、`test_*.py` | 真實執行、結果收集與反例。--json 產生 kind=python、file、tests，逐筆含 name 和 outcome。CI 將類名和方法名分開併入同次 python.json，按 acceptance/mandatory.json 的 file、class、name 逐項核對 144 個測試。 |
+| `live.py`、`report.py`、`test_*.py` | 真實執行、結果收集與反例。--json 產生 kind=python、file、tests，逐筆含 name 和 outcome。CI 只用當次結果逐項核對 acceptance/mandatory.json 的 file、class、name。全部通過後替換 python.json 內的 P11 紀錄，保留其他樣例的結果。 |
 | `acceptance/scope.json`、`acceptance/p11.json`、`acceptance/check.py` | scope 固定 required_kinds 及每項測試的 id、type、kind、位置、name、assertion。p11 以 final、items 登記 scope、synthetic、evidence。真實證據另用 real.file 與 real.sha256。獨立執行只驗結構。 |
 
 ## 計畫條目、核對器與測試
@@ -92,19 +90,36 @@ python3 -I "$D/acceptance/check.py"
 
 排除 i 與同群的 j，餘八項。a 先入 X，另命中 Y。X、Y、Z 各抽一項，互斥層大小 3、2、3，另全框抽 4。以 1 − (1 − nₕ/Nₕ)(1 − n/N) 得 2/3、3/4、2/3。f 只計一次。入樣 a、b、c、e、f、h，誤判 a、c、e、h，逆機率加權比為 (35/6)/(53/6) = 35/53。Y 不分層抽取時保留全框抽取仍有 1/2，兩者都不抽才缺層。另設有意樣本 g。
 
-## 修正驗證
+依整合者對連續計數的補充，待判批次中斷降率所需的連續序列。其後尚未累積足夠乾淨批次時，未超標者維持原率且 upper 為 null，超標者仍可升率。全部未定的批次為 no_evidence，不計入也不清空先前累計。
+
+每批抽出時即固定名單和抽量。補判後的比例只影響之後抽出的批次，既有名單、判斷和分母不變。樣例沒有抽出時點，補判重放由核心任務實作與驗收。
+
+## 情境與直接測試對照
+
+test_semantics.py 直接調用推導函式。方法名中的 reject 表示預期拒絕，change 表示合法變體，same 表示等價或對照結果。手算值由 design_t02、design_t03、design_rules、design_audit、design_sample 在合成劇本核對時檢查。
+
+| 類型 | 檔案 | 斷言與測試 |
+|---|---|---|
+| ② | sampling.py | PublicFrame 驗分層結構、帳號、翻譯與私有識別。Continuity 驗無證據、待判、2/40、3/40。 |
+| ② | effects.py、check.py | Adoption 驗手改、鎖定、整條採納與跨資料集同名項。GeneralInputs、Derivations 用替代輸入核對手算結果。 |
+| ② | events.py | FormalEvents 分別送請求和正式事件，驗作者層級、版本、連續退回及多項衝突。 |
+| ② | check.py | Evidence 驗否定與疑問語境。Chronology 驗批次重排與凍結截止。 |
+| ① | generate.py | Publication 的 test_reject_* 驗來源有誤時未呼叫發布且舊檔不變。 |
+| ①③ | ci/checks.py、acceptance/check.py | Registry.test_reject_stale_pass、test_same_repeated_collection 核對重跑。Acceptance.test_reject_skipped_package、test_reject_evidence_object 核對套件終態與證據清單。 |
+
+### 其他對照
 
 | 類型 | 範圍與檔案 | 直接斷言與測試 |
 |---|---|---|
-| ② | F1，sample、protected | public_sample、verify_draws 驗投影、參數隔離與揭開，Isolation.test_private_only_after_open、test_independent_same_items、test_predictable_seed_only、test_predictable_salt_only。 |
-| ② | F2、F3，journal | simulate 與 fold 顯示 q3 過期、q4 接受、q6 殘行、q7 遺失回應後重送同一序號。Journal.test_revision_group、test_stale_window_winner、test_fold_recovery、test_seen_two_versions。 |
-| ② | F4，rules | 批准、準備、提交使用同一版本和範圍，重複發布按意圖鍵去重。Rules.test_source_withdrawn、test_duplicate_recovery、test_rule_scope、test_locked_agreement。 |
-| ①② | F5，labels、bounds | identity_group 查連通，t03 查固定證據後執行原 bounds。Evidence.test_same_event、test_other_members、test_old_coding、test_same_record。 |
-| ② | F6、F7，history、raw、windows | History.test_history_cutoff、test_history_replay，Threshold.test_pre_filter、test_key_order、test_right_row_key。 |
-| ② | F8，audit | Audit.test_duplicate_position、test_raise_quantity、test_accepted_overlap、test_self_accepted_candidate。 |
-| ① | F9，generate、preflight | Publication.test_arrival、test_commit_after_withdraw、test_before_judgment、test_early_publication_control。 |
-| ①③ | F10、I1，acceptance、CI | Acceptance.test_playwright_failed、test_playwright_duplicate_failure，Registry.test_removed、test_renamed、test_skipped。 |
-| ① | I2，test_census | Census.test_without_premises 逐檔停用前提，inactive_paths 列出單次改動不改結論的原因，與正式普查分開計數。 |
+| ② | sample、protected | public_sample、verify_draws 驗投影、參數隔離與揭開，Isolation.test_private_only_after_open、test_independent_same_items、test_predictable_seed_only、test_predictable_salt_only。 |
+| ② | journal | simulate 與 fold 顯示 q3 過期、q4 接受、q6 殘行、q7 遺失回應後重送同一序號。Journal.test_revision_group、test_stale_window_winner、test_fold_recovery、test_seen_two_versions。 |
+| ② | rules | 批准、準備、提交使用同一版本和範圍，重複發布按意圖鍵去重。Rules.test_source_withdrawn、test_duplicate_recovery、test_rule_scope、test_locked_agreement。 |
+| ①② | labels、bounds | identity_group 查連通，t03 查固定證據後執行原 bounds。Evidence.test_same_event、test_other_members、test_old_coding、test_same_record。 |
+| ② | history、raw、windows | History.test_history_cutoff、test_history_replay，Threshold.test_pre_filter、test_key_order、test_right_row_key。 |
+| ② | audit | Audit.test_duplicate_position、test_raise_quantity、test_accepted_overlap、test_self_accepted_candidate。 |
+| ① | generate、preflight | Publication.test_arrival、test_commit_after_withdraw、test_before_judgment、test_early_publication_control。 |
+| ①③ | acceptance、CI | Acceptance.test_playwright_failed、test_playwright_duplicate_failure，Registry.test_removed、test_renamed、test_skipped。 |
+| ① | test_census | Census.test_without_premises 逐檔停用前提，inactive_paths 列出單次改動不改結論的原因，與正式普查分開計數。 |
 
 ## 待整合者確認
 

@@ -57,30 +57,75 @@ def effect(actions):
     return list(writes.values())
 
 
+def matches(d,text):
+    words,labels=d["labels"],d["exclusive"]
+    need(len(words)==len(labels)>0 and len(set(labels))==len(labels),PATH+"labels","exclusive mapping")
+    return {label for word,label in zip(words,labels) if word in text}
+
+
 def revise(d,accept):
     need(isinstance(accept,dict) and accept.get("mode") in ("items","rule"),PATH+"accept.mode","items or rule")
-    def hit(target):
-        return d["labels"][0] in d["comments"].get(target["item"],"")
     locked=d["locked"]
     target={k:locked[k] for k in ("dataset","item")}
-    manual=d["manual"]
-    need(manual and len(set(map(canonical,manual)))==len(manual) and all(map(hit,manual))
-         and target not in manual,PATH+"manual","unique unlocked hits")
-    need(locked["item"] in d["comments"],PATH+"locked.item","comment reference")
     need(locked["label"] in d["exclusive"] and locked["by"]=="researcher" and locked["reason"].strip(),
          PATH+"locked","label, researcher and reason")
-    conflicts=[locked] if hit(locked) and locked["label"]!=d["exclusive"][0] else []
-    if accept["mode"]=="items":
+
+    def classify(obj,field):
+        path=PATH+field
+        need(isinstance(obj,dict) and set(obj)=={"dataset","item"},path,"dataset and item fields only")
+        item=obj["item"]
+        need(isinstance(item,str) and item in d["comments"],path+".item","comment reference")
+        ds=obj["dataset"]
+        need(isinstance(ds,dict) and isinstance(ds.get("study"),dict),path+".dataset","fixed dataset")
+        study=ds["study"].get("id")
+        name=ds.get("id")
+        need(study in d["studies"] and name and ds==ref("dataset",name,1,dict(study=study,batch=name),study),
+             path+".dataset","fixed version")
+        return matches(d,d["comments"][item])
+
+    def preview(items,field):
+        path=PATH+field
+        need(isinstance(items,list) and items,path,"nonempty preview")
+        for obj in items:
+            hits=classify(obj,field)
+            at=path+"."+obj["item"]
+            need(obj!=target,at,"locked")
+            need(hits,at,"no_match")
+            need(len(hits)==1,at,"conflict")
+        need(len(set(map(canonical,items)))==len(items),path,"unique items")
+
+    def conflict(obj,hits):
+        return dict(obj,labels=[x for x in d["exclusive"] if x in hits])
+
+    manual=d["manual"]
+    preview(manual,"manual")
+    hits=classify(target,"locked")
+    conflicts=[]
+    if len(hits)>1:
+        conflicts.append(conflict(locked,hits))
+    elif hits and locked["label"] not in hits:
+        conflicts.append(locked)
+
+    by_item=accept["mode"]=="items"
+    if by_item:
         chosen=accept.get("items")
-        need(chosen and len(set(map(canonical,chosen)))==len(chosen) and
-             all(x in manual for x in chosen),PATH+"accept.items","preview subset")
-        later=[x for x in d["later"] if x in chosen]
+        preview(chosen,"accept.items")
+        need(all(x in manual for x in chosen),PATH+"accept.items","preview subset")
     else:
         need(accept.get("ruleset")==d["ruleset"],PATH+"accept.ruleset","fixed version")
         scope=accept.get("scope",{}).get("dataset")
         need(scope and any(x["dataset"]==scope for x in manual),PATH+"accept.scope","preview dataset")
         chosen=[x for x in manual if x["dataset"]==scope]
-        later=[x for x in d["later"] if x["dataset"]==scope and x!=target and hit(x)]
+
+    later=[]
+    for obj in d["later"]:
+        hits=classify(obj,"later")
+        if by_item or obj==target or obj["dataset"]!=scope:
+            continue
+        if len(hits)>1:
+            conflicts.append(conflict(obj,hits))
+        elif hits:
+            later.append(obj)
     return dict(accepted=chosen,next_batch=later,locked_reason=locked["reason"],conflicts=conflicts)
 
 

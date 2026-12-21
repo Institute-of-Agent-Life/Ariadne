@@ -118,6 +118,8 @@ def go_events(path):
                 running.add(key)
             elif action in ("pass", "skip"):
                 if not name:
+                    # go test also emits skip for unrelated packages with no tests.
+                    need(action=="pass" or not any(k[1]==package for k in started), location)
                     finished.add(package)
                     continue
                 need(key not in ended, location+" duplicate result")
@@ -200,6 +202,7 @@ def check(results=None, final=False, phases=()):
         row = items[key]
         s = plan["scope"]
         need(s == row["scope"], key+" scope")
+        need(isinstance(row.get("evidence"), list), key+" evidence list")
         status = row["synthetic"]
         if s == "deferred":
             reason = "標準庫沒有解碼器，報告「不支援的編碼」並保留原檔"

@@ -1009,7 +1009,13 @@
         "request_id": "q1",
         "seq": null,
         "outcome": "conflict",
-        "latest": 1
+        "latest": [
+          {
+            "item": "u",
+            "definition": 1,
+            "seq": 1
+          }
+        ]
       },
       {
         "request_id": "q2",
@@ -1020,7 +1026,13 @@
         "request_id": "q3",
         "seq": null,
         "outcome": "conflict",
-        "latest": 2
+        "latest": [
+          {
+            "item": "u",
+            "definition": 1,
+            "seq": 2
+          }
+        ]
       },
       {
         "request_id": "q4",

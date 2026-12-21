@@ -7,6 +7,8 @@ import io
 import itertools
 import json
 import math
+import os
+import shutil
 from datetime import date, timedelta
 from pathlib import Path
 import subprocess
@@ -18,6 +20,7 @@ sys.dont_write_bytecode=True
 sys.path.insert(0,str(ROOT))
 from contracts import eligible, utc
 PY = "/usr/bin/python3"
+PCG = ["go","run",ROOT/"permutation.go"]
 
 
 def canonical(value):
@@ -306,7 +309,7 @@ def rules(files):
 
 
 def permutations(requests):
-    draws=json.loads(subprocess.check_output(["go","run",ROOT/"permutation.go"],input=encoded(requests)))
+    draws=json.loads(subprocess.check_output(PCG,input=encoded(requests)))
     require(len(draws)==len(requests) and draws and
             all(type(row) is list and sorted(row)==list(range(q[2])) for row,q in zip(draws,requests)),
             "permutation.go invalid PCG permutations")
@@ -474,10 +477,10 @@ def journal_answer(doc):
             for x in edits:
                 require(x["quote"]==doc["text"][x["item"]] and x["type"] in ("returned","judged")
                         and "by" not in x,"journal.json.quote or type")
-            wrong=[layer.get(x["item"],{}).get("seq",0) for x in edits
+            wrong=[dict(item=x["item"],definition=v,seq=layer.get(x["item"],{}).get("seq",0)) for x in edits
                    if x["prev"]!=layer.get(x["item"],{}).get("seq",0)]
             if wrong:
-                result.update(outcome="conflict",latest=wrong[0])
+                result.update(outcome="conflict",latest=wrong)
                 continue
             if a.get("delivery")=="torn":
                 result["outcome"]="torn"
@@ -630,12 +633,13 @@ def build(root):
         files[base+"reference.txt"]=f"N= {n}\nterm estimate se\naccuracy {accuracy:.12f} {se:.12f}\nEND MODEL\n".encode()
         files[base+"manifest.json"]=encoded(manifest(files[base+"features.csv"],script,version))
     # Only synthetic, deterministic constructors above and the pinned program are inputs.
-    cli=root/"ariadne"
-    subprocess.run(["go","build","-o",cli,"./cmd/ariadne"],check=True)
-    for name,raw_bytes in files.items():
+    cli=Path(os.environ.get("ARIADNE_BIN") or root/"ariadne")
+    if "ARIADNE_BIN" not in os.environ:
+        subprocess.run(["go","build","-o",cli,"./cmd/ariadne"],check=True)
+    for name,payload in files.items():
         path=root/name
         path.parent.mkdir(exist_ok=True)
-        path.write_bytes(raw_bytes)
+        path.write_bytes(payload)
     for before in ("before","after"):
         path=root/before/"manifest.json"
         value=json.loads(path.read_bytes())
@@ -643,6 +647,21 @@ def build(root):
         value["confirmation"]=dict(by="synthetic-fixture",digest=checksum)
         files[before+"/manifest.json"]=encoded(value)
     return files
+
+
+def verify_staged(root,files):
+    # Include the final confirmations and check exactly what will be published.
+    for name,payload in files.items():
+        path=root/name
+        if path.read_bytes()!=payload:
+            path.write_bytes(payload)
+    # Copy only the independent checker's dependencies. All data is newly built.
+    for name in ("check","contracts","effects","events","premises","report","sampling"):
+        shutil.copyfile(ROOT/(name+".py"),root/(name+".py"))
+    env=dict(os.environ)
+    env.setdefault("ARIADNE_BIN",str(root/"ariadne"))
+    result=subprocess.run([sys.executable,"-I",root/"check.py"],env=env,text=True,capture_output=True)
+    require(result.returncode==0,result.stderr.strip() or result.stdout.strip() or "check.py failed")
 
 
 def publish(root,files):
@@ -657,6 +676,7 @@ def main():
     try:
         with tempfile.TemporaryDirectory() as tmp:
             files=build(Path(tmp))
+            verify_staged(Path(tmp),files)
         publish(ROOT,files)
         print("PASS synthetic P11 generated",len(files))
     except (ValueError,OSError,subprocess.CalledProcessError) as exc:

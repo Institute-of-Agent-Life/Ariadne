@@ -218,7 +218,7 @@ def verify_p11(rows, scope):
         if item not in mandatory or states != ["passed"]:
             keys = " ".join(owners.get(item, ["P11"]))
             raise ValueError(f"{keys} fixture {item} {states or 'missing'}")
-    if sha256(payload).hexdigest() != "9cd416bc2ac8208369785e28362ed34c1480c6f125ff8ba41eeeb87740383193":
+    if sha256(payload).hexdigest() != "c27ef4d70ae3baa67cb85dfeb967af87b1f9e63f7be850d1279d15a2ae37c577":
         raise ValueError("P11 mandatory.json sha256")
 
 
@@ -228,7 +228,7 @@ def check_p11(results):
         env = dict(os.environ, TMPDIR=tmp, ARIADNE_BIN=str(cli))
         subprocess.run(["go", "build", "-o", cli, "./cmd/ariadne"], env=env, check=True)
         output = results/"python.json"
-        rows = json.loads(output.read_bytes()) if output.exists() else []
+        rows = []
         failures = []
         for script in [P11/"check.py", *sorted(P11.glob("test_*.py"))]:
             report = results/("p11-" + script.stem + ".json")
@@ -256,7 +256,9 @@ def check_p11(results):
             sys.exit(str(exc))
         if failures:
             sys.exit(" | ".join(failures))
-        output.write_text(json.dumps(rows, ensure_ascii=False, indent=2))
+        previous = json.loads(output.read_bytes()) if output.exists() else []
+        others = [row for row in previous if not row["file"].startswith(P11.as_posix()+"/")]
+        output.write_text(json.dumps(others + rows, ensure_ascii=False, indent=2))
 
 
 def acceptance_p11(results=None):

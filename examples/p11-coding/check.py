@@ -18,9 +18,9 @@ ROOT=Path(__file__).resolve().parent
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(ROOT))
 from contracts import Invalid, need, integer, number, utc, canonical, digest, complete_token, ref
-from effects import corrections, effect, revise
+from effects import corrections, effect, matches, revise
 from events import event_line, simulate, fold, journal
-from sampling import (audit, audit_series, groups, perm, probability, public_projection,
+from sampling import (audit, audit_series, design_audit, design_sample, groups, perm, probability, public_projection,
                       public_sample, sample, upper, verify_draws)
 from premises import validate, TABLE, walk, RAW_ROWS
 from report import options, save
@@ -136,7 +136,9 @@ def raw(doc,data):
     events=[]
     cov={}
     sources={}
-    need({"may","june","late"}<={b["id"] for b in doc["batches"]},"raw.json.batches","required references")
+    batches={b["id"]:b for b in doc["batches"]}
+    need(len(batches)==len(doc["batches"]) and {"may","june","late"}<=batches.keys(),
+         "raw.json.batches","unique batch references")
     for schema in doc["schemas"]:
         need(schema["id"]=="text" and schema["quantity"]=="integer","raw.json.schemas","id and quantity types")
     for b in doc["batches"]:
@@ -160,7 +162,8 @@ def raw(doc,data):
                 rid=row["id"] or f"tmp:{name}:{idx}:{line}"
                 need(rid not in sources[name],path+".id","duplicate")
                 sources[name].add(rid)
-                events.append(dict(record=rid,batch=name,time=(collected,arrived,len(events)),row=row))
+                events.append(dict(record=rid,batch=name,time=(collected,arrived,idx,line,name),row=row))
+    events.sort(key=lambda e:e["time"])
     frozen=doc["frozen"]
     path="history/measurement-v1.json"
     history=data[path]
@@ -175,7 +178,13 @@ def raw(doc,data):
                         missing=schema["missing_codes"].get(v["row"]["quantity"])) for k,v in chosen.items()}
         return dict(synthetic=True,binding=binding,records=records,
                     numerator=sum("閃退" in r["row"]["text"] for r in chosen.values()),denominator=len(chosen))
-    paths=[path for b in doc["batches"] if b["id"] in frozen["batches"] for path in [b["file"]]+b["extra"]]
+    cutoff=utc(frozen["as_of"],"raw.json.frozen.as_of")
+    paths=[]
+    for key in frozen["batches"]:
+        need(key in batches,"raw.json.frozen.batches","batch reference")
+        b=batches[key]
+        need(utc(b["arrived_at"],"raw.json.arrived_at")<=cutoff,"raw.json."+key+".arrived_at","after frozen cutoff")
+        paths.extend([b["file"]]+b["extra"])
     need(paths and set(paths)==frozen["files"].keys(),"raw.json.frozen.files","batch members")
     for name in paths:
         buf=io.StringIO()
@@ -188,12 +197,12 @@ def raw(doc,data):
     before=canonical(history)
     after=canonical(restored)
     revised=replay(dict(batches=frozen["batches"]+["late"],schema=len(doc["schemas"]),
-                        schema_sha256=digest(canonical(doc["schemas"][-1])),as_of=doc["batches"][-1]["arrived_at"]))
+                        schema_sha256=digest(canonical(doc["schemas"][-1])),as_of=batches["late"]["arrived_at"]))
     old,new=restored["records"],revised["records"]
     def share(snapshot):
         return f"{snapshot['numerator']}/{snapshot['denominator']}"
     need(old and new and before==after and old!=new,"raw.json.frozen","frozen/revised snapshot")
-    initial=data["may.csv"]
+    initial=data[batches["may"]["file"]]
     ids=[r["id"] for r in initial]
     need(len(set(ids))>len({int(k) for k in ids}) and len(ids)==len(set(ids)),"may.csv.id","leading zero collision")
     possible=[]
@@ -204,7 +213,7 @@ def raw(doc,data):
                 possible.append(r["id"])
     traces=[e["row"]["text"] for e in events if e["record"]==ids[0]]
     missing=sources["may"]-sources["june"]
-    deleted=deletions(sources["may"],sources["june"],doc["batches"][1]["mode"],cov["may"],cov["june"])
+    deleted=deletions(sources["may"],sources["june"],batches["june"]["mode"],cov["may"],cov["june"])
     need(missing and not deleted,"raw.json.partial","missing page cannot prove deletion")
     products=doc["product"]
     months=sorted({e["time"][0].strftime("%Y-%m") for e in events})
@@ -213,12 +222,12 @@ def raw(doc,data):
         missing=sorted({r["quantity"] for r in initial if r["quantity"] in doc["schemas"][0]["missing_codes"]}),
         coverage=cov,partial=dict(deleted=sorted(deleted),not_seen=sorted(missing-deleted)),
         segments=1+sum(a!=b for a,b in zip(products,products[1:])),
-        counts=[len(traces),len(set(traces)),int(ids[0] in latest)],same_content=initial==data["june.csv"],
+        counts=[len(traces),len(set(traces)),int(ids[0] in latest)],same_content=initial==data[batches["june"]["file"]],
         temporary_count=sum(k.startswith("tmp:") for k in latest),replay_equal=before==after,
         month_added=months[1:],alignment=align(traces[0],traces[-1]),
         old_missing={k:v["missing"] for k,v in old.items()},new_missing={k:v["missing"] for k,v in new.items()},
         old_share=share(restored),new_share=share(revised),
-        latest_added=sorted(sources["late"]-set(old)))
+        latest_added=sorted(new.keys()-old.keys()))
 
 
 def windows(d):
@@ -341,7 +350,10 @@ def t02(doc):
     for row in doc["timeline"]:
         need(row["capture"] in doc["captures"] and row["state"] in ("persisting","resolved"),
              "labels.json.timeline","capture or state")
-        evidence(doc["captures"][row["capture"]],row["basis"],"labels.json.timeline")
+        text=doc["captures"][row["capture"]]
+        evidence(text,row["basis"],"labels.json.timeline")
+        need(row["basis"]["span"]==[0,len(text)] and row["basis"]["quote"]==text,
+             "labels.json.timeline.basis.quote","complete capture required")
         timeline.append(row["state"])
     layers=doc["versions"]
     ans={f"{m}{i}":measure(v,group,m) for m in ("keep","merge","exclude")
@@ -419,6 +431,10 @@ def t03(doc):
     rows=core_bounds(canonical(dict(schema="ariadne.bounds/v1",synthetic=True,groups=doc["groups"],cases=cases)))
     fields="legal a_more tie b_more min_pp max_pp".split()
     result={r["id"]:[r[k] for k in fields] for r in rows}
+    return result
+
+
+def design_t03(result):
     equal(result,dict(free=[256,219,28,9,-20,60],fixA=[128,120,7,1,-10,60],
                       fixB=[64,42,15,7,-20,40],paired=[16,16,0,0,20,20]),"T03")
     return result
@@ -459,12 +475,12 @@ def destinations(d):
     for r in sorted(pool,key=lambda r:(-(r["score"] or 0),r["item"])):
         representatives.setdefault(r["group"],r["item"])
     for r in pool:
-        matched={label for word,label in zip(d["labels"],d["exclusive"]) if word in r["text"]}
+        matched=matches(d,r["text"])
         if representatives[r["group"]]!=r["item"]:
             route="merged"
         elif r["score"] is None:
             route="ambiguous"
-        elif set(d["exclusive"])<=matched:
+        elif len(matched)>1:
             route="conflict"
         elif matched:
             route="applied"
@@ -487,21 +503,27 @@ def rules(d):
          all(step.startswith("filter:") or step in ("dedupe:g","dedupe:h") for step in d["steps"]),
          "rules.json.order","step references")
     q=destinations(d)
-    need(len(q)==8 and set(map(len,q.values()))=={1} and sum(map(len,q.values()))==len(d["rows"]),"rules.destinations","eight routes")
     steps=[d["steps"][i] for i in d["order"]]
     a=execute_order(d["swap"],steps)
     b=execute_order(d["swap"],[steps[1],steps[0]]+steps[2:])
     first=next((i for i,(x,y) in enumerate(zip(a,b),1) if x!=y),None)
     order=dict(original=a[-1],swapped=b[-1],first=first,same=a[-1]==b[-1],
                changed=sorted(set(a[-1])^set(b[-1])))
-    need(first==1 and a[-1]==["C"] and b[-1]==["B"],"rules.order","equal totals different items")
     script=trial(d,d["script"]["min_score"])
-    diff=sorted(set(q["applied"])^set(script))
-    need(len(diff)==1,"rules.script","one mismatch")
+    diff=sorted(set(q.get("applied",[]))^set(script))
     writes=effect(d["actions"])
     return dict(destinations=q,order=order,**revise(d,d["accept"]),
                 script=dict(changed=diff,same=not diff,authoritative=script),
                 after_withdraw=writes,**corrections(d))
+
+
+def design_rules(result):
+    q=result["destinations"]
+    need(len(q)==8 and set(map(len,q.values()))=={1},"rules.destinations","eight routes")
+    order=result["order"]
+    need(order["first"]==1 and order["original"]==["C"] and order["swapped"]==["B"],
+         "rules.order","equal totals different items")
+    need(len(result["script"]["changed"])==1,"rules.script","one mismatch")
 
 
 def leak(doc):
@@ -680,6 +702,10 @@ def conclusions(data):
                     (audit,"audit"),(sample,"sample"),(journal,"journal")):
         ans[fn.__name__]=fn(data[name+".json"])
     design_t02(ans["t02"])
+    design_t03(ans["t03"])
+    design_rules(ans["rules"])
+    design_audit(ans["audit"])
+    design_sample(ans["sample"])
     ans["leak"],exports=leak(data["leak.json"])
     for side,rows in zip(("before/","after/"),exports):
         equal(rows,data[side+"features.csv"],side+"features.csv")

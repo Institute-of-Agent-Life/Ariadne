@@ -192,7 +192,7 @@ class Journal(unittest.TestCase):
         new=check.journal(self.d)
         self.assertNotEqual(new,original)
         self.assertEqual([r["outcome"] for r in new["requests"][3:5]],["accepted","conflict"])
-        self.assertEqual(new["requests"][4]["latest"],3)
+        self.assertEqual(new["requests"][4]["latest"],[dict(item="u",definition=1,seq=3)])
 
     def test_normal_ack(self):
         original=check.journal(self.d)

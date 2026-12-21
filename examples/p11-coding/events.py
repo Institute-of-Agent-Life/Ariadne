@@ -15,7 +15,19 @@ def definition(doc,v):
     return ref("definition","tone",v,doc["definitions"][v-1])
 
 
+COMMON={"seq","set","request_id","at","by"}
+CHILD={"item","type","prev","body"}
+BATCH=COMMON|{"type","events"}
+SINGLE=COMMON|CHILD
+
+
+def fields(value,allowed,path):
+    diff=sorted(set(value)^allowed)
+    need(not diff,PATH+path,"event fields "+str(diff))
+
+
 def event_line(a,seq,doc):
+    need(a.get("set") is None,PATH+"set","dataset journal")
     caller=doc["callers"].get(a.get("caller"))
     need(caller and caller["id"] and caller["role"]=="researcher" and "by" not in a,
          PATH+"caller","registered researcher")
@@ -24,6 +36,9 @@ def event_line(a,seq,doc):
     fixed=definition(doc,version)
 
     def child(action):
+        if a["type"]=="batch":
+            forbidden=sorted(COMMON.intersection(action))
+            need(not forbidden,PATH+"items","outer fields "+str(forbidden))
         kind=action["type"]
         item=action["item"]
         need("by" not in action and item in doc["text"],PATH+"item","registered subject, no by")
@@ -33,6 +48,7 @@ def event_line(a,seq,doc):
             need((s["item"],s["definition"])==(item,version),PATH+"suggestion","item and version")
             body=dict(suggestion=dict(id=s["id"],sha256=digest(canonical(s))))
         else:
+            need("prev" in action,PATH+"prev","explicit state version")
             need(action["quote"]==doc["text"][item],PATH+"quote","evidence")
             if kind=="judged":
                 label=action["label"]
@@ -43,7 +59,7 @@ def event_line(a,seq,doc):
             else:
                 need(kind=="returned" and action["label"] is None,PATH+"type","return")
                 body.update(reason="重判")
-        return dict(item=item,type=kind,prev=action.get("prev",0),body=body)
+        return dict(item=item,type=kind,prev=0 if kind=="seen" else action["prev"],body=body)
 
     common=dict(seq=seq,set=None,request_id=a["request_id"],at=a["at"],by=caller["role"])
     if a["type"]=="batch":
@@ -56,6 +72,8 @@ def changes(row,doc,states):
     seq=row["seq"]
     need(row.get("type") in ("batch","judged","returned","seen"),PATH+"events.type","operation")
     batch=row["type"]=="batch"
+    fields(row,BATCH if batch else SINGLE,"events")
+    need(row["set"] is None,PATH+"set","dataset journal")
     children=row.get("events") if batch else [row]
     need(children and isinstance(children,list),PATH+"events","nonempty")
     updates={}
@@ -63,6 +81,8 @@ def changes(row,doc,states):
     stale=[]
     for i,child in enumerate(children):
         need(isinstance(child,dict),PATH+"events","event object")
+        if batch:
+            fields(child,CHILD,f"events.{i}")
         body=child.get("body")
         item=child.get("item")
         kind=child.get("type")
@@ -85,7 +105,7 @@ def changes(row,doc,states):
         need(key not in updates,PATH+"events","unique keys")
         latest=states.get(key,{}).get("seq",0)
         if integer(child.get("prev"),PATH+"prev")!=latest:
-            stale.append(latest)
+            stale.append(dict(item=item,definition=v,seq=latest))
         label=None
         if kind=="judged":
             claims=body.get("labels")
@@ -97,7 +117,8 @@ def changes(row,doc,states):
             spans=[dict(span=[0,len(text)],quote=text)]
             need(body.get("evidence")==claims[0].get("spans")==spans,PATH+"quote","evidence")
         else:
-            need(kind=="returned" and latest and body.get("reason"),PATH+"type","return after judgment")
+            need(kind=="returned" and body.get("reason"),PATH+"type","return reason")
+            eligible(states.get(key,{}).get("label"),PATH+"returned")
         event=f"tone#{seq}"+(f".{i}" if batch else "")
         updates[key]=dict(seq=seq,label=label,event=event)
     return updates,opened,stale
@@ -118,7 +139,7 @@ def fold(events,doc):
         previous=stamp
         saved.add(row["request_id"])
         updates,opened,stale=changes(row,doc,states)
-        need(not stale,PATH+"prev","stale event")
+        need(not stale,PATH+"prev","stale event "+str(stale))
         states.update(updates)
         seen.extend(opened)
     versions={}
@@ -152,7 +173,7 @@ def simulate(attempts,doc):
             continue
         updates,_,stale=changes(event,doc,states)
         if stale:
-            result.update(outcome="conflict",latest=stale[0])
+            result.update(outcome="conflict",latest=stale)
             continue
         line=canonical(event)+b"\n"
         if delivery=="torn":

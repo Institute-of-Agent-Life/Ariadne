@@ -107,6 +107,26 @@ class Acceptance(unittest.TestCase):
     def test_playwright_duplicate_failure(self):
         self.playwright_error(True)
 
+    def test_reject_skipped_package(self):
+        self.mark()
+        self.streams(self.probes+self.tests)
+        path=self.results/"go.json"
+        rows=[json.loads(line) for line in path.read_text().splitlines()]
+        package=next(t["package"] for t in self.tests if t["kind"]=="go")
+        next(r for r in rows if "Test" not in r and r["Package"]==package)["Action"]="skip"
+        path.write_text("".join(json.dumps(r)+"\n" for r in rows))
+        self.assertIn(package,self.run_gate("skip"))
+        self.streams(self.probes+self.tests)
+        self.run_gate()
+
+    def test_reject_evidence_object(self):
+        self.mark()
+        row=self.items[self.key]
+        row["evidence"]=dict.fromkeys(row["evidence"],True)
+        self.run_gate("R06.01 evidence",results=False)
+        self.mark()
+        self.run_gate(results=False)
+
     def test_four_reports(self):
         self.mark()
         self.streams(self.probes+self.tests)
