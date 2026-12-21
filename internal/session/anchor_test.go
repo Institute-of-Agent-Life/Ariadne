@@ -165,6 +165,20 @@ func anchorCases(t *testing.T, f fixtures) {
 		t.Run(reason, func(t *testing.T) {
 			t.Parallel()
 			runs := t.TempDir()
+			if reason == "permission" {
+				probe, err := os.MkdirTemp(runs, "permission-")
+				must(t, err)
+				must(t, os.Chmod(probe, 0))
+				_, readErr := os.ReadDir(probe)
+				must(t, os.Chmod(probe, 0700))
+				must(t, os.Remove(probe))
+				if readErr == nil {
+					t.Skip("此檔案系統不執行權限位")
+				}
+				if !os.IsPermission(readErr) {
+					t.Fatal("permission probe", readErr)
+				}
+			}
 			dir := filepath.Join(runs, a.Run)
 			must(t, os.CopyFS(dir, os.DirFS(filepath.Join(f.runs, a.Run))))
 			must(t, os.WriteFile(filepath.Join(runs, "RECEIPTS.jsonl"), data(t, filepath.Join(f.runs, "RECEIPTS.jsonl")), 0600))
@@ -220,6 +234,49 @@ func TestRewriteEdges(t *testing.T) {
 		r := match(a, []record{{id: "x", text: []rune("abcdXYZmnopQRST")}})
 		if r.Status != "rewritten" || tc.want < 0 && r.Caret != nil || tc.want >= 0 && (r.Caret == nil || r.Caret.Offset != tc.want) {
 			t.Errorf("offset %d want %d", tc.offset, tc.want)
+		}
+	}
+}
+
+// F5 揭露缺陷。插入與刪除的重複區有多種最大對齊，兩側為成功對照。
+func TestRewriteAlignments(t *testing.T) {
+	t.Parallel()
+	for _, ch := range []string{"X", "字", "😀"} {
+		before, after := "前", "後"
+		if ch == "X" {
+			before, after = "", ""
+		}
+		short := "abcd" + ch + ch + "efgh"
+		long := "abcd" + ch + ch + ch + "efgh"
+		for _, tc := range []struct {
+			op, old, now  string
+			right, mapped int
+		}{
+			{"insert", short, long, 7, 8}, {"delete", long, short, 8, 7},
+		} {
+			for _, at := range []int{3, 5, tc.right} {
+				r := match(Anchor{Text: tc.old, Caret: at}, []record{{id: "r", text: []rune(before + tc.now + after)}})
+				if r.Status != "rewritten" || len(r.Candidates) != 1 {
+					t.Fatal("candidate lost")
+				}
+				c := r.Candidates[0]
+				if c.Prefix != 6 || c.Suffix != 4 || len(c.Diff) == 0 || c.Parts[0].Before != before || c.Parts[0].After != after {
+					t.Fatal("display alignment or context lost")
+				}
+				if at == 5 {
+					if r.Caret != nil {
+						t.Errorf("%s ambiguous caret mapped to %d", tc.op, r.Caret.Offset)
+					}
+				} else {
+					want := at
+					if at == tc.right {
+						want = tc.mapped
+					}
+					if r.Caret == nil || r.Caret.Offset != len([]rune(before))+want {
+						t.Errorf("%s unique mapping lost at %d", tc.op, at)
+					}
+				}
+			}
 		}
 	}
 }

@@ -19,7 +19,8 @@ func History[T any](r *os.Root, dir string, verify func(T, int) string) ([]T, er
 	}
 	count := 0
 	for _, n := range names {
-		if n == "conflicts" {
+		// Read-only recovery inspects versions before it may remove a torn temp.
+		if n == "conflicts" || temp.MatchString(n) {
 			continue
 		}
 		if !strings.HasPrefix(n, "v") || !strings.HasSuffix(n, ".json") {

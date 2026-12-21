@@ -14,7 +14,22 @@ var (
 
 func (*Conflict) Error() string { return "note version conflict" }
 
-func history(r *os.Root, k Key, create bool) (string, []Version, error) {
+// Keep the key in the immutable file, without changing the public response.
+type noteContent struct {
+	Key
+	Note
+	Version int `json:"version"`
+}
+type storedVersion struct {
+	noteContent
+	SHA256 string `json:"sha256"`
+}
+
+func (v storedVersion) result() *Version {
+	return &Version{Note: v.Note, Version: v.Version, SHA256: v.SHA256}
+}
+
+func history(r *os.Root, k Key, create bool) (string, []storedVersion, error) {
 	if !fs.ID(k.Study) || !fs.ID(k.Branch) || !fs.ID(k.Node) {
 		return "", nil, ErrInvalid
 	}
@@ -25,8 +40,8 @@ func history(r *os.Root, k Key, create bool) (string, []Version, error) {
 	if e != nil {
 		return "", nil, e
 	}
-	vs, e := fs.History(r, dir, func(v Version, n int) string {
-		if v.Version != n || v.SHA256 != fs.Digest(v.Note) {
+	vs, e := fs.History(r, dir, func(v storedVersion, n int) string {
+		if v.Key != k || v.Version != n || v.SHA256 != fs.Digest(v.noteContent) {
 			return ""
 		}
 		return v.RequestID
@@ -52,7 +67,7 @@ func ReadLocked(r *os.Root, k Key, version int) (*Version, error) {
 	if version == 0 || version > len(vs) {
 		return nil, os.ErrNotExist
 	}
-	return &vs[version-1], nil
+	return vs[version-1].result(), nil
 }
 
 func locked(workspace string, fn func(*os.Root) (*Version, error)) (*Version, error) {
@@ -85,17 +100,18 @@ func save(r *os.Root, w Write, stage func(string)) (*Version, error) {
 	}
 	var latest *Version
 	if len(vs) > 0 {
-		latest = &vs[len(vs)-1]
+		latest = vs[len(vs)-1].result()
 	}
 	for _, v := range vs {
 		if v.RequestID == w.RequestID {
 			if v.Note != w.Note {
 				return nil, &Conflict{latest}
 			}
-			return &v, nil
+			return v.result(), nil
 		}
 	}
-	v := Version{w.Note, w.BaseVersion + 1, fs.Digest(w.Note)}
+	content := noteContent{w.Key, w.Note, w.BaseVersion + 1}
+	v := storedVersion{content, fs.Digest(content)}
 	if w.BaseVersion != len(vs) {
 		if err := fs.KeepConflict(r, dir, v); err != nil {
 			return nil, err
@@ -105,5 +121,5 @@ func save(r *os.Root, w Write, stage func(string)) (*Version, error) {
 	if e = fs.Publish(r, fs.Name(dir, v.Version), v, stage); e != nil {
 		return nil, e
 	}
-	return &v, nil
+	return v.result(), nil
 }

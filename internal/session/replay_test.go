@@ -187,7 +187,7 @@ func (r *replay) body(id string) string {
 }
 func (r *replay) pos(id string, n int) *Position {
 	b := r.latest[id]
-	return &Position{Place: b.Place, Viewport: b.Viewport, Filters: map[string]json.RawMessage{"sample": json.RawMessage("[]")}, Breakpoint: &id, Version: n, Discussion: r.current[id]}
+	return &Position{Place: b.Place, Viewport: b.Viewport, Filters: map[string]json.RawMessage{"in_sample": json.RawMessage("true")}, Breakpoint: &id, Version: n, Discussion: r.current[id]}
 }
 func (r *replay) flush() {
 	if r.pending == nil {

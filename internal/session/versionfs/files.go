@@ -1,5 +1,7 @@
 // Package versionfs handles immutable numbered files. Callers serialize all
 // changes with the owning study's session.lock or the workspace dispatch.lock.
+// The final absence check and rename rely on every Ariadne writer holding
+// that same lock. They cannot exclude an outside writer racing the rename.
 package versionfs
 
 import (

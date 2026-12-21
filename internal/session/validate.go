@@ -2,10 +2,12 @@ package session
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -36,8 +38,74 @@ func (p Place) valid(study string) bool {
 func validSurface(s string) bool {
 	return slices.Contains([]string{"note", "proposal", "judgment", "discussion"}, s)
 }
+func validRaw(raw json.RawMessage) bool { return utf8.Valid(raw) && json.Valid(raw) }
+
+func (e Editor) validJSON() bool {
+	if !validRaw(e.Target) {
+		return false
+	}
+	for k, v := range e.Fields {
+		if !utf8.ValidString(k) || !validRaw(v) {
+			return false
+		}
+	}
+	return true
+}
+
+// Only identifiers and flags belong in the activity log.
+var filterRules = map[string]func(json.RawMessage) bool{
+	"branch": filterIDs, "run": filterIDs, "product": filterIDs, "unit": filterIDs,
+	"time": filterIDs, "kind": filterIDs, "status": filterIDs, "rule": filterIDs,
+	"kept": filterFlag, "in_sample": filterFlag,
+}
+
+func filterFlag(raw json.RawMessage) bool {
+	var flag *bool
+	return json.Unmarshal(raw, &flag) == nil && flag != nil
+}
+func filterIDs(raw json.RawMessage) bool {
+	var values []string
+	if json.Unmarshal(raw, &values) != nil {
+		var id string
+		if json.Unmarshal(raw, &id) != nil {
+			return false
+		}
+		values = []string{id}
+	}
+	if values == nil || len(values) > 50 {
+		return false
+	}
+	for _, id := range values {
+		if id == "" || utf8.RuneCountInString(id) > 64 {
+			return false
+		}
+		for _, ch := range id {
+			if unicode.IsSpace(ch) || unicode.IsControl(ch) || strings.ContainsRune("，。！？；：、,.!?;:", ch) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (p *Position) checkFilters() error {
+	if p == nil {
+		return nil
+	}
+	for k, v := range p.Filters {
+		check := filterRules[k]
+		if check == nil || !validRaw(v) || !check(v) {
+			if !fs.ID(k) {
+				return fmt.Errorf("%w: filters", ErrInvalid)
+			}
+			return fmt.Errorf("%w: filters.%s", ErrInvalid, k)
+		}
+	}
+	return nil
+}
+
 func (p *Position) valid(study string) bool {
-	if p == nil || !p.Place.valid(study) || p.Viewport.Map != p.Place.Map || !(p.Viewport.Zoom > 0) {
+	if p == nil || p.checkFilters() != nil || !p.Place.valid(study) || p.Viewport.Map != p.Place.Map || !(p.Viewport.Zoom > 0) {
 		return false
 	}
 	if d := p.Discussion; d != nil && (!fs.ID(d.TaskID) || d.MessageID != nil && !fs.ID(*d.MessageID) || d.Start < 0 || d.End < d.Start) {
@@ -63,6 +131,9 @@ func (e Event) valid(study string) bool {
 	case "edit", "cursor", "discuss_send", "discuss_draft", "discuss_read", "view":
 		a.Pos = e.Pos
 		if !e.Pos.valid(study) || (e.Type == "view") != (e.Pos.Breakpoint == nil) {
+			return false
+		}
+		if e.Type == "cursor" && e.Pos.Version < 2 {
 			return false
 		}
 		d := e.Pos.Discussion
@@ -173,7 +244,7 @@ func (b Breakpoint) valid(study string, n int) bool {
 	if !validSurface(e.Surface) || b.Kind != "edit" && b.Kind != "discussion" || (b.Kind == "discussion") != (e.Surface == "discussion") {
 		return false
 	}
-	if len(e.Fields) == 0 || !json.Valid(e.Target) || f.Field == "" || f.Start < 0 || f.End < f.Start || !slices.Contains([]string{"none", "forward", "backward"}, f.Direction) {
+	if len(e.Fields) == 0 || !e.validJSON() || f.Field == "" || f.Start < 0 || f.End < f.Start || !slices.Contains([]string{"none", "forward", "backward"}, f.Direction) {
 		return false
 	}
 	if e.Surface == "note" || e.Surface == "discussion" {
@@ -213,4 +284,35 @@ func (b Breakpoint) valid(study string, n int) bool {
 		}
 	}
 	return fs.Digest(b) != ""
+}
+
+// A cursor can carry only a new focus, selection, viewport and event watermark.
+// Compare the full remainder so that future content fields are protected too.
+func cursorOnly(v Version, vs []Version) bool {
+	if v.Version < 2 || v.Version-2 >= len(vs) {
+		return false
+	}
+	prev := vs[v.Version-2].Breakpoint
+	prev.Editor.Focus = v.Editor.Focus
+	prev.Selection = v.Selection
+	prev.Viewport = v.Viewport
+	prev.EventsSeq = v.EventsSeq
+	return fs.Digest(prev) == fs.Digest(v.Breakpoint)
+}
+
+func sameSurface(a, b Version) bool {
+	return a.Kind == b.Kind && a.Editor.Surface == b.Editor.Surface
+}
+
+func restoredFocus(original, snapshot, latest Editor) string {
+	target := fs.Digest(original.Target)
+	if fs.Digest(snapshot.Target) != target || fs.Digest(latest.Target) != target {
+		return "target_changed"
+	}
+	f := snapshot.Focus
+	var text *string
+	if json.Unmarshal(latest.Fields[f.Field], &text) != nil || text == nil || f.End > utf8.RuneCountInString(*text) {
+		return "out_of_range"
+	}
+	return "ok"
 }

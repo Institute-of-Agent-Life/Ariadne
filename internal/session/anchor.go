@@ -100,15 +100,25 @@ func choose(kind string, hits []Candidate, text []rune, offset int) AnchorResult
 			caret.Offset = second.End - (len(text) - offset)
 		}
 	case "rewritten":
-		// The changed span is half-open. An insertion at a single old
-		// boundary has two possible sides and requires a choice.
-		if offset == c.Prefix && offset == len(text)-c.Suffix {
-			return result
-		}
-		if offset >= len(text)-c.Suffix {
-			caret.Offset = first.End - (len(text) - offset)
-		} else if offset >= c.Prefix {
-			return result
+		// The display alignment has the longest possible prefix. Every
+		// other maximum trades one prefix rune for one matching suffix
+		// rune, until the first mismatch or the four-rune minimum.
+		part := []rune(first.Text)
+		for p, s := c.Prefix, c.Suffix; p >= 4; p, s = p-1, s+1 {
+			if text[len(text)-s] != part[len(part)-s] {
+				break
+			}
+			mapped := first.Start + offset
+			if offset >= p {
+				if offset < len(text)-s || p == len(text)-s && offset == p {
+					return result
+				}
+				mapped = first.End - (len(text) - offset)
+			}
+			if p != c.Prefix && mapped != caret.Offset {
+				return result
+			}
+			caret.Offset = mapped
 		}
 	}
 	result.Caret = caret

@@ -21,11 +21,20 @@ type transaction struct {
 	events   []Event
 	requests map[string]Event
 	state    State
+	versions map[string][]Version
 }
 
 // Read only committed lines. Never truncate malformed *complete* records.
 func (tx *transaction) readLog() (int64, bool, error) {
-	reader := bufio.NewReader(tx.file)
+	f, err := fs.File(tx.root, path.Join(tx.dir, "activity.jsonl"), os.O_RDONLY)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	defer f.Close()
+	reader := bufio.NewReader(f)
 	var end int64
 	for {
 		line, e := reader.ReadBytes('\n')
@@ -68,9 +77,27 @@ func (tx *transaction) stamp(e Event) Event {
 	e.At = time.Now().UTC().Format(time.RFC3339Nano)
 	return e
 }
-func (tx *transaction) appendLine(e Event) error {
-	if e.Seq != int64(len(tx.events))+1 || tx.requests[e.RequestID].Seq != 0 {
-		return ErrDamaged
+func (tx *transaction) openLog() error {
+	if tx.file != nil {
+		return nil
+	}
+	f, err := fs.File(tx.root, path.Join(tx.dir, "activity.jsonl"), os.O_CREATE|os.O_APPEND|os.O_RDWR)
+	if err != nil {
+		return err
+	}
+	tx.file = f
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Size() == 0 {
+		return fs.Sync(tx.root, tx.dir)
+	}
+	return nil
+}
+func (tx *transaction) writeLine(e Event) error {
+	if err := tx.openLog(); err != nil {
+		return err
 	}
 	b, err := json.Marshal(e)
 	if err != nil {
@@ -79,7 +106,13 @@ func (tx *transaction) appendLine(e Event) error {
 	if _, err = tx.file.Write(append(b, '\n')); err != nil {
 		return err
 	}
-	if err = tx.file.Sync(); err != nil {
+	return tx.file.Sync()
+}
+func (tx *transaction) appendLine(e Event) error {
+	if e.Seq != int64(len(tx.events))+1 || tx.requests[e.RequestID].Seq != 0 {
+		return ErrDamaged
+	}
+	if err := tx.writeLine(e); err != nil {
 		return err
 	}
 	tx.record(e)
@@ -89,7 +122,7 @@ func (tx *transaction) appendLine(e Event) error {
 // All entry points (including reads after a restart) reconcile before
 // checking control versions. A pending line owns the next seq even when
 // only part of it reached disk.
-func (s *Store) locked(fn func(*transaction) error) error {
+func (s *Store) locked(which scope, fn func(*transaction) error) error {
 	if !fs.ID(s.Study) {
 		return ErrInvalid
 	}
@@ -107,25 +140,48 @@ func (s *Store) locked(fn func(*transaction) error) error {
 		return e
 	}
 	defer l.Close()
-	f, e := fs.File(r, path.Join(dir, "activity.jsonl"), os.O_CREATE|os.O_APPEND|os.O_RDWR)
-	if e != nil {
-		return e
-	}
-	defer f.Close()
-	if i, err := f.Stat(); err != nil {
-		return err
-	} else if i.Size() == 0 {
-		if err = fs.Sync(r, dir); err != nil {
-			return err
+	tx := &transaction{Store: s, root: r, dir: dir, requests: map[string]Event{}, versions: map[string][]Version{}}
+	defer func() {
+		if tx.file != nil {
+			tx.file.Close()
 		}
-	}
-	tx := &transaction{Store: s, root: r, dir: dir, file: f, requests: map[string]Event{}}
+	}()
 	end, torn, e := tx.readLog()
 	if e != nil {
 		return e
 	}
+	committed := len(tx.events)
+	entries, e := tx.planPending()
+	if e != nil {
+		return e
+	}
+	if which.all || committed == 0 {
+		if e = tx.loadAll(); e != nil {
+			return e
+		}
+	}
+	if which.id != "" {
+		if e = tx.loadHistory(which.id); e != nil {
+			return e
+		}
+	}
+	if e = tx.checkHistories(); e != nil {
+		return e
+	}
+	tx.state = Fold(nil)
+	for _, ev := range tx.events {
+		if tx.state.check(ev) != nil {
+			return ErrDamaged
+		}
+		tx.state.apply(ev)
+	}
+
+	// All requested histories and the projected log agree. Only now write.
 	if torn {
-		if e = repairTail(f, end); e != nil {
+		if e = tx.openLog(); e != nil {
+			return e
+		}
+		if e = repairTail(tx.file, end); e != nil {
 			return e
 		}
 	}
@@ -135,7 +191,7 @@ func (s *Store) locked(fn func(*transaction) error) error {
 	if e = fs.CleanTree(r, path.Join(dir, "breakpoints"), 1); e != nil {
 		return e
 	}
-	if e = tx.reconcile(); e != nil {
+	if e = tx.reconcile(entries, committed); e != nil {
 		return e
 	}
 	if torn {
@@ -143,35 +199,32 @@ func (s *Store) locked(fn func(*transaction) error) error {
 			return e
 		}
 	}
-	tx.state = Fold(nil)
-	for _, ev := range tx.events {
-		if tx.state.check(ev) != nil {
-			return ErrDamaged
-		}
-		tx.state.apply(ev)
-	}
 	return fn(tx)
 }
 
 func (s *Store) Events() ([]Event, error) {
 	var log []Event
-	err := s.locked(func(tx *transaction) error { log = tx.events; return nil })
+	err := s.locked(scope{}, func(tx *transaction) error { log = tx.events; return nil })
 	return log, err
 }
 func (s *Store) ReadState() (State, error) {
 	var state State
-	err := s.locked(func(tx *transaction) error { state = tx.state; return nil })
+	err := s.locked(scope{all: true}, func(tx *transaction) error { state = tx.state; return nil })
 	return state, err
 }
 func payload(e Event) string { e.Seq = 0; e.At = ""; return fs.Digest(e) }
 
 // Append assigns seq and at under session.lock and returns the stored event.
 func (s *Store) Append(e Event) (Event, error) {
+	if err := e.Pos.checkFilters(); err != nil {
+		return Event{}, err
+	}
 	var out Event
-	err := s.locked(func(tx *transaction) error {
-		if !e.valid(s.Study) {
-			return ErrInvalid
-		}
+	if !e.valid(s.Study) {
+		return Event{}, ErrInvalid
+	}
+	id := e.breakpointID()
+	err := s.locked(scope{id: id}, func(tx *transaction) error {
 		if old, ok := tx.requests[e.RequestID]; ok {
 			if payload(old) != payload(e) {
 				return tx.state.conflict()
@@ -185,19 +238,9 @@ func (s *Store) Append(e Event) (Event, error) {
 		if err := tx.state.check(e); err != nil {
 			return err
 		}
-		id := e.Breakpoint
-		if e.Pos != nil && e.Pos.Breakpoint != nil {
-			id = *e.Pos.Breakpoint
-		}
 		if id != "" {
-			_, vs, err := tx.history(id, false)
-			if errors.Is(err, os.ErrNotExist) {
-				return ErrInvalid
-			}
-			if err != nil {
-				return err
-			}
-			if len(vs) == 0 || e.Pos != nil && (e.Pos.Version > len(vs) || !references(e, vs[e.Pos.Version-1])) {
+			vs := tx.versions[id]
+			if !validReference(e, vs) {
 				return ErrInvalid
 			}
 		}

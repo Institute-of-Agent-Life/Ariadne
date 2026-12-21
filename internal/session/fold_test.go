@@ -14,7 +14,7 @@ func testPlace(branch string) Place {
 	return Place{branch, ctx.Run, strings.Repeat("1", 64), ctx.Map, Object{"record", "r1", "1"}, ctx}
 }
 func position(branch string, n int) *Position {
-	return &Position{Place: testPlace(branch), Viewport: Viewport{Map: "tree", Zoom: 1}, Breakpoint: new("bp"), Version: n, Filters: map[string]json.RawMessage{"x": json.RawMessage("1")}}
+	return &Position{Place: testPlace(branch), Viewport: Viewport{Map: "tree", Zoom: 1}, Breakpoint: new("bp"), Version: n, Filters: map[string]json.RawMessage{"kept": json.RawMessage("true")}}
 }
 func event(id, kind string) Event { return Event{Actor: "researcher", Type: kind, RequestID: id} }
 func mark(id string, base int64) Event {
