@@ -2,6 +2,7 @@
 import copy
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -25,6 +26,17 @@ def save(path, obj):
     path.write_text(json.dumps(obj, ensure_ascii=False))
 
 
+def pending(scope):
+    items = {}
+    for key, plan in scope.items():
+        row = dict(scope=plan["scope"],synthetic="pending",evidence=[])
+        if plan["scope"]=="deferred":
+            prefix = {"R04.06/ocr":"依賴後續文字辨識階段","R04.13/manuscript":"依賴後續稿件階段"}
+            row.update(synthetic="n/a",reason=prefix.get(key,"追問的措辭建議")+"（"+plan["tests"][0]["assertion"]+"）")
+        items[key] = row
+    return dict(final=False,items=items)
+
+
 class Acceptance(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -37,14 +49,8 @@ class Acceptance(unittest.TestCase):
         self.results = self.repo/"results"
         self.results.mkdir()
         self.scope = json.loads((self.acc/"scope.json").read_bytes())
-        self.items = {}
-        for key, plan in self.scope.items():
-            row = dict(scope=plan["scope"],synthetic="pending",evidence=[])
-            if plan["scope"]=="deferred":
-                prefix = {"R04.06/ocr":"依賴後續文字辨識階段","R04.13/manuscript":"依賴後續稿件階段"}
-                row.update(synthetic="n/a",reason=prefix.get(key,"追問的措辭建議")+"（"+plan["tests"][0]["assertion"]+"）")
-            self.items[key] = row
-        self.ledger = dict(final=False,items=self.items)
+        self.ledger = pending(self.scope)
+        self.items = self.ledger['items']
         self.run_gate(results=False)
         self.key = "R04.07"
         self.tests = self.scope[self.key]["tests"]
@@ -63,6 +69,7 @@ class Acceptance(unittest.TestCase):
             self.assertIn(error, p.stderr)
         elif not results:
             self.assertIn("未驗證執行結果", p.stdout)
+        return p.stderr
 
     def streams(self, tests):
         go, vit, pw, py = [], [], [], []
@@ -70,22 +77,125 @@ class Acceptance(unittest.TestCase):
             state = t.get("status", "passed")
             name = t["name"]
             if t["kind"] == "go":
-                go.append(dict(Action={"passed":"pass", "skipped":"skip"}[state],
+                go.append(dict(Action="run",Package=t["package"],Test=name))
+                go.append(dict(Action={"passed":"pass", "skipped":"skip", "failed":"fail"}[state],
                                Package=t["package"], Test=name))
             elif t["kind"] == "vitest":
-                vit.append(dict(name=t["file"], assertionResults=[dict(fullName=name, status=state)]))
+                vit.append(dict(status="passed",name=t["file"], assertionResults=[dict(fullName=name, status=state)]))
             elif t["kind"] == "playwright":
                 pw.append(dict(file=t["file"].split("desktop/e2e/")[1], title=name,
                                tests=[dict(expectedStatus="passed", results=[dict(status=state)])]))
             else:
                 py.append({"file": t["file"], "class": t["class"], "name": name, "status": state})
+        go.extend(dict(Action="pass",Package=p) for p in {r["Package"] for r in go})
         (self.results/"go.json").write_text("".join(json.dumps(x)+"\n" for x in go))
-        save(self.results/"vitest.json", dict(testResults=vit))
-        save(self.results/"playwright.json", dict(suites=[dict(specs=pw)]))
+        save(self.results/"vitest.json", dict(success=True,testResults=vit))
+        save(self.results/"playwright.json", dict(errors=[],stats=dict(unexpected=0),suites=[dict(specs=pw)]))
         save(self.results/"python.json", py)
 
     def mark(self):
         self.items[self.key].update(synthetic="pass", evidence=[x["id"] for x in self.tests])
+
+    def test_offline(self):
+        # The integration run supplies fresh Go, Vitest and Python reports.
+        self.streams(self.probes)
+        if os.environ.get("P10_SAVED_REPORTS"):
+            for file in self.results.iterdir():
+                shutil.copyfile(Path(os.environ["P10_SAVED_REPORTS"])/file.name,file)
+        self.run_gate()
+        probe = self.check.PROBES["go"]
+        package = probe["package"]
+        cases = [
+            ("go","package fail",dict(Package=package,Action="fail")),
+            ("go","test fail",dict(Package=package,Test="TestExtra",Action="fail")),
+            ("go","build",dict(ImportPath="extra",Action="build-fail")),
+            ("go","appended run",dict(Package=package,Test=probe["name"],Action="run")),
+            ("go","duplicate run",dict(Package=package,Test=probe["name"],Action="run")),
+            ("go","unfinished",dict(Package=package,Test="TestExtra",Action="run")),
+            ("go","unfinished package",dict(Package="extra",Action="start")),
+            ("vitest","success",lambda r:r.update(success=False)),
+            ("vitest","numFailedTests",lambda r:r.update(numFailedTests=1)),
+            ("vitest","numFailedTestSuites",lambda r:r.update(numFailedTestSuites=1)),
+            ("vitest","suite",lambda r:r["testResults"][0].update(status="failed")),
+            ("playwright","errors",lambda r:r.update(errors=[{"message":"interrupted"}])),
+            ("playwright","unexpected",lambda r:r.update(stats=dict(unexpected=1))),
+            ("playwright","skip",lambda r:r["suites"][0]["specs"].append(
+                dict(file="outside.spec.ts",title="external",tests=[dict(expectedStatus="skipped",
+                     results=[dict(status="skipped")])]))),
+            ("python","error",lambda r:r.append(dict(r[0],name="test_extra",status="error"))),
+        ]
+        for status in ("pending","unknown","failed"):
+            cases.append(("vitest",status,lambda r,status=status:r["testResults"][0]["assertionResults"].append(
+                dict(fullName="external",status=status))))
+        for kind,case,edit in cases:
+            with self.subTest(source=kind,case=case):
+                path = self.results/(kind+".json")
+                before = path.read_bytes()
+                try:
+                    self.run_gate()
+                    if kind=="go":
+                        lines = before.splitlines()
+                        position = len(lines)
+                        if case in ("duplicate run","unfinished"):
+                            position = next(i for i,line in enumerate(lines)
+                                            if json.loads(line).get("Test")==probe["name"])
+                        lines.insert(position,json.dumps(edit).encode())
+                        path.write_bytes(b"\n".join(lines)+b"\n")
+                    else:
+                        obj = json.loads(before)
+                        edit(obj)
+                        save(path,obj)
+                    error = self.run_gate(path.name)
+                    if kind=="go":
+                        detail = edit.get("Test") or edit.get("Package") or edit["ImportPath"]
+                    else:
+                        detail = {"suite":self.check.PROBES["vitest"]["file"],"error":"test_extra",
+                                  "skip":"outside.spec.ts"}.get(case,case)
+                    self.assertIn(detail,error)
+                finally:
+                    path.write_bytes(before)
+                self.run_gate()
+        with (self.results/"go.json").open("a") as f:
+            print(json.dumps(dict(Package="extra",Test="TestOther",Action="skip")),file=f)
+            print(json.dumps(dict(Package="extra",Action="pass")),file=f)
+        path = self.results/"vitest.json"
+        obj = json.loads(path.read_bytes())
+        obj["numPendingTests"] = 1
+        for status in ("skipped","todo"):
+            obj["testResults"][0]["assertionResults"].append(dict(fullName="other "+status,status=status))
+        save(path,obj)
+        path = self.results/"python.json"
+        rows = json.loads(path.read_bytes())
+        save(path,rows+[dict(rows[0],name="test_extra",status="skipped")])
+        self.run_gate()
+
+    def test_pending_identities(self):
+        for test in self.tests:
+            if test["kind"] not in ("python","go"):
+                continue
+            for status in ("skipped","duplicate","failed"):
+                with self.subTest(test=test["name"],state=status):
+                    self.streams(self.probes)
+                    self.run_gate()
+                    self.streams(self.probes+[test])
+                    self.run_gate()
+                    self.streams(self.probes+([test,test] if status=="duplicate" else [dict(test,status=status)]))
+                    self.run_gate(test["name"])
+                    self.streams(self.probes)
+                    self.run_gate()
+
+    def test_registered_vitest(self):
+        test = dict(kind="vitest",file="desktop/test/future.test.ts",name="future")
+        self.scope[self.key]["tests"].append(test)
+        index = self.check.registered(self.scope)
+        for status in ("skipped","todo","duplicate"):
+            with self.subTest(state=status):
+                for rows in ([],[test]):
+                    self.streams(self.probes+rows)
+                    self.check.verify_results(self.results,self.probes,index)
+                self.streams(self.probes+([test,test] if status=="duplicate" else [dict(test,status=status)]))
+                with self.assertRaisesRegex(ValueError,"future"):
+                    self.check.verify_results(self.results,self.probes,index)
 
     def test_scope_and_real(self):
         self.run_gate(results=False)
@@ -137,6 +247,11 @@ class Acceptance(unittest.TestCase):
         self.run_gate(results=False,final=True)
         self.streams(self.probes + [t for row in self.scope.values() if row["scope"]=="in_round"
                                     for t in row["tests"]])
+        for final in (False, True):
+            self.ledger["final"] = final
+            self.run_gate()
+            if not final:
+                self.run_gate("final required",final=True)
         self.run_gate(final=True)
         file = self.repo/"desktop/e2e/p10.spec.ts"
         file.unlink()
@@ -219,7 +334,6 @@ class Status(unittest.TestCase):
             self.check.validate_scope(self.scope)
 
     def test_go_diagnostics(self):
-        import os
         shutil.copyfile(REPO/"go.mod",self.repo/"go.mod")
         for name in ("internal/bounds","examples/p03-bounds"):
             shutil.copytree(REPO/name,self.repo/name,ignore=shutil.ignore_patterns("._*"))

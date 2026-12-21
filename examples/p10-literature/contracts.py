@@ -15,6 +15,15 @@ def nonempty(value):
     return type(value) is str and bool(value.strip())
 
 
+def require_ols(setting):
+    for field, expected in (("weights",None),("fixed_effects",[]),("sample","original"),
+                            ("products","original"),("inference.se_type","iid"),("inference.cluster",None)):
+        value = setting
+        for key in field.split("."):
+            value = value[key]
+        need(value==expected,"model.json base."+field+" 不支援的模型設定")
+
+
 def declarations(model, audit, levers):
     need(model["schema"]=="ariadne.model-decl/v1","model.schema")
     need(model["output"]=="out/model.json","model.output")
@@ -25,9 +34,11 @@ def declarations(model, audit, levers):
     lever = levers["levers"][0]
     need(lever["id"]=="spec" and lever["default"]=="full","model lever default")
     need(type(levers["gap_exit"]) is int and 1<=levers["gap_exit"]<=255,"levers.gap_exit")
+    outputs = levers["preview"]["outputs"]
+    required = {"out/"+n+".csv" for n in ("units","membership","sample")}
     need(levers["preview"]["append"]==["--preview"] and
-         set(levers["preview"]["outputs"])=={"out/"+n+".csv" for n in ("units","membership","sample")},
-         "levers.preview outputs")
+         len(outputs)==len(required) and set(outputs)==required,
+         "levers.json preview.outputs unique")
     need(set(model["flags"])=={"--spec"} and set(model["flags"]["--spec"])=={"full","reduced","missing"},
          "model.flags --spec")
     specs = model["flags"]["--spec"]
@@ -83,7 +94,8 @@ def lineage(decl, manifest, spec, terms):
     need(decl["synthetic"] is True,spec+" lineage.synthetic")
     need(decl["schema"]=="ariadne.lineage/v1" and decl["study"]["id"]=="p10-literature",spec+" lineage study")
     need(decl["branch"]["id"]=="base" and decl["branch"]["parent"] is None,spec+" base branch")
-    need(all(nonempty(x) for x in decl["rules"]["all"].values()),spec+" membership rules")
+    need(set(decl["rules"]["all"])=={"label","dedupe","weights","missing","threshold","restore"}
+         and all(nonempty(x) for x in decl["rules"]["all"].values()),spec+" rules.all membership rules")
     # Expected columns are those emitted by estimate.py and independently rebuilt by live.py.
     columns = {"unit":dict(product="person",time="month",value="fast",numerator="numerator",
                            denominator="denominator",status="status",in_sample="in_sample"),
@@ -101,21 +113,21 @@ def lineage(decl, manifest, spec, terms):
     nodes = {n["id"]:n["kind"] for n in theory["nodes"]}
     edges = {e["id"]:e for e in theory["edges"]}
     need(len(nodes)==len(theory["nodes"]) and len(edges)==len(theory["edges"]) and
-         not nodes.keys() & edges.keys(),spec+" projection ids")
+         not nodes.keys() & edges.keys(),spec+" theory projection ids")
     incoming, outgoing, moderators = set(),set(),set()
     for e in edges.values():
         a,b = e["from"],e["to"]
-        need(a in nodes,spec+" match node")
+        need(a in nodes,spec+" theory.edges match node")
         if e["kind"]=="moderation":
-            need(b in edges and e["term"]==edges[b]["from"]+":"+a,spec+" match moderation target")
+            need(b in edges and e["term"]==edges[b]["from"]+":"+a,spec+" theory.edges match moderation target")
             moderators.add(a)
         else:
-            need(b in nodes and e["term"]==a and e["kind"] in ("mediation","effect"),spec+" match edge")
+            need(b in nodes and e["term"]==a and e["kind"] in ("mediation","effect"),spec+" theory.edges match edge")
             incoming.add(b)
             outgoing.add(a)
     for key,role in nodes.items():
         want = "moderator" if key in moderators else "mediator" if key in incoming & outgoing else "construct"
-        need(role==want,spec+" role "+key)
+        need(role==want,spec+" theory.nodes role "+key)
     flow = decl["flow"]
     by_id = {n["id"]:n for n in flow["nodes"]}
     inputs = {n["id"] for n in flow["nodes"] if n["kind"]=="input"}
@@ -140,4 +152,5 @@ def extraction(m, spec):
     need(all(type(v) is int for v in indexes) and indexes==[1,1,2,1,1,2,3] and
          ext["n"]["line"]==block["start"] and not ext["fit"],spec+" extract fields")
     need(ext["sample"]==dict(file="out/sample.csv",key_cols=["unit"]),spec+" extract sample")
-    need(all(type(v) is str and v=="1e-9" for v in m["tolerance"].values()),spec+" tolerance")
+    need(set(m["tolerance"])=={"estimate_abs","se_abs","block_abs"}
+         and all(type(v) is str and v=="1e-9" for v in m["tolerance"].values()),spec+".manifest.json tolerance")

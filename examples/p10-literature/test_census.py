@@ -18,6 +18,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT))
 import check
 from contracts import Invalid
+from test_acceptance import pending
 
 
 # Exact paths, including array indices. Reasons apply to the specific mutation only.
@@ -66,17 +67,12 @@ allow(" ".join(f"story.json.searches.{i}.id" for i in (0,1,3,4,5)),
 allow("story.json.searches.1.discipline", "加字後仍屬未授權學科")
 allow("story.json.searches.5.library", "加字後仍屬未授權資料庫")
 allow("story.json.searches.4.query", "合成服務仍回空集合，沒有失聯核實要配對")
-for i in range(5):
-    fields = ["competitor","test","opposite"]
-    if i<4:
-        fields.append("theory")
-    allow(" ".join(f"story.json.candidates.{i}.{f}" for f in fields),
-          "自由文字仍完整，資格依主張關係和缺欄，分組依節點、作用點及方向")
 for prefix in ("draft.factors.0","draft_edits.0"):
     allow(" ".join(f"story.json.{prefix}.levels.{i}.operation" for i in range(2)),
           "操作說明仍非空，操縱水平與節點未變")
+allow("story.json.draft.planned_contrasts.0.id", "測得時的對照仍可估，未涉及缺組")
 for prefix,n in (("draft",1),("draft_edits.0",3)):
-    allow(f"story.json.{prefix}.planned_contrasts.0.id", "改名的對照仍可估，沒有缺組涉及它")
+
     allow(" ".join(f"story.json.{prefix}.planned_contrasts.{i}.failure" for i in range(n)),
           "失敗判據仍有文字，元素和權重未變")
 allow("story.json.draft.rule.text", "規則文字仍非空，制定順序及判斷依據不變")
@@ -181,6 +177,9 @@ class Census(unittest.TestCase):
         gate = runpy.run_path(str(root/"acceptance/check.py"))["check"]
         gate.__globals__["REPO"] = ROOT.parents[1]
         gate()
+        plan = json.loads((root/"acceptance/scope.json").read_bytes())
+        (root/"acceptance/p10.json").write_bytes(encoded(pending(plan)))
+        gate()
         # Pinned scope and ledger integrity are separate from semantic mutations.
         for ledger in ("scope.json","p10.json"):
             path = root/"acceptance"/ledger
@@ -189,7 +188,7 @@ class Census(unittest.TestCase):
             for field in variants(obj):
                 path.write_bytes(encoded(obj))
                 with self.assertRaises(ValueError,msg=(ledger,field)):
-                    gate(final=ledger=="p10.json" and json.loads(original)["final"])
+                    gate()
             path.write_bytes(original)
             gate()
         clean = check.documents(root)
@@ -206,7 +205,8 @@ class Census(unittest.TestCase):
         cases = [(p,k,raw,integrity) for p in files for k,raw,integrity in payloads(p)]
         self.assertEqual(set(files),{p for p,_,_,_ in cases})
         saved = {p:p.read_bytes() for p in files}
-        total = rejected = changed = allowed = integrity_count = 0
+        counts = {p:[0]*6 for p in files}
+        integrity_count = 0
         survivors,errors,used = [],[],set()
         semantic = [i for i,case in enumerate(cases) if not case[-1]]
         sample = {semantic[len(semantic)*i//30] for i in range(30)}
@@ -243,12 +243,15 @@ class Census(unittest.TestCase):
                     line = path.read_text().splitlines()[scale["paragraph"]-1]
                     library["corrections"][1]["passage_sha256"] = hashlib.sha256(line.encode()).hexdigest()
                 dirty[root/"literature.json"] = library
+            count = counts[path]
             reason = ""
             try:
                 result = check.derive(root,data)
             except Invalid as exc:
                 reason = str(exc)
             except Exception as exc:
+                count[0] += 1
+                count[5] += 1
                 errors.append(label+" "+repr(exc))
                 continue
             finally:
@@ -258,18 +261,19 @@ class Census(unittest.TestCase):
                 integrity_count += 1
                 self.assertTrue(reason,label)
             else:
-                total += 1
+                count[0] += 1
                 if reason:
                     if "sha256" in reason or reason.endswith(" confirmation"):
                         errors.append(label+" outer "+reason)
-                    rejected += 1
+                    count[1] += 1
                 elif baseline!=result:
-                    changed += 1
+                    count[2] += 1
                     reason = "expected.json"
                 elif label in ALLOW:
-                    allowed += 1
+                    count[3] += 1
                     used.add(label)
                 else:
+                    count[4] += 1
                     survivors.append(label)
             if i in sample:
                 path.write_bytes(new)
@@ -281,8 +285,11 @@ class Census(unittest.TestCase):
                 path.write_bytes(saved[path])
                 for f in dirty:
                     f.write_bytes(saved[f])
-        print("總數",total,"語義拒絕",rejected,"結論改變",changed,"允許",allowed,"存活",len(survivors),
-              "integrity",integrity_count,"subprocess",len(sample),flush=True)
+        print("檔案 總數 語義拒絕 結論改變 允許 存活 未具名例外")
+        for path,count in counts.items():
+            print(path.relative_to(root), *count)
+        print("合計", *map(sum,zip(*counts.values())), "integrity",integrity_count,
+              "subprocess",len(sample),flush=True)
         self.assertEqual(len(sample),30)
         check.compute(root,check.documents(root))
         if errors or survivors:

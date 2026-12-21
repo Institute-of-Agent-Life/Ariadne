@@ -198,6 +198,40 @@ def proposal(terms, target, blocked, model, lever, old):
     return ("ready" if options else "spec_gap"),sorted(options)
 
 
+def projection(state, nodes):
+    """Project active T05 paths and moderators, retaining isolated constructs."""
+    paths, mods = state["edges"], state["mods"]
+    mids = {a for a,b in paths} & {b for a,b in paths}
+    moderators = {node for node,target in mods.values()}
+    roles = {node:("moderator" if node in moderators else "mediator" if node in mids
+                   else "construct") for node in nodes}
+    columns = state["columns"]
+    edges = {a+"-"+b:(a,b,"mediation" if a in mids or b in mids else "effect",columns.get(a,a))
+             for a,b in paths}
+    for key,(node,target) in mods.items():
+        require(target in edges,"graph.json moderation target "+key)
+        edges[key] = (node,target,"moderation",edges[target][3]+":"+columns.get(node,node))
+    return roles,edges
+
+
+def verify_projections(states, mapping, runs):
+    full = states[mapping["full"]]
+    nodes = {x for pair in full["edges"] for x in pair} | {m for m,_ in full["mods"].values()}
+    _, complete = projection(full,nodes)
+    require("w-trust" in complete,"graph.json mapping.full w-trust")
+    for spec,key in mapping.items():
+        path = ("t05" if spec=="full" else spec)+".lineage.json theory"
+        roles,edges = projection(states[key],nodes)
+        expected = {k:v for k,v in complete.items() if not (spec=="reduced" and k=="w-trust")}
+        require(edges==expected,"graph.json mapping."+spec+" full graph difference")
+        theory = runs[spec][1]
+        require({n["id"]:n["kind"] for n in theory["nodes"]}==roles,path+".nodes role/id")
+        actual = {e["id"]:(e["from"],e["to"],e["kind"],e["term"]) for e in theory["edges"]}
+        require(actual.keys()==edges.keys(),path+".edges ids")
+        for edge,wanted in edges.items():
+            require(actual[edge]==wanted,path+".edges."+edge+" match from/to/kind/term")
+
+
 def match(state, terms, theory, model, report, measures):
     y = model["base"]["outcome"]
     mids = {a for a,b in state["edges"]} & {b for a,b in state["edges"]}
@@ -277,6 +311,7 @@ def replay(graph, model, lever, rows, shuffled, runs):
                          added=sorted(ids[k]-prev),removed=sorted(prev-ids[k]),before=len(old),
                          after=len(members[k]),excluded=sorted(old-members[k]),readmitted=sorted(members[k]-old))
     require({"uncontrol","inside","outside","drop_target","joint","linear"}<=output.keys(),"graph steps")
+    verify_projections(states,graph["mapping"],runs)
     matches = {}
     for spec,(_,theory,report,measures) in runs.items():
         k = graph["mapping"][spec]

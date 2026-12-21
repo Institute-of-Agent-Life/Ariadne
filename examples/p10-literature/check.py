@@ -14,8 +14,9 @@ import sys
 ROOT = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT))
-from numbers_check import matches
+from numbers_check import matches, whole_span
 import replay
+import premises
 import contracts
 from contracts import need
 
@@ -102,6 +103,41 @@ def parse(path):
     return path.read_text().splitlines(), []
 
 
+def passage_impact(doc, source, positions):
+    # Each source id denotes a single edition. Resolve locations before following aliases.
+    checks = doc["quotes"]
+    affected = {name for name,q in checks.items()
+                if q["source"]==source and (q["page"],q["paragraph"]) in positions}
+    states, hints = {}, []
+    for k,claim in doc["claims"].items():
+        support = set(claim["support"])
+        need(support and support.union(claim["background"])<=checks.keys(),k+" references")
+        states[k] = ("unchanged" if support.isdisjoint(affected) else
+                     "partly_affected" if support-affected else "needs_review")
+        if affected.intersection(claim["background"]):
+            hints.append(k)
+    reverse = {}
+    uses = doc["uses"]
+    for user,refs in uses.items():
+        need(refs and set(refs)<=checks.keys()|states.keys()|uses.keys(),"impact reference "+user)
+        for ref in refs:
+            reverse.setdefault(ref,set()).add(user)
+    direct = set().union(*(reverse.get(k,set()) for k in affected))
+    todo = list(affected)+[k for k,v in states.items() if v!="unchanged"]
+    reached = set()
+    while todo:
+        ref = todo.pop()
+        if ref not in reached:
+            reached.add(ref)
+            todo.extend(reverse.get(ref,()))
+    return dict(passages=sorted(affected),status=states,hints=hints,direct=sorted(direct),
+                indirect=sorted((reached & uses.keys())-direct),impact=sorted(reached))
+
+
+def retainable(doc, claim, changes):
+    return set(doc["claims"][claim]["support"]).difference(*(c["passages"] for c in changes))
+
+
 def literature(root, doc):
     sources = doc["sources"]
     pages, tables, joins = {}, {}, {}
@@ -134,7 +170,7 @@ def literature(root, doc):
         work[k] = min(seen)
     need(len(set(work.values()))==5, "independent components")
     need(len({s["data_id"] for s in sources.values()})==len(set(work.values())),"source data components")
-    checks = {}
+    checks, paragraphs = {}, {}
     for k,p in doc["quotes"].items():
         need(p["source"] in pages,k+" quote source")
         lines = pages[p["source"]]
@@ -150,6 +186,8 @@ def literature(root, doc):
         i,j = p["span"]
         need(type(i) is type(j) is int and 0 <= i < j <= len(line) and j-i <= 300
              and line[i:j]==p["quote"], k+" quote_mismatch")
+        need(whole_span(line,p["span"]), "literature.json quotes."+k+".span incomplete numeric token")
+        paragraphs[k] = line
         checks[k] = "ok"
     stat = doc["stat"]
     need(stat.get("interval") and stat.get("interval_span"),"survey interval")
@@ -157,7 +195,7 @@ def literature(root, doc):
     survey = doc["claims"]["survey"]
     need(survey["relation"]=="association" and stat["passage"] in survey["support"],"survey association")
     quote = doc["quotes"][stat["passage"]]
-    need(stat["kind"]=="corr" and matches(quote["quote"], stat), "survey value_mismatch")
+    need(stat["kind"]=="corr" and matches(paragraphs[stat["passage"]],stat,quote["span"]), "survey value_mismatch")
     cell = doc["cell"]
     row, col = cell["row"],cell["col"]
     need(all(type(cell[k]) is int and cell[k]>0 for k in ("row","col","table")), "table integer")
@@ -175,9 +213,10 @@ def literature(root, doc):
         if i==0:
             new = c.get("by_diff")
             need(new in changed and [new,"corrects",c["source"]] in doc["links"],"coefficient correction")
-            affected = {k for k,q in doc["quotes"].items() if q["source"]==c["source"]
-                        and q["paragraph"] in changed[new]}
-            need(affected=={"coef"},"coefficient passage")
+            positions = {(1,n) for n in changed[new]}
+            coef = doc["quotes"]["coef"]
+            need(coef["source"]==c["source"] and positions=={(coef["page"],coef["paragraph"])},
+                 "coefficient passage")
             n = doc["quotes"]["coef"]["paragraph"]-1
             values = []
             for sid in (c["source"],new):
@@ -192,39 +231,16 @@ def literature(root, doc):
             line = pages[c["source"]][q["paragraph"]-1]
             need(line.startswith("Response scale:") and
                  hashlib.sha256(line.encode()).hexdigest()==c.get("passage_sha256"),"withdraw scale identity")
-            affected = {"scale"}
-        states, hints = {}, []
-        for k,claim in doc["claims"].items():
-            support = set(claim["support"])
-            need(support and support.union(claim["background"])<=checks.keys(),k+" references")
-            states[k] = ("unchanged" if support.isdisjoint(affected) else
-                         "partly_affected" if support-affected else "needs_review")
-            if affected.intersection(claim["background"]):
-                hints.append(k)
-        reverse = {}
-        uses = doc["uses"]
-        for user,refs in uses.items():
-            need(refs and set(refs)<=checks.keys()|states.keys()|uses.keys(),"impact reference "+user)
-            for ref in refs:
-                reverse.setdefault(ref,set()).add(user)
-        direct = set().union(*(reverse.get(k,set()) for k in affected))
-        todo = list(affected)+[k for k,v in states.items() if v!="unchanged"]
-        reached = set()
-        while todo:
-            ref = todo.pop()
-            if ref not in reached:
-                reached.add(ref)
-                todo.extend(reverse.get(ref,()))
-        changes.append(dict(passages=sorted(affected),status=states,hints=hints,direct=sorted(direct),
-                            indirect=sorted((reached & uses.keys())-direct),impact=sorted(reached)))
+            positions = {(q["page"],q["paragraph"])}
+        changes.append(passage_impact(doc,c["source"],positions))
     opened = [i for i,c in enumerate(changes,1) if c["status"]["mixed"]!="unchanged"]
-    available = set(doc["claims"]["mixed"]["support"]).difference(*(c["passages"] for c in changes))
+    available = retainable(doc,"mixed",changes)
     for review in doc["reviews"]:
         need(len(review["settles"])==1,"settles individually")
         seq = review["settles"][0]
         need(type(seq) is int and opened and seq==opened.pop(0),"settles order")
         keep = set(review["keep"])
-        need(keep and keep<=available,"keep affected")
+        need(keep and keep<=available,"literature.json reviews.keep affected")
         changes[seq-1].update(unsettled=len(opened),kept=sorted(keep))
     need(not opened and all("kept" in c for c in changes),"unsettled reviews")
     interview = doc["interview"]
@@ -367,7 +383,7 @@ def exposure(s, runs):
     draft = s["draft"]
     catalog = s["runs"]
     need(all(v is None or v in runs for v in catalog.values()),"run identity")
-    initial, timing, surfaces = {}, {}, set()
+    initial, timing = {}, {}
     for name,events in s["events"].items():
         covered, frozen, seen, linked = False, None, [], set()
         for action in events:
@@ -391,7 +407,7 @@ def exposure(s, runs):
                 need((surface=="tree" and view["object"]=="run") or
                      (surface=="coefficient" and spec and view["object"]==runs[spec][0]),"surface object")
                 seen.append((run,surface))
-        need(frozen is not None and seen and (not covered or linked),"events "+name)
+        need(frozen is not None,"events "+name)
         unknown, relevant = not covered, False
         for run,surface in frozen:
             spec = catalog[run]
@@ -401,13 +417,8 @@ def exposure(s, runs):
                 formula = runs[spec][2]["formula"]
                 if set(draft["columns"]) & (replay.columns_for(formula["terms"]) | {formula["outcome"]}):
                     relevant = True
-                    if len({v for _,v in frozen})==1:
-                        surfaces.add(surface)
         initial[name] = "after" if relevant else "unknown" if unknown else "before"
         timing[name] = "after" if any(r in linked for r,_ in frozen) else initial[name]
-    need(surfaces=={"tree","coefficient"},"independent surface exposures")
-    need(set(initial.values())=={"before","after","unknown"} and
-         any(initial[k]=="unknown" and v=="after" for k,v in timing.items()),"timing coverage")
     return initial,timing
 
 
@@ -416,6 +427,25 @@ def preview(p, draft, edges):
     need(set(p["before"]+p["added"])<={draft["id"]},"preview references")
     affected = p["element"] in draft["edges"] and draft["id"] in set(p["added"])-set(p["before"])
     return "preview_stale" if affected else "valid"
+
+
+def group_candidates(candidates, aliases, relations, edges, nodes, times):
+    groups, clues = {}, {}
+    for i,c in enumerate(candidates):
+        fields = ("theory","indicator","competitor","test","draft","opposite")
+        need(c.get("claim") in relations,"candidate claim")
+        need(c.get("edge") in edges and edges[c["edge"]]["kind"]!="moderation","candidate edge")
+        node = aliases.get(c["node"],c["node"])
+        need(node in nodes and c["indicator"]==node and type(c["time"]) is int and
+             c["expected"] in ("+","-") and c["draft"] in ("measured","manipulated"),"candidate node/time")
+        need(c["time"]==times[node],"candidate time")
+        if not all(contracts.nonempty(c.get(k)) for k in fields):
+            clues[str(i)] = "missing_fields"
+        elif relations[c["claim"]]=="association":
+            clues[str(i)] = "association_only"
+        else:
+            groups.setdefault((node,c["edge"],c["expected"]),[]).append(i)
+    return list(groups.values()), clues
 
 
 def story(s, lit, runs, relations, times):
@@ -447,23 +477,7 @@ def story(s, lit, runs, relations, times):
     theory = runs[draft["model"]][1]
     edges = {e["id"]:e for e in theory["edges"]}
     nodes = {n["id"] for n in theory["nodes"]}
-    groups, clues = {}, {}
-    for i,c in enumerate(s["candidates"]):
-        fields = ("theory","indicator","competitor","test","draft","opposite")
-        need(c.get("claim") in relations,"candidate claim")
-        need(c.get("edge") in edges and edges[c["edge"]]["kind"]!="moderation","candidate edge")
-        node = s["aliases"].get(c["node"],c["node"])
-        need(node in nodes and c["indicator"]==node and type(c["time"]) is int and
-             c["expected"] in ("+","-") and c["draft"] in ("measured","manipulated"),"candidate node/time")
-        need(c["time"]==times[node],"candidate time")
-        if not all(contracts.nonempty(c.get(k)) for k in fields):
-            clues[str(i)] = "missing_fields"
-        elif relations[c["claim"]]=="association":
-            clues[str(i)] = "association_only"
-        else:
-            groups.setdefault((node,c["edge"],c["expected"]),[]).append(i)
-    need(set(clues.values())=={"association_only","missing_fields"},"association and missing_fields")
-    need(any(len(m)>1 for m in groups.values()) and {v[-1] for v in groups}=={"+","-"},"candidates")
+    groups, clues = group_candidates(s["candidates"],s["aliases"],relations,edges,nodes,times)
     versions,refusals = drafts(s,nodes,edges)
     initial,timing = exposure(s,runs)
     status = preview(s["preview"],draft,edges)
@@ -487,7 +501,7 @@ def story(s, lit, runs, relations, times):
     need(all(x in outcomes for x in ("recovered","unverified","not_found","denied"))
          and any(isinstance(x,list) and set(x)=={"全文","僅摘要","未取得"} for x in outcomes),"search coverage")
     return dict(initial_timing=initial,starts=starts,direction=direction,autonomy=autonomy,
-                candidates=list(groups.values()),clues=clues,search=outcomes,drafts=versions,
+                candidates=groups,clues=clues,search=outcomes,drafts=versions,
                 rejections=refusals,order=rule_order(draft["rule"]),timing=timing,preview=status)
 
 
@@ -497,8 +511,20 @@ def rule_order(rule):
 
 
 def records(path, key):
+    label = path.parent.name+"/"+path.name
     with path.open(newline="") as f:
-        data = list(csv.DictReader(f))
+        reader = csv.reader(f,strict=True)
+        try:
+            header = next(reader,[])
+            rows = list(reader)
+        except csv.Error as exc:
+            raise contracts.Invalid(f"{label} CSV row {reader.line_num} {exc}") from exc
+        need(header and all(c.strip() for c in header),label+" empty header")
+        need(len(set(header))==len(header),label+" duplicate column")
+        data = []
+        for n,row in enumerate(rows,2):
+            need(len(row)==len(header),label+" width row "+str(n))
+            data.append(dict(zip(header,row)))
     need(data and all(key in r for r in data),path.name+" key "+key)
     grouped = {r[key]:r for r in data}
     need(len(grouped)==len(data) and all(grouped), path.name+" duplicate key")
@@ -551,7 +577,7 @@ def check_manifest(m,lineage,step,probe,spec):
     contracts.extraction(m,spec)
     outputs = {"out/"+n for n in ("membership.csv","units.csv","frame.csv","model.json","sample.csv")}
     need(step["role"]=="original" and step["stdout"]==m["extract"]["block"]["file"] and
-         set(step["outputs"])==outputs, spec+" outputs")
+         len(step["outputs"])==len(outputs) and set(step["outputs"])==outputs, spec+".manifest.json steps.outputs unique")
     need(type(step["timeout_seconds"]) is type(probe["timeout_seconds"]) is int
          and min(step["timeout_seconds"],probe["timeout_seconds"])>0,spec+" timeout")
     ref = m["reference"]
@@ -580,13 +606,14 @@ def ols(rows, terms, target):
 
 
 def check_report(report,setting,target,valid,version):
+    contracts.require_ols(setting)
     b,se,df = ols(list(valid.values()),setting["terms"],target)
     expected = dict(schema="ariadne.model-report/v1",term=target,
                     engine=dict(name=setting["engine"],version=version,algorithm="modified_gram_schmidt",
                                 precision="double",missing="listwise",defaults=dict(interval="normal")),
-                    formula={k:setting[k] for k in ("outcome","terms","fixed_effects")},
-                    weights=setting["weights"],sample=setting["sample"],products=setting["products"],n=len(valid),
-                    inference=dict(**setting["inference"],groups=None,df=df,level=.95,estimate=b,se=se,
+                    formula=dict(outcome=setting["outcome"],terms=setting["terms"],fixed_effects=[]),
+                    weights=None,sample="original",products="original",n=len(valid),
+                    inference=dict(se_type="iid",cluster=None,groups=None,df=df,level=.95,estimate=b,se=se,
                                    ci=[b-1.96*se,b+1.96*se],conditions=["合成常態近似 iid"]))
     equal(report,expected,"out/model.json")
     return b,se
@@ -632,7 +659,7 @@ def manifests(root, data, reports, valid):
         formula = dict(outcome=model["base"]["outcome"], terms=setting["terms"],
                        fixed_effects=model["base"]["fixed_effects"])
         check_manifest(m,lineage,step,probe,spec)
-        contracts.lineage(lineage,m,spec,setting["terms"])
+        contracts.lineage(lineage,m,name,setting["terms"])
         limits.add((step["timeout_seconds"],probe["timeout_seconds"]))
         report = reports[spec] if reports else read(root/"reference"/(spec+".json"))
         equal(report["formula"],formula,spec+" report formula")
@@ -659,6 +686,7 @@ def manifests(root, data, reports, valid):
 
 
 def derive(root, data, reports=None):
+    premises.validate(data)
     for name in ("story","graph","literature"):
         need(data[name]["synthetic"] is True, name+" synthetic")
     model = data["model"]
@@ -687,6 +715,7 @@ def derive(root, data, reports=None):
     need(all(r in ("theoretical","causal","association","definition","descriptive") for r in relations.values()),
          "claim relation")
     story_result = story(data["story"],lit["work"],runs,relations,data["graph"]["time"])
+    premises.verdicts(story_result)
     result = replay.replay(data["graph"],model,lever,valid,shuffled,runs)
 
     for key,m in data.items():

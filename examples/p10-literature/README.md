@@ -37,6 +37,15 @@ python3 -I examples/p10-literature/acceptance/check.py
 |expected.json|literature 保留來源分量、變更段、逐項判定與反查。models 以步驟索引 added、removed、pending、roles、equations、blocked、retime、before、after、excluded、readmitted、proposal、options、gap。match 分列 state、missing、extra。independent 為 yes、no 或 unknown。changes 分兩次列出直接及間接影響、保留部分和未結數。pending 保留原 id、was 與空 target，unresolved 列待處理狀態。story 含 drafts 的組別與缺失對照、rejections 的拒絕欄位、候選分組與線索原因、檢索、initial_timing 和補登後 timing。答案沒有原始輸入摘要。synthetic 是合成標記，引用 id、保留範圍及撤銷後座標是重算結論。|
 |acceptance/scope.json、p10.json|前者固定 scope、required_kinds 與 tests。每筆測試含 id、type、kind、package 或 file、name、assertion，Python 加 class。後者按相同鍵填 synthetic 與 evidence 的測試 id。deferred 為 n/a 並附 reason。real_pending 要求 real.file 位於 acceptance/real/ 下，real.sha256 須符合實檔。|
 
+### 合成劇本前提
+
+`premises.py` 手寫 12 份輸入的欄位表。先檢查每個檔案的型別和結構，再檢查列舉、固定值、引用與跨欄關係，最後由核對器重算。表內的 `*` 表示逐項檢查，`?` 表示選填鍵。生成器與答案不使用這些表。
+
+* 每個來源 id 固定一個版本。引文與統計量都用原段碼位檢查標記邊界。更正及撤回按來源、頁、段展開到全部引文，再沿引用反查並求出可保留部分。
+* 三份清單都用等權、無固定效應、iid、空 cluster，sample 與 products 均為 original。每份 lineage 的完整理論圖與 mapping 指定的重播狀態逐一核對。Match 另按焦點方程比較。
+* 五個候選以第 0 項為基準，依次只改 claim、節點別名、方向、理論欄。草案先改操縱再刪組。low 與 high 各取該層的 fast 減 slow，interaction 取兩差之差，可整體反號。
+* tree 和 coefficient 在 set 前顯示有公式的運行，before 在 set 後顯示。late 在 set 前只看到無公式的運行，後補同一運行與草案邊的關聯後從 unknown 轉為 after。gap 在 set 後才顯示有公式的運行，缺 coverage_started，維持 unknown。
+
 ### 型別與比較
 
 * 整數欄包括時點、頁段表格定位、span 端點、步驟與階段索引、抽取位置、逾時秒數、規格名單上限、退出碼、樣本量、自由度、對照權重、座標、覆核序號、答案中的計數及索引。整數不接受布林或浮點。未知時點、尚未決定的 n 可為 null。
@@ -56,25 +65,27 @@ estimate.py 以修正 Gram-Schmidt 估計，check.py 用常態方程獨立消去
 |A|重生|generate.py、全目錄|逐檔 SHA-256|test_generation|
 |A|既有例與 T05 三規格|三份清單、estimate.py、live.py|succeeded、reproduced、逐產物重算、改 df 後拒絕再恢復|test_runs|
 |B|八篇、兩版、同源、係數更正|sources、literature.json|文字行差異、關係連通分量及分量最小 id|test_literature、test_context|
-|B|調查、統計、同值異列|s5.html、numbers_check.py|逐字範圍、完整數字標記、欄列名|test_sign、test_tokens、test_boundaries、test_types、test_literature|
+|B|調查、統計、同值異列|s5.html、numbers_check.py|逐字範圍、完整數字標記、欄列名|test_sign、test_tokens、test_boundaries、test_types、test_literature、test_quote_edges、test_numeric_context、test_unreported_number|
 |B|訪談、圖像、同頁題序|s6.txt、s7.pdf、s8.txt|全稱反例、無文字層、固定題序|test_literature、test_context|
-|B|反查、係數更正和量表撤回|literature.json|支持與背景分開、直接及間接依賴、未結筆數|test_corrections、test_review|
+|B|反查、係數更正和量表撤回|literature.json|支持與背景分開、直接及間接依賴、未結筆數|test_corrections、test_review、test_alias_withdrawal、test_impact|
 |B|四種起點、代選、競爭解釋|story.json|測量與證據分開，預測相反仍待證|test_story、test_context|
 |B|檢索與失聯|story.json|完整、摘要、未取得、越權、核實、待核實、無結果、核實請求配對|test_story、test_request_evidence|
 |B|T05、V190、V267|graph.json、replay.py|三支、直接邊、信任角色互轉、調節、座標撤銷、時點與方程、待指定調節|test_model、test_context、test_pending|
-|B|複製、亂序、線性依賴、控制|data、model.json、audit.json|按鍵比對、秩、納入與重新納入|test_model、test_bound_inputs|
-|B|Match、ToProposal|三份 lineage、levers.json、reference、contracts.py|match、partial、no_change、ready、spec_gap、target_removed|test_declarations、test_bindings、test_projection、test_changed_theory、test_wrong_missing、test_model|
-|B|助手與實驗|story.json|僅相關、別名、反向、助手填 n、二組改四組及缺失對照|test_draft、test_edits、test_search_candidates、test_context|
-|B|制定時間、過期|story.json|樹與係數曝光、延後關聯、覆蓋缺口、預覽引用變化|test_views、test_link_and_preview、test_story|
+|B|複製、亂序、線性依賴、控制|data、model.json、audit.json|按鍵比對、秩、納入與重新納入|test_model、test_bound_inputs、test_duplicate_sets、test_text|
+|B|Match、ToProposal|三份 lineage、levers.json、reference、contracts.py|match、partial、no_change、ready、spec_gap、target_removed|test_declarations、test_bindings、test_projection、test_changed_theory、test_wrong_missing、test_model、test_unsupported_settings、test_remapped_measurement、test_other_model|
+|B|助手與實驗|story.json|僅相關、別名、反向、助手填 n、二組改四組及缺失對照|test_draft、test_edits、test_search_candidates、test_context、test_draft_edits、test_other_group、test_candidates、test_new_candidates|
+|B|制定時間、過期|story.json|樹與係數曝光、延後關聯、覆蓋缺口、預覽引用變化|test_views、test_link_and_preview、test_story、test_gap|
 |A、B、C|語義普查|test_census.py|逐欄變異、外層摘要同步、獨立進程抽核、答案逐葉、允許清單雙向核對|test_census|
 |C|範圍、最低類型、最終狀態|acceptance/check.py|49 個固定鍵、範圍摘要、證據與實檔|test_scope_and_real、test_minimum、test_final_files、test_go_names|
-|C|四個探針、執行身份|ci/checks.py、acceptance/check.py|每個探針僅一次且通過。跳過、缺項、移檔和重複均拒絕|test_results、test_python_binding、test_python_statuses、test_reimport、test_nested_desktop、test_empty_attempt、test_go_diagnostics|
+|C|四個探針、執行身份|ci/checks.py、acceptance/check.py|每個探針僅一次且通過。跳過、缺項、移檔和重複均拒絕|test_results、test_python_binding、test_python_statuses、test_reimport、test_nested_desktop、test_empty_attempt、test_go_diagnostics、test_offline、test_pending_identities、test_registered_vitest|
 
-普查先驗證未改動副本。對所有宣告副本、劇本、報告逐葉變異，CSV 各欄抽有值與缺值，來源逐段、逐格或按 PDF 文字與影像指令改動。承載資料的檔案改動後同步重算引用。只計入具名語義拒絕及重算結論變化，摘要完整性、驗收結構及答案變異另計。test_census.py 的 ALLOW 逐路徑列出不改變結論的原因，新增或消失的例外都會失敗。另以 30 個獨立進程重核。
+普查先驗證未改動副本。交付清單只驗合法性，變異使用另建的待驗清單。全數通過時兩種 final 值均合法，要求終版時只接受 true。對所有宣告副本、劇本、報告逐葉變異，CSV 各欄抽有值與缺值，來源逐段、逐格或按 PDF 文字與影像指令改動。承載資料的檔案改動後同步重算引用。只計入具名語義拒絕及重算結論變化，摘要完整性、驗收結構及答案變異另計。test_census.py 的 ALLOW 逐路徑列出不改變結論的原因，新增或消失的例外都會失敗。逐檔列出總數、語義拒絕、結論改變、允許、存活、未具名例外，後兩欄須為零。另以 30 個獨立進程重核。
 
 ## CI 與驗收
 
 CI 以同一次執行收集 go.json（逐行事件）、vitest.json（testResults）、playwright.json（suites）和 python.json（file、class、name、status）。Go 逐行保存事件，失敗時列出套件、測試輸出或編譯診斷。Vitest 路徑由本次 desktop 根目錄換算。Playwright 空結果、略過或重複都會失敗。Python 只收錄該檔定義的類及方法。狀態為 passed、failed、error、skipped、expected_failure。設定 ARIADNE_CI_RESULTS 指向新的空目錄可保留結果。單獨重核用 `python3 -I examples/p10-literature/acceptance/check.py --results "$ARIADNE_CI_RESULTS"`。未指定時只檢結構。列入 FINAL_PHASES 後 CI 帶 --final，清單不得回退。
+
+離線重核先檢查各來源的失敗及未完成狀態。探針與 pass 項的全部登記身份必須各通過一次。其餘登記身份可缺席，出現時也必須各通過一次。只有表外身份可略過，限 Go skip、Python skipped、Vitest skipped 或 todo。Vitest pending 屬未完成。Playwright 每項都要唯一通過。測試時可用 `P10_SAVED_REPORTS` 指向含四份正常報告的目錄，`test_offline` 只改暫存副本。未指定時由測試建立合成報告。
 
 ## 待整合者確認
 

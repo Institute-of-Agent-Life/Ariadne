@@ -79,7 +79,7 @@ class Revision(unittest.TestCase):
             self.case("expected.json",lambda o:o["models"]["inside"].update(after=v),"inside.after")
         self.case("graph.json",lambda o:o["steps"][0]["op"].update(keep_direct=0.0),"keep_direct")
         self.case("story.json",lambda o:o["people"]["author"].update(participates="false"),"participates")
-        self.case("literature.json",lambda o:o["stat"].update(value_span=[4.0,9.0]),"value_mismatch")
+        self.case("literature.json",lambda o:o["stat"].update(value_span=[4.0,9.0]),"stat.value_span.0 required integer")
         self.case("literature.json",lambda o:o["stat"].update(interval=None,interval_span=None),"interval")
         self.case("literature.json",lambda o:[o["stat"].pop(k) for k in ("interval","interval_span")],"interval")
 
@@ -213,7 +213,7 @@ class Revision(unittest.TestCase):
         self.case("reduced.lineage.json",lambda o:o["levels"]["record"]["columns"].update(text="absent"),"levels")
 
     def test_edits(self):
-        self.case("story.json",lambda o:o["draft_edits"].pop(0),"remove_group")
+        self.case("story.json",lambda o:o["draft_edits"].pop(0),"draft_edits ordered roles")
         self.case("story.json",lambda o:o["submissions"][-1].update(basis=["made-up"]),"basis")
         self.case("story.json",lambda o:o["submissions"][0].update(by="author"),"rejections")
         self.case("story.json",lambda o:o["draft_edits"][0]["planned_contrasts"][0].update(

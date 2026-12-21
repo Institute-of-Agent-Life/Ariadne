@@ -151,7 +151,7 @@ class Fixture(unittest.TestCase):
             self.change("expected.json",lambda x:x["story"]["search"].__setitem__(i,"invalid"),"search")
         for k in ("coefficient","before","late","gap"):
             self.change("expected.json",lambda x:x["story"]["timing"].update({k:"invalid"}),k)
-        self.change("story.json",lambda x:x["events"]["tree"].reverse(),"link")
+        self.change("story.json",lambda x:x["events"]["tree"].reverse(),"events.tree coverage_started")
         self.change("story.json",lambda x:x["draft"]["order_conditions"].pop(),"order_conditions")
         self.change("story.json",lambda x:x["draft"]["planned_contrasts"][0].update(failure=""),"failure")
         self.change("story.json",lambda x:x["candidates"][3].update(expected="+"),"candidates")

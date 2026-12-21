@@ -81,35 +81,87 @@ def playwright(suites):
                     yield ("playwright", "desktop/e2e/"+spec["file"], "", spec["title"]), status
 
 
-def stream(folder):
-    with (folder/"go.json").open() as f:
-        for line in f:
-            e = json.loads(line, object_pairs_hook=unique)
-            if "Test" in e and e["Action"] in ("pass", "fail", "skip"):
-                yield ("go", e["Package"], "", e["Test"]), {"pass":"passed"}.get(e["Action"], e["Action"])
-    for test in load(folder/"vitest.json")["testResults"]:
-        # A saved report may outlive the isolated CI checkout.
-        file = test["name"]
-        for case in test["assertionResults"]:
-            yield ("vitest", file, "", case["fullName"]), case["status"]
-    yield from playwright(load(folder/"playwright.json")["suites"])
-    for t in load(folder/"python.json"):
-        yield ("python", t["file"], t["class"], t["name"]), t["status"]
+def registered(scope):
+    return {identity(t) for row in scope.values() for t in row["tests"]}
 
 
-def verify_results(folder, tests):
+def go_events(path):
+    packages, finished, started, running, ended = set(), set(), set(), set(), set()
+    with path.open() as f:
+        for n, line in enumerate(f, 1):
+            event = json.loads(line, object_pairs_hook=unique)
+            action = event["Action"]
+            package = event.get("Package") or event.get("ImportPath")
+            name = event.get("Test", "")
+            key = ("go", package or "?", "", name)
+            location = " ".join(key)+f" line {n} {action}"
+            need(action not in ("fail", "build-fail"), location)
+            if action == "build-output":
+                continue
+            need(package and package not in finished, location+" after terminal or missing package")
+            packages.add(package)
+            if action == "run":
+                need(name and key not in started and key not in ended, location+" duplicate run")
+                started.add(key)
+                running.add(key)
+            elif action in ("pass", "skip"):
+                if not name:
+                    finished.add(package)
+                    continue
+                need(key not in ended, location+" duplicate result")
+                ended.add(key)
+                running.discard(key)
+                yield key, "passed" if action=="pass" else "skip"
+    need(not running, "go unfinished tests "+str(sorted(running)))
+    need(packages==finished, "go unfinished packages "+str(sorted(packages-finished)))
+
+
+def stream(folder, kind):
+    path = folder/(kind+".json")
+    if kind=="go":
+        yield from go_events(path)
+        return
+    report = load(path)
+    if kind=="vitest":
+        for test in report["testResults"]:
+            file = test["name"]
+            need(test.get("status")=="passed", "vitest "+file+" status "+str(test.get("status")))
+            for case in test["assertionResults"]:
+                key = ("vitest", file, "", case["fullName"])
+                status = case.get("status")
+                need(status in ("passed","skipped","todo"), " ".join(key)+" "+str(status))
+                yield key, status
+        need(report.get("success") is True, "vitest success")
+        for counter in ("numFailedTests","numFailedTestSuites"):
+            need(report.get(counter,0)==0, "vitest "+counter)
+    elif kind=="playwright":
+        need(not report.get("errors"), "playwright errors "+str(report.get("errors")))
+        need(report.get("stats",{}).get("unexpected",0)==0, "playwright stats.unexpected")
+        yield from playwright(report["suites"])
+    else:
+        for t in report:
+            key = ("python", t["file"], t["class"], t["name"])
+            status = t.get("status")
+            need(status in ("passed","skipped"), " ".join(key)+" "+str(status))
+            yield key, status
+
+
+def verify_results(folder, tests, index):
     results = defaultdict(list)
-    for key, status in stream(folder):
-        results[key].append(status)
-    for t in tests:
-        key = identity(t)
+    for kind in PROBES:
+        try:
+            for key, status in stream(folder,kind):
+                results[key].append(status)
+        except (ValueError, KeyError, TypeError, OSError, AttributeError) as exc:
+            raise ValueError(kind+".json "+str(exc)) from exc
+    required = {identity(t) for t in tests}
+    for key in sorted(required | results.keys()):
         statuses = results[key]
-        need(statuses == ["passed"], " ".join(key)+": "+str(statuses or "missing"))
-    for key, statuses in results.items():
-        if key[0] == "playwright":
-            need(statuses == ["passed"], " ".join(key)+": "+str(statuses))
-        if key[0] == "python":
-            need(len(statuses) == 1, "duplicate "+" ".join(key))
+        location = key[0]+".json "+" ".join(key)
+        if key in required or key in index or key[0]=="playwright":
+            need(statuses==["passed"], location+": "+str(statuses or "missing"))
+        elif key[0]=="python":
+            need(len(statuses)==1, location+" duplicate")
 
 
 def check(results=None, final=False):
@@ -151,7 +203,7 @@ def check(results=None, final=False):
                          if t["kind"] == "go" else [REPO/t["file"]])
                 need(any(p.is_file() for p in paths), key+" missing file "+str(identity(t)))
     if results is not None:
-        verify_results(results, tests)
+        verify_results(results, tests, registered(scope))
     print("PASS synthetic P10", len(items), "final", doc["final"],
           "four probes and evidence verified" if results else "未驗證執行結果")
 
