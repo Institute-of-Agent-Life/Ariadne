@@ -218,7 +218,7 @@ ops 以操作名索引，每項有 testid 範本與 action。大括號代換當�
 
 ## 整套檢查的必要步驟與預期
 
-下表對應 check.py 的 COVERAGE。前兩表按規則和額外情形索引到這些劇本。整套檢查逐步核對操作、順序、關鍵參數和指定步號的預期。單劇本仍可獨立檢查引用。表中 A、B、C 指 bpA、bpB、bpC，討論在 talkB。「標」預設為 until_start，「重開」含先關閉再打開，數字為 expect.after。切換後的目標指下次恢復位置，當下顯示仍須核對所切入的斷點。
+下表對應 check.py 的 COVERAGE。前兩表按規則和額外情形索引到這些劇本。整套檢查逐步核對操作、順序、關鍵參數和指定步號的預期。單劇本仍可獨立檢查引用。每次 edit 按該斷點上次的選區替換正文，替換前後正文必須不同。表中 A、B、C 指 bpA、bpB、bpC，討論在 talkB。「標」預設為 until_start，「重開」含先關閉再打開，數字為 expect.after。切換後的目標指下次恢復位置，當下顯示仍須核對所切入的斷點。
 
 | 劇本 | 必要步驟模式 | 必要預期 |
 | --- | --- | --- |
@@ -231,7 +231,7 @@ ops 以操作名索引，每項有 testid 範本與 action。大括號代換當�
 | switch-drafts | 依序寫 A、B、C → 切 B、A、C、B → 重開 | 7、9 恢復 C，各自保留正文與游標 |
 | flush-before-mark | B 輸入「先」→ 等 1 秒 → 輸入「核」→ 立即標 B → 重開 | 6 標 B 有效、最後編輯 B，正文「先核」 |
 | input-after-mark | 寫 B → 標 B → 再輸入「再查」→ 重開 | 3、5 標記解除，恢復編輯 B |
-| todo-done-before-rebind | B 綁 1 → w2 完成 2 → w1 改綁 2 → 寫 C → 重開 | 6 拒絕 409，6、9 標 B 有效 |
+| todo-done-before-rebind | B 綁 1 → w2 完成 2 → w1 省略 `mark_base` 取當前版本改綁 2 → 寫 C → 重開 | 6 因待辦 2 已完成而拒絕 409，6、9 標 B 有效 |
 | rebind-before-todo-done | B 綁 1 → 改綁 2 → w2 完成 1 → 完成 2 → 寫 C → 重開 | 6 仍有效，7 解除回 B，10 回 C |
 | two-windows-one-base | 寫 B、C → w1 基準 0 標 B → w2 基準 0 標 C → 重開 | 4 拒絕 409，4、6 均保留 m1 指向 B |
 | zero-base-after-cancel | 寫 B、C → 標 B → 取消 → w2 基準 0 標 C → 重開 | 5 拒絕 409，5、7 均為 m1 已取消，恢復 C |
@@ -242,7 +242,7 @@ ops 以操作名索引，每項有 testid 範本與 action。大括號代換當�
 | draft-as-research | q1 → 寫 C → 草稿算研究 → 討論草稿 → 重開 | 6 恢復輸入框，發言 id 為 null，最後編輯 C、討論 q1 |
 | reread-other-message | q1 → a1 → 標 q1 → 讀 a1 → 重開 | 6 標記有效且仍指向 q1 |
 | same-text-two-marks | q1 → 讀 a1 並標 → q2 → 讀同文 a2 並標 → 重讀 a1 → 重開 | 4 為 m1 指 a1，11 為 m2 指 a2 |
-| cursor-zoom-only | 寫 C → 只移游標至 2 並縮放至 1.75 → 重開 → 插字 | 4、5 恢復 C，首字按新游標插入 |
+| cursor-zoom-only | 寫 C → 游標從文末移至 2、縮放從 1 改為 1.75 → 重開 → 插字 | 4、5 恢復 C，首字按新游標插入 |
 | v329-discussion-switch | 寫 C 設游標 → 斷言、帶六項材料問 q1、斷言 → 看 resultA → 重開 → 切三位置 → 提醒、遲到回覆 → 再切三位置 | 7、8、11、12、15 恢復 q1，三位置為 C、talkB、resultA，另按 R01.34 比對 |
 | v329-pinned-edit | 寫 C 並固定 → 帶材料提問 → 看 resultA → 重開 → 切討論 | 6、7 固定 C 有效，6 三位置為 C、talkB、resultA |
 | hint-keeps-position | 固定 C → 看 cleanB → 提醒 → 斷言 → 重開 | 4 三位置為 C、無、cleanB，4、5、7 固定 C 有效 |

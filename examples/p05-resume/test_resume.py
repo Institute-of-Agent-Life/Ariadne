@@ -109,6 +109,54 @@ class Resume(unittest.TestCase):
                 write(self.path, self.doc)
                 self.check()
 
+    def check_change_and_recovery(self, name, reason):
+        write(self.path, self.doc)
+        self.doc = read(ROOT / "scenarios.json")
+        output = self.check(error=reason)
+        self.assertIn(name, output)
+        write(self.path, self.doc)
+        self.check()
+
+    def test_cursor_and_zoom_must_both_change(self):
+        name = "cursor-zoom-only"
+        for same, reason in (("both", "游標與縮放"), ("cursor", "游標"), ("zoom", "縮放")):
+            with self.subTest(same=same):
+                edit, cursor = self.case(name)["steps"][:2]
+                if same in ("both", "cursor"):
+                    edit["focus"] = cursor["focus"]
+                if same == "both":
+                    edit["viewport"] = cursor["viewport"]
+                elif same == "zoom":
+                    # Panning alone cannot demonstrate that zoom was restored.
+                    edit["viewport"] = dict(cursor["viewport"], x=0, y=0)
+                self.check_change_and_recovery(name, f"缺少實際{reason}變化")
+
+    def test_rebind_current_mark_base(self):
+        name = "todo-done-before-rebind"
+        self.case(name)["steps"][5]["mark_base"] = 0
+        self.check_change_and_recovery(name, "改綁基準不符")
+        for other in ("two-windows-one-base", "zero-base-after-cancel"):
+            rejected, = [s for s in self.case(other)["steps"] if s.get("expect_error") == 409]
+            self.assertEqual((rejected["op"], rejected["window"], rejected["mark_base"]),
+                             ("mark_set", "w2", 0))
+
+    def test_edit_must_change_text(self):
+        for name, first, second, text, start, end in (
+            ("input-after-mark", 1, 3, "再查", 0, 2),
+            ("input-after-mark", 1, 3, "核再查字", 1, 3),
+            ("v327-start-edit", 1, 6, None, 0, 1),
+            ("v327-start-edit", 3, 7, None, 0, 1),
+        ):
+            with self.subTest(name=name, step=second, text=text):
+                steps = self.case(name)["steps"]
+                focus = dict(field="text", start=start, end=end, direction="forward")
+                steps[first - 1]["focus"] = focus
+                if text is not None:
+                    steps[first - 1]["text"] = text
+                if start == 0:
+                    steps[second - 1]["focus"] = focus
+                self.check_change_and_recovery(name, "缺少實際正文變化")
+
     def test_required_outcomes(self):
         for name in ("two-windows-one-base", "input-after-mark", "classes-both-values",
                      "cursor-zoom-only", "hint-keeps-position", "v327-browse-twice"):

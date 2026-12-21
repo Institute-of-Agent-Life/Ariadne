@@ -387,6 +387,35 @@ COVERAGE = {
 }
 
 
+def check_editor_changes(case):
+    # Each breakpoint keeps its own draft and selection across switches and reopens.
+    drafts = {}
+    for i, step in enumerate(case["steps"], 1):
+        op = step["op"]
+        if op not in ("edit", "cursor"):
+            continue
+        bp = step["breakpoint"]
+        where = f"{case['id']} 第 {i} 步 {bp}"
+        text, start, end, old_zoom = drafts.get(bp, ("", 0, 0, 1))
+        zoom = step.get("viewport", {}).get("zoom", 1)
+        if op == "edit":
+            inserted = step.get("text", "字")
+            updated = text[:start] + inserted + text[end:]
+            require(updated != text, f"{where} 缺少實際正文變化")
+            text = updated
+            start = end = start + len(inserted)
+        focus = step.get("focus", {"start": start, "end": end})
+        selection = focus["start"], focus["end"]
+        if op == "cursor":
+            unchanged = []
+            if selection == (start, end):
+                unchanged.append("游標")
+            if zoom == old_zoom:
+                unchanged.append("縮放")
+            require(not unchanged, f"{where} 缺少實際{'與'.join(unchanged)}變化")
+        drafts[bp] = (text, *selection, zoom)
+
+
 def check_coverage(cases):
     for name, (rules, actions, outcomes) in COVERAGE.items():
         require(name in cases, f"覆蓋不足 {name} {rules}")
@@ -403,9 +432,13 @@ def check_coverage(cases):
             require(step["op"] == pattern["op"], f"{where}，實際為 {step['op']}")
             require(step.get("window", "w1") == pattern.get("window", "w1"), f"{where} 窗口")
             require(step.get("expect_error") == pattern.get("expect_error"), f"{where} 拒絕預期")
+            if name == "todo-done-before-rebind" and step["op"] == "mark_change":
+                # The 409 must come from the completed todo, not a stale mark version.
+                require("mark_base" not in step, f"{name} 第 {i} 步改綁基準不符，須省略 mark_base 取當前版本")
             for key, value in pattern.items():
                 require(key in step and step[key] == value, f"{where} {key}={value}")
         require(len(case["steps"]) == len(actions), f"{name} 必要步驟數不符")
+        check_editor_changes(case)
         for point in outcomes:
             require(any(all(k in row and row[k] == value for k, value in point.items())
                         for row in case["expect"]), f"{name} 缺少第 {point['after']} 步的預期 {point}")
