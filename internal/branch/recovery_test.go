@@ -13,6 +13,7 @@ import (
 )
 
 func TestConcurrentPreviews(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "v86", "merge", nil)
 	p := f.propose(t, input(f.base, "batch", "", Change{Lever: "dedupe", Old: "merge", New: "keep"}))
 	path := filepath.Join(f.work, p.dir(), "previews")
@@ -54,6 +55,7 @@ func TestConcurrentPreviews(t *testing.T) {
 	f.execute(t, req, 0)
 }
 func TestReservationRecovery(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "v86", "merge", nil)
 	for _, stage := range []string{"reserved", "published", "lostUse", "multiple"} {
 		t.Run(stage, func(t *testing.T) {
@@ -139,6 +141,7 @@ func patch(t *testing.T, src, file, old, newText string) {
 	save(t, manifest, m)
 }
 func TestScopeDrift(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "t01", "base", func(src string) {
 		patch(t, src, "scripts/clean.py", "restored = set(args.restore_record)", "restored = set(args.restore_record)\n    if restored: restored.add('c00651')")
 	})
@@ -152,6 +155,7 @@ func TestScopeDrift(t *testing.T) {
 	denied(t, e)
 }
 func TestAdoptionRefusals(t *testing.T) {
+	t.Parallel()
 	for name, edit := range map[string]string{
 		"unrestored":      "restored.clear()",
 		"weight":          "pass",
@@ -180,7 +184,9 @@ func TestAdoptionRefusals(t *testing.T) {
 			p := f.propose(t, input(f.base, "record", f.selection(t, "c00650"), Change{Lever: "restore_record", Add: []string{"c00650"}}))
 			res, e := f.Run(f.authorize(t, p))
 			must(t, e)
-			if res.Status != "succeeded" {
+			if name == "previewMismatch" {
+				checkMismatch(t, f, res, "c00650")
+			} else if res.Status != "succeeded" {
 				t.Fatal(res)
 			}
 			if l := lineage.Open(filepath.Join(f.runs, res.Run)); !l.Eligibility.OK() {
@@ -193,6 +199,7 @@ func TestAdoptionRefusals(t *testing.T) {
 }
 
 func TestOppositeAdoptions(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "t01", "base", func(src string) {
 		raw := read(t, filepath.Join(src, "t01", "levers.json"))
 		var l Levers

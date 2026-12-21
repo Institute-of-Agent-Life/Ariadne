@@ -12,6 +12,9 @@ import (
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, out, stderr io.Writer) int {
+	if len(args) > 0 && (args[0] == "supervise" || args[0] == "supervise-hold" || args[0] == "job") {
+		return jobCommand(args, out, stderr)
+	}
 	if len(args) > 0 && (args[0] == "contrast" || args[0] == "bounds") {
 		return comparisonCommand(args, out, stderr)
 	}

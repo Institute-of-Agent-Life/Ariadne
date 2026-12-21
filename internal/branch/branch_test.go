@@ -114,6 +114,9 @@ func (f *fixture) execute(t *testing.T, req Request, count int) *Result {
 	if res.Status != "succeeded" {
 		t.Fatalf("derived: %+v", res)
 	}
+	return checkCount(t, f, res, count)
+}
+func checkCount(t *testing.T, f *fixture, res *Result, count int) *Result {
 	dir := filepath.Join(f.runs, res.Run)
 	r := lineage.Open(dir)
 	c, e := r.Coefficient()
@@ -136,6 +139,7 @@ func denied(t *testing.T, err error) {
 	}
 }
 func TestScopeAndIdentity(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "t01", "base", nil)
 	sel := f.selection(t, "c00650", "c00638")
 	group := Change{Lever: "restore", Add: []string{focus}}
@@ -198,6 +202,7 @@ func TestScopeAndIdentity(t *testing.T) {
 	}
 }
 func TestRestoreAndGates(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "t01", "base", nil)
 	sel := f.selection(t, "c00650")
 	p := f.propose(t, input(f.base, "record", sel, Change{Lever: "restore_record", Add: []string{"c00650"}}))
@@ -258,6 +263,7 @@ func TestRestoreAndGates(t *testing.T) {
 	}
 }
 func TestExistingRestore(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "t01", "restore-one", nil)
 	r := lineage.Open(filepath.Join(f.runs, f.base))
 	u, e := r.Unit("01-2025-05")
@@ -269,6 +275,7 @@ func TestExistingRestore(t *testing.T) {
 	f.execute(t, f.authorize(t, f.propose(t, in)), 613)
 }
 func TestDefinitionAndGap(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "v86", "merge", nil)
 	a := f.propose(t, input(f.base, "batch", "", Change{Lever: "dedupe", Old: "merge", New: "keep"}))
 	b := f.propose(t, input(f.base, "definition", "", Change{Lever: "definition", Old: "a", New: "b"}))
@@ -392,6 +399,7 @@ func TestLockProcess(t *testing.T) {
 	}
 }
 func TestConcurrentCLI(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "v86", "merge", nil)
 	req := f.authorize(t, f.propose(t, input(f.base, "batch", "", Change{Lever: "dedupe", Old: "merge", New: "keep"})))
 	// Keep only the executable and Go build temporaries beside the test
@@ -431,6 +439,7 @@ func TestConcurrentCLI(t *testing.T) {
 	}
 }
 func TestFullSweep(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "t01", "base", nil)
 	s, e := f.CreateSweep(f.base, "restore", "unit")
 	must(t, e)

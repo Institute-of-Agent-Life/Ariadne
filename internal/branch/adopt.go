@@ -66,6 +66,9 @@ func (d *Dispatcher) adopt(identity, id, run, by string) (*Adoption, error) {
 	if !valid(run) || strings.TrimSpace(by) == "" {
 		return nil, ErrInvalid
 	}
+	if e := d.CheckQuarantine(run); e != nil {
+		return nil, e
+	}
 	p, b, e := d.checked(id)
 	if e != nil {
 		return nil, e

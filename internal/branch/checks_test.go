@@ -14,6 +14,7 @@ import (
 )
 
 func TestLeverValidation(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "t01", "base", nil)
 	b, e := f.Dispatcher.base(f.base)
 	must(t, e)
@@ -47,6 +48,7 @@ func TestLeverValidation(t *testing.T) {
 	}
 }
 func TestInvalidScopeAndBindings(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "t01", "base", nil)
 	sel := f.selection(t, "c00650")
 	in := input(f.base, "group", sel, Change{Lever: "restore", Add: []string{focus}})
@@ -107,6 +109,7 @@ func TestInvalidScopeAndBindings(t *testing.T) {
 	denied(t, e)
 }
 func TestPreviewFailure(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"absent", "failed"} {
 		t.Run(mode, func(t *testing.T) {
 			f := setup(t, "t01", "base", func(src string) {
@@ -137,6 +140,7 @@ func TestPreviewFailure(t *testing.T) {
 	}
 }
 func TestReservationGate(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "v86", "merge", nil)
 	p := f.propose(t, input(f.base, "batch", "", Change{Lever: "dedupe", Old: "merge", New: "keep"}))
 	req := f.authorize(t, p)
@@ -155,6 +159,7 @@ func TestReservationGate(t *testing.T) {
 }
 
 func TestCellRecordRule(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "t01", "base", nil)
 	rec := f.propose(t, input(f.base, "record", f.selection(t, "c00650"), Change{Lever: "restore_record", Add: []string{"c00650"}}))
 	batch := f.propose(t, input(f.base, "batch", "", Change{Lever: "dedupe", Old: "text", New: "all"}))

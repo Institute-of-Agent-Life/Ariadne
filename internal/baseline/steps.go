@@ -54,7 +54,13 @@ func (s *session) probe(p Probe) error {
 		return errors.Join(err, stdout.Close(), stderr.Close())
 	}
 	// Probe exit failures and timeouts are facts, not step failures.
-	rec.TimedOut, _ = pipeline(dir, p.TimeoutSeconds, stages, stdout, []*os.File{stderr})
+	control := s.control
+	if control != nil {
+		probe := *control
+		probe.role = "probe"
+		control = &probe
+	}
+	rec.TimedOut, _ = pipeline(dir, p.TimeoutSeconds, stages, stdout, []*os.File{stderr}, control)
 	rec.StageRecord = stages[0]
 	s.rec.EnvProbes = append(s.rec.EnvProbes, rec)
 	return errors.Join(s.finishLog(stdout, rec.Stdout), s.finishLog(stderr, rec.Stderr))
@@ -146,7 +152,7 @@ func (s *session) runStep(step Step, rec *StepRecord) error {
 	dir, err := s.workDir(step.Workdir)
 	if err == nil {
 		rec.Stages = stages
-		rec.TimedOut, err = pipeline(dir, step.TimeoutSeconds, stages, stdout, logs)
+		rec.TimedOut, err = pipeline(dir, step.TimeoutSeconds, stages, stdout, logs, s.control)
 	}
 	if stdout != nil {
 		err = errors.Join(err, stdout.Sync(), stdout.Close())
@@ -167,9 +173,23 @@ func (s *session) runStep(step Step, rec *StepRecord) error {
 	return errors.Join(err, s.collect(step, rec))
 }
 
+// Control joins supervised stages to a session-local holder. Ordinary P01
+// invocations retain the original process group and timeout semantics.
+type Control struct {
+	role   string
+	PGID   int
+	JobID  string
+	Record func(int, string) error
+	Stop   func()
+}
+
 // Start every stage before reaping the group leader. The parent closes both
 // ends of each pipe so EOF and SIGPIPE reflect only the child processes.
-func pipeline(dir string, seconds int, stages []StageRecord, stdout *os.File, logs []*os.File) (bool, error) {
+func pipeline(dir string, seconds int, stages []StageRecord, stdout *os.File, logs []*os.File, controls ...*Control) (bool, error) {
+	var control *Control
+	if len(controls) > 0 {
+		control = controls[0]
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(seconds)*time.Second)
 	defer cancel()
 	commands := make([]*exec.Cmd, len(stages))
@@ -201,10 +221,20 @@ func pipeline(dir string, seconds int, stages []StageRecord, stdout *os.File, lo
 		commands[len(commands)-1].Stdout = stdout
 	}
 	group, started := 0, 0
+	if control != nil {
+		group = control.PGID
+	}
 	var failure error
 	for i, cmd := range commands {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: group}
+		if control != nil {
+			cmd.Env = append(os.Environ(), "ARIADNE_JOB_ID="+control.JobID)
+		}
 		cmd.Cancel = func() error {
+			if control != nil {
+				control.Stop()
+				return nil
+			}
 			// The first command starts its own group. Later stages join it.
 			id := cmd.SysProcAttr.Pgid
 			if id == 0 {
@@ -216,7 +246,9 @@ func pipeline(dir string, seconds int, stages []StageRecord, stdout *os.File, lo
 		if err := cmd.Start(); err != nil {
 			stages[i].Error = err.Error()
 			failure = err
-			if group != 0 {
+			if control != nil {
+				control.Stop()
+			} else if group != 0 {
 				syscall.Kill(-group, syscall.SIGKILL)
 			}
 			break
@@ -225,6 +257,20 @@ func pipeline(dir string, seconds int, stages []StageRecord, stdout *os.File, lo
 			group = cmd.Process.Pid
 		}
 		started++
+		if control != nil {
+			stages[i].PID = cmd.Process.Pid
+			stages[i].PGID = group
+			stages[i].StartedAt = starts[i].UTC().Format(time.RFC3339Nano)
+			role := control.role
+			if role == "" {
+				role = "stage"
+			}
+			if e := control.Record(cmd.Process.Pid, role); e != nil {
+				control.Stop()
+				failure = e
+				break
+			}
+		}
 	}
 	closePipes()
 	var wg sync.WaitGroup

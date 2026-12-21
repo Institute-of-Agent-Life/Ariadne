@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
@@ -60,6 +61,11 @@ func (d *Dispatcher) Levers(id string) (*LeverState, error) {
 	return &LeverState{b.Base, b.commands, current}, nil
 }
 func (d *Dispatcher) Refusals() ([]Refusal, error) {
+	unlock, err := d.snapshot()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	out := []Refusal{}
 	data, e := readFile(d.work, "refusals.jsonl")
 	if errors.Is(e, os.ErrNotExist) {
@@ -84,6 +90,11 @@ type SweepState struct {
 }
 
 func (d *Dispatcher) LatestSweep(id string) (*SweepState, error) {
+	unlock, err := d.snapshot()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	return d.readSweep(id, nil)
 }
 
@@ -151,10 +162,34 @@ type AuthorizationState struct {
 	Runs  []Reservation `json:"runs"`
 }
 
-// Build a read-only ledger. Do not take the dispatch lock, repair a
-// registration, index previews, or publish a new summary on a GET.
+// Hold a shared lock on the existing dispatcher file. Never create it or
+// update its holder information on a read.
+func (d *Dispatcher) snapshot() (func(), error) {
+	f, e := d.work.OpenFile("dispatch.lock", os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(e, os.ErrNotExist) {
+		return func() {}, nil
+	}
+	if e != nil {
+		return nil, e
+	}
+	for {
+		e = syscall.Flock(int(f.Fd()), syscall.LOCK_SH)
+		if e != syscall.EINTR {
+			break
+		}
+	}
+	if e != nil {
+		f.Close()
+		return nil, e
+	}
+	return func() { f.Close() }, nil
+}
+
 func (d *Dispatcher) readLedger(auths []string) (*ledger, error) {
 	l := &ledger{blocked: conflicts{}, claims: map[string]Binding{}, slots: map[string]Binding{}, registrations: map[string]bool{}, uses: map[string]*Reservation{}, runs: map[string][]string{}, stages: map[string]string{}, charged: map[string]Result{}}
+	if e := l.jobStates(d); e != nil {
+		return nil, e
+	}
 	names, e := list(d.work, "requests")
 	if e != nil {
 		return nil, e
@@ -165,6 +200,9 @@ func (d *Dispatcher) readLedger(auths []string) (*ledger, error) {
 		}
 		file := "requests/" + name
 		b, e := readJSON[Binding](d.work, file)
+		if e != nil && d.otherRequest(file) {
+			continue
+		}
 		if e != nil || !b.valid() || b.registration() != file {
 			raw, _ := readFile(d.work, file)
 			l.holdFragment(file, raw)
@@ -190,6 +228,11 @@ func (d *Dispatcher) readLedger(auths []string) (*ledger, error) {
 }
 
 func (d *Dispatcher) ProposalStatus(id string) (*ProposalState, error) {
+	unlock, err := d.snapshot()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	p, e := d.Proposal(id)
 	if e != nil {
 		return nil, e
@@ -201,6 +244,11 @@ func (d *Dispatcher) ProposalStatus(id string) (*ProposalState, error) {
 	return &out[0], nil
 }
 func (d *Dispatcher) ProposalStatuses() ([]ProposalState, error) {
+	unlock, err := d.snapshot()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	ps, e := d.Proposals()
 	if e != nil {
 		return nil, e
@@ -302,6 +350,9 @@ func (d *Dispatcher) readReservation(l *ledger, b Binding, gaps map[string]int) 
 	r := Reservation{Binding: b}
 	if saved := l.uses[slot]; saved != nil {
 		r = *saved
+	}
+	if l.live[b.registration()] {
+		return r, nil
 	}
 	runs := l.runs[b.registration()]
 	if len(runs) > 1 {

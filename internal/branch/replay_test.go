@@ -33,6 +33,7 @@ func (f *fixture) independent(t *testing.T, id string) Request {
 }
 
 func TestRegistrationInterrupted(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "v86", "merge", nil)
 	for _, stage := range []string{"register-created", "register-writing", "registered"} {
 		t.Run(stage, func(t *testing.T) {
@@ -46,7 +47,7 @@ func TestRegistrationInterrupted(t *testing.T) {
 				t.Fatalf("%s: unguarded execution, err=%v", stage, e)
 			}
 			f.reopen(t)
-			if r, e := f.Run(req); e == nil && r.Status != "interrupted" {
+			if r, e := f.Run(req); e == nil && r.Status != "interrupted" && !(stage == "registered" && r.Status == "abandoned") {
 				t.Fatalf("reran interrupted request %v", r)
 			}
 			if !bytes.Equal(before, read(t, ledger)) {
@@ -65,6 +66,7 @@ func TestRegistrationInterrupted(t *testing.T) {
 	}
 }
 func TestRegistrationIsolation(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"empty", "truncated"} {
 		t.Run(state, func(t *testing.T) {
 			f := setup(t, "v86", "merge", nil)
@@ -84,6 +86,7 @@ func TestRegistrationIsolation(t *testing.T) {
 	}
 }
 func TestRegistrationRepair(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"missing", "truncated", "different", "runOnly", "newline", "emptyObject"} {
 		t.Run(mode, func(t *testing.T) {
 			f := setup(t, "v86", "merge", nil)

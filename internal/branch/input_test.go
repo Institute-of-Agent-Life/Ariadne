@@ -14,6 +14,7 @@ import (
 )
 
 func TestEqualsRestore(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "t01", "restore-one", func(src string) {
 		file := filepath.Join(src, "t01", "restore-one.manifest.json")
 		raw := read(t, file)
@@ -46,6 +47,7 @@ func TestEqualsRestore(t *testing.T) {
 }
 
 func TestCSVFidelity(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"preview", "formal"} {
 		t.Run(mode, func(t *testing.T) {
 			f := setup(t, "t01", "base", func(src string) {
@@ -66,7 +68,19 @@ func TestCSVFidelity(t *testing.T) {
 				_, e = f.Authorize("tester", "", []Item{{Proposal: p.ID, Version: v.Version}}, 1)
 				denied(t, e)
 			} else {
-				res := f.execute(t, f.authorize(t, p), 577)
+				res, err := f.Run(f.authorize(t, p))
+				must(t, err)
+				checkMismatch(t, f, res, "c00001")
+				checkCount(t, f, res, 577)
+				archived, err := baseline.OpenVerified(filepath.Join(f.runs, res.Run))
+				must(t, err)
+				formal, err := archived.Evidence("outputs/out/membership.csv")
+				archived.Close()
+				must(t, err)
+				preview := read(t, filepath.Join(f.work, previewPath(p.ID, 1), "out/membership.csv"))
+				if !bytes.Contains(formal, []byte("a\r\nb")) || !bytes.Contains(preview, []byte("a\nb")) {
+					t.Fatal("lost CRLF difference")
+				}
 				if _, e := f.Adopt(p.ID, res.Run, "tester"); e == nil {
 					t.Fatal("adopted CRLF drift")
 				}
@@ -95,6 +109,7 @@ func addArgs(t *testing.T, src string, args ...string) {
 }
 
 func TestAbbreviatedLever(t *testing.T) {
+	t.Parallel()
 	for arg, flag := range map[string]string{"--excl=08": "--exclude-product", "--restore-r=c00650": "--restore-record"} {
 		t.Run(arg, func(t *testing.T) {
 			f := setup(t, "t01", "base", func(src string) { addArgs(t, src, arg) })

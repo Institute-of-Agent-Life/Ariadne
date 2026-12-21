@@ -20,7 +20,12 @@ type Manifest struct {
 	Reference    Reference     `json:"reference"`
 }
 
+type CodeChange struct {
+	ID     string `json:"id"`
+	SHA256 string `json:"sha256"`
+}
 type Derivation struct {
+	CodeChange    *CodeChange    `json:"code_change,omitempty" manifest:"optional"`
 	Proposal      string         `json:"proposal"`
 	ContentSHA256 string         `json:"content_sha256"`
 	BaseRun       string         `json:"base_run"`

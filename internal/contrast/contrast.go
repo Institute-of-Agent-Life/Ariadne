@@ -258,6 +258,9 @@ func (src reader) generate(runs, workspace string, q Request) (*Table, error) {
 		if byID[id] != nil {
 			continue
 		}
+		if e := d.CheckQuarantine(id); e != nil {
+			return nil, e
+		}
 		r, e := src.readRun(runs, id, q.Focus)
 		if e != nil {
 			return nil, e

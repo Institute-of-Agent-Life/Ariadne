@@ -12,8 +12,9 @@ import (
 )
 
 func TestStageOrder(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "v86", "merge", nil)
-	for _, point := range []string{"reserved-sync", "reserved-durable"} {
+	for _, point := range []string{"registered", "reserved-sync", "reserved-durable", "reserved", "issued", "intent", "started"} {
 		t.Run(point, func(t *testing.T) {
 			req := f.independent(t, point)
 			receipts := filepath.Join(f.runs, "RECEIPTS.jsonl")
@@ -25,7 +26,7 @@ func TestStageOrder(t *testing.T) {
 				t.Errorf("did not stop at %s: %v", point, err)
 			}
 			slot := filepath.Join(f.work, Binding{Authorization: req.Authorization, RequestID: req.RequestID}.use())
-			if _, e := os.Stat(slot); !os.IsNotExist(e) {
+			if _, e := os.Stat(slot); os.IsNotExist(e) != (point == "registered" || point == "reserved-sync" || point == "reserved-durable") {
 				t.Errorf("reservation already exists at %s", point)
 			}
 			if !bytes.Equal(before, read(t, receipts)) {
@@ -47,21 +48,47 @@ func TestStageOrder(t *testing.T) {
 				}
 				stages = append(stages, v.Stage)
 			}
-			if !slices.Equal(stages, []string{"registered", "reserved"}) {
+			want := []string{"registered", "reserved"}
+			if point == "registered" {
+				want = want[:1]
+			}
+			if point == "started" {
+				want = append(want, "started")
+			}
+			if !slices.Equal(stages, want) {
 				t.Fatal(stages)
 			}
 			f.reopen(t)
+			orig := req.RequestID
 			req.RequestID += "-fresh"
-			_, err = f.Run(req)
-			if err == nil || !bytes.Equal(before, read(t, receipts)) {
-				t.Fatal("reopened reserved quota")
+			result, err := f.Run(req)
+			if point == "started" {
+				if err == nil || !bytes.Equal(before, read(t, receipts)) {
+					t.Fatal("reopened spent quota")
+				}
+				assertJob(t, f, orig, "unverified", 0)
+				return
 			}
+			must(t, err)
+			if result.Status != "succeeded" {
+				t.Fatal(result)
+			}
+			assertJob(t, f, orig, "abandoned", 0)
+			retry := req
+			retry.RequestID = orig
+			if r, e := f.Run(retry); e != nil || r.Status != "abandoned" {
+				t.Errorf("abandoned replay: %v %v", r, e)
+			}
+			req.RequestID += "-again"
+			_, err = f.Run(req)
+			denied(t, err)
 		})
 	}
 }
 
 // Keep two real sweep keys so a resumed dispatch can exercise the next key.
 func TestSweepSpent(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "t01", "base", func(src string) {
 		units := strings.Fields(string(read(t, filepath.Join(src, "t01/reference/base/sample.csv"))))
 		args := []string{}
@@ -75,13 +102,15 @@ func TestSweepSpent(t *testing.T) {
 	if len(s.Expected) != 2 {
 		t.Fatal(s.Expected)
 	}
-	for _, mode := range []string{"noSummary", "partial", "summaryOnly", "registered", "onlyStage"} {
+	for _, mode := range []string{"noSummary", "partial", "summaryOnly", "registered", "onlyStage", "reserved", "issued", "intent"} {
 		t.Run(mode, func(t *testing.T) {
 			a, e := f.Authorize("tester", mode, []Item{{Sweep: s.ID}}, 1)
 			must(t, e)
-			point := "reserved"
-			if mode == "registered" || mode == "onlyStage" {
+			point := "started"
+			if mode == "onlyStage" {
 				point = "registered"
+			} else if slices.Contains([]string{"registered", "reserved", "issued", "intent"}, mode) {
+				point = mode
 			}
 			f.interrupt = stopAt(point)
 			_, e = f.RunSweep(s.ID, a.ID, mode)
@@ -105,7 +134,13 @@ func TestSweepSpent(t *testing.T) {
 				_, e := locked(f.Dispatcher, func() (*int, error) { return nil, nil })
 				must(t, e)
 			}
-			if point != "registered" {
+			id := hash([]byte(mode + "\n" + key))[:32]
+			want := "abandoned"
+			if point == "started" || mode == "onlyStage" {
+				want = "unverified"
+			}
+			assertJob(t, f, id, want, 0)
+			if point == "started" {
 				var u Reservation
 				must(t, json.Unmarshal(read(t, slot), &u))
 				if u.Result == nil || u.Result.Status != "interrupted" {
@@ -130,7 +165,7 @@ func TestSweepSpent(t *testing.T) {
 			receipts := filepath.Join(f.runs, "RECEIPTS.jsonl")
 			before := read(t, receipts)
 			result, e := f.RunSweep(s.ID, a.ID, mode+"-retry")
-			if point == "registered" {
+			if point != "started" && mode != "onlyStage" {
 				must(t, e)
 				if result.Status != "complete" || len(result.Rows) != 2 {
 					t.Fatal("unused key blocked")
@@ -169,6 +204,7 @@ func TestSweepSpent(t *testing.T) {
 }
 
 func TestUncertainStage(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "v86", "merge", nil)
 	for _, mode := range []string{"absent", "torn", "unreadable", "reservationOnly", "fragment", "fragmentOnly"} {
 		t.Run(mode, func(t *testing.T) {
@@ -221,6 +257,7 @@ func TestUncertainStage(t *testing.T) {
 }
 
 func TestRunOverridesRegistered(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "v86", "merge", nil)
 	for _, mode := range []string{"published", "unfinished"} {
 		t.Run(mode, func(t *testing.T) {
@@ -259,6 +296,7 @@ func TestRunOverridesRegistered(t *testing.T) {
 }
 
 func TestSweepRejectsKeyRequest(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "t01", "base", func(src string) {
 		units := strings.Fields(string(read(t, filepath.Join(src, "t01/reference/base/sample.csv"))))
 		var args []string
