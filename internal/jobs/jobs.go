@@ -29,6 +29,7 @@ func (w Wait) MarshalJSON() ([]byte, error) {
 }
 
 type Binding struct {
+	GrantNonceSHA256  string          `json:"grant_nonce_sha256,omitempty"`
 	Conditions        *Conditions     `json:"conditions,omitempty"`
 	ReuseFrom         string          `json:"reuse_from,omitempty"`
 	Rerun             bool            `json:"rerun,omitempty"`
@@ -105,14 +106,16 @@ type Grant struct {
 	State  string `json:"state"`
 }
 type Resolution struct {
-	Outcome      string `json:"outcome"`
-	NotFound     bool   `json:"not_found"`
-	ExitEvidence string `json:"exit_evidence"`
-	Artifact     string `json:"artifact"`
-	ProviderID   string `json:"provider_id"`
-	Usage        *int64 `json:"usage"`
-	AcceptRisk   bool   `json:"accept_risk"`
-	Reason       string `json:"reason"`
+	AcceptUnknownCost bool   `json:"accept_unknown_cost,omitempty"`
+	ConfirmUsage      bool   `json:"confirm_usage,omitempty"`
+	Outcome           string `json:"outcome"`
+	NotFound          bool   `json:"not_found"`
+	ExitEvidence      string `json:"exit_evidence"`
+	Artifact          string `json:"artifact"`
+	ProviderID        string `json:"provider_id"`
+	Usage             *int64 `json:"usage"`
+	AcceptRisk        bool   `json:"accept_risk"`
+	Reason            string `json:"reason"`
 }
 type Store struct {
 	Root *os.Root
@@ -122,11 +125,11 @@ type Store struct {
 	Charge                  func(*Job, string, int64) error
 	Query                   func(*Job) (string, *Receipt, error)
 	// P03-specific reservation and evidence operations.
-	Restore, Debit, Validate, Started, Void func(*Job) error
-	Inspect                                 func(*Job) (*Receipt, error)
-	VerifyReuse                             func(*Job) error
-	Commit                                  func(*Job, *Receipt) error
-	Fault                                   func(string) error
+	Restore, Debit, Validate, Started, CheckVoid, Void func(*Job) error
+	Inspect                                            func(*Job) (*Receipt, error)
+	VerifyReuse                                        func(*Job) error
+	Commit                                             func(*Job, *Receipt) error
+	Fault                                              func(string) error
 }
 
 func (s *Store) stage(name string) error {
@@ -336,12 +339,19 @@ func (s *Store) Begin(b Binding, t Task, runs string, version int, register func
 	}
 	id := ID(b.RequestID)
 	if old, e := s.Get(id); e == nil {
+		// The grant is allocated by the store, never by the retrying caller.
+		if b.GrantNonceSHA256 == "" {
+			b.GrantNonceSHA256 = old.GrantNonceSHA256
+		}
 		if sum(raw(old.Binding)) != sum(raw(b)) || old.Version != version || old.Runs != runs {
 			return nil, "", ErrConflict
 		}
 		return old, "", nil
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return nil, "", e
+	}
+	if b.GrantNonceSHA256 != "" {
+		return nil, "", ErrConflict
 	}
 	if b.Kind != "preview" || runs == "" {
 		if e := s.CheckPreviewClaim(b.RequestID, "", ""); e != nil {
@@ -355,6 +365,8 @@ func (s *Store) Begin(b Binding, t Task, runs string, version int, register func
 	if e := s.Task(t); e != nil {
 		return nil, "", e
 	}
+	nonce := token()
+	b.GrantNonceSHA256 = sum([]byte(nonce))
 	j := &Job{Binding: b, Schema: "ariadne.job/v1", ID: id, Runs: runs, Version: version, Exec: "registered", Evidence: map[string]string{"plan": "present", "command": "missing", "execution": "missing", "artifacts": "missing", "review": "missing", "adoption": "missing"}}
 	// The lock serializes first registrations. Preserve the whole binding
 	// before publishing any of the three independent indexes.
@@ -388,9 +400,9 @@ func (s *Store) Begin(b Binding, t Task, runs string, version int, register func
 		j.Evidence["artifacts"] = "present"
 		return j, "", s.save(j, "reused")
 	}
-	return s.issue(j)
+	return s.issue(j, nonce)
 }
-func (s *Store) issue(j *Job) (*Job, string, error) {
+func (s *Store) issue(j *Job, nonce string) (*Job, string, error) {
 	if e := s.review(j); e != nil {
 		j.Exec = "exited"
 		j.Outcome = "blocked"
@@ -400,6 +412,11 @@ func (s *Store) issue(j *Job) (*Job, string, error) {
 	if s.Reserve != nil {
 		if e := s.Reserve(j); e != nil {
 			if errors.Is(e, ErrBudget) {
+				// Confirmation resumes this registration and must issue the
+				// nonce committed by its first event.
+				if err := s.write(j.dir()+"pending-nonce.json", nonce, false); err != nil {
+					return nil, "", err
+				}
 				j.Waiting = "budget_confirm"
 				return j, "", s.save(j, "waiting")
 			}
@@ -419,7 +436,7 @@ func (s *Store) issue(j *Job) (*Job, string, error) {
 	if err := s.stage("after-debit"); err != nil {
 		return nil, "", err
 	}
-	g := Grant{token(), sum(raw(j.Binding)), "issued"}
+	g := Grant{nonce, sum(raw(j.Binding)), "issued"}
 	if e := s.write(j.dir()+"grant.json", g, false); e != nil {
 		return nil, "", e
 	}
@@ -452,11 +469,15 @@ func (s *Store) Continue(id string) (*Job, error) {
 	if j.Exec != "registered" || j.Waiting != "budget_confirm" {
 		return nil, ErrConflict
 	}
+	var nonce string
+	if err = s.load(j.dir()+"pending-nonce.json", &nonce); err != nil || nonce == "" || sum([]byte(nonce)) != j.GrantNonceSHA256 {
+		return nil, ErrUnverified
+	}
 	j.Waiting = ""
 	if err = s.save(j, "budget_confirmed"); err != nil {
 		return nil, err
 	}
-	j, nonce, err := s.issue(j)
+	j, nonce, err = s.issue(j, nonce)
 	if err != nil || !j.script() || nonce == "" {
 		return j, err
 	}
@@ -572,20 +593,56 @@ func (s *Store) Settle(id, source string, amount int64) error {
 		return s.settle(j, source, amount)
 	})
 }
+
+// A lost response may replace committed with unknown in the projection.
+// A later negative lookup cannot undo historical acceptance or usage.
+func (s *Store) executionRecorded(j *Job) (bool, error) {
+	events, e := s.Read(&Cursor{})
+	if e != nil {
+		return false, e
+	}
+	for _, event := range events {
+		if event.JobID != j.ID {
+			continue
+		}
+		var prior Job
+		if json.Unmarshal(event.Data, &prior) != nil || prior.ID != j.ID || prior.RequestID != j.RequestID {
+			return false, ErrUnverified
+		}
+		if event.Type == "started" || event.Type == "committed" || event.Type == "settled" || prior.Accepted != "" || prior.Exec == "started" || prior.CostState == "committed" || len(prior.Usage) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+func (g Grant) matches(j *Job) bool {
+	return g.Nonce != "" && sum([]byte(g.Nonce)) == j.GrantNonceSHA256 && g.Digest == sum(raw(j.Binding))
+}
+
 func (s *Store) Resolve(id string, r Resolution) error {
 	return s.change(id, func(j *Job) error {
 		if j.Exec != "unverified" || !slices.Contains([]string{"abandoned", "succeeded", "stopped", "failed"}, r.Outcome) {
 			return ErrConflict
 		}
+		if r.AcceptRisk && strings.TrimSpace(r.Reason) == "" {
+			return ErrUnverified
+		}
 		proof := false
 		if r.Usage != nil || r.ProviderID != "" {
-			if j.script() || j.Kind == "yuki" || r.Outcome == "abandoned" || r.Usage == nil || *r.Usage < 0 || strings.TrimSpace(r.ProviderID) == "" || j.Accepted != r.ProviderID {
+			if j.script() || r.Outcome == "abandoned" || r.Usage == nil || *r.Usage < 0 || strings.TrimSpace(r.ProviderID) == "" || j.Accepted != r.ProviderID {
+				return ErrUnverified
+			}
+			if len(j.Usage) > 0 {
+				if amount, ok := j.Usage[r.ProviderID]; !ok || amount != *r.Usage {
+					return ErrConflict
+				}
+			} else if !r.ConfirmUsage {
 				return ErrUnverified
 			}
 			proof = true
 		}
 		if r.NotFound {
-			if j.Kind != "yuki" || r.Outcome != "abandoned" || j.Accepted != "" || s.Query == nil {
+			if j.Kind != "yuki" || r.Outcome != "abandoned" || s.Query == nil {
 				return ErrUnverified
 			}
 			state, result, e := s.Query(j)
@@ -615,17 +672,32 @@ func (s *Store) Resolve(id string, r Resolution) error {
 			}
 			proof = true
 		}
-		if j.script() && r.Outcome == "abandoned" {
-			_, err := s.Root.Lstat(j.dir() + "started")
-			proof = errors.Is(err, os.ErrNotExist)
+		if r.Outcome == "abandoned" {
+			hold := j.script() && j.GrantNonceSHA256 == ""
+			if !j.script() {
+				var e error
+				hold, e = s.executionRecorded(j)
+				if e != nil {
+					return e
+				}
+			}
+			if !hold {
+				j.Resolution = &r
+				return s.abandon(j)
+			}
+			if !r.AcceptUnknownCost {
+				return ErrUnverified
+			}
+			// Resolve the origin only. The reservation remains outstanding.
+			proof = true
 		}
-		if !proof && (!r.AcceptRisk || strings.TrimSpace(r.Reason) == "") {
+		if !j.script() && (r.Outcome == "failed" || r.Outcome == "stopped") {
+			proof = true
+		}
+		if !proof && !r.AcceptRisk {
 			return ErrUnverified
 		}
 		j.Resolution = &r
-		if r.Outcome == "abandoned" && proof {
-			return s.abandon(j)
-		}
 		if verified != nil {
 			verified.JobID = j.ID
 			if e := s.write(j.dir()+"receipt.json", verified, false); e != nil {
@@ -646,21 +718,47 @@ func (s *Store) Resolve(id string, r Resolution) error {
 	})
 }
 func (s *Store) abandon(j *Job) error {
-	var g Grant
-	if e := s.load(j.dir()+"grant.json", &g); e == nil {
-		if g.State == "consumed" && j.Resolution == nil {
-			return s.lost(j)
+	reject := func() error {
+		if j.Resolution != nil {
+			return ErrUnverified
 		}
+		return s.lost(j)
+	}
+	var g Grant
+	e := s.load(j.dir()+"grant.json", &g)
+	if j.script() {
+		if j.GrantNonceSHA256 == "" {
+			return reject()
+		}
+		if _, err := s.Root.Lstat(j.dir() + "started"); !errors.Is(err, os.ErrNotExist) {
+			return reject()
+		}
+		// An interrupted registration may predate grant issuance. Manual
+		// resolutions always require the complete, bound grant.
+		if e == nil {
+			if !g.matches(j) || !slices.Contains([]string{"issued", "consumed", "revoked"}, g.State) || g.State == "consumed" && j.Resolution == nil {
+				return reject()
+			}
+		} else if j.Exec != "registered" || !errors.Is(e, os.ErrNotExist) {
+			return reject()
+		}
+		if j.Kind == "run" && j.ReuseFrom == "" {
+			if s.CheckVoid == nil && j.Runs != "" || s.CheckVoid != nil && s.CheckVoid(j) != nil {
+				return reject()
+			}
+		}
+	}
+	if e == nil {
 		g.State = "revoked"
 		if e = s.write(j.dir()+"grant.json", g, false); e != nil {
 			return e
 		}
 	} else if !errors.Is(e, os.ErrNotExist) {
-		return s.lost(j)
+		return reject()
 	}
 	if j.Kind == "run" && j.ReuseFrom == "" && s.Void != nil {
 		if e := s.Void(j); e != nil {
-			return s.lost(j)
+			return reject()
 		}
 	}
 	if s.Release != nil && j.ReuseFrom == "" {

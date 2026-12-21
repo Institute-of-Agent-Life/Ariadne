@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -358,5 +361,115 @@ func TestPreviewClaim(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Hold four real readers between the first quarantine check and the final
+// evidence decision. Only the supervisor is released to settle the job.
+func TestQuarantineRace(t *testing.T) {
+	t.Parallel()
+	f := jobSetup(t, func(_ *baseline.Manifest, src string) {
+		path := filepath.Join(src, "scripts/clean.py")
+		old := []byte(`    write("out/membership.csv", header, members)`)
+		require(t, os.WriteFile(path, bytes.Replace(data(t, path), old, append([]byte("    if restored and not args.preview: members[0][4]='late'\n"), old...), 1), 0600))
+	})
+	instrument(t, f)
+	p := f.record(t)
+	a := f.authorize(t, p)
+	alt := generateBase(t, t.TempDir(), f.runs, nil)
+	api := f.serve(t)
+	c := f.runCmd(p.ID, a.ID, "settling")
+	pid := stopPoint(t, c, "published")
+	var run string
+	files, e := os.ReadDir(f.runs)
+	require(t, e)
+	for _, x := range files {
+		if x.IsDir() && x.Name() != alt && x.Name() != f.base && !strings.HasPrefix(x.Name(), ".") {
+			run = x.Name()
+		}
+	}
+	if run == "" {
+		t.Fatal("archive missing")
+	}
+	// Get a pinned table from the same real archive using the old P03 registration.
+	legacy := filepath.Join(t.TempDir(), "legacy")
+	require(t, os.CopyFS(legacy, os.DirFS(f.work)))
+	require(t, os.RemoveAll(filepath.Join(legacy, "jobs")))
+	reg := filepath.Join(legacy, "requests", "settling.json")
+	var binding branch.Binding
+	require(t, json.Unmarshal(data(t, reg), &binding))
+	require(t, os.WriteFile(reg, encodeTest(binding), 0600))
+	q := contrast.Request{Base: f.base, Against: []string{run}}
+	original, e := contrast.Generate(f.runs, legacy, q)
+	require(t, e)
+	table := filepath.Join(t.TempDir(), "old.json")
+	require(t, os.WriteFile(table, encodeTest(original), 0600))
+	require(t, os.WriteFile(filepath.Join(f.work, "gate-"+run), nil, 0600))
+	cli := f.command("contrast", "-base", f.base, "-against", run)
+	replay := f.command("contrast", "-verify", table)
+	diagnostic := f.command("contrast", "-base", alt, "-against", run)
+	var out [3]bytes.Buffer
+	for i, cmd := range []*exec.Cmd{cli, replay, diagnostic} {
+		cmd.Stdout = &out[i]
+		cmd.Stderr = &out[i]
+		require(t, cmd.Start())
+	}
+	http := make(chan int, 1)
+	go func() {
+		code, err := api.call("contrast", q, nil)
+		if err != nil {
+			t.Error(err)
+		}
+		http <- code
+	}()
+	var paused []int
+	release := func() {
+		for _, p := range paused {
+			syscall.Kill(p, syscall.SIGCONT)
+		}
+		paused = nil
+	}
+	defer release()
+	until(t, "four readers paused", func() bool {
+		paths, _ := filepath.Glob(filepath.Join(f.work, "paused-*"))
+		paused = nil
+		for _, file := range paths {
+			id, _ := strconv.Atoi(strings.TrimPrefix(filepath.Base(file), "paused-"))
+			if id > 1 {
+				paused = append(paused, id)
+			}
+		}
+		if len(paused) != 4 {
+			return false
+		}
+		for _, id := range paused {
+			b, _ := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(id)).Output()
+			if !strings.HasPrefix(strings.TrimSpace(string(b)), "T") {
+				return false
+			}
+		}
+		return true
+	})
+	require(t, syscall.Kill(pid, syscall.SIGCONT))
+	c.Wait()
+	gone(t, pid)
+	j := f.terminal(t, "settling")
+	if j.Receipt == nil || j.Receipt.Reason != "preview_mismatch" {
+		t.Fatal(j)
+	}
+	release()
+	cli.Wait()
+	replay.Wait()
+	diagnostic.Wait()
+	code := <-http
+	var result contrast.Table
+	require(t, json.Unmarshal(out[2].Bytes(), &result))
+	row := result.Rows[1]
+	t.Logf("cli=%d HTTP=%d verify=%d diagnostic estimate=%s reasons=%v", cli.ProcessState.ExitCode(), code, replay.ProcessState.ExitCode(), encodeTest(row.Estimate), row.Reasons)
+	if cli.ProcessState.ExitCode() != 2 || code != 400 || replay.ProcessState.ExitCode() != 1 || !strings.Contains(out[1].String(), "preview_mismatch") {
+		t.Errorf("readers used quarantined result %.150s", out[1].String())
+	}
+	if row.Estimate != nil || row.Estimate15 != "" || row.SE != nil || row.Interval != nil || row.Delta != nil || !strings.Contains(strings.Join(row.Reasons, " "), "preview_mismatch") {
+		t.Error("diagnostic disclosed estimate")
 	}
 }

@@ -202,29 +202,9 @@ func (d *Dispatcher) reservePreview(owner previewOwner) (int, error) {
 		} else if err != nil || *existing != owner {
 			return 0, ErrConflict
 		}
-		return claim.Version, nil
+		return claim.Version, d.store().ClaimPreview(claim.Request, claim.Proposal, claim.Content, claim.Owner, claim.Version)
 	}
 	parent := "proposals/" + owner.Proposal + "/previews"
-	names, e := list(d.work, parent)
-	if e != nil {
-		return 0, e
-	}
-	for _, name := range names {
-		n, e := strconv.Atoi(name)
-		if e != nil || n < 1 {
-			continue
-		}
-		existing, e := readJSON[previewOwner](d.work, httpPreviewPath(owner.Proposal, n)+"/owner.json")
-		if errors.Is(e, os.ErrNotExist) {
-			continue
-		}
-		if e != nil {
-			return 0, e
-		}
-		if *existing == owner {
-			return n, nil
-		}
-	}
 	n, e := d.indexPreviews(owner.Proposal)
 	if e != nil {
 		return 0, e

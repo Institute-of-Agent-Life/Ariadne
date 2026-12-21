@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"syscall"
 	"testing"
@@ -89,14 +90,18 @@ func TestLaunchGate(t *testing.T) {
 }
 
 func TestDescendantDeadline(t *testing.T) {
-	t.Parallel()
+	for _, mode := range []string{"inherited", "minimal", "unknown"} {
+		t.Run(mode, func(t *testing.T) { t.Parallel(); descendantDeadline(t, mode) })
+	}
+}
+func descendantDeadline(t *testing.T, mode string) {
 	f := jobSetup(t, func(m *baseline.Manifest, src string) {
 		m.Steps[0].TimeoutSeconds = 5
 		file := filepath.Join(src, "scripts/pipeline.py")
 		extra := `
 import os,sys,subprocess
 if os.getenv('DESCENDANT') and "--preview" not in sys.argv:
-    subprocess.Popen([sys.executable,'-c',"import os,time,signal;signal.signal(signal.SIGTERM,signal.SIG_IGN);open(os.environ['DESCENDANT'],'w').write(str(os.getpid()));time.sleep(90)"],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    subprocess.Popen([sys.executable,'-c',"import os,time,signal;signal.signal(signal.SIGTERM,signal.SIG_IGN);open(os.environ['DESCENDANT'],'w').write(str(os.getpid()));time.sleep(90)"],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env={"DESCENDANT":os.environ["DESCENDANT"]} if os.getenv("MINIMAL") else None)
 `
 		require(t, os.WriteFile(file, append([]byte(extra), data(t, file)...), 0600))
 	})
@@ -105,6 +110,20 @@ if os.getenv('DESCENDANT') and "--preview" not in sys.argv:
 	c := f.runCmd(p.ID, a.ID, "orphan")
 	marker := filepath.Join(t.TempDir(), "child")
 	c.Env = append(os.Environ(), "DESCENDANT="+marker)
+	if mode != "inherited" {
+		c.Env = append(c.Env, "MINIMAL=1")
+	}
+	if mode == "unknown" {
+		// Simulate failure to enumerate a group, without interfering with
+		// process-start evidence or the test's own identity checks.
+		dir, err := os.MkdirTemp(filepath.Dir(f.bin), "no-group-")
+		require(t, err)
+		t.Cleanup(func() { os.RemoveAll(dir) })
+		ps, err := exec.LookPath("ps")
+		require(t, err)
+		require(t, os.WriteFile(filepath.Join(dir, "ps"), []byte("#!/bin/sh\nif [ \"$3\" = -g ]; then exit 1; fi\nexec "+ps+" \"$@\"\n"), 0700))
+		c.Env = append(c.Env, "PATH="+dir+":"+os.Getenv("PATH"))
+	}
 	require(t, c.Start())
 	var pid int
 	until(t, "descendant", func() bool { b, _ := os.ReadFile(marker); pid, _ = strconv.Atoi(string(b)); return pid > 1 })
@@ -115,13 +134,29 @@ if os.getenv('DESCENDANT') and "--preview" not in sys.argv:
 	go func() { done <- c.Wait() }()
 	gone(t, pg)
 	require(t, syscall.Kill(pid, 0))
+	limit := 19 * time.Second
+	if mode == "unknown" {
+		limit += 3 * time.Second
+	}
 	select {
 	case err := <-done:
 		t.Log("deadline", time.Since(start), err)
 		if time.Since(start) < 9*time.Second {
 			t.Error("no grace period")
 		}
-	case <-time.After(19 * time.Second):
+		if mode == "unknown" {
+			// Only the fixture owns this child now. The supervisor must
+			// leave it alone and retain the slot.
+			if syscall.Kill(pid, 0) != nil {
+				t.Error("unverified group was killed")
+			} else {
+				require(t, syscall.Kill(pid, syscall.SIGKILL))
+			}
+			if j := f.terminal(t, "orphan"); j.Exec != "unverified" || j.CostState != "unknown" {
+				t.Error(j.Exec, j.CostState)
+			}
+		}
+	case <-time.After(limit):
 		t.Error("deadline expired, child still running")
 		syscall.Kill(pid, syscall.SIGKILL)
 		<-done
@@ -133,13 +168,13 @@ if os.getenv('DESCENDANT') and "--preview" not in sys.argv:
 
 func TestFirstRegistration(t *testing.T) {
 	t.Parallel()
-	f := jobSetup(t, nil)
-	instrument(t, f)
-	p := f.proposal(t, "p")
-	v, e := f.Preview(p.ID)
-	require(t, e)
-	for _, point := range []string{"step-synced", "request-synced", "active-created", "active-writing", "before-registered"} {
+	for _, point := range []string{"ledger-created", "ledger-writing", "step-synced", "request-synced", "active-created", "active-writing", "before-registered"} {
 		t.Run(point, func(t *testing.T) {
+			f := jobSetup(t, nil)
+			instrument(t, f)
+			p := f.proposal(t, "p")
+			v, e := f.Preview(p.ID)
+			require(t, e)
 			a, e := f.Authorize("tester", point, []branch.Item{{Proposal: p.ID, Version: v.Version}}, 1)
 			require(t, e)
 			c := f.runCmd(p.ID, a.ID, point)
@@ -195,19 +230,67 @@ func TestGrantEvidence(t *testing.T) {
 	f := jobSetup(t, nil)
 	instrument(t, f)
 	p := f.proposal(t, "p")
-	for _, at := range []string{"validated", "consumed"} {
+	for _, at := range []string{"validated", "consumed", "missing", "empty", "foreign", "digest", "state", "nonce", "ledger"} {
 		t.Run(at, func(t *testing.T) {
 			a := f.authorize(t, p)
 			c := f.runCmd(p.ID, a.ID, at)
-			pid := stopPoint(t, c, at)
+			point := at
+			if at != "validated" {
+				point = "consumed"
+			}
+			pid := stopPoint(t, c, point)
 			require(t, syscall.Kill(pid, syscall.SIGKILL))
 			c.Wait()
 			gone(t, pid)
 			require(t, f.command("job", "recover").Run())
 			j := f.terminal(t, at)
-			if at == "consumed" {
+			if point == "consumed" {
 				if j.Exec != "unverified" {
 					t.Fatal(j.Exec)
+				}
+				if at != "consumed" {
+					path := filepath.Join(f.work, "jobs", j.ID, "grant.json")
+					if at == "ledger" {
+						path = filepath.Join(f.work, "ledger", at+".jsonl")
+					}
+					orig := data(t, path)
+					var g jobs.Grant
+					if at != "ledger" {
+						require(t, json.Unmarshal(orig, &g))
+					}
+					switch at {
+					case "missing":
+						require(t, os.Remove(path))
+					case "empty":
+						require(t, os.WriteFile(path, []byte("{}"), 0600))
+					case "foreign":
+						var owner struct {
+							Request string `json:"request_id"`
+						}
+						require(t, json.Unmarshal(data(t, filepath.Join(f.work, "proposals", p.ID, "http-previews", strconv.Itoa(a.Items[0].Version), "owner.json")), &owner))
+						require(t, os.WriteFile(path, data(t, filepath.Join(f.work, "jobs", jobs.ID(owner.Request), "grant.json")), 0600))
+					case "ledger":
+						lines := bytes.Split(orig, []byte("\n"))
+						require(t, os.WriteFile(path, append(orig, append(bytes.Replace(lines[1], []byte(`"reserved"`), []byte(`"started"`), 1), '\n')...), 0600))
+					default:
+						switch at {
+						case "nonce":
+							g.Nonce += "x"
+						case "digest":
+							g.Digest = "bad"
+						case "state":
+							g.State = "bad"
+						}
+						require(t, os.WriteFile(path, encodeTest(g), 0600))
+					}
+					before := snapshotWork(t, f.work)
+					err := f.Jobs().Resolve(j.ID, jobs.Resolution{Outcome: "abandoned"})
+					got, e := f.Jobs().Get(j.ID)
+					require(t, e)
+					if err == nil || got.Exec != "unverified" || !reflect.DeepEqual(before, snapshotWork(t, f.work)) {
+						t.Fatalf("bad %s grant: err=%v exec=%s", at, err, got.Exec)
+					}
+					require(t, os.WriteFile(path, orig, 0600))
 				}
 				require(t, f.Jobs().Resolve(j.ID, jobs.Resolution{Outcome: "abandoned"}))
 				j = f.terminal(t, at)

@@ -1,6 +1,7 @@
 package branch
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,7 +59,7 @@ func decodeRun(j *jobs.Job) (execution, error) {
 	return x, nil
 }
 func (d *Dispatcher) store() *jobs.Store {
-	s := &jobs.Store{Root: d.work, Fault: d.interrupt, Restore: d.restoreJobRegistration, Started: d.recordStart, Debit: d.debit, Void: d.void, Validate: d.validateGrant, Inspect: d.inspect, Commit: d.commitJob}
+	s := &jobs.Store{Root: d.work, Fault: d.interrupt, Restore: d.restoreJobRegistration, Started: d.recordStart, Debit: d.debit, CheckVoid: func(j *jobs.Job) error { return d.void(j, false) }, Void: func(j *jobs.Job) error { return d.void(j, true) }, Validate: d.validateGrant, Inspect: d.inspect, Commit: d.commitJob}
 	s.VerifyReuse = func(j *jobs.Job) error { _, e := d.reuseResult(j); return e }
 	if d.Configure != nil {
 		d.Configure(s)
@@ -96,7 +97,7 @@ func (d *Dispatcher) debit(j *jobs.Job) error {
 	}
 	return syncDir(d.work, x.uses())
 }
-func (d *Dispatcher) void(j *jobs.Job) error {
+func (d *Dispatcher) void(j *jobs.Job, apply bool) error {
 	x, e := decodeRun(j)
 	if e != nil {
 		return e
@@ -120,6 +121,9 @@ func (d *Dispatcher) void(j *jobs.Job) error {
 	}
 	if e != nil && !errors.Is(e, os.ErrNotExist) {
 		return e
+	}
+	if !apply {
+		return nil
 	}
 	marker := "void/" + j.RequestID + ".json"
 	if e = replace(d.work, marker, encode(Reservation{b, &Result{Status: "void"}})); e != nil {
@@ -202,8 +206,23 @@ func (d *Dispatcher) restoreJobRegistration(j *jobs.Job) error {
 		if e = d.appendStage(x.Binding, "registered"); e != nil {
 			return e
 		}
-	} else if b, last := parseStages(data, j.RequestID); e != nil || b != x.Binding || last != "registered" {
-		return ErrConflict
+	} else {
+		// Only the pending .registering job can repair an interrupted
+		// first write. Never truncate later stages or another binding.
+		want := append(encode(stageEntry{x.Binding, "registered"}), '\n')
+		if e != nil || !bytes.HasPrefix(want, data) {
+			return ErrConflict
+		}
+		if len(data) < len(want) {
+			for _, file := range []string{x.registration(), x.use(), "jobs/" + j.ID + "/started", "jobs/" + j.ID + "/grant.json"} {
+				if _, err := d.work.Lstat(file); !errors.Is(err, os.ErrNotExist) {
+					return ErrConflict
+				}
+			}
+			if err := replace(d.work, "ledger/"+j.RequestID+".jsonl", want); err != nil {
+				return err
+			}
+		}
 	}
 	old, e := readJSON[Binding](d.work, x.registration())
 	if errors.Is(e, os.ErrNotExist) {
@@ -232,6 +251,9 @@ func (d *Dispatcher) deliver(s *jobs.Store, j *jobs.Job, nonce string) (*jobs.Jo
 	}
 	d.unlock()
 	j, e = s.Wait(j.ID)
+	if err := d.httpStage("before-relock"); err != nil {
+		return nil, err
+	}
 	if err := d.relock(); err != nil {
 		return nil, err
 	}
@@ -594,10 +616,22 @@ func (d *Dispatcher) CheckRunEvidence(run, digest, status string, x *baseline.De
 	if e != nil || !b.matches(x) {
 		return ErrStale
 	}
-	return d.verifyJob(*b, run, digest, status, false)
+	if e = d.verifyJobReceipt(*b, run, digest, status, false); e != nil {
+		return e
+	}
+	return d.CheckQuarantine(run)
 }
 
+// A failed summary may replay an authenticated mismatch. A consumer of
+// P01 estimates must never treat that same receipt as approval.
 func (d *Dispatcher) verifyJob(b Binding, run, digest, status string, repair bool) error {
+	err := d.verifyJobReceipt(b, run, digest, status, repair)
+	if errors.Is(err, ErrQuarantine) {
+		return nil
+	}
+	return err
+}
+func (d *Dispatcher) verifyJobReceipt(b Binding, run, digest, status string, repair bool) error {
 	id := jobs.ID(b.RequestID)
 	data, e := readFile(d.work, b.registration())
 	if e == nil && string(data) == string(encode(b)) {
@@ -629,6 +663,7 @@ func (d *Dispatcher) verifyJob(b Binding, run, digest, status string, repair boo
 		if e != nil || q.Run != run || q.SHA256 != digest || q.Reason != receipt.Reason || !reflect.DeepEqual(q.Keys, receipt.Keys) || j.Outcome != "failed" {
 			return ErrStale
 		}
+		return ErrQuarantine
 	} else if j.Outcome == "succeeded" {
 		if status != "succeeded" || j.Evidence["artifacts"] != "present" {
 			return ErrStale

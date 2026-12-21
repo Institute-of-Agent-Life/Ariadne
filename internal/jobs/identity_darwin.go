@@ -3,6 +3,7 @@ package jobs
 import (
 	"bytes"
 	"encoding/binary"
+	"os"
 	"syscall"
 	"unsafe"
 )
@@ -38,4 +39,9 @@ func hasJob(pid int, id, execution string) bool {
 		tag = tag || string(entry) == "ARIADNE_EXECUTION_ID="+execution
 	}
 	return job && tag && execution != ""
+}
+
+func ownSession(pid int) bool {
+	id, _, errno := syscall.Syscall(syscall.SYS_GETSID, uintptr(pid), 0, 0)
+	return errno == 0 && int(id) == os.Getpid()
 }

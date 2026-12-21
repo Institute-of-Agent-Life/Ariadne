@@ -1,11 +1,16 @@
 package branch
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
+	"syscall"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
@@ -52,7 +57,10 @@ func (d *Dispatcher) conditions(p *Proposal, b *baseData, opt RunOptions) (*jobs
 	if e != nil {
 		return nil, e
 	}
-	c := &jobs.Conditions{Deterministic: opt.Deterministic, Random: hash([]byte(opt.Random)), Scripts: canonical(scripts), Inputs: canonical(inputs), Command: canonical(m.Steps), Environment: environment}
+	c := &jobs.Conditions{Deterministic: opt.Deterministic, Scripts: canonical(scripts), Inputs: canonical(inputs), Command: canonical(m.Steps), Environment: environment}
+	// The caller's policy alone says nothing about the seed actually
+	// used. Pin its execution inputs as well, including probe transcripts.
+	c.Random = canonical([]any{opt.Random, c.Command, c.Inputs, c.Scripts, c.Environment})
 	if opt.Expected != nil && *opt.Expected != *c {
 		return nil, ErrConflict
 	}
@@ -150,4 +158,133 @@ func environmentDigest(v *baseline.VerifiedRun, current bool) (string, error) {
 	}
 
 	return canonical([]any{v.Record.Host.OS, v.Record.Host.Arch, env, v.Manifest.EnvProbes, probes, tools}), nil
+}
+
+var errProbeRequired = errors.New("reuse requires live probes")
+
+// A probe ticket is valid for one candidate and one request only. The
+// second transaction must independently arrive at exactly the same ticket.
+type reuseProbe struct {
+	binding             Binding
+	conditions          jobs.Conditions
+	source, run, digest string
+}
+
+func (p reuseProbe) verify(d *Dispatcher, random string) error {
+	v, err := baseline.OpenVerified(filepath.Join(d.runs.Name(), p.run))
+	if err != nil {
+		return err
+	}
+	defer v.Close()
+	if v.RunSHA256() != p.digest || len(v.Manifest.EnvProbes) == 0 || len(v.Manifest.EnvProbes) != len(v.Record.EnvProbes) {
+		return ErrStale
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	env := jobs.ExecutionEnvironment(jobs.ID(p.binding.RequestID), token())
+	// Fixed seeds must be observable in the actual command or declared
+	// by a seed probe. Contradictory sources disqualify the candidate.
+	seed := ""
+	for _, step := range v.Manifest.Steps {
+		for _, argv := range step.Pipeline {
+			for i, arg := range argv {
+				if arg == "--seed" && i+1 < len(argv) {
+					arg = "--seed=" + argv[i+1]
+				}
+				if strings.HasPrefix(arg, "--seed=") {
+					seed = strings.TrimPrefix(arg, "--seed=")
+					if seed == "" || random != "seed="+seed {
+						return ErrConflict
+					}
+				}
+			}
+		}
+	}
+	for i, probe := range v.Manifest.EnvProbes {
+		record := v.Record.EnvProbes[i]
+		path, err := exec.LookPath(probe.Argv[0])
+		if err != nil || path != record.Program || probe.Name != record.Name || !reflect.DeepEqual(probe.Argv, record.Argv) || record.TimedOut || record.ExitCode == nil || *record.ExitCode != 0 {
+			return ErrStale
+		}
+		stdout, err := v.Evidence(record.Stdout)
+		if err != nil {
+			return err
+		}
+		stderr, err := v.Evidence(record.Stderr)
+		if err != nil {
+			return err
+		}
+		if probe.Name == "seed" {
+			seed = strings.TrimSpace(string(stdout))
+			if seed == "" || random != "seed="+seed {
+				return ErrConflict
+			}
+		}
+		if err := checkProbe(ctx, record, env, stdout, stderr); err != nil {
+			return err
+		}
+	}
+	if seed == "" && random != "none" {
+		return ErrConflict
+	}
+	return ctx.Err()
+}
+
+func checkProbe(ctx context.Context, r baseline.ProbeRecord, env []string, stdout, stderr []byte) error {
+	root, err := os.MkdirTemp("", "ariadne-probe-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(root)
+	cmd := exec.CommandContext(ctx, r.Program, r.Argv[1:]...)
+	cmd.Args[0] = r.Argv[0]
+	cmd.Env = env
+	cmd.Dir = filepath.Join(root, "work")
+	if err := os.Mkdir(cmd.Dir, 0700); err != nil {
+		return err
+	}
+	// Use files outside the empty cwd. A descendant retaining stdout or
+	// stderr must not keep Wait blocked after the probe has exited.
+	out, err := os.Create(filepath.Join(root, "stdout"))
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	log, err := os.Create(filepath.Join(root, "stderr"))
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+	cmd.Stdout, cmd.Stderr = out, log
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	err = cmd.Wait()
+	if e := cmd.Cancel(); e == nil {
+		for until := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			if errors.Is(syscall.Kill(-cmd.Process.Pid, 0), syscall.ESRCH) {
+				break
+			}
+			if time.Now().After(until) {
+				return ErrStale
+			}
+		}
+	} else if !errors.Is(e, syscall.ESRCH) {
+		return e
+	}
+	if err != nil {
+		return err
+	}
+	for _, stream := range []struct {
+		file *os.File
+		want []byte
+	}{{out, stdout}, {log, stderr}} {
+		got, err := os.ReadFile(stream.file.Name())
+		if err != nil || !bytes.Equal(got, stream.want) {
+			return ErrConflict
+		}
+	}
+	return ctx.Err()
 }

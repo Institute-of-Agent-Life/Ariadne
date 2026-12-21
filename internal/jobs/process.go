@@ -31,10 +31,15 @@ type Group struct {
 	deadline  time.Time
 	stop      sync.Once
 	done      chan struct{}
+	escalated chan struct{}
 }
 
 func (g *Group) Env() []string {
-	return append(os.Environ(), "ARIADNE_JOB_ID="+g.JobID, "ARIADNE_EXECUTION_ID="+g.execution)
+	return ExecutionEnvironment(g.JobID, g.execution)
+}
+
+func ExecutionEnvironment(job, execution string) []string {
+	return append(os.Environ(), "ARIADNE_JOB_ID="+job, "ARIADNE_EXECUTION_ID="+execution)
 }
 func processStart(pid int) string {
 	cmd := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid))
@@ -108,25 +113,41 @@ func (g *Group) Record(pid int, role string) error {
 	}
 	return nil
 }
+
+// The live supervisor is the leader of a private session (Setsid).
+// Even after the holder exits, only its descendants can be members of
+// that session. Recovery by another process never uses this shortcut.
+func (g *Group) ownsGroup() bool {
+	if !ownSession(os.Getpid()) {
+		return verified(Stage{PGID: g.PGID}, g.JobID, g.execution)
+	}
+	for pid := range groupMembers(g.PGID) {
+		if pg, e := syscall.Getpgid(pid); e == nil && pg == g.PGID && ownSession(pid) {
+			return true
+		}
+	}
+	return false
+}
+
 func (g *Group) Stop() {
 	g.stop.Do(func() {
 		g.mu.Lock()
 		g.stopping = true
 		g.mu.Unlock()
-		if !verified(Stage{PGID: g.PGID}, g.JobID, g.execution) {
-			return
+		if g.ownsGroup() {
+			syscall.Kill(-g.PGID, syscall.SIGTERM)
+			syscall.Kill(-g.PGID, syscall.SIGCONT)
 		}
-		syscall.Kill(-g.PGID, syscall.SIGTERM)
-		syscall.Kill(-g.PGID, syscall.SIGCONT)
 		go func() {
 			select {
 			case <-g.done:
 				return
 			case <-time.After(10 * time.Second):
 			}
-			if !gone(g.PGID) && verified(Stage{PGID: g.PGID}, g.JobID, g.execution) {
+			if !gone(g.PGID) && g.ownsGroup() {
 				syscall.Kill(-g.PGID, syscall.SIGKILL)
 			}
+			close(g.escalated)
 		}()
 	})
 }
@@ -162,7 +183,7 @@ func groupMembers(pg int) map[int]string {
 }
 func (s *Store) verified(st Stage, j *Job) bool {
 	var grant Grant
-	if s.load(j.dir()+"grant.json", &grant) != nil || grant.State != "consumed" || grant.Nonce == "" || grant.Digest != sum(raw(j.Binding)) {
+	if s.load(j.dir()+"grant.json", &grant) != nil || grant.State != "consumed" || !grant.matches(j) {
 		return false
 	}
 	return verified(st, j.ID, sum([]byte(grant.Nonce)))
@@ -266,7 +287,7 @@ func (s *Store) execute(j *Job, execution string, run func(*Job, *Group) (*Recei
 	if e != nil {
 		return nil, e
 	}
-	g := &Group{store: s, execution: execution, JobID: j.ID, done: make(chan struct{})}
+	g := &Group{store: s, execution: execution, JobID: j.ID, done: make(chan struct{}), escalated: make(chan struct{})}
 	hold := exec.Command(exe, "supervise-hold")
 	hold.Env = g.Env()
 	hold.Stdin = rd
@@ -312,15 +333,43 @@ func (s *Store) execute(j *Job, execution string, run func(*Job, *Group) (*Recei
 			}
 		}
 	}()
-	receipt, e := run(j, g)
-	wr.Close()
-	<-waited
-	for !gone(g.PGID) {
-		time.Sleep(15 * time.Millisecond)
+	// A failed identity check must bound both Wait (a direct stage may
+	// still be alive) and the subsequent wait for orphaned descendants.
+	type result struct {
+		receipt *Receipt
+		err     error
 	}
-	close(g.done)
-	<-monitor
-	return receipt, e
+	finished := make(chan result, 1)
+	go func(finished chan<- result) {
+		r, err := run(j, g)
+		wr.Close()
+		<-waited
+		finished <- result{r, err}
+	}(finished)
+	defer func() { close(g.done); <-monitor }()
+	escalation := g.escalated
+	var deadline, poll <-chan time.Time
+	var final result
+	for {
+		select {
+		case final = <-finished:
+			finished = nil
+		case <-escalation:
+			escalation = nil
+			deadline = time.After(3 * time.Second)
+		case <-deadline:
+			if !gone(g.PGID) {
+				return nil, ErrUnverified
+			}
+		case <-poll:
+		}
+		if finished == nil {
+			if gone(g.PGID) {
+				return final.receipt, final.err
+			}
+			poll = time.After(15 * time.Millisecond)
+		}
+	}
 }
 
 func (s *Store) Supervise(id, nonce string, ready func(), run func(*Job, *Group) (*Receipt, error)) error {
@@ -347,7 +396,7 @@ func (s *Store) Supervise(id, nonce string, ready func(), run func(*Job, *Group)
 			return err
 		}
 		var grant Grant
-		if !j.script() || j.Exec != "intent" || s.load(j.dir()+"grant.json", &grant) != nil || grant.Nonce != nonce || grant.State != "issued" || grant.Digest != sum(raw(j.Binding)) {
+		if !j.script() || j.Exec != "intent" || s.load(j.dir()+"grant.json", &grant) != nil || grant.Nonce != nonce || grant.State != "issued" || !grant.matches(j) {
 			return ErrConflict
 		}
 		if err = s.review(j); err == nil && s.Validate != nil {
@@ -385,6 +434,11 @@ func (s *Store) Supervise(id, nonce string, ready func(), run func(*Job, *Group)
 		return e
 	}
 	r, e := s.execute(j, sum([]byte(nonce)), run)
+	if errors.Is(e, ErrUnverified) {
+		// Do not let archive-only recovery turn an unconfirmed stop into
+		// success. Keep the slot occupied until the researcher resolves it.
+		return errors.Join(e, s.change(id, s.lost))
+	}
 	if e != nil {
 		return e
 	}

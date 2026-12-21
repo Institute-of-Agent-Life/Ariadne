@@ -138,7 +138,7 @@ func (s *Store) Locked(fn func() error) error {
 		return e
 	}
 	defer l.Close()
-	if e = s.repairDirty(); e != nil {
+	if e = s.RepairDirtyLocked(); e != nil {
 		return e
 	}
 	return fn()

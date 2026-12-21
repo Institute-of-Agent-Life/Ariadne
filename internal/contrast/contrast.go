@@ -1,6 +1,7 @@
 package contrast
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math/big"
@@ -258,7 +259,7 @@ func (src reader) generate(runs, workspace string, q Request) (*Table, error) {
 		if byID[id] != nil {
 			continue
 		}
-		if e := d.CheckQuarantine(id); e != nil {
+		if e := d.CheckQuarantine(id); e != nil && (!errors.Is(e, branch.ErrQuarantine) || id == q.Base || id == q.Ref) {
 			return nil, e
 		}
 		r, e := src.readRun(runs, id, q.Focus)
@@ -285,11 +286,18 @@ func (src reader) generate(runs, workspace string, q Request) (*Table, error) {
 		}
 	}
 	for _, r := range ordered {
-		// Incompatible rows remain diagnostic only. Never publish a
-		// comparable derived result before its job has verified the archive.
-		if r.Derivation != nil && len(incompatible(base, ref, r)) == 0 {
-			if err := d.CheckRunEvidence(r.Run, r.RunSHA256, r.RunStatus, r.Derivation); err != nil {
-				return nil, err
+		if r.Derivation != nil {
+			err := d.CheckRunEvidence(r.Run, r.RunSHA256, r.RunStatus, r.Derivation)
+			if err != nil {
+				if len(incompatible(base, ref, r)) == 0 || r == ref || r == base {
+					return nil, err
+				}
+				// Diagnostic rows can describe a different archive. Even then
+				// a quarantined estimate cannot appear in a trace or interval.
+				if errors.Is(err, branch.ErrQuarantine) || errors.Is(d.CheckQuarantine(r.Run), branch.ErrQuarantine) {
+					r.Reasons = append(r.Reasons, branch.ErrQuarantine.Error())
+					r.x, r.Estimate, r.SE, r.Interval, r.Estimate15 = nil, nil, nil, nil, ""
+				}
 			}
 		}
 		t.Rows = append(t.Rows, compare(base, ref, r, q.Trace, t.Sweep))

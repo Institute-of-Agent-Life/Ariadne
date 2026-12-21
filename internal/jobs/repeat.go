@@ -19,6 +19,12 @@ type Conditions struct {
 
 var ErrDuplicate = errors.New("相同条件已有成功运行，请选择复用或重新运行")
 
+// ReviewReuse checks the active origin and current policy before probing
+// and again before registration. The caller holds dispatch.lock.
+func (s *Store) ReviewReuse(b Binding) error {
+	return s.review(&Job{ID: ID(b.RequestID), Schema: "ariadne.job/v1", Binding: b, Exec: "registered"})
+}
+
 // Duplicate returns a verified candidate before the caller checks the
 // remaining execution limit. Begin repeats the check under the same lock.
 func (s *Store) Duplicate(b Binding) (*Job, error) { return s.repeat(b) }

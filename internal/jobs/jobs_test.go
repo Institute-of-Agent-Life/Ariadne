@@ -248,7 +248,7 @@ func TestPendingAndRecovery(t *testing.T) {
 		t.Fatal(j)
 	}
 	n := int64(7)
-	must(t, s.Resolve(j.ID, Resolution{Outcome: "succeeded", Usage: &n, ProviderID: "provider-id"}))
+	must(t, s.Resolve(j.ID, Resolution{Outcome: "succeeded", Usage: &n, ProviderID: "provider-id", ConfirmUsage: true}))
 	tool := Binding{Kind: "tool_call", Parent: j.ID, RequestID: "call", TaskID: b.TaskID, StepKey: "tool", OriginStep: "plan", Tool: "request_run", ArgumentsSHA256: sum(nil), CallID: "call-id", Executor: "fake"}
 	count := 0
 	s.Reserve = func(*Job) error { count++; return nil }

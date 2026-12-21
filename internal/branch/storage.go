@@ -337,7 +337,10 @@ func (d *Dispatcher) relock() error {
 	}
 	l, e := d.lock()
 	d.held = l
-	return e
+	if e != nil {
+		return e
+	}
+	return d.store().RepairDirtyLocked()
 }
 
 // A transaction owns its own descriptor, including while a sweep drops

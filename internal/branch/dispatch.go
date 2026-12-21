@@ -184,26 +184,38 @@ func (d *Dispatcher) Run(req Request) (*Result, error) {
 	return d.RunWithOptions(req, RunOptions{})
 }
 func (d *Dispatcher) RunWithOptions(req Request, opt RunOptions) (*Result, error) {
-	return transaction(d, func(d *Dispatcher, blocked conflicts) (*Result, error) {
-		p, b, e := d.checked(req.Proposal)
-		scope := ""
-		if p != nil {
-			scope = p.Scope
-		}
-		if e == nil && p.Generated {
-			e = ErrScope
-		}
-		if e == nil {
-			var res *Result
-			res, e = d.dispatch(req, p, b, nil, nil, blocked, opt)
-			if e == nil || errors.Is(e, jobs.ErrDuplicate) {
-				return res, e
+	var probe reuseProbe
+	attempt := func() (*Result, error) {
+		return transaction(d, func(d *Dispatcher, blocked conflicts) (*Result, error) {
+			p, b, e := d.checked(req.Proposal)
+			scope := ""
+			if p != nil {
+				scope = p.Scope
 			}
-		}
-		return nil, d.refuse(req, scope, e)
-	})
+			if e == nil && p.Generated {
+				e = ErrScope
+			}
+			if e == nil {
+				var res *Result
+				res, e = d.dispatch(req, p, b, nil, nil, blocked, opt, &probe)
+				if e == errProbeRequired || e == nil || errors.Is(e, jobs.ErrDuplicate) {
+					return res, e
+				}
+			}
+			return nil, d.refuse(req, scope, e)
+		})
+	}
+	result, err := attempt()
+	if err != errProbeRequired {
+		return result, err
+	}
+	// No lock or execution reservation while the research probes run.
+	if err := probe.verify(d, opt.Random); err != nil {
+		return nil, ErrConflict
+	}
+	return attempt()
 }
-func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, entry *SweepEntry, blocked conflicts, opt RunOptions) (*Result, error) {
+func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, entry *SweepEntry, blocked conflicts, opt RunOptions, probe *reuseProbe) (*Result, error) {
 	if !valid(req.RequestID) {
 		return nil, ErrInvalid
 	}
@@ -297,13 +309,34 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 	if registered {
 		return nil, ErrConflict
 	}
-	if c != nil && opt.ReuseFrom == "" && !opt.Rerun {
+	if c != nil && !opt.Rerun {
 		j := jobBinding(bind.RequestID, "run", p.ID, p.ContentSHA256, nil)
-		j.Conditions = c
-		if prior, e := d.store().Duplicate(j); errors.Is(e, jobs.ErrDuplicate) {
-			return &Result{JobID: prior.ID, Run: prior.Receipt.Run, RunSHA256: prior.Receipt.RunSHA256, Status: "duplicate"}, e
-		} else if e != nil {
-			return nil, e
+		j.Conditions, j.ReuseFrom = c, opt.ReuseFrom
+		store := d.store()
+		prior, err := store.Duplicate(j)
+		if err != nil && !errors.Is(err, jobs.ErrDuplicate) {
+			if errors.Is(err, jobs.ErrConflict) {
+				return nil, ErrConflict
+			}
+			return nil, err
+		}
+		if prior != nil {
+			if e := store.ReviewReuse(j); e != nil {
+				return nil, e
+			}
+			want := reuseProbe{bind, *c, prior.ID, prior.Receipt.Run, prior.Receipt.RunSHA256}
+			if probe.run == "" {
+				*probe = want
+				return nil, errProbeRequired
+			}
+			if *probe != want {
+				return nil, ErrConflict
+			}
+			if err != nil {
+				return &Result{JobID: prior.ID, Run: prior.Receipt.Run, RunSHA256: prior.Receipt.RunSHA256, Status: "duplicate"}, err
+			}
+		} else if probe.run != "" {
+			return nil, ErrConflict
 		}
 	}
 	if key == "" && opt.ReuseFrom == "" && len(uses) >= a.Limit {

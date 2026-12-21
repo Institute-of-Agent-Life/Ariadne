@@ -64,6 +64,39 @@ func buildInstrumented(t *testing.T, bin string) {
 		require(t, os.WriteFile(file2, []byte(b), 0600))
 		files[path] = file2
 	}
+	// Split the actual first ledger write only in the fault-injection build.
+	stages, e := filepath.Abs("../../internal/branch/stages.go")
+	require(t, e)
+	firstWrite := `_, err = f.Write(append(encode(stageEntry{b, stage}), '\n'))`
+	ledger := string(data(t, stages))
+	if !strings.Contains(ledger, firstWrite) {
+		t.Fatal(firstWrite)
+	}
+	ledger = strings.Replace(ledger, firstWrite, `data := append(encode(stageEntry{b,stage}), '\n')
+	if first {
+		err=d.httpStage("ledger-created")
+		if err==nil { _,err=f.Write(data[:1]);data=data[1:] }
+		if err==nil {err=d.httpStage("ledger-writing")}
+	}
+	if err==nil {_,err=f.Write(data)}`, 1)
+	files[stages] = filepath.Join(dir, "stages.go")
+	require(t, os.WriteFile(files[stages], []byte(ledger), 0600))
+	// Stop readers after the first quarantine lookup, before reading P01.
+	path, e := filepath.Abs("../../internal/contrast/contrast.go")
+	require(t, e)
+	src := strings.Replace(string(data(t, path)), "import (", "import (\n\"syscall\"\n\"os\"\n", 1)
+	const beforeRead = "r, e := src.readRun(runs, id, q.Focus)"
+	if !strings.Contains(src, beforeRead) {
+		t.Fatal(beforeRead)
+	}
+	src = strings.Replace(src, beforeRead, `
+	if _,err:=os.Stat(workspace+"/gate-"+id); err==nil {
+		os.WriteFile(fmt.Sprintf("%s/paused-%d",workspace,os.Getpid()),nil,0600)
+		syscall.Kill(os.Getpid(),syscall.SIGSTOP)
+	}
+	`+beforeRead, 1)
+	files[path] = filepath.Join(dir, "contrast.go")
+	require(t, os.WriteFile(files[path], []byte(src), 0600))
 	// Inject the policy hook into the new supervisor, which cannot inherit
 	// the dispatcher's Go callbacks. Tests publish the veto under its lock.
 	jobPath, e := filepath.Abs("job.go")

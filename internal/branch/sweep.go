@@ -301,7 +301,7 @@ func (d *Dispatcher) RunSweep(id, auth, request string) (*Summary, error) {
 			} else if !errors.Is(e, os.ErrNotExist) {
 				return stop(e)
 			}
-			if _, e = d.dispatch(req, p, b, s, &x, blocked, RunOptions{}); e != nil {
+			if _, e = d.dispatch(req, p, b, s, &x, blocked, RunOptions{}, nil); e != nil {
 				return stop(e)
 			}
 		}

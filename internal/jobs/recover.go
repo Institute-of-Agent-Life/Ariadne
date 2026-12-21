@@ -62,7 +62,10 @@ func (s *Store) replay() error {
 	}
 	return nil
 }
-func (s *Store) repairDirty() error {
+
+// RepairDirtyLocked restores the last synced projection before a writer
+// resumes a transaction after dropping dispatch.lock.
+func (s *Store) RepairDirtyLocked() error {
 	if _, e := s.Root.Stat("jobs/.dirty"); e == nil {
 		if e = s.replay(); e != nil {
 			return e
@@ -76,7 +79,7 @@ func (s *Store) repairDirty() error {
 	return nil
 }
 func (s *Store) RecoverLocked() error {
-	if e := s.repairDirty(); e != nil {
+	if e := s.RepairDirtyLocked(); e != nil {
 		return e
 	}
 	var pending Job
