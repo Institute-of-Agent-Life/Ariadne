@@ -1,0 +1,206 @@
+{
+  "arms": [
+    [
+      0,
+      0
+    ],
+    [
+      0,
+      1
+    ],
+    [
+      1,
+      0
+    ],
+    [
+      1,
+      1
+    ]
+  ],
+  "feelings": [
+    [
+      0,
+      0
+    ],
+    [
+      1,
+      1
+    ]
+  ],
+  "mechanisms": [
+    "effort",
+    "accuracy",
+    "confidence"
+  ],
+  "follow": "independent burden",
+  "destinations": [
+    {
+      "id": "ext",
+      "kind": "extension",
+      "core_question": "time",
+      "overlap": [
+        "draft"
+      ],
+      "missing": "check",
+      "cost": 8,
+      "due": "2026-07-01T00:00:00Z"
+    },
+    {
+      "id": "sep",
+      "kind": "separate_study",
+      "core_question": "motivation",
+      "overlap": [
+        "check"
+      ],
+      "missing": "sample",
+      "cost": 13,
+      "due": "2026-08-01T00:00:00Z"
+    }
+  ],
+  "decisions": [
+    "ext",
+    "sep"
+  ],
+  "confirmed": false,
+  "seats": [
+    "Claude Code",
+    "Codex",
+    "agy"
+  ],
+  "initial": [
+    [
+      "Claude Code",
+      "merged",
+      "2026-06-01T01:00:00Z",
+      "2026-06-01T08:00:00Z",
+      [
+        "p1"
+      ]
+    ],
+    [
+      "Claude Code",
+      "split",
+      "2026-06-01T02:00:00Z",
+      "2026-06-01T08:00:00Z",
+      [
+        "p1",
+        "p2"
+      ]
+    ],
+    [
+      "Codex",
+      "merged",
+      "2026-06-01T03:00:00Z",
+      "2026-06-01T08:00:00Z",
+      [
+        "p1"
+      ]
+    ],
+    [
+      "Codex",
+      "split",
+      "2026-06-01T04:00:00Z",
+      "2026-06-01T08:00:00Z",
+      [
+        "p1",
+        "p2"
+      ]
+    ],
+    [
+      "agy",
+      "merged",
+      "2026-06-01T05:00:00Z",
+      "2026-06-01T08:00:00Z",
+      [
+        "p1"
+      ]
+    ],
+    [
+      "agy",
+      "split",
+      "2026-06-01T06:00:00Z",
+      "2026-06-01T08:00:00Z",
+      [
+        "p1",
+        "p2"
+      ]
+    ]
+  ],
+  "absent": [
+    "agy",
+    "split"
+  ],
+  "structures": {
+    "merged": {
+      "p1": [
+        "draft",
+        "check",
+        "total"
+      ]
+    },
+    "split": {
+      "p1": [
+        "draft"
+      ],
+      "p2": [
+        "check"
+      ]
+    }
+  },
+  "needs": {
+    "total": [
+      "draft",
+      "check"
+    ]
+  },
+  "moved": "check",
+  "synthesis": [
+    "total"
+  ],
+  "figures": [
+    [
+      "other",
+      "plot"
+    ],
+    [
+      "plot"
+    ]
+  ],
+  "unit": [
+    "s",
+    "min"
+  ],
+  "work": {
+    "joint": [
+      30,
+      60
+    ],
+    "split": [
+      50,
+      60
+    ]
+  },
+  "common": 60,
+  "deadline": "2026-08-01T12:00:00Z",
+  "change": 30,
+  "goals": [
+    "speed",
+    "independence"
+  ],
+  "reply": [
+    "Codex",
+    "total",
+    "draft",
+    "narrow"
+  ],
+  "reopen": [
+    "2026-01-01T00:00:00Z",
+    "2026-07-01T00:00:00Z",
+    "old",
+    "current"
+  ],
+  "restored": "version A",
+  "lost": "7e2d46d6f5bd5455e653bb327c7629f160e1dc434ca832c4b8b74879b54fcd9d",
+  "placeholder": "[待補]",
+  "synthetic": true
+}

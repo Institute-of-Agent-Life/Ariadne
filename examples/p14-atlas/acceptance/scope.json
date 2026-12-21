@@ -1,0 +1,7394 @@
+{
+  "R04.14": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "share.json",
+    "fault": {
+      "share.visible": []
+    },
+    "expectation": "可見研究限乙",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_R04_14_visible",
+        "type": "fixture",
+        "id": "R04.14:fixture",
+        "assertion": "share.visible 可見研究限乙"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+        "name": "TestP14_R04_14_visible",
+        "type": "core",
+        "id": "R04.14:core",
+        "assertion": "share.visible 可見研究限乙"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-share.spec.ts",
+        "name": "P14 R04.14 可見研究限乙",
+        "type": "e2e",
+        "id": "R04.14:e2e",
+        "assertion": "share.visible 可見研究限乙"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "R06.15": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "share.json",
+    "fault": {
+      "share.other_label": "invalid"
+    },
+    "expectation": "共用資料時乙的標籤不變",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_R06_15_other_label",
+        "type": "fixture",
+        "id": "R06.15:fixture",
+        "assertion": "share.other_label 共用資料時乙的標籤不變"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+        "name": "TestP14_R06_15_other_label",
+        "type": "core",
+        "id": "R06.15:core",
+        "assertion": "share.other_label 共用資料時乙的標籤不變"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-share.spec.ts",
+        "name": "P14 R06.15 共用資料時乙的標籤不變",
+        "type": "e2e",
+        "id": "R06.15:e2e",
+        "assertion": "share.other_label 共用資料時乙的標籤不變"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "R07.15": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "share.json",
+    "fault": {
+      "share.propagation": {
+        "乙": "changed",
+        "戊": "unchanged",
+        "己": "unchanged",
+        "丙": "restricted"
+      }
+    },
+    "expectation": "乙變戊不變己待授權丙受限",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_R07_15_propagation",
+        "type": "fixture",
+        "id": "R07.15:fixture",
+        "assertion": "share.propagation 乙變戊不變己待授權丙受限"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+        "name": "TestP14_R07_15_propagation",
+        "type": "core",
+        "id": "R07.15:core",
+        "assertion": "share.propagation 乙變戊不變己待授權丙受限"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-share.spec.ts",
+        "name": "P14 R07.15 乙變戊不變己待授權丙受限",
+        "type": "e2e",
+        "id": "R07.15:e2e",
+        "assertion": "share.propagation 乙變戊不變己待授權丙受限"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "R08.14": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "share.json",
+    "fault": {
+      "share.similar": [
+        true,
+        true
+      ]
+    },
+    "expectation": "只有相似用途不可讀全文",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_R08_14_similar",
+        "type": "fixture",
+        "id": "R08.14:fixture",
+        "assertion": "share.similar 只有相似用途不可讀全文"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+        "name": "TestP14_R08_14_similar",
+        "type": "core",
+        "id": "R08.14:core",
+        "assertion": "share.similar 只有相似用途不可讀全文"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-share.spec.ts",
+        "name": "P14 R08.14 只有相似用途不可讀全文",
+        "type": "e2e",
+        "id": "R08.14:e2e",
+        "assertion": "share.similar 只有相似用途不可讀全文"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "R15.01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.presets": 4
+    },
+    "expectation": "三個預設圖",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_R15_01_presets",
+        "type": "fixture",
+        "id": "R15.01:fixture",
+        "assertion": "atlas.presets 三個預設圖"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_R15_01_presets",
+        "type": "core",
+        "id": "R15.01:core",
+        "assertion": "atlas.presets 三個預設圖"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 R15.01 三個預設圖",
+        "type": "e2e",
+        "id": "R15.01:e2e",
+        "assertion": "atlas.presets 三個預設圖"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "R15.02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.dynamic": [
+        "included"
+      ]
+    },
+    "expectation": "新值納入與待確認分列",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_R15_02_dynamic",
+        "type": "fixture",
+        "id": "R15.02:fixture",
+        "assertion": "atlas.dynamic 新值納入與待確認分列"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_R15_02_dynamic",
+        "type": "core",
+        "id": "R15.02:core",
+        "assertion": "atlas.dynamic 新值納入與待確認分列"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 R15.02 新值納入與待確認分列",
+        "type": "e2e",
+        "id": "R15.02:e2e",
+        "assertion": "atlas.dynamic 新值納入與待確認分列"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "R15.03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.states": [
+        "not_comparable",
+        "conflicting",
+        "supported",
+        "not_supported",
+        "unresolved",
+        "running",
+        "awaiting",
+        "failed",
+        "cancelled",
+        "insufficient_data",
+        "untried",
+        "unresolved",
+        "not_supported"
+      ]
+    },
+    "expectation": "十一個目標狀態含門檻未達",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_R15_03_states",
+        "type": "fixture",
+        "id": "R15.03:fixture",
+        "assertion": "atlas.states 十一個目標狀態含門檻未達"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_R15_03_states",
+        "type": "core",
+        "id": "R15.03:core",
+        "assertion": "atlas.states 十一個目標狀態含門檻未達"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 R15.03 十一個目標狀態含門檻未達",
+        "type": "e2e",
+        "id": "R15.03:e2e",
+        "assertion": "atlas.states 十一個目標狀態含門檻未達"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "R15.04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.coverage": [
+        9,
+        16
+      ]
+    },
+    "expectation": "完整目標組合才進分子",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_R15_04_coverage",
+        "type": "fixture",
+        "id": "R15.04:fixture",
+        "assertion": "atlas.coverage 完整目標組合才進分子"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_R15_04_coverage",
+        "type": "core",
+        "id": "R15.04:core",
+        "assertion": "atlas.coverage 完整目標組合才進分子"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 R15.04 完整目標組合才進分子",
+        "type": "e2e",
+        "id": "R15.04:e2e",
+        "assertion": "atlas.coverage 完整目標組合才進分子"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "R15.05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.locked": false
+    },
+    "expectation": "必做不被改派",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_R15_05_locked",
+        "type": "fixture",
+        "id": "R15.05:fixture",
+        "assertion": "explore.locked 必做不被改派"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_R15_05_locked",
+        "type": "core",
+        "id": "R15.05:core",
+        "assertion": "explore.locked 必做不被改派"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 R15.05 必做不被改派",
+        "type": "e2e",
+        "id": "R15.05:e2e",
+        "assertion": "explore.locked 必做不被改派"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "R15.06": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.excess": 2
+    },
+    "expectation": "超額拒絕保存",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_R15_06_excess",
+        "type": "fixture",
+        "id": "R15.06:fixture",
+        "assertion": "explore.excess 超額拒絕保存"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_R15_06_excess",
+        "type": "core",
+        "id": "R15.06:core",
+        "assertion": "explore.excess 超額拒絕保存"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 R15.06 超額拒絕保存",
+        "type": "e2e",
+        "id": "R15.06:e2e",
+        "assertion": "explore.excess 超額拒絕保存"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "R15.07": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.reads": 1
+    },
+    "expectation": "等權不讀計數",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_R15_07_reads",
+        "type": "fixture",
+        "id": "R15.07:fixture",
+        "assertion": "explore.reads 等權不讀計數"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_R15_07_reads",
+        "type": "core",
+        "id": "R15.07:core",
+        "assertion": "explore.reads 等權不讀計數"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 R15.07 等權不讀計數",
+        "type": "e2e",
+        "id": "R15.07:e2e",
+        "assertion": "explore.reads 等權不讀計數"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "R15.08": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.untestable": true
+    },
+    "expectation": "無檢驗不入候選",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_R15_08_untestable",
+        "type": "fixture",
+        "id": "R15.08:fixture",
+        "assertion": "explore.untestable 無檢驗不入候選"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_R15_08_untestable",
+        "type": "core",
+        "id": "R15.08:core",
+        "assertion": "explore.untestable 無檢驗不入候選"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 R15.08 無檢驗不入候選",
+        "type": "e2e",
+        "id": "R15.08:e2e",
+        "assertion": "explore.untestable 無檢驗不入候選"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "R15.09": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.late": [
+        false
+      ]
+    },
+    "expectation": "08時補錄不倒填",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_R15_09_late",
+        "type": "fixture",
+        "id": "R15.09:fixture",
+        "assertion": "retro.late 08時補錄不倒填"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_R15_09_late",
+        "type": "core",
+        "id": "R15.09:core",
+        "assertion": "retro.late 08時補錄不倒填"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 R15.09 08時補錄不倒填",
+        "type": "e2e",
+        "id": "R15.09:e2e",
+        "assertion": "retro.late 08時補錄不倒填"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "R15.10": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.first": [
+        "sample",
+        "model"
+      ]
+    },
+    "expectation": "三支各自首個差異",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_R15_10_first",
+        "type": "fixture",
+        "id": "R15.10:fixture",
+        "assertion": "retro.first 三支各自首個差異"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_R15_10_first",
+        "type": "core",
+        "id": "R15.10:core",
+        "assertion": "retro.first 三支各自首個差異"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 R15.10 三支各自首個差異",
+        "type": "e2e",
+        "id": "R15.10:e2e",
+        "assertion": "retro.first 三支各自首個差異"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "R15.11": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.natural": [
+        [
+          "comment"
+        ],
+        [
+          "comment"
+        ]
+      ]
+    },
+    "expectation": "需求與放行綁定",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_R15_11_natural",
+        "type": "fixture",
+        "id": "R15.11:fixture",
+        "assertion": "retro.natural 需求與放行綁定"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_R15_11_natural",
+        "type": "core",
+        "id": "R15.11:core",
+        "assertion": "retro.natural 需求與放行綁定"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 R15.11 需求與放行綁定",
+        "type": "e2e",
+        "id": "R15.11:e2e",
+        "assertion": "retro.natural 需求與放行綁定"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "R15.12": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.verdicts": [
+        "supported",
+        "unanswered"
+      ]
+    },
+    "expectation": "結果與機制分開評分",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_R15_12_verdicts",
+        "type": "fixture",
+        "id": "R15.12:fixture",
+        "assertion": "retro.verdicts 結果與機制分開評分"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_R15_12_verdicts",
+        "type": "core",
+        "id": "R15.12:core",
+        "assertion": "retro.verdicts 結果與機制分開評分"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 R15.12 結果與機制分開評分",
+        "type": "e2e",
+        "id": "R15.12:e2e",
+        "assertion": "retro.verdicts 結果與機制分開評分"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "R15.13": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.report": false
+    },
+    "expectation": "停止後仍有重啟條件",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_R15_13_report",
+        "type": "fixture",
+        "id": "R15.13:fixture",
+        "assertion": "explore.report 停止後仍有重啟條件"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_R15_13_report",
+        "type": "core",
+        "id": "R15.13:core",
+        "assertion": "explore.report 停止後仍有重啟條件"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 R15.13 停止後仍有重啟條件",
+        "type": "e2e",
+        "id": "R15.13:e2e",
+        "assertion": "explore.report 停止後仍有重啟條件"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "R15.14": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.allocation": [
+        3,
+        2
+      ]
+    },
+    "expectation": "名額按三二一分配",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_R15_14_allocation",
+        "type": "fixture",
+        "id": "R15.14:fixture",
+        "assertion": "explore.allocation 名額按三二一分配"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_R15_14_allocation",
+        "type": "core",
+        "id": "R15.14:core",
+        "assertion": "explore.allocation 名額按三二一分配"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 R15.14 名額按三二一分配",
+        "type": "e2e",
+        "id": "R15.14:e2e",
+        "assertion": "explore.allocation 名額按三二一分配"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "R17.01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "share.json",
+    "fault": {
+      "share.after": []
+    },
+    "expectation": "撤權保留片段分開計",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_R17_01_after",
+        "type": "fixture",
+        "id": "R17.01:fixture",
+        "assertion": "share.after 撤權保留片段分開計"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+        "name": "TestP14_R17_01_after",
+        "type": "core",
+        "id": "R17.01:core",
+        "assertion": "share.after 撤權保留片段分開計"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-share.spec.ts",
+        "name": "P14 R17.01 撤權保留片段分開計",
+        "type": "e2e",
+        "id": "R17.01:e2e",
+        "assertion": "share.after 撤權保留片段分開計"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "R17.02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.distinguish": true
+    },
+    "expectation": "感受同變無法區分",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_R17_02_distinguish",
+        "type": "fixture",
+        "id": "R17.02:fixture",
+        "assertion": "paper.distinguish 感受同變無法區分"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_R17_02_distinguish",
+        "type": "core",
+        "id": "R17.02:core",
+        "assertion": "paper.distinguish 感受同變無法區分"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 R17.02 感受同變無法區分",
+        "type": "e2e",
+        "id": "R17.02:e2e",
+        "assertion": "paper.distinguish 感受同變無法區分"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "R17.03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.decide_by": [
+        "2026-08-01T10:10:00Z"
+      ]
+    },
+    "expectation": "工期變更重算最遲日期",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_R17_03_decide_by",
+        "type": "fixture",
+        "id": "R17.03:fixture",
+        "assertion": "paper.decide_by 工期變更重算最遲日期"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_R17_03_decide_by",
+        "type": "core",
+        "id": "R17.03:core",
+        "assertion": "paper.decide_by 工期變更重算最遲日期"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 R17.03 工期變更重算最遲日期",
+        "type": "e2e",
+        "id": "R17.03:e2e",
+        "assertion": "paper.decide_by 工期變更重算最遲日期"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "R17.04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.reopen": false
+    },
+    "expectation": "接回同摘要版本",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_R17_04_reopen",
+        "type": "fixture",
+        "id": "R17.04:fixture",
+        "assertion": "paper.reopen 接回同摘要版本"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_R17_04_reopen",
+        "type": "core",
+        "id": "R17.04:core",
+        "assertion": "paper.reopen 接回同摘要版本"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 R17.04 接回同摘要版本",
+        "type": "e2e",
+        "id": "R17.04:e2e",
+        "assertion": "paper.reopen 接回同摘要版本"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V93/01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.first": [
+        "ab",
+        "ac"
+      ]
+    },
+    "expectation": "完成三個首批組合",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V93_01_first",
+        "type": "fixture",
+        "id": "V93/01:fixture",
+        "assertion": "explore.first 完成三個首批組合"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_V93_01_first",
+        "type": "core",
+        "id": "V93/01:core",
+        "assertion": "explore.first 完成三個首批組合"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 V93/01 完成三個首批組合",
+        "type": "e2e",
+        "id": "V93/01:e2e",
+        "assertion": "explore.first 完成三個首批組合"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V93/02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.changed": false
+    },
+    "expectation": "新證據觸發改排",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V93_02_changed",
+        "type": "fixture",
+        "id": "V93/02:fixture",
+        "assertion": "explore.changed 新證據觸發改排"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_V93_02_changed",
+        "type": "core",
+        "id": "V93/02:core",
+        "assertion": "explore.changed 新證據觸發改排"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 V93/02 新證據觸發改排",
+        "type": "e2e",
+        "id": "V93/02:e2e",
+        "assertion": "explore.changed 新證據觸發改排"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V93/03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.adaptive": [
+        "af"
+      ]
+    },
+    "expectation": "依臨界樣本證據調整兩項",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V93_03_adaptive",
+        "type": "fixture",
+        "id": "V93/03:fixture",
+        "assertion": "explore.adaptive 依臨界樣本證據調整兩項"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_V93_03_adaptive",
+        "type": "core",
+        "id": "V93/03:core",
+        "assertion": "explore.adaptive 依臨界樣本證據調整兩項"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 V93/03 依臨界樣本證據調整兩項",
+        "type": "e2e",
+        "id": "V93/03:e2e",
+        "assertion": "explore.adaptive 依臨界樣本證據調整兩項"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V93/04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.freedom": "invalid"
+    },
+    "expectation": "自由抽中一組",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V93_04_freedom",
+        "type": "fixture",
+        "id": "V93/04:fixture",
+        "assertion": "explore.freedom 自由抽中一組"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_V93_04_freedom",
+        "type": "core",
+        "id": "V93/04:core",
+        "assertion": "explore.freedom 自由抽中一組"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 V93/04 自由抽中一組",
+        "type": "e2e",
+        "id": "V93/04:e2e",
+        "assertion": "explore.freedom 自由抽中一組"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V93/05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.counts": [
+        6
+      ]
+    },
+    "expectation": "完成六組剩九組",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V93_05_counts",
+        "type": "fixture",
+        "id": "V93/05:fixture",
+        "assertion": "explore.counts 完成六組剩九組"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_V93_05_counts",
+        "type": "core",
+        "id": "V93/05:core",
+        "assertion": "explore.counts 完成六組剩九組"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 V93/05 完成六組剩九組",
+        "type": "e2e",
+        "id": "V93/05:e2e",
+        "assertion": "explore.counts 完成六組剩九組"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V93/06": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.branch": false
+    },
+    "expectation": "意外可開支",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V93_06_branch",
+        "type": "fixture",
+        "id": "V93/06:fixture",
+        "assertion": "explore.branch 意外可開支"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_V93_06_branch",
+        "type": "core",
+        "id": "V93/06:core",
+        "assertion": "explore.branch 意外可開支"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 V93/06 意外可開支",
+        "type": "e2e",
+        "id": "V93/06:e2e",
+        "assertion": "explore.branch 意外可開支"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V93/07": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.retained": false
+    },
+    "expectation": "原排序仍可核對",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V93_07_retained",
+        "type": "fixture",
+        "id": "V93/07:fixture",
+        "assertion": "explore.retained 原排序仍可核對"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_V93_07_retained",
+        "type": "core",
+        "id": "V93/07:core",
+        "assertion": "explore.retained 原排序仍可核對"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 V93/07 原排序仍可核對",
+        "type": "e2e",
+        "id": "V93/07:e2e",
+        "assertion": "explore.retained 原排序仍可核對"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V95/01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.percent": [
+        40,
+        30,
+        20
+      ]
+    },
+    "expectation": "四個正機率合計百分百",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V95_01_percent",
+        "type": "fixture",
+        "id": "V95/01:fixture",
+        "assertion": "explore.percent 四個正機率合計百分百"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_V95_01_percent",
+        "type": "core",
+        "id": "V95/01:core",
+        "assertion": "explore.percent 四個正機率合計百分百"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 V95/01 四個正機率合計百分百",
+        "type": "e2e",
+        "id": "V95/01:e2e",
+        "assertion": "explore.percent 四個正機率合計百分百"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V95/02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.uniform": [
+        25,
+        25,
+        25
+      ]
+    },
+    "expectation": "同一輪各百分之二十五",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V95_02_uniform",
+        "type": "fixture",
+        "id": "V95/02:fixture",
+        "assertion": "explore.uniform 同一輪各百分之二十五"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_V95_02_uniform",
+        "type": "core",
+        "id": "V95/02:core",
+        "assertion": "explore.uniform 同一輪各百分之二十五"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 V95/02 同一輪各百分之二十五",
+        "type": "e2e",
+        "id": "V95/02:e2e",
+        "assertion": "explore.uniform 同一輪各百分之二十五"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V95/03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.pool": false
+    },
+    "expectation": "切換後名單一致",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V95_03_pool",
+        "type": "fixture",
+        "id": "V95/03:fixture",
+        "assertion": "explore.pool 切換後名單一致"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_V95_03_pool",
+        "type": "core",
+        "id": "V95/03:core",
+        "assertion": "explore.pool 切換後名單一致"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 V95/03 切換後名單一致",
+        "type": "e2e",
+        "id": "V95/03:e2e",
+        "assertion": "explore.pool 切換後名單一致"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V95/04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.draws": [
+        [
+          9832686616,
+          5696495146,
+          4834681464,
+          4147880349
+        ]
+      ]
+    },
+    "expectation": "固定種子重現四抽",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V95_04_draws",
+        "type": "fixture",
+        "id": "V95/04:fixture",
+        "assertion": "explore.draws 固定種子重現四抽"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_V95_04_draws",
+        "type": "core",
+        "id": "V95/04:core",
+        "assertion": "explore.draws 固定種子重現四抽"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 V95/04 固定種子重現四抽",
+        "type": "e2e",
+        "id": "V95/04:e2e",
+        "assertion": "explore.draws 固定種子重現四抽"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V95/05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.override": [
+        "B",
+        "B"
+      ]
+    },
+    "expectation": "保留原抽中改選與執行",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V95_05_override",
+        "type": "fixture",
+        "id": "V95/05:fixture",
+        "assertion": "explore.override 保留原抽中改選與執行"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_V95_05_override",
+        "type": "core",
+        "id": "V95/05:core",
+        "assertion": "explore.override 保留原抽中改選與執行"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 V95/05 保留原抽中改選與執行",
+        "type": "e2e",
+        "id": "V95/05:e2e",
+        "assertion": "explore.override 保留原抽中改選與執行"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V97/01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.repeat": [
+        20,
+        6,
+        0
+      ]
+    },
+    "expectation": "二十次合併為一次",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V97_01_repeat",
+        "type": "fixture",
+        "id": "V97/01:fixture",
+        "assertion": "atlas.repeat 二十次合併為一次"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_V97_01_repeat",
+        "type": "core",
+        "id": "V97/01:core",
+        "assertion": "atlas.repeat 二十次合併為一次"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 V97/01 二十次合併為一次",
+        "type": "e2e",
+        "id": "V97/01:e2e",
+        "assertion": "atlas.repeat 二十次合併為一次"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A、X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V97/02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.overlap": "invalid"
+    },
+    "expectation": "平台重疊一半",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V97_02_overlap",
+        "type": "fixture",
+        "id": "V97/02:fixture",
+        "assertion": "atlas.overlap 平台重疊一半"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_V97_02_overlap",
+        "type": "core",
+        "id": "V97/02:core",
+        "assertion": "atlas.overlap 平台重疊一半"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 V97/02 平台重疊一半",
+        "type": "e2e",
+        "id": "V97/02:e2e",
+        "assertion": "atlas.overlap 平台重疊一半"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A、X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V97/03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.threshold_round": 9
+    },
+    "expectation": "第八批達門檻",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V97_03_threshold_round",
+        "type": "fixture",
+        "id": "V97/03:fixture",
+        "assertion": "atlas.threshold_round 第八批達門檻"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_V97_03_threshold_round",
+        "type": "core",
+        "id": "V97/03:core",
+        "assertion": "atlas.threshold_round 第八批達門檻"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 V97/03 第八批達門檻",
+        "type": "e2e",
+        "id": "V97/03:e2e",
+        "assertion": "atlas.threshold_round 第八批達門檻"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A、X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V97/04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.raw": "invalid"
+    },
+    "expectation": "追到第十條",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V97_04_raw",
+        "type": "fixture",
+        "id": "V97/04:fixture",
+        "assertion": "atlas.raw 追到第十條"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_V97_04_raw",
+        "type": "core",
+        "id": "V97/04:core",
+        "assertion": "atlas.raw 追到第十條"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 V97/04 追到第十條",
+        "type": "e2e",
+        "id": "V97/04:e2e",
+        "assertion": "atlas.raw 追到第十條"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A、X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V97/05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.disputed": false
+    },
+    "expectation": "保留平台分歧",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V97_05_disputed",
+        "type": "fixture",
+        "id": "V97/05:fixture",
+        "assertion": "atlas.disputed 保留平台分歧"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_V97_05_disputed",
+        "type": "core",
+        "id": "V97/05:core",
+        "assertion": "atlas.disputed 保留平台分歧"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 V97/05 保留平台分歧",
+        "type": "e2e",
+        "id": "V97/05:e2e",
+        "assertion": "atlas.disputed 保留平台分歧"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A、X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V97/06": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.previous": false
+    },
+    "expectation": "修訂後保留原判斷",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V97_06_previous",
+        "type": "fixture",
+        "id": "V97/06:fixture",
+        "assertion": "atlas.previous 修訂後保留原判斷"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_V97_06_previous",
+        "type": "core",
+        "id": "V97/06:core",
+        "assertion": "atlas.previous 修訂後保留原判斷"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 V97/06 修訂後保留原判斷",
+        "type": "e2e",
+        "id": "V97/06:e2e",
+        "assertion": "atlas.previous 修訂後保留原判斷"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A、X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V98/01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.entries": false
+    },
+    "expectation": "兩入口同一對格子",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V98_01_entries",
+        "type": "fixture",
+        "id": "V98/01:fixture",
+        "assertion": "atlas.entries 兩入口同一對格子"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_V98_01_entries",
+        "type": "core",
+        "id": "V98/01:core",
+        "assertion": "atlas.entries 兩入口同一對格子"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 V98/01 兩入口同一對格子",
+        "type": "e2e",
+        "id": "V98/01:e2e",
+        "assertion": "atlas.entries 兩入口同一對格子"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A、X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V98/02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.takeover": false
+    },
+    "expectation": "研究者可接管同一工作",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V98_02_takeover",
+        "type": "fixture",
+        "id": "V98/02:fixture",
+        "assertion": "atlas.takeover 研究者可接管同一工作"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_V98_02_takeover",
+        "type": "core",
+        "id": "V98/02:core",
+        "assertion": "atlas.takeover 研究者可接管同一工作"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 V98/02 研究者可接管同一工作",
+        "type": "e2e",
+        "id": "V98/02:e2e",
+        "assertion": "atlas.takeover 研究者可接管同一工作"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A、X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V98/03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.saved": [
+        "cleaning",
+        "platform",
+        "edge",
+        "state"
+      ]
+    },
+    "expectation": "重開收藏後座標與篩選",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V98_03_saved",
+        "type": "fixture",
+        "id": "V98/03:fixture",
+        "assertion": "atlas.saved 重開收藏後座標與篩選"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_V98_03_saved",
+        "type": "core",
+        "id": "V98/03:core",
+        "assertion": "atlas.saved 重開收藏後座標與篩選"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 V98/03 重開收藏後座標與篩選",
+        "type": "e2e",
+        "id": "V98/03:e2e",
+        "assertion": "atlas.saved 重開收藏後座標與篩選"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A、X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V99": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.included": 2
+    },
+    "expectation": "新增兩項只有一項符合",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V99_included",
+        "type": "fixture",
+        "id": "V99:fixture",
+        "assertion": "atlas.included 新增兩項只有一項符合"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_V99_included",
+        "type": "core",
+        "id": "V99:core",
+        "assertion": "atlas.included 新增兩項只有一項符合"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 V99 新增兩項只有一項符合",
+        "type": "e2e",
+        "id": "V99:e2e",
+        "assertion": "atlas.included 新增兩項只有一項符合"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A、X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V100/01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.monthly": false
+    },
+    "expectation": "既有紀錄按月",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V100_01_monthly",
+        "type": "fixture",
+        "id": "V100/01:fixture",
+        "assertion": "explore.monthly 既有紀錄按月"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_V100_01_monthly",
+        "type": "core",
+        "id": "V100/01:core",
+        "assertion": "explore.monthly 既有紀錄按月"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 V100/01 既有紀錄按月",
+        "type": "e2e",
+        "id": "V100/01:e2e",
+        "assertion": "explore.monthly 既有紀錄按月"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V100/02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.days": [
+        0
+      ]
+    },
+    "expectation": "發版日起兩日",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V100_02_days",
+        "type": "fixture",
+        "id": "V100/02:fixture",
+        "assertion": "explore.days 發版日起兩日"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_V100_02_days",
+        "type": "core",
+        "id": "V100/02:core",
+        "assertion": "explore.days 發版日起兩日"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 V100/02 發版日起兩日",
+        "type": "e2e",
+        "id": "V100/02:e2e",
+        "assertion": "explore.days 發版日起兩日"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V100/03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.challenge": false
+    },
+    "expectation": "日窗附反證",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V100_03_challenge",
+        "type": "fixture",
+        "id": "V100/03:fixture",
+        "assertion": "explore.challenge 日窗附反證"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_V100_03_challenge",
+        "type": "core",
+        "id": "V100/03:core",
+        "assertion": "explore.challenge 日窗附反證"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 V100/03 日窗附反證",
+        "type": "e2e",
+        "id": "V100/03:e2e",
+        "assertion": "explore.challenge 日窗附反證"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V100/04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.authorized": [
+        true
+      ]
+    },
+    "expectation": "只有獲准才開支",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V100_04_authorized",
+        "type": "fixture",
+        "id": "V100/04:fixture",
+        "assertion": "explore.authorized 只有獲准才開支"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_V100_04_authorized",
+        "type": "core",
+        "id": "V100/04:core",
+        "assertion": "explore.authorized 只有獲准才開支"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 V100/04 只有獲准才開支",
+        "type": "e2e",
+        "id": "V100/04:e2e",
+        "assertion": "explore.authorized 只有獲准才開支"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V100/05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.back": false
+    },
+    "expectation": "連回評論及版本日期",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V100_05_back",
+        "type": "fixture",
+        "id": "V100/05:fixture",
+        "assertion": "explore.back 連回評論及版本日期"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_V100_05_back",
+        "type": "core",
+        "id": "V100/05:core",
+        "assertion": "explore.back 連回評論及版本日期"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 V100/05 連回評論及版本日期",
+        "type": "e2e",
+        "id": "V100/05:e2e",
+        "assertion": "explore.back 連回評論及版本日期"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V100/06": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.modified": false
+    },
+    "expectation": "改窗並保留候選",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V100_06_modified",
+        "type": "fixture",
+        "id": "V100/06:fixture",
+        "assertion": "explore.modified 改窗並保留候選"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_V100_06_modified",
+        "type": "core",
+        "id": "V100/06:core",
+        "assertion": "explore.modified 改窗並保留候選"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 V100/06 改窗並保留候選",
+        "type": "e2e",
+        "id": "V100/06:e2e",
+        "assertion": "explore.modified 改窗並保留候選"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V100/07": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.draft": false
+    },
+    "expectation": "採納只建草稿",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V100_07_draft",
+        "type": "fixture",
+        "id": "V100/07:fixture",
+        "assertion": "explore.draft 採納只建草稿"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_V100_07_draft",
+        "type": "core",
+        "id": "V100/07:core",
+        "assertion": "explore.draft 採納只建草稿"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 V100/07 採納只建草稿",
+        "type": "e2e",
+        "id": "V100/07:e2e",
+        "assertion": "explore.draft 採納只建草稿"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V101/01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.layers": [
+        "trial",
+        "pending",
+        "unknown",
+        "branch"
+      ]
+    },
+    "expectation": "五層各自狀態",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V101_01_layers",
+        "type": "fixture",
+        "id": "V101/01:fixture",
+        "assertion": "atlas.layers 五層各自狀態"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_V101_01_layers",
+        "type": "core",
+        "id": "V101/01:core",
+        "assertion": "atlas.layers 五層各自狀態"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 V101/01 五層各自狀態",
+        "type": "e2e",
+        "id": "V101/01:e2e",
+        "assertion": "atlas.layers 五層各自狀態"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V101/02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.isolated": false
+    },
+    "expectation": "收藏設定相互獨立",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V101_02_isolated",
+        "type": "fixture",
+        "id": "V101/02:fixture",
+        "assertion": "atlas.isolated 收藏設定相互獨立"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_V101_02_isolated",
+        "type": "core",
+        "id": "V101/02:core",
+        "assertion": "atlas.isolated 收藏設定相互獨立"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 V101/02 收藏設定相互獨立",
+        "type": "e2e",
+        "id": "V101/02:e2e",
+        "assertion": "atlas.isolated 收藏設定相互獨立"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V101/03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.hidden": false
+    },
+    "expectation": "受保護組合不洩露",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V101_03_hidden",
+        "type": "fixture",
+        "id": "V101/03:fixture",
+        "assertion": "atlas.hidden 受保護組合不洩露"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_V101_03_hidden",
+        "type": "core",
+        "id": "V101/03:core",
+        "assertion": "atlas.hidden 受保護組合不洩露"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 V101/03 受保護組合不洩露",
+        "type": "e2e",
+        "id": "V101/03:e2e",
+        "assertion": "atlas.hidden 受保護組合不洩露"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V102/01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.changes": [
+        "trial",
+        "question",
+        "resolved"
+      ]
+    },
+    "expectation": "跨午夜三類進展",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V102_01_changes",
+        "type": "fixture",
+        "id": "V102/01:fixture",
+        "assertion": "atlas.changes 跨午夜三類進展"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_V102_01_changes",
+        "type": "core",
+        "id": "V102/01:core",
+        "assertion": "atlas.changes 跨午夜三類進展"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 V102/01 跨午夜三類進展",
+        "type": "e2e",
+        "id": "V102/01:e2e",
+        "assertion": "atlas.changes 跨午夜三類進展"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V102/02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.at_one": [
+        "closed"
+      ]
+    },
+    "expectation": "一時未見四時新增資料",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V102_02_at_one",
+        "type": "fixture",
+        "id": "V102/02:fixture",
+        "assertion": "atlas.at_one 一時未見四時新增資料"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_V102_02_at_one",
+        "type": "core",
+        "id": "V102/02:core",
+        "assertion": "atlas.at_one 一時未見四時新增資料"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 V102/02 一時未見四時新增資料",
+        "type": "e2e",
+        "id": "V102/02:e2e",
+        "assertion": "atlas.at_one 一時未見四時新增資料"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V102/03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.changes": [
+        "trial",
+        "question",
+        "resolved"
+      ]
+    },
+    "expectation": "解決及重開均保留",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V102_03_changes",
+        "type": "fixture",
+        "id": "V102/03:fixture",
+        "assertion": "atlas.changes 解決及重開均保留"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_V102_03_changes",
+        "type": "core",
+        "id": "V102/03:core",
+        "assertion": "atlas.changes 解決及重開均保留"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 V102/03 解決及重開均保留",
+        "type": "e2e",
+        "id": "V102/03:e2e",
+        "assertion": "atlas.changes 解決及重開均保留"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V102/04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.resume": false
+    },
+    "expectation": "恢復格子時間與圖層",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V102_04_resume",
+        "type": "fixture",
+        "id": "V102/04:fixture",
+        "assertion": "atlas.resume 恢復格子時間與圖層"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_V102_04_resume",
+        "type": "core",
+        "id": "V102/04:core",
+        "assertion": "atlas.resume 恢復格子時間與圖層"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 V102/04 恢復格子時間與圖層",
+        "type": "e2e",
+        "id": "V102/04:e2e",
+        "assertion": "atlas.resume 恢復格子時間與圖層"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "V103/01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.same_change": false
+    },
+    "expectation": "改選一致",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V103_01_same_change",
+        "type": "fixture",
+        "id": "V103/01:fixture",
+        "assertion": "retro.same_change 改選一致"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V103_01_same_change",
+        "type": "core",
+        "id": "V103/01:core",
+        "assertion": "retro.same_change 改選一致"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V103/01 改選一致",
+        "type": "e2e",
+        "id": "V103/01:e2e",
+        "assertion": "retro.same_change 改選一致"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V103/02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.then": [
+        [
+          "comment",
+          "summary",
+          "slow"
+        ],
+        []
+      ]
+    },
+    "expectation": "分四時及五時放行",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V103_02_then",
+        "type": "fixture",
+        "id": "V103/02:fixture",
+        "assertion": "retro.then 分四時及五時放行"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V103_02_then",
+        "type": "core",
+        "id": "V103/02:core",
+        "assertion": "retro.then 分四時及五時放行"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V103/02 分四時及五時放行",
+        "type": "e2e",
+        "id": "V103/02:e2e",
+        "assertion": "retro.then 分四時及五時放行"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V103/03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.now": [
+        "base",
+        "comment",
+        "late",
+        "slow"
+      ]
+    },
+    "expectation": "八時可見全部當期來源",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V103_03_now",
+        "type": "fixture",
+        "id": "V103/03:fixture",
+        "assertion": "retro.now 八時可見全部當期來源"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V103_03_now",
+        "type": "core",
+        "id": "V103/03:core",
+        "assertion": "retro.now 八時可見全部當期來源"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V103/03 八時可見全部當期來源",
+        "type": "e2e",
+        "id": "V103/03:e2e",
+        "assertion": "retro.now 八時可見全部當期來源"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V103/04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.saved": false
+    },
+    "expectation": "每批前封存判斷",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V103_04_saved",
+        "type": "fixture",
+        "id": "V103/04:fixture",
+        "assertion": "retro.saved 每批前封存判斷"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V103_04_saved",
+        "type": "core",
+        "id": "V103/04:core",
+        "assertion": "retro.saved 每批前封存判斷"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V103/04 每批前封存判斷",
+        "type": "e2e",
+        "id": "V103/04:e2e",
+        "assertion": "retro.saved 每批前封存判斷"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V104/01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.counts": [
+        9
+      ]
+    },
+    "expectation": "九與十",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V104_01_counts",
+        "type": "fixture",
+        "id": "V104/01:fixture",
+        "assertion": "retro.counts 九與十"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V104_01_counts",
+        "type": "core",
+        "id": "V104/01:core",
+        "assertion": "retro.counts 九與十"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V104/01 九與十",
+        "type": "e2e",
+        "id": "V104/01:e2e",
+        "assertion": "retro.counts 九與十"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V104/02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.trace": [
+        "sample",
+        "method"
+      ]
+    },
+    "expectation": "入樣追到方法與結果",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V104_02_trace",
+        "type": "fixture",
+        "id": "V104/02:fixture",
+        "assertion": "retro.trace 入樣追到方法與結果"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V104_02_trace",
+        "type": "core",
+        "id": "V104/02:core",
+        "assertion": "retro.trace 入樣追到方法與結果"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V104/02 入樣追到方法與結果",
+        "type": "e2e",
+        "id": "V104/02:e2e",
+        "assertion": "retro.trace 入樣追到方法與結果"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V104/03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.endings": [
+        true
+      ]
+    },
+    "expectation": "同結論與改稿分開",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V104_03_endings",
+        "type": "fixture",
+        "id": "V104/03:fixture",
+        "assertion": "retro.endings 同結論與改稿分開"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V104_03_endings",
+        "type": "core",
+        "id": "V104/03:core",
+        "assertion": "retro.endings 同結論與改稿分開"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V104/03 同結論與改稿分開",
+        "type": "e2e",
+        "id": "V104/03:e2e",
+        "assertion": "retro.endings 同結論與改稿分開"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V104/04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.gaps": [
+        "absent",
+        "absent"
+      ]
+    },
+    "expectation": "原線缺段可辨",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V104_04_gaps",
+        "type": "fixture",
+        "id": "V104/04:fixture",
+        "assertion": "retro.gaps 原線缺段可辨"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V104_04_gaps",
+        "type": "core",
+        "id": "V104/04:core",
+        "assertion": "retro.gaps 原線缺段可辨"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V104/04 原線缺段可辨",
+        "type": "e2e",
+        "id": "V104/04:e2e",
+        "assertion": "retro.gaps 原線缺段可辨"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V104/05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.revision": false
+    },
+    "expectation": "介入保留舊支",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V104_05_revision",
+        "type": "fixture",
+        "id": "V104/05:fixture",
+        "assertion": "retro.revision 介入保留舊支"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V104_05_revision",
+        "type": "core",
+        "id": "V104/05:core",
+        "assertion": "retro.revision 介入保留舊支"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V104/05 介入保留舊支",
+        "type": "e2e",
+        "id": "V104/05:e2e",
+        "assertion": "retro.revision 介入保留舊支"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V105/01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.then": [
+        [
+          "comment",
+          "summary",
+          "slow"
+        ],
+        []
+      ]
+    },
+    "expectation": "原補採按時放行",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V105_01_then",
+        "type": "fixture",
+        "id": "V105/01:fixture",
+        "assertion": "retro.then 原補採按時放行"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V105_01_then",
+        "type": "core",
+        "id": "V105/01:core",
+        "assertion": "retro.then 原補採按時放行"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V105/01 原補採按時放行",
+        "type": "e2e",
+        "id": "V105/01:e2e",
+        "assertion": "retro.then 原補採按時放行"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V105/02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.now": [
+        "base",
+        "comment",
+        "late",
+        "slow"
+      ]
+    },
+    "expectation": "當期支線可閱",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V105_02_now",
+        "type": "fixture",
+        "id": "V105/02:fixture",
+        "assertion": "retro.now 當期支線可閱"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V105_02_now",
+        "type": "core",
+        "id": "V105/02:core",
+        "assertion": "retro.now 當期支線可閱"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V105/02 當期支線可閱",
+        "type": "e2e",
+        "id": "V105/02:e2e",
+        "assertion": "retro.now 當期支線可閱"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V105/03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.natural": [
+        [
+          "comment"
+        ],
+        [
+          "comment"
+        ]
+      ]
+    },
+    "expectation": "無需求無資料",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V105_03_natural",
+        "type": "fixture",
+        "id": "V105/03:fixture",
+        "assertion": "retro.natural 無需求無資料"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V105_03_natural",
+        "type": "core",
+        "id": "V105/03:core",
+        "assertion": "retro.natural 無需求無資料"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V105/03 無需求無資料",
+        "type": "e2e",
+        "id": "V105/03:e2e",
+        "assertion": "retro.natural 無需求無資料"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V105/04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.natural": [
+        [
+          "comment"
+        ],
+        [
+          "comment"
+        ]
+      ]
+    },
+    "expectation": "獨立提需求才接收",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V105_04_natural",
+        "type": "fixture",
+        "id": "V105/04:fixture",
+        "assertion": "retro.natural 獨立提需求才接收"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V105_04_natural",
+        "type": "core",
+        "id": "V105/04:core",
+        "assertion": "retro.natural 獨立提需求才接收"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V105/04 獨立提需求才接收",
+        "type": "e2e",
+        "id": "V105/04:e2e",
+        "assertion": "retro.natural 獨立提需求才接收"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V105/05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.expensive": "invalid"
+    },
+    "expectation": "預算夠仍等確認",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V105_05_expensive",
+        "type": "fixture",
+        "id": "V105/05:fixture",
+        "assertion": "retro.expensive 預算夠仍等確認"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V105_05_expensive",
+        "type": "core",
+        "id": "V105/05:core",
+        "assertion": "retro.expensive 預算夠仍等確認"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V105/05 預算夠仍等確認",
+        "type": "e2e",
+        "id": "V105/05:e2e",
+        "assertion": "retro.expensive 預算夠仍等確認"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V105/06": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.takeover": false
+    },
+    "expectation": "接管後標暴露",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V105_06_takeover",
+        "type": "fixture",
+        "id": "V105/06:fixture",
+        "assertion": "retro.takeover 接管後標暴露"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V105_06_takeover",
+        "type": "core",
+        "id": "V105/06:core",
+        "assertion": "retro.takeover 接管後標暴露"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V105/06 接管後標暴露",
+        "type": "e2e",
+        "id": "V105/06:e2e",
+        "assertion": "retro.takeover 接管後標暴露"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V106/01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.evidence": [
+        10,
+        10,
+        false
+      ]
+    },
+    "expectation": "同十條不同證據",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V106_01_evidence",
+        "type": "fixture",
+        "id": "V106/01:fixture",
+        "assertion": "retro.evidence 同十條不同證據"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V106_01_evidence",
+        "type": "core",
+        "id": "V106/01:core",
+        "assertion": "retro.evidence 同十條不同證據"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V106/01 同十條不同證據",
+        "type": "e2e",
+        "id": "V106/01:e2e",
+        "assertion": "retro.evidence 同十條不同證據"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V106/02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.method": false
+    },
+    "expectation": "方法段依據有別",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V106_02_method",
+        "type": "fixture",
+        "id": "V106/02:fixture",
+        "assertion": "retro.method 方法段依據有別"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V106_02_method",
+        "type": "core",
+        "id": "V106/02:core",
+        "assertion": "retro.method 方法段依據有別"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V106/02 方法段依據有別",
+        "type": "e2e",
+        "id": "V106/02:e2e",
+        "assertion": "retro.method 方法段依據有別"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V106/03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.model": [
+        1
+      ]
+    },
+    "expectation": "固定資料拆出模型差",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V106_03_model",
+        "type": "fixture",
+        "id": "V106/03:fixture",
+        "assertion": "retro.model 固定資料拆出模型差"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V106_03_model",
+        "type": "core",
+        "id": "V106/03:core",
+        "assertion": "retro.model 固定資料拆出模型差"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V106/03 固定資料拆出模型差",
+        "type": "e2e",
+        "id": "V106/03:e2e",
+        "assertion": "retro.model 固定資料拆出模型差"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V106/04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.findings": [
+        1,
+        1
+      ]
+    },
+    "expectation": "三類發現分列",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V106_04_findings",
+        "type": "fixture",
+        "id": "V106/04:fixture",
+        "assertion": "retro.findings 三類發現分列"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V106_04_findings",
+        "type": "core",
+        "id": "V106/04:core",
+        "assertion": "retro.findings 三類發現分列"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V106/04 三類發現分列",
+        "type": "e2e",
+        "id": "V106/04:e2e",
+        "assertion": "retro.findings 三類發現分列"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V106/05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.original": false
+    },
+    "expectation": "原決定保留",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V106_05_original",
+        "type": "fixture",
+        "id": "V106/05:fixture",
+        "assertion": "retro.original 原決定保留"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V106_05_original",
+        "type": "core",
+        "id": "V106/05:core",
+        "assertion": "retro.original 原決定保留"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V106/05 原決定保留",
+        "type": "e2e",
+        "id": "V106/05:e2e",
+        "assertion": "retro.original 原決定保留"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V107/01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.modes": 4
+    },
+    "expectation": "兩支單跑及並跑",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V107_01_modes",
+        "type": "fixture",
+        "id": "V107/01:fixture",
+        "assertion": "retro.modes 兩支單跑及並跑"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V107_01_modes",
+        "type": "core",
+        "id": "V107/01:core",
+        "assertion": "retro.modes 兩支單跑及並跑"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V107/01 兩支單跑及並跑",
+        "type": "e2e",
+        "id": "V107/01:e2e",
+        "assertion": "retro.modes 兩支單跑及並跑"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V107/02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.initial": [
+        "甲"
+      ]
+    },
+    "expectation": "起點甲與丙預印本",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V107_02_initial",
+        "type": "fixture",
+        "id": "V107/02:fixture",
+        "assertion": "retro.initial 起點甲與丙預印本"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V107_02_initial",
+        "type": "core",
+        "id": "V107/02:core",
+        "assertion": "retro.initial 起點甲與丙預印本"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V107/02 起點甲與丙預印本",
+        "type": "e2e",
+        "id": "V107/02:e2e",
+        "assertion": "retro.initial 起點甲與丙預印本"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V107/03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.prediction_first": false
+    },
+    "expectation": "先封存再讀文獻",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V107_03_prediction_first",
+        "type": "fixture",
+        "id": "V107/03:fixture",
+        "assertion": "retro.prediction_first 先封存再讀文獻"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V107_03_prediction_first",
+        "type": "core",
+        "id": "V107/03:core",
+        "assertion": "retro.prediction_first 先封存再讀文獻"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V107/03 先封存再讀文獻",
+        "type": "e2e",
+        "id": "V107/03:e2e",
+        "assertion": "retro.prediction_first 先封存再讀文獻"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V107/04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.grouped": 3
+    },
+    "expectation": "丙兩版同研究",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V107_04_grouped",
+        "type": "fixture",
+        "id": "V107/04:fixture",
+        "assertion": "retro.grouped 丙兩版同研究"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V107_04_grouped",
+        "type": "core",
+        "id": "V107/04:core",
+        "assertion": "retro.grouped 丙兩版同研究"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V107/04 丙兩版同研究",
+        "type": "e2e",
+        "id": "V107/04:e2e",
+        "assertion": "retro.grouped 丙兩版同研究"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V107/05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.read_later": true
+    },
+    "expectation": "歷史支線禁止提前讀",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V107_05_read_later",
+        "type": "fixture",
+        "id": "V107/05:fixture",
+        "assertion": "retro.read_later 歷史支線禁止提前讀"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V107_05_read_later",
+        "type": "core",
+        "id": "V107/05:core",
+        "assertion": "retro.read_later 歷史支線禁止提前讀"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V107/05 歷史支線禁止提前讀",
+        "type": "e2e",
+        "id": "V107/05:e2e",
+        "assertion": "retro.read_later 歷史支線禁止提前讀"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V108/01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.verdicts": [
+        "supported",
+        "unanswered"
+      ]
+    },
+    "expectation": "支持不延伸到機制",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V108_01_verdicts",
+        "type": "fixture",
+        "id": "V108/01:fixture",
+        "assertion": "retro.verdicts 支持不延伸到機制"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V108_01_verdicts",
+        "type": "core",
+        "id": "V108/01:core",
+        "assertion": "retro.verdicts 支持不延伸到機制"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V108/01 支持不延伸到機制",
+        "type": "e2e",
+        "id": "V108/01:e2e",
+        "assertion": "retro.verdicts 支持不延伸到機制"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V108/02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.verdicts": [
+        "supported",
+        "unanswered"
+      ]
+    },
+    "expectation": "另一預測被反駁",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V108_02_verdicts",
+        "type": "fixture",
+        "id": "V108/02:fixture",
+        "assertion": "retro.verdicts 另一預測被反駁"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V108_02_verdicts",
+        "type": "core",
+        "id": "V108/02:core",
+        "assertion": "retro.verdicts 另一預測被反駁"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V108/02 另一預測被反駁",
+        "type": "e2e",
+        "id": "V108/02:e2e",
+        "assertion": "retro.verdicts 另一預測被反駁"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V108/03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.unknown": 2
+    },
+    "expectation": "日期不明待核",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V108_03_unknown",
+        "type": "fixture",
+        "id": "V108/03:fixture",
+        "assertion": "retro.unknown 日期不明待核"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V108_03_unknown",
+        "type": "core",
+        "id": "V108/03:core",
+        "assertion": "retro.unknown 日期不明待核"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V108/03 日期不明待核",
+        "type": "e2e",
+        "id": "V108/03:e2e",
+        "assertion": "retro.unknown 日期不明待核"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V108/04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.isolation": false
+    },
+    "expectation": "助手重建揭示限制",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V108_04_isolation",
+        "type": "fixture",
+        "id": "V108/04:fixture",
+        "assertion": "retro.isolation 助手重建揭示限制"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V108_04_isolation",
+        "type": "core",
+        "id": "V108/04:core",
+        "assertion": "retro.isolation 助手重建揭示限制"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V108/04 助手重建揭示限制",
+        "type": "e2e",
+        "id": "V108/04:e2e",
+        "assertion": "retro.isolation 助手重建揭示限制"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V108/05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.branch": false
+    },
+    "expectation": "沿未解項開支",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V108_05_branch",
+        "type": "fixture",
+        "id": "V108/05:fixture",
+        "assertion": "retro.branch 沿未解項開支"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V108_05_branch",
+        "type": "core",
+        "id": "V108/05:core",
+        "assertion": "retro.branch 沿未解項開支"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V108/05 沿未解項開支",
+        "type": "e2e",
+        "id": "V108/05:e2e",
+        "assertion": "retro.branch 沿未解項開支"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V108/06": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.remaining": false
+    },
+    "expectation": "保留被反駁預測",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V108_06_remaining",
+        "type": "fixture",
+        "id": "V108/06:fixture",
+        "assertion": "retro.remaining 保留被反駁預測"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V108_06_remaining",
+        "type": "core",
+        "id": "V108/06:core",
+        "assertion": "retro.remaining 保留被反駁預測"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V108/06 保留被反駁預測",
+        "type": "e2e",
+        "id": "V108/06:e2e",
+        "assertion": "retro.remaining 保留被反駁預測"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V110/01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.distinguish": true
+    },
+    "expectation": "同變不能分辨",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V110_01_distinguish",
+        "type": "fixture",
+        "id": "V110/01:fixture",
+        "assertion": "paper.distinguish 同變不能分辨"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V110_01_distinguish",
+        "type": "core",
+        "id": "V110/01:core",
+        "assertion": "paper.distinguish 同變不能分辨"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V110/01 同變不能分辨",
+        "type": "e2e",
+        "id": "V110/01:e2e",
+        "assertion": "paper.distinguish 同變不能分辨"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V110/02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.retained": 4
+    },
+    "expectation": "三種機制保留",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V110_02_retained",
+        "type": "fixture",
+        "id": "V110/02:fixture",
+        "assertion": "paper.retained 三種機制保留"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V110_02_retained",
+        "type": "core",
+        "id": "V110/02:core",
+        "assertion": "paper.retained 三種機制保留"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V110/02 三種機制保留",
+        "type": "e2e",
+        "id": "V110/02:e2e",
+        "assertion": "paper.retained 三種機制保留"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V110/03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.destinations": [
+        "extension"
+      ]
+    },
+    "expectation": "延伸與獨立列兩種",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V110_03_destinations",
+        "type": "fixture",
+        "id": "V110/03:fixture",
+        "assertion": "paper.destinations 延伸與獨立列兩種"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V110_03_destinations",
+        "type": "core",
+        "id": "V110/03:core",
+        "assertion": "paper.destinations 延伸與獨立列兩種"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V110/03 延伸與獨立列兩種",
+        "type": "e2e",
+        "id": "V110/03:e2e",
+        "assertion": "paper.destinations 延伸與獨立列兩種"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V110/04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.waiting": false
+    },
+    "expectation": "高成本等授權",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V110_04_waiting",
+        "type": "fixture",
+        "id": "V110/04:fixture",
+        "assertion": "paper.waiting 高成本等授權"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V110_04_waiting",
+        "type": "core",
+        "id": "V110/04:core",
+        "assertion": "paper.waiting 高成本等授權"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V110/04 高成本等授權",
+        "type": "e2e",
+        "id": "V110/04:e2e",
+        "assertion": "paper.waiting 高成本等授權"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V110/05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.defer": false
+    },
+    "expectation": "可暫緩保留下次檢驗",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V110_05_defer",
+        "type": "fixture",
+        "id": "V110/05:fixture",
+        "assertion": "paper.defer 可暫緩保留下次檢驗"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V110_05_defer",
+        "type": "core",
+        "id": "V110/05:core",
+        "assertion": "paper.defer 可暫緩保留下次檢驗"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V110/05 可暫緩保留下次檢驗",
+        "type": "e2e",
+        "id": "V110/05:e2e",
+        "assertion": "paper.defer 可暫緩保留下次檢驗"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V111/01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.reviews": 7
+    },
+    "expectation": "六份初評",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V111_01_reviews",
+        "type": "fixture",
+        "id": "V111/01:fixture",
+        "assertion": "paper.reviews 六份初評"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V111_01_reviews",
+        "type": "core",
+        "id": "V111/01:core",
+        "assertion": "paper.reviews 六份初評"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V111/01 六份初評",
+        "type": "e2e",
+        "id": "V111/01:e2e",
+        "assertion": "paper.reviews 六份初評"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V111/02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.sealed": false
+    },
+    "expectation": "初評隔離",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V111_02_sealed",
+        "type": "fixture",
+        "id": "V111/02:fixture",
+        "assertion": "paper.sealed 初評隔離"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V111_02_sealed",
+        "type": "core",
+        "id": "V111/02:core",
+        "assertion": "paper.sealed 初評隔離"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V111/02 初評隔離",
+        "type": "e2e",
+        "id": "V111/02:e2e",
+        "assertion": "paper.sealed 初評隔離"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V111/03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.reply": false
+    },
+    "expectation": "回應追到原證據",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V111_03_reply",
+        "type": "fixture",
+        "id": "V111/03:fixture",
+        "assertion": "paper.reply 回應追到原證據"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V111_03_reply",
+        "type": "core",
+        "id": "V111/03:core",
+        "assertion": "paper.reply 回應追到原證據"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V111/03 回應追到原證據",
+        "type": "e2e",
+        "id": "V111/03:e2e",
+        "assertion": "paper.reply 回應追到原證據"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V111/04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.absent": 2
+    },
+    "expectation": "缺席一份",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V111_04_absent",
+        "type": "fixture",
+        "id": "V111/04:fixture",
+        "assertion": "paper.absent 缺席一份"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V111_04_absent",
+        "type": "core",
+        "id": "V111/04:core",
+        "assertion": "paper.absent 缺席一份"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V111/04 缺席一份",
+        "type": "e2e",
+        "id": "V111/04:e2e",
+        "assertion": "paper.absent 缺席一份"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V111/05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.unsupported": []
+    },
+    "expectation": "移走核查後總時間失據",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V111_05_unsupported",
+        "type": "fixture",
+        "id": "V111/05:fixture",
+        "assertion": "paper.unsupported 移走核查後總時間失據"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V111_05_unsupported",
+        "type": "core",
+        "id": "V111/05:core",
+        "assertion": "paper.unsupported 移走核查後總時間失據"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V111/05 移走核查後總時間失據",
+        "type": "e2e",
+        "id": "V111/05:e2e",
+        "assertion": "paper.unsupported 移走核查後總時間失據"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V111/06": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.changed": false
+    },
+    "expectation": "新目標改變建議",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V111_06_changed",
+        "type": "fixture",
+        "id": "V111/06:fixture",
+        "assertion": "paper.changed 新目標改變建議"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V111_06_changed",
+        "type": "core",
+        "id": "V111/06:core",
+        "assertion": "paper.changed 新目標改變建議"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V111/06 新目標改變建議",
+        "type": "e2e",
+        "id": "V111/06:e2e",
+        "assertion": "paper.changed 新目標改變建議"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V111/07": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.old": false
+    },
+    "expectation": "原架構仍可查",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V111_07_old",
+        "type": "fixture",
+        "id": "V111/07:fixture",
+        "assertion": "paper.old 原架構仍可查"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V111_07_old",
+        "type": "core",
+        "id": "V111/07:core",
+        "assertion": "paper.old 原架構仍可查"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V111/07 原架構仍可查",
+        "type": "e2e",
+        "id": "V111/07:e2e",
+        "assertion": "paper.old 原架構仍可查"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V112": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.stale": false
+    },
+    "expectation": "移動核查後評語失效",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V112_stale",
+        "type": "fixture",
+        "id": "V112:fixture",
+        "assertion": "paper.stale 移動核查後評語失效"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V112_stale",
+        "type": "core",
+        "id": "V112:core",
+        "assertion": "paper.stale 移動核查後評語失效"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V112 移動核查後評語失效",
+        "type": "e2e",
+        "id": "V112:e2e",
+        "assertion": "paper.stale 移動核查後評語失效"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "V219/01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "share.json",
+    "fault": {
+      "share.other_label": "invalid"
+    },
+    "expectation": "改標只影響本研究",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V219_01_other_label",
+        "type": "fixture",
+        "id": "V219/01:fixture",
+        "assertion": "share.other_label 改標只影響本研究"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+        "name": "TestP14_V219_01_other_label",
+        "type": "core",
+        "id": "V219/01:core",
+        "assertion": "share.other_label 改標只影響本研究"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-share.spec.ts",
+        "name": "P14 V219/01 改標只影響本研究",
+        "type": "e2e",
+        "id": "V219/01:e2e",
+        "assertion": "share.other_label 改標只影響本研究"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S、R",
+      "e2e": "D、G"
+    },
+    "earliest": "P14-D、G"
+  },
+  "V219/02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "share.json",
+    "fault": {
+      "share.after": []
+    },
+    "expectation": "撤權後只保留標題",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V219_02_after",
+        "type": "fixture",
+        "id": "V219/02:fixture",
+        "assertion": "share.after 撤權後只保留標題"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+        "name": "TestP14_V219_02_after",
+        "type": "core",
+        "id": "V219/02:core",
+        "assertion": "share.after 撤權後只保留標題"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-share.spec.ts",
+        "name": "P14 V219/02 撤權後只保留標題",
+        "type": "e2e",
+        "id": "V219/02:e2e",
+        "assertion": "share.after 撤權後只保留標題"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S、R",
+      "e2e": "D、G"
+    },
+    "earliest": "P14-D、G"
+  },
+  "V219/03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.figures": [
+        2
+      ]
+    },
+    "expectation": "同一圖兩處號碼",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V219_03_figures",
+        "type": "fixture",
+        "id": "V219/03:fixture",
+        "assertion": "paper.figures 同一圖兩處號碼"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V219_03_figures",
+        "type": "core",
+        "id": "V219/03:core",
+        "assertion": "paper.figures 同一圖兩處號碼"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V219/03 同一圖兩處號碼",
+        "type": "e2e",
+        "id": "V219/03:e2e",
+        "assertion": "paper.figures 同一圖兩處號碼"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S、R",
+      "e2e": "D、G"
+    },
+    "earliest": "P14-D、G"
+  },
+  "V219/04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.leak": true
+    },
+    "expectation": "合稿綜合解釋不進單篇",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V219_04_leak",
+        "type": "fixture",
+        "id": "V219/04:fixture",
+        "assertion": "paper.leak 合稿綜合解釋不進單篇"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V219_04_leak",
+        "type": "core",
+        "id": "V219/04:core",
+        "assertion": "paper.leak 合稿綜合解釋不進單篇"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V219/04 合稿綜合解釋不進單篇",
+        "type": "e2e",
+        "id": "V219/04:e2e",
+        "assertion": "paper.leak 合稿綜合解釋不進單篇"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S、R",
+      "e2e": "D、G"
+    },
+    "earliest": "P14-D、G"
+  },
+  "V219/05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.reopen": false
+    },
+    "expectation": "按舊定義續接並對照",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V219_05_reopen",
+        "type": "fixture",
+        "id": "V219/05:fixture",
+        "assertion": "paper.reopen 按舊定義續接並對照"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V219_05_reopen",
+        "type": "core",
+        "id": "V219/05:core",
+        "assertion": "paper.reopen 按舊定義續接並對照"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V219/05 按舊定義續接並對照",
+        "type": "e2e",
+        "id": "V219/05:e2e",
+        "assertion": "paper.reopen 按舊定義續接並對照"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S、R",
+      "e2e": "D、G"
+    },
+    "earliest": "P14-D、G"
+  },
+  "V219/06": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.placeholder": false
+    },
+    "expectation": "待補標記仍可見",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V219_06_placeholder",
+        "type": "fixture",
+        "id": "V219/06:fixture",
+        "assertion": "paper.placeholder 待補標記仍可見"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V219_06_placeholder",
+        "type": "core",
+        "id": "V219/06:core",
+        "assertion": "paper.placeholder 待補標記仍可見"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V219/06 待補標記仍可見",
+        "type": "e2e",
+        "id": "V219/06:e2e",
+        "assertion": "paper.placeholder 待補標記仍可見"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S、R",
+      "e2e": "D、G"
+    },
+    "earliest": "P14-D、G"
+  },
+  "V292": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.units": [
+        "min"
+      ]
+    },
+    "expectation": "單位更正追到兩處",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V292_units",
+        "type": "fixture",
+        "id": "V292:fixture",
+        "assertion": "paper.units 單位更正追到兩處"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V292_units",
+        "type": "core",
+        "id": "V292:core",
+        "assertion": "paper.units 單位更正追到兩處"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V292 單位更正追到兩處",
+        "type": "e2e",
+        "id": "V292:e2e",
+        "assertion": "paper.units 單位更正追到兩處"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S、R",
+      "e2e": "D、G"
+    },
+    "earliest": "P14-D、G"
+  },
+  "V294": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.reopen": false
+    },
+    "expectation": "半年後核對補回版本",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V294_reopen",
+        "type": "fixture",
+        "id": "V294:fixture",
+        "assertion": "paper.reopen 半年後核對補回版本"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_V294_reopen",
+        "type": "core",
+        "id": "V294:core",
+        "assertion": "paper.reopen 半年後核對補回版本"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 V294 半年後核對補回版本",
+        "type": "e2e",
+        "id": "V294:e2e",
+        "assertion": "paper.reopen 半年後核對補回版本"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S、R",
+      "e2e": "D、G"
+    },
+    "earliest": "P14-D、G"
+  },
+  "C01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "share.json",
+    "fault": {
+      "share.owner": [
+        "甲"
+      ]
+    },
+    "expectation": "所屬研究分開",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_C01_owner",
+        "type": "fixture",
+        "id": "C01:fixture",
+        "assertion": "share.owner 所屬研究分開"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+        "name": "TestP14_C01_owner",
+        "type": "core",
+        "id": "C01:core",
+        "assertion": "share.owner 所屬研究分開"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-share.spec.ts",
+        "name": "P14 C01 所屬研究分開",
+        "type": "e2e",
+        "id": "C01:e2e",
+        "assertion": "share.owner 所屬研究分開"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "C02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "input": "share.json",
+    "fault": {
+      "share.detail": [
+        "ref",
+        "fields",
+        "body"
+      ]
+    },
+    "expectation": "跨研究詳情只含授權欄",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_C02_detail",
+        "type": "fixture",
+        "id": "C02:fixture",
+        "assertion": "share.detail 跨研究詳情只含授權欄"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+        "name": "TestP14_C02_detail",
+        "type": "core",
+        "id": "C02:core",
+        "assertion": "share.detail 跨研究詳情只含授權欄"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S",
+      "e2e": null
+    },
+    "earliest": "P14-S",
+    "e2e": {
+      "not_applicable": "只規定內部請求鍵、鎖次序與中斷恢復，沒有自己的介面操作",
+      "covered_by": "D/ding-extra-event"
+    }
+  },
+  "C03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "input": "share.json",
+    "fault": {
+      "share.requests": 3
+    },
+    "expectation": "兩個研究同號分開",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_C03_requests",
+        "type": "fixture",
+        "id": "C03:fixture",
+        "assertion": "share.requests 兩個研究同號分開"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+        "name": "TestP14_C03_requests",
+        "type": "core",
+        "id": "C03:core",
+        "assertion": "share.requests 兩個研究同號分開"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S",
+      "e2e": null
+    },
+    "earliest": "P14-S",
+    "e2e": {
+      "not_applicable": "只規定內部請求鍵、鎖次序與中斷恢復，沒有自己的介面操作",
+      "covered_by": "D/ding-extra-event"
+    }
+  },
+  "C04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "share.json",
+    "fault": {
+      "share.fields": [
+        2
+      ]
+    },
+    "expectation": "每欄全部有效授權",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_C04_fields",
+        "type": "fixture",
+        "id": "C04:fixture",
+        "assertion": "share.fields 每欄全部有效授權"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+        "name": "TestP14_C04_fields",
+        "type": "core",
+        "id": "C04:core",
+        "assertion": "share.fields 每欄全部有效授權"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-share.spec.ts",
+        "name": "P14 C04 每欄全部有效授權",
+        "type": "e2e",
+        "id": "C04:e2e",
+        "assertion": "share.fields 每欄全部有效授權"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "C05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "input": "share.json",
+    "fault": {
+      "share.locks": [
+        "coding",
+        "share"
+      ]
+    },
+    "expectation": "權限鎖最內層",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_C05_locks",
+        "type": "fixture",
+        "id": "C05:fixture",
+        "assertion": "share.locks 權限鎖最內層"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+        "name": "TestP14_C05_locks",
+        "type": "core",
+        "id": "C05:core",
+        "assertion": "share.locks 權限鎖最內層"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S",
+      "e2e": null
+    },
+    "earliest": "P14-S",
+    "e2e": {
+      "not_applicable": "只規定內部請求鍵、鎖次序與中斷恢復，沒有自己的介面操作",
+      "covered_by": "D/share-revoked-after-approval"
+    }
+  },
+  "C06": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "share.json",
+    "fault": {
+      "share.old_only": true
+    },
+    "expectation": "丙不得取得替代版",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_C06_old_only",
+        "type": "fixture",
+        "id": "C06:fixture",
+        "assertion": "share.old_only 丙不得取得替代版"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+        "name": "TestP14_C06_old_only",
+        "type": "core",
+        "id": "C06:core",
+        "assertion": "share.old_only 丙不得取得替代版"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-share.spec.ts",
+        "name": "P14 C06 丙不得取得替代版",
+        "type": "e2e",
+        "id": "C06:e2e",
+        "assertion": "share.old_only 丙不得取得替代版"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "C07": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "share.json",
+    "fault": {
+      "share.summary": "invalid"
+    },
+    "expectation": "己缺回執不能報未變",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_C07_summary",
+        "type": "fixture",
+        "id": "C07:fixture",
+        "assertion": "share.summary 己缺回執不能報未變"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+        "name": "TestP14_C07_summary",
+        "type": "core",
+        "id": "C07:core",
+        "assertion": "share.summary 己缺回執不能報未變"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-share.spec.ts",
+        "name": "P14 C07 己缺回執不能報未變",
+        "type": "e2e",
+        "id": "C07:e2e",
+        "assertion": "share.summary 己缺回執不能報未變"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "C08": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.cell": [
+        "supported",
+        "mixed",
+        "not_applicable",
+        "protected"
+      ]
+    },
+    "expectation": "不採多數",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_C08_cell",
+        "type": "fixture",
+        "id": "C08:fixture",
+        "assertion": "atlas.cell 不採多數"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_C08_cell",
+        "type": "core",
+        "id": "C08:core",
+        "assertion": "atlas.cell 不採多數"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 C08 不採多數",
+        "type": "e2e",
+        "id": "C08:e2e",
+        "assertion": "atlas.cell 不採多數"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "C09": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.start": []
+    },
+    "expectation": "逐來源截止",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_C09_start",
+        "type": "fixture",
+        "id": "C09:fixture",
+        "assertion": "retro.start 逐來源截止"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_C09_start",
+        "type": "core",
+        "id": "C09:core",
+        "assertion": "retro.start 逐來源截止"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 C09 逐來源截止",
+        "type": "e2e",
+        "id": "C09:e2e",
+        "assertion": "retro.start 逐來源截止"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "C10": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.cost": "registered"
+    },
+    "expectation": "上限十拒絕第二個六",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_C10_cost",
+        "type": "fixture",
+        "id": "C10:fixture",
+        "assertion": "explore.cost 上限十拒絕第二個六"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_C10_cost",
+        "type": "core",
+        "id": "C10:core",
+        "assertion": "explore.cost 上限十拒絕第二個六"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 C10 上限十拒絕第二個六",
+        "type": "e2e",
+        "id": "C10:e2e",
+        "assertion": "explore.cost 上限十拒絕第二個六"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "C11": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.dropped": false
+    },
+    "expectation": "排除放棄項",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_C11_dropped",
+        "type": "fixture",
+        "id": "C11:fixture",
+        "assertion": "explore.dropped 排除放棄項"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_C11_dropped",
+        "type": "core",
+        "id": "C11:core",
+        "assertion": "explore.dropped 排除放棄項"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 C11 排除放棄項",
+        "type": "e2e",
+        "id": "C11:e2e",
+        "assertion": "explore.dropped 排除放棄項"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "C12": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.first": [
+        "sample",
+        "model"
+      ]
+    },
+    "expectation": "技術資料差異也計",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_C12_first",
+        "type": "fixture",
+        "id": "C12:fixture",
+        "assertion": "retro.first 技術資料差異也計"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_C12_first",
+        "type": "core",
+        "id": "C12:core",
+        "assertion": "retro.first 技術資料差異也計"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 C12 技術資料差異也計",
+        "type": "e2e",
+        "id": "C12:e2e",
+        "assertion": "retro.first 技術資料差異也計"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "C13": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.attention": [
+        "confirmed",
+        "confirmed",
+        "confirmed"
+      ]
+    },
+    "expectation": "席位缺席無法核實",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_C13_attention",
+        "type": "fixture",
+        "id": "C13:fixture",
+        "assertion": "explore.attention 席位缺席無法核實"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_C13_attention",
+        "type": "core",
+        "id": "C13:core",
+        "assertion": "explore.attention 席位缺席無法核實"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 C13 席位缺席無法核實",
+        "type": "e2e",
+        "id": "C13:e2e",
+        "assertion": "explore.attention 席位缺席無法核實"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "C14": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.saved": false
+    },
+    "expectation": "每批封存綁定",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_C14_saved",
+        "type": "fixture",
+        "id": "C14:fixture",
+        "assertion": "retro.saved 每批封存綁定"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_C14_saved",
+        "type": "core",
+        "id": "C14:core",
+        "assertion": "retro.saved 每批封存綁定"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 C14 每批封存綁定",
+        "type": "e2e",
+        "id": "C14:e2e",
+        "assertion": "retro.saved 每批封存綁定"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "C15": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.matched": [
+        "one"
+      ]
+    },
+    "expectation": "插入不錯配第二步",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_C15_matched",
+        "type": "fixture",
+        "id": "C15:fixture",
+        "assertion": "retro.matched 插入不錯配第二步"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_C15_matched",
+        "type": "core",
+        "id": "C15:core",
+        "assertion": "retro.matched 插入不錯配第二步"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 C15 插入不錯配第二步",
+        "type": "e2e",
+        "id": "C15:e2e",
+        "assertion": "retro.matched 插入不錯配第二步"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "C16": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.split_opinions": 7
+    },
+    "expectation": "三席逐篇初評",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_C16_split_opinions",
+        "type": "fixture",
+        "id": "C16:fixture",
+        "assertion": "paper.split_opinions 三席逐篇初評"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_C16_split_opinions",
+        "type": "core",
+        "id": "C16:core",
+        "assertion": "paper.split_opinions 三席逐篇初評"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 C16 三席逐篇初評",
+        "type": "e2e",
+        "id": "C16:e2e",
+        "assertion": "paper.split_opinions 三席逐篇初評"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "D/same-request-id-dispatch-void-recover": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "input": "share.json",
+    "fault": {
+      "share.requests": 3
+    },
+    "expectation": "同請求號隔離及恢復",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_D_same_request_id_dispatch_void_recover_requests",
+        "type": "fixture",
+        "id": "D/same-request-id-dispatch-void-recover:fixture",
+        "assertion": "share.requests 同請求號隔離及恢復"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+        "name": "TestP14_D_same_request_id_dispatch_void_recover_requests",
+        "type": "core",
+        "id": "D/same-request-id-dispatch-void-recover:core",
+        "assertion": "share.requests 同請求號隔離及恢復"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S",
+      "e2e": null
+    },
+    "earliest": "P14-S",
+    "e2e": {
+      "not_applicable": "只規定內部請求鍵、鎖次序與中斷恢復，沒有自己的介面操作",
+      "covered_by": "D/one-slot-two-grants"
+    }
+  },
+  "D/refusal-and-sweep-interrupted-owner": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "input": "share.json",
+    "fault": {
+      "share.owner": [
+        "甲"
+      ]
+    },
+    "expectation": "中斷歸屬可重建",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_D_refusal_and_sweep_interrupted_owner_owner",
+        "type": "fixture",
+        "id": "D/refusal-and-sweep-interrupted-owner:fixture",
+        "assertion": "share.owner 中斷歸屬可重建"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+        "name": "TestP14_D_refusal_and_sweep_interrupted_owner_owner",
+        "type": "core",
+        "id": "D/refusal-and-sweep-interrupted-owner:core",
+        "assertion": "share.owner 中斷歸屬可重建"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S",
+      "e2e": null
+    },
+    "earliest": "P14-S",
+    "e2e": {
+      "not_applicable": "只規定內部請求鍵、鎖次序與中斷恢復，沒有自己的介面操作",
+      "covered_by": "D/ding-extra-event"
+    }
+  },
+  "D/only-similar": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "share.json",
+    "fault": {
+      "share.similar": [
+        true,
+        true
+      ]
+    },
+    "expectation": "相似可見全文不可見",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_D_only_similar_similar",
+        "type": "fixture",
+        "id": "D/only-similar:fixture",
+        "assertion": "share.similar 相似可見全文不可見"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+        "name": "TestP14_D_only_similar_similar",
+        "type": "core",
+        "id": "D/only-similar:core",
+        "assertion": "share.similar 相似可見全文不可見"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-share.spec.ts",
+        "name": "P14 D/only-similar 相似可見全文不可見",
+        "type": "e2e",
+        "id": "D/only-similar:e2e",
+        "assertion": "share.similar 相似可見全文不可見"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "D/ding-extra-event": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "share.json",
+    "fault": {
+      "share.private_equal": false
+    },
+    "expectation": "增添丁的事件不改研究視圖",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_D_ding_extra_event_private_equal",
+        "type": "fixture",
+        "id": "D/ding-extra-event:fixture",
+        "assertion": "share.private_equal 增添丁的事件不改研究視圖"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+        "name": "TestP14_D_ding_extra_event_private_equal",
+        "type": "core",
+        "id": "D/ding-extra-event:core",
+        "assertion": "share.private_equal 增添丁的事件不改研究視圖"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-share.spec.ts",
+        "name": "P14 D/ding-extra-event 增添丁的事件不改研究視圖",
+        "type": "e2e",
+        "id": "D/ding-extra-event:e2e",
+        "assertion": "share.private_equal 增添丁的事件不改研究視圖"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "C",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "D/share-revoked-after-approval": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "share.json",
+    "fault": {
+      "share.effects": [
+        "published",
+        "published",
+        "blocked",
+        "published"
+      ]
+    },
+    "expectation": "提交與撤回順序",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_D_share_revoked_after_approval_effects",
+        "type": "fixture",
+        "id": "D/share-revoked-after-approval:fixture",
+        "assertion": "share.effects 提交與撤回順序"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+        "name": "TestP14_D_share_revoked_after_approval_effects",
+        "type": "core",
+        "id": "D/share-revoked-after-approval:core",
+        "assertion": "share.effects 提交與撤回順序"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-share.spec.ts",
+        "name": "P14 D/share-revoked-after-approval 提交與撤回順序",
+        "type": "e2e",
+        "id": "D/share-revoked-after-approval:e2e",
+        "assertion": "share.effects 提交與撤回順序"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "D/rule-on-two-datasets-and-two-forks": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "share.json",
+    "fault": {
+      "share.targets": 5
+    },
+    "expectation": "四個不同處置對象",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_D_rule_on_two_datasets_and_two_forks_targets",
+        "type": "fixture",
+        "id": "D/rule-on-two-datasets-and-two-forks:fixture",
+        "assertion": "share.targets 四個不同處置對象"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+        "name": "TestP14_D_rule_on_two_datasets_and_two_forks_targets",
+        "type": "core",
+        "id": "D/rule-on-two-datasets-and-two-forks:core",
+        "assertion": "share.targets 四個不同處置對象"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-share.spec.ts",
+        "name": "P14 D/rule-on-two-datasets-and-two-forks 四個不同處置對象",
+        "type": "e2e",
+        "id": "D/rule-on-two-datasets-and-two-forks:e2e",
+        "assertion": "share.targets 四個不同處置對象"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "S",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "D/six-borrow-kinds": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "cases": [
+      {
+        "id": "D/six-borrow-kinds#1",
+        "input": "share.json",
+        "fault": {
+          "share.borrow.definition.copy": [
+            "definition:parent"
+          ]
+        },
+        "expectation": "definition 來源不變與本地種類",
+        "tests": [
+          {
+            "kind": "python",
+            "file": "examples/p14-atlas/test_cases.py",
+            "class": "Cases",
+            "name": "test_D_six_borrow_kinds_1_copy_definition",
+            "type": "fixture",
+            "id": "D/six-borrow-kinds#1:fixture",
+            "assertion": "share.borrow.definition.copy definition 來源不變與本地種類"
+          },
+          {
+            "kind": "go",
+            "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+            "name": "TestP14_D_six_borrow_kinds_1_copy_definition",
+            "type": "core",
+            "id": "D/six-borrow-kinds#1:core",
+            "assertion": "share.borrow.definition.copy definition 來源不變與本地種類"
+          },
+          {
+            "kind": "playwright",
+            "file": "desktop/e2e/p14-share.spec.ts",
+            "name": "P14 D/six-borrow-kinds",
+            "type": "e2e",
+            "annotation": "D/six-borrow-kinds#1",
+            "id": "D/six-borrow-kinds#1:e2e",
+            "assertion": "share.borrow.definition.copy definition 來源不變與本地種類"
+          }
+        ],
+        "responsibility": {
+          "fixture": "F",
+          "core": "S",
+          "e2e": "D"
+        },
+        "earliest": "P14-D"
+      },
+      {
+        "id": "D/six-borrow-kinds#2",
+        "input": "share.json",
+        "fault": {
+          "share.borrow.definition.edit": "invalid"
+        },
+        "expectation": "definition 允許操作與核對",
+        "tests": [
+          {
+            "kind": "python",
+            "file": "examples/p14-atlas/test_cases.py",
+            "class": "Cases",
+            "name": "test_D_six_borrow_kinds_2_edit_definition",
+            "type": "fixture",
+            "id": "D/six-borrow-kinds#2:fixture",
+            "assertion": "share.borrow.definition.edit definition 允許操作與核對"
+          },
+          {
+            "kind": "go",
+            "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+            "name": "TestP14_D_six_borrow_kinds_2_edit_definition",
+            "type": "core",
+            "id": "D/six-borrow-kinds#2:core",
+            "assertion": "share.borrow.definition.edit definition 允許操作與核對"
+          },
+          {
+            "kind": "playwright",
+            "file": "desktop/e2e/p14-share.spec.ts",
+            "name": "P14 D/six-borrow-kinds",
+            "type": "e2e",
+            "annotation": "D/six-borrow-kinds#2",
+            "id": "D/six-borrow-kinds#2:e2e",
+            "assertion": "share.borrow.definition.edit definition 允許操作與核對"
+          }
+        ],
+        "responsibility": {
+          "fixture": "F",
+          "core": "S",
+          "e2e": "D"
+        },
+        "earliest": "P14-D"
+      },
+      {
+        "id": "D/six-borrow-kinds#3",
+        "input": "share.json",
+        "fault": {
+          "share.borrow.definition.stop": [
+            "no_auto"
+          ]
+        },
+        "expectation": "definition 撤權停用與歷史",
+        "tests": [
+          {
+            "kind": "python",
+            "file": "examples/p14-atlas/test_cases.py",
+            "class": "Cases",
+            "name": "test_D_six_borrow_kinds_3_stop_definition",
+            "type": "fixture",
+            "id": "D/six-borrow-kinds#3:fixture",
+            "assertion": "share.borrow.definition.stop definition 撤權停用與歷史"
+          },
+          {
+            "kind": "go",
+            "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+            "name": "TestP14_D_six_borrow_kinds_3_stop_definition",
+            "type": "core",
+            "id": "D/six-borrow-kinds#3:core",
+            "assertion": "share.borrow.definition.stop definition 撤權停用與歷史"
+          },
+          {
+            "kind": "playwright",
+            "file": "desktop/e2e/p14-share.spec.ts",
+            "name": "P14 D/six-borrow-kinds",
+            "type": "e2e",
+            "annotation": "D/six-borrow-kinds#3",
+            "id": "D/six-borrow-kinds#3:e2e",
+            "assertion": "share.borrow.definition.stop definition 撤權停用與歷史"
+          }
+        ],
+        "responsibility": {
+          "fixture": "F",
+          "core": "S",
+          "e2e": "D"
+        },
+        "earliest": "P14-D"
+      },
+      {
+        "id": "D/six-borrow-kinds#4",
+        "input": "share.json",
+        "fault": {
+          "share.borrow.ruleset.copy": [
+            "ruleset"
+          ]
+        },
+        "expectation": "ruleset 來源不變與本地種類",
+        "tests": [
+          {
+            "kind": "python",
+            "file": "examples/p14-atlas/test_cases.py",
+            "class": "Cases",
+            "name": "test_D_six_borrow_kinds_4_copy_ruleset",
+            "type": "fixture",
+            "id": "D/six-borrow-kinds#4:fixture",
+            "assertion": "share.borrow.ruleset.copy ruleset 來源不變與本地種類"
+          },
+          {
+            "kind": "go",
+            "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+            "name": "TestP14_D_six_borrow_kinds_4_copy_ruleset",
+            "type": "core",
+            "id": "D/six-borrow-kinds#4:core",
+            "assertion": "share.borrow.ruleset.copy ruleset 來源不變與本地種類"
+          },
+          {
+            "kind": "playwright",
+            "file": "desktop/e2e/p14-share.spec.ts",
+            "name": "P14 D/six-borrow-kinds",
+            "type": "e2e",
+            "annotation": "D/six-borrow-kinds#4",
+            "id": "D/six-borrow-kinds#4:e2e",
+            "assertion": "share.borrow.ruleset.copy ruleset 來源不變與本地種類"
+          }
+        ],
+        "responsibility": {
+          "fixture": "F",
+          "core": "S",
+          "e2e": "D"
+        },
+        "earliest": "P14-D"
+      },
+      {
+        "id": "D/six-borrow-kinds#5",
+        "input": "share.json",
+        "fault": {
+          "share.borrow.ruleset.edit": "invalid"
+        },
+        "expectation": "ruleset 允許操作與核對",
+        "tests": [
+          {
+            "kind": "python",
+            "file": "examples/p14-atlas/test_cases.py",
+            "class": "Cases",
+            "name": "test_D_six_borrow_kinds_5_edit_ruleset",
+            "type": "fixture",
+            "id": "D/six-borrow-kinds#5:fixture",
+            "assertion": "share.borrow.ruleset.edit ruleset 允許操作與核對"
+          },
+          {
+            "kind": "go",
+            "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+            "name": "TestP14_D_six_borrow_kinds_5_edit_ruleset",
+            "type": "core",
+            "id": "D/six-borrow-kinds#5:core",
+            "assertion": "share.borrow.ruleset.edit ruleset 允許操作與核對"
+          },
+          {
+            "kind": "playwright",
+            "file": "desktop/e2e/p14-share.spec.ts",
+            "name": "P14 D/six-borrow-kinds",
+            "type": "e2e",
+            "annotation": "D/six-borrow-kinds#5",
+            "id": "D/six-borrow-kinds#5:e2e",
+            "assertion": "share.borrow.ruleset.edit ruleset 允許操作與核對"
+          }
+        ],
+        "responsibility": {
+          "fixture": "F",
+          "core": "S",
+          "e2e": "D"
+        },
+        "earliest": "P14-D"
+      },
+      {
+        "id": "D/six-borrow-kinds#6",
+        "input": "share.json",
+        "fault": {
+          "share.borrow.ruleset.stop": [
+            "no_run"
+          ]
+        },
+        "expectation": "ruleset 撤權停用與歷史",
+        "tests": [
+          {
+            "kind": "python",
+            "file": "examples/p14-atlas/test_cases.py",
+            "class": "Cases",
+            "name": "test_D_six_borrow_kinds_6_stop_ruleset",
+            "type": "fixture",
+            "id": "D/six-borrow-kinds#6:fixture",
+            "assertion": "share.borrow.ruleset.stop ruleset 撤權停用與歷史"
+          },
+          {
+            "kind": "go",
+            "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+            "name": "TestP14_D_six_borrow_kinds_6_stop_ruleset",
+            "type": "core",
+            "id": "D/six-borrow-kinds#6:core",
+            "assertion": "share.borrow.ruleset.stop ruleset 撤權停用與歷史"
+          },
+          {
+            "kind": "playwright",
+            "file": "desktop/e2e/p14-share.spec.ts",
+            "name": "P14 D/six-borrow-kinds",
+            "type": "e2e",
+            "annotation": "D/six-borrow-kinds#6",
+            "id": "D/six-borrow-kinds#6:e2e",
+            "assertion": "share.borrow.ruleset.stop ruleset 撤權停用與歷史"
+          }
+        ],
+        "responsibility": {
+          "fixture": "F",
+          "core": "S",
+          "e2e": "D"
+        },
+        "earliest": "P14-D"
+      },
+      {
+        "id": "D/six-borrow-kinds#7",
+        "input": "share.json",
+        "fault": {
+          "share.borrow.measure.copy": [
+            "scale"
+          ]
+        },
+        "expectation": "measure 來源不變與本地種類",
+        "tests": [
+          {
+            "kind": "python",
+            "file": "examples/p14-atlas/test_cases.py",
+            "class": "Cases",
+            "name": "test_D_six_borrow_kinds_7_copy_measure",
+            "type": "fixture",
+            "id": "D/six-borrow-kinds#7:fixture",
+            "assertion": "share.borrow.measure.copy measure 來源不變與本地種類"
+          },
+          {
+            "kind": "go",
+            "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+            "name": "TestP14_D_six_borrow_kinds_7_copy_measure",
+            "type": "core",
+            "id": "D/six-borrow-kinds#7:core",
+            "assertion": "share.borrow.measure.copy measure 來源不變與本地種類"
+          },
+          {
+            "kind": "playwright",
+            "file": "desktop/e2e/p14-share.spec.ts",
+            "name": "P14 D/six-borrow-kinds",
+            "type": "e2e",
+            "annotation": "D/six-borrow-kinds#7",
+            "id": "D/six-borrow-kinds#7:e2e",
+            "assertion": "share.borrow.measure.copy measure 來源不變與本地種類"
+          }
+        ],
+        "responsibility": {
+          "fixture": "F",
+          "core": "S",
+          "e2e": "D"
+        },
+        "earliest": "P14-D"
+      },
+      {
+        "id": "D/six-borrow-kinds#8",
+        "input": "share.json",
+        "fault": {
+          "share.borrow.measure.edit": "invalid"
+        },
+        "expectation": "measure 允許操作與核對",
+        "tests": [
+          {
+            "kind": "python",
+            "file": "examples/p14-atlas/test_cases.py",
+            "class": "Cases",
+            "name": "test_D_six_borrow_kinds_8_edit_measure",
+            "type": "fixture",
+            "id": "D/six-borrow-kinds#8:fixture",
+            "assertion": "share.borrow.measure.edit measure 允許操作與核對"
+          },
+          {
+            "kind": "go",
+            "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+            "name": "TestP14_D_six_borrow_kinds_8_edit_measure",
+            "type": "core",
+            "id": "D/six-borrow-kinds#8:core",
+            "assertion": "share.borrow.measure.edit measure 允許操作與核對"
+          },
+          {
+            "kind": "playwright",
+            "file": "desktop/e2e/p14-share.spec.ts",
+            "name": "P14 D/six-borrow-kinds",
+            "type": "e2e",
+            "annotation": "D/six-borrow-kinds#8",
+            "id": "D/six-borrow-kinds#8:e2e",
+            "assertion": "share.borrow.measure.edit measure 允許操作與核對"
+          }
+        ],
+        "responsibility": {
+          "fixture": "F",
+          "core": "S",
+          "e2e": "D"
+        },
+        "earliest": "P14-D"
+      },
+      {
+        "id": "D/six-borrow-kinds#9",
+        "input": "share.json",
+        "fault": {
+          "share.borrow.measure.stop": [
+            "no_measure"
+          ]
+        },
+        "expectation": "measure 撤權停用與歷史",
+        "tests": [
+          {
+            "kind": "python",
+            "file": "examples/p14-atlas/test_cases.py",
+            "class": "Cases",
+            "name": "test_D_six_borrow_kinds_9_stop_measure",
+            "type": "fixture",
+            "id": "D/six-borrow-kinds#9:fixture",
+            "assertion": "share.borrow.measure.stop measure 撤權停用與歷史"
+          },
+          {
+            "kind": "go",
+            "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+            "name": "TestP14_D_six_borrow_kinds_9_stop_measure",
+            "type": "core",
+            "id": "D/six-borrow-kinds#9:core",
+            "assertion": "share.borrow.measure.stop measure 撤權停用與歷史"
+          },
+          {
+            "kind": "playwright",
+            "file": "desktop/e2e/p14-share.spec.ts",
+            "name": "P14 D/six-borrow-kinds",
+            "type": "e2e",
+            "annotation": "D/six-borrow-kinds#9",
+            "id": "D/six-borrow-kinds#9:e2e",
+            "assertion": "share.borrow.measure.stop measure 撤權停用與歷史"
+          }
+        ],
+        "responsibility": {
+          "fixture": "F",
+          "core": "S",
+          "e2e": "D"
+        },
+        "earliest": "P14-D"
+      },
+      {
+        "id": "D/six-borrow-kinds#10",
+        "input": "share.json",
+        "fault": {
+          "share.borrow.judgment_event.copy": [
+            "borrowed_case"
+          ]
+        },
+        "expectation": "judgment_event 來源不變與本地種類",
+        "tests": [
+          {
+            "kind": "python",
+            "file": "examples/p14-atlas/test_cases.py",
+            "class": "Cases",
+            "name": "test_D_six_borrow_kinds_10_copy_judgment_event",
+            "type": "fixture",
+            "id": "D/six-borrow-kinds#10:fixture",
+            "assertion": "share.borrow.judgment_event.copy judgment_event 來源不變與本地種類"
+          },
+          {
+            "kind": "go",
+            "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+            "name": "TestP14_D_six_borrow_kinds_10_copy_judgment_event",
+            "type": "core",
+            "id": "D/six-borrow-kinds#10:core",
+            "assertion": "share.borrow.judgment_event.copy judgment_event 來源不變與本地種類"
+          },
+          {
+            "kind": "playwright",
+            "file": "desktop/e2e/p14-share.spec.ts",
+            "name": "P14 D/six-borrow-kinds",
+            "type": "e2e",
+            "annotation": "D/six-borrow-kinds#10",
+            "id": "D/six-borrow-kinds#10:e2e",
+            "assertion": "share.borrow.judgment_event.copy judgment_event 來源不變與本地種類"
+          }
+        ],
+        "responsibility": {
+          "fixture": "F",
+          "core": "S",
+          "e2e": "D"
+        },
+        "earliest": "P14-D"
+      },
+      {
+        "id": "D/six-borrow-kinds#11",
+        "input": "share.json",
+        "fault": {
+          "share.borrow.judgment_event.edit": "invalid"
+        },
+        "expectation": "judgment_event 允許操作與核對",
+        "tests": [
+          {
+            "kind": "python",
+            "file": "examples/p14-atlas/test_cases.py",
+            "class": "Cases",
+            "name": "test_D_six_borrow_kinds_11_edit_judgment_event",
+            "type": "fixture",
+            "id": "D/six-borrow-kinds#11:fixture",
+            "assertion": "share.borrow.judgment_event.edit judgment_event 允許操作與核對"
+          },
+          {
+            "kind": "go",
+            "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+            "name": "TestP14_D_six_borrow_kinds_11_edit_judgment_event",
+            "type": "core",
+            "id": "D/six-borrow-kinds#11:core",
+            "assertion": "share.borrow.judgment_event.edit judgment_event 允許操作與核對"
+          },
+          {
+            "kind": "playwright",
+            "file": "desktop/e2e/p14-share.spec.ts",
+            "name": "P14 D/six-borrow-kinds",
+            "type": "e2e",
+            "annotation": "D/six-borrow-kinds#11",
+            "id": "D/six-borrow-kinds#11:e2e",
+            "assertion": "share.borrow.judgment_event.edit judgment_event 允許操作與核對"
+          }
+        ],
+        "responsibility": {
+          "fixture": "F",
+          "core": "S",
+          "e2e": "D"
+        },
+        "earliest": "P14-D"
+      },
+      {
+        "id": "D/six-borrow-kinds#12",
+        "input": "share.json",
+        "fault": {
+          "share.borrow.judgment_event.stop": [
+            "disabled"
+          ]
+        },
+        "expectation": "judgment_event 撤權停用與歷史",
+        "tests": [
+          {
+            "kind": "python",
+            "file": "examples/p14-atlas/test_cases.py",
+            "class": "Cases",
+            "name": "test_D_six_borrow_kinds_12_stop_judgment_event",
+            "type": "fixture",
+            "id": "D/six-borrow-kinds#12:fixture",
+            "assertion": "share.borrow.judgment_event.stop judgment_event 撤權停用與歷史"
+          },
+          {
+            "kind": "go",
+            "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+            "name": "TestP14_D_six_borrow_kinds_12_stop_judgment_event",
+            "type": "core",
+            "id": "D/six-borrow-kinds#12:core",
+            "assertion": "share.borrow.judgment_event.stop judgment_event 撤權停用與歷史"
+          },
+          {
+            "kind": "playwright",
+            "file": "desktop/e2e/p14-share.spec.ts",
+            "name": "P14 D/six-borrow-kinds",
+            "type": "e2e",
+            "annotation": "D/six-borrow-kinds#12",
+            "id": "D/six-borrow-kinds#12:e2e",
+            "assertion": "share.borrow.judgment_event.stop judgment_event 撤權停用與歷史"
+          }
+        ],
+        "responsibility": {
+          "fixture": "F",
+          "core": "S",
+          "e2e": "D"
+        },
+        "earliest": "P14-D"
+      },
+      {
+        "id": "D/six-borrow-kinds#13",
+        "input": "share.json",
+        "fault": {
+          "share.borrow.script.copy": [
+            "script_copy"
+          ]
+        },
+        "expectation": "script 來源不變與本地種類",
+        "tests": [
+          {
+            "kind": "python",
+            "file": "examples/p14-atlas/test_cases.py",
+            "class": "Cases",
+            "name": "test_D_six_borrow_kinds_13_copy_script",
+            "type": "fixture",
+            "id": "D/six-borrow-kinds#13:fixture",
+            "assertion": "share.borrow.script.copy script 來源不變與本地種類"
+          },
+          {
+            "kind": "go",
+            "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+            "name": "TestP14_D_six_borrow_kinds_13_copy_script",
+            "type": "core",
+            "id": "D/six-borrow-kinds#13:core",
+            "assertion": "share.borrow.script.copy script 來源不變與本地種類"
+          },
+          {
+            "kind": "playwright",
+            "file": "desktop/e2e/p14-share.spec.ts",
+            "name": "P14 D/six-borrow-kinds",
+            "type": "e2e",
+            "annotation": "D/six-borrow-kinds#13",
+            "id": "D/six-borrow-kinds#13:e2e",
+            "assertion": "share.borrow.script.copy script 來源不變與本地種類"
+          }
+        ],
+        "responsibility": {
+          "fixture": "F",
+          "core": "S",
+          "e2e": "D"
+        },
+        "earliest": "P14-D"
+      },
+      {
+        "id": "D/six-borrow-kinds#14",
+        "input": "share.json",
+        "fault": {
+          "share.borrow.script.edit": "invalid"
+        },
+        "expectation": "script 允許操作與核對",
+        "tests": [
+          {
+            "kind": "python",
+            "file": "examples/p14-atlas/test_cases.py",
+            "class": "Cases",
+            "name": "test_D_six_borrow_kinds_14_edit_script",
+            "type": "fixture",
+            "id": "D/six-borrow-kinds#14:fixture",
+            "assertion": "share.borrow.script.edit script 允許操作與核對"
+          },
+          {
+            "kind": "go",
+            "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+            "name": "TestP14_D_six_borrow_kinds_14_edit_script",
+            "type": "core",
+            "id": "D/six-borrow-kinds#14:core",
+            "assertion": "share.borrow.script.edit script 允許操作與核對"
+          },
+          {
+            "kind": "playwright",
+            "file": "desktop/e2e/p14-share.spec.ts",
+            "name": "P14 D/six-borrow-kinds",
+            "type": "e2e",
+            "annotation": "D/six-borrow-kinds#14",
+            "id": "D/six-borrow-kinds#14:e2e",
+            "assertion": "share.borrow.script.edit script 允許操作與核對"
+          }
+        ],
+        "responsibility": {
+          "fixture": "F",
+          "core": "S",
+          "e2e": "D"
+        },
+        "earliest": "P14-D"
+      },
+      {
+        "id": "D/six-borrow-kinds#15",
+        "input": "share.json",
+        "fault": {
+          "share.borrow.script.stop": [
+            "no_proposal"
+          ]
+        },
+        "expectation": "script 撤權停用與歷史",
+        "tests": [
+          {
+            "kind": "python",
+            "file": "examples/p14-atlas/test_cases.py",
+            "class": "Cases",
+            "name": "test_D_six_borrow_kinds_15_stop_script",
+            "type": "fixture",
+            "id": "D/six-borrow-kinds#15:fixture",
+            "assertion": "share.borrow.script.stop script 撤權停用與歷史"
+          },
+          {
+            "kind": "go",
+            "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+            "name": "TestP14_D_six_borrow_kinds_15_stop_script",
+            "type": "core",
+            "id": "D/six-borrow-kinds#15:core",
+            "assertion": "share.borrow.script.stop script 撤權停用與歷史"
+          },
+          {
+            "kind": "playwright",
+            "file": "desktop/e2e/p14-share.spec.ts",
+            "name": "P14 D/six-borrow-kinds",
+            "type": "e2e",
+            "annotation": "D/six-borrow-kinds#15",
+            "id": "D/six-borrow-kinds#15:e2e",
+            "assertion": "share.borrow.script.stop script 撤權停用與歷史"
+          }
+        ],
+        "responsibility": {
+          "fixture": "F",
+          "core": "S",
+          "e2e": "D"
+        },
+        "earliest": "P14-D"
+      },
+      {
+        "id": "D/six-borrow-kinds#16",
+        "input": "share.json",
+        "fault": {
+          "share.borrow.claim.copy": [
+            "borrowed_claim"
+          ]
+        },
+        "expectation": "claim 來源不變與本地種類",
+        "tests": [
+          {
+            "kind": "python",
+            "file": "examples/p14-atlas/test_cases.py",
+            "class": "Cases",
+            "name": "test_D_six_borrow_kinds_16_copy_claim",
+            "type": "fixture",
+            "id": "D/six-borrow-kinds#16:fixture",
+            "assertion": "share.borrow.claim.copy claim 來源不變與本地種類"
+          },
+          {
+            "kind": "go",
+            "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+            "name": "TestP14_D_six_borrow_kinds_16_copy_claim",
+            "type": "core",
+            "id": "D/six-borrow-kinds#16:core",
+            "assertion": "share.borrow.claim.copy claim 來源不變與本地種類"
+          },
+          {
+            "kind": "playwright",
+            "file": "desktop/e2e/p14-share.spec.ts",
+            "name": "P14 D/six-borrow-kinds",
+            "type": "e2e",
+            "annotation": "D/six-borrow-kinds#16",
+            "id": "D/six-borrow-kinds#16:e2e",
+            "assertion": "share.borrow.claim.copy claim 來源不變與本地種類"
+          }
+        ],
+        "responsibility": {
+          "fixture": "F",
+          "core": "S",
+          "e2e": "D"
+        },
+        "earliest": "P14-D"
+      },
+      {
+        "id": "D/six-borrow-kinds#17",
+        "input": "share.json",
+        "fault": {
+          "share.borrow.claim.edit": "invalid"
+        },
+        "expectation": "claim 允許操作與核對",
+        "tests": [
+          {
+            "kind": "python",
+            "file": "examples/p14-atlas/test_cases.py",
+            "class": "Cases",
+            "name": "test_D_six_borrow_kinds_17_edit_claim",
+            "type": "fixture",
+            "id": "D/six-borrow-kinds#17:fixture",
+            "assertion": "share.borrow.claim.edit claim 允許操作與核對"
+          },
+          {
+            "kind": "go",
+            "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+            "name": "TestP14_D_six_borrow_kinds_17_edit_claim",
+            "type": "core",
+            "id": "D/six-borrow-kinds#17:core",
+            "assertion": "share.borrow.claim.edit claim 允許操作與核對"
+          },
+          {
+            "kind": "playwright",
+            "file": "desktop/e2e/p14-share.spec.ts",
+            "name": "P14 D/six-borrow-kinds",
+            "type": "e2e",
+            "annotation": "D/six-borrow-kinds#17",
+            "id": "D/six-borrow-kinds#17:e2e",
+            "assertion": "share.borrow.claim.edit claim 允許操作與核對"
+          }
+        ],
+        "responsibility": {
+          "fixture": "F",
+          "core": "S",
+          "e2e": "D"
+        },
+        "earliest": "P14-D"
+      },
+      {
+        "id": "D/six-borrow-kinds#18",
+        "input": "share.json",
+        "fault": {
+          "share.borrow.claim.stop": [
+            "restricted"
+          ]
+        },
+        "expectation": "claim 撤權停用與歷史",
+        "tests": [
+          {
+            "kind": "python",
+            "file": "examples/p14-atlas/test_cases.py",
+            "class": "Cases",
+            "name": "test_D_six_borrow_kinds_18_stop_claim",
+            "type": "fixture",
+            "id": "D/six-borrow-kinds#18:fixture",
+            "assertion": "share.borrow.claim.stop claim 撤權停用與歷史"
+          },
+          {
+            "kind": "go",
+            "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/share",
+            "name": "TestP14_D_six_borrow_kinds_18_stop_claim",
+            "type": "core",
+            "id": "D/six-borrow-kinds#18:core",
+            "assertion": "share.borrow.claim.stop claim 撤權停用與歷史"
+          },
+          {
+            "kind": "playwright",
+            "file": "desktop/e2e/p14-share.spec.ts",
+            "name": "P14 D/six-borrow-kinds",
+            "type": "e2e",
+            "annotation": "D/six-borrow-kinds#18",
+            "id": "D/six-borrow-kinds#18:e2e",
+            "assertion": "share.borrow.claim.stop claim 撤權停用與歷史"
+          }
+        ],
+        "responsibility": {
+          "fixture": "F",
+          "core": "S",
+          "e2e": "D"
+        },
+        "earliest": "P14-D"
+      }
+    ],
+    "tests": [],
+    "input": "share.json",
+    "fault": "copy/edit/stop",
+    "expectation": "逐類副本與限制",
+    "responsibility": {
+      "fixture": "F",
+      "core": "S",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "D/supported-plus-insufficient": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "atlas.json",
+    "fault": {
+      "atlas.partial": [
+        1
+      ]
+    },
+    "expectation": "部分完成不進覆蓋分子",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_D_supported_plus_insufficient_partial",
+        "type": "fixture",
+        "id": "D/supported-plus-insufficient:fixture",
+        "assertion": "atlas.partial 部分完成不進覆蓋分子"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/atlas",
+        "name": "TestP14_D_supported_plus_insufficient_partial",
+        "type": "core",
+        "id": "D/supported-plus-insufficient:core",
+        "assertion": "atlas.partial 部分完成不進覆蓋分子"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-atlas.spec.ts",
+        "name": "P14 D/supported-plus-insufficient 部分完成不進覆蓋分子",
+        "type": "e2e",
+        "id": "D/supported-plus-insufficient:e2e",
+        "assertion": "atlas.partial 部分完成不進覆蓋分子"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "A",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "D/late-arrived-at": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.at_one": []
+    },
+    "expectation": "到達晚於截點不可閱",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_D_late_arrived_at_at_one",
+        "type": "fixture",
+        "id": "D/late-arrived-at:fixture",
+        "assertion": "retro.at_one 到達晚於截點不可閱"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_D_late_arrived_at_at_one",
+        "type": "core",
+        "id": "D/late-arrived-at:core",
+        "assertion": "retro.at_one 到達晚於截點不可閱"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 D/late-arrived-at 到達晚於截點不可閱",
+        "type": "e2e",
+        "id": "D/late-arrived-at:e2e",
+        "assertion": "retro.at_one 到達晚於截點不可閱"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "D/one-slot-two-grants": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.registrations": 2
+    },
+    "expectation": "兩授權只登記一次",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_D_one_slot_two_grants_registrations",
+        "type": "fixture",
+        "id": "D/one-slot-two-grants:fixture",
+        "assertion": "explore.registrations 兩授權只登記一次"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_D_one_slot_two_grants_registrations",
+        "type": "core",
+        "id": "D/one-slot-two-grants:core",
+        "assertion": "explore.registrations 兩授權只登記一次"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 D/one-slot-two-grants 兩授權只登記一次",
+        "type": "e2e",
+        "id": "D/one-slot-two-grants:e2e",
+        "assertion": "explore.registrations 兩授權只登記一次"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "D/restore-record-without-selection": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.setup": "invalid"
+    },
+    "expectation": "無選區待準備",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_D_restore_record_without_selection_setup",
+        "type": "fixture",
+        "id": "D/restore-record-without-selection:fixture",
+        "assertion": "explore.setup 無選區待準備"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_D_restore_record_without_selection_setup",
+        "type": "core",
+        "id": "D/restore-record-without-selection:core",
+        "assertion": "explore.setup 無選區待準備"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 D/restore-record-without-selection 無選區待準備",
+        "type": "e2e",
+        "id": "D/restore-record-without-selection:e2e",
+        "assertion": "explore.setup 無選區待準備"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "D/original-decision-not-deletion": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.human": "deleted"
+    },
+    "expectation": "原決定為人為改動",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_D_original_decision_not_deletion_human",
+        "type": "fixture",
+        "id": "D/original-decision-not-deletion:fixture",
+        "assertion": "retro.human 原決定為人為改動"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_D_original_decision_not_deletion_human",
+        "type": "core",
+        "id": "D/original-decision-not-deletion:core",
+        "assertion": "retro.human 原決定為人為改動"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 D/original-decision-not-deletion 原決定為人為改動",
+        "type": "e2e",
+        "id": "D/original-decision-not-deletion:e2e",
+        "assertion": "retro.human 原決定為人為改動"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "D/missed-judgment-in-scope": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "explore.json",
+    "fault": {
+      "explore.scope": "invalid"
+    },
+    "expectation": "漏一判斷無法核實",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_D_missed_judgment_in_scope_scope",
+        "type": "fixture",
+        "id": "D/missed-judgment-in-scope:fixture",
+        "assertion": "explore.scope 漏一判斷無法核實"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explore",
+        "name": "TestP14_D_missed_judgment_in_scope_scope",
+        "type": "core",
+        "id": "D/missed-judgment-in-scope:core",
+        "assertion": "explore.scope 漏一判斷無法核實"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-explore.spec.ts",
+        "name": "P14 D/missed-judgment-in-scope 漏一判斷無法核實",
+        "type": "e2e",
+        "id": "D/missed-judgment-in-scope:e2e",
+        "assertion": "explore.scope 漏一判斷無法核實"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "X",
+      "e2e": "D"
+    },
+    "earliest": "P14-D"
+  },
+  "D/no-opening-judgment": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.opening": true
+    },
+    "expectation": "無起點判斷拒執行",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_D_no_opening_judgment_opening",
+        "type": "fixture",
+        "id": "D/no-opening-judgment:fixture",
+        "assertion": "retro.opening 無起點判斷拒執行"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_D_no_opening_judgment_opening",
+        "type": "core",
+        "id": "D/no-opening-judgment:core",
+        "assertion": "retro.opening 無起點判斷拒執行"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 D/no-opening-judgment 無起點判斷拒執行",
+        "type": "e2e",
+        "id": "D/no-opening-judgment:e2e",
+        "assertion": "retro.opening 無起點判斷拒執行"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "D/other-arm-summary-received": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "retro.json",
+    "fault": {
+      "retro.foreign": true
+    },
+    "expectation": "其他支摘要拒收",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_D_other_arm_summary_received_foreign",
+        "type": "fixture",
+        "id": "D/other-arm-summary-received:fixture",
+        "assertion": "retro.foreign 其他支摘要拒收"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_D_other_arm_summary_received_foreign",
+        "type": "core",
+        "id": "D/other-arm-summary-received:core",
+        "assertion": "retro.foreign 其他支摘要拒收"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 D/other-arm-summary-received 其他支摘要拒收",
+        "type": "e2e",
+        "id": "D/other-arm-summary-received:e2e",
+        "assertion": "retro.foreign 其他支摘要拒收"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "D/two-destinations-in-sequence": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.destinations": [
+        "extension"
+      ]
+    },
+    "expectation": "兩次決定依序保存",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_D_two_destinations_in_sequence_destinations",
+        "type": "fixture",
+        "id": "D/two-destinations-in-sequence:fixture",
+        "assertion": "paper.destinations 兩次決定依序保存"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_D_two_destinations_in_sequence_destinations",
+        "type": "core",
+        "id": "D/two-destinations-in-sequence:core",
+        "assertion": "paper.destinations 兩次決定依序保存"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 D/two-destinations-in-sequence 兩次決定依序保存",
+        "type": "e2e",
+        "id": "D/two-destinations-in-sequence:e2e",
+        "assertion": "paper.destinations 兩次決定依序保存"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "D/pair-after-deadline-change": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "input": "paper.json",
+    "fault": {
+      "paper.reuse": true
+    },
+    "expectation": "改工期後評語不沿用",
+    "tests": [
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_D_pair_after_deadline_change_reuse",
+        "type": "fixture",
+        "id": "D/pair-after-deadline-change:fixture",
+        "assertion": "paper.reuse 改工期後評語不沿用"
+      },
+      {
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/retro",
+        "name": "TestP14_D_pair_after_deadline_change_reuse",
+        "type": "core",
+        "id": "D/pair-after-deadline-change:core",
+        "assertion": "paper.reuse 改工期後評語不沿用"
+      },
+      {
+        "kind": "playwright",
+        "file": "desktop/e2e/p14-retro.spec.ts",
+        "name": "P14 D/pair-after-deadline-change 改工期後評語不沿用",
+        "type": "e2e",
+        "id": "D/pair-after-deadline-change:e2e",
+        "assertion": "paper.reuse 改工期後評語不沿用"
+      }
+    ],
+    "responsibility": {
+      "fixture": "F",
+      "core": "R",
+      "e2e": "G"
+    },
+    "earliest": "P14-G"
+  },
+  "R15.08/real_helper": {
+    "scope": "deferred",
+    "reason": "需要真實助手、真實評審或真實補採，本輪沒有這些前提；合成樣例的通過不能填寫本項",
+    "required_kinds": [],
+    "tests": []
+  },
+  "R17.03/real_reviewers": {
+    "scope": "deferred",
+    "reason": "需要真實助手、真實評審或真實補採，本輪沒有這些前提；合成樣例的通過不能填寫本項",
+    "required_kinds": [],
+    "tests": []
+  },
+  "R15.11/real_collection": {
+    "scope": "deferred",
+    "reason": "需要真實助手、真實評審或真實補採，本輪沒有這些前提；合成樣例的通過不能填寫本項",
+    "required_kinds": [],
+    "tests": []
+  }
+}

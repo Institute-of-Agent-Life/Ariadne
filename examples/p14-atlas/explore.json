@@ -1,0 +1,166 @@
+{
+  "dimensions": [
+    "a",
+    "b",
+    "c",
+    "d",
+    "e",
+    "f"
+  ],
+  "budget": 6,
+  "quotas": [
+    3,
+    2,
+    1
+  ],
+  "first": [
+    "ab",
+    "ac",
+    "ad"
+  ],
+  "why": [
+    [
+      "literature",
+      "offset"
+    ],
+    [
+      "offset"
+    ],
+    [
+      "weak"
+    ]
+  ],
+  "planned": [
+    "ae",
+    "af"
+  ],
+  "discovery": {
+    "after": "ad",
+    "priority": "af",
+    "evidence": "edge"
+  },
+  "seed": 14,
+  "candidates": {
+    "A": [
+      0,
+      0,
+      0
+    ],
+    "B": [
+      1,
+      0,
+      0
+    ],
+    "C": [
+      1,
+      1,
+      1
+    ],
+    "D": [
+      2,
+      3,
+      4
+    ]
+  },
+  "override": "B",
+  "locked": [
+    "aa"
+  ],
+  "dropped": [
+    "bb"
+  ],
+  "excess": [
+    4,
+    2,
+    1
+  ],
+  "required": 7,
+  "caps": [
+    10,
+    6,
+    6
+  ],
+  "retry": [
+    [
+      "first",
+      "begin"
+    ],
+    [
+      "first",
+      "failed"
+    ],
+    [
+      "first",
+      "begin"
+    ]
+  ],
+  "actions": [
+    [
+      "first",
+      "grant1"
+    ],
+    [
+      "first",
+      "grant2"
+    ],
+    [
+      "stop"
+    ],
+    [
+      "second",
+      "grant2"
+    ]
+  ],
+  "people": {
+    "researcher": "researcher",
+    "Claude": "seat",
+    "Codex": "seat",
+    "agy": "seat"
+  },
+  "attention": [
+    [
+      "researcher",
+      "judgment",
+      "month"
+    ],
+    [
+      "Claude",
+      "run",
+      "month"
+    ],
+    [
+      "Codex",
+      "discussion",
+      "month"
+    ],
+    [
+      "agy",
+      "filter",
+      "month"
+    ]
+  ],
+  "challenge": {
+    "window": "days",
+    "falsifier": "equal duplicates",
+    "test": "compare rates",
+    "comments": [
+      "2026-01-01T00:00:00Z",
+      "2026-01-02T00:00:00Z"
+    ],
+    "release": "2026-01-01T00:00:00Z",
+    "edit": 7
+  },
+  "permissions": [
+    true,
+    false
+  ],
+  "setup": [
+    "restore_record",
+    false
+  ],
+  "report": [
+    "no effect",
+    "new batch"
+  ],
+  "synthetic": true
+}

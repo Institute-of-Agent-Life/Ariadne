@@ -1,0 +1,564 @@
+{
+  "studies": [
+    "甲",
+    "乙",
+    "丙",
+    "丁",
+    "戊",
+    "己"
+  ],
+  "objects": {
+    "甲R1": {
+      "study": "甲",
+      "kind": "ruleset",
+      "id": "R",
+      "version": 1,
+      "content": {
+        "steps": [
+          "keep",
+          "merge"
+        ]
+      }
+    },
+    "甲R2": {
+      "study": "甲",
+      "kind": "ruleset",
+      "id": "R",
+      "version": 2,
+      "content": {
+        "steps": [
+          "keep",
+          "split"
+        ]
+      }
+    },
+    "丙D1": {
+      "study": "丙",
+      "kind": "definition",
+      "id": "D",
+      "version": 1,
+      "content": {
+        "name": "未公開"
+      }
+    },
+    "甲A1": {
+      "study": "甲",
+      "kind": "claim",
+      "id": "A",
+      "version": 1,
+      "content": {
+        "title": "更新",
+        "nested": {
+          "study": "丙",
+          "kind": "definition",
+          "id": "D",
+          "version": 1,
+          "sha256": "abc32d5655863e051c7be80212a6fce18ecfc72651a2102d2cfa47b4d48df3b2"
+        }
+      }
+    },
+    "乙B1": {
+      "study": "乙",
+      "kind": "claim",
+      "id": "B",
+      "version": 1,
+      "content": {
+        "title": "核對"
+      }
+    }
+  },
+  "grants": [
+    {
+      "items": [
+        {
+          "select": {
+            "ref": {
+              "study": "甲",
+              "kind": "ruleset",
+              "id": "R",
+              "version": 1,
+              "sha256": "3dda55c08caad2d2748140b75bf7a513cd21cb3fdffff63921469ec803b5a1c3"
+            }
+          },
+          "uses": [
+            "borrow",
+            "run"
+          ],
+          "level": "full"
+        }
+      ],
+      "to": "乙",
+      "purposes": "合成複核",
+      "after_revoke": "stop",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "from": "甲"
+    },
+    {
+      "items": [
+        {
+          "select": {
+            "ref": {
+              "study": "甲",
+              "kind": "ruleset",
+              "id": "R",
+              "version": 2,
+              "sha256": "46b22d9723c8b113d9bb23117c0b3961e1f5b104e2e5a0e69c18759c9f915ccc"
+            }
+          },
+          "uses": [
+            "borrow",
+            "run"
+          ],
+          "level": "full"
+        }
+      ],
+      "to": "乙",
+      "purposes": "合成複核",
+      "after_revoke": "stop",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "from": "甲"
+    },
+    {
+      "items": [
+        {
+          "select": {
+            "ref": {
+              "study": "甲",
+              "kind": "ruleset",
+              "id": "R",
+              "version": 1,
+              "sha256": "3dda55c08caad2d2748140b75bf7a513cd21cb3fdffff63921469ec803b5a1c3"
+            }
+          },
+          "uses": [
+            "borrow",
+            "run"
+          ],
+          "level": "full"
+        }
+      ],
+      "to": "戊",
+      "purposes": "合成複核",
+      "after_revoke": "stop",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "from": "甲"
+    },
+    {
+      "items": [
+        {
+          "select": {
+            "ref": {
+              "study": "甲",
+              "kind": "ruleset",
+              "id": "R",
+              "version": 2,
+              "sha256": "46b22d9723c8b113d9bb23117c0b3961e1f5b104e2e5a0e69c18759c9f915ccc"
+            }
+          },
+          "uses": [
+            "borrow",
+            "run"
+          ],
+          "level": "full"
+        }
+      ],
+      "to": "戊",
+      "purposes": "合成複核",
+      "after_revoke": "stop",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "from": "甲"
+    },
+    {
+      "items": [
+        {
+          "select": {
+            "ref": {
+              "study": "甲",
+              "kind": "ruleset",
+              "id": "R",
+              "version": 1,
+              "sha256": "3dda55c08caad2d2748140b75bf7a513cd21cb3fdffff63921469ec803b5a1c3"
+            }
+          },
+          "uses": [
+            "borrow",
+            "run"
+          ],
+          "level": "full"
+        }
+      ],
+      "to": "己",
+      "purposes": "合成複核",
+      "after_revoke": "stop",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "from": "甲"
+    },
+    {
+      "items": [
+        {
+          "select": {
+            "ref": {
+              "study": "甲",
+              "kind": "ruleset",
+              "id": "R",
+              "version": 2,
+              "sha256": "46b22d9723c8b113d9bb23117c0b3961e1f5b104e2e5a0e69c18759c9f915ccc"
+            }
+          },
+          "uses": [
+            "borrow",
+            "run"
+          ],
+          "level": "full"
+        }
+      ],
+      "to": "己",
+      "purposes": "合成複核",
+      "after_revoke": "stop",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "from": "甲"
+    },
+    {
+      "items": [
+        {
+          "select": {
+            "ref": {
+              "study": "甲",
+              "kind": "ruleset",
+              "id": "R",
+              "version": 1,
+              "sha256": "3dda55c08caad2d2748140b75bf7a513cd21cb3fdffff63921469ec803b5a1c3"
+            }
+          },
+          "uses": [
+            "borrow"
+          ],
+          "level": "full"
+        }
+      ],
+      "to": "丙",
+      "purposes": "合成複核",
+      "after_revoke": "stop",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "from": "甲"
+    },
+    {
+      "items": [
+        {
+          "select": {
+            "ref": {
+              "study": "甲",
+              "kind": "claim",
+              "id": "A",
+              "version": 1,
+              "sha256": "90143d2587faa3483e6549309a8ff9cf900546042814b5dfe85bff2dc4f55e2c"
+            }
+          },
+          "uses": [
+            "see",
+            "search",
+            "borrow",
+            "compare",
+            "similar"
+          ],
+          "level": "full"
+        }
+      ],
+      "to": "乙",
+      "purposes": "合成複核",
+      "after_revoke": "stop",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "from": "甲"
+    },
+    {
+      "items": [
+        {
+          "select": {
+            "ref": {
+              "study": "乙",
+              "kind": "claim",
+              "id": "B",
+              "version": 1,
+              "sha256": "5e84d358e027494835164fd4a3fdcc8150dde645920c36db640b6117eba0aa53"
+            }
+          },
+          "uses": [
+            "see",
+            "search",
+            "borrow",
+            "compare",
+            "similar"
+          ],
+          "level": "full"
+        }
+      ],
+      "to": "甲",
+      "purposes": "合成複核",
+      "after_revoke": "stop",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "from": "乙"
+    },
+    {
+      "items": [
+        {
+          "select": {
+            "ref": {
+              "study": "丙",
+              "kind": "definition",
+              "id": "D",
+              "version": 1,
+              "sha256": "abc32d5655863e051c7be80212a6fce18ecfc72651a2102d2cfa47b4d48df3b2"
+            }
+          },
+          "uses": [
+            "compare"
+          ],
+          "level": "summary"
+        }
+      ],
+      "to": "甲",
+      "purposes": "合成複核",
+      "after_revoke": "stop",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "from": "丙"
+    },
+    {
+      "items": [
+        {
+          "select": {
+            "ref": {
+              "study": "乙",
+              "kind": "claim",
+              "id": "B",
+              "version": 1,
+              "sha256": "5e84d358e027494835164fd4a3fdcc8150dde645920c36db640b6117eba0aa53"
+            }
+          },
+          "uses": [
+            "similar"
+          ],
+          "level": "excerpt"
+        }
+      ],
+      "to": "戊",
+      "purposes": "合成複核",
+      "after_revoke": "stop",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "from": "乙"
+    },
+    {
+      "items": [
+        {
+          "select": {
+            "ref": {
+              "study": "甲",
+              "kind": "claim",
+              "id": "A",
+              "version": 1,
+              "sha256": "90143d2587faa3483e6549309a8ff9cf900546042814b5dfe85bff2dc4f55e2c"
+            }
+          },
+          "uses": [
+            "see"
+          ],
+          "level": "summary"
+        }
+      ],
+      "to": "乙",
+      "purposes": "合成複核",
+      "after_revoke": "keep",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "from": "甲"
+    }
+  ],
+  "adoptions": {
+    "乙": {
+      "approved": true,
+      "authorized": true,
+      "samples": [
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ]
+    },
+    "戊": {
+      "approved": true,
+      "authorized": true,
+      "samples": [
+        [
+          1,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    "己": {
+      "approved": true,
+      "authorized": false
+    },
+    "丙": {
+      "approved": false,
+      "authorized": false
+    }
+  },
+  "at": "2026-01-02T08:00:00Z",
+  "requests": [
+    [
+      "甲",
+      "req"
+    ],
+    [
+      "乙",
+      "req"
+    ]
+  ],
+  "phases": [
+    [
+      "prepare",
+      "revoke",
+      "commit"
+    ],
+    [
+      "prepare",
+      "commit",
+      "revoke",
+      "recover"
+    ],
+    [
+      "prepare",
+      "commit",
+      "revoke",
+      "dispatch"
+    ],
+    [
+      "prepare",
+      "commit",
+      "io_error",
+      "recover"
+    ]
+  ],
+  "forks": [
+    [
+      "merge"
+    ],
+    [
+      "split"
+    ]
+  ],
+  "datasets": [
+    "may",
+    "june"
+  ],
+  "samples": {
+    "definition": {
+      "name": "補救",
+      "include": "重試",
+      "exclude": "卸載"
+    },
+    "ruleset": {
+      "conditions": "重試",
+      "labels": [
+        "補救"
+      ],
+      "scope": [
+        "app"
+      ]
+    },
+    "measure": {
+      "items": [
+        "費力"
+      ],
+      "score": [
+        1
+      ],
+      "language": "zh",
+      "units": "point"
+    },
+    "judgment_event": {
+      "fragment": "必須重試",
+      "reason": "原路徑失效"
+    },
+    "script": {
+      "path": "estimate.py",
+      "input": "sample.json"
+    },
+    "claim": {
+      "text": "減少起草時間",
+      "conditions": "初稿",
+      "limits": "未計核查"
+    }
+  },
+  "revisions": {
+    "definition": {
+      "name": "自行補救",
+      "include": "重新提交",
+      "exclude": "等待"
+    },
+    "ruleset": {
+      "conditions": "重新提交",
+      "labels": [
+        "重送"
+      ],
+      "scope": [
+        "web"
+      ]
+    },
+    "measure": {
+      "items": [
+        "effort"
+      ],
+      "score": [
+        2
+      ],
+      "language": "en"
+    },
+    "judgment_event": {
+      "judgment": "undetermined"
+    },
+    "script": {
+      "content": "# synthetic local edit"
+    },
+    "claim": {
+      "note": "另計核查"
+    }
+  },
+  "probe": [
+    "重新提交",
+    "等待",
+    "未填"
+  ],
+  "version_events": [
+    "version"
+  ],
+  "edits": {
+    "definition": "all",
+    "ruleset": "conditions labels scope",
+    "measure": "items score language",
+    "judgment_event": "judgment",
+    "script": "content",
+    "claim": "note"
+  },
+  "labels": {
+    "甲": [
+      "problem",
+      "fixed"
+    ],
+    "乙": [
+      "unknown"
+    ]
+  },
+  "fragments": [
+    "title",
+    "text"
+  ],
+  "reason": "stop",
+  "synthetic": true
+}

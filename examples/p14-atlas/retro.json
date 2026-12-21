@@ -1,0 +1,342 @@
+{
+  "cut": "2026-01-02T01:00:00Z",
+  "end": "2026-01-02T08:00:00Z",
+  "heads": {
+    "raw": 1,
+    "lab": 1
+  },
+  "sources": {
+    "base": [
+      "raw",
+      1,
+      "2026-01-02T00:01:00Z",
+      "2026-01-02T00:02:00Z",
+      []
+    ],
+    "comment": [
+      "raw",
+      2,
+      "2026-01-02T04:00:00Z",
+      "2026-01-02T00:01:00Z",
+      []
+    ],
+    "summary": [
+      "lab",
+      2,
+      "2026-01-02T05:00:00Z",
+      null,
+      [
+        "comment"
+      ]
+    ],
+    "late": [
+      "lab",
+      3,
+      "2026-01-02T08:00:00Z",
+      "2026-01-02T00:30:00Z",
+      []
+    ],
+    "slow": [
+      "lab",
+      1,
+      "2026-01-02T00:10:00Z",
+      "2026-01-02T04:00:00Z",
+      []
+    ]
+  },
+  "then": [
+    [
+      "judge",
+      "2026-01-02T01:01:00Z"
+    ],
+    [
+      "forecast",
+      "2026-01-02T01:02:00Z"
+    ],
+    [
+      "release",
+      "2026-01-02T04:00:00Z"
+    ],
+    [
+      "judge",
+      "2026-01-02T04:01:00Z"
+    ],
+    [
+      "forecast",
+      "2026-01-02T04:02:00Z"
+    ],
+    [
+      "release",
+      "2026-01-02T05:00:00Z"
+    ]
+  ],
+  "now": [
+    "judge",
+    "forecast",
+    "execute"
+  ],
+  "natural": [
+    "judge",
+    "raise",
+    "approve",
+    "receive"
+  ],
+  "need": [
+    "raw",
+    "comment"
+  ],
+  "owners": {
+    "comment": null,
+    "other": "now"
+  },
+  "expensive": [
+    100,
+    10,
+    false
+  ],
+  "units": [
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "near",
+    "near"
+  ],
+  "threshold": 10,
+  "users": [
+    "p",
+    "q"
+  ],
+  "revision": [
+    "old",
+    "split",
+    "split-again"
+  ],
+  "exposure": [
+    "now"
+  ],
+  "engine": "assistant",
+  "paths": {
+    "origin": [
+      [
+        "change",
+        "merge"
+      ],
+      [
+        "sample",
+        "9"
+      ],
+      [
+        "model",
+        "m"
+      ],
+      [
+        "data",
+        "x"
+      ],
+      [
+        "result",
+        "0"
+      ]
+    ],
+    "then": [
+      [
+        "change",
+        "split"
+      ],
+      [
+        "sample",
+        "10"
+      ],
+      [
+        "model",
+        "m"
+      ],
+      [
+        "data",
+        "x"
+      ],
+      [
+        "result",
+        "0"
+      ]
+    ],
+    "now": [
+      [
+        "change",
+        "split"
+      ],
+      [
+        "sample",
+        "9"
+      ],
+      [
+        "model",
+        "n"
+      ],
+      [
+        "data",
+        "x"
+      ],
+      [
+        "result",
+        "1"
+      ]
+    ],
+    "natural": [
+      [
+        "change",
+        "split"
+      ],
+      [
+        "sample",
+        "9"
+      ],
+      [
+        "model",
+        "m"
+      ],
+      [
+        "data",
+        "y"
+      ],
+      [
+        "result",
+        "1"
+      ]
+    ]
+  },
+  "sample_keys": [
+    [
+      "one",
+      "two"
+    ],
+    [
+      "one",
+      "insert",
+      "two"
+    ]
+  ],
+  "logs": [
+    [
+      1,
+      2,
+      3
+    ],
+    [
+      1,
+      3
+    ]
+  ],
+  "versions": [
+    [
+      "estimate",
+      "2026-01-02T01:00:00Z"
+    ],
+    [
+      "estimate",
+      "2026-01-02T05:00:00Z"
+    ]
+  ],
+  "methods": [
+    [
+      "draft",
+      false
+    ],
+    [
+      "draft",
+      true
+    ]
+  ],
+  "models": [
+    [
+      2,
+      3
+    ],
+    [
+      2,
+      5
+    ]
+  ],
+  "findings": [
+    [
+      "record",
+      true
+    ],
+    [
+      "hypothetical",
+      false
+    ],
+    [
+      "later",
+      true
+    ]
+  ],
+  "papers": [
+    [
+      "甲",
+      1,
+      "2025-12-01T00:00:00Z",
+      false
+    ],
+    [
+      "乙",
+      1,
+      "2026-07-02T01:00:00Z",
+      false
+    ],
+    [
+      "丙",
+      1,
+      "2025-12-02T00:00:00Z",
+      true
+    ],
+    [
+      "丙",
+      2,
+      "2026-08-01T00:00:00Z",
+      false
+    ],
+    [
+      "未知",
+      1,
+      null,
+      false
+    ]
+  ],
+  "forecasts": [
+    [
+      "outcome",
+      1,
+      2
+    ],
+    [
+      "mechanism",
+      1,
+      null
+    ],
+    [
+      "alternative",
+      1,
+      0
+    ]
+  ],
+  "sessions": [
+    [
+      "A"
+    ],
+    [
+      "B"
+    ],
+    [
+      "A",
+      "B"
+    ]
+  ],
+  "sealed": "2026-01-02T01:02:00Z",
+  "synthetic": true
+}

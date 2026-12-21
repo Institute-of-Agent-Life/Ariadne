@@ -1,0 +1,937 @@
+[
+  {
+    "file": "examples/p14-atlas/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_results"
+  },
+  {
+    "file": "examples/p14-atlas/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_scope"
+  },
+  {
+    "file": "examples/p14-atlas/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_cases"
+  },
+  {
+    "file": "examples/p14-atlas/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_collector"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_R04_14_visible"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_R06_15_other_label"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_R07_15_propagation"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_R08_14_similar"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_R15_01_presets"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_R15_02_dynamic"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_R15_03_states"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_R15_04_coverage"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_R15_05_locked"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_R15_06_excess"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_R15_07_reads"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_R15_08_untestable"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_R15_09_late"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_R15_10_first"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_R15_11_natural"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_R15_12_verdicts"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_R15_13_report"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_R15_14_allocation"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_R17_01_after"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_R17_02_distinguish"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_R17_03_decide_by"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_R17_04_reopen"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V93_01_first"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V93_02_changed"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V93_03_adaptive"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V93_04_freedom"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V93_05_counts"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V93_06_branch"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V93_07_retained"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V95_01_percent"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V95_02_uniform"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V95_03_pool"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V95_04_draws"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V95_05_override"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V97_01_repeat"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V97_02_overlap"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V97_03_threshold_round"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V97_04_raw"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V97_05_disputed"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V97_06_previous"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V98_01_entries"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V98_02_takeover"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V98_03_saved"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V99_included"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V100_01_monthly"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V100_02_days"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V100_03_challenge"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V100_04_authorized"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V100_05_back"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V100_06_modified"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V100_07_draft"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V101_01_layers"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V101_02_isolated"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V101_03_hidden"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V102_01_changes"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V102_02_at_one"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V102_03_changes"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V102_04_resume"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V103_01_same_change"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V103_02_then"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V103_03_now"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V103_04_saved"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V104_01_counts"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V104_02_trace"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V104_03_endings"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V104_04_gaps"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V104_05_revision"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V105_01_then"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V105_02_now"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V105_03_natural"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V105_04_natural"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V105_05_expensive"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V105_06_takeover"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V106_01_evidence"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V106_02_method"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V106_03_model"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V106_04_findings"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V106_05_original"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V107_01_modes"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V107_02_initial"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V107_03_prediction_first"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V107_04_grouped"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V107_05_read_later"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V108_01_verdicts"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V108_02_verdicts"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V108_03_unknown"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V108_04_isolation"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V108_05_branch"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V108_06_remaining"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V110_01_distinguish"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V110_02_retained"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V110_03_destinations"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V110_04_waiting"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V110_05_defer"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V111_01_reviews"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V111_02_sealed"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V111_03_reply"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V111_04_absent"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V111_05_unsupported"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V111_06_changed"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V111_07_old"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V112_stale"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V219_01_other_label"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V219_02_after"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V219_03_figures"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V219_04_leak"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V219_05_reopen"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V219_06_placeholder"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V292_units"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_V294_reopen"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_C01_owner"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_C02_detail"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_C03_requests"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_C04_fields"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_C05_locks"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_C06_old_only"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_C07_summary"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_C08_cell"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_C09_start"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_C10_cost"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_C11_dropped"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_C12_first"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_C13_attention"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_C14_saved"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_C15_matched"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_C16_split_opinions"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_same_request_id_dispatch_void_recover_requests"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_refusal_and_sweep_interrupted_owner_owner"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_only_similar_similar"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_ding_extra_event_private_equal"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_share_revoked_after_approval_effects"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_rule_on_two_datasets_and_two_forks_targets"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_six_borrow_kinds_1_copy_definition"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_six_borrow_kinds_2_edit_definition"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_six_borrow_kinds_3_stop_definition"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_six_borrow_kinds_4_copy_ruleset"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_six_borrow_kinds_5_edit_ruleset"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_six_borrow_kinds_6_stop_ruleset"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_six_borrow_kinds_7_copy_measure"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_six_borrow_kinds_8_edit_measure"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_six_borrow_kinds_9_stop_measure"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_six_borrow_kinds_10_copy_judgment_event"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_six_borrow_kinds_11_edit_judgment_event"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_six_borrow_kinds_12_stop_judgment_event"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_six_borrow_kinds_13_copy_script"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_six_borrow_kinds_14_edit_script"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_six_borrow_kinds_15_stop_script"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_six_borrow_kinds_16_copy_claim"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_six_borrow_kinds_17_edit_claim"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_six_borrow_kinds_18_stop_claim"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_supported_plus_insufficient_partial"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_late_arrived_at_at_one"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_one_slot_two_grants_registrations"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_restore_record_without_selection_setup"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_original_decision_not_deletion_human"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_missed_judgment_in_scope_scope"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_no_opening_judgment_opening"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_other_arm_summary_received_foreign"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_two_destinations_in_sequence_destinations"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "class": "Cases",
+    "name": "test_D_pair_after_deadline_change_reuse"
+  },
+  {
+    "file": "examples/p14-atlas/test_census.py",
+    "class": "Census",
+    "name": "test_census"
+  },
+  {
+    "file": "examples/p14-atlas/test_census.py",
+    "class": "Census",
+    "name": "test_isolated_30"
+  },
+  {
+    "file": "examples/p14-atlas/test_contract.py",
+    "class": "Contract",
+    "name": "test_inventory"
+  },
+  {
+    "file": "examples/p14-atlas/test_contract.py",
+    "class": "Contract",
+    "name": "test_fields"
+  },
+  {
+    "file": "examples/p14-atlas/test_contract.py",
+    "class": "Contract",
+    "name": "test_cross_fields"
+  },
+  {
+    "file": "examples/p14-atlas/test_contract.py",
+    "class": "Contract",
+    "name": "test_state_faults"
+  },
+  {
+    "file": "examples/p14-atlas/test_contract.py",
+    "class": "Contract",
+    "name": "test_rights_and_recovery"
+  },
+  {
+    "file": "examples/p14-atlas/test_contract.py",
+    "class": "Contract",
+    "name": "test_guarded_release"
+  },
+  {
+    "file": "examples/p14-atlas/test_contract.py",
+    "class": "Contract",
+    "name": "test_invalid_borrow_and_uncredited_results"
+  },
+  {
+    "file": "examples/p14-atlas/test_contract.py",
+    "class": "Contract",
+    "name": "test_slot_recovery"
+  },
+  {
+    "file": "examples/p14-atlas/test_contract.py",
+    "class": "Contract",
+    "name": "test_candidate_key_and_tie"
+  },
+  {
+    "file": "examples/p14-atlas/test_contract.py",
+    "class": "Contract",
+    "name": "test_reordered"
+  },
+  {
+    "file": "examples/p14-atlas/test_fixture.py",
+    "class": "Fixture",
+    "name": "test_step_order"
+  },
+  {
+    "file": "examples/p14-atlas/test_fixture.py",
+    "class": "Fixture",
+    "name": "test_ineligible"
+  },
+  {
+    "file": "examples/p14-atlas/test_fixture.py",
+    "class": "Fixture",
+    "name": "test_inconsistent_share"
+  },
+  {
+    "file": "examples/p14-atlas/test_fixture.py",
+    "class": "Fixture",
+    "name": "test_unlisted_ref"
+  },
+  {
+    "file": "examples/p14-atlas/test_fixture.py",
+    "class": "Fixture",
+    "name": "test_no_falsifier"
+  },
+  {
+    "file": "examples/p14-atlas/test_fixture.py",
+    "class": "Fixture",
+    "name": "test_ji_binding"
+  },
+  {
+    "file": "examples/p14-atlas/test_fixture.py",
+    "class": "Fixture",
+    "name": "test_live"
+  },
+  {
+    "file": "examples/p14-atlas/test_fixture.py",
+    "class": "Fixture",
+    "name": "test_twins"
+  },
+  {
+    "file": "examples/p14-atlas/test_fixture.py",
+    "class": "Fixture",
+    "name": "test_zero_write_and_regenerate"
+  },
+  {
+    "file": "examples/p14-atlas/test_fixture.py",
+    "class": "Fixture",
+    "name": "test_pcg"
+  },
+  {
+    "file": "examples/p14-atlas/test_fixture.py",
+    "class": "Fixture",
+    "name": "test_other_inputs"
+  }
+]

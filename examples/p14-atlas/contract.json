@@ -1,0 +1,8295 @@
+{
+  "synthetic": true,
+  "operations": {
+    "POST /v1/views": {
+      "view": "admin",
+      "use": "see",
+      "level": "per_field",
+      "cross": [],
+      "request": {
+        "body:/study": {
+          "at": "body",
+          "pointer": "/study",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/study",
+          "kind": "study",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "token"
+      ],
+      "shape": "token"
+    },
+    "POST /v1/share/enable": {
+      "view": "admin",
+      "use": "see",
+      "level": "per_field",
+      "cross": [],
+      "request": {
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "reason": "no object selector",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne share enable": {
+      "view": "admin",
+      "use": "see",
+      "level": "per_field",
+      "cross": [],
+      "request": {
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "reason": "no object selector",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/share/enable"
+    },
+    "POST /v1/share/owners": {
+      "view": "admin",
+      "use": "see",
+      "level": "per_field",
+      "cross": [],
+      "request": {
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "reason": "no object selector",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne share assign": {
+      "view": "admin",
+      "use": "see",
+      "level": "per_field",
+      "cross": [],
+      "request": {
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "reason": "no object selector",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/share/owners"
+    },
+    "GET /v1/share/grants": {
+      "view": "admin",
+      "use": "search",
+      "level": "summary",
+      "cross": [],
+      "request": {
+        "query:/after": {
+          "at": "query",
+          "pointer": "/after",
+          "type": "cursor"
+        },
+        "query:/limit": {
+          "at": "query",
+          "pointer": "/limit",
+          "type": "int"
+        }
+      },
+      "scope": [],
+      "confirm": false,
+      "response": [
+        "items",
+        "next"
+      ],
+      "shape": "list",
+      "reason": "no object selector"
+    },
+    "GET /v1/share/grants/{id}": {
+      "view": "admin",
+      "use": "see",
+      "level": "per_field",
+      "cross": [],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "grant",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "ref",
+        "version",
+        "latest",
+        "body",
+        "state",
+        "basis"
+      ],
+      "shape": "detail"
+    },
+    "POST /v1/share/grants": {
+      "view": "admin",
+      "use": "see",
+      "level": "per_field",
+      "cross": [],
+      "request": {
+        "body:/from": {
+          "at": "body",
+          "pointer": "/from",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/to": {
+          "at": "body",
+          "pointer": "/to",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/items": {
+          "at": "body",
+          "pointer": "/items",
+          "type": "array"
+        },
+        "body:/items/*/select": {
+          "at": "body",
+          "pointer": "/items/*/select",
+          "type": "selector"
+        },
+        "body:/items/*/select/ref": {
+          "at": "body",
+          "pointer": "/items/*/select/ref",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/items/*/select/kind": {
+          "at": "body",
+          "pointer": "/items/*/select/kind",
+          "type": "kind"
+        },
+        "body:/items/*/select/id": {
+          "at": "body",
+          "pointer": "/items/*/select/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/items/*/select/versions": {
+          "at": "body",
+          "pointer": "/items/*/select/versions",
+          "type": "all"
+        },
+        "body:/items/*/select/all": {
+          "at": "body",
+          "pointer": "/items/*/select/all",
+          "type": "bool"
+        },
+        "body:/items/*/uses": {
+          "at": "body",
+          "pointer": "/items/*/uses",
+          "type": "uses"
+        },
+        "body:/items/*/level": {
+          "at": "body",
+          "pointer": "/items/*/level",
+          "type": "level"
+        },
+        "body:/purposes": {
+          "at": "body",
+          "pointer": "/purposes",
+          "type": "text"
+        },
+        "body:/expires_at": {
+          "at": "body",
+          "pointer": "/expires_at",
+          "type": "utc"
+        },
+        "body:/after_revoke": {
+          "at": "body",
+          "pointer": "/after_revoke",
+          "type": "keep|stop"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/from",
+          "kind": "study",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/to",
+          "kind": "study",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/items/*/select/ref",
+          "kind": "object",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/items/*/select/id",
+          "kind": "object",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne share grant": {
+      "view": "admin",
+      "use": "see",
+      "level": "per_field",
+      "cross": [],
+      "request": {
+        "body:/from": {
+          "at": "body",
+          "pointer": "/from",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/to": {
+          "at": "body",
+          "pointer": "/to",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/items": {
+          "at": "body",
+          "pointer": "/items",
+          "type": "array"
+        },
+        "body:/items/*/select": {
+          "at": "body",
+          "pointer": "/items/*/select",
+          "type": "selector"
+        },
+        "body:/items/*/select/ref": {
+          "at": "body",
+          "pointer": "/items/*/select/ref",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/items/*/select/kind": {
+          "at": "body",
+          "pointer": "/items/*/select/kind",
+          "type": "kind"
+        },
+        "body:/items/*/select/id": {
+          "at": "body",
+          "pointer": "/items/*/select/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/items/*/select/versions": {
+          "at": "body",
+          "pointer": "/items/*/select/versions",
+          "type": "all"
+        },
+        "body:/items/*/select/all": {
+          "at": "body",
+          "pointer": "/items/*/select/all",
+          "type": "bool"
+        },
+        "body:/items/*/uses": {
+          "at": "body",
+          "pointer": "/items/*/uses",
+          "type": "uses"
+        },
+        "body:/items/*/level": {
+          "at": "body",
+          "pointer": "/items/*/level",
+          "type": "level"
+        },
+        "body:/purposes": {
+          "at": "body",
+          "pointer": "/purposes",
+          "type": "text"
+        },
+        "body:/expires_at": {
+          "at": "body",
+          "pointer": "/expires_at",
+          "type": "utc"
+        },
+        "body:/after_revoke": {
+          "at": "body",
+          "pointer": "/after_revoke",
+          "type": "keep|stop"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/from",
+          "kind": "study",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/to",
+          "kind": "study",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/items/*/select/ref",
+          "kind": "object",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/items/*/select/id",
+          "kind": "object",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/share/grants"
+    },
+    "POST /v1/share/grants/{id}/revoke": {
+      "view": "admin",
+      "use": "see",
+      "level": "per_field",
+      "cross": [],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "grant",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne share revoke": {
+      "view": "admin",
+      "use": "see",
+      "level": "per_field",
+      "cross": [],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "grant",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/share/grants/{id}/revoke"
+    },
+    "POST /v1/share/excerpts": {
+      "view": "admin",
+      "use": "see",
+      "level": "per_field",
+      "cross": [],
+      "request": {
+        "body:/object": {
+          "at": "body",
+          "pointer": "/object",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/kind": {
+          "at": "body",
+          "pointer": "/kind",
+          "type": "summary|excerpt"
+        },
+        "body:/text": {
+          "at": "body",
+          "pointer": "/text",
+          "type": "text"
+        },
+        "body:/spans": {
+          "at": "body",
+          "pointer": "/spans",
+          "type": "array"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/object",
+          "kind": "object",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne share excerpt": {
+      "view": "admin",
+      "use": "see",
+      "level": "per_field",
+      "cross": [],
+      "request": {
+        "body:/object": {
+          "at": "body",
+          "pointer": "/object",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/kind": {
+          "at": "body",
+          "pointer": "/kind",
+          "type": "summary|excerpt"
+        },
+        "body:/text": {
+          "at": "body",
+          "pointer": "/text",
+          "type": "text"
+        },
+        "body:/spans": {
+          "at": "body",
+          "pointer": "/spans",
+          "type": "array"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/object",
+          "kind": "object",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/share/excerpts"
+    },
+    "GET /v1/share/links": {
+      "view": "study",
+      "use": "search",
+      "level": "summary",
+      "cross": [
+        "title",
+        "construct",
+        "conclusion_status"
+      ],
+      "request": {
+        "query:/after": {
+          "at": "query",
+          "pointer": "/after",
+          "type": "cursor"
+        },
+        "query:/limit": {
+          "at": "query",
+          "pointer": "/limit",
+          "type": "int"
+        }
+      },
+      "scope": [],
+      "confirm": false,
+      "response": [
+        "items",
+        "next"
+      ],
+      "shape": "list",
+      "reason": "no object selector"
+    },
+    "POST /v1/share/links": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "body:/a": {
+          "at": "body",
+          "pointer": "/a",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/b": {
+          "at": "body",
+          "pointer": "/b",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/basis": {
+          "at": "body",
+          "pointer": "/basis",
+          "type": "construct|evidence|data|measure"
+        },
+        "body:/shared/*": {
+          "at": "body",
+          "pointer": "/shared/*",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/differences/*/dimension": {
+          "at": "body",
+          "pointer": "/differences/*/dimension",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/differences/*/a": {
+          "at": "body",
+          "pointer": "/differences/*/a",
+          "type": "value"
+        },
+        "body:/differences/*/b": {
+          "at": "body",
+          "pointer": "/differences/*/b",
+          "type": "value"
+        },
+        "body:/scope": {
+          "at": "body",
+          "pointer": "/scope",
+          "type": "scope"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/a",
+          "kind": "object",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/b",
+          "kind": "object",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/shared/*",
+          "kind": "object",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/differences/*/dimension",
+          "kind": "dimension",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne share link": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "body:/a": {
+          "at": "body",
+          "pointer": "/a",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/b": {
+          "at": "body",
+          "pointer": "/b",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/basis": {
+          "at": "body",
+          "pointer": "/basis",
+          "type": "construct|evidence|data|measure"
+        },
+        "body:/shared/*": {
+          "at": "body",
+          "pointer": "/shared/*",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/differences/*/dimension": {
+          "at": "body",
+          "pointer": "/differences/*/dimension",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/differences/*/a": {
+          "at": "body",
+          "pointer": "/differences/*/a",
+          "type": "value"
+        },
+        "body:/differences/*/b": {
+          "at": "body",
+          "pointer": "/differences/*/b",
+          "type": "value"
+        },
+        "body:/scope": {
+          "at": "body",
+          "pointer": "/scope",
+          "type": "scope"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/a",
+          "kind": "object",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/b",
+          "kind": "object",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/shared/*",
+          "kind": "object",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/differences/*/dimension",
+          "kind": "dimension",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/share/links"
+    },
+    "POST /v1/share/links/{id}/decide": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "link",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "GET /v1/share/borrows": {
+      "view": "study",
+      "use": "search",
+      "level": "summary",
+      "cross": [
+        "title",
+        "construct",
+        "conclusion_status"
+      ],
+      "request": {
+        "query:/after": {
+          "at": "query",
+          "pointer": "/after",
+          "type": "cursor"
+        },
+        "query:/limit": {
+          "at": "query",
+          "pointer": "/limit",
+          "type": "int"
+        }
+      },
+      "scope": [],
+      "confirm": false,
+      "response": [
+        "items",
+        "next"
+      ],
+      "shape": "list",
+      "reason": "no object selector"
+    },
+    "GET /v1/share/borrows/{id}": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "borrow",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "ref",
+        "version",
+        "latest",
+        "body",
+        "state",
+        "basis"
+      ],
+      "shape": "detail"
+    },
+    "POST /v1/share/borrows": {
+      "view": "study",
+      "use": "borrow",
+      "level": "full",
+      "cross": [
+        "authorized_version"
+      ],
+      "request": {
+        "body:/source": {
+          "at": "body",
+          "pointer": "/source",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/grant": {
+          "at": "body",
+          "pointer": "/grant",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/mode": {
+          "at": "body",
+          "pointer": "/mode",
+          "type": "reference|fork"
+        },
+        "body:/transfer/conditions": {
+          "at": "body",
+          "pointer": "/transfer/conditions",
+          "type": "text"
+        },
+        "body:/transfer/limits": {
+          "at": "body",
+          "pointer": "/transfer/limits",
+          "type": "text"
+        },
+        "body:/transfer/language": {
+          "at": "body",
+          "pointer": "/transfer/language",
+          "type": "text"
+        },
+        "body:/transfer/units": {
+          "at": "body",
+          "pointer": "/transfer/units",
+          "type": "text"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/source",
+          "kind": "object",
+          "use": "borrow"
+        },
+        {
+          "at": "body",
+          "pointer": "/grant",
+          "kind": "grant",
+          "use": "borrow"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne share borrow": {
+      "view": "study",
+      "use": "borrow",
+      "level": "full",
+      "cross": [
+        "authorized_version"
+      ],
+      "request": {
+        "body:/source": {
+          "at": "body",
+          "pointer": "/source",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/grant": {
+          "at": "body",
+          "pointer": "/grant",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/mode": {
+          "at": "body",
+          "pointer": "/mode",
+          "type": "reference|fork"
+        },
+        "body:/transfer/conditions": {
+          "at": "body",
+          "pointer": "/transfer/conditions",
+          "type": "text"
+        },
+        "body:/transfer/limits": {
+          "at": "body",
+          "pointer": "/transfer/limits",
+          "type": "text"
+        },
+        "body:/transfer/language": {
+          "at": "body",
+          "pointer": "/transfer/language",
+          "type": "text"
+        },
+        "body:/transfer/units": {
+          "at": "body",
+          "pointer": "/transfer/units",
+          "type": "text"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/source",
+          "kind": "object",
+          "use": "borrow"
+        },
+        {
+          "at": "body",
+          "pointer": "/grant",
+          "kind": "grant",
+          "use": "borrow"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/share/borrows"
+    },
+    "POST /v1/share/borrows/{id}/fork": {
+      "view": "study",
+      "use": "borrow",
+      "level": "full",
+      "cross": [
+        "authorized_version"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "borrow",
+          "use": "borrow"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "POST /v1/share/borrows/{id}/check": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/set": {
+          "at": "body",
+          "pointer": "/set",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "borrow",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/set",
+          "kind": "coding_set",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne share check": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/set": {
+          "at": "body",
+          "pointer": "/set",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "borrow",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/set",
+          "kind": "coding_set",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/share/borrows/{id}/check"
+    },
+    "GET /v1/share/propagations": {
+      "view": "admin",
+      "use": "search",
+      "level": "summary",
+      "cross": [],
+      "request": {
+        "query:/after": {
+          "at": "query",
+          "pointer": "/after",
+          "type": "cursor"
+        },
+        "query:/limit": {
+          "at": "query",
+          "pointer": "/limit",
+          "type": "int"
+        }
+      },
+      "scope": [],
+      "confirm": false,
+      "response": [
+        "items",
+        "next"
+      ],
+      "shape": "list",
+      "reason": "no object selector"
+    },
+    "GET /v1/share/propagations/{id}": {
+      "view": "admin",
+      "use": "see",
+      "level": "per_field",
+      "cross": [],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "propagation",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "ref",
+        "version",
+        "latest",
+        "body",
+        "state",
+        "basis"
+      ],
+      "shape": "detail"
+    },
+    "GET /v1/share/propagations/{id}/compare": {
+      "view": "source",
+      "use": "compare",
+      "level": "full",
+      "cross": [
+        "estimates",
+        "definitions"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "propagation",
+          "use": "compare"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "original_decision",
+        "original_result",
+        "corrected_result"
+      ],
+      "shape": "comparison"
+    },
+    "ariadne share compare": {
+      "view": "source",
+      "use": "compare",
+      "level": "full",
+      "cross": [
+        "estimates",
+        "definitions"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "propagation",
+          "use": "compare"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "original_decision",
+        "original_result",
+        "corrected_result"
+      ],
+      "shape": "comparison",
+      "operation": "GET /v1/share/propagations/{id}/compare"
+    },
+    "POST /v1/share/propagations": {
+      "view": "source",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "body:/ruleset": {
+          "at": "body",
+          "pointer": "/ruleset",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/reason": {
+          "at": "body",
+          "pointer": "/reason",
+          "type": "text"
+        },
+        "body:/replacement": {
+          "at": "body",
+          "pointer": "/replacement",
+          "type": "Ref",
+          "nullable": true
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/ruleset",
+          "kind": "ruleset",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/replacement",
+          "kind": "ruleset",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne share propagate": {
+      "view": "source",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "body:/ruleset": {
+          "at": "body",
+          "pointer": "/ruleset",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/reason": {
+          "at": "body",
+          "pointer": "/reason",
+          "type": "text"
+        },
+        "body:/replacement": {
+          "at": "body",
+          "pointer": "/replacement",
+          "type": "Ref",
+          "nullable": true
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/ruleset",
+          "kind": "ruleset",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/replacement",
+          "kind": "ruleset",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/share/propagations"
+    },
+    "POST /v1/share/propagations/{id}/replacement": {
+      "view": "source",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/ruleset": {
+          "at": "body",
+          "pointer": "/ruleset",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "propagation",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/ruleset",
+          "kind": "ruleset",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "POST /v1/share/propagations/{id}/continue": {
+      "view": "source",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "propagation",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "GET /v1/share/incoming": {
+      "view": "target",
+      "use": "search",
+      "level": "summary",
+      "cross": [
+        "title",
+        "construct",
+        "conclusion_status"
+      ],
+      "request": {
+        "query:/after": {
+          "at": "query",
+          "pointer": "/after",
+          "type": "cursor"
+        },
+        "query:/limit": {
+          "at": "query",
+          "pointer": "/limit",
+          "type": "int"
+        }
+      },
+      "scope": [],
+      "confirm": false,
+      "response": [
+        "items",
+        "next"
+      ],
+      "shape": "list",
+      "reason": "no object selector"
+    },
+    "GET /v1/share/incoming/{target_id}": {
+      "view": "target",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/target_id": {
+          "at": "path",
+          "pointer": "/target_id",
+          "type": "id",
+          "nullable": false
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/target_id",
+          "kind": "target",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "ref",
+        "version",
+        "latest",
+        "body",
+        "state",
+        "basis"
+      ],
+      "shape": "detail"
+    },
+    "POST /v1/share/incoming/{target_id}/preview": {
+      "view": "target",
+      "use": "borrow",
+      "level": "full",
+      "cross": [
+        "authorized_version"
+      ],
+      "request": {
+        "path:/target_id": {
+          "at": "path",
+          "pointer": "/target_id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/target_id",
+          "kind": "target",
+          "use": "borrow"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "preview_sha256"
+      ],
+      "shape": "preview"
+    },
+    "POST /v1/share/incoming/{target_id}/accept": {
+      "view": "target",
+      "use": "borrow",
+      "level": "full",
+      "cross": [
+        "authorized_version"
+      ],
+      "request": {
+        "path:/target_id": {
+          "at": "path",
+          "pointer": "/target_id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/label_map": {
+          "at": "body",
+          "pointer": "/label_map",
+          "type": "map?"
+        },
+        "body:/check": {
+          "at": "body",
+          "pointer": "/check",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/target_id",
+          "kind": "target",
+          "use": "borrow"
+        },
+        {
+          "at": "body",
+          "pointer": "/check",
+          "kind": "check",
+          "use": "borrow"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "POST /v1/share/incoming/{target_id}/keep": {
+      "view": "target",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/target_id": {
+          "at": "path",
+          "pointer": "/target_id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/reason": {
+          "at": "body",
+          "pointer": "/reason",
+          "type": "text"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/target_id",
+          "kind": "target",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "POST /v1/share/incoming/{target_id}/rerun": {
+      "view": "target",
+      "use": "run",
+      "level": "full",
+      "cross": [],
+      "request": {
+        "path:/target_id": {
+          "at": "path",
+          "pointer": "/target_id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/target_id",
+          "kind": "target",
+          "use": "run"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "GET /v1/maps": {
+      "view": "study",
+      "use": "search",
+      "level": "summary",
+      "cross": [
+        "title",
+        "construct",
+        "conclusion_status"
+      ],
+      "request": {
+        "query:/after": {
+          "at": "query",
+          "pointer": "/after",
+          "type": "cursor"
+        },
+        "query:/limit": {
+          "at": "query",
+          "pointer": "/limit",
+          "type": "int"
+        }
+      },
+      "scope": [],
+      "confirm": false,
+      "response": [
+        "items",
+        "next"
+      ],
+      "shape": "list",
+      "reason": "no object selector"
+    },
+    "ariadne map list": {
+      "view": "study",
+      "use": "search",
+      "level": "summary",
+      "cross": [
+        "title",
+        "construct",
+        "conclusion_status"
+      ],
+      "request": {
+        "query:/after": {
+          "at": "query",
+          "pointer": "/after",
+          "type": "cursor"
+        },
+        "query:/limit": {
+          "at": "query",
+          "pointer": "/limit",
+          "type": "int"
+        }
+      },
+      "scope": [],
+      "confirm": false,
+      "response": [
+        "items",
+        "next"
+      ],
+      "shape": "list",
+      "reason": "no object selector",
+      "operation": "GET /v1/maps"
+    },
+    "GET /v1/maps/{id}": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "map",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "ref",
+        "version",
+        "latest",
+        "body",
+        "state",
+        "basis"
+      ],
+      "shape": "detail"
+    },
+    "ariadne map show": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "map",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "ref",
+        "version",
+        "latest",
+        "body",
+        "state",
+        "basis"
+      ],
+      "shape": "detail",
+      "operation": "GET /v1/maps/{id}"
+    },
+    "GET /v1/maps/{id}/versions": {
+      "view": "study",
+      "use": "search",
+      "level": "summary",
+      "cross": [
+        "title",
+        "construct",
+        "conclusion_status"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "query:/after": {
+          "at": "query",
+          "pointer": "/after",
+          "type": "cursor"
+        },
+        "query:/limit": {
+          "at": "query",
+          "pointer": "/limit",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "map",
+          "use": "search"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "items",
+        "next"
+      ],
+      "shape": "list"
+    },
+    "GET /v1/maps/snapshots": {
+      "view": "study",
+      "use": "search",
+      "level": "summary",
+      "cross": [
+        "title",
+        "construct",
+        "conclusion_status"
+      ],
+      "request": {
+        "query:/after": {
+          "at": "query",
+          "pointer": "/after",
+          "type": "cursor"
+        },
+        "query:/limit": {
+          "at": "query",
+          "pointer": "/limit",
+          "type": "int"
+        }
+      },
+      "scope": [],
+      "confirm": false,
+      "response": [
+        "items",
+        "next"
+      ],
+      "shape": "list",
+      "reason": "no object selector"
+    },
+    "GET /v1/maps/{id}/cells": {
+      "view": "study",
+      "use": "search",
+      "level": "summary",
+      "cross": [
+        "title",
+        "construct",
+        "conclusion_status"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "query:/after": {
+          "at": "query",
+          "pointer": "/after",
+          "type": "cursor"
+        },
+        "query:/limit": {
+          "at": "query",
+          "pointer": "/limit",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "map",
+          "use": "search"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "items",
+        "next"
+      ],
+      "shape": "list"
+    },
+    "GET /v1/maps/{id}/cell": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "map",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "ref",
+        "version",
+        "latest",
+        "body",
+        "state",
+        "basis"
+      ],
+      "shape": "detail"
+    },
+    "GET /v1/maps/{id}/at": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "query:/at": {
+          "at": "query",
+          "pointer": "/at",
+          "type": "utc"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "map",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "at",
+        "cut_id",
+        "view_cursor"
+      ],
+      "shape": "replay"
+    },
+    "ariadne map at": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "query:/at": {
+          "at": "query",
+          "pointer": "/at",
+          "type": "utc"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "map",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "at",
+        "cut_id",
+        "view_cursor"
+      ],
+      "shape": "replay",
+      "operation": "GET /v1/maps/{id}/at"
+    },
+    "GET /v1/maps/{id}/changes": {
+      "view": "study",
+      "use": "search",
+      "level": "summary",
+      "cross": [
+        "title",
+        "construct",
+        "conclusion_status"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "query:/from": {
+          "at": "query",
+          "pointer": "/from",
+          "type": "utc"
+        },
+        "query:/to": {
+          "at": "query",
+          "pointer": "/to",
+          "type": "utc"
+        },
+        "query:/after": {
+          "at": "query",
+          "pointer": "/after",
+          "type": "cursor"
+        },
+        "query:/limit": {
+          "at": "query",
+          "pointer": "/limit",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "map",
+          "use": "search"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "items",
+        "next"
+      ],
+      "shape": "list"
+    },
+    "POST /v1/maps": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "body:/x": {
+          "at": "body",
+          "pointer": "/x",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/y": {
+          "at": "body",
+          "pointer": "/y",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/filters/*/dimension": {
+          "at": "body",
+          "pointer": "/filters/*/dimension",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/filters/*/in/*": {
+          "at": "body",
+          "pointer": "/filters/*/in/*",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/color": {
+          "at": "body",
+          "pointer": "/color",
+          "type": "state|direction|evidence"
+        },
+        "body:/size": {
+          "at": "body",
+          "pointer": "/size",
+          "type": "runs|information|none"
+        },
+        "body:/layers": {
+          "at": "body",
+          "pointer": "/layers",
+          "type": "array"
+        },
+        "body:/mode": {
+          "at": "body",
+          "pointer": "/mode",
+          "type": "dynamic|snapshot"
+        },
+        "body:/universe/follow": {
+          "at": "body",
+          "pointer": "/universe/follow",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/universe/pinned": {
+          "at": "body",
+          "pointer": "/universe/pinned",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/x",
+          "kind": "dimension",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/y",
+          "kind": "dimension",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/filters/*/dimension",
+          "kind": "dimension",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/filters/*/in/*",
+          "kind": "value",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/universe/follow",
+          "kind": "universe",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/universe/pinned",
+          "kind": "universe",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne map save": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "body:/x": {
+          "at": "body",
+          "pointer": "/x",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/y": {
+          "at": "body",
+          "pointer": "/y",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/filters/*/dimension": {
+          "at": "body",
+          "pointer": "/filters/*/dimension",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/filters/*/in/*": {
+          "at": "body",
+          "pointer": "/filters/*/in/*",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/color": {
+          "at": "body",
+          "pointer": "/color",
+          "type": "state|direction|evidence"
+        },
+        "body:/size": {
+          "at": "body",
+          "pointer": "/size",
+          "type": "runs|information|none"
+        },
+        "body:/layers": {
+          "at": "body",
+          "pointer": "/layers",
+          "type": "array"
+        },
+        "body:/mode": {
+          "at": "body",
+          "pointer": "/mode",
+          "type": "dynamic|snapshot"
+        },
+        "body:/universe/follow": {
+          "at": "body",
+          "pointer": "/universe/follow",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/universe/pinned": {
+          "at": "body",
+          "pointer": "/universe/pinned",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/x",
+          "kind": "dimension",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/y",
+          "kind": "dimension",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/filters/*/dimension",
+          "kind": "dimension",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/filters/*/in/*",
+          "kind": "value",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/universe/follow",
+          "kind": "universe",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/universe/pinned",
+          "kind": "universe",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/maps"
+    },
+    "POST /v1/maps/universes": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "body:/dimensions/*/id": {
+          "at": "body",
+          "pointer": "/dimensions/*/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/dimensions/*/kind": {
+          "at": "body",
+          "pointer": "/dimensions/*/kind",
+          "type": "kind"
+        },
+        "body:/dimensions/*/values/*/id": {
+          "at": "body",
+          "pointer": "/dimensions/*/values/*/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/dimensions/*/values/*/label": {
+          "at": "body",
+          "pointer": "/dimensions/*/values/*/label",
+          "type": "text"
+        },
+        "body:/dimensions/*/values/*/source": {
+          "at": "body",
+          "pointer": "/dimensions/*/values/*/source",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/dimensions/*/new_values": {
+          "at": "body",
+          "pointer": "/dimensions/*/new_values",
+          "type": "include|ask"
+        },
+        "body:/constraints/*/when": {
+          "at": "body",
+          "pointer": "/constraints/*/when",
+          "type": "expression"
+        },
+        "body:/constraints/*/allow": {
+          "at": "body",
+          "pointer": "/constraints/*/allow",
+          "type": "expression"
+        },
+        "body:/excluded/*/combination": {
+          "at": "body",
+          "pointer": "/excluded/*/combination",
+          "type": "combination"
+        },
+        "body:/excluded/*/reason": {
+          "at": "body",
+          "pointer": "/excluded/*/reason",
+          "type": "text"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/dimensions/*/id",
+          "kind": "dimension",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/dimensions/*/values/*/id",
+          "kind": "value",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/dimensions/*/values/*/source",
+          "kind": "object",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "POST /v1/maps/{id}/snapshot": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "map",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne map snapshot": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "map",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/maps/{id}/snapshot"
+    },
+    "GET /v1/explorations": {
+      "view": "study",
+      "use": "search",
+      "level": "summary",
+      "cross": [
+        "title",
+        "construct",
+        "conclusion_status"
+      ],
+      "request": {
+        "query:/after": {
+          "at": "query",
+          "pointer": "/after",
+          "type": "cursor"
+        },
+        "query:/limit": {
+          "at": "query",
+          "pointer": "/limit",
+          "type": "int"
+        }
+      },
+      "scope": [],
+      "confirm": false,
+      "response": [
+        "items",
+        "next"
+      ],
+      "shape": "list",
+      "reason": "no object selector"
+    },
+    "ariadne explore list": {
+      "view": "study",
+      "use": "search",
+      "level": "summary",
+      "cross": [
+        "title",
+        "construct",
+        "conclusion_status"
+      ],
+      "request": {
+        "query:/after": {
+          "at": "query",
+          "pointer": "/after",
+          "type": "cursor"
+        },
+        "query:/limit": {
+          "at": "query",
+          "pointer": "/limit",
+          "type": "int"
+        }
+      },
+      "scope": [],
+      "confirm": false,
+      "response": [
+        "items",
+        "next"
+      ],
+      "shape": "list",
+      "reason": "no object selector",
+      "operation": "GET /v1/explorations"
+    },
+    "GET /v1/explorations/{id}": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "exploration",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "ref",
+        "version",
+        "latest",
+        "body",
+        "state",
+        "basis"
+      ],
+      "shape": "detail"
+    },
+    "GET /v1/explorations/{id}/report": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "exploration",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "excluded",
+        "basis",
+        "untested",
+        "reopen_when"
+      ],
+      "shape": "report"
+    },
+    "ariadne explore report": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "exploration",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "excluded",
+        "basis",
+        "untested",
+        "reopen_when"
+      ],
+      "shape": "report",
+      "operation": "GET /v1/explorations/{id}/report"
+    },
+    "GET /v1/explorations/suggestions": {
+      "view": "study",
+      "use": "search",
+      "level": "summary",
+      "cross": [
+        "title",
+        "construct",
+        "conclusion_status"
+      ],
+      "request": {
+        "query:/after": {
+          "at": "query",
+          "pointer": "/after",
+          "type": "cursor"
+        },
+        "query:/limit": {
+          "at": "query",
+          "pointer": "/limit",
+          "type": "int"
+        }
+      },
+      "scope": [],
+      "confirm": false,
+      "response": [
+        "items",
+        "next"
+      ],
+      "shape": "list",
+      "reason": "no object selector"
+    },
+    "ariadne explore suggestions": {
+      "view": "study",
+      "use": "search",
+      "level": "summary",
+      "cross": [
+        "title",
+        "construct",
+        "conclusion_status"
+      ],
+      "request": {
+        "query:/after": {
+          "at": "query",
+          "pointer": "/after",
+          "type": "cursor"
+        },
+        "query:/limit": {
+          "at": "query",
+          "pointer": "/limit",
+          "type": "int"
+        }
+      },
+      "scope": [],
+      "confirm": false,
+      "response": [
+        "items",
+        "next"
+      ],
+      "shape": "list",
+      "reason": "no object selector",
+      "operation": "GET /v1/explorations/suggestions"
+    },
+    "POST /v1/explorations": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "body:/map": {
+          "at": "body",
+          "pointer": "/map",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/universe": {
+          "at": "body",
+          "pointer": "/universe",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/selection": {
+          "at": "body",
+          "pointer": "/selection",
+          "type": "combinations"
+        },
+        "body:/required": {
+          "at": "body",
+          "pointer": "/required",
+          "type": "combinations"
+        },
+        "body:/dropped": {
+          "at": "body",
+          "pointer": "/dropped",
+          "type": "combinations"
+        },
+        "body:/budget/runs": {
+          "at": "body",
+          "pointer": "/budget/runs",
+          "type": "int"
+        },
+        "body:/budget/cost_micros": {
+          "at": "body",
+          "pointer": "/budget/cost_micros",
+          "type": "int"
+        },
+        "body:/budget/minutes": {
+          "at": "body",
+          "pointer": "/budget/minutes",
+          "type": "int"
+        },
+        "body:/per_run/cost_cap_micros": {
+          "at": "body",
+          "pointer": "/per_run/cost_cap_micros",
+          "type": "int"
+        },
+        "body:/per_run/minutes_cap": {
+          "at": "body",
+          "pointer": "/per_run/minutes_cap",
+          "type": "int"
+        },
+        "body:/shares/required": {
+          "at": "body",
+          "pointer": "/shares/required",
+          "type": "int"
+        },
+        "body:/shares/literature": {
+          "at": "body",
+          "pointer": "/shares/literature",
+          "type": "ratio"
+        },
+        "body:/shares/adaptive": {
+          "at": "body",
+          "pointer": "/shares/adaptive",
+          "type": "ratio"
+        },
+        "body:/shares/exploratory": {
+          "at": "body",
+          "pointer": "/shares/exploratory",
+          "type": "ratio"
+        },
+        "body:/sampler/mode": {
+          "at": "body",
+          "pointer": "/sampler/mode",
+          "type": "least_explored|uniform"
+        },
+        "body:/sampler/seed": {
+          "at": "body",
+          "pointer": "/sampler/seed",
+          "type": "uint64"
+        },
+        "body:/stop/conditions": {
+          "at": "body",
+          "pointer": "/stop/conditions",
+          "type": "array"
+        },
+        "body:/stop/min_new_information": {
+          "at": "body",
+          "pointer": "/stop/min_new_information",
+          "type": "int"
+        },
+        "body:/parent": {
+          "at": "body",
+          "pointer": "/parent",
+          "type": "Ref",
+          "nullable": true
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/map",
+          "kind": "map",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/universe",
+          "kind": "universe",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/parent",
+          "kind": "exploration",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne explore preview": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "body:/map": {
+          "at": "body",
+          "pointer": "/map",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/universe": {
+          "at": "body",
+          "pointer": "/universe",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/selection": {
+          "at": "body",
+          "pointer": "/selection",
+          "type": "combinations"
+        },
+        "body:/required": {
+          "at": "body",
+          "pointer": "/required",
+          "type": "combinations"
+        },
+        "body:/dropped": {
+          "at": "body",
+          "pointer": "/dropped",
+          "type": "combinations"
+        },
+        "body:/budget/runs": {
+          "at": "body",
+          "pointer": "/budget/runs",
+          "type": "int"
+        },
+        "body:/budget/cost_micros": {
+          "at": "body",
+          "pointer": "/budget/cost_micros",
+          "type": "int"
+        },
+        "body:/budget/minutes": {
+          "at": "body",
+          "pointer": "/budget/minutes",
+          "type": "int"
+        },
+        "body:/per_run/cost_cap_micros": {
+          "at": "body",
+          "pointer": "/per_run/cost_cap_micros",
+          "type": "int"
+        },
+        "body:/per_run/minutes_cap": {
+          "at": "body",
+          "pointer": "/per_run/minutes_cap",
+          "type": "int"
+        },
+        "body:/shares/required": {
+          "at": "body",
+          "pointer": "/shares/required",
+          "type": "int"
+        },
+        "body:/shares/literature": {
+          "at": "body",
+          "pointer": "/shares/literature",
+          "type": "ratio"
+        },
+        "body:/shares/adaptive": {
+          "at": "body",
+          "pointer": "/shares/adaptive",
+          "type": "ratio"
+        },
+        "body:/shares/exploratory": {
+          "at": "body",
+          "pointer": "/shares/exploratory",
+          "type": "ratio"
+        },
+        "body:/sampler/mode": {
+          "at": "body",
+          "pointer": "/sampler/mode",
+          "type": "least_explored|uniform"
+        },
+        "body:/sampler/seed": {
+          "at": "body",
+          "pointer": "/sampler/seed",
+          "type": "uint64"
+        },
+        "body:/stop/conditions": {
+          "at": "body",
+          "pointer": "/stop/conditions",
+          "type": "array"
+        },
+        "body:/stop/min_new_information": {
+          "at": "body",
+          "pointer": "/stop/min_new_information",
+          "type": "int"
+        },
+        "body:/parent": {
+          "at": "body",
+          "pointer": "/parent",
+          "type": "Ref",
+          "nullable": true
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/map",
+          "kind": "map",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/universe",
+          "kind": "universe",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/parent",
+          "kind": "exploration",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/explorations"
+    },
+    "ariadne explore confirm": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "body:/map": {
+          "at": "body",
+          "pointer": "/map",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/universe": {
+          "at": "body",
+          "pointer": "/universe",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/selection": {
+          "at": "body",
+          "pointer": "/selection",
+          "type": "combinations"
+        },
+        "body:/required": {
+          "at": "body",
+          "pointer": "/required",
+          "type": "combinations"
+        },
+        "body:/dropped": {
+          "at": "body",
+          "pointer": "/dropped",
+          "type": "combinations"
+        },
+        "body:/budget/runs": {
+          "at": "body",
+          "pointer": "/budget/runs",
+          "type": "int"
+        },
+        "body:/budget/cost_micros": {
+          "at": "body",
+          "pointer": "/budget/cost_micros",
+          "type": "int"
+        },
+        "body:/budget/minutes": {
+          "at": "body",
+          "pointer": "/budget/minutes",
+          "type": "int"
+        },
+        "body:/per_run/cost_cap_micros": {
+          "at": "body",
+          "pointer": "/per_run/cost_cap_micros",
+          "type": "int"
+        },
+        "body:/per_run/minutes_cap": {
+          "at": "body",
+          "pointer": "/per_run/minutes_cap",
+          "type": "int"
+        },
+        "body:/shares/required": {
+          "at": "body",
+          "pointer": "/shares/required",
+          "type": "int"
+        },
+        "body:/shares/literature": {
+          "at": "body",
+          "pointer": "/shares/literature",
+          "type": "ratio"
+        },
+        "body:/shares/adaptive": {
+          "at": "body",
+          "pointer": "/shares/adaptive",
+          "type": "ratio"
+        },
+        "body:/shares/exploratory": {
+          "at": "body",
+          "pointer": "/shares/exploratory",
+          "type": "ratio"
+        },
+        "body:/sampler/mode": {
+          "at": "body",
+          "pointer": "/sampler/mode",
+          "type": "least_explored|uniform"
+        },
+        "body:/sampler/seed": {
+          "at": "body",
+          "pointer": "/sampler/seed",
+          "type": "uint64"
+        },
+        "body:/stop/conditions": {
+          "at": "body",
+          "pointer": "/stop/conditions",
+          "type": "array"
+        },
+        "body:/stop/min_new_information": {
+          "at": "body",
+          "pointer": "/stop/min_new_information",
+          "type": "int"
+        },
+        "body:/parent": {
+          "at": "body",
+          "pointer": "/parent",
+          "type": "Ref",
+          "nullable": true
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/map",
+          "kind": "map",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/universe",
+          "kind": "universe",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/parent",
+          "kind": "exploration",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/explorations"
+    },
+    "POST /v1/explorations/{id}/dispatch": {
+      "view": "study",
+      "use": "run",
+      "level": "full",
+      "cross": [],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "exploration",
+          "use": "run"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne explore dispatch": {
+      "view": "study",
+      "use": "run",
+      "level": "full",
+      "cross": [],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "exploration",
+          "use": "run"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/explorations/{id}/dispatch"
+    },
+    "POST /v1/explorations/{id}/fill": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "exploration",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne explore fill": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "exploration",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/explorations/{id}/fill"
+    },
+    "POST /v1/explorations/{id}/replace": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "exploration",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne explore replace": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "exploration",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/explorations/{id}/replace"
+    },
+    "POST /v1/explorations/{id}/stop": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "exploration",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne explore stop": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "exploration",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/explorations/{id}/stop"
+    },
+    "POST /v1/explorations/suggestions/{sid}/accept": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/sid": {
+          "at": "path",
+          "pointer": "/sid",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/sid",
+          "kind": "explore_suggestion",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "POST /v1/explorations/suggestions/{sid}/modify": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/sid": {
+          "at": "path",
+          "pointer": "/sid",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/sid",
+          "kind": "explore_suggestion",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "POST /v1/explorations/suggestions/{sid}/reject": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/sid": {
+          "at": "path",
+          "pointer": "/sid",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/reason": {
+          "at": "body",
+          "pointer": "/reason",
+          "type": "text"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/sid",
+          "kind": "explore_suggestion",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "GET /v1/retro": {
+      "view": "study",
+      "use": "search",
+      "level": "summary",
+      "cross": [
+        "title",
+        "construct",
+        "conclusion_status"
+      ],
+      "request": {
+        "query:/after": {
+          "at": "query",
+          "pointer": "/after",
+          "type": "cursor"
+        },
+        "query:/limit": {
+          "at": "query",
+          "pointer": "/limit",
+          "type": "int"
+        }
+      },
+      "scope": [],
+      "confirm": false,
+      "response": [
+        "items",
+        "next"
+      ],
+      "shape": "list",
+      "reason": "no object selector"
+    },
+    "GET /v1/retro/{id}": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "ref",
+        "version",
+        "latest",
+        "body",
+        "state",
+        "basis"
+      ],
+      "shape": "detail"
+    },
+    "GET /v1/retro/{id}/compare": {
+      "view": "study",
+      "use": "compare",
+      "level": "full",
+      "cross": [
+        "estimates",
+        "definitions"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "query:/a": {
+          "at": "query",
+          "pointer": "/a",
+          "type": "id",
+          "nullable": false
+        },
+        "query:/b": {
+          "at": "query",
+          "pointer": "/b",
+          "type": "id",
+          "nullable": false
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "compare"
+        },
+        {
+          "at": "query",
+          "pointer": "/a",
+          "kind": "retro_arm",
+          "use": "compare"
+        },
+        {
+          "at": "query",
+          "pointer": "/b",
+          "kind": "retro_arm",
+          "use": "compare"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "human_change",
+        "first_data_divergence",
+        "first_choice_divergence",
+        "first_result_divergence"
+      ],
+      "shape": "comparison"
+    },
+    "ariadne retro compare": {
+      "view": "study",
+      "use": "compare",
+      "level": "full",
+      "cross": [
+        "estimates",
+        "definitions"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "query:/a": {
+          "at": "query",
+          "pointer": "/a",
+          "type": "id",
+          "nullable": false
+        },
+        "query:/b": {
+          "at": "query",
+          "pointer": "/b",
+          "type": "id",
+          "nullable": false
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "compare"
+        },
+        {
+          "at": "query",
+          "pointer": "/a",
+          "kind": "retro_arm",
+          "use": "compare"
+        },
+        {
+          "at": "query",
+          "pointer": "/b",
+          "kind": "retro_arm",
+          "use": "compare"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "human_change",
+        "first_data_divergence",
+        "first_choice_divergence",
+        "first_result_divergence"
+      ],
+      "shape": "comparison",
+      "operation": "GET /v1/retro/{id}/compare"
+    },
+    "GET /v1/retro/reopen": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "query:/study": {
+          "at": "query",
+          "pointer": "/study",
+          "type": "id",
+          "nullable": false
+        }
+      },
+      "scope": [
+        {
+          "at": "query",
+          "pointer": "/study",
+          "kind": "study",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "reason",
+        "decision",
+        "data",
+        "needs_review"
+      ],
+      "shape": "reopen"
+    },
+    "GET /v1/retro/cuts": {
+      "view": "study",
+      "use": "search",
+      "level": "summary",
+      "cross": [
+        "title",
+        "construct",
+        "conclusion_status"
+      ],
+      "request": {
+        "query:/decision": {
+          "at": "query",
+          "pointer": "/decision",
+          "type": "id",
+          "nullable": false
+        },
+        "query:/after": {
+          "at": "query",
+          "pointer": "/after",
+          "type": "cursor"
+        },
+        "query:/limit": {
+          "at": "query",
+          "pointer": "/limit",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "query",
+          "pointer": "/decision",
+          "kind": "decision",
+          "use": "search"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "items",
+        "next"
+      ],
+      "shape": "list"
+    },
+    "GET /v1/retro/mechanisms": {
+      "view": "study",
+      "use": "search",
+      "level": "summary",
+      "cross": [
+        "title",
+        "construct",
+        "conclusion_status"
+      ],
+      "request": {
+        "query:/after": {
+          "at": "query",
+          "pointer": "/after",
+          "type": "cursor"
+        },
+        "query:/limit": {
+          "at": "query",
+          "pointer": "/limit",
+          "type": "int"
+        }
+      },
+      "scope": [],
+      "confirm": false,
+      "response": [
+        "items",
+        "next"
+      ],
+      "shape": "list",
+      "reason": "no object selector"
+    },
+    "POST /v1/retro": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "body:/decision": {
+          "at": "body",
+          "pointer": "/decision",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/alternative": {
+          "at": "body",
+          "pointer": "/alternative",
+          "type": "change"
+        },
+        "body:/arms": {
+          "at": "body",
+          "pointer": "/arms",
+          "type": "arms"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/decision",
+          "kind": "decision",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne retro new": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "body:/decision": {
+          "at": "body",
+          "pointer": "/decision",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/alternative": {
+          "at": "body",
+          "pointer": "/alternative",
+          "type": "change"
+        },
+        "body:/arms": {
+          "at": "body",
+          "pointer": "/arms",
+          "type": "arms"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/decision",
+          "kind": "decision",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/retro"
+    },
+    "POST /v1/retro/reopen": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "body:/study": {
+          "at": "body",
+          "pointer": "/study",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/from": {
+          "at": "body",
+          "pointer": "/from",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/basis": {
+          "at": "body",
+          "pointer": "/basis",
+          "type": "then|latest"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/study",
+          "kind": "study",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/from",
+          "kind": "decision",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne retro reopen": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "body:/study": {
+          "at": "body",
+          "pointer": "/study",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/from": {
+          "at": "body",
+          "pointer": "/from",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/basis": {
+          "at": "body",
+          "pointer": "/basis",
+          "type": "then|latest"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/study",
+          "kind": "study",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/from",
+          "kind": "decision",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/retro/reopen"
+    },
+    "POST /v1/retro/cuts": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "body:/decision": {
+          "at": "body",
+          "pointer": "/decision",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/items/*/ref": {
+          "at": "body",
+          "pointer": "/items/*/ref",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/items/*/before": {
+          "at": "body",
+          "pointer": "/items/*/before",
+          "type": "bool"
+        },
+        "body:/items/*/basis": {
+          "at": "body",
+          "pointer": "/items/*/basis",
+          "type": "text"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/decision",
+          "kind": "decision",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/items/*/ref",
+          "kind": "object",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne retro cuts": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "body:/decision": {
+          "at": "body",
+          "pointer": "/decision",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/items/*/ref": {
+          "at": "body",
+          "pointer": "/items/*/ref",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/items/*/before": {
+          "at": "body",
+          "pointer": "/items/*/before",
+          "type": "bool"
+        },
+        "body:/items/*/basis": {
+          "at": "body",
+          "pointer": "/items/*/basis",
+          "type": "text"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/decision",
+          "kind": "decision",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/items/*/ref",
+          "kind": "object",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/retro/cuts"
+    },
+    "POST /v1/retro/mechanisms": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "body:/model": {
+          "at": "body",
+          "pointer": "/model",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/evidence/*": {
+          "at": "body",
+          "pointer": "/evidence/*",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/coexist/with/*": {
+          "at": "body",
+          "pointer": "/coexist/with/*",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/coexist/how": {
+          "at": "body",
+          "pointer": "/coexist/how",
+          "type": "both|exclusive|unknown"
+        },
+        "body:/coexist/basis": {
+          "at": "body",
+          "pointer": "/coexist/basis",
+          "type": "text"
+        },
+        "body:/distinguish/*": {
+          "at": "body",
+          "pointer": "/distinguish/*",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/contribution": {
+          "at": "body",
+          "pointer": "/contribution",
+          "type": "text"
+        },
+        "body:/cost": {
+          "at": "body",
+          "pointer": "/cost",
+          "type": "int"
+        },
+        "body:/reason": {
+          "at": "body",
+          "pointer": "/reason",
+          "type": "text"
+        },
+        "body:/destinations/*/id": {
+          "at": "body",
+          "pointer": "/destinations/*/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/destinations/*/kind": {
+          "at": "body",
+          "pointer": "/destinations/*/kind",
+          "type": "extension|separate_study"
+        },
+        "body:/destinations/*/core_question": {
+          "at": "body",
+          "pointer": "/destinations/*/core_question",
+          "type": "text"
+        },
+        "body:/destinations/*/overlap/*": {
+          "at": "body",
+          "pointer": "/destinations/*/overlap/*",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/destinations/*/missing": {
+          "at": "body",
+          "pointer": "/destinations/*/missing",
+          "type": "text"
+        },
+        "body:/destinations/*/cost": {
+          "at": "body",
+          "pointer": "/destinations/*/cost",
+          "type": "int"
+        },
+        "body:/destinations/*/due": {
+          "at": "body",
+          "pointer": "/destinations/*/due",
+          "type": "utc"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/model",
+          "kind": "model",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/evidence/*",
+          "kind": "object",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/coexist/with/*",
+          "kind": "model",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/distinguish/*",
+          "kind": "experiment",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/destinations/*/id",
+          "kind": "destination",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/destinations/*/overlap/*",
+          "kind": "object",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne retro mechanism": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "body:/model": {
+          "at": "body",
+          "pointer": "/model",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/evidence/*": {
+          "at": "body",
+          "pointer": "/evidence/*",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/coexist/with/*": {
+          "at": "body",
+          "pointer": "/coexist/with/*",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/coexist/how": {
+          "at": "body",
+          "pointer": "/coexist/how",
+          "type": "both|exclusive|unknown"
+        },
+        "body:/coexist/basis": {
+          "at": "body",
+          "pointer": "/coexist/basis",
+          "type": "text"
+        },
+        "body:/distinguish/*": {
+          "at": "body",
+          "pointer": "/distinguish/*",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/contribution": {
+          "at": "body",
+          "pointer": "/contribution",
+          "type": "text"
+        },
+        "body:/cost": {
+          "at": "body",
+          "pointer": "/cost",
+          "type": "int"
+        },
+        "body:/reason": {
+          "at": "body",
+          "pointer": "/reason",
+          "type": "text"
+        },
+        "body:/destinations/*/id": {
+          "at": "body",
+          "pointer": "/destinations/*/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/destinations/*/kind": {
+          "at": "body",
+          "pointer": "/destinations/*/kind",
+          "type": "extension|separate_study"
+        },
+        "body:/destinations/*/core_question": {
+          "at": "body",
+          "pointer": "/destinations/*/core_question",
+          "type": "text"
+        },
+        "body:/destinations/*/overlap/*": {
+          "at": "body",
+          "pointer": "/destinations/*/overlap/*",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/destinations/*/missing": {
+          "at": "body",
+          "pointer": "/destinations/*/missing",
+          "type": "text"
+        },
+        "body:/destinations/*/cost": {
+          "at": "body",
+          "pointer": "/destinations/*/cost",
+          "type": "int"
+        },
+        "body:/destinations/*/due": {
+          "at": "body",
+          "pointer": "/destinations/*/due",
+          "type": "utc"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "body",
+          "pointer": "/model",
+          "kind": "model",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/evidence/*",
+          "kind": "object",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/coexist/with/*",
+          "kind": "model",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/distinguish/*",
+          "kind": "experiment",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/destinations/*/id",
+          "kind": "destination",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/destinations/*/overlap/*",
+          "kind": "object",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/retro/mechanisms"
+    },
+    "POST /v1/retro/mechanisms/{id}/decide": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/option": {
+          "at": "body",
+          "pointer": "/option",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/action": {
+          "at": "body",
+          "pointer": "/action",
+          "type": "adopt|defer|reject"
+        },
+        "body:/destination": {
+          "at": "body",
+          "pointer": "/destination",
+          "type": "id",
+          "nullable": true
+        },
+        "body:/reopen_when": {
+          "at": "body",
+          "pointer": "/reopen_when",
+          "type": "text"
+        },
+        "body:/reason": {
+          "at": "body",
+          "pointer": "/reason",
+          "type": "text"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "mechanism_option",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/option",
+          "kind": "mechanism_option",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/destination",
+          "kind": "destination",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "POST /v1/retro/{id}/origin": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/branch": {
+          "at": "body",
+          "pointer": "/branch",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/head": {
+          "at": "body",
+          "pointer": "/head",
+          "type": "int"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/branch",
+          "kind": "branch",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne retro origin": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/branch": {
+          "at": "body",
+          "pointer": "/branch",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/head": {
+          "at": "body",
+          "pointer": "/head",
+          "type": "int"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/branch",
+          "kind": "branch",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/retro/{id}/origin"
+    },
+    "POST /v1/retro/{id}/arms/{arm}/start": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "path:/arm": {
+          "at": "path",
+          "pointer": "/arm",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "path",
+          "pointer": "/arm",
+          "kind": "retro_arm",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne retro start": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "path:/arm": {
+          "at": "path",
+          "pointer": "/arm",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "path",
+          "pointer": "/arm",
+          "kind": "retro_arm",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/retro/{id}/arms/{arm}/start"
+    },
+    "POST /v1/retro/{id}/arms/{arm}/forecast": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "path:/arm": {
+          "at": "path",
+          "pointer": "/arm",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/step": {
+          "at": "body",
+          "pointer": "/step",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/hypotheses": {
+          "at": "body",
+          "pointer": "/hypotheses",
+          "type": "array"
+        },
+        "body:/predictions/*/id": {
+          "at": "body",
+          "pointer": "/predictions/*/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/predictions/*/claim": {
+          "at": "body",
+          "pointer": "/predictions/*/claim",
+          "type": "text"
+        },
+        "body:/predictions/*/metric": {
+          "at": "body",
+          "pointer": "/predictions/*/metric",
+          "type": "text"
+        },
+        "body:/predictions/*/condition/op": {
+          "at": "body",
+          "pointer": "/predictions/*/condition/op",
+          "type": "operator"
+        },
+        "body:/predictions/*/condition/value": {
+          "at": "body",
+          "pointer": "/predictions/*/condition/value",
+          "type": "number"
+        },
+        "body:/inputs/*": {
+          "at": "body",
+          "pointer": "/inputs/*",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "path",
+          "pointer": "/arm",
+          "kind": "retro_arm",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/step",
+          "kind": "step",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/predictions/*/id",
+          "kind": "prediction",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/inputs/*",
+          "kind": "object",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne retro forecast": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "path:/arm": {
+          "at": "path",
+          "pointer": "/arm",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/step": {
+          "at": "body",
+          "pointer": "/step",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/hypotheses": {
+          "at": "body",
+          "pointer": "/hypotheses",
+          "type": "array"
+        },
+        "body:/predictions/*/id": {
+          "at": "body",
+          "pointer": "/predictions/*/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/predictions/*/claim": {
+          "at": "body",
+          "pointer": "/predictions/*/claim",
+          "type": "text"
+        },
+        "body:/predictions/*/metric": {
+          "at": "body",
+          "pointer": "/predictions/*/metric",
+          "type": "text"
+        },
+        "body:/predictions/*/condition/op": {
+          "at": "body",
+          "pointer": "/predictions/*/condition/op",
+          "type": "operator"
+        },
+        "body:/predictions/*/condition/value": {
+          "at": "body",
+          "pointer": "/predictions/*/condition/value",
+          "type": "number"
+        },
+        "body:/inputs/*": {
+          "at": "body",
+          "pointer": "/inputs/*",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "path",
+          "pointer": "/arm",
+          "kind": "retro_arm",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/step",
+          "kind": "step",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/predictions/*/id",
+          "kind": "prediction",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/inputs/*",
+          "kind": "object",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/retro/{id}/arms/{arm}/forecast"
+    },
+    "POST /v1/retro/{id}/arms/{arm}/judge": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "path:/arm": {
+          "at": "path",
+          "pointer": "/arm",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "path",
+          "pointer": "/arm",
+          "kind": "retro_arm",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne retro judge": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "path:/arm": {
+          "at": "path",
+          "pointer": "/arm",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "path",
+          "pointer": "/arm",
+          "kind": "retro_arm",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/retro/{id}/arms/{arm}/judge"
+    },
+    "POST /v1/retro/{id}/arms/{arm}/advance": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "path:/arm": {
+          "at": "path",
+          "pointer": "/arm",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "path",
+          "pointer": "/arm",
+          "kind": "retro_arm",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne retro advance": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "path:/arm": {
+          "at": "path",
+          "pointer": "/arm",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "path",
+          "pointer": "/arm",
+          "kind": "retro_arm",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/retro/{id}/arms/{arm}/advance"
+    },
+    "POST /v1/retro/{id}/arms/{arm}/revise": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "path:/arm": {
+          "at": "path",
+          "pointer": "/arm",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/at_step": {
+          "at": "body",
+          "pointer": "/at_step",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/change": {
+          "at": "body",
+          "pointer": "/change",
+          "type": "change"
+        },
+        "body:/reason": {
+          "at": "body",
+          "pointer": "/reason",
+          "type": "text"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "path",
+          "pointer": "/arm",
+          "kind": "retro_arm",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/at_step",
+          "kind": "step",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne retro revise": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "path:/arm": {
+          "at": "path",
+          "pointer": "/arm",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/at_step": {
+          "at": "body",
+          "pointer": "/at_step",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/change": {
+          "at": "body",
+          "pointer": "/change",
+          "type": "change"
+        },
+        "body:/reason": {
+          "at": "body",
+          "pointer": "/reason",
+          "type": "text"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "path",
+          "pointer": "/arm",
+          "kind": "retro_arm",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/at_step",
+          "kind": "step",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/retro/{id}/arms/{arm}/revise"
+    },
+    "POST /v1/retro/{id}/arms/{arm}/skip": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "path:/arm": {
+          "at": "path",
+          "pointer": "/arm",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/key": {
+          "at": "body",
+          "pointer": "/key",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/reason": {
+          "at": "body",
+          "pointer": "/reason",
+          "type": "text"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "path",
+          "pointer": "/arm",
+          "kind": "retro_arm",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/key",
+          "kind": "step",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne retro skip": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "path:/arm": {
+          "at": "path",
+          "pointer": "/arm",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/key": {
+          "at": "body",
+          "pointer": "/key",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/reason": {
+          "at": "body",
+          "pointer": "/reason",
+          "type": "text"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "path",
+          "pointer": "/arm",
+          "kind": "retro_arm",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/key",
+          "kind": "step",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/retro/{id}/arms/{arm}/skip"
+    },
+    "POST /v1/retro/{id}/arms/{arm}/finish": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "path:/arm": {
+          "at": "path",
+          "pointer": "/arm",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/reason": {
+          "at": "body",
+          "pointer": "/reason",
+          "type": "text"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "path",
+          "pointer": "/arm",
+          "kind": "retro_arm",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne retro finish": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "path:/arm": {
+          "at": "path",
+          "pointer": "/arm",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/reason": {
+          "at": "body",
+          "pointer": "/reason",
+          "type": "text"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "path",
+          "pointer": "/arm",
+          "kind": "retro_arm",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/retro/{id}/arms/{arm}/finish"
+    },
+    "POST /v1/retro/{id}/arms/{arm}/score": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "path:/arm": {
+          "at": "path",
+          "pointer": "/arm",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/forecast": {
+          "at": "body",
+          "pointer": "/forecast",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/claim": {
+          "at": "body",
+          "pointer": "/claim",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/verdict": {
+          "at": "body",
+          "pointer": "/verdict",
+          "type": "verdict"
+        },
+        "body:/reason": {
+          "at": "body",
+          "pointer": "/reason",
+          "type": "text"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "path",
+          "pointer": "/arm",
+          "kind": "retro_arm",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/forecast",
+          "kind": "forecast",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/claim",
+          "kind": "claim",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne retro score": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "path:/arm": {
+          "at": "path",
+          "pointer": "/arm",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/forecast": {
+          "at": "body",
+          "pointer": "/forecast",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/claim": {
+          "at": "body",
+          "pointer": "/claim",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/verdict": {
+          "at": "body",
+          "pointer": "/verdict",
+          "type": "verdict"
+        },
+        "body:/reason": {
+          "at": "body",
+          "pointer": "/reason",
+          "type": "text"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "path",
+          "pointer": "/arm",
+          "kind": "retro_arm",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/forecast",
+          "kind": "forecast",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/claim",
+          "kind": "claim",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/retro/{id}/arms/{arm}/score"
+    },
+    "POST /v1/retro/{id}/groups": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/steps/*/arm": {
+          "at": "body",
+          "pointer": "/steps/*/arm",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/steps/*/step": {
+          "at": "body",
+          "pointer": "/steps/*/step",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/reason": {
+          "at": "body",
+          "pointer": "/reason",
+          "type": "text"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/steps/*/arm",
+          "kind": "retro_arm",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/steps/*/step",
+          "kind": "step",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne retro group": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/steps/*/arm": {
+          "at": "body",
+          "pointer": "/steps/*/arm",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/steps/*/step": {
+          "at": "body",
+          "pointer": "/steps/*/step",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/reason": {
+          "at": "body",
+          "pointer": "/reason",
+          "type": "text"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/steps/*/arm",
+          "kind": "retro_arm",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/steps/*/step",
+          "kind": "step",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/retro/{id}/groups"
+    },
+    "GET /v1/retro/{id}/arms/natural/needs": {
+      "view": "study",
+      "use": "search",
+      "level": "summary",
+      "cross": [
+        "title",
+        "construct",
+        "conclusion_status"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "query:/after": {
+          "at": "query",
+          "pointer": "/after",
+          "type": "cursor"
+        },
+        "query:/limit": {
+          "at": "query",
+          "pointer": "/limit",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "search"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "items",
+        "next"
+      ],
+      "shape": "list"
+    },
+    "POST /v1/retro/{id}/arms/natural/needs": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/need": {
+          "at": "body",
+          "pointer": "/need",
+          "type": "text"
+        },
+        "body:/basis/*": {
+          "at": "body",
+          "pointer": "/basis/*",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/source": {
+          "at": "body",
+          "pointer": "/source",
+          "type": "source"
+        },
+        "body:/date": {
+          "at": "body",
+          "pointer": "/date",
+          "type": "date"
+        },
+        "body:/kind": {
+          "at": "body",
+          "pointer": "/kind",
+          "type": "literature|collection|experiment"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/basis/*",
+          "kind": "object",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne retro need": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/need": {
+          "at": "body",
+          "pointer": "/need",
+          "type": "text"
+        },
+        "body:/basis/*": {
+          "at": "body",
+          "pointer": "/basis/*",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/source": {
+          "at": "body",
+          "pointer": "/source",
+          "type": "source"
+        },
+        "body:/date": {
+          "at": "body",
+          "pointer": "/date",
+          "type": "date"
+        },
+        "body:/kind": {
+          "at": "body",
+          "pointer": "/kind",
+          "type": "literature|collection|experiment"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/basis/*",
+          "kind": "object",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/retro/{id}/arms/natural/needs"
+    },
+    "POST /v1/retro/{id}/arms/natural/needs/{nid}/decide": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "path:/nid": {
+          "at": "path",
+          "pointer": "/nid",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/action": {
+          "at": "body",
+          "pointer": "/action",
+          "type": "approve|decline"
+        },
+        "body:/reason": {
+          "at": "body",
+          "pointer": "/reason",
+          "type": "text"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "path",
+          "pointer": "/nid",
+          "kind": "need",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "POST /v1/retro/{id}/arms/natural/needs/{nid}/receive": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "path:/nid": {
+          "at": "path",
+          "pointer": "/nid",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/refs/*": {
+          "at": "body",
+          "pointer": "/refs/*",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "retro",
+          "use": "see"
+        },
+        {
+          "at": "path",
+          "pointer": "/nid",
+          "kind": "need",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/refs/*",
+          "kind": "object",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "GET /v1/papers/{id}/structures": {
+      "view": "study",
+      "use": "search",
+      "level": "summary",
+      "cross": [
+        "title",
+        "construct",
+        "conclusion_status"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "query:/after": {
+          "at": "query",
+          "pointer": "/after",
+          "type": "cursor"
+        },
+        "query:/limit": {
+          "at": "query",
+          "pointer": "/limit",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "paper",
+          "use": "search"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "items",
+        "next"
+      ],
+      "shape": "list"
+    },
+    "GET /v1/papers/{id}/structures/{sid}": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "path:/sid": {
+          "at": "path",
+          "pointer": "/sid",
+          "type": "id",
+          "nullable": false
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "paper",
+          "use": "see"
+        },
+        {
+          "at": "path",
+          "pointer": "/sid",
+          "kind": "paper_structure",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [
+        "ref",
+        "version",
+        "latest",
+        "body",
+        "state",
+        "basis"
+      ],
+      "shape": "detail"
+    },
+    "POST /v1/papers/{id}/structures": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/kind": {
+          "at": "body",
+          "pointer": "/kind",
+          "type": "merged|split"
+        },
+        "body:/papers/*/paper_key": {
+          "at": "body",
+          "pointer": "/papers/*/paper_key",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/papers/*/core_question": {
+          "at": "body",
+          "pointer": "/papers/*/core_question",
+          "type": "text"
+        },
+        "body:/papers/*/claims/*/key": {
+          "at": "body",
+          "pointer": "/papers/*/claims/*/key",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/papers/*/claims/*/text": {
+          "at": "body",
+          "pointer": "/papers/*/claims/*/text",
+          "type": "text"
+        },
+        "body:/papers/*/claims/*/scope": {
+          "at": "body",
+          "pointer": "/papers/*/claims/*/scope",
+          "type": "single|synthesis"
+        },
+        "body:/papers/*/claims/*/evidence/*": {
+          "at": "body",
+          "pointer": "/papers/*/claims/*/evidence/*",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/papers/*/claims/*/needs/*": {
+          "at": "body",
+          "pointer": "/papers/*/claims/*/needs/*",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/papers/*/figures/*/key": {
+          "at": "body",
+          "pointer": "/papers/*/figures/*/key",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/papers/*/figures/*/figure": {
+          "at": "body",
+          "pointer": "/papers/*/figures/*/figure",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/experiments/*/key": {
+          "at": "body",
+          "pointer": "/experiments/*/key",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/experiments/*/ref": {
+          "at": "body",
+          "pointer": "/experiments/*/ref",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/experiments/*/paper": {
+          "at": "body",
+          "pointer": "/experiments/*/paper",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/experiments/*/state": {
+          "at": "body",
+          "pointer": "/experiments/*/state",
+          "type": "state"
+        },
+        "body:/experiments/*/remaining_minutes": {
+          "at": "body",
+          "pointer": "/experiments/*/remaining_minutes",
+          "type": "int"
+        },
+        "body:/experiments/*/cost": {
+          "at": "body",
+          "pointer": "/experiments/*/cost",
+          "type": "int"
+        },
+        "body:/shared_work/*": {
+          "at": "body",
+          "pointer": "/shared_work/*",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/goals": {
+          "at": "body",
+          "pointer": "/goals",
+          "type": "map"
+        },
+        "body:/deadline": {
+          "at": "body",
+          "pointer": "/deadline",
+          "type": "utc"
+        },
+        "body:/parent": {
+          "at": "body",
+          "pointer": "/parent",
+          "type": "Ref",
+          "nullable": true
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "paper",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/papers/*/paper_key",
+          "kind": "paper_key",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/papers/*/claims/*/key",
+          "kind": "claim",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/papers/*/claims/*/evidence/*",
+          "kind": "object",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/papers/*/claims/*/needs/*",
+          "kind": "experiment",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/papers/*/figures/*/key",
+          "kind": "figure",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/papers/*/figures/*/figure",
+          "kind": "figure",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/experiments/*/key",
+          "kind": "experiment",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/experiments/*/ref",
+          "kind": "experiment",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/experiments/*/paper",
+          "kind": "paper_key",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/shared_work/*",
+          "kind": "experiment",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/parent",
+          "kind": "paper_structure",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "ariadne paper structure": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/kind": {
+          "at": "body",
+          "pointer": "/kind",
+          "type": "merged|split"
+        },
+        "body:/papers/*/paper_key": {
+          "at": "body",
+          "pointer": "/papers/*/paper_key",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/papers/*/core_question": {
+          "at": "body",
+          "pointer": "/papers/*/core_question",
+          "type": "text"
+        },
+        "body:/papers/*/claims/*/key": {
+          "at": "body",
+          "pointer": "/papers/*/claims/*/key",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/papers/*/claims/*/text": {
+          "at": "body",
+          "pointer": "/papers/*/claims/*/text",
+          "type": "text"
+        },
+        "body:/papers/*/claims/*/scope": {
+          "at": "body",
+          "pointer": "/papers/*/claims/*/scope",
+          "type": "single|synthesis"
+        },
+        "body:/papers/*/claims/*/evidence/*": {
+          "at": "body",
+          "pointer": "/papers/*/claims/*/evidence/*",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/papers/*/claims/*/needs/*": {
+          "at": "body",
+          "pointer": "/papers/*/claims/*/needs/*",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/papers/*/figures/*/key": {
+          "at": "body",
+          "pointer": "/papers/*/figures/*/key",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/papers/*/figures/*/figure": {
+          "at": "body",
+          "pointer": "/papers/*/figures/*/figure",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/experiments/*/key": {
+          "at": "body",
+          "pointer": "/experiments/*/key",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/experiments/*/ref": {
+          "at": "body",
+          "pointer": "/experiments/*/ref",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/experiments/*/paper": {
+          "at": "body",
+          "pointer": "/experiments/*/paper",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/experiments/*/state": {
+          "at": "body",
+          "pointer": "/experiments/*/state",
+          "type": "state"
+        },
+        "body:/experiments/*/remaining_minutes": {
+          "at": "body",
+          "pointer": "/experiments/*/remaining_minutes",
+          "type": "int"
+        },
+        "body:/experiments/*/cost": {
+          "at": "body",
+          "pointer": "/experiments/*/cost",
+          "type": "int"
+        },
+        "body:/shared_work/*": {
+          "at": "body",
+          "pointer": "/shared_work/*",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/goals": {
+          "at": "body",
+          "pointer": "/goals",
+          "type": "map"
+        },
+        "body:/deadline": {
+          "at": "body",
+          "pointer": "/deadline",
+          "type": "utc"
+        },
+        "body:/parent": {
+          "at": "body",
+          "pointer": "/parent",
+          "type": "Ref",
+          "nullable": true
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "paper",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/papers/*/paper_key",
+          "kind": "paper_key",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/papers/*/claims/*/key",
+          "kind": "claim",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/papers/*/claims/*/evidence/*",
+          "kind": "object",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/papers/*/claims/*/needs/*",
+          "kind": "experiment",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/papers/*/figures/*/key",
+          "kind": "figure",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/papers/*/figures/*/figure",
+          "kind": "figure",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/experiments/*/key",
+          "kind": "experiment",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/experiments/*/ref",
+          "kind": "experiment",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/experiments/*/paper",
+          "kind": "paper_key",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/shared_work/*",
+          "kind": "experiment",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/parent",
+          "kind": "paper_structure",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      },
+      "operation": "POST /v1/papers/{id}/structures"
+    },
+    "POST /v1/papers/{id}/structures/{sid}/reviews": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "path:/sid": {
+          "at": "path",
+          "pointer": "/sid",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/structure": {
+          "at": "body",
+          "pointer": "/structure",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/pair": {
+          "at": "body",
+          "pointer": "/pair",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/angle": {
+          "at": "body",
+          "pointer": "/angle",
+          "type": "text"
+        },
+        "body:/opinions/*/id": {
+          "at": "body",
+          "pointer": "/opinions/*/id",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/opinions/*/paper_key": {
+          "at": "body",
+          "pointer": "/opinions/*/paper_key",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/opinions/*/item": {
+          "at": "body",
+          "pointer": "/opinions/*/item",
+          "type": "id",
+          "nullable": true
+        },
+        "body:/opinions/*/text": {
+          "at": "body",
+          "pointer": "/opinions/*/text",
+          "type": "text"
+        },
+        "body:/opinions/*/evidence/*": {
+          "at": "body",
+          "pointer": "/opinions/*/evidence/*",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/status": {
+          "at": "body",
+          "pointer": "/status",
+          "type": "returned|not_returned"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "paper",
+          "use": "see"
+        },
+        {
+          "at": "path",
+          "pointer": "/sid",
+          "kind": "paper_structure",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/structure",
+          "kind": "paper_structure",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/pair",
+          "kind": "structure_pair",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/opinions/*/id",
+          "kind": "opinion",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/opinions/*/paper_key",
+          "kind": "paper_key",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/opinions/*/item",
+          "kind": "item",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/opinions/*/evidence/*",
+          "kind": "object",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "POST /v1/papers/{id}/structures/{sid}/responses": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "path:/sid": {
+          "at": "path",
+          "pointer": "/sid",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/on": {
+          "at": "body",
+          "pointer": "/on",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/stance": {
+          "at": "body",
+          "pointer": "/stance",
+          "type": "text"
+        },
+        "body:/evidence/*": {
+          "at": "body",
+          "pointer": "/evidence/*",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/changed": {
+          "at": "body",
+          "pointer": "/changed",
+          "type": "change"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "paper",
+          "use": "see"
+        },
+        {
+          "at": "path",
+          "pointer": "/sid",
+          "kind": "paper_structure",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/on",
+          "kind": "opinion",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/evidence/*",
+          "kind": "object",
+          "use": "see"
+        }
+      ],
+      "confirm": false,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    },
+    "POST /v1/papers/{id}/structures/{sid}/choose": {
+      "view": "study",
+      "use": "see",
+      "level": "per_field",
+      "cross": [
+        "ref",
+        "fields"
+      ],
+      "request": {
+        "path:/id": {
+          "at": "path",
+          "pointer": "/id",
+          "type": "id",
+          "nullable": false
+        },
+        "path:/sid": {
+          "at": "path",
+          "pointer": "/sid",
+          "type": "id",
+          "nullable": false
+        },
+        "body:/pair": {
+          "at": "body",
+          "pointer": "/pair",
+          "type": "Ref",
+          "nullable": false
+        },
+        "body:/structure": {
+          "at": "body",
+          "pointer": "/structure",
+          "type": "Ref",
+          "nullable": true
+        },
+        "body:/action": {
+          "at": "body",
+          "pointer": "/action",
+          "type": "choose|defer"
+        },
+        "body:/revisit_by": {
+          "at": "body",
+          "pointer": "/revisit_by",
+          "type": "utc"
+        },
+        "body:/reason": {
+          "at": "body",
+          "pointer": "/reason",
+          "type": "text"
+        },
+        "body:/request_id": {
+          "at": "body",
+          "pointer": "/request_id",
+          "type": "request_key"
+        },
+        "body:/base_version": {
+          "at": "body",
+          "pointer": "/base_version",
+          "type": "int"
+        },
+        "body:/dry_run": {
+          "at": "body",
+          "pointer": "/dry_run",
+          "type": "bool"
+        },
+        "body:/preview_sha256": {
+          "at": "body",
+          "pointer": "/preview_sha256",
+          "type": "sha256"
+        }
+      },
+      "scope": [
+        {
+          "at": "path",
+          "pointer": "/id",
+          "kind": "paper",
+          "use": "see"
+        },
+        {
+          "at": "path",
+          "pointer": "/sid",
+          "kind": "paper_structure",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/pair",
+          "kind": "structure_pair",
+          "use": "see"
+        },
+        {
+          "at": "body",
+          "pointer": "/structure",
+          "kind": "paper_structure",
+          "use": "see"
+        }
+      ],
+      "confirm": true,
+      "response": [],
+      "shape": "write",
+      "response_schema": {
+        "unspecified": true,
+        "checked": [
+          "0B",
+          "0A",
+          "0",
+          "1–8"
+        ]
+      }
+    }
+  },
+  "policy": {
+    "search": [
+      "summary",
+      [
+        "title",
+        "construct",
+        "conclusion_status"
+      ]
+    ],
+    "similar": [
+      "summary",
+      [
+        "title",
+        "construct",
+        "conclusion_status",
+        "confirmed_excerpt"
+      ]
+    ],
+    "see": [
+      "per_field",
+      [
+        "ref",
+        "fields"
+      ]
+    ],
+    "compare": [
+      "full",
+      [
+        "estimates",
+        "definitions"
+      ]
+    ],
+    "borrow": [
+      "full",
+      [
+        "authorized_version"
+      ]
+    ],
+    "run": [
+      "full",
+      []
+    ],
+    "cite": [
+      "summary",
+      [
+        "location",
+        "conclusion_status"
+      ]
+    ],
+    "export": [
+      "per_content",
+      [
+        "authorized_fields"
+      ]
+    ]
+  },
+  "paging": {
+    "default": 50,
+    "maximum": 200,
+    "order": [
+      "created_at",
+      "id"
+    ]
+  },
+  "errors": [
+    "not_found",
+    "stale_version",
+    "request_conflict",
+    "preview_changed",
+    "not_wired",
+    "exploration_budget",
+    "needs_setup",
+    "not_released"
+  ]
+}
