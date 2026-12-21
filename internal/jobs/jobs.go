@@ -90,6 +90,7 @@ type Job struct {
 	Resolution    *Resolution       `json:"resolution,omitempty"`
 }
 type Receipt struct {
+	ReplySHA256   string            `json:"reply_sha256,omitempty"`
 	JobID         string            `json:"job_id"`
 	Outcome       string            `json:"outcome"`
 	Run           string            `json:"run,omitempty"`

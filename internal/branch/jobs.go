@@ -800,6 +800,7 @@ func (d *Dispatcher) policyObject(j *jobs.Job) (policy.Object, error) {
 	if p.Selection != nil {
 		o.Selection = p.Selection.ID
 		o.SelectionVersion = p.Selection.Version
+		o.SelectionSHA256 = p.Selection.SHA256
 	}
 	scripts := make(map[string]string)
 	for _, file := range b.manifest.Files {

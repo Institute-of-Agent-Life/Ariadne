@@ -29,6 +29,7 @@ type Channel struct {
 }
 
 type Object struct {
+	SelectionSHA256  string   `json:"selection_sha256,omitempty"`
 	WallSeconds      int64    `json:"-"`
 	Excerpt          bool     `json:"-"`
 	Study            string   `json:"study"`
@@ -236,6 +237,9 @@ func (p Policy) Authorize(j *jobs.Job, o Object, action string) (budget.Request,
 			continue
 		}
 		a := g.Object
+		if o.SelectionSHA256 != "" && a.SelectionSHA256 != o.SelectionSHA256 || action == "read_excerpt" && (o.SelectionSHA256 == "" || o.Selection == "" || o.SelectionVersion != 0) {
+			continue
+		}
 		if a.Study != o.Study || a.BaseRunSHA256 != o.BaseRunSHA256 || a.Selection != o.Selection || a.SelectionVersion != o.SelectionVersion || !covers(a.Scopes, o.Scopes) || !covers(a.Scripts, o.Scripts) {
 			continue
 		}
