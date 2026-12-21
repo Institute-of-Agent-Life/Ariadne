@@ -35,7 +35,7 @@
   },
   "checks": {
     "exited_months": {
-      "passed": true,
+      "passed": false,
       "evidence": [
         {
           "kind": "sequence",
@@ -46,7 +46,7 @@
       "confirmed_by": "synthetic-observer"
     },
     "two_steps": {
-      "passed": true,
+      "passed": false,
       "evidence": [
         {
           "kind": "sequence",
@@ -57,7 +57,7 @@
       "confirmed_by": "synthetic-observer"
     },
     "mismatch": {
-      "passed": true,
+      "passed": false,
       "evidence": [
         {
           "kind": "audit",

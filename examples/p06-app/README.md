@@ -73,6 +73,10 @@ python3 -I examples/p06-app/test_app.py -v
 
 `oracle.py` 不讀估計腳本或運行結果，以正規方程消元獨立求點估計和 x 的影響權重。expected.json 的 lists、kept、units、samples、exits、cells、reselect、deltas 分別為名單、保留記錄、單位（x 為比例）、各格鍵與排除、A→B 退出、各格估計及三種 se、重選結果與差值。例 a01-2025-06 的 reason 為 gap，missing 為 lag_active。paper/table.json 固定 term x 與 cells 的 A/B/C 係數。repair/activity.csv 是從原月檔重建的正確右表，用來在暫存區替換對調資料後重新執行三格。
 
+不同 Python 版本的浮點求和順序會改變最末幾位。核對器與檢查器只對估計、標準誤、區間端點和差值使用 `math.isclose`，相對容差 1e-9，絕對容差 1e-12。兩值的絕對差須小於或等於兩個界限中較大者，接近零時用絕對界限。樣本鍵、排除原因、計數和其他離散值精確比對。相同版本、相同環境下連續兩次重寫 expected.json 必須逐位元組相同。清單與參考檔重生、聯合運行重跑的報告也保留逐位元組檢查。
+
+基準及兩份補前期資料各須有 15 款產品，產品集合與候選面板相同。核對器按 App、月份比對全部活躍值和月檔，包含未用於當期估計的八月。prior-only 只增加 2024-12 的 15 筆，with-prior 在此基礎上再補 a01 的 2025-05。
+
 ## trials/ 合成試用
 
 以下均為離線測例，供測試程式讀入。每份 JSON 以 synthetic 標明。證據樣本只描述輸入形態，需要實際查驗核心證據時，測試端須用本次建立的工作區紀錄和摘要替換它們。
@@ -87,6 +91,10 @@ python3 -I examples/p06-app/test_app.py -v
 | adoption/interest.json | 六階段的 observed、at、evidence、payer。採購、預算、付款留 null，未觀察。 |
 | decisions/*.json | criteria、decided_by、outcome、per_criterion、failing_step、retest、hypothesis_outcome、tool_outcome、reason。stop 固定原結束檔摘要，incomplete 為缺復測的 rework 反例。 |
 | sessions/next-reminder/corrections/v1.json | at、reason、segments。決定後才把 checking 從 5 分鐘更正為 10 分鐘，原決定仍取舊版。 |
+
+檢查器按任務代碼核對必答項和證據類型，逐場比對回答、證據、研究者確認與預期成敗。未完成採用的場次所有必答項都不通過。兩份決定都引用 next-reminder 的原始結束紀錄，檢查時按場次 id 找檔，再核對 SHA-256 和更正時間。
+
+次日查驗用兩份合成證據。withdraw 的 `decided_at` 是前一天的決定時間，`from_version` 是撤回目標版本，`at` 是本場取得該決定的時間。view 的 `withdrawal` 指向同場的撤回證據，`at` 是查看時間，`viewed_version` 是實際查看版本。兩份證據的摘要均列在 old_version 中。next-ok 查到目標 v1，next-wrong 查到 v2，next-reminder 查到 v1 但用過外部提醒。
 
 ## 第 8 節條目對照
 

@@ -37,7 +37,12 @@
         {
           "kind": "withdraw",
           "id": "next-ok-withdraw",
-          "sha256": "dd5f39ebc92e9425b1032e54152fd0804b86ae931b36ff4559fdee1bb4fe4aa4"
+          "sha256": "dbb96d0e100eb9767c0a36a2d093811dab6ac199d2f0d3ee098471c172d2406e"
+        },
+        {
+          "kind": "view",
+          "id": "next-ok-view",
+          "sha256": "8d93d8219a71874e6d84e0682d503127be7ad31d15a3dc829c000e9e0fda16cc"
         }
       ],
       "confirmed_by": "synthetic-observer"

@@ -35,7 +35,13 @@
   "checks": {
     "exited_months": {
       "passed": false,
-      "evidence": [],
+      "evidence": [
+        {
+          "kind": "sequence",
+          "id": "miss-june-sequence",
+          "sha256": "ef65a3ff4e1fb844ad103c9b4df8efa09617416666753bc2645a832f34a62ca6"
+        }
+      ],
       "confirmed_by": "synthetic-observer"
     },
     "two_steps": {

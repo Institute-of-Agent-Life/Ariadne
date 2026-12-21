@@ -1,5 +1,6 @@
 """Offline CLI and data checks for synthetic T04. No live research or external service."""
 from contextlib import contextmanager
+from datetime import date, timedelta
 import hashlib
 import http.client
 import json
@@ -20,7 +21,7 @@ ROOT = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT))
 import oracle
-from oracle import require, rows, unique
+from oracle import near, require, rows, unique
 
 CLI = Path(os.environ["TMPDIR"])/"ariadne"
 AUTHOR = "synthetic-p06"
@@ -211,7 +212,7 @@ def restore(run, work):
     return derived
 
 
-def near(x, y):
+def input_equal(x, y):
     return math.isclose(float(x), float(y), abs_tol=EPS, rel_tol=0)
 
 
@@ -264,7 +265,7 @@ def check_tables(src, out, expected, restored):
         changed = u!=expected["units"][key]
         require(changed==(restored and key==FOCUS), "unexpected unit change "+key)
         require(row["product"]==key[:3] and row["month"]==key[4:] and
-                row["in_sample"]==str(int(key in sample)) and near(row["x"],100*u["x"]) and
+                row["in_sample"]==str(int(key in sample)) and input_equal(row["x"],100*u["x"]) and
                 all(int(row[f])==u[f] for f in ("numerator","denominator")), "unit "+key)
     return units,sample
 
@@ -309,7 +310,7 @@ def check_frame(src, out, flags, case, expected, restored):
         k = r.pop("unit")
         require(r.keys()==frame[k].keys(), "frame columns "+k)
         for col,val in frame[k].items():
-            require(r[col]==val if isinstance(val,str) else near(r[col],val), f"value_mismatch {k} {col}")
+            require(r[col]==val if isinstance(val,str) else input_equal(r[col],val), f"value_mismatch {k} {col}")
     return frame
 
 
@@ -488,7 +489,7 @@ def check_repair(tmp,runs,expected,swapped):
 def check_runs(tmp):
     import generate
     expected = read(ROOT/"expected.json")
-    require(expected==oracle.compute(), "expected.json differs")
+    oracle.check_expected(oracle.compute(),expected)
     runs,work = tmp/"runs", tmp/"workspace"
     runs.mkdir()
     work.mkdir()
@@ -547,15 +548,134 @@ def check_runs(tmp):
     for key,pair in sorted(engines.items()):
         a,b = pair["r"],pair["python"]
         require(all(near(a[k],b[k]) for k in ("estimate","se")), f"engine divergence {key}")
+        require(len(a["ci"])==len(b["ci"])==2 and all(near(x,y) for x,y in zip(a["ci"],b["ci"])),
+                f"engine interval divergence {key}")
         print("PASS engines",*key,"|delta|",abs(a["estimate"]-b["estimate"]))
     check_repair(tmp,runs,expected,swapped)
     print("PASS",len(manifests),"synthetic manifests")
+
+
+# These are fixture expectations, not decisions about real participants.
+REQUIRED = {
+    "t04_handover": dict(exited_months="sequence", two_steps="sequence", mismatch="audit"),
+    "v308_rescue": dict(restored="run", preview="preview", executed="run", withdrawn="withdraw"),
+    "v324_next_day": dict(old_version="withdraw view", night="changes", independent="session"),
+    "r18_10_retell": dict(question="session", basis="session", next_step="session", refusal="reject"),
+    "r18_16_demo": dict(tree="run", replacement="run", comparison="run", original="withdraw", retell="session"),
+}
+# Deliberate missing evidence must remain missing in these negative controls.
+ABSENT = {"retell-only":{"restored","executed","withdrawn"}, "no-reason":{"refusal"},
+          "demo-partial":{"retell"}}
+FAILURES = {**ABSENT, "miss-june":{"exited_months"}, "next-wrong":{"old_version"},
+            "next-reminder":{"independent"}, "unfinished":set(REQUIRED["t04_handover"])}
+
+
+def trial_evidence(root, sid, start, end, observer):
+    required = REQUIRED[start["task"]]
+    checks = end["checks"]
+    require(isinstance(checks,dict) and checks.keys()==required.keys(), "required checks "+sid)
+    records = {}
+    for name, kinds in required.items():
+        item = checks[name]
+        require(item.get("confirmed_by")==observer, "confirmed_by "+sid+" "+name)
+        refs = item.get("evidence")
+        wanted = [] if name in ABSENT.get(sid,()) else kinds.split()
+        require(isinstance(refs,list) and sorted(r["kind"] for r in refs)==sorted(wanted),
+                "evidence kind "+sid+" "+name)
+        for ref in refs:
+            kind = ref["kind"]
+            require(ref["id"]==sid+"-"+kind, "evidence id "+sid+" "+name)
+            path = root/"evidence"/(ref["id"]+".json")
+            record = read(path)
+            require(record["synthetic"] is True and record["session"]==sid and
+                    record["study"]==dict(id="t04",synthetic=True) and record["version"]==1 and
+                    record["kind"]==kind and record["id"]==ref["id"] and digest(path)==ref["sha256"]
+                    and start["started_at"]<=record["at"]<=end["ended_at"], "trial binding "+sid)
+            records[kind] = record
+    return records
+
+
+def trial_outcome(root, sid, start, end, observer):
+    task = start["task"]
+    records = trial_evidence(root,sid,start,end,observer)
+    answers, retell = end["answers"],end["retell"]
+    def filled(fields,key):
+        return isinstance(fields.get(key),str) and bool(fields[key].strip())
+
+    if task=="t04_handover":
+        seq = records["sequence"]
+        require(seq["exits"]==["2025-01","2025-06"], "exited_months sequence "+sid)
+        result = dict(exited_months=sorted(answers["exited_months"])==seq["exits"],
+                      two_steps=seq["steps"]==["sample","spec"] and filled(answers,"explanation"),
+                      mismatch=records["audit"]["mismatch"]==["a02-2025-03","a02-2025-06"])
+    elif task=="v324_next_day":
+        withdrawal,view = records["withdraw"],records["view"]
+        day = date.fromisoformat(start["started_at"][:10])
+        require(date.fromisoformat(withdrawal["decided_at"][:10])==day-timedelta(days=1),
+                "previous day withdrawal "+sid)
+        require(view["withdrawal"]==withdrawal["id"] and withdrawal["at"]<=view["at"], "view binding "+sid)
+        require(answers["target_version"]==withdrawal["from_version"]==1, "target_version "+sid)
+        require(answers["viewed_version"]==view["viewed_version"], "viewed_version "+sid)
+        if sid=="next-wrong":
+            require(end["external_reminders"]==0, "wrong version must be isolated")
+        result = dict(old_version=view["viewed_version"]==withdrawal["from_version"],
+                      night=records["changes"].get("events")==[],
+                      independent=end["external_reminders"]==end["help_requests"]==0)
+    elif task=="r18_10_retell":
+        result = {key:filled(retell,key) for key in ("question","basis","next_step")}
+        result["refusal"] = filled(records.get("reject",{}),"reason")
+    else:
+        run = records.get("run",{})
+        restored = run.get("record")==RESTORE and run.get("kept")==1
+        withdrawn = records.get("withdraw",{}).get("from_version")==1
+        if task=="v308_rescue":
+            result = dict(restored=restored, preview="preview" in records,
+                          executed="run" in records, withdrawn=withdrawn)
+        else:
+            result = dict(tree=restored, replacement=restored, comparison=restored, original=withdrawn,
+                          retell=all(filled(retell,k) for k in ("number_source","change","unknown")))
+
+    if sid=="unfinished":
+        require(end["adopted_at"] is None and end["adopted_confirmed_by"] is None, "unfinished adoption")
+        result = dict.fromkeys(result,False)
+    else:
+        require(end["adopted_confirmed_by"]==observer,"adopted_confirmed_by "+sid)
+        require(end["adopted_at"] and start["started_at"]<=end["goal_set_at"]<=end["adopted_at"]<=end["ended_at"],
+                "adoption time "+sid)
+    for key,ok in result.items():
+        require(end["checks"][key].get("passed") is ok and ok==(key not in FAILURES.get(sid,())),
+                key+" outcome "+sid)
+    return all(result.values())
+
+
+def check_decision(root, name, lock, observer, sessions):
+    decision = read(root/"decisions"/(name+".json"))
+    require(decision["criteria"]==lock and decision["decided_by"]==observer, "decision lock "+name)
+    criteria = decision["per_criterion"]
+    require(len(criteria)==1 and criteria[0]["id"]=="independent" and criteria[0]["met"] is False,
+            "decision criteria "+name)
+    refs = criteria[0]["sessions"]
+    require(len(refs)==1 and refs[0]["id"]=="next-reminder", "decision session id "+name)
+    ref = refs[0]
+    sid = ref["id"]
+    folder = root/"sessions"/sid
+    end = sessions[sid][1]
+    require(ref["end_sha256"]==digest(folder/"end.json") and ref["correction"] is None,
+            "decision session digest "+name)
+    require(end["ended_at"]<=decision["at"]<read(folder/"corrections/v1.json")["at"], "correction order")
+    require(end["external_reminders"]>0, "decision evidence "+name)
+    if name=="incomplete":
+        require(decision["outcome"]=="rework" and decision["retest"] is None, "retest_missing")
+    else:
+        require(decision["outcome"]=="stop", "stop decision")
 
 
 def check_trials():
     root = ROOT/"trials"
     criteria = root/"criteria/v1.json"
     lock = dict(version=1,sha256=digest(criteria))
+    observer = read(criteria)["chosen_by"]
+    require(observer=="synthetic-observer", "researcher identity")
     later = read(root/"criteria/v2.json")
     sessions, pairs, outcomes = {}, {}, {}
     materials = unique(read(root/"materials.json")["materials"],"id")
@@ -567,19 +687,7 @@ def check_trials():
         mat = materials[start["material"]]
         require(all(mat[k]==start[k] for k in ("difficulty","equiv")), "material "+sid)
         pairs.setdefault(start["pair"],[]).append(start)
-        checks = end["checks"]
-        for item in checks.values():
-            if item["passed"]:
-                require(item["evidence"] and item["confirmed_by"],"empty evidence "+sid)
-            for ref in item["evidence"]:
-                path = root/"evidence"/(ref["id"]+".json")
-                record = read(path)
-                require(record["synthetic"] and record["session"]==sid and record["study"]==dict(id="t04",synthetic=True)
-                        and record["kind"]==ref["kind"] and record["id"]==ref["id"] and digest(path)==ref["sha256"]
-                        and start["started_at"]<=record["at"]<=end["ended_at"], "trial binding "+sid)
-        complete = bool(end["adopted_confirmed_by"] and end["adopted_at"] and
-                        end["goal_set_at"]<=end["adopted_at"]<=end["ended_at"])
-        ok = complete and all(c["passed"] for c in checks.values())
+        ok = trial_outcome(root,sid,start,end,observer)
         outcomes.setdefault(start["task"],set()).add(ok)
     require(outcomes=={k:{True,False} for k in ("v308_rescue","v324_next_day","r18_10_retell",
                                                "r18_16_demo","t04_handover")}, "trial task coverage")
@@ -600,24 +708,12 @@ def check_trials():
             len({s["task"] for s in pairs["cross-task"]})==2 and
             [s["tool"] for s in pairs["duplicate"]]==["new","new"] and len(pairs["unpaired"])==1,
             "unpaired controls")
-    require(not sessions["unfinished"][1]["adopted_at"] and
-            not sessions["retell-only"][1]["checks"]["restored"]["passed"],"incomplete or no rescue")
-    wrong = sessions["next-wrong"][1]
-    require(wrong["answers"]["viewed_version"]!=wrong["answers"]["target_version"] and
-            not wrong["external_reminders"] and not wrong["checks"]["old_version"]["passed"], "wrong version")
-    require(sessions["next-reminder"][1]["external_reminders"]>0, "external reminder")
+    require(FAILURES.keys()<=sessions.keys(), "missing negative trial")
     adoption = read(root/"adoption/interest.json")
     require([adoption[k]["observed"] for k in ("demo_feedback","real_question","independent_reuse",
             "procurement_proposal","budget","payment")]==[True,True,False,None,None,None], "V321")
-    missing = read(root/"decisions/incomplete.json")
-    require(not missing["per_criterion"][0]["met"] and missing["outcome"]!="stop" and
-            missing["retest"] is None, "retest_missing")
-    decision = read(root/"decisions/stop.json")
-    evidence = decision["per_criterion"][0]["sessions"][0]
-    folder = root/"sessions/next-reminder"
-    require(decision["criteria"]==lock and evidence["correction"] is None and
-            evidence["end_sha256"]==digest(folder/"end.json") and
-            decision["at"]<read(folder/"corrections/v1.json")["at"], "correction order")
+    for name in ("incomplete","stop"):
+        check_decision(root,name,lock,observer,sessions)
     print("PASS trials",len(sessions),"synthetic sessions, 5 tasks, 40 vs 50 plus 7 waiting",flush=True)
 
 

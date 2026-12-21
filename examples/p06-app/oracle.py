@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 import csv
 from datetime import date, timedelta
 import json
-from math import sqrt
+from math import isclose, sqrt
 from pathlib import Path
 import sys
 
@@ -14,6 +14,27 @@ ROOT = Path(__file__).resolve().parent
 def require(test, reason):
     if not test:
         raise ValueError(reason)
+
+
+def near(x, y):
+    return isclose(float(x), float(y), rel_tol=1e-9, abs_tol=1e-12)
+
+
+def check_expected(actual, saved, path=()):
+    """Allow numerical noise only in statistical results, never in keys or counts."""
+    reason = "expected.json differs at " + ".".join(path)
+    if isinstance(actual, dict):
+        require(isinstance(saved, dict) and actual.keys()==saved.keys(), reason)
+        for k,v in actual.items():
+            check_expected(v, saved[k], path+(k,))
+    elif isinstance(actual, list):
+        require(isinstance(saved, list) and len(actual)==len(saved), reason)
+        for i,v in enumerate(actual):
+            check_expected(v, saved[i], path+(str(i),))
+    elif path[-1] in ("estimate","delta") or (len(path)>1 and path[-2] in ("se","ci","deltas")):
+        require(type(saved) in (float,int) and near(actual,saved), reason)
+    else:
+        require(type(actual) is type(saved) and actual==saved, reason)
 
 
 def rows(path):
@@ -29,6 +50,8 @@ def unique(records, key):
 
 def rosters(root):
     products = unique(rows(root/"data/products.csv"), "app")
+    require(len(products)==15, "15 products required")
+    require(products.keys()=={r["app"] for r in rows(root/"data/panel.csv")}, "panel products differ")
     rule = json.loads((root/"model.json").read_bytes())["products"]["lists"]
     old = {a for a,r in products.items() if r[rule["original"]["column"]] == "1"}
     require(len(old) == 12, "original must have 12 apps")
@@ -121,12 +144,43 @@ def fit(frame):
                         cluster_app=sqrt(sum(v*v for v in grouped.values())*g*(n-1)/((g-1)*(n-k)))))
 
 
+def check_activity(root, apps):
+    """Check all months, including those that cannot affect a fitted lag."""
+    gap = ("a01","2025-05")
+    base = {(a,f"2025-{m:02}") for a in apps for m in range(1,9)} - {gap}
+    original = {}
+    for variant in ("base","prior-only","with-prior"):
+        folder = root if variant=="base" else root/"variants"/variant
+        data = rows(folder/"data/activity.csv")
+        right = {(r["app"],r["month"]):r["active"] for r in data}
+        wanted = base.copy()
+        if variant!="base":
+            wanted.update((a,"2024-12") for a in apps)
+        if variant=="with-prior":
+            wanted.add(gap)
+        require(len(data)==len(right), variant+" duplicate activity")
+        for key in sorted(wanted ^ right.keys()):
+            label = "missing" if key in wanted else "extra"
+            raise ValueError(f"{variant} activity {label} {'-'.join(key)}")
+        for month in sorted({m for a,m in wanted}):
+            export = unique(rows(folder/"data/exports"/(month+".csv")), "app")
+            require(export.keys()=={a for a,m in wanted if m==month}, f"{variant} export keys {month}")
+            for app,r in export.items():
+                key = app,month
+                value = original.get(key,r["active"])
+                require(right[key]==value==r["active"] and value!="",
+                        f"{variant} activity changed {app}-{month}")
+        original.update(right)
+
+
 def compute(root=ROOT):
     lists = rosters(root)
     kept, units = membership(root)
     cells, samples = {}, {}
     for variant, count in (("base",83), ("prior-only",95), ("with-prior",96)):
         folder = root if variant=="base" else root/"variants"/variant
+        if variant!="base":
+            require(rosters(folder)==lists, variant+" product lists differ")
         collected = samples[variant] = {}
         errors = []
         for cell, spec, sample in (("A","old","original"), ("B","old","common_lag"),
@@ -153,6 +207,7 @@ def compute(root=ROOT):
     right = rows(root/"data/activity.csv")
     require(len(right)==119 and not any(r["app"]=="a01" and r["month"]=="2025-05" for r in right),
             "missing a01 May")
+    check_activity(root, lists["union"])
     a,b,c = (cells["base-"+k]["estimate"] for k in "ABC")
     require(a>0>c, f"sign A={a} C={c}")
     require(abs(b-a)<abs(c-b)/10, f"sample delta must be under one tenth: {b-a} vs {c-b}")
@@ -176,7 +231,7 @@ if __name__ == "__main__":
         if args.write:
             path.write_bytes(content)
         else:
-            require(content==path.read_bytes(), "expected.json differs")
+            check_expected(data, json.loads(path.read_bytes()))
         print("PASS synthetic T04 original=12 reselect=10 common/exit/enter/union=7/5/3/15")
         print("PASS A=96 B=C=83 excluded=24/37 prior-only=95 with-prior=96 exits=13 (Jan 12, Jun 1)")
         for k in "ABC":

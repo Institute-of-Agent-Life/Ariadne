@@ -37,7 +37,12 @@
         {
           "kind": "withdraw",
           "id": "next-reminder-withdraw",
-          "sha256": "940828c626b61a37da7ad1a382264903146d90998036290c6144e778a16cb991"
+          "sha256": "5f5f8ae7ba825d377b98f7621ceac76de973bba2a8f73cc0949b65e700dabfc4"
+        },
+        {
+          "kind": "view",
+          "id": "next-reminder-view",
+          "sha256": "2e0bd06317dd8b5f62ab892d2a8dcec68b6f71b0725f53fc06fad747ed687eff"
         }
       ],
       "confirmed_by": "synthetic-observer"
@@ -55,7 +60,13 @@
     },
     "independent": {
       "passed": false,
-      "evidence": [],
+      "evidence": [
+        {
+          "kind": "session",
+          "id": "next-reminder-session",
+          "sha256": "735120ca6b2e8a0d449b49fdfb592733f3a626b4f5b82108596c30ebf4713f0b"
+        }
+      ],
       "confirmed_by": "synthetic-observer"
     }
   }

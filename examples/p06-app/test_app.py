@@ -40,6 +40,78 @@ def mutate_csv(path, mutate):
         w.writerows(rows)
 
 
+def trial_cases():
+    # One complete positive control per task. Remove each required check separately.
+    for sid, names in {
+        "old40": "exited_months two_steps mismatch",
+        "rescue": "restored preview executed withdrawn",
+        "next-ok": "old_version night independent",
+        "retell": "question basis next_step refusal",
+        "demo": "tree replacement comparison original retell",
+    }.items():
+        for key in names.split():
+            yield sid, ("checks",key), None, "required checks"
+    yield "next-ok", ("checks",), {}, "required checks"
+    yield "next-ok", ("answers",), {"target_version":2,"viewed_version":2}, "target_version"
+    yield "demo", ("adopted_confirmed_by",), "participant", "adopted_confirmed_by"
+    run = json.loads((ROOT/"trials/sessions/rescue/end.json").read_bytes())["checks"]["executed"]
+    yield "rescue", ("checks","preview","evidence"), run["evidence"], "evidence kind"
+    yield "old40", ("answers","exited_months"), ["2025-01"], "exited_months"
+    yield "old40", ("answers","explanation"), "", "two_steps"
+    yield "next-ok", ("answers","viewed_version"), 2, "viewed_version"
+    yield "next-ok", ("help_requests",), 1, "independent"
+    yield "demo", ("retell","unknown"), "", "retell"
+    yield "retell", ("retell","basis"), "", "basis"
+    yield "old40", ("checks","mismatch","confirmed_by"), "participant", "confirmed_by"
+    yield "rescue", ("checks","restored","passed"), False, "restored"
+    yield "stop", ("per_criterion",0,"sessions",0,"id"), "next-ok", "decision session"
+    yield "incomplete", ("per_criterion",0,"sessions",0,"end_sha256"), "0"*64, "decision session"
+
+
+def prior_cases():
+    yield "data/products.csv", lambda r:r.append(dict(app="a16",in_original="0",score="1")), "15 products"
+    yield "data/products.csv", lambda r:r[-1].update(app="a16"), "panel products"
+    def august(r):
+        return next(x for x in r if x["app"]=="a01" and x["month"]=="2025-08")
+    def change_december(r):
+        next(x for x in r if x["app"]=="a15" and x["month"]=="2024-12").update(active="999")
+    for variant in ("prior-only","with-prior"):
+        yield f"variants/{variant}/data/products.csv", lambda r:r.append(dict(app="a16",in_original="0",score="1")), "15 products"
+        file = f"variants/{variant}/data/activity.csv"
+        yield file, lambda r:r.remove(august(r)), "missing a01-2025-08"
+        yield file, lambda r:august(r).update(active="999"), "changed a01-2025-08"
+        yield file, lambda r:r.append(dict(app="a15",month="2024-11",active="9")), "extra a15-2024-11"
+        yield file, change_december, "changed a15-2024-12"
+
+
+def trial_result(root):
+    # Exercise the trial gate alone so a missed rejection cannot start 82 CLI runs.
+    script = """import sys
+sys.path.insert(0, sys.argv[1])
+import check
+try:
+    check.check_trials()
+except ValueError as exc:
+    sys.exit(f'FAIL {exc}')
+"""
+    return subprocess.run([sys.executable,"-I","-B","-c",script,root],text=True,capture_output=True,timeout=20)
+
+
+def trial_mutation(root, sid, keys, value):
+    path = root/"trials"/("decisions/"+sid+".json" if sid in ("stop","incomplete")
+                          else "sessions/"+sid+"/end.json")
+    original = path.read_bytes()
+    node = data = json.loads(original)
+    for key in keys[:-1]:
+        node = node[key]
+    if value is None:
+        del node[keys[-1]]
+    else:
+        node[keys[-1]] = value
+    path.write_text(json.dumps(data))
+    return path,original
+
+
 class App(unittest.TestCase):
     def copy(self):
         tmp = tempfile.TemporaryDirectory()
@@ -70,12 +142,104 @@ class App(unittest.TestCase):
 
     def test_oracle(self):
         root = self.copy()
-        before = (root / "expected.json").read_bytes()
         for folder in [root, *root.glob("variants/*")]:
             if (folder / "scripts").is_dir():
                 shutil.rmtree(folder / "scripts")
+        invoke(root, "oracle.py")
+        invoke(root, "oracle.py", "--write")
+        before = (root / "expected.json").read_bytes()
         invoke(root, "oracle.py", "--write")
         self.assertEqual((root / "expected.json").read_bytes(), before)
+
+    def test_expected_values(self):
+        root = self.copy()
+        path = root/"expected.json"
+        before = path.read_bytes()
+        for field in ("estimate","keys","reason","n","se","delta"):
+            with self.subTest(field=field):
+                obj = json.loads(before)
+                if field=="estimate":
+                    obj["cells"]["with-prior-D"]["estimate"] += 1e-8
+                elif field=="keys":
+                    obj["samples"]["base"]["B"]["keys"][0]="a16-2025-01"
+                elif field=="reason":
+                    obj["exits"]["a01-2025-06"]["reason"]="first_month"
+                elif field=="n":
+                    obj["cells"]["base-A"]["n"]=96.000000001
+                elif field=="se":
+                    obj["cells"]["base-C"]["se"]["iid"] += 1e-8
+                else:
+                    obj["deltas"]["sample"] += 1e-10
+                path.write_text(json.dumps(obj))
+                for script in ("oracle.py","check.py"):
+                    invoke(root,script,error="expected.json differs")
+                path.write_bytes(before)
+                invoke(root,"oracle.py")
+        obj = json.loads(before)
+        obj["cells"]["base-A"]["estimate"] += 1e-10
+        obj["cells"]["base-B"]["se"]["hc1"] += 1e-11
+        obj["deltas"]["sample"] += 5e-13
+        path.write_text(json.dumps(obj))
+        invoke(root,"oracle.py")
+
+    def test_prior_contract(self):
+        root = self.copy()
+        for file, edit, error in prior_cases():
+            with self.subTest(file=file,error=error):
+                path = root/file
+                original = path.read_bytes()
+                try:
+                    mutate_csv(path,edit)
+                    invoke(root,"oracle.py",error=error)
+                finally:
+                    path.write_bytes(original)
+                invoke(root,"oracle.py")
+
+    def test_required_evidence(self):
+        root = self.copy()
+        for sid,keys,value,error in trial_cases():
+            with self.subTest(sid=sid,keys=keys):
+                path,original = trial_mutation(root,sid,keys,value)
+                try:
+                    result = trial_result(root)
+                    self.assertEqual(result.returncode,1,result.stdout)
+                    self.assertIn("FAIL "+error,result.stderr)
+                finally:
+                    path.write_bytes(original)
+                restored = trial_result(root)
+                self.assertEqual(restored.returncode,0,restored.stderr)
+
+    def test_evidence_content(self):
+        root = self.copy()
+        cases = [
+            ("old40","audit","mismatch",[], "mismatch"),
+            ("rescue","run","kept",0, "restored"),
+            ("retell","reject","reason","", "refusal"),
+            ("next-ok","withdraw","decided_at","2025-09-09T09:01:00Z", "previous day"),
+        ]
+        for sid,kind,key,value,error in cases:
+            with self.subTest(sid=sid,key=key):
+                p = root/"trials/evidence"/f"{sid}-{kind}.json"
+                e = root/"trials/sessions"/sid/"end.json"
+                original, end = p.read_bytes(), e.read_bytes()
+                try:
+                    record = json.loads(original)
+                    record[key] = value
+                    p.write_text(json.dumps(record))
+                    obj = json.loads(end)
+                    for item in obj["checks"].values():
+                        for ref in item["evidence"]:
+                            if ref["kind"]==kind:
+                                ref["sha256"] = hashlib.sha256(p.read_bytes()).hexdigest()
+                    e.write_text(json.dumps(obj))
+                    result = trial_result(root)
+                    self.assertEqual(result.returncode,1,result.stdout)
+                    self.assertIn(error,result.stderr)
+                finally:
+                    p.write_bytes(original)
+                    e.write_bytes(end)
+                restored = trial_result(root)
+                self.assertEqual(restored.returncode,0,restored.stderr)
 
     def test_design_counterexamples(self):
         root = self.copy()

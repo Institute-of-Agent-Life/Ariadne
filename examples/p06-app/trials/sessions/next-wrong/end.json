@@ -33,7 +33,18 @@
   "checks": {
     "old_version": {
       "passed": false,
-      "evidence": [],
+      "evidence": [
+        {
+          "kind": "withdraw",
+          "id": "next-wrong-withdraw",
+          "sha256": "b92071eda6fd774a028335370d54da3087c9665105f57fe0cf4325d1b1fc8f13"
+        },
+        {
+          "kind": "view",
+          "id": "next-wrong-view",
+          "sha256": "d5da8c4ed7df03ec64c3b4a48ebfd913c8b23ffa2ed9fe1492b53e4237625304"
+        }
+      ],
       "confirmed_by": "synthetic-observer"
     },
     "night": {
