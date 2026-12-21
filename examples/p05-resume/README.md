@@ -72,10 +72,27 @@ python3 -I examples/p05-resume/test_resume.py -v
 - map 取 tree、theory、flow。object.kind 取 run、coefficient、theory_node、theory_edge、flow_node、record、selection。run 物件的 id 使用運行別名。selection 的 same-text 在本機由 POST /v1/selections 建立，取 t01-base 的 c00638、c00650 各 [0,8)，依此順序，以第二條為焦點。其他 id 為封存中的鍵。context 填 study、branch、run、map、object，sample 為空陣列，time、anchor 為 null。定位時 to 用位置本身的 map，核對 back、highlight 及 missing。
 - 範例的 A、B、C 都在 t01-base。跨分支情形使用 resultA（派生運行）、pairB 或 cleanB（基準）、ideaC（user）。討論斷點 talkB 與同劇本內的 bpB 共享 pairB，兩個編輯面各自保留內容。materials 中的 firstB、B 是原記錄，variableB、relationB、C 為變量、關係和係數，excerpt 指 long-base 的合成文獻。材料綁定各自的運行版本。
 - 斷點 kind 為 edit 或 discussion。本套 surface 使用 note 和 discussion。草稿初始為空，游標在 0。edit 在當前選區插入 text，省略時插入「字」。focus 為插入後的 field、start、end、direction。未給 focus 時停在插入文字後。預設視野為該 map 的 x=0、y=0、zoom=1。cursor 單獨保存當時的焦點和視野。切回時逐一核對正文、選區、輸入焦點與視野。cursor-zoom-only 最後應得到「先核实对原文」，縮放 1.75。
-- thread 指該劇本的同一場討論，q1、q2 分別為首次發問及追問，省略 text 時用「为什么算重复？」與「请再核对一次」。a1、a2、late 為模型回覆。每則發言預設選取首 4 個碼位，mark_set 取當前發言，discuss_draft 的 message_id 為 null。重放時用發言 id 區分同文。討論草稿用 text 初始化，不發送。
+- 每個討論名稱首次成功的 `discuss_send` 用該斷點的選區、通道、材料和問題呼叫 `POST /v1/discussions`。例如 `thread` 綁定回傳的真實 `task_id` 和討論斷點 `talkB`，`q1` 綁定首問的請求號。後續同名發言以這個任務呼叫 `POST /v1/discussions/{task_id}/messages`，把 `q2` 綁定到新請求號。省略 text 時首問用「为什么算重复？」，追問用「请再核对一次」。被拒步驟不建立任何討論或發言映射。
+- `external` 的討論回覆須指向已建立的 `task_id`，以該任務的模型工作 id 登記 `a1`、`a2` 或 `late`。重讀只接受同一討論已登記的發言。每則發言預設選取首 4 個碼位，mark_set 取當前發言。重放時用發言 id 區分同文。
+- `discuss_draft` 僅在已建立的討論內填入 text，不發送，message_id 為 null。兩個草稿劇本都先在 B 發出 q1，再編輯 C，最後在 B 留草稿。三個位置為 C 的編輯、B 的 q1、無瀏覽。預設恢復 C 的編輯，將草稿分類改為 research 時恢復 B 的輸入框。
 - mark_set、mark_change 的 condition.kind 為 until_start、until_todo（帶 todo_id）或 pinned。classes_set 的 classes 按事件名更新 research 或 browse。步驟序號包含等待、斷言、外部事件和拒絕步驟，與活動 seq 分開。被拒步驟須核對錯誤碼、保留舊狀態。w2 的過期提交在刷新前使用劇本明列的基準。
 - expect 指定的欄位逐項核對，省略不斷言，null 要求不存在。target.rule 可為 mark、last_edit、last_discussion、last_view、home；breakpoint 指斷點，message_id 限定歷史發言。positions 只記三個最後位置。mark 指 id 和 state。target 是下次恢復的目標。switch 只切換顯示，to 可為斷點 id、三個位置名或 changes。提醒前後另比對平移、縮放、選中物件、選區、焦點、游標、對話捲動及三個位置。
 - v325-edit-browse-hint 在第二個字後插入「再」，切回時文字為「还需再核对」。flush-before-mark 的標記須指向「先核」版本。v329-discussion-switch 從發言點回每份材料、核對摘要後回到同一發言，再切換三個位置。檢查器驗證劇本結構與真實位置，這些界面斷言由重放端執行。
+
+### R01.34 的共同重放要求
+
+`discussion-releases` 第 3、5 步和 `v329-discussion-switch` 第 2、4 步各是一對 `assert`，中間只送出 q1。前一個斷言核對 positions 並保存提問前快照，後一個核對 positions 並逐項比較下表。任一項缺少核驗依據則報缺，實際不同則失敗。
+
+| 項目 | 兩次斷言必須相同的內容 |
+| --- | --- |
+| 選區原始證據 | t01-base 的 c00638、c00650 兩條原記錄均存在，逐鍵核對運行版本、原文、摘要及選區範圍 |
+| 清洗 | 同一版本的 text 規則、成員決定與有效採納集合 |
+| 主線 | 當前分支、運行摘要、主線與節點筆記版本，包括尚未建立顯式版本的狀態 |
+| 待決 | 每個待決項的 id、版本與處理狀態，以及完整鍵集合 |
+| 決定 | 決定 id 集合、內容摘要及有效性 |
+| 原編輯斷點 | 未送出正文、焦點欄位、選區方向及游標起訖 |
+
+`discussion-releases` 第 8 步切回 bpB，`v329-discussion-switch` 第 8、13 步切回最後編輯。逐次以第一份快照核對草稿，分別應為「保留原句」和「理论解释」，text 欄的焦點為 [2,2)，方向 none。切換不送出。上表是既有 assert 與切回操作在這兩個劇本中的驗收語義，不另寫事件。檢查器只驗證有這些步驟和預期，實際狀態由重放端讀取。
 
 ## anchors/*.manifest.json 與 *.lineage.json
 
@@ -105,9 +122,14 @@ python3 -I examples/p05-resume/test_resume.py -v
 
 合成文獻首行為標題，第二行 [22,71) 為正文。材料 kind 為 excerpt，id 使用 support/excerpt.txt，版本取 long-base 的封存版本。摘要核對整檔位元組。summary 和 excerpt 級別只在本機顯示文獻，模型側顯示省略提示。
 
-## model/discussion.json
+## model/discussion.json 與 model/repeated.json
 
-合成對話沿用 P04 的 turns 格式。expect.tools 為七種既有工具加 suggest，contains 為末則輸入所需片段。response 含 text、tool_calls、usage 與 request_id。每個工具請求有 id、name 和 arguments。前兩輪回覆文字相同而請求 id 各異。第三輪對「建议」呼叫一次 suggest，參數為 place=resultA、question、reason。place 在執行時由具名位置補齊。工具結果含 resultA，第四輪 fault.slow_ms=1500，供 late 使用。獨立 external 步驟由測試端安排對應回合，套用該步指定的目標位置。不得把外部回覆記為研究者發言。
+兩份合成劇本各自從第 1 回合順序消費。沿用 P04 的 turns 格式，expect.tools 為七種既有工具加 suggest，contains 必須出現在上一則使用者輸入或工具結果中。response 含 text、tool_calls、usage 與 request_id。每個工具請求有 id、name 和 arguments。
+
+- 一般討論用 `repeated.json`。q1 的「重复」觸發 a1，q2 的「再核对」觸發 a2。兩次文字相同，請求與回覆工作 id 各自獨立。單次發問只消費首輪。回覆到達不移動研究者正在看的發言。
+- `v329-discussion-switch` 的 thread 專用 `discussion.json`。第 3 步 q1「为什么把这两条算成重复？」是唯一的研究者輸入。模擬端在第 11 步 external.suggest 才放行首輪回應，該輪只請求一次 suggest，參數為 place=resultA、question、reason。執行時補齊具名位置。等該工具工作成功退出，按 job_id 核對唯一提醒。失敗或未核實不得繼續當作成功。
+- 同一任務用成功工具結果觸發第 2 回合，合成配對時取 `{"outcome":"succeeded","place":"resultA"}`，核對 contains 為 succeeded。該輪 fault.slow_ms=1500。第 12 步 external.reply 等待回應，將工作 id 記為 late。兩個 external 只同步到達時機，不另發研究者訊息。提醒和遲到回覆後恢復目標仍為 q1。
+- 沒有 task_id 的獨立提醒由背景模擬工作觸發，目標取該步 place，不消費 thread 的回合。
 
 ## ui-steps.json
 
@@ -193,3 +215,35 @@ ops 以操作名索引，每項有 testid 範本與 action。大括號代換當�
 | 兩則同文分別標記 | `same-text-two-marks` |
 | 只移游標與縮放後關窗 | `cursor-zoom-only` |
 | 提醒抵達位置不變 | `hint-keeps-position` |
+
+## 整套檢查的必要步驟與預期
+
+下表對應 check.py 的 COVERAGE。前兩表按規則和額外情形索引到這些劇本。整套檢查逐步核對操作、順序、關鍵參數和指定步號的預期。單劇本仍可獨立檢查引用。表中 A、B、C 指 bpA、bpB、bpC，討論在 talkB。「標」預設為 until_start，「重開」含先關閉再打開，數字為 expect.after。切換後的目標指下次恢復位置，當下顯示仍須核對所切入的斷點。
+
+| 劇本 | 必要步驟模式 | 必要預期 |
+| --- | --- | --- |
+| v327-browse-twice | 寫 B → 標 B → 寫 C → 重開只看 B 兩次 → 再重開 | 11 標 B 有效，編輯 C、無討論、瀏覽 B |
+| v325-edit-browse-hint | 寫 A 設游標與縮放 → 看 cleanB → 關窗後工作完成 → 重開插字 → 提醒 → 最後瀏覽、全局、A | 5、7、10 恢復 A，5、10 瀏覽仍為 cleanB |
+| v327-start-edit | 寫 B → 標 B → 寫 C → 重開 → 寫 B → 寫 C → 重開 | 5 標 B 有效，6 解除回 B，9 回 C |
+| two-todos-one-breakpoint | B 建兩項 → 綁 1 → 提問 → 完成 2 → 寫 C → 重開 → 完成 1 → 重開 | 5、9 標 B 有效，12 解除回 C |
+| changed-condition-old-todo | B 綁 1 → 改永久 → 完成 1 → 提問 → 寫 C → 重開 | 5、9 標 B 有效 |
+| cancel-while-editing | 寫 B 並固定 → 寫 C → 取消 → 重開 → 切 B | 4、6、7 取消且恢復 C，B 草稿可續 |
+| switch-drafts | 依序寫 A、B、C → 切 B、A、C、B → 重開 | 7、9 恢復 C，各自保留正文與游標 |
+| flush-before-mark | B 輸入「先」→ 等 1 秒 → 輸入「核」→ 立即標 B → 重開 | 6 標 B 有效、最後編輯 B，正文「先核」 |
+| input-after-mark | 寫 B → 標 B → 再輸入「再查」→ 重開 | 3、5 標記解除，恢復編輯 B |
+| todo-done-before-rebind | B 綁 1 → w2 完成 2 → w1 改綁 2 → 寫 C → 重開 | 6 拒絕 409，6、9 標 B 有效 |
+| rebind-before-todo-done | B 綁 1 → 改綁 2 → w2 完成 1 → 完成 2 → 寫 C → 重開 | 6 仍有效，7 解除回 B，10 回 C |
+| two-windows-one-base | 寫 B、C → w1 基準 0 標 B → w2 基準 0 標 C → 重開 | 4 拒絕 409，4、6 均保留 m1 指向 B |
+| zero-base-after-cancel | 寫 B、C → 標 B → 取消 → w2 基準 0 標 C → 重開 | 5 拒絕 409，5、7 均為 m1 已取消，恢復 C |
+| discussion-releases | 寫 B 設游標 → 標 B → 斷言、q1、斷言 → 重開 → 切 B | 4、7 解除回討論，8 核對 B 草稿與游標，另按 R01.34 比對 |
+| classes-both-values | 標 B → 提問算瀏覽 → q1 → 改研究 → q2 → 重開 | 4、5 有效，8 解除回討論 |
+| edit-as-browse-elsewhere | 寫 B → 編輯算瀏覽 → 寫 C → 重開 | 5 恢復 B，最後編輯位置 C |
+| draft-preserves-edit | q1 → 寫 C → 討論草稿 → 重開 | 5 恢復 C，最後討論 q1 |
+| draft-as-research | q1 → 寫 C → 草稿算研究 → 討論草稿 → 重開 | 6 恢復輸入框，發言 id 為 null，最後編輯 C、討論 q1 |
+| reread-other-message | q1 → a1 → 標 q1 → 讀 a1 → 重開 | 6 標記有效且仍指向 q1 |
+| same-text-two-marks | q1 → 讀 a1 並標 → q2 → 讀同文 a2 並標 → 重讀 a1 → 重開 | 4 為 m1 指 a1，11 為 m2 指 a2 |
+| cursor-zoom-only | 寫 C → 只移游標至 2 並縮放至 1.75 → 重開 → 插字 | 4、5 恢復 C，首字按新游標插入 |
+| v329-discussion-switch | 寫 C 設游標 → 斷言、帶六項材料問 q1、斷言 → 看 resultA → 重開 → 切三位置 → 提醒、遲到回覆 → 再切三位置 | 7、8、11、12、15 恢復 q1，三位置為 C、talkB、resultA，另按 R01.34 比對 |
+| v329-pinned-edit | 寫 C 並固定 → 帶材料提問 → 看 resultA → 重開 → 切討論 | 6、7 固定 C 有效，6 三位置為 C、talkB、resultA |
+| hint-keeps-position | 固定 C → 看 cleanB → 提醒 → 斷言 → 重開 | 4 三位置為 C、無、cleanB，4、5、7 固定 C 有效 |
+| reread-keeps-last-discussion | 寫 C → q1 → a1 → q2 → 重讀 a1 → 重開 | 7 恢復 q2，最後編輯 C |

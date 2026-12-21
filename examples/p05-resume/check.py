@@ -111,7 +111,12 @@ def check_case(case, places):
                 (bp["kind"] == "discussion") == (bp["surface"] == "discussion"), f"{name} 斷點格式")
     steps = case["steps"]
     require(steps and case["expect"], f"{name} 缺少步驟或預期")
-    marks, todos, messages = set(), set(), set()
+    marks, todos = set(), set()
+    tasks, messages = {}, {}  # task -> discussion breakpoint, message -> owning task
+
+    def message_ref(msg, task, where):
+        require(msg in messages, f"{where} 未知發言 {msg}")
+        require(messages[msg] == task, f"{where} 跨討論引用 {msg}")
 
     def breakpoint_ref(key):
         require(key in bps, f"{name} 未宣告斷點 {key}")
@@ -124,7 +129,9 @@ def check_case(case, places):
             if "breakpoint" in target:
                 breakpoint_ref(target["breakpoint"])
             if target.get("message_id") is not None:
-                require(target["message_id"] in messages, f"{name} 未知發言 {target['message_id']}")
+                msg = target["message_id"]
+                require(msg in messages, f"{name} 未知發言 {msg}")
+                require(tasks[messages[msg]] == target.get("breakpoint"), f"{name} 跨討論目標 {msg}")
             if "place" in target:
                 require(target["place"] in places, f"{name} 目標位置")
         for pos, key in item.get("positions", {}).items():
@@ -150,11 +157,22 @@ def check_case(case, places):
             breakpoint_ref(step["breakpoint"])
         if op in {"view", "decide", "run_request"} or "place" in step:
             require(step["place"] in places, f"{where} 未知位置")
+        if op in ("edit", "discuss_send", "discuss_draft") and "text" in step:
+            require(isinstance(step["text"], str) and step["text"].strip(), f"{where} 缺少輸入")
         if op in DISCUSS:
             require(bps[step["breakpoint"]]["kind"] == "discussion" and step["task_id"]
                     and (step["message_id"] is None) == (op == "discuss_draft"), where)
+            task = step["task_id"]
+            require(isinstance(task, str) and task.strip(), f"{where} 討論名稱")
+            if op == "discuss_send" and task not in tasks:
+                if "expect_error" not in step:
+                    require(step["breakpoint"] not in tasks.values(), f"{where} 討論斷點已綁定")
+                    tasks[task] = step["breakpoint"]
+            else:
+                require(task in tasks, f"{where} 未知討論 {task}")
+                require(tasks[task] == step["breakpoint"], f"{where} 討論斷點錯配")
             if op == "discuss_read":
-                require(step["message_id"] in messages, f"{where} 未知發言 {step['message_id']}")
+                message_ref(step["message_id"], task, where)
             for material in step.get("materials", []):
                 require(material in places or material == "excerpt", f"{where} 材料 {material}")
         if op == "switch" and step["to"] not in POSITIONS | {"changes"}:
@@ -178,16 +196,260 @@ def check_case(case, places):
                                             for k, v in step["classes"].items()), where)
         if op == "external":
             require(step["kind"] in ("reply", "work_complete", "suggest"), where)
-        if op == "discuss_send" or (op == "external" and step["kind"] == "reply"):
+            if step["kind"] == "reply" or "task_id" in step:
+                require(step.get("task_id") in tasks, f"{where} 未知討論 {step.get('task_id')}")
+        publishes = op == "discuss_send" or (op == "external" and step["kind"] == "reply")
+        if publishes and "expect_error" not in step:
             msg = step["message_id"]
             require(isinstance(msg, str) and msg and msg not in messages, f"{where} 發言 id")
-            messages.add(msg)
+            messages[msg] = step["task_id"]
         if op == "wait":
             require(type(step["seconds"]) in (int, float) and step["seconds"] >= 0, where)
         if op == "assert":
             expectation(step)
         for item in checkpoints.get(i, []):
             expectation(item)
+
+
+# The suite has a fixed replay order. Match the operative fields, not cosmetic
+# details such as todo titles. An omitted window means w1, an omitted error success.
+def edit(bp, **fields):
+    return dict(op="edit", breakpoint=bp, **fields)
+
+
+def mark(bp, kind="until_start", mid="m1", **fields):
+    return dict(op="mark_set", breakpoint=bp, mark_id=mid, condition=dict(kind=kind), **fields)
+
+
+def switch(to):
+    return dict(op="switch", to=to)
+
+
+def discuss(op, msg, **fields):
+    return dict(op=op, breakpoint="talkB", task_id="thread", message_id=msg, **fields)
+
+
+def reply(msg):
+    return dict(op="external", kind="reply", task_id="thread", message_id=msg)
+
+
+def positions(edit, discussion=None, view=None):
+    return dict(last_edit=edit, last_discussion=discussion, last_view=view)
+
+
+def point(after, rule, bp, state=None, pos=None, mid="m1", **detail):
+    result = dict(after=after, target=dict(rule=rule, breakpoint=bp, **detail))
+    if state:
+        result["mark"] = dict(id=mid, state=state)
+    if pos:
+        result["positions"] = pos
+    return result
+
+
+def active(after):
+    return point(after, "mark", "bpB", "active")
+
+
+CLOSE, REOPEN = dict(op="close"), dict(op="reopen")
+EDIT_B, EDIT_C = edit("bpB"), edit("bpC")
+MARK_B, PIN_C = mark("bpB"), mark("bpC", "pinned")
+CANCEL = dict(op="mark_cancel", mark_id="m1")
+STALE = mark("bpC", mid="m2", mark_base=0, window="w2", expect_error=409)
+TODO1, TODO2 = [dict(op="todo_create", breakpoint="bpB", todo_id=t) for t in ("todo1", "todo2")]
+DONE1, DONE2 = [dict(op="todo_done", todo_id=t) for t in ("todo1", "todo2")]
+BIND = dict(MARK_B, condition=dict(kind="until_todo", todo_id="todo1"))
+REBIND = dict(op="mark_change", mark_id="m1", condition=dict(kind="until_todo", todo_id="todo2"))
+Q1, Q2 = discuss("discuss_send", "q1"), discuss("discuss_send", "q2")
+READ1 = discuss("discuss_read", "a1")
+QUESTION = dict(Q1, text="为什么把这两条算成重复？", materials=["firstB", "B"])
+MATERIALS = ["firstB", "B", "variableB", "relationB", "C", "excerpt"]
+FOCUS = dict(field="text", start=2, end=2, direction="none")
+VIEW_A, VIEW_B = dict(op="view", place="resultA"), dict(op="view", place="cleanB")
+SWITCH_THREE = [switch("last_edit"), switch("last_view"), switch("last_discussion")]
+THREE = positions("bpC", "talkB", "resultA")
+
+# Scenario -> required rules, ordered actions, checkpoints (1-based).
+COVERAGE = {
+    "v327-browse-twice": (
+        "V327 R01.24",
+        [EDIT_B, MARK_B, EDIT_C, CLOSE, *([REOPEN, dict(op="view", place="B"), CLOSE] * 2), REOPEN],
+        [point(11, "mark", "bpB", "active", positions("bpC", None, "B"))]),
+    "v325-edit-browse-hint": (
+        "V325 R01.01 R01.03 R01.17 R01.18 R01.21",
+        [edit("bpA", text="还需核对", focus=FOCUS, viewport=dict(map="tree", x=20, y=-40, zoom=1.5)),
+         VIEW_B, CLOSE, dict(op="external", kind="work_complete", place="resultA"), REOPEN,
+         edit("bpA", text="再"), dict(op="external", kind="suggest", place="ideaC"),
+         switch("last_view"), switch("changes"), switch("bpA")],
+        [point(i, "last_edit", "bpA", pos=positions("bpA", None, "cleanB") if i != 7 else None)
+         for i in (5, 7, 10)]),
+    "v327-start-edit": (
+        "V327 R01.20 R01.25",
+        [EDIT_B, MARK_B, EDIT_C, CLOSE, REOPEN, EDIT_B, EDIT_C, CLOSE, REOPEN],
+        [active(5), point(6, "last_edit", "bpB", "released"), point(9, "last_edit", "bpC", "released")]),
+    "two-todos-one-breakpoint": (
+        "V327 R01.26 R01.33",
+        [EDIT_B, TODO1, TODO2, BIND, Q1, DONE2, EDIT_C, CLOSE, REOPEN, DONE1, CLOSE, REOPEN],
+        [active(5), active(9), point(12, "last_edit", "bpC", "released")]),
+    "changed-condition-old-todo": (
+        "V327 R01.27 R01.28 R01.33",
+        [EDIT_B, TODO1, BIND, dict(op="mark_change", mark_id="m1", condition=dict(kind="pinned")),
+         DONE1, Q1, EDIT_C, CLOSE, REOPEN],
+        [active(5), active(9)]),
+    "cancel-while-editing": (
+        "V327 R01.29",
+        [EDIT_B, mark("bpB", "pinned"), EDIT_C, CANCEL, CLOSE, REOPEN, switch("bpB")],
+        [point(i, "last_edit", "bpC", "cancelled") for i in (4, 6, 7)]),
+    "switch-drafts": (
+        "R01.22 R01.23",
+        [edit("bpA", text="定义"), edit("bpB", text="规则"), edit("bpC", text="想法"),
+         switch("bpB"), switch("bpA"), switch("bpC"), switch("bpB"), CLOSE, REOPEN],
+        [point(i, "last_edit", "bpC") for i in (7, 9)]),
+    "flush-before-mark": (
+        "R01.20",
+        [edit("bpB", text="先"), dict(op="wait", seconds=1), edit("bpB", text="核"), MARK_B, CLOSE, REOPEN],
+        [point(6, "mark", "bpB", "active", positions("bpB"))]),
+    "input-after-mark": (
+        "R01.25", [EDIT_B, MARK_B, edit("bpB", text="再查"), CLOSE, REOPEN],
+        [point(i, "last_edit", "bpB", "released") for i in (3, 5)]),
+    "todo-done-before-rebind": (
+        "R01.26 R01.28",
+        [EDIT_B, TODO1, TODO2, BIND, dict(DONE2, window="w2"), dict(REBIND, expect_error=409),
+         EDIT_C, CLOSE, REOPEN],
+        [active(6), active(9)]),
+    "rebind-before-todo-done": (
+        "R01.26 R01.28",
+        [EDIT_B, TODO1, TODO2, BIND, REBIND, dict(DONE1, window="w2"), DONE2, EDIT_C, CLOSE, REOPEN],
+        [active(6), point(7, "last_edit", "bpB", "released"), point(10, "last_edit", "bpC", "released")]),
+    "two-windows-one-base": (
+        "R01.20", [EDIT_B, EDIT_C, dict(MARK_B, mark_base=0), STALE, CLOSE, REOPEN],
+        [active(4), active(6)]),
+    "zero-base-after-cancel": (
+        "R01.29", [EDIT_B, EDIT_C, MARK_B, CANCEL, STALE, CLOSE, REOPEN],
+        [point(i, "last_edit", "bpC", "cancelled") for i in (5, 7)]),
+    "discussion-releases": (
+        "R01.30 R01.34",
+        [edit("bpB", text="保留原句", focus=FOCUS), MARK_B,
+         dict(op="assert", positions=positions("bpB")), QUESTION,
+         dict(op="assert", positions=positions("bpB", "talkB")), CLOSE, REOPEN, switch("bpB")],
+        [point(i, "last_discussion", "talkB", "released") for i in (4, 7)]
+        + [dict(after=8, positions=positions("bpB", "talkB"))]),
+    "classes-both-values": (
+        "R01.32",
+        [EDIT_B, MARK_B, dict(op="classes_set", classes=dict(discuss_send="browse")), Q1,
+         dict(op="classes_set", classes=dict(discuss_send="research")), Q2, CLOSE, REOPEN],
+        [active(4), active(5), point(8, "last_discussion", "talkB", "released")]),
+    "edit-as-browse-elsewhere": (
+        "R01.32 R01.21",
+        [EDIT_B, dict(op="classes_set", classes=dict(edit="browse")), EDIT_C, CLOSE, REOPEN],
+        [point(5, "last_edit", "bpB", pos=positions("bpC"))]),
+    "draft-preserves-edit": (
+        "R01.21", [Q1, EDIT_C, discuss("discuss_draft", None, text="为什么"), CLOSE, REOPEN],
+        [point(5, "last_edit", "bpC", pos=positions("bpC", "talkB"))]),
+    "draft-as-research": (
+        "R01.32", [Q1, EDIT_C, dict(op="classes_set", classes=dict(discuss_draft="research")),
+                   discuss("discuss_draft", None, text="先核"), CLOSE, REOPEN],
+        [point(6, "last_discussion", "talkB", pos=positions("bpC", "talkB"), message_id=None)]),
+    "reread-other-message": (
+        "R01.31 R01.35", [Q1, reply("a1"), mark("talkB"), READ1, CLOSE, REOPEN],
+        [point(6, "mark", "talkB", "active", positions(None, "talkB"), message_id="q1")]),
+    "same-text-two-marks": (
+        "R01.20 R01.31",
+        [Q1, reply("a1"), READ1, mark("talkB"), Q2, reply("a2"), discuss("discuss_read", "a2"),
+         mark("talkB", mid="m2"), READ1, CLOSE, REOPEN],
+        [point(4, "mark", "talkB", "active", message_id="a1"),
+         point(11, "mark", "talkB", "active", mid="m2", message_id="a2")]),
+    "cursor-zoom-only": (
+        "R01.03 R01.21",
+        [edit("bpC", text="先核对原文"), dict(op="cursor", breakpoint="bpC", focus=FOCUS,
+                                       viewport=dict(map="theory", x=-50, y=25, zoom=1.75)),
+         CLOSE, REOPEN, edit("bpC", text="实")],
+        [point(i, "last_edit", "bpC") for i in (4, 5)]),
+    "v329-discussion-switch": (
+        "V329 R01.01 R01.34 R01.35 R01.38 R01.39",
+        [edit("bpC", text="理论解释", focus=FOCUS), dict(op="assert", positions=positions("bpC")),
+         dict(QUESTION, materials=MATERIALS), dict(op="assert", positions=positions("bpC", "talkB")),
+         VIEW_A, CLOSE, REOPEN, *SWITCH_THREE,
+         dict(op="external", kind="suggest", task_id="thread", place="resultA"), reply("late"), *SWITCH_THREE],
+        [point(i, "last_discussion", "talkB", pos=THREE, message_id="q1") for i in (7, 8, 11, 12, 15)]),
+    "v329-pinned-edit": (
+        "V329 R01.27 R01.35",
+        [EDIT_C, PIN_C, dict(Q1, materials=MATERIALS), VIEW_A, CLOSE, REOPEN, switch("last_discussion")],
+        [point(6, "mark", "bpC", "active", THREE), point(7, "mark", "bpC", "active")]),
+    "hint-keeps-position": (
+        "R01.18 R01.39",
+        [EDIT_C, PIN_C, VIEW_B, dict(op="external", kind="suggest", place="resultA"),
+         dict(op="assert", target=dict(rule="mark", breakpoint="bpC"), mark=dict(id="m1", state="active")),
+         CLOSE, REOPEN],
+        [point(4, "mark", "bpC", "active", positions("bpC", None, "cleanB")), point(7, "mark", "bpC", "active")]),
+    "reread-keeps-last-discussion": (
+        "R01.31 R01.35", [EDIT_C, Q1, reply("a1"), Q2, READ1, CLOSE, REOPEN],
+        [point(7, "last_discussion", "talkB", pos=positions("bpC", "talkB"), message_id="q2")]),
+}
+
+
+def check_coverage(cases):
+    for name, (rules, actions, outcomes) in COVERAGE.items():
+        require(name in cases, f"覆蓋不足 {name} {rules}")
+        case = cases[name]
+        require(set(rules.split()) <= set(case["rules"]), f"{name} 缺少規則 {rules}")
+        locations = {"bpA": "resultA", "bpB": "pairB", "talkB": "pairB", "bpC": "ideaC"}
+        if name == "v327-browse-twice":
+            locations.update(bpB="B", bpC="C")
+        for bp in case["breakpoints"]:
+            if bp["id"] in locations:
+                require(bp["place"] == locations[bp["id"]], f"{name} 斷點位置 {bp['id']}")
+        for i, (step, pattern) in enumerate(zip(case["steps"], actions), 1):
+            where = f"{name} 第 {i} 步缺少 {pattern['op']}"
+            require(step["op"] == pattern["op"], f"{where}，實際為 {step['op']}")
+            require(step.get("window", "w1") == pattern.get("window", "w1"), f"{where} 窗口")
+            require(step.get("expect_error") == pattern.get("expect_error"), f"{where} 拒絕預期")
+            for key, value in pattern.items():
+                require(key in step and step[key] == value, f"{where} {key}={value}")
+        require(len(case["steps"]) == len(actions), f"{name} 必要步驟數不符")
+        for point in outcomes:
+            require(any(all(k in row and row[k] == value for k, value in point.items())
+                        for row in case["expect"]), f"{name} 缺少第 {point['after']} 步的預期 {point}")
+
+
+def check_turns(case, script):
+    """Feed the next turn only from a successful send or the preceding tool result."""
+    name = case["id"]
+    turns = read(ROOT / "model" / script)["turns"]
+    tools = "describe_run describe_unit propose preview request_run contrast note suggest".split()
+    task, pending, index = None, None, 0
+    replies = {}
+    for step in case["steps"]:
+        if "expect_error" in step:
+            continue
+        if step["op"] == "discuss_send":
+            require(pending is None, f"{name} 前一回合尚未消費")
+            task = step["task_id"]
+            default = {"q1": "为什么算重复？", "q2": "请再核对一次"}
+            pending = step.get("text", default.get(step["message_id"]))
+        elif step["op"] == "external":
+            require(step.get("task_id") == task and pending and index < len(turns), f"{name} 缺少觸發輸入")
+            turn = turns[index]
+            index += 1
+            where = f"{name} 模型第 {index} 回合"
+            expect, response = turn["expect"], turn["response"]
+            require(sorted(expect["tools"]) == sorted(tools), f"{where} 工具集合")
+            fragment = expect["contains"]
+            require(isinstance(fragment, str) and fragment.strip() and fragment in pending, f"{where} contains 不匹配")
+            calls = response["tool_calls"]
+            if step["kind"] == "suggest":
+                require(len(calls) == 1 and calls[0]["name"] == "suggest" and
+                        calls[0]["arguments"]["place"] == step["place"], f"{where} 提醒錯配")
+                # Synthetic success receipt, with the scenario alias for the resolved place.
+                pending = json.dumps({"outcome": "succeeded", "place": step["place"]})
+            else:
+                require(step["kind"] == "reply" and response["text"] and not calls, f"{where} 回覆錯配")
+                if step["message_id"] == "late":
+                    require(turn.get("fault", {}).get("slow_ms", 0) > 0, f"{where} 缺少遲到回覆延遲")
+                replies[step["message_id"]] = response["text"]
+                pending = None
+    require(index == len(turns) and pending is None, f"{name} 回合未完成")
+    if name == "same-text-two-marks":
+        require(replies["a1"] == replies["a2"], f"{name} 兩次回覆不同文")
 
 
 def validate(doc, scenario=None, resolving=False):
@@ -216,6 +478,9 @@ def validate(doc, scenario=None, resolving=False):
         covered.update(case["rules"])
     missing = (RULES - covered) | (EXTRAS - cases.keys())
     require(not missing, f"覆蓋不足 {sorted(missing)}")
+    check_coverage(cases)
+    check_turns(cases["v329-discussion-switch"], "discussion.json")
+    check_turns(cases["same-text-two-marks"], "repeated.json")
 
 
 def command(argv, stdin=subprocess.DEVNULL):

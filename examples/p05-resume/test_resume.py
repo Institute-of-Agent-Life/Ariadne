@@ -50,6 +50,7 @@ class Resume(unittest.TestCase):
 
     def setUp(self):
         self.doc = read(ROOT / "scenarios.json")
+        shutil.copyfile(ROOT / "model/discussion.json", self.copy / "model/discussion.json")
         self.path = self.copy / "scenarios.json"
         write(self.path, self.doc)
 
@@ -92,6 +93,142 @@ class Resume(unittest.TestCase):
         self.doc["scenarios"] = [case for case in self.doc["scenarios"] if case["id"] != "input-after-mark"]
         write(self.path, self.doc)
         self.check(error="input-after-mark")
+
+    def case(self, name):
+        return next(c for c in self.doc["scenarios"] if c["id"] == name)
+
+    def test_required_actions_and_recovery(self):
+        for name, index, seconds in (("two-windows-one-base", 3, 0), ("input-after-mark", 2, 1)):
+            with self.subTest(name=name):
+                case = self.case(name)
+                original = case["steps"][index]
+                case["steps"][index] = {"op": "wait", "seconds": seconds}
+                write(self.path, self.doc)
+                self.check(error=name)
+                case["steps"][index] = original
+                write(self.path, self.doc)
+                self.check()
+
+    def test_required_outcomes(self):
+        for name in ("two-windows-one-base", "input-after-mark", "classes-both-values",
+                     "cursor-zoom-only", "hint-keeps-position", "v327-browse-twice"):
+            with self.subTest(name=name):
+                case = self.case(name)
+                target = case["expect"][-1].pop("target")
+                write(self.path, self.doc)
+                self.check(error=name)
+                case["expect"][-1]["target"] = target
+        del self.case("two-windows-one-base")["steps"][3]["expect_error"]
+        write(self.path, self.doc)
+        self.check(error="two-windows-one-base")
+
+    def test_discussion_ownership(self):
+        name = "same-text-two-marks"
+        for variant, reason in (("ghost", "未知討論"), ("cross", "跨討論"),
+                                ("rejected", "未知發言"), ("rejected-first", "未知討論"),
+                                ("rejected-reply", "未知發言")):
+            with self.subTest(variant=variant):
+                self.doc = read(ROOT / "scenarios.json")
+                case = self.case(name)
+                steps = case["steps"]
+                if variant == "ghost":
+                    steps[2]["task_id"] = "ghost"
+                elif variant == "cross":
+                    case["breakpoints"].append(dict(case["breakpoints"][0], id="other"))
+                    steps.insert(2, dict(steps[0], task_id="second", message_id="new", breakpoint="other"))
+                    steps[3].update(task_id="second", breakpoint="other")
+                    for point in case["expect"]:
+                        point["after"] += 1
+                elif variant == "rejected":
+                    steps[4]["expect_error"] = 409
+                    steps[8]["message_id"] = "q2"
+                else:
+                    steps[0 if variant == "rejected-first" else 1]["expect_error"] = 409
+                write(self.path, self.doc)
+                self.check("--scenario", name, error=reason)
+                self.check(error=reason)
+
+    def test_draft_threads(self):
+        for name, rule in (("draft-preserves-edit", "last_edit"), ("draft-as-research", "last_discussion")):
+            with self.subTest(name=name):
+                case = self.case(name)
+                first, edit = case["steps"][:2]
+                draft = case["steps"][-3]
+                self.assertEqual([first["op"], edit["op"], draft["op"]], ["discuss_send", "edit", "discuss_draft"])
+                self.assertEqual(first["task_id"], draft["task_id"])
+                self.assertEqual(first["message_id"], "q1")
+                self.assertIsNone(draft["message_id"])
+                point, = case["expect"]
+                self.assertEqual(point["positions"], dict(last_edit="bpC", last_discussion="talkB", last_view=None))
+                self.assertEqual(point["target"]["rule"], rule)
+                if rule == "last_discussion":
+                    self.assertIsNone(point["target"]["message_id"])
+                self.check("--scenario", name)
+                case["steps"][0] = {"op": "wait", "seconds": 0}
+                write(self.path, self.doc)
+                self.check("--scenario", name, error="未知討論")
+                case["steps"][0] = first
+                write(self.path, self.doc)
+
+    def test_question_guards(self):
+        for name in ("discussion-releases", "v329-discussion-switch"):
+            for missing in ("question", "before", "after", "return", "focus", "draft"):
+                with self.subTest(name=name, missing=missing):
+                    self.doc = read(ROOT / "scenarios.json")
+                    case = self.case(name)
+                    steps = case["steps"]
+                    send = next(i for i, s in enumerate(steps) if s["op"] == "discuss_send")
+                    if missing in ("focus", "draft"):
+                        steps[0].pop("focus" if missing == "focus" else "text", None)
+                    else:
+                        back = next(i for i, s in enumerate(steps) if s.get("to") in ("bpB", "last_edit"))
+                        index = {"question": send, "before": send-1, "after": send+1, "return": back}[missing]
+                        steps[index] = {"op": "wait", "seconds": 0}
+                    write(self.path, self.doc)
+                    self.check(error=name)
+
+    def test_model_pairing(self):
+        name = "v329-discussion-switch"
+        case = self.case(name)
+        send, = [s for s in case["steps"] if s["op"] == "discuss_send"]
+        hint, late = [s for s in case["steps"] if s["op"] == "external"]
+        self.assertEqual([s["task_id"] for s in (send, hint, late)], ["thread"] * 3)
+        self.assertEqual((send["message_id"], hint["kind"], late["kind"], late["message_id"]),
+                         ("q1", "suggest", "reply", "late"))
+        script = read(ROOT / "model/discussion.json")
+        first, second = script["turns"]
+        self.assertIn(first["expect"]["contains"], send["text"])
+        call, = first["response"]["tool_calls"]
+        self.assertEqual((call["name"], call["arguments"]["place"]), ("suggest", hint["place"]))
+        result = json.dumps({"outcome": "succeeded", "place": hint["place"]})
+        self.assertIn(second["expect"]["contains"], result)
+        self.assertFalse(second["response"]["tool_calls"])
+        self.assertGreater(second["fault"]["slow_ms"], 0)
+        self.assertTrue(second["response"]["text"])
+        self.assertEqual(case["expect"][-1]["target"]["message_id"], "q1")
+
+    def test_model_trigger_failures(self):
+        name = "v329-discussion-switch"
+        for mutation in ("no-trigger", "wrong-question", "wrong-round", "no-call", "no-delay", "other-task"):
+            with self.subTest(mutation=mutation):
+                self.doc = read(ROOT / "scenarios.json")
+                steps = self.case(name)["steps"]
+                hint = next(i for i, s in enumerate(steps) if s.get("kind") == "suggest")
+                script = read(ROOT / "model/discussion.json")
+                turns = script["turns"]
+                if mutation == "no-trigger":
+                    steps[hint] = {"op": "wait", "seconds": 0}
+                elif mutation == "other-task":
+                    steps[hint+1]["task_id"] = "ghost"
+                elif mutation == "no-call":
+                    turns[0]["response"]["tool_calls"] = []
+                elif mutation == "no-delay":
+                    turns[-1].pop("fault")
+                else:
+                    turns[0 if mutation == "wrong-question" else -1]["expect"]["contains"] = "再核对"
+                write(self.path, self.doc)
+                write(self.copy / "model/discussion.json", script)
+                self.check(error=name)
 
     def test_invalid_references(self):
         for name, reason in [
@@ -272,10 +409,12 @@ class Resume(unittest.TestCase):
 
     def test_model_script(self):
         script = read(ROOT / "model/discussion.json")
+        repeated = read(ROOT / "model/repeated.json")
         self.assertIs(script["synthetic"], True)
+        self.assertIs(repeated["synthetic"], True)
         tools = "describe_run describe_unit propose preview request_run contrast note suggest".split()
         replies, calls, ids = [], [], set()
-        for turn in script["turns"]:
+        for turn in repeated["turns"] + script["turns"]:
             self.assertCountEqual(turn["expect"]["tools"], tools)
             self.assertTrue(turn["expect"]["contains"].strip())
             response = turn["response"]
