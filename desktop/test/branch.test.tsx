@@ -693,11 +693,13 @@ test.each([
     expect(disabled('sweep-run')).toBe(done === 48)
   }
   await desk()
+  if (done) await selectGrant(grantA)
   check()
   await click('branch-reload')
   check()
   await desk(keep)
   await desk()
+  if (done) await selectGrant(grantA)
   check()
   replies.set('POST /v1/sweeps/' + sweep.id + '/runs', fixture('sweep_result'))
   await click('sweep-run')
@@ -1048,5 +1050,81 @@ test('r5 F2 最新摘要的授权缺少逐键绑定时停用，重读后恢复',
   await selectGrant(a)
   expect(disabled('sweep-run')).toBe(true)
   expect(posts()).toHaveLength(0)
+  expect(intents()).toHaveLength(0)
+})
+
+const grantA = fixture<{id:string}>('sweep_auth').id
+const grantB = fixture<{id:string}>('sweep_auth_b').id
+const sweepGet = 'GET /v1/sweeps/' + sweep.id
+const sweepPost = 'POST /v1/sweeps/' + sweep.id + '/runs'
+
+test('P03-F 双授权依次完成，往返选择不退回旧进度', async () => {
+  replies.set('GET /v1/proposals',fixture('proposals_dual_unused'))
+  await desk()
+  for (const [grant, result, after, list] of [
+    [grantA,'sweep_result','after','proposals_dual_ready'],
+    [grantB,'sweep_result_b','after_b','proposals_dual_done']
+  ]) {
+    await selectGrant(grant)
+    expect(el('sweep-summary').textContent).toContain('0 / 48')
+    replies.set(sweepPost,fixture(result))
+    await click('sweep-run')
+    expect(body()).toMatchObject({authorization:grant})
+    replies.set(sweepGet,fixture(after))
+    replies.set('GET /v1/proposals',fixture(list))
+    expect(el('sweep-summary').textContent).toContain('48 / 48')
+  }
+  for (const id of [grantA,grantB,grantA,grantB]) {
+    await selectGrant(id)
+    expect(el('sweep-summary').textContent).toContain('48 / 48')
+    expect(disabled('sweep-run')).toBe(true)
+    await click('sweep-run')
+  }
+  expect(posts()).toHaveLength(2)
+  expect(intents()).toHaveLength(0)
+})
+
+test('P03-F 切换授权时逐键读取失败不得沿用旧额度', async () => {
+  replies.set('GET /v1/proposals',fixture('proposals_dual_unused'))
+  await desk()
+  replies.set(sweepGet,fixture('after_b'))
+  replies.set('GET /v1/proposals',failure('internal','逐键读取失败'))
+  await selectGrant(grantA)
+  expect(disabled('sweep-run')).toBe(true)
+  expect(document.body.textContent).toContain('逐键读取失败')
+  replies.set('GET /v1/proposals',fixture('proposals_dual_done'))
+  await click('sweep-refresh')
+  expect(el('sweep-summary').textContent).toContain('48 / 48')
+  expect(disabled('sweep-run')).toBe(true)
+  expect(posts()).toHaveLength(0)
+})
+
+test('P03-F 重挂载列表失败后保留完成回执、原授权及重读入口', async () => {
+  replies.set('GET /v1/proposals',fixture('proposals_sweep_ready'))
+  await desk()
+  const finish = delayed(sweepPost)
+  await click('sweep-run')
+  await desk(keep)
+  replies.set('GET /v1/proposals',failure('internal','列表暂不可读'))
+  await desk()
+  await finish('sweep_result')
+  const completed = () => {
+    expect(el('sweep-summary').textContent).toContain('48 / 48')
+    expect(disabled('sweep-run')).toBe(true)
+    expect(disabled('check-' + sweep.id)).toBe(true)
+    expect(disabled('authorize')).toBe(true)
+  }
+  completed()
+  expect(document.body.textContent).toContain('列表暂不可读')
+  replies.set(sweepGet,fixture('after'))
+  await click('sweep-refresh')
+  completed()
+  expect(document.body.textContent).toContain('列表暂不可读')
+  replies.set('GET /v1/proposals',fixture('proposals'))
+  await click('sweep-refresh')
+  completed()
+  expect(document.body.textContent).not.toContain('列表暂不可读')
+  expect(document.querySelector('option[value="' + grantA + '"]:checked')).toBeTruthy()
+  expect(posts()).toHaveLength(1)
   expect(intents()).toHaveLength(0)
 })

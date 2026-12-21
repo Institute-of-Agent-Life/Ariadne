@@ -175,6 +175,8 @@ def collect():
     request('before',path)
     a = grant('sweep_auth',[dict(sweep=s['id'],sweep_sha256=s['sweep_sha256'])])
     request('proposals_sweep_ready','proposals')
+    b = grant('sweep_auth_b',[dict(sweep=s['id'],sweep_sha256=s['sweep_sha256'])])
+    request('proposals_dual_unused','proposals')
     summary = capture_pending('proposals_sweep_partial',
         lambda: write('sweep_result',path+'/runs',authorization=a['id'],requested_by=actor),
         s['entries'][1]['proposal'], a['id'], s['expected'][1])
@@ -185,7 +187,7 @@ def collect():
     proposals, previews, uses = {}, {}, {}
     for state in states:
         p = state['proposal']
-        use = state['authorizations'][0]['runs'][0]
+        use, = [r for grant in state['authorizations'] for r in grant['runs']]
         if p.get('generated'):
             key = use['sweep_key']
             proposals[key], uses[key] = p, use
@@ -211,7 +213,6 @@ def collect():
     second = write('repeat_result','proposals/'+group+'/runs',requested_by=actor,authorization=again['id'])
     request('proposals_multiple','proposals')
     write('repeat_adoption','adoptions',proposal=group,run=second['run'],by=actor)
-    b = grant('sweep_auth_b',[dict(sweep=s['id'],sweep_sha256=s['sweep_sha256'])])
     request('proposals_dual_ready','proposals')
     if request(None,path)['summary'] != summary:
         raise ValueError('第二份授权不应改变已发布的摘要')

@@ -97,6 +97,7 @@ export function useBranchWrites(run = '') {
   const { send, acknowledge, subscribe, snapshot } = session
   const current = useSyncExternalStore(subscribe, snapshot).filter(w => w.run === run)
   return {
+    active: current.find(w => w.sending || w.receipt)?.operation,
     receipt: current.find(w => w.receipt)?.receipt,
     acknowledge,
     sending: current.some(w => w.sending || w.receipt),
