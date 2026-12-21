@@ -364,6 +364,38 @@ def acceptance_p14(results=None):
     subprocess.run(cmd, check=True)
 
 
+P15 = Path("examples/p15-judgment")
+
+
+def acceptance_p15(results=None, python=None):
+    cmd = [sys.executable, "-I", P15/"acceptance/check.py"]
+    if results is not None:
+        cmd.extend(["--results", results])
+    if python is not None:
+        cmd.extend(["--python", python])
+    for phase in FINAL_PHASES:
+        cmd.extend(["--phase", phase])
+    if "p15" in FINAL_PHASES:
+        cmd.append("--final")
+    subprocess.run(cmd, check=True)
+
+
+def check_p15(results):
+    with tempfile.TemporaryDirectory(prefix="ariadne-p15-") as tmp:
+        env = dict(os.environ, TMPDIR=tmp)
+        report = Path(tmp)/"check.json"
+        subprocess.run([sys.executable, "-I", P15/"check.py", "--json", report], env=env, check=True)
+        data = json.loads(report.read_bytes())
+        path = results/"python.json"
+        rows = json.loads(path.read_bytes()) if path.exists() else []
+        rows.extend({"file": data["file"], "class": "Check", "name": t["name"], "status": t["outcome"]}
+                    for t in data["tests"])
+        path.write_text(json.dumps(rows, ensure_ascii=False, indent=2))
+        for script in sorted(P15.glob("test_*.py")):
+            collect_python(script, results, env)
+        acceptance_p15(python=path)
+
+
 def acceptance(results):
     cmd = [sys.executable, "-I", P10/"acceptance/check.py", "--results", results]
     if "p10" in FINAL_PHASES:
@@ -403,7 +435,7 @@ def check_desktop(results):
 
 # Every suite builds its own binary and temporary files, so they do not depend on
 # each other. The order here is only the order of the report.
-SUITES = ["p07", "p08", "p09_layout", "p10", "p11", "p12", "p13", "p14"]
+SUITES = ["p07", "p08", "p09_layout", "p10", "p11", "p12", "p13", "p14", "p15"]
 
 
 def run_suite(name, folder):
@@ -485,3 +517,4 @@ if __name__ == "__main__":
         subprocess.run([sys.executable, "-I", P13/"acceptance/check.py", "--results", results,
                         *(["--final"] if "p13" in FINAL_PHASES else [])], check=True)
         acceptance_p14(results)
+        acceptance_p15(results)
