@@ -16,9 +16,11 @@ import (
 )
 
 type operation struct {
-	Write *Write
-	Event *Event
-	Kill  string
+	Write     *Write
+	Event     *Event
+	Kill      string
+	DeepField string
+	Depth     int
 }
 type outcome struct {
 	Version  *Version
@@ -44,6 +46,10 @@ func childProcess(t *testing.T) {
 	}}
 	var out outcome
 	var err error
+	if op.DeepField != "" {
+		w := deepWrite(op.DeepField, op.Depth, true)
+		op.Write = &w
+	}
 	if op.Write != nil {
 		out.Version, out.Event, err = s.WriteBreakpoint(*op.Write)
 	} else {

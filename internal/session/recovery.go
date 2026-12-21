@@ -1,6 +1,7 @@
 package session
 
 import (
+	"crypto/rand"
 	"errors"
 	"os"
 	"path"
@@ -10,8 +11,9 @@ import (
 )
 
 type scope struct {
-	all bool
-	id  string
+	write bool
+	all   bool
+	id    string
 }
 
 func (e Event) breakpointID() string {
@@ -118,11 +120,29 @@ func (tx *transaction) checkHistories() error {
 	return nil
 }
 
+func (tx *transaction) conflicts(id string) (*fs.Conflicts[Version], error) {
+	if c := tx.copies[id]; c != nil {
+		return c, nil
+	}
+	c, err := fs.ReadConflicts(tx.root, path.Join(tx.dir, "breakpoints", id), func(v Version) bool {
+		return v.BPID == id && v.Version > 0 && fs.ID(v.RequestID) && v.SHA256 == v.digest() && v.Breakpoint.valid(tx.Study, v.Version)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if tx.copies == nil {
+		tx.copies = make(map[string]*fs.Conflicts[Version])
+	}
+	tx.copies[id] = c
+	return c, nil
+}
+
 type pending struct {
-	Path    string  `json:"path"`
-	Version Version `json:"version"`
-	Event   Event   `json:"event"`
-	SHA256  string  `json:"sha256,omitempty"`
+	keep    func() error // In-memory plan only, never part of the serialized intent.
+	Path    string       `json:"path"`
+	Version Version      `json:"version"`
+	Event   Event        `json:"event"`
+	SHA256  string       `json:"sha256,omitempty"`
 }
 
 // Unlike the retry digest, this binds the assigned sequence and timestamp.
@@ -144,7 +164,7 @@ func (tx *transaction) planPending() ([]pending, error) {
 		return nil, ErrDamaged
 	}
 	var previous int64
-	for _, p := range entries {
+	for i, p := range entries {
 		v, e := p.Version, p.Event
 		if p.SHA256 == "" || p.SHA256 != p.digest() || e.Seq <= previous {
 			return nil, ErrDamaged
@@ -175,6 +195,11 @@ func (tx *transaction) planPending() ([]pending, error) {
 			if exists || v.Version != len(vs)+1 {
 				return nil, ErrDamaged
 			}
+			copies, err := tx.conflicts(v.BPID)
+			if err != nil {
+				return nil, err
+			}
+			entries[i].keep = copies.Plan(tx.root, v)
 			continue
 		}
 		if vs[v.Version-1].SHA256 != v.SHA256 {
@@ -196,16 +221,74 @@ func (tx *transaction) reconcile(entries []pending, committed int) error {
 		return nil
 	}
 	for _, p := range entries {
-		v := p.Version
-		if v.Version > len(tx.versions[v.BPID]) {
-			if err := fs.KeepConflict(tx.root, path.Dir(p.Path), v); err != nil {
+		if p.keep != nil {
+			if err := p.keep(); err != nil {
 				return err
 			}
 		} else if p.Event.Seq > int64(committed) {
 			if err := tx.writeLine(p.Event); err != nil {
 				return err
 			}
+			tx.phase("pending-appended")
 		}
 	}
-	return fs.Remove(tx.root, tx.pendingPath())
+	if err := fs.Remove(tx.root, tx.pendingPath()); err != nil {
+		return err
+	}
+	tx.phase("pending-cleared")
+	return nil
+}
+
+// A repair has a durable identity before truncation, but does not claim a
+// sequence number until any earlier pending event has reached the log.
+type repairMarker struct {
+	RequestID string `json:"request_id"`
+	SHA256    string `json:"sha256"`
+}
+
+func (tx *transaction) phase(name string) {
+	if tx.stage != nil {
+		tx.stage(name)
+	}
+}
+func (tx *transaction) repairPath() string { return path.Join(tx.dir, "repair.json") }
+
+func (tx *transaction) readRepair() (string, error) {
+	var marker repairMarker
+	err := fs.Read(tx.root, tx.repairPath(), &marker)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	id := marker.RequestID
+	if !fs.ID(id) || marker.SHA256 != fs.Digest(id) {
+		return "", ErrDamaged
+	}
+	if old, ok := tx.requests[id]; ok && old.Type != "log_repaired" {
+		return "", ErrDamaged
+	}
+	return id, nil
+}
+
+func (tx *transaction) startRepair() (string, error) {
+	id := rand.Text()
+	var hook func(string)
+	if tx.stage != nil {
+		hook = func(at string) { tx.phase("repair-" + at) }
+	}
+	err := fs.Publish(tx.root, tx.repairPath(), repairMarker{id, fs.Digest(id)}, hook)
+	return id, err
+}
+
+func (tx *transaction) finishRepair(id string) error {
+	if _, exists := tx.requests[id]; !exists {
+		e := tx.stamp(Event{Actor: "system", Type: "log_repaired", RequestID: id})
+		if err := tx.appendLine(e); err != nil {
+			return err
+		}
+		tx.phase("repaired")
+	}
+	return fs.Remove(tx.root, tx.repairPath())
 }

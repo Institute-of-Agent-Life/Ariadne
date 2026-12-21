@@ -19,14 +19,17 @@ func references(e Event, v Version) bool {
 // WriteBreakpoint publishes one immutable version. An attached event uses
 // the same request_id and references base_version+1. Leave seq and at zero.
 func (s *Store) WriteBreakpoint(w Write) (*Version, *Event, error) {
-	if !w.Editor.validJSON() {
+	if err := w.Place.check(s.Study); err != nil {
+		return nil, nil, err
+	}
+	if !w.Editor.validJSON() || !w.Editor.validNewFocus() {
 		return nil, nil, ErrInvalid
 	}
 	if w.Event != nil {
 		if w.Event.Type == "cursor" && (w.Event.Pos == nil || w.Event.Pos.Version < 2) {
 			return nil, nil, ErrInvalid
 		}
-		if err := w.Event.Pos.checkFilters(); err != nil {
+		if err := w.Event.checkPosition(s.Study); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -35,76 +38,66 @@ func (s *Store) WriteBreakpoint(w Write) (*Version, *Event, error) {
 	if !fs.ID(w.BPID) || !fs.ID(w.RequestID) || w.BaseVersion < 0 {
 		return nil, nil, ErrInvalid
 	}
-	err := s.locked(scope{id: w.BPID}, func(tx *transaction) error {
+	err := s.locked(scope{id: w.BPID, write: true}, func(tx *transaction) error {
 		vs := tx.versions[w.BPID]
 		conflict := tx.state.conflict()
 		if len(vs) > 0 {
 			conflict.Latest = &vs[len(vs)-1]
 		}
 		v := Version{BPID: w.BPID, RequestID: w.RequestID, Version: w.BaseVersion + 1, Breakpoint: w.Breakpoint}
-		// A caller may have refreshed its base since the original response
-		// was lost. Check the snapshot against the original version first.
-		var saved *Version
-		for i := range vs {
-			if vs[i].RequestID == w.RequestID {
-				saved = &vs[i]
-				v.Version = saved.Version
-				break
-			}
-		}
-		if v.Version < 1 || !v.Breakpoint.valid(s.Study, v.Version) {
-			return ErrInvalid
-		}
 		var ev Event
 		if w.Event != nil {
 			ev = *w.Event
-			if ev.RequestID != v.RequestID || !ev.valid(s.Study) {
+			if ev.RequestID != v.RequestID || !ev.valid(s.Study) || ev.Pos == nil {
 				return ErrInvalid
 			}
 			v.EventSHA256 = payload(ev)
 		}
-		v.SHA256 = v.digest()
-		old, seen := tx.requests[w.RequestID]
-		if saved != nil {
-			if saved.SHA256 != v.SHA256 {
-				return conflict
-			}
-			if w.Event != nil {
-				if !seen || payload(old) != saved.EventSHA256 {
-					return ErrDamaged
+		// A retried request may have a refreshed base. Compare at the
+		// original number, but number any rejected copy from the submitted base.
+		var saved *Version
+		for i := range vs {
+			if vs[i].RequestID == w.RequestID {
+				saved = &vs[i]
+				prior := v
+				prior.Version = saved.Version
+				if prior.digest() == saved.SHA256 {
+					if w.Event != nil {
+						old := tx.requests[w.RequestID] // verified by checkHistories
+						event = &old
+					}
+					result = saved
+					return nil
 				}
-				event = &old
+				break
 			}
-			result = saved
-			return nil
 		}
-		if seen {
+		if v.Version < 1 || !v.Breakpoint.valid(s.Study, v.Version) || len(vs) > 0 && !sameSurface(v, vs[0]) {
+			return ErrInvalid
+		}
+		if w.Event != nil {
+			ref := v
+			if saved != nil && ev.Pos.Version == saved.Version {
+				ref.Version = saved.Version
+			}
+			if ev.Seq != 0 || ev.At != "" || !references(ev, ref) || ev.Type == "cursor" && !cursorOnly(ref, vs) {
+				return ErrInvalid
+			}
+		}
+		v.SHA256 = v.digest()
+		_, seen := tx.requests[w.RequestID]
+		if saved != nil || seen || w.BaseVersion != len(vs) || w.Event != nil && tx.state.check(ev) != nil {
+			if err := tx.copies[w.BPID].KeepConflict(tx.root, v); err != nil {
+				return err
+			}
 			return conflict
-		}
-		if w.Event != nil && (ev.Seq != 0 || ev.At != "" || !references(ev, v)) {
-			return ErrInvalid
-		}
-		if len(vs) > 0 && !sameSurface(v, vs[0]) {
-			return ErrInvalid
-		}
-		if ev.Type == "cursor" && !cursorOnly(v, vs) {
-			return ErrInvalid
 		}
 		dir, err := fs.Dir(tx.root, true, "sessions", tx.Study, "breakpoints", w.BPID)
 		if err != nil {
 			return err
 		}
-		if w.BaseVersion != len(vs) {
-			if err = fs.KeepConflict(tx.root, dir, v); err != nil {
-				return err
-			}
-			return conflict
-		}
 		file := fs.Name(dir, v.Version)
 		if w.Event != nil {
-			if err = tx.state.check(ev); err != nil {
-				return err
-			}
 			ev = tx.stamp(ev)
 			if err = tx.openLog(); err != nil {
 				return err

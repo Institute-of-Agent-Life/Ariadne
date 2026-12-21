@@ -2,7 +2,6 @@ package session
 
 import (
 	"bufio"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -22,6 +21,7 @@ type transaction struct {
 	requests map[string]Event
 	state    State
 	versions map[string][]Version
+	copies   map[string]*fs.Conflicts[Version]
 }
 
 // Read only committed lines. Never truncate malformed *complete* records.
@@ -146,12 +146,23 @@ func (s *Store) locked(which scope, fn func(*transaction) error) error {
 			tx.file.Close()
 		}
 	}()
+	var cleanup fs.Cleanup
+	if e = cleanup.Session(r, dir); e != nil {
+		return e
+	}
+	if e = cleanup.Tree(r, path.Join(dir, "breakpoints"), 1); e != nil {
+		return e
+	}
 	end, torn, e := tx.readLog()
 	if e != nil {
 		return e
 	}
 	committed := len(tx.events)
 	entries, e := tx.planPending()
+	if e != nil {
+		return e
+	}
+	repair, e := tx.readRepair()
 	if e != nil {
 		return e
 	}
@@ -162,6 +173,11 @@ func (s *Store) locked(which scope, fn func(*transaction) error) error {
 	}
 	if which.id != "" {
 		if e = tx.loadHistory(which.id); e != nil {
+			return e
+		}
+	}
+	if which.write {
+		if _, e = tx.conflicts(which.id); e != nil {
 			return e
 		}
 	}
@@ -177,25 +193,29 @@ func (s *Store) locked(which scope, fn func(*transaction) error) error {
 	}
 
 	// All requested histories and the projected log agree. Only now write.
+	if e = cleanup.Apply(r); e != nil {
+		return e
+	}
 	if torn {
+		if repair == "" {
+			repair, e = tx.startRepair()
+			if e != nil {
+				return e
+			}
+		}
 		if e = tx.openLog(); e != nil {
 			return e
 		}
 		if e = repairTail(tx.file, end); e != nil {
 			return e
 		}
-	}
-	if e = fs.Clean(r, dir); e != nil {
-		return e
-	}
-	if e = fs.CleanTree(r, path.Join(dir, "breakpoints"), 1); e != nil {
-		return e
+		tx.phase("truncated")
 	}
 	if e = tx.reconcile(entries, committed); e != nil {
 		return e
 	}
-	if torn {
-		if e = tx.appendLine(tx.stamp(Event{Actor: "system", Type: "log_repaired", RequestID: rand.Text()})); e != nil {
+	if repair != "" {
+		if e = tx.finishRepair(repair); e != nil {
 			return e
 		}
 	}
@@ -216,7 +236,7 @@ func payload(e Event) string { e.Seq = 0; e.At = ""; return fs.Digest(e) }
 
 // Append assigns seq and at under session.lock and returns the stored event.
 func (s *Store) Append(e Event) (Event, error) {
-	if err := e.Pos.checkFilters(); err != nil {
+	if err := e.checkPosition(s.Study); err != nil {
 		return Event{}, err
 	}
 	var out Event

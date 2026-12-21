@@ -184,28 +184,6 @@ func Remove(r *os.Root, p string) error {
 	return Sync(r, path.Dir(p))
 }
 
-var temp = regexp.MustCompile(`^\.tmp-(pending|v?[1-9][0-9]*)\.json$`)
-
-func Clean(r *os.Root, dir string) error {
-	names, e := Names(r, dir)
-	if e != nil {
-		return e
-	}
-	for _, n := range names {
-		if temp.MatchString(n) {
-			p := path.Join(dir, n)
-			i, err := r.Lstat(p)
-			if err != nil || !regular(i) {
-				return Damaged
-			}
-			if err = Remove(r, p); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
 // Publish requires the writer lock. Check again after fsync so even a file
 // already present at the publication boundary cannot be silently replaced.
 func Publish(r *os.Root, p string, v any, stage func(string)) error {
@@ -251,51 +229,6 @@ func Publish(r *os.Root, p string, v any, stage func(string)) error {
 	}
 	if stage != nil {
 		stage("published")
-	}
-	return nil
-}
-
-// CleanTree visits only the store's fixed hierarchy (one bp_id or three
-// note key components). Do not descend through a link or a metadata file.
-func CleanTree(r *os.Root, dir string, levels int) error {
-	i, e := r.Lstat(dir)
-	if errors.Is(e, os.ErrNotExist) {
-		return nil
-	}
-	if e != nil {
-		return e
-	}
-	if !i.IsDir() {
-		return Damaged
-	}
-	if levels == 0 {
-		if err := Clean(r, dir); err != nil {
-			return err
-		}
-		conflicts := path.Join(dir, "conflicts")
-		info, err := r.Lstat(conflicts)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if !info.IsDir() {
-			return Damaged
-		}
-		return Clean(r, conflicts)
-	}
-	names, e := Names(r, dir)
-	if e != nil {
-		return e
-	}
-	for _, n := range names {
-		if !ID(n) {
-			return Damaged
-		}
-		if err := CleanTree(r, path.Join(dir, n), levels-1); err != nil {
-			return err
-		}
 	}
 	return nil
 }

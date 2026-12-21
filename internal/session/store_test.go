@@ -290,14 +290,17 @@ func TestFormsAndPrivacy(t *testing.T) {
 			w.Event.Surface = surface
 			fields := map[string]string{
 				"proposal": `{"scope":"batch","changes":[{"lever":"dedupe","new":"all"}],"selection":{"version":1},"judgment":{"version":2},"reason":"private","purpose":"test"}`,
-				"judgment": `{"answers":[{"answer":"private","evidence":["r1"],"missing":["r2"]}]}`,
+				"judgment": `{"answers":{"q":{"value":"yes","basis":"private"}},"missing_evidence":[]}`,
 				"note":     `{"text":"🧪字private"}`,
 			}
 			must(t, json.Unmarshal([]byte(fields[surface]), &w.Editor.Fields))
-			w.Editor.Focus = Focus{map[string]string{"proposal": "reason", "judgment": "answers", "note": "text"}[surface], 1, 2, "backward"}
+			w.Editor.Focus = Focus{map[string]string{"proposal": "reason", "judgment": "answers/q/basis", "note": "text"}[surface], 1, 2, "backward"}
 			put(t, s, w)
 			r, err := s.Restore()
 			must(t, err)
+			if r.FocusState != "ok" {
+				t.Errorf("unchanged %s focus_state=%s", surface, r.FocusState)
+			}
 			if !reflect.DeepEqual(r.Editor, &w.Editor) {
 				t.Fatal("field loss")
 			}

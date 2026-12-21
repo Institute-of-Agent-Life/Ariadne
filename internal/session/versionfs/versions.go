@@ -20,10 +20,10 @@ func History[T any](r *os.Root, dir string, verify func(T, int) string) ([]T, er
 	count := 0
 	for _, n := range names {
 		// Read-only recovery inspects versions before it may remove a torn temp.
-		if n == "conflicts" || temp.MatchString(n) {
+		if n == "conflicts" || versionTemp.MatchString(n) {
 			continue
 		}
-		if !strings.HasPrefix(n, "v") || !strings.HasSuffix(n, ".json") {
+		if !versionName.MatchString(n) {
 			return nil, Damaged
 		}
 		count++
@@ -46,25 +46,77 @@ func History[T any](r *os.Root, dir string, verify func(T, int) string) ([]T, er
 	return out, nil
 }
 
-// KeepConflict is idempotent even if recovery itself dies after rename.
-func KeepConflict[T any](r *os.Root, dir string, v T) error {
-	d, e := Dir(r, true, strings.Split(dir+"/conflicts", "/")...)
-	if e != nil {
-		return e
+// Conflicts indexes a single directory while the writer lock is held.
+// Its count includes every file, even when two old copies have equal data.
+type Conflicts[T any] struct {
+	dir   string
+	count int
+	seen  map[string]bool
+}
+
+func (c *Conflicts[T]) name(n int) string { return path.Join(c.dir, fmt.Sprintf("%d.json", n)) }
+
+// ReadConflicts decodes the complete sequence before cleanup or repair.
+// Never stop at the first matching copy: a later one may be damaged.
+func ReadConflicts[T any](r *os.Root, dir string, valid func(T) bool) (*Conflicts[T], error) {
+	c := &Conflicts[T]{dir: path.Join(dir, "conflicts"), seen: map[string]bool{}}
+	_, err := Dir(r, false, strings.Split(c.dir, "/")...)
+	if errors.Is(err, os.ErrNotExist) {
+		return c, nil
 	}
-	names, e := Names(r, d)
-	if e != nil {
-		return e
+	if err != nil {
+		return nil, err
 	}
-	name := func(n int) string { return path.Join(d, fmt.Sprintf("%d.json", n)) }
-	for i := range names {
+	names, err := Names(r, c.dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range names {
+		if copyTemp.MatchString(n) {
+			continue
+		}
+		if !copyName.MatchString(n) {
+			return nil, Damaged
+		}
+		c.count++
+	}
+	for i := 1; i <= c.count; i++ {
 		var old T
-		if err := Read(r, name(i+1), &old); err != nil {
-			return Damaged
+		if err := Read(r, c.name(i), &old); err != nil || valid != nil && !valid(old) {
+			return nil, Damaged
 		}
-		if Digest(old) == Digest(v) {
-			return nil
-		}
+		c.seen[Digest(old)] = true
 	}
-	return Publish(r, name(len(names)+1), v, nil)
+	return c, nil
+}
+
+// Plan reserves the copy number in memory. A pending recovery and the new
+// request share the index and can never publish the same copy twice.
+func (c *Conflicts[T]) Plan(r *os.Root, v T) func() error {
+	digest := Digest(v)
+	if c.seen[digest] {
+		return func() error { return nil }
+	}
+	c.seen[digest] = true
+	c.count++
+	file := c.name(c.count)
+	return func() error {
+		if _, err := Dir(r, true, strings.Split(c.dir, "/")...); err != nil {
+			return err
+		}
+		return Publish(r, file, v, nil)
+	}
+}
+
+func (c *Conflicts[T]) KeepConflict(r *os.Root, v T) error {
+	publish := c.Plan(r, v)
+	return publish()
+}
+
+func KeepConflict[T any](r *os.Root, dir string, v T) error {
+	c, err := ReadConflicts[T](r, dir, nil)
+	if err != nil {
+		return err
+	}
+	return c.KeepConflict(r, v)
 }

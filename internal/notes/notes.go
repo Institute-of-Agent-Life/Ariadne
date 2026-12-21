@@ -1,7 +1,9 @@
 package notes
 
 import (
+	"errors"
 	"os"
+	"path"
 	"unicode/utf8"
 
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -29,24 +31,42 @@ func (v storedVersion) result() *Version {
 	return &Version{Note: v.Note, Version: v.Version, SHA256: v.SHA256}
 }
 
-func history(r *os.Root, k Key, create bool) (string, []storedVersion, error) {
+func (v storedVersion) valid(k Key) bool {
+	return v.Key == k && v.Version > 0 && fs.ID(v.RequestID) && v.SHA256 == fs.Digest(v.noteContent)
+}
+
+func history(r *os.Root, k Key, write bool) ([]storedVersion, *fs.Conflicts[storedVersion], error) {
 	if !fs.ID(k.Study) || !fs.ID(k.Branch) || !fs.ID(k.Node) {
-		return "", nil, ErrInvalid
+		return nil, nil, ErrInvalid
 	}
-	if e := fs.CleanTree(r, "notes", 3); e != nil {
-		return "", nil, e
+	var cleanup fs.Cleanup
+	if err := cleanup.Tree(r, "notes", 3); err != nil {
+		return nil, nil, err
 	}
-	dir, e := fs.Dir(r, create, "notes", k.Study, k.Branch, k.Node)
-	if e != nil {
-		return "", nil, e
+	dir, err := fs.Dir(r, false, "notes", k.Study, k.Branch, k.Node)
+	var vs []storedVersion
+	if err == nil {
+		vs, err = fs.History(r, dir, func(v storedVersion, n int) string {
+			if v.Version != n || !v.valid(k) {
+				return ""
+			}
+			return v.RequestID
+		})
+	} else if write && errors.Is(err, os.ErrNotExist) {
+		dir = path.Join("notes", k.Study, k.Branch, k.Node)
+		err = nil
 	}
-	vs, e := fs.History(r, dir, func(v storedVersion, n int) string {
-		if v.Key != k || v.Version != n || v.SHA256 != fs.Digest(v.noteContent) {
-			return ""
+	if err != nil {
+		return nil, nil, err
+	}
+	var copies *fs.Conflicts[storedVersion]
+	if write {
+		copies, err = fs.ReadConflicts(r, dir, func(v storedVersion) bool { return v.valid(k) })
+		if err != nil {
+			return nil, nil, err
 		}
-		return v.RequestID
-	})
-	return dir, vs, e
+	}
+	return vs, copies, cleanup.Apply(r)
 }
 
 // Read uses zero for the latest version. A missing note returns os.ErrNotExist.
@@ -57,7 +77,7 @@ func ReadLocked(r *os.Root, k Key, version int) (*Version, error) {
 	if version < 0 {
 		return nil, ErrInvalid
 	}
-	_, vs, e := history(r, k, false)
+	vs, _, e := history(r, k, false)
 	if e != nil {
 		return nil, e
 	}
@@ -94,7 +114,7 @@ func save(r *os.Root, w Write, stage func(string)) (*Version, error) {
 	if w.BaseVersion < 0 || !fs.ID(w.RequestID) || w.DecisionRequestID != "" && !fs.ID(w.DecisionRequestID) || !utf8.ValidString(w.Text) {
 		return nil, ErrInvalid
 	}
-	dir, vs, e := history(r, w.Key, true)
+	vs, copies, e := history(r, w.Key, true)
 	if e != nil {
 		return nil, e
 	}
@@ -102,21 +122,30 @@ func save(r *os.Root, w Write, stage func(string)) (*Version, error) {
 	if len(vs) > 0 {
 		latest = vs[len(vs)-1].result()
 	}
+	conflict := w.BaseVersion != len(vs)
 	for _, v := range vs {
 		if v.RequestID == w.RequestID {
-			if v.Note != w.Note {
-				return nil, &Conflict{latest}
+			if v.Note == w.Note {
+				return v.result(), nil
 			}
-			return v.result(), nil
+			conflict = true
+			break
 		}
 	}
 	content := noteContent{w.Key, w.Note, w.BaseVersion + 1}
+	if content.Version < 1 {
+		return nil, ErrInvalid
+	}
 	v := storedVersion{content, fs.Digest(content)}
-	if w.BaseVersion != len(vs) {
-		if err := fs.KeepConflict(r, dir, v); err != nil {
+	if conflict {
+		if err := copies.KeepConflict(r, v); err != nil {
 			return nil, err
 		}
 		return nil, &Conflict{latest}
+	}
+	dir, e := fs.Dir(r, true, "notes", w.Study, w.Branch, w.Node)
+	if e != nil {
+		return nil, e
 	}
 	if e = fs.Publish(r, fs.Name(dir, v.Version), v, stage); e != nil {
 		return nil, e

@@ -50,7 +50,7 @@ func TestNoteProcesses(t *testing.T) {
 		childProcess(t)
 		return
 	}
-	for _, phase := range []string{"race", "writing", "before-rename", "published"} {
+	for _, phase := range []string{"race", "same-id", "writing", "before-rename", "published"} {
 		t.Run(phase, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
@@ -85,7 +85,11 @@ func TestNoteProcesses(t *testing.T) {
 					}
 				})
 				return func(id string) func() reply {
-					if e := json.NewEncoder(pipe).Encode(req(id)); e != nil {
+					w := req(id)
+					if phase == "same-id" {
+						w.RequestID = "same"
+					}
+					if e := json.NewEncoder(pipe).Encode(w); e != nil {
 						t.Fatal(e)
 					}
 					if kill != "" {
@@ -117,7 +121,7 @@ func TestNoteProcesses(t *testing.T) {
 				}
 			}
 			other := "a"
-			if phase == "race" {
+			if phase == "race" || phase == "same-id" {
 				other = "b"
 			} else {
 				start(phase)("a")()
@@ -131,12 +135,20 @@ func TestNoteProcesses(t *testing.T) {
 			if l.Version == nil || l.Version.Version != 1 {
 				t.Fatal("no winner")
 			}
-			if phase == "race" {
+			if phase == "race" || phase == "same-id" {
 				if r.Conflict == nil || *r.Conflict.Latest != *l.Version {
 					t.Fatal("missing current version")
 				}
 			} else if r.Version == nil || *r.Version != *l.Version {
 				t.Fatal("false conflict")
+			}
+			if phase == "same-id" {
+				rejected := req("a")
+				if l.Version.Text == rejected.Text {
+					rejected = req("b")
+				}
+				rejected.RequestID = "same"
+				checkNoteConflict(t, dir, rejected, l.Version)
 			}
 			latest, e := Read(dir, req("a").Key, 0)
 			if e != nil || *latest != *l.Version {

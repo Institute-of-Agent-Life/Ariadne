@@ -22,7 +22,11 @@ func disk(t *testing.T, s *Store) map[string][]byte {
 		if strings.HasPrefix(d.Name(), "._") {
 			return nil
 		}
-		if d.IsDir() {
+		if d.Type()&fs.ModeSymlink != 0 {
+			target, err := os.Readlink(p)
+			must(t, err)
+			files[p] = []byte("link:" + target)
+		} else if d.IsDir() {
 			files[p] = nil
 		} else {
 			files[p] = data(t, p)

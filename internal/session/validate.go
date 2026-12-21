@@ -24,16 +24,78 @@ func (s State) conflict() *Conflict {
 	return &Conflict{Mark: s.Mark, MarkVersion: s.MarkVersion, ClassesVersion: s.ClassesVersion}
 }
 
-func (p Place) valid(study string) bool {
+func boundedID(s string, spaces bool) bool {
+	if s == "" || !utf8.ValidString(s) || utf8.RuneCountInString(s) > 200 {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) || !spaces && unicode.IsSpace(r) || strings.ContainsRune("，。！？；：、", r) {
+			return false
+		}
+	}
+	return true
+}
+
+func (p Place) check(study string) error {
 	c := p.Context
-	if c.Study != study || c.Branch != p.Branch || c.Run != p.Run || c.Map != p.Map || c.Object.ID != p.Object.ID || c.Object.Kind != p.Object.Kind {
-		return false
+	bad := func(field string) error { return fmt.Errorf("%w: place.%s", ErrInvalid, field) }
+	if !fs.ID(study) || c.Study != study {
+		return bad("context.study")
 	}
-	if !fs.ID(p.Branch) || !fs.ID(p.Run) || !digestPattern.MatchString(p.RunSHA256) || p.Object.ID == "" || p.Object.Version == "" {
-		return false
+	if !fs.ID(p.Branch) || c.Branch != p.Branch {
+		return bad("branch")
 	}
-	return slices.Contains([]string{"tree", "theory", "flow"}, p.Map) &&
-		slices.Contains([]string{"run", "coefficient", "theory_node", "theory_edge", "flow_node", "record", "selection"}, p.Object.Kind)
+	if !fs.ID(p.Run) || c.Run != p.Run {
+		return bad("run")
+	}
+	if !digestPattern.MatchString(p.RunSHA256) {
+		return bad("run_sha256")
+	}
+	if c.Map != p.Map || !slices.Contains([]string{"tree", "theory", "flow"}, p.Map) {
+		return bad("map")
+	}
+	if c.Object.Kind != p.Object.Kind || !slices.Contains([]string{"run", "coefficient", "theory_node", "theory_edge", "flow_node", "record", "selection"}, p.Object.Kind) {
+		return bad("object.kind")
+	}
+	if c.Object.ID != p.Object.ID || !boundedID(p.Object.ID, false) {
+		return bad("object.id")
+	}
+	if !boundedID(p.Object.Version, false) {
+		return bad("object.version")
+	}
+	if c.Sample == nil {
+		return bad("context.sample")
+	}
+	for _, id := range c.Sample {
+		if !boundedID(id, false) {
+			return bad("context.sample")
+		}
+	}
+	if c.Anchor != nil && !boundedID(c.Anchor.Term, true) {
+		return bad("context.anchor.term")
+	}
+	if c.Time != nil {
+		if _, err := time.Parse("2006-01", c.Time.From); err != nil {
+			return bad("context.time.from")
+		}
+		if _, err := time.Parse("2006-01", c.Time.To); err != nil {
+			return bad("context.time.to")
+		}
+	}
+	return nil
+}
+
+func (p Place) valid(study string) bool { return p.check(study) == nil }
+func (e Event) checkPosition(study string) error {
+	if e.Place != nil {
+		return e.Place.check(study)
+	}
+	if e.Pos != nil {
+		if err := e.Pos.Place.check(study); err != nil {
+			return err
+		}
+	}
+	return e.Pos.checkFilters()
 }
 func validSurface(s string) bool {
 	return slices.Contains([]string{"note", "proposal", "judgment", "discussion"}, s)
@@ -302,17 +364,4 @@ func cursorOnly(v Version, vs []Version) bool {
 
 func sameSurface(a, b Version) bool {
 	return a.Kind == b.Kind && a.Editor.Surface == b.Editor.Surface
-}
-
-func restoredFocus(original, snapshot, latest Editor) string {
-	target := fs.Digest(original.Target)
-	if fs.Digest(snapshot.Target) != target || fs.Digest(latest.Target) != target {
-		return "target_changed"
-	}
-	f := snapshot.Focus
-	var text *string
-	if json.Unmarshal(latest.Fields[f.Field], &text) != nil || text == nil || f.End > utf8.RuneCountInString(*text) {
-		return "out_of_range"
-	}
-	return "ok"
 }
