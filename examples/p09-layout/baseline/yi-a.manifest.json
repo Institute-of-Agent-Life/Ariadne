@@ -1,0 +1,143 @@
+{
+  "schema": "ariadne.baseline/v1",
+  "study": "合成研究 yi 好评占比与得分",
+  "synthetic": true,
+  "confirmation": {
+    "by": "synthetic-fixture",
+    "digest": "3ad3c79f4806e671b48416475d222e0565bf8b41904759262ab706d082930b66"
+  },
+  "target": {
+    "term": "x",
+    "label": "合成好评占比与得分"
+  },
+  "spec": {
+    "sample": "五个合成单位",
+    "model": "y ~ x",
+    "parameters": "all"
+  },
+  "files": [
+    {
+      "path": "yi.csv",
+      "role": "input",
+      "sha256": "f6b872c0e90b5825cdac6f4c6e44d17bb76a58169bd90f58822d3e6df9a757f9",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "estimate.py",
+      "role": "script",
+      "sha256": "81ee50dc691588ec141ebc0265389905e20dea470de0c517c02874d7714825e1"
+    },
+    {
+      "path": "yi-a.lineage.json",
+      "role": "support",
+      "sha256": "2af9554e1274521df243273866e597ec80fcfde0d338e9fd239febd90d1d3450"
+    }
+  ],
+  "env_probes": [
+    {
+      "name": "python",
+      "argv": [
+        "/usr/bin/python3",
+        "-V"
+      ],
+      "timeout_seconds": 10
+    }
+  ],
+  "steps": [
+    {
+      "name": "estimate",
+      "role": "original",
+      "stdout": "out/estimate.txt",
+      "timeout_seconds": 30,
+      "outputs": [
+        "out/sample.csv",
+        "out/units.csv",
+        "out/membership.csv",
+        "out/tables.csv"
+      ],
+      "workdir": ".",
+      "pipeline": [
+        [
+          "/usr/bin/python3",
+          "-I",
+          "estimate.py",
+          "yi.csv",
+          "all"
+        ]
+      ]
+    }
+  ],
+  "extract": {
+    "block": {
+      "file": "out/estimate.txt",
+      "start": "^N= ",
+      "start_occurrence": 1,
+      "end": "^END MODEL$",
+      "require": [
+        "^term estimate se$",
+        "^x\\s"
+      ]
+    },
+    "estimate": {
+      "occurrence": 1,
+      "term_field": 1,
+      "estimate_field": 2,
+      "se_field": 3
+    },
+    "n": {
+      "line": "^N= ",
+      "occurrence": 1,
+      "field": 2
+    },
+    "fit": [],
+    "sample": {
+      "file": "out/sample.csv",
+      "key_cols": [
+        "unit"
+      ]
+    }
+  },
+  "tolerance": {
+    "estimate_abs": "1e-9",
+    "se_abs": "1e-9",
+    "block_abs": "1e-9"
+  },
+  "reference": {
+    "kind": "output",
+    "files": {
+      "out/estimate.txt": "all.txt"
+    },
+    "sample_file": "yi-sample.csv",
+    "spec": {
+      "sample": "五个合成单位",
+      "model": "y ~ x",
+      "parameters": "all"
+    },
+    "commands": {
+      "estimate": {
+        "workdir": ".",
+        "pipeline": [
+          [
+            "/usr/bin/python3",
+            "-I",
+            "estimate.py",
+            "yi.csv",
+            "all"
+          ]
+        ]
+      }
+    },
+    "file_sha256": {
+      "yi.csv": "f6b872c0e90b5825cdac6f4c6e44d17bb76a58169bd90f58822d3e6df9a757f9",
+      "estimate.py": "81ee50dc691588ec141ebc0265389905e20dea470de0c517c02874d7714825e1",
+      "yi-a.lineage.json": "2af9554e1274521df243273866e597ec80fcfde0d338e9fd239febd90d1d3450"
+    },
+    "env": {
+      "python": "Python 3.9.6"
+    },
+    "values": null,
+    "image": null
+  }
+}

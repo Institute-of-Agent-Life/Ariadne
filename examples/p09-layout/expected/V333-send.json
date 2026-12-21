@@ -1,0 +1,1238 @@
+{
+  "synthetic": true,
+  "case": "V333-send",
+  "steps": [
+    {
+      "op": "start",
+      "screen": "dual",
+      "trace": {
+        "step": "v333-send-01",
+        "at": "$utc",
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "windows": [
+          {
+            "role": "main",
+            "display": 0,
+            "bounds": [
+              0,
+              25,
+              1512,
+              945
+            ],
+            "container": "window",
+            "geometry": "simulated"
+          },
+          {
+            "role": "discussion",
+            "display": 1,
+            "bounds": [
+              1580,
+              40,
+              640,
+              900
+            ],
+            "container": "window",
+            "geometry": "simulated"
+          }
+        ],
+        "canvas": {
+          "branch": "a",
+          "object": {
+            "kind": "run",
+            "id": "$run:jia/a",
+            "version": "v1"
+          },
+          "viewport": {
+            "map": "tree",
+            "x": 24,
+            "y": 40,
+            "zoom": 1
+          },
+          "selection": {
+            "pieces": [
+              {
+                "run": "$run:jia/a",
+                "record": "jia1",
+                "start": 0,
+                "end": 2
+              }
+            ]
+          },
+          "depth": 0,
+          "table": {
+            "table_id": "all",
+            "row_key": "x",
+            "col_key": "coefficient",
+            "visible": true
+          }
+        },
+        "discussion": {
+          "rendered_task_id": "$task:jia/b/1",
+          "node": {
+            "branch": "b",
+            "object": {
+              "kind": "flow_node",
+              "id": "f-clean"
+            }
+          },
+          "header": "甲 / B / f-clean",
+          "messages": [
+            "$msg:jia/b/1",
+            "$job:jia/b/one",
+            "$job:jia/b/two"
+          ],
+          "citations": [
+            {
+              "id": "jia1",
+              "version": "v1"
+            },
+            {
+              "id": "jia2",
+              "version": "v1"
+            }
+          ],
+          "input": {
+            "text": "$str:if",
+            "caret": 6,
+            "selection": [
+              6,
+              6
+            ]
+          },
+          "read_scroll": {
+            "message_id": "$msg:jia/b/1",
+            "offset": 12
+          }
+        },
+        "panels": [
+          {
+            "container": "window",
+            "window": "discussion",
+            "rect": [
+              1580,
+              40,
+              640,
+              900
+            ],
+            "visible": true
+          }
+        ],
+        "preview": {
+          "visible": false,
+          "auto_opened": false,
+          "options": []
+        },
+        "advice": {
+          "visible": false,
+          "suggestion_id": null
+        },
+        "focus": {
+          "testid": "discussion-input",
+          "surface": "discussion"
+        },
+        "focus_events": [],
+        "owner": {
+          "window": "discussion",
+          "epoch": "+0"
+        },
+        "logs": {
+          "p05_seq": "+0",
+          "p04_seq": "+0",
+          "layout_seq": "+0",
+          "breakpoint": {
+            "id": "$bp:jia",
+            "version": "+0"
+          }
+        }
+      },
+      "delta": {
+        "p05": [],
+        "messages": [],
+        "p04": [],
+        "layout": [],
+        "used": "+0"
+      }
+    },
+    {
+      "op": "unplug",
+      "screen": "single",
+      "trace": {
+        "step": "v333-send-02",
+        "at": "$utc",
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "windows": [
+          {
+            "role": "main",
+            "display": 0,
+            "bounds": [
+              0,
+              25,
+              1512,
+              945
+            ],
+            "container": "float",
+            "geometry": "simulated"
+          }
+        ],
+        "canvas": {
+          "branch": "a",
+          "object": {
+            "kind": "run",
+            "id": "$run:jia/a",
+            "version": "v1"
+          },
+          "viewport": {
+            "map": "tree",
+            "x": 24,
+            "y": 40,
+            "zoom": 1
+          },
+          "selection": {
+            "pieces": [
+              {
+                "run": "$run:jia/a",
+                "record": "jia1",
+                "start": 0,
+                "end": 2
+              }
+            ]
+          },
+          "depth": 0,
+          "table": {
+            "table_id": "all",
+            "row_key": "x",
+            "col_key": "coefficient",
+            "visible": true
+          }
+        },
+        "discussion": {
+          "rendered_task_id": "$task:jia/b/1",
+          "node": {
+            "branch": "b",
+            "object": {
+              "kind": "flow_node",
+              "id": "f-clean"
+            }
+          },
+          "header": "甲 / B / f-clean",
+          "messages": [
+            "$msg:jia/b/1",
+            "$job:jia/b/one",
+            "$job:jia/b/two"
+          ],
+          "citations": [
+            {
+              "id": "jia1",
+              "version": "v1"
+            },
+            {
+              "id": "jia2",
+              "version": "v1"
+            }
+          ],
+          "input": {
+            "text": "$str:if",
+            "caret": 6,
+            "selection": [
+              6,
+              6
+            ]
+          },
+          "read_scroll": {
+            "message_id": "$msg:jia/b/1",
+            "offset": 12
+          }
+        },
+        "panels": [
+          {
+            "container": "float",
+            "window": "main",
+            "rect": [
+              940,
+              150,
+              420,
+              360
+            ],
+            "visible": true
+          }
+        ],
+        "preview": {
+          "visible": false,
+          "auto_opened": false,
+          "options": []
+        },
+        "advice": {
+          "visible": false,
+          "suggestion_id": null
+        },
+        "focus": {
+          "testid": "discussion-input",
+          "surface": "discussion"
+        },
+        "focus_events": [
+          {
+            "at": "$utc",
+            "from": "discussion-input",
+            "to": "discussion-input",
+            "cause": "handoff"
+          }
+        ],
+        "owner": {
+          "window": "main",
+          "epoch": "+1"
+        },
+        "logs": {
+          "p05_seq": "+0",
+          "p04_seq": "+0",
+          "layout_seq": "+5",
+          "breakpoint": {
+            "id": "$bp:jia",
+            "version": "+0"
+          }
+        }
+      },
+      "delta": {
+        "p05": [],
+        "messages": [],
+        "p04": [],
+        "layout": [
+          "env_changed",
+          "fit",
+          "window",
+          "handoff",
+          "handoff"
+        ],
+        "used": "+0"
+      }
+    },
+    {
+      "op": "wait",
+      "screen": "single",
+      "trace": {
+        "step": "v333-send-03",
+        "at": "$utc",
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "windows": [
+          {
+            "role": "main",
+            "display": 0,
+            "bounds": [
+              0,
+              25,
+              1512,
+              945
+            ],
+            "container": "float",
+            "geometry": "simulated"
+          }
+        ],
+        "canvas": {
+          "branch": "a",
+          "object": {
+            "kind": "run",
+            "id": "$run:jia/a",
+            "version": "v1"
+          },
+          "viewport": {
+            "map": "tree",
+            "x": 24,
+            "y": 40,
+            "zoom": 1
+          },
+          "selection": {
+            "pieces": [
+              {
+                "run": "$run:jia/a",
+                "record": "jia1",
+                "start": 0,
+                "end": 2
+              }
+            ]
+          },
+          "depth": 0,
+          "table": {
+            "table_id": "all",
+            "row_key": "x",
+            "col_key": "coefficient",
+            "visible": true
+          }
+        },
+        "discussion": {
+          "rendered_task_id": "$task:jia/b/1",
+          "node": {
+            "branch": "b",
+            "object": {
+              "kind": "flow_node",
+              "id": "f-clean"
+            }
+          },
+          "header": "甲 / B / f-clean",
+          "messages": [
+            "$msg:jia/b/1",
+            "$job:jia/b/one",
+            "$job:jia/b/two"
+          ],
+          "citations": [
+            {
+              "id": "jia1",
+              "version": "v1"
+            },
+            {
+              "id": "jia2",
+              "version": "v1"
+            }
+          ],
+          "input": {
+            "text": "$str:if",
+            "caret": 6,
+            "selection": [
+              6,
+              6
+            ]
+          },
+          "read_scroll": {
+            "message_id": "$msg:jia/b/1",
+            "offset": 12
+          }
+        },
+        "panels": [
+          {
+            "container": "float",
+            "window": "main",
+            "rect": [
+              940,
+              150,
+              420,
+              360
+            ],
+            "visible": true
+          }
+        ],
+        "preview": {
+          "visible": false,
+          "auto_opened": false,
+          "options": []
+        },
+        "advice": {
+          "visible": false,
+          "suggestion_id": null
+        },
+        "focus": {
+          "testid": "discussion-input",
+          "surface": "discussion"
+        },
+        "focus_events": [],
+        "owner": {
+          "window": "main",
+          "epoch": "+1"
+        },
+        "logs": {
+          "p05_seq": "+0",
+          "p04_seq": "+0",
+          "layout_seq": "+5",
+          "breakpoint": {
+            "id": "$bp:jia",
+            "version": "+0"
+          }
+        }
+      },
+      "delta": {
+        "p05": [],
+        "messages": [],
+        "p04": [],
+        "layout": [],
+        "used": "+0"
+      }
+    },
+    {
+      "op": "type",
+      "screen": "single",
+      "trace": {
+        "step": "v333-send-04",
+        "at": "$utc",
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "windows": [
+          {
+            "role": "main",
+            "display": 0,
+            "bounds": [
+              0,
+              25,
+              1512,
+              945
+            ],
+            "container": "float",
+            "geometry": "simulated"
+          }
+        ],
+        "canvas": {
+          "branch": "a",
+          "object": {
+            "kind": "run",
+            "id": "$run:jia/a",
+            "version": "v1"
+          },
+          "viewport": {
+            "map": "tree",
+            "x": 24,
+            "y": 40,
+            "zoom": 1
+          },
+          "selection": {
+            "pieces": [
+              {
+                "run": "$run:jia/a",
+                "record": "jia1",
+                "start": 0,
+                "end": 2
+              }
+            ]
+          },
+          "depth": 0,
+          "table": {
+            "table_id": "all",
+            "row_key": "x",
+            "col_key": "coefficient",
+            "visible": true
+          }
+        },
+        "discussion": {
+          "rendered_task_id": "$task:jia/b/1",
+          "node": {
+            "branch": "b",
+            "object": {
+              "kind": "flow_node",
+              "id": "f-clean"
+            }
+          },
+          "header": "甲 / B / f-clean",
+          "messages": [
+            "$msg:jia/b/1",
+            "$job:jia/b/one",
+            "$job:jia/b/two"
+          ],
+          "citations": [
+            {
+              "id": "jia1",
+              "version": "v1"
+            },
+            {
+              "id": "jia2",
+              "version": "v1"
+            }
+          ],
+          "input": {
+            "text": "$str:conditional",
+            "caret": 12,
+            "selection": [
+              12,
+              12
+            ]
+          },
+          "read_scroll": {
+            "message_id": "$msg:jia/b/1",
+            "offset": 12
+          }
+        },
+        "panels": [
+          {
+            "container": "float",
+            "window": "main",
+            "rect": [
+              940,
+              150,
+              420,
+              360
+            ],
+            "visible": true
+          }
+        ],
+        "preview": {
+          "visible": false,
+          "auto_opened": false,
+          "options": []
+        },
+        "advice": {
+          "visible": false,
+          "suggestion_id": null
+        },
+        "focus": {
+          "testid": "discussion-input",
+          "surface": "discussion"
+        },
+        "focus_events": [],
+        "owner": {
+          "window": "main",
+          "epoch": "+1"
+        },
+        "logs": {
+          "p05_seq": "+1",
+          "p04_seq": "+0",
+          "layout_seq": "+5",
+          "breakpoint": {
+            "id": "$bp:jia",
+            "version": "+1"
+          }
+        }
+      },
+      "delta": {
+        "p05": [
+          "discuss_draft"
+        ],
+        "messages": [],
+        "p04": [],
+        "layout": [],
+        "used": "+0"
+      }
+    },
+    {
+      "op": "saved",
+      "screen": "single",
+      "trace": {
+        "step": "v333-send-05",
+        "at": "$utc",
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "windows": [
+          {
+            "role": "main",
+            "display": 0,
+            "bounds": [
+              0,
+              25,
+              1512,
+              945
+            ],
+            "container": "float",
+            "geometry": "simulated"
+          }
+        ],
+        "canvas": {
+          "branch": "a",
+          "object": {
+            "kind": "run",
+            "id": "$run:jia/a",
+            "version": "v1"
+          },
+          "viewport": {
+            "map": "tree",
+            "x": 24,
+            "y": 40,
+            "zoom": 1
+          },
+          "selection": {
+            "pieces": [
+              {
+                "run": "$run:jia/a",
+                "record": "jia1",
+                "start": 0,
+                "end": 2
+              }
+            ]
+          },
+          "depth": 0,
+          "table": {
+            "table_id": "all",
+            "row_key": "x",
+            "col_key": "coefficient",
+            "visible": true
+          }
+        },
+        "discussion": {
+          "rendered_task_id": "$task:jia/b/1",
+          "node": {
+            "branch": "b",
+            "object": {
+              "kind": "flow_node",
+              "id": "f-clean"
+            }
+          },
+          "header": "甲 / B / f-clean",
+          "messages": [
+            "$msg:jia/b/1",
+            "$job:jia/b/one",
+            "$job:jia/b/two"
+          ],
+          "citations": [
+            {
+              "id": "jia1",
+              "version": "v1"
+            },
+            {
+              "id": "jia2",
+              "version": "v1"
+            }
+          ],
+          "input": {
+            "text": "$str:conditional",
+            "caret": 12,
+            "selection": [
+              12,
+              12
+            ]
+          },
+          "read_scroll": {
+            "message_id": "$msg:jia/b/1",
+            "offset": 12
+          }
+        },
+        "panels": [
+          {
+            "container": "float",
+            "window": "main",
+            "rect": [
+              940,
+              150,
+              420,
+              360
+            ],
+            "visible": true
+          }
+        ],
+        "preview": {
+          "visible": false,
+          "auto_opened": false,
+          "options": []
+        },
+        "advice": {
+          "visible": false,
+          "suggestion_id": null
+        },
+        "focus": {
+          "testid": "discussion-input",
+          "surface": "discussion"
+        },
+        "focus_events": [],
+        "owner": {
+          "window": "main",
+          "epoch": "+1"
+        },
+        "logs": {
+          "p05_seq": "+1",
+          "p04_seq": "+0",
+          "layout_seq": "+5",
+          "breakpoint": {
+            "id": "$bp:jia",
+            "version": "+1"
+          }
+        }
+      },
+      "delta": {
+        "p05": [],
+        "messages": [],
+        "p04": [],
+        "layout": [],
+        "used": "+0"
+      }
+    },
+    {
+      "op": "reply",
+      "screen": "single",
+      "trace": {
+        "step": "v333-send-06",
+        "at": "$utc",
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "windows": [
+          {
+            "role": "main",
+            "display": 0,
+            "bounds": [
+              0,
+              25,
+              1512,
+              945
+            ],
+            "container": "float",
+            "geometry": "simulated"
+          }
+        ],
+        "canvas": {
+          "branch": "a",
+          "object": {
+            "kind": "run",
+            "id": "$run:jia/a",
+            "version": "v1"
+          },
+          "viewport": {
+            "map": "tree",
+            "x": 24,
+            "y": 40,
+            "zoom": 1
+          },
+          "selection": {
+            "pieces": [
+              {
+                "run": "$run:jia/a",
+                "record": "jia1",
+                "start": 0,
+                "end": 2
+              }
+            ]
+          },
+          "depth": 0,
+          "table": {
+            "table_id": "all",
+            "row_key": "x",
+            "col_key": "coefficient",
+            "visible": true
+          }
+        },
+        "discussion": {
+          "rendered_task_id": "$task:jia/b/1",
+          "node": {
+            "branch": "b",
+            "object": {
+              "kind": "flow_node",
+              "id": "f-clean"
+            }
+          },
+          "header": "甲 / B / f-clean",
+          "messages": [
+            "$msg:jia/b/1",
+            "$job:jia/b/one",
+            "$job:jia/b/two",
+            "$job:jia/b/three"
+          ],
+          "citations": [
+            {
+              "id": "jia1",
+              "version": "v1"
+            },
+            {
+              "id": "jia2",
+              "version": "v1"
+            }
+          ],
+          "input": {
+            "text": "$str:conditional",
+            "caret": 12,
+            "selection": [
+              12,
+              12
+            ]
+          },
+          "read_scroll": {
+            "message_id": "$msg:jia/b/1",
+            "offset": 12
+          }
+        },
+        "panels": [
+          {
+            "container": "float",
+            "window": "main",
+            "rect": [
+              940,
+              150,
+              420,
+              360
+            ],
+            "visible": true
+          }
+        ],
+        "preview": {
+          "visible": false,
+          "auto_opened": false,
+          "options": []
+        },
+        "advice": {
+          "visible": false,
+          "suggestion_id": null
+        },
+        "focus": {
+          "testid": "discussion-input",
+          "surface": "discussion"
+        },
+        "focus_events": [],
+        "owner": {
+          "window": "main",
+          "epoch": "+1"
+        },
+        "logs": {
+          "p05_seq": "+1",
+          "p04_seq": "+2",
+          "layout_seq": "+5",
+          "breakpoint": {
+            "id": "$bp:jia",
+            "version": "+1"
+          }
+        }
+      },
+      "delta": {
+        "p05": [],
+        "messages": [],
+        "p04": [
+          {
+            "job": "$job:jia/b/three",
+            "phases": [
+              "exited",
+              "settled"
+            ]
+          }
+        ],
+        "layout": [],
+        "used": "+0"
+      }
+    },
+    {
+      "op": "send",
+      "screen": "single",
+      "trace": {
+        "step": "v333-send-07",
+        "at": "$utc",
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "windows": [
+          {
+            "role": "main",
+            "display": 0,
+            "bounds": [
+              0,
+              25,
+              1512,
+              945
+            ],
+            "container": "float",
+            "geometry": "simulated"
+          }
+        ],
+        "canvas": {
+          "branch": "a",
+          "object": {
+            "kind": "run",
+            "id": "$run:jia/a",
+            "version": "v1"
+          },
+          "viewport": {
+            "map": "tree",
+            "x": 24,
+            "y": 40,
+            "zoom": 1
+          },
+          "selection": {
+            "pieces": [
+              {
+                "run": "$run:jia/a",
+                "record": "jia1",
+                "start": 0,
+                "end": 2
+              }
+            ]
+          },
+          "depth": 0,
+          "table": {
+            "table_id": "all",
+            "row_key": "x",
+            "col_key": "coefficient",
+            "visible": true
+          }
+        },
+        "discussion": {
+          "rendered_task_id": "$task:jia/b/1",
+          "node": {
+            "branch": "b",
+            "object": {
+              "kind": "flow_node",
+              "id": "f-clean"
+            }
+          },
+          "header": "甲 / B / f-clean",
+          "messages": [
+            "$msg:jia/b/1",
+            "$job:jia/b/one",
+            "$job:jia/b/two",
+            "$job:jia/b/three",
+            "$msg:v333/1",
+            "$job:v333/one",
+            "$job:v333/two",
+            "$job:v333/three"
+          ],
+          "citations": [
+            {
+              "id": "jia1",
+              "version": "v1"
+            },
+            {
+              "id": "jia2",
+              "version": "v1"
+            }
+          ],
+          "input": {
+            "text": "",
+            "caret": 0,
+            "selection": [
+              0,
+              0
+            ]
+          },
+          "read_scroll": {
+            "message_id": "$msg:jia/b/1",
+            "offset": 12
+          }
+        },
+        "panels": [
+          {
+            "container": "float",
+            "window": "main",
+            "rect": [
+              940,
+              150,
+              420,
+              360
+            ],
+            "visible": true
+          }
+        ],
+        "preview": {
+          "visible": true,
+          "auto_opened": true,
+          "options": [
+            "node",
+            "float",
+            "right",
+            "bottom"
+          ]
+        },
+        "advice": {
+          "visible": false,
+          "suggestion_id": null
+        },
+        "focus": {
+          "testid": "discussion-input",
+          "surface": "discussion"
+        },
+        "focus_events": [],
+        "owner": {
+          "window": "main",
+          "epoch": "+1"
+        },
+        "logs": {
+          "p05_seq": "+2",
+          "p04_seq": "+20",
+          "layout_seq": "+5",
+          "breakpoint": {
+            "id": "$bp:jia",
+            "version": "+1"
+          }
+        }
+      },
+      "delta": {
+        "p05": [
+          "discuss_send"
+        ],
+        "messages": [
+          "$msg:v333/1"
+        ],
+        "p04": [
+          {
+            "job": "$job:v333/one",
+            "phases": [
+              "registered",
+              "reserved",
+              "intent",
+              "started",
+              "exited",
+              "settled"
+            ]
+          },
+          {
+            "job": "$job:v333/two",
+            "phases": [
+              "registered",
+              "reserved",
+              "intent",
+              "started",
+              "exited",
+              "settled"
+            ]
+          },
+          {
+            "job": "$job:v333/three",
+            "phases": [
+              "registered",
+              "reserved",
+              "intent",
+              "started",
+              "exited",
+              "settled"
+            ]
+          }
+        ],
+        "layout": [],
+        "used": "+0"
+      }
+    },
+    {
+      "op": "type",
+      "screen": "single",
+      "trace": {
+        "step": "v333-send-08",
+        "at": "$utc",
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "windows": [
+          {
+            "role": "main",
+            "display": 0,
+            "bounds": [
+              0,
+              25,
+              1512,
+              945
+            ],
+            "container": "float",
+            "geometry": "simulated"
+          }
+        ],
+        "canvas": {
+          "branch": "a",
+          "object": {
+            "kind": "run",
+            "id": "$run:jia/a",
+            "version": "v1"
+          },
+          "viewport": {
+            "map": "tree",
+            "x": 24,
+            "y": 40,
+            "zoom": 1
+          },
+          "selection": {
+            "pieces": [
+              {
+                "run": "$run:jia/a",
+                "record": "jia1",
+                "start": 0,
+                "end": 2
+              }
+            ]
+          },
+          "depth": 0,
+          "table": {
+            "table_id": "all",
+            "row_key": "x",
+            "col_key": "coefficient",
+            "visible": true
+          }
+        },
+        "discussion": {
+          "rendered_task_id": "$task:jia/b/1",
+          "node": {
+            "branch": "b",
+            "object": {
+              "kind": "flow_node",
+              "id": "f-clean"
+            }
+          },
+          "header": "甲 / B / f-clean",
+          "messages": [
+            "$msg:jia/b/1",
+            "$job:jia/b/one",
+            "$job:jia/b/two",
+            "$job:jia/b/three",
+            "$msg:v333/1",
+            "$job:v333/one",
+            "$job:v333/two",
+            "$job:v333/three"
+          ],
+          "citations": [
+            {
+              "id": "jia1",
+              "version": "v1"
+            },
+            {
+              "id": "jia2",
+              "version": "v1"
+            }
+          ],
+          "input": {
+            "text": "$str:first",
+            "caret": 1,
+            "selection": [
+              1,
+              1
+            ]
+          },
+          "read_scroll": {
+            "message_id": "$msg:jia/b/1",
+            "offset": 12
+          }
+        },
+        "panels": [
+          {
+            "container": "float",
+            "window": "main",
+            "rect": [
+              940,
+              150,
+              420,
+              360
+            ],
+            "visible": true
+          }
+        ],
+        "preview": {
+          "visible": true,
+          "auto_opened": true,
+          "options": [
+            "node",
+            "float",
+            "right",
+            "bottom"
+          ]
+        },
+        "advice": {
+          "visible": false,
+          "suggestion_id": null
+        },
+        "focus": {
+          "testid": "discussion-input",
+          "surface": "discussion"
+        },
+        "focus_events": [],
+        "owner": {
+          "window": "main",
+          "epoch": "+1"
+        },
+        "logs": {
+          "p05_seq": "+3",
+          "p04_seq": "+20",
+          "layout_seq": "+5",
+          "breakpoint": {
+            "id": "$bp:jia",
+            "version": "+2"
+          }
+        }
+      },
+      "delta": {
+        "p05": [
+          "discuss_draft"
+        ],
+        "messages": [],
+        "p04": [],
+        "layout": [],
+        "used": "+0"
+      }
+    }
+  ]
+}

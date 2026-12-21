@@ -95,6 +95,12 @@ def check_desktop():
             subprocess.run(["npm", *args], cwd="desktop", env=env, check=True)
 
 
+def check_p09_layout():
+    subprocess.run(["python3", "-I", "examples/p09-layout/check.py", "--self-test"], check=True)
+    subprocess.run(["python3", "-I", "examples/p09-layout/test_layout.py", "-v"], check=True)
+    subprocess.run(["python3", "-I", "examples/p09-layout/acceptance/check.py"], check=True)
+
+
 if __name__ == "__main__":
     if sys.platform != "darwin":
         sys.exit("Run the checks on macOS.")
@@ -112,5 +118,6 @@ if __name__ == "__main__":
     check_go(files)
     check_p07()
     check_p08()
+    check_p09_layout()
     if desktop:
         check_desktop()

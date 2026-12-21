@@ -1,0 +1,18 @@
+{
+  "synthetic": true,
+  "strings": {
+    "base": {"kind":"source","rule":"V332","text":"需要核对订单"},
+    "order": {"kind":"source","rule":"V331","text":"先核订单"},
+    "middle": {"kind":"derived","rule":"V331","base":"base","insert":"order","at":2,"text":"需要先核订单核对订单"},
+    "first": {"kind":"source","rule":"V332","text":"先"},
+    "each": {"kind":"source","rule":"V332","text":"逐一"},
+    "early": {"kind":"derived","rule":"V332","base":"base","insert":"first","at":2,"text":"需要先核对订单"},
+    "complete": {"kind":"source","rule":"V332","text":"需要先逐一核对订单"},
+    "eachFirst": {"kind":"derived","rule":"V332","variant":"order-swapped","base":"base","insert":"each","at":2,"text":"需要逐一核对订单"},
+    "swapped": {"kind":"derived","rule":"V332","variant":"order-swapped","base":"eachFirst","insert":"first","at":4,"text":"需要逐一先核对订单"},
+    "if": {"kind":"source","rule":"V333","text":"如果订单不同"},
+    "then": {"kind":"source","rule":"V333","text":"，就分开计数"},
+    "conditional": {"kind":"derived","rule":"V333","base":"if","insert":"then","at":6,"text":"如果订单不同，就分开计数"},
+    "idleEdit": {"kind":"derived","rule":"V333","base":"if","insert":"first","at":6,"text":"如果订单不同先"}
+  }
+}

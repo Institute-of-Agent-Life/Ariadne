@@ -1,0 +1,4 @@
+N= 5
+term estimate se
+x 2.6739130435 1.3860294025
+END MODEL
