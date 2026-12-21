@@ -1,4 +1,14 @@
 {
+  "source": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "dataset",
+    "id": "source",
+    "version": 0,
+    "sha256": "168799b9ce4970d6c556f9549acdc65a88dd5ca8ca41dc258476829b02b12ce8"
+  },
   "files": [
     {
       "path": "formal.csv",

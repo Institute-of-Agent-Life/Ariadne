@@ -1,0 +1,582 @@
+{
+  "protocol": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "protocol",
+    "id": "protocol",
+    "version": 1,
+    "sha256": "66a639149b347924c6e3db60aa24803e743a887117e5a5052a657c2f10ec76a2"
+  },
+  "authorization": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "authorization",
+    "id": "authorization",
+    "version": 0,
+    "sha256": "cd7ccbfb902361aa15ccf1e519f02e6d22c15df684d61cc7f321cd295dd3acd7"
+  },
+  "changes": {
+    "data": "simulation.csv",
+    "code": "inflated.py",
+    "caps": 101,
+    "threshold": "0",
+    "override": "slow"
+  },
+  "correction": {
+    "selected": "main",
+    "used": "alt",
+    "viewed_by": [
+      "person"
+    ],
+    "reason": "合成錯用單尾版本"
+  },
+  "rounds": {
+    "submitted": [
+      [
+        "other",
+        "first"
+      ]
+    ]
+  },
+  "participants": [
+    "person"
+  ],
+  "sealed": [
+    "T01-1"
+  ],
+  "actors": [
+    {
+      "name": "observer",
+      "identity": "person",
+      "window": 0,
+      "label": "seen"
+    },
+    {
+      "name": "alias",
+      "identity": "person",
+      "window": 1,
+      "label": "seen"
+    },
+    {
+      "name": "alias",
+      "identity": "person",
+      "window": 2,
+      "label": "seen"
+    },
+    {
+      "name": "alias",
+      "identity": "person",
+      "window": 3,
+      "label": "blind"
+    }
+  ],
+  "events": [
+    {
+      "seq": 1,
+      "op": "authorize",
+      "arm": "main",
+      "by": "researcher",
+      "at": "2026-01-02T12:00:00Z"
+    },
+    {
+      "seq": 2,
+      "op": "dispatch",
+      "arm": "main",
+      "by": "core",
+      "at": "2026-01-02T12:01:00Z"
+    },
+    {
+      "seq": 3,
+      "op": "authorize",
+      "arm": "alt",
+      "by": "researcher",
+      "at": "2026-01-02T12:02:00Z"
+    },
+    {
+      "seq": 4,
+      "op": "dispatch",
+      "arm": "alt",
+      "by": "core",
+      "at": "2026-01-02T12:03:00Z"
+    },
+    {
+      "seq": 5,
+      "op": "done",
+      "arm": "main",
+      "by": "core",
+      "at": "2026-01-02T12:04:00Z"
+    },
+    {
+      "seq": 6,
+      "op": "done",
+      "arm": "alt",
+      "by": "core",
+      "at": "2026-01-02T12:05:00Z"
+    }
+  ],
+  "abandon": [
+    {
+      "seq": 1,
+      "op": "authorize",
+      "arm": "main",
+      "by": "researcher",
+      "at": "2026-01-02T12:00:00Z"
+    },
+    {
+      "seq": 2,
+      "op": "dispatch",
+      "arm": "main",
+      "by": "core",
+      "at": "2026-01-02T12:01:00Z"
+    },
+    {
+      "seq": 3,
+      "op": "abandon",
+      "arm": "alt",
+      "by": "researcher",
+      "at": "2026-01-02T12:02:00Z",
+      "reason": "停止另一口徑"
+    },
+    {
+      "seq": 4,
+      "op": "done",
+      "arm": "main",
+      "by": "core",
+      "at": "2026-01-02T12:03:00Z"
+    }
+  ],
+  "retry": [
+    {
+      "seq": 1,
+      "op": "authorize",
+      "arm": "main",
+      "by": "researcher",
+      "at": "2026-01-02T12:00:00Z"
+    },
+    {
+      "seq": 2,
+      "op": "dispatch",
+      "arm": "main",
+      "by": "core",
+      "at": "2026-01-02T12:01:00Z"
+    },
+    {
+      "seq": 3,
+      "op": "fail",
+      "arm": "main",
+      "by": "core",
+      "at": "2026-01-02T12:02:00Z"
+    },
+    {
+      "seq": 4,
+      "op": "preview",
+      "arm": "main",
+      "by": "researcher",
+      "at": "2026-01-02T12:12:00Z",
+      "slot": "main-1",
+      "scope": "execution_status"
+    },
+    {
+      "seq": 5,
+      "op": "expose",
+      "arm": "main",
+      "by": "core",
+      "at": "2026-01-02T12:13:00Z",
+      "slot": "main-1",
+      "scope": "execution_status"
+    },
+    {
+      "seq": 6,
+      "op": "peek",
+      "arm": "main",
+      "by": "researcher",
+      "at": "2026-01-02T12:13:00Z",
+      "slot": "main-1",
+      "scope": "execution_status"
+    },
+    {
+      "seq": 7,
+      "op": "authorize",
+      "arm": "main",
+      "by": "researcher",
+      "at": "2026-01-02T12:14:00Z"
+    },
+    {
+      "seq": 8,
+      "op": "dispatch",
+      "arm": "main",
+      "by": "core",
+      "at": "2026-01-02T12:15:00Z"
+    },
+    {
+      "seq": 9,
+      "op": "done",
+      "arm": "main",
+      "by": "core",
+      "at": "2026-01-02T12:16:00Z"
+    },
+    {
+      "seq": 10,
+      "op": "abandon",
+      "arm": "alt",
+      "by": "researcher",
+      "at": "2026-01-02T12:17:00Z",
+      "reason": "停止另一口徑"
+    }
+  ],
+  "order": [
+    {
+      "seq": 1,
+      "op": "lock",
+      "by": "researcher",
+      "at": "2026-01-02T12:00:00Z"
+    },
+    {
+      "seq": 2,
+      "op": "reveal",
+      "by": "researcher",
+      "at": "2026-01-02T12:14:00Z"
+    },
+    {
+      "seq": 3,
+      "op": "amend",
+      "by": "researcher",
+      "at": "2026-01-02T12:15:00Z"
+    }
+  ],
+  "exposures": [
+    {
+      "seq": 1,
+      "at": "2026-01-02T12:06:00Z",
+      "op": "peek",
+      "identity": "person",
+      "by": "researcher"
+    },
+    {
+      "seq": 2,
+      "at": "2026-01-02T12:07:00Z",
+      "op": "external",
+      "identity": "person",
+      "by": "researcher"
+    }
+  ],
+  "views": {
+    "A": "formal.csv",
+    "B": "formal.csv",
+    "C": "independent.csv"
+  },
+  "peek": {
+    "actor": "observer",
+    "scope": "result",
+    "via": "A"
+  },
+  "exposure": {
+    "source": "reads.jsonl",
+    "seq": 5,
+    "recorded_at": "2026-01-02T11:59:00Z",
+    "seen_at": "2026-01-02T11:58:00Z",
+    "imported_at": "2026-01-02T12:30:00Z"
+  },
+  "revision": {
+    "locked": "2026-01-02T12:00:00Z",
+    "shown": "2026-01-02T12:14:00Z",
+    "amended": "2026-01-02T12:15:00Z",
+    "root": "A",
+    "result": {
+      "main": 2,
+      "alt": -2
+    }
+  },
+  "recovery": {
+    "reserve": {
+      "events": [
+        {
+          "seq": 1,
+          "op": "reserve",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:00:00Z"
+        }
+      ],
+      "live": false,
+      "lock_free": true,
+      "readable": true
+    },
+    "consume": {
+      "events": [
+        {
+          "seq": 1,
+          "op": "reserve",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:00:00Z"
+        },
+        {
+          "seq": 2,
+          "op": "consume",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:01:00Z"
+        }
+      ],
+      "live": false,
+      "lock_free": true,
+      "readable": true
+    },
+    "copy": {
+      "events": [
+        {
+          "seq": 1,
+          "op": "reserve",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:00:00Z"
+        },
+        {
+          "seq": 2,
+          "op": "consume",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:01:00Z"
+        },
+        {
+          "seq": 3,
+          "op": "copy",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:02:00Z"
+        }
+      ],
+      "live": false,
+      "lock_free": true,
+      "readable": true
+    },
+    "receipt": {
+      "events": [
+        {
+          "seq": 1,
+          "op": "reserve",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:00:00Z"
+        },
+        {
+          "seq": 2,
+          "op": "consume",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:01:00Z"
+        },
+        {
+          "seq": 3,
+          "op": "copy",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:02:00Z"
+        },
+        {
+          "seq": 4,
+          "op": "start",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:03:00Z"
+        },
+        {
+          "seq": 5,
+          "op": "receipt",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:04:00Z"
+        }
+      ],
+      "live": false,
+      "lock_free": true,
+      "readable": true
+    },
+    "live": {
+      "events": [
+        {
+          "seq": 1,
+          "op": "reserve",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:00:00Z"
+        },
+        {
+          "seq": 2,
+          "op": "consume",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:01:00Z"
+        },
+        {
+          "seq": 3,
+          "op": "copy",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:02:00Z"
+        },
+        {
+          "seq": 4,
+          "op": "start",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:03:00Z"
+        }
+      ],
+      "live": true,
+      "lock_free": false,
+      "readable": true
+    },
+    "dead": {
+      "events": [
+        {
+          "seq": 1,
+          "op": "reserve",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:00:00Z"
+        },
+        {
+          "seq": 2,
+          "op": "consume",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:01:00Z"
+        },
+        {
+          "seq": 3,
+          "op": "copy",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:02:00Z"
+        },
+        {
+          "seq": 4,
+          "op": "start",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:03:00Z"
+        }
+      ],
+      "live": false,
+      "lock_free": true,
+      "readable": true
+    },
+    "unreadable": {
+      "events": [
+        {
+          "seq": 1,
+          "op": "reserve",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:00:00Z"
+        },
+        {
+          "seq": 2,
+          "op": "consume",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:01:00Z"
+        },
+        {
+          "seq": 3,
+          "op": "copy",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:02:00Z"
+        },
+        {
+          "seq": 4,
+          "op": "start",
+          "arm": "main",
+          "by": "core",
+          "at": "2026-01-02T12:03:00Z"
+        }
+      ],
+      "live": false,
+      "lock_free": true,
+      "readable": false
+    }
+  },
+  "requests": [
+    {
+      "request_id": "first",
+      "arm": "main",
+      "version": 1,
+      "authorization": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "authorization",
+        "id": "authorization",
+        "version": 0,
+        "sha256": "cd7ccbfb902361aa15ccf1e519f02e6d22c15df684d61cc7f321cd295dd3acd7"
+      }
+    },
+    {
+      "request_id": "first",
+      "arm": "main",
+      "version": 1,
+      "authorization": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "authorization",
+        "id": "authorization",
+        "version": 0,
+        "sha256": "cd7ccbfb902361aa15ccf1e519f02e6d22c15df684d61cc7f321cd295dd3acd7"
+      }
+    },
+    {
+      "request_id": "second",
+      "arm": "main",
+      "version": 1,
+      "authorization": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "authorization",
+        "id": "authorization",
+        "version": 0,
+        "sha256": "cd7ccbfb902361aa15ccf1e519f02e6d22c15df684d61cc7f321cd295dd3acd7"
+      }
+    }
+  ],
+  "operations": {
+    "copy_revoke": [
+      "copy",
+      "revoked",
+      "start"
+    ],
+    "status": [
+      "preview",
+      "expose",
+      "read_status"
+    ],
+    "late_peek": [
+      "done",
+      "peek",
+      "acknowledge",
+      "reveal"
+    ]
+  },
+  "candidate": {
+    "entry": "baseline run",
+    "field": "confirm"
+  },
+  "external": {
+    "identity": "person",
+    "keys": [
+      "T01-1"
+    ],
+    "outcome": "y"
+  }
+}

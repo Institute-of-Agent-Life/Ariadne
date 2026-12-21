@@ -10,8 +10,8 @@ import unicodedata
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[2]
-PIN = "e77d8804449612170ee24f8ed1c0674f55f6b6676e3aefe03bbf39b7e324e30c"
-FIXTURE_PIN = "3a368dbd48b99eb352db0a8c1196ee9a4d72ee87b0ed34f02e3b1de9453eab24"
+PIN = "049d679b797ad61b9eec318d29e794b377d1c1fed27a9ce0c1b903bb0f0cefc8"
+FIXTURE_PIN = "8a15b114737d1453f9d184a90abfa343bba58daff2c1cc3f358765a138f38746"
 REQUIRED = set("""R11.02 R11.03 R11.04 R11.05 R11.06 R11.07 R11.08 R11.09 R11.10 R11.11 R11.12 R11.13
 R12.01 R12.02 R12.03 R12.04 R12.05 R12.06 R12.07 R12.08 R12.09 R12.10 R12.11/materials
 R12.12 R12.13 R12.14 T05/speed-urgency-measured T05/urgency-manipulated T05/missing-cell
@@ -62,6 +62,8 @@ def validate_scope(scope):
         need(bool(row["tests"])==(scope_name=="in_round"),key+" tests presence")
         kinds = {t["type"] for t in row["tests"]}
         need(set(row["required_kinds"]) <= kinds, key+" required kinds")
+        if scope_name=="in_round":
+            need("fixture" in kinds,key+" missing fixture")
         for t in row["tests"]:
             need(t["type"] in ("fixture","core","e2e") and t["kind"] in PROBES,key+" runner")
             need(t["id"] not in ids,key+" duplicate identity")
@@ -100,7 +102,7 @@ def registered(scope):
     return {identity(t) for row in scope.values() for t in row["tests"]}
 
 
-def go_events(path):
+def go_events(path,index):
     packages, finished, started, running, ended = set(), set(), set(), set(), set()
     with path.open() as f:
         for n, line in enumerate(f, 1):
@@ -121,8 +123,11 @@ def go_events(path):
                 running.add(key)
             elif action in ("pass", "skip"):
                 if not name:
+                    need(action=="pass" or not any(k[:2]==("go",package) for k in index),
+                         location+" registered package not passed")
                     finished.add(package)
                     continue
+                need(key in started,location+" missing run")
                 need(key not in ended, location+" duplicate result")
                 ended.add(key)
                 running.discard(key)
@@ -131,10 +136,10 @@ def go_events(path):
     need(packages==finished, "go unfinished packages "+str(sorted(packages-finished)))
 
 
-def stream(folder, kind):
+def stream(folder, kind,index):
     path = folder/(kind+".json")
     if kind=="go":
-        yield from go_events(path)
+        yield from go_events(path,index)
         return
     report = load(path)
     if kind=="vitest":
@@ -150,9 +155,14 @@ def stream(folder, kind):
         for counter in ("numFailedTests","numFailedTestSuites"):
             need(report.get(counter,0)==0, "vitest "+counter)
     elif kind=="playwright":
-        need(not report.get("errors"), "playwright errors "+str(report.get("errors")))
-        need(report.get("stats",{}).get("unexpected",0)==0, "playwright stats.unexpected")
         yield from playwright(report["suites"])
+        need(not report.get("errors"), "playwright errors "+str(report.get("errors")))
+        actual = defaultdict(int)
+        for _,status in playwright(report["suites"]):
+            actual[{"passed":"expected","skipped":"skipped"}.get(status,"unexpected")] += 1
+        stats = report["stats"]
+        need(all(type(stats.get(k)) is int and stats[k]==actual[k] for k in ("unexpected","expected","skipped","flaky"))
+             and not actual["unexpected"],"playwright stats.unexpected or counts mismatch")
     else:
         for t in report:
             key = ("python", t["file"], t["class"], t["name"])
@@ -163,22 +173,27 @@ def stream(folder, kind):
 
 def verify_results(folder, tests, index):
     results = defaultdict(list)
+    errors = []
     for kind in PROBES:
         try:
-            for key, status in stream(folder,kind):
+            for key, status in stream(folder,kind,index):
                 results[key].append(status)
         except (ValueError, KeyError, TypeError, OSError, AttributeError) as exc:
-            names = [t["id"] for t in tests if "id" in t and t["name"] in str(exc)]
-            raise ValueError(" ".join(names)+" "+kind+".json "+str(exc)) from exc
+            names = [t["id"]+" "+t["name"] for t in tests if "id" in t and
+                     (t["name"] in str(exc) or (kind=="go" and t["kind"]=="go" and t["package"] in str(exc)))]
+            errors.append(" ".join(names)+" "+kind+".json "+str(exc))
     required = {identity(t) for t in tests}
     for key in sorted(required | results.keys()):
         statuses = results[key]
         names = [t["id"] for t in tests if "id" in t and identity(t)==key]
         location = " ".join(names)+" "+key[0]+".json "+" ".join(key)
         if key in required or key in index or key[0]=="playwright":
-            need(statuses==["passed"], location+": "+str(statuses or "missing"))
+            if statuses!=["passed"]:
+                errors.insert(0,location+": "+str(statuses or "missing"))
         elif key[0]=="python":
-            need(len(statuses)==1, location+" duplicate")
+            if len(statuses)!=1:
+                errors.append(location+" duplicate")
+    need(not errors," / ".join(errors))
 
 
 def required_fixture():
@@ -189,13 +204,29 @@ def required_fixture():
     return expected
 
 
+def fixture_map(scope,table):
+    pinned = {identity(dict(t,kind="python")) for t in table}
+    result = defaultdict(list)
+    for key,row in scope.items():
+        fixtures = [t for t in row["tests"] if t["type"]=="fixture"]
+        need(row["scope"]!="in_round" or fixtures,key+" fixture missing")
+        for test in fixtures:
+            k = identity(test)
+            need(k in pinned,key+" unregistered fixture "+" ".join(k))
+            need(key not in result[k[1:]],key+" duplicate fixture "+" ".join(k))
+            result[k[1:]].append(key)
+    return result
+
+
 def discovery():
     # A missing module can break collection in other files. Diagnose its own
     # identity first. Only the subsequent actual runner report can prove a pass.
     methods = {}
+    mapping = fixture_map(load(ROOT/"scope.json"),required_fixture())
     for t in required_fixture():
         f = REPO/t["file"]
-        label = " ".join((t["file"],t["class"],t["name"]))
+        k = t["file"],t["class"],t["name"]
+        label = " ".join(mapping[k]+list(k))
         need(f.is_file(),label+" missing file")
         if t["class"]=="Checker":
             continue
@@ -211,15 +242,17 @@ def fixture(file):
     def key(r):
         return r["file"],r["class"],r["name"]
     need(len(set(map(key,expected)))==len(expected),"fixture.json duplicate")
+    mapping = fixture_map(load(ROOT/"scope.json"),expected)
     for required in expected:
         outcomes = [r["status"] for r in rows if key(r)==key(required)]
-        need(outcomes==["passed"]," ".join(key(required))+" "+str(outcomes or "missing"))
+        need(outcomes==["passed"]," ".join(mapping[key(required)]+list(key(required)))+" "+str(outcomes or "missing"))
     print("PASS synthetic P12 mandatory Python",len(expected))
 
 
 def check(results=None, final=False, phases=()):
     scope = load(ROOT/"scope.json")
     validate_scope(scope)
+    fixture_map(scope,required_fixture())
     need(sha256((ROOT/"scope.json").read_bytes()).hexdigest() == PIN, "scope sha256")
     doc = load(ROOT/"p12.json")
     need(set(doc) == {"items", "final"} and type(doc["final"]) is bool, "final")
@@ -231,6 +264,7 @@ def check(results=None, final=False, phases=()):
         row = items[key]
         s = plan["scope"]
         need(s == row["scope"], key+" scope")
+        need(type(row["evidence"]) is list,key+" evidence list")
         status = row["synthetic"]
         if s == "deferred":
             reason = "本輪沒有任何聯絡被試或付款的接口，只產生材料與檢查清單"

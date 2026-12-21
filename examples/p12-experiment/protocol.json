@@ -1,7 +1,29 @@
 {
-  "study": {
-    "id": "speed",
-    "synthetic": true
+  "schema": "ariadne.protocol/v1",
+  "origin": {
+    "exploration": [],
+    "branch": "explore",
+    "reason": "獨立檢驗回覆速度"
+  },
+  "hypothesis": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "hypothesis",
+    "id": "hypothesis",
+    "version": 1,
+    "sha256": "173820a8982250090a8f9ecc4ad82c3aed1a0c85367afe839c29dcd2d3dd20ea"
+  },
+  "design": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "design",
+    "id": "design",
+    "version": 1,
+    "sha256": "a547a7d06b33e0e6b310f50d4de24777b6baf4c2ea6e957f56e499b71d721fb1"
   },
   "arms": [
     {
@@ -14,7 +36,7 @@
         "kind": "analysis",
         "id": "analysis",
         "version": 1,
-        "sha256": "a9f95407b5079a4bdbc82a434fb6e1ec1acc94231c589755c66bfc0c907e0724"
+        "sha256": "df335be12716a40e72687a417c999476c092baf1e9735af49c439c9e13810368"
       },
       "simulation_result": {
         "study": {
@@ -24,7 +46,7 @@
         "kind": "simulation_result",
         "id": "simulation_result",
         "version": 0,
-        "sha256": "33fa528602e1768b803d25cdd4308f563073d52c4de5409d06ab0c3e904429bf"
+        "sha256": "1c928f380341cb83807abeb96c65fe71b58535e9f69ddf172f3a1d2fd4974506"
       }
     },
     {
@@ -37,7 +59,7 @@
         "kind": "analysis",
         "id": "alternative",
         "version": 1,
-        "sha256": "4d7322e748350403484e940de6cbb39fc6b4355bbb166bee4dc51b185a830d81"
+        "sha256": "40a68afc816f939e93c2a98f0944d72f79aa379288df05c8e1a296af39f59d0d"
       },
       "simulation_result": {
         "study": {
@@ -47,7 +69,7 @@
         "kind": "simulation_result",
         "id": "alt_result",
         "version": 0,
-        "sha256": "cbbae002985f4a2cffe04b5f205351c61b3e6226dcc9d863d9f8007ebf9a283b"
+        "sha256": "cbb3294898994114a81db80cd5734f8957366d42ac73f3d5dec2cda2e4bbe037"
       }
     }
   ],
@@ -60,19 +82,9 @@
       "kind": "snapshot",
       "id": "snapshot",
       "version": 0,
-      "sha256": "bb0f335d46416fe95c19a3f66b477388c301b9cfe9550673a3b0c89b61c2f5bd"
+      "sha256": "10c12186bb991a8048aba4866c33422798cf46da21e286434215ab6246002704"
     },
     "published_n": 24
-  },
-  "simulation": {
-    "study": {
-      "id": "speed",
-      "synthetic": true
-    },
-    "kind": "simulation",
-    "id": "simulation",
-    "version": 1,
-    "sha256": "d5b5163d1c1c0716608bd67ee304bcb13bff9bdba3a1544f80dc8a751c482ceb"
   },
   "stop_rule": "one attempt",
   "revision_criteria": [
@@ -103,262 +115,88 @@
       "would_change": "收窄"
     }
   ],
-  "snapshot": "formal.csv",
+  "launch": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "launch",
+    "id": "launch",
+    "version": 1,
+    "sha256": "6dcae4c0e75955e73fe59cdbc7df9fef5928a62a9dfea2695eb6b77dbcc0e93c"
+  },
+  "received": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "received",
+    "id": "received",
+    "version": 1,
+    "sha256": "53debe2a94fb48d11c31201f99fcdf2bfe92d9f8cc9d5a233e925f0606b5b307"
+  },
+  "pilot_overlap": [
+    {
+      "source": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "pilot",
+        "id": "pilot",
+        "version": 1,
+        "sha256": "5b2a9af73242f8808b2df2ae95413eccf96f3f93577bde0910346da87bb3dbdf"
+      },
+      "domain": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "unit_domain",
+        "id": "domain",
+        "version": 1,
+        "sha256": "a34ff7f096a7072ac8a50a9fbd34382e7484dbd7e1e969af42a3c0def72ee4bc"
+      },
+      "count": 1,
+      "decision": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "research_decision",
+        "id": "overlap",
+        "version": 0,
+        "sha256": "e463558df08d45c3aebda56b42b3938f671ce13e2dbd5c748e1be3e444624d70"
+      }
+    }
+  ],
+  "amends": null,
+  "reveal": {
+    "when": "all_judged",
+    "at": null,
+    "required": [
+      {
+        "round": {
+          "study": {
+            "id": "speed",
+            "synthetic": true
+          },
+          "kind": "round",
+          "id": "blind",
+          "version": 0,
+          "sha256": "11c98631f98e4a809d20c38e53f53f8a3c389ad59b8b7ae025ca5b86ef4b8ed8"
+        },
+        "seats": [
+          "first"
+        ]
+      }
+    ],
+    "absent": "wait",
+    "absent_after": null
+  },
   "caps": {
     "attempts": 1,
     "cost_micros": 100,
     "minutes": 11
-  },
-  "changes": {
-    "data": "simulation.csv",
-    "code": "inflated.py",
-    "caps": 101,
-    "threshold": "0",
-    "override": "slow"
-  },
-  "correction": {
-    "selected": "main",
-    "used": "alt",
-    "viewed_by": [
-      "person"
-    ],
-    "reason": "合成錯用單尾版本"
-  },
-  "rounds": {
-    "required": "blind",
-    "submitted": [
-      "other"
-    ]
-  },
-  "sealed": [
-    "T01-1"
-  ],
-  "actors": [
-    {
-      "name": "observer",
-      "identity": "person",
-      "window": 0,
-      "label": "seen"
-    },
-    {
-      "name": "alias",
-      "identity": "person",
-      "window": 1,
-      "label": "seen"
-    },
-    {
-      "name": "alias",
-      "identity": "person",
-      "window": 2,
-      "label": "seen"
-    },
-    {
-      "name": "alias",
-      "identity": "person",
-      "window": 3,
-      "label": "blind"
-    }
-  ],
-  "events": [
-    {
-      "action": "authorize",
-      "arm": "main",
-      "at": "2026-01-02T12:00:00Z"
-    },
-    {
-      "action": "dispatch",
-      "arm": "main",
-      "at": "2026-01-02T12:01:00Z"
-    },
-    {
-      "action": "authorize",
-      "arm": "alt",
-      "at": "2026-01-02T12:02:00Z"
-    },
-    {
-      "action": "dispatch",
-      "arm": "alt",
-      "at": "2026-01-02T12:03:00Z"
-    },
-    {
-      "action": "done",
-      "arm": "main",
-      "at": "2026-01-02T12:04:00Z"
-    },
-    {
-      "action": "done",
-      "arm": "alt",
-      "at": "2026-01-02T12:05:00Z"
-    }
-  ],
-  "abandon": [
-    {
-      "action": "authorize",
-      "arm": "main",
-      "at": "2026-01-02T12:00:00Z"
-    },
-    {
-      "action": "dispatch",
-      "arm": "main",
-      "at": "2026-01-02T12:01:00Z"
-    },
-    {
-      "action": "abandon",
-      "arm": "alt",
-      "at": "2026-01-02T12:02:00Z"
-    },
-    {
-      "action": "done",
-      "arm": "main",
-      "at": "2026-01-02T12:03:00Z"
-    }
-  ],
-  "retry": [
-    {
-      "action": "authorize",
-      "arm": "main",
-      "at": "2026-01-02T12:00:00Z"
-    },
-    {
-      "action": "dispatch",
-      "arm": "main",
-      "at": "2026-01-02T12:01:00Z"
-    },
-    {
-      "action": "fail",
-      "arm": "main",
-      "at": "2026-01-02T12:02:00Z"
-    },
-    {
-      "action": "authorize",
-      "arm": "main",
-      "at": "2026-01-02T12:03:00Z"
-    },
-    {
-      "action": "dispatch",
-      "arm": "main",
-      "at": "2026-01-02T12:04:00Z"
-    },
-    {
-      "action": "done",
-      "arm": "main",
-      "at": "2026-01-02T12:05:00Z"
-    },
-    {
-      "action": "abandon",
-      "arm": "alt",
-      "at": "2026-01-02T12:06:00Z"
-    }
-  ],
-  "views": {
-    "A": "formal.csv",
-    "B": "formal.csv",
-    "C": "independent.csv"
-  },
-  "peek": {
-    "actor": "observer",
-    "scope": "result",
-    "via": "A"
-  },
-  "exposure": {
-    "source": "reads.jsonl",
-    "seq": 5,
-    "recorded_at": "2026-01-02T11:59:00Z",
-    "seen_at": "2026-01-02T11:58:00Z",
-    "imported_at": "2026-01-02T12:30:00Z"
-  },
-  "revision": {
-    "locked": "2026-01-02T12:00:00Z",
-    "shown": "2026-01-02T12:12:00Z",
-    "amended": "2026-01-02T12:15:00Z",
-    "root": "A",
-    "result": {
-      "main": 2,
-      "alt": -2
-    }
-  },
-  "recovery": {
-    "reserve": {
-      "state": "reserved",
-      "started": false,
-      "receipt": false,
-      "live": false
-    },
-    "consume": {
-      "state": "consumed",
-      "started": false,
-      "receipt": false,
-      "live": false
-    },
-    "copy": {
-      "state": "consumed",
-      "started": false,
-      "receipt": false,
-      "live": false
-    },
-    "receipt": {
-      "state": "consumed",
-      "started": true,
-      "receipt": true,
-      "live": false
-    },
-    "live": {
-      "state": "consumed",
-      "started": true,
-      "receipt": false,
-      "live": true
-    },
-    "dead": {
-      "state": "consumed",
-      "started": true,
-      "receipt": false,
-      "live": false
-    },
-    "unreadable": {
-      "state": "consumed",
-      "started": null,
-      "receipt": false,
-      "live": false
-    }
-  },
-  "requests": [
-    "first",
-    "first",
-    "second"
-  ],
-  "interrupt": [
-    "reserve",
-    "consume",
-    "copy",
-    "start"
-  ],
-  "operations": {
-    "copy_revoke": [
-      "copy",
-      "revoked",
-      "start"
-    ],
-    "status": [
-      "preview",
-      "expose",
-      "read_status"
-    ],
-    "late_peek": [
-      "done",
-      "peek",
-      "acknowledge",
-      "reveal"
-    ]
-  },
-  "candidate": {
-    "entry": "baseline run",
-    "field": "confirm"
-  },
-  "external": {
-    "identity": "person",
-    "keys": [
-      "T01-1"
-    ],
-    "outcome": "y"
   }
 }

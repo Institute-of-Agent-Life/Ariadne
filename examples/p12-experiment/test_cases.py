@@ -81,9 +81,9 @@ class Cases(unittest.TestCase):
                       "design.unique.results.0":"distinguishes"})
 
     def test_power(self):
-        self.answers({"power.variance":.02, "power.ratio.reverse":1, "power.loss.recruit":[],
-                      "power.small.method":"normal", "power.free.limited":True,
-                      "power.tight.feasible":True})
+        self.answers({"power.variance":.02, "power.ratio.reverse.q":1, "power.loss.forward.recruit":[],
+                      "power.small.choices":[], "power.free.limited":True,
+                      "power.tight.reverse.feasible":True})
 
     def test_simulation(self):
         seeds = json.loads((self.root/"expected.json").read_bytes())["simulation"]["seeds"]
@@ -102,12 +102,12 @@ class Cases(unittest.TestCase):
                       "population.ignored":[], "population.imputed":[], "population.itt":[],
                       "population.complete":[], "population.per_protocol":[],
                       "population.contradiction":True,"population.pilot":"hypothesis_failed",
-                      "population.pilot_lock":True, "population.exploration":"new"})
+                      "protocol.unconfirmed.allowed":True, "population.exploration":"new"})
 
     def test_decisions(self):
         self.answers({"population.automatic":["pay"],"population.assistant":["recruit"],
                       "population.single":["recruit","pay"],"population.both":[]})
-        self.negative("launch.json","decisions.0.by","assistant")
+        self.negative("recruit.json","by","assistant")
 
     def test_twins(self):
         self.answers({"visibility.Q"+str(i)+".neutral_equal":False for i in range(9072,9082)})
@@ -143,11 +143,11 @@ class Cases(unittest.TestCase):
 
     def test_premises(self):
         for f, path, wrong in [
-            ("design.json","planned_n",240), ("design.json","materials.1.text","Rejected"),
+            ("design.json","planned_n",240), ("material.json","versions.1.text","Rejected"),
             ("power.json","ratio.r.0",True), ("power.json","ratio.min_units",10.0),
             ("simulation.json","scenarios.0.gate",False), ("simulation.json","seed",True),
-            ("protocol.json","actors.1.identity","other"), ("protocol.json","events.0.at","yesterday"),
-            ("protocol.json","events.0.action","dispatch"), ("launch.json","review.state","pending")]:
+            ("story.json","actors.1.identity","other"), ("story.json","events.0.at","yesterday"),
+            ("story.json","events.0.op","dispatch"), ("launch.json","review.state","pending")]:
             with self.subTest(file=f, field=path):
                 self.negative(f,path,wrong)
         self.run_check()
@@ -157,8 +157,9 @@ class Cases(unittest.TestCase):
         for file,controls in {
             "simulation_result":{"verdict":"fail","scenarios.0.valid":0},
             "snapshot":{"files.0.size":0},
-            "design":{"factors.1.kind":"manipulated","delete":"missing","duplicate.item":"new",
+            "design":{"factors.1.kind":"manipulated",
                       "order.2":"outcome","predictions.0.expected.warm":"-","discriminant":"fail"},
+            "variants":{"delete.speed":"missing","duplicate.item":"new"},
             "material":{"tone.quote":"快","versions.2.text":"您好。回覆需 1 天。"},
             "power":{"ratio.r.1":3,"loss.team_loss":0,"free.team":1,"small.delta":.4},
             "analysis":{"primary.contrast.term":"slow","manifest.steps.0.pipeline.0.2":"inflated.py"},
@@ -167,14 +168,17 @@ class Cases(unittest.TestCase):
                            "scenarios.4.params.ratio.1":1,"precision.min_valid":0},
             "trials":{"controls.0":["x",12],"deepen.1":400,"equivalence.nulls.0":0,
                       "negative.estimate":1.8,"interrupted.completed":[1,3,3],"vector.terms.1":"unique"},
-            "launch":{"swap.0":"T07","review.by":"assistant","decisions.1.action":"recruit",
-                      "decisions.0.automatic":True,"submitted_exclusion":"T01"},
-            "pilot":{"keys.0":"T99-1","issue":"hypothesis_failed","findings.1.outcome_kind":"behaviour"},
-            "protocol":{"events.0.arm":"alt","retry.3.action":"dispatch","abandon.2.action":"authorize",
+            "experiment":{"swap.0":"T07","submitted_exclusion":"T01"},
+            "launch":{"review.by":"assistant"},
+            "pay":{"action":"recruit"},
+            "recruit":{"automatic":True},
+            "alignment":{"findings.1.outcome_kind":"behaviour"},
+            "pilot":{"keys.0":"T99-1","issue":"hypothesis_failed"},
+            "story":{"events.0.arm":"alt","retry.3.op":"dispatch","abandon.2.op":"authorize",
                         "correction.used":"main","views.B":"simulation.csv","views.C":"formal.csv","changes.code":"analyze.py",
                         "changes.data":"formal.csv","changes.caps":100,"changes.threshold":"1",
-                        "rounds.submitted.0":"blind","sealed":[],"requests.2":"first",
-                        "recovery.dead.receipt":True,"recovery.consume.started":True,
+                        "rounds.submitted.0.0":"blind","sealed":[],"requests.2.request_id":"first",
+                        "recovery.dead.events.3.op":"receipt","recovery.consume.events.1.op":"start",
                         "revision.result.alt":2,"revision.amended":"2026-01-02T11:00:00Z",
                         "exposure.seq":0,"actors.3.identity":"replacement","candidate.field":"simulated"},
             "twins":{"elapsed.1":599,"statuses.1":"succeeded","ordinary_at":601,

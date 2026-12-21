@@ -18,7 +18,9 @@ def prediction(values):
                                    for x in "+-0"})
 
 
-def distinguish(observations, passed, manipulated, separate=False):
+def clusters(observations):
+    require(observations and len({o.get("observation",i) for i,o in enumerate(observations)})==len(observations),
+            "design.json duplicate observation")
     # Equivalence classes are transitive, even across different forms of copying.
     groups = []
     for row in observations:
@@ -34,23 +36,38 @@ def distinguish(observations, passed, manipulated, separate=False):
                 attrs |= keys
                 cluster += members
         groups.append((attrs,cluster))
-    kinds = []
-    for _,members in groups:
+    return [members for _,members in groups]
+
+
+def distinguish(observations, passed, manipulated, separate=False,mediators=None):
+    groups = clusters(observations)
+    kinds,unique = [],set()
+    for members in groups:
         vectors = {tuple(sorted(r["expected"].items())) for r in members}
         kinds.append(prediction(list(members[0]["expected"].values()))["kind"]
                      if len(vectors)==1 else "undetermined")
+        if kinds[-1]=="differs" and len(members)==1:
+            unique.update(r["item"] for r in members if r.get("item"))
+    valid = (len(unique)>=2 if mediators is None else len(set(mediators))>=2 and set(mediators)<=unique)
     return dict(kind=kinds[0] if len(kinds)==1 else "combined",
                 distinguishable=passed and (manipulated or separate) and "differs" in kinds
-                and len({r["item"] for r in observations if r.get("item")})>=2 and len(groups)>=2)
+                and valid and len(groups)>=2)
 
 
 def groups(factors,prices,planned,remove=None):
+    require(factors and len({r["node"] for r in factors})==len(factors),"design.json factors duplicate")
     axes = [r for r in factors if r["kind"]=="manipulated"]
-    cells = ["-".join(x) for x in itertools.product(*(r["levels"] for r in axes))]
+    for f in factors:
+        levels = f["levels"]
+        require(levels and all(x["operation"].strip() and x["element"]==f["node"] for x in levels) and
+                len({x["id"] for x in levels})==len(levels),"design.json levels duplicate or operation")
+    cells = [dict(zip([a["node"] for a in axes],levels)) for levels in
+             itertools.product(*([v["id"] for v in a["levels"]] for a in axes))]
+    require(remove is None or remove in cells,"variants.json delete unknown cell")
     active = [c for c in cells if c!=remove]
     # Marginal means and their interaction each need every cell.
-    missing = set(cells)-set(active)
-    contrasts = [r["node"] for r in axes]+(["interaction"] if len(axes)>1 else [])
+    missing = len(cells)!=len(active)
+    contrasts = sorted(r["node"] for r in axes)+(["interaction"] if len(axes)>1 else [])
     return dict(groups=len(active),cost=prices["fixed_micros"]+len(active)*prices["n"]*prices["price_micros"],
                 complete=not missing,planned_n=planned,lost=contrasts if missing else []),active
 
@@ -68,24 +85,33 @@ def material(left,right,tone):
 
 def evaluate(data):
     d = data["design"]
+    scenario = data["variants"]
+    require(d["planned_n"] is None or (type(d["planned_n"]) is int and d["planned_n"]>0 and
+            d.get("decision",{}).get("by")=="researcher"),"design.json planned_n researcher decision")
     original = d["factors"]
-    factors = [dict(f,**d["change"]) if f["node"]==d["change"]["node"] else f for f in original]
+    factors = [dict(f,**scenario["change"]) if f["node"]==scenario["change"]["node"] else f for f in original]
     measured,base = groups(original,d["groups"],d["planned_n"])
     cross,cells = groups(factors,d["groups"],d["planned_n"])
-    deleted,_ = groups(factors,d["groups"],d["planned_n"],d["delete"])
-    split = {b:[c for c in cells if c.startswith(b+"-")] for b in base}
+    deleted,_ = groups(factors,d["groups"],d["planned_n"],scenario["delete"])
+    def label(c):
+        return "-".join(c[key] for key in sorted(c))
+    split = {label(b):[label(c) for c in cells if b.items()<=c.items()] for b in base}
     rows = d["predictions"]
     by = {o["observation"]:o for o in rows}
     pred = {k:prediction(list(o["expected"].values())) for k,o in by.items()}
     passed = d["discriminant"]=="pass"
     manipulated = any(f["kind"]=="manipulated" for f in factors)
-    for key in ("unique","shared"):
-        subset = [by[key],by["second"]] if key=="unique" else [by[key]]
-        pred[key]["distinguishable"] = distinguish(subset,passed,manipulated)["distinguishable"]
-    copy = distinguish([by["shared"],dict(by["unique"],**d["duplicate"])],passed,manipulated)
+    mediators = [data[r["id"]]["mediator"] for r in d["mechanisms"]]
+    proof = distinguish(rows,passed,manipulated,mediators=mediators)
+    pred["unique"]["distinguishable"] = proof["distinguishable"]
+    pred["shared"]["distinguishable"] = pred["shared"]["kind"]=="differs" and proof["distinguishable"]
+    copy = distinguish([dict(r,**scenario["duplicate"]) if r["observation"]=="unique" else r
+                        for r in rows],passed,manipulated,mediators=mediators)
     corr = distinguish(rows,passed,False)
-    a,b,c = [m["text"] for m in d["materials"]]
-    tone = data["material"]["tone"]["quote"]
+    mat = data["material"]
+    a,b,c = [m["text"] for m in mat["versions"]]
+    tone = mat["tone"]["quote"]
+    require(tone and tone in re.findall("[^。！？]+[。！？]",c),"material.json tone.quote complete sentence")
     i = d["order"].index
     return dict(pred,measured=measured,cross=cross,deleted=deleted,split=split,copy=copy,
                 correlation=dict(distinguishable=corr["distinguishable"]),speed=material(a,b,tone),
@@ -98,6 +124,16 @@ def variance(k,m,var,rho):
 
 def power(t):
     ratios = t["r"]
+    for field in ("min_units","max_units","m","fixed","team","person","budget","sides"):
+        if field in t:
+            require(type(t[field]) is int and t[field]>=0,"power.json "+field+" integer domain")
+    require(t["min_units"]>=10,"power.json min_units >= 10")
+    require(t["max_units"]>0 and t["m"]>0 and t.get("sides",2) in (1,2),"power.json max_units m sides")
+    for name in ("alpha","power","team_loss","person_loss","rho","variance","delta"):
+        x = t[name]
+        require(type(x) in (float,int,Decimal) and math.isfinite(x) and
+                (0<x<1 if name in ("alpha","power") else 0<=x<1 if name.endswith("loss")
+                 else 0<=x<=1 if name=="rho" else x>0),"power.json "+name+" domain")
     require(ratios and all(type(x)==int and x>0 for x in ratios) and math.gcd(*ratios)==1,
             "power.json r reduced positive ratio")
     z = NormalDist().inv_cdf
@@ -118,22 +154,21 @@ def power(t):
             break
         if q*min(ratios)>=t["min_units"] and q*sum(ratios)>len(ratios):
             feasible.append(p)
-    if not feasible:
-        return dict(feasible=False,method="needs_simulation")
     formula = math.ceil((delta(1)/float(t["delta"]))**2)
-    valid = [p for p in feasible if delta(p[0])<=float(t["delta"])]
-    if not valid and "budget" not in t:
-        return dict(feasible=False,minimum=feasible[0][2])
-    q,recruit,cost = valid[0] if valid else feasible[-1]
-    affordable = [p for p in feasible if p[2]<=t.get("budget",cost)]
-    if not affordable:
-        return dict(feasible=False,minimum=feasible[0][2])
-    reverse = affordable[-1][0]
+    def describe(p):
+        if p is None:
+            return dict(feasible=False,q=None,recruit=[],cost=None,method="infeasible" if feasible else "needs_simulation",
+                        minimum_cost=feasible[0][2] if feasible else None)
+        return dict(feasible=True,q=p[0],recruit=p[1],cost=p[2],method="normal",detectable=delta(p[0]))
+    low = feasible[0] if feasible else None
+    forward = next((p for p in feasible if delta(p[0])<=float(t["delta"])),None)
+    budget = t.get("budget",forward[2] if forward else -1)
+    reverse = next((p for p in reversed(feasible) if p[2]<=budget),None)
     limited = t["team"]+t["person"]*t["m"]>0
-    if limited and "budget" not in t:
-        require(q==reverse and delta(reverse)<=float(t["delta"]),"power.json inverse budget")
-    return dict(q=q,reverse=reverse,detectable=delta(reverse),cost=cost,limited=limited,
-                recruit=recruit,formula=formula,method="needs_simulation" if formula<feasible[0][0] else "normal")
+    if limited and "budget" not in t and forward:
+        require(forward==reverse,"power.json inverse budget")
+    return dict(forward=describe(forward),reverse=describe(reverse),minimum=describe(low),
+                limited=limited,formula=formula,choices=["minimum","simulation"] if low and formula<low[0] else [])
 
 
 def power_cases(rows):
@@ -170,6 +205,10 @@ def align(domain,other,method,a,b):
 
 
 def population_rows(units,assigned,received,outcomes,excluded,missing):
+    require(units and set(assigned)==set(units.values()) and received.keys()==assigned.keys(),
+            "received.csv assign_unit coverage")
+    require(outcomes.keys()==units.keys() and set(excluded)<=units.keys(),"formal.csv observe_unit coverage")
+    require(missing in ("complete_case","impute"),"analysis.json missing")
     eligible = [k for k in units if k not in excluded]
     conform = [k for k in eligible if assigned[units[k]]==received[units[k]]]
     rows = {}
@@ -196,43 +235,89 @@ def impute(outcomes,groups,seed,draws):
     return output
 
 
-def population(data):
-    launch,p = data["launch"],data["pilot"]
+def compare_findings(left,right):
+    dims = ("population","operation","measure","time","estimand","outcome_kind")
+    differences = [k for k in dims if left[k]!=right[k]]
+    return dict(comparable=not differences,differences=differences,
+                notice="一項是行為，一項是意願，不構成直接矛盾" if "outcome_kind" in differences else None,
+                contradiction=not differences and left["direction"]!=right["direction"])
+
+
+def verify_population(expected,submitted,draws=None,config=None):
+    from check import same
+    same(expected,submitted,"population.csv primary_not_as_assigned")
+    keys = [k for k,row in expected.items() if row["imputed"]=="1"]
+    if keys or config:
+        require(config and type(config.get("seed")) is int and type(config.get("draws")) is int
+                and config["draws"]>0,"imputations.csv seed draws")
+        targets = {(k,i+1) for k in keys for i in range(config["draws"])}
+        require(draws is not None and len(draws)==len(targets) and
+                all(type(r.get("draw")) is int and math.isfinite(r["value"]) for r in draws) and
+                {(r["observe_unit"],r["draw"]) for r in draws}==targets,"imputations.csv observe_unit draw coverage")
+    return True
+
+
+def population(data,submitted=None):
+    launch,p = data["experiment"],data["pilot"]
     units = {k:r["assign_unit"] for k,r in data["units.csv"].items()}
     groups = {k:r["group"] for k,r in data["assignment.csv"].items()}
     actual = {k:r["received"] for k,r in data["received.csv"].items()}
     y = {k:r["y"] for k,r in data["formal.csv"].items()}
+    attr = data["attrition.csv"]
+    require(attr.keys()==units.keys(),"attrition.csv observe_unit coverage")
+    require(actual.keys()==groups.keys(),"received.csv assign_unit coverage")
+    for k,r in attr.items():
+        require(r["stage"] in ("before_treatment","after_treatment","none") and
+                (r["stage"]=="none")== (not r["reason"]) and (r["stage"]=="none")==bool(y.get(k)),
+                "attrition.csv "+k+" stage reason / formal.csv y")
     diff = [k for k in groups if groups[k]!=actual[k]]
+    from verify import utc
+    for k,r in data["received.csv"].items():
+        utc(r["at"])
+        require(actual[k] in groups.values() and (k in diff)==bool(r["reason"].strip()),"received.csv "+k+" reason/group")
     sample = estimate(data["formal.csv"],data["assignment.csv"],data["units.csv"])
-    itt,pp,rows = population_rows(units,groups,actual,y,set(),data["analysis"]["missing"])
-    require(rows==sample["population"],"formal.csv primary_not_as_assigned")
-    _,_,filled = population_rows(units,groups,actual,y,set(),"impute")
+    a = data["analysis"]
+    excluded = {k for rule in a["exclusions"] for k in data[rule["id"]]["excluded"]}
+    itt,pp,rows = population_rows(units,groups,actual,y,excluded,a["missing"])
+    _,_,filled = population_rows(units,groups,actual,y,excluded,"impute")
+    draws = impute({k:y[k] for k in itt},units,**launch["imputation"])
+    if submitted is not None:
+        verify_population(rows,submitted["population"],submitted.get("imputations"),
+                          submitted.get("config",{}) if a["missing"]=="impute" else None)
+        if a["missing"]=="impute":
+            from check import same
+            same(launch["imputation"],submitted["config"],"imputations.csv seed draws")
+            same(draws,submitted["imputations"],"imputations.csv values")
+    elif a["missing"]=="complete_case" and not excluded:
+        verify_population(rows,sample["population"])
     x,z = launch["swap"]
     swapped = dict(groups)
     swapped[x],swapped[z] = groups[z],groups[x]
     def accepted(candidate):
-        return population_rows(units,candidate,actual,y,set(),data["analysis"]["missing"])[2]==rows
+        return population_rows(units,candidate,actual,y,excluded,data["analysis"]["missing"])[2]==rows
     def overlap(keys):
-        return align(p["formal_domain"],p["domain"],p["normalize"],units,keys)
-    seen = overlap(p["explore"])
-    decisions_in = launch["decisions"]
-    left,right = p["findings"]
+        return align(launch["domain"],launch["domain"],data["domain"]["normalize"],units,keys)
+    seen = overlap(launch["explore"])
+    decisions_in = [data[ref["id"]] for ref in launch["decisions"]]
+    left,right = data["alignment"]["findings"]
     def record(rows):
-        return launch_actions(rows,launch["review"]["state"],True,not launch["missing"])
+        return launch_actions(rows,data["launch"]["review"]["state"],True,not data["launch"]["missing"])
     def pilot_decision(researcher,intersect):
         if intersect is None:
             return "unverified"
         if intersect:
             return "overlap" if researcher else "blocked"
         return "new"
-    return dict(authorized_overlap=pilot_decision(True,overlap(p["keys"])),
-                unaligned=pilot_decision(False,align(p["formal_domain"],"foreign",p["normalize"],units,p["keys"])),
-                draws=impute(y,units,**launch["imputation"]),n_assign=len(groups),n_observe=len(units),itt=itt,per_protocol=pp,complete=sample["keys"],
+    means = {key:estimate(data[key+".csv"],data["assignment.csv"],data["units.csv"])["estimate"]
+             for key in ("formal","simulation")}
+    return dict(estimates=means,authorized_overlap=pilot_decision(True,overlap(p["keys"])),
+                unaligned=pilot_decision(False,align(launch["domain"],"foreign",data["domain"]["normalize"],units,p["keys"])),
+                draws=draws,n_assign=len(groups),n_observe=len(units),itt=itt,per_protocol=pp,complete=[k for k in itt if y[k]!=""],
                 imputed=[k for k,r in filled.items() if r["imputed"]=="1"],
                 ignored=[x for x in diff if x==launch["submitted_exclusion"]],deviations=diff,
                 primary_received=accepted(actual),swapped=accepted(swapped),
-                contradiction=all(left[k]==right[k] for k in left if k!="supports"),
+                **compare_findings(left,right),
                 pilot="redo_material" if p["issue"]=="comprehension" else "redo_measure",
-                pilot_lock=pilot_decision(False,overlap(p["keys"]))!="blocked",exploration="unverified" if seen is None else ("overlap" if seen else "new"),
+                exploration="unverified" if seen is None else ("overlap" if seen else "new"),
                 automatic=record([]),assistant=decisions([dict(r,by="assistant") for r in decisions_in]),
                 single=record(decisions_in[:1]),both=record(decisions_in))

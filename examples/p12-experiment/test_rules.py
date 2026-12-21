@@ -13,9 +13,9 @@ class Rules(unittest.TestCase):
         from design import power
         args = dict(r=[1,1],m=1,rho=0,variance=1,alpha=.05,power=.8,delta=.5,
                     min_units=10,max_units=500,team_loss=0,person_loss=0,fixed=0,team=1,person=0)
-        self.assertEqual(power(args)["q"],63)
-        self.assertEqual(power(dict(args,budget=100))["reverse"],50)
-        self.assertEqual(power(dict(args,max_units=19))["method"],"needs_simulation")
+        self.assertEqual(power(args)["forward"]["q"],63)
+        self.assertEqual(power(dict(args,budget=100))["reverse"]["q"],50)
+        self.assertEqual(power(dict(args,max_units=19))["forward"]["method"],"needs_simulation")
         with self.assertRaises(ValueError):
             power(dict(args,r=[2,2]))
 
@@ -60,17 +60,19 @@ class Rules(unittest.TestCase):
         self.assertEqual(phase("running",True),"running")
         self.assertEqual(phase("done",True),"done")
         self.assertEqual(phase("authorized",True),"ready")
-        self.assertEqual(recover("consumed",True,False,True)["state"],"consumed")
+        import check
+        w = check.decode((ROOT/"story.json").read_bytes())["recovery"]["live"]
+        self.assertEqual(recover(w,1)["state"],"consumed")
 
     def test_order(self):
-        from verify import trace
+        from verify import fold
         import check
         doc = check.decode((ROOT/"protocol.json").read_bytes())
-        seq = doc["events"]
-        with self.assertRaisesRegex(ValueError,"protocol.json"):
-            trace(doc["arms"],seq[1:2]+seq[:1]+seq[2:])
-        with self.assertRaisesRegex(ValueError,"protocol.json"):
-            trace(doc["arms"],seq+[seq[-1]])
+        seq = check.decode((ROOT/"story.json").read_bytes())["events"]
+        with self.assertRaisesRegex(ValueError,"story.json"):
+            fold(doc,seq[1:2]+seq[:1]+seq[2:])
+        with self.assertRaisesRegex(ValueError,"story.json"):
+            fold(doc,seq+[seq[-1]])
 
     def test_precision_and_equivalence(self):
         from simulate import admissible,distinguish,report,valid,can_resume
@@ -93,7 +95,7 @@ class Rules(unittest.TestCase):
         from design import launch_actions,population_rows
         import check
         launch = check.decode((ROOT/"launch.json").read_bytes())
-        actions = launch["decisions"]
+        actions = [check.decode((ROOT/(k+".json")).read_bytes()) for k in ("recruit","pay")]
         for readiness in ("not_needed","approved","pending"):
             for confirmed in (True,False):
                 self.assertEqual(launch_actions([],readiness,confirmed,True),[])
@@ -118,12 +120,13 @@ class Rules(unittest.TestCase):
             self.assertEqual(output["retry"],"not_yet" if instant<660 else "status_protected")
             self.assertEqual(set(output["result"]),{"slot","kind","phase","note","publish_at"})
             self.assertNotIn("secret",str(output))
-        self.assertFalse(confirmed({"confirm":{"arm":"main"}},None,None))
+        self.assertFalse(confirmed({"confirm":{"arm":"main"}},{},{},{},{},None,True)["allowed"])
         t = utc("2026-02-01T15:00:00Z")
         self.assertEqual(order(t,t),"after")
         self.assertEqual(order(t,t,manual=True),"unverified")
-        self.assertFalse(acknowledge("done",True,"assistant")["reveal"])
-        self.assertTrue(acknowledge("done",True,"researcher")["reveal"])
+        with self.assertRaisesRegex(ValueError,"researcher"):
+            acknowledge("new","overlap","assistant")
+        self.assertNotIn("reveal",acknowledge("new","overlap","researcher"))
         self.assertNotEqual(criterion("x",{},"a",dict(arm="a")),criterion("y",{},"a",dict(arm="a")))
 
     def test_rebinding(self):
@@ -159,12 +162,15 @@ class Rules(unittest.TestCase):
         self.assertEqual(verify.peek_status(False,True)["retry"],"status_protected")
         self.assertEqual(verify.peek_status(True,False)["retry"],"status_protected")
         self.assertEqual(verify.peek_status(True,True)["exposure"],"execution_status")
-        self.assertEqual(verify.allocate(["1","2","1"],2),{"1":"reserved","2":"reserved"})
+        ledger = {}
+        for key in ("1","2","1"):
+            self.assertTrue(verify.allocate(ledger,dict(request_id=key,arm="a"),2)["allowed"])
+        self.assertEqual(len(ledger),2)
         self.assertEqual(verify.advance("consumed",["copy","revoked","start"])["reason"],"revoked")
         self.assertTrue(verify.advance("consumed",["copy","start"])["started"])
 
     def test_correct_and_reveal(self):
-        from verify import correct,reveal_allowed,resolve_attempt
+        from verify import correct,reveal_allowed,fold,utc
         wrong = dict(id="wrong",analysis="B",visible=["person"])
         corrected = correct("A",wrong)
         self.assertEqual(corrected["preserved"],wrong)
@@ -172,11 +178,15 @@ class Rules(unittest.TestCase):
         self.assertEqual(corrected["analysis"],"A")
         with self.assertRaisesRegex(ValueError,"wrong"):
             correct("B",wrong)
-        self.assertFalse(reveal_allowed("completed",["blind"],["other"],False,False))
-        self.assertFalse(reveal_allowed("completed",["blind"],["blind"],True,False))
-        self.assertTrue(reveal_allowed("completed",["blind"],["blind"],False,False))
-        self.assertEqual(resolve_attempt("running",True,False,False)["state"],"running")
-        self.assertEqual(resolve_attempt("running",True,False,False)["held"],True)
+        import check
+        data = check.parse(check.inputs())
+        p = data["protocol"]
+        s = fold(p,data["story"]["events"])
+        def allowed(submitted,sealed=()):
+            return reveal_allowed(s,p["reveal"],utc(data["story"]["revision"]["shown"]),submitted,sealed)["allowed"]
+        self.assertFalse(allowed([["other","first"]]))
+        self.assertFalse(allowed([["blind","first"]],["sealed_set"]))
+        self.assertTrue(allowed([["blind","first"]]))
 
     def test_validation_context(self):
         import verify

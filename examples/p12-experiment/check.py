@@ -133,11 +133,7 @@ def inputs(root=ROOT):
             (p.suffix!=".py" or p.name in ("analyze.py","inflated.py")) and p.name!="expected.json"}
 
 
-def compute(raw):
-    import premises
-    import design
-    import simulate
-    import verify
+def parse(raw):
     data = {}
     for name,content in raw.items():
         try:
@@ -147,7 +143,19 @@ def compute(raw):
                 data[name[:-5]] = decode(content)
         except (ValueError,csv.Error) as exc:
             raise ValueError(name+" "+str(exc)) from exc
-    premises.validate(data,raw)
+    return data
+
+
+def compute(raw,with_premises=True):
+    from contracts import validate_inputs
+    import design
+    import simulate
+    import verify
+    data = parse(raw)
+    if with_premises:
+        import premises
+        premises.validate(data,raw)
+    validate_inputs(data,raw)
     simulation = simulate.evaluate(data)
     return dict(synthetic=True,design=design.evaluate(data),power=design.power_cases(data["power"]),
                 population=design.population(data),simulation=simulation,

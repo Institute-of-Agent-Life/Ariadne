@@ -1,0 +1,12 @@
+{
+  "nodes": [
+    "speed",
+    "ability",
+    "intention"
+  ],
+  "edges": [
+    "speed-response",
+    "response-intention"
+  ],
+  "mediator": "ability"
+}

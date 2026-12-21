@@ -62,6 +62,8 @@ class Acceptance(unittest.TestCase):
             args.extend(["--results", self.results])
         if final:
             args.append("--final")
+        for phase in getattr(self,"phases",()):
+            args.extend(["--phase",phase])
         p = subprocess.run(args, text=True, capture_output=True, cwd=self.repo)
         self.assertEqual(p.returncode, int(error is not None), p.stdout+p.stderr)
         if error:
@@ -89,11 +91,150 @@ class Acceptance(unittest.TestCase):
         go.extend(dict(Action="pass",Package=p) for p in {r["Package"] for r in go})
         (self.results/"go.json").write_text("".join(json.dumps(x)+"\n" for x in go))
         save(self.results/"vitest.json", dict(success=True,testResults=vit))
-        save(self.results/"playwright.json", dict(errors=[],stats=dict(unexpected=0),suites=[dict(specs=pw)]))
+        stats = dict(unexpected=0,expected=0,flaky=0,skipped=0)
+        for spec in pw:
+            outcome = spec["tests"][0]["results"][0]["status"]
+            stats[{"passed":"expected","skipped":"skipped"}.get(outcome,"unexpected")] += 1
+        save(self.results/"playwright.json", dict(errors=[],stats=stats,suites=[dict(specs=pw)]))
         save(self.results/"python.json", py)
 
     def mark(self):
         self.items[self.key].update(synthetic="pass", evidence=[x["id"] for x in self.tests])
+
+    def populate(self,final):
+        self.ledger["final"] = final
+        self.phases = ["p10","p11","p12"]
+        tests = {}
+        for key,row in self.scope.items():
+            if row["scope"]!="in_round":
+                continue
+            self.items[key].update(synthetic="pass",evidence=[t["id"] for t in row["tests"]])
+            for t in row["tests"]:
+                tests[self.check.identity(t)] = t
+                file = (self.repo/t["file"] if "file" in t else
+                        self.repo/t["package"].split(self.check.MODULE)[1]/"synthetic_test.go")
+                file.parent.mkdir(parents=True,exist_ok=True)
+                file.touch()
+        self.streams(self.probes+list(tests.values()))
+        self.run_gate(final=final)
+
+    def test_pending(self):
+        self.streams(self.probes)
+        self.run_gate()
+
+    def test_partial(self):
+        self.mark()
+        self.streams(self.probes+self.tests)
+        self.run_gate()
+
+    def test_all_in_round(self):
+        self.populate(False)
+
+    def test_legal_final(self):
+        self.populate(True)
+
+    def test_previous_phase(self):
+        self.populate(True)
+        self.phases.remove("p11")
+        self.run_gate("previous FINAL_PHASES")
+
+    def test_rollback(self):
+        self.populate(True)
+        self.ledger["final"] = False
+        self.run_gate("final required",final=True)
+
+    def test_evidence_type(self):
+        self.items["R12.11/recruit-pay"]["evidence"] = ""
+        self.run_gate("recruit-pay evidence list",False)
+
+    def go_mutation(self,op):
+        self.mark()
+        self.streams(self.probes+self.tests)
+        file = self.results/"go.json"
+        rows = list(map(json.loads,file.read_text().splitlines()))
+        target = self.tests[0]
+        op(rows,target)
+        file.write_text("".join(json.dumps(x)+"\n" for x in rows))
+        return self.run_gate("go.json")
+
+    def test_missing_run(self):
+        self.assertIn("missing run",self.go_mutation(lambda rows,t:rows.pop(2)))
+
+    def test_package_skip(self):
+        def skip(rows,t):
+            next(x for x in rows if "Test" not in x and x["Package"]==t["package"])["Action"]="skip"
+        self.assertIn("registered package",self.go_mutation(skip))
+
+    def test_duplicate_terminal(self):
+        self.assertIn("duplicate result",self.go_mutation(lambda rows,t:rows.insert(4,rows[3])))
+
+    def test_stats_and_identity(self):
+        self.mark()
+        self.streams(self.probes+[dict(t,status="failed") if t["kind"]=="playwright" else t for t in self.tests])
+        msg = self.run_gate(self.key)
+        self.assertIn("stats.unexpected",msg)
+        self.assertIn(next(t["name"] for t in self.tests if t["kind"]=="playwright"),msg)
+
+    def test_stats_count(self):
+        self.streams(self.probes)
+        path = self.results/"playwright.json"
+        report = json.loads(path.read_bytes())
+        report["stats"]["expected"] += 1
+        save(path,report)
+        self.run_gate("stats")
+
+    def test_fixture_omitted(self):
+        self.scope[self.key]["tests"] = [t for t in self.tests if t["type"]!="fixture"]
+        with self.assertRaisesRegex(ValueError,self.key):
+            self.check.fixture_map(self.scope,self.check.required_fixture())
+
+    def test_fixture_unknown(self):
+        f = next(t for t in self.tests if t["type"]=="fixture")
+        f["name"] += "x"
+        with self.assertRaisesRegex(ValueError,self.key+".*"+f["name"]):
+            self.check.fixture_map(self.scope,self.check.required_fixture())
+
+    def test_package_diagnostic(self):
+        def skip(rows,t):
+            next(x for x in rows if "Test" not in x and x["Package"]==t["package"])["Action"]="skip"
+        msg = self.go_mutation(skip)
+        self.assertIn(self.key,msg)
+        self.assertIn(self.tests[0]["name"],msg)
+
+    def test_package_incomplete(self):
+        def remove(rows,t):
+            rows.remove(next(x for x in rows if "Test" not in x and x["Package"]==t["package"]))
+        self.assertIn("unfinished packages",self.go_mutation(remove))
+
+    def test_fixture_repeated(self):
+        target = next(x for x in self.tests if x["type"]=="fixture")
+        self.tests.append(dict(target,id="repeated",assertion="different"))
+        with self.assertRaisesRegex(ValueError,self.key):
+            self.check.fixture_map(self.scope,self.check.required_fixture())
+
+    def test_fixture_skipped(self):
+        self.bad_fixture("skipped")
+
+    def test_fixture_duplicate(self):
+        self.bad_fixture("duplicate")
+
+    def test_fixture_missing(self):
+        self.bad_fixture("missing")
+
+    def bad_fixture(self,status):
+        target = next(x for x in self.tests if x["type"]=="fixture")
+        report = self.results/"python.json"
+        good = [dict(t,status="passed") for t in self.check.required_fixture()]
+        row = next(t for t in good if t["name"]==target["name"] and t["class"]==target["class"])
+        if status=="duplicate":
+            good.append(row)
+        elif status=="missing":
+            good.remove(row)
+        else:
+            row["status"]=status
+        save(report,good)
+        with self.assertRaisesRegex(ValueError,self.key+".*"+target["name"]):
+            self.check.fixture(report)
 
     def test_results(self):
         self.mark()
@@ -119,7 +260,7 @@ class Acceptance(unittest.TestCase):
                 if case=="fixture":
                     tests[:] = [dict(t,type="fixture") for t in tests]
                 elif case=="missing e2e":
-                    tests.pop()
+                    tests[:] = [t for t in tests if t["type"]!="e2e"]
                 elif case=="probe":
                     tests[0].update(self.check.PROBES["go"])
                 elif case=="shared":

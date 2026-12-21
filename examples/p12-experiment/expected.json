@@ -38,7 +38,7 @@
     },
     "copy": {
       "distinguishable": false,
-      "kind": "undetermined"
+      "kind": "combined"
     },
     "correlation": {
       "distinguishable": false
@@ -119,63 +119,201 @@
   "power": {
     "variance": 0.036,
     "ratio": {
-      "q": 27,
-      "reverse": 27,
-      "detectable": 0.39620398115993455,
-      "cost": 1670,
-      "limited": true,
-      "recruit": [
-        27,
-        54
-      ],
+      "forward": {
+        "feasible": true,
+        "q": 27,
+        "recruit": [
+          27,
+          54
+        ],
+        "cost": 1670,
+        "method": "normal",
+        "detectable": 0.39620398115993455
+      },
+      "minimum": {
+        "feasible": true,
+        "q": 10,
+        "recruit": [
+          10,
+          20
+        ],
+        "cost": 650,
+        "method": "normal",
+        "detectable": 0.6510295735639441
+      },
       "formula": 27,
-      "method": "normal"
+      "limited": true,
+      "choices": [],
+      "reverse": {
+        "feasible": true,
+        "q": 27,
+        "recruit": [
+          27,
+          54
+        ],
+        "cost": 1670,
+        "method": "normal",
+        "detectable": 0.39620398115993455
+      }
     },
     "loss": {
-      "q": 17,
-      "reverse": 17,
-      "detectable": 0.39230039846308573,
-      "cost": 2050,
-      "limited": true,
-      "recruit": [
-        40,
-        60
-      ],
+      "forward": {
+        "feasible": true,
+        "q": 17,
+        "recruit": [
+          40,
+          60
+        ],
+        "cost": 2050,
+        "method": "normal",
+        "detectable": 0.39230039846308573
+      },
+      "minimum": {
+        "feasible": true,
+        "q": 5,
+        "recruit": [
+          12,
+          18
+        ],
+        "cost": 650,
+        "method": "normal",
+        "detectable": 0.7233661928488266
+      },
       "formula": 17,
-      "method": "normal"
+      "limited": true,
+      "choices": [],
+      "reverse": {
+        "feasible": true,
+        "q": 17,
+        "recruit": [
+          40,
+          60
+        ],
+        "cost": 2050,
+        "method": "normal",
+        "detectable": 0.39230039846308573
+      }
     },
     "free": {
-      "q": 27,
-      "reverse": 50,
-      "detectable": 0.2911492763703358,
-      "cost": 50,
-      "limited": false,
-      "recruit": [
-        27,
-        54
-      ],
+      "forward": {
+        "feasible": true,
+        "q": 27,
+        "recruit": [
+          27,
+          54
+        ],
+        "cost": 50,
+        "method": "normal",
+        "detectable": 0.39620398115993455
+      },
+      "minimum": {
+        "feasible": true,
+        "q": 10,
+        "recruit": [
+          10,
+          20
+        ],
+        "cost": 50,
+        "method": "normal",
+        "detectable": 0.6510295735639441
+      },
       "formula": 27,
-      "method": "normal"
+      "limited": false,
+      "choices": [],
+      "reverse": {
+        "feasible": true,
+        "q": 50,
+        "recruit": [
+          50,
+          100
+        ],
+        "cost": 50,
+        "method": "normal",
+        "detectable": 0.2911492763703358
+      }
     },
     "small": {
-      "q": 10,
-      "reverse": 10,
-      "detectable": 0.6510295735639441,
-      "cost": 650,
-      "limited": true,
-      "recruit": [
-        10,
-        20
-      ],
+      "forward": {
+        "feasible": true,
+        "q": 10,
+        "recruit": [
+          10,
+          20
+        ],
+        "cost": 650,
+        "method": "normal",
+        "detectable": 0.6510295735639441
+      },
+      "minimum": {
+        "feasible": true,
+        "q": 10,
+        "recruit": [
+          10,
+          20
+        ],
+        "cost": 650,
+        "method": "normal",
+        "detectable": 0.6510295735639441
+      },
       "formula": 2,
-      "method": "needs_simulation"
+      "limited": true,
+      "choices": [
+        "minimum",
+        "simulation"
+      ],
+      "reverse": {
+        "feasible": true,
+        "q": 10,
+        "recruit": [
+          10,
+          20
+        ],
+        "cost": 650,
+        "method": "normal",
+        "detectable": 0.6510295735639441
+      }
     },
     "tight": {
-      "feasible": false,
-      "minimum": 650
+      "forward": {
+        "feasible": true,
+        "q": 27,
+        "recruit": [
+          27,
+          54
+        ],
+        "cost": 1670,
+        "method": "normal",
+        "detectable": 0.39620398115993455
+      },
+      "minimum": {
+        "feasible": true,
+        "q": 10,
+        "recruit": [
+          10,
+          20
+        ],
+        "cost": 650,
+        "method": "normal",
+        "detectable": 0.6510295735639441
+      },
+      "formula": 27,
+      "limited": true,
+      "choices": [],
+      "reverse": {
+        "feasible": false,
+        "q": null,
+        "recruit": [],
+        "cost": null,
+        "method": "infeasible",
+        "minimum_cost": 650
+      }
     }
   },
   "population": {
+    "estimates": {
+      "formal": 2.0,
+      "simulation": 0.0
+    },
     "authorized_overlap": "overlap",
     "unaligned": "unverified",
     "n_assign": 8,
@@ -278,8 +416,14 @@
     "primary_received": false,
     "swapped": false,
     "contradiction": false,
+    "comparable": false,
+    "differences": [
+      "measure",
+      "estimand",
+      "outcome_kind"
+    ],
     "pilot": "redo_material",
-    "pilot_lock": false,
+    "notice": "一項是行為，一項是意願，不構成直接矛盾",
     "exploration": "overlap",
     "automatic": [],
     "assistant": [],
@@ -294,6 +438,8 @@
   "simulation": {
     "cells": [
       {
+        "condition": "base",
+        "mechanism": "warm",
         "valid": 400,
         "right": 360,
         "wrong": 20,
@@ -306,6 +452,8 @@
         "threshold": "above"
       },
       {
+        "condition": "base",
+        "mechanism": "skill",
         "valid": 400,
         "right": 360,
         "wrong": 20,
@@ -318,6 +466,8 @@
         "threshold": "above"
       },
       {
+        "condition": "noise",
+        "mechanism": "warm",
         "valid": 400,
         "right": 200,
         "wrong": 20,
@@ -330,6 +480,8 @@
         "threshold": "below"
       },
       {
+        "condition": "noise",
+        "mechanism": "skill",
         "valid": 400,
         "right": 200,
         "wrong": 20,
@@ -342,6 +494,8 @@
         "threshold": "below"
       },
       {
+        "condition": "boundary",
+        "mechanism": "warm",
         "valid": 400,
         "right": 320,
         "wrong": 20,
@@ -354,6 +508,8 @@
         "threshold": "undecided"
       },
       {
+        "condition": "boundary",
+        "mechanism": "skill",
         "valid": 400,
         "right": 320,
         "wrong": 20,
@@ -462,6 +618,12 @@
     "mixed": "fail",
     "all_fails": "invalid",
     "short": "inconclusive",
+    "short_reps": 200,
+    "equivalence_rates": [
+      0.025,
+      0.025,
+      1.0
+    ],
     "uncovered": "inconclusive",
     "low400": {
       "verdict": "inconclusive",
@@ -574,17 +736,27 @@
       [
         4,
         "finished",
-        599
+        599,
+        true
       ],
       [
         4,
         "finished",
-        601
+        601,
+        true
       ]
     ]
   },
   "protocol": {
     "lock_allowed": true,
+    "unconfirmed": {
+      "allowed": false,
+      "reasons": [
+        "pilot_overlap decision"
+      ],
+      "independence": "overlap"
+    },
+    "hand_simulated": false,
     "preserved": true,
     "sealed_reveal": false,
     "active_held": true,
@@ -655,37 +827,51 @@
       "reserve": {
         "state": "released",
         "charged": 0,
-        "reason": "not_started"
+        "reason": "not_started",
+        "cost": 0,
+        "copied": false
       },
       "consume": {
         "state": "released",
         "charged": 0,
-        "reason": "not_started"
+        "reason": "not_started",
+        "cost": 0,
+        "copied": false
       },
       "copy": {
         "state": "released",
         "charged": 0,
-        "reason": "not_started"
+        "reason": "not_started",
+        "cost": 0,
+        "copied": true
       },
       "receipt": {
         "state": "settled",
         "charged": 1,
-        "reason": "receipt"
+        "reason": "receipt",
+        "cost": 100,
+        "copied": true
       },
       "live": {
         "state": "consumed",
         "charged": 1,
-        "reason": "running"
+        "reason": "running",
+        "cost": 100,
+        "copied": true
       },
       "dead": {
         "state": "settled",
         "charged": 1,
-        "reason": "interrupted"
+        "reason": "interrupted",
+        "cost": 100,
+        "copied": true
       },
       "unreadable": {
         "state": "unknown",
         "charged": 1,
-        "reason": "unreadable"
+        "reason": "unreadable",
+        "cost": 100,
+        "copied": true
       }
     }
   }

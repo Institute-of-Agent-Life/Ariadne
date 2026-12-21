@@ -5,30 +5,84 @@
     "response",
     "intention"
   ],
+  "mechanisms": [
+    {
+      "study": {
+        "id": "speed",
+        "synthetic": true
+      },
+      "kind": "model",
+      "id": "warm",
+      "version": 1,
+      "sha256": "2708ba5a0e1ad1bcb4581de4d37ff10ea7fd880cad3b1ba3116acd32e2718c76"
+    },
+    {
+      "study": {
+        "id": "speed",
+        "synthetic": true
+      },
+      "kind": "model",
+      "id": "skill",
+      "version": 1,
+      "sha256": "80e069fe9669492b1638a3a3a0a137e2e2576b301350ede6f06b1a8affa70a86"
+    }
+  ],
+  "interventions": [
+    "speed"
+  ],
+  "measures": [
+    "warmth",
+    "ability",
+    "intention",
+    "trust"
+  ],
+  "controls": [],
+  "primary": "fast",
+  "gaps": [],
+  "material": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "material",
+    "id": "material",
+    "version": 1,
+    "sha256": "449058bb8889ecf0db35978c038d1b87ee75e2d195f70618c535066bf26db0bd"
+  },
   "factors": [
     {
       "node": "speed",
       "kind": "manipulated",
       "levels": [
-        "slow",
-        "fast"
+        {
+          "id": "slow",
+          "operation": "5 天",
+          "element": "speed"
+        },
+        {
+          "id": "fast",
+          "operation": "1 天",
+          "element": "speed"
+        }
       ]
     },
     {
       "node": "urgency",
       "kind": "measured",
       "levels": [
-        "low",
-        "high"
+        {
+          "id": "low",
+          "operation": "低",
+          "element": "urgency"
+        },
+        {
+          "id": "high",
+          "operation": "高",
+          "element": "urgency"
+        }
       ]
     }
   ],
-  "change": {
-    "node": "urgency",
-    "kind": "manipulated"
-  },
-  "delete": "fast-high",
-  "graph_n": 240,
   "planned_n": null,
   "groups": {
     "n": 10,
@@ -42,6 +96,11 @@
       "observation": "unique",
       "item": "warmth",
       "column": "unique",
+      "measure": null,
+      "report_term": "unique",
+      "direction": "two_sided",
+      "equivalence": null,
+      "alpha": 0.05,
       "expected": {
         "warm": "+",
         "skill": "-"
@@ -51,6 +110,11 @@
       "observation": "second",
       "item": "ability",
       "column": "second",
+      "measure": null,
+      "report_term": "second",
+      "direction": "two_sided",
+      "equivalence": null,
+      "alpha": 0.05,
       "expected": {
         "warm": "-",
         "skill": "+"
@@ -60,6 +124,11 @@
       "observation": "shared",
       "item": "intention",
       "column": "shared",
+      "measure": null,
+      "report_term": "shared",
+      "direction": "two_sided",
+      "equivalence": null,
+      "alpha": 0.05,
       "expected": {
         "warm": "+",
         "skill": "+"
@@ -69,17 +138,17 @@
       "observation": "unknown",
       "item": "trust",
       "column": "unknown",
+      "measure": null,
+      "report_term": "unknown",
+      "direction": "two_sided",
+      "equivalence": null,
+      "alpha": 0.05,
       "expected": {
         "warm": "+",
         "skill": "unspecified"
       }
     }
   ],
-  "duplicate": {
-    "item": "intention",
-    "column": "intention_copy",
-    "source": "shared"
-  },
   "discriminant": "pass",
   "order": [
     "assign",
@@ -89,29 +158,5 @@
     "mediator",
     "outcome",
     "follow"
-  ],
-  "materials": [
-    {
-      "version": 1,
-      "text": "您好。回覆需 5 天。"
-    },
-    {
-      "version": 2,
-      "text": "您好。回覆需 1 天。"
-    },
-    {
-      "version": 3,
-      "text": "快點！回覆需 1 天。"
-    }
-  ],
-  "material": {
-    "study": {
-      "id": "speed",
-      "synthetic": true
-    },
-    "kind": "material",
-    "id": "material",
-    "version": 1,
-    "sha256": "449058bb8889ecf0db35978c038d1b87ee75e2d195f70618c535066bf26db0bd"
-  }
+  ]
 }

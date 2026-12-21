@@ -11,6 +11,7 @@ import sys
 ROOT = Path(__file__).resolve().parent
 STUDY = dict(id="speed", synthetic=True)
 FILES = {}
+CATALOG = {}
 SCRIPTS = {"analyze.py":"9f8a922109bf1e7eb5532c895c1c6b89b28c993a563e19b08e755b5fea90f64e",
            "inflated.py":"c506d84838325e0192a0ec140c8913ee7685cca525a1dc9be408811f773bfe41"}
 
@@ -18,6 +19,7 @@ SCRIPTS = {"analyze.py":"9f8a922109bf1e7eb5532c895c1c6b89b28c993a563e19b08e755b5
 def document(name, body, kind=None, version=1):
     raw = (json.dumps(body,ensure_ascii=False,indent=2,allow_nan=False)+"\n").encode()
     FILES[name+".json"] = raw
+    CATALOG[name] = kind or name,version
     return dict(study=STUDY,kind=kind or name,id=name,version=version,sha256=sha256(raw).hexdigest())
 
 
@@ -60,18 +62,24 @@ def design():
         dict(text="快點！回覆需 1 天。",order=["notice","time"])],
         tone=dict(by="researcher",quote="快點！")))
     def obs(name, item, pair):
-        return dict(observation=name,item=item,column=name,expected=dict(warm=pair[0],skill=pair[1]))
+        return dict(observation=name,item=item,column=name,measure=None,report_term=name,
+                    direction="two_sided",equivalence=None,alpha=.05,expected=dict(warm=pair[0],skill=pair[1]))
+    def factor(node,kind,*values):
+        return dict(node=node,kind=kind,levels=[dict(id=k,operation=op,element=node) for k,op in values])
+    mechanisms = [document(k,dict(nodes=["speed",node,"intention"],edges=["speed-response","response-intention"],
+                                    mediator=node),"model") for k,node in (("warm","warmth"),("skill","ability"))]
     d = document("design",dict(target="intention",path=["speed","response","intention"],
-        factors=[dict(node="speed",kind="manipulated",levels=["slow","fast"]),
-                 dict(node="urgency",kind="measured",levels=["low","high"])],
-        change=dict(node="urgency",kind="manipulated"),delete="fast-high",graph_n=240,planned_n=None,
-        groups=dict(n=10,price_micros=10,fixed_micros=100,exclude="none",replace="none"),
+        mechanisms=mechanisms,interventions=["speed"],measures=["warmth","ability","intention","trust"],
+        controls=[],primary="fast",gaps=[],material=material,
+        factors=[factor("speed","manipulated",("slow","5 天"),("fast","1 天")),
+                 factor("urgency","measured",("low","低"),("high","高"))],
+        planned_n=None,groups=dict(n=10,price_micros=10,fixed_micros=100,exclude="none",replace="none"),
         predictions=[obs("unique","warmth","+-"),obs("second","ability","-+"),
                      obs("shared","intention","++"),obs("unknown","trust",["+","unspecified"])],
-        duplicate=dict(item="intention",column="intention_copy",source="shared"),
-        discriminant="pass",order=["assign","present","check","trust","mediator","outcome","follow"],
-        materials=[dict(version=i+1,text=text) for i,text in enumerate(
-            ["您好。回覆需 5 天。","您好。回覆需 1 天。","快點！回覆需 1 天。"])],material=material))
+        discriminant="pass",order=["assign","present","check","trust","mediator","outcome","follow"]))
+    document("variants",dict(change=dict(node="urgency",kind="manipulated"),
+        delete=dict(speed="fast",urgency="high"),graph_n=240,
+        duplicate=dict(item="intention",column="intention_copy",source="shared")))
     manifest = template()
     decl = dict(schema="ariadne.model-decl/v1",output="out/model.json",stage=dict(step=0,stage=0),
                 base=dict(outcome="y",terms=["fast"],fixed_effects=[],weights=None,sample="complete_case",
@@ -95,7 +103,7 @@ def design_answer():
     return dict(measured=groups(2),cross=groups(4),
                 deleted=dict(groups(3),complete=False,lost=["speed","urgency","interaction"]),
                 split={"slow":["slow-low","slow-high"],"fast":["fast-low","fast-high"]},
-                copy=dict(distinguishable=False,kind="undetermined"),correlation=dict(distinguishable=False),
+                copy=dict(distinguishable=False,kind="combined"),correlation=dict(distinguishable=False),
                 unique=dict(kind="differs",results={"+":"distinguishes","-":"distinguishes","0":"supports_neither"},
                             distinguishable=True),
                 second=dict(kind="differs",results={"+":"distinguishes","-":"distinguishes","0":"supports_neither"}),
@@ -122,13 +130,16 @@ def power():
         q = max(math.ceil(10/r),raw)
         recruits = [math.ceil(n*q/(1-t["team_loss"])) for n in (r,s)]
         cost = 50+sum(recruits)*(0 if name=="free" else 20)
-        if name=="tight":
-            result[name] = dict(feasible=False,minimum=650)
-        else:
-            reverse = 50 if name=="free" else q
-            result[name] = dict(q=q,reverse=reverse,detectable=z*math.sqrt(v/reverse),cost=cost,
-                                limited=name!="free",recruit=recruits,formula=raw,
-                                method="needs_simulation" if raw<10/r else "normal")
+        reverse = 50 if name=="free" else q
+        def point(j):
+            sizes = [math.ceil(n*j/(1-t["team_loss"])) for n in (r,s)]
+            return dict(feasible=True,q=j,recruit=sizes,cost=50+sum(sizes)*(0 if name=="free" else 20),
+                        method="normal",detectable=z*math.sqrt(v/j))
+        low = math.ceil(10/r)
+        result[name] = dict(forward=point(q),minimum=point(low),formula=raw,limited=name!="free",
+            choices=["minimum","simulation"] if raw<low else [],
+            reverse=point(reverse) if name!="tight" else
+            dict(feasible=False,q=None,recruit=[],cost=None,method="infeasible",minimum_cost=650))
     return result
 
 
@@ -162,23 +173,33 @@ def population(material,d,a):
     launch = document("launch",dict(design=d,materials=[material],analysis=a,
         assignment=dict(file="assignment.csv",seed=[17,29],unit="team"),
         handling="去識別後保存",review=dict(state="not_needed",document_sha256=None,by="researcher"),
-        missing=[],decisions=[decision("recruit",0),decision("pay",240)],notice="系統不會執行",
-        swap=[order[0],order[-1]],submitted_exclusion=order[0],imputation=dict(seed=23,draws=2),
-        hashes={f:sha256(FILES[f]).hexdigest() for f in ("units.csv","assignment.csv")}))
-    document("received",dict(launch=launch,protocol_version=1,
+        missing=[],hashes={f:sha256(FILES[f]).hexdigest() for f in ("units.csv","assignment.csv")}))
+    received = document("received",dict(launch=launch,protocol_version=1,
         hashes={f:sha256(FILES[f]).hexdigest() for f in ("received.csv","attrition.csv")}))
-    document("pilot",dict(material=material,issue="comprehension",change="說明回覆日數",
-             next_version=2,domain="person",batch="pilot",keys=["t02-2"],normalize="casefold",
-             explore=["T03-1"],formal_batch="main",formal_domain="person",
-             findings=[dict(outcome_kind=k,population="candidate",operation="speed",time="day1",
-                       measure=m,estimand=e,supports=s) for k,m,e,s in
-                       [("behaviour","click","association","點擊相關"),("intention","survey","effect","意願差")]]))
+    pilot = document("pilot",dict(material=material,issue="comprehension",change="說明回覆日數",
+             next_version=2,batch="pilot",keys=["t02-2"],missing=["retest"]))
+    alignment = document("alignment",dict(findings=[dict(outcome_kind=k,population="candidate",operation="speed",
+        time="day1",measure=m,estimand=e,supports=s,direction=sign) for k,m,e,s,sign in
+        [("behaviour","click","association","點擊相關","-"),("intention","survey","effect","意願差","+")]]),"alignment_map")
+    source = document("source",dict(batches=[],schemas=[],products=[],joins=[],as_of="2026-01-01T13:00:00Z",
+        count_basis="captures",deleted="exclude",items_sha256=sha256(FILES["formal.csv"]).hexdigest(),n=len(units)),"dataset",0)
+    domain = document("domain",dict(id="person",normalize="casefold",sources=[
+        dict(source=ref,columns=["observe_unit"]) for ref in (source,pilot)],confirmed_by="researcher"),"unit_domain")
+    def resolve(name,kind,target,basis,value):
+        return document(name,dict(kind=kind,target=target,value=value,basis=[basis],reason="合成知情確認",
+            supersedes=None,by="researcher",at="2026-01-01T14:00:00Z"),"research_decision",0)
+    confirm = resolve("domain_confirmed","unit_domain_confirmed",domain,source,True)
+    overlap = resolve("overlap","review",pilot,domain,True)
+    actions = [document(action,decision(action,n),"research_decision",0) for action,n in (("recruit",0),("pay",240))]
+    document("experiment",dict(launch=launch,received=received,alignment=alignment,domain=domain,confirmation=confirm,
+        decisions=actions,notice="系統不會執行",swap=[order[0],order[-1]],submitted_exclusion=order[0],
+        imputation=dict(seed=23,draws=2),explore=["T03-1"],pilot=pilot,source=source,decision=overlap))
     table("independent","observe_unit y",[("C-"+k,i%5) for i,k in enumerate(units)])
-    return dict(authorized_overlap="overlap",unaligned="unverified",n_assign=8,n_observe=24,itt=list(units),per_protocol=[k for k in units if units[k]!=order[0]],
+    return dict(estimates=dict(formal=2.0,simulation=0.0),authorized_overlap="overlap",unaligned="unverified",n_assign=8,n_observe=24,itt=list(units),per_protocol=[k for k in units if units[k]!=order[0]],
                 complete=[k for k in units if k!="T02-2"],imputed=["T02-2"],
                 draws=[dict(observe_unit="T02-2",draw=n,value=7) for n in (1,2)],ignored=[order[0]],
-                deviations=[order[0]],primary_received=False,swapped=False,contradiction=False,
-                pilot="redo_material",pilot_lock=False,exploration="overlap",
+                deviations=[order[0]],primary_received=False,swapped=False,contradiction=False,comparable=False,differences=["measure","estimand","outcome_kind"],
+                pilot="redo_material",notice="一項是行為，一項是意願，不構成直接矛盾",exploration="overlap",
                 automatic=[],assistant=[],single=["recruit"],both=["recruit","pay"])
 
 
@@ -241,12 +262,12 @@ def simulations(a):
             bias=0,bias_se=math.sqrt(505*variance/399/400),coverage=.95,
             ci=interval(20 if zero else 380,400),stop="precision",verdict="pass" if row["gate"] else "report_only")
     cells = []
-    for n,threshold in [(360,"above"),(200,"below"),(320,"undecided")]:
-        for _ in ("warm","skill"):
-            cells.append(dict(valid=400,right=n,wrong=20,undecided=380-n,rate=n/400,
+    for key,n,threshold in [("base",360,"above"),("noise",200,"below"),("boundary",320,"undecided")]:
+        for mechanism in ("warm","skill"):
+            cells.append(dict(condition=key,mechanism=mechanism,valid=400,right=n,wrong=20,undecided=380-n,rate=n/400,
                               ci=interval(n,400),threshold=threshold))
     return plan,dict(cells=cells,seeds=[seed("x1",2),seed("x",12),seed("負",1)],results=stats,
-         total="pass",mixed="fail",all_fails="invalid",short="inconclusive",uncovered="inconclusive",
+         total="pass",mixed="fail",all_fails="invalid",short="inconclusive",short_reps=200,equivalence_rates=[.025,.025,1.],uncovered="inconclusive",
          low400=dict(verdict="inconclusive",lower=.005**(1/400)),
          low600=dict(verdict="pass",lower=.005**(1/600)),negative=True,equivalence="0",
          resumed=True,added=397,no_valid=dict(verdict="fail",executed=1000),
@@ -264,7 +285,7 @@ def visibility():
     return dict({k:dict(raw_different=True,neutral_equal=True) for k in pairs},duration=True,
                 success_failure=True,status="status_protected",sealed="sealed_set",
                 public=[[1,"dispatch",0],[2,"ordinary",600],[3,"slot_ended",660]],
-                backfill=[[4,"finished",599],[4,"finished",601]])
+                backfill=[[4,"finished",599,True],[4,"finished",601,True]])
 
 
 def protocols(a,b,plan,sim):
@@ -274,53 +295,81 @@ def protocols(a,b,plan,sim):
         scenarios = []
         for k,row in sim["results"].items():
             rate = p if k=="zero" else row.get("rate")
-            scenarios.append(dict(id=k,valid=row["valid"],verdict=row["verdict"],reps=row["executed"],
+            kind = next(s["kind"] for s in json.loads(FILES[source["id"]+".json"])["scenarios"] if s["id"]==k)
+            scenarios.append(dict(id=k,kind=kind,stop=row["stop"],valid=row["valid"],verdict=row["verdict"],reps=row["executed"],
                                   power=rate,mc_se=math.sqrt(rate*(1-rate)/row["valid"]) if rate is not None else None))
-        return document(name,dict(simulated=True,analysis=analysis,plan=source,scenarios=scenarios,verdict="pass"),
+        return document(name,dict(simulated=True,analysis=analysis,plan=source,scenarios=scenarios,cells=sim["cells"],verdict="pass"),
                         "simulation_result",0)
     main_result = result("simulation_result",plan,a,.05)
     alt_result = result("alt_result",alt_plan,b,.025)
     entries = FILES["formal.csv"].decode().splitlines()[1:]
     key_bytes = json.dumps(sorted(r.split(",")[0] for r in entries),separators=(",",":")).encode()
-    snapshot = document("snapshot",dict(files=[dict(path="formal.csv",size=len(FILES["formal.csv"]),
+    ex = json.loads(FILES["experiment.json"])
+    snapshot = document("snapshot",dict(source=ex["source"],files=[dict(path="formal.csv",size=len(FILES["formal.csv"]),
         sha256=sha256(FILES["formal.csv"]).hexdigest())],keys_sha256=sha256(key_bytes).hexdigest()),version=0)
 
-    def event(i,action,arm):
-        return dict(action=action,arm=arm,at="2026-01-02T12:%02d:00Z"%i)
-    def sequence(words):
-        return [event(i,*w.split(".")) for i,w in enumerate(words.split())]
+    def log(words):
+        rows = []
+        for seq,entry in enumerate(words.split(),1):
+            minute,action,arm = entry.split(".")
+            by = "researcher" if action in ("authorize","abandon","preview","peek") else "core"
+            event = dict(seq=seq,op=action,arm=arm,by=by,at="2026-01-02T12:"+minute+":00Z")
+            if action=="abandon":
+                event.update(reason="停止另一口徑")
+            if action in ("preview","expose","peek"):
+                event.update(slot=arm+"-1",scope="execution_status")
+            rows.append(event)
+        return rows
     def criterion(arm):
         return dict(id="k1" if arm=="main" else "k2",arm=arm,comparison="primary",kind="mechanical",
                     test=dict(metric="estimate",op=">=",value="1"),evidence="團隊差",would_change="收窄")
-    def window(stage,started=False,receipt=False,live=False):
-        return dict(state=stage,started=started,receipt=receipt,live=live)
-    document("protocol",dict(study=STUDY,arms=[dict(id="main",analysis=a,simulation_result=main_result),
-        dict(id="alt",analysis=b,simulation_result=alt_result)],data=dict(snapshot=snapshot,published_n=24),
-        simulation=plan,stop_rule="one attempt",revision_criteria=[criterion("main"),criterion("alt")],
-        snapshot="formal.csv",caps=dict(attempts=1,cost_micros=100,minutes=11),
+    def window(steps,live=False,readable=True):
+        return dict(events=log(" ".join("%02d.%s.main"%(i,op) for i,op in enumerate(steps.split()))),
+                    live=live,lock_free=not live,readable=readable)
+    hyp = document("hypothesis",dict(statement="快速回覆提升意願",direction="positive",synthetic=True),"hypothesis")
+    blind = document("blind",dict(seats=["first"],study=STUDY),"round",0)
+    protocol = document("protocol",dict(schema="ariadne.protocol/v1",
+        origin=dict(exploration=[],branch="explore",reason="獨立檢驗回覆速度"),hypothesis=hyp,
+        design=json.loads(FILES["launch.json"])["design"],
+        arms=[dict(id="main",analysis=a,simulation_result=main_result),
+              dict(id="alt",analysis=b,simulation_result=alt_result)],data=dict(snapshot=snapshot,published_n=24),
+        stop_rule="one attempt",revision_criteria=[criterion("main"),criterion("alt")],
+        launch=ex["launch"],received=ex["received"],pilot_overlap=[dict(source=ex["pilot"],domain=ex["domain"],
+            count=1,decision=ex["decision"])],amends=None,
+        reveal=dict(when="all_judged",at=None,required=[dict(round=blind,seats=["first"])],
+                    absent="wait",absent_after=None),caps=dict(attempts=1,cost_micros=100,minutes=11)))
+    auth = document("authorization",dict(op="authorize",by="researcher",protocol=protocol,
+        purpose="confirm",arm="main",snapshot=snapshot,analysis=a,caps=json.loads(FILES["protocol.json"])["caps"]),
+        "authorization",0)
+    prefix = "reserve consume copy start"
+    document("story",dict(protocol=protocol,authorization=auth,
         changes=dict(data="simulation.csv",code="inflated.py",caps=101,threshold="0",override="slow"),
         correction=dict(selected="main",used="alt",viewed_by=["person"],reason="合成錯用單尾版本"),
-        rounds=dict(required="blind",submitted=["other"]),sealed=["T01-1"],
+        rounds=dict(submitted=[["other","first"]]),participants=["person"],sealed=["T01-1"],
         actors=[dict(name=k,identity="person",window=i,label=label) for i,(k,label) in enumerate(
                 [("observer","seen"),("alias","seen"),("alias","seen"),("alias","blind")])],
-        events=sequence("authorize.main dispatch.main authorize.alt dispatch.alt done.main done.alt"),
-        abandon=sequence("authorize.main dispatch.main abandon.alt done.main"),
-        retry=sequence("authorize.main dispatch.main fail.main authorize.main dispatch.main done.main abandon.alt"),
+        events=log("00.authorize.main 01.dispatch.main 02.authorize.alt 03.dispatch.alt 04.done.main 05.done.alt"),
+        abandon=log("00.authorize.main 01.dispatch.main 02.abandon.alt 03.done.main"),
+        retry=log("00.authorize.main 01.dispatch.main 02.fail.main 12.preview.main 13.expose.main 13.peek.main 14.authorize.main 15.dispatch.main 16.done.main 17.abandon.alt"),
+        order=[dict(seq=i+1,op=op,by="researcher",at="2026-01-02T12:%02d:00Z"%minute)
+               for i,(op,minute) in enumerate([("lock",0),("reveal",14),("amend",15)])],
+        exposures=[dict(seq=i+1,at="2026-01-02T12:%02d:00Z"%(i+6),op=op,identity="person",by="researcher")
+                   for i,op in enumerate(("peek","external"))],
         views=dict(A="formal.csv",B="formal.csv",C="independent.csv"),peek=dict(actor="observer",scope="result",via="A"),
         exposure=dict(source="reads.jsonl",seq=5,recorded_at="2026-01-02T11:59:00Z",
                       seen_at="2026-01-02T11:58:00Z",imported_at="2026-01-02T12:30:00Z"),
-        revision=dict(locked="2026-01-02T12:00:00Z",shown="2026-01-02T12:12:00Z",
+        revision=dict(locked="2026-01-02T12:00:00Z",shown="2026-01-02T12:14:00Z",
                       amended="2026-01-02T12:15:00Z",root="A",result=dict(main=2,alt=-2)),
-        recovery=dict(reserve=window("reserved"),consume=window("consumed"),copy=window("consumed"),
-                      receipt=window("consumed",True,True),live=window("consumed",True,False,True),
-                      dead=window("consumed",True),unreadable=window("consumed",None)),
-        requests=["first","first","second"],interrupt=["reserve","consume","copy","start"],
+        recovery=dict(reserve=window("reserve"),consume=window("reserve consume"),copy=window("reserve consume copy"),
+                      receipt=window(prefix+" receipt"),live=window(prefix,True),dead=window(prefix),
+                      unreadable=window(prefix,False,False)),
+        requests=[dict(request_id=k,arm="main",version=1,authorization=auth) for k in ("first","first","second")],
         operations=dict(copy_revoke=["copy","revoked","start"],status=["preview","expose","read_status"],
                         late_peek=["done","peek","acknowledge","reveal"]),
         candidate=dict(entry="baseline run",field="confirm"),external=dict(identity="person",keys=["T01-1"],outcome="y")))
     def state(phase,attempts):
         return dict(phase=phase,attempts=attempts)
-    return dict(lock_allowed=True,preserved=True,sealed_reveal=False,active_held=True,forged_simulation=False,manual_order="after",clock_revision="order_unverified",
+    return dict(lock_allowed=True,unconfirmed=dict(allowed=False,reasons=["pilot_overlap decision"],independence="overlap"),hand_simulated=False,preserved=True,sealed_reveal=False,active_held=True,forged_simulation=False,manual_order="after",clock_revision="order_unverified",
         cost_retry=False,analysis_swap=False,override=False,lock_edit=False,data=False,code=False,caps=False,
         status_peek=dict(retry="check_remaining",exposure="execution_status",estimate_visible=False),
         wrong_version="overlap",same_size=dict(started=False,reason="snapshot_changed",preflight=True),
@@ -330,10 +379,141 @@ def protocols(a,b,plan,sim):
         B="ready",C="new",manual="overlap",delayed="after",unknown="unverified",new_analysis="after",
         changed="criteria_added",original="criteria_met",both="both",peek="overlap",rename="overlap",
         window="overlap",reset="overlap",recovery={
-            key:dict(state=status,charged=cost,reason=why) for key,status,cost,why in [
+            key:dict(state=status,charged=cost,reason=why,cost=100*cost,copied=key not in ("reserve","consume")) for key,status,cost,why in [
             ("reserve","released",0,"not_started"),("consume","released",0,"not_started"),
             ("copy","released",0,"not_started"),("receipt","settled",1,"receipt"),
             ("live","consumed",1,"running"),("dead","settled",1,"interrupted"),("unreadable","unknown",1,"unreadable")]})
+
+
+def validate_sources():
+    # Validate this generation, including the first one with no outputs on disk.
+    def need(ok,where):
+        if not ok:
+            raise ValueError(where)
+    def unique(pairs):
+        need(len(pairs)==len(dict(pairs)),"duplicate key")
+        return dict(pairs)
+    def walk(v,path):
+        if isinstance(v,list):
+            for i,row in enumerate(v):
+                walk(row,path+"."+str(i))
+        if isinstance(v,dict):
+            if "study" in v and "sha256" in v:
+                name = v["id"]
+                need(name in CATALOG and v["study"]==STUDY and CATALOG[name]==(v["kind"],v["version"])
+                     and sha256(FILES[name+".json"]).hexdigest()==v["sha256"],path+" Ref")
+            for key,val in v.items():
+                walk(val,path+"."+key)
+    for file in ("simulation","alt_plan"):
+        rows = json.loads(FILES[file+".json"],object_pairs_hook=unique)["scenarios"]
+        need({"null_effect","known_effect","missing","low_quality"}<={r["kind"] for r in rows if r["gate"]},
+             file+".json mandatory gate")
+    for name,raw in FILES.items():
+        if name.endswith(".json"):
+            try:
+                walk(json.loads(raw,object_pairs_hook=unique),name)
+            except ValueError as exc:
+                raise ValueError(name+" "+str(exc)) from exc
+        else:
+            rows = list(csv.reader(io.StringIO(raw.decode()),strict=True))
+            need(len(rows)>1 and len(set(rows[0]))==len(rows[0]) and
+                 len({r[0] for r in rows[1:]})==len(rows)-1 and all(len(r)==len(rows[0]) for r in rows),name+" keys")
+    def get(k):
+        return json.loads(FILES[k+".json"])
+    for key in ("simulation","alt_plan"):
+        rows = get(key)["scenarios"]
+        need({s["kind"] for s in rows if s["gate"]}=={"null_effect","known_effect","missing","low_quality"}
+            and len({s["id"] for s in rows})==len(rows),key+".json mandatory gate")
+    for key in ("events","abandon","retry"):
+        states = {"main":"ready","alt":"ready"}
+        for e in get("story")[key]:
+            op,arm = e["op"],e["arm"]
+            path = "story.json "+key+" "+op
+            actor = "core" if op in ("dispatch","expose","fail","done") else "researcher"
+            need(e["by"]==actor and arm in states,path+" by arm")
+            if op in ("preview","expose","peek"):
+                need(e["slot"]==arm+"-1" and e["scope"]=="execution_status",path+" slot scope")
+            else:
+                transitions = {("ready","authorize"):"authorized",("authorized","dispatch"):"running",
+                               ("running","fail"):"ready",("running","done"):"done",("ready","abandon"):"abandoned"}
+                need((states[arm],op) in transitions,path+" transition")
+                states[arm] = transitions[states[arm],op]
+        need(set(states.values())<={"done","abandoned"} and "done" in states.values(),key+" terminal")
+        seq = get("story")[key]
+        need(seq and [r["seq"] for r in seq]==list(range(1,len(seq)+1)) and
+             all(a["at"]<=b["at"] for a,b in zip(seq,seq[1:])),"story.json "+key+" causal order")
+    spec,story,design = get("protocol"),get("story"),get("design")
+    stages = "reserve consume copy start receipt".split()
+    for key,size in {"reserve":1,"consume":2,"copy":3,"dead":4,"receipt":5,"live":4,"unreadable":4}.items():
+        w = story["recovery"][key]
+        need([r["op"] for r in w["events"]]==stages[:size] and
+             all(r["by"]=="core" and r["seq"]==i+1 for i,r in enumerate(w["events"])) and
+             w["lock_free"]!=w["live"] and w["live"]==(key=="live") and w["readable"]==(key!="unreadable"),
+             "story.json recovery "+key+" events")
+    need([r["op"] for r in story["exposures"]]==["peek","external"] and
+         all(r["identity"] in story["participants"] for r in story["exposures"]),"story.json exposures")
+    need([(e["op"],e["at"]) for e in story["order"]]==list(zip(("lock","reveal","amend"),
+         (story["revision"][k] for k in ("locked","shown","amended")))),"story.json order")
+    need(len(spec["arms"])==2 and spec["schema"]=="ariadne.protocol/v1" and
+         spec["pilot_overlap"][0]["decision"] and "primary" not in spec,"protocol.json arms / overlap")
+    for arm in spec["arms"]:
+        sim = get(arm["simulation_result"]["id"])
+        plan = get(sim["plan"]["id"])
+        analysis = get(arm["analysis"]["id"])
+        need(analysis["primary"]["contrast"]["term"]==design["primary"]==analysis["manifest"]["target"]["term"]
+             and analysis["manifest"]==template(),"analysis.json primary")
+        for s,out in zip(plan["scenarios"],sim["scenarios"]):
+            mode = s["expected"]["mode"]
+            need(s["truth"]==s["params"]["effect"] and type(s["gate"]) is bool and
+                 (mode=="estimates" if s["kind"]!="low_quality" else
+                  mode=="fails" and s["expected"]["min_share"]==.99) and
+                 (s["kind"]!="null_effect" or s["truth"]==0) and
+                 (s["kind"]!="known_effect" or s["truth"]!=0) and
+                 (600 if mode=="fails" else 400)<=out["reps"]<=plan["caps"]["reps"],
+                 sim["plan"]["id"]+".json scenarios truth mode reps")
+        need(plan["analysis"]==arm["analysis"]==sim["analysis"] and sim["cells"] and
+             [(r["id"],r["kind"]) for r in sim["scenarios"]]==[(r["id"],r["kind"]) for r in plan["scenarios"]]
+             and all(r["verdict"]=="pass" and r["stop"] in ("precision","fixed")
+                     for r,s in zip(sim["scenarios"],plan["scenarios"]) if s["gate"]),"simulation_result.json coverage")
+    need([e["op"] for e in story["retry"]]=="authorize dispatch fail preview expose peek authorize dispatch done abandon".split()
+         and story["retry"][3]["at"]>= "2026-01-02T12:12:00Z"
+         and story["revision"]["shown"]>="2026-01-02T12:14:00Z" and
+         story["revision"]["shown"]<story["revision"]["amended"],"story.json retry / reveal")
+    need(design["planned_n"] is None and [f["kind"] for f in design["factors"]]==["manipulated","measured"]
+         and all(len({x["id"] for x in f["levels"] if x["operation"]})==2 for f in design["factors"])
+         and len({r["observation"] for r in design["predictions"]})==4,"design.json factorial")
+    need(get("material")["tone"]["quote"] in get("material")["versions"][2]["text"],"material.json tone")
+    need(get("pilot")["issue"]=="comprehension" and len({r["outcome_kind"] for r in get("alignment")["findings"]})==2,
+         "pilot.json alignment")
+    for key in ("launch","received"):
+        need(all(sha256(FILES[k]).hexdigest()==v for k,v in get(key)["hashes"].items()),key+".json hashes")
+    for key in ("domain_confirmed","overlap","recruit","pay"):
+        need(get(key)["by"]=="researcher" and get(key)["reason"],key+".json decision")
+    auth = get("authorization")
+    need(auth["by"]=="researcher" and auth["purpose"]=="confirm" and auth["caps"]==spec["caps"] and
+         auth["analysis"]==spec["arms"][0]["analysis"] and auth["snapshot"]==spec["data"]["snapshot"] and
+         all(x["authorization"]==story["authorization"] for x in story["requests"]),"authorization.json binding")
+    need(get("overlap")["target"]==spec["pilot_overlap"][0]["source"] and get("overlap")["value"] is True and
+         get("domain_confirmed")["target"]==spec["pilot_overlap"][0]["domain"],"protocol.json pilot_overlap")
+    need(get("recruit")["action"]=="recruit" and get("pay")["action"]=="pay" and
+         all(get(k)["scope"]==STUDY["id"] and type(get(k)["amount_micros"]) is int and
+             get(k)["amount_micros"]>=0 for k in ("pay","recruit")),"experiment.json decisions")
+    need(get("power")["ratio"]["r"]==[1,2] and all(p["min_units"]>=10 for p in get("power").values()),"power.json minimum")
+    need(get("trials")["deepen"]==[400,600] and get("trials")["short"]<400,"trials.json repetitions")
+    twins = get("twins")
+    need(len(twins["pairs"])==10 and all([x["direction"] for x in v["inputs"]]==[-1,1]
+         for v in twins["pairs"].values()),"twins.json direction")
+    keys = sorted(row[0] for row in list(csv.reader(io.StringIO(FILES["formal.csv"].decode())))[1:])
+    def table_keys(name):
+        return {r[0] for r in list(csv.reader(io.StringIO(FILES[name+".csv"].decode())))[1:]}
+    need(all(table_keys(name)==set(keys) for name in ("failed","simulation","units","attrition")) and
+         table_keys("assignment")==table_keys("received"),"units.csv population coverage")
+    need({k.casefold() for k in keys}&{k.casefold() for k in get("pilot")["keys"]}=={"t02-2"},
+         "pilot.json keys overlap")
+    need(get("snapshot")["files"][0]["sha256"]==sha256(FILES["formal.csv"]).hexdigest() and
+         get("snapshot")["files"][0]["size"]==len(FILES["formal.csv"]),"snapshot.json files")
+    need(get("snapshot")["keys_sha256"]==sha256(json.dumps(keys,separators=(",",":")).encode()).hexdigest()
+         and get("source")["items_sha256"]==sha256(FILES["formal.csv"]).hexdigest(),"snapshot.json keys")
 
 
 def main():
@@ -342,10 +522,13 @@ def main():
     for name,digest in SCRIPTS.items():
         if sha256((ROOT/name).read_bytes()).hexdigest()!=digest:
             sys.exit(name+" unreviewed synthetic script")
+    FILES.clear()
+    CATALOG.clear()
     material,d,a,b = design()
     plan,sim = simulations(a)
     answer = dict(synthetic=True,design=design_answer(),power=power(),population=population(material,d,a),
                   simulation=sim,visibility=visibility(),protocol=protocols(a,b,plan,sim))
+    validate_sources()
     for name,raw in FILES.items():
         path = ROOT/name
         if path.exists() and path.read_bytes()!=raw:
@@ -357,4 +540,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (ValueError, KeyError, TypeError, IndexError) as exc:
+        sys.exit("FAIL synthetic sources "+str(exc))

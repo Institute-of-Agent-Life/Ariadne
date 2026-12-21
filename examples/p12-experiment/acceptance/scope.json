@@ -21,6 +21,15 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R11.02 NewBranch",
         "assertion": "保留探索來源並檢出共用樣本"
+      },
+      {
+        "id": "R11.02-fixture-previously_exposed",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_previously_exposed",
+        "assertion": "R11.02 已看過共同結果，驗證資格降為重疊（previously_exposed）"
       }
     ]
   },
@@ -46,6 +55,15 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R11.03 BlindCases",
         "assertion": "雙區並列時盲序不受結果影響"
+      },
+      {
+        "id": "R11.03-fixture-outcome_order",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_outcome_order",
+        "assertion": "R11.03 盲序在成功與失敗時相同（outcome_order）"
       }
     ]
   },
@@ -71,6 +89,24 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R11.04 FrozenProtocol",
         "assertion": "鎖定後改動須另立版本。設定 A 通過而分支用 B、方案覆寫 primary 都拒絕"
+      },
+      {
+        "id": "R11.04-fixture-override",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_override",
+        "assertion": "R11.04 拒絕覆寫主要項或混用分析與模擬（override）"
+      },
+      {
+        "id": "R11.04-fixture-analysis_swap",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_analysis_swap",
+        "assertion": "R11.04 拒絕覆寫主要項或混用分析與模擬（analysis_swap）"
       }
     ]
   },
@@ -96,6 +132,15 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R11.05 Isolation",
         "assertion": "身份與翻譯同源證據不全時顯示未核實"
+      },
+      {
+        "id": "R11.05-fixture-incomplete_log",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_incomplete_log",
+        "assertion": "R11.05 記錄缺段時無法核實資格（incomplete_log）"
       }
     ]
   },
@@ -121,6 +166,42 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R11.06 ExposureIdentity",
         "assertion": "改名換窗口後仍追蹤暴露。已完成才暴露不重跑，確認資格後才能揭曉"
+      },
+      {
+        "id": "R11.06-fixture-rename",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_rename",
+        "assertion": "R11.06 改名、窗口、標籤或完成後才看都保留暴露（rename）"
+      },
+      {
+        "id": "R11.06-fixture-window",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_window",
+        "assertion": "R11.06 改名、窗口、標籤或完成後才看都保留暴露（window）"
+      },
+      {
+        "id": "R11.06-fixture-reset",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_reset",
+        "assertion": "R11.06 改名、窗口、標籤或完成後才看都保留暴露（reset）"
+      },
+      {
+        "id": "R11.06-fixture-after_completed",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_after_completed",
+        "assertion": "R11.06 改名、窗口、標籤或完成後才看都保留暴露（after_completed）"
       }
     ]
   },
@@ -146,6 +227,15 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R11.07 PeekImpact",
         "assertion": "先提示並記錄影響再開放內容。狀態查看先留暴露，未揭曉不准利用重試分辨成敗"
+      },
+      {
+        "id": "R11.07-fixture-no_peek",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_no_peek",
+        "assertion": "R11.07 公布後未確認狀態前不得重派（no_peek）"
       }
     ]
   },
@@ -171,6 +261,15 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R11.08 Readiness",
         "assertion": "準備頁不開啟封存內容。事前代號及公開摘要不受結果影響，同大小替換在複製時拒絕"
+      },
+      {
+        "id": "R11.08-fixture-same_size",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_same_size",
+        "assertion": "R11.08 同大小變更在複製時才檢出（same_size）"
       }
     ]
   },
@@ -196,6 +295,60 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R11.09 Binding",
         "assertion": "派發前差異令原授權失效。單次預留防雙發，驗四個恢復窗口及複製撤回，手寫 confirm 無效"
+      },
+      {
+        "id": "R11.09-fixture-confirm",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_confirm",
+        "assertion": "R11.09 正式綁定、額度與四種中斷各按帳本判定（confirm）"
+      },
+      {
+        "id": "R11.09-fixture-exhausted",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_exhausted",
+        "assertion": "R11.09 正式綁定、額度與四種中斷各按帳本判定（exhausted）"
+      },
+      {
+        "id": "R11.09-fixture-consume",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_consume",
+        "assertion": "R11.09 正式綁定、額度與四種中斷各按帳本判定（consume）"
+      },
+      {
+        "id": "R11.09-fixture-copy",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_copy",
+        "assertion": "R11.09 正式綁定、額度與四種中斷各按帳本判定（copy）"
+      },
+      {
+        "id": "R11.09-fixture-dead",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_dead",
+        "assertion": "R11.09 正式綁定、額度與四種中斷各按帳本判定（dead）"
+      },
+      {
+        "id": "R11.09-fixture-reserve",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_reserve",
+        "assertion": "R11.09 正式綁定、額度與四種中斷各按帳本判定（reserve）"
       }
     ]
   },
@@ -221,6 +374,33 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R11.10 Reveal",
         "assertion": "揭曉雙支偏離但不採納。無關輪次與尚封存集合不解鎖，放棄及重新授權分列"
+      },
+      {
+        "id": "R11.10-fixture-unrelated",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_unrelated",
+        "assertion": "R11.10 所需席位、放棄與無結果結算共同約束揭曉（unrelated）"
+      },
+      {
+        "id": "R11.10-fixture-never_dispatched",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_never_dispatched",
+        "assertion": "R11.10 所需席位、放棄與無結果結算共同約束揭曉（never_dispatched）"
+      },
+      {
+        "id": "R11.10-fixture-no_result",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_no_result",
+        "assertion": "R11.10 所需席位、放棄與無結果結算共同約束揭曉（no_result）"
       }
     ]
   },
@@ -246,6 +426,15 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R11.11 CorrectVersion",
         "assertion": "錯版保留並重算修正資格"
+      },
+      {
+        "id": "R11.11-fixture-wrong_version",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_wrong_version",
+        "assertion": "R11.11 保留錯版並標註共同暴露（wrong_version）"
       }
     ]
   },
@@ -271,6 +460,33 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R11.12 Criterion",
         "assertion": "依條件身份與先後分列三種改判。延遲匯入、時鐘待核、同文換分析及改門檻分別判定"
+      },
+      {
+        "id": "R11.12-fixture-criterion_threshold",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_criterion_threshold",
+        "assertion": "R11.12 門檻、舊新標準並列與延遲匯入分別核時（criterion_threshold）"
+      },
+      {
+        "id": "R11.12-fixture-revision_both",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_revision_both",
+        "assertion": "R11.12 門檻、舊新標準並列與延遲匯入分別核時（revision_both）"
+      },
+      {
+        "id": "R11.12-fixture-delayed_import",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_delayed_import",
+        "assertion": "R11.12 門檻、舊新標準並列與延遲匯入分別核時（delayed_import）"
       }
     ]
   },
@@ -296,6 +512,24 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R11.13 SharedExposure",
         "assertion": "共用快照影響 B 而 C 不變"
+      },
+      {
+        "id": "R11.13-fixture-viewer_only",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_viewer_only",
+        "assertion": "R11.13 只有身份相同不足以判重疊，同人異形鍵可相交（viewer_only）"
+      },
+      {
+        "id": "R11.13-fixture-casefold",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_casefold",
+        "assertion": "R11.13 只有身份相同不足以判重疊，同人異形鍵可相交（casefold）"
       }
     ]
   },
@@ -321,6 +555,15 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R12.01 SourcePath",
         "assertion": "回到原邊並標示缺口"
+      },
+      {
+        "id": "R12.01-fixture-design_term",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_design_term",
+        "assertion": "R12.01 路徑主要對比須與分析項相符（design_term）"
       }
     ]
   },
@@ -346,6 +589,24 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R12.02 Predictions",
         "assertion": "共同與區分預測及相容結果。兩個區分觀測以完整向量計分"
+      },
+      {
+        "id": "R12.02-fixture-shared",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_shared",
+        "assertion": "R12.02 共同預測及缺少區分觀測不得判對（shared）"
+      },
+      {
+        "id": "R12.02-fixture-subset",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_subset",
+        "assertion": "R12.02 共同預測及缺少區分觀測不得判對（subset）"
       }
     ]
   },
@@ -371,6 +632,15 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R12.03 Cells",
         "assertion": "移除一格後重算對照與成本"
+      },
+      {
+        "id": "R12.03-fixture-deleted_cell",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_deleted_cell",
+        "assertion": "R12.03 缺格列出失去的對照與成本（deleted_cell）"
       }
     ]
   },
@@ -396,6 +666,15 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R12.04 Moderator",
         "assertion": "測量改操縱後拆組"
+      },
+      {
+        "id": "R12.04-fixture-swap",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_swap",
+        "assertion": "R12.04 因子次序不改變拆組（swap）"
       }
     ]
   },
@@ -421,6 +700,15 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R12.05 Tone",
         "assertion": "保留原句並定位額外語氣差"
+      },
+      {
+        "id": "R12.05-fixture-tone",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_tone",
+        "assertion": "R12.05 原句語氣變動獨立標示（tone）"
       }
     ]
   },
@@ -446,6 +734,24 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R12.06 Timing",
         "assertion": "列出提示效應與回憶報告"
+      },
+      {
+        "id": "R12.06-fixture-prompt",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_prompt",
+        "assertion": "R12.06 檢查提示效應與刺激後回憶（prompt）"
+      },
+      {
+        "id": "R12.06-fixture-recall",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_recall",
+        "assertion": "R12.06 檢查提示效應與刺激後回憶（recall）"
       }
     ]
   },
@@ -471,6 +777,24 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R12.07 Power",
         "assertion": "團隊設計效應與可行預算互逆。檢查零邊際成本和每組不足十隊"
+      },
+      {
+        "id": "R12.07-fixture-inverse",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_inverse",
+        "assertion": "R12.07 正反查互逆與零邊際成本（inverse）"
+      },
+      {
+        "id": "R12.07-fixture-free",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_free",
+        "assertion": "R12.07 正反查互逆與零邊際成本（free）"
       }
     ]
   },
@@ -496,6 +820,33 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R12.08 Gates",
         "assertion": "核實錯誤分母與同類全過。拒絕全部 fails 和手寫 simulated，等價兩界及真值零各驗一次"
+      },
+      {
+        "id": "R12.08-fixture-mixed",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_mixed",
+        "assertion": "R12.08 同類一敗、全失敗計畫及有限自由度的判定（mixed）"
+      },
+      {
+        "id": "R12.08-fixture-all_fails",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_all_fails",
+        "assertion": "R12.08 同類一敗、全失敗計畫及有限自由度的判定（all_fails）"
+      },
+      {
+        "id": "R12.08-fixture-df",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_df",
+        "assertion": "R12.08 同類一敗、全失敗計畫及有限自由度的判定（df）"
       }
     ]
   },
@@ -521,6 +872,24 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R12.09 Resume",
         "assertion": "續跑不重複計費且達精度停止。400 次全符合加深到 600，零有效到 1000 次停止"
+      },
+      {
+        "id": "R12.09-fixture-interrupted",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_interrupted",
+        "assertion": "R12.09 不足精度與批次上限不能通過（interrupted）"
+      },
+      {
+        "id": "R12.09-fixture-cap",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_cap",
+        "assertion": "R12.09 不足精度與批次上限不能通過（cap）"
       }
     ]
   },
@@ -546,6 +915,33 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R12.10 Pilot",
         "assertion": "預試樣本相交阻止未確認鎖定。兩批同一人、鍵域未知和研究者確認重疊分列"
+      },
+      {
+        "id": "R12.10-fixture-lock",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_lock",
+        "assertion": "R12.10 預試鍵重疊須有決定，鍵域不明則未核實（lock）"
+      },
+      {
+        "id": "R12.10-fixture-unknown_domain_lock",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_unknown_domain_lock",
+        "assertion": "R12.10 預試鍵重疊須有決定，鍵域不明則未核實（unknown_domain_lock）"
+      },
+      {
+        "id": "R12.10-fixture-two_lock_scenarios",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_two_lock_scenarios",
+        "assertion": "R12.10 預試鍵重疊須有決定，鍵域不明則未核實（two_lock_scenarios）"
       }
     ]
   },
@@ -571,6 +967,33 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R12.11/materials RecruitPayIndependent",
         "assertion": "材料、分配、腳本、資料承諾及審查逐項核對。確認設計、清單完整、審查通過皆不自動決定。僅研究者可分別記錄 recruit 與 pay，拒絕助手及互相推定，明示系統不會執行"
+      },
+      {
+        "id": "R12.11/materials-fixture-auto_decision",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_auto_decision",
+        "assertion": "R12.11/materials 兩項決定各自生效，拒絕自動或助手代決（auto_decision）"
+      },
+      {
+        "id": "R12.11/materials-fixture-assistant_decision",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_assistant_decision",
+        "assertion": "R12.11/materials 兩項決定各自生效，拒絕自動或助手代決（assistant_decision）"
+      },
+      {
+        "id": "R12.11/materials-fixture-single_decision",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_single_decision",
+        "assertion": "R12.11/materials 兩項決定各自生效，拒絕自動或助手代決（single_decision）"
       }
     ]
   },
@@ -596,6 +1019,33 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R12.12 Assigned",
         "assertion": "人群逐鍵核對，曝光比較不得冒充原分配。換兩隊、個人失訪及不依從排除逐鍵核對"
+      },
+      {
+        "id": "R12.12-fixture-received_primary",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_received_primary",
+        "assertion": "R12.12 按曝光冒充分配、互換隊伍及缺插補抽次均拒絕（received_primary）"
+      },
+      {
+        "id": "R12.12-fixture-swap_teams",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_swap_teams",
+        "assertion": "R12.12 按曝光冒充分配、互換隊伍及缺插補抽次均拒絕（swap_teams）"
+      },
+      {
+        "id": "R12.12-fixture-imputation_draw",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_imputation_draw",
+        "assertion": "R12.12 按曝光冒充分配、互換隊伍及缺插補抽次均拒絕（imputation_draw）"
       }
     ]
   },
@@ -621,6 +1071,24 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R12.13 Alignment",
         "assertion": "意願與行為分開解讀"
+      },
+      {
+        "id": "R12.13-fixture-intention",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_intention",
+        "assertion": "R12.13 意願資料不推翻行為關聯（intention）"
+      },
+      {
+        "id": "R12.13-fixture-alignment_notice",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_alignment_notice",
+        "assertion": "R12.13 意願資料不推翻行為關聯（alignment_notice）"
       }
     ]
   },
@@ -646,6 +1114,15 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 R12.14 Comprehension",
         "assertion": "理解失敗只重做材料"
+      },
+      {
+        "id": "R12.14-fixture-pilot",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_pilot",
+        "assertion": "R12.14 理解失敗只重做材料（pilot）"
       }
     ]
   },
@@ -671,6 +1148,15 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 T05/speed-urgency-measured Measured",
         "assertion": "測得緊迫性保留兩組"
+      },
+      {
+        "id": "T05/speed-urgency-measured-fixture-measured",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_measured",
+        "assertion": "T05/speed-urgency-measured 測得特徵不增加組別（measured）"
       }
     ]
   },
@@ -696,6 +1182,15 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 T05/urgency-manipulated Crossed",
         "assertion": "操縱緊迫性列出四格"
+      },
+      {
+        "id": "T05/urgency-manipulated-fixture-swap",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_swap",
+        "assertion": "T05/urgency-manipulated 改為操縱後依水平拆為四格（swap）"
       }
     ]
   },
@@ -721,6 +1216,15 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 T05/missing-cell MissingCell",
         "assertion": "缺少一格失去交互"
+      },
+      {
+        "id": "T05/missing-cell-fixture-deleted_cell",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_deleted_cell",
+        "assertion": "T05/missing-cell 移除一格後失去完整對照（deleted_cell）"
       }
     ]
   },
@@ -746,6 +1250,15 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 T05/duplicated-item CopiedItem",
         "assertion": "複製題項無法區分"
+      },
+      {
+        "id": "T05/duplicated-item-fixture-copy_item",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_copy_item",
+        "assertion": "T05/duplicated-item 複製同一題不增加獨立觀測（copy_item）"
       }
     ]
   },
@@ -771,6 +1284,15 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 T05/planned-n-blank BlankN",
         "assertion": "圖中人數不預填"
+      },
+      {
+        "id": "T05/planned-n-blank-fixture-planned",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_planned",
+        "assertion": "T05/planned-n-blank 圖中人數不預填（planned）"
       }
     ]
   },
@@ -796,6 +1318,15 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 V202 TeamCounts",
         "assertion": "隊數與人數分列且保留失敗與未覆蓋"
+      },
+      {
+        "id": "V202-fixture-missing_gate",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_missing_gate",
+        "assertion": "V202 必測種類缺少時無法通過（missing_gate）"
       }
     ]
   },
@@ -821,6 +1352,15 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 V300 HiddenStatus",
         "assertion": "方向、耗時及成敗雙生輸出一致。599 和 601 秒間的普通事件不跳號，揭曉後補發"
+      },
+      {
+        "id": "V300-fixture-public_gap",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_public_gap",
+        "assertion": "V300 公開事件連號（public_gap）"
       }
     ]
   },
@@ -837,6 +1377,15 @@
         "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/design",
         "name": "TestP12_Q342_AssignmentUnit",
         "assertion": "功效以獨立隊數計"
+      },
+      {
+        "id": "Q342-fixture-variance",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_variance",
+        "assertion": "Q342 以隊為分配單位只套用一次設計效應（variance）"
       }
     ]
   },
@@ -853,6 +1402,15 @@
         "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/verify",
         "name": "TestP12_Q1322_NeutralView",
         "assertion": "揭曉前只允許白名單"
+      },
+      {
+        "id": "Q1322-fixture-internal_digest",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_internal_digest",
+        "assertion": "Q1322 中性輸出不帶受保護摘要（internal_digest）"
       }
     ]
   },
@@ -878,6 +1436,24 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 Q9072 Color",
         "assertion": "色標只隨階段改變"
+      },
+      {
+        "id": "Q9072-fixture-outcome_color",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_outcome_color",
+        "assertion": "Q9072 顏色不得隨成敗或耗時改變（outcome_color）"
+      },
+      {
+        "id": "Q9072-fixture-elapsed_color",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_elapsed_color",
+        "assertion": "Q9072 顏色不得隨成敗或耗時改變（elapsed_color）"
       }
     ]
   },
@@ -903,6 +1479,24 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 Q9073 FileSize",
         "assertion": "省略檔案大小"
+      },
+      {
+        "id": "Q9073-fixture-outcome_size",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_outcome_size",
+        "assertion": "Q9073 檔案大小不得隨成敗或耗時改變（outcome_size）"
+      },
+      {
+        "id": "Q9073-fixture-elapsed_size",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_elapsed_size",
+        "assertion": "Q9073 檔案大小不得隨成敗或耗時改變（elapsed_size）"
       }
     ]
   },
@@ -928,6 +1522,24 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 Q9074 Order",
         "assertion": "順序依鎖定次序"
+      },
+      {
+        "id": "Q9074-fixture-outcome_order",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_outcome_order",
+        "assertion": "Q9074 排序不得隨成敗或耗時改變（outcome_order）"
+      },
+      {
+        "id": "Q9074-fixture-elapsed_order",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_elapsed_order",
+        "assertion": "Q9074 排序不得隨成敗或耗時改變（elapsed_order）"
       }
     ]
   },
@@ -953,6 +1565,24 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 Q9075 Notification",
         "assertion": "固定公布時間與通知"
+      },
+      {
+        "id": "Q9075-fixture-outcome_notification",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_outcome_notification",
+        "assertion": "Q9075 通知時機不得隨成敗或耗時改變（outcome_notification）"
+      },
+      {
+        "id": "Q9075-fixture-elapsed_notification",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_elapsed_notification",
+        "assertion": "Q9075 通知時機不得隨成敗或耗時改變（elapsed_notification）"
       }
     ]
   },
@@ -978,6 +1608,24 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 Q9076 SharedNote",
         "assertion": "共享便箋命中後扣留"
+      },
+      {
+        "id": "Q9076-fixture-outcome_note",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_outcome_note",
+        "assertion": "Q9076 共享便箋不得隨成敗或耗時改變（outcome_note）"
+      },
+      {
+        "id": "Q9076-fixture-elapsed_note",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_elapsed_note",
+        "assertion": "Q9076 共享便箋不得隨成敗或耗時改變（elapsed_note）"
       }
     ]
   },
@@ -1003,6 +1651,24 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 Q9077 Arrow",
         "assertion": "箭頭不洩露方向"
+      },
+      {
+        "id": "Q9077-fixture-outcome_arrow",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_outcome_arrow",
+        "assertion": "Q9077 箭頭不得隨成敗或耗時改變（outcome_arrow）"
+      },
+      {
+        "id": "Q9077-fixture-elapsed_arrow",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_elapsed_arrow",
+        "assertion": "Q9077 箭頭不得隨成敗或耗時改變（elapsed_arrow）"
       }
     ]
   },
@@ -1028,6 +1694,24 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 Q9078 Count",
         "assertion": "只顯示事前公布人數"
+      },
+      {
+        "id": "Q9078-fixture-outcome_count",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_outcome_count",
+        "assertion": "Q9078 樣本數不得隨成敗或耗時改變（outcome_count）"
+      },
+      {
+        "id": "Q9078-fixture-elapsed_count",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_elapsed_count",
+        "assertion": "Q9078 樣本數不得隨成敗或耗時改變（elapsed_count）"
       }
     ]
   },
@@ -1053,6 +1737,24 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 Q9079 Judgment",
         "assertion": "他人封存判斷拒絕讀取"
+      },
+      {
+        "id": "Q9079-fixture-outcome_judgment",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_outcome_judgment",
+        "assertion": "Q9079 判斷不得隨成敗或耗時改變（outcome_judgment）"
+      },
+      {
+        "id": "Q9079-fixture-elapsed_judgment",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_elapsed_judgment",
+        "assertion": "Q9079 判斷不得隨成敗或耗時改變（elapsed_judgment）"
       }
     ]
   },
@@ -1078,6 +1780,24 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 Q9080 Role",
         "assertion": "不顯示支持者"
+      },
+      {
+        "id": "Q9080-fixture-outcome_role",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_outcome_role",
+        "assertion": "Q9080 角色不得隨成敗或耗時改變（outcome_role）"
+      },
+      {
+        "id": "Q9080-fixture-elapsed_role",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_elapsed_role",
+        "assertion": "Q9080 角色不得隨成敗或耗時改變（elapsed_role）"
       }
     ]
   },
@@ -1103,6 +1823,24 @@
         "file": "desktop/e2e/p12.spec.ts",
         "name": "P12 Q9081 ErrorLog",
         "assertion": "日誌不顯示統計與耗時"
+      },
+      {
+        "id": "Q9081-fixture-outcome_log",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_outcome_log",
+        "assertion": "Q9081 日誌不得隨成敗或耗時改變（outcome_log）"
+      },
+      {
+        "id": "Q9081-fixture-elapsed_log",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_elapsed_log",
+        "assertion": "Q9081 日誌不得隨成敗或耗時改變（elapsed_log）"
       }
     ]
   },
