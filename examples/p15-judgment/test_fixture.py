@@ -48,6 +48,12 @@ class Fixture(unittest.TestCase):
         shutil.copyfile(ROOT/p.name, p)
         self.invoke()
 
+    def test_generate_identity_table(self):
+        (self.root/"acceptance").mkdir()
+        shutil.copy(ROOT/"acceptance/scope.json",self.root/"acceptance/scope.json")
+        self.invoke(script="generate.py")
+        self.assertEqual((self.root/"identities.tsv").read_bytes(),(ROOT/"identities.tsv").read_bytes())
+
     def test_numeric_examples(self):
         a = self.check.compute(self.root)
         self.assertEqual(a["panel"]["ranking"]["primary"], list("乙甲丙"))
@@ -66,5 +72,4 @@ class Fixture(unittest.TestCase):
 
 
 if __name__=="__main__":
-    import report
-    report.run()
+    unittest.main()

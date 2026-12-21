@@ -108,7 +108,7 @@ FIXED={
                views=["full","summary","none","revoked","error"],counts=[2,3],versions=[["down","down"],["down","none"]],
                conflict=[["甲","乙","up","down"],["甲","甲","up","up"],["甲","甲","up","down"]],
                effective={"old":["甲","乙"],"another":["丙","丁"]},supersedes={"old":["甲"],"another":["丙"]},
-               restore=["restore","leave_empty"],include_new=False,transitions=[["kept","undecided"],["undecided","kept"],["confirmed","kept"]],
+               restore=dict(old="restore",another="leave_empty"),decision_seq=0,include_new=False,transitions=[["kept","undecided"],["undecided","kept"],["confirmed","kept"]],
                rules=[1],cli=["list","correct","attach","decide","export"],signals="response manual settings correction habit share revoke".split(),
                locks=[["revoke","confirm"],["confirm","revoke"],["commit","crash","revoke","recover"]],
                cache=dict(valid_until=at(6),now=list(map(at,[6,4,2,4])),last=at(3),stream=[True,False,True,True],timeout=2)),
@@ -160,7 +160,24 @@ FIXED={
  "daily":{}
 }
 
-ADDITIONAL={"habits":"feedback events reason judgments preview","panel":"series","rounds":"attempts",
+FIXED["cross"].update(bank="log",study="甲",period="研一",sparse=[None,None],early_answer=None)
+FIXED["twin"].update(anchors=["舊判斷","排除"],orphan_event=False,before_start_edit=True)
+FIXED["panel"].update(participating=["我"]+SEATS,exposures=[],filter=dict(seat="agy",version="v1"),
+                      schedule=["稿一","校對"],unknown="新版漏記")
+FIXED["rounds"].update(study="panel",evidence=["診斷","欄義"],issues=["可比性"],history_parts=["證據","理由","結論","討論"],
+    whitelist=FIXED["rounds"]["arms"],discussion_reads=[{"closed":False,"read":False}]*4,
+    log=[dict(seq=i,op=op,actor="system" if op=="seal" else "researcher")
+         for i,op in enumerate(FIXED["rounds"]["transitions"],1)])
+FIXED["action"].update(study="甲",sealed_plan=0,reassess=3)
+FIXED["branches"].update(sources=["欄義","舊例","同期反例","截稿"],horizon=3,starts=[2]*4,step_at=at(2),reads=dict.fromkeys(["copy","search","paragraph","summary"],["欄義"]),
+                         after=[dict(choice=x,state="stopped" if i==2 else "running") for i,x in enumerate("續續停續")])
+FIXED["twin"].update(study="甲",prediction_ids=["預測","另案","無關"],decision_ids=["預測","另案","無關"],
+    participation=[[True,True],[True,False],[True,True],[True,True]],marked=[[],[[1,1]]],
+    sealed_events=[[i,j] for i in range(4) for j in range(2) if (i,j)!=(1,1)])
+FIXED["decisions"]["actors"]=dict.fromkeys(["http","cli","tool","recovery","export"],"simulation")
+
+FIXED["twin"].update(before_routes=["list","notice","branch"],due_routes=["question","notice","preview"])
+ADDITIONAL={"twin":"forecast_log","habits":"feedback events reason judgments preview","panel":"series","rounds":"attempts",
             "branches":"planned","action":"episodes","stop":"series","cross":"cells exceptions","daily":"before after"}
 
 
@@ -170,7 +187,7 @@ def structure(key,d):
     for name,v in d.items():
         typ=type(FIXED[key][name]) if name in FIXED[key] else (
             bool if name=="synthetic" else dict if name in ("preview","before","after") else list)
-        need(type(v) is typ and (typ not in (list,dict) or v),key+".json "+name,"type/empty")
+        need(type(v) is typ and (typ not in (list,dict) or v or name=="exposures"),key+".json "+name,"type/empty")
 
 
 def condition(key,d):
@@ -183,7 +200,7 @@ def condition(key,d):
         fixed("series",len(d["series"]),4)
         for i,r in enumerate(d["series"]):
             fixed("series."+str(i),{k:t for k,t in r.items() if k!="answers"},
-                  dict(version="v1" if i<2 else None,question="核查",material="欄義",seat="agy",prior=i%2==0))
+                  dict(task="測量",version="v1" if i<2 else None,question="核查",material="欄義",seat="agy",prior=i%2==0))
             need(type(r.get("answers")) is list and len(r["answers"])==(10 if i<2 else 1) and
                  all(type(a) is int and a in (0,1) for a in r["answers"]),"panel.json series.answers","binary repeats")
             if i>=2:
@@ -206,7 +223,8 @@ def condition(key,d):
         fixed("judgments",d["judgments"],[dict(id=f"h{i+1}",about="timing" if i==1 else "layout",
               confirmed=i!=1,source="helper",effect="suppress" if i==1 else "down",
               cites=["s2" if i==2 else "s0"],statement=t) for i,t in enumerate(["我不喜欢并排布局","勿擾","缺列"])])
-        fixed("preview",d["preview"],dict(feedback=len(d["feedback"]),events=len(d["events"]),candidates=d["layouts"],
+        fixed("preview",d["preview"],dict(version=1,researcher_setting=1,output_before=d["layouts"],
+              output_after=["side","inline","bottom"],candidates=[dict(id=k,version=1) for k in d["layouts"]],
               rule_version=d["rules"][0],settings=[1,2],corrections=[1],habits=[1]*3,contexts=["比較"],items=["h1"]))
     if key=="rounds":
         fixed("attempts",len(d["attempts"]),12)
@@ -215,7 +233,7 @@ def condition(key,d):
             fixed("attempts."+str(i),[r.get(k) for k in ("seat","round","initial","basis","revised")],
                   [SEATS[s],STAGES[j],[["可識別","限新","限新","限新"],["漏記","暫緩","暫緩","解除"],
                   ["須可比","限新","限新","推廣"]][s][j],"診斷" if i==7 else "欄義","限新" if i==11 else r["initial"]])
-            need(set(r)==set("seat round initial basis revised session received revisit".split()) and
+            need(set(r)==set("seat round initial basis revised session received revisit identity".split()) and
                  r["session"]==f"S{s}{j}","rounds.json attempts.session","execution identity")
     if key=="stop":
         need(len(d["series"])==5 and all(isinstance(s,str) and s and set(s)<=set("01-") for s in d["series"]),
@@ -237,8 +255,9 @@ def condition(key,d):
         for phase in ("before","after"):
             w=d[phase]
             fixed(phase+".fields",sorted(w),["extra","files","responses"])
-            fixed(phase+".extra",w["extra"],{"longterm/settings":phase=="before"})
-            fixed(phase+".files",sorted(w["files"]),sorted("daily/"+r+".json" for r in ROUTES))
+            fixed(phase+".extra",w["extra"],{"longterm/settings":phase=="before",
+                  "longterm/ledger":[dict(owner="longterm",job="長期",charges=[7],events=["內部"],seat="agy")]})
+            fixed(phase+".files",sorted(w["files"]),sorted("daily/"+r+".json" for r in ROUTES|{"ledger"}))
             fixed(phase+".responses",sorted(r["route"] for r in w["responses"]),sorted("GET /v1/"+r for r in ROUTES))
             for r in w["responses"]:
                 fixed(r["route"],sorted(r),["body","reads","route"])

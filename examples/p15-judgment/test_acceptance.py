@@ -28,7 +28,10 @@ class Ledger(unittest.TestCase):
         self.results.mkdir()
         self.check=runpy.run_path(str(self.acc/"check.py"))
         self.scope=json.loads((self.acc/"scope.json").read_bytes())
-        self.doc=json.loads((self.acc/"p15.json").read_bytes())
+        self.doc=dict(final=False,items={
+            k:dict(scope=p["scope"],synthetic="pending",evidence=[],
+                   **({"reason":p["reason"]} if p["scope"]=="deferred" else {}))
+            for k,p in self.scope.items()})
         self.key="V159/01"
         self.detail=self.key+"#2"
         self.tests=self.scope[self.key]["tests"]
@@ -37,6 +40,11 @@ class Ledger(unittest.TestCase):
         self.go=[self.probes["go"]]+[t for t in self.tests if t["type"]=="core"]
         self.annotations=[dict(type="case",description=t["annotation"]) for t in self.tests if t["type"]=="e2e"]
         self.doc["items"][self.key].update(synthetic="pass",evidence=[t["id"] for t in self.tests])
+
+    @staticmethod
+    def stats(specs):
+        return dict(unexpected=sum(r["status"]!=test["expectedStatus"] for spec in specs
+                    for test in spec["tests"] for r in test["results"]))
 
     def streams(self):
         go=[]
@@ -55,7 +63,7 @@ class Ledger(unittest.TestCase):
             specs.append(dict(file=t["file"][len("desktop/e2e/"):],title=t["name"],
                          tests=[dict(expectedStatus="passed",results=[dict(status="passed",
                          annotations=self.annotations if t==self.tests[2] else [])])]))
-        save(self.results/"playwright.json",dict(suites=[dict(specs=specs)]))
+        save(self.results/"playwright.json",dict(suites=[dict(specs=specs)],stats=self.stats(specs)))
         save(self.results/"python.json",self.rows+[dict(self.probes["python"],status="passed")])
 
     def run_gate(self,*errors,results=True):
@@ -70,6 +78,34 @@ class Ledger(unittest.TestCase):
             self.assertIn(e,p.stderr)
         if not errors and not results:
             self.assertIn("未驗證執行結果",p.stdout)
+
+    def phase(self,passed,final=False):
+        self.doc["final"]=final
+        for key,row in self.doc["items"].items():
+            if row["scope"]=="in_round":
+                tests=self.scope[key]["tests"]
+                row.update(synthetic="pass" if passed else "pending",
+                           evidence=[t["id"] for t in tests] if passed else [])
+                if final:
+                    for test in tests:
+                        file=(self.home/test["package"][len(self.check["MODULE"]):]/"local_test.go"
+                              if test["kind"]=="go" else self.home/test["file"])
+                        file.parent.mkdir(parents=True,exist_ok=True)
+                        file.touch()
+        save(self.acc/"p15.json",self.doc)
+        import argparse
+        run=self.check["check"]
+        run.__globals__["REPO"]=self.home
+        run(argparse.Namespace(final=final,phase=self.check["PRIOR"],results=None,python=None))
+
+    def test_all_pending(self):
+        self.phase(False)
+
+    def test_all_pass(self):
+        self.phase(True)
+
+    def test_final(self):
+        self.phase(True,True)
 
     def test_valid_streams(self):
         self.run_gate(results=False)
@@ -103,6 +139,48 @@ class Ledger(unittest.TestCase):
         self.annotations.append(self.annotations[1])
         self.run_gate(self.detail,"annotation")
 
+    def test_evidence_object(self):
+        row=self.doc["items"][self.key]
+        row["evidence"]=dict.fromkeys(row["evidence"],False)
+        self.run_gate(self.key,"evidence")
+
+    def test_evidence_non_string(self):
+        self.doc["items"][self.key]["evidence"][0]=False
+        self.run_gate(self.key,"evidence")
+
+    def bad_go(self,edit,why):
+        self.streams()
+        path=self.results/"go.json"
+        rows=list(map(json.loads,path.read_text().splitlines()))
+        edit(rows)
+        path.write_text("".join(json.dumps(e)+"\n" for e in rows))
+        with self.assertRaisesRegex(ValueError,why):
+            self.check["verify"](self.results,list(self.probes.values())+self.tests)
+
+    def test_package_skip(self):
+        self.bad_go(lambda rows:rows[-1].update(Action="skip"),"package")
+
+    def test_missing_run(self):
+        self.bad_go(lambda rows:rows.pop(0),"missing run")
+
+    def test_extra_terminal(self):
+        self.bad_go(lambda rows:rows.insert(2,rows[1]),"duplicate")
+
+    def test_unfinished(self):
+        self.bad_go(lambda rows:rows.pop(1),"unfinished")
+
+    def test_playwright_failed_identity(self):
+        self.streams()
+        path=self.results/"playwright.json"
+        data=json.loads(path.read_bytes())
+        data["suites"][0]["specs"][1]["tests"][0]["results"][0]["status"]="failed"
+        data["stats"]=self.stats(data["suites"][0]["specs"])
+        save(path,data)
+        with self.assertRaises(ValueError) as caught:
+            self.check["verify"](self.results,list(self.probes.values())+self.tests)
+        for word in (self.tests[2]["file"],self.tests[2]["name"],self.key,"stats.unexpected"):
+            self.assertIn(word,str(caught.exception))
+
     def test_deferred(self):
         for key,item in self.doc["items"].items():
             if item["scope"]=="deferred":
@@ -134,7 +212,7 @@ class Ledger(unittest.TestCase):
     def test_mandatory(self):
         verify=self.check["mandatory"]
         for rows in ([],self.rows[1:],self.rows+[self.rows[0]],[dict(self.rows[0],status="skipped")]+self.rows[1:]):
-            with self.assertRaisesRegex(ValueError,self.rows[0]["name"] if rows else "Check action missing"):
+            with self.assertRaisesRegex(ValueError,self.rows[0]["name"] if rows else "missing"):
                 verify(rows)
 
     def collector(self,mode):
@@ -149,6 +227,10 @@ class Ledger(unittest.TestCase):
             subprocess.run([sys.executable,"-I","-B",path],check=True,capture_output=True)
         elif mode=="rename":
             path.write_text(code.replace("def test_","def hidden_"))
+        elif mode=="delete":
+            path.write_text(code.split("    def ")[0]+"    pass\n")
+        elif mode=="skip":
+            path.write_text(code.replace("    def ","    @unittest.skip('fault')\n    def "))
         output=self.results/"python.json"
         save(output,[r for r in self.rows if r!=first])
         for f in path.parent.glob("test_*.py"):
@@ -156,6 +238,42 @@ class Ledger(unittest.TestCase):
                            cwd=self.home,check=True,capture_output=True)
         with self.assertRaisesRegex(ValueError,first["name"]):
             self.check["mandatory"](json.loads(output.read_bytes()))
+
+    def test_identity_table(self):
+        from records import identities
+        self.assertEqual((ROOT/"identities.tsv").read_text(),identities(self.scope))
+
+    def test_deleted_method(self):
+        self.collector("delete")
+
+    def test_skipped_method(self):
+        self.collector("skip")
+
+    def test_evidence_duplicate(self):
+        self.doc["items"][self.key]["evidence"].append(self.tests[1]["id"])
+        self.run_gate(self.key,"evidence")
+
+    def test_missing_fixture(self):
+        row=self.scope["R01.81"]
+        row["tests"]=row["tests"][1:]
+        with self.assertRaisesRegex(ValueError,"R01.81.*fixture"):
+            self.check["validate_scope"](self.scope)
+
+    def test_fixture_not_in_table(self):
+        t=self.scope["R01.81"]["tests"][0]
+        t["name"]="test_unregistered"
+        with self.assertRaisesRegex(ValueError,"R01.81.*test_unregistered"):
+            self.check["validate_scope"](self.scope)
+
+    def test_fixture_twice(self):
+        name=self.scope["R01.81"]["tests"][0]["name"]
+        extra=next(r for r in self.rows if r["name"]==name)
+        with self.assertRaisesRegex(ValueError,"R01.81.*"+name):
+            self.check["mandatory"](self.rows+[extra])
+
+    def test_empty_results(self):
+        with self.assertRaisesRegex(ValueError,"R01.81.*missing"):
+            self.check["mandatory"]([])
 
     def test_removed_file(self):
         self.collector("remove")
@@ -168,5 +286,4 @@ class Ledger(unittest.TestCase):
 
 
 if __name__=="__main__":
-    import report
-    report.run()
+    unittest.main()

@@ -1,21 +1,32 @@
 """Synthetic stimuli drive these pure reducers. No case IDs or fixture constants."""
+from records import bind_design, read_answer, Versions, decide, events, execution, fold_questions, aligned, unique
 from common import need, digest, encode, utc
 
 
 def remind(context,settings,history,closed):
-    if settings.get("dnd") or closed:
+    local=settings.get("study",{})
+    person=settings.get("researcher",settings)
+    quiet=local.get("dnd",person.get("dnd",False))
+    if closed or quiet is True or (isinstance(quiet,list) and any(
+            all(context.get(k)==v for k,v in rule.items()) for rule in quiet)):
         return False
     trigger=context["trigger"]
+    if trigger not in ("difficulty","after_decision","after_end_discussion","after_close_editor","after_node_switch"):
+        return False
     scenario=context["task"]+"/"+trigger
+    allow=local.get("allow",person.get("allow",{}))
+    mode=allow.get("mode","default")
+    need(mode in ("default","only"),"settings.allow.mode","enum")
+    if trigger not in allow.get("when",settings.get("when",[])) and (
+            mode=="only" or trigger not in ("difficulty","after_decision")):
+        return False
     if trigger=="difficulty":
         if context["visible"] or context["failures"]<2 or not context["preview"]:
             return False
     elif trigger=="after_decision":
-        if not context["committed"]:
+        if not context.get("committed"):
             return False
-    elif trigger not in settings.get("when",[]):
-        return False
-    override=settings.get("scenarios",{}).get(scenario)
+    override=local.get("scenarios",{}).get(scenario,person.get("scenarios",{}).get(scenario))
     if override is not None:
         return override=="allow"
     count=0
@@ -45,27 +56,44 @@ def resolve(status,guaranteed):
 
 
 def amend(d):
+    aligned(d,"subjects","events","prediction_ids","decision_ids","choices")
+    need(set(d["decision_ids"])==set(d["prediction_ids"]),"decision_ids","one per prediction")
     note=d["note"]
-    eligible=utc(note["formed_at"])<=utc(d["cutoffs"][0])
+    eligible=note["formed_at"] is not None and utc(note["formed_at"])<=utc(d["cutoffs"][0])
+    graph=d["graph"]
+    need(all(set(v)<=set(graph)|set(d["anchors"]) for v in graph.values()),"graph","missing source")
+    need(d["base"] in d["anchors"],"base","unknown original judgment")
+    registry=Versions()
+    bindings={}
+    for i,name in enumerate(d["prediction_ids"]):
+        need(name in graph,"prediction_ids","missing prediction")
+        bindings[name]=registry.put(d["study"],"prediction",name,1,
+            dict(anchor=d["subjects"][i],event_at=d["events"][i],sources=graph[name]))
     selected=[i for i,k in enumerate(d["subjects"]) if k==note["anchor"] and
               eligible and utc(d["events"][i])>utc(note["formed_at"])]
-    decisions=[d["choices"][i] for i in selected]
-    graph=d["graph"]
-    roots=[k for k,v in graph.items() if d["base"] in v]
-    alternatives=[k for k,v in graph.items() if "排除" in v]
-    candidates=roots+alternatives
-    need(len(candidates)==len(selected),"graph","one reason per candidate")
+    candidates=[d["prediction_ids"][i] for i in selected]
+    log=[dict(seq=i,actor="researcher",op="decide",prediction=bindings[name],decision=value)
+         for i,(name,value) in enumerate(zip(d["decision_ids"],d["choices"]),1)]
+    by_ref={}
+    for event in events(d.get("amend_log",log),{"decide":["researcher"]},"amend_log"):
+        registry.get(event["prediction"],"prediction")
+        need(event["decision"] in (None,"include","exclude"),"choices","enum")
+        by_ref[event["prediction"]["id"]]=event["decision"]
+    decisions=[by_ref.get(k) for k in candidates]
     pending=any(x is None for x in decisions)
     direct=[k for k,choice in zip(candidates,decisions) if choice=="include"] if not pending else []
     affected=direct.copy()
     for source in affected:
         for k,v in graph.items():
-            if k not in affected and source in v:
+            if k not in candidates and k not in affected and source in v:
                 affected.append(k)
     counts=[]
     attempts={}
     for budget in d["budgets"]:
-        for k,cost in zip(affected,d["costs"]):
+        for i,k in enumerate(affected):
+            cost=d["costs"][min(i,len(d["costs"])-1)]
+            if k in attempts:
+                continue
             if budget<cost:
                 break
             budget-=cost
@@ -115,6 +143,7 @@ def sample_plans(models,sources,bank,budgets,importance,cost):
 def cross_cell(model,actual,question,reference,materials,output,executed=True,leaked=False,graded=True):
     if not executed or actual!=model:
         return dict(state="not_run",run=None,output=None,score=None,reason="model_unavailable" if actual!=model else "budget")
+    need(type(output) is int and output in (0,1),"output","done needs binary output")
     required,seen=materials
     if digest([question,required])!=digest([question,seen]):
         validity="invalid_inputs"
@@ -129,22 +158,47 @@ def cross_cell(model,actual,question,reference,materials,output,executed=True,le
     return dict(state="done",validity=validity,output=output,score=int(output==reference) if validity=="valid" else None)
 
 
-def score_cells(d):
+def score_cells(d,store,design_ref,materials):
+    design=store.get(design_ref,"cross_design")
     cells=[]
+    statuses=[]
     bank=d["questions"]
-    actual=d["models"]
+    need(bank and len(set(bank))==len(bank)==len(d["references"]),"questions","coverage")
+    need(len(d["cells"])==len(d["models"])*len(d["sources"]),"cells","design coverage")
     for n,record in enumerate(d["cells"]):
         col={}
-        visible=d["sources"][n%len(d["sources"])]
+        status={}
+        requirement=design["cells"][n]
+        model=d["models"][n//len(d["sources"])]
+        need(record["model"]==model,"cells.model","different probed version")
+        need(len(record["output"])==len(bank),"cells.output","question coverage")
         for i,q in enumerate(bank):
-            ref=d["references"][i][d["selected"]]
-            context=[d["common"],[visible]]
-            output=cross_cell(actual[n//len(d["sources"])],record["model"],q,ref,
-                              (context,[d["common"],record["visible"]]),record["output"][i])
-            need(output.get("validity")=="valid","cells."+q,"model or material mismatch")
-            col[q]=output["score"]
+            item_def=design["items"][i]
+            ref=read_answer(store,item_def)
+            question=item_def["question"]
+            expected=requirement["expected"][q]["inputs_sha256"]
+            value=record["output"][i]
+            item=value if type(value) is dict else {"state":"done","output":value}
+            state=item["state"]
+            need(state in ("done","failed","not_run"),"cells.state","enum")
+            if state!="done":
+                need(item.get("reason") and all(item.get(k) is None for k in ("score","output","validity"))
+                     and (state!="not_run" or item.get("run") is None),"cells."+q,"inactive fields")
+                status[q]=state
+                continue
+            actual_visible=item.get("visible",record["visible"])
+            common=store.get(question,"question")["materials"]
+            actual=digest([question,common,[materials.get(k) for k in actual_visible]])
+            if item.get("inputs_sha256",actual)!=actual:
+                actual=None
+            output=cross_cell(model,record["model"],question,ref,(expected,actual),item.get("output"),
+                              leaked=item.get("leaked",False),graded=item.get("graded",True))
+            status[q]=output["validity"]
+            if status[q]=="valid":
+                col[q]=output["score"]
         cells.append(col)
-    return cells
+        statuses.append(status)
+    return cells,statuses
 
 
 def correction_versions(edits,decisions,modes,selected):
@@ -163,15 +217,10 @@ def correction_versions(edits,decisions,modes,selected):
 
 def permission(actor,role,via,token_valid,request_by=None,prior=None):
     # Body by and a prior receipt deliberately cannot establish principal.
-    if actor is None:
-        return "actor_missing"
     if via=="cli" and not token_valid:
         return "unknown"
-    if role=="twin" or actor=="simulation":
-        return "simulation_cannot_decide"
-    if actor!="researcher":
-        return "researcher_required"
-    return prior or "ok"
+    code=decide("simulation" if role=="twin" and actor is not None else actor,via)
+    return prior if code=="ok" and prior else code
 
 
 def visibility(stage,round_index,seat,documents,submitted,expected):
@@ -206,7 +255,7 @@ def experiments(d):
         sessions[mode]=[]
         for step in ("question","revise","recommend"):
             for seat in order:
-                identity=(mode,step,seat)
+                identity=execution(d["study"],step,"discussion",1,seat,discussion=mode)
                 request=digest(identity)
                 need(request not in done,"modes","unique execution")
                 done[request]=(roles[seat],step)
@@ -262,16 +311,65 @@ def run_batch(costs,registered,waiting):
     return [count,0],len(receipts)==count
 
 
-def question_set(participation,marked,states,cut,versions):
+def question_set(participation,marked,states,cut,versions,*,detail=False):
     need(participation and all(len(r)==len(versions) for r in participation),"participation","versions")
-    missing={(i,j) for i,row in enumerate(participation) for j,flag in enumerate(row) if not flag}
+    need(len(states)==len(cut)==len(participation) and marked,"states","one cut per question")
+    registry=Versions()
+    questions=[registry.put("set","question",str(i),1,dict(index=i)) for i in range(len(states))]
+    twins=[registry.put("set","twin_version",str(v),v,dict(version=v)) for v in versions]
+    log=[]
+    def append(op,actor="researcher",**data):
+        log.append(dict(seq=len(log)+1,op=op,actor=actor,**data))
+    missing=set()
+    for i,row in enumerate(participation):
+        for j,present in enumerate(row):
+            if present:
+                ref=registry.put("set","prediction",f"{i}-{j}",1,dict(question=questions[i],twin_version=twins[j]))
+                append("seal","system",prediction=ref)
+            else:
+                missing.add((i,j))
     ready=[]
-    for research_mark in marked:
-        covered=missing if research_mark else set()
-        ready.append(len(missing-covered)==0)
-    actions=[x[:n] for x,n in zip(states,cut)]
-    published=[i for i,x in enumerate(actions) if x and x[-1] in ("answer","retake")]
-    return ready,published
+    prefix=len(log)
+    for mark in marked:
+        del log[prefix:]
+        need(type(mark) in (list,bool),"marked","missing decisions")
+        if type(mark) is list:
+            need(all(type(x) is list and len(x)==2 and all(type(n) is int for n in x)
+                     for x in mark),"marked","version/question pair")
+            need(len(set(map(tuple,mark)))==len(mark),"marked","duplicate decision")
+        covered=missing if mark is True else set() if mark is False else {tuple(x) for x in mark}
+        need(covered<=missing,"marked","missing requires unsealed pair")
+        for i,j in sorted(covered):
+            append("missing",question=questions[i],twin_version=twins[j])
+        ready.append(fold_questions(log,registry,questions,twins)["ready"])
+    if not ready[-1]:
+        return (ready,[],[]) if detail else (ready,[])
+    append("start")
+    pending=False
+    from twin import fold
+    for i,(actions,n) in enumerate(zip(states,cut)):
+        need(type(n) is int and 0<=n<=len(actions),"action_at_reveal","action range")
+        for action in actions[:n]:
+            append(action,question=questions[i])
+        pending |= fold(actions[:n])=="pending"
+    if not pending:
+        append("submit")
+        append("reveal")
+    result=fold_questions(log,registry,questions,twins)
+    published=[i for i,q in enumerate(questions) if encode(q) in result["opened"]]
+    if not detail:
+        return ready,published
+    resumed=[]
+    if result["submitted"]:
+        for i,(actions,n) in enumerate(zip(states,cut)):
+            for op in actions[n:]:
+                append(op,question=questions[i])
+                if op=="answer":
+                    append("submit")
+                    append("reveal")
+        final=fold_questions(log,registry,questions,twins)
+        resumed=[i for i,q in enumerate(questions) if encode(q) in final["after"]]
+    return ready,published,resumed
 
 
 def amend_binding(names,materials,base,candidates,graph):
@@ -293,34 +391,14 @@ def close_sequence(events):
     return conclusion
 
 
-class Versions:
-    """Content-address the in-memory versions before following a Ref."""
-    def __init__(self):
-        self.objects={}
-
-    def put(self,study,kind,ident,version,value):
-        import json
-        key=(study,kind,ident,version)
-        need(type(version) is int and version>=0 and key not in self.objects,ident,"duplicate version")
-        self.objects[key]=json.loads(encode(value))
-        return dict(study=study,kind=kind,id=ident,version=version,sha256=digest(value))
-
-    def get(self,ref):
-        key=tuple(ref[x] for x in ("study","kind","id","version"))
-        need(key in self.objects,str(key),"missing version")
-        value=self.objects[key]
-        need(digest(value)==ref["sha256"],str(key),"sha256 mismatch")
-        return value
-
-
-def correction_log(scopes,layouts,target,decision):
+def correction_log(scopes,layouts,target,decision,node=None):
     need(scopes and layouts and target in layouts,"edits","nonempty correction")
     versions=Versions()
     saved=[]
     old=set()
     for i,scope in enumerate(scopes,1):
         active=scope if decision=="confirmed" else []
-        moves=[target]+[x for x in layouts if x!=target] if active else layouts
+        moves=[target]+[x for x in layouts if x!=target] if active and (node is None or node in active) else layouts
         row=dict(active=active,removed=sorted(old-set(active)),output=moves,
                  parent=saved[-1] if saved else None)
         saved.append(versions.put("_person","correction","layout",i,row))
@@ -367,20 +445,11 @@ def fork(changes,outcomes,stop,evidence,week):
                 real=sum(not x.get("simulated",False) for x in [real]+branches))
 
 
-def binding_trace(d):
-    # Only synthetic, unimplemented question and answer objects are registered.
-    registry=Versions()
-    items=[]
-    for q,answers in zip(d["questions"],d["references"]):
-        question=registry.put("甲","question",q,d["versions"][0],dict(prompt=q,visible=d["common"]))
-        refs=[registry.put("甲","answer",f"{q}-{i}",0,dict(question=question,choice=choice))
-              for i,choice in enumerate(answers)]
-        items.append((question,refs[d["selected"]]))
-    answers=[registry.get(answer)["choice"] for question,answer in items]
-    hashes=[]
-    for cell in d["cells"]:
-        hashes.append([digest([question,d["common"],cell["visible"]]) for question,answer in items])
-    missing=dict(items[0][0],version=max(d["versions"])+1)
+def binding_trace(d,registry,design_ref):
+    design=registry.get(design_ref,"cross_design")
+    answers=[read_answer(registry,item) for item in design["items"]]
+    hashes=[[v["inputs_sha256"] for v in row["expected"].values()] for row in design["cells"]]
+    missing=dict(design["items"][0]["question"],version=max(d["versions"])+1)
     from common import Invalid
     try:
         registry.get(missing)
@@ -389,3 +458,18 @@ def binding_trace(d):
     else:
         failed=False
     return answers,hashes,failed
+
+
+def confirm(binding,current):
+    code=check_bound(binding,current)
+    return code,"preview_changed" if code==409 else "ok"
+
+
+def active_units(groups):
+    """Each key denotes a seat and comparison set, not a single arm."""
+    active=set()
+    for key,states in groups.items():
+        need(states,"active","empty condition set")
+        if "continue" in states and not any(s.startswith("paused_") or s=="unstable" for s in states):
+            active.add(key)
+    return active

@@ -31,6 +31,10 @@ def panel():
                          (None,True,"1"),(None,False,"0")]],
                 texts=["僅限新版","只限新版","新版"], labels=[None,"Claude Code","Codex"],
                 factors=[["署名"],["署名","證據"]], paper=["稿一","校對"], control="pause")
+    data.update(participating=people,exposures=[],filter=dict(seat="agy",version="v1"),
+                schedule=["稿一","校對"],unknown="新版漏記")
+    for row in data["series"]:
+        row["task"]="測量"
     def oracle(change=None,missing=False):
         metrics = {}
         for n,values in enumerate(scores):
@@ -54,7 +58,12 @@ def panel():
                   blind=dict(invited=4,absent=1,invalid=0,cannot_judge=1,known_result=1,valid=1),
                   self_count=3, hidden=[True]*4, rubric_groups=2, original=True,
                   memory=dict(cases=1,valid=20,pp=(8-5)*10,by_condition=[[8,10],[5,10]],
-                              unknown=2,filtered=20,groups=1),
+                              unknown=2,filtered=20,groups=1,n_paired=10,rates=["4/5","1/2"],
+                              warning="不能直接相減",gap=None,origins=["核查"]),
+                  track_back=True,follow_checks=[False,True,False,False],agreement_count=2,
+                  denominator=dict(invited=12,absent=0,invalid=0,cannot_judge=0,known_result=0,valid=12),
+                  details={name:dict(agreement=i!=2,initial="顯著" if i==1 else "混記",reviewed=i!=1,
+                           dispute=i==2,unknown=True) for i,name in enumerate(people[1:])},
                   paused_paper=True, from_review=True, agreement=["甲","乙"], supported=["甲","丙"],
                   unsupported=["乙"], unknown_reason=["新版漏記"], follow=["缺口","混記","推演"],
                   verifiable=[True,False], follow_origin="丙", mainline=True,
@@ -89,7 +98,15 @@ def rounds():
                 roles=["支持","反對","審稿"], preference=["乙","甲","丙"], author="Codex",
                 order=seats, paused="limited", requested=None,
                 transitions="rounds submit absent seal lookback question revise materials discussions recommend open".split())
-    answer=dict(clean=12,receipts=[2,3,4,5]*3,extra_invalid=[True]*4,exposed=True,other_rounds=2,
+    data.update(study="panel",evidence=["診斷","欄義"],issues=["可比性"],history_parts=["證據","理由","結論","討論"],
+                whitelist={k:list(v) for k,v in data["arms"].items()},
+                discussion_reads=[dict(closed=False,read=False) for _ in data["modes"]],
+                log=[dict(seq=i,op=x,actor="system" if x=="seal" else "researcher")
+                     for i,x in enumerate(data["transitions"],1)])
+    for r in attempts:
+        r["identity"]=dict(panel_study="panel",round=r["round"],condition="independent",
+                           rep=1,seat=r["seat"],attempt=1,discussion=None)
+    answer=dict(clean=12,contamination=[],leak_valid=False,discussion_hidden=True,disagreement=2,valid_arms=3,receipts=[2,3,4,5]*3,extra_invalid=[True]*4,exposed=True,other_rounds=2,
                 unchanged=True,diagnosis=["Codex"],gap=["agy"],dialogue=True,
                 revisions=1,isolated=True,own_only=9,no_history=3,reconsider=["限新","推廣","限新"],
                 supplemental=True,formal=False,parallel=[True,True,False],matched=True,
@@ -108,7 +125,7 @@ def stop():
                 series=["01"*8,"0"*8+"1"*16,"01"*2+"1"*16,"0-----","0101"],
                 budgets=[2,4], modes=["fixed","auto"], pair=[[1,0,None],[1,None,0]],
                 paused=[False,True], progress=[4,16])
-    return data,dict(alternate=["stable_share",16,True],volatile=["unstable",24,False],
+    return data,dict(counts=[[16,0],[24,0],[17,0],[1,5],[4,0]],alternate=["stable_share",16,True],volatile=["unstable",24,False],
                      converged=["stable_share",17,False],failures=["paused_failures",6],
                      continuing="continue",resumed=16,budget=["paused_budget","continue"],
                      pairs=[1,0],unpaired=None,active=[True,False],paused_both=True,
@@ -145,16 +162,18 @@ def habits():
                 versions=[["down","down"],["down","none"]], conflict=[["甲","乙","up","down"],
                          ["甲","甲","up","up"],["甲","甲","up","down"]],
                 effective={"old":["甲","乙"],"another":["丙","丁"]},
-                supersedes={"old":["甲"],"another":["丙"]},restore=["restore","leave_empty"],
+                supersedes={"old":["甲"],"another":["丙"]},restore=dict(old="restore",another="leave_empty"),decision_seq=0,
                 include_new=False,transitions=[["kept","undecided"],["undecided","kept"],["confirmed","kept"]],
-                preview=dict(feedback=6,events=2,candidates=["inline","side","bottom"],rule_version=1,
+                preview=dict(version=1,researcher_setting=1,output_before=["inline","side","bottom"],
+                             output_after=["side","inline","bottom"],
+                             candidates=[dict(id=x,version=1) for x in ("inline","side","bottom")],rule_version=1,
                              settings=[1,2],corrections=[1],habits=[1,1,1],contexts=["比較"],items=["h1"]),
                 rules=[1],cli=["list","correct","attach","decide","export"],
                 cache=dict(valid_until=at(6),now=[at(6),at(4),at(2),at(4)],last=at(3),
                            stream=[True,False,True,True],timeout=2),
                 signals="response manual settings correction habit share revoke".split(),
                 locks=[["revoke","confirm"],["confirm","revoke"],["commit","crash","revoke","recover"]])
-    answer=dict(single=0,reminders=[False]*3,rejected=0,manual=True,followed=2,said=["当时我在写理论解释"],
+    answer=dict(layout_scenarios=1,full_text=True,cross_node=2,same_node=2,potential=["h3"],single=0,reminders=[False]*3,rejected=0,manual=True,followed=2,said=["当时我在写理论解释"],
                 inferred_separate=True,no_reason=True,no_dnd=True,questioned=["h1"],direct=["h1","h2"],
                 similar_here=["s1"],similar_elsewhere=["s2"],difference=["節點","屏幕","後續"],
                 before=["inline","side","bottom"],after=["side","inline","bottom"],
@@ -166,7 +185,9 @@ def habits():
                 missing="缺原始提醒",old_suppression=True,old_node=None,study_visible=["甲"],summary=False,
                 admin_error="未能查",revoked="已撤權",restricted=["h3"],summary_effect=True,
                 remaining=[False,True],admin_only=True,confirmed_disabled=True,
-                preview=[409]*9,conflicts=["ok","ok","correction_conflict"],updates=["active","needs_review"],
+                preview={k:409 for k in (*data["preview"],"feedback","events","input")},
+                single_down=False,timing=False,active_round=True,
+                snapshots=[["side","inline","bottom"]]*2+[["inline","side","bottom"]],conflicts=["ok","ok","correction_conflict"],updates=["active","needs_review"],
                 stored=True,recompute=["相同","不同","僅快照"],partial=[["乙"],["丁"]],
                 revoke=[["乙","甲"],["丁"]],auto_restore=False,new_study=False,base_only=[True,True,False],
                 lock=["restricted","published","published"],recovered_restricted=True,
@@ -194,10 +215,12 @@ def branches():
               failure=at(5),opposite=at(3),reason="能區分兩種機制",months=3,
               changes=[[1,0,0],[0,1,0],[0,0,1],[1,1,1]],start_week=2,
               outcomes=["續","續","停","續"],stop=2)
-    return data,dict(trace=["欄義","發言","改判"],adjacent="temporal",versions=2,decision="丙",
+    data.update(sources=["欄義","舊例","同期反例","截稿"],horizon=3,starts=[2]*4,step_at=at(2),reads={k:["欄義"] for k in ("copy","search","paragraph","summary")},
+                after=[dict(choice=x,state="stopped" if i==2 else "running") for i,x in enumerate(data["outcomes"])])
+    return data,dict(joint_causes=sorted(["測量","期限"]),duration_match=True,duration_claim=True,disputed_steps=[2],trace=["欄義","發言","改判"],adjacent="temporal",versions=2,decision="丙",
                      divergence=2,original=True,unresolved=True,without_choice=None,
                      arms=[[False,False],[True,False],[False,True],[True,True]],
-                     matched=True,tone=[False,True],removed=["摘要","發言","論文","改判"],
+                     matched=True,tone=[False,True],removed=sorted(["摘要","發言","論文","改判"]),
                      hidden=True,rediscovered=["獨立核查",3],convergence=3,traceable=2,alternatives=["合併","僅新"],
                      numbers=[],edit_isolated=True,waiting=["waiting_choice","丙",2],adopted=False,
                      origins=4,uncertain=True,joint=3,counter=2,early=True,temporal="待核實",
@@ -215,17 +238,23 @@ def twin():
               early=[0,1,0,1],recent=[0,0,1,1],person=[0,0,1,1],
               reasons=[["期限"]*4,["測量"]*4,["測量"]*4],blank=2,
               schedule=[at(i) for i in [2,3,4,5,6,7]], versions=[1,2], forecast=["研一","研二"],
+              forecast_log=[dict(seq=i,op="seal",actor="simulation",period=p,version=v,choice=c,at=at(t))
+                            for i,(p,v,c,t) in enumerate([("研一",1,0,2),("研二",1,1,8),("研二",2,0,9)],1)],
+              before_routes=["list","notice","branch"],due_routes=["question","notice","preview"],
               actual="先核查",prediction="合併",today="先核查",independent="更新紀錄",
               paths=["合併","先核查"],summary="摘要：先核查",unanswered=None,
               reasons_shared=["欄義","欄義","期限","日誌"],peek=0,
               states=[["answer"],["postpone","resume","answer"],["skip","resume","answer"],["answer","retake"]],
-              action_at_reveal=[1,1,1,2],participation=[[True,True],[True,False]],marked=[False,True],
+              action_at_reveal=[1,1,1,2],participation=[[True,True],[True,False],[True,True],[True,True]],marked=[[],[[1,1]]],
+              sealed_events=[[i,j] for i in range(4) for j in range(2) if (i,j)!=(1,1)],
+              study="甲",prediction_ids=["預測","另案","無關"],decision_ids=["預測","另案","無關"],
               projections="list detail notice search compare timeline stream export".split(),
               classification=[[None,False],[True,True],[True,False],[False,False]],
               note=dict(formed_at=at(1),ingested_at=at(23),anchor="測量",text="先核查"),
               unknown=None, subjects=["測量","測量","期限"],choices=["include","exclude",None],
               graph={"預測":["舊判斷"],"比較":["預測"],"無關":[],"另案":["排除"]},
               base="舊判斷",costs=[2,2],budgets=[2,4],binding=["materials","base","candidates","graph"])
+    data.update(anchors=["舊判斷","排除"],orphan_event=False,before_start_edit=True)
     return data,dict(grid=[["prospective","prospective","retrospective"],
                            ["retrospective","prospective","prospective"],
                            ["retrospective","retrospective","prospective"]],
@@ -233,19 +262,20 @@ def twin():
                      trace=[True,False,True,2],leaked=True,unanswered=None,
                      visible=[0,1,2],ready=[False,True],missing=1,opened=[0,3],orphan=False,
                      readings=8,classes=["unverified","retrospective","prospective","retrospective"],
-                     new_set=True,legal=9,illegal=True,blocked=True,after_group=[0,3],
+                     new_set=True,legal=9,illegal=True,blocked=True,after_group=[0,3],resumed_open=[1,2],
                      reset="predicting",late=True,matched=[[[True,True],[False,True],[False,True]],
                         [[False,True],[False,True],[False,True]],[[False,True],[False,True],[False,True]],
                         [[True,True],[False,True],[False,True]]],
                      correct=["甲","丁"],different=["乙","丙"],reason_pair=["期限","測量"],blank="待核實",
                      prospective_pair=2,old_intact=True,late_found=True,excluded_unknown=True,
                      candidates=[0,1],direct=["預測"],indirect=["比較"],unrelated=True,
-                     preview_versions=0,pending=True,stale=[409]*4,excluded=True,rerun=[1,2],
+                     preview_versions=0,pending=False,grid_n=9,independent_items=[3],
+                     note_leak=True,note_class="retrospective",backtest_hit=None,retained_forecasts=True,forecast_changes=[True,True],before_answer=True,due_sealed=True,stale=[409]*4,excluded=True,rerun=[1,2],
                      remaining=1,retained=True,future=2)
 
 
 def action():
-    data=dict(plan=[7,14,90],episodes=[
+    data=dict(study="甲",sealed_plan=0,reassess=3,plan=[7,14,90],episodes=[
         # per stage: first person evidence, then helper activity and explicit stops
         dict(id="預試",want=1,decide=2,start=5,work=[5,12],helper=[],stop=[14]),
         dict(id="補記",want=1,decide=2,start=8,work=[8],helper=[21],stop=[]),
@@ -257,9 +287,10 @@ def action():
                 ["yes",[1,15],[],None],["yes",[1],[10],None],["yes",[1],[],None],
                 ["stop",[1],[10],None],["stop",[1,15],[],None],["stop",[1],[],None],
                 ["stop",[1,20],[10],None],["yes",[1,16],[],None],["stop",[1],[60],None]])
-    return data,dict(stages=[["對","對","對","錯"],["對"]*4,["對"]+["未預測"]*3],
+    return data,dict(observations=[["對","對","對","錯"],["對","對","錯","未知"],["未知"]*4],
+                     stages=[["對","對","對","錯"],["對"]*4,["對"]+["未預測"]*3],
                      first=["continue","start",None],unique=1,unknown="未知",helper="只有助手紀錄",
-                     revised=True,original=90,conflict=True,uncertain="首次可證實的偏離，之前有未知階段",
+                     revised=True,original=90,conflict=True,uncertain=None,progress="未知",
                      history=2,not_due="未到期",checks=["對","錯","未知"]*3+["對","未知","錯"],
                      reassessment=[None,"continue"],restart=["對",[20]],resumed=[20],priority=["未預測"]*4+["錯"]*3+["未到期"]*2+["對"])
 
@@ -280,9 +311,12 @@ def cross():
         data["cells"].append(row)
         counts.append(sum(choices))
     a,b,c,d = counts
+    data.update(bank="log",study="甲",period="研一",sparse=[None,None],early_answer=None)
     return data,dict(full=dict(correct=counts,n=[20]*4,pp=[(b-a)*5,(d-c)*5,(c-a)*5,(d-b)*5,(a+d-b-c)*5],
-                               gain=4,loss=1,common=ids),pair=[1,0],interaction=1,empty=None,
-                     unavailable=None,raw_warning=True,plan=[4,0],usage=[[2,8],[20,80]],
+                               gain=4,loss=1,common=ids,
+                               contrasts=[dict(questions=ids,n_common=20,pp=p) for p in (10,15,20,25,5)],
+                               states=[dict.fromkeys(ids,"valid") for _ in counts]),pair=[1,0],interaction=1,empty=None,
+                     unavailable=None,raw_warning=True,dispatch=[0,4],plan=[4,0],usage=[[2,8],[20,80]],
                      not_run=[None,None,None,"model_unavailable"],history=True,personal="缺少依據",
                      statuses=["no_reference","not_run","invalid_inputs","leaked","unscored","failed"],
                      inputs_different=True,selected=True,redesign=[True]*3,version_missing=True,
@@ -306,7 +340,7 @@ def gate():
               internal=["lookup","debit"],opened=["answered","postponed","skipped"],
               owner="longterm",access="read start forecast judge release need edit score finish tool recover".split(),
               modes=["budget","disabled","failed_limit"])
-    return data,dict(points=[False]*5,settled=[2,False],debits=1,budget=[False,False,True],
+    return data,dict(unregistered=1,points=[False]*5,settled=[2,False],debits=1,budget=[False,False,True],
                      disabled=["start"],invalidated=True,affected=[True,False],released=[5,5,0,0],
                      interrupt="unverified",recovered=[2,0],waiting=2,idempotent=True,remaining=3,
                      lookup=["accepted","running","finished","released","reserved","await"],
@@ -314,7 +348,7 @@ def gate():
                      missing=["actor_missing"]*4,invalid="unknown",spoof="simulation_cannot_decide",
                      replay="simulation_cannot_decide",inherited="twin",automatic=True,
                      own=[True,True],tools=False,protection=[False,False,True],sealed=[True]*11,
-                     public=["group_started","item_opened","group_opened"],internal=0,group=True,
+                     public=["group_started","item_opened"],internal=0,group=True,
                      opened=[0],owner_denied=11,allowed=["list","export","delete"],absent=True)
 
 
@@ -376,7 +410,7 @@ def decisions():
     for route,row in ops.items():
         result[route]=["reject","reject" if row["cli"] else "no_entry","reject","reject",
                        "reject" if row["export"] else "no_entry"]
-    return dict(operations=ops),dict(matrix=result,dagger=["simulation_cannot_decide","preview_requires_desktop","ok"])
+    return dict(operations=ops,actors=dict.fromkeys("http cli tool recovery export".split(),"simulation")),dict(matrix=result,dagger=["simulation_cannot_decide","preview_requires_desktop","ok"])
 
 
 def daily():
@@ -387,13 +421,15 @@ def daily():
     files["daily/budget.json"]={"charges":[3,2]}
     files["daily/events.json"]={"public":["建立","完成"]}
     files["daily/habits/effective.json"]={"rejected":2}
+    files["daily/ledger.json"]=[dict(owner="daily",job="日常",charges=[3,2],events=["建立","完成"])]
     responses=[]
     for r in routes:
         key="daily/"+r+".json"
         body={"jobs":["日常"]} if r=="jobs" else {"items":[r]}
         body={"events":{"seq":[1,2]},"budget":{"used":5},"habits/effective":{"suppress":True}}.get(r,body)
-        responses.append(dict(route="GET /v1/"+r,reads=[key],body=body))
-    return {phase:dict(files=files,extra={"longterm/settings":enabled},responses=responses)
+        responses.append(dict(route="GET /v1/"+r,reads=[key]+(["daily/ledger.json"] if r in ("jobs","events","budget","overview") else []),body=body))
+    return {phase:dict(files=files,extra={"longterm/settings":enabled,
+                  "longterm/ledger":[dict(owner="longterm",job="長期",charges=[7],events=["內部"],seat="agy")]},responses=responses)
             for phase,enabled in [("before",True),("after",False)]},dict(equal=22,isolated=True)
 
 
@@ -465,12 +501,33 @@ def preflight(docs,answer):
     day=docs["daily.json"]
     need(day["before"]["files"]==day["after"]["files"] and day["before"]["extra"]!=day["after"]["extra"],
          "daily.json files","isolation")
+    baseline=decisions()[0]["operations"]
+    for route,row in docs["decisions.json"]["operations"].items():
+        need(row==baseline.get(route),"decisions.json operations."+route+".cli","command binding")
+    for row in rounds_data["attempts"]:
+        need(row["received"]==["問題","證據","匿名方案","來源","結果"][:2+rounds_data["rounds"].index(row["round"])],
+             "rounds.json attempts.received","stage whitelist")
+    import panel as judges
+    import twin as forecasts
+    import policy
+    for reducer in (judges.panel,judges.rounds,judges.stop,judges.branches,forecasts.twin,forecasts.action,
+                    forecasts.cross,policy.habits,policy.decisions,policy.daily,policy.gate):
+        k=reducer.__name__
+        try:
+            got=reducer(docs[k+".json"])
+        except ValueError as exc:
+            raise ValueError(k+".json "+str(exc)) from exc
+        need(encode(got)==encode(answer[k]),k+".json","independent oracle mismatch")
     encode(answer)
 
 
 def main(root):
     docs,answer=build()
     preflight(docs,answer)
+    scope=root/"acceptance/scope.json"
+    if scope.is_file():
+        from records import identities
+        table=identities(read(scope)).encode()
     for name,obj in docs.items():
         path=root/name
         if path.exists():
@@ -479,6 +536,10 @@ def main(root):
         raw=encode(obj)+b"\n"
         if not (root/name).exists() or (root/name).read_bytes()!=raw:
             (root/name).write_bytes(raw)
+    if scope.is_file():
+        path=root/"identities.tsv"
+        if not path.exists() or path.read_bytes()!=table:
+            path.write_bytes(table)
     print("PASS synthetic P15",len(docs),"sources + expected.json")
 
 

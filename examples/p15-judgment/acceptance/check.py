@@ -9,8 +9,8 @@ import unicodedata
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[2]
-PIN="dcc1034f37a89b00a439480e17765bac06853cf391503709a9c3c131a374167e"
-MANDATORY="3a21795326af5ab874772b9570ca2f9ce7659d5539d4c98a931508714bb03df0"
+PIN="d6b6e6827f4c17f205f5b2aabfa14ad6e8b5507d73911860a5083a69ff8cb3c3"
+MANDATORY="e0af8a93df7944e6b9d8e742b4b80b8ab292fe3ecea844241c02ad9502eae88f"
 PRIOR={"p07","p08","p10","p11","s01","p12","p13","p14"}
 DEFERRED={"R17.05/real_reviewers","R17.10/real_history","R17.12/real_old_model"}
 REASON="需要真實評審、真實歷史或真實舊模型，本輪沒有這些前提；合成樣例的通過不能填寫本項"
@@ -74,7 +74,7 @@ def registered(scope):
     return {identity(t) for row in scope.values() for t in row["tests"]}
 
 
-def go_events(path):
+def go_events(path,required=()):
     packages, finished, started, running, ended = set(), set(), set(), set(), set()
     with path.open() as f:
         for n, line in enumerate(f, 1):
@@ -95,6 +95,7 @@ def go_events(path):
                 running.add(key)
             elif action in ("pass", "skip"):
                 if not name:
+                    need(package not in required or action=="pass",location+" package must pass")
                     finished.add(package)
                     continue
                 need(key in started and key not in ended, location+" duplicate or missing run")
@@ -105,10 +106,10 @@ def go_events(path):
     need(packages==finished, "go unfinished packages "+str(sorted(packages-finished)))
 
 
-def stream(folder, kind):
+def stream(folder, kind, required=()):
     path = folder/(kind+".json")
     if kind=="go":
-        yield from go_events(path)
+        yield from go_events(path,required)
         return
     report = load(path)
     if kind=="vitest":
@@ -125,7 +126,6 @@ def stream(folder, kind):
             need(report.get(counter,0)==0, "vitest "+counter)
     elif kind=="playwright":
         need(not report.get("errors"), "playwright errors "+str(report.get("errors")))
-        need(report.get("stats",{}).get("unexpected",0)==0, "playwright stats.unexpected")
         yield from playwright(report["suites"])
     else:
         for t in report:
@@ -150,6 +150,13 @@ def mandatory(rows):
     for r in rows:
         seen[identity(dict(r,kind="python"))].append(r["status"])
     required=required_rows()
+    for key,plan in load(ROOT/"scope.json").items():
+        if plan["scope"]=="in_round":
+            for t in plan["tests"]:
+                if t["type"]=="fixture":
+                    ident=identity(t)
+                    need(ident in required and seen[ident]==["passed"],
+                         t["id"]+" "+" ".join(ident)+" "+str(seen[ident] or "missing"))
     for ident in sorted(required):
         need(seen[ident]==["passed"]," ".join(ident)+" "+str(seen[ident] or "missing"))
     for ident in seen:
@@ -179,15 +186,18 @@ def validate_scope(scope):
         for c in cases:
             cid=c["id"]
             need(c["entry"] and c["owner"] and c["input"] and c["fault"] and "expect" in c,cid+" case")
-            need(sorted(t["type"] for t in c["tests"])==sorted(["fixture"]+required),cid+" test kinds")
+            need(any(t["type"]=="fixture" for t in c["tests"]) and
+                 sorted(t["type"] for t in c["tests"] if t["type"]!="fixture")==sorted(required),cid+" fixture or required test kinds")
+            ids=[t["id"] for t in c["tests"]]
+            need(len(ids)==len(set(ids)),cid+" duplicate fixture id")
             for t in c["tests"]:
                 typ=t["type"]
                 need(t["kind"]=={"fixture":"python","core":"go","e2e":"playwright"}[typ],cid+" runner")
                 ident=identity(t)
                 need(ident!=identity(PROBES[t["kind"]]),cid+" probe")
-                need(t["id"]==cid+":"+typ and t.get("assertion","").strip(),cid+" assertion")
+                need((t["id"]==cid+":"+typ or typ=="fixture" and t["id"].startswith(cid+":fixture:")) and t.get("assertion","").strip(),cid+" assertion")
                 if typ=="fixture":
-                    need(ident in registered and ident[1].endswith("/test_cases.py"),cid+" fixture")
+                    need(ident in registered and ident[1].endswith("/test_cases.py"),cid+" fixture "+str(ident))
                 if typ=="core":
                     need(ident[1].startswith(MODULE+"internal/") and ident[-1].startswith("TestP15_"),cid+" core")
                 if typ=="e2e":
@@ -222,22 +232,29 @@ def verify(folder,tests):
     statuses=defaultdict(list)
     for kind in PROBES:
         try:
-            for key,status in stream(folder,kind):
+            for key,status in stream(folder,kind,{t["package"] for t in tests if t["kind"]=="go"}):
                 statuses[key].append(status)
         except ValueError as exc:
             names=[item for ident,items in index.items() if ident[3] in str(exc) for item in items]
             raise ValueError(" ".join(names)+" "+str(exc)) from exc
-    notes=list(annotations(load(folder/"playwright.json")["suites"]))
+    report=load(folder/"playwright.json")
+    notes=list(annotations(report["suites"]))
+    errors=[]
     for test in tests:
         ident=identity(test)
         label=test.get("id","probe")+" "+" ".join(ident)
-        need(statuses[ident]==["passed"],label+" "+str(statuses[ident] or "missing"))
+        if statuses[ident]!=["passed"]:
+            errors.append(label+" "+str(statuses[ident] or "missing"))
         if "annotation" in test:
             tag=test["annotation"]
-            need([k for k,v in notes if v==tag]==[ident],label+" annotation "+tag)
+            if [k for k,v in notes if v==tag]!=[ident]:
+                errors.append(label+" annotation "+tag)
     for ident,results in statuses.items():
-        if ident[0]=="playwright":
-            need(results==["passed"]," ".join(ident)+" unexpected")
+        if ident[0]=="playwright" and results!=["passed"]:
+            errors.append(" ".join(ident)+" unexpected")
+    if report.get("stats",{}).get("unexpected",0)!=0:
+        errors.append("playwright stats.unexpected")
+    need(not errors,"\\n".join(errors))
 
 
 def check(args):
@@ -268,6 +285,9 @@ def check(args):
             path=(ROOT/proof.get("file","")).resolve()
             need(path.is_relative_to(ROOT/"real") and path.is_file() and path.stat().st_size and
                  sha256(path.read_bytes()).hexdigest()==proof.get("sha256"),key+" real evidence")
+        evidence=row.get("evidence")
+        need(type(evidence) is list and all(type(e) is str and e for e in evidence)
+             and len(evidence)==len(set(evidence)),key+" evidence unique string list")
         expected=[t["id"] for t in plan["tests"]]
         need(sorted(row["evidence"])==sorted(expected),key+" evidence "+str(set(expected)^set(row["evidence"])))
         tests.extend(plan["tests"])

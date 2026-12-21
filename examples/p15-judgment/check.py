@@ -59,13 +59,9 @@ def compute(root):
             a[key]=derive(key,d)
         except (TypeError,KeyError,IndexError,AttributeError,StopIteration,ZeroDivisionError) as exc:
             raise Invalid(f"{key}.json structure invalid fields {exc}") from exc
+    need(not a["rounds"]["contamination"],"rounds.json attempts.received","contaminated")
     design(a)
     compare(a,read(root/"expected.json"),"expected.json")
-    if (root/"observed.json").exists():
-        claim=read(root/"observed.json")
-        need(set(claim)=={"synthetic","field","value"} and claim["synthetic"] is True,"observed.json","claim")
-        path=claim["field"]
-        compare(select(a,path),claim["value"],"observed.json "+path)
     return a
 
 
@@ -81,4 +77,4 @@ if __name__=="__main__":
                                     tests=[dict(name=k,outcome="passed") for k in FUNCTIONS])))
         print("PASS synthetic P15",len(FUNCTIONS),"groups, 22 daily routes,",len(results["decisions"]["matrix"]),"decisions")
     except (OSError,ValueError,TypeError,KeyError,IndexError,AttributeError) as error:
-        sys.exit(f"FAIL {error}" if isinstance(error,(OSError,ValueError)) else f"FAIL observed.json field structure {error}")
+        sys.exit(f"FAIL {error}" if isinstance(error,(OSError,ValueError)) else f"FAIL field structure {error}")

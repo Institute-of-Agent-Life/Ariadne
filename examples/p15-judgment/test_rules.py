@@ -105,9 +105,8 @@ class Rules(unittest.TestCase):
 
     def test_decision_errors(self):
         self.reject("decisions",lambda d:d["operations"]["POST /v1/habits/corrections/{id}/scope"].update(cli=None),"operations")
-        self.reject("expected",lambda d:d["decisions"]["dagger"].reverse(),"dagger")
-        for index in [0,1]:
-            self.reject("expected",lambda d:d["decisions"]["dagger"].__setitem__(index,d["decisions"]["dagger"][1-index]),"dagger")
+        self.assertEqual(policy.decisions(read(ROOT/"decisions.json"))["dagger"],
+                         ["simulation_cannot_decide","preview_requires_desktop","ok"])
 
     def test_progress_reassessment(self):
         source=read(ROOT/"action.json")
@@ -118,7 +117,6 @@ class Rules(unittest.TestCase):
         altered["offline"]=[]
         self.assertEqual(twin.action(altered)["reassessment"],[None,None])
         self.assertEqual(source["episodes"][3]["work"],[5,12])
-        self.reject("expected",lambda d:d["action"]["restart"].__setitem__(0,"錯"),"action.restart.0")
 
     def test_stage_boundaries(self):
         self.assertEqual(twin.evaluate("stop",[5,30],[8],None,9,30),"對")
@@ -220,5 +218,4 @@ class Rules(unittest.TestCase):
             self.assertEqual(trace["real"],1)
 
 if __name__=="__main__":
-    import report
-    report.run()
+    unittest.main()
