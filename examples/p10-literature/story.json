@@ -1,0 +1,336 @@
+{
+  "synthetic": true,
+  "people": {
+    "author": {
+      "role": "researcher",
+      "participates": true
+    },
+    "bot": {
+      "role": "assistant",
+      "participates": true
+    }
+  },
+  "starts": {
+    "question": {
+      "original": "回覆會影響錄用嗎？",
+      "question": {
+        "subject": null,
+        "comparison": null,
+        "expected_difference": null,
+        "time_order": null,
+        "missing_evidence": null
+      }
+    },
+    "phenomenon": {
+      "original": "有人抱怨被代選。",
+      "scene": null,
+      "falsifiers": []
+    },
+    "literature": {
+      "sources": [
+        "s5",
+        "s6"
+      ]
+    },
+    "empty": {}
+  },
+  "direction": {
+    "scene": "選擇頁",
+    "falsifiers": [
+      "自行選擇也抱怨"
+    ],
+    "explanations": [
+      "自主感下降",
+      "等待成本增加"
+    ],
+    "predictions": {
+      "恢復選擇後抱怨減少": [
+        "+",
+        "-"
+      ]
+    },
+    "evidence": [],
+    "measured": [
+      "代選紀錄"
+    ],
+    "next_test": "恢復選擇後抱怨減少",
+    "stop_when": "無法取得選擇紀錄"
+  },
+  "searches": [
+    {
+      "library": "fixture",
+      "discipline": "psychology",
+      "query": "reply",
+      "request": "2026-10-01T12:00:00Z",
+      "reply": "2026-10-01T12:01:00Z",
+      "lookup": "supported",
+      "lost": false,
+      "access": [
+        "full",
+        "abstract",
+        "none"
+      ]
+    },
+    {
+      "library": "fixture",
+      "discipline": "finance",
+      "query": "reply",
+      "request": "2026-10-01T12:00:00Z",
+      "reply": null,
+      "lookup": "supported",
+      "lost": false,
+      "access": []
+    },
+    {
+      "library": "fixture",
+      "discipline": "psychology",
+      "query": "reply",
+      "request": "2026-10-01T12:00:00Z",
+      "reply": "2026-10-01T12:01:00Z",
+      "lookup": "supported",
+      "lost": true,
+      "access": [
+        "full",
+        "abstract",
+        "none"
+      ]
+    },
+    {
+      "library": "fixture",
+      "discipline": "psychology",
+      "query": "reply",
+      "request": "2026-10-01T12:00:00Z",
+      "reply": null,
+      "lookup": "unsupported",
+      "lost": true,
+      "access": []
+    },
+    {
+      "library": "fixture",
+      "discipline": "psychology",
+      "query": "no hits",
+      "request": "2026-10-01T12:00:00Z",
+      "reply": "2026-10-01T12:01:00Z",
+      "lookup": "supported",
+      "lost": false,
+      "access": []
+    }
+  ],
+  "disciplines": [
+    "psychology"
+  ],
+  "candidates": [
+    {
+      "theory": "理論推演",
+      "claim": "mixed",
+      "edge": "speed-resp",
+      "indicator": "trust",
+      "time": 0,
+      "competitor": "招聘時間壓力",
+      "test": "固定緊迫性後比較",
+      "node": "trust",
+      "expected": "+",
+      "opposite": "信任較高時減弱",
+      "draft": "measured"
+    },
+    {
+      "theory": null,
+      "claim": "survey",
+      "edge": "speed-resp",
+      "indicator": "trust",
+      "time": 0,
+      "competitor": "招聘時間壓力",
+      "test": "固定緊迫性後比較",
+      "node": "trust",
+      "expected": "+",
+      "opposite": "信任較高時減弱",
+      "draft": "measured"
+    },
+    {
+      "theory": "理論推演",
+      "claim": "mixed",
+      "edge": "speed-resp",
+      "indicator": "trust",
+      "time": 0,
+      "competitor": "招聘時間壓力",
+      "test": "固定緊迫性後比較",
+      "node": "信賴",
+      "expected": "+",
+      "opposite": "信任較高時減弱",
+      "draft": "measured"
+    },
+    {
+      "theory": "理論推演",
+      "claim": "mixed",
+      "edge": "speed-resp",
+      "indicator": "trust",
+      "time": 0,
+      "competitor": "招聘時間壓力",
+      "test": "固定緊迫性後比較",
+      "node": "trust",
+      "expected": "-",
+      "opposite": "信任較高時減弱",
+      "draft": "measured"
+    }
+  ],
+  "aliases": {
+    "信賴": "trust"
+  },
+  "draft": {
+    "by": "bot",
+    "n": null,
+    "factors": [
+      {
+        "node": "speed",
+        "kind": "manipulated",
+        "levels": [
+          {
+            "id": "slow",
+            "operation": "隔日回信",
+            "element": "speed"
+          },
+          {
+            "id": "fast",
+            "operation": "立刻回信",
+            "element": "speed"
+          }
+        ]
+      },
+      {
+        "node": "urgency",
+        "kind": "measured",
+        "levels": [
+          {
+            "id": "low",
+            "operation": "一個月後到職",
+            "element": "urgency"
+          },
+          {
+            "id": "high",
+            "operation": "翌日到職",
+            "element": "urgency"
+          }
+        ]
+      }
+    ],
+    "planned_contrasts": [
+      {
+        "id": "low",
+        "elements": [
+          "speed-resp"
+        ],
+        "failure": "快速組不較高",
+        "weights": {
+          "slow-low": -1,
+          "fast-low": 1
+        }
+      },
+      {
+        "id": "high",
+        "elements": [
+          "speed-resp"
+        ],
+        "failure": "快速組不較高",
+        "weights": {
+          "slow-high": -1,
+          "fast-high": 1
+        }
+      },
+      {
+        "id": "interaction",
+        "elements": [
+          "w-urgency"
+        ],
+        "failure": "兩差相同",
+        "weights": {
+          "slow-low": 1,
+          "slow-high": -1,
+          "fast-low": -1,
+          "fast-high": 1
+        }
+      }
+    ],
+    "removed": [
+      "fast-high"
+    ],
+    "order_conditions": [
+      [
+        "warmth",
+        "ability"
+      ],
+      [
+        "ability",
+        "warmth"
+      ]
+    ],
+    "rule": {
+      "text": "先查區分效度與時序",
+      "on_missing": "undetermined",
+      "discriminant": "untested",
+      "order_evidence": "unreviewed"
+    },
+    "columns": [
+      "speed",
+      "urgency"
+    ],
+    "edges": [
+      "speed-resp"
+    ]
+  },
+  "display_n": 312,
+  "assistant_n": 312,
+  "views": {
+    "tree": {
+      "surface": "tree",
+      "spec": "full"
+    },
+    "coefficient": {
+      "surface": "coefficient",
+      "spec": "full"
+    },
+    "older": {
+      "surface": "tree",
+      "spec": null
+    }
+  },
+  "events": {
+    "tree": [
+      "coverage_started",
+      "tree",
+      "set",
+      "link"
+    ],
+    "coefficient": [
+      "coverage_started",
+      "coefficient",
+      "set",
+      "link"
+    ],
+    "before": [
+      "coverage_started",
+      "set",
+      "tree",
+      "link"
+    ],
+    "late": [
+      "coverage_started",
+      "older",
+      "set",
+      "link"
+    ],
+    "gap": [
+      "set",
+      "tree"
+    ]
+  },
+  "setter": "author",
+  "preview": {
+    "before": [
+      "edge"
+    ],
+    "after": [
+      "edge",
+      "experiment"
+    ]
+  }
+}

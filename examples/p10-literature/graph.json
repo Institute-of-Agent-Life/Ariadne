@@ -1,0 +1,262 @@
+{
+  "synthetic": true,
+  "time": {
+    "speed": 0,
+    "resp": 2,
+    "warmth": 3,
+    "ability": 3,
+    "intent": 5,
+    "urgency": 0,
+    "trust": 0,
+    "inside": -1,
+    "outside": -1,
+    "blank": null,
+    "scale": 1
+  },
+  "items": {
+    "warmth": "關懷程度",
+    "ability": "工作能力",
+    "copy": "關懷程度",
+    "linear": "反向評價"
+  },
+  "initial": [
+    "speed-resp",
+    "resp-intent"
+  ],
+  "focal": "resp",
+  "steps": [
+    {
+      "id": "parallel",
+      "parent": "base",
+      "op": {
+        "kind": "fork_order",
+        "edge": "resp-intent",
+        "mediators": [
+          "warmth",
+          "ability"
+        ],
+        "keep_direct": false,
+        "branch": "parallel"
+      }
+    },
+    {
+      "id": "serial_a",
+      "parent": "base",
+      "op": {
+        "kind": "fork_order",
+        "edge": "resp-intent",
+        "mediators": [
+          "warmth",
+          "ability"
+        ],
+        "keep_direct": false,
+        "branch": "serial_a"
+      }
+    },
+    {
+      "id": "serial_b",
+      "parent": "base",
+      "op": {
+        "kind": "fork_order",
+        "edge": "resp-intent",
+        "mediators": [
+          "warmth",
+          "ability"
+        ],
+        "keep_direct": false,
+        "branch": "serial_b"
+      }
+    },
+    {
+      "id": "keep",
+      "parent": "base",
+      "op": {
+        "kind": "insert_mediator",
+        "edge": "resp-intent",
+        "node": "warmth",
+        "keep_direct": true
+      }
+    },
+    {
+      "id": "one",
+      "parent": "parallel",
+      "op": {
+        "kind": "add_moderation",
+        "node": "urgency",
+        "edge": "speed-resp"
+      }
+    },
+    {
+      "id": "full",
+      "parent": "one",
+      "op": {
+        "kind": "add_moderation",
+        "node": "trust",
+        "edge": "speed-resp"
+      }
+    },
+    {
+      "id": "drop_other",
+      "parent": "full",
+      "op": {
+        "kind": "remove_moderation",
+        "moderation": "w-trust"
+      }
+    },
+    {
+      "id": "drop_target",
+      "parent": "full",
+      "op": {
+        "kind": "remove_moderation",
+        "moderation": "w-urgency"
+      }
+    },
+    {
+      "id": "joint",
+      "parent": "full",
+      "op": {
+        "kind": "add_joint",
+        "moderations": [
+          "w-urgency",
+          "w-trust"
+        ]
+      }
+    },
+    {
+      "id": "converted",
+      "parent": "full",
+      "op": {
+        "kind": "to_mediator",
+        "moderation": "w-trust",
+        "node": "trust",
+        "from": "speed",
+        "to": "resp",
+        "keep_direct": true
+      }
+    },
+    {
+      "id": "restored",
+      "parent": "converted",
+      "op": {
+        "kind": "to_moderator",
+        "node": "trust",
+        "in_edge": "speed-trust",
+        "out_edge": "trust-resp",
+        "target": "speed-resp"
+      }
+    },
+    {
+      "id": "reverse",
+      "parent": "full",
+      "op": {
+        "kind": "reverse_edge",
+        "edge": "speed-resp"
+      }
+    },
+    {
+      "id": "cycle",
+      "parent": "full",
+      "op": {
+        "kind": "add_edge",
+        "edge": "intent-resp"
+      }
+    },
+    {
+      "id": "early",
+      "parent": "serial_a",
+      "op": {
+        "kind": "set_time",
+        "node": "ability",
+        "time": -1
+      }
+    },
+    {
+      "id": "linear",
+      "parent": "full",
+      "op": {
+        "kind": "redefine",
+        "element": "ability",
+        "column": "linear"
+      }
+    },
+    {
+      "id": "inside",
+      "parent": "full",
+      "op": {
+        "kind": "add_control",
+        "node": "inside",
+        "outcomes": [
+          "resp"
+        ],
+        "reason": "事前特徵"
+      }
+    },
+    {
+      "id": "outside",
+      "parent": "full",
+      "op": {
+        "kind": "add_control",
+        "node": "outside",
+        "outcomes": [
+          "resp"
+        ],
+        "reason": "事前特徵"
+      }
+    },
+    {
+      "id": "uncontrol",
+      "parent": "inside",
+      "op": {
+        "kind": "remove_control",
+        "node": "inside"
+      }
+    },
+    {
+      "id": "blank",
+      "parent": "full",
+      "op": {
+        "kind": "add_edge",
+        "edge": "blank-intent"
+      }
+    },
+    {
+      "id": "scale",
+      "parent": "full",
+      "op": {
+        "kind": "add_edge",
+        "edge": "scale-intent"
+      }
+    }
+  ],
+  "order": "fixed",
+  "mapping": {
+    "full": "full",
+    "reduced": "drop_other",
+    "missing": "full"
+  },
+  "dictionary": {
+    "blank": {
+      "definition": null,
+      "measure": null
+    },
+    "scale": {
+      "definition": "原文量表",
+      "measure": "scale"
+    }
+  },
+  "layout": [
+    {
+      "node": "trust",
+      "x": 10,
+      "y": 30
+    },
+    {
+      "node": "trust",
+      "x": 40,
+      "y": 50
+    },
+    {
+      "undo": true
+    }
+  ]
+}

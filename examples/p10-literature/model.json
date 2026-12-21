@@ -1,0 +1,133 @@
+{
+  "schema": "ariadne.model-decl/v1",
+  "output": "out/model.json",
+  "stage": {
+    "step": 0,
+    "stage": 0
+  },
+  "base": {
+    "outcome": "resp",
+    "terms": [
+      "speed",
+      "urgency",
+      "speed:urgency",
+      "trust",
+      "speed:trust"
+    ],
+    "fixed_effects": [],
+    "weights": null,
+    "sample": "original",
+    "inference": {
+      "se_type": "iid",
+      "cluster": null
+    },
+    "engine": "python",
+    "products": "original"
+  },
+  "flags": {
+    "--spec": {
+      "full": {
+        "terms": [
+          "speed",
+          "urgency",
+          "speed:urgency",
+          "trust",
+          "speed:trust"
+        ]
+      },
+      "reduced": {
+        "terms": [
+          "speed",
+          "urgency",
+          "speed:urgency"
+        ]
+      },
+      "missing": {
+        "terms": [
+          "speed",
+          "urgency",
+          "speed:urgency",
+          "speed:trust"
+        ]
+      }
+    }
+  },
+  "engines": {
+    "python": {
+      "probe": "python_version",
+      "argv": [
+        "/usr/bin/python3",
+        "-c",
+        "import sys; print(sys.version.split()[0])"
+      ],
+      "version": "^([0-9]+\\.[0-9]+\\.[0-9]+)$",
+      "files": [
+        "estimate.py"
+      ]
+    }
+  },
+  "products": {
+    "table": "data/products.csv",
+    "key": "person",
+    "lists": {
+      "original": {
+        "column": "included"
+      },
+      "reselect": {
+        "rank_by": "score",
+        "top": 30
+      }
+    }
+  },
+  "variables": {
+    "speed": {
+      "source": "panel",
+      "column": "speed"
+    },
+    "urgency": {
+      "source": "panel",
+      "column": "urgency"
+    },
+    "trust": {
+      "source": "panel",
+      "column": "trust"
+    },
+    "resp": {
+      "source": "panel",
+      "column": "resp"
+    },
+    "warmth": {
+      "source": "panel",
+      "column": "warmth"
+    },
+    "ability": {
+      "source": "panel",
+      "column": "ability"
+    },
+    "intent": {
+      "source": "panel",
+      "column": "intent"
+    },
+    "copy": {
+      "source": "panel",
+      "column": "copy"
+    },
+    "linear": {
+      "source": "panel",
+      "column": "linear"
+    },
+    "inside": {
+      "source": "panel",
+      "column": "inside"
+    },
+    "outside": {
+      "source": "panel",
+      "column": "outside"
+    }
+  },
+  "samples": {
+    "original": {
+      "require": []
+    }
+  }
+}

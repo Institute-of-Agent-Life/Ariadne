@@ -1,0 +1,179 @@
+{
+  "schema": "ariadne.baseline/v1",
+  "study": "合成回覆速度如何影響預期未來響應性？",
+  "synthetic": true,
+  "confirmation": {
+    "by": "synthetic-fixture",
+    "digest": "6379021f8fa7e4303754559118588d3af64314aaaa709f18822dd2bff7814331"
+  },
+  "target": {
+    "term": "speed:urgency",
+    "label": "速度與緊迫性交互"
+  },
+  "spec": {
+    "sample": "original",
+    "model": "resp ~ speed + urgency + speed:urgency + speed:trust",
+    "parameters": "合成 iid"
+  },
+  "files": [
+    {
+      "path": "data/panel.csv",
+      "sha256": "f5a3b42db1b7cea24cf2af564f4530db12208fe36e317aabf473f875d5959795",
+      "role": "input",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "data/products.csv",
+      "sha256": "db649b0657a30b1f93a14543e0b1d6e2c220d1da4fd41cd732810c49ee98f9e9",
+      "role": "input",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "data/shuffled.csv",
+      "sha256": "a636df617e734edff745ec04ff93075ca8675119ccbcad6add9a11cb8bf50240",
+      "role": "input",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "estimate.py",
+      "sha256": "573d39bfedecc6412ece840c00cf57509b9e08b7df0c79ddb7a3a17e3fdc91a3",
+      "role": "script"
+    },
+    {
+      "path": "model.json",
+      "sha256": "f79229cfc9def5d96e16b1664cd6d2daf76685db2d076397ee71611a049455d4",
+      "role": "support"
+    },
+    {
+      "path": "t05.lineage.json",
+      "sha256": "7b83d40350b99a1adc56a3a91764af21951faecf8fe36b68abec36ab2a6d64c8",
+      "role": "support"
+    },
+    {
+      "path": "audit.json",
+      "sha256": "fc258d84903a4c3e1f1bf1ed24bd540da499762c01f00478789b4b21df88ad26",
+      "role": "support"
+    },
+    {
+      "path": "levers.json",
+      "sha256": "fec1d785c50e287a4940688f71b9e8f90b73235eb9f7f3826f1d4e468846d741",
+      "role": "support"
+    }
+  ],
+  "env_probes": [
+    {
+      "name": "python_version",
+      "argv": [
+        "/usr/bin/python3",
+        "-c",
+        "import sys; print(sys.version.split()[0])"
+      ],
+      "timeout_seconds": 30
+    }
+  ],
+  "steps": [
+    {
+      "name": "estimate",
+      "role": "original",
+      "workdir": ".",
+      "pipeline": [
+        [
+          "/usr/bin/python3",
+          "estimate.py",
+          "--spec",
+          "missing"
+        ]
+      ],
+      "stdout": "out/estimate.txt",
+      "timeout_seconds": 60,
+      "outputs": [
+        "out/sample.csv",
+        "out/frame.csv",
+        "out/membership.csv",
+        "out/units.csv",
+        "out/model.json"
+      ]
+    }
+  ],
+  "extract": {
+    "block": {
+      "file": "out/estimate.txt",
+      "start": "^N= ",
+      "start_occurrence": 1,
+      "end": "^END MODEL$",
+      "require": [
+        "^term estimate se$",
+        "^speed:urgency\\s"
+      ]
+    },
+    "estimate": {
+      "occurrence": 1,
+      "term_field": 1,
+      "estimate_field": 2,
+      "se_field": 3
+    },
+    "n": {
+      "line": "^N= ",
+      "occurrence": 1,
+      "field": 2
+    },
+    "fit": [],
+    "sample": {
+      "file": "out/sample.csv",
+      "key_cols": [
+        "unit"
+      ]
+    }
+  },
+  "tolerance": {
+    "estimate_abs": "1e-9",
+    "se_abs": "1e-9",
+    "block_abs": "1e-9"
+  },
+  "reference": {
+    "kind": "output",
+    "files": {
+      "out/estimate.txt": "reference/missing.txt"
+    },
+    "sample_file": "reference/missing.csv",
+    "spec": {
+      "sample": "original",
+      "model": "resp ~ speed + urgency + speed:urgency + speed:trust",
+      "parameters": "合成 iid"
+    },
+    "commands": {
+      "estimate": {
+        "workdir": ".",
+        "pipeline": [
+          [
+            "/usr/bin/python3",
+            "estimate.py",
+            "--spec",
+            "missing"
+          ]
+        ]
+      }
+    },
+    "file_sha256": {
+      "data/panel.csv": "f5a3b42db1b7cea24cf2af564f4530db12208fe36e317aabf473f875d5959795",
+      "data/products.csv": "db649b0657a30b1f93a14543e0b1d6e2c220d1da4fd41cd732810c49ee98f9e9",
+      "data/shuffled.csv": "a636df617e734edff745ec04ff93075ca8675119ccbcad6add9a11cb8bf50240",
+      "estimate.py": "573d39bfedecc6412ece840c00cf57509b9e08b7df0c79ddb7a3a17e3fdc91a3",
+      "model.json": "f79229cfc9def5d96e16b1664cd6d2daf76685db2d076397ee71611a049455d4",
+      "t05.lineage.json": "7b83d40350b99a1adc56a3a91764af21951faecf8fe36b68abec36ab2a6d64c8",
+      "audit.json": "fc258d84903a4c3e1f1bf1ed24bd540da499762c01f00478789b4b21df88ad26",
+      "levers.json": "fec1d785c50e287a4940688f71b9e8f90b73235eb9f7f3826f1d4e468846d741"
+    },
+    "env": {
+      "python_version": "3.9.6"
+    },
+    "values": null,
+    "image": null
+  }
+}
