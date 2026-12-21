@@ -100,7 +100,9 @@ python3 -I examples/p09-layout/acceptance/check.py
 
 ### 歷史事件與回饋
 
-- `jobs_probe.go <工作區> history` 在標準 38 行之後以同一 Store 產生 21 行未綁定工作，涵蓋 model_turn 的 unverified、resolved，tool_call 子工作，Yuki 的 unverified、abandoned 與後續 continues。僅呼叫本機 Store，沒有呼叫外部執行者。正常探針仍產生 38 行。
+- `jobs_probe.go <工作區> history` 在標準 38 行之後以同一 Store 寫入 22 行未綁定工作。模型回合 `past-turn` 被接納後失去回覆，研究者確認供應方 `offline-turn` 的用量 8。`resolved` 保留 `cost_state=unknown`、費用 0，下一筆 `settled` 才按供應方記帳。子工作 `past-tool` 仍引用這個回合。離線查詢只對 `past-lost` 回答查無委派，放棄後 `past-retry` 以 `continues` 接續。全程不呼叫外部執行者。
+- 以下行號對應 `29f883d` 的 `internal/jobs/jobs.go`。通用核對器依 633–657、720–729、751–774 檢查歷史。尚未接納、無執行紀錄且歷史完整的委派可直接放棄，`history-no-query` 實際不注入 Query，`not_found=false`。指定的 `history` 回放則另查 `not_found=true`。有執行紀錄時，查無請求也不能釋放預留費用，放棄須有 `accept_unknown_cost`，事件為 `resolved`。
+- `resolution-controls` 單獨產生費用與終態對照。依 596–628、659–666、679–681、707–719、789–798，已入帳且供應方、金額與總費用相符的用量可直接核實，新用量須有 `confirm_usage`。用量衝突會阻止處置與結算。依 775–780，外部工作的 failed、stopped 可直接核實。依 730–749、782–788，離開證據和產物僅用於有可核實回執的腳本工作，成功核實時寫 exited。探針只核對日誌可見的條件，檔案與回執本體由核心檢查。
 - 核心寫入完整 Job 的事件有 registered、reserved、intent、started、exited、settled、waiting、blocked、reused、stop_requested、paused、resumed、unverified、resolved、abandoned。另接受 usage_conflict 形狀的 Job。所有快照都按登記核對身份、上下文、父子關係與延續關係。未知的 Job 事件報出類型和工作號。已綁定回合另依劇本核對進度。未綁定工作可只留下部分生命週期。
 - 非空 parent 指向同任務較早的登記。tool_call 必須有 model_turn 父工作，run、preview 有父工作時須為 tool_call。continues 指向較早且 origin_step 相同的登記，可跨任務。
 - 歷史每版獨立核對正縮放、地圖和焦點範圍。保存活動須與該版視野、游標相符，cursor 保留正文。篩選以當版活動為準，若斷點也保存 filters，兩者必須一致。舊版可有不同視野，僅最後狀態對照劇本。每次重讀均核對所屬任務、位置、已保存版本及發言是否已存在。P05 發言按活動順序判定，助手回覆以當時已完成的同任務 model_turn 核對，scroll 也核對其發言與非負 offset。
@@ -129,6 +131,8 @@ python3 -I examples/p09-layout/acceptance/check.py
 | ① | 生成與獨立預期 | generate.py、expected/*.json | self_test 另算逐步結果和反例，重跑生成比較全檔摘要 | test_self_test_and_recovery、generate.py |
 | ① | 運行、比較、清冊與參考檔 | runs/*、bindings.json | archives 核對 schema、四項 pass、產物與逐檔摘要 | test_archive_inventory_and_references、test_archive_recomparison_and_receipts、test_recomputed_run_metadata、test_percentage_selection_paths |
 | ① | 同一發言的三位助手 | jobs_probe.go、events.jsonl | jobs_check 核對真實登記、步驟鍵、階段綁定和收據 | test_store_journal_and_binding、test_history_job_registration_and_context、test_job_recovery_and_ancestry |
+| ① | 外部處置與結算 | jobs_probe.go、events.jsonl | resolution_check、settlement_check 核對證明、費用與次序 | test_external_exit_evidence、test_external_artifact、test_provider_mismatch、test_unconfirmed_usage、test_negative_usage、test_usage_conflict、test_resolution_settlement |
+| ① | 放棄與既有結算 | jobs_probe.go、events.jsonl | Registrations 核對一般路徑，指定回放另核查詢 | test_history_requires_query、test_abandon_without_query、test_unknown_cost_hold、test_already_settled_usage、test_external_failure_or_stop |
 | ①② | 選區原件及討論引用 | selections/*、discussions/*、activity.jsonl | selection_check、place 核對真實選區、材料、模擬討論與位置 | test_selection_archive_and_context、test_all_selection_paths |
 | ② | 起點歷史、完整位置與版本 | start.json、activity.jsonl、breakpoints/* | prefix、checkpoint 比對原文、選區、游標、重送與版本 | test_history_and_breakpoints、test_saved_version_activity、test_version_viewports_and_earlier_reads |
 | ② | 發送與工作登記 | activity.jsonl、events.jsonl | jobs_check 由發言綁定核對時序與各自階段 | test_send_causality_and_interleaving |

@@ -215,8 +215,8 @@ def selection_ref(root, run):
     return dict(id=path.parent.name, sha256=sha(path.read_bytes()))
 
 
-def probe_jobs(base, ids, history=False):
-    work = base / ("probe-history" if history else "probe")
+def probe_jobs(base, ids, mode=None):
+    work = base / ("probe-"+mode if mode else "probe")
     work.mkdir()
     tasks = []
     for key in ("jia/b", "yi/a"):
@@ -229,7 +229,7 @@ def probe_jobs(base, ids, history=False):
             response = read(ROOT / "model" / (actor+".json"))["turns"][0]["response"]
             turns.append(dict(actor=actor, provider=response["request_id"], tokens=sum(response["usage"].values())))
         tasks.append(dict(task=task, message="question-"+sid, turns=turns))
-    command = [base / "jobs_probe", work] + (["history"] if history else [])
+    command = [base / "jobs_probe", work] + ([mode] if mode else [])
     subprocess.run(command, input=canonical(tasks), check=True, timeout=30)
     return work / "events.jsonl"
 
@@ -584,9 +584,103 @@ class Evidence(Timed):
         subprocess.run(["go", "build", "-o", cls.base / "jobs_probe", "./examples/p09-layout/jobs_probe.go"],
                        cwd=ROOT.parents[1], env=env, check=True, timeout=120)
         cls.real_jobs = probe_jobs(cls.base, cls.bindings)
-        cls.past_jobs = probe_jobs(cls.base, cls.bindings, history=True)
+        cls.past_jobs = probe_jobs(cls.base, cls.bindings, "history")
+        cls.controls = probe_jobs(cls.base, cls.bindings, "resolution-controls")
         cls.doc = read(ROOT / "scenarios.json")
         cls.cases = {case["id"]: case for case in cls.doc["cases"]}
+
+    def check_history_change(self, stage, field, value):
+        root = self.fixture("V332", extended=True)
+        path = root/"events.jsonl"
+        original = path.read_bytes()
+        self.check(root)
+        events = rows(path)
+        request = "past-lost" if stage == "abandoned" else "past-turn"
+        event, = [r for r in events if r["type"] == stage and r["data"]["request_id"] == request]
+        target = event["data"]
+        *keys, name = field.split(".")
+        for key in keys:
+            target = target[key]
+        self.assertNotEqual(target.get(name), value)
+        target[name] = value
+        try:
+            lines(path, events)
+            self.check(root, event["job_id"], field)
+        finally:
+            path.write_bytes(original)
+        self.check(root)
+
+    def test_external_exit_evidence(self):
+        self.check_history_change("resolved", "resolution.exit_evidence", "synthetic")
+
+    def test_external_artifact(self):
+        self.check_history_change("resolved", "resolution.artifact", "run-1")
+
+    def test_provider_mismatch(self):
+        self.check_history_change("resolved", "resolution.provider_id", "different-request")
+
+    def test_unconfirmed_usage(self):
+        self.check_history_change("resolved", "resolution.confirm_usage", False)
+
+    def test_negative_usage(self):
+        self.check_history_change("resolved", "resolution.usage", -1)
+
+    def test_usage_conflict(self):
+        self.check_history_change("resolved", "usage_conflict", True)
+
+    def test_resolution_settlement(self):
+        self.check_history_change("settled", "usage.offline-turn", 9)
+
+    def test_history_requires_query(self):
+        self.check_history_change("abandoned", "resolution.not_found", False)
+
+    def test_abandon_without_query(self):
+        path = probe_jobs(self.base, self.bindings, "history-no-query")
+        events = rows(path)
+        abandoned, = [r["data"] for r in events if r["type"] == "abandoned"]
+        self.assertEqual(abandoned["request_id"], "past-lost")
+        self.assertIs(abandoned["resolution"]["not_found"], False)
+        self.assertFalse(abandoned.get("executed"))
+        self.assertFalse(abandoned.get("accepted"))
+        self.assertEqual(abandoned["cost_state"], "settled")
+        self.observe_history(events)
+
+    def test_unknown_cost_hold(self):
+        events = self.resolution_controls("hold")
+        last = events[-1]["data"]
+        self.assertEqual((last["exec"], last["outcome"], last["cost_state"]),
+                         ("exited", "abandoned", "unknown"))
+        last["resolution"]["accept_unknown_cost"] = False
+        with self.assertRaisesRegex(ValueError, "resolution.accept_unknown_cost"):
+            self.observe_history(events)
+
+    def test_already_settled_usage(self):
+        events = self.resolution_controls("charged")
+        self.assertEqual([r["type"] for r in events[-2:]], ["settled", "resolved"])
+        resolution = events[-1]["data"]["resolution"]
+        self.assertNotIn("confirm_usage", resolution)
+        resolution["usage"] += 1
+        with self.assertRaisesRegex(ValueError, "resolution.usage"):
+            self.observe_history(events)
+
+    def test_external_failure_or_stop(self):
+        for outcome in ("failed", "stopped"):
+            with self.subTest(outcome=outcome):
+                events = self.resolution_controls(outcome)
+                self.assertEqual(events[-1]["type"], "resolved")
+                self.assertEqual(events[-1]["data"]["outcome"], outcome)
+
+    def resolution_controls(self, request):
+        events = [r for r in rows(self.controls) if r["data"].get("request_id") == request]
+        self.assertTrue(events, request)
+        self.observe_history(events)
+        return events
+
+    @staticmethod
+    def observe_history(events):
+        registry = CHECKER["Registrations"](False)
+        for event in events:
+            registry.observe(event, "history")
 
     def test_job_recovery_and_ancestry(self):
         root = self.fixture("V332", extended=True)

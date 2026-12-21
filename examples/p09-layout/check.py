@@ -1545,10 +1545,89 @@ def replay_context(context, message, where):
 # Store.save emits full snapshots. Other P04 event payloads are not Jobs.
 JOB_EVENTS = set(PHASES) | {"reused", "blocked", "waiting", "unverified", "resolved", "abandoned",
                             "stop_requested", "paused", "resumed", "usage_conflict"}
-BINDING_FIELDS = ("request_id kind task_id parent step_key origin_step executor grant_ids policy_version "
+BINDING_FIELDS = ("request_id kind task_id parent step_key origin_step executor grant_ids grant_nonce_sha256 policy_version "
                   "conditions reuse_from rerun required continues proposal content_sha256 code_change "
                   "context_id context_sha256 tool arguments_sha256 call_id copy_sha256 instruction_sha256 "
                   "yuki args").split()
+
+
+def resolution_check(stage, data, prior, recorded, label):
+    """Check the journal-visible conditions of jobs.Store.Resolve."""
+    outcome, r = data["outcome"], data.get("resolution")
+    script = data["kind"] in ("run", "preview")
+    require(outcome in ("abandoned", "succeeded", "stopped", "failed"), label+".outcome")
+    require(isinstance(r, dict), label+".resolution")
+    key = label+".resolution."
+    equal(r.get("outcome"), outcome, key+"outcome")
+    for name in ("exit_evidence", "artifact", "provider_id", "reason"):
+        require(isinstance(r.get(name), str), key+name)
+    for flag in ("accept_risk", "not_found", "confirm_usage", "accept_unknown_cost"):
+        default = False if flag in ("confirm_usage", "accept_unknown_cost") else None
+        require(type(r.get(flag, default)) is bool, key+flag)
+    require("usage" in r, key+"usage")
+    amount, provider = r["usage"], r["provider_id"]
+    if prior["exec"] == "registered" and prior["waiting"] == "budget_confirm":
+        require(stage == outcome == "abandoned" and not recorded, label+".budget_confirm")
+        require(r["reason"].strip(), key+"reason")
+        require(amount is None and not provider, key+"usage")
+        return
+    equal(prior["exec"], "unverified", label+".resolution prior")
+    require(not r["accept_risk"] or r["reason"].strip(), key+"reason")
+    if amount is not None or provider:
+        require(not script and outcome != "abandoned" and type(amount) is int and 0 <= amount < 2**63,
+                key+"usage")
+        require(provider.strip() and provider == prior.get("accepted"), key+"provider_id")
+        if prior.get("usage"):
+            equal(prior["usage"], {provider: amount}, key+"usage")
+            equal(prior["cost"], amount, key+"usage.cost")
+        else:
+            require(r.get("confirm_usage"), key+"confirm_usage")
+    if r["not_found"]:
+        require(data["kind"] == "yuki" and outcome == "abandoned", key+"not_found")
+
+    # jobs.go:730-749,782-788. Verified script evidence goes through finish
+    # (exited + receipt), never through the resolved/abandoned projection.
+    for field in ("exit_evidence", "artifact"):
+        if r[field]:
+            require(script and stage == "exited", key+field)
+    if stage == "exited":
+        require(r["exit_evidence"] or r["artifact"], key+"proof")
+        if r["exit_evidence"]:
+            equal(r["exit_evidence"], "jobs/"+data["job_id"]+"/receipt.json", key+"exit_evidence")
+        if r["artifact"]:
+            require(data["kind"] == "run" and r["artifact"] == data["receipt"].get("run"), key+"artifact")
+        return
+
+    if outcome == "abandoned":
+        require(not script or not recorded, label+".executionRecorded")
+        hold = not prior.get("grant_nonce_sha256") if script else recorded
+        # jobs.go:720-729,751-774. A negative lookup is optional and cannot
+        # release an already executed external job's reservation.
+        if hold:
+            require(r.get("accept_unknown_cost"), key+"accept_unknown_cost")
+        equal(stage, "resolved" if hold else "abandoned", label+".abandoned phase")
+    else:
+        require(stage == "resolved", label+".outcome")
+        # jobs.go:775-780. External failure/stop needs no additional proof.
+        require(amount is not None or r["accept_risk"] or (not script and outcome in ("failed", "stopped")),
+                key+"proof")
+
+
+def settlement_check(data, prior, label):
+    # jobs.go:596-628,789-798. One new charge per event, even after recovery.
+    require(prior["exec"] in ("exited", "unverified"), label+".settled prior")
+    for field in ("exec", "outcome", "resolution", "receipt"):
+        equal(data.get(field), prior.get(field), label+"."+field)
+    old, usage = prior.get("usage", {}), data.get("usage")
+    require(isinstance(usage, dict) and len(usage) == len(old)+1, label+".usage")
+    for name, amount in old.items():
+        equal(usage.get(name), amount, label+".usage."+name)
+    for name, amount in usage.items():
+        require(name and type(amount) is int and 0 <= amount < 2**63, label+".usage."+name)
+    r = prior.get("resolution")
+    if r and r["usage"] is not None:
+        equal(usage, {r["provider_id"]: r["usage"]}, label+".usage")
+    equal(data.get("cost"), sum(usage.values()), label+".cost")
 
 
 class Registrations:
@@ -1556,6 +1635,7 @@ class Registrations:
         self.replay = replay
         self.steps, self.owners, self.registered, self.previous = {}, {}, {}, {}
         self.bindings = {}
+        self.stages, self.executions = {}, set()
 
     def register(self, job, data, label):
         task, kind, parent = data["task_id"], data["kind"], data["parent"]
@@ -1605,10 +1685,28 @@ class Registrations:
             for field in BINDING_FIELDS:
                 equal(data.get(field), binding.get(field), label+"."+field)
         self.progress(stage, data, self.previous.get(job), label)
+        executed = (job in self.executions or bool(data.get("accepted") or data.get("usage"))
+                    or data["exec"] == "started" or data.get("cost_state") == "committed")
+        if "executed" in data or self.replay:
+            equal(data.get("executed", False), executed, label+".executed")
+        if executed or stage in ("started", "settled"):
+            self.executions.add(job)
+        self.stages.setdefault(job, set()).add(stage)
         self.previous[job] = data
 
-    @staticmethod
-    def progress(stage, data, prior, label):
+    def check_replay_history(self, where):
+        # Only the offline history probe promises a lookup and a settled turn.
+        for job, binding in self.registered.items():
+            label = where+".p04."+job
+            last = self.previous[job]
+            if binding["request_id"] == "past-lost":
+                require("abandoned" in self.stages[job] and last.get("resolution", {}).get("not_found"),
+                        label+".resolution.not_found")
+            if binding["request_id"] == "past-turn":
+                require({"resolved", "settled"} <= self.stages[job] and last["outcome"] == "succeeded"
+                        and last.get("resolution", {}).get("confirm_usage"), label+".resolution.confirm_usage")
+
+    def progress(self, stage, data, prior, label):
         # Check what this event establishes. An unrelated history need not be
         # complete, and recovery is not a six-stage scripted model turn.
         if prior and stage in ("unverified", "exited", "abandoned"):
@@ -1627,30 +1725,34 @@ class Registrations:
         if "receipt" in data:
             for field in ("job_id", "outcome"):
                 equal(data["receipt"].get(field), data[field], label+".receipt."+field)
-        if stage in ("resolved", "abandoned"):
-            if stage == "resolved":
-                equal(prior["exec"], "unverified", label+".resolved prior")
+        require(type(data.get("usage_conflict", False)) is bool, label+".usage_conflict")
+        if stage in ("resolved", "abandoned", "settled") or (stage == "exited" and "resolution" in data):
+            # jobs.go:596-602,659-666,679-681. A conflict blocks both actions.
+            require(not prior.get("usage_conflict") and not data.get("usage_conflict"), label+".usage_conflict")
+            bound = prior.get("resolution")
+            if bound and bound.get("usage") is not None and (prior.get("usage") or prior["cost_state"] == "settled"):
+                equal(prior.get("usage"), {bound["provider_id"]: bound["usage"]}, label+".usage_conflict")
+                equal(prior["cost"], bound["usage"], label+".usage_conflict.cost")
+        if stage == "settled":
+            settlement_check(data, prior, label)
+        elif prior:
+            equal(data.get("usage"), prior.get("usage"), label+".usage")
+        else:
+            require(not data.get("usage"), label+".usage")
+        resolving = stage == "resolved" or (stage == "exited" and "resolution" in data)
+        if stage == "abandoned":
+            equal(data["outcome"], "abandoned", label+".outcome")
+            resolving = ("resolution" in data or prior["exec"] == "unverified"
+                         or prior.get("waiting") == "budget_confirm")
+        if resolving or stage == "abandoned":
+            job = data["job_id"]
+            # jobs.go:633-657. A missing tail cannot prove non-execution.
+            recorded = (job in self.executions or prior["exec"] not in self.stages[job]
+                        or prior.get("note") == "事件日誌缺漏，保留原投影")
+            if resolving:
+                resolution_check(stage, data, prior, recorded, label)
             else:
-                equal(data["outcome"], "abandoned", label+".outcome")
-            if stage == "resolved" or "resolution" in data:
-                resolution = data["resolution"]
-                require(data["outcome"] in ("abandoned", "succeeded", "stopped", "failed"), label+".outcome")
-                for name in ("exit_evidence", "artifact", "provider_id", "reason"):
-                    require(isinstance(resolution[name], str), label+".resolution."+name)
-                equal(resolution["outcome"], data["outcome"], label+".resolution.outcome")
-                for flag in ("accept_risk", "not_found"):
-                    require(type(resolution[flag]) is bool, label+".resolution."+flag)
-                amount = resolution["usage"]
-                require(amount is None or (type(amount) is int and amount >= 0 and resolution["provider_id"]),
-                        label+".resolution.usage")
-                if amount is not None and data.get("accepted"):
-                    equal(resolution["provider_id"], data["accepted"], label+".resolution.provider_id")
-                if stage == "abandoned" and data["kind"] == "yuki":
-                    require(resolution["not_found"], label+".resolution.not_found")
-                if stage == "resolved":
-                    risk = resolution["accept_risk"] and resolution["reason"].strip()
-                    proof = resolution["exit_evidence"] or resolution["artifact"] or amount is not None
-                    require(risk or (data["outcome"] != "abandoned" and proof), label+".resolution.proof")
+                require(not recorded, label+".executionRecorded")
         if prior and stage != "started":
             equal(data.get("accepted"), prior.get("accepted"), label+".accepted")
         if stage in ("registered", "reserved", "intent", "started", "unverified", "resolved",
@@ -1659,12 +1761,11 @@ class Registrations:
             state = {"registered":"", "reserved":"reserved", "intent":"reserved",
                      "started":"reserved" if script else "committed", "unverified":"unknown",
                      "exited":"reserved" if script else "unknown", "abandoned":"settled", "settled":"settled"}
-            if stage in state and "cost_state" in data:
-                equal(data["cost_state"], state[stage], label+".cost_state")
-            if stage == "resolved" and "cost_state" in data:
-                equal(data["cost_state"], prior["cost_state"], label+".cost_state")
-            if "cost" in data and stage != "settled":
-                equal(data["cost"], prior["cost"] if prior else 0, label+".cost")
+            if stage == "resolved":
+                state[stage] = prior["cost_state"]
+            equal(data.get("cost_state"), state[stage], label+".cost_state")
+            if stage != "settled":
+                equal(data.get("cost"), prior["cost"] if prior else 0, label+".cost")
             if "stop_requested" in data:
                 equal(data["stop_requested"], False if not prior or stage == "resolved" else prior["stop_requested"],
                       label+".stop_requested")
@@ -1748,6 +1849,8 @@ def jobs_check(items, expected, ids, where, since, until, sessions, registry, pr
         seen[job].append(stage)
     if prefix:
         require(tasks == set(sessions), where+".tasks")
+        if registry.replay:
+            registry.check_replay_history(where)
     for job, (_, _, _, phases, _) in by_id.items():
         equal(seen[job], phases, where+".p04.phases")
 

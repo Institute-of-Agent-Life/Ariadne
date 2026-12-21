@@ -35,6 +35,10 @@ func main() {
 	store := jobs.Store{Root: root}
 	var inputs []input
 	must(json.NewDecoder(os.Stdin).Decode(&inputs))
+	if len(os.Args) == 3 && os.Args[2] == "resolution-controls" {
+		history(&store, inputs[0], os.Args[2])
+		return
+	}
 	for _, in := range inputs {
 		var ids []string
 		for _, turn := range in.Turns {
@@ -60,13 +64,13 @@ func main() {
 			must(store.Settle(id, "tokens", in.Turns[i].Tokens))
 		}
 	}
-	if len(os.Args) == 3 && os.Args[2] == "history" {
-		history(&store, inputs[0])
+	if len(os.Args) == 3 && (os.Args[2] == "history" || os.Args[2] == "history-no-query") {
+		history(&store, inputs[0], os.Args[2])
 	}
 }
 
 // Exercise recovery through Store without calling any executor.
-func history(store *jobs.Store, in input) {
+func history(store *jobs.Store, in input, mode string) {
 	begin := func(b jobs.Binding) string {
 		b.TaskID, b.StepKey, b.Executor = in.Task.ID, b.RequestID, "offline"
 		if b.OriginStep == "" {
@@ -81,11 +85,34 @@ func history(store *jobs.Store, in input) {
 		return job.ID
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte("synthetic")))
+	// Independent controls for the general checker, outside the scripted replay.
+	if mode == "resolution-controls" {
+		for _, key := range []string{"hold", "charged", "failed", "stopped"} {
+			id := begin(jobs.Binding{RequestID: key, Kind: "model_turn", ContextID: key, ContextSHA256: digest})
+			must(store.Accept(id, key))
+			must(store.Lost(id))
+			switch key {
+			case "hold":
+				must(store.Resolve(id, jobs.Resolution{Outcome: "abandoned", AcceptUnknownCost: true}))
+			case "charged":
+				amount := int64(5)
+				must(store.Settle(id, key, amount))
+				must(store.Resolve(id, jobs.Resolution{Outcome: "succeeded", ProviderID: key, Usage: &amount}))
+			default:
+				must(store.Resolve(id, jobs.Resolution{Outcome: key}))
+			}
+		}
+		return
+	}
+	query := mode == "history"
 	parent := begin(jobs.Binding{RequestID: "past-turn", Kind: "model_turn",
 		ContextID: "past-context", ContextSHA256: digest})
 	must(store.Accept(parent, "offline-turn"))
 	must(store.Lost(parent))
-	must(store.Resolve(parent, jobs.Resolution{Outcome: "succeeded", ExitEvidence: "synthetic"}))
+	usage := int64(8)
+	must(store.Resolve(parent, jobs.Resolution{
+		Outcome: "succeeded", ProviderID: "offline-turn", Usage: &usage, ConfirmUsage: true,
+	}))
 	child := begin(jobs.Binding{RequestID: "past-tool", Kind: "tool_call", Parent: parent,
 		Tool: "suggest", ArgumentsSHA256: digest, CallID: "past-call"})
 	must(store.Accept(child, "offline-tool"))
@@ -93,7 +120,20 @@ func history(store *jobs.Store, in input) {
 	prior := begin(jobs.Binding{RequestID: "past-lost", Kind: "yuki",
 		Yuki: &jobs.YukiBinding{Origin: "synthetic", Operation: "offline", PayloadHash: digest}})
 	must(store.Lost(prior))
-	must(store.Resolve(prior, jobs.Resolution{Outcome: "abandoned", NotFound: true}))
+	queried := false
+	if query {
+		store.Query = func(j *jobs.Job) (string, *jobs.Receipt, error) {
+			if j.ID != prior {
+				return "", nil, fmt.Errorf("unexpected offline query for %s", j.ID)
+			}
+			queried = true
+			return "not_found", nil, nil
+		}
+	}
+	must(store.Resolve(prior, jobs.Resolution{Outcome: "abandoned", NotFound: query}))
+	if queried != query {
+		panic("past-lost: unexpected lookup path")
+	}
 	id := begin(jobs.Binding{RequestID: "past-retry", OriginStep: "past-lost", Continues: prior,
 		Kind: "model_turn", ContextID: "retry-context", ContextSHA256: digest})
 	must(store.Accept(id, "offline-retry"))

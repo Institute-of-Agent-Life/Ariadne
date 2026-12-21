@@ -70,16 +70,8 @@ allow("history", "activity.view.earlier.pos.selection.pieces.[].end", "終點仍
 allow("history", "activity.view.earlier.pos.table.scroll.[]", "表格舊捲動量仍非負。")
 allow("history", "activity.view.earlier.delete", "保留相同的最後畫布位置。")
 allow("history", "activity.view.last.delete", "前一筆畫布瀏覽具有相同位置。")
-for event in ("abandoned", "resolved"):
-    prefix = "job."+event+".unbound.data.resolution."
-    allow("history", prefix+"accept_risk", "已有獨立處置依據，不依賴風險確認。")
-    allow("history", prefix+"exit_evidence", "處置仍有退出說明或查無操作的證據。")
-    allow("history", prefix+"artifact", "處置可另附產物，無對應外部產物清冊。")
-    allow("history", prefix+"provider_id", "沒有用量結算，提供者識別無獨立引用。")
-    allow("history", prefix+"reason", "有處置依據時可另附原因。")
-allow("history", "job.resolved.unbound.data.resolution.not_found", "非 Yuki 的成功處置以退出證據為準。")
-for event in ("abandoned", "resolved", "exited"):
-    allow("history", "job."+event+".unbound.delete", "未綁定歷史可在上一狀態停止，後續無終態引用。")
+allow("history", "job.abandoned.unbound.data.resolution.reason", "查無委派後放棄可附原因，不影響核實與費用。")
+allow("history", "job.exited.unbound.delete", "未綁定的工具工作可在上一狀態停止，後續無終態引用。")
 
 allow("run", "host.os", "系統名稱只有運行時自述。")
 allow("run", "host.arch", "處理器架構沒有第二份記錄。")
