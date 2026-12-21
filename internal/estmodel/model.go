@@ -2,9 +2,10 @@ package estmodel
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io/fs"
-	"math"
+	"math/big"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -69,6 +70,8 @@ func File(v *baseline.VerifiedRun, role, name string) ([]byte, error) {
 	return nil, mismatch(role + "." + name)
 }
 
+// Open checks command, derivation and report consistency within the archive.
+// Authorization and quarantine require specdiff.VerifyDerived.
 func Open(runs, run string) (*Model, error) {
 	v, e := Archive(runs, run)
 	if e != nil {
@@ -100,9 +103,6 @@ func Check(v *baseline.VerifiedRun) (*Model, error) {
 	}
 	if r.Status != "succeeded" || len(r.EvidenceChanged)+len(r.OriginalsUnchanged) > 0 {
 		return out, mismatch("run.status")
-	}
-	if !reflect.DeepEqual(r.Derivation, m.Derivation) {
-		return out, mismatch("derivation")
 	}
 	if len(m.Steps) != len(r.Steps) {
 		return out, mismatch("steps")
@@ -155,6 +155,20 @@ func Check(v *baseline.VerifiedRun) (*Model, error) {
 	out.ModelSHA256 = SHA(b)
 	tree, err := contrast.DecodeUnique(b, &out.Report)
 	if err != nil {
+		// Recover the precise numeric field even if typed decoding stopped early.
+		var raw any
+		tree, _ = contrast.DecodeUnique(b, &raw)
+		if tree == nil {
+			return out, mismatch("report")
+		}
+	}
+	if fields := numericFields(tree, s.Inference.Cluster != nil); len(fields) > 0 {
+		return out, mismatch(fields...)
+	}
+	if err != nil {
+		if t, ok := err.(*json.UnmarshalTypeError); ok && t.Field != "" {
+			return out, mismatch("report." + t.Field)
+		}
 		return out, mismatch("report")
 	}
 	p := out.Report
@@ -164,7 +178,7 @@ func Check(v *baseline.VerifiedRun) (*Model, error) {
 			fields = append(fields, path)
 		}
 	}
-	for _, path := range []string{"weights", "inference.cluster", "inference.estimate", "inference.se", "inference.groups", "inference.df", "inference.conditions", "formula.fixed_effects", "engine.defaults"} {
+	for _, path := range []string{"weights", "inference.cluster", "inference.groups", "inference.conditions", "formula.fixed_effects", "engine.defaults"} {
 		node := tree
 		for _, part := range strings.Split(path, ".") {
 			obj, _ := node.(map[string]any)
@@ -198,22 +212,15 @@ func Check(v *baseline.VerifiedRun) (*Model, error) {
 	inf := p.Inference
 	check(inf.SEType == s.Inference.SEType, "report.inference.se_type")
 	check(reflect.DeepEqual(inf.Cluster, s.Inference.Cluster), "report.inference.cluster")
-	check(inf.Level > 0 && inf.Level < 1, "report.inference.level")
-	// JSON null silently decodes as numeric zero in a []float64.
-	obj, _ := tree.(map[string]any)
-	inference, _ := obj["inference"].(map[string]any)
-	check(numericPair(inference["ci"]) && Contains(inf.CI, inf.Estimate), "report.inference.ci")
-	if p.Joint != nil {
-		joint, _ := obj["joint"].(map[string]any)
-		if !numericPair(joint["ci"]) {
-			p.Joint.CI = nil
-		}
-	}
+	level, _ := new(big.Rat).SetString(inf.Level.String())
+	check(level != nil && level.Sign() > 0 && level.Cmp(big.NewRat(1, 1)) < 0, "report.inference.level")
+	check(Contains(inf.CI, inf.Estimate), "report.inference.ci")
 	if m.Tolerance == nil {
 		return out, mismatch("tolerance")
 	}
 	check(matches(inf.Estimate, v.Estimate, m.Tolerance.EstimateAbs), "report.inference.estimate")
-	check(inf.SE >= 0 && matches(inf.SE, v.SE, m.Tolerance.SEAbs), "report.inference.se")
+	se, _ := new(big.Rat).SetString(inf.SE.String())
+	check(se != nil && se.Sign() >= 0 && matches(inf.SE, v.SE, m.Tolerance.SEAbs), "report.inference.se")
 	if (out.Flags["--joint"] == "") != (p.Joint == nil) {
 		check(false, "report.joint")
 	}
@@ -222,18 +229,81 @@ func Check(v *baseline.VerifiedRun) (*Model, error) {
 	}
 	return out, nil
 }
-func numericPair(raw any) bool {
-	values, ok := raw.([]any)
-	return ok && len(values) == 2 && values[0] != nil && values[1] != nil
+
+// JSON decoding into integers accepts null, and json.Number also accepts
+// quoted numbers. Check the original tokens before admitting either.
+func numericFields(tree any, clustered bool) []string {
+	var fields []string
+	number := func(path string, value any, integer bool) {
+		n, ok := value.(json.Number)
+		if ok {
+			if integer {
+				_, err := n.Int64()
+				ok = err == nil
+			} else {
+				_, err := n.Float64()
+				ok = err == nil
+			}
+		}
+		if !ok {
+			fields = append(fields, "report."+path)
+		}
+	}
+	pair := func(path string, value any) {
+		v, _ := value.([]any)
+		if len(v) != 2 {
+			fields = append(fields, "report."+path)
+			return
+		}
+		for i, n := range v {
+			number(fmt.Sprintf("%s[%d]", path, i), n, false)
+		}
+	}
+	obj, _ := tree.(map[string]any)
+	number("n", obj["n"], true)
+	inf, _ := obj["inference"].(map[string]any)
+	for _, name := range []string{"estimate", "se", "df", "level"} {
+		number("inference."+name, inf[name], false)
+	}
+	if clustered || inf["groups"] != nil {
+		number("inference.groups", inf["groups"], true)
+	}
+	pair("inference.ci", inf["ci"])
+	if obj["joint"] != nil {
+		j, _ := obj["joint"].(map[string]any)
+		number("joint.delta", j["delta"], false)
+		number("joint.level", j["level"], false)
+		pair("joint.ci", j["ci"])
+		method, _ := j["method"].(map[string]any)
+		for _, name := range []string{"seed", "reps"} {
+			number("joint.method."+name, method[name], true)
+		}
+		cells, _ := j["cells"].([]any)
+		if len(cells) != 2 {
+			fields = append(fields, "report.joint.cells")
+		}
+		for i, cell := range cells {
+			c, _ := cell.(map[string]any)
+			for _, name := range []string{"estimate", "se", "n"} {
+				number(fmt.Sprintf("joint.cells[%d].%s", i, name), c[name], name == "n")
+			}
+		}
+	}
+	return fields
 }
 
-func Contains(ci []float64, value float64) bool {
-	return len(ci) == 2 && ci[0] <= value && value <= ci[1]
+func Contains(ci []json.Number, value json.Number) bool {
+	if len(ci) != 2 {
+		return false
+	}
+	lo, _ := new(big.Rat).SetString(ci[0].String())
+	hi, _ := new(big.Rat).SetString(ci[1].String())
+	x, _ := new(big.Rat).SetString(value.String())
+	return lo != nil && hi != nil && x != nil && lo.Cmp(x) <= 0 && x.Cmp(hi) <= 0
 }
-func matches(value float64, r baseline.Reading, tol string) bool {
-	x, e := strconv.ParseFloat(r.Raw, 64)
-	t, err := strconv.ParseFloat(tol, 64)
-	return r.Reason == "" && e == nil && err == nil && math.Abs(value-x) <= t
+func matches(value json.Number, r baseline.Reading, tol string) bool {
+	ok, err := baseline.WithinTolerance(value.String(), r.Raw, tol)
+	return r.Reason == "" && err == nil && ok
 }
 func probe(v *baseline.VerifiedRun, engine Engine, version string) string {
 	path := "env_probes." + engine.Probe

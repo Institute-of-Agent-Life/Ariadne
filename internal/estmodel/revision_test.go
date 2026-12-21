@@ -1,0 +1,158 @@
+package estmodel
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
+)
+
+func TestRevisionModels(t *testing.T) {
+	t.Parallel()
+	base := t04.New(t)
+	base.Load(t, "A")
+	_, e := Open(base.Runs, base.IDs["A"])
+	t04.Must(t, e)
+	run := func(name string, edit t04.Edit, fields ...string) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := *base
+			f.Runs = t.TempDir()
+			f.IDs = map[string]string{}
+			id := f.Add(t, name, "A", edit)
+			_, e := Open(f.Runs, id)
+			if len(fields) == 0 {
+				t04.Must(t, e)
+				return
+			}
+			var bad *Error
+			if !errors.As(e, &bad) || bad.Code != "model_mismatch" {
+				t.Fatalf("want model_mismatch %v got %v", fields, e)
+			}
+			for _, s := range fields {
+				if !strings.Contains(e.Error(), s) {
+					t.Fatalf("missing %s in %v", s, e)
+				}
+			}
+		})
+	}
+	for _, c := range []struct {
+		name  string
+		args  []string
+		field string
+	}{
+		{"hidden-clean", []string{"--restore-record", "n0008"}, "--restore-record"},
+		{"hidden-duplicate", []string{"--spec", "old"}, "--spec"},
+		{"separate", []string{"--restore-record", "n0008"}, "--restore-record"},
+		{"equals", []string{"--restore-record=n0008"}, "--restore-record"},
+		{"mixed", []string{"--restore-record", "n0008", "--restore-record=n0008"}, "--restore-record"},
+		{"mixed-spec", []string{"--spec=old"}, "--spec"},
+		{"legal", nil, ""},
+	} {
+		var fields []string
+		if c.field != "" {
+			fields = []string{"steps[0].pipeline[0].argv." + c.field}
+		}
+		run("F2/"+c.name, func(t *testing.T, s t04.Source) {
+			p := s.M.Steps[0].Pipeline
+			if c.name != "mixed-spec" {
+				s.Replace(t, "model.json", `"stage": 0`, `"stage": 1`)
+				if !strings.HasPrefix(c.name, "hidden") {
+					p[1] = p[0]
+					p[0] = []string{"/usr/bin/python3", "-c", "import argparse; p=argparse.ArgumentParser(); p.add_argument('--restore-record',action='append'); p.parse_args()"}
+				}
+			}
+			p[0] = append(p[0], c.args...)
+		}, fields...)
+	}
+	for _, extra := range []bool{false, true} {
+		name := "control"
+		var fields []string
+		if extra {
+			name = "substring"
+			fields = []string{"env_probes.r_version.stdout"}
+		}
+		run("I1/"+name, func(t *testing.T, s t04.Source) {
+			s.Replace(t, "model.json", "^R version", "R version")
+			s.Replace(t, "model.json", `\\)$"`, `\\)"`)
+			if extra {
+				p := s.M.EnvProbes[0].Argv
+				s.Replace(t, "model.json", p[3], "cat(R.version.string,1)")
+				p[3] = "cat(R.version.string,1)"
+			}
+		}, fields...)
+	}
+	for _, field := range []string{"estimate", "se"} {
+		for _, c := range []struct {
+			name, tol, offset string
+			bad               bool
+		}{
+			{"equal", "1e-9", "1e-9", false}, {"inside", "1e-9", "0.99999999e-9", false}, {"outside", "1e-9", "1.00000001e-9", true}, {"zero", "0", "1e-17", true}, {"exact", "0", "0", false},
+		} {
+			var fields []string
+			if c.bad {
+				fields = []string{"report.inference." + field}
+			}
+			run("F8/"+field+"/"+c.name, func(t *testing.T, s t04.Source) {
+				s.M.Tolerance.EstimateAbs = c.tol
+				s.M.Tolerance.SEAbs = c.tol
+				s.Report(t, `from decimal import Decimal
+    literal = str(Decimal(str(cell["`+field+`"]))+Decimal("`+c.offset+`"))
+    report["inference"]["`+field+`"]="LITERAL"`)
+				s.Script(t, `allow_nan=False)`, `allow_nan=False).replace('"LITERAL"',literal)`)
+			}, fields...)
+		}
+	}
+	for _, field := range []string{"df", "groups", "estimate", "se", "level"} {
+		for _, mode := range []string{"null", "missing", "string"} {
+			code := `report["inference"]["` + field + `"]=None`
+			if mode == "missing" {
+				code = `del report["inference"]["` + field + `"]`
+			}
+			if mode == "string" {
+				code = `report["inference"]["` + field + `"]="0"`
+			}
+			run("F5/"+field+"/"+mode, func(t *testing.T, s t04.Source) { s.Report(t, code) }, "report.inference."+field)
+		}
+	}
+}
+
+func TestCleaningValues(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		kind   string
+		change baseline.LeverChange
+		argv   []string
+		ok     bool
+	}{
+		{"option", baseline.LeverChange{New: "full"}, []string{"full"}, true},
+		{"option", baseline.LeverChange{New: "full"}, nil, false},
+		{"option", baseline.LeverChange{New: "full"}, []string{"other"}, false},
+		{"option", baseline.LeverChange{New: "full"}, []string{"full", "full"}, false},
+		{"option", baseline.LeverChange{New: "default"}, []string{"default"}, false},
+		{"option", baseline.LeverChange{New: "default"}, nil, true},
+		{"set", baseline.LeverChange{Base: []string{"x", "y"}, Remove: []string{"y"}, Add: []string{"z"}}, []string{"z", "x"}, true},
+		{"set", baseline.LeverChange{Base: []string{"x", "y"}, Remove: []string{"y"}, Add: []string{"z"}}, []string{"z", "y"}, false},
+	} {
+		l := branch.Lever{ID: "clean", Kind: tc.kind, Default: "default"}
+		tc.change.Lever = l.ID
+		x := &baseline.Derivation{Mode: "run", Changes: []baseline.LeverChange{tc.change}}
+		if checkCleaning(l, tc.argv, x) != tc.ok {
+			t.Error(tc)
+		}
+		if len(tc.argv) > 0 {
+			x.Mode = "preview"
+			if checkCleaning(l, tc.argv, x) {
+				t.Fatal("preview accepted")
+			}
+			x.Mode = "run"
+			x.Changes[0].Lever = "other"
+			if checkCleaning(l, tc.argv, x) {
+				t.Fatal("unbound lever accepted")
+			}
+		}
+	}
+}

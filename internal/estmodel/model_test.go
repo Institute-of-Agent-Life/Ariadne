@@ -2,14 +2,16 @@ package estmodel
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
-	"os"
-	"path/filepath"
-	"reflect"
 )
 
 func TestModels(t *testing.T) {
@@ -97,8 +99,8 @@ func TestModels(t *testing.T) {
 			t.Fatal(got, m.Expected)
 		}
 		want := f.Oracle.Cells["base-"+id]
-		t04.Near(t, m.Report.Inference.Estimate, want.Estimate)
-		t04.Near(t, m.Report.Inference.SE, want.SE["cluster_app"])
+		t04.Near(t, t04.Float(t, m.Report.Inference.Estimate), want.Estimate)
+		t04.Near(t, t04.Float(t, m.Report.Inference.SE), want.SE["cluster_app"])
 		if !slices.Equal(m.Keys, f.Oracle.Samples["base"][id].Keys) || m.Report.N != want.N {
 			t.Fatal(id, "sample")
 		}
@@ -133,13 +135,13 @@ func TestExpected(t *testing.T) {
 		"--spec": {"extended": {"terms": []byte(`["cost","area","trend"]`)}},
 		"--vcov": {"one": {"inference": []byte(`{"se_type":"iid","cluster":null}`)}}}}
 	argv := []string{"calc", "--spec", "extended", "--vcov", "one"}
-	got, _, _, e := derive(decl, argv, nil, nil)
+	got, _, _, e := derive(decl, []baseline.Step{{Pipeline: [][]string{argv}}}, branch.Levers{}, nil)
 	t04.Must(t, e)
 	if !slices.Equal(got.Terms, []string{"cost", "area", "trend"}) || got.Inference.SEType != "iid" {
 		t.Fatal(got)
 	}
 	decl.Flags["--spec"]["extended"]["sample"] = []byte(`"all"`)
-	if _, _, _, e = derive(decl, argv, nil, nil); e == nil || !strings.Contains(e.Error(), "--spec.extended.sample") {
+	if _, _, _, e = derive(decl, []baseline.Step{{Pipeline: [][]string{argv}}}, branch.Levers{}, nil); e == nil || !strings.Contains(e.Error(), "--spec.extended.sample") {
 		t.Fatalf("spec changed sample: %v", e)
 	}
 }

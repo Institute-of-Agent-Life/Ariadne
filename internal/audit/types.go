@@ -57,14 +57,17 @@ type Exclusion struct {
 	Missing []string `json:"missing"`
 }
 type Result struct {
-	Schema    string            `json:"schema"`
-	Run       string            `json:"run"`
-	RunSHA256 string            `json:"run_sha256"`
-	Expected  estmodel.Settings `json:"expected"`
-	Checks    []Check           `json:"checks"`
-	Excluded  []Exclusion       `json:"excluded"`
-	Keys      []string          `json:"-"`
-	data      *panel
+	Schema              string                    `json:"schema"`
+	Run                 string                    `json:"run"`
+	RunSHA256           string                    `json:"run_sha256"`
+	Expected            estmodel.Settings         `json:"expected"`
+	Checks              []Check                   `json:"checks"`
+	Excluded            []Exclusion               `json:"excluded"`
+	UnrecognizedColumns []string                  `json:"unrecognized_columns,omitempty"`
+	Entity              string                    `json:"-"`
+	FixedGroups         map[string]map[string]int `json:"-"`
+	Keys                []string                  `json:"-"`
+	data                *panel
 }
 
 func (a *Result) OK() bool {

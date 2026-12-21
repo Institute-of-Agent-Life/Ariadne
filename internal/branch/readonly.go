@@ -2,9 +2,12 @@ package branch
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"reflect"
+	"slices"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
@@ -46,13 +49,30 @@ func (d *Dispatcher) CheckDerivation(v *baseline.VerifiedRun) error {
 	if e != nil || j.Exec != "exited" || j.Outcome != "succeeded" {
 		return errors.New("job.exec")
 	}
+	// Both files are canonical. Compare their shared top-level fields
+	// without projecting the registration down to its P03 Binding.
+	var request, jobFields map[string]json.RawMessage
+	if json.Unmarshal(data, &request) != nil || json.Unmarshal(encode(j), &jobFields) != nil {
+		return errors.New("job.binding")
+	}
+	for _, key := range slices.Sorted(maps.Keys(request)) {
+		if other, ok := jobFields[key]; ok && key != "args" && !bytes.Equal(request[key], other) {
+			return errors.New("job." + key)
+		}
+	}
 	job, e := decodeRun(j)
 	if e != nil || job.Binding != *b || job.Digest != v.Record.ManifestSHA256 || j.Version != x.Preview.Version {
 		return errors.New("job.binding")
 	}
 	receipt, e := readJSON[jobs.Receipt](d.work, "jobs/"+id+"/receipt.json")
-	if e != nil || j.CheckRunReceipt(x.RequestID, v.Record.RunID, v.RunSHA256(), receipt) != nil {
+	if e != nil {
 		return errors.New("receipt")
+	}
+	if e = j.CheckRunReceipt(x.RequestID, v.Record.RunID, v.RunSHA256(), receipt); e != nil {
+		if errors.Is(e, jobs.ErrUnverified) {
+			return errors.New("receipt")
+		}
+		return e
 	}
 	use, e := readJSON[Reservation](d.work, b.use())
 	want := Result{Run: v.Record.RunID, RunSHA256: v.RunSHA256(), Status: "succeeded"}

@@ -2,6 +2,7 @@ package audit
 
 import (
 	"cmp"
+	"maps"
 	"math"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,8 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 )
 
+// Run audits the archive only. It does not verify workspace authorization
+// or quarantine. Call specdiff.VerifyDerived when admitting a run.
 func Run(runs, run string) (*Result, error) {
 	v, e := estmodel.Archive(runs, run)
 	if e != nil {
@@ -57,6 +60,7 @@ func Inspect(v *baseline.VerifiedRun, m *estmodel.Model, r *lineage.Run) *Result
 		checkSource(v, s, spec, t.rows, src)
 	}
 	c := d.Candidates
+	a.Entity = c.Entity
 	t, e := read(v, "input", c.Table, c.Key, c.Entity, c.Time)
 	months := d.Time.Range
 	if e != nil || d.Time.Column != c.Time || d.Time.Format != "YYYY-MM" || len(months) != 2 || !validMonth(months[0]) || !validMonth(months[1]) {
@@ -109,13 +113,51 @@ func equal(x, y string) bool {
 }
 func (a *Result) checkFrame(v *baseline.VerifiedRun, m *estmodel.Model, d declaration, c *Check) {
 	file := d.Frame.File
-	vars := variables(m.Expected)
-	t, e := read(v, "output", file, d.Frame.Key)
+	t, e := read(v, "output", file)
 	if e != nil {
 		fileError(c, file)
 		return
 	}
 	c.Counts["rows"] = len(t.rows)
+	required := map[string]bool{d.Frame.Key: true}
+	for _, name := range variables(m.Expected) {
+		required[name] = true
+	}
+	a.FixedGroups = map[string]map[string]int{}
+	for _, name := range m.Expected.FixedEffects {
+		required[name] = true
+		a.FixedGroups[name] = map[string]int{}
+	}
+	if weight, ok := m.Expected.Weights.(string); ok && weight != "" {
+		required[weight] = true
+	}
+	for _, name := range slices.Sorted(maps.Keys(required)) {
+		if !t.cols[name] {
+			c.add(Mismatch, Item{File: file, Variable: name, Reason: "missing_column"})
+		}
+	}
+	// T04 joint-spec exports the from frame only. A union frame may also
+	// include the other cell's controls. Audit any such values if present.
+	allowed := maps.Clone(required)
+	if j := m.Report.Joint; m.Flags["--joint"] == "spec" && j != nil && len(j.Cells) == 2 {
+		for _, name := range j.Cells[1].Settings.Terms {
+			allowed[name] = true
+		}
+	}
+	var vars []string
+	for _, name := range slices.Sorted(maps.Keys(t.cols)) {
+		if _, ok := m.Declaration.Variables[name]; ok {
+			vars = append(vars, name)
+			if !allowed[name] {
+				c.add(Mismatch, Item{File: file, Variable: name, Reason: "unexpected_variable"})
+			}
+		} else if !allowed[name] {
+			a.UnrecognizedColumns = append(a.UnrecognizedColumns, name)
+		}
+	}
+	if !t.cols[d.Frame.Key] {
+		return
+	}
 	seen := map[string]bool{}
 	for _, row := range t.rows {
 		key := row.data[d.Frame.Key]
@@ -158,6 +200,7 @@ func (a *Result) checkFrame(v *baseline.VerifiedRun, m *estmodel.Model, d declar
 			if !ok {
 				continue
 			}
+			a.FixedGroups[name][val]++
 			var expected string
 			switch name {
 			case d.Candidates.Entity:

@@ -1,6 +1,8 @@
 package specdiff
 
 import (
+	"encoding/json"
+
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/audit"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
@@ -18,8 +20,8 @@ type Study struct {
 	Synthetic bool   `json:"synthetic"`
 }
 type Tolerance struct {
-	EstimateAbs float64 `json:"estimate_abs"`
-	SEAbs       float64 `json:"se_abs"`
+	EstimateAbs string `json:"estimate_abs"`
+	SEAbs       string `json:"se_abs"`
 }
 type SequenceRequest struct {
 	OriginalOld string     `json:"original_old"`
@@ -93,14 +95,14 @@ type Cell struct {
 
 // A missing or invalid cell has no estimate. Zero estimates and SEs must survive JSON.
 type CellEstimate struct {
-	Estimate float64   `json:"estimate"`
-	SE       float64   `json:"se"`
-	CI       []float64 `json:"ci"`
-	Level    float64   `json:"level"`
-	N        int       `json:"n"`
-	Groups   *int      `json:"groups"`
-	SEType   string    `json:"se_type"`
-	Cluster  *string   `json:"cluster"`
+	Estimate json.Number   `json:"estimate"`
+	SE       json.Number   `json:"se"`
+	CI       []json.Number `json:"ci"`
+	Level    json.Number   `json:"level"`
+	N        int           `json:"n"`
+	Groups   *int          `json:"groups"`
+	SEType   string        `json:"se_type"`
+	Cluster  *string       `json:"cluster"`
 }
 type IntervalStatus string
 
@@ -114,8 +116,8 @@ type Interval struct {
 	Status IntervalStatus   `json:"status"`
 	Reason string           `json:"reason,omitempty"`
 	Fields []string         `json:"fields,omitempty"`
-	CI     []float64        `json:"ci,omitempty"`
-	Level  float64          `json:"level,omitempty"`
+	CI     []json.Number    `json:"ci,omitempty"`
+	Level  json.Number      `json:"level,omitempty"`
 	Method *estmodel.Method `json:"method,omitempty"`
 }
 type Group struct {
@@ -155,9 +157,11 @@ type SequenceTable struct {
 }
 
 type InferenceRow struct {
-	Run string `json:"run"`
-	estmodel.Statistics
-	WidthChange float64 `json:"width_change"`
+	Run    string     `json:"run"`
+	Status CellStatus `json:"status"`
+	Reason string     `json:"reason,omitempty"`
+	*estmodel.Statistics
+	WidthChange *float64 `json:"width_change,omitempty"`
 }
 type InferenceTable struct {
 	Header[InferenceRequest]
@@ -172,13 +176,17 @@ type GroupList struct {
 }
 type ListsTable struct {
 	Header[ListsRequest]
-	AList     GroupList `json:"a_list"`
-	BList     GroupList `json:"b_list"`
-	Common    GroupList `json:"common"`
-	Exited    GroupList `json:"exited"`
-	Entered   GroupList `json:"entered"`
-	Union     GroupList `json:"union"`
-	Estimates []float64 `json:"estimates"`
+	Status CellStatus `json:"status"`
+	*ListResults
+}
+type ListResults struct {
+	AList     GroupList     `json:"a_list"`
+	BList     GroupList     `json:"b_list"`
+	Common    GroupList     `json:"common"`
+	Exited    GroupList     `json:"exited"`
+	Entered   GroupList     `json:"entered"`
+	Union     GroupList     `json:"union"`
+	Estimates []json.Number `json:"estimates"`
 }
 type EngineCheck struct {
 	ID     string `json:"id"`
@@ -188,9 +196,9 @@ type EngineCheck struct {
 }
 type EnginesTable struct {
 	Header[EnginesRequest]
-	Checks          []EngineCheck       `json:"checks"`
-	FirstDivergence string              `json:"first_divergence"`
+	Checks          []EngineCheck       `json:"checks,omitempty"`
+	FirstDivergence string              `json:"first_divergence,omitempty"`
 	Status          string              `json:"status"`
 	Files           []map[string]string `json:"files"`
-	Results         []estmodel.Report   `json:"results"`
+	Results         []estmodel.Report   `json:"results,omitempty"`
 }

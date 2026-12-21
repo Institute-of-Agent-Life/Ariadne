@@ -61,6 +61,12 @@ func Copy(t *testing.T, dst, src string) {
 }
 func JSON(t *testing.T, x any) []byte { t.Helper(); b, e := json.Marshal(x); Must(t, e); return b }
 func SHA(b []byte) string             { return fmt.Sprintf("%x", sha256.Sum256(b)) }
+func Float(t *testing.T, n json.Number) float64 {
+	t.Helper()
+	x, e := n.Float64()
+	Must(t, e)
+	return x
+}
 func Near(t *testing.T, x, y float64) {
 	t.Helper()
 	if !(math.Abs(x-y) <= max(1e-12, 1e-9*max(math.Abs(x), math.Abs(y)))) {

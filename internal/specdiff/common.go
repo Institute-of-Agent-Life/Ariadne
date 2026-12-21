@@ -4,12 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
-	"math"
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/audit"
@@ -31,6 +30,39 @@ type input struct {
 type rawInput struct {
 	SHA256 string `json:"sha256"`
 	Rows   *int64 `json:"rows"`
+	Reason string `json:"reason,omitempty"`
+}
+
+func inputInfo(v *baseline.VerifiedRun, f baseline.FileRecord) (rawInput, error) {
+	info := rawInput{SHA256: f.SHA256, Rows: f.Rows}
+	if info.Rows != nil {
+		return info, nil
+	}
+	if !strings.EqualFold(filepath.Ext(f.Path), ".csv") {
+		info.Reason = "not_registered"
+		return info, nil
+	}
+	bad := fail("precondition", "input."+f.Path+".rows")
+	r, err := v.CSV("evidence/files/" + f.Path)
+	if err != nil || r == nil {
+		return info, bad
+	}
+	if _, err = r.Read(); err != nil {
+		return info, bad
+	}
+	r.ReuseRecord = true
+	var n int64
+	for {
+		_, err = r.Read()
+		if err == io.EOF {
+			info.Rows = &n
+			return info, nil
+		}
+		if err != nil {
+			return info, bad
+		}
+		n++
+	}
 }
 
 func digest(x any) string {
@@ -87,7 +119,11 @@ func readRun(runs, work, id string) (*input, error) {
 			return nil, fail("precondition", f.Role+"."+f.Path)
 		}
 		if f.Role == "input" {
-			x.rows[f.Path] = rawInput{f.SHA256, f.Rows}
+			info, err := inputInfo(v, f)
+			if err != nil {
+				return nil, err
+			}
+			x.rows[f.Path] = info
 		}
 	}
 	if len(v.Manifest.Files) != len(v.Record.Files) {
@@ -108,6 +144,18 @@ func readRun(runs, work, id string) (*input, error) {
 	if !x.audit.OK() {
 		x.Status = Invalid
 		x.Audit = x.audit
+		for _, check := range x.audit.Checks {
+			for _, item := range check.Items {
+				path := "checks." + string(check.Kind) + "." + item.Reason
+				if item.Key != "" {
+					path += "." + item.Key
+				}
+				if item.Variable != "" {
+					path += "." + item.Variable
+				}
+				x.Fields = append(x.Fields, path)
+			}
+		}
 	}
 	return x, nil
 }
@@ -179,31 +227,34 @@ func header[Q any](schema string, q Q, requested *Tolerance, xs []*input) (Heade
 	for _, x := range xs {
 		h.Evidence = append(h.Evidence, x.Evidence)
 	}
-	t := xs[0].manifest.Tolerance
-	if t == nil {
-		return h, fail("precondition", "tolerance")
-	}
-	read := func(value string, field string, selectValue func(Tolerance) float64) (float64, error) {
-		n, e := strconv.ParseFloat(value, 64)
-		if e != nil || math.IsNaN(n) || math.IsInf(n, 0) || n < 0 {
-			return 0, fail("precondition", field)
+	for _, x := range xs {
+		t := x.manifest.Tolerance
+		if t == nil {
+			return h, fail("precondition", "tolerance")
 		}
-		if requested != nil {
-			v := selectValue(*requested)
-			if !(v >= 0 && v <= n) {
-				return 0, fail("precondition", field)
-			}
-			n = v
+		if h.Tolerance.EstimateAbs == "" || within(t.EstimateAbs, "0", h.Tolerance.EstimateAbs) {
+			h.Tolerance.EstimateAbs = t.EstimateAbs
 		}
-		return n, nil
+		if h.Tolerance.SEAbs == "" || within(t.SEAbs, "0", h.Tolerance.SEAbs) {
+			h.Tolerance.SEAbs = t.SEAbs
+		}
 	}
-	var e error
-	h.Tolerance.EstimateAbs, e = read(t.EstimateAbs, "tolerance.estimate_abs", func(t Tolerance) float64 { return t.EstimateAbs })
-	if e != nil {
-		return h, e
+	if requested != nil {
+		tighter := func(value, limit string) bool { return within("0", "0", value) && within(value, "0", limit) }
+		if !tighter(requested.EstimateAbs, h.Tolerance.EstimateAbs) {
+			return h, fail("precondition", "tolerance.estimate_abs")
+		}
+		if !tighter(requested.SEAbs, h.Tolerance.SEAbs) {
+			return h, fail("precondition", "tolerance.se_abs")
+		}
+		h.Tolerance = *requested
 	}
-	h.Tolerance.SEAbs, e = read(t.SEAbs, "tolerance.se_abs", func(t Tolerance) float64 { return t.SEAbs })
-	return h, e
+	return h, nil
+}
+
+func within[A, B ~string](a A, b B, limit string) bool {
+	ok, e := baseline.WithinTolerance(string(a), string(b), limit)
+	return e == nil && ok
 }
 
 func studyDiff(a, b Study) []string {
@@ -337,22 +388,17 @@ func switches(a, b *input, flag string) []string {
 	return diff
 }
 
-func invalidRun(x *input) error {
-	if x.Status == OK {
-		return nil
-	}
-	if x.audit == nil {
-		return fail("model_mismatch", x.Fields...)
-	}
-	code := "audit_failed"
-	var fields []string
-	for _, c := range x.audit.Checks {
-		for _, item := range c.Items {
-			if item.Reason == "sample_mismatch" {
-				code = item.Reason
+func sampleMismatch(xs []*input) error {
+	for _, x := range xs {
+		if x.audit != nil {
+			for _, check := range x.audit.Checks {
+				for _, item := range check.Items {
+					if item.Reason == "sample_mismatch" {
+						return fail("sample_mismatch", x.Fields...)
+					}
+				}
 			}
-			fields = append(fields, "checks."+string(c.Kind)+"."+item.Reason+"."+item.Key)
 		}
 	}
-	return fail(code, fields...)
+	return nil
 }

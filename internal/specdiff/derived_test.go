@@ -42,15 +42,23 @@ func verified(t *testing.T, runs, work string, x any) []byte {
 
 func restore(t *testing.T, d *branch.Dispatcher, f *t04.Suite, base string) branch.Request {
 	t.Helper()
+	return restoreKeys(t, d, f, base, []string{"n0008"})
+}
+func restoreKeys(t *testing.T, d *branch.Dispatcher, f *t04.Suite, base string, keys []string) branch.Request {
 	r := lineage.Open(filepath.Join(f.Runs, base))
-	rec, e := r.Record("n0008")
-	t04.Must(t, e)
+
 	req := t04.SHA([]byte(base))[:32]
 	id := "sel-" + t04.SHA([]byte(base + "\n" + req))[:32]
-	item := map[string]any{"run": base, "record": "n0008", "unit": rec.Unit, "start": 0, "end": 1, "text": string([]rune(*rec.Text)[:1]), "record_sha256": t04.SHA([]byte(*rec.Text))}
-	sel := map[string]any{"schema": "ariadne.selection/v1", "synthetic": true, "id": id, "request_id": req, "context": map[string]string{"run": base, "study": "t04", "branch": "base"}, "items": []any{item}}
+	var items []any
+	for _, key := range keys {
+		rec, e := r.Record(key)
+		t04.Must(t, e)
+		item := map[string]any{"run": base, "record": key, "unit": rec.Unit, "start": 0, "end": 1, "text": string([]rune(*rec.Text)[:1]), "record_sha256": t04.SHA([]byte(*rec.Text))}
+		items = append(items, item)
+	}
+	sel := map[string]any{"schema": "ariadne.selection/v1", "synthetic": true, "id": id, "request_id": req, "context": map[string]string{"run": base, "study": "t04", "branch": "base"}, "items": items}
 	t04.Write(t, filepath.Join(f.Work, "selections", id, "selection.json"), t04.JSON(t, sel))
-	p, e := d.Propose(branch.Input{RequestID: "proposal-" + req, Base: branch.Base{Run: base}, Scope: "record", Changes: []branch.Change{{Lever: "restore_record", Add: []string{"n0008"}}}, Selection: &branch.Reference{ID: id}, CreatedBy: "tester", Label: "合成恢復", Purpose: "核對模型框", Reason: "合成測試"})
+	p, e := d.Propose(branch.Input{RequestID: "proposal-" + req, Base: branch.Base{Run: base}, Scope: "record", Changes: []branch.Change{{Lever: "restore_record", Add: keys}}, Selection: &branch.Reference{ID: id}, CreatedBy: "tester", Label: "合成恢復", Purpose: "核對模型框", Reason: "合成測試"})
 	t04.Must(t, e)
 	v, e := d.Preview(p.ID)
 	t04.Must(t, e)
@@ -189,6 +197,7 @@ func derived(t *testing.T, originals *t04.Suite) {
 			}
 			verified(t, f.Runs, f.Work, table)
 			deniedBoth(t, f.Runs, "", q, raw, "workspace_required", "workspace")
+			t.Run("F4", func(t *testing.T) { jobFields(t, &f, q, raw, jobID) })
 			for field, file := range map[string]string{
 				"authorization.use":  "authorizations/" + req.Authorization + "/uses/0/" + req.RequestID + ".json",
 				"authorization.item": "authorizations/" + req.Authorization + "/authorization.json",

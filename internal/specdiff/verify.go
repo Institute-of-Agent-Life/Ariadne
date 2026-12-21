@@ -66,7 +66,16 @@ func bindings(q any) ([]string, []string) {
 }
 
 func replay[Q, T any](runs, work string, raw []byte, generate func(string, string, Q) (*T, error)) ([]string, error) {
-	var h Header[Q]
+	// Decode only replay inputs. A changed output type (including a
+	// numeric tolerance in place of a string) is a field difference.
+	var h struct {
+		Request       Q      `json:"request"`
+		RequestSHA256 string `json:"request_sha256"`
+		Evidence      []struct {
+			Run       string `json:"run"`
+			RunSHA256 string `json:"run_sha256"`
+		} `json:"evidence"`
+	}
 	before, e := contrast.DecodeUnique(raw, &h)
 	if e != nil {
 		return nil, e

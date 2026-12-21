@@ -1,6 +1,7 @@
 package specdiff
 
 import (
+	"encoding/json"
 	"maps"
 	"slices"
 
@@ -74,10 +75,11 @@ func Lists(runs, workspace string, q ListsRequest) (*ListsTable, error) {
 	if d := switches(a, b, flag); len(d) > 0 {
 		return nil, fail("precondition", d...)
 	}
-	for _, x := range xs {
-		if e := invalidRun(x); e != nil {
-			return nil, e
-		}
+	if e := sampleMismatch(xs); e != nil {
+		return nil, e
+	}
+	if a.Status != OK || b.Status != OK {
+		return &ListsTable{Header: h, Status: Invalid}, nil
 	}
 	left, right := grouped(a, q.By), grouped(b, q.By)
 	var common, exited, entered []string
@@ -103,5 +105,5 @@ func Lists(runs, workspace string, q ListsRequest) (*ListsTable, error) {
 		group.Whole, group.Partial, group.Items = g.Whole, g.Partial, x.Items
 		return group
 	}
-	return &ListsTable{Header: h, AList: list(slices.Sorted(maps.Keys(left))), BList: list(slices.Sorted(maps.Keys(right))), Common: list(common), Union: list(union), Exited: change(exited, a, b), Entered: change(entered, b, a), Estimates: []float64{a.model.Report.Inference.Estimate, b.model.Report.Inference.Estimate}}, nil
+	return &ListsTable{Header: h, Status: OK, ListResults: &ListResults{AList: list(slices.Sorted(maps.Keys(left))), BList: list(slices.Sorted(maps.Keys(right))), Common: list(common), Union: list(union), Exited: change(exited, a, b), Entered: change(entered, b, a), Estimates: []json.Number{a.model.Report.Inference.Estimate, b.model.Report.Inference.Estimate}}}, nil
 }

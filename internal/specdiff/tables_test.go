@@ -46,6 +46,9 @@ func TestTables(t *testing.T) {
 		name string
 		run  func(*testing.T, *t04.Suite)
 	}{
+		{"F1", frameColumns}, {"F2", multipleRestores}, {"F3", checkProbes}, {"F5", jointFields},
+		{"F6", pairwise}, {"F7", inputRows}, {"F7-other", otherInput}, {"F8", literals},
+		{"F9", invalidTables}, {"F10", sampleExplanation}, {"I2", direction}, {"I5", workdir},
 		{"Comparisons", comparisons}, {"Derived", derived}, {"Joint", joint}, {"D", fourthCell},
 	} {
 		t.Run(group.name, func(t *testing.T) {
@@ -54,7 +57,8 @@ func TestTables(t *testing.T) {
 			f.Runs = t.TempDir()
 			f.Work = t.TempDir()
 			f.IDs = maps.Clone(base.IDs)
-			if group.name != "D" {
+			switch group.name {
+			case "Comparisons", "Derived", "Joint", "F3", "F7", "F10":
 				t04.Copy(t, f.Runs, base.Runs)
 			}
 			group.run(t, &f)
@@ -97,9 +101,9 @@ func comparisons(t *testing.T, f *t04.Suite) {
 			if cell.Cell != name || cell.Status != OK || cell.N != want.N || cell.Groups == nil || *cell.Groups != want.Groups || len(cell.Excluded) != 120-want.N {
 				t.Fatal(name, cell.Status, cell.N, len(cell.Excluded))
 			}
-			t04.Near(t, cell.Estimate, want.Estimate)
-			t04.Near(t, cell.Estimate, paper.Cells[name])
-			t04.Near(t, cell.SE, want.SE["cluster_app"])
+			t04.Near(t, t04.Float(t, cell.Estimate), want.Estimate)
+			t04.Near(t, t04.Float(t, cell.Estimate), paper.Cells[name])
+			t04.Near(t, t04.Float(t, cell.SE), want.SE["cluster_app"])
 		}
 		if slices.Equal(a.Cells[1].CI, a.Cells[2].CI) {
 			t.Fatal("unchanged CI")
@@ -130,7 +134,7 @@ func comparisons(t *testing.T, f *t04.Suite) {
 		if d := seq(t, f, q).Cells[3]; d.Status != Invalid || d.Reason != "sample_not_original" {
 			t.Fatalf("automatic deletion %s %s", d.Status, d.Reason)
 		}
-		t.Logf("estimates %.17g %.17g %.17g interval %s", a.Cells[0].Estimate, a.Cells[1].Estimate, a.Cells[2].Estimate, t04.JSON(t, a.Steps[0].Interval))
+		t.Logf("estimates %s %s %s interval %s", a.Cells[0].Estimate, a.Cells[1].Estimate, a.Cells[2].Estimate, t04.JSON(t, a.Steps[0].Interval))
 		t.Logf("sequence %s %s %s %s", t04.JSON(t, a.Cells[3]), t04.JSON(t, a.Total), t04.JSON(t, a.Steps[0].Delta), t04.JSON(t, a.Steps[1].Delta))
 	})
 	t.Run("plain-quarantine", func(t *testing.T) {
@@ -170,9 +174,9 @@ func comparisons(t *testing.T, f *t04.Suite) {
 		verified(t, f.Runs, f.Work, a)
 		for i, k := range []string{"cluster_app", "hc1", "iid"} {
 			row := a.Rows[i]
-			t04.Near(t, row.Estimate, f.Oracle.Cells["base-A"].Estimate)
-			t04.Near(t, row.SE, f.Oracle.Cells["base-A"].SE[k])
-			if i != 0 && row.WidthChange == 0 {
+			t04.Near(t, t04.Float(t, row.Estimate), f.Oracle.Cells["base-A"].Estimate)
+			t04.Near(t, t04.Float(t, row.SE), f.Oracle.Cells["base-A"].SE[k])
+			if i != 0 && (row.WidthChange == nil || *row.WidthChange == 0) {
 				t.Fatal("interval width unchanged")
 			}
 			for j := 0; j < i; j++ {
@@ -243,15 +247,19 @@ func comparisons(t *testing.T, f *t04.Suite) {
 			_, e := Engines(f.Runs, f.Work, EnginesRequest{A: id["A"], B: id[name]})
 			rejected(t, e, "precondition", path)
 		}
-		_, e := Engines(f.Runs, f.Work, EnginesRequest{A: id["A"], B: id["version"]})
-		rejected(t, e, "model_mismatch", "engine.version")
+		bad, e := Engines(f.Runs, f.Work, EnginesRequest{A: id["A"], B: id["version"]})
+		t04.Must(t, e)
+		if bad.Status != "invalid" || bad.Evidence[0].Status != OK || bad.Evidence[1].Status != Invalid || !slices.Contains(bad.Evidence[1].Fields, "report.engine.version") || len(bad.Results)+len(bad.Checks) != 0 || bad.FirstDivergence != "" {
+			t.Fatal(bad)
+		}
+		verified(t, f.Runs, f.Work, bad)
 	})
 	t.Run("verify", func(t *testing.T) {
 		t.Parallel()
 		table := seq(t, f, base)
 		raw := verified(t, f.Runs, f.Work, table)
 		for path, edit := range map[string]func(map[string]any){
-			"tolerance.estimate_abs": func(m map[string]any) { m["tolerance"].(map[string]any)["estimate_abs"] = 1e-12 },
+			"tolerance.estimate_abs": func(m map[string]any) { m["tolerance"].(map[string]any)["estimate_abs"] = "1e-12" },
 			"request.common_old":     func(m map[string]any) { m["request"].(map[string]any)["common_old"] = id["A"] },
 			"request.runs":           func(m map[string]any) { m["request"].(map[string]any)["runs"] = t.TempDir() },
 			"request.workspace":      func(m map[string]any) { m["request"].(map[string]any)["workspace"] = t.TempDir() },
@@ -266,8 +274,14 @@ func comparisons(t *testing.T, f *t04.Suite) {
 				t.Fatalf("Verify missed %s: %v %v", path, diff, e)
 			}
 		}
+		numeric := bytes.Replace(raw, []byte(`"estimate_abs":"1e-9"`), []byte(`"estimate_abs":1e-12`), 1)
+		changed, e := Verify(f.Runs, f.Work, numeric)
+		t04.Must(t, e)
+		if !slices.Contains(changed, "$.tolerance.estimate_abs") {
+			t.Fatal("numeric tolerance accepted", changed)
+		}
 		stricter := base
-		stricter.Tolerance = &Tolerance{EstimateAbs: 1e-12, SEAbs: 0}
+		stricter.Tolerance = &Tolerance{EstimateAbs: "1e-12", SEAbs: "0"}
 		small := seq(t, f, stricter)
 		verified(t, f.Runs, f.Work, small)
 		if small.Tolerance != *stricter.Tolerance {
@@ -277,8 +291,8 @@ func comparisons(t *testing.T, f *t04.Suite) {
 			t.Fatal("duplicate order")
 		}
 		loose := base
-		loose.Tolerance = &Tolerance{EstimateAbs: 1e-5, SEAbs: 1e-9}
-		_, e := Sequence(f.Runs, f.Work, loose)
+		loose.Tolerance = &Tolerance{EstimateAbs: "1e-5", SEAbs: "1e-9"}
+		_, e = Sequence(f.Runs, f.Work, loose)
 		rejected(t, e, "precondition", "tolerance.estimate_abs")
 		// Replace the archive with a different valid run under the same id.
 		root := t.TempDir()
@@ -358,7 +372,7 @@ func fourthCell(t *testing.T, f *t04.Suite) {
 		if a.Cells[3].Status != OK || a.Alternative == nil || a.Alternative.Order != "A→D→C" || len(a.Alternative.Steps) != 2 {
 			t.Fatal("missing alternative", a.Cells[3].Reason)
 		}
-		t04.Near(t, a.Cells[3].Estimate, f.Oracle.Cells["with-prior-D"].Estimate)
+		t04.Near(t, t04.Float(t, a.Cells[3].Estimate), f.Oracle.Cells["with-prior-D"].Estimate)
 		for _, tc := range []struct {
 			q    SequenceRequest
 			want CellStatus
@@ -453,7 +467,7 @@ func joint(t *testing.T, f *t04.Suite) {
 	b := seq(t, f, again)
 	for i, x := range a.Steps {
 		v := x.Interval
-		if v.Status != Estimated || v.Method == nil || v.Method.Reps != 199 || *v.Method.Seed != 6104 || len(v.CI) != 2 || v.CI[0] > x.Delta || v.CI[1] < x.Delta || !reflect.DeepEqual(v.CI, b.Steps[i].Interval.CI) {
+		if v.Status != Estimated || v.Method == nil || v.Method.Reps != 199 || *v.Method.Seed != 6104 || len(v.CI) != 2 || t04.Float(t, v.CI[0]) > x.Delta || t04.Float(t, v.CI[1]) < x.Delta || !reflect.DeepEqual(v.CI, b.Steps[i].Interval.CI) {
 			t.Fatal(i, v)
 		}
 		t.Logf("joint %s %s", x.Kind, t04.JSON(t, v))

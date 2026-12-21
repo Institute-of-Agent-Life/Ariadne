@@ -1,7 +1,7 @@
 package specdiff
 
 import (
-	"math"
+	"maps"
 	"reflect"
 	"slices"
 
@@ -20,30 +20,52 @@ func Inference(runs, workspace string, q InferenceRequest) (*InferenceTable, err
 	if e != nil {
 		return nil, e
 	}
-	a := xs[0]
-	table := &InferenceTable{Header: h}
-	var width float64
+	valid := 0
 	for i, x := range xs {
-		if err := invalidRun(x); err != nil {
-			return nil, err
+		if x.Status == OK {
+			valid++
 		}
-		stats := x.model.Report.Inference
-		w := stats.CI[1] - stats.CI[0]
-		if i == 0 {
-			width = w
-		} else {
-			diff := append(prerequisites(a, x, false), switches(a, x, "--vcov")...)
-			if !slices.Equal(a.model.Keys, x.model.Keys) {
-				diff = append(diff, "sample.keys")
-			}
-			if math.Abs(stats.Estimate-a.model.Report.Inference.Estimate) > h.Tolerance.EstimateAbs {
-				diff = append(diff, "inference.estimate")
+		for _, other := range xs[:i] {
+			diff := append(prerequisites(other, x, false), switches(other, x, "--vcov")...)
+			if x.Status == OK && other.Status == OK {
+				if !slices.Equal(other.model.Keys, x.model.Keys) {
+					diff = append(diff, "sample.keys")
+				}
+				if !within(other.model.Report.Inference.Estimate, x.model.Report.Inference.Estimate, h.Tolerance.EstimateAbs) {
+					diff = append(diff, "inference.estimate")
+				}
 			}
 			if len(diff) > 0 {
-				return nil, fail("not_inference_only", diff...)
+				return nil, fail("not_inference_only", append([]string{other.Run, x.Run}, diff...)...)
 			}
 		}
-		table.Rows = append(table.Rows, InferenceRow{x.Run, stats, w - width})
+	}
+	if e := sampleMismatch(xs); e != nil {
+		return nil, e
+	}
+	table := &InferenceTable{Header: h}
+	var first *float64
+	for _, x := range xs {
+		row := InferenceRow{Run: x.Run, Status: x.Status}
+		if x.Status != OK {
+			row.Reason = "model_mismatch"
+			if x.audit != nil {
+				row.Reason = "audit_failed"
+			}
+		} else {
+			row.Statistics = &x.model.Report.Inference
+			if valid >= 2 {
+				hi, _ := row.CI[1].Float64()
+				lo, _ := row.CI[0].Float64()
+				w := hi - lo
+				if first == nil {
+					first = &w
+				}
+				delta := w - *first
+				row.WidthChange = &delta
+			}
+		}
+		table.Rows = append(table.Rows, row)
 	}
 	return table, nil
 }
@@ -74,9 +96,6 @@ func Engines(runs, workspace string, q EnginesRequest) (*EnginesTable, error) {
 		return nil, fail("precondition", diff...)
 	}
 	for _, x := range xs {
-		if e := invalidRun(x); e != nil {
-			return nil, e
-		}
 		if x.model.Flags["--joint"] != "" {
 			return nil, fail("precondition", "argv.--joint")
 		}
@@ -85,6 +104,12 @@ func Engines(runs, workspace string, q EnginesRequest) (*EnginesTable, error) {
 				return nil, fail("precondition", "engine.files")
 			}
 		}
+	}
+	if e := sampleMismatch(xs); e != nil {
+		return nil, e
+	}
+	if a.Status != OK || b.Status != OK {
+		return &EnginesTable{Header: h, Status: "invalid", Files: []map[string]string{a.engineFiles(), b.engineFiles()}}, nil
 	}
 	l, r := a.model.Report, b.model.Report
 	t := &EnginesTable{Header: h, Files: []map[string]string{a.engineFiles(), b.engineFiles()}, Results: []estmodel.Report{l, r}, Status: "agree"}
@@ -98,13 +123,19 @@ func Engines(runs, workspace string, q EnginesRequest) (*EnginesTable, error) {
 		}
 		t.Checks = append(t.Checks, EngineCheck{id, status, u, v})
 	}
-	check("輸入原始行", a.rows, b.rows)
+	// Row registration is descriptive. Only file identities determine equality.
+	inputs := EngineCheck{ID: "輸入原始行", Status: "same", A: a.rows, B: b.rows}
+	if !maps.Equal(a.files["input"], b.files["input"]) {
+		inputs.Status = "differs"
+		t.FirstDivergence = inputs.ID
+	}
+	t.Checks = append(t.Checks, inputs)
 	check("樣本鍵集合", a.model.Keys, b.model.Keys)
 	check("權重", l.Weights, r.Weights)
 	check("公式", l.Formula, r.Formula)
 	if t.FirstDivergence != "" {
 		t.Status = "not_comparable"
-	} else if math.Abs(l.Inference.Estimate-r.Inference.Estimate) > h.Tolerance.EstimateAbs || math.Abs(l.Inference.SE-r.Inference.SE) > h.Tolerance.SEAbs {
+	} else if !within(l.Inference.Estimate, r.Inference.Estimate, h.Tolerance.EstimateAbs) || !within(l.Inference.SE, r.Inference.SE, h.Tolerance.SEAbs) {
 		t.Status = "diverged"
 	}
 	check("缺失策略", l.Engine.Missing, r.Engine.Missing)

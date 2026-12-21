@@ -90,19 +90,19 @@ type EngineReport struct {
 }
 type Statistics struct {
 	Inference
-	Groups     *int      `json:"groups"`
-	DF         float64   `json:"df"`
-	Level      float64   `json:"level"`
-	Estimate   float64   `json:"estimate"`
-	SE         float64   `json:"se"`
-	CI         []float64 `json:"ci"`
-	Conditions []string  `json:"conditions"`
+	Groups     *int          `json:"groups"`
+	DF         json.Number   `json:"df"`
+	Level      json.Number   `json:"level"`
+	Estimate   json.Number   `json:"estimate"`
+	SE         json.Number   `json:"se"`
+	CI         []json.Number `json:"ci"`
+	Conditions []string      `json:"conditions"`
 }
 type JointCell struct {
-	Settings Settings `json:"settings"`
-	Estimate float64  `json:"estimate"`
-	SE       float64  `json:"se"`
-	N        int      `json:"n"`
+	Settings Settings    `json:"settings"`
+	Estimate json.Number `json:"estimate"`
+	SE       json.Number `json:"se"`
+	N        int         `json:"n"`
 }
 type Method struct {
 	Type    string `json:"type"`
@@ -111,12 +111,12 @@ type Method struct {
 	Seed    *int64 `json:"seed"`
 }
 type Joint struct {
-	Kind   string      `json:"kind"`
-	Cells  []JointCell `json:"cells"`
-	Delta  float64     `json:"delta"`
-	CI     []float64   `json:"ci"`
-	Level  float64     `json:"level"`
-	Method Method      `json:"method"`
+	Kind   string        `json:"kind"`
+	Cells  []JointCell   `json:"cells"`
+	Delta  json.Number   `json:"delta"`
+	CI     []json.Number `json:"ci"`
+	Level  json.Number   `json:"level"`
+	Method Method        `json:"method"`
 }
 type Report struct {
 	Schema    string       `json:"schema"`

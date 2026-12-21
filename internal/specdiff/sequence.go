@@ -3,9 +3,10 @@ package specdiff
 import (
 	"fmt"
 	"maps"
-	"math"
+	"math/big"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/audit"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
@@ -112,11 +113,30 @@ func decideD(a, c, d *input, pre []string) Cell {
 	return cell("D", d)
 }
 func step(from, to string, a, b *input, kind string, j *input, tol Tolerance) Step {
-	x := Step{From: from, To: to, Kind: kind, Delta: b.model.Report.Inference.Estimate - a.model.Report.Inference.Estimate, Exits: exits(a, b)}
+	fromValue, _ := a.model.Report.Inference.Estimate.Float64()
+	toValue, _ := b.model.Report.Inference.Estimate.Float64()
+	x := Step{From: from, To: to, Kind: kind, Delta: toValue - fromValue, Exits: exits(a, b)}
 	x.Interval = interval(kind, a, b, j, tol)
 	if kind == "sample" {
 		p, m := x.Exits.Products, x.Exits.Months
-		x.Mixed = fmt.Sprintf("產品整個退出 %d、部分退出 %d，月份整月退出 %d、部分退出 %d。樣本變化同時改變了固定效應的組成。", len(p.Whole), len(p.Partial), len(m.Whole), len(m.Partial))
+		x.Mixed = fmt.Sprintf("產品整個退出 %d、部分退出 %d，月份整月退出 %d、部分退出 %d。", len(p.Whole), len(p.Partial), len(m.Whole), len(m.Partial))
+		var changes []string
+		for _, name := range a.model.Expected.FixedEffects {
+			before, after := a.audit.FixedGroups[name], b.audit.FixedGroups[name]
+			if maps.Equal(before, after) {
+				continue
+			}
+			lost := 0
+			for k := range before {
+				if after[k] == 0 {
+					lost++
+				}
+			}
+			changes = append(changes, fmt.Sprintf("%s 退出 %d 組", name, lost))
+		}
+		if len(changes) > 0 && !slices.Equal(a.model.Keys, b.model.Keys) {
+			x.Mixed += "樣本變化同時改變了固定效應的組成（" + strings.Join(changes, "、") + "）。"
+		}
 	}
 	return x
 }
@@ -197,6 +217,7 @@ func interval(kind string, a, b, j *input, tol Tolerance) Interval {
 	if j.Status != OK {
 		fields = append(fields, j.Fields...)
 		check(j.audit == nil, "audit")
+		return Interval{Status: Inconsistent, Fields: fields}
 	}
 	check(slices.Equal(a.model.Keys, j.model.Keys), "sample.keys")
 	x := j.model.Report.Joint
@@ -209,14 +230,26 @@ func interval(kind string, a, b, j *input, tol Tolerance) Interval {
 		p := ref.model.Report
 		path := fmt.Sprintf("joint.cells[%d].", i)
 		check(reflect.DeepEqual(v.Settings, ref.model.Expected), path+"settings")
-		check(math.Abs(v.Estimate-p.Inference.Estimate) <= tol.EstimateAbs, path+"estimate")
-		check(math.Abs(v.SE-p.Inference.SE) <= tol.SEAbs, path+"se")
+		check(within(v.Estimate, p.Inference.Estimate, tol.EstimateAbs), path+"estimate")
+		check(within(v.SE, p.Inference.SE, tol.SEAbs), path+"se")
 		check(v.N == p.N, path+"n")
-		check(x.Level == p.Inference.Level, "joint.level")
+		check(within(x.Level, p.Inference.Level, "0"), "joint.level")
 	}
-	check(math.Abs(x.Delta-(x.Cells[1].Estimate-x.Cells[0].Estimate)) <= tol.EstimateAbs, "joint.delta")
+	// The reported delta is evidence, unlike the displayed step difference.
+	// Subtract exact JSON decimals before applying the P01 tolerance.
+	left, _ := new(big.Rat).SetString(x.Cells[0].Estimate.String())
+	right, _ := new(big.Rat).SetString(x.Cells[1].Estimate.String())
+	if left == nil || right == nil {
+		return Interval{Status: Inconsistent, Fields: append(fields, "joint.cells")}
+	}
+	delta := right.Sub(right, left)
+	digits, _ := delta.FloatPrec()
+	check(within(x.Delta, delta.FloatString(digits), tol.EstimateAbs), "joint.delta")
 	check(estmodel.Contains(x.CI, x.Delta), "joint.ci")
-	check(x.Method.Type == "cluster_bootstrap" && x.Method.Cluster != "" && x.Method.Seed != nil && x.Method.Reps > 0, "joint.method")
+	check(x.Method.Type == "cluster_bootstrap", "joint.method.type")
+	check(x.Method.Cluster == j.audit.Entity, "joint.method.cluster")
+	check(x.Method.Seed != nil, "joint.method.seed")
+	check(x.Method.Reps > 0, "joint.method.reps")
 	if len(fields) > 0 {
 		return Interval{Status: Inconsistent, Fields: fields}
 	}
