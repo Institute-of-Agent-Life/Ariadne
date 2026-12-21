@@ -216,6 +216,9 @@ func (src reader) checkSweep(d *branch.Dispatcher, runs, workspace, pin string, 
 				out.issue(key, "運行派生綁定不符")
 				continue
 			}
+			if err := d.CheckRunEvidence(row.Run, row.RunSHA256, r.RunStatus, x); err != nil {
+				return nil, err
+			}
 			if i == 1 && r.RunStatus != "succeeded" {
 				continue
 			}

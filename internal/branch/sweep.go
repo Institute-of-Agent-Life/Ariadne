@@ -196,6 +196,9 @@ func (d *Dispatcher) RunSweep(id, auth, request string) (*Summary, error) {
 		if !valid(request) {
 			return stop(ErrInvalid)
 		}
+		if e := d.store().CheckPreviewClaim(request, "", ""); e != nil {
+			return stop(ErrConflict)
+		}
 		s, b, e := d.loadSweep(id)
 		if e != nil {
 			return stop(e)
@@ -298,7 +301,7 @@ func (d *Dispatcher) RunSweep(id, auth, request string) (*Summary, error) {
 			} else if !errors.Is(e, os.ErrNotExist) {
 				return stop(e)
 			}
-			if _, e = d.dispatch(req, p, b, s, &x, blocked); e != nil {
+			if _, e = d.dispatch(req, p, b, s, &x, blocked, RunOptions{}); e != nil {
 				return stop(e)
 			}
 		}
@@ -405,7 +408,12 @@ func (d *Dispatcher) summary(s *Sweep, b *baseData, auth, request string, prior 
 			run, e := baseline.OpenVerified(dir)
 			if e == nil {
 				data, err := run.Evidence(unitFile)
-				if prior != nil && (run.RunSHA256() != row.RunSHA256 || !use.matches(run.Record.Derivation) || run.Record.Status != row.Status) {
+				statusOK := run.Record.Status == row.Status
+				if row.Reason == "preview_mismatch" {
+					result, err := d.result(row.Run, use.Binding, b.commands.GapExit)
+					statusOK = err == nil && *result == row.Result && row.Status == "failed" && run.Record.Status == "succeeded"
+				}
+				if d.verifyJob(use.Binding, row.Run, run.RunSHA256(), run.Record.Status, false) != nil || prior != nil && (run.RunSHA256() != row.RunSHA256 || !use.matches(run.Record.Derivation) || !statusOK) {
 					run.Close()
 					return nil, ErrConflict
 				}

@@ -58,7 +58,8 @@ func decodeRun(j *jobs.Job) (execution, error) {
 	return x, nil
 }
 func (d *Dispatcher) store() *jobs.Store {
-	s := &jobs.Store{Root: d.work, Fault: d.interrupt, Debit: d.debit, Void: d.void, Validate: d.validateGrant, Inspect: d.inspect, Commit: d.commitJob}
+	s := &jobs.Store{Root: d.work, Fault: d.interrupt, Restore: d.restoreJobRegistration, Started: d.recordStart, Debit: d.debit, Void: d.void, Validate: d.validateGrant, Inspect: d.inspect, Commit: d.commitJob}
+	s.VerifyReuse = func(j *jobs.Job) error { _, e := d.reuseResult(j); return e }
 	if d.Configure != nil {
 		d.Configure(s)
 	}
@@ -147,6 +148,9 @@ func (d *Dispatcher) inactiveResult(b Binding) *Result {
 	if err != nil || *reg != b {
 		return nil
 	}
+	if _, e := d.work.Lstat("requests/.interrupted-" + b.RequestID + ".json"); e == nil {
+		return &Result{Status: "interrupted"}
+	}
 	return &Result{Status: j.Exec}
 }
 func (d *Dispatcher) validateGrant(j *jobs.Job) error {
@@ -179,7 +183,39 @@ func (d *Dispatcher) validateGrant(j *jobs.Job) error {
 	if e != nil || u.Binding != x.Binding || u.Result != nil {
 		return ErrConflict
 	}
+	return nil
+}
+func (d *Dispatcher) recordStart(j *jobs.Job) error {
+	x, e := decodeRun(j)
+	if e != nil {
+		return e
+	}
 	return d.appendStage(x.Binding, "started")
+}
+func (d *Dispatcher) restoreJobRegistration(j *jobs.Job) error {
+	x, e := decodeRun(j)
+	if e != nil {
+		return e
+	}
+	data, e := readFile(d.work, "ledger/"+j.RequestID+".jsonl")
+	if errors.Is(e, os.ErrNotExist) {
+		if e = d.appendStage(x.Binding, "registered"); e != nil {
+			return e
+		}
+	} else if b, last := parseStages(data, j.RequestID); e != nil || b != x.Binding || last != "registered" {
+		return ErrConflict
+	}
+	old, e := readJSON[Binding](d.work, x.registration())
+	if errors.Is(e, os.ErrNotExist) {
+		if e = d.recoverTemps("requests"); e != nil {
+			return e
+		}
+		return d.publishFile(x.registration(), "register", x.record())
+	}
+	if e != nil || *old != x.Binding {
+		return ErrConflict
+	}
+	return nil
 }
 func (d *Dispatcher) deliver(s *jobs.Store, j *jobs.Job, nonce string) (*jobs.Job, error) {
 	e := s.Deliver(j, nonce, d.unlock)
@@ -233,17 +269,30 @@ func (d *Dispatcher) previewJob(owner previewOwner, p *Proposal, b *baseData, n 
 	}
 	return d.ReadPreview(p.ID, n)
 }
-func (d *Dispatcher) runJob(p *Proposal, b *baseData, x Binding, name, digest string) (*Result, error) {
+func (d *Dispatcher) runJob(p *Proposal, b *baseData, x Binding, name, digest string, opt RunOptions, c *jobs.Conditions) (*Result, error) {
 	binding := jobBinding(x.RequestID, "run", x.Proposal, x.ContentSHA256, execution{x, name, digest})
 	s := d.store()
-	j, nonce, e := s.Begin(binding, task(p, b, binding), d.runs.Name(), x.Preview.Version, func() error {
-		if e := d.appendStage(x, "registered"); e != nil {
-			return e
+	binding.Conditions = c
+	binding.Rerun = opt.Rerun
+	binding.ReuseFrom = opt.ReuseFrom
+	var register func() error
+	if binding.ReuseFrom == "" {
+		register = func() error {
+			if e := d.appendStage(x, "registered"); e != nil {
+				return e
+			}
+			return d.publishFile(x.registration(), "register", x.record())
 		}
-		return d.publishFile(x.registration(), "register", x.record())
-	})
+	}
+	j, nonce, e := s.Begin(binding, task(p, b, binding), d.runs.Name(), x.Preview.Version, register)
+	if errors.Is(e, jobs.ErrConflict) {
+		return nil, ErrConflict
+	}
 	if e != nil {
 		return nil, e
+	}
+	if j.ReuseFrom != "" {
+		return d.reuseResult(j)
 	}
 	j, e = d.deliver(s, j, nonce)
 	if e != nil {
@@ -290,8 +339,11 @@ func (d *Dispatcher) commitJob(j *jobs.Job, r *jobs.Receipt) error {
 	if r.Run == "" {
 		return ErrConflict
 	}
-	v, e := d.result(r.Run, x.Binding, -1)
+	v, e := d.archiveResult(r.Run, x.Binding, -1)
 	if e != nil || v.RunSHA256 != r.RunSHA256 {
+		return ErrStale
+	}
+	if (v.Status == "succeeded") != (r.Outcome == "succeeded") || v.Reason != r.Reason || v.Differences != strings.Join(r.Keys, ",") {
 		return ErrStale
 	}
 	if v.Status == "failed" {
@@ -299,7 +351,7 @@ func (d *Dispatcher) commitJob(j *jobs.Job, r *jobs.Receipt) error {
 		if e != nil {
 			return e
 		}
-		v, e = d.result(r.Run, x.Binding, b.commands.GapExit)
+		v, e = d.archiveResult(r.Run, x.Binding, b.commands.GapExit)
 		if e != nil {
 			return e
 		}
@@ -352,7 +404,7 @@ func (d *Dispatcher) execute(j *jobs.Job, g *jobs.Group) (*jobs.Receipt, error) 
 			return ErrStale
 		}
 		return d.checkRoots()
-	}, &baseline.Control{JobID: j.ID, PGID: g.PGID, Record: g.Record, Stop: g.Stop})
+	}, &baseline.Control{JobID: j.ID, PGID: g.PGID, Start: g.Start, Record: g.Record, Stop: g.Stop})
 	if e != nil {
 		return nil, e
 	}
@@ -397,6 +449,19 @@ func (d *Dispatcher) inspect(j *jobs.Job) (*jobs.Receipt, error) {
 	p, b, e := d.checked(j.Proposal)
 	if e != nil {
 		return nil, e
+	}
+	// A duplicate offer requires the source's actual successful probe
+	// results to agree with the pre-dispatch fingerprint.
+	if j.Exec == "exited" && j.Conditions != nil {
+		v, err := baseline.OpenVerified(filepath.Join(j.Runs, names[0]))
+		if err != nil {
+			return nil, err
+		}
+		defer v.Close()
+		environment, err := environmentDigest(v, false)
+		if err != nil || environment != j.Conditions.Environment || d.verifyJob(x.Binding, names[0], v.RunSHA256(), v.Record.Status, false) != nil {
+			return nil, ErrStale
+		}
 	}
 	return d.runReceipt(x.Binding, names[0], p, b)
 }
@@ -513,4 +578,63 @@ func RecoveryStore(work, runs string) (*jobs.Store, func(), error) {
 func (d *Dispatcher) Supervise(id, nonce string, ready func(), hook func(string) error) error {
 	d.interrupt = hook
 	return d.store().Supervise(id, nonce, ready, d.execute)
+}
+
+// CheckRunEvidence gates use of a P01 archive on the original request's
+// protocol. A P03 registration is sufficient only for a genuinely legacy run.
+func (d *Dispatcher) CheckRunEvidence(run, digest, status string, x *baseline.Derivation) error {
+	if x == nil {
+		return nil
+	}
+	if !valid(x.RequestID) {
+		return ErrStale
+	}
+	reg := "requests/" + x.RequestID + ".json"
+	b, e := readJSON[Binding](d.work, reg)
+	if e != nil || !b.matches(x) {
+		return ErrStale
+	}
+	return d.verifyJob(*b, run, digest, status, false)
+}
+
+func (d *Dispatcher) verifyJob(b Binding, run, digest, status string, repair bool) error {
+	id := jobs.ID(b.RequestID)
+	data, e := readFile(d.work, b.registration())
+	if e == nil && string(data) == string(encode(b)) {
+		if _, err := d.work.Lstat("jobs/" + id); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return ErrStale
+	}
+	if !repair && (e != nil || string(data) != string(b.record())) {
+		return ErrStale
+	}
+	j, e := d.store().Get(id)
+	if e != nil || j.Exec != "exited" || j.Kind != "run" || j.Receipt == nil || j.ReuseFrom != "" || j.Receipt.JobID != id || j.Receipt.Run != run || j.Receipt.RunSHA256 != digest || j.Outcome != j.Receipt.Outcome {
+		return ErrStale
+	}
+	x, e := decodeRun(j)
+	if e != nil || x.Binding != b {
+		return ErrStale
+	}
+	receipt, e := readJSON[jobs.Receipt](d.work, "jobs/"+id+"/receipt.json")
+	if e != nil || !reflect.DeepEqual(receipt, j.Receipt) {
+		return ErrStale
+	}
+	if receipt.Reason == "preview_mismatch" {
+		if status != "succeeded" && status != "failed" {
+			return ErrStale
+		}
+		q, e := readJSON[quarantine](d.work, "quarantine/"+run+".json")
+		if e != nil || q.Run != run || q.SHA256 != digest || q.Reason != receipt.Reason || !reflect.DeepEqual(q.Keys, receipt.Keys) || j.Outcome != "failed" {
+			return ErrStale
+		}
+	} else if j.Outcome == "succeeded" {
+		if status != "succeeded" || j.Evidence["artifacts"] != "present" {
+			return ErrStale
+		}
+	} else if status == "succeeded" || j.Outcome != "failed" && j.Outcome != "stopped" {
+		return ErrStale
+	}
+	return nil
 }

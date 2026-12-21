@@ -87,9 +87,14 @@ func (f *jobFixture) terminal(t *testing.T, id string) *jobs.Job {
 	return j
 }
 func (f *jobFixture) startSlow(t *testing.T, id, mode, seconds string) (*exec.Cmd, int) {
+	return f.startPrepared(t, id, mode, seconds, f.prepareSlow(t, id))
+}
+func (f *jobFixture) prepareSlow(t *testing.T, id string) *exec.Cmd {
 	p := f.proposal(t, "proposal-"+id)
 	a := f.authorize(t, p)
-	c := f.runCmd(p.ID, a.ID, id)
+	return f.runCmd(p.ID, a.ID, id)
+}
+func (f *jobFixture) startPrepared(t *testing.T, id, mode, seconds string, c *exec.Cmd) (*exec.Cmd, int) {
 	log := filepath.Join(t.TempDir(), "launch")
 	c.Env = append(os.Environ(), "MODE="+mode, "ARIADNE_SLOW_SECONDS="+seconds, "ARIADNE_SLOW_LAUNCH_LOG="+log)
 	require(t, c.Start())
@@ -182,6 +187,9 @@ func TestJobControl(t *testing.T) {
 func TestConcurrentJobs(t *testing.T) {
 	t.Parallel()
 	f := slowFixture(t, 60)
+	// Only dispatch C after the stop event, without spending B's grace
+	// period running a separate preview for C.
+	next := f.prepareSlow(t, "C")
 	a, pgA := f.startSlow(t, "A", "normal", "7")
 	f.control(t, "pause", "A")
 	b, pgB := f.startSlow(t, "B", "ignore_term", "45")
@@ -226,7 +234,7 @@ func TestConcurrentJobs(t *testing.T) {
 	}
 	f.control(t, "stop", "B")
 	waitEvent("B", "stop_requested")
-	c, pgC := f.startSlow(t, "C", "normal", "1")
+	c, pgC := f.startPrepared(t, "C", "normal", "1", next)
 	if j, err := f.Jobs().Get(jobs.ID("B")); err != nil || !j.StopRequested || j.Receipt != nil {
 		t.Fatal("B must still be stopping when C starts", err)
 	}

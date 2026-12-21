@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -21,14 +22,20 @@ type Stage struct {
 	Role  string `json:"role"`
 }
 type Group struct {
-	PGID  int
-	JobID string
-	store *Store
-	stop  sync.Once
-	done  chan struct{}
+	PGID      int
+	JobID     string
+	store     *Store
+	execution string
+	mu        sync.Mutex
+	stopping  bool
+	deadline  time.Time
+	stop      sync.Once
+	done      chan struct{}
 }
 
-func (g *Group) Env() []string { return append(os.Environ(), "ARIADNE_JOB_ID="+g.JobID) }
+func (g *Group) Env() []string {
+	return append(os.Environ(), "ARIADNE_JOB_ID="+g.JobID, "ARIADNE_EXECUTION_ID="+g.execution)
+}
 func processStart(pid int) string {
 	cmd := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid))
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
@@ -38,23 +45,77 @@ func processStart(pid int) string {
 	}
 	return strings.TrimSpace(string(b))
 }
-func (g *Group) Record(pid int, role string) error {
-	start := processStart(pid)
-	if start == "" && role == "hold" {
-		return ErrUnverified
+
+// Start and pause/stop use the same lock through the actual fork. Never
+// sleep holding dispatch.lock: the resume command also needs that lock.
+func (g *Group) Start(ctx context.Context, cmd *exec.Cmd) error {
+	for {
+		paused := false
+		err := g.store.Locked(func() error {
+			j, e := g.store.Get(g.JobID)
+			if e != nil {
+				return e
+			}
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			if j.Exec != "started" || j.StopRequested || g.stopping {
+				return context.Canceled
+			}
+			if e = ctx.Err(); e != nil {
+				return e
+			}
+			if j.Waiting == "paused" {
+				paused = true
+				return nil
+			}
+			cmd.Env = g.Env()
+			if deadline, ok := ctx.Deadline(); ok {
+				g.deadline = deadline
+			}
+			return cmd.Start()
+		})
+		if err != nil || !paused {
+			return err
+		}
+		if err = g.store.stage("stage-wait"); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(25 * time.Millisecond):
+		}
 	}
-	if start == "" {
-		start = now()
+}
+func (g *Group) Record(pid int, role string) error {
+	start := now()
+	if role == "hold" {
+		start = processStart(pid)
+		if start == "" {
+			return ErrUnverified
+		}
 	}
 	f, e := g.store.Root.OpenFile("jobs/"+g.JobID+"/stages.jsonl", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if e != nil {
 		return e
 	}
 	_, e = f.Write(append(raw(Stage{pid, g.PGID, start, role}), '\n'))
-	return errors.Join(e, f.Sync(), f.Close())
+	if e = errors.Join(e, f.Sync(), f.Close()); e != nil {
+		return e
+	}
+	if role == "stage" {
+		return g.store.stage("after-stage")
+	}
+	return nil
 }
 func (g *Group) Stop() {
 	g.stop.Do(func() {
+		g.mu.Lock()
+		g.stopping = true
+		g.mu.Unlock()
+		if !verified(Stage{PGID: g.PGID}, g.JobID, g.execution) {
+			return
+		}
 		syscall.Kill(-g.PGID, syscall.SIGTERM)
 		syscall.Kill(-g.PGID, syscall.SIGCONT)
 		go func() {
@@ -63,7 +124,7 @@ func (g *Group) Stop() {
 				return
 			case <-time.After(10 * time.Second):
 			}
-			if !gone(g.PGID) && verified(Stage{PGID: g.PGID}, g.JobID) {
+			if !gone(g.PGID) && verified(Stage{PGID: g.PGID}, g.JobID, g.execution) {
 				syscall.Kill(-g.PGID, syscall.SIGKILL)
 			}
 		}()
@@ -99,12 +160,19 @@ func groupMembers(pg int) map[int]string {
 	}
 	return out
 }
-func verified(st Stage, id string) bool {
-	if st.PID > 1 && processStart(st.PID) == st.Start && hasJob(st.PID, id) {
+func (s *Store) verified(st Stage, j *Job) bool {
+	var grant Grant
+	if s.load(j.dir()+"grant.json", &grant) != nil || grant.State != "consumed" || grant.Nonce == "" || grant.Digest != sum(raw(j.Binding)) {
+		return false
+	}
+	return verified(st, j.ID, sum([]byte(grant.Nonce)))
+}
+func verified(st Stage, id, execution string) bool {
+	if st.PID > 1 && processStart(st.PID) == st.Start && hasJob(st.PID, id, execution) {
 		return true
 	}
 	for pid := range groupMembers(st.PGID) {
-		if hasJob(pid, id) {
+		if hasJob(pid, id, execution) {
 			return true
 		}
 	}
@@ -121,7 +189,7 @@ func (s *Store) takeover(j *Job) bool {
 	if gone(st.PGID) {
 		return true
 	}
-	if !verified(st, j.ID) {
+	if !s.verified(st, j) {
 		return false
 	}
 	syscall.Kill(-st.PGID, syscall.SIGKILL)
@@ -139,6 +207,9 @@ func (s *Store) Control(id, op string) error {
 			return ErrConflict
 		}
 		if op == "stop" {
+			if j.StopRequested {
+				return nil
+			}
 			j.StopRequested = true
 			return s.save(j, "stop_requested")
 		}
@@ -146,7 +217,7 @@ func (s *Store) Control(id, op string) error {
 			return ErrConflict
 		}
 		st, e := s.leader(j)
-		if e != nil || !verified(st, id) {
+		if e != nil || !s.verified(st, j) {
 			return ErrUnverified
 		}
 		switch op {
@@ -184,7 +255,7 @@ func (s *Store) Control(id, op string) error {
 func Hold() error { _, e := io.Copy(io.Discard, os.Stdin); return e }
 
 // The holder is the only process launched before the stage log is durable.
-func (s *Store) execute(j *Job, run func(*Job, *Group) (*Receipt, error)) (*Receipt, error) {
+func (s *Store) execute(j *Job, execution string, run func(*Job, *Group) (*Receipt, error)) (*Receipt, error) {
 	rd, wr, e := os.Pipe()
 	if e != nil {
 		return nil, e
@@ -195,7 +266,7 @@ func (s *Store) execute(j *Job, run func(*Job, *Group) (*Receipt, error)) (*Rece
 	if e != nil {
 		return nil, e
 	}
-	g := &Group{store: s, JobID: j.ID, done: make(chan struct{})}
+	g := &Group{store: s, execution: execution, JobID: j.ID, done: make(chan struct{})}
 	hold := exec.Command(exe, "supervise-hold")
 	hold.Env = g.Env()
 	hold.Stdin = rd
@@ -215,6 +286,9 @@ func (s *Store) execute(j *Job, run func(*Job, *Group) (*Receipt, error)) (*Rece
 		<-waited
 		return nil, e
 	}
+	if e = s.stage("after-holder"); e != nil {
+		return nil, e
+	}
 	monitor := make(chan struct{})
 	go func() {
 		defer close(monitor)
@@ -225,8 +299,13 @@ func (s *Store) execute(j *Job, run func(*Job, *Group) (*Receipt, error)) (*Rece
 			case <-g.done:
 				return
 			case <-tick.C:
+				// CommandContext ends at Wait. The last pipeline's deadline
+				// also covers descendants with closed standard streams.
+				g.mu.Lock()
+				deadline := g.deadline
+				g.mu.Unlock()
 				current, err := s.Get(j.ID)
-				if err == nil && current.StopRequested {
+				if err == nil && current.StopRequested || !deadline.IsZero() && time.Now().After(deadline) {
 					g.Stop()
 					return
 				}
@@ -277,6 +356,9 @@ func (s *Store) Supervise(id, nonce string, ready func(), run func(*Job, *Group)
 		if err != nil {
 			return errors.Join(err, s.abandon(j))
 		}
+		if err = s.stage("validated"); err != nil {
+			return err
+		}
 		grant.State = "consumed"
 		if err = s.write(j.dir()+"grant.json", grant, false); err != nil {
 			return err
@@ -286,6 +368,11 @@ func (s *Store) Supervise(id, nonce string, ready func(), run func(*Job, *Group)
 		}
 		if err = s.write(j.dir()+"started", map[string]any{"pid": os.Getpid(), "at": now()}, true); err != nil {
 			return err
+		}
+		if s.Started != nil && j.Kind == "run" {
+			if err = s.Started(j); err != nil {
+				return err
+			}
 		}
 		if err = s.stage("started-marker"); err != nil {
 			return err
@@ -297,7 +384,7 @@ func (s *Store) Supervise(id, nonce string, ready func(), run func(*Job, *Group)
 	if e != nil {
 		return e
 	}
-	r, e := s.execute(j, run)
+	r, e := s.execute(j, sum([]byte(nonce)), run)
 	if e != nil {
 		return e
 	}

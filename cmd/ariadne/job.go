@@ -57,6 +57,13 @@ func jobCommand(args []string, out, stderr io.Writer) int {
 				}
 			}
 			if *runs == "" {
+				*runs, err = s.RegistrationRuns()
+				if err != nil {
+					root.Close()
+					return fail(err)
+				}
+			}
+			if *runs == "" {
 				defer root.Close()
 				if e = s.Recover(); e != nil {
 					return fail(e)

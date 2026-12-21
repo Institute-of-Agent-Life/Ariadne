@@ -23,6 +23,7 @@ import (
 )
 
 func TestDispatchErrors(t *testing.T) {
+	t.Parallel()
 	f := newExperiment(t, func(src string) {
 		name := filepath.Join(src, "base.manifest.json")
 		m := unpack[object](t, contents(t, name))
@@ -98,6 +99,7 @@ func waitForScript(t *testing.T, ok func() bool) {
 // Keep the first real script alive across SIGKILL. It deliberately rewrites
 // its outputs only after the next process has committed the same version.
 func TestPreviewAttemptIsolation(t *testing.T) {
+	t.Parallel()
 	gate := t.TempDir()
 	f := newExperiment(t, func(src string) {
 		script := filepath.Join(src, "scripts/pipeline.py")
@@ -294,6 +296,7 @@ func previewExperiment(t *testing.T, output string) *experiment {
 }
 
 func TestPreviewNamesHTTP(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{".tmp-results", ".attempt-results", ".http-owner.json", ".HTTP-OWNER.JSON", "complete", "COMPLETE", "Preview.JSON", "interrupted", "MANIFEST.json"} {
 		t.Run(name, func(t *testing.T) {
 			file := name + "/check.csv"

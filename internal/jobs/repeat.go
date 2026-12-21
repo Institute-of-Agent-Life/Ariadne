@@ -19,6 +19,9 @@ type Conditions struct {
 
 var ErrDuplicate = errors.New("相同条件已有成功运行，请选择复用或重新运行")
 
+// Duplicate returns a verified candidate before the caller checks the
+// remaining execution limit. Begin repeats the check under the same lock.
+func (s *Store) Duplicate(b Binding) (*Job, error) { return s.repeat(b) }
 func (s *Store) repeat(b Binding) (*Job, error) {
 	c := b.Conditions
 	if c == nil || !c.Deterministic || c.Inputs == "" || c.Scripts == "" || c.Environment == "" || c.Random == "" || c.Command == "" || b.Kind != "run" || b.Rerun {
@@ -43,7 +46,7 @@ func (s *Store) repeat(b Binding) (*Job, error) {
 		if !strings.HasPrefix(id, "job-") || b.ReuseFrom != "" && id != b.ReuseFrom {
 			continue
 		}
-		j, e := s.Get(id)
+		j, e := s.projection(id)
 		if errors.Is(e, os.ErrNotExist) {
 			continue
 		}
@@ -58,7 +61,7 @@ func (s *Store) repeat(b Binding) (*Job, error) {
 		}
 		if s.Inspect != nil {
 			verified, e := s.Inspect(j)
-			if e != nil || verified.Run != j.Receipt.Run || verified.RunSHA256 != j.Receipt.RunSHA256 || verified.Outcome != "succeeded" {
+			if e != nil || verified == nil || verified.Run != j.Receipt.Run || verified.RunSHA256 != j.Receipt.RunSHA256 || verified.Outcome != "succeeded" {
 				continue
 			}
 		}

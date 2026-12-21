@@ -23,11 +23,12 @@ type httpIndex struct {
 }
 
 type operation[T any] struct {
-	plan    func(*httpIndex) error
-	check   func(string, *httpIndex) error
-	file    func(httpIndex) string
-	load    func(httpIndex) (*T, error)
-	publish func(*Dispatcher, httpIndex) (*T, error)
+	preflight func() error
+	plan      func(*httpIndex) error
+	check     func(string, *httpIndex) error
+	file      func(httpIndex) string
+	load      func(httpIndex) (*T, error)
+	publish   func(*Dispatcher, httpIndex) (*T, error)
 }
 
 // The index is replaced at allocation and completion. Require the same
@@ -76,6 +77,11 @@ func indexed[T any](d *Dispatcher, kind, request string, input any, op operation
 	if err == nil && (old.Digest != digest || old.RequestID != request) {
 		return nil, ErrConflict
 	}
+	if op.preflight != nil {
+		if err := op.preflight(); err != nil {
+			return nil, err
+		}
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		if e := d.httpStage("http-prechecked"); e != nil {
 			return nil, e
@@ -84,6 +90,11 @@ func indexed[T any](d *Dispatcher, kind, request string, input any, op operation
 		return nil, err
 	}
 	return transaction(d, func(d *Dispatcher, _ conflicts) (*T, error) {
+		if op.preflight != nil {
+			if err := op.preflight(); err != nil {
+				return nil, err
+			}
+		}
 		r, e := readJSON[httpIndex](d.work, name)
 		if errors.Is(e, os.ErrNotExist) {
 			r = &httpIndex{RequestID: request, Digest: digest, At: now()}
@@ -173,6 +184,26 @@ func httpPreviewPath(id string, n int) string {
 }
 
 func (d *Dispatcher) reservePreview(owner previewOwner) (int, error) {
+	claim, e := d.store().PreviewClaim(owner.jobRequest())
+	if e != nil {
+		return 0, ErrConflict
+	}
+	if claim != nil {
+		p, err := d.Proposal(owner.Proposal)
+		if err != nil || p.ContentSHA256 != claim.Content || claim.Proposal != p.ID || string(claim.Owner) != string(encode(owner)) {
+			return 0, ErrConflict
+		}
+		dir := httpPreviewPath(owner.Proposal, claim.Version)
+		existing, err := readJSON[previewOwner](d.work, dir+"/owner.json")
+		if errors.Is(err, os.ErrNotExist) {
+			if e = d.publish(dir, "owner.json", owner); e != nil {
+				return 0, e
+			}
+		} else if err != nil || *existing != owner {
+			return 0, ErrConflict
+		}
+		return claim.Version, nil
+	}
 	parent := "proposals/" + owner.Proposal + "/previews"
 	names, e := list(d.work, parent)
 	if e != nil {
@@ -208,7 +239,17 @@ func (d *Dispatcher) reservePreview(owner previewOwner) (int, error) {
 	if e = syncDir(d.work, parent); e != nil {
 		return 0, e
 	}
+	p, e := d.Proposal(owner.Proposal)
+	if e != nil {
+		return 0, e
+	}
+	if e = d.store().ClaimPreview(owner.jobRequest(), owner.Proposal, p.ContentSHA256, encode(owner), n); e != nil {
+		return 0, ErrConflict
+	}
 	if e = d.publish(httpPreviewPath(owner.Proposal, n), "owner.json", owner); e != nil {
+		return 0, e
+	}
+	if e = d.httpStage("owner-published"); e != nil {
 		return 0, e
 	}
 	return n, syncDir(d.work, path.Dir(parent))
@@ -374,6 +415,16 @@ func (d *Dispatcher) publishPreview(p *Proposal, b *baseData, n int) (*Preview, 
 func (d *Dispatcher) PreviewRequest(request, id string) (*Preview, error) {
 	owner := previewOwner{Request: request, Proposal: id}
 	return indexed(d, "preview", request, id, operation[Preview]{
+		preflight: func() error {
+			p, e := d.Proposal(id)
+			if e != nil {
+				return nil
+			} // The plan records invalid proposals as refusals.
+			if e = d.store().CheckPreviewClaim(request, id, p.ContentSHA256); e != nil {
+				return ErrConflict
+			}
+			return nil
+		},
 		plan: func(r *httpIndex) error {
 			if _, _, e := d.checked(id); e != nil {
 				return d.refuse(Request{Proposal: id, RequestID: request}, "", e)

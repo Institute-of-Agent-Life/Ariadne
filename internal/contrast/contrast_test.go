@@ -135,6 +135,7 @@ const focus = "08-2025-05"
 var global = branch.Change{Lever: "dedupe", Old: "text", New: "all"}
 
 func TestT11(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	base := f.base("t01", "base")
 	group := f.derive(base, "group", "c00650", branch.Change{Lever: "restore", Add: []string{focus}})
@@ -221,6 +222,7 @@ func snapshot(t *testing.T, f *fixture) string {
 }
 
 func TestGrid(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	base := f.base("v86", "merge")
 	a := f.derive(base, "batch", "", branch.Change{Lever: "dedupe", Old: "merge", New: "keep"})
@@ -249,6 +251,7 @@ func TestGrid(t *testing.T) {
 	}
 }
 func TestGridComputed(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	base := f.base("t01", "base")
 	a := f.derive(base, "group", "c00001", branch.Change{Lever: "restore", Add: []string{"01-2025-03"}})
@@ -284,6 +287,7 @@ func TestGridComputed(t *testing.T) {
 }
 
 func TestIncomparable(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	base := f.base("t01", "base")
 	other := f.base("t01", "base")
@@ -305,6 +309,7 @@ func TestIncomparable(t *testing.T) {
 }
 
 func TestComparisonGuards(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	base := f.base("t01", "base")
 	r, e := newReader().readRun(f.runs, base, "")
@@ -342,6 +347,7 @@ func TestComparisonGuards(t *testing.T) {
 }
 
 func TestSameResult(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	base := f.base("t01", "base")
 	same := f.derive(base, "group", "c00185", branch.Change{Lever: "restore", Add: []string{"09-2025-03"}})
@@ -353,6 +359,7 @@ func TestSameResult(t *testing.T) {
 }
 
 func TestFailedEstimate(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	// Fail only the derived estimate, after a real successful preview.
 	dir := filepath.Join(f.src, "t01")

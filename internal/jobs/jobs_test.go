@@ -374,6 +374,12 @@ func TestStopCompletionAndLateUsage(t *testing.T) {
 	if e = s.Resolve(lost.ID, Resolution{Outcome: "abandoned", Artifact: "success"}); !errors.Is(e, ErrUnverified) {
 		t.Fatal(e)
 	}
+	s.Query = func(j *Job) (string, *Receipt, error) {
+		if j.ID != lost.ID {
+			t.Fatal(j.ID)
+		}
+		return "not_found", nil, nil
+	}
 	must(t, s.Resolve(lost.ID, Resolution{Outcome: "abandoned", NotFound: true}))
 	got, e := s.Get(lost.ID)
 	must(t, e)

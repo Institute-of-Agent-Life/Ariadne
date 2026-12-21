@@ -259,7 +259,7 @@ func (d *Dispatcher) executePreview(dir string, b *baseData, step baseline.Step,
 		cmd.Env = d.group.Env()
 		cmd.SysProcAttr.Pgid = d.group.PGID
 		cmd.Cancel = func() error { d.group.Stop(); return nil }
-		if e = cmd.Start(); e == nil {
+		if e = d.group.Start(ctx, cmd); e == nil {
 			if e = d.group.Record(cmd.Process.Pid, "preview"); e != nil {
 				d.group.Stop()
 			}

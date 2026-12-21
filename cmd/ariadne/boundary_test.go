@@ -18,7 +18,19 @@ import (
 
 // Compile a synchronization point into a private test binary. Production
 // binaries have no environment variable that enables test stops.
-func instrument(t *testing.T, bin string) {
+func instrument(t *testing.T, f *jobFixture) {
+	t.Helper()
+	hookBuild.Do(func() {
+		bin := f.bin + "-hooks"
+		buildInstrumented(t, bin)
+		hookBinary = bin
+	})
+	if hookBinary == "" {
+		t.Fatal("instrumented command build failed")
+	}
+	f.bin = hookBinary
+}
+func buildInstrumented(t *testing.T, bin string) {
 	t.Helper()
 	dir := t.TempDir()
 	files := map[string]string{}
@@ -41,7 +53,8 @@ func instrument(t *testing.T, bin string) {
 			name = "stage"
 		}
 		b = strings.Replace(b, fn, fn+`
- if os.Getenv("TEST_PAUSE")==`+name+`{
+ if `+name+`=="stage-wait" && os.Getenv("TEST_GATE")!=""{os.WriteFile(os.Getenv("TEST_GATE"),[]byte("waiting"),0600)}
+ if _,testErr:=os.Stat(os.Getenv("TEST_READY"));os.IsNotExist(testErr) && os.Getenv("TEST_PAUSE")==`+name+`{
   path:=os.Getenv("TEST_READY")
   os.WriteFile(path,[]byte(strconv.Itoa(os.Getpid())),0600)
   syscall.Kill(os.Getpid(),syscall.SIGSTOP)
@@ -117,7 +130,7 @@ func killCore(t *testing.T, c *exec.Cmd) {
 func TestDelivery(t *testing.T) {
 	t.Parallel()
 	f := jobSetup(t, nil)
-	instrument(t, f.bin)
+	instrument(t, f)
 	p := f.proposal(t, "base")
 	v, e := f.Preview(p.ID)
 	require(t, e)
@@ -242,7 +255,7 @@ func TestDelivery(t *testing.T) {
 func TestGrant(t *testing.T) {
 	t.Parallel()
 	f := jobSetup(t, nil)
-	instrument(t, f.bin)
+	instrument(t, f)
 	p := f.proposal(t, "prop")
 	for _, id := range []string{"revoked", "takeover", "duplicate"} {
 		a := f.authorize(t, p)
@@ -288,7 +301,7 @@ func TestGrant(t *testing.T) {
 func TestStaleGroup(t *testing.T) {
 	t.Parallel()
 	f := jobSetup(t, nil)
-	instrument(t, f.bin)
+	instrument(t, f)
 	p := f.proposal(t, "stale")
 	a := f.authorize(t, p)
 	c := f.runCmd(p.ID, a.ID, "stale")
@@ -316,7 +329,7 @@ func TestStaleGroup(t *testing.T) {
 func TestSimultaneousVersions(t *testing.T) {
 	t.Parallel()
 	f := jobSetup(t, nil)
-	instrument(t, f.bin)
+	instrument(t, f)
 	p := f.proposal(t, "versions")
 	a := f.authorize(t, p)
 	one := f.command("branch", "preview", "-proposal", p.ID)

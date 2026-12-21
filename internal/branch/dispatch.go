@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
 
 type Item struct {
@@ -49,6 +50,8 @@ type Binding struct {
 	SweepKey      string                  `json:"sweep_key"`
 }
 type Result struct {
+	JobID       string `json:"job_id,omitempty"`
+	ReuseFrom   string `json:"reuse_from,omitempty"`
 	Reason      string `json:"reason,omitempty"`
 	Differences string `json:"differences,omitempty"`
 	Run         string `json:"run"`
@@ -178,6 +181,9 @@ func (b Binding) matches(x *baseline.Derivation) bool {
 	return b.Sweep == "" && x != nil && x.Mode == "run" && x.Authorization == b.Authorization && x.Item == b.Item && x.RequestID == b.RequestID && x.SweepKey == b.SweepKey && x.Proposal == b.Proposal && x.ContentSHA256 == b.ContentSHA256 && x.BaseRun == b.BaseRun && x.BaseRunSHA256 == b.BaseRunSHA256 && x.Preview == b.Preview
 }
 func (d *Dispatcher) Run(req Request) (*Result, error) {
+	return d.RunWithOptions(req, RunOptions{})
+}
+func (d *Dispatcher) RunWithOptions(req Request, opt RunOptions) (*Result, error) {
 	return transaction(d, func(d *Dispatcher, blocked conflicts) (*Result, error) {
 		p, b, e := d.checked(req.Proposal)
 		scope := ""
@@ -189,17 +195,20 @@ func (d *Dispatcher) Run(req Request) (*Result, error) {
 		}
 		if e == nil {
 			var res *Result
-			res, e = d.dispatch(req, p, b, nil, nil, blocked)
-			if e == nil {
-				return res, nil
+			res, e = d.dispatch(req, p, b, nil, nil, blocked, opt)
+			if e == nil || errors.Is(e, jobs.ErrDuplicate) {
+				return res, e
 			}
 		}
 		return nil, d.refuse(req, scope, e)
 	})
 }
-func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, entry *SweepEntry, blocked conflicts) (*Result, error) {
+func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, entry *SweepEntry, blocked conflicts, opt RunOptions) (*Result, error) {
 	if !valid(req.RequestID) {
 		return nil, ErrInvalid
+	}
+	if e := d.store().CheckPreviewClaim(req.RequestID, "", ""); e != nil {
+		return nil, ErrConflict
 	}
 	a, e := d.Authorization(req.Authorization)
 	if e != nil {
@@ -229,6 +238,13 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 		return nil, ErrStale
 	}
 	bind := Binding{RequestID: req.RequestID, Authorization: a.ID, Item: index, Proposal: p.ID, ContentSHA256: p.ContentSHA256, BaseRun: b.Run, BaseRunSHA256: b.RunSHA256, Preview: baseline.PreviewBinding{Version: item.Version, SHA256: item.PreviewSHA256}, SweepKey: key}
+	c, e := d.conditions(p, b, opt)
+	if e != nil {
+		return nil, e
+	}
+	if r, err := d.priorRun(bind, opt, c); err != nil || r != nil {
+		return r, err
+	}
 	if err := blocked.check(bind); err != nil {
 		if r := d.inactiveResult(bind); r != nil {
 			return r, nil
@@ -281,7 +297,16 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 	if registered {
 		return nil, ErrConflict
 	}
-	if key == "" && len(uses) >= a.Limit {
+	if c != nil && opt.ReuseFrom == "" && !opt.Rerun {
+		j := jobBinding(bind.RequestID, "run", p.ID, p.ContentSHA256, nil)
+		j.Conditions = c
+		if prior, e := d.store().Duplicate(j); errors.Is(e, jobs.ErrDuplicate) {
+			return &Result{JobID: prior.ID, Run: prior.Receipt.Run, RunSHA256: prior.Receipt.RunSHA256, Status: "duplicate"}, e
+		} else if e != nil {
+			return nil, e
+		}
+	}
+	if key == "" && opt.ReuseFrom == "" && len(uses) >= a.Limit {
 		return nil, ErrUnauthorized
 	}
 	if s != nil {
@@ -300,9 +325,19 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 	if e != nil {
 		return nil, e
 	}
-	return d.runJob(p, b, bind, name, digest)
+	return d.runJob(p, b, bind, name, digest, opt, c)
 }
 func (d *Dispatcher) result(run string, bind Binding, gapExit int) (*Result, error) {
+	v, e := d.archiveResult(run, bind, gapExit)
+	if e != nil {
+		return nil, e
+	}
+	if e = d.verifyJob(bind, run, v.RunSHA256, v.Status, false); e != nil {
+		return nil, e
+	}
+	return v, nil
+}
+func (d *Dispatcher) archiveResult(run string, bind Binding, gapExit int) (*Result, error) {
 	if !valid(run) {
 		return nil, ErrStale
 	}

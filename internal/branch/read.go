@@ -155,11 +155,12 @@ type ProposalState struct {
 }
 type AuthorizationState struct {
 	Item
-	ID    string        `json:"id"`
-	By    string        `json:"by"`
-	Limit int           `json:"limit"`
-	Used  int           `json:"used"`
-	Runs  []Reservation `json:"runs"`
+	ID     string        `json:"id"`
+	By     string        `json:"by"`
+	Limit  int           `json:"limit"`
+	Used   int           `json:"used"`
+	Runs   []Reservation `json:"runs"`
+	Reuses []Result      `json:"reuses,omitempty"`
 }
 
 // Hold a shared lock on the existing dispatcher file. Never create it or
@@ -200,7 +201,7 @@ func (d *Dispatcher) readLedger(auths []string) (*ledger, error) {
 		}
 		file := "requests/" + name
 		b, e := readJSON[Binding](d.work, file)
-		if e != nil && d.otherRequest(file) {
+		if e != nil && l.otherRequest(d, file) {
 			continue
 		}
 		if e != nil || !b.valid() || b.registration() != file {
@@ -331,6 +332,7 @@ func (d *Dispatcher) proposalStates(ps []Proposal) ([]ProposalState, error) {
 					status.Runs = append(status.Runs, r)
 				}
 				status.Used = len(status.Runs)
+				status.Reuses = l.reuses[dir]
 				if entry.Key != "" && status.Used == 0 {
 					if _, ok := l.charged[Binding{Authorization: id, Item: index, SweepKey: entry.Key}.use()]; ok {
 						return nil, ErrConflict
@@ -350,6 +352,10 @@ func (d *Dispatcher) readReservation(l *ledger, b Binding, gaps map[string]int) 
 	r := Reservation{Binding: b}
 	if saved := l.uses[slot]; saved != nil {
 		r = *saved
+	}
+	if l.uncertain[b.registration()] {
+		r.Result = &Result{Status: "unverified"}
+		return r, nil
 	}
 	if l.live[b.registration()] {
 		return r, nil

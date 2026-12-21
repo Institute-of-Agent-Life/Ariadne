@@ -285,6 +285,13 @@ func (src reader) generate(runs, workspace string, q Request) (*Table, error) {
 		}
 	}
 	for _, r := range ordered {
+		// Incompatible rows remain diagnostic only. Never publish a
+		// comparable derived result before its job has verified the archive.
+		if r.Derivation != nil && len(incompatible(base, ref, r)) == 0 {
+			if err := d.CheckRunEvidence(r.Run, r.RunSHA256, r.RunStatus, r.Derivation); err != nil {
+				return nil, err
+			}
+		}
 		t.Rows = append(t.Rows, compare(base, ref, r, q.Trace, t.Sweep))
 	}
 	if len(q.Grid) > 0 {

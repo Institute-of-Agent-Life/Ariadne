@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -63,18 +64,39 @@ func newExperiment(t *testing.T, edit func(string)) *experiment {
 	return f
 }
 
+var buildOnce sync.Once
+var commandDir, commandPath string
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if commandDir != "" {
+		if e := os.RemoveAll(commandDir); e != nil {
+			panic(e)
+		}
+	}
+	os.Exit(code)
+}
 func (f *experiment) build(t *testing.T) {
+	t.Helper()
+	buildOnce.Do(func() { commandPath = buildCLI(t) })
+	if commandPath == "" {
+		t.Fatal("command build failed")
+	}
+	f.bin = commandPath
+}
+func buildCLI(t *testing.T) string {
 	exe, e := os.Executable()
 	must(t, e)
 	dir, e := os.MkdirTemp(filepath.Dir(exe), "serve-cli-")
 	must(t, e)
-	t.Cleanup(func() { must(t, os.RemoveAll(dir)) })
-	f.bin = filepath.Join(dir, "ariadne")
-	c := exec.Command("go", "build", "-o", f.bin, "../../cmd/ariadne")
+	commandDir = dir
+	bin := filepath.Join(dir, "ariadne")
+	c := exec.Command("go", "build", "-o", bin, "../../cmd/ariadne")
 	c.Env = append(os.Environ(), "GOTMPDIR="+dir)
 	if out, e := c.CombinedOutput(); e != nil {
 		t.Fatal(e, string(out))
 	}
+	return bin
 }
 func (f *experiment) batch() branch.Input {
 	return branch.Input{RequestID: "batch", Base: branch.Base{Run: f.base}, Scope: "batch", Changes: []branch.Change{{Lever: "dedupe", Old: "text", New: "all"}}, Reason: "逐条", Label: "合成", Purpose: "核对", CreatedBy: "tester"}
@@ -194,6 +216,7 @@ func (f *experiment) restart(t *testing.T, s *service, path string, in object, p
 }
 
 func TestBodyLimit(t *testing.T) {
+	t.Parallel()
 	f := newExperiment(t, nil)
 	a := setup(t, f.runs, f.work)
 	srv := httptest.NewUnstartedServer(a)
@@ -234,6 +257,7 @@ func TestBodyLimit(t *testing.T) {
 }
 
 func TestBranchHTTP(t *testing.T) {
+	t.Parallel()
 	f := newExperiment(t, nil)
 	f.build(t)
 	s := f.start(t)
@@ -397,6 +421,7 @@ func TestBranchHTTP(t *testing.T) {
 	}
 }
 func TestBranchGuards(t *testing.T) {
+	t.Parallel()
 	f := newExperiment(t, func(src string) {
 		name := filepath.Join(src, "base.manifest.json")
 		m := unpack[object](t, contents(t, name))

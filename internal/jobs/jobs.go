@@ -122,10 +122,11 @@ type Store struct {
 	Charge                  func(*Job, string, int64) error
 	Query                   func(*Job) (string, *Receipt, error)
 	// P03-specific reservation and evidence operations.
-	Debit, Validate, Void func(*Job) error
-	Inspect               func(*Job) (*Receipt, error)
-	Commit                func(*Job, *Receipt) error
-	Fault                 func(string) error
+	Restore, Debit, Validate, Started, Void func(*Job) error
+	Inspect                                 func(*Job) (*Receipt, error)
+	VerifyReuse                             func(*Job) error
+	Commit                                  func(*Job, *Receipt) error
+	Fault                                   func(string) error
 }
 
 func (s *Store) stage(name string) error {
@@ -140,6 +141,18 @@ func (j *Job) Terminal() bool {
 	return j.Exec == "exited" || j.Exec == "abandoned" || j.Exec == "unverified"
 }
 func (s *Store) Get(id string) (*Job, error) {
+	j, e := s.projection(id)
+	if e != nil {
+		return nil, e
+	}
+	if j.ReuseFrom != "" && j.Exec == "exited" && j.Outcome == "succeeded" && s.VerifyReuse != nil {
+		if e := s.VerifyReuse(j); e != nil {
+			return nil, e
+		}
+	}
+	return j, nil
+}
+func (s *Store) projection(id string) (*Job, error) {
 	if !safe.MatchString(id) {
 		return nil, ErrConflict
 	}
@@ -160,6 +173,9 @@ func (s *Store) save(j *Job, kind string) error {
 		return e
 	}
 	if e := s.Emit(kind, j.TaskID, j.ID, j); e != nil {
+		return e
+	}
+	if e := s.stage(kind + "-synced"); e != nil {
 		return e
 	}
 	if e := s.project(j.dir()+"job.json", j); e != nil {
@@ -264,7 +280,14 @@ func (s *Store) dispatch(b Binding, run func(*Job) error) (*Job, error) {
 		}
 		var nonce string
 		var err error
-		j, nonce, err = s.Begin(b, Task{ID: b.TaskID}, "", 0, nil)
+		if !safe.MatchString(b.TaskID) {
+			return ErrConflict
+		}
+		t := Task{ID: b.TaskID}
+		if e := s.load("tasks/"+b.TaskID+"/task.json", &t); e != nil && !errors.Is(e, os.ErrNotExist) {
+			return e
+		}
+		j, nonce, err = s.Begin(b, t, "", 0, nil)
 		if err != nil || nonce == "" || run == nil {
 			return err
 		}
@@ -320,6 +343,11 @@ func (s *Store) Begin(b Binding, t Task, runs string, version int, register func
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return nil, "", e
 	}
+	if b.Kind != "preview" || runs == "" {
+		if e := s.CheckPreviewClaim(b.RequestID, "", ""); e != nil {
+			return nil, "", e
+		}
+	}
 	reuse, err := s.repeat(b)
 	if err != nil {
 		return reuse, "", err
@@ -327,21 +355,18 @@ func (s *Store) Begin(b Binding, t Task, runs string, version int, register func
 	if e := s.Task(t); e != nil {
 		return nil, "", e
 	}
-	step := "tasks/" + b.TaskID + "/steps/" + sum(raw([]string{b.Parent, b.StepKey}))
-	if e := s.write(step, id, true); e != nil {
-		return nil, "", ErrConflict
-	}
-	if register == nil {
-		register = func() error { return s.write("requests/"+b.RequestID+".json", b, true) }
-	}
-	if e := register(); e != nil {
-		return nil, "", e
-	}
 	j := &Job{Binding: b, Schema: "ariadne.job/v1", ID: id, Runs: runs, Version: version, Exec: "registered", Evidence: map[string]string{"plan": "present", "command": "missing", "execution": "missing", "artifacts": "missing", "review": "missing", "adoption": "missing"}}
-	if e := s.write("active/"+id, j, true); e != nil {
+	// The lock serializes first registrations. Preserve the whole binding
+	// before publishing any of the three independent indexes.
+	for _, name := range []string{j.stepFile(), j.requestFile(), registering} {
+		if _, e := s.Root.Lstat(name); !errors.Is(e, os.ErrNotExist) {
+			return nil, "", ErrConflict
+		}
+	}
+	if e := s.write(registering, j, false); e != nil {
 		return nil, "", e
 	}
-	if e := s.save(j, "registered"); e != nil {
+	if e := s.register(j, register); e != nil {
 		return nil, "", e
 	}
 	if len(b.Required) > 0 {
@@ -383,10 +408,16 @@ func (s *Store) issue(j *Job) (*Job, string, error) {
 	}
 	j.Waiting = ""
 	j.CostState = "reserved"
+	if err := s.stage("cost-reserved"); err != nil {
+		return nil, "", err
+	}
 	if j.Kind == "run" && s.Debit != nil {
 		if e := s.Debit(j); e != nil {
 			return nil, "", e
 		}
+	}
+	if err := s.stage("after-debit"); err != nil {
+		return nil, "", err
 	}
 	g := Grant{token(), sum(raw(j.Binding)), "issued"}
 	if e := s.write(j.dir()+"grant.json", g, false); e != nil {
@@ -394,6 +425,9 @@ func (s *Store) issue(j *Job) (*Job, string, error) {
 	}
 	if e := s.stage("issued"); e != nil {
 		return nil, "", e
+	}
+	if err := s.stage("before-reserved"); err != nil {
+		return nil, "", err
 	}
 	j.Exec = "reserved"
 	if e := s.save(j, "reserved"); e != nil {
@@ -417,6 +451,10 @@ func (s *Store) Continue(id string) (*Job, error) {
 	}
 	if j.Exec != "registered" || j.Waiting != "budget_confirm" {
 		return nil, ErrConflict
+	}
+	j.Waiting = ""
+	if err = s.save(j, "budget_confirmed"); err != nil {
+		return nil, err
 	}
 	j, nonce, err := s.issue(j)
 	if err != nil || !j.script() || nonce == "" {
@@ -539,13 +577,47 @@ func (s *Store) Resolve(id string, r Resolution) error {
 		if j.Exec != "unverified" || !slices.Contains([]string{"abandoned", "succeeded", "stopped", "failed"}, r.Outcome) {
 			return ErrConflict
 		}
-		_, err := s.Root.Lstat(j.dir() + "started")
-		proof := r.ExitEvidence != "" || r.Artifact != "" || r.ProviderID != "" && r.Usage != nil
-		if r.Usage != nil && (*r.Usage < 0 || r.ProviderID == "" || j.Accepted != "" && r.ProviderID != j.Accepted) {
-			return ErrUnverified
+		proof := false
+		if r.Usage != nil || r.ProviderID != "" {
+			if j.script() || j.Kind == "yuki" || r.Outcome == "abandoned" || r.Usage == nil || *r.Usage < 0 || strings.TrimSpace(r.ProviderID) == "" || j.Accepted != r.ProviderID {
+				return ErrUnverified
+			}
+			proof = true
 		}
-		if r.Outcome == "abandoned" {
-			proof = j.Kind == "yuki" && r.NotFound || j.script() && errors.Is(err, os.ErrNotExist)
+		if r.NotFound {
+			if j.Kind != "yuki" || r.Outcome != "abandoned" || j.Accepted != "" || s.Query == nil {
+				return ErrUnverified
+			}
+			state, result, e := s.Query(j)
+			if e != nil || state != "not_found" || result != nil {
+				return ErrUnverified
+			}
+			proof = true
+		}
+		var verified *Receipt
+		if r.ExitEvidence != "" || r.Artifact != "" {
+			if r.Outcome == "abandoned" || !j.script() || s.Inspect == nil {
+				return ErrUnverified
+			}
+			var e error
+			verified, e = s.Inspect(j)
+			if e != nil || verified == nil || (verified.JobID != "" && verified.JobID != j.ID) || verified.Outcome != r.Outcome {
+				return ErrUnverified
+			}
+			if r.ExitEvidence != "" {
+				var receipt Receipt
+				if r.ExitEvidence != j.dir()+"receipt.json" || s.load(r.ExitEvidence, &receipt) != nil || receipt.JobID != j.ID || receipt.Outcome != r.Outcome || receipt.RunSHA256 != verified.RunSHA256 || receipt.PreviewSHA256 != verified.PreviewSHA256 || receipt.Run != verified.Run || receipt.Version != verified.Version {
+					return ErrUnverified
+				}
+			}
+			if r.Artifact != "" && (j.Kind != "run" || verified.Run == "" || r.Artifact != verified.Run) {
+				return ErrUnverified
+			}
+			proof = true
+		}
+		if j.script() && r.Outcome == "abandoned" {
+			_, err := s.Root.Lstat(j.dir() + "started")
+			proof = errors.Is(err, os.ErrNotExist)
 		}
 		if !proof && (!r.AcceptRisk || strings.TrimSpace(r.Reason) == "") {
 			return ErrUnverified
@@ -553,6 +625,13 @@ func (s *Store) Resolve(id string, r Resolution) error {
 		j.Resolution = &r
 		if r.Outcome == "abandoned" && proof {
 			return s.abandon(j)
+		}
+		if verified != nil {
+			verified.JobID = j.ID
+			if e := s.write(j.dir()+"receipt.json", verified, false); e != nil {
+				return e
+			}
+			return s.finish(j, verified)
 		}
 		j.Exec = "exited"
 		j.Outcome = r.Outcome
@@ -579,12 +658,12 @@ func (s *Store) abandon(j *Job) error {
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return s.lost(j)
 	}
-	if j.Kind == "run" && s.Void != nil {
+	if j.Kind == "run" && j.ReuseFrom == "" && s.Void != nil {
 		if e := s.Void(j); e != nil {
 			return s.lost(j)
 		}
 	}
-	if s.Release != nil {
+	if s.Release != nil && j.ReuseFrom == "" {
 		if e := s.Release(j); e != nil {
 			return e
 		}

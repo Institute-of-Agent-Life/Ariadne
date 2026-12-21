@@ -179,6 +179,7 @@ type Control struct {
 	role   string
 	PGID   int
 	JobID  string
+	Start  func(context.Context, *exec.Cmd) error
 	Record func(int, string) error
 	Stop   func()
 }
@@ -243,7 +244,13 @@ func pipeline(dir string, seconds int, stages []StageRecord, stdout *os.File, lo
 			return syscall.Kill(-id, syscall.SIGKILL)
 		}
 		starts[i] = time.Now()
-		if err := cmd.Start(); err != nil {
+		var err error
+		if control != nil && control.Start != nil {
+			err = control.Start(ctx, cmd)
+		} else {
+			err = cmd.Start()
+		}
+		if err != nil {
 			stages[i].Error = err.Error()
 			failure = err
 			if control != nil {

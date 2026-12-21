@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
 
 // Paths in this set are blocked only for this locked operation. Evidence
@@ -19,6 +20,7 @@ type conflicts map[string]bool
 
 type ledger struct {
 	retired       map[string]bool
+	reuses        map[string][]Result
 	live          map[string]bool
 	uncertain     map[string]bool
 	blocked       conflicts
@@ -143,7 +145,7 @@ func (d *Dispatcher) reconcile() (conflicts, error) {
 		}
 		reg := "requests/" + file
 		b, err := readJSON[Binding](d.work, reg)
-		if err != nil && d.otherRequest(reg) {
+		if err != nil && l.otherRequest(d, reg) {
 			continue
 		}
 		if err != nil || !b.valid() || b.registration() != reg {
@@ -266,6 +268,12 @@ func (d *Dispatcher) reconcile() (conflicts, error) {
 			}
 			continue
 		}
+		if l.uncertain[reg] && len(l.runs[reg]) == 1 {
+			if l.uses[b.use()] == nil {
+				l.blocked[b.uses()] = true
+			}
+			continue
+		}
 		if l.live[reg] {
 			continue
 		}
@@ -360,8 +368,8 @@ func (l *ledger) repair(d *Dispatcher, b Binding) error {
 			block()
 			return nil
 		}
-		result, e = d.result(matches[0], b, base.commands.GapExit)
-		if e != nil {
+		result, e = d.archiveResult(matches[0], b, base.commands.GapExit)
+		if e != nil || d.verifyJob(b, matches[0], result.RunSHA256, result.Status, !l.registrations[reg]) != nil {
 			block()
 			return nil
 		}
@@ -515,12 +523,43 @@ func (l *ledger) indexSummaries(d *Dispatcher) error {
 	return nil
 }
 
-func (d *Dispatcher) otherRequest(reg string) bool {
+func (l *ledger) otherRequest(d *Dispatcher, reg string) bool {
 	var header struct {
-		Kind string `json:"kind"`
+		Kind      string `json:"kind"`
+		ReuseFrom string `json:"reuse_from"`
 	}
 	raw, e := readFile(d.work, reg)
-	return e == nil && json.Unmarshal(raw, &header) == nil && header.Kind != "" && header.Kind != "run"
+	if e != nil || json.Unmarshal(raw, &header) != nil || header.Kind == "" {
+		return false
+	}
+	if header.Kind != "run" {
+		return true
+	}
+	if header.ReuseFrom == "" {
+		return false
+	}
+	// A reuse has no slot of its own. Validate its source without claiming
+	// the source run for a second request.
+	var binding jobs.Binding
+	if json.Unmarshal(raw, &binding) != nil || !valid(binding.RequestID) || reg != "requests/"+binding.RequestID+".json" {
+		l.blocked[reg] = true
+		return true
+	}
+	j, err := d.store().Get(jobs.ID(binding.RequestID))
+	if err != nil || j.ReuseFrom != header.ReuseFrom || j.Outcome != "succeeded" || j.Receipt == nil {
+		l.blocked[reg] = true
+		return true
+	}
+	x, err := decodeRun(j)
+	if err != nil {
+		l.blocked[reg] = true
+		return true
+	}
+	if l.reuses == nil {
+		l.reuses = map[string][]Result{}
+	}
+	l.reuses[x.uses()] = append(l.reuses[x.uses()], Result{JobID: j.ID, ReuseFrom: j.ReuseFrom, Run: j.Receipt.Run, RunSHA256: j.Receipt.RunSHA256, Status: j.Outcome})
+	return true
 }
 func (l *ledger) jobStates(d *Dispatcher) error {
 	l.retired = map[string]bool{}

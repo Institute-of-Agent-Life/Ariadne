@@ -100,6 +100,9 @@ func TestHTTPRequestRecovery(t *testing.T) {
 					t.Helper()
 					files, e := filepath.Glob(filepath.Join(f.work, pattern))
 					must(t, e)
+					if kind == "adoption" {
+						files = slices.DeleteFunc(files, func(name string) bool { return strings.HasPrefix(filepath.Base(name), "._") })
+					}
 					if len(files) != want {
 						t.Fatalf("expected %d published objects, got %v", want, files)
 					}

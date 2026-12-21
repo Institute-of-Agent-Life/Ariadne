@@ -15,6 +15,7 @@ import (
 	"path"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -56,7 +57,23 @@ func (s *Store) write(name string, x any, exclusive bool) error {
 	if e != nil {
 		return e
 	}
-	_, e = f.Write(raw(x))
+	data := raw(x)
+	if strings.HasPrefix(name, "active/") {
+		if err := s.stage("active-created"); err != nil {
+			f.Close()
+			return err
+		}
+		if _, err := f.Write(data[:1]); err != nil {
+			f.Close()
+			return err
+		}
+		if err := s.stage("active-writing"); err != nil {
+			f.Close()
+			return err
+		}
+		data = data[1:]
+	}
+	_, e = f.Write(data)
 	if e = errors.Join(e, f.Sync(), f.Close()); e != nil {
 		return e
 	}
@@ -121,6 +138,9 @@ func (s *Store) Locked(fn func() error) error {
 		return e
 	}
 	defer l.Close()
+	if e = s.repairDirty(); e != nil {
+		return e
+	}
 	return fn()
 }
 

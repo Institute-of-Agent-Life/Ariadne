@@ -100,6 +100,7 @@ func mismatch(t *testing.T, f *fixture, id, field string) string {
 }
 
 func TestArchiveGuards(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	base := f.base("t01", "base")
 	a := f.derive(base, "group", "c00001", branch.Change{Lever: "restore", Add: []string{"01-2025-03"}})

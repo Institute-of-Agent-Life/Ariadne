@@ -84,6 +84,7 @@ func canonicalHash(t *testing.T, v any) string {
 }
 
 func TestReplayRows(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	base, other, replacement := f.base("t01", "base"), f.base("t01", "interaction"), f.base("v86", "merge")
 	raw := jsonBytes(t, f.table(Request{Base: base, Against: []string{other}}))
@@ -114,6 +115,7 @@ func TestReplayRows(t *testing.T) {
 }
 
 func TestReplayOrder(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	// Use a real two-key sweep to isolate each preflight failure cheaply.
 	path := filepath.Join(f.src, "t01/restore-one.manifest.json")

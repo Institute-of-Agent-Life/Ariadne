@@ -9,7 +9,7 @@ import (
 
 // Darwin KERN_PROCARGS2 returns argc, executable path, argv, then envp.
 // Match only a complete environment entry, never an argv substring.
-func hasJob(pid int, id string) bool {
+func hasJob(pid int, id, execution string) bool {
 	mib := [3]int32{1, 49, int32(pid)}
 	buf := make([]byte, 1024*1024)
 	n := uintptr(len(buf))
@@ -29,13 +29,13 @@ func hasJob(pid int, id string) bool {
 			return false
 		}
 	}
+	job, tag := false, false
 	for _, entry := range bytes.Split(rest, []byte{0}) {
 		if len(entry) == 0 {
 			break
 		}
-		if string(entry) == "ARIADNE_JOB_ID="+id {
-			return true
-		}
+		job = job || string(entry) == "ARIADNE_JOB_ID="+id
+		tag = tag || string(entry) == "ARIADNE_EXECUTION_ID="+execution
 	}
-	return false
+	return job && tag && execution != ""
 }

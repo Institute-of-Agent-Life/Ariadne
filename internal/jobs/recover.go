@@ -45,7 +45,7 @@ func (s *Store) replay() error {
 			active := "active/" + j.ID
 			if !j.Terminal() || j.Exec == "unverified" || j.CostState != "settled" {
 				if _, e := s.Root.Stat(active); errors.Is(e, os.ErrNotExist) {
-					if e = s.write(active, &j, true); e != nil {
+					if e = s.write(active, &j, false); e != nil {
 						return e
 					}
 				}
@@ -62,7 +62,7 @@ func (s *Store) replay() error {
 	}
 	return nil
 }
-func (s *Store) RecoverLocked() error {
+func (s *Store) repairDirty() error {
 	if _, e := s.Root.Stat("jobs/.dirty"); e == nil {
 		if e = s.replay(); e != nil {
 			return e
@@ -70,6 +70,38 @@ func (s *Store) RecoverLocked() error {
 		if e = s.Root.Remove("jobs/.dirty"); e != nil {
 			return e
 		}
+	} else if !errors.Is(e, os.ErrNotExist) {
+		return e
+	}
+	return nil
+}
+func (s *Store) RecoverLocked() error {
+	if e := s.repairDirty(); e != nil {
+		return e
+	}
+	var pending Job
+	if e := s.load(registering, &pending); e == nil {
+		if !safe.MatchString(pending.RequestID) || !safe.MatchString(pending.TaskID) || pending.ID != ID(pending.RequestID) || pending.Exec != "registered" {
+			return ErrUnverified
+		}
+		if j, err := s.Get(pending.ID); errors.Is(err, os.ErrNotExist) {
+			var restore func() error
+			if pending.Kind == "run" && pending.Runs != "" && pending.ReuseFrom == "" {
+				if s.Restore == nil {
+					return ErrUnverified
+				}
+				restore = func() error { return s.Restore(&pending) }
+			}
+			if e = s.register(&pending, restore); e != nil {
+				return e
+			}
+		} else if err != nil || !bytes.Equal(raw(j.Binding), raw(pending.Binding)) {
+			return ErrUnverified
+		} else if e = s.Root.Remove(registering); e != nil {
+			return e
+		}
+	} else if !errors.Is(e, os.ErrNotExist) {
+		return e
 	}
 	list, e := s.Active()
 	if e != nil {
@@ -201,4 +233,68 @@ func (s *Store) external(j *Job, retryable bool) error {
 		}
 	}
 	return s.lost(j)
+}
+
+const registering = "jobs/.registering"
+
+// Registration may have been interrupted before the active index exists.
+func (s *Store) RegistrationRuns() (string, error) {
+	var j Job
+	e := s.load(registering, &j)
+	if errors.Is(e, os.ErrNotExist) {
+		return "", nil
+	}
+	return j.Runs, e
+}
+
+func (j *Job) stepFile() string {
+	return "tasks/" + j.TaskID + "/steps/" + sum(raw([]string{j.Parent, j.StepKey}))
+}
+func (j *Job) requestFile() string { return "requests/" + j.RequestID + ".json" }
+
+// An interrupted exclusive write can only be a prefix of the pinned value.
+// Never replace an unrelated step or request during recovery.
+func (s *Store) registerFile(name string, x any) error {
+	data, e := s.Root.ReadFile(name)
+	if errors.Is(e, os.ErrNotExist) {
+		return s.write(name, x, true)
+	}
+	if e != nil {
+		return e
+	}
+	expected := raw(x)
+	if bytes.Equal(data, expected) {
+		return nil
+	}
+	if !bytes.HasPrefix(expected, data) {
+		return ErrConflict
+	}
+	return s.write(name, x, false)
+}
+func (s *Store) register(j *Job, register func() error) error {
+	if e := s.registerFile(j.stepFile(), j.ID); e != nil {
+		return e
+	}
+	if e := s.stage("step-synced"); e != nil {
+		return e
+	}
+	if register == nil {
+		register = func() error { return s.registerFile(j.requestFile(), j.Binding) }
+	}
+	if e := register(); e != nil {
+		return e
+	}
+	if e := s.stage("request-synced"); e != nil {
+		return e
+	}
+	if e := s.write("active/"+j.ID, j, false); e != nil {
+		return e
+	}
+	if e := s.stage("before-registered"); e != nil {
+		return e
+	}
+	if e := s.save(j, "registered"); e != nil {
+		return e
+	}
+	return s.Root.Remove(registering)
 }

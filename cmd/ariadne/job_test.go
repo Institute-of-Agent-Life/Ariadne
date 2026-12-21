@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,13 +25,37 @@ func require(t *testing.T, e error) {
 		t.Fatal(e)
 	}
 }
+
+// All process tests run the same command or the same instrumented build.
+// Keep both binaries on the executable volume even for exFAT fixtures.
+var plainBuild, hookBuild, archiveOnce sync.Once
+var archiveID string
+var binaryDir, plainBinary, hookBinary string
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if binaryDir != "" {
+		if err := os.RemoveAll(binaryDir); err != nil {
+			panic(err)
+		}
+	}
+	os.Exit(code)
+}
 func executable(t *testing.T) string {
+	t.Helper()
+	plainBuild.Do(func() { plainBinary = buildCommand(t) })
+	if plainBinary == "" {
+		t.Fatal("command build failed")
+	}
+	return plainBinary
+}
+func buildCommand(t *testing.T) string {
 	t.Helper()
 	exe, e := os.Executable()
 	require(t, e)
 	dir, e := os.MkdirTemp(filepath.Dir(exe), "ariadne-job-")
 	require(t, e)
-	t.Cleanup(func() { require(t, os.RemoveAll(dir)) })
+	binaryDir = dir
 	bin := filepath.Join(dir, "ariadne")
 	c := exec.Command("go", "build", "-o", bin, ".")
 	c.Env = append(os.Environ(), "GOTMPDIR="+dir)
@@ -53,9 +78,35 @@ func encodeTest(v any) []byte {
 	return b
 }
 func data(t *testing.T, p string) []byte { b, e := os.ReadFile(p); require(t, e); return b }
+
 func jobSetup(t *testing.T, edit func(*baseline.Manifest, string)) *jobFixture {
 	t.Helper()
 	tmp := t.TempDir()
+	f := &jobFixture{work: filepath.Join(tmp, "work"), runs: filepath.Join(tmp, "runs"), bin: executable(t)}
+	if edit == nil {
+		original := filepath.Join(binaryDir, "runs")
+		created := false
+		archiveOnce.Do(func() {
+			archiveID = generateBase(t, tmp, f.runs, nil)
+			require(t, os.CopyFS(original, os.DirFS(f.runs)))
+			created = true
+		})
+		if !created {
+			require(t, os.CopyFS(f.runs, os.DirFS(original)))
+		}
+		f.base = archiveID
+	} else {
+		f.base = generateBase(t, tmp, f.runs, edit)
+	}
+	require(t, os.Mkdir(f.work, 0700))
+	var e error
+	f.Dispatcher, e = branch.Open(f.runs, f.work)
+	require(t, e)
+	t.Cleanup(f.Close)
+	return f
+}
+func generateBase(t *testing.T, tmp, runs string, edit func(*baseline.Manifest, string)) string {
+	t.Helper()
 	root := filepath.Join(tmp, "src")
 	require(t, os.CopyFS(root, os.DirFS("../../examples/p02-three-maps")))
 	src := filepath.Join(root, "t01")
@@ -74,18 +125,12 @@ func jobSetup(t *testing.T, edit func(*baseline.Manifest, string)) *jobFixture {
 		m.Confirmation.Digest = digest
 		require(t, os.WriteFile(file, encodeTest(m), 0600))
 	}
-	f := &jobFixture{work: filepath.Join(tmp, "work"), runs: filepath.Join(tmp, "runs"), bin: executable(t)}
-	require(t, os.Mkdir(f.work, 0700))
-	line, code, e := baseline.Run(file, f.runs)
+	line, code, e := baseline.Run(file, runs)
 	require(t, e)
 	if code != 0 {
 		t.Fatal(code, line)
 	}
-	f.base = strings.Fields(line)[1]
-	f.Dispatcher, e = branch.Open(f.runs, f.work)
-	require(t, e)
-	t.Cleanup(f.Close)
-	return f
+	return strings.Fields(line)[1]
 }
 func (f *jobFixture) proposal(t *testing.T, id string) *branch.Proposal {
 	p, e := f.Propose(branch.Input{Base: branch.Base{Run: f.base}, RequestID: id, Scope: "batch", Changes: []branch.Change{{Lever: "dedupe", Old: "text", New: "all"}}, Label: "batch", Purpose: "test", Reason: "test", CreatedBy: "tester"})
