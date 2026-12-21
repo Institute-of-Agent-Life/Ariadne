@@ -35,7 +35,7 @@ func frameColumns(t *testing.T, f *t04.Suite) {
 		if len(items) != 2 || items[0].Reason != "unexpected_variable" || items[0].Variable != "lag_active" || items[1].Reason != "value_mismatch" || items[1].Variable != "lag_active" || items[1].Key != "a01-2025-02" || items[1].Expected != "59.94861" || items[1].Actual != "69.94861" || a.Cells[1].Status != Invalid || a.Total != nil || len(a.Steps) != 0 {
 			t.Fatalf("B frame=%s items=%v B=%s steps=%d", r.Checks[3].Status, items, a.Cells[1].Status, len(a.Steps))
 		}
-		verified(t, f.Runs, f.Work, a)
+		noRoute(t, f, a, 1)
 	})
 }
 func checkProbes(t *testing.T, f *t04.Suite) {
@@ -268,12 +268,18 @@ func pairwise(t *testing.T, f *t04.Suite) {
 func sampleExplanation(t *testing.T, f *t04.Suite) {
 	q := loadSet(t, f, "prior", "variants/with-prior/", nil)
 	x := seq(t, f, q)
+	if x.Mixed != "" || x.Alternative == nil {
+		t.Fatal("unexpected order restriction", x.Mixed)
+	}
 	for _, s := range []Step{x.Steps[0], x.Alternative.Steps[1]} {
 		if len(s.Exits.Items) != 0 || strings.Contains(s.Mixed, "固定效應") || !strings.Contains(s.Mixed, "退出 0") {
 			t.Errorf("%s%s exits=%d %s", s.From, s.To, len(s.Exits.Items), s.Mixed)
 		}
 	}
 	a := seq(t, f, SequenceRequest{OriginalOld: f.IDs["A"], CommonOld: f.IDs["B"], CommonNew: f.IDs["C"]})
+	if a.Mixed != onlyOrder {
+		t.Fatal(a.Mixed)
+	}
 	s := a.Steps[0]
 	if !strings.Contains(s.Mixed, "固定效應") || !strings.Contains(s.Mixed, "month 退出 1 組") || len(s.Exits.Items) != 13 {
 		t.Fatal(s.Mixed)
@@ -283,6 +289,11 @@ func sampleExplanation(t *testing.T, f *t04.Suite) {
 func jointFields(t *testing.T, f *t04.Suite) {
 	const prior = "variants/with-prior/"
 	for _, tc := range []struct{ name, code, path string }{
+		{"R11-forward", jointShift("-9e-10", "9e-10", "1.8e-9", "[1.8e-9,1.8e-9]"), "both"},
+		{"R11-reverse", jointShift("9e-10", "-9e-10", "-1.8e-9", "[-1.8e-9,-1.8e-9]"), "both"},
+		{"R11-delta", jointShift("-9e-10", "9e-10", "1.8e-9", "[0,1.8e-9]"), "joint.delta"},
+		{"R11-ci", jointShift("0", "5e-10", "5e-10", "[5e-10,5e-10]"), "joint.ci"},
+		{"R11-boundary", jointShift("-5e-10", "5e-10", "1e-9", "[0,1e-9]"), "boundary"},
 		{"zero", "pass", ""}, {"missing", `del j["delta"]`, "joint.delta"}, {"null", `j["delta"]=None`, "joint.delta"}, {"cluster", `j["method"]["cluster"]="month"`, "joint.method.cluster"},
 		{"string", `j["delta"]="0"`, "joint.delta"}, {"estimate", `j["cells"][0]["estimate"]=None`, "joint.cells[0].estimate"}, {"se", `del j["cells"][1]["se"]`, "joint.cells[1].se"},
 		{"I3-n0", `j["cells"][0]["n"]+=1`, "joint.cells[0].n"}, {"I3-n1", `j["cells"][1]["n"]+=1`, "joint.cells[1].n"}, {"I3-level", `j["level"]=0.9`, "joint.level"},
@@ -298,14 +309,39 @@ func jointFields(t *testing.T, f *t04.Suite) {
 						p := s.M.Steps[0].Pipeline
 						p[0] = append(p[0], "--joint", "sample")
 					}
-					s.Report(t, `if args.joint:
+					s.Report(t, `left=right=""
+    if args.joint:
         j=report["joint"]
         `+tc.code)
+					if strings.HasPrefix(tc.name, "R11-") {
+						s.Script(t, `allow_nan=False)`, `allow_nan=False).replace('"LEFT"',left).replace('"RIGHT"',right)`)
+					}
 				})
 			}
 			q := SequenceRequest{OriginalOld: add("A"), CommonOld: add("B"), CommonNew: add("C"), JointSample: add("Ajoint")}
 			x := seq(t, &g, q)
 			v := x.Steps[0].Interval
+			verified(t, g.Runs, g.Work, x)
+			if strings.HasPrefix(tc.name, "R11-") {
+				if x.Steps[0].Delta != 0 {
+					t.Fatal("reference delta", x.Steps[0].Delta)
+				}
+				switch tc.path {
+				case "boundary":
+					if v.Status != Estimated || len(v.CI) != 2 || t04.Float(t, v.CI[0]) != 0 || t04.Float(t, v.CI[1]) != 1e-9 {
+						t.Fatal(v)
+					}
+				case "both":
+					if v.Status != Inconsistent || !strings.Contains(strings.Join(v.Fields, ","), "joint.") {
+						t.Fatal("expected inconsistent", v)
+					}
+				default:
+					if v.Status != Inconsistent || len(v.Fields) != 1 || v.Fields[0] != tc.path {
+						t.Fatalf("want only %s got %v", tc.path, v)
+					}
+				}
+				return
+			}
 			if tc.path == "" {
 				if v.Status != Estimated || x.Steps[0].Delta != 0 || len(v.CI) != 2 || t04.Float(t, v.CI[0]) != 0 || t04.Float(t, v.CI[1]) != 0 {
 					t.Fatal(v)

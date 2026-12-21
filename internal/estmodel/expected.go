@@ -121,6 +121,15 @@ func checkCleaning(lever branch.Lever, values []string, x *baseline.Derivation) 
 	return false
 }
 
+func (d Declaration) validWeight(value any) bool {
+	if value == nil {
+		return true
+	}
+	name, ok := value.(string)
+	_, declared := d.Variables[name]
+	return ok && name != "" && declared
+}
+
 func derive(d Declaration, steps []baseline.Step, l branch.Levers, x *baseline.Derivation) (Settings, map[string]string, []string, error) {
 	s := d.Base
 	// Even unused options are part of the declaration. Do not mutate base slices.
@@ -136,14 +145,20 @@ func derive(d Declaration, steps []baseline.Step, l branch.Levers, x *baseline.D
 			}
 		}
 	}
+	var fixed, issues []string
+	if !d.validWeight(s.Weights) {
+		issues = append(issues, "base.weights")
+	}
 	clean := map[string]branch.Lever{}
 	for _, lever := range l.Levers {
-		if lever.Flag != "" && Field(lever.Flag) == "" {
+		if _, exists := d.Flags[lever.Flag]; exists {
+			issues = append(issues, "levers."+lever.ID+".flag")
+		} else if lever.Flag != "" {
 			clean[lever.Flag] = lever
 		}
 	}
 	flags := map[string]string{}
-	var fixed, issues []string
+	declaredFlags := slices.AppendSeq(slices.Collect(maps.Keys(clean)), maps.Keys(d.Flags))
 	var cleanStage bool
 	for i, step := range steps {
 		for j, argv := range step.Pipeline {
@@ -172,7 +187,9 @@ func derive(d Declaration, steps []baseline.Step, l branch.Levers, x *baseline.D
 				}
 				options, declared := d.Flags[f]
 				if !modelHere {
-					if declared {
+					// Other stages may have their own options, but parsers can
+					// expand an abbreviated long option into a declared flag.
+					if declared || slices.ContainsFunc(declaredFlags, func(name string) bool { return strings.HasPrefix(name, f) }) {
 						issues = append(issues, prefix+f)
 					}
 					continue
@@ -218,6 +235,8 @@ func derive(d Declaration, steps []baseline.Step, l branch.Levers, x *baseline.D
 func declaration(v *baseline.VerifiedRun) (Declaration, error) {
 	var d Declaration
 	d.Stage = Stage{-1, -1}
+	// An omitted weight is invalid. Only an explicit null means unweighted.
+	d.Base.Weights = ""
 	data, e := File(v, "support", "model.json")
 	if e != nil {
 		return d, e

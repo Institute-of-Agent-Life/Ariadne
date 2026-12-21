@@ -2,6 +2,7 @@ package estmodel
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,7 +34,7 @@ func TestRevisionModels(t *testing.T) {
 				t.Fatalf("want model_mismatch %v got %v", fields, e)
 			}
 			for _, s := range fields {
-				if !strings.Contains(e.Error(), s) {
+				if !slices.Contains(bad.Fields, s) {
 					t.Fatalf("missing %s in %v", s, e)
 				}
 			}
@@ -51,6 +52,10 @@ func TestRevisionModels(t *testing.T) {
 		{"mixed", []string{"--restore-record", "n0008", "--restore-record=n0008"}, "--restore-record"},
 		{"mixed-spec", []string{"--spec=old"}, "--spec"},
 		{"legal", nil, ""},
+		{"abbrev", []string{"--restore-rec", "n0008"}, "--restore-rec"},
+		{"abbrev-equals", []string{"--restore-rec=n0008"}, "--restore-rec"},
+		{"model-prefix", []string{"--spe=old"}, "--spe"},
+		{"unrelated", []string{"--local-option", "yes"}, ""},
 	} {
 		var fields []string
 		if c.field != "" {
@@ -62,12 +67,21 @@ func TestRevisionModels(t *testing.T) {
 				s.Replace(t, "model.json", `"stage": 0`, `"stage": 1`)
 				if !strings.HasPrefix(c.name, "hidden") {
 					p[1] = p[0]
-					p[0] = []string{"/usr/bin/python3", "-c", "import argparse; p=argparse.ArgumentParser(); p.add_argument('--restore-record',action='append'); p.parse_args()"}
+					p[0] = []string{"/usr/bin/python3", "-c", "import argparse; p=argparse.ArgumentParser(); p.add_argument('--restore-record',action='append'); p.add_argument('--spec'); p.add_argument('--local-option'); p.parse_args()"}
 				}
 			}
 			p[0] = append(p[0], c.args...)
 		}, fields...)
 	}
+	run("R11-F1/collision", func(t *testing.T, s t04.Source) {
+		s.Replace(t, "levers.json", "--restore-record", "--spec")
+	}, "levers.restore_record.flag")
+	run("R11-F2/override", func(t *testing.T, s t04.Source) {
+		s.Replace(t, "model.json", `"new": {`, `"new": {"weights":["w"],`)
+	}, "flags.--spec.new.weights")
+	run("R11-F2/absent", func(t *testing.T, s t04.Source) {
+		s.Replace(t, "model.json", `"weights": null,`, "")
+	}, "base.weights")
 	for _, extra := range []bool{false, true} {
 		name := "control"
 		var fields []string

@@ -46,6 +46,7 @@ func TestTables(t *testing.T) {
 		name string
 		run  func(*testing.T, *t04.Suite)
 	}{
+		{"R11-F2", weights}, {"R11-F5", levels}, {"R11-F6", csvCounts}, {"R11-F7", maskedSamples}, {"R11-F8", invalidRoute},
 		{"F1", frameColumns}, {"F2", multipleRestores}, {"F3", checkProbes}, {"F5", jointFields},
 		{"F6", pairwise}, {"F7", inputRows}, {"F7-other", otherInput}, {"F8", literals},
 		{"F9", invalidTables}, {"F10", sampleExplanation}, {"I2", direction}, {"I5", workdir},
@@ -433,7 +434,7 @@ func fourthCell(t *testing.T, f *t04.Suite) {
 		if a.Cells[3].Reason != "precondition" || a.Alternative != nil || !strings.Contains(strings.Join(a.Cells[3].Fields, ","), "input.data/exports/2025-03.csv") {
 			t.Fatal(a.Cells[3].Fields)
 		}
-		inputs, e := load(f.Runs, f.Work, []string{good.OriginalOld, good.CommonOld, good.CommonNew, good.OriginalNew})
+		inputs, e := load(f.Runs, f.Work, []string{good.OriginalOld, good.CommonOld, good.CommonNew, good.OriginalNew}, SequenceSchema)
 		t04.Must(t, e)
 		x := inputs[3]
 		orig := x.audit.Checks[0]

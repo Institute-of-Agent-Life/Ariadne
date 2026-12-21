@@ -3,8 +3,10 @@ package specdiff
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/audit"
@@ -111,11 +113,12 @@ func multipleRestores(t *testing.T, f *t04.Suite) {
 	t04.Write(t, work+"/authorizations/"+req.Authorization+"/authorization.json", []byte("{}"))
 	rejected(t, VerifyDerived(f.Runs, work, x.Run), "unverified_derivation", "authorization.item")
 	for name, tail := range map[string][]string{
-		"wrong":     {"--restore-record", "n0008", "--restore-record", "n0011"},
-		"duplicate": {"--restore-record", "n0008", "--restore-record=n0008"},
-		"missing":   {"--restore-record", "n0008"},
-		"extra":     {"--restore-record", "n0008", "--restore-record", "n0010", "--restore-record", "n0011"},
-		"reordered": {"--restore-record=n0010", "--restore-record", "n0008"},
+		"wrong":        {"--restore-record", "n0008", "--restore-record", "n0011"},
+		"I6-duplicate": {"--restore-record", "n0008", "--restore-record", "n0010", "--restore-record=n0008"},
+		"duplicate":    {"--restore-record", "n0008", "--restore-record=n0008"},
+		"missing":      {"--restore-record", "n0008"},
+		"extra":        {"--restore-record", "n0008", "--restore-record", "n0010", "--restore-record", "n0011"},
+		"reordered":    {"--restore-record=n0010", "--restore-record", "n0008"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -159,6 +162,96 @@ func multipleRestores(t *testing.T, f *t04.Suite) {
 			for _, err := range []error{e, openErr} {
 				rejected(t, err, "model_mismatch", "steps[0].pipeline[0].argv.--restore-record")
 			}
+		})
+	}
+}
+
+func workspaceFiles(t *testing.T, work string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	t04.Must(t, filepath.WalkDir(work, func(path string, d os.DirEntry, e error) error {
+		if e != nil {
+			return e
+		}
+		if strings.HasPrefix(d.Name(), "._") {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, e := filepath.Rel(work, path)
+		if e != nil {
+			return e
+		}
+		files[rel] = d.Type().String()
+		if d.Type().IsRegular() {
+			files[rel] += t04.SHA(t04.Read(t, path))
+		}
+		return nil
+	}))
+	return files
+}
+
+func unchanged(t *testing.T, work string, before map[string]string) {
+	t.Helper()
+	after := workspaceFiles(t, work)
+	for _, p := range names(before, after) {
+		if before[p] != after[p] {
+			t.Fatalf("verification changed workspace: %s", p)
+		}
+	}
+}
+
+func successfulJob(t *testing.T, f *t04.Suite, q ListsRequest, raw []byte, id string) {
+	for field, edit := range map[string]func(*jobs.Job){
+		"job.executed":       func(j *jobs.Job) { j.Executed = false },
+		"job.waiting":        func(j *jobs.Job) { j.Waiting = "budget_confirm" },
+		"receipt.exit_codes": func(j *jobs.Job) { j.Receipt.ExitCodes[0]++ },
+		"receipt.scripts":    func(j *jobs.Job) { j.Receipt.Scripts["scripts/pipeline.py"] = t04.SHA([]byte("different")) },
+	} {
+		t.Run(field, func(t *testing.T) {
+			t.Parallel()
+			work := t.TempDir()
+			t04.Copy(t, work, f.Work)
+			dir := filepath.Join(work, "jobs", id)
+			path, receipt := filepath.Join(dir, "job.json"), filepath.Join(dir, "receipt.json")
+			old, r := t04.Read(t, path), t04.Read(t, receipt)
+			var j jobs.Job
+			t04.Must(t, json.Unmarshal(old, &j))
+			if !bytes.Equal(old, t04.JSON(t, j)) || !bytes.Equal(r, t04.JSON(t, j.Receipt)) {
+				t.Fatal("inconsistent initial job")
+			}
+			check := func(bad bool) {
+				t.Helper()
+				before := workspaceFiles(t, work)
+				defer unchanged(t, work, before)
+				derivedErr := VerifyDerived(f.Runs, work, q.A)
+				x, genErr := Lists(f.Runs, work, q)
+				diff, verifyErr := Verify(f.Runs, work, raw)
+				for _, e := range []error{derivedErr, genErr, verifyErr} {
+					if bad {
+						rejected(t, e, "unverified_derivation", field)
+					} else {
+						t04.Must(t, e)
+					}
+				}
+				if !bad && (len(diff) != 0 || x.Status != OK || !bytes.Equal(raw, t04.JSON(t, x))) {
+					t.Fatal("changed valid comparison", diff)
+				}
+			}
+			check(false)
+			edit(&j)
+			if bytes.Equal(old, t04.JSON(t, j)) {
+				t.Fatal("edit ineffective")
+			}
+			t04.Write(t, path, t04.JSON(t, j))
+			if strings.HasPrefix(field, "receipt.") {
+				t04.Write(t, receipt, t04.JSON(t, j.Receipt))
+			}
+			check(true)
+			t04.Write(t, path, old)
+			t04.Write(t, receipt, r)
+			check(false)
 		})
 	}
 }

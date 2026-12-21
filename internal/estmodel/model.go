@@ -162,7 +162,7 @@ func Check(v *baseline.VerifiedRun) (*Model, error) {
 			return out, mismatch("report")
 		}
 	}
-	if fields := numericFields(tree, s.Inference.Cluster != nil); len(fields) > 0 {
+	if fields := d.reportFields(tree, s.Inference.Cluster != nil); len(fields) > 0 {
 		return out, mismatch(fields...)
 	}
 	if err != nil {
@@ -198,7 +198,7 @@ func Check(v *baseline.VerifiedRun) (*Model, error) {
 	check(p.Formula.Outcome == s.Outcome, "report.formula.outcome")
 	check(reflect.DeepEqual(p.Formula.Terms, s.Terms), "report.formula.terms")
 	check(reflect.DeepEqual(p.Formula.FixedEffects, s.FixedEffects), "report.formula.fixed_effects")
-	check(reflect.DeepEqual(p.Weights, s.Weights), "report.weights")
+	check(d.validWeight(p.Weights) && reflect.DeepEqual(p.Weights, s.Weights), "report.weights")
 	check(p.Sample == s.Sample, "report.sample")
 	check(p.Products == s.Products, "report.products")
 	check(p.N == n, "report.n")
@@ -232,7 +232,7 @@ func Check(v *baseline.VerifiedRun) (*Model, error) {
 
 // JSON decoding into integers accepts null, and json.Number also accepts
 // quoted numbers. Check the original tokens before admitting either.
-func numericFields(tree any, clustered bool) []string {
+func (d Declaration) reportFields(tree any, clustered bool) []string {
 	var fields []string
 	number := func(path string, value any, integer bool) {
 		n, ok := value.(json.Number)
@@ -284,6 +284,10 @@ func numericFields(tree any, clustered bool) []string {
 		}
 		for i, cell := range cells {
 			c, _ := cell.(map[string]any)
+			settings, _ := c["settings"].(map[string]any)
+			if weight, present := settings["weights"]; !present || !d.validWeight(weight) {
+				fields = append(fields, fmt.Sprintf("report.joint.cells[%d].settings.weights", i))
+			}
 			for _, name := range []string{"estimate", "se", "n"} {
 				number(fmt.Sprintf("joint.cells[%d].%s", i, name), c[name], name == "n")
 			}

@@ -2,6 +2,7 @@ package specdiff
 
 import (
 	"bytes"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,13 +20,14 @@ import (
 
 type input struct {
 	Evidence
-	manifest baseline.Manifest
-	study    Study
-	files    map[string]map[string]string
-	rows     map[string]rawInput
-	lineage  []byte
-	model    *estmodel.Model
-	audit    *audit.Result
+	manifest    baseline.Manifest
+	study       Study
+	files       map[string]map[string]string
+	rows        map[string]rawInput
+	lineage     []byte
+	model       *estmodel.Model
+	modelFailed bool
+	audit       *audit.Result
 }
 type rawInput struct {
 	SHA256 string `json:"sha256"`
@@ -33,33 +35,37 @@ type rawInput struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-func inputInfo(v *baseline.VerifiedRun, f baseline.FileRecord) (rawInput, error) {
+// Row counts are descriptive. Match P01's CSV reader, including its
+// treatment of blank lines, independently of sample membership parsing.
+func inputInfo(v *baseline.VerifiedRun, f baseline.FileRecord) rawInput {
 	info := rawInput{SHA256: f.SHA256, Rows: f.Rows}
 	if info.Rows != nil {
-		return info, nil
+		return info
 	}
 	if !strings.EqualFold(filepath.Ext(f.Path), ".csv") {
 		info.Reason = "not_registered"
-		return info, nil
+		return info
 	}
-	bad := fail("precondition", "input."+f.Path+".rows")
-	r, err := v.CSV("evidence/files/" + f.Path)
-	if err != nil || r == nil {
-		return info, bad
+	info.Reason = "unreadable_csv"
+	data, err := v.Evidence("evidence/files/" + f.Path)
+	if err != nil {
+		return info
 	}
-	if _, err = r.Read(); err != nil {
-		return info, bad
-	}
+	r := csv.NewReader(bytes.NewReader(data))
 	r.ReuseRecord = true
+	if _, err = r.Read(); err != nil {
+		return info
+	}
 	var n int64
 	for {
 		_, err = r.Read()
 		if err == io.EOF {
 			info.Rows = &n
-			return info, nil
+			info.Reason = ""
+			return info
 		}
 		if err != nil {
-			return info, bad
+			return info
 		}
 		n++
 	}
@@ -73,10 +79,10 @@ func digest(x any) string {
 	return estmodel.SHA(b)
 }
 
-func load(runs, work string, ids []string) ([]*input, error) {
+func load(runs, work string, ids []string, schema string) ([]*input, error) {
 	out := make([]*input, len(ids))
 	for i, id := range ids {
-		x, e := readRun(runs, work, id)
+		x, e := readRun(runs, work, id, schema == EnginesSchema)
 		if e != nil {
 			return nil, e
 		}
@@ -85,7 +91,7 @@ func load(runs, work string, ids []string) ([]*input, error) {
 	return out, nil
 }
 
-func readRun(runs, work, id string) (*input, error) {
+func readRun(runs, work, id string, withRows bool) (*input, error) {
 	v, e := estmodel.Archive(runs, id)
 	if e != nil {
 		return nil, e
@@ -118,12 +124,8 @@ func readRun(runs, work, id string) (*input, error) {
 		if x.files[f.Role][f.Path] != f.SHA256 {
 			return nil, fail("precondition", f.Role+"."+f.Path)
 		}
-		if f.Role == "input" {
-			info, err := inputInfo(v, f)
-			if err != nil {
-				return nil, err
-			}
-			x.rows[f.Path] = info
+		if withRows && f.Role == "input" {
+			x.rows[f.Path] = inputInfo(v, f)
 		}
 	}
 	if len(v.Manifest.Files) != len(v.Record.Files) {
@@ -133,15 +135,20 @@ func readRun(runs, work, id string) (*input, error) {
 	x.ModelSHA256 = x.model.ModelSHA256
 	if e != nil {
 		x.Status = Invalid
+		x.modelFailed = true
 		x.Fields = e.(*estmodel.Error).Fields
-		return x, nil
+		// Check publishes keys only after the declaration, command and P01
+		// sample pass. A report error cannot invalidate that independent evidence.
+		if len(x.model.Keys) == 0 {
+			return x, nil
+		}
 	}
 	if x.study.ID == "" {
 		return nil, fail("precondition", "study.id")
 	}
 	x.audit = audit.Inspect(v, x.model, paths)
 	x.AuditSHA256 = digest(x.audit)
-	if !x.audit.OK() {
+	if x.modelFailed || !x.audit.OK() {
 		x.Status = Invalid
 		x.Audit = x.audit
 		for _, check := range x.audit.Checks {
@@ -389,16 +396,25 @@ func switches(a, b *input, flag string) []string {
 }
 
 func sampleMismatch(xs []*input) error {
+	var fields []string
 	for _, x := range xs {
-		if x.audit != nil {
-			for _, check := range x.audit.Checks {
-				for _, item := range check.Items {
-					if item.Reason == "sample_mismatch" {
-						return fail("sample_mismatch", x.Fields...)
-					}
+		if x.audit == nil {
+			continue
+		}
+		for _, check := range x.audit.Checks {
+			if check.Kind != audit.List {
+				continue
+			}
+			for _, item := range check.Items {
+				if item.Reason == "sample_mismatch" {
+					fields = append(fields, "checks.list.sample_mismatch."+item.Key)
 				}
 			}
 		}
 	}
-	return nil
+	if len(fields) == 0 {
+		return nil
+	}
+	slices.Sort(fields)
+	return fail("sample_mismatch", slices.Compact(fields)...)
 }

@@ -1,6 +1,7 @@
 package specdiff
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"math/big"
@@ -33,7 +34,7 @@ func cell(name string, x *input) Cell {
 		c.Fields = x.Fields
 		c.Audit = x.audit
 		c.Reason = "audit_failed"
-		if x.audit == nil {
+		if x.modelFailed {
 			c.Reason = "model_mismatch"
 		}
 		return c
@@ -73,7 +74,7 @@ func missingOn(keys []string, excluded []audit.Exclusion) []Missing {
 // population even when the estimator silently drops incomplete rows.
 func decideD(a, c, d *input, pre []string) Cell {
 	if d == nil {
-		if a.audit == nil || c.audit == nil || !a.audit.OK() || !c.audit.OK() {
+		if a.Status != OK || c.Status != OK || a.audit == nil || c.audit == nil || !a.audit.OK() || !c.audit.OK() {
 			return Cell{Cell: "D", Status: Invalid, Reason: "precondition"}
 		}
 		target := c.model.Expected
@@ -94,7 +95,7 @@ func decideD(a, c, d *input, pre []string) Cell {
 	if len(pre) > 0 {
 		return invalid("precondition", pre)
 	}
-	if d.audit == nil {
+	if d.modelFailed || d.audit == nil {
 		return invalid("model_mismatch", d.Fields)
 	}
 	for _, check := range d.audit.Checks {
@@ -147,7 +148,7 @@ func Sequence(runs, workspace string, q SequenceRequest) (*SequenceTable, error)
 			ids = append(ids, id)
 		}
 	}
-	xs, e := load(runs, workspace, ids)
+	xs, e := load(runs, workspace, ids, SequenceSchema)
 	if e != nil {
 		return nil, e
 	}
@@ -185,19 +186,21 @@ func Sequence(runs, workspace string, q SequenceRequest) (*SequenceTable, error)
 			dp = append(dp, switches(c, d, "--sample")...)
 		}
 	}
-	t := &SequenceTable{Header: h, Cells: []Cell{cell("A", a), cell("B", b), cell("C", c), decideD(a, c, d, dp)}, Route: Route{Order: "A→B→C", Steps: []Step{}}, Mixed: "只有一種比較順序可算，換樣本與換設定的交互作用無法分開"}
+	t := &SequenceTable{Header: h, Cells: []Cell{cell("A", a), cell("B", b), cell("C", c), decideD(a, c, d, dp)}, Route: Route{Steps: []Step{}}}
 	if a.Status != OK || b.Status != OK || c.Status != OK {
 		return t, nil
 	}
 	if !subset(b.model.Keys, a.model.Keys) || !slices.Equal(b.model.Keys, c.model.Keys) || !slices.Equal(b.audit.Keys, c.model.Keys) {
 		return nil, fail("precondition", "sample.keys")
 	}
+	t.Order = "A→B→C"
 	t.Steps = []Step{step("A", "B", a, b, "sample", optional(q.JointSample), h.Tolerance), step("B", "C", b, c, "spec", optional(q.JointSpec), h.Tolerance)}
 	total := t.Steps[0].Delta + t.Steps[1].Delta
 	t.Total = &total
 	if t.Cells[3].Status == OK {
 		t.Alternative = &Route{"A→D→C", []Step{step("A", "D", a, d, "spec", nil, h.Tolerance), step("D", "C", d, c, "sample", nil, h.Tolerance)}}
-		t.Mixed = ""
+	} else {
+		t.Mixed = "只有一種比較順序可算，換樣本與換設定的交互作用無法分開"
 	}
 	return t, nil
 }
@@ -216,7 +219,7 @@ func interval(kind string, a, b, j *input, tol Tolerance) Interval {
 	check(j.model.Flags["--joint"] == kind, "argv.--joint")
 	if j.Status != OK {
 		fields = append(fields, j.Fields...)
-		check(j.audit == nil, "audit")
+		check(j.audit == nil || j.audit.OK(), "audit")
 		return Interval{Status: Inconsistent, Fields: fields}
 	}
 	check(slices.Equal(a.model.Keys, j.model.Keys), "sample.keys")
@@ -235,17 +238,12 @@ func interval(kind string, a, b, j *input, tol Tolerance) Interval {
 		check(v.N == p.N, path+"n")
 		check(within(x.Level, p.Inference.Level, "0"), "joint.level")
 	}
-	// The reported delta is evidence, unlike the displayed step difference.
-	// Subtract exact JSON decimals before applying the P01 tolerance.
-	left, _ := new(big.Rat).SetString(x.Cells[0].Estimate.String())
-	right, _ := new(big.Rat).SetString(x.Cells[1].Estimate.String())
-	if left == nil || right == nil {
-		return Interval{Status: Inconsistent, Fields: append(fields, "joint.cells")}
-	}
-	delta := right.Sub(right, left)
-	digits, _ := delta.FloatPrec()
-	check(within(x.Delta, delta.FloatString(digits), tol.EstimateAbs), "joint.delta")
-	check(estmodel.Contains(x.CI, x.Delta), "joint.ci")
+	// Per-cell tolerances can accumulate in opposite directions. Check
+	// both the joint fit and the independently reported reference step.
+	joint := difference(x.Cells[0].Estimate, x.Cells[1].Estimate)
+	reference := difference(a.model.Report.Inference.Estimate, b.model.Report.Inference.Estimate)
+	check(within(x.Delta, joint, tol.EstimateAbs) && within(x.Delta, reference, tol.EstimateAbs), "joint.delta")
+	check(estmodel.Contains(x.CI, x.Delta) && estmodel.Contains(x.CI, reference), "joint.ci")
 	check(x.Method.Type == "cluster_bootstrap", "joint.method.type")
 	check(x.Method.Cluster == j.audit.Entity, "joint.method.cluster")
 	check(x.Method.Seed != nil, "joint.method.seed")
@@ -254,4 +252,16 @@ func interval(kind string, a, b, j *input, tol Tolerance) Interval {
 		return Interval{Status: Inconsistent, Fields: fields}
 	}
 	return Interval{Status: Estimated, CI: x.CI, Level: x.Level, Method: &x.Method}
+}
+
+// Subtract the original finite decimal literals before applying P01 tolerance.
+func difference(from, to json.Number) json.Number {
+	left, _ := new(big.Rat).SetString(from.String())
+	right, _ := new(big.Rat).SetString(to.String())
+	if left == nil || right == nil {
+		return ""
+	}
+	delta := right.Sub(right, left)
+	digits, _ := delta.FloatPrec()
+	return json.Number(delta.FloatString(digits))
 }

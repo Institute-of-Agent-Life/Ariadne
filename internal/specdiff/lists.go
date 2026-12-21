@@ -56,7 +56,7 @@ func Lists(runs, workspace string, q ListsRequest) (*ListsTable, error) {
 	if q.By != "product" && q.By != "time" {
 		return nil, fail("precondition", "request.by")
 	}
-	xs, e := load(runs, workspace, []string{q.A, q.B})
+	xs, e := load(runs, workspace, []string{q.A, q.B}, ListsSchema)
 	if e != nil {
 		return nil, e
 	}

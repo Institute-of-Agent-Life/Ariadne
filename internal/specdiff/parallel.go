@@ -12,7 +12,7 @@ func Inference(runs, workspace string, q InferenceRequest) (*InferenceTable, err
 	if len(q.Runs) < 2 {
 		return nil, fail("not_inference_only", "request.runs")
 	}
-	xs, e := load(runs, workspace, q.Runs)
+	xs, e := load(runs, workspace, q.Runs, InferenceSchema)
 	if e != nil {
 		return nil, e
 	}
@@ -30,6 +30,9 @@ func Inference(runs, workspace string, q InferenceRequest) (*InferenceTable, err
 			if x.Status == OK && other.Status == OK {
 				if !slices.Equal(other.model.Keys, x.model.Keys) {
 					diff = append(diff, "sample.keys")
+				}
+				if !within(other.model.Report.Inference.Level, x.model.Report.Inference.Level, "0") {
+					diff = append(diff, "inference.level")
 				}
 				if !within(other.model.Report.Inference.Estimate, x.model.Report.Inference.Estimate, h.Tolerance.EstimateAbs) {
 					diff = append(diff, "inference.estimate")
@@ -49,7 +52,7 @@ func Inference(runs, workspace string, q InferenceRequest) (*InferenceTable, err
 		row := InferenceRow{Run: x.Run, Status: x.Status}
 		if x.Status != OK {
 			row.Reason = "model_mismatch"
-			if x.audit != nil {
+			if !x.modelFailed {
 				row.Reason = "audit_failed"
 			}
 		} else {
@@ -71,7 +74,7 @@ func Inference(runs, workspace string, q InferenceRequest) (*InferenceTable, err
 }
 
 func Engines(runs, workspace string, q EnginesRequest) (*EnginesTable, error) {
-	xs, e := load(runs, workspace, []string{q.A, q.B})
+	xs, e := load(runs, workspace, []string{q.A, q.B}, EnginesSchema)
 	if e != nil {
 		return nil, e
 	}

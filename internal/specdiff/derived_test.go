@@ -178,7 +178,9 @@ func derived(t *testing.T, originals *t04.Suite) {
 			if result.Status != "succeeded" {
 				t.Fatal(result)
 			}
+			before := workspaceFiles(t, f.Work)
 			t04.Must(t, VerifyDerived(f.Runs, f.Work, q.A))
+			unchanged(t, f.Work, before)
 			a, e := audit.Run(f.Runs, q.A)
 			t04.Must(t, e)
 			if !a.OK() {
@@ -187,6 +189,9 @@ func derived(t *testing.T, originals *t04.Suite) {
 			table, e := Lists(f.Runs, f.Work, q)
 			t04.Must(t, e)
 			raw := verified(t, f.Runs, f.Work, table)
+			if stage == "evidence" || stage == "receipt" {
+				t.Run("R11-F3", func(t *testing.T) { successfulJob(t, &f, q, raw, jobID) })
+			}
 			if stage != "evidence" {
 				return
 			}

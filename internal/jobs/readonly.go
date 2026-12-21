@@ -8,6 +8,12 @@ import (
 // CheckRunReceipt requires both the exited projection and its separately
 // published receipt. Merely finding receipt.json is not a terminal state.
 func (j *Job) CheckRunReceipt(request, run, digest string, receipt *Receipt) error {
+	if !j.Executed {
+		return errors.New("job.executed")
+	}
+	if j.Waiting != "" {
+		return errors.New("job.waiting")
+	}
 	for _, key := range []string{"plan", "command", "execution", "artifacts"} {
 		if j.Evidence[key] != "present" {
 			return errors.New("job.evidence." + key)

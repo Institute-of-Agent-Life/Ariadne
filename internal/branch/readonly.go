@@ -74,6 +74,28 @@ func (d *Dispatcher) CheckDerivation(v *baseline.VerifiedRun) error {
 		}
 		return e
 	}
+	// The two saved receipts agree. Reconstruct the execution evidence
+	// from the verified archive without entering the publication path.
+	var codes []int
+	for _, step := range v.Record.Steps {
+		for _, stage := range step.Stages {
+			if stage.ExitCode != nil {
+				codes = append(codes, *stage.ExitCode)
+			}
+		}
+	}
+	if !slices.Equal(receipt.ExitCodes, codes) {
+		return errors.New("receipt.exit_codes")
+	}
+	scripts := map[string]string{}
+	for _, file := range v.Record.Files {
+		if file.Role == "script" {
+			scripts[file.Path] = file.SHA256
+		}
+	}
+	if !maps.Equal(receipt.Scripts, scripts) {
+		return errors.New("receipt.scripts")
+	}
 	use, e := readJSON[Reservation](d.work, b.use())
 	want := Result{Run: v.Record.RunID, RunSHA256: v.RunSHA256(), Status: "succeeded"}
 	if e != nil || use.Binding != *b || use.Result == nil || *use.Result != want {
