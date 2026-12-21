@@ -1,0 +1,117 @@
+{
+  "synthetic": true,
+  "columns": {
+    "confirmed": {
+      "spec": "main",
+      "sample_period": [
+        "2025-01",
+        "2025-08"
+      ],
+      "script": "estimate.py",
+      "source": "panel.csv",
+      "file": "a/old.csv",
+      "column": "A",
+      "confirmed": true
+    },
+    "different_period": {
+      "spec": "main",
+      "sample_period": [
+        "2025-02",
+        "2025-08"
+      ],
+      "script": "estimate.py",
+      "source": "panel.csv",
+      "file": "a/old.csv",
+      "column": "A",
+      "confirmed": true
+    },
+    "no_script": {
+      "spec": "main",
+      "sample_period": [
+        "2025-01",
+        "2025-08"
+      ],
+      "script": null,
+      "source": "panel.csv",
+      "file": "a/old.csv",
+      "column": "A",
+      "confirmed": true
+    },
+    "wrong_n": {
+      "spec": "main",
+      "sample_period": [
+        "2025-01",
+        "2025-08"
+      ],
+      "script": "estimate.py",
+      "source": "panel.csv",
+      "file": "b/old.csv",
+      "column": "A",
+      "confirmed": true
+    },
+    "image": {
+      "spec": "main",
+      "sample_period": [
+        "2025-01",
+        "2025-08"
+      ],
+      "script": "estimate.py",
+      "source": "panel.csv",
+      "file": "scan.pbm",
+      "column": "A",
+      "confirmed": true,
+      "transcribed_by": "researcher",
+      "values": [
+        "0.682733560186",
+        "0.122854862095",
+        "64"
+      ]
+    },
+    "other_column": {
+      "spec": "main",
+      "sample_period": [
+        "2025-01",
+        "2025-08"
+      ],
+      "script": "estimate.py",
+      "source": "panel.csv",
+      "file": "a/old.csv",
+      "column": "B",
+      "confirmed": true
+    },
+    "latex": {
+      "spec": "main",
+      "sample_period": [
+        "2025-01",
+        "2025-08"
+      ],
+      "script": "estimate.py",
+      "source": "panel.csv",
+      "file": "table.tex",
+      "column": "A",
+      "confirmed": true
+    },
+    "namesake": {
+      "spec": "main",
+      "sample_period": [
+        "2025-01",
+        "2025-08"
+      ],
+      "script": "estimate.py",
+      "source": "panel.csv",
+      "file": "b/old.csv",
+      "column": "B",
+      "confirmed": true
+    }
+  },
+  "scripts": {
+    "a/analyse.R": "a/analyse.R",
+    "b/analyse.R": "a/analyse.R",
+    "c/analyse.R": "a/analyse.R",
+    "old.R": "a/analyse.R",
+    "gone.R": "b/analyse.R"
+  },
+  "mapped": {
+    "old.R": "new.R"
+  }
+}

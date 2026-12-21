@@ -1,0 +1,729 @@
+{
+  "synthetic": true,
+  "levers": [
+    {
+      "id": "spec",
+      "target": "command_flag",
+      "name": "--spec",
+      "values": [
+        "plain",
+        "control",
+        "trend",
+        "full"
+      ]
+    }
+  ],
+  "flags": {
+    "plain": {
+      "terms": [
+        "x"
+      ]
+    },
+    "control": {
+      "terms": [
+        "x",
+        "c0"
+      ]
+    },
+    "trend": {
+      "terms": [
+        "x",
+        "c0",
+        "c1"
+      ]
+    },
+    "full": {
+      "terms": [
+        "x",
+        "c0",
+        "c1",
+        "c2"
+      ]
+    }
+  },
+  "fixed": {
+    "period": [
+      "2025-01",
+      "2025-08"
+    ],
+    "sample": "original",
+    "engine": "python"
+  },
+  "cases": {
+    "middle": {
+      "direction": "positive",
+      "constraints": [],
+      "observations": [
+        {
+          "argv": [
+            "--spec",
+            "plain"
+          ],
+          "terms": [
+            "x"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "control"
+          ],
+          "terms": [
+            "x",
+            "c0"
+          ],
+          "estimate": -1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "trend"
+          ],
+          "terms": [
+            "x",
+            "c0",
+            "c1"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "full"
+          ],
+          "terms": [
+            "x",
+            "c0",
+            "c1",
+            "c2"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        }
+      ]
+    },
+    "all": {
+      "direction": "positive",
+      "constraints": [],
+      "observations": [
+        {
+          "argv": [
+            "--spec",
+            "plain"
+          ],
+          "terms": [
+            "x"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "control"
+          ],
+          "terms": [
+            "x",
+            "c0"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "trend"
+          ],
+          "terms": [
+            "x",
+            "c0",
+            "c1"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "full"
+          ],
+          "terms": [
+            "x",
+            "c0",
+            "c1",
+            "c2"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        }
+      ]
+    },
+    "ends": {
+      "direction": "positive",
+      "constraints": [],
+      "observations": [
+        {
+          "argv": [
+            "--spec",
+            "plain"
+          ],
+          "terms": [
+            "x"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "full"
+          ],
+          "terms": [
+            "x",
+            "c0",
+            "c1",
+            "c2"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        }
+      ]
+    },
+    "zero": {
+      "direction": "positive",
+      "constraints": [],
+      "observations": [
+        {
+          "argv": [
+            "--spec",
+            "plain"
+          ],
+          "terms": [
+            "x"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "control"
+          ],
+          "terms": [
+            "x",
+            "c0"
+          ],
+          "estimate": 0,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "trend"
+          ],
+          "terms": [
+            "x",
+            "c0",
+            "c1"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "full"
+          ],
+          "terms": [
+            "x",
+            "c0",
+            "c1",
+            "c2"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        }
+      ]
+    },
+    "missing": {
+      "direction": "positive",
+      "constraints": [],
+      "observations": [
+        {
+          "argv": [
+            "--spec",
+            "plain"
+          ],
+          "terms": [
+            "x"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "trend"
+          ],
+          "terms": [
+            "x",
+            "c0",
+            "c1"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "full"
+          ],
+          "terms": [
+            "x",
+            "c0",
+            "c1",
+            "c2"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        }
+      ]
+    },
+    "conflict": {
+      "direction": "positive",
+      "constraints": [],
+      "observations": [
+        {
+          "argv": [
+            "--spec",
+            "plain"
+          ],
+          "terms": [
+            "x"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "control"
+          ],
+          "terms": [
+            "x",
+            "c0"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "control"
+          ],
+          "terms": [
+            "x",
+            "c0"
+          ],
+          "estimate": -1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "trend"
+          ],
+          "terms": [
+            "x",
+            "c0",
+            "c1"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "full"
+          ],
+          "terms": [
+            "x",
+            "c0",
+            "c1",
+            "c2"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        }
+      ]
+    },
+    "constrained": {
+      "direction": "positive",
+      "constraints": [
+        {
+          "when": {
+            "spec": "trend"
+          },
+          "allow": {
+            "spec": [
+              "full"
+            ]
+          }
+        }
+      ],
+      "observations": [
+        {
+          "argv": [
+            "--spec",
+            "plain"
+          ],
+          "terms": [
+            "x"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "control"
+          ],
+          "terms": [
+            "x",
+            "c0"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "full"
+          ],
+          "terms": [
+            "x",
+            "c0",
+            "c1",
+            "c2"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        }
+      ]
+    },
+    "period": {
+      "direction": "positive",
+      "constraints": [],
+      "observations": [
+        {
+          "argv": [
+            "--spec",
+            "plain"
+          ],
+          "terms": [
+            "x"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "control"
+          ],
+          "terms": [
+            "x",
+            "c0"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-02",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "trend"
+          ],
+          "terms": [
+            "x",
+            "c0",
+            "c1"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "full"
+          ],
+          "terms": [
+            "x",
+            "c0",
+            "c1",
+            "c2"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        }
+      ]
+    },
+    "neutral": {
+      "direction": "none",
+      "constraints": [],
+      "observations": [
+        {
+          "argv": [
+            "--spec",
+            "plain"
+          ],
+          "terms": [
+            "x"
+          ],
+          "estimate": 0,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "control"
+          ],
+          "terms": [
+            "x",
+            "c0"
+          ],
+          "estimate": -1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "trend"
+          ],
+          "terms": [
+            "x",
+            "c0",
+            "c1"
+          ],
+          "estimate": 1,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        },
+        {
+          "argv": [
+            "--spec",
+            "full"
+          ],
+          "terms": [
+            "x",
+            "c0",
+            "c1",
+            "c2"
+          ],
+          "estimate": 0,
+          "se": "0.2",
+          "period": [
+            "2025-01",
+            "2025-08"
+          ],
+          "sample": "original",
+          "engine": "python"
+        }
+      ]
+    }
+  }
+}

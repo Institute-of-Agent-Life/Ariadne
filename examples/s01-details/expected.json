@@ -1,0 +1,735 @@
+{
+  "synthetic": true,
+  "models": {
+    "base": {
+      "state": "verified",
+      "estimate": 0.6827335601863256,
+      "se": 0.1228548620949286,
+      "absorbed": [
+        "w"
+      ],
+      "rank": 2,
+      "delete_a7": {
+        "n_after": 56,
+        "rank": 2,
+        "change": -0.007808154197395112,
+        "state": "estimated"
+      },
+      "variation": {
+        "x": {
+          "total": 621.359375,
+          "within": 544.125,
+          "between": 77.234375,
+          "remaining": 288.875,
+          "share": 0.46490808962204844
+        },
+        "w": {
+          "total": 16.0,
+          "within": 0.0,
+          "between": 16.0,
+          "remaining": 0.0,
+          "share": 0.0
+        },
+        "xw": {
+          "total": 588.0,
+          "within": 255.25,
+          "between": 332.75,
+          "remaining": 135.51177348954744,
+          "share": 0.23046219981215552
+        }
+      }
+    },
+    "legacy": {
+      "state": "target_only",
+      "estimate": 0.6827335601863256,
+      "se": 0.1228548620949286,
+      "absorbed": [
+        "w"
+      ],
+      "rank": 2,
+      "flow": "no_step_evidence",
+      "correction": "cluster_g"
+    },
+    "inflated": {
+      "state": "not_reproduced",
+      "diffs": [
+        "report.se",
+        "extract.se"
+      ],
+      "fit_correct": true
+    },
+    "inflated_legacy": {
+      "state": "not_reproduced",
+      "diffs": [
+        "report.se",
+        "extract.se"
+      ],
+      "fit_correct": false
+    },
+    "mismatch": {
+      "state": "model_mismatch",
+      "diffs": [
+        "sample"
+      ]
+    },
+    "absorbed": {
+      "state": "structural",
+      "reason": "absorbed_by_fe",
+      "remaining": [
+        "x",
+        "xw"
+      ],
+      "estimate": null
+    },
+    "square": {
+      "state": "verified",
+      "estimate": 1.5224550898203597,
+      "se": 0.20502658981697047,
+      "absorbed": [
+        "w"
+      ],
+      "rank": 3,
+      "conditional": {
+        "prediction": {
+          "c": [
+            1,
+            1,
+            9
+          ],
+          "estimate": 4.34165094080717,
+          "se": 0.20742577121197658,
+          "ci": [
+            3.851166931793994,
+            4.832134949820347
+          ]
+        },
+        "effect": {
+          "c": [
+            1,
+            1,
+            10
+          ],
+          "estimate": 4.3239048692227104,
+          "se": 0.2590911285892498,
+          "ci": [
+            3.711251703188026,
+            4.936558035257395
+          ]
+        },
+        "gap": {
+          "c": [
+            0,
+            1,
+            0
+          ],
+          "estimate": 1.5224550898203597,
+          "se": 0.20502658981697047,
+          "ci": [
+            1.037644243317785,
+            2.007265936322934
+          ]
+        }
+      }
+    },
+    "rank_drop": {
+      "state": "verified",
+      "estimate": -0.18400261792342565,
+      "se": 0.006220133492162452,
+      "absorbed": [
+        "w"
+      ],
+      "rank": 3,
+      "delete_a7": {
+        "n_after": 56,
+        "rank": 2,
+        "change": null,
+        "state": "not_estimable"
+      }
+    },
+    "paths": {
+      "state": "verified",
+      "estimate": 0.6827335601863256,
+      "se": 0.1228548620949286,
+      "absorbed": [
+        "w"
+      ],
+      "rank": 2,
+      "intermediate": 71
+    },
+    "ambiguous": {
+      "state": "verified",
+      "estimate": 0.6827335601863256,
+      "se": 0.1228548620949286,
+      "absorbed": [
+        "w"
+      ],
+      "rank": 2,
+      "ambiguous_in_sample": [
+        "xw",
+        "xz"
+      ]
+    },
+    "broken_map": {
+      "state": "flow_inconsistent",
+      "keys": [
+        "r1"
+      ]
+    },
+    "swapped": {
+      "state": "flow_inconsistent",
+      "keys": [
+        "a0-2025-01",
+        "a0-2025-02"
+      ]
+    },
+    "weighted": {
+      "state": "unsupported_model",
+      "alternative": "delete_refit_proposal"
+    },
+    "script_failed": {
+      "state": "script_failed",
+      "reason": "synthetic failure after fit"
+    }
+  },
+  "tree": {
+    "ancestor_paths": [
+      [
+        "n0",
+        "n1",
+        "n3",
+        "n4"
+      ],
+      [
+        "n0",
+        "n2",
+        "n3",
+        "n4"
+      ]
+    ],
+    "cycles": [
+      "n11",
+      "n12"
+    ],
+    "parents": [
+      "n1",
+      "n2"
+    ],
+    "conflicts": [
+      "n8"
+    ],
+    "rejected": [
+      "n2"
+    ],
+    "archived": [
+      "n7"
+    ],
+    "progress": {
+      "datasets/d1/events.jsonl": 8,
+      "datasets/d2/events.jsonl": 4
+    },
+    "pending": [
+      "budget_confirm",
+      "conflict",
+      "deadline",
+      "dispute",
+      "researcher_input",
+      "run_authorization",
+      "tool_grant"
+    ],
+    "unknown": 3,
+    "groups": [
+      10,
+      10,
+      10,
+      10
+    ],
+    "unseen": [
+      "n4"
+    ],
+    "heartbeat": null
+  },
+  "inventory": {
+    "same_name": [
+      [
+        "a/analyse.R",
+        "b/analyse.R"
+      ],
+      [
+        "a/old.csv",
+        "b/old.csv"
+      ]
+    ],
+    "duplicates": [
+      [
+        "a/analyse.R",
+        "new.R"
+      ]
+    ],
+    "missing": [
+      "absent.csv"
+    ],
+    "skipped": [
+      "outside",
+      "secrets"
+    ],
+    "scripts": {
+      "a/analyse.R": "same",
+      "b/analyse.R": "changed",
+      "c/analyse.R": "moved_candidate",
+      "old.R": "renamed",
+      "gone.R": "missing"
+    }
+  },
+  "old": {
+    "confirmed": "reproduced",
+    "different_period": "contradicted",
+    "no_script": "numeric_match",
+    "wrong_n": "candidate",
+    "image": "numeric_match",
+    "other_column": "numeric_match",
+    "latex": "numeric_match",
+    "namesake": "numeric_match"
+  },
+  "coverage": {
+    "middle": {
+      "legal": 4,
+      "enumerated": true,
+      "checked": 4,
+      "states": {
+        "plain": "same",
+        "control": "opposite",
+        "trend": "same",
+        "full": "same"
+      },
+      "not_comparable": [],
+      "counts": {
+        "opposite": 1,
+        "same": 3
+      },
+      "uncovered": [],
+      "worst_checked": -1,
+      "worst_overall": -1,
+      "bounds": null
+    },
+    "all": {
+      "legal": 4,
+      "enumerated": true,
+      "checked": 4,
+      "states": {
+        "plain": "same",
+        "control": "same",
+        "trend": "same",
+        "full": "same"
+      },
+      "not_comparable": [],
+      "counts": {
+        "same": 4
+      },
+      "uncovered": [],
+      "worst_checked": 1,
+      "worst_overall": 1,
+      "bounds": null
+    },
+    "ends": {
+      "legal": 4,
+      "enumerated": true,
+      "checked": 2,
+      "states": {
+        "plain": "same",
+        "control": "no_result",
+        "trend": "no_result",
+        "full": "same"
+      },
+      "not_comparable": [],
+      "counts": {
+        "no_result": 2,
+        "same": 2
+      },
+      "uncovered": [
+        "control",
+        "trend"
+      ],
+      "worst_checked": 1,
+      "worst_overall": null,
+      "bounds": null
+    },
+    "zero": {
+      "legal": 4,
+      "enumerated": true,
+      "checked": 4,
+      "states": {
+        "plain": "same",
+        "control": "zero",
+        "trend": "same",
+        "full": "same"
+      },
+      "not_comparable": [],
+      "counts": {
+        "same": 3,
+        "zero": 1
+      },
+      "uncovered": [],
+      "worst_checked": 0,
+      "worst_overall": 0,
+      "bounds": null
+    },
+    "missing": {
+      "legal": 4,
+      "enumerated": true,
+      "checked": 3,
+      "states": {
+        "plain": "same",
+        "control": "no_result",
+        "trend": "same",
+        "full": "same"
+      },
+      "not_comparable": [],
+      "counts": {
+        "no_result": 1,
+        "same": 3
+      },
+      "uncovered": [
+        "control"
+      ],
+      "worst_checked": 1,
+      "worst_overall": null,
+      "bounds": null
+    },
+    "conflict": {
+      "legal": 4,
+      "enumerated": true,
+      "checked": 3,
+      "states": {
+        "plain": "same",
+        "control": "conflict",
+        "trend": "same",
+        "full": "same"
+      },
+      "not_comparable": [],
+      "counts": {
+        "conflict": 1,
+        "same": 3
+      },
+      "uncovered": [
+        "control"
+      ],
+      "worst_checked": 1,
+      "worst_overall": null,
+      "bounds": null
+    },
+    "constrained": {
+      "legal": 3,
+      "enumerated": true,
+      "checked": 3,
+      "states": {
+        "plain": "same",
+        "control": "same",
+        "full": "same"
+      },
+      "not_comparable": [],
+      "counts": {
+        "same": 3
+      },
+      "uncovered": [],
+      "worst_checked": 1,
+      "worst_overall": 1,
+      "bounds": null
+    },
+    "period": {
+      "legal": 4,
+      "enumerated": true,
+      "checked": 3,
+      "states": {
+        "plain": "same",
+        "control": "no_result",
+        "trend": "same",
+        "full": "same"
+      },
+      "not_comparable": [
+        {
+          "index": 1,
+          "fields": [
+            "period"
+          ]
+        }
+      ],
+      "counts": {
+        "no_result": 1,
+        "same": 3
+      },
+      "uncovered": [
+        "control"
+      ],
+      "worst_checked": 1,
+      "worst_overall": null,
+      "bounds": null
+    },
+    "neutral": {
+      "legal": 4,
+      "enumerated": true,
+      "checked": 4,
+      "states": {
+        "plain": "zero",
+        "control": "negative",
+        "trend": "positive",
+        "full": "zero"
+      },
+      "not_comparable": [],
+      "counts": {
+        "negative": 1,
+        "positive": 1,
+        "zero": 2
+      },
+      "uncovered": [],
+      "worst_checked": null,
+      "worst_overall": null,
+      "bounds": [
+        -1,
+        1
+      ]
+    }
+  },
+  "access": {
+    "proposal_after_erase": [
+      {
+        "run": "child",
+        "erased": true,
+        "rerun_allowed": false
+      }
+    ],
+    "expired_only": [
+      "passage"
+    ],
+    "erasable": [
+      "base",
+      "proposal",
+      "selection",
+      "share",
+      "visible"
+    ],
+    "before": {
+      "status": "in_flight",
+      "quarantine": [
+        "base"
+      ]
+    },
+    "overlap": 1,
+    "expired": true,
+    "rollback": true,
+    "renewed": true,
+    "shared": [
+      "raw",
+      "version"
+    ],
+    "mixed": [
+      "mixed"
+    ],
+    "changed": [
+      "visible"
+    ],
+    "interrupted": [
+      "selection"
+    ],
+    "recovered": [
+      "selection",
+      "proposal",
+      "share",
+      "base"
+    ],
+    "missing": [
+      "visible"
+    ],
+    "may": true,
+    "june": false,
+    "used": 1,
+    "running": [
+      "base"
+    ],
+    "retained": [
+      "child",
+      "grandchild"
+    ],
+    "descendants": [
+      "child",
+      "grandchild"
+    ],
+    "same_content": [
+      "external"
+    ]
+  },
+  "flow": {
+    "excluded": [
+      "r65",
+      "r66"
+    ],
+    "empty_unit": [
+      "a8-2025-01"
+    ],
+    "overlap": {
+      "empty_unit|not_listed|missing_input": 1,
+      "not_listed": 7
+    }
+  },
+  "support": {
+    "separate": {
+      "common_support": false,
+      "references": [],
+      "reference_supported": [
+        false,
+        false
+      ],
+      "gap_positions": [],
+      "near": [
+        [
+          10,
+          0
+        ],
+        [
+          10,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          10
+        ],
+        [
+          0,
+          10
+        ]
+      ]
+    },
+    "partial": {
+      "common_support": true,
+      "references": [
+        1.0,
+        2.0
+      ],
+      "reference_supported": [
+        false,
+        false
+      ],
+      "gap_positions": [],
+      "near": [
+        [
+          10,
+          0
+        ],
+        [
+          10,
+          10
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          10,
+          10
+        ],
+        [
+          0,
+          10
+        ]
+      ]
+    },
+    "hole": {
+      "common_support": false,
+      "references": [],
+      "reference_supported": [
+        false,
+        true
+      ],
+      "gap_positions": [],
+      "near": [
+        [
+          10,
+          0
+        ],
+        [
+          10,
+          0
+        ],
+        [
+          0,
+          10
+        ],
+        [
+          0,
+          10
+        ],
+        [
+          0,
+          10
+        ],
+        [
+          10,
+          0
+        ],
+        [
+          10,
+          0
+        ]
+      ]
+    },
+    "reference": {
+      "common_support": true,
+      "references": [
+        10.0
+      ],
+      "reference_supported": [
+        true,
+        false
+      ],
+      "gap_positions": [],
+      "near": [
+        [
+          30,
+          0
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          10,
+          10
+        ]
+      ]
+    },
+    "near": {
+      "common_support": false,
+      "references": [],
+      "reference_supported": [
+        false,
+        false
+      ],
+      "gap_positions": [],
+      "near": [
+        [
+          30,
+          0
+        ],
+        [
+          10,
+          10
+        ],
+        [
+          10,
+          10
+        ],
+        [
+          10,
+          10
+        ],
+        [
+          0,
+          30
+        ]
+      ]
+    }
+  }
+}

@@ -1,0 +1,161 @@
+{
+  "schema": "ariadne.model-decl/v1",
+  "output": "out/model.json",
+  "stage": {
+    "step": 0,
+    "stage": 0
+  },
+  "base": {
+    "outcome": "y",
+    "terms": [
+      "x",
+      "w",
+      "xw",
+      "x2"
+    ],
+    "fixed_effects": [
+      "app"
+    ],
+    "weights": null,
+    "sample": "original",
+    "inference": {
+      "se_type": "cluster",
+      "cluster": "app"
+    },
+    "engine": "python",
+    "products": "original"
+  },
+  "flags": {
+    "--spec": {
+      "main": {
+        "terms": [
+          "x",
+          "w",
+          "xw",
+          "x2"
+        ]
+      },
+      "simple": {
+        "terms": [
+          "x"
+        ]
+      }
+    }
+  },
+  "engines": {
+    "python": {
+      "probe": "python_version",
+      "argv": [
+        "/usr/bin/python3",
+        "-c",
+        "import sys; print(sys.version.split()[0])"
+      ],
+      "version": "^([0-9]+\\.[0-9]+\\.[0-9]+)$",
+      "files": [
+        "estimate.py"
+      ]
+    }
+  },
+  "products": {
+    "table": "products.csv",
+    "key": "app",
+    "lists": {
+      "original": {
+        "column": "included"
+      },
+      "reselect": {
+        "rank_by": "score",
+        "top": 8
+      }
+    }
+  },
+  "variables": {
+    "x": {
+      "source": "panel",
+      "column": "x"
+    },
+    "w": {
+      "source": "panel",
+      "column": "w"
+    },
+    "z": {
+      "source": "panel",
+      "column": "z"
+    },
+    "xw": {
+      "source": "panel",
+      "column": "xw"
+    },
+    "xz": {
+      "source": "panel",
+      "column": "xz"
+    },
+    "x2": {
+      "source": "panel",
+      "column": "x2"
+    },
+    "rare": {
+      "source": "panel",
+      "column": "rare"
+    },
+    "wt": {
+      "source": "panel",
+      "column": "wt"
+    },
+    "y": {
+      "source": "panel",
+      "column": "y"
+    }
+  },
+  "samples": {
+    "original": {
+      "require": []
+    }
+  },
+  "design": {
+    "intercept": false,
+    "terms": [
+      {
+        "name": "x",
+        "factors": [
+          {
+            "column": "x",
+            "power": 1
+          }
+        ]
+      },
+      {
+        "name": "w",
+        "factors": [
+          {
+            "column": "w",
+            "power": 1
+          }
+        ]
+      },
+      {
+        "name": "xw",
+        "factors": [
+          {
+            "column": "x",
+            "power": 1
+          },
+          {
+            "column": "w",
+            "power": 1
+          }
+        ]
+      },
+      {
+        "name": "x2",
+        "factors": [
+          {
+            "column": "x",
+            "power": 2
+          }
+        ]
+      }
+    ],
+    "correction": "cluster_g"
+  }
+}
