@@ -43,12 +43,15 @@ python3 -I examples/p07-app/test_app.py -v
 - `check.py` 只從輸入、宣告和清單重建樣本，用正規方程分別解係數和逆矩陣目標列。`expected.json` 保存 main、batch2、track、timing、specs、hypotheses 和 s054。明確更新時才用 `check.py --write`。`--artifacts <運行目錄>` 可單獨比對合成群體運行的封存輸出。浮點相對容差 1e-9、絕對容差 1e-12，容納求和與分解差異。計數與鍵精確比對。兩引擎另驗點估計絕對差不超過 1e-9。
 - 核對器由 products.table、key 與名單的 column 或 rank_by、top 取產品。audit.candidates 的 table、key、entity、time 定位候選記錄。各 lag 按自己的 source、value、step 回查。s054.excluded 按鍵列出 not_listed，候選表原本缺的 a12 八月另列於 missing_records。兩個核對器共用這段獨立重算，估計腳本維持現行設定。
 - 八個目錄各自檢查 model、audit、levers、timing、lineage 的型別、列舉、引用與各地清單的支援檔摘要，另比對引擎和批次允許的差異。broken 的故障在候選資料。107 份清單全經 `baseline digest` 與 confirmation.digest 比對。確認範圍為 target、spec、extract、tolerance。
-- 確認範圍以外，核對器驗 schema、study、synthetic、confirmation.by 和 digest、files 的路徑／角色／列格式／摘要、env_probes、steps 與 reference 的 kind、files、sample_file、spec、commands、file_sha256、env、values、image，並拒絕 derivation。steps 與 reference.commands 各按本地 model.flags 展開，對照 spec 和 reference.spec 的 parameters、model、sample 與 specgrid 所屬目標。核對器不讀腳本，腳本摘要先在清單內交叉核對。實際腳本與參考檔另由 P01 運行及比較核驗。
+- 確認範圍以外，核對器驗 schema、study、synthetic、confirmation.by 和 digest、files 的路徑／角色／列格式／摘要、env_probes、steps 與 reference 的 kind、files、sample_file、spec、commands、file_sha256、env、values、image，並拒絕 derivation。steps 與 reference.commands 各按本地 model.flags 展開，對照 spec 和 reference.spec 的 parameters、model、sample 與 specgrid 所屬目標。核對器不讀腳本。它核對兩處腳本摘要，並要求同一目錄內同一路徑的所有引用一致。test_manifest_digest 另讀取 107 份清單引用的實際腳本，逐一比對 files 和 reference.file_sha256。
 - 50 份按 attempts 實跑，46 份複現、4 份預期失敗。其餘 57 份只驗格式、參數、引用與摘要，沒有運行結論。P02 實際定位用 s001、s002，兩者亦各跑 P03 的 all。另查 s005 成功版、s009、s054 和四份群體清單的係數接口。
+- 手寫的 `premises.py` 列出四層檔案、鍵、CSV 欄名、圖引用關係、版本探測文字和等效界限。12 份 lineage 逐份驗證，另核對每份清單的輸入與輸出。八份 model 的版本規則各須只捕獲一組，在 R 與 Python 的示例文字中分別提取 4.4.2、3.12.7，且不能命中無版本文字。
+- P02 的 maps 直接覆蓋有清單引用的 11 份宣告。八份成功運行的 sample、unit、membership、record 四層均須可用。broken 的兩份 lag 宣告因缺入冊名單而遭拒，另比對其與根目錄成功宣告的原始位元組。retry/crash 宣告合格，但發布失敗，四層不可用。broken/app.lineage.json 無清單引用，只驗離線規則及根目錄副本一致性。係數接口一次回傳入樣單位，另查明細與未入樣鍵。
+- `membership.csv` 的 weight 和 `product_month.csv` 的 x、numerator、denominator 接受有正負號、小數或指數的十進位文字。以精確分數核對各欄、實際分子除以分母再乘 100 的比例，以及保留成員的權重總和，絕對容差均為 1e-9。通報 seq 為正的 64 位無號整數，text 同單位同文組須有唯一最早記錄。
 - 答案保留能識別診斷結果的 schema、name、term、level、definition_sha256、聯合組 id／basis、清洗 lever／value／keys、sample_sha256，以及規格嘗試的 manifest 與 settings，供核對產物、樣本、版本歸屬和變動維度。嘗試順序由 attempts 推導，不另抄全表。
 - `test_census` 逐檔逐葉改動 JSON，重綁外層摘要，只重算受影響的驗證。合法輸入比較結論時排除摘要、設定、清單路徑、basis 與鍵檔路徑。答案與逐格表另逐葉破壞。輸出依序為總數、語義拒絕、結論改變、允許、存活。每目錄抽 30 例另起程序。允許路徑和理由見 `test_census.py` 的 allowances，只適用所測單一變異。清單無豁免。
 - `group.json` 以 fixed 名單、dynamic.all 聯合條件、rule_version 和 exceptions 描述追蹤。例為 score ≥ 80 且 leave_one_out.diff < 10。原始名單不變。新批次先判斷是否在樣本內，再按 exclude、include、條件的順序處理。例外須有 product、action、非空 reason，同產品不得重複同一動作。正式合成例的 exceptions 為空。`timing.json` 定義產品、事件日期欄、前後各兩月與月末三日。逐一按事件鍵回查通報單位，日期須為完整 YYYY-MM-DD 並符合產品月。窗口用連續曆月計算，可跨年。`timing-expected.json` 為獨立逐格表，current、next 各有 cells 與 events。手算時同月先合併，兩中心距離不超過四個月即排除該對照，窗口越界、缺觀測或遇模糊月也排除。例為 a04 四月可用 a06、a12。
-- `hypotheses.json` 的每個合成案例以 spec 指示核對運行。prediction 凍結估計問題、方向、等效界限、水平、設定和樣本摘要。另有 would_change_mind、registered_at、timing。合成時間線以 2025-11-01 UTC 為結果出現日，較晚登記的 later 為 post_hoc。零預測 wide 用 [-0.01,0.01]，invalid 缺界限。兩個目錄共用 hypothesis_format。statement 與各條件 description 不可空白，條件 id 不重複，evidence_kind 取 literature、data、run 或 note，sample.kind 為 frame_keys。零預測要求有限且 low < high 的等效界限，只有 invalid 預留 null。正負方向用 null。
+- `hypotheses.json` 的每個合成案例以 spec 指示核對運行。prediction 凍結估計問題、方向、等效界限、水平、設定和樣本摘要。另有 would_change_mind、registered_at、timing。合成時間線以 2025-11-01 UTC 為結果出現日，較晚登記的 later 為 post_hoc。零預測 wide 用 [-0.01,0.01]，invalid 缺界限。兩個目錄共用 hypothesis_format 與 validate_prediction。固定數值以十進位精確比較。按預測設定重建凍結樣本，再與所引規格獨立重建的樣本比較。只有 changed 凍結 95 筆而 s003 實際有 83 筆。六例各自核對設定、樣本及信賴水準的偏離集合。statement 與各條件 description 不可空白，條件 id 不重複，evidence_kind 取 literature、data、run 或 note，sample.kind 為 frame_keys。零預測要求有限且 low < high 的等效界限，只有 invalid 預留 null。正負方向用 null。
 - `verify.py` 和 `test_app.py` 用暫存工作區。普通成功運行核對回執、摘要、狀態和 compare 兩種輸出的四項 pass 與 reproduced。清洗派生只對本目錄合成研究以偽終端完成「合成測試授權」，核對派生綁定、真實輸出和新估計。派生 reference 為 none，沒有呼叫 baseline compare。
 
 ## 第 18 節對照
@@ -57,13 +60,13 @@ python3 -I examples/p07-app/test_app.py -v
 |---|---|---|---|
 | 1 | data、audit、lineage、levers | 12 款、四組各三款、八個月缺一格、逐月來源、單位比例、同文轉載。刪產品、錯組、改歷史或移除重複即拒 | test_design、test_negative_design、test_real_runs |
 | 1、2 | model、audit、s054 | 改排名、名額、步長或刪候選列即拒。24 個名單排除鍵與缺記錄分列 | test_sample_declarations、test_joint_model_edits、test_month_and_exclusions |
-| 1 | 全部 JSON、107 份清單 | 跨副本型別、旗標列舉及合法值互換、規格歸屬、摘要與恢復 | test_census、test_rebound、test_manifest_digest |
-| 1 | s001、scripts、P03 | 22 對引擎，逐列模型框、樣本、成員、單位、交互，dedupe 改 all 後重算。錯鍵、錯代表、理由、版本、單位狀態或欄位即拒 | test_real_runs、test_artifact_corruption、test_archived_tables |
+| 1 | 全部 JSON、107 份清單 | 跨副本型別、旗標列舉及合法值互換、規格歸屬、摘要與恢復 | test_census、test_rebound、test_manifest_digest、test_script_digests、test_shared_declarations |
+| 1 | s001、scripts、P03 | 22 對引擎，逐列模型框、樣本、成員、單位、交互，dedupe 改 all 後重算。錯鍵、錯代表、理由、版本、單位狀態或欄位即拒 | test_real_runs、test_artifact_corruption、test_archived_tables、test_decimal_tables、test_numeric_contract |
 | 1、2 | main-r、python/main-python、expected.main | FWL 分母約 3.269227。基準 −3.900500，12 次單刪均無翻轉，dev3 合刪為 +0.257407（71 筆）。改 a07 一月 y 可造成單刪翻轉，改全體斜率會消除合刪翻轉 | test_negative_design、test_real_runs、test_artifact_corruption |
 | 1、2 | groupchecks.main、clean 鍵檔 | a06 殘差與刪除差絕對值 ≤ 1e-12。a12 未要求，dev4 無法確定，四組已跑，review 超限。改估計、未估狀態、鍵數、摘要、分母項或清洗改變數即拒 | test_negative_design、test_artifact_corruption |
 | 1、2 | batch2、group.json | 新增九月，dev3 缺 a09。固定保留 a01、a07、a08。動態保留 a07、a08，新進 a03，a01 未達分數，a12 缺重估。改例外後核對動態成員、例外退出與缺席，拒絕空理由與重複動作 | test_exceptions、test_negative_design、test_real_runs |
 | 2 | notices、timing-expected | 兩次各 96 格、18 個事件。a01 一月兩則移到二月，兩月皆模糊。a07 窗口重疊，a06、a12 無事件，a05 八月兩次都無支持。改日期、欄名、窗口、旗標或對照即拒 | test_event_inputs、test_negative_design |
 | 1、2 | specgrid、attempts、broken | x、lag_active、lag_x 各 56、22、22 項。40 成功、2 失敗、58 未發起。刪規格或嘗試、錯目標、逆序或錯 supersedes 即拒 | test_attempt_order、test_real_runs、test_negative_design |
 | 1 的待辦例外 | derived | s100 保留待辦，冒報成功即拒 | test_model_derivation_pending、test_negative_design |
-| 2 | hypotheses | 正預測遇上界小於零、設定與樣本偏離、水平偏離、事後登記、寬區間跨零、缺界限。改方向、時間、界限、樣本種類或改判條件即拒 | test_negative_design、test_rebound |
+| 2 | hypotheses | 正預測遇上界小於零、設定與樣本偏離、水平偏離、事後登記、寬區間跨零、缺界限。改方向、時間、界限、樣本種類或改判條件即拒 | test_negative_design、test_rebound、test_exact_hypotheses |
 | 1、2 | retry、replay | 三個不同運行號，前序摘要相同，第二步落表後失敗，再從頭成功。刪步、漏修復或重排即拒 | test_attempt_order、test_real_runs、test_negative_design |

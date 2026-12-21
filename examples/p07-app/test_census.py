@@ -2,6 +2,7 @@
 import csv
 from copy import deepcopy
 from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import io
 import json
@@ -99,18 +100,25 @@ def linked(root,rel,obj):
     return changes
 
 
+def write_files(files):
+    """Only distinct temporary paths. Join all writes before running a checker."""
+    if len(files)<4:
+        for path,raw in files.items():
+            path.write_bytes(raw)
+    else:
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            list(pool.map(Path.write_bytes,files,files.values()))
+
+
 @contextmanager
 def patch(root,changes):
-    saved = {}
+    updates = {root/key:encode(val) for key,val in changes.items()}
+    saved = {p:p.read_bytes() for p in updates}
     try:
-        for key,val in changes.items():
-            path = root/key
-            saved[path] = path.read_bytes()
-            path.write_bytes(encode(val))
+        write_files(updates)
         yield
     finally:
-        for path,raw in saved.items():
-            path.write_bytes(raw)
+        write_files(saved)
 
 
 def run(root,*args):
@@ -272,7 +280,7 @@ def allowances(app):
                 allow[f"hypotheses.json[{i}].{field}"] = reason
         return allow
     for stage,names in (("answers",("me","a","b","c")),
-                        ("discussion",("b","c","pattern","empty","forged","wrong-to","late"))):
+                        ("discussion",("c","pattern","late"))):
         for name in names:
             prefix = stage+"."+name+"."
             add("answers.json",[prefix+k for k in ("title","reasons")],"末尾補字不改現有八碼命中或結論")
@@ -280,7 +288,7 @@ def allowances(app):
                 add("answers.json",[prefix+f"checks.c{i}.note" for i in range(1,5)],
                     "註解尾字未形成新命中，不影響引用鍵")
     add("answers.json",["answers.me.checks.c2.answer"],"文字補字不改月份語義、人工標記或洩漏")
-    add("answers.json",[f"discussion.{k}.changes[0].reason" for k in ("b","c","forged","wrong-to")],
+    add("answers.json",[f"discussion.{k}.changes[0].reason" for k in ("c",)],
         "理由仍非空，差異與證據集合不變")
     add("answers.json",["discussion.pattern.risk_notes[0]."+k for k in
                        ("text","cases[0].similar_because","external_factors[0]")],"敘述補字不增加案例或改變降級")
@@ -352,7 +360,7 @@ class AppSurvey:
             finally:
                 self.version(rel,self.raw[rel])
         elif folder in self.docs and name in self.docs[folder]:
-            local = dict(self.docs[folder],**{name:obj})
+            local = dict(self.docs[folder],**{name:json.loads(encode(obj),parse_float=o.Decimal)})
             new = digest(encode(obj)).encode()
             refs = self.rows.get(rel,[])
             try:

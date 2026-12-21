@@ -1,6 +1,10 @@
 """Independent synthetic P07 oracle. Reads only data and declarations."""
 import calendar
 import csv
+from decimal import Decimal
+from fractions import Fraction
+from functools import lru_cache
+import runpy
 from collections import Counter, defaultdict
 from datetime import date, datetime
 import hashlib
@@ -21,11 +25,17 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
-def read(path):
+@lru_cache(None)
+def premises():
+    # Fixture-only assertions. Source validation for generation uses no premise module.
+    return runpy.run_path(str(ROOT/"premises.py"))
+
+
+def read(path,exact=False):
     def unique(pairs):
         require(len(dict(pairs))==len(pairs), "duplicate JSON key "+path.name)
         return dict(pairs)
-    return json.loads(path.read_bytes(),object_pairs_hook=unique)
+    return json.loads(path.read_bytes(),object_pairs_hook=unique,parse_float=Decimal if exact else float)
 
 
 def rows(path):
@@ -78,10 +88,33 @@ def month_name(index):
     return f"{year:04}-{month+1:02}"
 
 
+def notice_order(row):
+    seq = row.get("seq")
+    digits = seq.lstrip("0") if isinstance(seq,str) else ""
+    require(0<len(digits)<=20 and re.fullmatch("[0-9]+",digits) and int(digits)<2**64,
+            "data/bulletins.csv "+row["notice_id"]+" seq positive uint64")
+    return int(digits)
+
+
+def representatives(notices,mode):
+    groups = defaultdict(list)
+    for row in notices.values():
+        groups[row["unit"],row["text"]].append(row)
+    result = {}
+    for key,records in groups.items():
+        first = min(records,key=notice_order)
+        if mode=="text":
+            start = notice_order(first)
+            tied = [r["notice_id"] for r in records if notice_order(r)==start]
+            require(len(tied)==1,"data/bulletins.csv "+",".join(tied)+" seq tied earliest")
+        result[key] = first["notice_id"]
+    return result
+
+
 class Data:
     def __init__(self, root):
         self.root = root
-        self.model = read(root/"model.json")
+        self.model = read(root/"model.json",exact=True)
         data = root/"data"
         products = self.model["products"]
         self.products = indexed(rows(root/products["table"]),products["key"])
@@ -134,7 +167,7 @@ class Data:
         self.labels = defaultdict(dict)
         self.all = defaultdict(list)
         self.notices = indexed(rows(data/"bulletins.csv"),"notice_id")
-        for r in sorted(self.notices.values(),key=lambda r:int(r["seq"])):
+        for r in sorted(self.notices.values(),key=notice_order):
             k = r["unit"]
             lab = int(r["label"])
             require(lab in (0,1) and self.labels[k].setdefault(r["text"],lab)==lab,"notice label")
@@ -144,7 +177,7 @@ class Data:
         self.alt = {k:sum(v)/len(v) for k,v in self.all.items()}
         require(0<sum(self.alt[k]!=self.x[k] for k in self.x)<len(self.x),"dedupe sensitivity")
         require({k:float(r["x"]) for k,r in tables["history"].items()}==self.x,"lag_x")
-        require(self.model["variables"]["x"]=={"unit":"x","scale":.01},"unit scale")
+        require(self.model["variables"]["x"]=={"unit":"x","scale":Decimal("0.01")},"unit scale")
 
     def frame(self, flags, swap=None):
         return self.rebuild(flags,swap)[0]
@@ -444,7 +477,7 @@ def declarations(folder):
     names = ["app.lineage.json",*SUPPORT]
     if folder in ("","broken"):
         names.extend(["lag_active.lineage.json","lag_x.lineage.json"])
-    return {name:read(ROOT/folder/name) for name in names}
+    return {name:read(ROOT/folder/name,exact=True) for name in names}
 
 
 def validate_declarations(folder,docs,base):
@@ -465,7 +498,7 @@ def validate_declarations(folder,docs,base):
         original=dict(column="in_original"),reselect=dict(rank_by="score",top=9))),path+"products")
     equal(model["samples"],dict(original=dict(require=[]),common_lag=dict(require=["lag_active"])),path+"samples")
     variables = {k:dict(source="panel",column=k) for k in ("y","x_dev3")}
-    variables["x"] = dict(unit="x",scale=.01)
+    variables["x"] = dict(unit="x",scale=Decimal("0.01"))
     for var,source,value in (("lag_active","activity","active"),("lag_x","history","x")):
         variables[var] = dict(lag=dict(source=source,value=value,step=1))
     equal(model["variables"],variables,path+"variables")
@@ -478,6 +511,7 @@ def validate_declarations(folder,docs,base):
                        ("engine",("r","python")),("groupcheck",("main",))]:
         flags["--"+key] = {v:{key:v} for v in values}
     equal(model["flags"],flags,path+"flags")
+    premises()["versions"](model,path)
     for name,eng in model["engines"].items():
         require(name in ("r","python") and eng["probe"]==name+"_version",path+"engines probe")
         equal(eng["files"],["scripts/estimate."+("R" if name=="r" else "py")],path+"engines files")
@@ -497,6 +531,9 @@ def validate_declarations(folder,docs,base):
     equal(clock,dict(events=dict(path="data/notices.csv",id="notice_id",product="app",date="notice_date"),
                      window=dict(pre=2,post=2),month_end_days=3),prefix+"timing.json")
     path = prefix+"levers.json "
+    for filename,decl in docs.items():
+        if filename.endswith(".lineage.json"):
+            premises()["lineage"](decl,prefix+filename,equal)
     rules = docs["app.lineage.json"]["rules"]
     equal(levers["stage"],0,path+"stage")
     equal(levers["gap_exit"],3,path+"gap_exit")
@@ -602,6 +639,9 @@ def validate_manifest(rel,m,docs,context,term):
                             estimate=dict(occurrence=1,term_field=1,estimate_field=2,se_field=3),
                             n=dict(line="^N= ",occurrence=1,field=2),fit=[],
                             sample=dict(file="out/sample.csv",key_cols=["unit"])),rel+" extract")
+    registered = {"outputs/"+k for k in step["outputs"]}|{"evidence/files/"+k for k in inputs}
+    for level,row in decl["levels"].items():
+        require(row["file"] in registered,f"{rel} {lineage} levels.{level}.file unregistered")
     expected = inputs|scripts|set(SUPPORT)|{lineage}
     files = indexed(m["files"],"path")
     require(files.keys()==expected==ref["file_sha256"].keys(),rel+" files.path")
@@ -720,8 +760,9 @@ def hypothesis_format(case, path, allow_missing=False):
         return isinstance(value,str) and bool(value.strip())
 
     def number(value):
-        return type(value) in (int,float) and isfinite(value)
+        return type(value) in (int,float,Decimal) and isfinite(value)
 
+    check(isinstance(case,dict),"hypothesis object")
     check(text(case.get("statement")),"statement")
     pred = case.get("prediction")
     check(isinstance(pred,dict),"prediction")
@@ -756,39 +797,93 @@ def hypothesis_format(case, path, allow_missing=False):
     check(case.get("timing")==timing,"hypothesis timing")
 
 
-def hypothesis_sources(cases):
-    targets = dict(positive="s001",changed="s003",level="s019",later="s001",wide="s017",invalid="s017")
-    base = read(ROOT/"model.json")["base"]
-    require(len(cases)==len(targets) and {h.get("id") for h in cases}==targets.keys(),"hypotheses.json id")
+# Synthetic source contracts, also used by the generator before opening any output.
+# Each row specifies the cited run, expected deviations and registration class.
+CASES = {
+    "positive": ("s001", [], "ex_ante"),
+    "changed": ("s003", ["settings","sample"], "ex_ante"),
+    "level": ("s019", ["settings","level"], "ex_ante"),
+    "later": ("s001", [], "post_hoc"),
+    "wide": ("s017", [], "ex_ante"),
+    "invalid": ("s017", [], "ex_ante"),
+}
+
+
+def before_rejection(registered, decision, path):
+    field = path+" registered_at / reasoning.json "+decision["id"]+".at"
+    value = decision.get("at")
+    try:
+        at = datetime.strptime(value,"%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError,ValueError):
+        raise ValueError(field+" UTC")
+    require(at.strftime("%Y-%m-%dT%H:%M:%SZ")==value,field+" UTC")
+    require(datetime.strptime(registered,"%Y-%m-%dT%H:%M:%SZ")<at,field+" 登記未早於否決")
+
+
+def validate_prediction(case,name,path,data,decision=None,band=None):
+    target,wanted,timing = CASES[name]
+    hypothesis_format(case,path,name=="invalid")
+    if decision is not None:
+        before_rejection(case["registered_at"],decision,path)
+    require(case["timing"]==timing,path+" timing expected "+timing)
+    model = data.model
+    pred = case["prediction"]
+    zero = name in ("wide","invalid")
+    require(pred["direction"]==("zero" if zero else "positive"),path+" prediction direction")
+    require(pred["level"]==Decimal("0.95"),path+" prediction.level hypotheses."+name)
+    if name=="wide":
+        limits = band if band is not None else dict(low=Decimal("-0.01"), high=Decimal("0.01"))
+        for key,value in limits.items():
+            require(pred["equivalence"][key]==value,path+" prediction.equivalence."+key+" fixed "+str(value))
+    state = pred.get("settings")
+    equal(state,dict(model["base"],terms=["x","x_dev3"]) if zero else model["base"],path+" prediction.settings")
+    # Resolve the prediction independently of the cited manifest, including lag requirements.
+    spec = next((k for k,v in model["flags"]["--spec"].items() if v["terms"]==state["terms"]),None)
+    require(spec is not None,path+" prediction.settings.terms")
+    frozen = data.frame(dict(spec=spec,products=state["products"],sample=state["sample"]))
+    require(pred["sample"]["sha256"]==sample(frozen),path+" prediction.sample.sha256 frozen keys")
+    flags = flags_of(read(data.root/(target+".manifest.json")))
+    actual = data.frame(flags)
+    level = Decimal("0.90" if flags["vcov"]=="hc1" else "0.95")
+    deviations = [k for k,changed in (("settings",state!=settings(model,flags)),
+                  ("sample",frozen.keys()!=actual.keys()),("level",pred["level"]!=level)) if changed]
+    require(deviations==wanted,path+" "+target+" deviations "+str(deviations)+" expected "+str(wanted))
+    if name=="changed":
+        require((len(frozen),len(actual))==(95,83),path+" s003 sample sizes")
+
+
+def hypothesis_sources(cases,decisions=None,data=None,band=None):
+    require(isinstance(cases,list) and len(cases)==len(CASES) and
+            all(isinstance(h,dict) and isinstance(h.get("id"),str) for h in cases) and
+            {h["id"] for h in cases}==CASES.keys(),"hypotheses.json id")
+    if decisions is not None:
+        for rid in ("r1","r2"):
+            require(rid in decisions and decisions[rid].get("kind")=="reject","reasoning.json "+rid+" rejection")
+    data = data or Data(ROOT)
     for case in cases:
         name = case["id"]
         path = "hypotheses.json "+name
-        require(case.get("spec")==targets[name],path+" spec")
-        hypothesis_format(case,path,name=="invalid")
-        pred = case["prediction"]
-        zero = name in ("wide","invalid")
-        require(pred["direction"]==("zero" if zero else "positive"),path+" prediction direction")
-        state = dict(base,terms=["x","x_dev3"]) if zero else base
-        equal(pred.get("settings"),state,path+" prediction.settings")
+        require(case.get("spec")==CASES[name][0],path+" spec")
+        rid = {"positive":"r1","wide":"r2"}.get(name)
+        decision = decisions[rid] if decisions is not None and rid else None
+        validate_prediction(case,name,path,data,decision,band)
     return indexed(cases,"id")
 
 
 def hypotheses(specs):
-    cases = hypothesis_sources(read(ROOT/"hypotheses.json")).values()
+    cases = hypothesis_sources(read(ROOT/"hypotheses.json",exact=True),band=premises()["BAND"]).values()
     model = read(ROOT/"model.json")
     result = {}
     for case in cases:
         name = case["id"]
         pred = case["prediction"]
         cell = specs["by_term"]["x"][case["spec"]]["attempts"][-1]
-        level = .90 if cell["settings"]["vcov"]=="hc1" else .95
+        level = Decimal("0.90" if cell["settings"]["vcov"]=="hc1" else "0.95")
         lo,hi = cell["ci"]
         status = "consistent" if lo>0 else "contradicts" if hi<0 else "inconclusive"
         if pred["direction"]=="zero":
             require(lo<0<hi,"wide interval")
             band = pred["equivalence"]
-            if name=="wide":
-                equal(band,dict(low=-.01,high=.01),"equivalence")
             status = "invalid" if band is None else ("consistent" if band["low"]<=lo<=hi<=band["high"]
                       else "contradicts" if lo>band["high"] or hi<band["low"] else "inconclusive")
         deviations = []
@@ -812,7 +907,17 @@ def settings(model,flags):
     return state
 
 
+DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+ABSOLUTE = Fraction(1,10**9)
+
+
+def table_number(raw,path):
+    require(isinstance(raw,str) and DECIMAL.fullmatch(raw),path+" decimal")
+    return Fraction(Decimal(raw))
+
+
 def check_table(path, key, expected):
+    actual = {}
     columns = set(next(iter(expected.values())))
     seen = set()
     with path.open(encoding="utf8",newline="") as f:
@@ -828,38 +933,48 @@ def check_table(path, key, expected):
             require(None not in row and None not in row.values(),where+" columns")
             for field,value in expected[k].items():
                 raw = row[field]
-                if type(value) is float:
-                    try:
-                        raw = float(raw)
-                    except ValueError:
-                        raise ValueError(where+"."+field)
-                equal(raw,value,where+"."+field)
+                at = where+"."+field
+                if field in ("x","weight","numerator","denominator"):
+                    row[field] = table_number(raw,at)
+                    require(abs(row[field]-value)<=ABSOLUTE,at+" absolute error > 1e-9")
+                else:
+                    equal(raw,value,at)
+            actual[k] = row
     require(seen==expected.keys(),f"{path.name} missing {sorted(expected.keys()-seen)}")
+    return actual
 
 
 def verify_tables(out,data,frame,mode):
-    groups = defaultdict(list)
-    for row in data.notices.values():
-        groups[row["unit"],row["text"]].append(row)
+    reps = representatives(data.notices,mode)
     members = {}
-    for (unit,_),records in groups.items():
-        first = min(records,key=lambda r:int(r["seq"]))["notice_id"]
-        for r in records:
-            key = r["notice_id"]
-            keep = mode=="all" or key==first
-            members[key] = dict(notice_id=key,unit=unit,group=first,representative=first,
-                                kept=str(int(keep)),weight=str(int(keep)),in_numerator=r["label"],
-                                reason_code="kept" if keep else "duplicate_text",
-                                reason="合成計入" if keep else "合成同文轉載",
-                                rule=mode,rule_version=mode+"/v1",label_version="v1")
-    check_table(out/"membership.csv","notice_id",members)
+    for key,r in data.notices.items():
+        unit = r["unit"]
+        first = reps[unit,r["text"]]
+        keep = mode=="all" or key==first
+        members[key] = dict(notice_id=key,unit=unit,group=first,representative=first,
+                            kept=str(int(keep)),weight=int(keep),in_numerator=r["label"],
+                            reason_code="kept" if keep else "duplicate_text",
+                            reason="合成計入" if keep else "合成同文轉載",
+                            rule=mode,rule_version=mode+"/v1",label_version="v1")
+    actual = check_table(out/"membership.csv","notice_id",members)
+    sums = defaultdict(lambda: [0,0])
+    for row in actual.values():
+        if row["kept"]=="1":
+            counts = sums[row["unit"]]
+            counts[0] += row["weight"]*int(row["in_numerator"])
+            counts[1] += row["weight"]
     units = {}
     for k,row in data.panel.items():
         labels = data.all[k] if mode=="all" else data.labels[k].values()
         units[k] = dict(unit=k,product=row[data.entity],month=row[data.time],status="computable",
-                        numerator=str(sum(labels)),denominator=str(len(labels)),x=100.*sum(labels)/len(labels),
+                        numerator=sum(labels),denominator=len(labels),x=Fraction(100*sum(labels),len(labels)),
                         in_sample=str(int(k in frame)))
-    check_table(out/"product_month.csv","unit",units)
+    for key,row in check_table(out/"product_month.csv","unit",units).items():
+        at = "product_month.csv."+key+"."
+        ratio = 100*row["numerator"]/row["denominator"]
+        require(abs(row["x"]-ratio)<=ABSOLUTE,at+"x inconsistent with archived ratio")
+        for field,total in zip(("numerator","denominator"),sums[key]):
+            require(abs(row[field]-total)<=ABSOLUTE,at+field+" inconsistent with membership.csv weight sum")
 
 
 def artifacts(run,data,flags,term,swap=None):
@@ -932,6 +1047,8 @@ def compute():
     for folder,local in docs.items():
         validate_declarations(folder,local,docs[""])
     base,second = Data(ROOT),Data(ROOT/"batch2")
+    for data in (base,second):
+        representatives(data.notices,"text")
     _,excluded = biased_sample(base)
     schedule = timing(base)
     manifest_terms = spec_index(read(ROOT/"specgrid.json"),read(ROOT/"attempts.json"))
@@ -940,9 +1057,16 @@ def compute():
     groups_base = groups(base)
     require(all(second.panel[k]==r and second.x[k]==base.x[k] for k,r in base.panel.items()),"batch history")
     a,b = groups_base,groups(second)
+    scripts = {}
     for rel,term in manifest_terms.items():
         folder = rel.rpartition("/")[0]
-        validate_manifest(rel,read(ROOT/rel),docs[folder],contexts[folder],term)
+        manifest = read(ROOT/rel)
+        validate_manifest(rel,manifest,docs[folder],contexts[folder],term)
+        for row in manifest["files"]:
+            if row["role"]=="script":
+                key = (folder,row["path"])
+                first,h = scripts.setdefault(key,(rel,row["sha256"]))
+                require(h==row["sha256"],f"{rel} files {row['path']} sha256 differs from {first}")
     plan = specifications(base)
     specs = grid(base,plan)
     return dict(synthetic=True,main=a,batch2=b,track=track(base,second,a,b),timing=schedule,

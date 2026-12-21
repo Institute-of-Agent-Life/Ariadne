@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent
 APP = ROOT.parent/"p07-app"
 sys.dont_write_bytecode = True
 app = runpy.run_path(str(APP/"check.py"))
+PREMISES = runpy.run_path(str(ROOT/"premises.py"))
 PEOPLE = ("me","a","b","c")
 LAYERS = ("fact","definition","identification","value")
 
@@ -324,6 +325,22 @@ def agents(q,script):
                 missing=dict(status="incomplete",effective=["me","a","b"]))
 
 
+def revision_sources(q,answers,visible,materials):
+    """Collect the citations of each valid revision, independent of seat or verdict."""
+    sources = {}
+    for name,answer in answers.items():
+        refs = validate(q,name,answer,visible)[1]
+        for change in answer["changes"]:
+            seen = {("additional/"+Path(materials[k]["path"]).name,materials[k]["sha256"])
+                    for k in change["after_seeing"] if k in materials}
+            for ref in change["new_evidence"]:
+                need((ref["path"],ref["content_sha256"]) in seen,
+                     "answers.json "+name+" new_evidence not seen")
+                refs.add("file:"+ref["content_sha256"])
+        sources[name] = refs
+    return sources
+
+
 def revisions(q,book,script,visible):
     materials = {m["id"]:m for m in script["materials"]}
     need(all(m["path"]=="support/"+("history" if k=="researcher_history" else k)+".txt"
@@ -335,6 +352,7 @@ def revisions(q,book,script,visible):
     results = {}
     current = book["discussion"]
     need(set(current)=={"b","c","late","pattern","empty","forged","wrong-to"},"discussion cases")
+    PREMISES["discussion"](current,materials)
     for name,answer in current.items():
         need(name=="pattern" or answer["risk_notes"]==[],"discussion risk_notes")
         who = {"late":"c","pattern":"a","c":"c"}.get(name,"b")
@@ -374,16 +392,6 @@ def revisions(q,book,script,visible):
         if name=="c":
             need(diff=={"c4"} and changes and changes[0]["after_seeing"]==["researcher_history"],"c history")
         results[name] = "invalid:"+reason if reason else "sealed"
-        if name in ("forged","wrong-to","empty"):
-            need(after==values(current["b"]),"answers.json invalid revision answers")
-            if name!="empty" and changes:
-                need(changes[0]["after_seeing"]==["new"] and len(changes[0]["new_evidence"])==1,
-                     "answers.json revision results new_evidence")
-                ref = changes[0]["new_evidence"][0]
-                need(ref["path"]=="additional/new.txt" and re.fullmatch("[0-9a-f]{64}",ref["content_sha256"]),
-                     "answers.json new_evidence path/digest")
-        if name=="b":
-            need(changes[0]["after_seeing"]==["new"],"b after_seeing")
     need(results==dict(b="sealed",c="sealed",empty="invalid:changes",forged="invalid:new_evidence",
                        pattern="sealed",late="late_join",**{"wrong-to":"invalid:to"}),"revision results "+str(results))
     need(len(current["pattern"]["risk_notes"])==1,"pattern risk_notes")
@@ -401,8 +409,7 @@ def revisions(q,book,script,visible):
     need(script["rounds"]["discussion"]==["pattern","b","c"],"discussion order")
     final = {k:current[v] for k,v in zip("abc",script["rounds"]["discussion"])}
     final = dict(me=book["answers"]["me"],**final)
-    src = {k:validate(q,k,v,visible)[1] for k,v in final.items()}
-    src["b"].add("file:"+materials["new"]["sha256"])
+    src = revision_sources(q,final,visible,materials)
     return dict(results=results,risk=dict(kind="reminder",downgraded=missing),
                 effective={k:v["conclusion"] for k,v in final.items()},independence="unprotected",
                 summary=pairs(q,final,{},src),join=dict(seat="s3",status=results["late"]))
@@ -510,13 +517,19 @@ def leaks(q,answers,script,files=None):
     return result
 
 
+def work_identity(item,checksum):
+    return item["work"].get("id","file:"+checksum)
+
+
 def reopen():
     case = read("reasoning.json")
     need(case["synthetic"] is True,"reasoning.json synthetic")
     reasons = case["reasons"]
     need([r["id"] for r in reasons]==["short","shared"] and
          all(r["resolve_condition"] and r["text"] for r in reasons),"two reasons")
-    sources = app["hypothesis_sources"](read(APP/"hypotheses.json"))
+    data = app["Data"](APP)
+    sources = app["hypothesis_sources"](app["read"](APP/"hypotheses.json",exact=True),
+                                        {r["id"]:r for r in case["decisions"]},data)
     rejects,withdrawn,refs = {},set(),{}
     ids = set()
     for r in case["decisions"]:
@@ -548,9 +561,10 @@ def reopen():
         need(type(v) is int and v>=1,where+"target.version")
         file = f'hypotheses/{target["id"]}/v{v}.json'
         need((ROOT/file).is_file() and digest(file)==target["sha256"],where+"target.version "+file+" sha256")
-        version = read(file)
-        app["hypothesis_format"](version,file)
-        source = sources["positive" if rid=="r1" else "wide"]
+        version = app["read"](ROOT/file,exact=True)
+        name = "positive" if rid=="r1" else "wide"
+        app["validate_prediction"](version,name,file,data,r)
+        source = sources[name]
         compare_material(version,dict(synthetic=True,**{k:v for k,v in source.items() if k not in ("id","spec")}),file)
         need(version["synthetic"] is True and stamp(version["registered_at"])<at and
              version["would_change_mind"] and version["prediction"]["sample"]["kind"]=="frame_keys",
@@ -575,7 +589,8 @@ def reopen():
         h = digest(item["file"]["path"])
         need(h==item["file"]["sha256"] and key not in evidence,"evidence sha "+key)
         evidence[key] = h
-        work = item["work"].get("id","file:"+h)
+        PREMISES["work"](item)
+        work = work_identity(item,h)
         need(works.setdefault(h,work)==work,"work identity")
     need(list(evidence)==["pre","paper","intro","copy","v2","data"],"reasoning.json evidence id")
     need(evidence["paper"]==evidence["copy"] and len(works)==5,"renamed material")

@@ -99,8 +99,20 @@ def controls(test, root, folder, cases):
 
 
 class App(unittest.TestCase):
-    def fixture(self):
-        return shutil.copytree(ROOT,self.tmp/"study",ignore=shutil.ignore_patterns("._*","scripts","__pycache__"))
+    def fixture(self, scripts=False):
+        from test_census import write_files
+        root = self.tmp/"study"
+        files = {}
+        for path in ROOT.rglob("*"):
+            rel = path.relative_to(ROOT)
+            if path.name.startswith("._") or "__pycache__" in rel.parts or not scripts and "scripts" in rel.parts:
+                continue
+            if path.is_file():
+                files[root/rel] = path.read_bytes()
+        for directory in {p.parent for p in files}:
+            directory.mkdir(parents=True,exist_ok=True)
+        write_files(files)
+        return root
 
     def test_rebound(self):
         from test_census import app_controls
@@ -207,12 +219,55 @@ class App(unittest.TestCase):
         root = self.fixture()
         census(self,root,module_at(root/"check.py"),edits)
 
+    def test_shared_declarations(self):
+        from test_r15 import shared_edits
+        shared_edits(self,self.fixture())
+
+    def test_numeric_contract(self):
+        oracle = module_at(ROOT/"check.py")
+        for text in ("+.25E2","25.","250e-1"):
+            self.assertEqual(oracle.table_number(text,"value"),25)
+        self.assertEqual(oracle.table_number("25.000000001","value")-25,oracle.ABSOLUTE)
+        rows = {key:dict(unit="other",text="other",notice_id=key,seq=seq)
+                for key,seq in (("new","5"),("old","0002"),("later","5"))}
+        self.assertEqual(oracle.representatives(rows,"text")[("other","other")],"old")
+        rows["new"]["seq"]="2"
+        self.assertEqual(oracle.representatives(rows,"all")[("other","other")],"new")
+        with self.assertRaisesRegex(ValueError,"seq"):
+            oracle.representatives(rows,"text")
+
+    def test_decimal_tables(self):
+        import verify
+        from test_r15 import table_edits
+        run = verify.baseline(ROOT/"main-r.manifest.json",self.tmp/"runs")
+        table_edits(self,self.fixture(),shutil.copytree(run,self.tmp/"archive"))
+
+    def test_exact_hypotheses(self):
+        from test_r15 import exact_sources
+        exact_sources(self,self.fixture())
+
+    def test_script_digests(self):
+        from test_r15 import script_edits
+        root = self.fixture(scripts=True)
+        script_edits(self,root,self.check_script_bytes)
+
+    def check_script_bytes(self,path):
+        import verify
+        doc = verify.read(path)
+        for item in doc["files"]:
+            if item["role"]=="script":
+                name = item["path"]
+                actual = verify.digest(path.parent/name)
+                for source,stored in (("files",item["sha256"]),("reference.file_sha256",doc["reference"]["file_sha256"][name])):
+                    self.assertEqual(actual,stored,f"{path} {source} {name} actual script sha256")
+
     def test_manifest_digest(self):
         import verify
         paths = [p for p in ROOT.rglob("*.manifest.json") if not p.name.startswith("._")]
         self.assertEqual(len(paths),107)
         for path in paths:
             with self.subTest(path=path):
+                self.check_script_bytes(path)
                 self.assertEqual(verify.cli("baseline","digest","-manifest",path).strip(),
                                  verify.read(path)["confirmation"]["digest"])
         # An unattempted manifest has no run or P02 verification to fall back on.
@@ -226,7 +281,7 @@ class App(unittest.TestCase):
         invalid.write_text(json.dumps(untried))
         self.assertNotEqual(verify.cli("baseline","digest","-manifest",invalid).strip(),
                             untried["confirmation"]["digest"])
-        print("PASS baseline digest 107, s037 invalid schema exit 2 and changed confirmation")
+        print("PASS baseline and actual script digests 107, s037 invalid schema exit 2 and changed confirmation")
 
     def test_month_and_exclusions(self):
         oracle = module_at(ROOT/"check.py")
@@ -255,7 +310,7 @@ class App(unittest.TestCase):
         self.tmp = Path(tmp.name)
 
     def test_negative_design(self):
-        root = shutil.copytree(ROOT, self.tmp/"study", ignore=shutil.ignore_patterns("._*", "scripts", "__pycache__"))
+        root = self.fixture()
         def change(file, edit, reason):
             with self.subTest(file=file, reason=reason):
                 path = root/file

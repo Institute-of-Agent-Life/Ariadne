@@ -15,11 +15,40 @@ ROOT = Path(__file__).resolve().parent
 
 
 sys.dont_write_bytecode = True
+sys.path.insert(0,str(ROOT))
 sys.path.insert(0,str(ROOT.parent/"p07-app"))
 from test_app import controls, module_at, sample_cases, edits
 
 
 class Deliberation(unittest.TestCase):
+    def test_revision_premises(self):
+        from test_targets import discussion_edits
+        discussion_edits(self,self.root)
+
+    def test_additional_sources(self):
+        oracle = module_at(self.root/"check.py")
+        question = oracle.read("question.json")
+        _,visible,_ = oracle.question(question)
+        script = oracle.read("assist/scenarios.json")
+        materials = {m["id"]:m for m in script["materials"]}
+        current = oracle.read("answers.json")["discussion"]
+        answers = dict(a=current["pattern"],b=current["b"],c=current["c"])
+        def sources():
+            refs = oracle.revision_sources(question,answers,visible,materials)
+            return {k:v["source"] for k,v in oracle.pairs(question,answers,{},refs)["pairs"].items()}
+        self.assertEqual(sources(),{"a-b":"overlap","a-c":"same_source","b-c":"overlap"})
+        change = answers["c"]["changes"][0]
+        change["after_seeing"].append("new")
+        change["new_evidence"] = answers["b"]["changes"][0]["new_evidence"]
+        self.assertEqual(sources(),{"a-b":"overlap","a-c":"overlap","b-c":"same_source"})
+        self.assertEqual(oracle.work_identity({"work":{}},"abc"),"file:abc")
+        self.assertEqual(oracle.work_identity({"work":{"id":"other"}},"abc"),"other")
+
+    def test_frozen_sources(self):
+        from test_targets import hypothesis_edits
+        shutil.copyfile(ROOT.parent/"p07-app/expected.json",self.app/"expected.json")
+        hypothesis_edits(self,self.root,self.app)
+
     def test_rebound(self):
         from test_census import collaboration_controls
         collaboration_controls(self,self.root,self.app)
@@ -95,7 +124,8 @@ class Deliberation(unittest.TestCase):
         self.app = Path(t.name)/"p07-app"
         src = ROOT.parent/"p07-app"
         self.app.mkdir()
-        for name in ("check.py","hypotheses.json","audit.json","model.json","s001.manifest.json","s054.manifest.json"):
+        for name in ("check.py","hypotheses.json","audit.json","model.json","s001.manifest.json","s054.manifest.json","s003.manifest.json",
+                     "s017.manifest.json","s019.manifest.json"):
             shutil.copyfile(src/name,self.app/name)
         shutil.copytree(src/"data",self.app/"data",ignore=shutil.ignore_patterns("._*"))
         self.root = shutil.copytree(ROOT, Path(t.name)/"study", ignore=shutil.ignore_patterns("._*","__pycache__"))

@@ -21,10 +21,13 @@ def save(path,obj):
 def generate():
     app = ROOT.parent/"p07-app"
     oracle = runpy.run_path(str(app/"check.py"))
-    cases = oracle["hypothesis_sources"](oracle["read"](app/"hypotheses.json"))
     path = ROOT/"reasoning.json"
     case = json.loads(path.read_bytes())
     decisions = {r["id"]:r for r in case["decisions"]}
+    source_bytes = (app/"hypotheses.json").read_bytes()
+    oracle["hypothesis_sources"](json.loads(source_bytes,parse_float=oracle["Decimal"]),decisions)
+    # Serialize the same validated bytes using the original JSON number format.
+    cases = {row["id"]:row for row in json.loads(source_bytes)}
     refs = {}
     for rid,hid,source,key in [("r1","h1","positive","reason_binding"),
                                 ("r2","h2","wide","withdrawn_reason_binding")]:

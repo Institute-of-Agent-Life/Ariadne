@@ -116,7 +116,10 @@ def baseline(path, runs, failure=None):
 def lineage(run,work):
     with serve(run.parent,work) as request:
         route = "runs/"+run.name+"/"
-        request(route+"coefficient")
+        # Coefficient() already calls Unit for each sample key in a single verified snapshot.
+        coefficient = request(route+"coefficient")
+        summaries = {u["unit"]:u for u in coefficient["units"]}
+        require(len(summaries)==len(coefficient["units"])==coefficient["n"],"P02 sample count")
         if not read(run/"manifest.json").get("derivation"):
             ctx = dict(study="p07-app",branch="base",run=run.name,map="tree",sample=[],anchor=dict(term="x"),time=None,
                        object=dict(kind="coefficient",id="x"))
@@ -124,9 +127,14 @@ def lineage(run,work):
             request("locate",dict(context=dict(ctx,object=dict(kind="coefficient",id="missing")),to="flow"),404)
         for r in rows(run/"outputs/out/product_month.csv"):
             k = r["unit"]
-            u = request(route+"units/"+k)
+            u = summaries.pop(k) if k in summaries else request(route+"units/"+k)
+            if k=="a01-2025-01":
+                detail = request(route+"units/"+k)
+                equal({f:detail[f] for f in ("unit","status","product","time","in_sample")},
+                      {f:u[f] for f in ("unit","status","product","time","in_sample")},"P02 unit detail")
             require(u["status"]=="verified" and u["unit"]==k and u["product"]==k[:3] and u["time"]==k[4:]
-                    and u["in_sample"]==(r["in_sample"]=="1"),"P02 "+k)
+                    and u["in_sample"] is (r["in_sample"]=="1"),"P02 "+k)
+        require(not summaries,"P02 unexpected sample keys")
 
 
 def derive(run,work):
@@ -174,6 +182,39 @@ def snapshot(run):
     return {str(p.relative_to(run)):digest(p) for p in run.rglob("*") if p.is_file()}
 
 
+def verify_lineages(runs,work,examples):
+    """Use P02's own declaration and layer loader once per referenced declaration."""
+    all_paths = {p.relative_to(ROOT) for p in ROOT.rglob("*.lineage.json") if not p.name.startswith("._")}
+    unused = Path("broken/app.lineage.json")
+    require(len(all_paths)==12 and all_paths-examples.keys()=={unused},"lineage coverage")
+    for rel in all_paths:
+        if rel.parts[0]=="broken":
+            require((ROOT/rel).read_bytes()==(ROOT/rel.name).read_bytes(),str(rel)+" root copy")
+    print("offline only",unused,"identical to root")
+    with serve(runs,work) as request:
+        for rel,run in examples.items():
+            failed = rel.parts[0]=="broken" or rel.parent==Path("retry/crash")
+            route = "runs/"+run.name+"/maps"
+            reply = request(route,status=409 if failed else 200)
+            if not failed:
+                nodes = reply["flow"]["nodes"]
+                loaded = {n["level"] for n in nodes if n.get("level") and n["available"] is True and n["stop"] is None}
+                require(loaded=={"sample","unit","membership","record"},f"{rel} maps {nodes}")
+                print("PASS P02",rel,run.name,"200 four layers")
+                continue
+            error = reply["error"]
+            q = error["run"]
+            require(error["code"]=="ineligible" and q["archive"]["ok"] and
+                    q["run"]["status"]=="failed" and not q["run"]["ok"],str(rel)+" eligibility")
+            if rel.parts[0]=="broken":
+                require(not (run/"outputs/out/sample.csv").exists() and not q["lineage"]["ok"] and
+                        q["lineage"]["reason"]=="invalid: $.levels.sample.file: 未登记 outputs/out/sample.csv",
+                        f"{rel} missing sample {q}")
+            else:
+                require(q["lineage"]["ok"] and q["extract"]["ok"],f"{rel} publish {q}")
+            print("PASS P02",rel,run.name,"409 no layers",q["lineage"])
+
+
 def exercise(tmp):
     work,runs = tmp/"workspace",tmp/"runs"
     grid = work/"specs/p07-app@synthetic/grid/v1.json"
@@ -182,6 +223,7 @@ def exercise(tmp):
     data = Data(ROOT)
     versions = {v["manifest_sha256"]:s["spec_id"] for s in read(grid) for v in s["versions"]}
     history,estimates,replay = {},{},[]
+    examples = {}
     for path in read(ROOT/"attempts.json")["manifests"]:
         source = ROOT/path
         failure = "estimate" if path.startswith("broken/") else "publish" if "/crash/" in path else None
@@ -189,6 +231,8 @@ def exercise(tmp):
         manifest = read(run/"manifest.json")
         log = read(run/"run.json")
         require(log["run_id"]==run.name,"run id "+path)
+        declaration, = [r["path"] for r in manifest["files"] if r["path"].endswith(".lineage.json")]
+        examples.setdefault(Path(path).parent/declaration,run)
         sid = versions.get(digest(run/"manifest.json"))
         if sid:
             history.setdefault(sid,[]).append((path,log["status"]))
@@ -223,6 +267,7 @@ def exercise(tmp):
         elif sid in ("s005","s009","s054") or "groupcheck" in flags:
             with serve(runs,work) as request:
                 request("runs/"+run.name+"/coefficient")
+    verify_lineages(runs,work,examples)
     expected = read(ROOT/"expected.json")["specs"]["by_term"]
     equal(history,{s:[(r["manifest"],r["status"]) for r in item["attempts"]] for group in expected.values()
                    for s,item in group.items() if item["attempts"]},"archive history")
