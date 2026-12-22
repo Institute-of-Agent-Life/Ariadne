@@ -3,6 +3,8 @@ package explain
 import (
 	"errors"
 	"fmt"
+	"math"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -62,11 +64,81 @@ func TestDeletionThatDisagreesIsRefused(t *testing.T) {
 			rows = append(rows, v.frame.model.keys[i])
 		}
 	}
-	if _, err := v.dfbeta(rows, *x.Change); err != nil {
-		t.Fatal(err)
+	if y, err := v.change(rows, DFBeta); err != nil || math.Abs(*y / *x.Change - 1) > 1e-8 {
+		t.Fatal(y, err)
 	}
-	_, err := v.dfbeta(rows, *x.Change*(1+1e-6))
+	// The formula uses the rows that leave, and the new fit does not.
+	at := v.fit.position("x")
+	v.fit.rowsOf[at] = scaled(v.fit.rowsOf[at], 1+1e-6)
+	_, err := v.change(rows, DFBeta)
 	refused(t, err, "dfbeta_disagrees")
+}
+
+// A change that both ways of deletion have only as rounding is not given.
+func TestChangeWithoutDigits(t *testing.T) {
+	for power, known := range map[float64]bool{0x1p-52: false, 0x1p-20: true} {
+		d := 901 * power
+		m := plain("iid", []float64{-1, -1, 1, 1}, []float64{-1 + d, -1 - d, 1, 1})
+		m.labels["app"] = []string{"a", "b", "c", "d"}
+		f := m.frame(t)
+		v := &Verification{State: Verified, frame: f, fit: get[*solution](t)(f.model.solve()), Correction: "none", Estimate: new(float64)}
+		for _, method := range []string{DeleteRefit, DFBeta} {
+			x := get[*Influence](t)(v.Influence("a", method, nil))
+			if x.EstimateAfter == nil || (x.Change != nil) != known || (x.Reason == "") != known || known && math.Abs(*x.Change/(d/2)-1) > 1e-8 {
+				t.Fatal(power, method, text(x))
+			}
+		}
+	}
+}
+
+// A group check has to agree in the size that the coefficient has, not in the
+// size of one.
+func TestGroupCheckInSmallUnits(t *testing.T) {
+	v := panel(5).with("x", func(x float64) float64 { return x * 1e12 }).verify(t)
+	own := get[*Influence](t)(v.Influence("a0", DeleteRefit, nil))
+	keys := []string{}
+	for i, p := range v.frame.products {
+		if p == "a0" {
+			keys = append(keys, v.frame.model.keys[i])
+		}
+	}
+	c := &GroupCheck{Run: "other", BaseRunSHA256: "sha", Removed: keys, Estimate: *own.EstimateAfter}
+	if x := get[*Influence](t)(v.Influence("a0", DeleteRefit, groupChecks{c: c})); x.Cited != "other" {
+		t.Fatal(text(x))
+	}
+	c.Estimate = -c.Estimate
+	_, err := v.Influence("a0", DeleteRefit, groupChecks{c: c})
+	refused(t, err, "group_check_differs", "other")
+}
+
+// The formula needs the square of the rows that leave. Its cost is known before
+// anything is made.
+func TestDeletionThatIsTooLarge(t *testing.T) {
+	m := plain("iid", nil, nil)
+	for i := range 10_000 {
+		m.columns["x"], m.columns["y"] = append(m.columns["x"], float64(i*7919%10007)), append(m.columns["y"], float64(i*104729%9973))
+		m.labels["app"] = append(m.labels["app"], map[bool]string{true: "most", false: "rest"}[i < 9000])
+	}
+	for i := range 20 {
+		m.labels["app"][9000+i] = "few"
+	}
+	v := m.verify(t)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	x := get[*Influence](t)(v.Influence("most", DFBeta, nil))
+	runtime.ReadMemStats(&after)
+	if x.State != tooLarge || x.Alternative != DeleteRefit || x.EstimateAfter != nil || x.Change != nil || x.NAfter != 1000 {
+		t.Fatal(text(x))
+	}
+	if used := after.TotalAlloc - before.TotalAlloc; used > 4<<20 {
+		t.Fatal(used)
+	}
+	if x = get[*Influence](t)(v.Influence("few", DFBeta, nil)); x.State != "estimated" || x.Change == nil {
+		t.Fatal(text(x))
+	}
+	if x = get[*Influence](t)(v.Influence("most", DeleteRefit, nil)); x.State != "estimated" || x.Change == nil {
+		t.Fatal(text(x))
+	}
 }
 
 func TestRefitWithoutStandardError(t *testing.T) {

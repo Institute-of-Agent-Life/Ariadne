@@ -1,7 +1,6 @@
 package audit
 
 import (
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -23,7 +22,7 @@ func TestRunData(t *testing.T) {
 		defer v.Close()
 		m, err := estmodel.OpenDeclared(v)
 		t04.Must(t, err)
-		d, err := lineage.OpenData(filepath.Join(f.Runs, id))
+		d, err := lineage.OpenData(v)
 		t04.Must(t, err)
 		a := RunData(v, m, d)
 		if string(t04.JSON(t, a)) != string(t04.JSON(t, strict)) || !slices.Equal(a.Keys, strict.Keys) || len(a.Unused) != 0 || a.FrameFile == "" || a.FrameKey == "" || len(a.Period) != 2 {
@@ -46,7 +45,7 @@ func TestRunDataListsUnusedVariables(t *testing.T) {
 		defer v.Close()
 		m, err := estmodel.OpenDeclared(v)
 		t04.Must(t, err)
-		d, err := lineage.OpenData(filepath.Join(f.Runs, id))
+		d, err := lineage.OpenData(v)
 		t04.Must(t, err)
 		a := RunData(v, m, d)
 		if !slices.Equal(a.Unused, []string{"lag_active"}) || a.Checks[3].Counts["unexpected_variable"] != 0 || a.OK() != (name == "extra") {

@@ -1,6 +1,7 @@
 package explain
 
 import (
+	"errors"
 	"math"
 	"slices"
 )
@@ -12,6 +13,9 @@ const (
 	Collinear    = "collinear"
 	Undetermined = "undetermined"
 )
+
+// outOfRange marks a result that no float64 holds with all its digits.
+const outOfRange = "out_of_range"
 
 // regression is a linear model on the rows of a frame.
 type regression struct {
@@ -67,6 +71,7 @@ type prepared struct {
 	size   []verdict // whether a term varies at all
 	unit   []float64 // length of each demeaned term
 	exp    []int     // and its power of two
+	passes int       // over the fixed effects, at most
 	at     []vector  // coordinates of the terms, then of the outcome
 	basis  [][]float64
 	states []string
@@ -81,6 +86,7 @@ func (m regression) prepare() (*prepared, error) {
 		if err != nil {
 			return nil, err
 		}
+		p.passes = max(p.passes, c.passes)
 		size := judge(largest(c.x), c.noise)
 		n := norm(c.x)
 		if size == nothing || n == 0 {
@@ -127,7 +133,7 @@ func (p *prepared) state(i int) string {
 	case unclear:
 		return Undetermined
 	}
-	switch _, v := beyond(p.at[i], p.vectors(p.varying(i))); v {
+	switch judge(beyond(p.at[i], p.vectors(p.varying(i)))) {
 	case something:
 		return Estimable
 	case nothing:
@@ -140,7 +146,7 @@ func (p *prepared) state(i int) string {
 func (p *prepared) companions(i int) []string {
 	set := p.varying(i)
 	for k := len(set) - 1; k >= 0; k-- {
-		if _, v := beyond(p.at[i], p.vectors(without(set, k))); v == nothing {
+		if judge(beyond(p.at[i], p.vectors(without(set, k)))) == nothing {
 			set = without(set, k)
 		}
 	}
@@ -160,11 +166,9 @@ type Effect struct {
 }
 
 // levels counts what the fixed effects take from the degrees of freedom. Two of
-// them share one level for each part of the sample that they do not connect.
-func (m regression) levels() ([]Effect, int, error) {
-	if len(m.effects) > 2 {
-		return nil, 0, &Error{Code: Unsupported, Fields: []string{"fixed_effects"}}
-	}
+// them share one level for each part of the sample that they do not connect. For
+// more there is no such count, and unsupported refuses them.
+func (m regression) levels() ([]Effect, int) {
 	out, used := []Effect{}, 0
 	for i, g := range m.effects {
 		x := Effect{Name: g.name, Levels: g.count}
@@ -177,7 +181,28 @@ func (m regression) levels() ([]Effect, int, error) {
 	if len(m.effects) == 0 && m.constant {
 		used = 1
 	}
-	return out, used, nil
+	return out, used
+}
+
+// flat says that the outcome is exactly the same within each level of one effect.
+// Every estimate is then zero, which is a result. A variation that is only too
+// small to tell from rounding is none.
+func (m regression) flat() bool {
+	groups := m.groups()
+	if len(groups) == 0 {
+		return largest(m.outcome) == 0
+	}
+	return slices.ContainsFunc(groups, func(g grouping) bool {
+		first := map[int]float64{}
+		for i, n := range g.of {
+			if y, ok := first[n]; !ok {
+				first[n] = m.outcome[i]
+			} else if y != m.outcome[i] {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 func parts(a, b grouping) int {
@@ -211,12 +236,28 @@ type solution struct {
 	levels   []Effect
 	estimate []float64
 	scale    []float64 // of an estimate whose variables have length one
-	vcov     [][]float64
-	noSE     string // why there is no covariance
+	// vcov is of the estimates divided by their scale, since a square leaves the
+	// range of numbers long before a standard error does.
+	vcov [][]float64
+	noSE string // why there is no covariance
 
 	fitted    []vector    // directions of the fitted space
 	rowsOf    [][]float64 // of the pseudo-inverse, one for each estimable term
+	rowNoise  []float64   // the error of the length of each
 	residuals []float64
+	noise     float64 // the error of their length
+	flat      bool
+}
+
+// normal says that a number that is not zero has all its digits.
+func normal(x float64) bool { return finite(x) && math.Abs(x) >= 0x1p-1022 }
+
+// deviation is a standard error, and shared a covariance, in the units of the data.
+func (s *solution) deviation(vcov [][]float64, a int) float64 {
+	return math.Sqrt(vcov[a][a]) * math.Abs(s.scale[a])
+}
+func (s *solution) shared(vcov [][]float64, a, b int) float64 {
+	return vcov[a][b] * s.scale[a] * s.scale[b]
 }
 
 // solve fits the model. A term that others determine is left out like software
@@ -226,17 +267,15 @@ func (m regression) solve() (*solution, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &solution{prepared: p}
-	if s.levels, s.used, err = m.levels(); err != nil {
-		return nil, err
-	}
+	s := &solution{prepared: p, flat: m.flat()}
+	s.levels, s.used = m.levels()
 	var vague []string
 	kept := []int{}
 	for i, state := range p.states {
 		if state == Undetermined {
 			vague = append(vague, m.names[i])
 		} else if state != Absorbed {
-			switch _, v := beyond(p.at[i], p.vectors(kept)); v {
+			switch judge(beyond(p.at[i], p.vectors(kept))) {
 			case something:
 				kept = append(kept, i)
 			case unclear:
@@ -248,8 +287,10 @@ func (m regression) solve() (*solution, error) {
 	switch {
 	case len(vague) > 0:
 		return nil, &Error{Code: Undetermined, Fields: vague}
+	case s.flat:
+		p.at[y] = vector{at: make([]float64, len(p.at[y].at))}
 	case p.size[y] != something && len(kept) > 0:
-		return nil, &Error{Code: "outcome_constant", Fields: []string{"outcome"}}
+		return nil, &Error{Code: Undetermined, Fields: []string{"outcome"}}
 	}
 	q := axes(p.vectors(kept))
 	if s.rank = len(kept); len(q) != s.rank {
@@ -264,22 +305,28 @@ func (m regression) solve() (*solution, error) {
 		less(rest, h, d.at)
 	}
 	s.residuals = p.combine(rest)
+	_, s.noise = beyond(p.at[y], p.vectors(kept))
 	for k, i := range kept {
 		if p.states[i] != Estimable {
 			continue
 		}
 		row, share := make([]float64, len(rest)), make([]float64, len(q))
+		noise := 0.
 		for a, d := range q {
 			share[a] = d.from[k]
 			less(row, -share[a], d.at)
+			noise += math.Abs(share[a]) * d.noise
+		}
+		scale := math.Ldexp(p.unit[y]/p.unit[i], p.exp[y]-p.exp[i])
+		own := dot(share, onto)
+		if !normal(scale) || own != 0 && !normal(own*scale) {
+			return nil, &Error{Code: outOfRange, Fields: []string{m.names[i]}}
 		}
 		s.order = append(s.order, i)
-		s.scale = append(s.scale, math.Ldexp(p.unit[y]/p.unit[i], p.exp[y]-p.exp[i]))
-		s.estimate = append(s.estimate, dot(share, onto)*s.scale[len(s.scale)-1])
+		s.scale = append(s.scale, scale)
+		s.estimate = append(s.estimate, own*scale)
 		s.rowsOf = append(s.rowsOf, p.combine(row))
-	}
-	if bad := slices.ContainsFunc(s.estimate, func(x float64) bool { return !finite(x) }); bad {
-		return nil, &Error{Code: "non_finite", Fields: []string{"estimate"}}
+		s.rowNoise = append(s.rowNoise, noise)
 	}
 	s.covariance()
 	return s, nil
@@ -304,7 +351,14 @@ func (s *solution) covariance() {
 	k := len(s.order)
 	parts := make([][]float64, k)
 	s.df = free
-	factor := 1.
+	factor, spread := 1., 1.
+	if s.se == "cluster" {
+		s.df = s.cluster.count - 1
+	}
+	if s.flat {
+		s.noSE = "outcome_constant"
+		return
+	}
 	switch s.se {
 	case "iid":
 		if free < 1 {
@@ -312,6 +366,7 @@ func (s *solution) covariance() {
 			return
 		}
 		factor = dot(s.residuals, s.residuals) / float64(free)
+		spread = 1 / math.Sqrt(float64(free))
 		copy(parts, s.rowsOf)
 	case "hc1":
 		if free < 1 {
@@ -329,7 +384,6 @@ func (s *solution) covariance() {
 			s.noSE = "insufficient_clusters"
 			return
 		}
-		s.df = s.cluster.count - 1
 		for a, row := range s.rowsOf {
 			totals := make([]sum, s.cluster.count)
 			for i, w := range row {
@@ -343,16 +397,25 @@ func (s *solution) covariance() {
 	for a := range k {
 		row := []float64{}
 		for b := range k {
-			v := dot(parts[a], parts[b]) * factor * s.scale[a] * s.scale[b]
-			if !finite(v) {
-				s.noSE, s.vcov = "non_finite", nil
-				return
-			}
-			row = append(row, v)
+			row = append(row, dot(parts[a], parts[b])*factor)
 		}
 		s.vcov = append(s.vcov, row)
+		// Residuals that are only rounding give a number too, but not a standard error.
+		wrong := (norm(s.rowsOf[a])*s.noise + norm(s.residuals)*s.rowNoise[a]) * spread
+		if !(wrong <= noticeable*math.Sqrt(row[a])) {
+			s.noSE = "residuals_undetermined"
+		} else if !normal(s.deviation(s.vcov, a)) {
+			s.noSE = outOfRange
+		}
+		if s.noSE != "" {
+			s.vcov = nil
+			return
+		}
 	}
 }
+
+// noticeable is the largest error of a standard error, as a part of it.
+const noticeable = 1e-4
 
 // corrections lists the small sample corrections that a kind of standard error
 // can have, with the factor on the covariance. K counts the fixed effects too.
@@ -368,7 +431,8 @@ func (s *solution) corrections() ([]string, map[string]float64) {
 	list := []string{"none", "cluster_g"}
 	factors := map[string]float64{"none": 1, "cluster_g": g / (g - 1)}
 	if n > k {
-		list = append(list, "cluster_g_nk")
+		list = append(list, "hc1", "cluster_g_nk")
+		factors["hc1"] = n / (n - k)
 		factors["cluster_g_nk"] = g / (g - 1) * (n - 1) / (n - k)
 	}
 	return list, factors
@@ -408,7 +472,10 @@ func (s *solution) corrected(correction string) [][]float64 {
 // the fixed effects, so an effect that only these rows carry makes it singular.
 // Its null space does not reach the estimates that remain identified.
 func (s *solution) removed(drop []int) ([]float64, error) {
-	block := []vector{}
+	block, fitted := []vector{}, [][]float64{}
+	for _, d := range s.fitted {
+		fitted = append(fitted, s.combine(d.at))
+	}
 	for _, i := range drop {
 		e := make([]float64, len(s.keys))
 		e[i] = 1
@@ -416,8 +483,7 @@ func (s *solution) removed(drop []int) ([]float64, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, d := range s.fitted {
-			q := s.combine(d.at)
+		for _, q := range fitted {
 			less(c.x, dot(q, c.x), q)
 		}
 		v := vector{noise: c.noise * math.Sqrt(float64(len(drop)))}
@@ -443,4 +509,27 @@ func (s *solution) removed(drop []int) ([]float64, error) {
 		out = append(out, -t.value()*s.scale[a])
 	}
 	return out, nil
+}
+
+// change gives what one estimate gains on some of the rows, by fitting the
+// residuals of all rows on them. A difference of two estimates would have lost
+// its digits. noise bounds its error, and is infinite when nothing can be said.
+func (s *solution) change(keep []int, term string) (value, noise float64, err error) {
+	m := s.regression
+	m.outcome = s.residuals
+	t, err := m.rows(keep).solve()
+	var e *Error
+	if errors.As(err, &e) && e.Code == Undetermined {
+		return 0, math.Inf(1), nil
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	i, y := t.position(term), len(s.terms)
+	unit := math.Ldexp(s.unit[y], s.exp[y])
+	value = t.estimate[i] * unit
+	if k := t.order[i]; t.estimate[i] == 0 || normal(value) {
+		return value, norm(t.rowsOf[i]) * s.noise / math.Ldexp(t.unit[k], t.exp[k]) * unit, nil
+	}
+	return 0, 0, &Error{Code: outOfRange, Fields: []string{term}}
 }

@@ -29,7 +29,7 @@ func TestVerifyExamples(t *testing.T) {
 // gives its standard error, and nothing that needs covariances is answered.
 func TestTargetOnly(t *testing.T) {
 	v := verified(t, "legacy")
-	if v.State != TargetOnly || v.Correction != "cluster_g" || !slices.Equal(v.Tried, []string{"none", "cluster_g", "cluster_g_nk"}) {
+	if v.State != TargetOnly || v.Correction != "cluster_g" || !slices.Equal(v.Tried, []string{"none", "cluster_g", "hc1", "cluster_g_nk"}) {
 		t.Fatalf("%+v", v)
 	}
 	_, err := v.Conditional(Question{X: "x", By: "w", Compare: []string{"1", "0"}})
@@ -146,9 +146,9 @@ func TestVariation(t *testing.T) {
 	for _, p := range d.Parts {
 		w := want[p.Column]
 		near(t, p.Column+" total", p.Total, w.Total)
-		near(t, p.Column+" within", p.Effects[0].Within, w.Within)
-		near(t, p.Column+" between", p.Effects[0].Between, w.Between)
-		near(t, p.Column+" all", p.Within, w.Within)
+		near(t, p.Column+" within", *p.Effects[0].Within, w.Within)
+		near(t, p.Column+" between", *p.Effects[0].Between, w.Between)
+		near(t, p.Column+" all", *p.Within, w.Within)
 		near(t, p.Column+" remaining", *p.Remaining, w.Remaining)
 		near(t, p.Column+" share", *p.Share, w.Share)
 	}

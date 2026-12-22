@@ -16,6 +16,8 @@ type Fit struct {
 	NoSE     string   `json:"no_se,omitempty"`
 	// Lost are the terms that had a coefficient on the full sample only.
 	Lost []string `json:"lost"`
+
+	scale float64
 }
 
 // Refit leaves out some sample keys and keeps all settings.
@@ -27,12 +29,7 @@ func Refit(v *Verification, drop []string) (*Fit, error) {
 	if err != nil {
 		return nil, err
 	}
-	keep := []int{}
-	for i := range v.frame.model.keys {
-		if _, out := slices.BinarySearch(gone, i); !out {
-			keep = append(keep, i)
-		}
-	}
+	keep := v.frame.others(gone)
 	if len(keep) == 0 {
 		return nil, &Error{Code: "empty_sample", Fields: []string{"drop"}}
 	}
@@ -52,9 +49,9 @@ func Refit(v *Verification, drop []string) (*Fit, error) {
 	}
 	out.State = "estimated"
 	b := s.estimate[at]
-	out.Estimate = &b
+	out.Estimate, out.scale = &b, math.Abs(s.scale[at])
 	if vcov := s.corrected(v.Correction); vcov != nil {
-		se := math.Sqrt(vcov[at][at])
+		se := s.deviation(vcov, at)
 		out.SE = &se
 	} else if out.NoSE = s.noSE; out.NoSE == "" {
 		out.NoSE = "no_residual_df"
@@ -77,6 +74,16 @@ func (f *Frame) positions(keys []string) ([]int, error) {
 	}
 	slices.Sort(out)
 	return out, nil
+}
+
+func (f *Frame) others(gone []int) []int {
+	out := []int{}
+	for i := range f.model.keys {
+		if _, found := slices.BinarySearch(gone, i); !found {
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 // Ways to measure the influence of a unit.
@@ -111,6 +118,7 @@ type Influence struct {
 	NAfter        int      `json:"n_after"`
 	EstimateAfter *float64 `json:"estimate_after"`
 	Change        *float64 `json:"change"`
+	Reason        string   `json:"reason,omitempty"` // why Change is absent beside an estimate
 	Lost          []string `json:"lost"`
 	Boundary      string   `json:"boundary"`
 	Note          string   `json:"note"`
@@ -118,8 +126,17 @@ type Influence struct {
 	Cited string `json:"cited,omitempty"`
 }
 
-// maxBlock bounds the numbers that an exact deletion holds or passes over.
-const maxBlock = 100_000_000
+// tooLarge is the state of a calculation that was not begun because of its cost.
+const tooLarge = "too_large"
+
+// maxWork bounds the steps of an exact deletion: over all rows for each one that
+// leaves, and then over the square of those that leave.
+const maxWork = 1e9
+
+func (s *solution) work(drop int) float64 {
+	n, d := float64(len(s.keys)), float64(drop)
+	return n*d*float64(1+s.rank+s.passes*len(s.effects)) + d*d*d
+}
 
 // Influence leaves out all rows of one entity. checks may be nil.
 func (v *Verification) Influence(unit, method string, checks GroupChecks) (*Influence, error) {
@@ -146,6 +163,10 @@ func (v *Verification) Influence(unit, method string, checks GroupChecks) (*Infl
 	if len(keys) == 0 {
 		return nil, &Error{Code: "unknown_unit", Fields: []string{unit}}
 	}
+	if method == DFBeta && v.fit.work(len(keys)) > maxWork {
+		out.State, out.Alternative, out.NAfter = tooLarge, DeleteRefit, f.N-len(keys)
+		return out, nil
+	}
 	after, err := Refit(v, keys)
 	if err != nil {
 		return nil, err
@@ -154,47 +175,56 @@ func (v *Verification) Influence(unit, method string, checks GroupChecks) (*Infl
 	if after.Estimate == nil {
 		return out, nil
 	}
-	change := *after.Estimate - *v.Estimate
-	if method == DFBeta {
-		if change, err = v.dfbeta(keys, change); err != nil {
-			return nil, err
-		}
+	out.EstimateAfter = after.Estimate
+	if out.Change, err = v.change(keys, method); err != nil {
+		return nil, err
 	}
-	out.EstimateAfter, out.Change = after.Estimate, &change
+	if out.Change == nil {
+		out.Reason = "去掉该单位前后的变化小到无法与舍入误差区分"
+	}
 	if checks != nil {
-		if err = out.cite(checks, f, keys); err != nil {
+		if err = out.cite(checks, f, keys, after.scale); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
 }
 
-// dfbeta gives the exact change of a linear model without fitting it again, and
-// only if a new fit confirms it. A change near zero is compared in the size of
-// the coefficient, below which neither way has digits.
-func (v *Verification) dfbeta(keys []string, refit float64) (float64, error) {
+// confirmed is how far the formula and the new fit may differ, as a part of the change.
+const confirmed = 1e-8
+
+// change is nil when it cannot be told from rounding. For DFBeta it is the exact
+// formula for a linear model, and only if a new fit confirms it.
+func (v *Verification) change(keys []string, method string) (*float64, error) {
 	rows, err := v.frame.positions(keys)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	if len(rows) > maxBlock/v.frame.N {
-		return 0, &Error{Code: "too_large", Fields: []string{DFBeta}}
+	refit, noise, err := v.fit.change(v.frame.others(rows), v.frame.Term)
+	limit := relative
+	if method == DFBeta {
+		limit = confirmed
+	}
+	if err != nil || !(noise <= limit*math.Abs(refit)) {
+		return nil, err
+	}
+	if method != DFBeta {
+		return &refit, nil
 	}
 	changes, err := v.fit.removed(rows)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	at := v.fit.position(v.frame.Term)
-	change := changes[at]
-	if !(math.Abs(change-refit) <= 1e-8*math.Abs(refit)+1e-12*math.Abs(v.fit.scale[at])) {
-		return 0, &Error{Code: "dfbeta_disagrees", Fields: []string{shortest(change), shortest(refit)}}
+	change := changes[v.fit.position(v.frame.Term)]
+	if !(math.Abs(change-refit) <= confirmed*math.Abs(refit)) {
+		return nil, &Error{Code: "dfbeta_disagrees", Fields: []string{shortest(change), shortest(refit)}}
 	}
-	return change, nil
+	return &change, nil
 }
 
 // cite names a group check only when it answers exactly the same question and
-// came to the same number.
-func (x *Influence) cite(checks GroupChecks, f *Frame, keys []string) error {
+// came to the same number, in the size that the coefficient has there.
+func (x *Influence) cite(checks GroupChecks, f *Frame, keys []string, unit float64) error {
 	c, err := checks.Without(f.Run, x.Unit)
 	if err != nil || c == nil {
 		return err
@@ -204,7 +234,7 @@ func (x *Influence) cite(checks GroupChecks, f *Frame, keys []string) error {
 	if c.BaseRunSHA256 != f.RunSHA256 || !slices.Equal(removed, keys) {
 		return nil
 	}
-	if !agree(reading{value: *x.EstimateAfter}, reading{value: c.Estimate}, *x.EstimateAfter, 1) {
+	if !agree(reading{value: *x.EstimateAfter}, reading{value: c.Estimate}, *x.EstimateAfter, unit) {
 		return &Error{Code: "group_check_differs", Fields: []string{c.Run, shortest(c.Estimate), shortest(*x.EstimateAfter)}}
 	}
 	x.Cited = c.Run

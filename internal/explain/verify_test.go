@@ -2,9 +2,11 @@ package explain
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
@@ -51,18 +53,31 @@ func TestEveryPartOfTheFitIsCompared(t *testing.T) {
 			row := w["vcov"].([]any)[0].([]any)
 			row[1] = row[1].(float64) * (1 + 2e-4)
 		}},
-		"n":             {"n", func(w map[string]any) { w["n"] = 28 }},
-		"k":             {"k", func(w map[string]any) { w["k"] = 3 }},
-		"rank":          {"rank", func(w map[string]any) { w["rank"] = 1 }},
-		"df":            {"df", func(w map[string]any) { w["df"] = 6 }},
-		"absorbed":      {"absorbed", func(w map[string]any) { w["absorbed"] = []string{"u"} }},
-		"intercept":     {"intercept", func(w map[string]any) { w["intercept"] = true }},
-		"levels":        {"fixed_effects", func(w map[string]any) { item(w["fixed_effects"], 1)["redundant"] = 0 }},
-		"factors":       {"factors.z", func(w map[string]any) { item(item(w["terms"], 1)["factors"], 0)["column"] = "x" }},
-		"power":         {"factors.z", func(w map[string]any) { item(item(w["terms"], 1)["factors"], 0)["power"] = 2 }},
-		"kind":          {"kind.z", func(w map[string]any) { item(w["terms"], 1)["kind"] = "square" }},
-		"correction":    {"correction", func(w map[string]any) { w["correction"] = "none" }},
-		"no correction": {"correction", func(w map[string]any) { delete(w, "correction") }},
+		"n":          {"n", func(w map[string]any) { w["n"] = 28 }},
+		"k":          {"k", func(w map[string]any) { w["k"] = 3 }},
+		"rank":       {"rank", func(w map[string]any) { w["rank"] = 1 }},
+		"df":         {"df", func(w map[string]any) { w["df"] = 6 }},
+		"absorbed":   {"absorbed", func(w map[string]any) { w["absorbed"] = []string{"u"} }},
+		"intercept":  {"intercept", func(w map[string]any) { w["intercept"] = true }},
+		"levels":     {"fixed_effects", func(w map[string]any) { item(w["fixed_effects"], 1)["redundant"] = 0 }},
+		"factors":    {"factors.z", func(w map[string]any) { item(item(w["terms"], 1)["factors"], 0)["column"] = "x" }},
+		"power":      {"factors.z", func(w map[string]any) { item(item(w["terms"], 1)["factors"], 0)["power"] = 2 }},
+		"kind":       {"kind.z", func(w map[string]any) { item(w["terms"], 1)["kind"] = "square" }},
+		"correction": {"correction", func(w map[string]any) { w["correction"] = "none" }},
+		"one name for two": {"terms", func(w map[string]any) {
+			one := item(w["terms"], 0)
+			one["name"] = "x z"
+			w["terms"], w["vcov_order"], w["vcov"] = []any{one}, []string{"x z"}, [][]float64{{77}}
+		}},
+		"other order": {"terms", func(w map[string]any) {
+			terms, rows := w["terms"].([]any), w["vcov"].([]any)
+			slices.Reverse(terms)
+			slices.Reverse(rows)
+			for _, r := range rows {
+				slices.Reverse(r.([]any))
+			}
+			w["vcov_order"] = []string{"z", "x"}
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			v := get[*Verification](t)(changed(t, m, c.change).Verify())
@@ -79,7 +94,7 @@ func TestEveryPartOfTheFitIsCompared(t *testing.T) {
 
 func TestIncompleteFitIsRefused(t *testing.T) {
 	m := panel(6)
-	for _, name := range []string{"schema", "intercept", "vcov", "vcov_order", "fixed_effects", "n", "k", "rank", "df", "absorbed"} {
+	for _, name := range []string{"schema", "intercept", "vcov", "vcov_order", "fixed_effects", "n", "k", "rank", "df", "absorbed", "correction", "terms"} {
 		_, err := changed(t, m, func(w map[string]any) { delete(w, name) }).Verify()
 		refused(t, err, "fit_invalid", fitFile)
 	}
@@ -89,6 +104,15 @@ func TestIncompleteFitIsRefused(t *testing.T) {
 		"twice":    func(w map[string]any) { item(w["terms"], 1)["name"] = "x"; w["vcov_order"] = []string{"x", "x"} },
 		"no se":    func(w map[string]any) { delete(item(w["terms"], 0), "se") },
 		"null":     func(w map[string]any) { item(w["terms"], 0)["estimate"] = nil },
+		"no name":  func(w map[string]any) { delete(item(w["terms"], 0), "name") },
+		"no kind":  func(w map[string]any) { delete(item(w["terms"], 0), "kind") },
+		"factors":  func(w map[string]any) { delete(item(w["terms"], 0), "factors") },
+		"column":   func(w map[string]any) { delete(item(item(w["terms"], 0)["factors"], 0), "column") },
+		"power":    func(w map[string]any) { delete(item(item(w["terms"], 0)["factors"], 0), "power") },
+		"effect":   func(w map[string]any) { delete(item(w["fixed_effects"], 0), "name") },
+		"levels":   func(w map[string]any) { delete(item(w["fixed_effects"], 0), "levels") },
+		"not said": func(w map[string]any) { delete(item(w["fixed_effects"], 0), "redundant") },
+		"a text":   func(w map[string]any) { item(w["terms"], 0)["se"] = fmt.Sprint(item(w["terms"], 0)["se"]) },
 		"row":      func(w map[string]any) { w["vcov"].([]any)[0] = []float64{1} },
 		"null row": func(w map[string]any) { w["vcov"].([]any)[0] = []any{nil, 1} },
 	} {
@@ -126,11 +150,12 @@ func TestWhoDisagrees(t *testing.T) {
 	}
 	for what, change := range map[string]func(*Frame){
 		"df":     func(f *Frame) { f.report.Inference.DF = "4" },
+		"df ":    func(f *Frame) { f.report.Inference.DF = "5.0000000000000001" },
 		"groups": func(f *Frame) { n := 5; f.report.Inference.Groups = &n },
 	} {
 		f := m.frame(t).reported(t)
 		change(f)
-		if v := get[*Verification](t)(f.Verify()); v.State != NotReproduced || v.Diffs[0].What != what {
+		if v := get[*Verification](t)(f.Verify()); v.State != NotReproduced || v.Diffs[0].What != strings.TrimSpace(what) {
 			t.Fatalf("%s %+v", what, v)
 		}
 	}
@@ -208,6 +233,113 @@ func TestCorrectionHasToBeFound(t *testing.T) {
 	}
 }
 
+// Every correction that software uses is tried. Two that both fit are none.
+func TestCorrectionsThatCannotBeToldApart(t *testing.T) {
+	m := tableModel{columns: map[string][]float64{"x": {1, 2, 3, 4, 5, 6}, "z": {1, 0, 1, 0, 1, 0}, "y": {1, 2, 2, 5, 7, 8}}, labels: map[string][]string{"app": {"a", "a", "b", "b", "c", "c"}},
+		terms: []estmodel.Term{linearTerm("x"), linearTerm("z")}, se: "cluster", cluster: "app"}
+	legacy := func(m tableModel, factor float64) *Verification {
+		f := m.frame(t).reported(t)
+		se, _ := number(f.extracted[1])
+		f.extracted[1] = shortest(se * math.Sqrt(factor))
+		f.report.Inference.SE = json.Number(f.extracted[1])
+		f.fit, f.design = nil, nil
+		return get[*Verification](t)(f.Verify())
+	}
+	// With six rows, two terms and three clusters n/(n-k) is g/(g-1).
+	if v := legacy(m, 1); v.State != NotReproduced || !slices.ContainsFunc(v.Diffs, func(d Diff) bool { return d.What == "correction" && strings.Contains(d.Values[0], "hc1") }) {
+		t.Fatalf("%+v", v)
+	}
+	if v := legacy(m, 2./3); v.State != TargetOnly || v.Correction != "none" {
+		t.Fatalf("%+v", v)
+	}
+	s := get[*solution](t)(panel(8).frame(t).model.solve())
+	_, factors := s.corrections()
+	if v := legacy(panel(8), factors["hc1"]/factors["cluster_g"]); v.State != TargetOnly || v.Correction != "hc1" {
+		t.Fatalf("%+v", v)
+	}
+}
+
+// What cannot be recalculated is refused by every entry, for the same reasons.
+func TestOnePlaceDecidesWhatIsSupported(t *testing.T) {
+	for name, c := range map[string]struct {
+		field  string
+		change func(*Frame)
+	}{
+		"supported":     {"", func(*Frame) {}},
+		"another name":  {"", func(f *Frame) { f.report.Engine.Algorithm = "modified_gram_schmidt" }},
+		"not linear":    {"engine.algorithm", func(f *Frame) { f.report.Engine.Algorithm = "logit_mle" }},
+		"not known":     {"engine.algorithm", func(f *Frame) { f.report.Engine.Algorithm = "QR (weighted)" }},
+		"weights":       {"weights", func(f *Frame) { w := "w"; f.settings.Weights = &w }},
+		"three effects": {"fixed_effects", func(f *Frame) { f.model.effects = append(slices.Clone(f.model.effects), f.model.effects[0]) }},
+		"error type":    {"inference.se_type", func(f *Frame) { f.model.se = "hac" }},
+	} {
+		// x has no variation, so that a diagnosis would have something to find.
+		still := panel(4).with("x", func(float64) float64 { return 3 }).frame(t)
+		f := panel(4).frame(t).reported(t)
+		c.change(f)
+		c.change(still)
+		v := get[*Verification](t)(f.Verify())
+		_, a := f.Absorbed()
+		_, b := f.Variation("x")
+		n := still.explainMissing(&estmodel.Declared{State: estmodel.NotEstimable, Reason: Absorbed}, "")
+		if c.field == "" {
+			if v.State != Verified || a != nil || b != nil || n.Cause != Structural {
+				t.Fatal(name, v.State, a, b, n)
+			}
+			continue
+		}
+		if v.State != Unsupported || !slices.Equal(v.Unsupported, []string{c.field}) || n.Cause != OutputMissing || n.Found != "" {
+			t.Fatal(name, v.State, v.Unsupported, n)
+		}
+		refused(t, a, Unsupported, c.field)
+		refused(t, b, Unsupported, c.field)
+		if x := get[*Influence](t)(v.Influence("a0", DFBeta, nil)); x.State != Unsupported {
+			t.Fatal(name, x)
+		}
+	}
+	// Nothing recalculates such a number, so its two accounts have to agree, and
+	// the model has to have the term.
+	for name, change := range map[string]func(*Frame){
+		"extract":      func(f *Frame) { f.extracted[1] = "77.7777777" },
+		"not in model": func(f *Frame) { f.Term = "u" },
+	} {
+		f := panel(4).frame(t).reported(t)
+		f.report.Engine.Algorithm = "logit_mle"
+		change(f)
+		if v := get[*Verification](t)(f.Verify()); v.State != NotReproduced || len(v.Diffs) == 0 {
+			t.Fatal(name, v.State)
+		}
+	}
+}
+
+// A frame is only read after it was opened, so that requests can share it.
+func TestFrameIsSharedSafely(t *testing.T) {
+	for range 3 {
+		m := panel(6)
+		f := m.frame(t).reported(t)
+		g := &Frame{Study: f.Study, Run: f.Run, RunSHA256: f.RunSHA256, Term: f.Term, N: f.N, settings: f.settings, text: f.text, values: map[string][]float64{},
+			products: f.products, fit: f.fit, report: f.report, extracted: f.extracted}
+		g.model.keys = f.model.keys
+		d := *f.design
+		d.Candidates = []estmodel.Term{{Name: "yz", Factors: []estmodel.Factor{{Column: "y", Power: 1}, {Column: "z", Power: 1}}}, {Name: "gone", Factors: []estmodel.Factor{{Column: "gone", Power: 1}}}}
+		must(t, g.build(&d))
+		before := len(g.values)
+		out := make([]string, 8)
+		var w sync.WaitGroup
+		for i := range out {
+			w.Go(func() {
+				v, a := g.Verify()
+				x, b := g.Variation("x")
+				out[i] = text([]any{v, x, a == nil, b == nil})
+			})
+		}
+		w.Wait()
+		if len(slices.Compact(out)) != 1 || !strings.Contains(out[0], "true,true") || len(g.values) != before {
+			t.Fatal(out[0], len(g.values), before)
+		}
+	}
+}
+
 // Without a declared design even a complete fit confirms only the target.
 func TestWithoutDesign(t *testing.T) {
 	plain := edit{name: "no design", files: map[string]func(string) string{"model.json": func(s string) string {
@@ -253,7 +385,8 @@ func TestDesignIsRebuilt(t *testing.T) {
 
 func TestNumbers(t *testing.T) {
 	for s, want := range map[string]bool{"1": true, "-1.5e3": true, ".5": true, "0": true, "0e5": true, "-0.0": true, "": false, " 1": false, "NaN": false, "Inf": false,
-		"1e999": false, "1e-999": false, "0x10": false, "1_000": false, "1,5": false, "１": false, "1\u200b": false, "--1": false, "0e999999999": true, "1e-99999999999": false} {
+		"1e999": false, "1e-999": false, "0x10": false, "1_000": false, "1,5": false, "１": false, "1\u200b": false, "--1": false, "0e999999999": false, "0e-999999999": false, "1e-99999999999": false,
+		"0e9223372036854775808": false, "0e401": false, "0e400": true, "1e-300": true, "1" + strings.Repeat("0", 99): true, "0." + strings.Repeat("0", 99): false} {
 		if _, ok := number(s); ok != want {
 			t.Fatalf("%q %v", s, ok)
 		} else if ok && exact(s) == nil {

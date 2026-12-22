@@ -2,6 +2,7 @@ package explain
 
 import (
 	"fmt"
+	"maps"
 	"math/big"
 	"slices"
 	"strings"
@@ -318,7 +319,7 @@ func (w *walk) follow() error {
 	last := 0
 	for _, s := range w.steps.Steps {
 		at := slices.Index(order, s.Level)
-		if at < last || !estmodel.Legible(s.ID) || seen[s.ID] {
+		if at < last || !estmodel.Legible(s.ID) || !estmodel.Legible(s.Rule) || seen[s.ID] {
 			return &Error{Code: "flow_invalid", Fields: []string{flowFile, s.ID}}
 		}
 		last, seen[s.ID] = at, true
@@ -423,15 +424,15 @@ func (w *walk) weigh(level, step, file string, in keyset, weights map[string]*bi
 	}
 	list, off := []string{}, []string{}
 	for _, r := range rows {
-		_, a := number(r[1])
-		_, b := number(r[2])
+		before, a := rational(r[1])
+		after, b := rational(r[2])
 		if !a || !b {
 			return inconsistent(level, step, []string{r[0]})
 		}
-		if last := weights[r[0]]; last != nil && last.Cmp(exact(r[1])) != 0 {
+		if last := weights[r[0]]; last != nil && last.Cmp(before) != 0 {
 			off = append(off, r[0])
 		}
-		list, weights[r[0]] = append(list, r[0]), exact(r[2])
+		list, weights[r[0]] = append(list, r[0]), after
 	}
 	if s := newKeyset(list); len(s.has) != len(list) {
 		return &Error{Code: "flow_invalid", Fields: []string{step, file}}
@@ -441,10 +442,20 @@ func (w *walk) weigh(level, step, file string, in keyset, weights map[string]*bi
 	return nil
 }
 
-// members compares the end of the record steps with the member table: the same
-// reason for each record that left, and the same weight for all.
+// members compares the end of the record steps with the member table, both ways:
+// the same records left, for the same reason, and all have the same weight. The
+// table has one reason for a record. Another one counts only if the table gives
+// it for some record that left.
 func (w *walk) members(left map[string][]string, weights map[string]*big.Rat) error {
-	reasons, off := []string{}, []string{}
+	reasons, off, gone, given := []string{}, []string{}, []string{}, map[string]bool{}
+	for _, e := range w.entries {
+		if !e.Kept {
+			gone, given[e.ReasonCode] = append(gone, e.Key), true
+		}
+	}
+	if d := newKeyset(gone).apart(newKeyset(slices.Collect(maps.Keys(left)))); len(d) > 0 {
+		return inconsistent(RecordLevel, "exits", d)
+	}
 	for _, e := range w.entries {
 		want := weights[e.Key]
 		if want == nil {
@@ -453,10 +464,10 @@ func (w *walk) members(left map[string][]string, weights map[string]*big.Rat) er
 				want.SetInt64(1)
 			}
 		}
-		if _, ok := number(e.Weight); !ok || want.Cmp(exact(e.Weight)) != 0 || !e.Kept && want.Sign() != 0 {
+		if weight, ok := rational(e.Weight); !ok || want.Cmp(weight) != 0 || !e.Kept && want.Sign() != 0 {
 			off = append(off, e.Key)
 		}
-		if !e.Kept && !slices.Contains(left[e.Key], e.ReasonCode) {
+		if !e.Kept && (!slices.Contains(left[e.Key], e.ReasonCode) || slices.ContainsFunc(left[e.Key], func(r string) bool { return !given[r] })) {
 			reasons = append(reasons, e.Key)
 		}
 	}
@@ -523,8 +534,10 @@ func (w *walk) recordMap() (keyset, error) {
 	}
 	list, units, off, seen := []string{}, []string{}, []string{}, map[string]bool{}
 	for _, r := range rows {
-		e, ok := known[r[0]]
-		if _, valid := number(r[2]); !ok || seen[r[0]] || !valid || e.Unit != r[1] || exact(e.Weight).Cmp(exact(r[2])) != 0 {
+		e := known[r[0]]
+		own, ok := rational(e.Weight)
+		weight, valid := rational(r[2])
+		if !ok || !valid || seen[r[0]] || e.Unit != r[1] || own.Cmp(weight) != 0 {
 			off = append(off, r[0])
 		}
 		seen[r[0]] = true
@@ -543,7 +556,8 @@ func (w *walk) recordMap() (keyset, error) {
 }
 
 // sampleMap compares every pair with the product and the month that the lineage
-// and the audit give, so that two exchanged keys are found. It returns the units.
+// and the audit each give for the unit, so that two exchanged keys are found even
+// if one of the two has them exchanged as well. It returns the units.
 func (w *walk) sampleMap() (keyset, error) {
 	const name = "unit_to_sample"
 	file, err := w.mapping(UnitLevel, SampleLevel)
@@ -555,15 +569,20 @@ func (w *walk) sampleMap() (keyset, error) {
 		return keyset{}, err
 	}
 	list, samples, twice, off := []string{}, []string{}, []string{}, []string{}
-	units := map[string]bool{}
+	units, from := map[string]bool{}, map[string]string{}
 	for _, r := range rows {
+		if other, taken := from[r[1]]; taken && other != r[0] {
+			off = append(off, other, r[0])
+		}
+		from[r[1]] = r[0]
 		if units[r[0]] {
 			twice = append(twice, r[0])
 		}
 		units[r[0]] = true
 		list, samples = append(list, r[0]), append(samples, r[1])
 		u, err := w.data.Unit(r[0])
-		if err != nil || u.Product == nil || u.Time == nil || r[1] != *u.Product+"-"+*u.Time {
+		product, month := w.audit.Labels(r[0])
+		if err != nil || u.Product == nil || u.Time == nil || product == "" || *u.Product != product || *u.Time != month || r[1] != product+"-"+month {
 			off = append(off, r[0])
 		}
 	}
@@ -631,10 +650,16 @@ func (s *Store) upstream(x *source, records keyset) (*Upstream, error) {
 	out := &Upstream{State: "linked"}
 	for i, r := range list {
 		in, kept, named := newKeyset(r.In), newKeyset(r.Out), []string{}
+		unexplained := !estmodel.Legible(r.ID) || !estmodel.Legible(r.Rule)
 		for _, e := range r.Exited {
-			if len(e.Reasons) > 0 {
-				named = append(named, e.Key)
-			}
+			named = append(named, e.Key)
+			unexplained = unexplained || len(e.Reasons) == 0 || slices.ContainsFunc(e.Reasons, func(s string) bool { return !estmodel.Legible(s) })
+		}
+		if unexplained {
+			return gap("逐步名单缺少规则或原因：" + r.ID)
+		}
+		if len(in.has) != len(r.In) || len(kept.has) != len(r.Out) || len(newKeyset(named).has) != len(named) {
+			return gap("逐步名单有重复的键：" + r.ID)
 		}
 		if i > 0 && len(in.apart(newKeyset(list[i-1].Out))) > 0 || len(kept.minus(in)) > 0 || len(newKeyset(in.minus(kept)).apart(newKeyset(named))) > 0 {
 			return gap("逐步名单前后不一致：" + r.ID)

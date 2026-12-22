@@ -25,6 +25,10 @@ func histograms(t *testing.T) map[string][]map[string]int {
 // in which the two groups of w have these values of x.
 func moderated(t *testing.T, groups []map[string]int, more ...estmodel.Term) *Verification {
 	t.Helper()
+	return moderatedModel(groups, more...).verify(t)
+}
+
+func moderatedModel(groups []map[string]int, more ...estmodel.Term) tableModel {
 	m := tableModel{columns: map[string][]float64{}, labels: map[string][]string{}, effects: []string{"app"}, se: "hc1"}
 	m.terms = append([]estmodel.Term{linearTerm("x"), {Name: "xw", Factors: []estmodel.Factor{{Column: "x", Power: 1}, {Column: "w", Power: 1}}}}, more...)
 	for w, g := range groups {
@@ -41,7 +45,7 @@ func moderated(t *testing.T, groups []map[string]int, more ...estmodel.Term) *Ve
 			}
 		}
 	}
-	return m.verify(t)
+	return m
 }
 
 func TestSupportExamples(t *testing.T) {
@@ -207,4 +211,45 @@ func rats(list ...any) []*big.Rat {
 		}
 	}
 	return out
+}
+
+// The rows of the design are exact, also where two positions differ only beyond
+// the digits of a float64.
+func TestPositionsKeepTheirDigits(t *testing.T) {
+	far := map[string]int{"0": 10, "10000000000000000": 10, "20000000000000000": 10}
+	i := 0
+	v := moderatedModel([]map[string]int{far, far}).with("y", func(float64) float64 { i++; return float64(i * i % 11) }).verify(t)
+	p := get[*Prediction](t)(v.Conditional(Question{X: "x", By: "w", Compare: []string{"0", "1"}, X0: "10000000000000000", At: []string{"10000000000000001"}}))
+	g := p.Positions[0]
+	if !slices.Equal(g.Groups[0].Prediction.C, []float64{1, 0}) || !slices.Equal(g.Groups[1].Prediction.C, []float64{1, 1}) || !slices.Equal(g.Gaps[0].Linear.C, []float64{0, -1}) {
+		t.Fatal(text(g))
+	}
+	near(t, "gap", g.Gaps[0].Estimate, -v.fit.estimate[1])
+}
+
+func TestHeldValuesAreComparedExactly(t *testing.T) {
+	groups := []map[string]int{{"0": 10, "1": 10, "2": 10}, {"0": 10, "1": 10, "2": 10}}
+	v := moderated(t, groups, estmodel.Term{Name: "xc", Factors: []estmodel.Factor{{Column: "x", Power: 1}, {Column: "c", Power: 1}}})
+	most := shortest(slices.Max(v.frame.values["c"]))
+	ask := func(c string) error {
+		_, err := v.Conditional(Question{X: "x", By: "w", Compare: []string{"0", "1"}, Values: map[string]string{"c": c}})
+		return err
+	}
+	must(t, ask(most+".0000000000000000000"))
+	refused(t, ask(most+".0000000000000000001"), "value_unsupported", "c")
+	refused(t, ask("-0.0000000000000000001"), "value_unsupported", "c")
+}
+
+// A position that is compared is one that the groups support in common.
+func TestCommonSupportAgreesWithTheGaps(t *testing.T) {
+	v := moderated(t, []map[string]int{{"0": 96, "40": 5, "60": 5}, {"40": 5, "60": 5, "100": 184}})
+	q := Question{X: "x", By: "w", Compare: []string{"0", "1"}, X0: "40", At: []string{"60"}}
+	p := get[*Prediction](t)(v.Conditional(q))
+	if p.Positions[0].Gaps[0].Linear == nil || !p.CommonSupport || p.Message != "" || !slices.Equal(p.References, []float64{40, 60}) {
+		t.Fatal(text(p))
+	}
+	q.X0, q.At = "", nil
+	if p = get[*Prediction](t)(v.Conditional(q)); p.CommonSupport || p.State != "reference_unsupported" {
+		t.Fatal(text(p))
+	}
 }

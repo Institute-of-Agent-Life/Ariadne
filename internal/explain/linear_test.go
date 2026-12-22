@@ -71,16 +71,21 @@ func (f *Frame) reported(t testing.TB) *Frame {
 		t.Fatal(s.states, s.noSE)
 	}
 	vcov := s.corrected(f.design.Correction)
-	terms, order := []any{}, []string{}
+	terms, order, shared := []any{}, []string{}, [][]float64{}
 	for a, i := range s.order {
 		x := f.design.Terms[i]
 		order = append(order, x.Name)
-		terms = append(terms, map[string]any{"name": x.Name, "kind": x.Kind(), "factors": x.Factors, "estimate": s.estimate[a], "se": math.Sqrt(vcov[a][a])})
+		terms = append(terms, map[string]any{"name": x.Name, "kind": x.Kind(), "factors": x.Factors, "estimate": s.estimate[a], "se": s.deviation(vcov, a)})
+		row := []float64{}
+		for b := range s.order {
+			row = append(row, s.shared(vcov, a, b))
+		}
+		shared = append(shared, row)
 	}
-	f.fit = get[[]byte](t)(json.Marshal(map[string]any{"schema": "ariadne.fit/v1", "intercept": s.constant, "terms": terms, "vcov": vcov, "vcov_order": order,
+	f.fit = get[[]byte](t)(json.Marshal(map[string]any{"schema": "ariadne.fit/v1", "intercept": s.constant, "terms": terms, "vcov": shared, "vcov_order": order,
 		"fixed_effects": s.levels, "n": f.N, "k": s.rank, "rank": s.rank, "df": s.df, "correction": f.design.Correction, "absorbed": s.named(Absorbed, Collinear)}))
 	f.report.Inference = estmodel.Statistics{Inference: f.settings.Inference, DF: json.Number(fmt.Sprint(s.df)), Level: ".95",
-		Estimate: json.Number(shortest(s.estimate[at])), SE: json.Number(shortest(math.Sqrt(vcov[at][at])))}
+		Estimate: json.Number(shortest(s.estimate[at])), SE: json.Number(shortest(s.deviation(vcov, at)))}
 	if s.cluster != nil {
 		f.report.Inference.Groups = &s.cluster.count
 	}
@@ -347,16 +352,105 @@ func TestSlowEffects(t *testing.T) {
 }
 
 func TestSolveRefusesWhatItCannotSettle(t *testing.T) {
-	m := panel(4)
-	_, err := m.with("y", func(float64) float64 { return 3 }).frame(t).model.solve()
-	refused(t, err, "outcome_constant")
-	_, err = chain(2000).frame(t).model.solve()
+	_, err := chain(2000).frame(t).model.solve()
 	refused(t, err, "not_converged", "app", "month")
-	three := m
-	three.labels["third"] = m.labels["app"]
-	three.effects = []string{"app", "month", "third"}
-	_, err = three.frame(t).model.solve()
-	refused(t, err, Unsupported, "fixed_effects")
+	// The effects explain the outcome together, but neither does alone. What is
+	// left of it is rounding, not zero.
+	m, i := panel(4), -1
+	_, err = m.with("y", func(float64) float64 {
+		i++
+		return float64(m.labels["app"][i][1]) + float64(m.labels["month"][i][1])/3
+	}).frame(t).model.solve()
+	refused(t, err, Undetermined, "outcome")
+}
+
+func plain(se string, x, y []float64) tableModel {
+	return tableModel{columns: map[string][]float64{"x": x, "y": y}, labels: map[string][]string{}, terms: []estmodel.Term{linearTerm("x")}, se: se, constant: true}
+}
+
+// The digits in which a column varies survive a large mean.
+func TestVariationBesideALargeMean(t *testing.T) {
+	const big, half = 1 << 53, 1 << 52
+	for _, c := range []struct {
+		x     []float64
+		total float64
+	}{
+		{[]float64{big - 1, big, big - 1, big}, 1},
+		{[]float64{half, half, half + 1}, 2. / 3},
+		{[]float64{0, 0, 1}, 2. / 3},
+	} {
+		f := plain("iid", c.x, []float64{1, 2, 4, 3}[:len(c.x)]).frame(t)
+		if a := get[*Absorption](t)(f.Absorbed()); a.Terms[0].State != Estimable {
+			t.Fatal(c.x, a.Terms)
+		}
+		if p := get[*Decomposition](t)(f.Variation("x")).Parts[0]; math.Abs(p.Total-c.total) > 1e-15 || *p.Share != 1 {
+			t.Fatal(c.x, text(p))
+		}
+	}
+	// A shift of whole numbers changes no state.
+	for shift := range 53 {
+		m := panel(2).with("x", func(v float64) float64 { return v + float64(int64(1)<<shift) })
+		if a := get[*Absorption](t)(m.frame(t).Absorbed()); !slices.Equal(a.Remaining, []string{"x", "z"}) {
+			t.Fatal(shift, a.Terms)
+		}
+	}
+}
+
+// What cannot be told from rounding has no number, in either of the two answers.
+func TestVariationThatIsUndetermined(t *testing.T) {
+	m := plain("iid", nil, []float64{1, 2, 4, 3})
+	m.effects, m.labels["app"], m.constant = []string{"app"}, []string{"A", "A", "B", "B"}, false
+	for far, want := range map[float64]string{1 << 40: Undetermined, 1 << 10: Estimable} {
+		m.columns["x"] = []float64{0, 1, far, far + 1}
+		f := m.frame(t)
+		a, d := get[*Absorption](t)(f.Absorbed()), get[*Decomposition](t)(f.Variation("x"))
+		p := d.Parts[0]
+		s := p.Effects[0]
+		known := want == Estimable
+		if a.Terms[0].State != want || (p.Reason == "") != known || (p.Within != nil) != known || (p.Remaining != nil) != known || (p.Share != nil) != known ||
+			(s.Within != nil) != known || (s.Between != nil) != known || (s.Varying != nil) != known {
+			t.Fatal(far, a.Terms, text(d))
+		}
+		if known && (*p.Remaining != 1 || *s.Varying != 2) || !known && !strings.Contains(d.Note, "不能说明") {
+			t.Fatal(text(d))
+		}
+	}
+}
+
+// An outcome without variation has an effect of zero. That is an estimate, while
+// a term without variation has none.
+func TestConstantOutcome(t *testing.T) {
+	v := plain("iid", []float64{1, 2, 3, 4}, []float64{5, 5, 5, 6}).verify(t)
+	r := get[*Fit](t)(Refit(v, []string{"k000003"}))
+	if r.State != "estimated" || *r.Estimate != 0 || r.SE != nil || r.NoSE != "outcome_constant" {
+		t.Fatal(text(r))
+	}
+	v = plain("iid", []float64{1, 1, 1, 2}, []float64{5, 7, 5, 6}).verify(t)
+	if r = get[*Fit](t)(Refit(v, []string{"k000003"})); r.State != "not_estimable" || r.Estimate != nil {
+		t.Fatal(text(r))
+	}
+	m := panel(4).with("y", func(float64) float64 { return 0.1 })
+	if s := get[*solution](t)(m.frame(t).model.solve()); s.estimate[0] != 0 || s.estimate[1] != 0 {
+		t.Fatal(s.estimate)
+	}
+}
+
+// A standard error is given with all its digits or not at all.
+func TestStandardErrorsInExtremeUnits(t *testing.T) {
+	x, y := []float64{1, 2, 3}, []float64{1, 2, 4}
+	for _, unit := range []float64{1, 1e200, 1e-200} {
+		s := get[*solution](t)(plain("iid", scaled(x, unit), y).frame(t).model.solve())
+		if s.noSE != "" || math.Abs(s.deviation(s.vcov, 0)*unit/0.2886751345948129-1) > 1e-14 {
+			t.Fatal(unit, s.noSE)
+		}
+	}
+	_, err := plain("iid", scaled(x, 1e200), scaled(y, 1e-200)).frame(t).model.solve()
+	refused(t, err, outOfRange, "x")
+	// Nothing is left of the outcome but rounding.
+	s := get[*solution](t)(plain("iid", []float64{1, 2, 3, 4}, []float64{.1, .2, .3, .4}).frame(t).model.solve())
+	if s.noSE != "residuals_undetermined" || s.vcov != nil {
+		t.Fatal(s.noSE, s.vcov)
+	}
 }
 
 func TestStandardErrors(t *testing.T) {
@@ -388,9 +482,9 @@ func TestStandardErrors(t *testing.T) {
 func TestConnectedEffects(t *testing.T) {
 	a := groupBy("app", []string{"a", "a", "b", "b", "c", "c"})
 	b := groupBy("month", []string{"1", "2", "2", "1", "3", "4"})
-	list, used, err := regression{effects: []grouping{a, b}}.levels()
-	if err != nil || used != 5 || list[1].Redundant != 2 {
-		t.Fatal(list, used, err)
+	list, used := regression{effects: []grouping{a, b}}.levels()
+	if used != 5 || list[1].Redundant != 2 {
+		t.Fatal(list, used)
 	}
 }
 
@@ -399,7 +493,7 @@ func TestDeletionAgreesOnHardColumns(t *testing.T) {
 		"plain":            panel(5),
 		"large mean":       panel(5).with("x", func(v float64) float64 { return v + 1<<40 }),
 		"scales":           panel(5).with("x", func(v float64) float64 { return v * 1e-60 }).with("y", func(v float64) float64 { return v * 1e60 }),
-		"nearly collinear": almost(panel(5), 0x1p-14),
+		"nearly collinear": almost(panel(5), 0x1p-8),
 	} {
 		v := m.verify(t)
 		for _, unit := range []string{"a0", "a2", "a5"} {
@@ -409,6 +503,12 @@ func TestDeletionAgreesOnHardColumns(t *testing.T) {
 				t.Fatal(name, unit, *a.Change, *b.Change)
 			}
 		}
+	}
+	// Nearer still the formula has not enough digits to be called exact.
+	v := almost(panel(5), 0x1p-14).verify(t)
+	a, b := get[*Influence](t)(v.Influence("a2", DeleteRefit, nil)), get[*Influence](t)(v.Influence("a2", DFBeta, nil))
+	if a.Change == nil || b.Change != nil || b.Reason == "" || *b.EstimateAfter != *a.EstimateAfter {
+		t.Fatal(text(a), text(b))
 	}
 }
 
@@ -442,3 +542,5 @@ func TestCritical(t *testing.T) {
 		}
 	}
 }
+
+func exact(s string) *big.Rat { x, _ := rational(s); return x }

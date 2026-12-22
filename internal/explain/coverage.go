@@ -3,6 +3,7 @@ package explain
 import (
 	"cmp"
 	"fmt"
+	"iter"
 	"maps"
 	"math/big"
 	"slices"
@@ -73,13 +74,13 @@ func (s *Store) Declare(study refs.Study, by refs.Actor, r CoverageRequest) (ref
 		return refs.Object{}, refs.ErrInvalid
 	}
 	// The gate may need the locks of the study, so the base is read before. A
-	// request that was carried out returns its result even if that fails now.
-	c, cause := s.declaration(study, r)
+	// request that is sent again passes the gate again.
+	c, err := s.declaration(study, r)
+	if err != nil {
+		return refs.Object{}, err
+	}
 	w := refs.Request{Study: study, ID: r.RequestID, Op: "coverage", Body: r, By: by, Locks: []refs.Lock{refs.Models}}
 	out, err := s.Journal.Write(w, func(tx *refs.Tx) error {
-		if cause != nil {
-			return cause
-		}
 		_, err := tx.Put("coverage", r.ID, r.BaseVersion, c)
 		return err
 	})
@@ -105,11 +106,9 @@ func (s *Store) declaration(study refs.Study, r CoverageRequest) (*Coverage, err
 	if c.Levers, err = x.resolve(r.Levers); err != nil {
 		return nil, err
 	}
-	legal, err := c.combinations()
-	if err != nil {
+	if c.Legal, err = c.count(); err != nil {
 		return nil, err
 	}
-	c.Legal = len(legal)
 	seen := x.observe(c.Levers)
 	if seen.reason != "" {
 		return nil, &Error{Code: "base_unusable", Fields: []string{seen.reason}}
@@ -146,13 +145,14 @@ func (s *Store) base(study refs.Study, r refs.Ref) (*source, error) {
 	return x, nil
 }
 
-// combinations lists the legal ones. The size is known before any is made.
-func (c *Coverage) combinations() ([]Combination, error) {
+// count checks the constraints and gives the number of legal combinations. The
+// size is known before any is made, and none is kept.
+func (c *Coverage) count() (int, error) {
 	raw := 1
 	values := map[string][]string{}
 	for _, l := range c.Levers {
 		if len(l.Values) == 0 || len(l.Values) > maxRaw/raw {
-			return nil, &Error{Code: "too_many_combinations", Fields: []string{l.ID}}
+			return 0, &Error{Code: "too_many_combinations", Fields: []string{l.ID}}
 		}
 		raw *= len(l.Values)
 		values[l.ID] = l.Values
@@ -166,24 +166,37 @@ func (c *Coverage) combinations() ([]Combination, error) {
 			bad = bad || len(list) == 0 || slices.ContainsFunc(list, func(v string) bool { return !slices.Contains(values[id], v) })
 		}
 		if bad {
-			return nil, &Error{Code: "invalid_constraint", Fields: []string{fmt.Sprintf("constraints[%d]", i)}}
+			return 0, &Error{Code: "invalid_constraint", Fields: []string{fmt.Sprintf("constraints[%d]", i)}}
 		}
 	}
-	out := []Combination{}
-	for n := range raw {
+	n := 0
+	for range c.combinations() {
+		n++
+	}
+	if n == 0 {
+		return 0, &Error{Code: "invalid_constraint", Fields: []string{"constraints"}}
+	}
+	return n, nil
+}
+
+// combinations makes the legal ones in turn. The next one overwrites the last.
+func (c *Coverage) combinations() iter.Seq[Combination] {
+	return func(yield func(Combination) bool) {
+		raw := 1
+		for _, l := range c.Levers {
+			raw *= len(l.Values)
+		}
 		at := make(Combination, len(c.Levers))
-		for i := len(c.Levers) - 1; i >= 0; i-- {
-			v := c.Levers[i].Values
-			at[i], n = v[n%len(v)], n/len(v)
-		}
-		if c.allows(at) {
-			out = append(out, at)
+		for n := range raw {
+			for i := len(c.Levers) - 1; i >= 0; i-- {
+				v := c.Levers[i].Values
+				at[i], n = v[n%len(v)], n/len(v)
+			}
+			if c.allows(at) && !yield(at) {
+				return
+			}
 		}
 	}
-	if len(out) == 0 {
-		return nil, &Error{Code: "invalid_constraint", Fields: []string{"constraints"}}
-	}
-	return out, nil
 }
 
 func (c *Coverage) allows(at Combination) bool {
@@ -234,7 +247,7 @@ type Covered struct {
 	Conflict      int            `json:"conflict"`
 	NoResult      int            `json:"no_result"`
 	Counts        map[string]int `json:"counts"`
-	Combinations  []Checked      `json:"combinations"` // all legal ones, or those with a run
+	Combinations  []Checked      `json:"combinations"` // empty unless Enumerated, like Uncovered
 	Uncovered     []Combination  `json:"uncovered"`
 	NotComparable []Incomparable `json:"not_comparable"`
 	Unused        []Unused       `json:"unused"`
@@ -313,11 +326,11 @@ func (s *Store) Coverage(ref refs.Ref) (*Covered, error) {
 
 // tally sorts the observations into the legal combinations.
 func (c *Coverage) tally(seen []observation) (*Covered, error) {
-	legal, err := c.combinations()
+	legal, err := c.count()
 	if err != nil {
 		return nil, err
 	}
-	out := &Covered{Legal: len(legal), Enumerated: len(legal) <= maxListed, Counts: map[string]int{}, Combinations: []Checked{},
+	out := &Covered{Legal: legal, Enumerated: legal <= maxListed, Counts: map[string]int{}, Combinations: []Checked{},
 		Uncovered: []Combination{}, NotComparable: []Incomparable{}, Unused: []Unused{}}
 	byKey := map[string][]observation{}
 	key := func(at Combination) string { return strings.Join(at, "\x00") }
@@ -342,7 +355,21 @@ func (c *Coverage) tally(seen []observation) (*Covered, error) {
 		}
 	}
 	var low, high *big.Rat
-	for _, at := range legal {
+	// Beyond the limit only the settings with a run are counted, and none is listed.
+	settings := []Combination{}
+	if out.Enumerated {
+		for at := range c.combinations() {
+			settings = append(settings, slices.Clone(at))
+		}
+	} else {
+		for _, runs := range byKey {
+			settings = append(settings, runs[0].at)
+		}
+		if out.NoResult = legal - len(byKey); out.NoResult > 0 {
+			out.Counts[NoResult] = out.NoResult
+		}
+	}
+	for _, at := range settings {
 		x := c.check(at, byKey[key(at)])
 		out.Counts[x.State]++
 		switch x.State {
@@ -360,11 +387,11 @@ func (c *Coverage) tally(seen []observation) (*Covered, error) {
 				high = b
 			}
 		}
-		if out.Enumerated || x.State != NoResult {
+		if out.Enumerated {
 			out.Combinations = append(out.Combinations, x)
-		}
-		if out.Enumerated && (x.State == NoResult || x.State == Conflict) {
-			out.Uncovered = append(out.Uncovered, at)
+			if x.State == NoResult || x.State == Conflict {
+				out.Uncovered = append(out.Uncovered, at)
+			}
 		}
 	}
 	complete := out.Enumerated && out.Checked == out.Legal

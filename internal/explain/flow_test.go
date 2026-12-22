@@ -5,11 +5,13 @@ import (
 	"encoding/csv"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
@@ -90,6 +92,24 @@ func TestFlowDifferencesAreRefused(t *testing.T) {
 	instead := func(name, old, next string) edit {
 		return edit{name: name, files: map[string]func(string) string{"estimate.py": func(s string) string { return strings.Replace(s, old, next, 1) }}}
 	}
+	// Two units change months in the lineage, and their rows in the map with them.
+	const months = `    units[0]["month"],units[1]["month"] = units[1]["month"],units[0]["month"]
+    table("units",units)`
+	swapped := script("months", `    table("units",units)`, months, `        pairs = [dict(unit=r["unit"],sample=r["unit"]) for r in frame]`,
+		`        pairs = [dict(unit=r["unit"],sample=r["unit"]) for r in frame]
+        pairs[0]["sample"],pairs[1]["sample"] = pairs[1]["sample"],pairs[0]["sample"]`)
+	const hits = `             hits,"out/weights.csv")` + "\n"
+	ghost := script("ghost", hits, hits+`        kept = [m["record"] for m in members if m["kept"]]
+        step("record","come",kept,kept+["ghost"],[])
+        table("come-added",[dict(key="ghost",reason="found")])
+        steps[-1]["added"] = "out/come-added.csv"
+        step("record","go",kept+["ghost"],kept,[dict(key="ghost",reason="lost")])
+`)
+	ghost.m = func(m *baseline.Manifest) {
+		for _, o := range []string{"come-in", "come-out", "come-hits", "come-added", "go-in", "go-out", "go-hits"} {
+			m.Steps[0].Outputs = append(m.Steps[0].Outputs, "out/"+o+".csv")
+		}
+	}
 	pairs := `        pairs = [dict(unit=r["unit"],sample=r["unit"]) for r in frame]` + "\n"
 	rec := `        rec = [dict(record=m["record"],unit=m["unit"],weight=m["weight"]) for m in members]` + "\n"
 	for _, c := range []struct {
@@ -105,6 +125,13 @@ func TestFlowDifferencesAreRefused(t *testing.T) {
 		{instead("no-reason", `exclusions.append(dict(key=u,reason="|".join(reasons)))`, `exclusions.append(dict(key=u,reason="" if u=="a8-2025-02" else "|".join(reasons)))`), "flow_inconsistent", []string{"eligible", "a8-2025-02"}},
 		{instead("no-hit", `"out/weights.csv")`, `"out/weights.csv") if False else step("record","dedupe",[r["record"] for r in raw],[m["record"] for m in members if m["kept"]],hits[1:],"out/weights.csv")`), "flow_inconsistent", []string{"dedupe", "r65"}},
 		{instead("other-reason", `hits.append(dict(key=key,reason=reason))`, `hits.append(dict(key=key,reason="other"))`), "flow_inconsistent", []string{"reason", "r65"}},
+		{script("months only", `    table("units",units)`, months), "flow_inconsistent", []string{"unit_to_sample", "a0-2025-01", "a0-2025-02"}},
+		{swapped, "flow_inconsistent", []string{"unit_to_sample", "a0-2025-01", "a0-2025-02"}},
+		{after("shared", pairs, "        pairs[1]['sample']=pairs[0]['sample']\n"), "flow_inconsistent", []string{"unit_to_sample", "a0-2025-01", "a0-2025-02"}},
+		{after("borrowed", pairs, "        pairs[0]['unit']=next(u for u in keys if u not in {r['unit'] for r in frame})\n"), "flow_inconsistent", []string{"unit_to_sample", "a8-2025-01"}},
+		{instead("kept too", `hits.append(dict(key=key,reason=reason))`, `hits.append(dict(key=key,reason=reason+"|kept"))`), "flow_inconsistent", []string{"reason", "r65"}},
+		{ghost, "flow_inconsistent", []string{"exits", "ghost"}},
+		{instead("no rule", `rule=name,level`, `rule="" if name=="panel" else name,level`), "flow_invalid", []string{"panel"}},
 		{instead("start", `[r["record"] for r in raw],`, `[r["record"] for r in raw][1:],`), "flow_inconsistent", []string{"dedupe", "r1"}},
 		{instead("end", `step("sample","eligible",keys,[r["unit"] for r in frame],exclusions)`, `step("sample","eligible",keys,[r["unit"] for r in frame][1:],exclusions+[dict(key=frame[0]["unit"],reason="other")])`), "flow_inconsistent", []string{"retained", "a0-2025-01"}},
 		{instead("unlisted", `step("unit","panel",list(dict.fromkeys(r["unit"] for r in raw)),keys,[])`, `step("unit","panel",list(dict.fromkeys(r["unit"] for r in raw))[1:],keys,[])`), "flow_inconsistent", []string{"unit", "panel"}},
@@ -157,6 +184,24 @@ func TestAddedKeys(t *testing.T) {
 	refused(t, err, "flow_inconsistent", "unit", "back", "a0-2025-01")
 }
 
+// A record can leave for more than one reason, if the member table knows them all.
+func TestReasonsThatOverlap(t *testing.T) {
+	p := get[*Path](t)(path(t, "base"))
+	codes := []string{}
+	for _, e := range p.Excluded {
+		codes = append(codes, e.Reasons...)
+	}
+	if len(codes) != 2 {
+		t.Fatal(codes)
+	}
+	// The second record gets a reason of its own, and the first one has both.
+	other := script("two reasons", `hits.append(dict(key=key,reason=reason))`, `hits.append(dict(key=key,reason=reason if hits else reason+"|`+codes[1]+`"))`)
+	p = get[*Path](t)(path(t, "base", other))
+	if len(p.Steps) != 3 || len(p.Steps[0].Exited) != 2 {
+		t.Fatal(text(p.Steps))
+	}
+}
+
 type rosters struct {
 	list []Roster
 	err  error
@@ -179,6 +224,12 @@ func TestUpstreamRosters(t *testing.T) {
 		t.Fatal("empty example")
 	}
 	good := []Roster{{ID: "pick", Rule: "r", In: append([]string{"r0"}, kept...), Out: kept, Exited: []Exit{{"r0", []string{"out_of_scope"}}}}}
+	with := func(change func(*Roster)) []Roster {
+		r := good[0]
+		r.In, r.Out, r.Exited = slices.Clone(r.In), slices.Clone(r.Out), slices.Clone(r.Exited)
+		change(&r)
+		return []Roster{r}
+	}
 	for _, c := range []struct {
 		name  string
 		r     Rosters
@@ -188,6 +239,11 @@ func TestUpstreamRosters(t *testing.T) {
 		{"no source", nil, "gap"},
 		{"not kept", &rosters{err: errors.New("gone")}, "gap"},
 		{"other records", &rosters{list: []Roster{{ID: "pick", In: kept, Out: kept[1:], Exited: []Exit{{kept[0], []string{"x"}}}}}}, "gap"},
+		{"key twice", &rosters{list: with(func(r *Roster) { r.In = append(r.In, kept[0]) })}, "gap"},
+		{"out twice", &rosters{list: with(func(r *Roster) { r.Out = append(r.Out, kept[0]) })}, "gap"},
+		{"exit twice", &rosters{list: with(func(r *Roster) { r.Exited = append(r.Exited, r.Exited[0]) })}, "gap"},
+		{"empty reason", &rosters{list: with(func(r *Roster) { r.Exited = []Exit{{"r0", []string{"out_of_scope", ""}}} })}, "gap"},
+		{"no rule", &rosters{list: with(func(r *Roster) { r.Rule = "" })}, "gap"},
 		{"no reason", &rosters{list: []Roster{{ID: "pick", In: append([]string{"r0"}, kept...), Out: kept}}}, "gap"},
 	} {
 		s := &Store{Runs: runs, Gate: &open{}, Rosters: c.r}
@@ -230,6 +286,49 @@ func TestEveryReadingEntryAsksTheGate(t *testing.T) {
 	for _, study := range []refs.Study{{ID: "s02", Synthetic: true}, {ID: "s01"}} {
 		_, err := s.OpenFrame(study, id)
 		refused(t, err, "study_mismatch")
+	}
+}
+
+type gateFunc func() error
+
+func (g gateFunc) Archive(refs.Study, string, string) error { return g() }
+
+// The gate decides before the archive is read, and what is read afterwards is the
+// archive that it decided about.
+func TestGateComesBeforeTheEvidence(t *testing.T) {
+	runs := t.TempDir()
+	id := produce(t, runs, "legacy")
+	dir := filepath.Join(runs, id)
+	record := get[[]byte](t)(os.ReadFile(dir + "/run.json"))
+	// Another archive under the same name, which is whole in itself.
+	swap := func(next []byte) error {
+		last := get[[]byte](t)(os.ReadFile(dir + "/run.json"))
+		must(t, os.Chmod(dir+"/run.json", 0600))
+		must(t, os.WriteFile(dir+"/run.json", next, 0600))
+		receipts := filepath.Join(runs, "RECEIPTS.jsonl")
+		b := string(get[[]byte](t)(os.ReadFile(receipts)))
+		return os.WriteFile(receipts, []byte(strings.ReplaceAll(b, estmodel.SHA(last), estmodel.SHA(next))), 0600)
+	}
+	other := append(slices.Clone(record), '\n')
+	_, err := (&Store{Runs: runs, Gate: gateFunc(func() error { return swap(other) })}).OpenFrame(synthetic, id)
+	refused(t, err, "archive_changed", id)
+	get[*Frame](t)((&Store{Runs: runs, Gate: &open{}}).OpenFrame(synthetic, id))
+	must(t, swap(record))
+
+	file := dir + "/outputs/out/frame.csv"
+	must(t, os.Chmod(file, 0600))
+	must(t, os.WriteFile(file, []byte("x"), 0600))
+	no := errors.New("withdrawn")
+	if _, err = (&Store{Runs: runs, Gate: closed{no}}).OpenFrame(synthetic, id); err != no {
+		t.Fatal("read before the gate", err)
+	}
+	_, err = (&Store{Runs: runs, Gate: &open{}}).OpenFrame(synthetic, id)
+	refused(t, err, "model_mismatch", "run_sha256")
+	for _, name := range []string{"", ".", "..", "../" + filepath.Base(runs) + "/" + id, id + "/outputs", "none"} {
+		g := &open{}
+		if _, err = (&Store{Runs: runs, Gate: g}).OpenFrame(synthetic, name); err == nil || len(g.asked) > 0 {
+			t.Fatal(name, err, g.asked)
+		}
 	}
 }
 

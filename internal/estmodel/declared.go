@@ -1,6 +1,7 @@
 package estmodel
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"unicode"
@@ -18,19 +19,36 @@ const (
 )
 
 // Declared is a model whose target may have no estimate. It serves diagnosis
-// only. Unless State is Estimated, the report in Model carries no estimate.
+// only. Unless State is Estimated, the report in Model carries no estimate, and
+// Reported says that it gave one all the same.
 type Declared struct {
 	Model         Model
 	State, Reason string
+	Reported      bool
+	design        json.RawMessage
 }
 
 // OpenDeclared checks a run as Check does, except that its target may be
 // without an estimate and that the run may have failed with its evidence intact.
+// How well the report and the extracted value agree is left to the caller, who
+// has to compare them. The design is read here only: a member of that name has
+// no meaning to Check.
 func OpenDeclared(v *baseline.VerifiedRun) (*Declared, error) {
 	d, e := check(v, true)
 	if e != nil {
 		return nil, e
 	}
+	raw, e := File(v, "support", "model.json")
+	if e != nil {
+		return nil, e
+	}
+	var x struct {
+		Design json.RawMessage `json:"design"`
+	}
+	if _, e = contrast.DecodeUnique(raw, &x); e != nil {
+		return nil, mismatch("model.json.design")
+	}
+	d.design = x.Design
 	if v.Record.Status != "succeeded" {
 		d.State = Failed
 	}
@@ -47,6 +65,7 @@ func (d *Declared) state(tree any, v *baseline.VerifiedRun) error {
 	report, _ := tree.(map[string]any)
 	inf, _ := report["inference"].(map[string]any)
 	numbers := inf["estimate"] != nil || inf["se"] != nil || inf["ci"] != nil
+	d.Reported = numbers
 	if state, stated := inf["state"]; stated {
 		reason, _ := inf["reason"].(string)
 		if state != NotEstimable || strings.TrimSpace(reason) == "" || numbers || v.Estimate.Reason == "" || v.SE.Reason == "" {
@@ -105,12 +124,12 @@ func Legible(s string) bool {
 }
 
 // ParseDesign returns nil when nothing is declared.
-func (d Declaration) ParseDesign() (*Design, error) {
-	if len(d.Design) == 0 || string(d.Design) == "null" {
+func (d *Declared) ParseDesign() (*Design, error) {
+	if len(d.design) == 0 || string(d.design) == "null" {
 		return nil, nil
 	}
 	var x Design
-	if _, e := contrast.DecodeUnique(d.Design, &x); e != nil || x.Intercept == nil {
+	if _, e := contrast.DecodeUnique(d.design, &x); e != nil || x.Intercept == nil {
 		return nil, mismatch("model.json.design")
 	}
 	if !slices.Contains([]string{"none", "hc1", "cluster_g", "cluster_g_nk"}, x.Correction) {

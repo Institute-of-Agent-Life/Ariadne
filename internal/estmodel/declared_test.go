@@ -9,7 +9,7 @@ import (
 
 func TestParseDesign(t *testing.T) {
 	good := `{"intercept":false,"correction":"none","terms":[{"name":"x","factors":[{"column":"x","power":1}]},{"name":"xw","factors":[{"column":"x","power":1},{"column":"w","power":1}]},{"name":"x2","factors":[{"column":"x","power":2}]}]}`
-	d, err := Declaration{Design: json.RawMessage(good)}.ParseDesign()
+	d, err := (&Declared{design: json.RawMessage(good)}).ParseDesign()
 	if err != nil || *d.Intercept || len(d.Terms) != 3 {
 		t.Fatal(d, err)
 	}
@@ -19,7 +19,7 @@ func TestParseDesign(t *testing.T) {
 		}
 	}
 	for _, none := range []string{"", "null"} {
-		if d, err = (Declaration{Design: json.RawMessage(none)}).ParseDesign(); d != nil || err != nil {
+		if d, err = (&Declared{design: json.RawMessage(none)}).ParseDesign(); d != nil || err != nil {
 			t.Fatal(d, err)
 		}
 	}
@@ -37,7 +37,7 @@ func TestParseDesign(t *testing.T) {
 		`{"intercept":false,"intercept":true,"correction":"none","terms":[{"name":"x","factors":[{"column":"x","power":1}]}]}`,
 		`{"intercept":false,"correction":"none","terms":[{"name":"x","factors":[{"column":"x","power":1}]}],"candidates":[{"name":"","factors":[{"column":"x","power":1}]}]}`,
 	} {
-		if _, err := (Declaration{Design: json.RawMessage(bad)}).ParseDesign(); err == nil {
+		if _, err := (&Declared{design: json.RawMessage(bad)}).ParseDesign(); err == nil {
 			t.Fatal("accepted", bad)
 		}
 	}
@@ -60,6 +60,11 @@ func TestOpenDeclared(t *testing.T) {
 	f.Load(t, "A")
 	f.Add(t, "sample", "A", in(`report["sample"] = "other"`))
 	f.Add(t, "claim", "A", in(`report["inference"].update(state="not_estimable",reason="absorbed_by_fe")`))
+	f.Add(t, "rounded", "A", in(`report["inference"]["estimate"] = round(report["inference"]["estimate"], 4)`))
+	f.Add(t, "count", "A", func(t *testing.T, s t04.Source) { s.M.Extract.N.Field = 1 })
+	f.Add(t, "Design", "A", func(t *testing.T, s t04.Source) {
+		s.Replace(t, "model.json", `"schema"`, `"Design": {}, "schema"`)
+	})
 	f.Failed(t, "failed", "A", func(t *testing.T, s t04.Source) {
 		s.Script(t, `    (OUT/"model.json")`, `    import atexit; atexit.register(lambda: __import__("os")._exit(7))
     (OUT/"model.json")`)
@@ -81,31 +86,50 @@ func TestOpenDeclared(t *testing.T) {
 			t.Fatal("accepted", name)
 		}
 	}
+	// What the report and the extraction say apart from each other, and a count
+	// that belongs to an estimate.
+	d, err, strict = open("rounded")
+	if err != nil || strict == nil || d.State != Estimated {
+		t.Fatal(d, err, strict)
+	}
+	for _, name := range []string{"count", "Design"} {
+		if _, err, _ = open(name); err == nil {
+			t.Fatal("accepted", name)
+		}
+	}
 	d, err, strict = open("failed")
 	if err != nil || strict == nil || d.State != Failed || d.Model.Report.Inference.Estimate != "" {
 		t.Fatal(d, err, strict)
 	}
 }
 
-// The new member changes nothing for whoever does not read it.
+// A design, or a member that only looks like one, changes nothing for whoever
+// does not read it.
 func TestDesignIsOnlyRead(t *testing.T) {
 	t.Parallel()
 	f := t04.New(t)
 	f.Load(t, "A")
-	f.Add(t, "design", "A", func(t *testing.T, s t04.Source) {
-		s.Replace(t, "model.json", `"schema"`, `"design": {"anything": 1}, "schema"`)
-	})
-	read := func(name string) *Model {
-		var m *Model
+	members := []string{"design", "Design", "DESIGN", "unknown"}
+	for _, name := range members {
+		f.Add(t, name, "A", func(t *testing.T, s t04.Source) {
+			s.Replace(t, "model.json", `"schema"`, `"`+name+`": {"anything": 1}, "schema"`)
+		})
+	}
+	read := func(name string) string {
 		v, err := Archive(f.Runs, f.IDs[name])
 		t04.Must(t, err)
 		defer v.Close()
-		m, err = Check(v)
+		m, err := Check(v)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		s, err := Expected(v)
 		t04.Must(t, err)
-		return m
+		return string(t04.JSON(t, []any{m.Expected, m.Report, m.Declaration, m.Flags, m.FixedArgs, m.Keys, s}))
 	}
-	a, b := read("A"), read("design")
-	if string(t04.JSON(t, a.Expected)) != string(t04.JSON(t, b.Expected)) || string(t04.JSON(t, a.Report)) != string(t04.JSON(t, b.Report)) {
-		t.Fatal("a design changed the model")
+	for _, name := range members {
+		if a, b := read("A"), read(name); a != b {
+			t.Fatalf("%s changed the model\n%s\n%s", name, a, b)
+		}
 	}
 }

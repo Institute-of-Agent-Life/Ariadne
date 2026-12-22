@@ -3,7 +3,6 @@ package lineage
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 )
@@ -14,15 +13,17 @@ import (
 // needs an estimate accepts it.
 type DataRun struct{ run *Run }
 
-// OpenData opens a run to explain its sample. It reads no estimate.
-func OpenData(dir string) (*DataRun, error) {
-	v, err := baseline.OpenVerified(dir)
-	if err != nil {
-		return nil, err
-	}
-	defer v.Close()
-	r := &Run{ID: filepath.Base(dir)}
-	if err = r.load(v, true); err != nil {
+// NoEstimate says that a run gives no coefficient to rely on. Only such a run may
+// lack more of what is extracted with it.
+func NoEstimate(v *baseline.VerifiedRun) bool {
+	return v.Record.Status == "failed" || v.Estimate.Reason != "" || v.SE.Reason != ""
+}
+
+// OpenData reads the sample of a run from the archive that the caller verified
+// and holds open, so that all evidence is from the same one. It reads no estimate.
+func OpenData(v *baseline.VerifiedRun) (*DataRun, error) {
+	r := &Run{ID: v.Record.RunID}
+	if err := r.load(v, true); err != nil {
 		return nil, err
 	}
 	q := r.Eligibility

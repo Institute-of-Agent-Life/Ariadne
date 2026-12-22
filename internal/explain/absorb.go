@@ -32,8 +32,8 @@ type Absorption struct {
 }
 
 func (f *Frame) diagnosable() error {
-	if f.settings.Weights != nil {
-		return &Error{Code: Unsupported, Fields: []string{"weights"}}
+	if fields := f.unsupported(); len(fields) > 0 {
+		return &Error{Code: Unsupported, Fields: fields}
 	}
 	return nil
 }
@@ -81,13 +81,14 @@ func (f *Frame) Absorbed() (*Absorption, error) {
 	return out, nil
 }
 
-// Split divides the variation of a column by one fixed effect.
+// Split divides the variation of a column by one fixed effect. The numbers are
+// absent when what is within cannot be told from rounding.
 type Split struct {
-	Effect  string  `json:"effect"`
-	Groups  int     `json:"groups"`
-	Varying int     `json:"varying"` // groups inside which the column varies
-	Between float64 `json:"between"`
-	Within  float64 `json:"within"`
+	Effect  string   `json:"effect"`
+	Groups  int      `json:"groups"`
+	Varying *int     `json:"varying"` // groups inside which the column varies
+	Between *float64 `json:"between"`
+	Within  *float64 `json:"within"`
 }
 
 // Part is the variation of one column, as sums of squares about the mean, or
@@ -99,10 +100,10 @@ type Part struct {
 	Effects []Split `json:"effects"`
 	// Within is what all fixed effects leave together, and Remaining what the
 	// other terms leave of that. Share is Remaining of Total.
-	Within    float64  `json:"within"`
+	Within    *float64 `json:"within"`
 	Remaining *float64 `json:"remaining"`
 	Share     *float64 `json:"share"`
-	Reason    string   `json:"reason,omitempty"` // why Remaining is absent
+	Reason    string   `json:"reason,omitempty"` // why one of the numbers is absent
 }
 
 type Decomposition struct {
@@ -112,8 +113,26 @@ type Decomposition struct {
 	Note  string `json:"note"`
 }
 
-// square is the sum of squares of a column in the units of the data.
-func (c column) square() float64 { n := norm(c.x); return math.Ldexp(n*n, 2*c.exp) }
+// square is a length in units of 2^exp, squared in the units of the data. It is
+// nil when too much of the length is error.
+func square(length, noise float64, exp int, v verdict) (*float64, error) {
+	if v == nothing {
+		return new(float64), nil
+	}
+	if v == unclear || noise > relative*length {
+		return nil, nil
+	}
+	out := math.Ldexp(length*length, 2*exp)
+	if !normal(out) {
+		return nil, &Error{Code: outOfRange, Fields: []string{"variation"}}
+	}
+	return &out, nil
+}
+
+func (c column) square() (*float64, error) {
+	size := largest(c.x)
+	return square(norm(c.x), c.noise*math.Sqrt(float64(len(c.x))), c.exp, judge(size, c.noise))
+}
 
 // Variation says which variation of a term identifies its coefficient. Without
 // a declared design it cannot say what the term is made of.
@@ -151,24 +170,20 @@ func (f *Frame) Variation(term string) (*Decomposition, error) {
 
 func (f *Frame) part(name string, x []float64) (*Part, error) {
 	raw := newColumn(x, len(f.model.groups()) > 0)
-	out := &Part{Column: name, Total: raw.square(), Effects: []Split{}}
+	total, err := raw.square()
+	if err != nil {
+		return nil, err
+	}
+	if total == nil {
+		return nil, &Error{Code: Undetermined, Fields: []string{name}}
+	}
+	out := &Part{Column: name, Total: *total, Effects: []Split{}}
 	for _, g := range f.model.effects {
-		c, err := raw.within([]grouping{g})
+		s, err := raw.split(g, *total)
 		if err != nil {
 			return nil, err
 		}
-		s := Split{Effect: g.name, Groups: g.count, Within: c.settledSquare()}
-		s.Between = max(0, out.Total-s.Within)
-		most := make([]float64, g.count)
-		for i, v := range c.x {
-			most[g.of[i]] = max(most[g.of[i]], math.Abs(v))
-		}
-		for _, v := range most {
-			if judge(v, c.noise) != nothing {
-				s.Varying++
-			}
-		}
-		out.Effects = append(out.Effects, s)
+		out.Effects = append(out.Effects, *s)
 	}
 	// The column takes its own place among the terms, after all others.
 	m := f.model
@@ -183,40 +198,53 @@ func (f *Frame) part(name string, x []float64) (*Part, error) {
 	if err != nil {
 		return nil, err
 	}
-	last := len(m.terms) - 1
-	zero := 0.
-	if p.size[last] == nothing {
-		out.Remaining = &zero
-	} else {
-		out.Within = math.Ldexp(p.unit[last]*p.unit[last], 2*p.exp[last])
-		size, v := beyond(p.at[last], p.vectors(p.varying(last)))
-		switch v {
-		case something:
-			left := out.Within * size * size
-			out.Remaining = &left
-		case nothing:
-			out.Remaining = &zero
-		default:
-			out.Reason = "剩余的变化小到无法与舍入误差区分"
-		}
+	i := len(m.terms) - 1
+	if out.Within, err = square(p.unit[i], p.unit[i]*p.at[i].noise, p.exp[i], p.size[i]); err != nil {
+		return nil, err
+	}
+	size, noise := beyond(p.at[i], p.vectors(p.varying(i)))
+	left := map[string]verdict{Estimable: something, Absorbed: nothing, Collinear: nothing}[p.states[i]]
+	if p.states[i] == Undetermined {
+		left = unclear
+	}
+	if out.Remaining, err = square(p.unit[i]*size, p.unit[i]*noise, p.exp[i], left); err != nil {
+		return nil, err
 	}
 	if out.Remaining != nil && out.Total > 0 {
-		share := *out.Remaining / out.Total
+		share := min(1, *out.Remaining/out.Total)
 		out.Share = &share
 	}
-	// A square can leave the range of numbers where the column did not.
-	if !finite(out.Total) || (out.Total == 0) != (largest(raw.x) == 0) || (out.Within == 0) != (p.size[last] == nothing) {
-		return nil, &Error{Code: "non_finite", Fields: []string{name}}
+	if out.Remaining == nil || out.Within == nil || slices.ContainsFunc(out.Effects, func(s Split) bool { return s.Within == nil }) {
+		out.Reason = "剩余的变化小到无法与舍入误差区分"
 	}
 	return out, nil
 }
 
-// settledSquare is zero for a column that is constant up to rounding.
-func (c column) settledSquare() float64 {
-	if judge(largest(c.x), c.noise) == nothing {
-		return 0
+func (c column) split(g grouping, total float64) (*Split, error) {
+	out := &Split{Effect: g.name, Groups: g.count}
+	c, err := c.within([]grouping{g})
+	if err != nil {
+		return nil, err
 	}
-	return c.square()
+	if out.Within, err = c.square(); err != nil || out.Within == nil {
+		return out, err
+	}
+	most := make([]float64, g.count)
+	for i, v := range c.x {
+		most[g.of[i]] = max(most[g.of[i]], math.Abs(v))
+	}
+	varying, between := 0, max(0, total-*out.Within)
+	for _, v := range most {
+		switch judge(v, c.noise) {
+		case something:
+			varying++
+		case unclear:
+			out.Within = nil
+			return out, nil
+		}
+	}
+	out.Varying, out.Between = &varying, &between
+	return out, nil
 }
 
 // identified says in words which part of the variation the coefficient rests on.
@@ -224,15 +252,18 @@ func (f *Frame) identified(parts []Part) string {
 	own := parts[len(parts)-1]
 	switch {
 	case own.Remaining == nil:
-		return fmt.Sprintf("%s的%s，不能判断它是否可以识别", quoted([]string{own.Column}), own.Reason)
+		return fmt.Sprintf("%s%s，不能说明它由哪部分变化识别", quoted([]string{own.Column}), own.Reason)
 	case *own.Remaining == 0:
 		return fmt.Sprintf("扣除固定效应和其他项后，%s没有剩余变化，没有估计值", quoted([]string{own.Column}))
 	}
 	var still, moving []string
 	for _, p := range parts[:len(parts)-1] {
-		if p.Within == 0 {
+		switch {
+		case p.Within == nil:
+			return fmt.Sprintf("%s%s，不能说明%s由哪部分变化识别", quoted([]string{p.Column}), p.Reason, quoted([]string{own.Column}))
+		case *p.Within == 0:
 			still = append(still, p.Column)
-		} else {
+		default:
 			moving = append(moving, p.Column)
 		}
 	}

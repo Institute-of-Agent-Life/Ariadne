@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"math/big"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -65,17 +67,21 @@ func (v *Verification) usable() bool {
 func (v *Verification) differ(what, a, b string, x, y any) {
 	v.Diffs = append(v.Diffs, Diff{What: what, Between: [2]string{a, b}, Values: [2]string{fmt.Sprint(x), fmt.Sprint(y)}})
 }
+
+// equal compares two values item by item, and shows them so that the items stay
+// apart: a name can have a space in it.
 func (v *Verification) equal(what string, x, y any) {
-	if fmt.Sprint(x) != fmt.Sprint(y) {
-		v.differ(what, "recalculated", "fit", x, y)
+	if !reflect.DeepEqual(x, y) {
+		v.differ(what, "recalculated", "fit", shown(x), shown(y))
 	}
 }
+func shown(x any) string { b, _ := json.Marshal(x); return string(b) }
 
 // written is the format ariadne.fit/v1. K and the rank count the estimable terms
 // only, without the fixed effects or the intercept.
 type written struct {
 	Schema    string `json:"schema"`
-	Intercept *bool  `json:"intercept"`
+	Intercept bool   `json:"intercept"`
 	Terms     []struct {
 		Name     string            `json:"name"`
 		Kind     string            `json:"kind"`
@@ -86,29 +92,68 @@ type written struct {
 	VCov         [][]json.Number `json:"vcov"`
 	Order        []string        `json:"vcov_order"`
 	FixedEffects []Effect        `json:"fixed_effects"`
-	N            *int            `json:"n"`
-	K            *int            `json:"k"`
-	Rank         *int            `json:"rank"`
-	DF           *int            `json:"df"`
+	N            int             `json:"n"`
+	K            int             `json:"k"`
+	Rank         int             `json:"rank"`
+	DF           int             `json:"df"`
 	Correction   string          `json:"correction"`
 	Absorbed     []string        `json:"absorbed"`
+}
+
+// incomplete names a member that the format requires and the file does not have.
+// The decoder would take a missing one for zero, and a text for a number.
+func incomplete(tree any) string {
+	missing := ""
+	members := func(path string, x any, names ...string) map[string]any {
+		m, _ := x.(map[string]any)
+		for _, n := range names {
+			if m[n] == nil && missing == "" {
+				missing = path + n
+			}
+		}
+		return m
+	}
+	numeric := func(path string, x any) {
+		if _, ok := x.(json.Number); !ok && missing == "" {
+			missing = path
+		}
+	}
+	list := func(x any) []any { l, _ := x.([]any); return l }
+	fit := members("", tree, "schema", "intercept", "terms", "vcov", "vcov_order", "fixed_effects", "n", "k", "rank", "df", "correction", "absorbed")
+	for _, x := range list(fit["terms"]) {
+		t := members("terms.", x, "name", "kind", "factors", "estimate", "se")
+		numeric("terms.estimate", t["estimate"])
+		numeric("terms.se", t["se"])
+		for _, y := range list(t["factors"]) {
+			members("terms.factors.", y, "column", "power")
+		}
+	}
+	for _, x := range list(fit["fixed_effects"]) {
+		members("fixed_effects.", x, "name", "levels", "redundant")
+	}
+	for _, row := range list(fit["vcov"]) {
+		for _, x := range list(row) {
+			numeric("vcov", x)
+		}
+	}
+	return missing
 }
 
 func parseFit(raw []byte) (*written, error) {
 	var w written
 	bad := func(field string) error { return &Error{Code: "fit_invalid", Fields: []string{fitFile, field}} }
-	if _, err := contrast.DecodeUnique(raw, &w); err != nil {
+	tree, err := contrast.DecodeUnique(raw, &w)
+	if err != nil {
 		return nil, bad("json")
 	}
-	for _, x := range []struct {
-		field string
-		ok    bool
-	}{{"schema", w.Schema == "ariadne.fit/v1"}, {"intercept", w.Intercept != nil}, {"n", w.N != nil}, {"k", w.K != nil}, {"rank", w.Rank != nil},
-		{"df", w.DF != nil}, {"absorbed", w.Absorbed != nil}, {"fixed_effects", w.FixedEffects != nil},
-		{"vcov", len(w.VCov) == len(w.Terms) && len(w.Order) == len(w.Terms)}} {
-		if !x.ok {
-			return nil, bad(x.field)
-		}
+	if field := incomplete(tree); field != "" {
+		return nil, bad(field)
+	}
+	if w.Schema != "ariadne.fit/v1" {
+		return nil, bad("schema")
+	}
+	if len(w.VCov) != len(w.Terms) || len(w.Order) != len(w.Terms) {
+		return nil, bad("vcov")
 	}
 	for i, t := range w.Terms {
 		_, a := number(t.Estimate.String())
@@ -197,6 +242,22 @@ func (f *Frame) Verify() (*Verification, error) {
 	v := &Verification{State: NotReproduced, Tried: []string{}, Diffs: []Diff{}, WithoutEstimate: []string{}, Ambiguous: f.ambiguous(f.Term), frame: f}
 	if v.Unsupported = f.unsupported(); len(v.Unsupported) > 0 {
 		v.State, v.Alternative = Unsupported, proposal
+		// The value is still shown, so its two accounts have to agree.
+		inf := f.report.Inference
+		for i, x := range []struct{ what, report string }{{"estimate", inf.Estimate.String()}, {"se", inf.SE.String()}} {
+			a, first := number(x.report)
+			b, second := number(f.extracted[i])
+			if !first || !second {
+				return nil, &Error{Code: "invalid_number", Fields: []string{x.what}}
+			}
+			v.Diffs = append(v.Diffs, compare(x.what, []reading{{"report", a, x.report}, {"extract", b, f.extracted[i]}}, 0)...)
+		}
+		if !slices.Contains(f.settings.Terms, f.Term) {
+			v.differ("estimate", "model", "report", "not_in_model", inf.Estimate)
+		}
+		if len(v.Diffs) > 0 {
+			v.State = NotReproduced
+		}
 		return v, nil
 	}
 	var w *written
@@ -208,7 +269,7 @@ func (f *Frame) Verify() (*Verification, error) {
 	}
 	m := f.model
 	if f.design == nil && w != nil && len(m.effects) == 0 {
-		m.constant = *w.Intercept
+		m.constant = w.Intercept
 	}
 	s, err := m.solve()
 	if err != nil {
@@ -231,7 +292,7 @@ func (f *Frame) Verify() (*Verification, error) {
 	if s.noSE != "" {
 		return nil, &Error{Code: s.noSE, Fields: []string{"se"}}
 	}
-	if df, ok := number(inf.DF.String()); !ok || df != float64(s.df) {
+	if df, ok := rational(inf.DF.String()); !ok || df.Cmp(big.NewRat(int64(s.df), 1)) != 0 {
 		v.differ("df", "recalculated", "report", s.df, inf.DF)
 	}
 	if m.cluster != nil && (inf.Groups == nil || *inf.Groups != m.cluster.count) {
@@ -281,7 +342,7 @@ func (f *Frame) Verify() (*Verification, error) {
 	v.Tried = options
 	matched, nearest := []string{}, []Diff(nil)
 	for _, c := range options {
-		se := math.Sqrt(s.vcov[target][target] * factors[c])
+		se := s.deviation(s.vcov, target) * math.Sqrt(factors[c])
 		if list, err = accounts(1, se); err != nil {
 			return nil, err
 		}
@@ -314,11 +375,17 @@ func (f *Frame) Verify() (*Verification, error) {
 	if w != nil && f.design != nil {
 		v.State = Verified
 	}
-	estimate, se := s.estimate[target], math.Sqrt(v.vcov[target][target])
+	estimate, se := s.estimate[target], s.deviation(v.vcov, target)
 	v.Estimate, v.SE = &estimate, &se
 	return v, nil
 }
 
+// linear are the names under which a program reports least squares.
+var linear = []string{"normal_equations", "qr", "modified_gram_schmidt", "ols", "least_squares"}
+
+// unsupported lists what keeps this package from recalculating a model. It is the
+// only place that decides this, for a diagnosis as well as for a verification. A
+// run without a report has no algorithm to judge, only the declared settings.
 func (f *Frame) unsupported() []string {
 	out := []string{}
 	if f.settings.Weights != nil {
@@ -329,6 +396,9 @@ func (f *Frame) unsupported() []string {
 	}
 	if se := f.model.se; !slices.Contains([]string{"iid", "hc1", "cluster"}, se) || (se == "cluster") != (f.model.cluster != nil) {
 		out = append(out, "inference.se_type")
+	}
+	if a := f.report.Engine.Algorithm; a != "" && !slices.Contains(linear, a) {
+		out = append(out, "engine.algorithm")
 	}
 	return out
 }
@@ -341,11 +411,11 @@ func (v *Verification) whole(w *written, s *solution) {
 		order = append(order, s.names[i])
 	}
 	v.equal("terms", order, w.Order)
-	v.equal("n", len(s.keys), *w.N)
-	v.equal("k", s.rank, *w.K)
-	v.equal("rank", s.rank, *w.Rank)
-	v.equal("df", s.df, *w.DF)
-	v.equal("intercept", s.constant, *w.Intercept)
+	v.equal("n", len(s.keys), w.N)
+	v.equal("k", s.rank, w.K)
+	v.equal("rank", s.rank, w.Rank)
+	v.equal("df", s.df, w.DF)
+	v.equal("intercept", s.constant, w.Intercept)
 	v.equal("fixed_effects", s.levels, w.FixedEffects)
 	v.equal("absorbed", s.named(Absorbed, Collinear), w.Absorbed)
 	if !slices.Equal(order, w.Order) {
@@ -358,7 +428,7 @@ func (v *Verification) whole(w *written, s *solution) {
 			v.equal("kind."+t.Name, f.design.Terms[i].Kind(), t.Kind)
 		}
 		unit := math.Abs(s.scale[a])
-		se := math.Sqrt(v.vcov[a][a])
+		se := s.deviation(v.vcov, a)
 		estimate, _ := number(t.Estimate.String())
 		stated, _ := number(t.SE.String())
 		own, _ := number(w.VCov[a][a].String())
@@ -369,10 +439,10 @@ func (v *Verification) whole(w *written, s *solution) {
 		v.Diffs = append(v.Diffs, compare("vcov."+t.Name+".se", []reading{{"recalculated", se, ""}, {"fit", stated, ""}, {"fit.vcov", math.Sqrt(own), ""}}, unit)...)
 		for b := range s.order {
 			got, _ := number(w.VCov[a][b].String())
-			want := v.vcov[a][b]
+			want := s.shared(v.vcov, a, b)
 			// A covariance can cancel out. What is left is then only rounding of
 			// the two standard errors, which has no digits to compare.
-			both := se * math.Sqrt(v.vcov[b][b])
+			both := se * s.deviation(v.vcov, b)
 			limit := max(matrix*math.Abs(want), smallMatrix*both)
 			if math.Abs(want) < small {
 				limit = max(limit, min(smallMatrix, max(matrix*both, small*small*unit*math.Abs(s.scale[b]))))

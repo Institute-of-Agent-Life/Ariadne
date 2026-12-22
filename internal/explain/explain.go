@@ -6,6 +6,7 @@
 package explain
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"math"
 	"math/big"
@@ -59,6 +60,7 @@ type Store struct {
 // source is one admitted run while its archive is open.
 type source struct {
 	*baseline.VerifiedRun
+	store *Store
 	study refs.Study
 	run   string
 	model *estmodel.Declared
@@ -66,26 +68,60 @@ type source struct {
 	audit *audit.Result
 }
 
+// open asks the Gate about the record of a run before anything else in the archive
+// is read, and then takes everything from that one archive.
 func (s *Store) open(study refs.Study, run string) (*source, error) {
+	if s.Gate == nil {
+		return nil, &Error{Code: "no_gate", Fields: []string{"run"}}
+	}
+	sha, err := s.record(run)
+	if err != nil {
+		return nil, err
+	}
+	if err = s.Gate.Archive(study, run, sha); err != nil {
+		return nil, err
+	}
 	v, err := estmodel.Archive(s.Runs, run)
 	if err != nil {
 		return nil, err
 	}
-	x := &source{VerifiedRun: v, study: study, run: run}
-	if err = s.admit(x); err != nil {
+	x := &source{VerifiedRun: v, store: s, study: study, run: run}
+	if x.RunSHA256() != sha {
+		err = &Error{Code: "archive_changed", Fields: []string{run}}
+	} else {
+		err = x.read()
+	}
+	if err != nil {
 		v.Close()
 		return nil, err
 	}
 	return x, nil
 }
 
-func (s *Store) admit(x *source) error {
-	if s.Gate == nil {
-		return &Error{Code: "no_gate", Fields: []string{"run"}}
+// record is the digest of the record of a run, which the Gate knows it by.
+func (s *Store) record(run string) (string, error) {
+	missing := &Error{Code: "run_unusable", Fields: []string{run}}
+	if filepath.Base(run) != run || !filepath.IsLocal(run) || run == "." {
+		return "", missing
 	}
-	if err := s.Gate.Archive(x.study, x.run, x.RunSHA256()); err != nil {
-		return err
+	root, err := os.OpenRoot(s.Runs)
+	if err != nil {
+		return "", err
 	}
+	defer root.Close()
+	// Nothing but a plain file is opened: another kind could block.
+	name := filepath.Join(run, "run.json")
+	if info, err := root.Lstat(name); err != nil || !info.Mode().IsRegular() {
+		return "", missing
+	}
+	raw, err := root.ReadFile(name)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(raw)), nil
+}
+
+func (x *source) read() error {
 	if x.Record.Status != "succeeded" && x.failure() == "" {
 		return &Error{Code: "run_unusable", Fields: []string{"run.status." + x.Record.Status}}
 	}
@@ -102,7 +138,7 @@ func (s *Store) admit(x *source) error {
 	if x.model, err = estmodel.OpenDeclared(x.VerifiedRun); err != nil {
 		return err
 	}
-	if x.data, err = lineage.OpenData(filepath.Join(s.Runs, x.run)); err != nil {
+	if x.data, err = lineage.OpenData(x.VerifiedRun); err != nil {
 		return err
 	}
 	if d := x.data.Declaration(); (refs.Study{ID: d.Study.ID, Synthetic: d.Synthetic}) != x.study {
@@ -234,9 +270,34 @@ func (x *source) frame() (*Frame, error) {
 		return nil, err
 	}
 	if x.model.State != estmodel.Estimated {
+		if err := x.consistent(f); err != nil {
+			return nil, err
+		}
 		f.NoEstimate = f.explainMissing(x.model, x.failure())
 	}
 	return f, nil
+}
+
+// consistent refuses a run in which one account gives a number for the target and
+// another says that there is none. Nothing that a failed run wrote is an account.
+func (x *source) consistent(f *Frame) error {
+	if x.model.State == estmodel.Failed {
+		return nil
+	}
+	given := x.model.Reported || x.Estimate.Reason == "" || x.SE.Reason == ""
+	denied := x.model.State == estmodel.NotEstimable
+	if f.fit != nil {
+		w, err := parseFit(f.fit)
+		if err != nil {
+			return err
+		}
+		given = given || slices.Contains(w.Order, f.Term)
+		denied = denied || slices.Contains(w.Absorbed, f.Term)
+	}
+	if given && denied {
+		return &Error{Code: "model_mismatch", Fields: []string{"report", "extract", fitFile}}
+	}
+	return nil
 }
 
 func (x *source) has(output string) bool {
@@ -253,7 +314,7 @@ func (f *Frame) load(x *source) error {
 			return &Error{Code: "ambiguous_name", Fields: []string{name}}
 		}
 	}
-	design, err := x.model.Model.Declaration.ParseDesign()
+	design, err := x.model.ParseDesign()
 	if err != nil {
 		return err
 	}
@@ -281,8 +342,32 @@ func (f *Frame) load(x *source) error {
 	return f.build(design)
 }
 
-// build makes the regression from the columns.
+// build makes the regression from the columns. It loads every column that a later
+// question can need, since a Frame is not written to after that.
 func (f *Frame) build(design *estmodel.Design) (err error) {
+	columns := append([]string{f.settings.Outcome}, f.settings.Terms...)
+	if design != nil {
+		for _, t := range design.Terms {
+			for _, x := range t.Factors {
+				columns = append(columns, x.Column)
+			}
+		}
+	}
+	for _, name := range columns {
+		if f.values[name], err = f.read(name); err != nil {
+			return err
+		}
+	}
+	if design != nil {
+		for _, t := range design.Candidates {
+			for _, x := range t.Factors {
+				// A product that the frame does not give is only not a candidate.
+				if v, err := f.read(x.Column); err == nil {
+					f.values[x.Column] = v
+				}
+			}
+		}
+	}
 	m := &f.model
 	m.names = f.settings.Terms
 	if m.outcome, err = f.numbers(f.settings.Outcome); err != nil {
@@ -403,6 +488,10 @@ func (f *Frame) numbers(name string) ([]float64, error) {
 	if v := f.values[name]; v != nil {
 		return v, nil
 	}
+	return f.read(name)
+}
+
+func (f *Frame) read(name string) ([]float64, error) {
 	column := f.text[name]
 	if column == nil {
 		return nil, &Error{Code: "missing_column", Fields: []string{name}}
@@ -415,7 +504,6 @@ func (f *Frame) numbers(name string) ([]float64, error) {
 		}
 		out = append(out, v)
 	}
-	f.values[name] = out
 	return out, nil
 }
 
@@ -432,24 +520,40 @@ func (f *Frame) labels(name string) (grouping, error) {
 	return groupBy(name, column), nil
 }
 
-var decimal = regexp.MustCompile(`^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$`)
+var decimal = regexp.MustCompile(`^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE]([+-]?[0-9]+))?$`)
+
+// Longer texts and larger exponents than any float64 needs are refused, before
+// anything is calculated with them.
+const (
+	maxDigits   = 100
+	maxExponent = 400
+)
 
 // number reads a finite decimal. A number too small to store is refused, since
 // it would become zero.
 func number(s string) (float64, bool) {
-	if !decimal.MatchString(s) {
+	if len(s) > maxDigits {
 		return 0, false
 	}
+	parts := decimal.FindStringSubmatch(s)
+	if parts == nil {
+		return 0, false
+	}
+	if e := parts[4]; e != "" {
+		if n, err := strconv.Atoi(e); err != nil || max(n, -n) > maxExponent {
+			return 0, false
+		}
+	}
 	v, err := strconv.ParseFloat(s, 64)
-	mantissa, _, _ := strings.Cut(strings.ToLower(s), "e")
-	return v, err == nil && finite(v) && (v != 0 || !strings.ContainsAny(mantissa, "123456789"))
+	return v, err == nil && finite(v) && (v != 0 || !strings.ContainsAny(parts[1], "123456789"))
 }
 
-// exact is the number that a text or a float stands for in decimal. It is only
-// used on what number accepts, whose exponent is bounded.
-func exact(s string) *big.Rat {
-	r, _ := new(big.Rat).SetString(s)
-	return r
+// rational is the exact value of a text that number accepts.
+func rational(s string) (*big.Rat, bool) {
+	if _, ok := number(s); !ok {
+		return nil, false
+	}
+	return new(big.Rat).SetString(s)
 }
 func float(x *big.Rat) float64  { v, _ := x.Float64(); return v }
 func shortest(x float64) string { return strconv.FormatFloat(x, 'g', -1, 64) }
@@ -458,7 +562,7 @@ func shortest(x float64) string { return strconv.FormatFloat(x, 'g', -1, 64) }
 // the same conclusion. Everything else is a failure of the run.
 func (f *Frame) explainMissing(m *estmodel.Declared, failure string) *NoEstimate {
 	out := &NoEstimate{Cause: OutputMissing, Stated: m.Reason, Message: "没有估计值：报告或抽取缺失，不能据此判断模型"}
-	if i := slices.Index(f.settings.Terms, f.Term); i >= 0 && f.settings.Weights == nil {
+	if i := slices.Index(f.settings.Terms, f.Term); i >= 0 && len(f.unsupported()) == 0 {
 		if p, err := f.model.prepare(); err == nil {
 			out.Found = p.states[i]
 			if m.State == estmodel.NotEstimable && m.Reason == out.Found && (out.Found == Absorbed || out.Found == Collinear) {

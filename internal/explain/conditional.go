@@ -193,27 +193,29 @@ func (v *Verification) Conditional(q Question) (*Prediction, error) {
 	for _, i := range v.fit.order {
 		out.Terms = append(out.Terms, f.settings.Terms[i])
 	}
-	out.X0, _ = x0.Float64()
-	out.Window, _ = s.window.Float64()
+	out.X0, out.Window = float(x0), float(s.window)
 	out.Level, _ = f.report.Inference.Level.Float64()
-	for _, x := range s.deciles() {
+	// Whatever is compared below is a candidate too, or the two would disagree.
+	candidates := slices.Concat(s.deciles(), positions, []*big.Rat{x0})
+	slices.SortFunc(candidates, (*big.Rat).Cmp)
+	for _, x := range slices.CompactFunc(candidates, func(a, b *big.Rat) bool { return a.Cmp(b) == 0 }) {
 		if all(s.at(x)) {
-			at, _ := x.Float64()
-			out.References = append(out.References, at)
+			out.References = append(out.References, float(x))
 		}
 	}
 	out.CommonSupport = len(out.References) > 0
-	switch {
-	case !all(out.Reference):
+	if !all(out.Reference) {
 		out.State = "reference_unsupported"
 		out.Message = "所比较的组在参考点没有足够的样本，请从列出的参考点中另选"
 		if !out.CommonSupport {
 			out.Message = "所比较的组没有共同支持的位置，不能比较"
 		}
-	case !out.CommonSupport:
-		out.Message = "所比较的组在各候选位置没有共同支持，不能比较"
 	}
-	a := &answer{v, q, held, critical(v.DF, out.Level), out}
+	a := &answer{v, q, held, critical(v.DF, out.Level), out, nil, nil}
+	for i, b := range v.fit.estimate {
+		a.estimate = append(a.estimate, new(big.Rat).SetFloat64(b))
+		a.scale = append(a.scale, new(big.Rat).SetFloat64(v.fit.scale[i]))
+	}
 	for _, x := range positions {
 		out.Positions = append(out.Positions, a.position(x, x0, s.at(x)))
 	}
@@ -223,21 +225,22 @@ func (v *Verification) Conditional(q Question) (*Prediction, error) {
 func decimals(list []string, field string) ([]*big.Rat, error) {
 	out := []*big.Rat{}
 	for _, s := range list {
-		if _, ok := number(s); !ok {
+		x, ok := rational(s)
+		if !ok {
 			return nil, &Error{Code: "invalid_number", Fields: []string{field, s}}
 		}
-		out = append(out, exact(s))
+		out = append(out, x)
 	}
 	return out, nil
 }
 
 // held checks which terms the question is about, and returns the values of the
 // factors that are neither X nor By.
-func (v *Verification) held(q Question) (map[string]float64, error) {
+func (v *Verification) held(q Question) (map[string]*big.Rat, error) {
 	f := v.frame
 	fields, unestimated := []string{}, []string{}
 	moderated := false
-	values := map[string]float64{}
+	values := map[string]*big.Rat{}
 	for i, t := range f.design.Terms {
 		if !slices.ContainsFunc(t.Factors, func(x estmodel.Factor) bool { return x.Column == q.X }) {
 			continue
@@ -255,12 +258,12 @@ func (v *Verification) held(q Question) (map[string]float64, error) {
 					fields = append(fields, x.Column)
 				}
 			default:
-				value, ok := number(q.Values[x.Column])
-				column, err := f.numbers(x.Column)
+				value, ok := rational(q.Values[x.Column])
+				column, err := decimals(f.text[x.Column], x.Column)
 				if err != nil {
 					return nil, err
 				}
-				if !ok || value < slices.Min(column) || value > slices.Max(column) {
+				if !ok || value.Cmp(slices.MinFunc(column, (*big.Rat).Cmp)) < 0 || value.Cmp(slices.MaxFunc(column, (*big.Rat).Cmp)) > 0 {
 					return nil, &Error{Code: "value_unsupported", Fields: []string{x.Column}}
 				}
 				values[x.Column] = value
@@ -293,10 +296,17 @@ func (f *Frame) spread(q Question) (*spread, error) {
 		}
 		groups = append(groups, spreadGroup{label: q.Compare[i]})
 	}
-	for i, by := range f.text[q.By] {
-		value := exact(by)
+	by, err := decimals(f.text[q.By], q.By)
+	if err != nil {
+		return nil, err
+	}
+	x, err := decimals(f.text[q.X], q.X)
+	if err != nil {
+		return nil, err
+	}
+	for i, value := range by {
 		if k := slices.IndexFunc(wanted, func(w *big.Rat) bool { return w.Cmp(value) == 0 }); k >= 0 {
-			groups[k].x = append(groups[k].x, exact(f.text[q.X][i]))
+			groups[k].x = append(groups[k].x, x[i])
 		}
 	}
 	for _, g := range groups {
@@ -310,34 +320,36 @@ func (f *Frame) spread(q Question) (*spread, error) {
 type answer struct {
 	*Verification
 	q        Question
-	held     map[string]float64
+	held     map[string]*big.Rat
 	quantile float64
 	to       *Prediction
+
+	estimate, scale []*big.Rat // of the terms
 }
 
 func (a *answer) position(x, x0 *big.Rat, near []Support) Position {
-	at, _ := x.Float64()
-	from, _ := x0.Float64()
-	out := Position{X: at, Groups: []Curve{}, Gaps: []Gap{}}
-	rows := [][]float64{}
+	out := Position{X: float(x), Groups: []Curve{}, Gaps: []Gap{}}
+	rows := [][]*big.Rat{}
 	for i, s := range near {
-		by, _ := number(s.By)
+		by, _ := rational(s.By)
 		c := Curve{Support: s, Missing: []string{}}
 		if !s.OK {
 			c.Missing = append(c.Missing, place(a.q, s, x))
 		} else if s.distinct {
-			c.Effect = a.linear(a.row(at, by, true))
+			if c.Effect = a.linear(a.row(x, by, true)); c.Effect == nil {
+				c.Missing = append(c.Missing, beyondRange)
+			}
 		} else {
 			c.Missing = append(c.Missing, a.q.By+"="+s.By+"："+a.q.X+" 只有一个取值")
 		}
 		if r := a.to.Reference[i]; !r.OK {
 			c.Missing = append(c.Missing, place(a.q, r, x0))
 		}
-		row, base := a.row(at, by, false), a.row(from, by, false)
-		less(row, 1, base)
-		rows = append(rows, row)
+		rows = append(rows, differences(a.row(x, by, false), a.row(x0, by, false)))
 		if s.OK && a.to.State == "ok" {
-			c.Prediction = a.linear(row)
+			if c.Prediction = a.linear(rows[i]); c.Prediction == nil && !slices.Contains(c.Missing, beyondRange) {
+				c.Missing = append(c.Missing, beyondRange)
+			}
 		}
 		out.Groups = append(out.Groups, c)
 	}
@@ -355,9 +367,9 @@ func (a *answer) position(x, x0 *big.Rat, near []Support) Position {
 				}
 			}
 			if len(g.Missing) == 0 && a.to.State == "ok" {
-				d := slices.Clone(rows[i])
-				less(d, 1, rows[j])
-				g.Linear = a.linear(d)
+				if g.Linear = a.linear(differences(rows[i], rows[j])); g.Linear == nil {
+					g.Missing = append(g.Missing, beyondRange)
+				}
 			}
 			out.Gaps = append(out.Gaps, g)
 		}
@@ -366,20 +378,26 @@ func (a *answer) position(x, x0 *big.Rat, near []Support) Position {
 }
 
 func place(q Question, s Support, x *big.Rat) string {
-	at, _ := x.Float64()
+	at := shortest(float(x))
+	if digits, whole := x.FloatPrec(); whole && digits < maxDigits {
+		at = x.FloatString(digits)
+	}
 	why := "附近的样本不足"
 	if s.Extrapolated {
 		why = "在该组范围之外"
 	}
-	return strings.Join([]string{q.By + "=" + s.By, q.X + "=" + shortest(at), why}, "，")
+	return strings.Join([]string{q.By + "=" + s.By, q.X + "=" + at, why}, "，")
 }
 
+const beyondRange = "数值超出可表示的范围"
+
 // row is the design row of the terms with X, or its derivative by X. Terms
-// without X, and the fixed effects, cancel out of all that is asked.
-func (a *answer) row(x, by float64, slope bool) []float64 {
-	out := []float64{}
+// without X, and the fixed effects, cancel out of all that is asked. It is exact,
+// since what counts is the difference of two rows that may be close.
+func (a *answer) row(x, by *big.Rat, slope bool) []*big.Rat {
+	out := []*big.Rat{}
 	for _, i := range a.fit.order {
-		value, power := 1., 0
+		value, power := big.NewRat(1, 1), 0
 		for _, t := range a.frame.design.Terms[i].Factors {
 			at := by
 			switch t.Column {
@@ -390,25 +408,75 @@ func (a *answer) row(x, by float64, slope bool) []float64 {
 			default:
 				at = a.held[t.Column]
 			}
-			value *= math.Pow(at, float64(t.Power))
+			for range t.Power {
+				value.Mul(value, at)
+			}
 		}
 		switch {
 		case power == 0:
-			value = 0
+			value.SetInt64(0)
 		case slope && power == 2:
-			value *= 2 * x
+			value.Mul(value, big.NewRat(2, 1)).Mul(value, x)
 		case !slope:
-			value *= math.Pow(x, float64(power))
+			for range power {
+				value.Mul(value, x)
+			}
 		}
 		out = append(out, value)
 	}
 	return out
 }
 
-func (a *answer) linear(c []float64) *Linear {
-	out := &Linear{C: c, Estimate: dot(c, a.fit.estimate)}
-	spread := []float64{}
-	size := 0.
+func differences(a, b []*big.Rat) []*big.Rat {
+	out := []*big.Rat{}
+	for i, x := range a {
+		out = append(out, new(big.Rat).Sub(x, b[i]))
+	}
+	return out
+}
+
+// stored is a number as a float64, unless its digits do not fit there.
+func stored(x *big.Rat) (float64, bool) {
+	v := float(x)
+	return v, x.Sign() == 0 || normal(v)
+}
+
+// linear gives the combination with these weights, or nil when a number of it
+// leaves the range of float64.
+func (a *answer) linear(row []*big.Rat) *Linear {
+	out := &Linear{C: []float64{}}
+	total, scaled := new(big.Rat), []*big.Rat{}
+	largest := new(big.Rat)
+	for i, x := range row {
+		c, ok := stored(x)
+		if !ok {
+			return nil
+		}
+		out.C = append(out.C, c)
+		total.Add(total, new(big.Rat).Mul(x, a.estimate[i]))
+		y := new(big.Rat).Mul(x, a.scale[i])
+		scaled = append(scaled, y)
+		if y := new(big.Rat).Abs(y); y.Cmp(largest) > 0 {
+			largest = y
+		}
+	}
+	var ok bool
+	if out.Estimate, ok = stored(total); !ok {
+		return nil
+	}
+	// The variance is taken relative to the largest weight, like the covariances.
+	unit, c := 0., []float64{}
+	if largest.Sign() == 0 {
+		out.SE, out.CI = new(float64), &[2]float64{out.Estimate, out.Estimate}
+		return out
+	}
+	if unit, ok = stored(largest); !ok {
+		return nil
+	}
+	for _, y := range scaled {
+		c = append(c, float(new(big.Rat).Quo(y, largest)))
+	}
+	spread, size := []float64{}, 0.
 	for i, row := range a.vcov {
 		spread = append(spread, dot(c, row))
 		for j, v := range row {
@@ -416,14 +484,14 @@ func (a *answer) linear(c []float64) *Linear {
 		}
 	}
 	variance := dot(c, spread)
-	if !finite(out.Estimate) {
-		return nil
-	}
 	// When everything cancels, only rounding is left of the variance.
-	if !finite(variance) || variance < 0 || variance <= 1e-12*size && size > 0 {
+	if !(variance > 1e-12*size) {
 		return out
 	}
-	se := math.Sqrt(variance)
+	se := math.Sqrt(variance) * unit
+	if !normal(se) {
+		return nil
+	}
 	out.SE = &se
 	if reach := a.quantile * se; finite(reach) {
 		out.CI = &[2]float64{out.Estimate - reach, out.Estimate + reach}

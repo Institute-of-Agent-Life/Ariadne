@@ -105,6 +105,19 @@ type edit struct {
 	m     func(*baseline.Manifest)
 }
 
+// script changes the first occurrence of each text in the script of an example.
+func script(name string, pairs ...string) edit {
+	return edit{name: name, files: map[string]func(string) string{"estimate.py": func(s string) string {
+		for i := 0; i < len(pairs); i += 2 {
+			if !strings.Contains(s, pairs[i]) {
+				panic("not in the script: " + pairs[i])
+			}
+			s = strings.Replace(s, pairs[i], pairs[i+1], 1)
+		}
+		return s
+	}}}
+}
+
 var archives = struct {
 	sync.Mutex
 	dir   string

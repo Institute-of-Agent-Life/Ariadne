@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 )
 
 // The sample of a run can be explained without its coefficient, as long as the
@@ -19,7 +21,10 @@ func TestOpenData(t *testing.T) {
 			if got := Open(dir).Eligibility.OK(); got != want.open {
 				t.Fatal("Open", got)
 			}
-			d, err := OpenData(dir)
+			v, err := baseline.OpenVerified(dir)
+			check(t, err)
+			defer v.Close()
+			d, err := OpenData(v)
 			if (err == nil) != want.data {
 				t.Fatal("OpenData", err)
 			}
@@ -47,9 +52,6 @@ func TestOpenData(t *testing.T) {
 			}
 		})
 	}
-	if _, err := OpenData(t.TempDir()); err == nil {
-		t.Fatal("an empty directory was opened")
-	}
 }
 
 // A list that is not complete is an error, not a shorter list.
@@ -61,7 +63,10 @@ func TestEntriesAreComplete(t *testing.T) {
 	} {
 		e := standard()
 		change(&e)
-		d, err := OpenData(e.run(t))
+		v, err := baseline.OpenVerified(e.run(t))
+		check(t, err)
+		defer v.Close()
+		d, err := OpenData(v)
 		check(t, err)
 		if list, err := d.Entries(); err == nil {
 			t.Fatal(name, list)

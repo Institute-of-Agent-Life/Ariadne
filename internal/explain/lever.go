@@ -41,6 +41,7 @@ type Lever struct {
 }
 
 // commands reads the levers that branches of this run use. A run may have none.
+// Every place that they name has to be in the command.
 func (x *source) commands() (*branch.Levers, error) {
 	out := &branch.Levers{}
 	raw, err := estmodel.File(x.VerifiedRun, "support", "levers.json")
@@ -50,7 +51,26 @@ func (x *source) commands() (*branch.Levers, error) {
 	if _, err = contrast.DecodeUnique(raw, out); err != nil || out.Schema != "ariadne.levers/v1" {
 		return nil, &Error{Code: "invalid_lever", Fields: []string{"levers.json"}}
 	}
+	argv := x.command(out)
+	if argv == nil {
+		return nil, &Error{Code: "invalid_lever", Fields: []string{"levers.json", "stage"}}
+	}
+	for _, l := range out.Levers {
+		at := l.Kind == "enum" && l.Position > 0 && l.Position < len(argv)
+		if !at && (l.Kind != "option" && l.Kind != "set" || l.Flag == "") {
+			return nil, &Error{Code: "invalid_lever", Fields: []string{"levers.json", l.ID}}
+		}
+	}
 	return out, nil
+}
+
+// command is the one that the levers of branches change, or nil.
+func (x *source) command(l *branch.Levers) []string {
+	i := slices.IndexFunc(x.Manifest.Steps, func(s baseline.Step) bool { return s.Name == l.Step })
+	if i < 0 || l.Stage < 0 || l.Stage >= len(x.Manifest.Steps[i].Pipeline) {
+		return nil
+	}
+	return x.Manifest.Steps[i].Pipeline[l.Stage]
 }
 
 // resolve finds each lever in the model declaration or among those of branches.
@@ -134,15 +154,16 @@ func (x *source) observe(levers []Lever) observation {
 	}
 	m := x.model.Model
 	for _, f := range x.Manifest.Files {
-		// The lineage names the branch, so it is compared by its parts below.
-		if !strings.HasSuffix(f.Path, ".lineage.json") {
+		// The lineage names the branch, so it is compared by its parts below. There
+		// is one, among the support files.
+		if f.Role != "support" || !strings.HasSuffix(f.Path, ".lineage.json") {
 			o.profile["files."+f.Role+"."+f.Path] = f.SHA256
 		}
 	}
 	var settings map[string]any
 	_ = json.Unmarshal([]byte(text(m.Expected)), &settings)
 	sample := x.sampleRule()
-	argv := map[[2]int][]string{}
+	argv, flags := map[[2]int][]string{}, map[[2]int][]string{}
 	for i, s := range x.Manifest.Steps {
 		for j, a := range s.Pipeline {
 			argv[[2]int{i, j}] = slices.Clone(a)
@@ -156,7 +177,7 @@ func (x *source) observe(levers []Lever) observation {
 		if l.Rule == "" {
 			at := [2]int{m.Declaration.Stage.Step, m.Declaration.Stage.Stage}
 			o.at = append(o.at, m.Flags[l.Flag])
-			argv[at] = withoutFlag(argv[at], l.Flag)
+			flags[at] = append(flags[at], l.Flag)
 			continue
 		}
 		i := slices.IndexFunc(commands.Levers, func(c branch.Lever) bool { return c.ID == l.Rule })
@@ -167,13 +188,19 @@ func (x *source) observe(levers []Lever) observation {
 			continue
 		}
 		at := [2]int{step, commands.Stage}
-		value := sample.take(commands.Levers[i], argv[at])
+		value := sample.take(commands.Levers[i], x.command(commands))
 		values[l.Rule] = value
 		o.at = append(o.at, value)
 		if l.Flag != "" {
-			argv[at] = withoutFlag(argv[at], l.Flag)
-		} else if l.Position < len(argv[at]) {
-			argv[at][l.Position] = "<" + l.Rule + ">"
+			flags[at] = append(flags[at], l.Flag)
+		} else {
+			argv[at][commands.Levers[i].Position] = "<" + l.Rule + ">"
+		}
+	}
+	// The flags go last, since the positions count them.
+	for at, list := range flags {
+		for _, f := range list {
+			argv[at] = withoutFlag(argv[at], f)
 		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(settings)) {
@@ -189,17 +216,25 @@ func (x *source) observe(levers []Lever) observation {
 		o.profile["sample."+k] = v
 	}
 	o.off = append(o.off, sample.off...)
-	o.profile["engine"] = x.engine()
+	used := []string{m.Expected.Engine}
+	if slices.ContainsFunc(levers, func(l Lever) bool { return slices.Contains(l.Settings, "engine") }) {
+		used = slices.Sorted(maps.Keys(m.Declaration.Engines))
+	}
+	for _, name := range used {
+		if o.profile["engine."+name] = x.engine(name); o.profile["engine."+name] == "" {
+			o.off = append(o.off, "engine."+name)
+		}
+	}
 	o.profile["period"] = text(x.audit.Period)
 	o.profile["term"] = x.Manifest.Target.Term
-	o.off = append(o.off, x.changes(values)...)
+	o.off = append(o.off, x.changes(commands, values)...)
 	x.estimate(&o)
 	return o
 }
 
-// engine is what the probe of the engine printed, with its version.
-func (x *source) engine() string {
-	name := x.model.Model.Declaration.Engines[x.model.Model.Expected.Engine].Probe
+// engine is what the probe of an engine printed, with its version.
+func (x *source) engine(name string) string {
+	name = x.model.Model.Declaration.Engines[name].Probe
 	for _, p := range x.Record.EnvProbes {
 		if b, err := x.Evidence(p.Stdout); p.Name == name && err == nil {
 			return strings.TrimSpace(string(b))
@@ -245,16 +280,41 @@ func (x *source) sampleRule() *sampleRule {
 	return r
 }
 
+// chosen is the value that a command gives a lever. A set has all of its entries.
+func chosen(c branch.Lever, argv []string) string {
+	given := []string{}
+	for i, a := range argv {
+		if c.Kind == "enum" {
+			break
+		}
+		if a == c.Flag && i+1 < len(argv) {
+			given = append(given, argv[i+1])
+		} else if v, ok := strings.CutPrefix(a, c.Flag+"="); ok {
+			given = append(given, v)
+		}
+	}
+	switch {
+	case c.Kind == "set":
+		slices.Sort(given)
+		return text(given)
+	case c.Kind == "option" && len(given) > 0:
+		return given[len(given)-1]
+	case c.Kind == "option":
+		return c.Default
+	}
+	for _, id := range slices.Sorted(maps.Keys(c.Values)) {
+		if c.Position < len(argv) && c.Values[id].Argv == argv[c.Position] {
+			return id
+		}
+	}
+	return ""
+}
+
 // take reads the value of a lever from the command and removes it from the rule.
 // What the lineage shows for another value than the command is recorded.
 func (r *sampleRule) take(c branch.Lever, argv []string) string {
-	value := ""
+	value := chosen(c, argv)
 	if c.Kind == "enum" {
-		for _, id := range slices.Sorted(maps.Keys(c.Values)) {
-			if c.Position < len(argv) && c.Values[id].Argv == argv[c.Position] {
-				value = id
-			}
-		}
 		v := c.Values[value]
 		if value == "" || v.Rule == nil || !r.used[v.Argv] || r.declaration.Rules[v.Argv] != *v.Rule {
 			r.off = append(r.off, "sample.rules")
@@ -262,14 +322,6 @@ func (r *sampleRule) take(c branch.Lever, argv []string) string {
 		}
 		r.replaced = v.Argv
 		return value
-	}
-	value = c.Default
-	for i, a := range argv {
-		if a == c.Flag && i+1 < len(argv) {
-			value = argv[i+1]
-		} else if v, ok := strings.CutPrefix(a, c.Flag+"="); ok {
-			value = v
-		}
 	}
 	columns := r.levels["membership"].Columns
 	shown := map[string]string{}
@@ -308,20 +360,47 @@ func (r *sampleRule) fields() map[string]string {
 	return map[string]string{"rules": text(rules), "levels": text(r.levels), "exceptions": text(exceptions)}
 }
 
-// changes compares the record of a derived run with its command.
-func (x *source) changes(values map[string]string) []string {
-	out := []string{}
+// changes compares the record of a derived run with its command and that of the
+// run that it was derived from.
+func (x *source) changes(commands *branch.Levers, values map[string]string) []string {
 	d := x.Manifest.Derivation
 	if d == nil {
-		return out
+		return nil
 	}
+	base, err := x.store.open(x.study, d.BaseRun)
+	if err != nil {
+		return []string{"derivation.base_run"}
+	}
+	defer base.Close()
+	before, after := base.command(commands), x.command(commands)
+	if base.RunSHA256() != d.BaseRunSHA256 || before == nil || after == nil {
+		return []string{"derivation.base_run"}
+	}
+	return unrecorded(d, commands.Levers, before, after, values)
+}
+
+// unrecorded lists where a record does not say exactly what differs between two
+// commands, and what differs but is not among the declared levers.
+func unrecorded(d *baseline.Derivation, levers []branch.Lever, before, after []string, declared map[string]string) []string {
+	out := []string{}
 	if d.CodeChange != nil {
 		out = append(out, "derivation.code_change")
 	}
+	actual := map[string][2]string{}
+	for _, l := range levers {
+		if a, b := chosen(l, before), chosen(l, after); a != b {
+			actual[l.ID] = [2]string{a, b}
+		}
+	}
 	for _, c := range d.Changes {
-		if value, ok := values[c.Lever]; !ok || c.New != value || len(c.Add)+len(c.Remove) > 0 {
+		want, ok := actual[c.Lever]
+		if _, known := declared[c.Lever]; !ok || !known || want != [2]string{c.Old, c.New} || len(c.Add)+len(c.Remove) > 0 {
 			out = append(out, "derivation.changes."+c.Lever)
 		}
+		delete(actual, c.Lever)
+	}
+	for _, id := range slices.Sorted(maps.Keys(actual)) {
+		out = append(out, "derivation.changes."+id)
 	}
 	return out
 }
@@ -349,7 +428,12 @@ func (x *source) estimate(o *observation) {
 		return
 	}
 	inf := f.report.Inference
-	o.estimate, o.se = exact(inf.Estimate.String()), exact(inf.SE.String())
+	var a, b bool
+	o.estimate, a = rational(inf.Estimate.String())
+	if o.se, b = rational(inf.SE.String()); !a || !b {
+		o.reason = "invalid_number"
+		return
+	}
 	// The sign of a number that is only rounding says nothing.
 	if v.usable() && o.estimate.Sign() != 0 && v.negligible() {
 		o.reason = "sign_undetermined"

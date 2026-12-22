@@ -13,6 +13,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
@@ -154,9 +155,9 @@ func TestCoverageSizes(t *testing.T) {
 	for range 40 {
 		big = append(big, 64)
 	}
-	_, err := many(big...).combinations()
+	_, err := many(big...).count()
 	refused(t, err, "too_many_combinations")
-	_, err = many(1024, 1025).combinations()
+	_, err = many(1024, 1025).count()
 	refused(t, err, "too_many_combinations")
 
 	x := get[*Covered](t)(many(64, 64).tally(nil))
@@ -173,8 +174,36 @@ func TestCoverageSizes(t *testing.T) {
 	for _, v := range c.Levers[0].Values {
 		all = append(all, seenAt(v, "2", "1", v))
 	}
-	if x = get[*Covered](t)(c.tally(all)); x.WorstOverall != nil || strings.Contains(x.Sentence, "全部") {
-		t.Fatalf("%+v", x)
+	against := slices.Clone(all)
+	for _, v := range c.Levers[0].Values {
+		against = append(against, seenAt("again "+v, "3", "1", v))
+	}
+	for name, w := range map[string]struct {
+		seen                        []observation
+		checked, conflict, noResult int
+	}{"all": {all, 4097, 0, 0}, "conflicts": {against, 0, 4097, 0}, "some": {against[:5000], 4097 - 903, 903, 0}, "few": {all[:7], 7, 0, 4090}} {
+		x = get[*Covered](t)(c.tally(w.seen))
+		if x.Enumerated || len(x.Combinations)+len(x.Uncovered) > 0 || x.WorstOverall != nil || strings.Contains(x.Sentence, "全部") {
+			t.Fatal(name, x.Sentence, len(x.Combinations), len(x.Uncovered))
+		}
+		if x.Checked != w.checked || x.Conflict != w.conflict || x.NoResult != w.noResult || x.Counts[NoResult] != w.noResult || (x.WorstChecked != nil) != (w.checked > 0) {
+			t.Fatal(name, x.Counts, x.Checked)
+		}
+	}
+	// What counts is what the constraints leave.
+	c = many(16, 512)
+	c.Constraints = []Constraint{{When: map[string]string{"l0": "0"}, Allow: map[string][]string{"l1": {"0"}}}}
+	for i := 9; i < 16; i++ {
+		c.Constraints = append(c.Constraints, Constraint{When: map[string]string{"l0": fmt.Sprint(i)}, Allow: map[string][]string{"l1": {"0"}}})
+	}
+	c.Constraints[0].Allow["l1"] = c.Levers[1].Values[:504]
+	for i := 1; i < 8; i++ {
+		c.Constraints[i].Allow["l1"] = c.Levers[1].Values[:1]
+	}
+	c.Constraints = append(c.Constraints, Constraint{When: map[string]string{"l0": "8"}, Allow: map[string][]string{"l1": c.Levers[1].Values[:1]}})
+	x = get[*Covered](t)(c.tally(nil))
+	if x.Legal != 504+7*512+8 || !x.Enumerated || len(x.Uncovered) != x.Legal {
+		t.Fatal(x.Legal, x.Enumerated)
 	}
 }
 
@@ -251,12 +280,12 @@ func TestCoverageConstraints(t *testing.T) {
 		{When: map[string]string{"l0": "1"}, Allow: map[string][]string{"l1": {"7"}}},
 	} {
 		c.Constraints = []Constraint{bad}
-		_, err := c.combinations()
+		_, err := c.count()
 		refused(t, err, "invalid_constraint")
 	}
 	c = many(1)
 	c.Constraints = []Constraint{{When: map[string]string{"l0": "0"}, Allow: map[string][]string{"l0": {"0"}}}}
-	get[[]Combination](t)(c.combinations())
+	get[int](t)(c.count())
 }
 
 // study holds runs of one study that differ in what is changed.
@@ -276,34 +305,41 @@ var onX = edit{name: "x", files: map[string]func(string) string{
 	},
 }, m: func(m *baseline.Manifest) { m.Target.Term = "x" }}
 
-// level makes y change only between two rows of a product with the same x, so
-// that no term with x has any effect.
+// level makes y follow x in one product and go against it in another that has the
+// same x and w. Together they give no term with x any effect, not even rounding,
+// but each of them moves, so that there is a standard error.
 var level = edit{name: "level", files: map[string]func(string) string{"panel.csv": func(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	header := strings.Split(strings.TrimSpace(lines[0]), ",")
-	x, y, app := slices.Index(header, "x"), slices.Index(header, "y"), slices.Index(header, "app")
-	first := map[string]int{}
-	paired := map[string]bool{}
-	rows := [][]string{}
+	x, y, app, month := slices.Index(header, "x"), slices.Index(header, "y"), slices.Index(header, "app"), slices.Index(header, "month")
+	x2, w, xw, z, xz := slices.Index(header, "x2"), slices.Index(header, "w"), slices.Index(header, "xw"), slices.Index(header, "z"), slices.Index(header, "xz")
 	for i, l := range lines[1:] {
 		row := strings.Split(strings.TrimSpace(l), ",")
-		rows = append(rows, row)
-		if row[y] == "" {
-			continue
+		if row[y] != "" {
+			row[y] = "5"
 		}
-		row[y] = "5"
-		key := row[app] + " " + row[x]
-		if j, ok := first[key]; ok && !paired[row[app]] {
-			paired[row[app]], row[y], rows[j][y] = true, "6", "4"
+		if a := row[app]; a == "a0" || a == "a1" {
+			// Eight months, so that every mean is exact.
+			var m int
+			fmt.Sscanf(row[month], "2025-%d", &m)
+			row[x], row[x2], row[y] = fmt.Sprint(m), fmt.Sprint(m*m), "5"
+			row[xw], row[xz] = product(row[x], row[w]), product(row[x], row[z])
+			if a == "a0" && m == 1 || a == "a1" && m == 8 {
+				row[y] = "4"
+			} else if a == "a0" && m == 8 || a == "a1" && m == 1 {
+				row[y] = "6"
+			}
 		}
-		first[key] = i
+		lines[i+1] = strings.Join(row, ",")
 	}
-	out := []string{strings.Join(header, ",")}
-	for _, row := range rows {
-		out = append(out, strings.Join(row, ","))
-	}
-	return strings.Join(out, "\n") + "\n"
+	return strings.Join(lines, "\n") + "\n"
 }}}
+
+func product(a, b string) string {
+	x, _ := number(a)
+	y, _ := number(b)
+	return shortest(x * y)
+}
 
 // derive runs a proposal as a branch does, from proposal to receipt.
 func (s *study) derive(t *testing.T, work, name, scope string, c branch.Change) {
@@ -368,10 +404,19 @@ func TestCoverageOfRuns(t *testing.T) {
 			t.Fatalf("%+v", n)
 		}
 	}
-	// The same request again changes nothing.
+	// The same request again changes nothing, and passes the gate again.
 	if again := get[refs.Object](t)(s.Declare(synthetic, refs.Researcher(), ask)); again.Ref != o.Ref {
 		t.Fatal(again.Ref)
 	}
+	admits := s.Gate
+	s.Gate = closed{errWithdrawn}
+	if again, err := s.Declare(synthetic, refs.Researcher(), ask); err != errWithdrawn || again.Content != nil {
+		t.Fatal(again, err)
+	}
+	s.Gate = nil
+	_, err := s.Declare(synthetic, refs.Researcher(), ask)
+	refused(t, err, "no_gate")
+	s.Gate = admits
 
 	// Named by the setting it changes, the lever is the same one.
 	field := ask
@@ -468,29 +513,126 @@ func TestDeclarationsThatAreRefused(t *testing.T) {
 	}
 }
 
-// The record of a derived run has to tell the same as its command.
+// The record of a derived run has to list what differs between the two commands,
+// all of it and with the values that they have.
 func TestDerivedChangesFollowTheCommand(t *testing.T) {
-	x := &source{VerifiedRun: &baseline.VerifiedRun{}}
-	at := map[string]string{"dedupe": "text"}
-	if got := x.changes(at); len(got) != 0 {
-		t.Fatal(got)
+	levers := []branch.Lever{
+		{ID: "dedupe", Kind: "enum", Position: 1, Values: map[string]branch.Value{"exclude": {Argv: "ex"}, "text": {Argv: "tx"}}},
+		{ID: "definition", Kind: "option", Flag: "--definition", Default: "standard"},
+		{ID: "restore", Kind: "set", Flag: "--restore"},
 	}
-	for _, c := range []struct {
-		change baseline.LeverChange
-		want   int
+	before, declared := []string{"run", "ex"}, map[string]string{"dedupe": "", "definition": ""}
+	dedupe := baseline.LeverChange{Lever: "dedupe", Old: "exclude", New: "text"}
+	review := baseline.LeverChange{Lever: "definition", Old: "standard", New: "review"}
+	for name, c := range map[string]struct {
+		after   string
+		changes []baseline.LeverChange
+		want    []string
 	}{
-		{baseline.LeverChange{Lever: "dedupe", Old: "exclude", New: "text"}, 0},
-		{baseline.LeverChange{Lever: "dedupe", Old: "text", New: "exclude"}, 1},
-		{baseline.LeverChange{Lever: "definition", New: "review"}, 1},
-		{baseline.LeverChange{Lever: "restore", Add: []string{"u"}}, 1},
+		"right":       {"run tx", []baseline.LeverChange{dedupe}, nil},
+		"both":        {"run tx --definition review", []baseline.LeverChange{review, dedupe}, nil},
+		"nothing":     {"run ex", nil, nil},
+		"missing":     {"run tx --definition=review", []baseline.LeverChange{dedupe}, []string{"definition"}},
+		"no record":   {"run tx", nil, []string{"dedupe"}},
+		"not done":    {"run tx", []baseline.LeverChange{dedupe, review}, []string{"definition"}},
+		"twice":       {"run tx", []baseline.LeverChange{dedupe, dedupe}, []string{"dedupe"}},
+		"wrong old":   {"run tx", []baseline.LeverChange{{Lever: "dedupe", Old: "nonsense", New: "text"}}, []string{"dedupe"}},
+		"wrong new":   {"run tx", []baseline.LeverChange{{Lever: "dedupe", Old: "exclude", New: "exclude"}}, []string{"dedupe"}},
+		"with a set":  {"run ex --restore u", []baseline.LeverChange{{Lever: "restore", Add: []string{"u"}}}, []string{"restore"}},
+		"quiet set":   {"run ex --restore u", nil, []string{"restore"}},
+		"entries too": {"run tx", []baseline.LeverChange{{Lever: "dedupe", Old: "exclude", New: "text", Add: []string{"u"}}}, []string{"dedupe"}},
 	} {
-		x.Manifest.Derivation = &baseline.Derivation{Changes: []baseline.LeverChange{c.change}}
-		if got := x.changes(at); len(got) != c.want {
-			t.Fatal(c.change, got)
+		got := unrecorded(&baseline.Derivation{Changes: c.changes}, levers, before, strings.Fields(c.after), declared)
+		if len(got) != len(c.want) || len(got) > 0 && got[0] != "derivation.changes."+c.want[0] {
+			t.Fatal(name, got)
 		}
 	}
-	x.Manifest.Derivation = &baseline.Derivation{CodeChange: &baseline.CodeChange{}}
-	if got := x.changes(at); len(got) != 1 {
+	d := &baseline.Derivation{Changes: []baseline.LeverChange{review}}
+	if got := unrecorded(d, levers, before, []string{"run", "ex", "--definition", "review"}, map[string]string{"dedupe": ""}); len(got) != 1 {
+		t.Fatal("a lever that is not declared", got)
+	}
+	if got := unrecorded(&baseline.Derivation{CodeChange: &baseline.CodeChange{}}, levers, before, before, declared); len(got) != 1 {
 		t.Fatal(got)
+	}
+}
+
+// Only the lineage declaration is compared by its parts. An input is compared
+// whole, whatever its name.
+func TestInputsAreComparedWhole(t *testing.T) {
+	seen := map[string]observation{}
+	for _, text := range []string{"{}", "[]"} {
+		runs, id := archive(t, "base", edit{name: "extra " + text, add: map[string]string{"extra.lineage.json": text}})
+		x := get[*source](t)((&Store{Runs: runs, Gate: &open{}}).open(synthetic, id))
+		defer x.Close()
+		seen[text] = x.observe(get[[]Lever](t)(x.resolve([]LeverSpec{{ID: "spec", Target: CommandFlag, Name: "--spec", Values: []string{"main"}}})))
+	}
+	if d := seen["{}"].profile.differences(seen["[]"].profile); !slices.Equal(d, []string{"files.input.extra.lineage.json"}) {
+		t.Fatal(d)
+	}
+}
+
+// A lever for the engine lets the engine change, but neither of its versions.
+func TestEngineAsALever(t *testing.T) {
+	a := t04.New(t)
+	a.Load(t, "A", "python-A")
+	id := refs.Study{ID: "t04", Synthetic: true}
+	root := get[*os.Root](t)(os.OpenRoot(t.TempDir()))
+	defer root.Close()
+	s := &Store{Runs: a.Runs, Gate: &open{}, Journal: &refs.Journal{Root: root}}
+	v := get[*baseline.VerifiedRun](t)(baseline.OpenVerified(filepath.Join(a.Runs, a.IDs["A"])))
+	base := refs.Ref{Study: id, Kind: "run", ID: a.IDs["A"], SHA256: v.RunSHA256()}
+	v.Close()
+	ask := CoverageRequest{RequestID: "r1", ID: "c1", Base: base, Term: "x", Levers: []LeverSpec{{ID: "engine", Target: CommandFlag, Name: "--engine", Values: []string{"r", "python"}}}}
+	o := get[refs.Object](t)(s.Declare(id, refs.Researcher(), ask))
+	if x := get[*Covered](t)(s.Coverage(o.Ref)); len(x.NotComparable) != 0 || x.Checked != 2 {
+		t.Fatal(text(x))
+	}
+	c := get[Coverage](t)(refs.Read[Coverage](o))
+	if c.Fixed["engine.r"] == "" || c.Fixed["engine.python"] == "" || c.Fixed["engine.r"] == c.Fixed["engine.python"] {
+		t.Fatal(text(c.Fixed))
+	}
+	ask.RequestID, ask.ID, ask.Levers = "r2", "c2", []LeverSpec{{ID: "sample", Target: CommandFlag, Name: "--sample", Values: []string{"original", "common_lag"}}}
+	x := get[*Covered](t)(s.Coverage(get[refs.Object](t)(s.Declare(id, refs.Researcher(), ask)).Ref))
+	if len(x.NotComparable) != 1 || !slices.Contains(x.NotComparable[0].Fields, "engine.python") {
+		t.Fatal(text(x))
+	}
+}
+
+// A model that cannot be recalculated keeps its number only for a term it has.
+func TestWeightedModelWithoutTheTarget(t *testing.T) {
+	v := verified(t, "weighted", edit{name: "simple", m: func(m *baseline.Manifest) { m.Steps[0].Pipeline[0][5] = "simple" }},
+		script("claims", `    if target not in selected:`, `    if False:`, `    result = fit(frame,design,config["weights"])`,
+			`    result = fit(frame,dict(design,terms=[terms[n] for n in ("x","w","xw")]),config["weights"])`,
+			`    units, frame, exclusions = [], [], []`, `    units, frame, exclusions = [], [], []
+    design = dict(design,terms=[terms[n] for n in ("x","w","xw")])`))
+	if v.State != NotReproduced || v.Diffs[0].Values[0] != "not_in_model" {
+		t.Fatal(text(v))
+	}
+}
+
+// Places in the command that a lever names are checked before they are used.
+func TestLeversOutsideTheCommand(t *testing.T) {
+	for name, c := range map[string][2]string{
+		"position": {`"position": 2`, `"position": -1`},
+		"program":  {`"position": 2`, `"position": 0`},
+		"beyond":   {`"position": 2`, `"position": 99`},
+		"stage":    {`"stage": 0`, `"stage": 7`},
+		"before":   {`"stage": 0`, `"stage": -1`},
+		"step":     {`"step": "estimate"`, `"step": "other"`},
+		"kind":     {`"kind": "enum"`, `"kind": "list"`},
+	} {
+		runs, id := archive(t, "base", edit{name: name, files: map[string]func(string) string{"levers.json": func(s string) string { return strings.Replace(s, c[0], c[1], 1) }}})
+		x, err := (&Store{Runs: runs, Gate: &open{}}).open(synthetic, id)
+		if err != nil {
+			// The model declaration names the stage as well, and is checked first.
+			refused(t, err, "model_mismatch", "levers.")
+			continue
+		}
+		defer x.Close()
+		_, err = x.resolve([]LeverSpec{{ID: "rule", Target: SampleRule, Name: "dedupe", Values: []string{"exclude", "text"}}})
+		refused(t, err, "invalid_lever", "levers.json")
+		if o := x.observe([]Lever{{LeverSpec: LeverSpec{ID: "rule"}, Rule: "dedupe"}}); !slices.Contains(o.off, "levers.json") {
+			t.Fatal(name, o.off)
+		}
 	}
 }

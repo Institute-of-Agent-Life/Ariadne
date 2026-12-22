@@ -16,6 +16,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 )
 
 var identifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}$`)
@@ -137,10 +138,13 @@ func check(v *baseline.VerifiedRun, diagnosis bool) (*Declared, error) {
 		return found, mismatch("sample.duplicates")
 	}
 	n, err := strconv.Atoi(v.N.Raw)
-	if diagnosis && v.N.Reason != "" {
+	// Where the estimate is missing its count may be too. A run with an estimate
+	// has to give both.
+	lenient := diagnosis && lineage.NoEstimate(v)
+	if lenient && v.N.Reason != "" {
 		n, err = v.Sample.Rows, nil
 	}
-	if err != nil || v.N.Reason != "" && !diagnosis || n != v.Sample.Rows {
+	if err != nil || v.N.Reason != "" && !lenient || n != v.Sample.Rows {
 		return found, mismatch("sample.n")
 	}
 	csv, err := v.CSV("outputs/" + m.Extract.Sample.File)
@@ -239,9 +243,9 @@ func check(v *baseline.VerifiedRun, diagnosis bool) (*Declared, error) {
 		if m.Tolerance == nil {
 			return found, mismatch("tolerance")
 		}
-		check(matches(inf.Estimate, v.Estimate, m.Tolerance.EstimateAbs), "report.inference.estimate")
+		check(diagnosis || matches(inf.Estimate, v.Estimate, m.Tolerance.EstimateAbs), "report.inference.estimate")
 		se, _ := new(big.Rat).SetString(inf.SE.String())
-		check(se != nil && se.Sign() >= 0 && matches(inf.SE, v.SE, m.Tolerance.SEAbs), "report.inference.se")
+		check(se != nil && se.Sign() >= 0 && (diagnosis || matches(inf.SE, v.SE, m.Tolerance.SEAbs)), "report.inference.se")
 	} else {
 		out.Report.Inference.Estimate, out.Report.Inference.SE, out.Report.Inference.CI = "", "", nil
 	}

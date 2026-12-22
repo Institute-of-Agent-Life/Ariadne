@@ -57,7 +57,7 @@ func TestMissingEstimates(t *testing.T) {
 		cause string
 		found string
 	}{
-		{"claims absorption", "base", []edit{gone, drop}, OutputMissing, Estimable},
+		{"claims absorption", "legacy", []edit{gone, drop}, OutputMissing, Estimable},
 		{"nothing printed", "base", []edit{gone}, OutputMissing, Estimable},
 		{"another reason", "absorbed", []edit{in("reason", `reason="absorbed_by_fe"`, `reason="collinear"`)}, OutputMissing, Absorbed},
 		{"absorbed, then failed", "absorbed", []edit{in("exit", `    if args.mode=="script_failed":`, `    if True:`)}, ScriptFailed, Absorbed},
@@ -79,6 +79,41 @@ func TestMissingEstimates(t *testing.T) {
 		runs, id := archive(t, "base", edits...)
 		_, err := (&Store{Runs: runs, Gate: &open{}}).OpenFrame(synthetic, id)
 		refused(t, err, "model_mismatch", "report.inference.state")
+	}
+}
+
+// The report, the extracted value and the fit must not contradict each other
+// about the target. A run that has an estimate needs its count as well.
+func TestAccountsOfTheTarget(t *testing.T) {
+	read := func(model string, e ...edit) (*Frame, error) {
+		runs, id := archive(t, model, e...)
+		return (&Store{Runs: runs, Gate: &open{}}).OpenFrame(synthetic, id)
+	}
+	_, err := read("base", script("claims absorption", `    if estimate:
+        print(`, `    if False:
+        print(`, `    if estimate:
+        b,se = `, `    if False:
+        b,se = `))
+	refused(t, err, "model_mismatch", fitFile)
+	_, err = read("absorbed", script("zero", `        write("fit",result)`, `        zero = dict(name="w",kind="linear",factors=[dict(column="w",power=1)],estimate=0,se=0)
+        n = len(result["terms"])
+        write("fit",dict(result,terms=result["terms"]+[zero],vcov_order=result["vcov_order"]+["w"],vcov=[r+[0] for r in result["vcov"]]+[[0]*(n+1)],absorbed=[]))`))
+	refused(t, err, "model_mismatch", fitFile)
+	_, err = read("base", script("count", `print("N ,",len(frame),", - ,",len(frame),", -")`, `print("N , many , - , many , -")`))
+	refused(t, err, "model_mismatch")
+	// Few digits in one account alone are no contradiction.
+	for name, e := range map[string]edit{
+		"report":  script("short report", `info.update(estimate=b,se=se,`, `info.update(estimate=round(b,3),se=se,`),
+		"extract": script("short print", `print(target, ", %.12f ,`, `print(target, ", %.3f ,`),
+	} {
+		f := get[*Frame](t)(read("base", e))
+		if v := get[*Verification](t)(f.Verify()); v.State != Verified || !v.LowPrecision {
+			t.Fatal(name, v.State, v.Diffs)
+		}
+	}
+	f := get[*Frame](t)(read("base", script("wrong report", `info.update(estimate=b,se=se,`, `info.update(estimate=round(b,3)+.002,se=se,`)))
+	if v := get[*Verification](t)(f.Verify()); v.State != NotReproduced || !slices.ContainsFunc(v.Diffs, func(d Diff) bool { return d.Between == [2]string{"report", "extract"} }) {
+		t.Fatal(v.State, v.Diffs)
 	}
 }
 

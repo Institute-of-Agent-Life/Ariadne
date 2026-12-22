@@ -7,8 +7,8 @@ import (
 
 // The numbers behind each judgment here.
 const (
-	settled    = 1e-12 // a column is demeaned when what is left to remove is below this part of it
-	sweeps     = 10000 // passes over the fixed effects before giving up
+	settled    = 1e-12 // a column counts as demeaned when what is left to remove is below this part of it
+	sweeps     = 10000 // passes over the fixed effects, if rounding is not reached before
 	negligible = 1e-10 // what is left of a column counts only above this part of it
 	epsilon    = 0x1p-52
 )
@@ -130,14 +130,16 @@ func (g grouping) offsets(x []float64) float64 {
 // column is a variable in units of 2^exp, in which no entry exceeds one. noise
 // bounds the error of an entry.
 type column struct {
-	x     []float64
-	exp   int
-	noise float64
+	x      []float64
+	exp    int
+	noise  float64
+	passes int // over the fixed effects
 }
 
-// newColumn scales by powers of two only, which loses nothing. A shift takes the
-// mean away first, so that a large mean cannot hide a small variation. What is
-// no more than the rounding of the stored numbers is no variation.
+// newColumn scales by powers of two only, which loses nothing. A shift makes the
+// column relative to its mean, by way of one of its own values: the difference of
+// two stored numbers keeps its digits where the mean of large ones does not.
+// What is no more than the rounding of the stored numbers is no variation.
 func newColumn(x []float64, shift bool) column {
 	c := column{exp: exponent(x)}
 	c.x = shifted(x, -c.exp)
@@ -147,6 +149,10 @@ func newColumn(x []float64, shift bool) column {
 	}
 	if shift {
 		var s sum
+		middle := slices.Sorted(slices.Values(c.x))[len(x)/2]
+		for i := range c.x {
+			c.x[i] -= middle
+		}
 		for _, v := range c.x {
 			s.add(v)
 		}
@@ -155,7 +161,7 @@ func newColumn(x []float64, shift bool) column {
 			c.x[i] -= mean
 		}
 	}
-	if largest(c.x) <= max(2*stored, epsilon/4) {
+	if largest(c.x) <= 2*stored {
 		clear(c.x)
 		return c
 	}
@@ -174,18 +180,22 @@ func (c column) within(groups []grouping) (column, error) {
 	if len(groups) == 0 {
 		return c, nil
 	}
-	last := math.Inf(1)
+	last, left := math.Inf(1), math.Inf(1)
 	for range sweeps {
+		c.passes++
 		step := 0.
 		for _, g := range groups {
 			step = max(step, g.offsets(c.x))
 		}
 		rate := min(step/last, 1-1./sweeps)
-		if left := step / (1 - rate); step <= 4*epsilon || left <= settled {
-			c.noise += left
-			return c, nil
+		if left = step / (1 - rate); step <= 4*epsilon || left <= 4*epsilon {
+			break
 		}
 		last = step
+	}
+	if left <= settled {
+		c.noise += left
+		return c, nil
 	}
 	return c, &Error{Code: "not_converged", Fields: names(groups)}
 }
@@ -295,10 +305,12 @@ func axes(set []vector) []axis {
 	}
 }
 
-// beyond is what a vector has outside the span of others. It is the one test of
-// whether a term can be told apart from the rest.
-func beyond(v vector, others []vector) (float64, verdict) {
-	r, noise := slices.Clone(v.at), v.noise
+// beyond is the length that a vector has outside the span of others, with its
+// error. Judged, it is the one test of whether a term can be told apart from the
+// rest.
+func beyond(v vector, others []vector) (size, noise float64) {
+	r := slices.Clone(v.at)
+	noise = v.noise
 	for _, q := range axes(others) {
 		for range 2 {
 			h := dot(q.at, r)
@@ -306,8 +318,7 @@ func beyond(v vector, others []vector) (float64, verdict) {
 			noise += math.Abs(h) * q.noise
 		}
 	}
-	n := norm(r)
-	return n, judge(n, noise)
+	return norm(r), noise
 }
 
 func without[T any](list []T, i int) []T { return slices.Delete(slices.Clone(list), i, i+1) }
