@@ -240,8 +240,7 @@ type scan struct {
 	moves map[string]bool
 	*walker
 
-	closed map[string]bool     // what was skipped, by path
-	base   map[string][]string // files by the lower case of their name
+	base map[string][]string // files by the lower case of their name
 }
 
 func (s *Store) scan(ctx context.Context, label, dir string) (Inventory, error) {
@@ -331,10 +330,7 @@ func (p *project) pass(ctx context.Context, look bool) (*scan, error) {
 		w.skip(rel, "unreadable")
 	}
 	slices.SortFunc(w.skipped, func(a, b Skipped) int { return strings.Compare(a.Path, b.Path) })
-	x.walker, x.closed, x.base = w, map[string]bool{}, map[string][]string{}
-	for _, k := range w.skipped {
-		x.closed[k.Path] = true
-	}
+	x.walker, x.base = w, map[string][]string{}
 	for rel := range x.files {
 		name := strings.ToLower(path.Base(rel))
 		x.base[name] = append(x.base[name], rel)
@@ -343,19 +339,6 @@ func (p *project) pass(ctx context.Context, look bool) (*scan, error) {
 		x.settle()
 	}
 	return x, nil
-}
-
-// shut reports a path at or below something that was skipped.
-func (x *scan) shut(at string) bool {
-	for ; at != "."; at = path.Dir(at) {
-		if x.closed[at] || path.Base(at) != ".." && hidden(path.Base(at)) {
-			return true
-		}
-		if !strings.Contains(at, "/") {
-			return false
-		}
-	}
-	return false
 }
 
 func (x *scan) look(rel, lang string, r reading) {

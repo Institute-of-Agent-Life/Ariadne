@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
@@ -33,6 +34,8 @@ type evidence struct {
 	comparison *baseline.Comparison // nil when nobody compared the run
 	compared   string               // digest of the comparison
 	reference  string               // digest of the file that the run was compared with
+	probes     []Probe
+	mapped     []string // what the scripts of the run are called in the directory
 }
 
 func (s *Store) trusted(study refs.Study, r refs.Ref) error {
@@ -67,11 +70,24 @@ func (s *Store) evidence(study refs.Study, r refs.Ref, use string) (*evidence, e
 		return nil, ErrRun
 	}
 	e := &evidence{run: r, manifest: v.Manifest, record: v.Record, terms: map[string]estimate{}}
+	_, m, err := s.ScriptMap(study)
+	if err != nil {
+		return nil, err
+	}
+	for _, x := range m.Entries {
+		if x.Run == r {
+			e.mapped = append(e.mapped, x.DirPath)
+		}
+	}
 	if after != nil {
 		e.comparison, e.compared = new(baseline.Comparison), fs.Hash(after)
 		if json.Unmarshal(after, e.comparison) != nil || e.comparison.RunJSONSHA256 != r.SHA256 {
 			return nil, ErrRun
 		}
+	}
+	for _, p := range v.Record.EnvProbes {
+		b, _ := v.Evidence(p.Stdout)
+		e.probes = append(e.probes, Probe{p.Name, clipped(strings.ToValidUTF8(strings.TrimSpace(string(b)), "�"))})
 	}
 	if x := v.Manifest.Extract; x != nil {
 		if b, err := v.Evidence("evidence/reference/" + v.Manifest.Reference.Files[x.Block.File]); err == nil {

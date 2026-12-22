@@ -294,19 +294,32 @@ type walker struct {
 	limits  limits
 	entries int
 	skipped []Skipped
+	closed  map[string]bool // what was skipped, by path
 	folders map[string]bool
 	double  int // files in which macOS keeps attributes on some volumes
 	visit   func(d *os.Root, name, rel string, info os.FileInfo) error
 }
 
 func (p *project) walk(ctx context.Context, visit func(*os.Root, string, string, os.FileInfo) error) (*walker, error) {
-	w := &walker{ctx: ctx, limits: p.limits, skipped: []Skipped{}, folders: map[string]bool{".": true}, visit: visit}
+	w := &walker{ctx: ctx, limits: p.limits, skipped: []Skipped{}, closed: map[string]bool{}, folders: map[string]bool{".": true}, visit: visit}
 	err := w.folder(p.root, ".", 0)
 	slices.SortFunc(w.skipped, func(a, b Skipped) int { return strings.Compare(a.Path, b.Path) })
 	return w, err
 }
 
-func (w *walker) skip(rel, reason string) { w.skipped = append(w.skipped, Skipped{rel, reason}) }
+func (w *walker) skip(rel, reason string) {
+	w.skipped, w.closed[rel] = append(w.skipped, Skipped{rel, reason}), true
+}
+
+// shut reports a path at or below something that was skipped.
+func (w *walker) shut(at string) bool {
+	for ; at != "." && at != ".." && at != "/"; at = path.Dir(at) {
+		if w.closed[at] || path.Base(at) != ".." && hidden(path.Base(at)) {
+			return true
+		}
+	}
+	return false
+}
 
 func (w *walker) folder(d *os.Root, at string, depth int) error {
 	var list []string

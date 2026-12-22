@@ -148,6 +148,7 @@ func TestParse(t *testing.T) {
 		"html hidden":     {"a.html", `<table><tr><td>x</td><td><span style="display: none">1</span>0.5</td><td><b>0.5</b><sup>a</sup></td><td><s>3</s></td></tr><tr style='visibility:hidden'><td>y</td></tr><tr><td><script>1</script>5</td><td style="font-size:0.9em">6</td></tr></table>`, []string{`x|<<span style="display: none">1</span>0.5>|<<b>0.5</b><sup>a</sup>>|<<s>3</s>>`, "<y>|·|·|·", "<<script>1</script>5>|6|·|·"}},
 		"html nested":     {"a.html", `<table><tr><td>a<table><tr><td>1</td></tr></table></td><td>b</td></tr></table>`, []string{"<a<table><tr><td>1</td></tr></table>>|b", "--", "1"}},
 		"html overlap":    {"a.html", `<table><tr><td>a</td><td rowspan=2>b</td></tr><tr><td colspan=2>c</td></tr></table>`, []string{"a|<b>", "<c>|~"}},
+		"html unseen":     {"a.html", `<div hidden><div></div><table><tr><td>1</td></tr></table></div><table><tbody style="display:none"><tr><td>2</td></tr></tbody><tr><td>3</td></tr></table>`, []string{"<1>", "--", "<2>", "3"}},
 		"html quoted":     {"a.html", `<table><tr><td title=" colspan=3 ">a</td><td>1</td></tr></table>`, []string{"a|1"}},
 		"html unended":    {"a.html", `<table><tr><td>a</td><td>5<b class="`, []string{`a|<5<b class=">`}},
 	} {

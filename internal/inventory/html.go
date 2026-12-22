@@ -15,6 +15,7 @@ var (
 	hiding    = regexp.MustCompile(`(?i)display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|(?:font-size|opacity)\s*:\s*0(?:\.0*)?\s*(?:px|pt|em|rem|%)?\s*(?:[;!]|$)`)
 	opaque    = strings.Fields("script style textarea title template noscript")
 	inline    = strings.Fields("a abbr b big br center code div em font i nobr p small span strong sub sup thead tbody tfoot tt u var wbr caption colgroup col")
+	alone     = strings.Fields("tr td th br hr img input col wbr p li meta link source area embed")
 	apart     = strings.Fields("br p div center")
 )
 
@@ -34,6 +35,9 @@ type htmlPage struct {
 	done  []*Table     // in the order in which they began
 	left  int
 	err   error
+
+	unseen string // the element that hides all up to its end
+	depth  int    // how many of that name are open
 }
 
 // parseHTML passes over the page once, whatever stands in it, and runs nothing.
@@ -138,7 +142,21 @@ func (h *htmlPage) shut(at int) {
 	}
 }
 
+// hide keeps track of an element that is not shown. Cells and rows are looked at
+// on their own, because they may end without a tag.
+func (h *htmlPage) hide(name string, closing bool, attributes string) {
+	switch {
+	case h.depth > 0 && name == h.unseen && closing:
+		h.depth--
+	case h.depth > 0 && name == h.unseen:
+		h.depth++
+	case h.depth == 0 && !closing && !slices.Contains(alone, name) && conceals(attributesOf(attributes)):
+		h.unseen, h.depth = name, 1
+	}
+}
+
 func (h *htmlPage) element(name string, closing bool, attributes string, at, next int) {
+	h.hide(name, closing, attributes)
 	t := h.inner()
 	switch {
 	case name == "table" && !closing:
@@ -181,7 +199,7 @@ func (h *htmlPage) element(name string, closing bool, attributes string, at, nex
 }
 
 func (h *htmlPage) start(t *htmlTable, attributes map[string]string, next int) {
-	t.open, t.raised, t.cell = true, -1, Cell{Span: Spot{1, 1}, from: next, Unclear: t.hidden || conceals(attributes)}
+	t.open, t.raised, t.cell = true, -1, Cell{Span: Spot{1, 1}, from: next, Unclear: h.depth > 0 || t.hidden || conceals(attributes)}
 	t.text.Reset()
 	for i, name := range []string{"rowspan", "colspan"} {
 		value, given := attributes[name]

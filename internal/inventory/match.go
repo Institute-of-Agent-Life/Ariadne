@@ -161,6 +161,9 @@ func (c Column) stated(x OldTable, e *evidence, f *facts) {
 	for name, said := range map[string]string{"script": c.Script, "source": c.Source} {
 		role := map[string]string{"script": "script", "source": "input"}[name]
 		files := e.files(role)
+		if name == "script" {
+			files = append(files, e.mapped...)
+		}
 		switch {
 		case slices.Contains(files, said):
 		case said == "" || slices.ContainsFunc(files, func(p string) bool { return path.Base(p) == path.Base(said) }):
