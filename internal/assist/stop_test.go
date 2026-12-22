@@ -1,0 +1,997 @@
+package assist
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+)
+
+// at runs do once when the store reaches a named boundary.
+func (f *fixture) at(point string, do func()) {
+	done := false
+	f.s.Fault = func(name string) error {
+		if name == point && !done {
+			done = true
+			do()
+		}
+		return nil
+	}
+}
+
+func TestWithdrawnBeforeStart(t *testing.T) {
+	var cases []string
+	for _, point := range []string{"external-delivered", "assist-copied", "assist-ready"} {
+		cases = append(cases, point+" revoke", point+" cancel")
+	}
+	rounds(t, cases, func(f *fixture, name string) {
+		t := f.T
+		point, how, _ := strings.Cut(name, " ")
+		f.body("agent edit_pipeline")
+		f.at(point, func() {
+			if how == "revoke" {
+				f.publish(false)
+			} else {
+				must(t, f.s.Control(jobs.ID(f.binding.RequestID), "stop"))
+			}
+		})
+		_, e := f.r.Start(f.binding)
+		j := f.job()
+		st, err := budget.Status(f.s, "t01", "")
+		must(t, err)
+		if !errors.Is(e, ErrStopped) || j.Exec != "abandoned" || !j.StopRequested || j.Accepted != "" || len(f.lines("launches")) != 0 || st.Count != 0 {
+			t.Fatal(e, j.Exec, j.Accepted, f.lines("launches"), st)
+		}
+		_, e = f.s.Root.Lstat(copyDir(j.ID))
+		if (point == "external-delivered") != errors.Is(e, os.ErrNotExist) {
+			t.Fatal("copy", e)
+		}
+		if len(f.changeFiles()) != 0 || !slices.Contains(f.result().codes(), "stopped") {
+			t.Fatal(f.result())
+		}
+		// A new grant does not bring the old job back.
+		f.publish(true)
+		if again, e := f.r.Start(f.binding); e != nil || again.Exec != "abandoned" || len(f.lines("launches")) != 0 {
+			t.Fatal(e)
+		}
+	})
+}
+
+func TestStopRunning(t *testing.T) {
+	const busy = "echo '# n' >>scripts/clean.py; echo up >\"$T/up\"; while :; do sleep 0.05; done"
+	cases := map[string]struct {
+		body, how, state, outcome, signal string
+	}{
+		"revoked":            {busy, "revoke", "stopped", "stopped", "terminated"},
+		"cancelled":          {busy, "cancel", "stopped", "stopped", "terminated"},
+		"ignores the signal": {"trap '' TERM; " + busy, "cancel", "stopped", "stopped", "killed"},
+		"child ignores it":   {"(trap '' TERM; echo up >\"$T/up\"; while :; do sleep 0.05; done) & wait", "cancel", "stopped", "stopped", "terminated"},
+		"exits with zero":    {"trap 'exit 0' TERM; " + busy, "cancel", "stopped", "stopped", ""},
+		"suspended":          {"echo '# n' >>scripts/clean.py; echo up >\"$T/up\"; kill -STOP $$", "cancel", "stopped", "stopped", "terminated"},
+		"too long":           {"trap '' TERM; " + busy, "", "timeout", "failed", "killed"},
+		"killed":             {"echo '# n' >>scripts/clean.py; kill -9 $$", "", "killed", "failed", "killed"},
+	}
+	rounds(t, slices.Collect(keys(cases)), func(f *fixture, name string) {
+		c := cases[name]
+		f.body(c.body)
+		os.Remove(f.tools + "/up")
+		f.r.Channel.Limit = 40 * time.Second
+		if name == "too long" {
+			f.r.Channel.Limit = time.Second
+		}
+		asked := make(chan error, 1)
+		if c.how == "" {
+			asked <- nil
+		} else {
+			go func() {
+				for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+					if _, e := os.Stat(f.tools + "/up"); e == nil {
+						if c.how == "cancel" {
+							asked <- f.s.Control(jobs.ID(f.binding.RequestID), "stop")
+							return
+						}
+						root, e := os.OpenRoot(f.ws)
+						if e == nil {
+							defer root.Close()
+							other := attached(root)
+							var p policy.Policy
+							if p, e = policy.Current(other, "t01"); e == nil {
+								p.Grants = nil
+								e = policy.Publish(other, p, true, p.Version)
+							}
+						}
+						asked <- e
+						return
+					}
+				}
+				asked <- errors.New("the assistant never came up")
+			}()
+		}
+		began := time.Now()
+		j, r := f.start()
+		must(f.T, <-asked)
+		if j.Outcome != c.outcome || r.Exit.State != c.state || r.CodeChange != "" || len(f.changeFiles()) != f.kept || r.Exit.Signal != c.signal {
+			f.Fatalf("%s %+v", j.Outcome, r)
+		}
+		if name != "child ignores it" && len(r.Changes) != 1 {
+			f.Fatal("the edits are not listed", r.Changes)
+		}
+		if took := time.Since(began); took > 25*time.Second {
+			f.Fatal("too slow", took)
+		}
+		f.finished()
+		if c.how == "revoke" {
+			f.publish(true)
+		}
+	})
+}
+
+// The reserved time counts from the start of the process. The channel can only
+// shorten it.
+func TestReservedTime(t *testing.T) {
+	t.Parallel()
+	f := setup(t, "sleep 30")
+	f.seconds(func() int64 { return 4 })
+	var began time.Time
+	// The time is already over when the watch begins.
+	f.at("assist-started", func() { time.Sleep(4100 * time.Millisecond); began = time.Now() })
+	j, r := f.start()
+	if took := time.Since(began); r.Exit.State != "timeout" || j.Receipt.Reason != "timeout" || took > 3500*time.Millisecond {
+		t.Fatal(r.Exit, took)
+	}
+	x := &work{Runner: f.r, wall: 5 * time.Second}
+	for limit, want := range map[time.Duration]time.Duration{0: x.wall, time.Second: time.Second, time.Hour: x.wall} {
+		f.r.Channel.Limit = limit
+		if got := x.limit(); got != want {
+			t.Error(limit, got)
+		}
+	}
+}
+
+// seconds changes the time that the job asks for.
+func (f *fixture) seconds(n func() int64) {
+	policy.Attach(f.s, func(*jobs.Job) (policy.Object, error) {
+		o := object()
+		o.WallSeconds = n()
+		return o, nil
+	})
+}
+
+// The time that was set aside does not change with what the job is read as later.
+func TestReservedTimeChanges(t *testing.T) {
+	var names []string
+	for _, at := range []string{"external-delivered", "assist-copied", "assist-ready"} {
+		names = append(names, at+" longer", at+" shorter")
+	}
+	rounds(t, names, func(f *fixture, name string) {
+		at, how, _ := strings.Cut(name, " ")
+		seconds, later := int64(30), int64(60)
+		if how == "shorter" {
+			later = 1
+		}
+		f.seconds(func() int64 { return seconds })
+		f.at(at, func() { seconds = later })
+		n := len(f.lines("launches"))
+		if _, e := f.r.Start(f.binding); !errors.Is(e, ErrSetting) || len(f.lines("launches")) != n {
+			f.Fatal(e)
+		}
+		j := f.job()
+		if _, e := budget.Held(f.s, j.ID); j.Exec != "abandoned" || !errors.Is(e, jobs.ErrConflict) {
+			f.Fatal("still reserved", j.Exec, e)
+		}
+	})
+}
+
+// Slow records after the start neither give more time nor take any away.
+func TestEndDecides(t *testing.T) {
+	t.Parallel()
+	x := &work{Runner: &Runner{Store: attached(nil)}, job: &jobs.Job{}, wall: time.Minute}
+	for name, c := range map[string]struct {
+		early time.Duration // the start, moved so that the limit passes around the end
+		state string
+	}{
+		"in time": {time.Minute - 50*time.Millisecond, "exited"},
+		"late":    {time.Minute + 50*time.Millisecond, "timeout"},
+	} {
+		for range 40 { // both signals are ready, and select takes either
+			p := newProcess([]string{"/usr/bin/true"}, "/", nil, "")
+			must(t, p.cmd.Start())
+			go func() { p.leaderExit(); p.ended = time.Now(); close(p.exited) }()
+			<-p.exited
+			p.began = p.ended.Add(-c.early)
+			time.Sleep(60 * time.Millisecond)
+			if got := x.watch(p); got.State != c.state {
+				t.Fatal(name, got)
+			}
+		}
+	}
+	f := setup(t, `sleep 2; agent edit_pipeline`)
+	f.r.Channel.Limit = time.Second
+	f.at("assist-started", func() { time.Sleep(3 * time.Second) })
+	j, r := f.start()
+	if r.Exit.State != "timeout" || j.Outcome != "failed" || r.CodeChange != "" || len(f.changeFiles()) != 0 {
+		t.Fatal(r.Exit, j.Outcome)
+	}
+}
+
+// A core that lost sight of its assistant cannot say that its process is gone.
+// Its bill may arrive all the same.
+func TestLostSlot(t *testing.T) {
+	t.Parallel()
+	f := setup(t, "agent edit_pipeline")
+	p, e := policy.Current(f.s, "t01")
+	must(t, e)
+	p.Grants[0].Limits.Processes = 1
+	must(t, policy.Publish(f.s, p, true, p.Version))
+	second := f.stage("second")
+	second.OriginStep = "other"
+	f.s.Fault = func(name string) error {
+		if name == "assist-started" {
+			return jobs.ErrUnverified
+		}
+		return nil
+	}
+	if _, e = f.r.Start(f.binding); !errors.Is(e, jobs.ErrUnverified) {
+		t.Fatal(e)
+	}
+	f.s.Fault = nil
+	j := f.job()
+	if j.Exec != "unverified" {
+		t.Fatal(j.Exec)
+	}
+	must(t, f.s.Settle(j.ID, "late", 3))
+	if st, e := budget.Status(f.s, "t01", ""); e != nil || st.Processes != 1 || st.Consumed != 3 || st.Committed != 0 {
+		t.Fatal(e, st)
+	}
+	// The first one may have been stopped before it could leave a line.
+	launches := len(f.lines("launches"))
+	if j, e := f.r.Start(second); !errors.Is(e, budget.ErrLimit) || len(f.lines("launches")) != launches {
+		t.Fatal(e, j)
+	}
+	must(t, f.s.Resolve(j.ID, jobs.Resolution{Outcome: "failed", Reason: "已確認結束"}))
+	if st, e := budget.Status(f.s, "t01", ""); e != nil || st.Processes != 0 {
+		t.Fatal(e, st)
+	}
+	third := f.stage("third")
+	third.OriginStep = "last"
+	if j, e := f.r.Start(third); e != nil || j.Exec != "exited" || len(f.lines("launches")) != launches+1 {
+		t.Fatal(e, j)
+	}
+}
+
+// An assistant takes one of the granted process slots until it has ended.
+func TestProcessSlots(t *testing.T) {
+	t.Parallel()
+	f := setup(t, `echo up >"$T/up"; while [ ! -e "$T/go" ]; do sleep 0.02; done`)
+	p, e := policy.Current(f.s, "t01")
+	must(t, e)
+	p.Grants[0].Limits.Processes = 1
+	must(t, policy.Publish(f.s, p, true, p.Version))
+	second := f.stage("second")
+	second.OriginStep = "other"
+	done := make(chan error, 1)
+	go func() { _, e := f.r.Start(f.binding); done <- e }()
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, e := os.Stat(f.tools + "/up"); e == nil {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("not started")
+		}
+	}
+	j, e := f.r.Start(second)
+	if len(f.lines("launches")) != 1 {
+		t.Error("two assistants at once")
+	}
+	t.Log(j, e)
+	must(t, os.WriteFile(f.tools+"/go", nil, 0600))
+	must(t, <-done)
+	// Its cost is still unknown, but its process is gone.
+	third := f.stage("third")
+	third.OriginStep = "last"
+	if j, e = f.r.Start(third); e != nil || j.Exec != "exited" || len(f.lines("launches")) != 2 || f.job().CostState != "unknown" {
+		t.Fatal(e, j, f.lines("launches"))
+	}
+}
+
+// The content was checked under a policy that has since become narrower.
+func TestNarrowedDisclosure(t *testing.T) {
+	cases := []string{"external-delivered level", "assist-ready level", "external-delivered grant", "assist-ready grant", "assist-ready kept"}
+	rounds(t, cases, func(f *fixture, name string) {
+		t := f.T
+		f.body("agent edit_pipeline")
+		point, how, _ := strings.Cut(name, " ")
+		id := strings.ReplaceAll(name, " ", "-")
+		narrow := func(level string, grants ...policy.Grant) {
+			p, e := policy.Current(f.s, "t01")
+			must(t, e)
+			p.Channels["fake"] = policy.Channel{Fingerprint: f.fp, Autonomy: "explore", Egress: level}
+			p.Grants = append([]policy.Grant{{ID: "edit", Fingerprint: f.fp, Action: "assist_code", Object: object(), ExpiresAt: time.Now().Add(time.Hour)}}, grants...)
+			must(t, policy.Publish(f.s, p, true, p.Version))
+		}
+		before := f.access
+		defer func() { f.access = before; f.publish(true) }()
+		if how == "level" {
+			narrow("full")
+			f.access.Level = "full"
+			f.binding = f.stage(id)
+			f.at(point, func() { narrow("summary") })
+		} else {
+			read := f.excerpt()
+			narrow("excerpt", read)
+			f.access.Level, f.access.Selection, f.access.GrantID = "excerpt", read.Object.Selection, read.ID
+			f.binding = f.stage(id)
+			f.at(point, func() {
+				if how == "grant" {
+					narrow("excerpt")
+				}
+			})
+		}
+		f.binding.OriginStep = id
+		j, e := f.r.Start(f.binding)
+		if how == "kept" {
+			// Two deliveries used the grant up. Looking again costs nothing.
+			if e != nil || j.Receipt.Reason != "code_only" {
+				t.Fatal(e, f.result())
+			}
+			return
+		}
+		if !errors.Is(e, ErrWithdrawn) || f.job().Exec != "abandoned" || len(f.lines("launches")) != 0 || !slices.Contains(f.result().codes(), "disclosure_withdrawn") {
+			t.Fatal(e, f.job().Exec, f.lines("launches"))
+		}
+	})
+}
+
+// excerpt selects one comment and returns a grant for exactly two readings.
+func (f *fixture) excerpt() policy.Grant {
+	f.Helper()
+	run := lineage.Open(study.runs + "/" + study.run)
+	rows := strings.Split(readAll(f.T, study.source+"/data")["comments.csv"], "\n")
+	key := strings.Split(rows[1], ",")[0]
+	rec, e := run.Record(key)
+	must(f.T, e)
+	text, request := *rec.Text, strings.Repeat("a", 32)
+	id := "sel-" + digest([]byte(study.run + "\n" + request))[:32]
+	d := run.Declaration
+	file := []byte(encode(map[string]any{"schema": "ariadne.selection/v1", "id": id, "request_id": request, "synthetic": d.Synthetic,
+		"context": map[string]any{"study": d.Study.ID, "branch": d.Branch.ID, "run": study.run},
+		"items":   []any{map[string]any{"run": study.run, "record": key, "start": 0, "end": len([]rune(text)), "text": text, "record_sha256": digest([]byte(text)), "unit": *rec.Unit}}}))
+	must(f.T, f.s.Root.MkdirAll("selections/"+id, 0700))
+	must(f.T, f.s.Root.WriteFile("selections/"+id+"/selection.json", file, 0600))
+	return policy.Grant{ID: "read-" + fmt.Sprint(f.round), Fingerprint: f.fp, Action: "read_excerpt", Limits: budget.Limits{Count: 2}, ExpiresAt: time.Now().Add(time.Hour),
+		Object: policy.Object{Study: "t01", BaseRunSHA256: study.sha, Selection: id, SelectionSHA256: digest(file)}}
+}
+
+// The deliveries were made for one study and channel, the grant for another.
+func TestOtherGrant(t *testing.T) {
+	t.Parallel()
+	want := map[string]error{"study": ErrCopy, "channel": ErrWithdrawn}
+	for name, edit := range map[string]func(*fixture) policy.Policy{
+		"study": func(f *fixture) policy.Policy {
+			o := object()
+			o.Study = "t02"
+			f.s.ResourceObject = func(*jobs.Job) (json.RawMessage, error) { return json.Marshal(o) }
+			return policy.Policy{Study: "t02", Channels: map[string]policy.Channel{"fake": {Fingerprint: f.fp, Autonomy: "explore", Egress: "summary"}},
+				Grants: []policy.Grant{{ID: "edit", Fingerprint: f.fp, Action: "assist_code", Object: o, ExpiresAt: time.Now().Add(time.Hour)}}}
+		},
+		"channel": func(f *fixture) policy.Policy {
+			p, e := policy.Current(f.s, "t01")
+			must(f.T, e)
+			p.Channels["other"] = p.Channels["fake"]
+			delete(p.Channels, "fake")
+			c, e := budget.Current(f.s)
+			must(f.T, e)
+			must(f.T, budget.Publish(f.s, budget.Config{Prices: map[string]int64{"other/assist_code": 5}}, true, c.Version))
+			return p
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t, "agent edit_pipeline")
+			p := edit(f)
+			must(t, policy.Publish(f.s, p, true, p.Version))
+			_, e := f.r.Start(f.binding)
+			if !errors.Is(e, want[name]) || f.job().Exec != "abandoned" || len(f.lines("launches")) != 0 {
+				t.Fatal(e, f.lines("launches"))
+			}
+		})
+	}
+}
+
+// The runs folder is on another volume than the one that was pinned.
+func TestAnotherVolume(t *testing.T) {
+	cases := []string{"start", "continue"}
+	rounds(t, cases, func(f *fixture, name string) {
+		t := f.T
+		volume := "one"
+		f.body("agent edit_pipeline")
+		f.r.uuid = func(path string) (string, error) {
+			if path == f.r.Runs {
+				return volume, nil
+			}
+			return policy.VolumeUUID(path)
+		}
+		f.s.Root.Remove("policy/volumes.json")
+		must(t, f.s.Locked(func() error { return policy.CheckVolumes(f.s, f.r.Runs, f.r.uuid) }))
+		run := func() error { _, e := f.r.Start(f.binding); return e }
+		if name == "continue" {
+			c, e := budget.Current(f.s)
+			must(t, e)
+			must(t, budget.Publish(f.s, budget.Config{Prices: map[string]int64{}}, true, c.Version))
+			defer func() {
+				must(t, budget.Publish(f.s, budget.Config{Prices: map[string]int64{"fake/assist_code": 5}}, true, c.Version+1))
+			}()
+			must(t, run())
+			id := jobs.ID(f.binding.RequestID)
+			must(t, budget.Confirm(f.s, id, 9, true))
+			run = func() error { _, e := f.s.ContinueExternal(id, f.r.Execute); return e }
+		}
+		volume = "two"
+		if e := run(); !errors.Is(e, jobs.ErrUnverified) || len(f.lines("launches")) != 0 || f.job().Exec != "abandoned" {
+			t.Fatal(e, f.job().Exec, f.lines("launches"))
+		}
+		f.s.Root.Remove("policy/volumes.json")
+	})
+}
+
+// session starts a child in its own session. The leader exits at once.
+const session = `
+import os, sys, time
+if os.fork():
+    os._exit(0)
+os.setsid()
+with open(sys.argv[1], "w") as f:
+    f.write(str(os.getpid()))
+mode = sys.argv[2]
+end = time.time() + 60
+stream = open("scripts/clean.py", "a") if mode == "open" else None
+if mode == "reading":
+    stream = open("scripts/clean.py")
+    os.chdir("/")
+if mode == "hidden":
+    stream = open("scripts/shut/a.py")
+    os.chdir("/")
+if mode == "elsewhere":
+    for fd in range(3):
+        os.close(fd)
+    path = os.path.abspath("scripts/clean.py")
+    os.chdir("/")
+while time.time() < end:
+    if mode == "elsewhere":
+        with open(path, "a") as f:
+            f.write("# late\n")
+    time.sleep(0.01)
+`
+
+func TestDetachedChildren(t *testing.T) {
+	codes := map[string]string{"same group": "", "idle": "process_in_copy", "open": "process_in_copy", "elsewhere": "still_changing"}
+	rounds(t, slices.Collect(keys(codes)), func(f *fixture, mode string) {
+		t := f.T
+		if mode == "same group" {
+			f.body("(while :; do sleep 0.02; done) & agent edit_pipeline")
+			if j, r := f.start(); j.Outcome != "succeeded" || r.CodeChange == "" {
+				t.Fatalf("%+v", r)
+			}
+			f.finished()
+			return
+		}
+		os.Remove(f.tools + "/child")
+		f.body(`/usr/bin/python3 -I "$T/session.py" "$T/child" ` + mode + `
+while [ ! -s "$T/child" ]; do sleep 0.02; done
+agent edit_pipeline`)
+		must(t, os.WriteFile(f.tools+"/session.py", []byte(session), 0600))
+		defer func() {
+			f.sweep("child")
+			for _, pid := range f.lines("child") {
+				for end := time.Now().Add(3 * time.Second); exec.Command("ps", "-p", pid).Run() == nil; time.Sleep(20 * time.Millisecond) {
+					if time.Now().After(end) {
+						t.Error("child still running", pid)
+						break
+					}
+				}
+			}
+		}()
+		j, r := f.start()
+		f.refused(j, r, codes[mode])
+		f.finished()
+	})
+}
+
+func TestSharedOrigin(t *testing.T) {
+	t.Parallel()
+	f := setup(t, "agent edit_pipeline")
+	yuki := jobs.Binding{Kind: "yuki", RequestID: "remote", TaskID: "task", StepKey: "remote", OriginStep: "origin", Executor: f.fp, GrantIDs: []string{"edit"}, PolicyVersion: 1,
+		Yuki: &jobs.YukiBinding{Origin: "https://example.invalid", Operation: "message", PayloadHash: digest(nil)}}
+	// Without policy the job layer alone must refuse the second executor.
+	root, e := os.OpenRoot(f.ws)
+	must(t, e)
+	defer root.Close()
+	bare := &jobs.Store{Root: root}
+	tried := false
+	f.at("assist-started", func() {
+		tried = true
+		_, e := bare.ExecuteExternal(yuki, func(*jobs.Job) error { t.Error("delegated twice"); return nil })
+		if !errors.Is(e, jobs.ErrConflict) {
+			t.Error(e)
+		}
+	})
+	if j, _ := f.start(); !tried || j.Outcome != "succeeded" {
+		t.Fatal(tried, j.Outcome)
+	}
+}
+
+func TestWaitingForPrice(t *testing.T) {
+	t.Parallel()
+	f := setup(t, "agent edit_pipeline")
+	must(t, budget.Publish(f.s, budget.Config{Prices: map[string]int64{}}, true, 1))
+	j, e := f.r.Start(f.binding)
+	must(t, e)
+	if j.Waiting != "budget_confirm" || len(f.lines("launches")) != 0 {
+		t.Fatal(j.Exec, j.Waiting)
+	}
+	must(t, budget.Confirm(f.s, j.ID, 9, true))
+	if j, e = f.s.ContinueExternal(j.ID, f.r.Execute); e != nil || j.Outcome != "succeeded" || len(f.lines("launches")) != 1 {
+		t.Fatal(e, j)
+	}
+}
+
+var crashPoints = map[string]int{"assist-copied": 0, "assist-started": 1, "assist-exited": 1, "assist-content": 1, "assist-change": 1}
+
+// crashChild is the core in another process. It dies at one boundary.
+func crashChild() {
+	study.source, study.runs, study.run = os.Getenv("ASSIST_SOURCE"), os.Getenv("ASSIST_RUNS"), os.Getenv("ASSIST_RUN")
+	fail := func(e error) {
+		if e != nil {
+			fmt.Println(e)
+			os.Exit(2)
+		}
+	}
+	fail(openStudy())
+	root, e := os.OpenRoot(os.Getenv("ASSIST_WORK"))
+	fail(e)
+	s := attached(root)
+	var b jobs.Binding
+	fail(decode(os.Getenv("ASSIST_BINDING"), &b))
+	s.Fault = func(name string) error {
+		if name == os.Getenv("ASSIST_CRASH") {
+			syscall.Kill(os.Getpid(), syscall.SIGKILL)
+			<-time.After(10 * time.Second)
+		}
+		return nil
+	}
+	_, e = newRunner(s).Start(b)
+	fail(e)
+	fail(errors.New("not interrupted"))
+}
+
+func TestCoreDies(t *testing.T) {
+	rounds(t, slices.Collect(keys(crashPoints)), func(f *fixture, point string) {
+		t, launches := f.T, crashPoints[point]
+		f.body("agent edit_pipeline")
+		c := exec.Command(os.Args[0])
+		c.Env = append(os.Environ(), "ASSIST_CRASH="+point, "ASSIST_WORK="+f.ws, "ASSIST_SOURCE="+study.source, "ASSIST_RUNS="+study.runs, "ASSIST_RUN="+study.run, "ASSIST_BINDING="+encode(f.binding))
+		out, _ := c.CombinedOutput()
+		if ws, ok := c.ProcessState.Sys().(syscall.WaitStatus); !ok || ws.Signal() != syscall.SIGKILL {
+			t.Fatal(c.ProcessState, string(out))
+		}
+		// The assistant outlives the core here. Let it end before the check.
+		for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			started := f.lines("pids")
+			if len(started) == launches && !slices.ContainsFunc(started, func(pid string) bool {
+				var n int
+				fmt.Sscan(pid, &n)
+				return syscall.Kill(-n, 0) == nil
+			}) {
+				break
+			}
+			if time.Now().After(end) {
+				t.Fatal("assistant", started)
+			}
+		}
+		store, runner := f.s, f.r
+		defer func() { f.s, f.r = store, runner }()
+		for range 2 {
+			root, e := os.OpenRoot(f.ws)
+			must(t, e)
+			defer root.Close()
+			f.s = attached(root)
+			must(t, f.s.Recover())
+			f.r = newRunner(f.s)
+			j, e := f.r.Start(f.binding)
+			must(t, e)
+			if j.Exec != "unverified" || j.Outcome == "succeeded" || j.CostState != "unknown" || len(f.lines("launches")) != launches {
+				t.Fatal(j.Exec, j.Outcome, j.CostState, f.lines("launches"))
+			}
+		}
+		stored := f.changeFiles()[f.kept:]
+		records := slices.DeleteFunc(slices.Clone(stored), func(n string) bool { return !strings.HasSuffix(n, ".json") })
+		if (len(stored) > 0) != (point == "assist-content" || point == "assist-change") || (len(records) == 1) != (point == "assist-change") {
+			t.Fatal(stored)
+		}
+		for _, name := range records {
+			raw, e := f.s.Root.ReadFile(name)
+			must(t, e)
+			base := map[string]string{}
+			must(t, scripts(base))
+			if _, e = policy.ChangedObject(object(), base, raw); e != nil {
+				t.Fatal("half a record", e)
+			}
+		}
+		f.finished()
+	})
+}
+
+// Every name and value the assistant could echo is kept out of what is saved.
+func TestNothingRestrictedIsSaved(t *testing.T) {
+	t.Parallel()
+	rows := strings.Split(readAll(t, study.source+"/data")["comments.csv"], "\n")
+	record := strings.Split(rows[1], ",")
+	f := setup(t, `echo '`+record[6]+`'
+echo '`+record[0]+`' >&2
+echo "$`+secretName+`" >scripts/kept.py
+echo "$`+secretName+`" >"scripts/$`+secretName+`.py"
+mkdir -p "scripts/dir-$`+secretName+`/deep"; echo 1 >"scripts/dir-$`+secretName+`/deep/a.txt"
+ln -s "/nowhere/$`+secretName+`" scripts/link.py
+echo "$`+secretName+`" >scripts/closed.py; chmod 000 scripts/closed.py
+mkdir scripts/shut; echo "$`+secretName+`" >scripts/shut/a.py; chmod 000 scripts/shut
+echo "$`+secretName+`" >>data/units.csv
+echo 1 >'scripts/`+record[0]+`.txt'
+agent edit_pipeline`)
+	// What the assistant saw is searched before it adds its own files.
+	var seen map[string]string
+	f.at("assist-ready", func() { seen = readAll(t, f.ws+"/"+copyDir(jobs.ID("request"))) })
+	j, r := f.start()
+	f.refused(j, r, "credential")
+	for _, code := range []string{"log_withheld", "name_withheld"} {
+		if !slices.Contains(r.codes(), code) {
+			t.Error("missing", code, r.codes())
+		}
+	}
+	// All that this package writes is searched, and the copy as it was delivered.
+	// What the assistant typed into it afterwards never left this machine.
+	saved := map[string]string{}
+	for name, text := range seen {
+		saved["seen/"+name] = text
+	}
+	for name, text := range readAll(t, f.ws+"/"+folder(j.ID)) {
+		if !strings.HasPrefix(name, "copy/") {
+			saved[name] = text
+		}
+	}
+	for _, id := range []string{copyID("request"), textID("request")} {
+		for name, text := range readAll(t, f.ws+"/egress/"+id) {
+			saved[id+"/"+name] = text
+		}
+	}
+	if len(saved) < 10 {
+		t.Fatal("too little to search", len(saved))
+	}
+	for name, text := range saved {
+		saved[name] = digests.ReplaceAllString(name+"\n"+text, "-")
+	}
+	searched := 0
+	for _, row := range rows[1:] {
+		cells := strings.Split(row, ",")
+		if len(cells) < 7 {
+			continue
+		}
+		searched++
+		for name, text := range saved {
+			for _, value := range []string{cells[0], cells[5], cells[6]} {
+				if strings.Contains(text, value) {
+					t.Fatalf("%q in %s", value, name)
+				}
+			}
+		}
+	}
+	if searched != 980 {
+		t.Fatal(searched)
+	}
+	f.noSecret()
+
+	// The value does not appear in errors either.
+	g := setup(t, "true")
+	for _, name := range []string{secretValue, "ARIADNE_TEST_UNSET", "HOME"} {
+		g.next(t)
+		g.r.Channel.Credential = name
+		if _, e := g.r.Start(g.binding); !errors.Is(e, ErrSetting) || strings.Contains(e.Error(), secretValue) {
+			t.Fatal(e)
+		}
+		if len(g.lines("launches")) != 0 || g.job().Exec != "abandoned" {
+			t.Fatal("started")
+		}
+	}
+	g.noSecret()
+}
+
+// A core that died before the search leaves it to the next start.
+func TestSweep(t *testing.T) {
+	t.Parallel()
+	f := setup(t, `echo "$`+secretName+`" >scripts/kept.py; (sleep 2) & agent edit_pipeline`)
+	c := exec.Command(os.Args[0])
+	c.Env = append(os.Environ(), "ASSIST_CRASH=assist-exited", "ASSIST_WORK="+f.ws, "ASSIST_SOURCE="+study.source, "ASSIST_RUNS="+study.runs, "ASSIST_RUN="+study.run, "ASSIST_BINDING="+encode(f.binding))
+	c.CombinedOutput()
+	kept := f.ws + "/" + copyDir(jobs.ID("request")) + "/scripts/kept.py"
+	if raw, e := os.ReadFile(kept); e != nil || !strings.Contains(string(raw), secretValue) {
+		t.Fatal("nothing to clean", e)
+	}
+	must(t, f.r.Sweep())
+	if _, e := os.Stat(kept); e != nil {
+		t.Fatal("cleaned while the job was open")
+	}
+	must(t, f.s.Recover())
+	held, e := os.OpenFile(kept, os.O_WRONLY|os.O_APPEND, 0)
+	must(t, e)
+	if e = f.r.Sweep(); !errors.Is(e, jobs.ErrUnverified) {
+		t.Error("cleaned while a process used the copy", e)
+	}
+	must(t, held.Close())
+	// Without the old value there is nothing to search for.
+	mark := f.ws + "/" + folder(jobs.ID("request")) + "/" + credentialFile
+	was, e := os.ReadFile(mark)
+	must(t, e)
+	must(t, os.WriteFile(mark, []byte(marked(jobs.ID("request"), secretName, "replaced")), 0600))
+	if e = f.r.Sweep(); !errors.Is(e, ErrSetting) {
+		t.Error("cleaned with another value", e)
+	}
+	must(t, os.WriteFile(mark, was, 0600))
+	if j, e := f.r.Start(f.binding); e != nil || j.Exec != "unverified" || len(f.lines("launches")) != 1 {
+		t.Fatal(e, j)
+	}
+	f.noSecret()
+	must(t, f.r.Sweep())
+}
+
+// A program that starts elsewhere in the core shares every open file for a
+// moment. That must not look like another core that cleans the same copy.
+func TestSweepWhileStarting(t *testing.T) {
+	t.Parallel()
+	f := setup(t, `echo "$`+secretName+`" >scripts/kept.py; agent edit_pipeline`)
+	j, _ := f.start()
+	mark := f.ws + "/" + folder(j.ID) + "/" + credentialFile
+	must(t, os.WriteFile(mark, []byte(marked(j.ID, secretName, "replaced")), 0600))
+	done := make(chan struct{})
+	var group sync.WaitGroup
+	for range 4 {
+		group.Go(func() {
+			for {
+				select {
+				case <-done:
+					return
+				default:
+					exec.Command("/usr/bin/true").Run()
+				}
+			}
+		})
+	}
+	quiet := 0
+	for range 100 {
+		if e := f.r.Sweep(); !errors.Is(e, ErrSetting) {
+			quiet++
+		}
+	}
+	close(done)
+	group.Wait()
+	if quiet > 0 {
+		t.Fatal("sweeps that did nothing and said nothing:", quiet)
+	}
+	must(t, os.Remove(mark))
+}
+
+// Nothing in a copy changes while anyone has a part of it open, or when that is
+// not known. The mark brings the next attempt back.
+func TestCleaningWaits(t *testing.T) {
+	rounds(t, []string{"idle", "open", "reading", "hidden", "unknown"}, func(f *fixture, mode string) {
+		t, how := f.T, mode
+		if mode == "unknown" {
+			how = "reading"
+			f.r.holders = func(string) (int, int, error) { return 0, 0, errors.New("no list") }
+		}
+		os.Remove(f.tools + "/child")
+		must(t, os.WriteFile(f.tools+"/session.py", []byte(session), 0600))
+		f.body(`echo "$` + secretName + `" >scripts/kept.py
+echo "$` + secretName + `" >scripts/closed.py; chmod 000 scripts/closed.py
+mkdir scripts/shut; echo "$` + secretName + `" >scripts/shut/a.py
+/usr/bin/python3 -I "$T/session.py" "$T/child" ` + how + `
+while [ ! -s "$T/child" ]; do sleep 0.02; done
+sleep 0.2; chmod 000 scripts/shut
+agent edit_pipeline`)
+		stopped := false
+		stop := func() {
+			if stopped {
+				return
+			}
+			stopped = true
+			f.sweep("child")
+			for _, pid := range f.lines("child") {
+				for end := time.Now().Add(3 * time.Second); exec.Command("ps", "-p", pid).Run() == nil; time.Sleep(20 * time.Millisecond) {
+					if time.Now().After(end) {
+						t.Fatal("child still running", pid)
+					}
+				}
+			}
+		}
+		defer stop()
+		j, r := f.start()
+		f.refused(j, r, "credential")
+		if mode == "unknown" && !slices.Contains(r.codes(), "process_check_failed") || (mode == "idle" || mode == "open") != slices.Contains(r.codes(), "process_in_copy") {
+			t.Error(r.codes())
+		}
+		dir, mark := f.ws+"/"+copyDir(j.ID)+"/scripts/", f.ws+"/"+folder(j.ID)+"/"+credentialFile
+		untouched := func(when string) {
+			t.Helper()
+			// Some volumes keep no modes, so there the file never was closed.
+			closed := os.FileMode(0)
+			if !keepsModes(t, f.ws) {
+				closed = 0700
+			}
+			raw, e := os.ReadFile(dir + "kept.py")
+			st, e2 := os.Lstat(dir + "closed.py")
+			_, e3 := os.Lstat(mark)
+			shut, e4 := os.Lstat(dir + "shut")
+			if e = errors.Join(e, e2, e3, e4); e != nil || !strings.Contains(string(raw), secretValue) || st.Mode().Perm() != closed || shut.Mode().Perm() != closed {
+				t.Fatal(when, e)
+			}
+		}
+		untouched("at the end")
+		// Other rounds in this workspace keep no mark, so the answer is about this one.
+		if e := f.r.Sweep(); !errors.Is(e, jobs.ErrUnverified) {
+			t.Error("swept while in use", e)
+		}
+		untouched("after a sweep")
+		stop()
+		f.r.holders = nil
+		done := make(chan error, 2)
+		for range 2 {
+			go func() { done <- f.r.Sweep() }()
+		}
+		must(t, errors.Join(<-done, <-done))
+		must(t, f.r.Sweep())
+		for _, name := range []string{dir + "kept.py", dir + "closed.py", dir + "shut/a.py", mark} {
+			if _, e := os.Lstat(name); !errors.Is(e, os.ErrNotExist) {
+				t.Error("left behind", name, e)
+			}
+		}
+		f.noSecret()
+	})
+}
+
+// A new script can repeat a record key in its name and in its text.
+func TestKeyInBoth(t *testing.T) {
+	t.Parallel()
+	f := setup(t, `echo "KEEP = 'c00650'" >scripts/c00650.py; agent edit_pipeline`)
+	j, r := f.start()
+	f.refused(j, r, "name_withheld")
+	raw, e := f.s.Root.ReadFile(resultFile(j.ID))
+	must(t, e)
+	if strings.Contains(digests.ReplaceAllString(string(raw), "-"), "c00650") || !slices.Contains(r.Reasons, Reason{Code: "restricted_text", Path: "(withheld)"}) {
+		t.Fatal(string(raw))
+	}
+}
+
+// A key such as c00650 can turn up in a digest by chance.
+var digests = regexp.MustCompile(`[0-9a-f]{32,}`)
+
+// restricted lists the files that hold a record key, an account or an original
+// sentence. The copy is the assistant's own workspace and is not searched.
+func (f *fixture) restricted() (hits []string) {
+	f.Helper()
+	files := map[string]string{}
+	for name, text := range readAll(f.T, f.ws) {
+		files[name] = digests.ReplaceAllString(name+"\n"+text, "-")
+	}
+	n := 0
+	for _, row := range strings.Split(readAll(f.T, study.source+"/data")["comments.csv"], "\n")[1:] {
+		cells := strings.Split(row, ",")
+		if len(cells) < 7 {
+			continue
+		}
+		n++
+		for name, text := range files {
+			if strings.HasPrefix(name, "assist/") && strings.Contains(name, "/copy/") {
+				continue
+			}
+			for _, value := range []string{cells[0], cells[5], cells[6]} {
+				if strings.Contains(text, value) {
+					hits = append(hits, name)
+				}
+			}
+		}
+	}
+	if n != 980 || len(files) < 10 {
+		f.Fatal("too little to search", n, len(files))
+	}
+	slices.Sort(hits)
+	return slices.Compact(hits)
+}
+
+func (f *fixture) noSecret() {
+	f.Helper()
+	for name, text := range readAll(f.T, f.ws) {
+		if strings.Contains(name+"\n"+text, secretValue) {
+			f.Error("credential in", name)
+		}
+	}
+	must(f.T, filepath.WalkDir(f.ws, func(name string, d fs.DirEntry, e error) error {
+		if e == nil && d.Type()&fs.ModeSymlink != 0 {
+			if to, err := os.Readlink(name); err != nil || strings.Contains(to, secretValue) {
+				f.Error("credential in the target of", name, err)
+			}
+		}
+		return e
+	}))
+}
+
+func TestOnlyReferences(t *testing.T) {
+	t.Parallel()
+	f := setup(t, "true")
+	for _, ref := range []egress.Reference{{Kind: "copy", Seed: "x"}, {Kind: "status", ID: "x"}, {Kind: "reply", ID: "x"}} {
+		if _, _, e := f.r.Prepare("another", f.access, "seed", []egress.Reference{ref}); !errors.Is(e, egress.ErrRestricted) {
+			t.Error(ref.Kind, e)
+		}
+	}
+	files, text, e := f.r.Prepare("templated", f.access, "seed", []egress.Reference{{Kind: "template", ID: "system"}})
+	if e != nil || files != f.binding.CopySHA256 || text == f.binding.InstructionSHA256 {
+		t.Fatal(e)
+	}
+}
+
+func keepsModes(t *testing.T, dir string) bool {
+	t.Helper()
+	name := dir + "/modes"
+	must(t, os.WriteFile(name, nil, 0600))
+	defer os.Remove(name)
+	must(t, os.Chmod(name, 0))
+	st, e := os.Lstat(name)
+	must(t, e)
+	return st.Mode().Perm() == 0
+}
+
+// What lsof leaves out is not taken for a copy without users.
+func TestHolders(t *testing.T) {
+	t.Parallel()
+	dir, e := canonical(t.TempDir())
+	must(t, e)
+	if _, _, e = holders(dir + "/missing"); e == nil {
+		t.Error("no such folder, but a list")
+	}
+	copied := dir + "/\u526f\u672c x"
+	must(t, os.MkdirAll(copied+"/sub", 0700))
+	must(t, os.MkdirAll(copied+"-other", 0700))
+	want := func(when string, writers, users int) {
+		t.Helper()
+		if w, u, e := holders(copied); e != nil || w != writers || u != users {
+			t.Fatal(when, w, u, e)
+		}
+	}
+	must(t, os.WriteFile(copied+"/sub/f", nil, 0600))
+	must(t, os.WriteFile(copied+"-other/f", nil, 0600))
+	near, e := os.Open(copied + "-other/f")
+	must(t, e)
+	defer near.Close()
+	want("nobody", 0, 0)
+	f, e := os.Open(copied + "/sub/f")
+	must(t, e)
+	defer f.Close()
+	want("reader", 0, 1)
+	must(t, os.Chmod(copied+"/sub", 0))
+	defer os.Chmod(copied+"/sub", 0700)
+	want("reader in a closed folder", 0, 1)
+	must(t, f.Close())
+	want("closed folder", 0, 0)
+}
