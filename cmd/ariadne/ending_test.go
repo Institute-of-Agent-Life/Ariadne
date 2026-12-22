@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -138,7 +141,46 @@ func TestCoreLeavesRun(t *testing.T) {
 	if now, e := f.Jobs().Get(run.ID); e != nil || now.Exec != "started" || now.Waiting != "paused" {
 		t.Fatal(now, e)
 	}
+	// Late copies of a decision about the task leave a newer one about this run
+	// alone, in both directions.
+	now := time.Now()
+	keep := func(request, route string, after time.Duration, answered bool) obj {
+		body := obj{"request_id": request}
+		what := "POST /v1/" + route
+		x := obj{"request_sha256": fmt.Sprintf("%x", sha256.Sum256(append([]byte(what+"\n"), encodeTest(body)...))), "what": what, "at": now.Add(after * time.Millisecond).UTC().Format(time.RFC3339Nano)}
+		if answered {
+			x["answer"] = obj{}
+		}
+		require(t, os.WriteFile(filepath.Join(f.work, "core-requests", request+".json"), encodeTest(x), 0600))
+		return body
+	}
+	held := func() {
+		t.Helper()
+		if now, e := f.Jobs().Get(run.ID); e != nil || now.Exec != "started" || now.Waiting != "paused" {
+			t.Fatal("the later pause was undone", now, e)
+		}
+	}
+	on := keep("late-on", "jobs/"+run.ID+"/resume", 1, false)
+	keep("hold-task", "tasks/"+id+"/pause", 2, true)
+	f.api.ask(t, 200, "jobs/"+run.ID+"/resume", on, nil)
+	held()
+	var said struct {
+		Paused    []string `json:"paused"`
+		Overruled bool     `json:"overruled"`
+	}
+	resume := keep("late-resume", "tasks/"+id+"/resume", 3, false)
+	keep("hold", "jobs/"+run.ID+"/pause", 4, true)
+	f.api.ask(t, 200, "tasks/"+id+"/resume", resume, &said)
+	held()
+	if said.Overruled {
+		t.Fatal("the task itself was not resumed")
+	}
+	pause := keep("late-pause", "tasks/"+id+"/pause", 5, false)
 	f.api.ask(t, 200, "jobs/"+run.ID+"/resume", obj{"request_id": "on"}, nil)
+	f.api.ask(t, 200, "tasks/"+id+"/pause", pause, &said)
+	if len(said.Paused) != 0 || said.Overruled {
+		t.Fatal("the later resume was undone", said)
+	}
 	until(t, "the run", func() bool { now, e := f.Jobs().Get(run.ID); return e == nil && now.Terminal() })
 	f.api.ask(t, 200, "tasks/"+id+"/resume", obj{"request_id": "again"}, nil)
 	v = f.settled(t, id)

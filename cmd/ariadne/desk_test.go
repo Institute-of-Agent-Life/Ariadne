@@ -1,11 +1,13 @@
 package main
 
 import (
+	"archive/zip"
 	"bufio"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +19,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
@@ -455,4 +458,130 @@ func TestDeskRisk(t *testing.T) {
 type jobView struct {
 	jobs.Job
 	Risk *policy.Risk `json:"risk"`
+}
+
+// forget leaves a request as a core does that ends before it kept the answer.
+func (f *taskFixture) forget(t *testing.T, request string) {
+	t.Helper()
+	name := filepath.Join(f.work, "core-requests", request+".json")
+	var x obj
+	require(t, json.Unmarshal(data(t, name), &x))
+	if x["answer"] == nil {
+		t.Fatal(request, x)
+	}
+	delete(x, "answer")
+	require(t, os.WriteFile(name, encodeTest(x), 0600))
+}
+
+// A reply that was cut short was paid for. Only a new decision sends its step
+// again, not the late copy of a request that already led to it.
+func TestDeskCutReply(t *testing.T) {
+	t.Parallel()
+	f := taskSetup(t)
+	f.share(t)
+	f.qualify(t)
+	var script map[string]any
+	require(t, json.Unmarshal(data(t, "../../examples/p04-agents/model/normal.json"), &script))
+	turns := script["turns"].([]any)
+	turns[1].(obj)["response"].(obj)["cut"] = true
+	raw := strings.ReplaceAll(string(encodeTest(script)), "$base", f.base)
+	require(t, os.WriteFile(f.script, []byte(raw), 0600))
+	id := f.create(t, f.input("cut", "核对产品月 08-2025-05 的规则。"))
+	sent := 1
+	for _, x := range []struct {
+		request, op string
+		body        obj
+	}{{"go", "resume", obj{}}, {"again", "resume", obj{}}, {"word", "inputs", obj{"text": "请继续核对。"}}} {
+		ask := obj{"request_id": x.request, "body": x.body}
+		f.api.ask(t, 200, "tasks/"+id+"/"+x.op, ask, nil)
+		sent++
+		for range 3 {
+			v := f.settled(t, id)
+			if v.State.State != "failed" || v.State.Detail != "reply_incomplete" || len(v.Agent.Turns) != sent || v.Agent.Turns[sent-1].Outcome != "failed" {
+				t.Fatal(x.request, sent, string(encodeTest(v)))
+			}
+			f.forget(t, x.request)
+			f.api.ask(t, 200, "tasks/"+id+"/"+x.op, ask, nil)
+		}
+	}
+}
+
+// What the researcher wrote at a handback goes to the next model and may come
+// back in its replies. A bundle holds none of it.
+func TestHandbackStaysHere(t *testing.T) {
+	t.Parallel()
+	const secret, typed = "只在交還說明裡的句子", "研究者直接輸入的句子"
+	f := taskSetup(t)
+	f.share(t)
+	f.qualify(t)
+	// Two turns: a call with the word as its argument, then a question.
+	play := func(expect, word string) {
+		var script map[string]any
+		require(t, json.Unmarshal(data(t, "../../examples/p04-agents/model/normal.json"), &script))
+		turns := script["turns"].([]any)[:2]
+		for _, x := range turns {
+			x.(obj)["expect"].(obj)["contains"] = expect
+			x.(obj)["response"].(obj)["text"] = "收到：" + word
+			x.(obj)["response"].(obj)["request_id"] = fmt.Sprintf("synthetic-%x", sha256.Sum256(encodeTest(x)))[:40]
+		}
+		turns[0].(obj)["response"].(obj)["tool_calls"].([]any)[0].(obj)["arguments"] = obj{"run": word}
+		turns[1].(obj)["response"].(obj)["tool_calls"] = []any{}
+		require(t, os.WriteFile(f.script, encodeTest(obj{"synthetic": true, "turns": turns}), 0600))
+	}
+	play("08-2025-05", f.base)
+	from := f.create(t, f.input("first", "核对产品月 08-2025-05 的规则。"))
+	f.api.ask(t, 200, "tasks/"+from+"/inputs", obj{"request_id": "typed", "body": obj{"text": typed}}, nil)
+	f.settled(t, from)
+	var held struct {
+		Takeover jobs.Takeover `json:"takeover"`
+	}
+	f.api.ask(t, 200, "tasks/"+from+"/takeover", obj{"request_id": "take", "body": obj{"by": "tester"}}, &held)
+	f.api.ask(t, 200, "tasks/"+from+"/handback", obj{"request_id": "back", "body": obj{"takeover_id": held.Takeover.ID, "by": "tester", "exceptions": []string{secret}}}, nil)
+
+	play(secret, secret)
+	x := f.input("second", "")
+	var made taskCreated
+	f.api.ask(t, 200, "tasks", obj{"request_id": "second", "channel": "local", "study": x.Study, "base_run": x.Base, "fields": obj{"key": x.Fields.Key, "account": x.Fields.Account, "text": x.Fields.Text, "label": x.Fields.Label, "relations": x.Fields.Relations}, "selection": x.Selection, "goal": "", "by": x.By, "limits": x.Limits, "continues_from": from}, &made)
+	if v := f.settled(t, made.TaskID); v.State.Waiting != "researcher_input" || len(v.Agent.Turns) < 2 {
+		t.Fatal(string(encodeTest(v)))
+	}
+	replies, e := filepath.Glob(filepath.Join(f.work, "tasks", made.TaskID, "turns", "*.json"))
+	require(t, e)
+	if len(replies) != 2 || !strings.Contains(string(data(t, replies[0])), secret) || !strings.Contains(string(data(t, replies[1])), secret) {
+		t.Fatal("the model did not repeat it", replies)
+	}
+
+	// A bundle waits until nothing is open any more.
+	f.api.ask(t, 200, "tasks/"+made.TaskID+"/stop", obj{"request_id": "stop"}, nil)
+	q := bundle.Request{Profile: bundle.Handoff, Study: bundle.Study{ID: "t01", Synthetic: true}}
+	plan, e := bundle.Preview(f.runs, f.work, q)
+	if e != nil {
+		t.Fatalf("%#v", e)
+	}
+	_, e = bundle.Export(f.runs, f.work, bundle.ExportRequest{Request: q, RequestID: "words", PreviewSHA256: plan.PreviewSHA256})
+	require(t, e)
+	z, e := zip.OpenReader(filepath.Join(f.work, "bundles", "words.zip"))
+	require(t, e)
+	defer z.Close()
+	ordinary, turnsKept := false, 0
+	for _, m := range z.File {
+		r, e := m.Open()
+		require(t, e)
+		text, e := io.ReadAll(r)
+		require(t, e)
+		require(t, r.Close())
+		if strings.Contains(string(text), secret) {
+			t.Error("left in", m.Name)
+		}
+		ordinary = ordinary || strings.Contains(string(text), typed)
+		if strings.Contains(m.Name, "tasks/"+made.TaskID+"/turns/") {
+			t.Error("reply left in", m.Name)
+		}
+		if strings.Contains(m.Name, "tasks/"+from+"/turns/") {
+			turnsKept++
+		}
+	}
+	if !ordinary || turnsKept == 0 {
+		t.Fatal("the rest of the work is missing", ordinary, turnsKept)
+	}
 }

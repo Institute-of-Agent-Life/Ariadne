@@ -319,7 +319,22 @@ func TestCutReply(t *testing.T) {
 	if st.State != "failed" || st.Detail != "reply_incomplete" || turn.Outcome != "failed" || turn.CostState != "settled" || turn.Cost != 124 || turn.Reply != "" || len(turn.Calls) != 0 {
 		t.Fatal(st, string(encode(turn)))
 	}
-	f.advance(id, "waiting", "authorization")
+	// A request from before the failure, or without knowledge of it, does not
+	// have it sent again.
+	if stuck, e := f.Stuck(id); e != nil || stuck != turn.JobID {
+		t.Fatal(stuck, e)
+	}
+	for _, seen := range [][]string{nil, {f.show(id).Turns[0].JobID}} {
+		if st, e = f.Proceed(t.Context(), id, seen); e != nil || st.State != "failed" || st.Detail != "reply_incomplete" || f.sent() != 2 {
+			t.Fatal(st, e, f.sent())
+		}
+	}
+	if st, e = f.Proceed(t.Context(), id, []string{turn.JobID}); e != nil || st.Waiting != "authorization" {
+		t.Fatal(st, e)
+	}
+	if stuck, e := f.Stuck(id); e != nil || stuck != "" {
+		t.Fatal(stuck, e)
+	}
 	turns := f.show(id).Turns
 	if turns[2].Outcome != "succeeded" || f.job(turns[2].JobID).OriginStep != f.job(turn.JobID).OriginStep || !bytes.Equal(f.bodies[1], f.bodies[2]) {
 		t.Fatal(string(encode(turns[2])))

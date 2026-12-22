@@ -417,6 +417,15 @@ func TestReviewFlow(t *testing.T) {
 			if strings.Contains(kind, "first") || kind == "budget" {
 				requireOK(t, budget.Confirm(s, j.ID, 6, true))
 			}
+			if kind == "risk-first" {
+				// The reason that waits is the one that counts.
+				if _, e = ResumeExternal(s, j.ID, check, true, "another reason", flowRun(s, &calls)); !errors.Is(e, jobs.ErrConflict) || calls != 0 {
+					t.Fatal("reason replaced", e, calls)
+				}
+				if r, e := RiskState(s, j.ID); e != nil || r.Approved || r.Approval != "ok" {
+					t.Fatal(r, e)
+				}
+			}
 			hit := false
 			if kind == "lease" || kind == "budget" {
 				s.Fault = func(pt string) error {
