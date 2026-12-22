@@ -895,7 +895,9 @@ class Evidence(Timed):
             "began at the end": ("began_at", {"started began_at": ...}),
             "earlier version": (None, {stage+" "+field: ... for stage in ("started", "exited", "settled")
                                        for field in ("began_at", "ended_at")}),
-            "filled in": (None, {"started began_at": ..., "exited began_at": ..., "exited ended_at": ...}),
+            "filled in": (None, {"started began_at": ..., "exited began_at": ..., "exited ended_at": ...,
+                                "settled began_at": "started"}),
+            "filled in wrongly": ("began_at", {"started began_at": ..., "exited began_at": ..., "settled began_at": "intent"}),
             "accepted late": (None, {"exited ended_at": "intent", "settled ended_at": "intent"}),
             "corrected": (None, {"exited ended_at": "intent", "settled ended_at": "intent", "settled began_at": "intent"}),
             "corrected wrongly": ("began_at", {"exited ended_at": "started", "settled ended_at": "started",
@@ -936,8 +938,21 @@ class Evidence(Timed):
         between = "2026-01-01T00:00:00.5Z"
         ended = dict(begun, ended_at=at[1], receipt={"reply_sha256": "0"*64}, kind="model_turn")
         for stage, start in (("resolved", at[0]), ("settled", between)):
-            with self.assertRaisesRegex(ValueError, "began_at changed"):
+            with self.assertRaisesRegex(ValueError, "began_at"):
                 times(stage, dict(ended, began_at=start), ended, at[3], "a")
+        sound = dict(begun, began_at=at[1], ended_at=at[2])
+        with self.assertRaisesRegex(ValueError, "began_at changed"):
+            times("settled", dict(sound, began_at=at[2]), sound, at[3], "a")
+        with self.assertRaisesRegex(ValueError, "ended_at at resolved"):
+            times("resolved", dict(begun, ended_at=at[3]), begun, at[3], "a")
+        without = {k: v for k, v in ended.items() if k != "began_at"}
+        times("settled", dict(ended, began_at=at[0]), without, at[3], "a")
+        with self.assertRaisesRegex(ValueError, "began_at"):
+            times("settled", ended, without, at[3], "a")
+        times("exited", ended, begun, at[3], "a")
+        for digest in (True, "x", None):
+            with self.assertRaisesRegex(ValueError, "ended_at before began_at"):
+                times("exited", dict(ended, receipt={"reply_sha256": digest}), begun, at[3], "a")
 
     def test_saved_version_activity(self):
         for change, field in (("missing", "version"), ("read", "version"), ("shared", "version"),

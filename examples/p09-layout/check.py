@@ -1726,16 +1726,20 @@ class Registrations:
             require("intent" not in begun or marks[field] >= utc(begun["intent"], where), where+" before the grant")
             if field not in prior:
                 require(stage in first, where+" at "+stage)
-        if "began_at" in prior and data["began_at"] != prior["began_at"]:
-            # Only a start after the end is corrected, and only from the journal.
-            require(stage == "settled" and "ended_at" in marks and
-                    utc(prior["began_at"], label) > marks["ended_at"] >= marks["began_at"] and
-                    data["began_at"] in begun.values(), label+".began_at changed")
+        if stage != "started" and data.get("began_at") != prior.get("began_at"):
+            # A settlement fills in a start, or replaces one after the end. It
+            # takes the first time in the journal that is not after the end.
+            end = marks.get("ended_at", now)
+            require(stage == "settled" and ("began_at" not in prior or utc(prior["began_at"], label) > end),
+                    label+".began_at changed")
+            known = [begun[k] for k in ("started", "intent") if k in begun and utc(begun[k], label) <= end]
+            equal(data["began_at"], known[0] if known else None, label+".began_at")
         if "ended_at" in prior:
             equal(data["ended_at"], prior["ended_at"], label+".ended_at")
         # A recovered reply ends the work when it was saved. Its acceptance can
         # have been recorded later. No other work ends before it began.
-        reply = data.get("kind") == "model_turn" and (data.get("receipt") or {}).get("reply_sha256")
+        digest = (data.get("receipt") or {}).get("reply_sha256")
+        reply = data.get("kind") == "model_turn" and isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest)
         if len(marks) == 2 and not reply:
             require(marks["began_at"] <= marks["ended_at"], label+".ended_at before began_at")
 
