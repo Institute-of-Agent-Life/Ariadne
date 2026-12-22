@@ -387,6 +387,14 @@ func (j *Journal) Write(r Request, plan func(*Tx) error) (Result, error) {
 	if !fs.ID(r.ID) {
 		return Result{}, ErrInvalid
 	}
+	body, err := json.Marshal(r.Body)
+	if err != nil {
+		return Result{}, ErrInvalid
+	}
+	// Whoever calls a package directly has not been through Parse.
+	if err = Reserved(body, nil); err != nil {
+		return Result{}, err
+	}
 	locks, _ := ordered(r.Locks)
 	sha, err := Digest(map[string]any{"op": r.Op, "body": r.Body, "by": r.By, "locks": locks})
 	if err != nil {

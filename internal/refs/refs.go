@@ -166,8 +166,15 @@ func (e *FieldError) Error() string {
 }
 func (e *FieldError) Is(target error) bool { return target == ErrInvalid }
 
-// Reserved finds members that match, at any depth, and names them by path.
-func Reserved(raw []byte, match func(name string, value any) bool) error {
+// coreOnly are the members that the core writes, whoever asks for something: who
+// did it, and references to decisions.
+func coreOnly(name string, value any) bool {
+	return slices.Contains([]string{"by", "proposed_by", "decided_by"}, name) || name == "kind" && (value == decisionKind || value == "decision")
+}
+
+// Reserved finds the members that only the core writes, at any depth, and names
+// them by path. More, if there is one, adds others to them.
+func Reserved(raw []byte, more func(name string, value any) bool) error {
 	var x any
 	if !fs.UniqueJSON(raw) || json.Unmarshal(raw, &x) != nil {
 		return ErrInvalid
@@ -178,7 +185,7 @@ func Reserved(raw []byte, match func(name string, value any) bool) error {
 		switch v := v.(type) {
 		case map[string]any:
 			for _, k := range slices.Sorted(maps.Keys(v)) {
-				if match(k, v[k]) {
+				if name := strings.ToLower(k); coreOnly(name, v[k]) || more != nil && more(name, v[k]) {
 					found = append(found, at+k)
 				} else {
 					walk(at+k+".", v[k])
@@ -197,13 +204,10 @@ func Reserved(raw []byte, match func(name string, value any) bool) error {
 	return nil
 }
 
-// Parse decodes a request. The core writes identities and decisions, so a
-// request that names one is refused, as is any member that the operation does
-// not know.
+// Parse decodes a request. It refuses what only the core writes, and any member
+// that the operation does not know.
 func Parse(raw []byte, out any) error {
-	if err := Reserved(raw, func(k string, v any) bool {
-		return k == "by" || k == "proposed_by" || k == "decided_by" || k == "kind" && v == decisionKind
-	}); err != nil {
+	if err := Reserved(raw, nil); err != nil {
 		return err
 	}
 	if fs.Decode(raw, out) != nil {

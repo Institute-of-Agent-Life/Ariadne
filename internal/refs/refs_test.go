@@ -299,9 +299,19 @@ func TestParse(t *testing.T) {
 	if !errors.As(err, &fields) || !reflect.DeepEqual(fields.Fields, []string{"decided_by", "items.proposed_by"}) {
 		t.Fatal(err)
 	}
-	err = Parse([]byte(`{"text":"a","items":[{"kind":"claim"},{"kind":"research_decision","id":"d"}]}`), &out)
-	if !errors.As(err, &fields) || !reflect.DeepEqual(fields.Fields, []string{"items.kind"}) {
-		t.Fatal(err)
+	for _, kind := range []string{"research_decision", "decision"} {
+		err = Parse([]byte(`{"text":"a","items":[{"kind":"claim"},{"kind":"`+kind+`","id":"d"}]}`), &out)
+		if !errors.As(err, &fields) || !reflect.DeepEqual(fields.Fields, []string{"items.kind"}) {
+			t.Fatal(kind, err)
+		}
+	}
+	// Who calls a package directly gets no further.
+	j := fresh(t)
+	for _, body := range []any{map[string]any{"sample": map[string]any{"by": "researcher"}}, []any{Ref{Kind: "decision", ID: "d"}}, json.RawMessage(`{"Decided_By":null}`)} {
+		_, err = j.Write(Request{Study: study, ID: "r", Op: "op", Body: body, By: Researcher(), Locks: []Lock{Library}}, func(*Tx) error { t.Error("ran"); return nil })
+		if !errors.As(err, &fields) || len(fields.Fields) != 1 {
+			t.Error(body, err)
+		}
 	}
 	for _, bad := range []string{`{"text":"a","by":"researcher"}`, `{"text":"a","note":1}`, `{"text":"a","text":"b"}`, `{"Text":"a"}`, `{}{}`} {
 		is(t, Parse([]byte(bad), &out), ErrInvalid)

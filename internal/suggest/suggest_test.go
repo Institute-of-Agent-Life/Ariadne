@@ -285,6 +285,10 @@ func TestSubmit(t *testing.T) {
 		"rule.discriminant.state":   {"experiment", raw(t, map[string]any{"rule": map[string]any{"discriminant": map[string]any{"state": "pass"}}})},
 		"seen":                      {"experiment", raw(t, map[string]any{"seen": map[string]any{}})},
 		"set_at":                    {"experiment", raw(t, map[string]any{"set_at": "2026-10-01"})},
+		"sample.by":                 {"experiment", raw(t, map[string]any{"sample": map[string]any{"by": "researcher"}})},
+		"rule.proposed_by":          {"experiment", raw(t, map[string]any{"rule": map[string]any{"proposed_by": nil}})},
+		"basis.kind":                {"experiment", raw(t, map[string]any{"basis": []any{refs.Ref{Study: study, Kind: "decision", ID: "d", Version: 1}}})},
+		"grounds.kind":              {"direction", raw(t, map[string]any{"grounds": refs.Ref{Study: study, Kind: "research_decision", ID: "d"}})},
 		"sample.n":                  {"experiment", raw(t, map[string]any{"sample": map[string]any{"n": 312}})},
 		"pass":                      {"direction", raw(t, map[string]any{"pass": true})},
 	} {
@@ -293,6 +297,9 @@ func TestSubmit(t *testing.T) {
 		if !strings.Contains(err.Error(), field) {
 			t.Errorf("%s is not named: %v", field, err)
 		}
+	}
+	if left := l.formal(t, "suggestion"); len(left) != 1 {
+		t.Error("refused suggestions were stored:", left)
 	}
 	for name, content := range map[string]json.RawMessage{
 		"unknown": with(func(m map[string]any) { m["note"] = "已核对" }),
