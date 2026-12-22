@@ -172,7 +172,7 @@ func (c *Connector) Pull(ctx context.Context) (Counts, error) {
 			if e := c.permitted(); e != nil {
 				return e
 			}
-			page = yuki.Start(ctx, func(ctx context.Context) ([]yuki.Event, error) {
+			page = egress.Start(ctx, func(ctx context.Context) ([]yuki.Event, error) {
 				return c.Client.Events(ctx, c.Conversation, at.After)
 			})
 			return nil

@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
-	"net/http/httptest"
-	"net/url"
 	"os"
 	"reflect"
 	"slices"
@@ -566,27 +564,41 @@ func TestOvertaken(t *testing.T) {
 			t.Fatal("cancelled by an older reading", sent, e)
 		}
 	})
-	t.Run("adopted", func(t *testing.T) {
-		l, svc := serving(t, "summary")
-		svc.View = func(string) yukitest.View { return yukitest.View{Turn: "running"} }
-		l.clocked(0)
-		j, e := l.Delegate(t.Context(), l.request)
-		paused(t, e)
-		must(t, l.Store.Control(j.ID, "stop"))
-		w := yukitest.Root("existing", "running", 1, true)
-		svc.View = func(string) yukitest.View {
-			return yukitest.View{Turn: "running", Works: []map[string]any{w}}
+	// Two readings disagree about who created a Work. Whichever is stored first,
+	// nothing may be cancelled.
+	for _, revision := range []int{1, 2} {
+		for _, first := range []string{"root", "adopted"} {
+			t.Run(fmt.Sprint(first, " first, revision ", revision), func(t *testing.T) {
+				l, svc := serving(t, "summary")
+				svc.View = func(string) yukitest.View { return yukitest.View{Turn: "running"} }
+				l.clocked(0)
+				j, e := l.Delegate(t.Context(), l.request)
+				paused(t, e)
+				must(t, l.Store.Control(j.ID, "stop"))
+				views := map[string]yukitest.View{
+					"root":    {Turn: "running", Works: []map[string]any{yukitest.Root("existing", "running", 1, true)}},
+					"adopted": {Turn: "running", Adopted: yukitest.Root("existing", "running", revision, true)},
+				}
+				read := map[string]answer{}
+				for name, v := range views {
+					svc.View = func(string) yukitest.View { return v }
+					read[name] = l.assess(t.Context(), l.job())
+				}
+				second := map[string]string{"root": "adopted", "adopted": "root"}[first]
+				must(t, l.apply(j, read[first], 0))
+				must(t, l.apply(j, read[second], 0))
+				sent, e := l.stop(t.Context(), j, read["root"].seen, true)
+				if e != nil || len(sent) != 0 || len(svc.Cancels()) != 0 || l.job().Exec != "unverified" || l.reasons() != "works_changed" {
+					t.Fatal(sent, svc.Cancels(), l.job().Exec, l.reasons(), e)
+				}
+				again := l.request
+				again.ID, again.StepKey = "second", "second"
+				if _, e = l.Delegate(t.Context(), again); !errors.Is(e, jobs.ErrConflict) {
+					t.Error("opened the step", e)
+				}
+			})
 		}
-		a := l.assess(t.Context(), l.job())
-		svc.View = func(string) yukitest.View { return yukitest.View{Turn: "running", Adopted: w} }
-		b := l.assess(t.Context(), l.job())
-		must(t, l.apply(j, b, 0))
-		must(t, l.apply(j, a, 0))
-		sent, e := l.stop(t.Context(), j, a.seen, true)
-		if now := l.state().Observation; e != nil || len(sent) != 0 || len(svc.Cancels()) != 0 || now.Adopted == nil || len(now.Works) != 0 || l.job().Exec != "started" {
-			t.Fatal(sent, svc.Cancels(), now, l.job().Exec, e)
-		}
-	})
+	}
 	t.Run("own answers", func(t *testing.T) {
 		l, svc, j := start(t)
 		// Each answer names itself. None may be lost or handed over twice.
@@ -944,44 +956,46 @@ func TestPublishedMeanwhile(t *testing.T) {
 	}
 }
 
-// Start returns only after the transport took the request over, and before the
-// answer. Whoever holds a lock around it has ordered the request.
-func TestStart(t *testing.T) {
+// Two lines are harmless apart. The recipient reads them on one line, where
+// they repeat two columns of a record.
+func TestJoinedLines(t *testing.T) {
 	t.Parallel()
-	answer := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-answer }))
-	defer srv.Close()
-	var results []func() (int, error)
-	for i := range 50 {
-		var taken atomic.Bool
-		// The transport asks for the proxy just before the connection.
-		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, Proxy: func(*http.Request) (*url.URL, error) { taken.Store(true); return nil, nil }}}
-		results = append(results, Start(t.Context(), func(ctx context.Context) (int, error) {
-			time.Sleep(time.Millisecond)
-			req, e := http.NewRequestWithContext(ctx, "GET", srv.URL, nil)
-			if e != nil {
-				return 0, e
-			}
-			resp, e := client.Do(req)
-			if e != nil {
-				return 0, e
-			}
-			return i, resp.Body.Close()
-		}))
-		if !taken.Load() {
-			t.Fatal("returned before the request started")
-		}
+	l, svc := serving(t, "summary")
+	l.say("seq 1\nlabel 1")
+	j, e := l.Delegate(t.Context(), l.request)
+	if !errors.Is(e, egress.ErrRestricted) || svc.Count("POST", "/") != 0 || j.Exec != "abandoned" || j.CostState != "settled" {
+		t.Fatal(e, svc.Count("POST", "/"), j)
 	}
-	close(answer)
-	for i, result := range results {
-		if n, e := result(); e != nil || n != i {
-			t.Fatal(n, e)
-		}
-	}
-	// An exchange that never reaches the network ends the wait as well.
-	broken := errors.New("broken")
-	if _, e := Start(t.Context(), func(context.Context) (int, error) { return 0, broken })(); !errors.Is(e, broken) {
+}
+
+// An earlier attempt staged its text and stopped before there was a job. The
+// text holds what is the token today.
+func TestStagedToken(t *testing.T) {
+	t.Parallel()
+	l, svc := serving(t, "summary")
+	l.say("see " + synthetic + " here")
+	id := jobs.ID(l.request.ID)
+	if _, e := l.Catalog.Stage(l.Store, egressID(id), l.request.Access, l.request.References); e != nil {
 		t.Fatal(e)
+	}
+	holding := func() (names []string) {
+		must(t, fs.WalkDir(l.Store.Root.FS(), ".", func(name string, d fs.DirEntry, e error) error {
+			if e == nil && !d.IsDir() {
+				if raw, err := l.Store.Root.ReadFile(name); err != nil || bytes.Contains(raw, []byte(synthetic)) {
+					names = append(names, name)
+				}
+			}
+			return e
+		}))
+		return names
+	}
+	before := holding()
+	_, e := l.reopen(l.channel).Delegate(t.Context(), l.request)
+	if now := holding(); !errors.Is(e, egress.ErrRestricted) || strings.Contains(e.Error(), synthetic) || svc.Count("POST", "/") != 0 || !slices.Equal(before, now) {
+		t.Fatal(e, svc.Count("POST", "/"), before, now)
+	}
+	if _, e = l.Store.Get(id); e == nil {
+		t.Fatal("a job for the refused text")
 	}
 }
 

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http/httptrace"
 	"os"
 	"strings"
 	"sync"
@@ -219,7 +218,8 @@ func (r *Runner) Delegate(ctx context.Context, q Request) (*jobs.Job, error) {
 	if e != nil {
 		return nil, e
 	}
-	if digest(text) != rec.SHA256 {
+	// A delivery from an earlier attempt was not searched for today's token.
+	if digest(text) != rec.SHA256 || r.Client.holds(string(text)) {
 		return nil, egress.ErrRestricted
 	}
 	b.ContextID, b.ContextSHA256 = rec.ID, rec.SHA256
@@ -303,24 +303,6 @@ func (r *Runner) Resume(ctx context.Context, id string, c policy.Checks, approve
 	return r.recorded(id)(policy.ResumeExternal(r.Store, id, c, approved, reason, r.deliver(ctx)))
 }
 
-// Start begins an exchange and returns once the transport has taken it. A
-// caller that holds dispatch.lock thereby orders the exchange before any later
-// withdrawal, without waiting for the network. The result waits for the end.
-func Start[T any](ctx context.Context, exchange func(context.Context) (T, error)) func() (T, error) {
-	var value T
-	var err error
-	taken, done := make(chan struct{}), make(chan struct{})
-	mark := sync.OnceFunc(func() { close(taken) })
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GetConn: func(string) { mark() }})
-	go func() {
-		value, err = exchange(ctx)
-		mark()
-		close(done)
-	}()
-	<-taken
-	return func() (T, error) { <-done; return value, err }
-}
-
 // send repeats the policy and disclosure checks and starts the submission in
 // the same step under dispatch.lock. A withdrawal is either seen here or comes
 // after the start. An error means that nothing was sent.
@@ -339,7 +321,7 @@ func (r *Runner) send(ctx context.Context, j *jobs.Job) (func() (receipt, error)
 		if now.Exec != "intent" || now.StopRequested || r.Store.CheckGrant == nil {
 			return policy.ErrDenied
 		}
-		rec, e := r.Catalog.Standing(r.Store, now.ContextID, now.ContextSHA256)
+		rec, e := r.Catalog.Recheck(r.Store, now.ContextID, []byte(p.Text))
 		if e != nil {
 			return e
 		}
@@ -349,7 +331,7 @@ func (r *Runner) send(ctx context.Context, j *jobs.Job) (func() (receipt, error)
 		if e = errors.Join(r.authorized(now.Binding, rec.Access), r.Store.CheckGrant(now)); e != nil {
 			return e
 		}
-		answer = Start(ctx, func(ctx context.Context) (receipt, error) { return r.Client.submit(ctx, RequestID(j.ID), j.Yuki) })
+		answer = egress.Start(ctx, func(ctx context.Context) (receipt, error) { return r.Client.submit(ctx, RequestID(j.ID), j.Yuki) })
 		return nil
 	})
 	if answer != nil {

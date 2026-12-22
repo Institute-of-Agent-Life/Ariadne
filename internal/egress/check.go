@@ -348,28 +348,43 @@ func (c *Catalog) Check(s *jobs.Store, a Access, data []byte) error {
 
 // Standing repeats the authorization of one delivery that already passed. That
 // delivery does not count against its own grant again. The caller holds
-// dispatch.lock, so it can act before anything changes. The content needs no
-// second look: its digest, base, level and selection are those that passed.
+// dispatch.lock, so it can act before anything changes. The content is not
+// inspected again: its digest, base, level and selection are those that passed.
+// That suits a recipient who reads the parts one by one.
 func (c *Catalog) Standing(s *jobs.Store, id, sha string) (Record, error) {
-	var r Record
+	r, _, e := c.standing(s, id, sha)
+	return r, e
+}
+
+// Recheck is Standing for a recipient who reads the delivery as one text. Two
+// parts, or two lines, can then say more together than each did alone.
+func (c *Catalog) Recheck(s *jobs.Store, id string, data []byte) (Record, error) {
+	r, sel, e := c.standing(s, id, hash(data))
+	if e == nil {
+		e = c.inspect(sel, string(data), r.Level == "full")
+	}
+	return r, e
+}
+
+func (c *Catalog) standing(s *jobs.Store, id, sha string) (r Record, sel selection, e error) {
 	raw, e := s.Root.ReadFile(receipt(id))
 	if e != nil || json.Unmarshal(raw, &r) != nil || !r.valid() {
-		return r, ErrRestricted
+		return r, sel, ErrRestricted
 	}
 	st, e := audit(s.Root, r.Access)
 	if e != nil {
-		return r, e
+		return r, sel, e
 	}
 	r = st.records[id]
 	if !r.Passed || r.SHA256 != sha || st.requests[id].Base != c.base {
-		return r, ErrRestricted
+		return r, sel, ErrRestricted
 	}
 	delete(st.records, id)
-	sel, e := c.authorize(s, r.Access, st.records)
+	sel, e = c.authorize(s, r.Access, st.records)
 	if e == nil && sel.digest != r.SelectionSHA256 {
 		e = ErrRestricted
 	}
-	return r, e
+	return r, sel, e
 }
 
 // Base is the digest of the archived run that every delivery is made from.

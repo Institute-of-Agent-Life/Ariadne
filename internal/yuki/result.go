@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
 
@@ -105,6 +106,9 @@ func (r *Runner) conclude(j *jobs.Job, a answer) (string, *jobs.Receipt, error) 
 	}
 	if a.err != nil {
 		a.seen = r.blank(j, "request_unreadable")
+	} else if a.seen.Turn != "" && disputed(old.Observation, a.seen) {
+		// No order of the two readings explains this one.
+		a = answer{state: "unverified", seen: r.blank(j, "works_changed")}
 	}
 	if last := old.Observation; last != nil && a.seen.Turn == "" {
 		// A failed reading adds its reason and keeps the last known Works.
@@ -122,6 +126,17 @@ func (r *Runner) conclude(j *jobs.Job, a answer) (string, *jobs.Receipt, error) 
 		}
 	}
 	return a.state, a.receipt, a.err
+}
+
+// disputed reports a Work that one reading calls created and the other adopted.
+func disputed(old *Observation, now Observation) bool {
+	if old == nil {
+		return false
+	}
+	both := func(works []Work, adopted *Work) bool {
+		return adopted != nil && slices.ContainsFunc(works, func(w Work) bool { return w.ID == adopted.ID })
+	}
+	return both(old.Works, now.Adopted) || both(now.Works, old.Adopted)
 }
 
 // follows reports whether a reading can come after an earlier one. A known Work
@@ -389,7 +404,7 @@ func (r *Runner) Hints(ctx context.Context, id string) ([]Work, error) {
 		if e := r.authorized(j.Binding, a); e != nil {
 			return e
 		}
-		page = Start(ctx, func(ctx context.Context) ([]Work, error) { return r.Client.workEvents(ctx, j.Yuki.Conversation) })
+		page = egress.Start(ctx, func(ctx context.Context) ([]Work, error) { return r.Client.workEvents(ctx, j.Yuki.Conversation) })
 		return nil
 	}); e != nil {
 		return nil, e
