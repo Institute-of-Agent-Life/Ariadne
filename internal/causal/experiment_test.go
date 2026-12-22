@@ -531,3 +531,196 @@ func TestAliases(t *testing.T) {
 		return nil
 	}))
 }
+
+// A verdict holds for the model, the measures and the parts that it was made
+// for, and as long as its basis does.
+func TestVerdictBelongs(t *testing.T) {
+	l := fixture(t)
+	first := l.article(t, "first", "两个量表的题项互不重叠。")
+	model := l.full(t).Ref
+	q := l.factorial(model, 0)
+	q.Rule.Test = "两因子验证性因素分析"
+	q.Measures = []refs.Ref{l.measure["warmth"], l.measure["ability"]}
+	version := 0
+	save := func(edit func(*ExperimentRequest)) Draft {
+		t.Helper()
+		next := l.factorial(model, version)
+		next.Rule, next.Measures = q.Rule, slices.Clone(q.Measures)
+		edit(&next)
+		version++
+		return l.save(t, next)
+	}
+	set := func(matter, state string, basis refs.Ref) error {
+		_, err := l.SetVerdict(study, me, VerdictRequest{l.head("draft", version), matter, state, &basis, "核对"})
+		if err == nil {
+			version++
+		}
+		return err
+	}
+	settled := func() {
+		t.Helper()
+		save(func(*ExperimentRequest) {})
+		must(t, set("discriminant", "pass", first))
+		must(t, set("order_evidence", Sufficient, l.passage))
+		if d := l.draft(t); d.Order != Supported {
+			t.Fatalf("%+v", d.Experiment.Rule)
+		}
+	}
+	settled()
+	// The same draft in another order is the same draft.
+	if d := save(func(x *ExperimentRequest) { slices.Reverse(x.Measures); slices.Reverse(x.Contrasts) }); d.Order != Supported {
+		t.Fatalf("%+v", d.Experiment.Rule)
+	}
+	l.gauge(t, "ability", 1, MeasureRequest{Construct: l.construct["ability"], Kind: "column", Column: column("data/panel.csv", "copy")})
+	later := l.change(t, "story", 2, op(t, "redefine", object{"element": "speed-resp", "fields": object{"expected": "-"}}))[0].Ref
+	for name, edit := range map[string]func(*ExperimentRequest){
+		"measure":  func(x *ExperimentRequest) { x.Measures[1] = l.measure["ability"] },
+		"model":    func(x *ExperimentRequest) { x.Model = later },
+		"edge":     func(x *ExperimentRequest) { x.Edges = []string{"resp-intent"} },
+		"contrast": func(x *ExperimentRequest) { x.Contrasts[0].Elements = []string{"resp-intent"} },
+	} {
+		settled()
+		d := save(edit)
+		if r := d.Experiment.Rule; d.Order != Undetermined || r.Discriminant.State != "untested" || r.OrderEvidence.State != "unreviewed" || r.Discriminant.Decision != nil {
+			t.Errorf("%s: %+v", name, r)
+		}
+		// Going back does not bring the verdicts back.
+		if d = save(func(*ExperimentRequest) {}); d.Order != Undetermined {
+			t.Errorf("%s: %+v", name, d.Experiment.Rule)
+		}
+	}
+
+	// Each verdict stands on its own article.
+	settled()
+	l.retract(t, "first")
+	if d := l.draft(t); d.Order != Undetermined || d.Experiment.Rule.Discriminant.State != "pass" {
+		t.Fatalf("%+v", d.Experiment.Rule)
+	}
+	refused(t, set("discriminant", "pass", first), "passage_affected")
+	must(t, l.read(study, func(r *reader) error {
+		src, err := r.Latest("source", "first")
+		must(t, err)
+		refused(t, r.usable(src.Ref), "source_retracted")
+		return r.usable(l.claim)
+	}))
+	run := stocked.run["reduced"]
+	must(t, set("discriminant", "pass", run))
+	if l.draft(t).Order != Supported {
+		t.Fatal("the run holds")
+	}
+	l.Runs = edited{l.Runs, map[refs.Ref]*Run{run: nil}}
+	if l.draft(t).Order != Undetermined {
+		t.Fatal("the run is in quarantine")
+	}
+	l.Runs = l.Runs.(edited).Runs
+	must(t, set("discriminant", "pass", l.claim))
+	if l.draft(t).Order != Supported {
+		t.Fatal("the claim holds")
+	}
+	l.withdraw(t)
+	must(t, l.read(study, func(r *reader) error {
+		var no *library.Refused
+		if err := r.usable(l.claim); !errors.As(err, &no) {
+			t.Fatal(err)
+		}
+		return nil
+	}))
+}
+
+func TestRuleBelongs(t *testing.T) {
+	start := func(t *testing.T) (*lab, *activity) {
+		l, a := fixture(t), &activity{}
+		l.Activity = a
+		a.add(CoverageStarted, "")
+		return l, a
+	}
+	link := func(l *lab, t *testing.T, model string, base int, elements ...string) {
+		t.Helper()
+		l.link(t, model, base, "full", "resp", elements...)
+	}
+	// What a contrast tests counts like the arrows of the draft.
+	for _, element := range []string{"speed-resp", "w-urgency"} {
+		l, a := start(t)
+		a.add(ResultShown, "full")
+		q := l.design(l.full(t).Ref)
+		q.Edges, q.Contrasts = []string{"resp-intent"}, []Planned{planned("c", element, "x", nil)}
+		if d := l.save(t, q); d.Timing != "before" || *d.Experiment.Rule.SetSeq != 2 {
+			t.Fatalf("%+v", d)
+		}
+		link(l, t, "story", 2, "w-trust")
+		if d := l.draft(t); d.Timing != "before" {
+			t.Fatal("the draft does not test this part")
+		}
+		link(l, t, "story", 2, element)
+		if d := l.draft(t); d.Timing != "after" {
+			t.Fatal(element, d.Timing)
+		}
+	}
+	// A result that nobody can name may have been this one.
+	l, a := start(t)
+	a.add(ResultShown, "")
+	if d := l.save(t, l.design(l.full(t).Ref)); d.Timing != Unknown || d.Experiment.Rule.Seen.State != "gap" {
+		t.Fatalf("%+v", d.Experiment.Rule.Seen)
+	}
+
+	// The same words for another variable are a rule that is written now.
+	for name, edit := range map[string]func(*lab, *ExperimentRequest){
+		"measure":  func(l *lab, q *ExperimentRequest) { q.Measures = []refs.Ref{l.measure["speed"]} },
+		"contrast": func(l *lab, q *ExperimentRequest) { q.Contrasts[0].Weights = map[string]int{"slow-low": 1} },
+	} {
+		l, a := start(t)
+		q := l.factorial(l.full(t).Ref, 0)
+		if name == "contrast" {
+			q.Measures = []refs.Ref{l.measure["speed"]}
+		}
+		if d := l.save(t, q); d.Timing != "before" {
+			t.Fatal(d.Timing)
+		}
+		a.add(ResultShown, "full")
+		q.BaseVersion, q.RequestID = 1, l.request()
+		edit(l, &q)
+		if d := l.save(t, q); d.Timing != "after" || *d.Experiment.Rule.SetSeq != 2 {
+			t.Errorf("%s: %+v", name, d)
+		}
+	}
+
+	// A branch comes from its base, with what was seen there.
+	l, a = start(t)
+	a.add(ResultShown, "full")
+	l.full(t)
+	link(l, t, "story", 2, "speed-resp")
+	out := l.change(t, "story", 2, op(t, "fork_order", object{"edge": "resp-intent", "mediators": []any{l.node("warmth"), l.node("ability")}, "keep_direct": false}))
+	l.change(t, out[0].Ref.ID, 1, op(t, "remove_moderation", object{"moderation": "w-trust"}))
+	must(t, l.read(study, func(r *reader) error {
+		o, err := r.Latest("model", out[0].Ref.ID)
+		out[0] = o
+		return err
+	}))
+	if d := l.save(t, l.design(out[0].Ref)); d.Timing != "after" {
+		t.Fatal(d.Timing)
+	}
+}
+
+// Two groups never share a name, and each one can be left out by itself.
+func TestGroupNames(t *testing.T) {
+	l := fixture(t)
+	model := l.full(t).Ref
+	q := l.design(model)
+	q.Factors = []Treatment{speed("x", "y"), urgency()}
+	q.Factors[0].Levels[0].ID, q.Factors[0].Levels[1].ID = "a", "a-b"
+	q.Factors[1].Levels[0].ID, q.Factors[1].Levels[1].ID = "b-c", "c"
+	_, err := l.SaveExperiment(study, me, q)
+	refused(t, err, "group_names_clash")
+	for i, group := range []string{"slow-low", "slow-high", "fast-low", "fast-high"} {
+		q := l.factorial(model, i)
+		q.Dropped = []string{group}
+		d := l.save(t, q)
+		want := []string{}
+		for _, c := range q.Contrasts {
+			if c.Weights[group] != 0 {
+				want = append(want, c.ID)
+			}
+		}
+		equal(t, []any{d.MissingGroups, d.MissingContrasts, len(want)}, []any{[]string{group}, want, 2})
+	}
+}

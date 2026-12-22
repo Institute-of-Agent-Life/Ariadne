@@ -2,6 +2,7 @@ package causal
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -76,7 +77,10 @@ type Rule struct {
 	Discriminant  Verdict    `json:"discriminant"`
 	OrderEvidence Verdict    `json:"order_evidence"`
 	SetAt         *time.Time `json:"set_at"`
-	Seen          *Seen      `json:"seen"`
+	// SetSeq is the last line of the activity log when the rule was written, so
+	// that anybody can check Seen again.
+	SetSeq *int  `json:"set_seq"`
+	Seen   *Seen `json:"seen"`
 }
 
 type SampleSize struct {
@@ -137,7 +141,9 @@ func (s *Store) seen(study refs.Study) (*Seen, error) {
 		case e.Kind == CoverageStarted && out.FromSeq == 0:
 			out.FromSeq = e.Seq
 			whole = whole && !e.Older
-		case e.Kind == ResultShown && e.Run != nil && !slices.Contains(out.Runs, *e.Run):
+		case e.Kind == ResultShown && e.Run == nil:
+			whole = false // Nobody knows which result it was.
+		case e.Kind == ResultShown && !slices.Contains(out.Runs, *e.Run):
 			out.Runs = append(out.Runs, *e.Run)
 		}
 	}
@@ -165,10 +171,15 @@ func (s *Store) SaveExperiment(study refs.Study, by refs.Actor, q ExperimentRequ
 		if err != nil {
 			return err
 		}
-		if old.Rule.SetAt == nil || x.Rule.Text != old.Rule.Text || x.Rule.Test != old.Rule.Test {
-			x.Rule.SetAt = new(tx.At())
+		// The same words about something else are another rule.
+		if old.Rule.SetAt == nil || x.Rule.Text != old.Rule.Text || x.Rule.Test != old.Rule.Test ||
+			fs.Digest(x.about()) != fs.Digest(old.about()) || fs.Digest(x.Contrasts) != fs.Digest(old.Contrasts) {
+			x.Rule.SetAt, x.Rule.SetSeq = new(tx.At()), nil
 			if x.Rule.Seen, err = s.seen(study); err != nil {
 				return err
+			}
+			if s.Activity != nil {
+				x.Rule.SetSeq = &x.Rule.Seen.ToSeq
 			}
 		}
 		_, err = tx.Put("experiment", named(q.Head, "experiment"), q.BaseVersion, x)
@@ -180,14 +191,26 @@ func (s *Store) SaveExperiment(study refs.Study, by refs.Actor, q ExperimentRequ
 	return done.Outputs[0], nil
 }
 
-// design checks a draft against its model and works out the groups.
+// about is what a verdict on a draft was made for: the model, the measures and
+// the parts that are tested, in any order.
+func (x Experiment) about() any {
+	measures := []string{}
+	for _, m := range x.Measures {
+		measures = append(measures, refText(m))
+	}
+	return []any{x.Model, slices.Compact(sortedCopy(measures)), slices.Compact(sortedCopy(x.elements()))}
+}
+
+// design checks a draft against its model and works out the groups. A verdict
+// does not pass on to a draft that is about something else.
 func (r *reader) design(model refs.Ref, d Design, old Experiment) (Experiment, error) {
 	x := Experiment{Schema: "ariadne.experiment-draft/v1", Model: model, Edges: list(d.Edges), Measures: list(d.Measures), Factors: list(d.Factors),
 		Contrasts: list(d.Contrasts), OrderConditions: list(d.OrderConditions), Timing: list(d.Timing), Sample: old.Sample, Rule: old.Rule}
-	if old.Schema == "" || d.Rule.Test != old.Rule.Test {
+	other := old.Schema == "" || fs.Digest(x.about()) != fs.Digest(old.about())
+	if other || d.Rule.Test != old.Rule.Test {
 		x.Rule.Discriminant = Verdict{State: "untested"}
 	}
-	if old.Schema == "" {
+	if other {
 		x.Rule.OrderEvidence = Verdict{State: "unreviewed"}
 	}
 	x.Rule.Text, x.Rule.Test, x.Rule.OnMissing = d.Rule.Text, d.Rule.Test, Undetermined
@@ -227,6 +250,9 @@ func (r *reader) design(model refs.Ref, d Design, old Experiment) (Experiment, e
 		}
 	}
 	all := x.crossing()
+	if len(slices.Compact(sortedCopy(all))) != len(all) {
+		return x, refuse("group_names_clash")
+	}
 	x.Groups = without(all, d.Dropped)
 	if len(x.Groups)+len(d.Dropped) != len(all) {
 		return x, invalid("dropped")
@@ -348,14 +374,55 @@ func (r *reader) draft(d *Draft) (err error) {
 }
 
 func (r *reader) order(rule Rule) (string, error) {
-	if rule.Discriminant.State != "pass" || rule.OrderEvidence.State != Sufficient || rule.OrderEvidence.Basis == nil {
+	if rule.Discriminant.State != "pass" || rule.OrderEvidence.State != Sufficient {
 		return Undetermined, nil
 	}
-	ok, err := r.stands(rule.OrderEvidence.Basis)
-	if err != nil || !ok {
-		return Undetermined, err
+	for _, v := range []Verdict{rule.Discriminant, rule.OrderEvidence} {
+		if v.Basis == nil {
+			return Undetermined, nil
+		}
+		var no *library.Refused
+		if err := r.usable(*v.Basis); errors.As(err, &no) {
+			return Undetermined, nil
+		} else if err != nil {
+			return Undetermined, err
+		}
 	}
 	return Supported, nil
+}
+
+// usable refuses the basis of a verdict that no longer holds, of whatever kind.
+func (r *reader) usable(ref refs.Ref) error {
+	switch ref.Kind {
+	case "passage":
+		return r.admissible(ref, "", library.Parts{})
+	case "claim":
+		c, err := r.library().Claim(ref)
+		if err != nil {
+			return err
+		}
+		all := library.Parts{}
+		for i := range c.Passages {
+			all.Passages = append(all.Passages, i)
+		}
+		for i := range c.Statistics {
+			all.Statistics = append(all.Statistics, i)
+		}
+		return r.admissible(ref, "background", all)
+	case "source":
+		states, err := r.library().States(r.Study, []refs.Ref{ref})
+		if err == nil && states[ref] != library.Active {
+			err = refuse("source_" + states[ref])
+		}
+		return err
+	case "run":
+		if _, err := r.run(ref); err != nil {
+			return refuse("run_unavailable")
+		}
+		return nil
+	}
+	_, err := r.Resolve(ref)
+	return err
 }
 
 // timing compares the snapshot with what is known about the runs today. A later
@@ -404,16 +471,32 @@ func (r *reader) timing(x Experiment) (string, error) {
 	return "before", nil
 }
 
-// linkedTo lists the runs that anybody linked to an arrow of the draft.
+// linkedTo lists the runs that anybody linked to a part that the draft tests, in
+// its model or in one that this was made from.
 func (r *reader) linkedTo(x Experiment) (map[refs.Ref]bool, error) {
-	all, err := r.links(x.Model.ID)
-	out := map[refs.Ref]bool{}
-	for _, l := range all {
-		if l.Kind == "run" && slices.ContainsFunc(l.Elements, func(id string) bool { return slices.Contains(x.Edges, id) }) {
-			out[l.Ref] = true
+	tested, out := x.elements(), map[refs.Ref]bool{}
+	for at := &x.Model; at != nil; {
+		all, err := r.links(at.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, l := range all {
+			if l.Kind == "run" && slices.ContainsFunc(l.Elements, func(id string) bool { return slices.Contains(tested, id) }) {
+				out[l.Ref] = true
+			}
+		}
+		id := at.ID
+		for at != nil && at.ID == id {
+			m, err := load[Model](r, "model", *at)
+			if err != nil {
+				return nil, err
+			}
+			if at = nil; m.Parent != nil {
+				at = &m.Parent.Ref
+			}
 		}
 	}
-	return out, err
+	return out, nil
 }
 
 type SampleRequest struct {
@@ -475,8 +558,8 @@ func (s *Store) settle(study refs.Study, by refs.Actor, h library.Head, kind str
 		if basis != nil {
 			if d.Basis = []refs.Ref{*basis}; kind == "order_evidence" {
 				err = r.quoted(basis, nil)
-			} else {
-				_, err = r.Resolve(*basis)
+			} else if _, err = r.Resolve(*basis); err == nil {
+				err = r.usable(*basis)
 			}
 			if err != nil {
 				return err
