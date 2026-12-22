@@ -17,6 +17,10 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
 )
 
+// A turn is marked before its last check and is sent right after it. If the core
+// ends between the two, it is rightly given up. These tests want one that left.
+const onItsWay = 700 * time.Millisecond
+
 // A core that ends lets the turn on its way finish within a few seconds and
 // starts no other. The next core leaves the task alone until the researcher
 // resumes it, and a turn that was cut off is never sent again.
@@ -44,6 +48,7 @@ func TestCoreEnds(t *testing.T) {
 				f.api.ask(t, 200, "tasks/"+id, nil, &v)
 				return len(v.Agent.Turns) == 1 && (v.Agent.Turns[0].Exec == "intent" || v.Agent.Turns[0].Exec == "started")
 			})
+			time.Sleep(onItsWay)
 			// A connection without a request keeps the listener busy for longer
 			// than the first turn takes. No second turn may start meanwhile.
 			idle, e := net.Dial("tcp", strings.TrimPrefix(f.api.URL, "http://"))
@@ -188,6 +193,7 @@ func TestCoreEndsRequest(t *testing.T) {
 				x := turns()
 				return len(x) == 1 && (x[0].Exec == "intent" || x[0].Exec == "started")
 			})
+			time.Sleep(onItsWay)
 			var core serve.Core
 			f.api.ask(t, 200, "core", nil, &core)
 			require(t, syscall.Kill(core.PID, syscall.SIGTERM))
