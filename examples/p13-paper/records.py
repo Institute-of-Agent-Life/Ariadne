@@ -14,8 +14,31 @@ def sha(data):
     return sha256(data).hexdigest()
 
 
+def plain(value):
+    """Write a Decimal as a JSON number only when the binary float holds the same value."""
+    need(type(value) is Decimal and Decimal(repr(float(value)))==value,"JSON number "+str(value)+" not exact")
+    return float(value)
+
+
 def canonical(obj):
-    return json.dumps(obj,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
+    return json.dumps(obj,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False,default=plain).encode()
+
+
+class Token(str):
+    """A JSON number as written. Resolved once its field is known."""
+
+
+def numbers(value,path):
+    """Fractions become exact Decimals. No number passes through a binary float."""
+    if type(value) is dict:
+        return {k:numbers(v,path+"."+k) for k,v in value.items()}
+    if type(value) is list:
+        return [numbers(v,path+"."+str(i)) for i,v in enumerate(value)]
+    if type(value) is Token:
+        need(value not in ("NaN","Infinity","-Infinity"),path+" nonfinite "+value)
+        exact=decimal(str(value),path)
+        return int(value) if re.fullmatch("-?[0-9]+",value) else exact
+    return value
 
 
 def read(path):
@@ -29,17 +52,11 @@ def loads(raw,path):
             need(k not in result,str(path)+"."+k+" duplicate key")
             result[k]=v
         return result
-    def invalid(token):
-        raise ValueError(str(path)+" nonfinite "+token)
     try:
-        def finite(value):
-            import math
-            result=float(value)
-            need(math.isfinite(result),path+" nonfinite "+value)
-            return result
-        return json.loads(raw,object_pairs_hook=unique,parse_constant=invalid,parse_float=finite)
+        value=json.loads(raw,object_pairs_hook=unique,parse_constant=Token,parse_float=Token,parse_int=Token)
     except (UnicodeError,json.JSONDecodeError) as e:
         raise ValueError(str(path)+" JSON "+str(e)) from e
+    return numbers(value,str(path))
 
 
 def decimal(s,field):
@@ -194,6 +211,10 @@ def checked(where):
     return decorate
 
 
+# The step name declared by the baseline manifest that runs estimate.py.
+ESTIMATE_STEP="estimate"
+
+
 def archive(folder,run,checksum,*,base=False):
     """Read a P01 snapshot. The receipt digest and output digests cover raw bytes."""
     where=str(folder)+"/run.json"
@@ -263,8 +284,8 @@ def archive(folder,run,checksum,*,base=False):
     need(type(report) is dict,str(path)+" object")
     for k,typ in (("term",str),("n",int)):
         shape(report.get(k),typ,str(path)+"."+k)
-    need(type(report.get("estimate")) in (int,float),str(path)+".estimate number")
-    need(type(report.get("se")) in (int,float),str(path)+".se number")
+    need(type(report.get("estimate")) in (int,Decimal),str(path)+".estimate number")
+    need(type(report.get("se")) in (int,Decimal),str(path)+".se number")
     values=[decimal(row[3],str(folder)+" unit.csv.score") for row in tables["unit"]]
     n=len(values)
     if n>1:
@@ -273,8 +294,12 @@ def archive(folder,run,checksum,*,base=False):
         need(abs(se-decimal(str(report["se"]),str(path)+".se"))<=Decimal("1e-12"),str(path)+".se sample error")
     estimate=str(report["estimate"])
     decimal(estimate,str(path)+".estimate")
-    steps={outputs["out/"+name]["step"] for name in ["report.json"]+[k+".csv" for k in heads]}
-    need(len(steps)==1,where+".outputs step consistent with report")
+    products={"out/report.json"}|{"out/"+name+".csv" for name in heads}
+    for i,row in enumerate(info["outputs"]):
+        need(row["path"] not in products or row["step"]==ESTIMATE_STEP,
+             where+".outputs."+str(i)+".step "+row["step"]+" is not the estimate step")
+    if "steps" in info:
+        need(ESTIMATE_STEP in [row["name"] for row in info["steps"]],where+".steps estimate missing")
     return dict(run=run,run_sha256=checksum,outputs=hashes,tables=tables,
                 inputs=[dict(path=k,sha256=v["sha256"]) for k,v in paths["files"].items() if v["role"]=="input"],
                 variables=[variables[k] for k in sample],term=report["term"],n=report["n"],estimate=estimate)

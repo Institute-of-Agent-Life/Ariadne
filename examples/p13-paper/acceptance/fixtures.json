@@ -1788,5 +1788,250 @@
     "file": "examples/p13-paper/test_round.py",
     "class": "Replay",
     "name": "test_same_block_directive"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_delivery_before_rights_recovery"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_lookup_before_rights_recovery"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_wait_without_later_revocation"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_after_without_declared_revocation"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_revocation_outcomes"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_foreign_rerun"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_foreign_review_chain"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_study_review"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_failure_after_observation"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_replayed_selection"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_replayed_failure"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_switch_after_replay"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_unknown_receiving_step"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_receiving_step_of_other_output"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_unknown_registered_base"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_receiving_step"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_self_source"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_citation_source_of_run"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_unmapped_source"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_unregistered_run_study"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_unregistered_measurement_study"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_unregistered_coding_study"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_repeated_run"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_complete_lag_checked"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_partial_lag_checked"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_changed_rerun_score"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_integer_estimate"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_tiny_delta"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_extreme_delta"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_rounded_total"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_delta_exponent_limit"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_estimate_range"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_long_integer"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_unknown_output_step"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_undeclared_output_step"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_declared_output_step"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_reordered_files"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_duplicate_preview_input"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_synchronized_version"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_synchronized_study"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_synchronized_cells"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_synchronized_table"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_synchronized_manuscript"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_placements"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_replayed_first_decision"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_replayed_second_decision"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_conflicting_decision_replay"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_wrong_version_after_replay"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_unread_comparison_audience"
   }
 ]

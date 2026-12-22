@@ -184,40 +184,39 @@ def trace(graph):
         path="graph.json.contents."+key
         need(body["name"]==key and body["kind"]==kind(key) and body["study"]==nodes[key]["study"],
              path+" node identity")
+        need(body["study"]["id"] in graph["studies"],
+             "graph.json.nodes."+key+".study "+body["study"]["id"]+" not registered")
         refs=body["sources"]
         need(len({canonical(x) for x in refs})==len(refs) and all(x in nodes.values() for x in refs),
              path+".sources unresolved or duplicate")
     need(not bodies[origin]["sources"],"graph.json.contents."+origin+".sources origin")
+    # Every dependency, whether recorded as a use or only listed by its consumer.
+    links={(src,dst):("graph.json.uses."+src+"."+dst,record)
+           for src,group in graph["uses"].items() for dst,record in group.items()}
+    for dst,body in bodies.items():
+        for i,source in enumerate(body["sources"]):
+            src=next(k for k in nodes if nodes[k]==source)
+            links.setdefault((src,dst),("graph.json.contents."+dst+".sources."+str(i)+" "+src,None))
+    required={"coding":"ruleset","measurement":"coding","run":"measurement","hypothesis":"run"}
     reverse=defaultdict(list)
     edges=[]
-    for src,group in graph["uses"].items():
-        for dst,record in group.items():
-            path="graph.json.uses."+src+"."+dst
-            if kind(dst)=="hypothesis":
-                need(kind(src)=="run",path+" support run gap")
-            if kind(dst)=="measurement":
-                need(kind(src)=="coding",path+" coding gap")
+    for (src,dst),(path,record) in links.items():
+        need(src!=dst,path+" self source")
+        wanted=required.get(kind(dst),kind(src))
+        need(kind(src)==wanted,path+(" support " if wanted=="run" else " ")+wanted+" gap")
+        pairs="unknown"
+        if record is not None:
             need(isinstance(record,dict) and record.get("ref")==nodes[src] and
                  record.get("consumer")==nodes[dst],path+" ref endpoints")
             need(nodes[src] in bodies[dst]["sources"],path+" sources gap")
-            mapping=record["map"]
-            pairs="unknown" if mapping is None else [
-                dict(source_part=a,consumer_part=b) for a,b in mapping.items()]
-            edges.append(dict(source=src,consumer=dst,map=pairs,certainty="certain"))
-            reverse[dst].append(src)
+            if record["map"] is not None:
+                pairs=[dict(source_part=a,consumer_part=b) for a,b in record["map"].items()]
+        edges.append(dict(source=src,consumer=dst,map=pairs,certainty="certain"))
+        reverse[dst].append(src)
     for key in nodes:
-        required={"coding":"ruleset","measurement":"coding","run":"measurement"}
-        if kind(key) in required:
-            dependency=required[kind(key)]
-            need(reverse[key] and all(kind(x)==dependency for x in reverse[key]),
-                 "graph.json.uses."+key+" "+dependency+" gap")
-    for dst,body in bodies.items():
-        for source in body["sources"]:
-            if source not in [nodes[x] for x in reverse[dst]]:
-                # A use with no part mapping still establishes the dependency.
-                src=next(k for k in nodes if nodes[k]==source)
-                edges.append(dict(source=src,consumer=dst,map="unknown",certainty="certain"))
-                reverse[dst].append(src)
+        # A hypothesis may lose its support, which is reported as a gap below.
+        if kind(key) in required and kind(key)!="hypothesis":
+            need(reverse[key],"graph.json.uses."+key+" "+required[kind(key)]+" gap")
     support=[k for k in reverse[focus] if kind(k)=="run"]
     impact=propagate(edges,focus,graph["changed"]) if support else {}
     direct=set(propagate(edges,focus,"all")) if support else set()
@@ -284,6 +283,12 @@ def reading(g,affected):
         returned=bookmark(saved[1],modes,states)==saved[1],auto_apply=g["effects"][-1]["kind"]=="approved")
 
 
+def inputs(rows):
+    """Input identity by unique path. The order of the archived list carries no meaning."""
+    index={x["path"]:x["sha256"] for x in rows}
+    return index if len(index)==len(rows) else None
+
+
 @checked("graph.json")
 def verify_receipt(preview,r):
     # The score is numeric. Retain the byte-level output digest separately for propagation.
@@ -299,7 +304,7 @@ def verify_receipt(preview,r):
     if expected["unit"] is None or actual["unit"] is None:
         return "preview_mismatch"
     return reconcile(expected,actual,preview["term"],r["term"],r["n"],
-                     canonical(preview["inputs"])==canonical(r["inputs"]))
+                     inputs(preview["inputs"])==inputs(r["inputs"])!=None)
 
 
 @checked("graph.json")
@@ -411,6 +416,22 @@ def fold(plan):
 
 
 @checked("graph.json")
+def stream(graph,name):
+    """Distinct events of one stream. A verbatim replay never shifts the switch point."""
+    plan=graph["plan"]
+    if name=="switch":
+        return list(sequence(plan["events"],"graph.json.plan.events"))[:-1]+[graph["switch"]]
+    return list(sequence(plan[name],"graph.json.plan.events"))
+
+
+@checked("graph.json")
+def snapshots(graph,name):
+    """The folded plan after each distinct event."""
+    events=stream(graph,name)
+    return [fold(dict(graph["plan"],events=events[:i])) for i in range(1,len(events)+1)]
+
+
+@checked("graph.json")
 def race(case):
     """Each intent owns a separate commit. Only a published revocation changes rights."""
     events=case["events"]
@@ -421,7 +442,8 @@ def race(case):
     committed=set()
     published=set()
     interrupted=set()
-    waited=recovered=visible=ready=refused=renamed=looked=False
+    waited=None
+    recovered=visible=ready=refused=renamed=looked=False
     initial=checked=None
     reads=0
     recoveries=0
@@ -430,6 +452,8 @@ def race(case):
         msg="graph.json.races."+str(e["seq"])+"."+who+"."+op+" "
         if op=="lock":
             need(not owner,msg+"missing unlock, lock already held")
+            # A committed revocation stays pending until its own next lock recovers it.
+            need(who=="rights" or "rights" not in committed-published,msg+"rights recover required first")
             if who=="export":
                 need(initial is not None,msg+"precheck required")
                 need(not ready and not refused,msg+"delivery terminal")
@@ -438,7 +462,7 @@ def race(case):
             step="lock"
         elif op=="wait":
             need(not waited and owner=="export" and who=="rights" and who not in committed,msg+"lock")
-            waited=True
+            waited=msg
         elif op=="precheck":
             need(who=="export" and not owner and initial is None,msg+"precheck")
             initial="rights" not in published
@@ -503,6 +527,7 @@ def race(case):
             else:
                 raise ValueError(msg+"unknown operation")
     need(not owner,"graph.json.races unlock required")
+    need(not waited or "rights" in published,str(waited)+"must acquire the lock and publish after the holder unlocks")
     complete=published | ({"export"} if ready or refused else set()) | ({"lookup"} if looked else set())
     if waited:
         complete.add("wait")
@@ -510,7 +535,7 @@ def race(case):
     need(committed==published and "paper" in published,"graph.json.races recover/publish required")
     need((looked if initial is None else ready or refused),"graph.json.races incomplete delivery")
     return dict(internal="paper" in published,ready=ready,refused=refused,visible=visible,initial=initial,
-        waited=waited,interrupted="paper" in interrupted,recovered_rights=recovered,recoveries=recoveries,
+        waited=waited is not None,interrupted="paper" in interrupted,recovered_rights=recovered,recoveries=recoveries,
         publications=int("paper" in published),readable_before_ready=False)
 
 

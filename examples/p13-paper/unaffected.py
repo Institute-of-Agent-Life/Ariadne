@@ -426,6 +426,26 @@ def fixed(reason, suffix, paths):
         NO_ALTERNATIVE[path+suffix] = reason
 
 
+COMPARED = "comparison-0.001.json comparison-0.0001.json".split()
+
+
+def compared(reason, paths):
+    fixed(reason, "", " ".join(table+"."+path for table in COMPARED for path in paths.split()))
+
+
+compared("版本、替代格和區間狀態各只有一個列舉值", """
+output.schema output.alternative output.steps.0.interval.status output.steps.1.interval.status
+""")
+compared("A、B、C 沒有額外路徑，離開清單固定為空", "output.steps.0.exits output.steps.1.exits")
+compared("運行已封存，該身份只有一份回執摘要", """
+output.cells.0.run_sha256 output.cells.1.run_sha256 output.cells.2.run_sha256
+""")
+compared("D 格沒有執行，不能帶回執摘要", "output.cells.3.run_sha256")
+compared("請求只指向合成研究中版本為零的封存運行，其他種類或版本不構成完整引用", """
+request.original_old.kind request.original_old.version request.original_old.study.synthetic
+request.common_old.kind request.common_old.version request.common_old.study.synthetic
+request.common_new.kind request.common_new.version request.common_new.study.synthetic
+""")
 fixed("上游輸出僅能替換 input", ".role", """
 graph.json.pending.0
 """)

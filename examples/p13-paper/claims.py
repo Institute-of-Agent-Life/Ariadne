@@ -73,6 +73,8 @@ def shortest(graph,start,end):
 def locations(rows,document,where,expected=None):
     need(rows and len(rows)==len(document),where+"."+str(min(len(rows),len(document)))+" occurrence count")
     seen=set()
+    manuscripts=[row["document"] for row in rows]
+    common=max(manuscripts,key=manuscripts.count)
     for i,(row,text) in enumerate(zip(rows,document)):
         path=where+"."+str(i)
         doc=row["document"]
@@ -84,6 +86,7 @@ def locations(rows,document,where,expected=None):
         seen.add(key)
         need(doc["sha256"]==sha(canonical(document)) and ref["sha256"]==sha(text.encode()) and
              span(text,row["span"])==row["text"],path+" text/span")
+        need(doc==common,path+".document common manuscript")
         if row["result"] is not None:
             locator(row["result"],path+".result")
             need(expected is None or row["result"]==expected,path+" result version")
@@ -176,7 +179,7 @@ def claims(e,p,line,tables=None):
             cell=loc["locator"].get("comparison",{})
             rows=[x for x in tables[ref["id"]]["cells"] if x["cell"]==cell.get("key")]
             need(cell.get("table")=="cells" and len(rows)==1,path+".result.key missing comparison cell")
-            need(rows[0]["status"]=="ok" and type(rows[0].get(cell.get("field"))) in (int,float),
+            need(rows[0]["status"]=="ok" and type(rows[0].get(cell.get("field"))) in (int,Decimal),
                  path+".result.field unavailable")
         need(loc==registered["result"],path+".result registered binding")
     bound={i for i,r in enumerate(e["mentions"]) if r["result"] is not None}
@@ -274,6 +277,7 @@ def review(r,graph=None):
     proposal=step["proposal"]
     reference(proposal,where+"binding.proposal","proposal")
     reference(r["rerun"],where+"rerun","rerun")
+    need(r["rerun"]["study"]==proposal["study"],where+"rerun study differs from the proposal")
     reg={x["id"]:x for x in [proposal,r["rerun"]]}
     need(r["rerun"]["sha256"]==sha(canonical(step)),where+"binding current generation")
     checks={}
@@ -293,7 +297,7 @@ def review(r,graph=None):
         plan=graph["plan"]
         flow=step["stream"]
         need(flow in ("switch","retry","events"),where+"binding.stream")
-        events=plan["events"][:-1]+[graph["switch"]] if flow=="switch" else plan[flow]
+        events=impact.stream(graph,flow)
         final=impact.fold(dict(plan,events=events))
         seq=step["event_seq"]
         need(final["event_seq"]==seq and seq is not None,where+"binding.event_seq last selection")
@@ -305,6 +309,10 @@ def review(r,graph=None):
         row=next(x for x in plan["receipts"] if x["run"]==result["selected"])
         need(proposal["id"]==row["proposal"] and proposal["sha256"]==row["content_sha256"],
              where+"binding.proposal content_sha256")
+        # The proposal, its grants and its runs belong to the study whose measurement it replaces.
+        need(row["content_sha256"]==sha(canonical(graph["replace"])),where+"binding.proposal content")
+        need(all(proposal["study"]==x["source"]["measurement"]["study"] for x in graph["replace"]),
+             where+"binding.proposal study differs from its content")
         need(impact.verify_receipt(graph["preview"],row)=="verified",where+"binding selected receipt")
         current=dict(study=proposal["study"],kind="run",id=row["run"],version=0,sha256=row["run_sha256"])
         need(not r["trusted"] or r["trusted"]==[current],where+"trusted selected run generation")
@@ -393,7 +401,7 @@ def compare_cell(table,locator):
         if not isinstance(value,dict) or value.get("status","ok")!="ok" or field not in value:
             return "no_value"
         value=value[field]
-    if type(value) not in (float,int) or not Decimal(str(value)).is_finite():
+    if type(value) not in (Decimal,int):
         return "no_value"
     return value
 

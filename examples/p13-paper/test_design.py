@@ -873,7 +873,7 @@ class Design(unittest.TestCase):
 
     def test_numeric_cell(self):
         self.n["cell"]["locator"]["comparison"]["key"]="B"
-        self.assertEqual(self.numeric()["cell"],0.215)
+        self.assertEqual(self.numeric()["cell"],check.Decimal("0.215"))
 
     def test_comparison_pair(self):
         a,b=self.g["comparisons"]

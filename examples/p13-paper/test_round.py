@@ -16,6 +16,7 @@ import claims
 import contrasts
 import impact
 import live
+import premises
 import records
 import revision
 import test_census
@@ -232,18 +233,28 @@ class Replay(unittest.TestCase):
             self.table(i,change)
         self.assertEqual(len(self.tables()),2)
 
-        root=shutil.copytree(ROOT,self.tmp/"case")
+        root=self.complete("A3")
+        check.compare(check.compute(root),read(root/"expected.json"))
+
+    def complete(self,*runs):
+        """A full copy holding the edited archives and tables, with every reference updated."""
+        root=shutil.copytree(ROOT,self.tmp/"case",ignore=shutil.ignore_patterns("._*"))
         original=contrasts.snapshot(root)
-        key="receipts/A3/outputs/out/report.json"
-        run="receipts/A3/run.json"
-        updates=contrasts.rebound(original,run,(self.tmp/run).read_bytes())
-        updates[key]=(self.tmp/key).read_bytes()
+        updates={}
+        for key in runs:
+            folder=self.tmp/"receipts"/key
+            run="receipts/"+key+"/run.json"
+            updates.update(contrasts.rebound({**original,**updates},run,(folder/"run.json").read_bytes()))
+            for path in folder.rglob("*"):
+                if path.is_file():
+                    updates[path.relative_to(self.tmp).as_posix()]=path.read_bytes()
         for entry in self.g["comparisons"]:
             name=entry["path"]
-            updates.update(contrasts.rebound({**original,**updates},name,(self.tmp/name).read_bytes()))
+            if (self.tmp/name).exists():
+                updates.update(contrasts.rebound({**original,**updates},name,(self.tmp/name).read_bytes()))
         for name,raw in updates.items():
             (root/name).write_bytes(raw)
-        check.compare(check.compute(root),read(root/"expected.json"))
+        return root
 
     def mentions(self):
         return claims.claims(self.e,self.p,self.docs[0],check.comparisons(ROOT,self.g))
@@ -692,6 +703,390 @@ class Replay(unittest.TestCase):
 
     def test_change_render_outcome(self):
         self.assertEqual(check.error_of(revision.render,"abcdef",[],[3],[0,1],False),"rendered")
+
+    def test_reject_delivery_before_rights_recovery(self):
+        case=self.g["races"]["committed_export"]
+        steps=("paper.lock paper.commit paper.unlock paper.recover export.precheck "
+               "rights.lock rights.commit rights.interrupt "
+               "export.lock export.recheck export.rename export.read export.ready export.unlock "
+               "rights.lock rights.recover rights.unlock").split()
+        case["events"]=numbered([dict(zip(("intent","op"),x.split("."))) for x in steps])
+        with self.assertRaisesRegex(ValueError,"races.9.export.lock.*rights recover"):
+            impact.race(case)
+
+    def test_reject_lookup_before_rights_recovery(self):
+        case=self.g["races"]["committed_export"]
+        rows=case["events"]
+        i=next(i for i,e in enumerate(rows) if e["op"]=="interrupt")+1
+        case["events"]=numbered(rows[:i]+[dict(intent="lookup",op=op) for op in ("lock","snapshot","unlock")]+rows[i:])
+        case["required"].append("lookup")
+        with self.assertRaisesRegex(ValueError,"races.9.lookup.lock.*rights recover"):
+            impact.race(case)
+
+    def test_reject_wait_without_later_revocation(self):
+        case=self.g["races"]["wait"]
+        case["events"]=numbered([e for e in case["events"] if e["intent"]!="rights" or e["op"]=="wait"])
+        case["required"].remove("rights")
+        with self.assertRaisesRegex(ValueError,"races.8.rights.wait.*acquire"):
+            impact.race(case)
+
+    def test_reject_after_without_declared_revocation(self):
+        g=read(ROOT/"graph.json")
+        premises.validate("graph",g,self.docs)
+        case=g["races"]["after"]
+        case["events"]=numbered([e for e in case["events"] if e["intent"]!="rights"])
+        case["required"].remove("rights")
+        with self.assertRaisesRegex(ValueError,"graph.json.races.after.required fixed scenario"):
+            premises.validate("graph",g,self.docs)
+
+    def test_same_revocation_outcomes(self):
+        keys=("ready","refused","waited","recovered_rights")
+        got={k:tuple(impact.race(self.g["races"][k])[x] for x in keys) for k in ("committed_export","wait","after")}
+        self.assertEqual(got,dict(committed_export=(False,True,False,True),wait=(True,False,True,False),
+                                  after=(True,False,False,False)))
+
+    def foreign(self,*refs):
+        self.trust("A2")
+        self.r=deepcopy(self.r)
+        south=dict(id="south",synthetic=True)
+        for ref in refs:
+            {"proposal":self.r["binding"]["proposal"],"rerun":self.r["rerun"],
+             "trusted":self.r["trusted"][0]}[ref]["study"]=south
+        self.r["rerun"]["sha256"]=sha(canonical(self.r["binding"]))
+        for row,ref in zip(self.r["planned_checks"],(self.r["binding"]["proposal"],self.r["rerun"])):
+            row["expects"]=deepcopy(ref)
+
+    def rejected_review(self,reason):
+        with self.assertRaisesRegex(ValueError,reason):
+            claims.review(self.r,self.g)
+        root=self.complete()
+        (root/"review.json").write_bytes(canonical(self.r))
+        with self.assertRaisesRegex(ValueError,reason):
+            check.compute(root,False)
+
+    def test_reject_foreign_rerun(self):
+        self.foreign("rerun")
+        self.rejected_review("review.json.rerun study")
+
+    def test_reject_foreign_review_chain(self):
+        self.foreign("proposal","rerun","trusted")
+        with self.assertRaisesRegex(ValueError,"review.json.binding.proposal study"):
+            claims.review(self.r,self.g)
+
+    def test_same_study_review(self):
+        self.foreign()
+        root=self.complete()
+        (root/"review.json").write_bytes(canonical(self.r))
+        self.assertEqual(check.compute(root,False)["review"]["state"],"done")
+
+    def test_change_failure_after_observation(self):
+        self.observed_retry()
+        got=self.reruns()
+        self.assertEqual(got["failure"],["failed","blocked"])
+        self.assertEqual(got["retry"]["selected"],"A4")
+
+    def replayed(self,name,edit):
+        root=self.complete()
+        obj=read(root/name)
+        edit(obj)
+        (root/name).write_bytes(canonical(obj))
+        return check.compute(root,False)
+
+    def test_same_replayed_selection(self):
+        got=self.replayed("graph.json",lambda g:g["plan"]["events"].append(g["plan"]["events"][-1]))
+        self.assertEqual(got,check.compute(ROOT))
+
+    def test_same_replayed_failure(self):
+        got=self.replayed("graph.json",lambda g:g["plan"]["retry"].insert(1,g["plan"]["retry"][0]))
+        self.assertEqual(got,check.compute(ROOT))
+
+    def test_change_switch_after_replay(self):
+        self.plan["events"].append(self.plan["events"][-1])
+        self.trust("A3","switch")
+        self.assertEqual(claims.review(self.r,self.g)["review"]["state"],"done")
+
+    def receive(self,step):
+        self.g["pending"][0]["step"]=step
+        self.plan["bases"]={step:self.plan["bases"]["B"]}
+        return self.reruns()
+
+    def test_reject_unknown_receiving_step(self):
+        with self.assertRaisesRegex(ValueError,"pending.0.step ghost"):
+            self.receive("ghost")
+
+    def test_reject_receiving_step_of_other_output(self):
+        with self.assertRaisesRegex(ValueError,"pending.0.step C.*A.unit"):
+            self.receive("C")
+
+    def test_reject_unknown_registered_base(self):
+        self.plan["bases"]["ghost"]=self.plan["bases"]["B"]
+        with self.assertRaisesRegex(ValueError,"plan.bases.ghost"):
+            self.reruns()
+
+    def test_same_receiving_step(self):
+        self.assertEqual(self.receive("B")["resolved"]["used"],["unit"])
+
+    def add_source(self,key,source):
+        self.g["contents"][key]["sources"].append(self.g["nodes"][source])
+
+    def test_reject_self_source(self):
+        self.add_source("run","run")
+        with self.assertRaisesRegex(ValueError,"contents.run.sources.1.*self"):
+            impact.trace(self.g)
+
+    def test_reject_citation_source_of_run(self):
+        self.add_source("run","aside")
+        with self.assertRaisesRegex(ValueError,"contents.run.sources.1.*aside.*measurement"):
+            impact.trace(self.g)
+
+    def test_change_unmapped_source(self):
+        self.g["contents"]["appendix"]["sources"].append(self.g["nodes"]["figure"])
+        self.assertIn("appendix",impact.trace(self.g)["withdraw"])
+
+    def ghost(self,key):
+        self.change_node(key,study=dict(id="ghost",synthetic=True))
+        self.refresh_graph()
+        with self.assertRaisesRegex(ValueError,"nodes."+key+".study ghost"):
+            impact.trace(self.g)
+
+    def test_reject_unregistered_run_study(self):
+        self.ghost("south-run")
+
+    def test_reject_unregistered_measurement_study(self):
+        self.ghost("south-measure")
+
+    def test_reject_unregistered_coding_study(self):
+        self.ghost("south-coding")
+
+    def test_reject_repeated_run(self):
+        def repeat(q,t):
+            q["common_old"]=q["common_new"]=q["original_old"]
+            for cell in t["cells"][1:3]:
+                cell.update({k:t["cells"][0][k] for k in ("run","run_sha256")})
+        for i in range(2):
+            self.table(i,repeat)
+        with self.assertRaisesRegex(ValueError,"comparison-0.001.json.request.*three distinct runs"):
+            self.tables()
+
+    def lag_checked(self,empty):
+        statuses=self.lag(empty)
+        root=self.complete("A1")
+        check.compare(check.compute(root),read(root/"expected.json"))
+        return statuses
+
+    def test_change_complete_lag_checked(self):
+        self.assertEqual(self.lag_checked(False),["absent"]*2)
+
+    def test_same_partial_lag_checked(self):
+        self.assertEqual(self.lag_checked(True),["not_estimable"]*2)
+
+    def test_reject_changed_rerun_score(self):
+        self.archive_change("A1","unit.csv",lambda b:b.replace(b",0.2\n",b",0.200\n"))
+        digest=self.plan["receipts"][0]["run_sha256"]
+        def update(q,t):
+            q["original_old"]["sha256"]=t["cells"][0]["run_sha256"]=digest
+        for i in range(2):
+            self.table(i,update)
+        with self.assertRaisesRegex(ValueError,"plan.receipts same outputs"):
+            check.compute(self.complete("A1"))
+
+    def estimate(self,token,delta):
+        """Set the A3 estimate and both nonzero differences as literal JSON tokens."""
+        self.archive_change("A3","report.json",lambda b:b.replace(b"0.215",token.encode()))
+        digest=self.plan["receipts"][2]["run_sha256"]
+        for i,item in enumerate(self.g["comparisons"]):
+            self.table(i,lambda q,t:None)
+            path=self.tmp/item["path"]
+            raw=(ROOT/path.name).read_text()
+            old=read(ROOT/path.name)["request"]["common_new"]["sha256"]
+            raw=raw.replace(old,digest)
+            head,mid=raw.split('"cell": "C"')
+            mid=mid.replace("0.215",token,1)
+            first,second=mid.split('"kind": "spec"')
+            second=second.replace("0.0",delta,1).replace('"delta": 0\n','"delta": '+delta+"\n",1)
+            path.write_text(head+'"cell": "C"'+first+'"kind": "spec"'+second)
+            item["ref"]["sha256"]=item["ref"]["id"]=sha(path.read_bytes())
+
+    def test_change_integer_estimate(self):
+        self.estimate("1","0.785")
+        self.assertEqual([t["total"]["delta"] for t in self.tables().values()],[check.Decimal("0.785")]*2)
+        root=self.complete("A3")
+        check.compare(check.compute(root),read(root/"expected.json"))
+
+    def raw_delta(self,old,new):
+        item=self.g["comparisons"][0]
+        path=self.tmp/item["path"]
+        source=path if path.exists() else ROOT/item["path"]
+        raw=source.read_text()
+        self.assertIn(old,raw)
+        path.write_text(raw.replace(old,new,1))
+        item["ref"]["sha256"]=item["ref"]["id"]=sha(path.read_bytes())
+
+    def test_reject_tiny_delta(self):
+        self.raw_delta('"delta": 0.0','"delta": 1e-401')
+        with self.assertRaisesRegex(ValueError,"comparison-0.001.json.output.steps.0.delta decimal range"):
+            self.tables()
+
+    def test_reject_extreme_delta(self):
+        self.raw_delta('"delta": 0.0','"delta": -1e-999999999999999999999')
+        with self.assertRaisesRegex(ValueError,"comparison-0.001.json.output.steps.0.delta decimal range"):
+            self.tables()
+
+    def test_reject_rounded_total(self):
+        self.estimate("0.216","0.001")
+        self.assertEqual(len(self.tables()),2)
+        self.raw_delta('"total": {\n      "delta": 0.001','"total": {\n      "delta": 0.00100000000000000001')
+        with self.assertRaisesRegex(ValueError,"comparison-0.001.json.total.delta"):
+            self.tables()
+
+    def test_same_delta_exponent_limit(self):
+        for token in ("0e-400","0E+400"):
+            with self.subTest(token=token):
+                shutil.copyfile(ROOT/"comparison-0.001.json",self.tmp/"comparison-0.001.json")
+                self.raw_delta('"delta": 0.0','"delta": '+token)
+                self.assertEqual(len(self.tables()),2)
+
+    def test_reject_estimate_range(self):
+        with self.assertRaisesRegex(ValueError,"report.json.estimate decimal range"):
+            self.archive_change("A3","report.json",lambda b:b.replace(b"0.215",b"1e-401"))
+
+    def test_reject_long_integer(self):
+        with self.assertRaisesRegex(ValueError,"report.json.n decimal range"):
+            self.archive_change("A3","report.json",lambda b:b.replace(b'"n": 4',b'"n": '+b"4"*5000))
+
+    def run_change(self,key,edit):
+        folder=shutil.copytree(ROOT/"receipts"/key,self.tmp/"receipts"/key)
+        info=read(folder/"run.json")
+        edit(info)
+        raw=canonical(info)
+        (folder/"run.json").write_bytes(raw)
+        i,row=next((i,r) for i,r in enumerate(self.plan["receipts"]) if r["run"]==key)
+        row.update(records.archive(folder,key,sha(raw)))
+        role=("original_old","common_old","common_new")[i]
+        def update(q,t):
+            q[role]["sha256"]=t["cells"][i]["run_sha256"]=row["run_sha256"]
+        for j in range(2):
+            self.table(j,update)
+        return self.complete(key)
+
+    def test_reject_unknown_output_step(self):
+        def rename(info):
+            for row in info["outputs"]:
+                row["step"]="not-a-step"
+        with self.assertRaisesRegex(ValueError,"run.json.outputs.0.step not-a-step"):
+            self.run_change("A3",rename)
+
+    def test_reject_undeclared_output_step(self):
+        with self.assertRaisesRegex(ValueError,"run.json.steps estimate"):
+            self.run_change("A3",lambda info:info.update(steps=[dict(name="other")]))
+
+    def test_same_declared_output_step(self):
+        root=self.run_change("A3",lambda info:info.update(steps=[dict(name="estimate")]))
+        check.compare(check.compute(root),read(root/"expected.json"))
+
+    def test_same_reordered_files(self):
+        root=self.run_change("A3",lambda info:info["files"].reverse())
+        check.compare(check.compute(root),read(root/"expected.json"))
+
+    def test_reject_duplicate_preview_input(self):
+        preview=deepcopy(self.g["preview"])
+        preview["inputs"].append(preview["inputs"][0])
+        self.assertEqual(impact.verify_receipt(preview,self.plan["receipts"][0]),"preview_mismatch")
+
+    def synchronized(self,**changes):
+        for row in (self.e["mentions"][3],self.e["registration"][3]):
+            row["document"].update(changes)
+            row["sentence"].update(changes)
+
+    def test_reject_synchronized_version(self):
+        self.synchronized(version=99)
+        with self.assertRaisesRegex(ValueError,"mentions.3.document common manuscript"):
+            self.mentions()
+
+    def test_reject_synchronized_study(self):
+        self.synchronized(study=dict(id="south",synthetic=True))
+        with self.assertRaisesRegex(ValueError,"mentions.3.document common manuscript"):
+            self.mentions()
+
+    def placed(self):
+        premises.placements(self.e,self.g)
+
+    def test_reject_synchronized_cells(self):
+        self.bind_all("B")
+        for row in self.e["registration"][1:]:
+            row["result"]["locator"]["comparison"]["key"]="B"
+        self.mentions()
+        with self.assertRaisesRegex(ValueError,"mentions.1.result fixed placement"):
+            self.placed()
+
+    def test_reject_synchronized_table(self):
+        other=self.g["comparisons"][1]["ref"]
+        for loc in [self.e["result"]]+[r["result"] for r in self.e["mentions"]+self.e["registration"] if r["result"]]:
+            loc["ref"]=other
+        self.mentions()
+        with self.assertRaisesRegex(ValueError,"mentions.1.result fixed placement"):
+            self.placed()
+
+    def test_reject_synchronized_manuscript(self):
+        for row in self.e["mentions"]+self.e["registration"]:
+            row["document"]["version"]=row["sentence"]["version"]=99
+        self.mentions()
+        with self.assertRaisesRegex(ValueError,"mentions.0.document fixed manuscript"):
+            self.placed()
+
+    def test_same_placements(self):
+        self.placed()
+        self.assertEqual(self.mentions()["V285"]["bound"],6)
+
+    def second_version(self):
+        version=self.p["revisions"][1]
+        version["from_seq"]=1
+        for decision in self.p["decisions"][1:]:
+            decision.update(item_version=2,candidate_sha256=version["candidate_sha256"])
+        self.p["decisions"][1]["spans"][0]["text"]="待補充"
+        return check.manuscript(self.p,self.docs)
+
+    def test_same_replayed_first_decision(self):
+        before=self.second_version()
+        self.p["decisions"].insert(1,self.p["decisions"][0])
+        self.assertEqual(check.manuscript(self.p,self.docs),before)
+
+    def test_same_replayed_second_decision(self):
+        before=self.second_version()
+        self.p["decisions"].insert(2,self.p["decisions"][1])
+        self.assertEqual(check.manuscript(self.p,self.docs),before)
+
+    def test_reject_conflicting_decision_replay(self):
+        self.second_version()
+        self.p["decisions"].insert(1,dict(self.p["decisions"][0],item="B"))
+        self.paper_error("decisions.1 seq conflicting replay")
+
+    def test_reject_wrong_version_after_replay(self):
+        self.second_version()
+        rows=self.p["decisions"]
+        rows[1].update(item_version=1,candidate_sha256=self.p["revisions"][0]["candidate_sha256"])
+        rows.insert(1,rows[0])
+        self.paper_error("decisions.1 candidate version at sequence")
+
+    def test_reject_unread_comparison_audience(self):
+        import schema
+        from unittest.mock import patch
+        files=contrasts.snapshot(ROOT)
+        names=[entry["path"] for entry in self.g["comparisons"]]
+        base=check.compute(ROOT)
+        with patch.dict(schema.comparison["request"],audience={"draft","public"}):
+            for name in names:
+                obj=read(ROOT/name)
+                obj["request"]["audience"]="draft"
+                files.update(contrasts.rebound(files,name,canonical(obj)))
+            replay=test_census.Replay(ROOT,files,base)
+            result=test_census.sweep(replay,files,names)
+        fields={name+".request.audience" for name in names}
+        self.assertEqual((result.errors,fields-result.neutral),([],set()))
+        self.assertFalse(fields & result.reasons.keys())
+        with self.assertRaisesRegex(AssertionError,".*".join(sorted(fields))):
+            test_census.verify_inert(result.neutral,{k:v for k,v in test_census.INERT.items() if k.startswith("comparison-")})
+
 
 if __name__=="__main__":
     unittest.main()

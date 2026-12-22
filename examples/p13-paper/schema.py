@@ -1,4 +1,5 @@
 """Structural contracts shared by the offline checker and input tests."""
+from decimal import Decimal
 from records import REF, shape, nullable, digest_field as digest, locator, need, decimal
 from claims import utc
 
@@ -47,8 +48,7 @@ def content(row,path):
 
 
 def numeric(value,path):
-    need(type(value) in (int,float),path+" number")
-    decimal(str(value),path)
+    need(type(value) in (int,Decimal),path+" number")
 
 
 attempt=event(dict(receipt=dict(run=str),failed=dict(authorization=str),retry=dict(authorization=str),
@@ -109,8 +109,8 @@ changes=dict(plot_inputs=dict(before=[str],after=[str]),scripts=mapping(({"py","
                coordinates=dict(range=bounds),filter=dict(script=str)),citation=((str,str,int),(str,str,int)))
 comparison=dict(request=dict(original_old=REF,common_old=REF,common_new=REF,estimate_abs=decimal,se_abs=decimal),
     output=dict(schema={"ariadne.sequence/v1"},cells=[dict(cell=str,run=nullable(str),run_sha256=nullable(digest),
-        status={"ok","absent","invalid","not_estimable"},estimate=nullable(float),n=nullable(int),
-        reason=nullable(str),missing=[str],se=nullable(float),ci=nullable(dict),level=nullable(float),groups=nullable(int),se_type=nullable(str),cluster=nullable(str))],steps=[{"from":str,"to":str,"kind":{"sample","spec"},"delta":numeric,
+        status={"ok","absent","invalid","not_estimable"},estimate=nullable(numeric),n=nullable(int),
+        reason=nullable(str),missing=[str],se=nullable(numeric),ci=nullable(dict),level=nullable(numeric),groups=nullable(int),se_type=nullable(str),cluster=nullable(str))],steps=[{"from":str,"to":str,"kind":{"sample","spec"},"delta":numeric,
         "interval":dict(status={"not_estimated"}),"exits":[]}],total=dict(delta=numeric),order=str,alternative={None}))
 SCHEMAS=dict(graph=graph,paper=paper,evidence=evidence,numbers=numbers,review=review,changes=changes)
 

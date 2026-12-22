@@ -58,7 +58,15 @@ GRAPH={
     "plan.grants.3.bound":{"rerun":"upgrade","step":"A","gen":2},
     "plan.root":"A","preview.term":"mean","effects.0.kind":"approved","effects.1.kind":"withdrawn",
     "reading.0.action":"accept","reading.1.action":"discuss",
+    # What each scenario must contain, stated here and not read back from its events.
+    **{"races."+k+".required":v.split() for k,v in {
+        "before":"export paper rights","check_revoke":"export paper rights","resume":"export paper rights",
+        "repeat":"export paper rights","lock":"lookup paper","committed_export":"export paper rights",
+        "wait":"export paper rights wait","after":"export paper rights","normal":"export lookup paper"}.items()},
 }
+# The manuscript all seven mentions quote, and the cell each one is bound to.
+MANUSCRIPT={"id":"paper/mentions","kind":"document","version":1,"study":{"id":"north","synthetic":True}}
+PLACEMENTS=[None]+[{"table":"cells","key":"A","field":"estimate"}]*6
 PAPER={
     "destinations":[["method",2],["result",0],["discussion",1]],
     "figure_pages":[4,5],"figure_anchor":"plot","caption":"fast","new_caption":"slow",
@@ -185,6 +193,16 @@ def evidence(e,docs):
     need(e["document"]==["回覆越快意願越高","回覆與意願相關","回覆 20%","正文 20%","圖說 20%","演講 20%","表 20%"],
          "document seven mentions")
     need(e["works"]==[["preprint","journal"],["journal","replication"]],"works common data")
+
+
+def placements(e,g):
+    """Each mention against the fixed design, not against the registration stored beside it."""
+    ref=next(x["ref"] for x in g["comparisons"] if x["estimate_abs"]=="0.001")
+    need(len(e["mentions"])==len(PLACEMENTS),"evidence.json.mentions fixed count")
+    for i,(row,cell) in enumerate(zip(e["mentions"],PLACEMENTS)):
+        path="evidence.json.mentions."+str(i)
+        need(all(same(row["document"][k],v) for k,v in MANUSCRIPT.items()),path+".document fixed manuscript")
+        need(same(row["result"],cell and dict(ref=ref,locator=dict(comparison=cell))),path+".result fixed placement")
 
 
 def review(r):

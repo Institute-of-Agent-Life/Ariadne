@@ -45,111 +45,181 @@ rule('comparison cells key DX', '', 'numbers.json.cell.locator.comparison.key')
 rule('comparison-0.0001.json.cells A-D unique order', 'comparison-0.0001.json.output.', """
 cells cells.0.cell cells.1.cell cells.2.cell cells.3.cell
 """)
+rule('comparison-0.0001.json.cells.0.ci type', '', 'comparison-0.0001.json.output.cells.0.ci')
 rule('comparison-0.0001.json.cells.0.cluster type', '', 'comparison-0.0001.json.output.cells.0.cluster')
-rule('comparison-0.0001.json.cells.0.estimate absolute tolerance', '', 'comparison-0.0001.json.output.cells.0.estimate')
+rule('comparison-0.0001.json.cells.0.estimate', '', 'comparison-0.0001.json.output.cells.0.estimate')
+rule('comparison-0.0001.json.cells.0.groups type', '', 'comparison-0.0001.json.output.cells.0.groups')
+rule('comparison-0.0001.json.cells.0.level type', '', 'comparison-0.0001.json.output.cells.0.level')
 rule('comparison-0.0001.json.cells.0.missing length', '', 'comparison-0.0001.json.output.cells.0.missing')
 rule('comparison-0.0001.json.cells.0.n', '', 'comparison-0.0001.json.output.cells.0.n')
 rule('comparison-0.0001.json.cells.0.reason type', '', 'comparison-0.0001.json.output.cells.0.reason')
 rule('comparison-0.0001.json.cells.0.run', '', 'comparison-0.0001.json.output.cells.0.run')
+rule('comparison-0.0001.json.cells.0.run_sha256', '', 'comparison-0.0001.json.output.cells.0.run_sha256')
+rule('comparison-0.0001.json.cells.0.se type', '', 'comparison-0.0001.json.output.cells.0.se')
 rule('comparison-0.0001.json.cells.0.se_type type', '', 'comparison-0.0001.json.output.cells.0.se_type')
+rule('comparison-0.0001.json.cells.0.status', '', 'comparison-0.0001.json.output.cells.0.status')
+rule('comparison-0.0001.json.cells.1.ci type', '', 'comparison-0.0001.json.output.cells.1.ci')
 rule('comparison-0.0001.json.cells.1.cluster type', '', 'comparison-0.0001.json.output.cells.1.cluster')
-rule('comparison-0.0001.json.cells.1.estimate absolute tolerance', '', 'comparison-0.0001.json.output.cells.1.estimate')
+rule('comparison-0.0001.json.cells.1.estimate', '', 'comparison-0.0001.json.output.cells.1.estimate')
+rule('comparison-0.0001.json.cells.1.groups type', '', 'comparison-0.0001.json.output.cells.1.groups')
+rule('comparison-0.0001.json.cells.1.level type', '', 'comparison-0.0001.json.output.cells.1.level')
 rule('comparison-0.0001.json.cells.1.missing length', '', 'comparison-0.0001.json.output.cells.1.missing')
 rule('comparison-0.0001.json.cells.1.n', '', 'comparison-0.0001.json.output.cells.1.n')
 rule('comparison-0.0001.json.cells.1.reason type', '', 'comparison-0.0001.json.output.cells.1.reason')
 rule('comparison-0.0001.json.cells.1.run', '', 'comparison-0.0001.json.output.cells.1.run')
+rule('comparison-0.0001.json.cells.1.run_sha256', '', 'comparison-0.0001.json.output.cells.1.run_sha256')
+rule('comparison-0.0001.json.cells.1.se type', '', 'comparison-0.0001.json.output.cells.1.se')
 rule('comparison-0.0001.json.cells.1.se_type type', '', 'comparison-0.0001.json.output.cells.1.se_type')
+rule('comparison-0.0001.json.cells.1.status', '', 'comparison-0.0001.json.output.cells.1.status')
+rule('comparison-0.0001.json.cells.2.ci type', '', 'comparison-0.0001.json.output.cells.2.ci')
 rule('comparison-0.0001.json.cells.2.cluster type', '', 'comparison-0.0001.json.output.cells.2.cluster')
-rule('comparison-0.0001.json.cells.2.estimate absolute tolerance', '', 'comparison-0.0001.json.output.cells.2.estimate')
+rule('comparison-0.0001.json.cells.2.estimate', '', 'comparison-0.0001.json.output.cells.2.estimate')
+rule('comparison-0.0001.json.cells.2.groups type', '', 'comparison-0.0001.json.output.cells.2.groups')
+rule('comparison-0.0001.json.cells.2.level type', '', 'comparison-0.0001.json.output.cells.2.level')
 rule('comparison-0.0001.json.cells.2.missing length', '', 'comparison-0.0001.json.output.cells.2.missing')
 rule('comparison-0.0001.json.cells.2.n', '', 'comparison-0.0001.json.output.cells.2.n')
 rule('comparison-0.0001.json.cells.2.reason type', '', 'comparison-0.0001.json.output.cells.2.reason')
 rule('comparison-0.0001.json.cells.2.run', '', 'comparison-0.0001.json.output.cells.2.run')
+rule('comparison-0.0001.json.cells.2.run_sha256', '', 'comparison-0.0001.json.output.cells.2.run_sha256')
+rule('comparison-0.0001.json.cells.2.se type', '', 'comparison-0.0001.json.output.cells.2.se')
 rule('comparison-0.0001.json.cells.2.se_type type', '', 'comparison-0.0001.json.output.cells.2.se_type')
+rule('comparison-0.0001.json.cells.2.status', '', 'comparison-0.0001.json.output.cells.2.status')
+rule('comparison-0.0001.json.cells.D.ci type', '', 'comparison-0.0001.json.output.cells.3.ci')
 rule('comparison-0.0001.json.cells.D.cluster type', '', 'comparison-0.0001.json.output.cells.3.cluster')
+rule('comparison-0.0001.json.cells.D.estimate type', '', 'comparison-0.0001.json.output.cells.3.estimate')
+rule('comparison-0.0001.json.cells.D.groups type', '', 'comparison-0.0001.json.output.cells.3.groups')
+rule('comparison-0.0001.json.cells.D.level type', '', 'comparison-0.0001.json.output.cells.3.level')
 rule('comparison-0.0001.json.cells.D.missing length', '', 'comparison-0.0001.json.output.cells.3.missing')
 rule('comparison-0.0001.json.cells.D.missing.0', '', 'comparison-0.0001.json.output.cells.3.missing.0')
+rule('comparison-0.0001.json.cells.D.n type', '', 'comparison-0.0001.json.output.cells.3.n')
 rule('comparison-0.0001.json.cells.D.reason', '', 'comparison-0.0001.json.output.cells.3.reason')
 rule('comparison-0.0001.json.cells.D.run type', '', 'comparison-0.0001.json.output.cells.3.run')
+rule('comparison-0.0001.json.cells.D.run_sha256 type', '', 'comparison-0.0001.json.output.cells.3.run_sha256')
+rule('comparison-0.0001.json.cells.D.se type', '', 'comparison-0.0001.json.output.cells.3.se')
 rule('comparison-0.0001.json.cells.D.se_type type', '', 'comparison-0.0001.json.output.cells.3.se_type')
+rule('comparison-0.0001.json.cells.D.status', '', 'comparison-0.0001.json.output.cells.3.status')
 rule('comparison-0.0001.json.comparison identity', 'graph.json.comparisons.1.', 'ref ref.id ref.sha256')
-rule('comparison-0.0001.json.estimate_abs declared tolerance', 'graph.json.comparisons.', '0.path 1.estimate_abs')
+rule('comparison-0.0001.json.estimate_abs declared tolerance', '', """
+comparison-0.0001.json.request.estimate_abs graph.json.comparisons.0.path
+graph.json.comparisons.1.estimate_abs
+""")
 rule('comparison-0.0001.json.new_spec.variables inconsistent with comparison-0.001.json', 'graph.json.comparisons.1.new_spec.', """
 variables variables.0 variables.1
 """)
+rule('comparison-0.0001.json.request must name three distinct runs', 'comparison-0.0001.json.request.', 'common_new common_old')
 rule('comparison-0.0001.json.request run group', 'comparison-0.0001.json.request.', """
-common_new.id common_new.kind common_new.study.id common_new.version common_old.id common_old.kind
-common_old.study.id common_old.version original_old.id original_old.kind original_old.study.id
+common_new common_new.id common_new.kind common_new.sha256 common_new.study.id common_new.version
+common_old common_old.id common_old.kind common_old.sha256 common_old.study.id common_old.version
+original_old original_old.id original_old.kind original_old.sha256 original_old.study.id
 original_old.version
 """)
-rule('comparison-0.0001.json.se_abs declared tolerance', '', 'graph.json.comparisons.1.se_abs')
+rule('comparison-0.0001.json.se_abs declared tolerance', '', """
+comparison-0.0001.json.request.se_abs graph.json.comparisons.1.se_abs
+""")
 rule('comparison-0.0001.json.steps length', '', 'comparison-0.0001.json.output.steps')
 rule('comparison-0.0001.json.steps.0.delta', '', 'comparison-0.0001.json.output.steps.0.delta')
-rule('comparison-0.0001.json.steps.0.from', '', 'comparison-0.0001.json.output.steps.0.from')
+rule('comparison-0.0001.json.steps.0.from', 'comparison-0.0001.json.output.', 'steps steps.0.from')
+rule('comparison-0.0001.json.steps.0.kind', '', 'comparison-0.0001.json.output.steps.0.kind')
 rule('comparison-0.0001.json.steps.0.to', '', 'comparison-0.0001.json.output.steps.0.to')
 rule('comparison-0.0001.json.steps.1.delta', '', 'comparison-0.0001.json.output.steps.1.delta')
 rule('comparison-0.0001.json.steps.1.from', '', 'comparison-0.0001.json.output.steps.1.from')
+rule('comparison-0.0001.json.steps.1.kind', '', 'comparison-0.0001.json.output.steps.1.kind')
 rule('comparison-0.0001.json.steps.1.to', '', 'comparison-0.0001.json.output.steps.1.to')
 rule('comparison-0.0001.json.total.delta', '', 'comparison-0.0001.json.output.total.delta')
 rule('comparison-0.001.json.cells A-D unique order', 'comparison-0.001.json.output.', """
 cells cells.0.cell cells.1.cell cells.2.cell cells.3.cell
 """)
+rule('comparison-0.001.json.cells.0.ci type', '', 'comparison-0.001.json.output.cells.0.ci')
 rule('comparison-0.001.json.cells.0.cluster type', '', 'comparison-0.001.json.output.cells.0.cluster')
-rule('comparison-0.001.json.cells.0.estimate absolute tolerance', '', """
+rule('comparison-0.001.json.cells.0.estimate', '', """
 comparison-0.001.json.output.cells.0.estimate receipts/A1/outputs/out/report.json.estimate
 """)
+rule('comparison-0.001.json.cells.0.groups type', '', 'comparison-0.001.json.output.cells.0.groups')
+rule('comparison-0.001.json.cells.0.level type', '', 'comparison-0.001.json.output.cells.0.level')
 rule('comparison-0.001.json.cells.0.missing length', '', 'comparison-0.001.json.output.cells.0.missing')
 rule('comparison-0.001.json.cells.0.n', '', 'comparison-0.001.json.output.cells.0.n')
 rule('comparison-0.001.json.cells.0.reason type', '', 'comparison-0.001.json.output.cells.0.reason')
 rule('comparison-0.001.json.cells.0.run', '', 'comparison-0.001.json.output.cells.0.run')
+rule('comparison-0.001.json.cells.0.run_sha256', '', 'comparison-0.001.json.output.cells.0.run_sha256')
+rule('comparison-0.001.json.cells.0.se type', '', 'comparison-0.001.json.output.cells.0.se')
 rule('comparison-0.001.json.cells.0.se_type type', '', 'comparison-0.001.json.output.cells.0.se_type')
+rule('comparison-0.001.json.cells.0.status', '', 'comparison-0.001.json.output.cells.0.status')
+rule('comparison-0.001.json.cells.1.ci type', '', 'comparison-0.001.json.output.cells.1.ci')
 rule('comparison-0.001.json.cells.1.cluster type', '', 'comparison-0.001.json.output.cells.1.cluster')
-rule('comparison-0.001.json.cells.1.estimate absolute tolerance', '', """
+rule('comparison-0.001.json.cells.1.estimate', '', """
 comparison-0.001.json.output.cells.1.estimate receipts/A2/outputs/out/report.json.estimate
 """)
+rule('comparison-0.001.json.cells.1.groups type', '', 'comparison-0.001.json.output.cells.1.groups')
+rule('comparison-0.001.json.cells.1.level type', '', 'comparison-0.001.json.output.cells.1.level')
 rule('comparison-0.001.json.cells.1.missing length', '', 'comparison-0.001.json.output.cells.1.missing')
 rule('comparison-0.001.json.cells.1.n', '', 'comparison-0.001.json.output.cells.1.n')
 rule('comparison-0.001.json.cells.1.reason type', '', 'comparison-0.001.json.output.cells.1.reason')
 rule('comparison-0.001.json.cells.1.run', '', 'comparison-0.001.json.output.cells.1.run')
+rule('comparison-0.001.json.cells.1.run_sha256', '', 'comparison-0.001.json.output.cells.1.run_sha256')
+rule('comparison-0.001.json.cells.1.se type', '', 'comparison-0.001.json.output.cells.1.se')
 rule('comparison-0.001.json.cells.1.se_type type', '', 'comparison-0.001.json.output.cells.1.se_type')
+rule('comparison-0.001.json.cells.1.status', '', 'comparison-0.001.json.output.cells.1.status')
+rule('comparison-0.001.json.cells.2.ci type', '', 'comparison-0.001.json.output.cells.2.ci')
 rule('comparison-0.001.json.cells.2.cluster type', '', 'comparison-0.001.json.output.cells.2.cluster')
-rule('comparison-0.001.json.cells.2.estimate absolute tolerance', '', """
+rule('comparison-0.001.json.cells.2.estimate', '', """
 comparison-0.001.json.output.cells.2.estimate receipts/A3/outputs/out/report.json.estimate
 """)
+rule('comparison-0.001.json.cells.2.groups type', '', 'comparison-0.001.json.output.cells.2.groups')
+rule('comparison-0.001.json.cells.2.level type', '', 'comparison-0.001.json.output.cells.2.level')
 rule('comparison-0.001.json.cells.2.missing length', '', 'comparison-0.001.json.output.cells.2.missing')
 rule('comparison-0.001.json.cells.2.n', '', 'comparison-0.001.json.output.cells.2.n')
 rule('comparison-0.001.json.cells.2.reason type', '', 'comparison-0.001.json.output.cells.2.reason')
 rule('comparison-0.001.json.cells.2.run', '', 'comparison-0.001.json.output.cells.2.run')
+rule('comparison-0.001.json.cells.2.run_sha256', '', 'comparison-0.001.json.output.cells.2.run_sha256')
+rule('comparison-0.001.json.cells.2.se type', '', 'comparison-0.001.json.output.cells.2.se')
 rule('comparison-0.001.json.cells.2.se_type type', '', 'comparison-0.001.json.output.cells.2.se_type')
+rule('comparison-0.001.json.cells.2.status', '', 'comparison-0.001.json.output.cells.2.status')
+rule('comparison-0.001.json.cells.D.ci type', '', 'comparison-0.001.json.output.cells.3.ci')
 rule('comparison-0.001.json.cells.D.cluster type', '', 'comparison-0.001.json.output.cells.3.cluster')
+rule('comparison-0.001.json.cells.D.estimate type', '', 'comparison-0.001.json.output.cells.3.estimate')
+rule('comparison-0.001.json.cells.D.groups type', '', 'comparison-0.001.json.output.cells.3.groups')
+rule('comparison-0.001.json.cells.D.level type', '', 'comparison-0.001.json.output.cells.3.level')
 rule('comparison-0.001.json.cells.D.missing length', '', 'comparison-0.001.json.output.cells.3.missing')
 rule('comparison-0.001.json.cells.D.missing.0', '', 'comparison-0.001.json.output.cells.3.missing.0')
+rule('comparison-0.001.json.cells.D.n type', '', 'comparison-0.001.json.output.cells.3.n')
 rule('comparison-0.001.json.cells.D.reason', '', """
 comparison-0.001.json.output.cells.3.reason graph.json.comparisons.0.new_spec.variables.0
 graph.json.comparisons.0.new_spec.variables.1
 """)
 rule('comparison-0.001.json.cells.D.run type', '', 'comparison-0.001.json.output.cells.3.run')
+rule('comparison-0.001.json.cells.D.run_sha256 type', '', 'comparison-0.001.json.output.cells.3.run_sha256')
+rule('comparison-0.001.json.cells.D.se type', '', 'comparison-0.001.json.output.cells.3.se')
 rule('comparison-0.001.json.cells.D.se_type type', '', 'comparison-0.001.json.output.cells.3.se_type')
-rule('comparison-0.001.json.cells.D.status', '', 'graph.json.comparisons.0.new_spec.variables')
-rule('comparison-0.001.json.common_new run', '', 'comparison-0.001.json.request.common_new.id')
+rule('comparison-0.001.json.cells.D.status', '', """
+comparison-0.001.json.output.cells.3.status graph.json.comparisons.0.new_spec.variables
+""")
+rule('comparison-0.001.json.common_new run', 'comparison-0.001.json.request.common_new.', 'id sha256')
 rule('comparison-0.001.json.common_new version/kind', '', 'comparison-0.001.json.request.common_new.kind')
-rule('comparison-0.001.json.common_old run', '', 'comparison-0.001.json.request.common_old.id')
+rule('comparison-0.001.json.common_old run', 'comparison-0.001.json.request.common_old.', 'id sha256')
 rule('comparison-0.001.json.common_old version/kind', '', 'comparison-0.001.json.request.common_old.kind')
-rule('comparison-0.001.json.estimate_abs declared tolerance', 'graph.json.comparisons.', '0.estimate_abs 1.path')
-rule('comparison-0.001.json.original_old run', '', 'comparison-0.001.json.request.original_old.id')
+rule('comparison-0.001.json.estimate_abs declared tolerance', '', """
+comparison-0.001.json.request.estimate_abs graph.json.comparisons.0.estimate_abs
+graph.json.comparisons.1.path
+""")
+rule('comparison-0.001.json.original_old run', 'comparison-0.001.json.request.original_old.', 'id sha256')
 rule('comparison-0.001.json.original_old version/kind', '', 'comparison-0.001.json.request.original_old.kind')
+rule('comparison-0.001.json.request must name three distinct runs', 'comparison-0.001.json.request.', 'common_new common_old')
 rule('comparison-0.001.json.request.common_new run identity', 'comparison-0.001.json.request.common_new.', 'study.id version')
 rule('comparison-0.001.json.request.common_old run identity', 'comparison-0.001.json.request.common_old.', 'study.id version')
 rule('comparison-0.001.json.request.original_old run identity', 'comparison-0.001.json.request.original_old.', """
 study.id version
 """)
-rule('comparison-0.001.json.se_abs declared tolerance', '', 'graph.json.comparisons.0.se_abs')
+rule('comparison-0.001.json.se_abs declared tolerance', '', """
+comparison-0.001.json.request.se_abs graph.json.comparisons.0.se_abs
+""")
 rule('comparison-0.001.json.steps length', '', 'comparison-0.001.json.output.steps')
 rule('comparison-0.001.json.steps.0.delta', '', 'comparison-0.001.json.output.steps.0.delta')
-rule('comparison-0.001.json.steps.0.from', '', 'comparison-0.001.json.output.steps.0.from')
+rule('comparison-0.001.json.steps.0.from', 'comparison-0.001.json.output.', 'steps steps.0.from')
+rule('comparison-0.001.json.steps.0.kind', '', 'comparison-0.001.json.output.steps.0.kind')
 rule('comparison-0.001.json.steps.0.to', '', 'comparison-0.001.json.output.steps.0.to')
 rule('comparison-0.001.json.steps.1.delta', '', 'comparison-0.001.json.output.steps.1.delta')
 rule('comparison-0.001.json.steps.1.from', '', 'comparison-0.001.json.output.steps.1.from')
+rule('comparison-0.001.json.steps.1.kind', '', 'comparison-0.001.json.output.steps.1.kind')
 rule('comparison-0.001.json.steps.1.to', '', 'comparison-0.001.json.output.steps.1.to')
 rule('comparison-0.001.json.total.delta', '', 'comparison-0.001.json.output.total.delta')
 rule('evidence.json scenario four evidence per assertion', '', 'evidence.json.four.1.evidence.0.scope')
@@ -666,23 +736,26 @@ rule('graph.json.forbidden.source isolate role', 'graph.json.forbidden.source.',
 file measurement measurement.id measurement.kind measurement.sha256 measurement.study.id
 measurement.version
 """)
-rule('graph.json.grants studies', 'graph.json.', 'grants.0.study grants.1.study studies studies.0 studies.1')
+rule('graph.json.grants studies', 'graph.json.grants.', '0.study 1.study')
 rule('graph.json.locations missing node', 'graph.json.locations.', '0 1 2 3 4 5 6')
 rule('graph.json.nodes.coding measurement trace', 'new/version.json.coding.', 'id version')
 rule('graph.json.nodes.ruleset measurement trace', 'new/coding.json.layers.0.sources.0.ruleset.', 'id version')
+rule('graph.json.nodes.ruleset.study north not registered', '', 'graph.json.studies.0')
 rule('graph.json.nodes.run receipt', 'graph.json.plan.', 'receipts receipts.0.run receipts.0.run_sha256')
+rule('graph.json.nodes.south-coding.study south not registered', 'graph.json.', 'studies studies.1')
 rule('graph.json.pending out_of_scope', '', 'graph.json.inputs.upstream.csv')
-rule('graph.json.pending source_missing', 'graph.json.pending.0.source.pending.', 'path step')
 rule('graph.json.pending.0.base registered step', 'graph.json.', """
-pending.0.base.id pending.0.base.kind pending.0.base.sha256 pending.0.base.study.id pending.0.base.version
-pending.0.step plan.bases.B plan.bases.B.id plan.bases.B.kind plan.bases.B.sha256 plan.bases.B.study.id
-plan.bases.B.version
+pending.0.base.id pending.0.base.kind pending.0.base.sha256 pending.0.base.study.id
+pending.0.base.version plan.bases.B plan.bases.B.id plan.bases.B.kind plan.bases.B.sha256
+plan.bases.B.study.id plan.bases.B.version
 """)
 rule('graph.json.pending.0.old_sha256 baseline input', 'receipts/B0/files/upstream.csv.', """
 0.0 0.1 0.2 0.3 1.0 1.1 1.2 1.3 2.0 2.1 2.2 2.3 3.0 3.1 3.2 3.3 4.0 4.1 4.2 4.3 rows
 """)
 rule('graph.json.pending.0.role input', '', 'receipts/B0/run.json.files.0.role')
-rule('graph.json.plan receipt missing', '', 'graph.json.plan.events')
+rule('graph.json.pending.0.step B does not use A.unit', '', 'graph.json.plan.deps.B.A.0')
+rule('graph.json.pending.0.step B does not use A.unitX', '', 'graph.json.pending.0.source.pending.path')
+rule('graph.json.pending.0.step B does not use AX.unit', '', 'graph.json.pending.0.source.pending.step')
 rule('graph.json.plan.deps fixed scenario', 'graph.json.plan.deps.', 'C.A.0 D.B.0')
 rule('graph.json.plan.deps.A.extra list type', '', 'graph.json.plan.deps.A')
 rule('graph.json.plan.events.0 seq order', 'graph.json.plan.', 'events events.0.seq retry retry.0.seq')
@@ -690,7 +763,7 @@ rule('graph.json.plan.events.0.events reselect missing receipt', '', 'graph.json
 rule('graph.json.plan.events.0.failed authorization', '', 'graph.json.plan.retry.0.authorization')
 rule('graph.json.plan.events.0.retry authorization consumed', '', 'graph.json.plan.retry.0.op')
 rule('graph.json.plan.events.0.unknown run A2X', '', 'graph.json.plan.events.0.run')
-rule('graph.json.plan.events.1 seq order', 'graph.json.plan.', 'events.1.seq retry.1.seq')
+rule('graph.json.plan.events.1 seq order', 'graph.json.plan.', 'events events.1.seq retry.1.seq')
 rule('graph.json.plan.events.1.consumed authorization', 'graph.json.plan.events.', '0.run 1.run')
 rule('graph.json.plan.events.1.failed authorization', '', 'graph.json.plan.retry.1.op')
 rule('graph.json.plan.events.1.retry authorization consumed', '', 'graph.json.plan.retry.1.authorization')
@@ -928,9 +1001,7 @@ rule('graph.json.races.10.paper.recover recover committed paper', 'graph.json.ra
 committed_export.events.9.intent repeat.events.8.op
 """)
 rule('graph.json.races.10.rights.lock missing unlock, lock already held', '', 'graph.json.races.committed_export.events.9.op')
-rule('graph.json.races.10.rights.recover lock required', 'graph.json.races.', """
-committed_export.events.8.intent repeat.events.9.intent
-""")
+rule('graph.json.races.10.rights.recover lock required', '', 'graph.json.races.repeat.events.9.intent')
 rule('graph.json.races.11 seq order', 'graph.json.races.', """
 after.events.11.seq before.events.11.seq check_revoke.events.11.seq committed_export.events.11.seq
 normal.events.11.seq repeat.events.11.seq resume.events.11.seq wait.events.11.seq
@@ -1164,6 +1235,7 @@ after.events.8.op wait.events.8.op
 """)
 rule('graph.json.races.9.export.lock precheck required', '', 'graph.json.races.before.events.8.op')
 rule('graph.json.races.9.export.unlock lock required', '', 'graph.json.races.normal.events.8.op')
+rule('graph.json.races.9.paper.lock rights recover required first', '', 'graph.json.races.committed_export.events.8.intent')
 rule('graph.json.races.9.paper.precheck precheck', '', 'graph.json.races.before.events.8.intent')
 rule('graph.json.races.9.paper.read lock required', '', 'graph.json.races.after.events.8.intent')
 rule('graph.json.races.9.paper.rename lock required', '', 'graph.json.races.wait.events.8.intent')
@@ -1665,9 +1737,6 @@ receipts/A1/outputs/out/unit.csv.1.0 receipts/A1/outputs/out/unit.csv.2.0
 receipts/A1/outputs/out/unit.csv.3.0 receipts/A1/outputs/out/unit.csv.4.0
 receipts/A1/outputs/out/unit.csv.rows
 """)
-rule('receipts/A1/run.json.outputs step consistent with report', 'receipts/A1/run.json.outputs.', """
-0.step 1.step 2.step 3.step
-""")
 rule('receipts/A2 unit.csv.score decimal token', 'receipts/A2/outputs/out/unit.csv.', '1.3 2.3 3.3 4.3')
 rule('receipts/A2/outputs/out/membership.csv unique header / rows', 'receipts/A2/outputs/out/membership.csv.0.', '0 1 2 3')
 rule('receipts/A2/outputs/out/sample.csv unique header / rows', '', 'receipts/A2/outputs/out/sample.csv.0.0')
@@ -1679,9 +1748,6 @@ receipts/A2/outputs/out/sample.csv.3.0 receipts/A2/outputs/out/sample.csv.4.0
 receipts/A2/outputs/out/unit.csv.1.0 receipts/A2/outputs/out/unit.csv.2.0
 receipts/A2/outputs/out/unit.csv.3.0 receipts/A2/outputs/out/unit.csv.4.0
 receipts/A2/outputs/out/unit.csv.rows
-""")
-rule('receipts/A2/run.json.outputs step consistent with report', 'receipts/A2/run.json.outputs.', """
-0.step 1.step 2.step 3.step
 """)
 rule('receipts/A2X/run.json missing', '', 'graph.json.plan.receipts.1.run')
 rule('receipts/A3 unit.csv.score decimal token', 'receipts/A3/outputs/out/unit.csv.', '1.3 2.3 3.3 4.3')
@@ -1696,9 +1762,6 @@ receipts/A3/outputs/out/unit.csv.1.0 receipts/A3/outputs/out/unit.csv.2.0
 receipts/A3/outputs/out/unit.csv.3.0 receipts/A3/outputs/out/unit.csv.4.0
 receipts/A3/outputs/out/unit.csv.rows
 """)
-rule('receipts/A3/run.json.outputs step consistent with report', 'receipts/A3/run.json.outputs.', """
-0.step 1.step 2.step 3.step
-""")
 rule('receipts/A3X/run.json missing', '', 'graph.json.plan.receipts.2.run')
 rule('receipts/A4 unit.csv.score decimal token', 'receipts/A4/outputs/out/unit.csv.', '1.3 2.3 3.3 4.3')
 rule('receipts/A4/outputs/out/membership.csv unique header / rows', 'receipts/A4/outputs/out/membership.csv.0.', '0 1 2 3')
@@ -1711,9 +1774,6 @@ receipts/A4/outputs/out/sample.csv.3.0 receipts/A4/outputs/out/sample.csv.4.0
 receipts/A4/outputs/out/unit.csv.1.0 receipts/A4/outputs/out/unit.csv.2.0
 receipts/A4/outputs/out/unit.csv.3.0 receipts/A4/outputs/out/unit.csv.4.0
 receipts/A4/outputs/out/unit.csv.rows
-""")
-rule('receipts/A4/run.json.outputs step consistent with report', 'receipts/A4/run.json.outputs.', """
-0.step 1.step 2.step 3.step
 """)
 rule('receipts/A4X/run.json missing', '', 'graph.json.plan.receipts.3.run')
 rule('receipts/B0/run.json.outputs.0 object', '', 'receipts/B0/run.json.outputs')
@@ -1730,14 +1790,15 @@ rule('review.json.events.choose option', 'review.json.', 'events.0.option review
 rule('review.json.free fixed scenario', 'review.json.free.', '0 1')
 rule('review.json.locked.0 sha256 syntax', '', 'review.json.locked')
 rule('review.json.planned_checks.0.expects', 'review.json.', """
-binding.proposal.id binding.proposal.sha256 binding.proposal.study.id binding.proposal.version
-planned_checks.0.expects.id planned_checks.0.expects.kind planned_checks.0.expects.sha256
-planned_checks.0.expects.study.id planned_checks.0.expects.version
+binding.proposal.id binding.proposal.sha256 binding.proposal.version planned_checks.0.expects.id
+planned_checks.0.expects.kind planned_checks.0.expects.sha256 planned_checks.0.expects.study.id
+planned_checks.0.expects.version
 """)
 rule('review.json.planned_checks.1.expects', 'review.json.', """
 planned_checks.1.expects.id planned_checks.1.expects.kind planned_checks.1.expects.sha256
-planned_checks.1.expects.study.id planned_checks.1.expects.version rerun.id rerun.study.id rerun.version
+planned_checks.1.expects.study.id planned_checks.1.expects.version rerun.id rerun.version
 """)
+rule('review.json.rerun study differs from the proposal', 'review.json.', 'binding.proposal.study.id rerun.study.id')
 rule('review.json.rerun version/kind', '', 'review.json.rerun.kind')
 rule('review.json.reviewers.0 fixed scenario', '', 'review.json.reviewers.0.option')
 rule('review.json.reviewers.1 fixed scenario', 'review.json.reviewers.1.', 'estimand option')

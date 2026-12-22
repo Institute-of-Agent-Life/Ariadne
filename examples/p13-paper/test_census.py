@@ -2,6 +2,7 @@
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import csv
+from decimal import Decimal
 from io import StringIO
 import json
 from pathlib import Path
@@ -37,7 +38,7 @@ def mutations(x,path=()):
             yield from mutations(v,path+(i,))
     else:
         yield path,("unknown" if x is None else not x if type(x)==bool else
-                    x+1 if isinstance(x,(float,int)) else x+"X")
+                    Decimal(repr(float(x)+1)) if type(x)==Decimal else x+1 if isinstance(x,int) else x+"X")
 
 
 def replace(obj,route,value):
@@ -65,7 +66,7 @@ def variants(path):
             new=replace(obj,route,value)
             if new==obj:
                 raise AssertionError(route)
-            yield ".".join(map(str,route)),json.dumps(new,ensure_ascii=False).encode()
+            yield ".".join(map(str,route)),json.dumps(new,ensure_ascii=False,default=check.records.plain).encode()
     elif path.suffix==".docx":
         from zipfile import ZipFile
         for k in ("word/document.xml","word/footnotes.xml"):
@@ -82,9 +83,13 @@ def variants(path):
             yield str(i),path.read_text().replace(paragraph,paragraph+"X",1).encode()
 
 
+def layout(name):
+    return schema.comparison if name.startswith("comparison-") else schema.SCHEMAS[name]
+
+
 def validate_variant(name,obj,branch):
     # The initial object passed validate(). Only this subtree was replaced.
-    schema.shape(obj[branch],schema.SCHEMAS[name][branch],name+".json."+branch)
+    schema.shape(obj[branch],layout(name)[branch],name+".json."+branch)
     schema.relations(name,obj)
 
 
@@ -167,10 +172,14 @@ class Replay:
                     check.linked(memory,d)
                 ans=dict(impact=ri,T08=check.impact.reading(g,ri))
         elif where=="numbers" or where.startswith("comparison-"):
-            tables=check.comparisons(memory,self.graph)
+            # A changed table has a new identity. Follow the references updated with it.
+            g=d["graph"]=check.loaded(memory,d["graph"]) if "graph.json" in changes else self.graph
+            tables=check.comparisons(memory,g)
             check.linked(memory,d)
             n=d["numbers"]
             ans=dict(numbers=check.claims.numbers(n,self.new,tables[n["cell"]["ref"]["id"]]))
+            if where!="numbers":
+                ans.update(check.claims.claims(d["evidence"],d["paper"],self.docs[0],tables))
         else:
             old,new=[check.panel(memory,k) for k in ("old","new")]
             check.linked(memory,d)
@@ -257,12 +266,14 @@ def alternatives(obj,role,registry=()):
             return [obj["sources"]["d" if not x or x[0]["relation"]!="contradicts" else "a"]]
         if role=="evidence" and route[0]=="cases":
             return ["a" if x!=["a"] else "d"]
+        if role.startswith("comparison-") and route[-1]=="missing" and not x:
+            return ["lag"]
         if len(x)>1 and x[0]!=x[-1]:
             return x[::-1]
 
     def spec(route):
         current=obj
-        rule=schema.SCHEMAS[role]
+        rule=layout(role)
         for k in route:
             if hasattr(rule,"fields"):
                 rule=dict(seq=int,op=set(rule.fields),**rule.fields[current["op"]])
@@ -331,11 +342,15 @@ def alternatives(obj,role,registry=()):
                     yield route,{"relation":"body"}
                 if k=="result":
                     yield route,obj["result"]
+                if role.startswith("comparison-"):
+                    # Each empty slot gets a well-typed value.
+                    yield route,{"run":"A1","run_sha256":obj["request"]["original_old"]["sha256"],"ci":{"lo":0,"hi":1},
+                                 "reason":"unavailable","se_type":"iid","cluster":"unit"}.get(k,1)
                 return
             if type(x)==bool:
                 yield route,not x
                 return
-            if type(x) in (float,int):
+            if type(x) in (Decimal,float,int):
                 if role=="paper" and route[0] in ("counter","paragraphs","handwritten","margin"):
                     yield route,(x+1)%len(obj["plans"]["move"][0])
                 else:
@@ -529,95 +544,17 @@ class Census(unittest.TestCase):
     def test_alternatives(self):
         original=contrasts.snapshot(self.root)
         replay=Replay(self.root,original,self.base)
-        neutral=set()
-        coverage=set()
-        expected=set()
-        registry=[]
-        def refs(obj):
-            if isinstance(obj,list):
-                for x in obj:
-                    refs(x)
-            if isinstance(obj,dict):
-                if obj.keys()==check.records.REF.keys() and obj not in registry:
-                    registry.append(obj)
-                for x in obj.values():
-                    refs(x)
-        for doc in replay.data.values():
-            refs(doc)
-        for path in original:
-            if path.startswith("comparison-") or path.endswith("/measurement.json"):
-                refs(json.loads(original[path]))
-        reasons={}
-        def paths(value):
-            return {".".join(map(str,path)) for path,_ in mutations(value)}
-
-        errors=[]
-        count=Counter()
-        for name in schema.SCHEMAS:
-            rel=name+".json"
-            raw=original[rel]
-            original_obj=json.loads(raw)
-            expected.update(rel+"."+s for s in paths(original_obj))
-            for path,value in alternatives(original_obj,name,registry):
-                field=".".join(map(str,path))
-                obj=other_variant(json.loads(raw) if path[0] in ("forms","rounding","mentions") else original_obj,path,value)
-                key=rel+"."+field
-                self.assertNotEqual(obj,original_obj,key)
-                try:
-                    if name=="graph" and path[0] in ("races","uses","nodes"):
-                        schema.shape(obj[path[0]][path[1]],schema.graph[path[0]]["*"],rel+"."+field)
-                    else:
-                        validate_variant(name,obj,path[0])
-                except ValueError as exc:
-                    reasons[key]="structure "+str(exc)
-                    count["structure"]+=1
-                    continue
-                rehash=(name=="graph" and field.startswith(("replace.","plan.receipts.","contents.")) or
-                        name=="paper" and path[0] in ("text","candidates") or
-                        name=="review" and path[0]=="binding")
-                changes=(contrasts.rebound(original,rel,json.dumps(obj).encode()) if rehash else {rel:raw})
-                is_ref=isinstance(value,dict) and value.keys()==check.records.REF.keys()
-                if is_ref:
-                    ref=original_obj
-                    for k in path:
-                        ref=ref[k]
-                    for k in ("id","version","kind","sha256"):
-                        if ref[k]!=value[k]:
-                            coverage.add(key+"."+k)
-                    if ref["study"]["id"]!=value["study"]["id"]:
-                        coverage.add(key+".study.id")
-                try:
-                    now=replay.run(rel,changes,field,None if rehash else obj)
-                except ValueError as exc:
-                    if not explains(rel,field,str(exc)):
-                        errors.append((key,str(exc)))
-                    ref_problem=broken_reference(original_obj,path,value,str(exc))
-                    if ref_problem:
-                        reasons[key]="reference "+str(exc)
-                    else:
-                        coverage.add(key)
-                    count["reference" if ref_problem else "rejected"]+=1
-                    continue
-                coverage.add(key)
-                if now==self.base:
-                    neutral.add(key)
-                else:
-                    count["changed"]+=1
-        # A valid substitution in a tuple also exercises that tuple.
-        for key in list(coverage):
-            while "." in key:
-                key=key.rsplit(".",1)[0]
-                if key in expected:
-                    coverage.add(key)
-        missing=expected-coverage
-        print("legal fields",len(expected & coverage),"fixed",len(missing))
+        found=sweep(replay,original,[k for k in original if k.startswith("comparison-")]+
+                    [name+".json" for name in schema.SCHEMAS])
+        missing=found.expected-found.coverage
+        print("legal fields",len(found.expected & found.coverage),"fixed",len(missing))
         self.assertEqual(missing,set(NO_ALTERNATIVE),
-                         {k:reasons.get(k,"not exercised") for k in missing^set(NO_ALTERNATIVE)})
-        print("typed alternatives",dict(count),"unchanged",len(neutral))
-        if errors:
-            print("errors",errors[:12],flush=True)
-        self.assertEqual(errors,[])
-        verify_inert(neutral,INERT)
+                         {k:found.reasons.get(k,"not exercised") for k in missing^set(NO_ALTERNATIVE)})
+        print("typed alternatives",dict(found.count),"unchanged",len(found.neutral))
+        if found.errors:
+            print("errors",found.errors[:12],flush=True)
+        self.assertEqual(found.errors,[])
+        verify_inert(found.neutral,INERT)
 
     def probe_batch(self,root,original,trials):
         # One independent copy per worker. Never share a writable file across probes.
@@ -707,6 +644,91 @@ class Census(unittest.TestCase):
         self.assertEqual((set(ALLOW)-used,survivors,errors,len(probes)),(set(),[],[],30))
         check.compare(check.compute(root),self.base)
         self.assertLess(time.monotonic()-start,60)
+
+
+class Sweep:
+    def __init__(self):
+        self.neutral,self.coverage,self.expected=set(),set(),set()
+        self.reasons,self.errors,self.count={},[],Counter()
+
+
+def sweep(replay,original,names):
+    """Replay typed alternatives of the named files, with dependent digests updated."""
+    out=Sweep()
+    registry=[]
+    def refs(obj):
+        if isinstance(obj,list):
+            for x in obj:
+                refs(x)
+        if isinstance(obj,dict):
+            if obj.keys()==check.records.REF.keys() and obj not in registry:
+                registry.append(obj)
+            for x in obj.values():
+                refs(x)
+    for doc in replay.data.values():
+        refs(doc)
+    for path in original:
+        if path.startswith("comparison-") or path.endswith("/measurement.json"):
+            refs(json.loads(original[path]))
+    for rel in names:
+        name=rel[:-5]
+        raw=original[rel]
+        original_obj=check.records.loads(raw,rel)
+        out.expected.update(rel+"."+".".join(map(str,path)) for path,_ in mutations(original_obj))
+        for path,value in alternatives(original_obj,name,registry):
+            field=".".join(map(str,path))
+            obj=other_variant(json.loads(raw) if path[0] in ("forms","rounding","mentions") else original_obj,path,value)
+            key=rel+"."+field
+            if obj==original_obj:
+                raise AssertionError(key+" alternative equals the original")
+            try:
+                if name=="graph" and path[0] in ("races","uses","nodes"):
+                    schema.shape(obj[path[0]][path[1]],schema.graph[path[0]]["*"],rel+"."+field)
+                else:
+                    validate_variant(name,obj,path[0])
+            except ValueError as exc:
+                out.reasons[key]="structure "+str(exc)
+                out.count["structure"]+=1
+                continue
+            rehash=(name.startswith("comparison-") or
+                    name=="graph" and field.startswith(("replace.","plan.receipts.","contents.")) or
+                    name=="paper" and path[0] in ("text","candidates") or
+                    name=="review" and path[0]=="binding")
+            changes=(contrasts.rebound(original,rel,json.dumps(obj,default=check.records.plain).encode())
+                     if rehash else {rel:raw})
+            if isinstance(value,dict) and value.keys()==check.records.REF.keys():
+                ref=original_obj
+                for k in path:
+                    ref=ref[k]
+                for k in ("id","version","kind","sha256"):
+                    if ref[k]!=value[k]:
+                        out.coverage.add(key+"."+k)
+                if ref["study"]["id"]!=value["study"]["id"]:
+                    out.coverage.add(key+".study.id")
+            try:
+                now=replay.run(rel,changes,field,None if rehash else obj)
+            except ValueError as exc:
+                if not explains(rel,field,str(exc)):
+                    out.errors.append((key,str(exc)))
+                ref_problem=broken_reference(original_obj,path,value,str(exc))
+                if ref_problem:
+                    out.reasons[key]="reference "+str(exc)
+                else:
+                    out.coverage.add(key)
+                out.count["reference" if ref_problem else "rejected"]+=1
+                continue
+            out.coverage.add(key)
+            if now==replay.base:
+                out.neutral.add(key)
+            else:
+                out.count["changed"]+=1
+    # A valid substitution in a tuple also exercises that tuple.
+    for key in list(out.coverage):
+        while "." in key:
+            key=key.rsplit(".",1)[0]
+            if key in out.expected:
+                out.coverage.add(key)
+    return out
 
 
 def broken_reference(original,path,value,reason):

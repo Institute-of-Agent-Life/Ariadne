@@ -10,7 +10,7 @@ import unicodedata
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[2]
 PIN = "10e23bc32a68c6a09e8aa06c8a37632d9a3d925eb044dc2a9a671068798ffd85"
-FIXTURE_PIN = "a71b3f1a0c7703610ddb96854d46f53135fbdb4c43f131216b86f01cfdde55c7"
+FIXTURE_PIN = "d49dd44dc5f5d3971bb9c1090a23adc42de1a3fd47eb070e3fc4a3f9e9521179"
 REQUIRED = set("""R16.01 R16.02 R16.03 R16.04 R16.05 R16.06 R16.07 R16.08 R16.09 R16.10 R16.11 R16.12 R16.13
 R03.13 R18.07 T08/rule-in-two-studies T08/stop-and-fork T08/accept-one-result-sentence
 T08/single-pane-and-back T08/states-kept V285 V287 V288 Q1172 Q1192 Q1202 Q7572 Q7573 Q7574

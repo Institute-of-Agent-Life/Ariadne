@@ -1,6 +1,7 @@
 """Independent synthetic P13 checker. Reads only scene and data files."""
 import csv
 from decimal import Decimal
+from fractions import Fraction
 from hashlib import sha256
 from pathlib import Path
 import re
@@ -30,8 +31,10 @@ def digest(path):
 def compare(actual,expected,field="expected.json"):
     if field.endswith("sha256") and actual is not None:
         need(isinstance(actual,str) and re.fullmatch("[0-9a-f]{64}",actual),field+" invalid digest syntax")
-    need(type(actual)==type(expected),field+" type")
-    if type(actual)==float:
+    computed=type(actual) is float and type(expected) in (float,Decimal)
+    need(computed or type(actual)==type(expected),field+" type")
+    if computed:
+        # Only values computed in binary carry a tolerance. Two stored numbers must be equal.
         need(abs(Decimal(str(actual))-Decimal(str(expected)))<=Decimal("1e-12"),field+" absolute tolerance")
     elif isinstance(actual,dict):
         need(actual.keys()==expected.keys(),field+" keys "+str(actual.keys()^expected.keys()))
@@ -111,12 +114,14 @@ def loaded(root,g):
 
 
 def current_inputs(root,g):
-    bases=g["plan"]["bases"]
+    bases,deps=g["plan"]["bases"],g["plan"]["deps"]
     result=[]
     for i,change in enumerate(g["pending"]):
         field="graph.json.pending."+str(i)
-        base=change["base"]
-        need(bases.get(change["step"])==base,field+".base registered step")
+        base,step,source=change["base"],change["step"],change["source"]["pending"]
+        need(source["path"] in deps.get(step,{}).get(source["step"],[]),
+             field+".step "+step+" does not use "+source["step"]+"."+source["path"])
+        need(bases.get(step)==base,field+".base registered step")
         run=records.reference(base,field+".base","run")
         need(base["version"]==0 and re.fullmatch("[A-Za-z0-9_-]+",run),field+".base immutable run")
         files=records.archive(root/"receipts"/run,run,base["sha256"],base=True)
@@ -125,6 +130,8 @@ def current_inputs(root,g):
         need(change["role"]==files[path]["role"]=="input",field+".role input")
         need(change["old_sha256"]==files[path]["sha256"],field+".old_sha256 baseline input")
         result.append(base)
+    for step in bases:
+        need(step in deps,"graph.json.plan.bases."+step+" unknown step")
     return result
 
 
@@ -149,6 +156,7 @@ def comparisons(root,g):
         cells=table["output"]["cells"]
         need([x["cell"] for x in cells]==list("ABCD"),field+"cells A-D unique order")
         runs=[request[k] for k in ("original_old","common_old","common_new")]
+        need(len({x["id"] for x in runs})==len(runs),field+"request must name three distinct runs")
         need(group is None or group==runs,field+"request run group")
         group=runs
         variables=entry["new_spec"]["variables"]
@@ -164,8 +172,10 @@ def comparisons(root,g):
             need(ref["study"]==entry["ref"]["study"] and ref["version"]==0,field+"request."+role+" run identity")
             need(run in rows and rows[run]["run_sha256"]==ref["sha256"],field+role+" run")
             r=rows[run]
+            if type(cells[i]["estimate"]) is int:
+                cells[i]["estimate"]=Decimal(cells[i]["estimate"])
             compare(cells[i],dict(unavailable,cell="ABC"[i],run=run,run_sha256=r["run_sha256"],
-                estimate=float(r["estimate"]),n=r["n"],status="ok",reason=None,missing=[]),field+"cells."+str(i))
+                estimate=Decimal(r["estimate"]),n=r["n"],status="ok",reason=None,missing=[]),field+"cells."+str(i))
         need(table["output"]["order"]=="→".join(x["cell"] for x in cells[:-1]),field+"output.order")
         sample=rows[runs[0]["id"]]["variables"]
         missing=sorted(k for k in spec if any(not row.get(k) for row in sample))
@@ -175,15 +185,15 @@ def comparisons(root,g):
         for k in ("estimate_abs","se_abs"):
             need(records.decimal(request[k],field+k)==Decimal(entry[k])>0,field+k+" declared tolerance")
         need(len(table["output"]["steps"])==2,field+"steps length")
-        total=Decimal(0)
+        total=Fraction(0)
         for i,step in enumerate(table["output"]["steps"]):
             left,right=cells[i:i+2]
-            delta=Decimal(str(right["estimate"]))-Decimal(str(left["estimate"]))
-            need(Decimal(str(step["delta"]))==delta,field+"steps."+str(i)+".delta")
+            delta=Fraction(right["estimate"])-Fraction(left["estimate"])
+            need(Fraction(step["delta"])==delta,field+"steps."+str(i)+".delta")
             compare(step,{"from":left["cell"],"to":right["cell"],"kind":("sample","spec")[i],
                     "delta":step["delta"],"interval":{"status":"not_estimated"},"exits":[]},field+"steps."+str(i))
             total+=delta
-        need(Decimal(str(table["output"]["total"]["delta"]))==total,field+"total.delta")
+        need(Fraction(table["output"]["total"]["delta"])==total,field+"total.delta")
         key=digest(root/name)
         need(entry["ref"]["id"]==entry["ref"]["sha256"]==key and key not in tables,field+"comparison identity")
         tables[key]=table["output"]
@@ -219,7 +229,8 @@ def reruns(g,old,new,root):
         need(r["content_sha256"]==records.sha(records.canonical(pair)),field+" proposal")
 
         need(records.decimal(r["estimate"],field+".estimate").is_finite(),field+" estimate")
-    first=impact.fold(dict(plan,events=plan["events"][:-1]))
+    main,switched,retried=[impact.snapshots(g,k) for k in ("events","switch","retry")]
+    first=next((x for x in main if x["selected"]),main[-1])
     r=next((x for x in plan["receipts"] if x["run"]==first["first"]),None)
     need(r is not None,"graph.json.plan receipt missing")
     selected={plan["root"]:r["outputs"]}
@@ -230,11 +241,12 @@ def reruns(g,old,new,root):
     failed=[dict(g["pending"][0],source=dict(pending=dict(pending,path=g["missing_path"])))]
     users=[k for k,d in plan["deps"].items() if plan["root"] in d]
     need(users,"graph.json.plan.deps no downstream")
-    failure=impact.fold(dict(plan,events=plan["retry"][:1]))
-    retry=impact.fold(dict(plan,events=plan["retry"]))
+    failure=next((x for x in retried if x["states"][plan["root"]]=="failed"),None)
+    need(failure,"graph.json.plan.retry failure required")
+    retry=retried[-1]
     need(retry["first"] is not None,"graph.json.plan.retry own authorization required")
     outcome=dict(replace=choices,undeclared=impact.replacement(g["files"],pair,False),initial=first,
-        reselect=impact.fold(plan),replacement=impact.fold(dict(plan,events=plan["events"][:-1]+[g["switch"]])),
+        reselect=main[-1],replacement=switched[-1],
         failure=[failure["states"][x] for x in (plan["root"],users[0])],
         retry=retry,comparisons=len(comparisons(root,g)),
         resolved=dict(current=current,used=[k for k,v in r["outputs"].items() if v in used.values()],
@@ -322,6 +334,8 @@ def manuscript(p,docs):
     revisions=p["revisions"]
     need(revisions and revisions[0]["from_seq"]==0 and len(revisions)==len(candidates),
          "paper.json.revisions from_seq coverage")
+    # Versions and decisions share one log, so a verbatim replay keeps its first position.
+    decisions=list(records.sequence(p["decisions"],"paper.json.decisions"))
     prior=-1
     seen=set()
     for i,record in enumerate(revisions):
@@ -329,13 +343,13 @@ def manuscript(p,docs):
         v=record["version"]
         need(v in candidates and v not in seen and candidates[v][0]==record["candidate_sha256"],
              path+" candidate version digest")
-        need(prior<record["from_seq"]<=len(p["decisions"]),path+".from_seq order")
+        need(prior<record["from_seq"]<=len(decisions),path+".from_seq order")
         prior=record["from_seq"]
         seen.add(v)
-    for i,row in enumerate(p["decisions"]):
-        path="paper.json.decisions."+str(i)
+    for row in decisions:
+        path="paper.json.decisions."+str(row["seq"]-1)
         need(row["base"]==p["base"],path+" base document")
-        visible=next(r for r in reversed(revisions) if r["from_seq"]<=i)
+        visible=next(r for r in reversed(revisions) if r["from_seq"]<row["seq"])
         need(row["item_version"]==visible["version"] and row["candidate_sha256"]==visible["candidate_sha256"],
              path+" candidate version at sequence")
         for j,piece in enumerate(row["spans"]):
@@ -348,7 +362,7 @@ def manuscript(p,docs):
            shifted=any("上一節" in old[i] and j!=i for i,j in indices.items()),
            tombstone=old[p["counter"]] if deleted else None,
            frozen=[0,p["counter"]] if deleted else [],margin_to=indices[p["margin"]])
-    history=decide(p["text"],p["keys"],p["decisions"])
+    history=decide(p["text"],p["keys"],decisions)
     long=p["plans"]["split"][0][0]
     a,b=p["edits"]
     cut=p["cut"]
@@ -360,10 +374,10 @@ def manuscript(p,docs):
     fr=p["fragments"]
     need(all(x["chapter"] in p["chapters"] for x in fr),"paper.json.fragments chapter reference")
     need([x["span"] for x in fr]==[[0,cut],[cut,len(long)]],"paper.json.fragments source")
-    overlapping=[dict(p["decisions"][0],seq=i+1,prev=i,
+    overlapping=[dict(decisions[0],seq=i+1,prev=i,
                       spans=[dict(span=x[:2],action="edit",text=x[2],settles=[])]) for i,x in enumerate((a,b))]
     rendered=dict(cross_chapter=len(set(x["chapter"] for x in fr))>1,
-        candidate_changed=p["decisions"][0]["candidate_sha256"]!=revisions[-1]["candidate_sha256"],fragments=render(long,[],[cut],p["order"],False),
+        candidate_changed=decisions[0]["candidate_sha256"]!=revisions[-1]["candidate_sha256"],fragments=render(long,[],[cut],p["order"],False),
         same_text=clash([a,b]),different=clash([a,b[:2]+["異文"]]),
         within=error_of(decide,p["text"],[],overlapping),
         cross_cut=error_of(render,long,[(cut-1,cut+1,"x")],[cut],p["order"],False),
@@ -460,8 +474,12 @@ def compute(root,scenario=True):
         premises.measurements(root,old,new)
     g=data["graph"]=loaded(root,data["graph"])
     if scenario:
-        rows=g["plan"]["receipts"]
-        need(rows[0]["outputs"]==rows[1]["outputs"],"graph.json.plan.receipts same outputs")
+        premises.placements(data["evidence"],g)
+        a,b=g["plan"]["receipts"][:2]
+        # Extra variables change the unit file, never the four shared columns or the other files.
+        extra=a["variables"][0].keys()!=b["variables"][0].keys()
+        need(a["tables"]==b["tables"] and all(a["outputs"][k]==b["outputs"][k] for k in a["outputs"]
+             if k!="unit" or not extra),"graph.json.plan.receipts same outputs")
     ri=impact.trace(g)
     linked(root,data)
     t08=impact.reading(g,ri)

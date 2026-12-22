@@ -11,7 +11,7 @@ import sys
 
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from records import archive, loads, csv_rows, decimal, read as load, scores as score_rows
+from records import ESTIMATE_STEP, archive, loads, csv_rows, decimal, read as load, scores as score_rows
 
 
 def need(ok, why):
@@ -33,7 +33,7 @@ def link(up, down):
     downstream = load(down/"run.json")
     actual_entry, = [row for row in downstream["files"] if row["path"]=="input.csv"]
     need(receipt["run_id"]==up.name and downstream["run_id"]==down.name and
-         downstream["status"]=="succeeded" and archived_entry["step"]=="estimate" and
+         downstream["status"]=="succeeded" and archived_entry["step"]==ESTIMATE_STEP and
          archived_entry["sha256"]==digest(archived) and actual_entry["sha256"]==actual and
          receipt["status"]=="succeeded" and entry["role"]=="input" and
          digest(archived)==entry["sha256"]==actual, "下游輸入不是本次上游輸出")
@@ -68,7 +68,7 @@ def verify_outputs(run, source, downstream):
     need(set(report)=={"n","estimate","se","term"} and type(report["n"]) is int and
          report["n"]==n and report["term"]=="mean","report.json n/term/fields")
     for k in ("estimate","se"):
-        need(type(report[k]) in (int,float),"report.json."+k+" number")
+        need(type(report[k]) in (int,Decimal),"report.json."+k+" number")
     lines=(out/"estimate.txt").read_text().splitlines()
     need(len(lines)==4,"estimate.txt lines expected 4")
     count,head,fit,end=lines
@@ -104,7 +104,7 @@ def baseline(root, tmp, label, mode, src, sidecar=None):
     m = dict(schema="ariadne.baseline/v1",study="合成回覆",synthetic=True,confirmation=None,
              target=dict(term="mean",label="合成平均值"),spec=spec,files=files,
              env_probes=[dict(name="python_version",argv=probe,timeout_seconds=30)],
-             steps=[dict(name="estimate",role="original",**cmd,stdout=out,timeout_seconds=60,
+             steps=[dict(name=ESTIMATE_STEP,role="original",**cmd,stdout=out,timeout_seconds=60,
                          outputs=["out/"+s for s in ("membership.csv","unit.csv","sample.csv","report.json")])],
              extract=dict(block=dict(file=out,start="^N= ",start_occurrence=1,end="^END MODEL$",
                                      require=["^term estimate se$","^mean "]),

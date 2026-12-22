@@ -110,6 +110,12 @@ def events(*rows):
     return [dict(seq=i,**r) for i,r in enumerate(rows,1)]
 
 
+# What each scenario has to show. Written by hand so that a deleted step cannot shrink the list.
+INTENTS=dict(before="export paper rights",check_revoke="export paper rights",resume="export paper rights",
+    repeat="export paper rights",lock="lookup paper",committed_export="export paper rights",
+    wait="export paper rights wait",after="export paper rights",normal="export lookup paper")
+
+
 def publish_cases(ans):
     store="lock commit unlock"
     revoke="lock commit publish unlock"
@@ -147,8 +153,7 @@ def publish_cases(ans):
             waited=("rights","wait") in timeline,recovered_rights=("rights","recover") in timeline,
             recoveries=timeline.count(("paper","recover")),publications=1,
             interrupted=("paper","interrupt") in timeline,readable_before_ready=False)
-    return {name:dict(events=rows,required=sorted({x["intent"] for x in rows} |
-                     ({"wait"} if any(x["op"]=="wait" for x in rows) else set()))) for name,rows in races.items()}
+    return {name:dict(events=rows,required=INTENTS[name].split()) for name,rows in races.items()}
 
 
 def bindings(graph,ans,uses):
@@ -573,7 +578,12 @@ def evidence(ans,four,spans):
                     sentence=ref("sentence",doc["id"]+"#"+str(i),text.encode(),doc["version"]))
     evidence.update(mentions=[location(x,i,result if i else None) for i,x in enumerate(mentions)],
                     document=mentions,result=result)
-    evidence["registration"]=[{k:r[k] for k in ("document","sentence","result")} for r in evidence["mentions"]]
+    # The registered manuscript and cell of each place, declared apart from the mentions above.
+    manuscript=ref("document","paper/mentions",mentions,1)
+    cells=[None,"A","A","A","A","A","A"]
+    evidence["registration"]=[dict(document=manuscript,sentence=ref("sentence","paper/mentions#"+str(i),text.encode(),1),
+        result=cell and dict(ref=graph["comparisons"][0]["ref"],locator=dict(comparison=dict(table="cells",key=cell,field="estimate"))))
+        for i,(text,cell) in enumerate(zip(mentions,cells))]
     book={k:dict(ref=ref("claim",k,[k,scope],1),relation=rel,primary=primary,reviewed=reviewed,
                scope=scope,level="individual",outcome_type="intention" if k=="b" else "other")
           for k,(rel,primary,reviewed,scope) in sources.items()}
