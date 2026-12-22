@@ -1,0 +1,357 @@
+package explain
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+)
+
+// Ways to name what a lever changes. One is enough: the others follow.
+const (
+	CommandFlag = "command_flag" // a flag of the model or of the cleaning step
+	ModelField  = "model_field"  // a setting that one flag of the model changes
+	SampleRule  = "sample_rule"  // a lever that branches use, by its id
+)
+
+// LeverSpec is a lever as the researcher names it.
+type LeverSpec struct {
+	ID     string   `json:"id"`
+	Target string   `json:"target"`
+	Name   string   `json:"name"`
+	Values []string `json:"values"`
+}
+
+// Lever adds everywhere that a value shows. A run has to show the same value in
+// all of these places.
+type Lever struct {
+	LeverSpec
+	Flag     string   `json:"flag,omitempty"`     // in the command
+	Position int      `json:"position,omitempty"` // in the command, when there is no flag
+	Settings []string `json:"settings,omitempty"` // that the value changes in the model
+	Rule     string   `json:"rule,omitempty"`     // id of the lever that branches use
+}
+
+// commands reads the levers that branches of this run use. A run may have none.
+func (x *source) commands() (*branch.Levers, error) {
+	out := &branch.Levers{}
+	raw, err := estmodel.File(x.VerifiedRun, "support", "levers.json")
+	if err != nil {
+		return out, nil
+	}
+	if _, err = contrast.DecodeUnique(raw, out); err != nil || out.Schema != "ariadne.levers/v1" {
+		return nil, &Error{Code: "invalid_lever", Fields: []string{"levers.json"}}
+	}
+	return out, nil
+}
+
+// resolve finds each lever in the model declaration or among those of branches.
+func (x *source) resolve(list []LeverSpec) ([]Lever, error) {
+	commands, err := x.commands()
+	if err != nil {
+		return nil, err
+	}
+	if len(list) == 0 {
+		return nil, &Error{Code: "invalid_lever", Fields: []string{"levers"}}
+	}
+	out := []Lever{}
+	for _, s := range list {
+		bad := func(code string) error { return &Error{Code: code, Fields: []string{"levers." + s.ID, s.Name}} }
+		l := Lever{LeverSpec: s}
+		flags := x.model.Model.Declaration.Flags
+		var matches []string
+		switch s.Target {
+		case CommandFlag:
+			if flags[s.Name] != nil {
+				matches = append(matches, s.Name)
+			}
+		case ModelField:
+			for _, f := range slices.Sorted(maps.Keys(flags)) {
+				if slices.Contains(patched(flags[f]), s.Name) {
+					matches = append(matches, f)
+				}
+			}
+		}
+		var known []string
+		if len(matches) == 1 {
+			l.Flag, l.Settings = matches[0], patched(flags[matches[0]])
+			known = slices.Sorted(maps.Keys(flags[l.Flag]))
+		}
+		for _, c := range commands.Levers {
+			if s.Target == SampleRule && c.ID == s.Name || s.Target == CommandFlag && c.Flag != "" && c.Flag == s.Name {
+				if c.Kind == "set" {
+					return nil, bad("unsupported_lever")
+				}
+				matches = append(matches, c.ID)
+				l.Rule, l.Flag, l.Position = c.ID, c.Flag, c.Position
+				known = slices.Sorted(maps.Keys(c.Values))
+			}
+		}
+		if len(matches) != 1 {
+			return nil, bad("unknown_lever")
+		}
+		if !estmodel.Legible(s.ID) || slices.ContainsFunc(out, func(o Lever) bool { return o.ID == s.ID || o.Flag == l.Flag && o.Rule == l.Rule }) {
+			return nil, bad("invalid_lever")
+		}
+		if len(s.Values) == 0 || len(slices.Compact(slices.Sorted(slices.Values(s.Values)))) != len(s.Values) ||
+			slices.ContainsFunc(s.Values, func(v string) bool { return !slices.Contains(known, v) }) {
+			return nil, bad("invalid_lever")
+		}
+		out = append(out, l)
+	}
+	return out, nil
+}
+
+// patched lists the settings that any value of a flag changes.
+func patched(values map[string]estmodel.Patch) []string {
+	seen := map[string]bool{}
+	for _, p := range values {
+		for k := range p {
+			seen[k] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
+func text(v any) string { b, _ := refs.Canonical(v); return string(b) }
+
+// observe reads the value of every lever from the command, removes what follows
+// from it, and keeps all the rest of the run for comparison.
+func (x *source) observe(levers []Lever) observation {
+	o := observation{run: x.run, profile: profile{}}
+	commands, err := x.commands()
+	if err != nil {
+		o.off = []string{"levers.json"}
+		return o
+	}
+	m := x.model.Model
+	for _, f := range x.Manifest.Files {
+		// The lineage names the branch, so it is compared by its parts below.
+		if !strings.HasSuffix(f.Path, ".lineage.json") {
+			o.profile["files."+f.Role+"."+f.Path] = f.SHA256
+		}
+	}
+	var settings map[string]any
+	_ = json.Unmarshal([]byte(text(m.Expected)), &settings)
+	sample := x.sampleRule()
+	argv := map[[2]int][]string{}
+	for i, s := range x.Manifest.Steps {
+		for j, a := range s.Pipeline {
+			argv[[2]int{i, j}] = slices.Clone(a)
+		}
+	}
+	values := map[string]string{} // by the id that branches use
+	for _, l := range levers {
+		for _, k := range l.Settings {
+			delete(settings, k)
+		}
+		if l.Rule == "" {
+			at := [2]int{m.Declaration.Stage.Step, m.Declaration.Stage.Stage}
+			o.at = append(o.at, m.Flags[l.Flag])
+			argv[at] = withoutFlag(argv[at], l.Flag)
+			continue
+		}
+		i := slices.IndexFunc(commands.Levers, func(c branch.Lever) bool { return c.ID == l.Rule })
+		step := slices.IndexFunc(x.Manifest.Steps, func(s baseline.Step) bool { return s.Name == commands.Step })
+		if i < 0 || step < 0 {
+			o.off = append(o.off, "levers."+l.ID)
+			o.at = append(o.at, "")
+			continue
+		}
+		at := [2]int{step, commands.Stage}
+		value := sample.take(commands.Levers[i], argv[at])
+		values[l.Rule] = value
+		o.at = append(o.at, value)
+		if l.Flag != "" {
+			argv[at] = withoutFlag(argv[at], l.Flag)
+		} else if l.Position < len(argv[at]) {
+			argv[at][l.Position] = "<" + l.Rule + ">"
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(settings)) {
+		o.profile["settings."+k] = text(settings[k])
+	}
+	for i, s := range x.Manifest.Steps {
+		for j := range s.Pipeline {
+			o.profile[fmt.Sprintf("command.%s.%d", s.Name, j)] = text(argv[[2]int{i, j}])
+		}
+		o.profile["command."+s.Name] = text([]string{s.Role, s.Workdir})
+	}
+	for k, v := range sample.fields() {
+		o.profile["sample."+k] = v
+	}
+	o.off = append(o.off, sample.off...)
+	o.profile["engine"] = x.engine()
+	o.profile["period"] = text(x.audit.Period)
+	o.profile["term"] = x.Manifest.Target.Term
+	o.off = append(o.off, x.changes(values)...)
+	x.estimate(&o)
+	return o
+}
+
+// engine is what the probe of the engine printed, with its version.
+func (x *source) engine() string {
+	name := x.model.Model.Declaration.Engines[x.model.Model.Expected.Engine].Probe
+	for _, p := range x.Record.EnvProbes {
+		if b, err := x.Evidence(p.Stdout); p.Name == name && err == nil {
+			return strings.TrimSpace(string(b))
+		}
+	}
+	return ""
+}
+
+func withoutFlag(argv []string, flag string) []string {
+	out := []string{}
+	for i := 0; i < len(argv); i++ {
+		if argv[i] == flag {
+			i++
+		} else if !strings.HasPrefix(argv[i], flag+"=") {
+			out = append(out, argv[i])
+		}
+	}
+	return out
+}
+
+// sampleRule is how a run made its sample, as the lineage has it.
+type sampleRule struct {
+	declaration *lineage.Declaration
+	used        map[string]bool // rules in the member table
+	levels      map[string]lineage.Level
+	replaced    string // the rule that a lever chose
+	off         []string
+}
+
+func (x *source) sampleRule() *sampleRule {
+	r := &sampleRule{declaration: x.data.Declaration(), used: map[string]bool{}, levels: map[string]lineage.Level{}}
+	entries, err := x.data.Entries()
+	if err != nil {
+		r.off = append(r.off, "sample.members")
+	}
+	for _, e := range entries {
+		r.used[e.Rule] = true
+	}
+	for k, l := range r.declaration.Levels {
+		l.Columns = maps.Clone(l.Columns)
+		r.levels[k] = l
+	}
+	return r
+}
+
+// take reads the value of a lever from the command and removes it from the rule.
+// What the lineage shows for another value than the command is recorded.
+func (r *sampleRule) take(c branch.Lever, argv []string) string {
+	value := ""
+	if c.Kind == "enum" {
+		for _, id := range slices.Sorted(maps.Keys(c.Values)) {
+			if c.Position < len(argv) && c.Values[id].Argv == argv[c.Position] {
+				value = id
+			}
+		}
+		v := c.Values[value]
+		if value == "" || v.Rule == nil || !r.used[v.Argv] || r.declaration.Rules[v.Argv] != *v.Rule {
+			r.off = append(r.off, "sample.rules")
+			return value
+		}
+		r.replaced = v.Argv
+		return value
+	}
+	value = c.Default
+	for i, a := range argv {
+		if a == c.Flag && i+1 < len(argv) {
+			value = argv[i+1]
+		} else if v, ok := strings.CutPrefix(a, c.Flag+"="); ok {
+			value = v
+		}
+	}
+	columns := r.levels["membership"].Columns
+	shown := map[string]string{}
+	for _, v := range c.Values {
+		for k := range v.MembershipColumns {
+			if columns[k] != "" {
+				shown[k] = columns[k]
+			}
+		}
+	}
+	if !maps.Equal(shown, c.Values[value].MembershipColumns) {
+		r.off = append(r.off, "sample.levels")
+	}
+	maps.DeleteFunc(columns, func(k, _ string) bool { _, ok := shown[k]; return ok })
+	return value
+}
+
+func (r *sampleRule) fields() map[string]string {
+	rules, exceptions := map[string]lineage.Rule{}, []lineage.Exception{}
+	name := func(rule string) string {
+		if rule == r.replaced && rule != "" {
+			return "<lever>"
+		}
+		return rule
+	}
+	for k := range r.used {
+		if name(k) == k {
+			rules[k] = r.declaration.Rules[k]
+		}
+	}
+	for _, e := range r.declaration.Exceptions {
+		e.Rule, e.Note = name(e.Rule), ""
+		exceptions = append(exceptions, e)
+	}
+	slices.SortFunc(exceptions, func(a, b lineage.Exception) int { return strings.Compare(a.Key, b.Key) })
+	return map[string]string{"rules": text(rules), "levels": text(r.levels), "exceptions": text(exceptions)}
+}
+
+// changes compares the record of a derived run with its command.
+func (x *source) changes(values map[string]string) []string {
+	out := []string{}
+	d := x.Manifest.Derivation
+	if d == nil {
+		return out
+	}
+	if d.CodeChange != nil {
+		out = append(out, "derivation.code_change")
+	}
+	for _, c := range d.Changes {
+		if value, ok := values[c.Lever]; !ok || c.New != value || len(c.Add)+len(c.Remove) > 0 {
+			out = append(out, "derivation.changes."+c.Lever)
+		}
+	}
+	return out
+}
+
+// estimate takes the reported number of a run that a recalculation confirms. A
+// model that cannot be recalculated keeps its number, which the archive and the
+// report agree on.
+func (x *source) estimate(o *observation) {
+	f, err := x.frame()
+	if err != nil {
+		o.reason = err.Error()
+		return
+	}
+	if f.NoEstimate != nil {
+		o.reason = f.NoEstimate.Cause
+		return
+	}
+	v, err := f.Verify()
+	switch {
+	case err != nil:
+		o.reason = err.Error()
+		return
+	case v.State == NotReproduced:
+		o.reason = NotReproduced
+		return
+	}
+	inf := f.report.Inference
+	o.estimate, o.se = exact(inf.Estimate.String()), exact(inf.SE.String())
+	// The sign of a number that is only rounding says nothing.
+	if v.usable() && o.estimate.Sign() != 0 && v.negligible() {
+		o.reason = "sign_undetermined"
+	}
+}
