@@ -1,10 +1,12 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { expect } from '@playwright/test'
 import { Study, test as base } from './branches'
+import { token, yuki } from './yuki'
 
 // A second program, written without the research scripts, computes the answer
 // again from the same input. It returns what differs.
@@ -90,6 +92,7 @@ type Service = Awaited<ReturnType<typeof model>>
 
 export class DeskStudy extends Study {
   service!: Service
+  yuki!: Awaited<ReturnType<typeof yuki>>
 
   channel(id: string, vendor = 'synthetic') {
     const dir = join(this.workspace, 'channel-settings')
@@ -99,9 +102,22 @@ export class DeskStudy extends Study {
     writeFileSync(join(dir, id + '.json'), JSON.stringify({ id, provider: 'anthropic', endpoint: this.service.url,
       model: { vendor, name: 'fixture', version: '1' }, max_tokens: 1000, credential: { file: secret } }), { mode: 0o600 })
   }
+  paired(id = 'yuki') {
+    const file = join(this.root, id + '.secret')
+    writeFileSync(file, token + '\n', { mode: 0o600 })
+    this.settings({ id, provider: 'yuki', endpoint: this.yuki.url, entry: 'synthetic-entry', device_id: 'device-1',
+      instance_id: 'instance-1', credential: { file }, conversation: 'notes', timeout_seconds: 5 })
+  }
+  // The sandbox lets an assistant write to its copy and to temporary folders only,
+  // so what it notes about itself has to be there.
+  readonly tools = mkdtempSync(join(tmpdir(), 'ariadne-helpers-'))
+  launches(id: string) {
+    const file = join(this.tools, id, 'launches')
+    return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').length : 0
+  }
   // helper is a coding assistant on this machine. It does what its body says.
   helper(id: string, { found = true, login = true } = {}) {
-    const dir = join(this.root, id)
+    const dir = join(this.tools, id)
     mkdirSync(dir)
     cpSync(join(agents, 'assist', 'fake_assist.py'), join(dir, 'agent.py'))
     if (found) {
@@ -117,7 +133,7 @@ agent() { /usr/bin/python3 -I "$T/agent.py" "$1" "$PWD"; }
     this.settings({ id, provider: 'assist', adapter: 'fake', path: join(dir, 'tool'), version: '1',
       model: { vendor: 'synthetic', name: 'synthetic', version: '1' }, limit_seconds: 60 })
   }
-  does(id: string, body: string) { writeFileSync(join(this.root, id, 'body'), body + '\n') }
+  does(id: string, body: string) { writeFileSync(join(this.tools, id, 'body'), body + '\n') }
   settings(channel: { id: string } & Record<string, unknown>) {
     const dir = join(this.workspace, 'channel-settings')
     mkdirSync(dir, { recursive: true })
@@ -154,6 +170,7 @@ agent() { /usr/bin/python3 -I "$T/agent.py" "$1" "$PWD"; }
     await expect(this.id('policy-changed')).toBeVisible()
     await this.id('policy-publish').click()
     await expect(this.id('policy-changed')).toHaveCount(0)
+    await expect(this.id('channel-' + id + '-authorized')).toHaveAttribute('data-passed', 'true')
     await this.page.locator('[data-testid^="price-' + id + '/"]').fill('1000')
     const version = Number(/\d+/.exec(await this.id('budget').locator('h2').innerText())![0])
     await this.id('budget-publish').click()
@@ -188,12 +205,32 @@ agent() { /usr/bin/python3 -I "$T/agent.py" "$1" "$PWD"; }
     return (await this.page.evaluate(() => window.ariadne.request('GET', '/v1/core')) as { pid?: number }).pid
   }
   // restart leaves neither the window nor the core.
-  async restart() {
+  async restart(path?: string) {
     const pid = await this.core()
     await this.app!.close()
     if (pid) try { process.kill(pid, 'SIGTERM') } catch { /* it went with the window */ }
-    await this.launch()
+    await this.launch(path)
     expect(await this.core()).not.toBe(pid)
+  }
+
+  // accept records what this scene proved with stand-ins. The real channel stays
+  // open, whatever happened here. The core has to read the record back.
+  async accept(path: 'direct' | 'assist' | 'yuki' | 't11-real', runs: string[], missing: string[]) {
+    let last = 0
+    for (;;) {
+      const { events } = await this.page.evaluate(n => window.ariadne.request('GET', '/v1/events?after=' + n), last) as { events: { seq: number }[] | null }
+      if (!events?.length) break
+      last = events.at(-1)!.seq
+    }
+    const record = JSON.stringify({ schema: 'ariadne.acceptance/v1', path,
+      synthetic: { status: 'pass', evidence: ['测试 ' + this.info.title, ...runs.map(r => '运行 ' + r), '事件至 ' + last] },
+      real: { status: 'pending', missing } }, null, 2)
+    mkdirSync(join(this.workspace, 'acceptance'), { recursive: true })
+    for (const dir of [join(this.workspace, 'acceptance'), this.info.outputPath()]) writeFileSync(join(dir, path + '.json'), record, { mode: 0o600 })
+    if (await this.id('desk').isHidden()) await this.id('desk-switch').click()
+    await this.view('rules') // reads the records again
+    await expect(this.id('acceptance-' + path + '-synthetic')).toHaveAttribute('data-status', 'pass')
+    await expect(this.id('acceptance-' + path + '-real')).toHaveAttribute('data-status', 'pending')
   }
 
   async qualify(id: string, proposal: string) {
@@ -215,12 +252,15 @@ export const test = base.extend<{ study: DeskStudy }>({
     const root = mkdtempSync(join(process.env.ARIADNE_WORKSPACE!, 'p04-'))
     let study: DeskStudy | undefined
     const service = await model()
+    const remote = await yuki()
     try {
       study = new DeskStudy(root, info)
       study.service = service
+      study.yuki = remote
       study.channel('local')
       await study.launch()
       await use(study)
+      expect(remote.strange).toEqual([])
     } finally {
       writeFileSync(info.outputPath('page.txt'), await study?.page.locator('body').innerText().catch(String) ?? '')
       writeFileSync(info.outputPath('requests.txt'), service.requests.join('\n\n=====\n\n'))
@@ -229,7 +269,8 @@ export const test = base.extend<{ study: DeskStudy }>({
       if (core?.pid) process.kill(core.pid, 'SIGTERM')
       await study?.app?.close()
       await service.close()
-      rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }) // the core may still end
+      await remote.close()
+      for (const dir of [root, study?.tools]) if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }) // the core may still end
     }
   }
 })

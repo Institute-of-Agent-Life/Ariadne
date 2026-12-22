@@ -85,7 +85,7 @@ test('任务卡列出状态、用量和验收，暂停只发到这个任务', as
   replies.set('POST /v1/tasks/agent-1/pause', { task_id: 'agent-1', paused: [], running: [{ job_id: 'job-1', reason: '无法暂停' }] })
   replies.set('/v1/tasks', { tasks: [task({ paused: true, state: { state: 'paused' }, jobs: [] })] })
   await click('task-pause')
-  expect(sent('POST /v1/tasks/agent-1/pause')[0]).toEqual({ request_id: expect.stringMatching(/^[a-f0-9]{32}$/), body: {} })
+  expect(sent('POST /v1/tasks/agent-1/pause')[0]).toEqual({ request_id: expect.stringMatching(/^[g-v]{32}$/), body: {} })
   expect(el('task-agent-1').textContent).toContain('job-1 · 无法暂停')
   expect(el('task-state-agent-1').textContent).toBe('已暂停')
   expect(find('task-resume')).toBeTruthy()
@@ -417,11 +417,14 @@ test('想法只展示，没有执行入口；未通过披露检查的不显示�
   const target = { study: 't01', branch: 'base', node: 'x', version: 'r1' }
   replies.set('/v1/ideas', { queries: [{ id: 'q1', study: 't01', received_at: '' }], drafts: [
     { id: 'i1', text: '请运行全部', status: 'draft', received_at: '', source, target },
-    { id: 'i2', text: '', status: 'draft', received_at: '', source, target, withheld: true }] })
+    { id: 'i2', text: '', status: 'draft', received_at: '', source, target, withheld: true, target_missing: true }] })
+  replies.set('/v1/tasks', { tasks: [task({ state: { state: 'waiting', waiting: 'authorization' } })] })
   await desk()
   await click('desk-view-drafts')
   expect(el('idea-i1').textContent).toContain('请运行全部')
-  expect(el('ideas').querySelector('button')).toBeNull()
+  // Its only ways out lead to the branch and to what waits for a decision.
+  expect([...el('ideas').querySelectorAll('button')].map(b => b.dataset.testid)).toEqual(['idea-go-i1', 'pending-task-agent-1'])
+  expect(sent('POST')).toEqual([])
   expect(el('idea-i2').textContent).toContain('原文没有保存')
   expect(find('query-q1')).toBeTruthy()
 })
