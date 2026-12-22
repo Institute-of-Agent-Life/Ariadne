@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -68,6 +69,23 @@ func sourcePath(root *os.Root, name string) (string, error) {
 			dir = "."
 		}
 		pending = append(strings.Split(target, "/"), pending...)
+	}
+	// Let the kernel traverse the original link, including search checks
+	// on components that disappeared when resolving "." or "..". Only
+	// metadata is inspected here. Content is still opened via openRegular.
+	if links > 0 {
+		f, resolved, err := openRegular(root, dir)
+		if err != nil {
+			return "", err
+		}
+		defer f.Close()
+		actual, err := os.Stat(filepath.Join(root.Name(), name))
+		if err != nil {
+			return "", err
+		}
+		if !os.SameFile(actual, resolved) {
+			return "", fmt.Errorf("%s: source link target changed", name)
+		}
 	}
 	return dir, nil
 }
@@ -152,7 +170,21 @@ func (d destination) write(name string, data []byte) error {
 	return errors.Join(err, f.Close())
 }
 
+// exFAT may assign a temporary inode until pending writes are flushed.
+// Take regular-file identities only after sync, including for files written
+// by child processes. Directory identities do not require this step.
+func syncedStat(f *os.File) (os.FileInfo, error) {
+	if err := f.Sync(); err != nil {
+		return nil, err
+	}
+	return f.Stat()
+}
+
 func openRegular(root *os.Root, name string) (*os.File, fs.FileInfo, error) {
+	return openRegularChecked(root, name, nil)
+}
+
+func openRegularChecked(root *os.Root, name string, beforeOpen func()) (*os.File, fs.FileInfo, error) {
 	if err := parents(root, name, false); err != nil {
 		return nil, nil, err
 	}
@@ -163,13 +195,21 @@ func openRegular(root *os.Root, name string) (*os.File, fs.FileInfo, error) {
 	if !before.Mode().IsRegular() {
 		return nil, nil, fmt.Errorf("%s: expected regular file", name)
 	}
+	if beforeOpen != nil {
+		beforeOpen()
+	}
 	f, err := root.OpenFile(name, readFlags, 0)
 	if err != nil {
 		return nil, nil, err
 	}
-	st, err := f.Stat()
-	if err == nil && (!st.Mode().IsRegular() || !os.SameFile(before, st)) {
-		err = fmt.Errorf("%s: expected same regular file", name)
+	st, err := syncedStat(f)
+	if err == nil {
+		entry, statErr := root.Lstat(name)
+		if statErr != nil {
+			err = statErr
+		} else if !st.Mode().IsRegular() || !os.SameFile(before, st) || !os.SameFile(entry, st) {
+			err = fmt.Errorf("%s: expected same regular file", name)
+		}
 	}
 	if err != nil {
 		f.Close()
@@ -228,7 +268,7 @@ func transfer(from *os.Root, name string, to *destination, target string) (Snaps
 	}
 	s.Size, err = io.Copy(out, f)
 	if dest != nil {
-		err = errors.Join(err, dest.Close())
+		err = errors.Join(err, dest.Sync(), dest.Close())
 	}
 	if err != nil {
 		return s, fingerprint{}, err
@@ -237,11 +277,71 @@ func transfer(from *os.Root, name string, to *destination, target string) (Snaps
 	return s, fingerprint{s.SHA256, st}, nil
 }
 
+// Programs can create outputs by path without giving us their writing
+// descriptor. Stabilize those files before the normal Lstat/open checks.
+func syncProduct(root *os.Root, name string) error {
+	if err := parents(root, name, false); err != nil {
+		return err
+	}
+	entry, err := root.Lstat(name)
+	if err != nil {
+		return err
+	}
+	if !entry.Mode().IsRegular() {
+		return fmt.Errorf("%s: expected regular file", name)
+	}
+	f, err := root.OpenFile(name, readFlags, 0)
+	if err != nil {
+		return err
+	}
+	st, err := syncedStat(f)
+	if err == nil && !st.Mode().IsRegular() {
+		err = fmt.Errorf("%s: expected regular file", name)
+	}
+	return errors.Join(err, f.Close())
+}
+
+// Only verified filesystem metadata is exempt. A lookup by path alone
+// cannot establish the sibling's exact spelling on case-insensitive volumes.
+func filesystemMetadata(root *os.Root, name string) bool {
+	base := path.Base(name)
+	if !metadata(base) {
+		return false
+	}
+	f, _, err := openRegular(root, name)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var header [8]byte
+	if base == ".DS_Store" {
+		_, err = io.ReadFull(f, header[:])
+		return err == nil && string(header[:]) == "\x00\x00\x00\x01Bud1"
+	}
+	if _, err = io.ReadFull(f, header[:4]); err != nil || string(header[:4]) != "\x00\x05\x16\x07" {
+		return false
+	}
+	dir, err := root.Open(path.Dir(name))
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	names, err := dir.Readdirnames(-1)
+	return err == nil && slices.Contains(names, base[2:])
+}
+
 func walkFiles(root *os.Root, visit func(string, error)) {
 	// WalkDir does not follow symlinks. Do not discard unreadable entries.
 	fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil || !entry.IsDir() {
+		if err != nil {
 			visit(name, err)
+		} else if entry.IsDir() {
+			// Report a directory masquerading as metadata and still descend.
+			if metadata(entry.Name()) {
+				visit(name, nil)
+			}
+		} else if !filesystemMetadata(root, name) {
+			visit(name, nil)
 		}
 		return nil
 	})

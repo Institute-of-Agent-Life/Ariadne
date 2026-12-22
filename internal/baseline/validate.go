@@ -126,8 +126,12 @@ func (d *declarations) add(p *string, field string) *Refusal {
 	if !ok {
 		return invalid(field+": invalid path", *p)
 	}
-	if _, err := sourcePath(d.root, name); errors.Is(err, errEscape) {
-		return invalid(field+": symlink outside study", *p)
+	// A comparison reuses the static rules on the archived manifest.
+	// Only run and digest have a live study root to check.
+	if d.root != nil {
+		if _, err := sourcePath(d.root, name); errors.Is(err, errEscape) {
+			return invalid(field+": symlink outside study", *p)
+		}
 	}
 	key := strings.ToUpper(name)
 	if prev, ok := d.paths[key]; ok {

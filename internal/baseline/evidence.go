@@ -8,7 +8,6 @@ import (
 	"maps"
 	"os"
 	"os/exec"
-	"path"
 	"slices"
 	"strings"
 )
@@ -202,8 +201,19 @@ func (s *session) undeclared(allowed []string) []string {
 func (s *session) collect(step Step, rec *StepRecord) error {
 	var errs []error
 	for _, p := range step.products() {
+		if filesystemMetadata(s.work.Root, p) {
+			continue
+		}
 		target := "outputs/" + p
-		snap, fp, err := transfer(s.work.Root, p, &s.archive, target)
+		snap := Snapshot{Path: p}
+		var fp fingerprint
+		var err error
+		if step.Stdout == nil || p != *step.Stdout {
+			err = syncProduct(s.work.Root, p)
+		}
+		if err == nil {
+			snap, fp, err = transfer(s.work.Root, p, &s.archive, target)
+		}
 		out := Output{Snapshot: snap, Step: step.Name}
 		if err != nil {
 			out.Error = err.Error()
@@ -234,9 +244,6 @@ func (s *session) verify() {
 	// snapshot. Missing or unreadable files have no current digest.
 	seen := map[string]bool{}
 	walkFiles(s.archive.Root, func(p string, err error) {
-		if err == nil && metadata(path.Base(p)) {
-			return
-		}
 		seen[p] = true
 		var fp fingerprint
 		if err == nil {

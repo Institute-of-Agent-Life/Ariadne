@@ -64,7 +64,35 @@ func absent(t *testing.T, p string) {
 	}
 }
 
-func fifo(t *testing.T, p string) { t.Helper(); must(t, syscall.Mkfifo(p, 0600)) }
+func fifo(t *testing.T, p string) {
+	t.Helper()
+	err := syscall.Mkfifo(p, 0600)
+	if errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) {
+		t.Skipf("test volume does not support FIFO creation: %v", err)
+	}
+	must(t, err)
+}
+
+func requireHardLinks(t *testing.T) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "probe")
+	write(t, p, "data")
+	err := os.Link(p, p+".link")
+	if errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) {
+		t.Skipf("test volume does not support hard links: %v", errors.Unwrap(err))
+	}
+	must(t, err)
+}
+
+func makeUnreadable(t *testing.T, p string) {
+	t.Helper()
+	must(t, os.Chmod(p, 0))
+	if _, err := os.ReadFile(p); err == nil {
+		t.Skipf("test volume permits reading after chmod 000")
+	} else if !errors.Is(err, fs.ErrPermission) {
+		t.Fatal(err)
+	}
+}
 
 type fixture struct {
 	t                              *testing.T
@@ -185,6 +213,27 @@ func (f *fixture) refuse(kind string) *Record {
 
 func (f *fixture) file(r *Record, p string) string { return filepath.Join(f.runs, r.RunID, p) }
 
+const appleSample = "\x00\x05\x16\x07extra"
+const finderSample = "\x00\x00\x00\x01Bud1extra"
+
+func TestOpenRegularReplacement(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	must(t, err)
+	defer root.Close()
+	d := destination{Root: root}
+	must(t, d.write("original", []byte("same")))
+	must(t, d.write("other", []byte("same")))
+	f, _, err := openRegularChecked(root, "original", func() {
+		must(t, root.Rename("other", "original"))
+	})
+	if f != nil {
+		f.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "expected same regular file") {
+		t.Fatalf("same-content replacement between Lstat and open was not rejected: %v", err)
+	}
+}
+
 func TestSuccessInventoryCSVAndSeparateWork(t *testing.T) {
 	f := setup(t)
 	f.body("pwd; cat data/in.csv")
@@ -204,15 +253,22 @@ func TestSuccessInventoryCSVAndSeparateWork(t *testing.T) {
 		inv[i.Path] = i.SHA256
 	}
 	dir := f.file(r, "")
+	write(t, filepath.Join(dir, "._run.json"), appleSample)
+	root, err := os.OpenRoot(dir)
+	must(t, err)
+	defer root.Close()
 	must(t, filepath.WalkDir(dir, func(p string, d fs.DirEntry, e error) error {
 		if e != nil {
 			return e
 		}
-		if d.IsDir() || d.Name() == "run.json" {
+		if d.IsDir() {
 			return nil
 		}
 		name, e := filepath.Rel(dir, p)
 		must(t, e)
+		if name == "run.json" || filesystemMetadata(root, name) {
+			return nil
+		}
 		if inv[name] != sum(read(t, p)) {
 			t.Fatal(name)
 		}
@@ -225,23 +281,51 @@ func TestSuccessInventoryCSVAndSeparateWork(t *testing.T) {
 }
 
 func TestInventoryMetadata(t *testing.T) {
-	f := setup(t)
-	f.r.beforeCreate = func(archive *os.Root, name string) {
-		if name == "manifest.json" {
-			must(t, archive.Mkdir("._scratch", 0700))
-			for _, p := range []string{".DS_Store", "._sidecar", "._scratch/report"} {
-				must(t, archive.WriteFile(p, []byte("x"), 0600))
+	for _, tc := range []struct{ name, file, data string }{
+		{"valid", "", ""},
+		{"orphan", "._sidecar", appleSample},
+		{"wrong_magic", "._manifest.json", "x"},
+		{"bad_finder", ".DS_Store", "x"},
+		{"directory", "._scratch/report", "x"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := complete(t)
+			f.r.beforeCreate = func(archive *os.Root, name string) {
+				if name != "logs/probe.tool.stdout" {
+					return
+				}
+				must(t, archive.WriteFile("._manifest.json", []byte(appleSample), 0600))
+				must(t, archive.WriteFile(".DS_Store", []byte(finderSample), 0600))
+				if tc.name == "directory" {
+					must(t, archive.Mkdir("._scratch", 0700))
+				}
+				if tc.file != "" {
+					must(t, archive.WriteFile(tc.file, []byte(tc.data), 0600))
+				}
 			}
-		}
-	}
-	r := f.run("failed")
-	if !slices.Contains(r.Inventory, Entry{"._scratch/report", sum("x")}) {
-		t.Fatal(r.Inventory)
-	}
-	for _, e := range r.Inventory {
-		if e.Path == ".DS_Store" || e.Path == "._sidecar" {
-			t.Fatal(e)
-		}
+			want := "succeeded"
+			if tc.file != "" {
+				want = "failed"
+			}
+			r := f.run(want)
+			if tc.file != "" && (!slices.Contains(r.Inventory, Entry{tc.file, sum(tc.data)}) ||
+				!slices.ContainsFunc(r.EvidenceChanged, func(c Change) bool { return c.Path == tc.file })) {
+				t.Fatal(r.Inventory, r.EvidenceChanged)
+			}
+			for _, e := range r.Inventory {
+				if e.Path != tc.file && (e.Path == ".DS_Store" || e.Path == "._manifest.json") {
+					t.Fatal(e)
+				}
+			}
+			if tc.name == "valid" {
+				dir := f.file(r, "")
+				if !compareTest(t, dir).Reproduced {
+					t.Fatal("metadata affected comparison")
+				}
+				must(t, Accept(dir, "synthetic", "", nil))
+				compareTest(t, dir)
+			}
+		})
 	}
 }
 
@@ -283,7 +367,7 @@ func TestSourceUnreadable(t *testing.T) {
 				}
 				file := f.src(p)
 				if why == "unreadable" {
-					must(t, os.Chmod(file, 0))
+					makeUnreadable(t, file)
 				} else {
 					must(t, os.Remove(file))
 					if why == "fifo" {
@@ -302,13 +386,21 @@ func TestSourceUnreadable(t *testing.T) {
 func TestPreflight(t *testing.T) {
 	for name, change := range map[string]func(*fixture){
 		"missing_manifest":    func(f *fixture) { must(f.t, os.Remove(f.manifest)) },
-		"unreadable_manifest": func(f *fixture) { must(f.t, os.Chmod(f.manifest, 0)) },
+		"unreadable_manifest": func(f *fixture) { makeUnreadable(f.t, f.manifest) },
 		"fifo_manifest":       func(f *fixture) { must(f.t, os.Remove(f.manifest)); fifo(f.t, f.manifest) },
 		"runs_inside":         func(f *fixture) { f.runs = f.src("nested") },
 		"runs_equal":          func(f *fixture) { f.runs = f.root },
 		"runs_contains":       func(f *fixture) { f.runs = filepath.Dir(f.root) },
 		"runs_symlink":        func(f *fixture) { must(f.t, os.Symlink(f.root, f.runs)); f.runs = filepath.Join(f.runs, "sub") },
-		"runs_readonly":       func(f *fixture) { must(f.t, os.Mkdir(f.runs, 0500)); f.t.Cleanup(func() { os.Chmod(f.runs, 0700) }) },
+		"runs_readonly": func(f *fixture) {
+			must(f.t, os.Mkdir(f.runs, 0500))
+			f.t.Cleanup(func() { os.Chmod(f.runs, 0700) })
+			if err := os.WriteFile(filepath.Join(f.runs, "probe"), nil, 0600); err == nil {
+				f.t.Skipf("test volume permits writing in a mode 0500 directory")
+			} else if !errors.Is(err, fs.ErrPermission) {
+				f.t.Fatal(err)
+			}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := setup(t)
@@ -335,6 +427,9 @@ func TestRunsUnicodeOverlap(t *testing.T) {
 				study = filepath.Join(named, "study")
 			}
 			must(t, os.Rename(f.root, study))
+			// The directory stream can return a different Unicode spelling on
+			// exFAT. Restore an ASCII name before TempDir's recursive cleanup.
+			t.Cleanup(func() { must(t, os.Rename(named, filepath.Join(base, "cleanup"))) })
 			a, err := os.Stat(named)
 			must(t, err)
 			b, err := os.Stat(alias)
@@ -377,6 +472,7 @@ func TestUnsafeReceipt(t *testing.T) {
 			case "fifo":
 				fifo(t, f.ledger())
 			case "hardlink":
+				requireHardLinks(t)
 				must(t, os.Link(f.src(input), f.ledger()))
 			}
 			f.save()
@@ -480,6 +576,9 @@ func TestReceiptReadback(t *testing.T) {
 	for _, mode := range []string{"before_publish", "corrupt", "hardlink", "redirect"} {
 		t.Run(mode, func(t *testing.T) {
 			f := setup(t)
+			if mode == "hardlink" {
+				requireHardLinks(t)
+			}
 			called := false
 			f.r.syncReceipt = func(file *os.File) error {
 				called = true
@@ -521,6 +620,50 @@ func TestReceiptReadback(t *testing.T) {
 }
 
 func TestSourceAndManifestLinks(t *testing.T) {
+	for _, mode := range []string{"denied", "restored", "revoked"} {
+		t.Run(mode, func(t *testing.T) {
+			f := setup(t)
+			const alias = "data/alias"
+			blocked := f.src("data/blocked")
+			must(t, os.Mkdir(blocked, 0600))
+			t.Cleanup(func() { os.Chmod(blocked, 0700) })
+			must(t, os.Symlink("blocked/../in.csv", f.src(alias)))
+			if _, err := os.ReadFile(f.src(alias)); err == nil {
+				t.Skipf("test volume permits search in a mode 0600 directory")
+			} else if !errors.Is(err, syscall.EACCES) {
+				t.Fatalf("expected kernel to deny search, got %v", err)
+			}
+			f.m.Files[1].Path = alias
+			marker := filepath.Join(f.external, "started")
+			f.m.EnvProbes[0].Argv = []string{"/bin/sh", "-c", "touch \"$1\"", "sh", marker}
+			if mode != "revoked" {
+				r := f.refuse("source_unreadable")
+				if !slices.Contains(r.Refusal.Paths, alias) {
+					t.Fatal(r.Refusal)
+				}
+				absent(t, marker)
+				if mode == "denied" {
+					return
+				}
+			}
+			must(t, os.Chmod(blocked, 0700))
+			if mode == "revoked" {
+				f.adapter("chmod 600 \"$1\"")
+				f.m.Steps[1].Pipeline[0] = append(f.m.Steps[1].Pipeline[0], "sh", blocked)
+			}
+			r := f.run("succeeded")
+			if read(t, f.file(r, "evidence/files/"+alias)) != read(t, f.src(input)) {
+				t.Fatal("wrong snapshot")
+			}
+			if mode == "revoked" {
+				if len(r.OriginalsUnchanged) != 1 || r.OriginalsUnchanged[0].Path != alias || r.OriginalsUnchanged[0].Error == "" {
+					t.Fatal(r.OriginalsUnchanged)
+				}
+			} else if len(r.OriginalsUnchanged) != 0 {
+				t.Fatal(r.OriginalsUnchanged)
+			}
+		})
+	}
 	t.Run("recheck", func(t *testing.T) {
 		f := setup(t)
 		const alias = "data/alias"
@@ -614,6 +757,41 @@ func TestHashMismatchOneByteNoExecution(t *testing.T) {
 	absent(t, marker)
 }
 
+func ordinaryEntries(t *testing.T, dir string) []string {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	must(t, err)
+	defer root.Close()
+	entries, err := os.ReadDir(dir)
+	must(t, err)
+	var names []string
+	for _, e := range entries {
+		if !filesystemMetadata(root, e.Name()) {
+			names = append(names, e.Name())
+		}
+	}
+	return names
+}
+
+func TestRunParentMetadata(t *testing.T) {
+	dir := t.TempDir()
+	must(t, os.Mkdir(filepath.Join(dir, ".tmp-example"), 0700))
+	write(t, filepath.Join(dir, receiptPath), "record")
+	write(t, filepath.Join(dir, "._.tmp-example"), appleSample)
+	write(t, filepath.Join(dir, "._"+receiptPath), appleSample)
+	want := []string{".tmp-example", receiptPath}
+	if got := ordinaryEntries(t, dir); !slices.Equal(got, want) {
+		t.Fatal(got)
+	}
+	write(t, filepath.Join(dir, "._orphan"), appleSample)
+	write(t, filepath.Join(dir, "._"+receiptPath), "x")
+	want = append(want, "._orphan", "._"+receiptPath)
+	slices.Sort(want)
+	if got := ordinaryEntries(t, dir); !slices.Equal(got, want) {
+		t.Fatal(got)
+	}
+}
+
 // Simulate interruption in a separate process after a durable receipt but
 // before publication. The next run must neither reuse nor repair that ID.
 func TestInterruptedRecovery(t *testing.T) {
@@ -640,9 +818,8 @@ func TestInterruptedRecovery(t *testing.T) {
 	var line map[string]string
 	must(t, json.Unmarshal([]byte(read(t, f.ledger())), &line))
 	id := line["run_id"]
-	entries, err := os.ReadDir(f.runs)
-	must(t, err)
-	if len(entries) != 2 || entries[0].Name() != ".tmp-"+id || entries[1].Name() != receiptPath {
+	entries := ordinaryEntries(t, f.runs)
+	if !slices.Equal(entries, []string{".tmp-" + id, receiptPath}) {
 		t.Fatal(entries)
 	}
 	r := f.run("succeeded")

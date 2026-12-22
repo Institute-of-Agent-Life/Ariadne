@@ -61,7 +61,7 @@ func (s *session) probe(p Probe) error {
 }
 
 func (s *session) finishLog(f *os.File, p string) error {
-	st, err := f.Stat()
+	st, err := syncedStat(f)
 	err = errors.Join(err, f.Close())
 	if err != nil {
 		return err
@@ -149,7 +149,7 @@ func (s *session) runStep(step Step, rec *StepRecord) error {
 		rec.TimedOut, err = pipeline(dir, step.TimeoutSeconds, stages, stdout, logs)
 	}
 	if stdout != nil {
-		err = errors.Join(err, stdout.Close())
+		err = errors.Join(err, stdout.Sync(), stdout.Close())
 	}
 	for i, log := range logs {
 		err = errors.Join(err, s.finishLog(log, stages[i].Stderr))
