@@ -8,6 +8,7 @@ import { NewTask } from './NewTask'
 import { Chip, Problem } from './parts'
 import { BudgetPanel, PolicyPanel } from './Rules'
 import { JobCard, TaskCard } from './Tasks'
+import { Unanswered } from './Unanswered'
 import { useAction, useDesk } from './useDesk'
 import { short } from '../words'
 
@@ -69,6 +70,7 @@ export function Desk({ place, hidden, lead, onMade }: {
       {desk.error && <p role="alert" className="warning" data-testid="desk-stale">
         读不到最新状态，下面可能已经过时 · {desk.error}</p>}
       <Problem>{error}</Problem>
+      <Unanswered after={desk.refresh} enter={enter} />
       {view === 'work' && (task ? <TaskCard key={task.task.task_id} task={task} place={place} channels={channels.map(c => c.id)} after={desk.refresh} lead={lead} enter={enter} />
         : <p className="empty">{desk.ready ? '还没有交给助手的任务' : '正在读取…'}</p>)}
       <div hidden={view !== 'new'}><NewTask place={place} channels={channels} after={enter} /></div>

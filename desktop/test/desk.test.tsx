@@ -153,6 +153,144 @@ test('委派编程助手走委派接口；读不到外发内容就不能确认',
   expect(sent('POST /v1/delegations')[0]).not.toHaveProperty('limits')
 })
 
+// later answers a request only when the test says so.
+function later() {
+  let give!: (v: unknown) => void
+  const reply = new Promise(resolve => { give = resolve })
+  return { reply, give: (v: unknown) => act(async () => { give(v); await vi.advanceTimersByTimeAsync(0) }) }
+}
+const copy = (id: string) => ({ created: false, visible_copy: { id, sha256: 'sha-' + id } })
+async function fill(goal: string) {
+  await click('desk-view-new')
+  await type('task-new-channel', 'local')
+  await type('task-new-goal', goal)
+}
+// reopen is a new window: nothing is left but what this machine kept.
+async function reopen(at = place) {
+  await act(async () => root.unmount())
+  vi.resetModules()
+  const { Desk } = await import('../src/renderer/desk/Desk')
+  const { createRoot } = await import('react-dom/client')
+  root = createRoot(document.body.appendChild(document.createElement('div')))
+  await show(<Desk place={at} hidden={false} lead={vi.fn()} />)
+}
+
+test('晚到的旧预览不能确认；基准运行一变，看过的内容也作废', async () => {
+  await desk()
+  await fill('旧目标')
+  const old = later()
+  replies.set('POST /v1/tasks', () => old.reply)
+  replies.set('/v1/egress/old', { content: '旧内容' })
+  replies.set('/v1/egress/new', { content: '新内容' })
+  await click('task-new-look')
+  await type('task-new-goal', '新目标')
+  await old.give(copy('old'))
+  expect(find('task-new-shown')).toBeNull()
+  replies.set('POST /v1/tasks', (b: Sent) => b.copy_sha256 ? { task_id: 'agent-1' } : copy('new'))
+  await click('task-new-look')
+  expect(el('task-new-shown').textContent).toContain('新内容')
+  await show(<Desk place={{ ...place, run: 'r2' }} hidden={false} lead={vi.fn()} />)
+  expect(find('task-new-shown')).toBeNull()
+  await click('task-new-look')
+  await click('task-new-start')
+  const orders = sent('POST /v1/tasks')
+  expect(orders.at(-1)).toEqual({ ...orders.at(-2), copy_sha256: 'sha-new' })
+  expect(orders.at(-1)).toMatchObject({ goal: '新目标', base_run: 'r2' })
+  expect(new Set(orders.map(o => o.request_id)).size).toBe(3)
+})
+
+test('确认送出的就是看过的那一份，等回复时写的新文字留在表单里', async () => {
+  await desk()
+  await fill('第一件事')
+  replies.set('/v1/egress/c1', { content: '内容' })
+  const start = later()
+  replies.set('POST /v1/tasks', (b: Sent) => b.copy_sha256 ? start.reply : copy('c1'))
+  await click('task-new-look')
+  await click('task-new-start')
+  await type('task-new-goal', '第二件事')
+  await start.give({ task_id: 'agent-1' })
+  expect(sent('POST /v1/tasks').at(-1)).toMatchObject({ goal: '第一件事', copy_sha256: 'sha-c1' })
+  expect(el('task-new-goal').value).toBe('第二件事')
+  expect(find('task-new-shown')).toBeNull()
+
+  await click('desk-view-work')
+  const input = later()
+  replies.set('POST /v1/tasks/agent-1/inputs', () => input.reply)
+  await type('task-input', '先看账号')
+  await click('task-input-send')
+  await type('task-input', '先看账号，再看时间')
+  await input.give({ input_id: 'i1' })
+  expect(el('task-input').value).toBe('先看账号，再看时间')
+})
+
+test('启动的回复丢了，重开后用原请求号和原内容核对，得到答复才停', async () => {
+  await desk()
+  await fill('只做一次')
+  replies.set('/v1/egress/c1', { content: '内容' })
+  replies.set('POST /v1/tasks', (b: Sent) => { if (b.copy_sha256) throw Error('连接中断'); return copy('c1') })
+  await click('task-new-look')
+  await click('task-new-start')
+  expect(el('unanswered').textContent).toContain('只做一次')
+  const first = sent('POST /v1/tasks').at(-1)!
+  expect(localStorage.getItem('ariadne.unanswered')).not.toMatch(/token|Bearer/i)
+
+  // Another start would be a second order of what may already run.
+  await type('task-new-goal', '只做一次！')
+  replies.set('POST /v1/tasks', (b: Sent) => { if (b.goal === '只做一次') throw Error('连接中断'); return copy('c1') })
+  await click('task-new-look')
+  expect(el('task-new-start').disabled).toBe(true)
+
+  await reopen()
+  expect(sent('POST /v1/tasks').at(-1)).toEqual(first)
+  expect(el('unanswered').textContent).toContain('只做一次')
+  replies.set('POST /v1/tasks', { created: true, task_id: 'agent-1' })
+  await click('unanswered-retry')
+  expect(sent('POST /v1/tasks').at(-1)).toEqual(first)
+  expect(find('unanswered-retry')).toBeNull()
+  expect(el('unanswered').textContent).toContain('核心已确认')
+  const count = sent('POST /v1/tasks').length
+  await reopen()
+  expect(sent('POST /v1/tasks')).toHaveLength(count)
+  expect(find('unanswered')).toBeNull()
+})
+
+test('只有会新建或花钱的请求留在本机，明确拒绝后不再追问', async () => {
+  await desk()
+  for (const path of ['stop', 'inputs']) replies.set('POST /v1/tasks/agent-1/' + path, () => { throw Error('连接中断') })
+  await click('task-stop')
+  expect(find('unanswered')).toBeNull()
+  await type('task-input', '再看账号')
+  await click('task-input-send')
+  expect(el('unanswered').textContent).toContain('再看账号')
+  replies.set('POST /v1/tasks/agent-1/inputs', fail('taken_over', '已接管'))
+  await reopen()
+  const [a, b] = sent('POST /v1/tasks/agent-1/inputs')
+  expect(b).toEqual(a)
+  expect(el('unanswered').textContent).toContain('已接管')
+  expect(find('unanswered-retry')).toBeNull()
+  expect(JSON.parse(localStorage.getItem('ariadne.unanswered')!)).toEqual([])
+  // The same words again are a new wish.
+  replies.set('POST /v1/tasks/agent-1/inputs', {})
+  await type('task-input', '再看账号')
+  await click('task-input-send')
+  expect(sent('POST /v1/tasks/agent-1/inputs')[2].request_id).not.toBe(a.request_id)
+})
+
+test('原来选的选区不在当前运行里时，要重新选过才能看外发内容', async () => {
+  await desk()
+  await fill('核对')
+  await type('task-new-selection', 'sel-1')
+  const other = { study: 't01', run: 'r2', selections: [{ id: 'sel-2', note: '另一组', units: ['09-2025-05'] }] }
+  await show(<Desk place={other} hidden={false} lead={vi.fn()} />)
+  expect(el('task-new-look').disabled).toBe(true)
+  expect(el('task-new').textContent).toContain('重新选')
+  await type('task-new-selection', 'sel-2')
+  replies.set('POST /v1/tasks', copy('c1'))
+  replies.set('/v1/egress/c1', { content: '内容' })
+  await click('task-new-look')
+  expect(sent('POST /v1/tasks')).toMatchObject([{ base_run: 'r2', selection: 'sel-2' }])
+})
+
 test('不知道对方是否接下时进入那个任务，不留在表单上再派一次', async () => {
   await desk()
   await click('desk-view-new')

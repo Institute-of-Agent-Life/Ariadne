@@ -224,7 +224,11 @@ export function TaskCard({ task, place, channels, after, lead, enter }: {
     {agent && !over && <div>
       <Field id="task-input" label="补充说明" area value={say} set={setSay} />
       <button data-testid="task-input-send" disabled={busy || !say.trim() || !!task.takeover}
-        onClick={() => run(async () => { await write(at + '/inputs', { text: say.trim() }); setSay('') })}>送给助手</button>
+        onClick={() => run(async () => {
+          const text = say.trim()
+          await write(at + '/inputs', { text })
+          setSay(old => old.trim() === text ? '' : old) // what was written meanwhile stays
+        })}>送给助手</button>
     </div>}
     {agent && <>
       <h3>证据</h3>

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import type { Mark } from '../../desk'
+import type { Mark, Place } from '../../desk'
 
 export function Chip({ id, mark, children }: { id?: string; mark: Mark; children: ReactNode }) {
   return <span className="chip" data-mark={mark} data-testid={id}>{children}</span>
@@ -9,7 +9,7 @@ export function Problem({ children }: { children?: ReactNode }) {
 }
 export function Field({ id, label, value, set, area, ...rest }: {
   id: string; label: string; value: string; set: (v: string) => void; area?: boolean; type?: string; min?: number
-  placeholder?: string
+  placeholder?: string; disabled?: boolean
 }) {
   const props = { ...rest, 'data-testid': id, value, onChange: (e: { target: { value: string } }) => set(e.target.value) }
   return <label>{label}{area ? <textarea {...props} /> : <input {...props} />}</label>
@@ -21,5 +21,18 @@ export function Choice({ id, label, value, set, options, empty }: {
     {empty !== undefined && <option value="">{empty}</option>}
     {Object.entries(options).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
   </select></label>
+}
+// A selection belongs to one run. One that is gone stays named until the
+// researcher picks again, because no selection would mean something wider.
+export const lost = (place: Place, id: string) => !!id && !place.selections.some(s => s.id === id)
+export function Picked({ id, empty, place, value, set }: {
+  id: string; empty: string; place: Place; value: string; set: (v: string) => void
+}) {
+  const gone = lost(place, value)
+  return <>
+    <Choice id={id} label="选区" empty={empty} value={value} set={set} options={{
+      ...Object.fromEntries(place.selections.map(s => [s.id, s.note + ' · ' + s.id])), ...gone && { [value]: '不在当前运行里 · ' + value } }} />
+    {gone && <p className="warning">原来选的选区不属于当前运行，请重新选。</p>}
+  </>
 }
 export const lines = (text: string) => text.split('\n').map(s => s.trim()).filter(Boolean)
