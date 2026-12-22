@@ -175,6 +175,20 @@ class Acceptance(unittest.TestCase):
         self.assertIn("stats.unexpected",msg)
         self.assertIn(next(t["name"] for t in self.tests if t["kind"]=="playwright"),msg)
 
+    def test_playwright_combined(self):
+        self.key="R11.02"
+        self.tests=self.scope[self.key]["tests"]
+        self.mark()
+        self.streams(self.probes+[dict(t,status="failed") if t["kind"]=="playwright" else t for t in self.tests])
+        path=self.results/"playwright.json"
+        report=json.loads(path.read_bytes())
+        report["errors"]=["synthetic error"]
+        report["stats"]["expected"]+=1
+        save(path,report)
+        message=self.run_gate("R11.02-e2e")
+        for part in ("desktop/e2e/p12.spec.ts","P12 R11.02 NewBranch","playwright errors","stats"):
+            self.assertIn(part,message)
+
     def test_stats_count(self):
         self.streams(self.probes)
         path = self.results/"playwright.json"

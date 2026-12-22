@@ -8,6 +8,12 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT))
 
 
+def registry():
+    import contracts,check
+    raw = check.inputs()
+    return contracts.fixture_registry(check.parse(raw),raw)
+
+
 class Rules(unittest.TestCase):
     def test_power_domain(self):
         from design import power
@@ -70,9 +76,9 @@ class Rules(unittest.TestCase):
         doc = check.decode((ROOT/"protocol.json").read_bytes())
         seq = check.decode((ROOT/"story.json").read_bytes())["events"]
         with self.assertRaisesRegex(ValueError,"story.json"):
-            fold(doc,seq[1:2]+seq[:1]+seq[2:])
+            fold(doc,seq[1:2]+seq[:1]+seq[2:],registry())
         with self.assertRaisesRegex(ValueError,"story.json"):
-            fold(doc,seq+[seq[-1]])
+            fold(doc,seq+[seq[-1]],registry())
 
     def test_precision_and_equivalence(self):
         from simulate import admissible,distinguish,report,valid,can_resume
@@ -120,7 +126,7 @@ class Rules(unittest.TestCase):
             self.assertEqual(output["retry"],"not_yet" if instant<660 else "status_protected")
             self.assertEqual(set(output["result"]),{"slot","kind","phase","note","publish_at"})
             self.assertNotIn("secret",str(output))
-        self.assertFalse(confirmed({"confirm":{"arm":"main"}},{},{},{},{},None,True)["allowed"])
+        self.assertFalse(confirmed({"confirm":{"arm":"main"}},{},{},{},{},None,True,registry())["allowed"])
         t = utc("2026-02-01T15:00:00Z")
         self.assertEqual(order(t,t),"after")
         self.assertEqual(order(t,t,manual=True),"unverified")
@@ -164,7 +170,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(verify.peek_status(True,True)["exposure"],"execution_status")
         ledger = {}
         for key in ("1","2","1"):
-            self.assertTrue(verify.allocate(ledger,dict(request_id=key,arm="a"),2)["allowed"])
+            self.assertTrue(verify.allocate(ledger,dict(request_id=key,arm="a",authorization=registry().data["story"]["authorization"]),2)["allowed"])
         self.assertEqual(len(ledger),2)
         self.assertEqual(verify.advance("consumed",["copy","revoked","start"])["reason"],"revoked")
         self.assertTrue(verify.advance("consumed",["copy","start"])["started"])
@@ -181,16 +187,19 @@ class Rules(unittest.TestCase):
         import check
         data = check.parse(check.inputs())
         p = data["protocol"]
-        s = fold(p,data["story"]["events"])
+        s = fold(p,data["story"]["events"],registry())
         def allowed(submitted,sealed=()):
-            return reveal_allowed(s,p["reveal"],utc(data["story"]["revision"]["shown"]),submitted,sealed)["allowed"]
+            log = [r for r in s["reveal_log"] if not (r["op"]=="submitted" and
+                   [r["round"]["id"],r["seat"]] not in submitted or r["op"]=="set_unsealed" and sealed)]
+            return reveal_allowed(s,p["reveal"],utc(data["story"]["revision"]["shown"]),
+                                  [dict(r,seq=i) for i,r in enumerate(log,1)])["allowed"]
         self.assertFalse(allowed([["other","first"]]))
         self.assertFalse(allowed([["blind","first"]],["sealed_set"]))
         self.assertTrue(allowed([["blind","first"]]))
 
     def test_validation_context(self):
         import verify
-        a = dict(identity="A",snapshot="1",term="fast",keys=["x"],outcome="y")
+        a = dict(identity="A",domain="person",snapshot="1",term="fast",keys=["x"],outcome="y")
         cases = [(dict(a,snapshot="2",keys=["z"]),"new"),
                  (dict(a,snapshot="2",outcome="other"),"new"),
                  (dict(a,snapshot="2"),"overlap"),(dict(a,identity="B"),"new"),

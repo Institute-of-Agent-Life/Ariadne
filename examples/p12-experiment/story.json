@@ -45,8 +45,62 @@
   "participants": [
     "person"
   ],
-  "sealed": [
-    "T01-1"
+  "reveal_log": [
+    {
+      "by": "researcher",
+      "seq": 1,
+      "at": "2026-01-02T12:08:00Z",
+      "op": "submitted",
+      "round": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "round",
+        "id": "blind",
+        "version": 0,
+        "sha256": "11c98631f98e4a809d20c38e53f53f8a3c389ad59b8b7ae025ca5b86ef4b8ed8"
+      },
+      "seat": "first"
+    },
+    {
+      "by": "researcher",
+      "seq": 2,
+      "at": "2026-01-02T12:09:00Z",
+      "op": "round_opened",
+      "round": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "round",
+        "id": "blind",
+        "version": 0,
+        "sha256": "11c98631f98e4a809d20c38e53f53f8a3c389ad59b8b7ae025ca5b86ef4b8ed8"
+      }
+    },
+    {
+      "by": "researcher",
+      "seq": 3,
+      "at": "2026-01-02T12:10:00Z",
+      "op": "set_unsealed",
+      "set": "judgments"
+    },
+    {
+      "by": "researcher",
+      "seq": 4,
+      "at": "2026-01-02T12:11:00Z",
+      "op": "set_unsealed",
+      "set": "labels"
+    },
+    {
+      "by": "researcher",
+      "seq": 5,
+      "at": "2026-01-02T12:12:00Z",
+      "op": "acknowledged",
+      "eligibility_sha256": "99359aa7feffd036fea572e818d7879e09d57d0f7347e6fdc7a193ac0996dc74",
+      "reason": "已核對兩次查看"
+    }
   ],
   "actors": [
     {
@@ -80,42 +134,106 @@
       "op": "authorize",
       "arm": "main",
       "by": "researcher",
-      "at": "2026-01-02T12:00:00Z"
+      "at": "2026-01-02T12:00:00Z",
+      "authorization": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "authorization",
+        "id": "authorization",
+        "version": 0,
+        "sha256": "cd7ccbfb902361aa15ccf1e519f02e6d22c15df684d61cc7f321cd295dd3acd7"
+      }
     },
     {
       "seq": 2,
       "op": "dispatch",
       "arm": "main",
       "by": "core",
-      "at": "2026-01-02T12:01:00Z"
+      "at": "2026-01-02T12:01:00Z",
+      "authorization": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "authorization",
+        "id": "authorization",
+        "version": 0,
+        "sha256": "cd7ccbfb902361aa15ccf1e519f02e6d22c15df684d61cc7f321cd295dd3acd7"
+      },
+      "request_id": "events-authorization"
     },
     {
       "seq": 3,
       "op": "authorize",
       "arm": "alt",
       "by": "researcher",
-      "at": "2026-01-02T12:02:00Z"
+      "at": "2026-01-02T12:02:00Z",
+      "authorization": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "authorization",
+        "id": "authorization_alt",
+        "version": 0,
+        "sha256": "a0128cdb641d52d25860963129a6e12c8a9a5bbe9678a8e40a9741cdc03f8a7a"
+      }
     },
     {
       "seq": 4,
       "op": "dispatch",
       "arm": "alt",
       "by": "core",
-      "at": "2026-01-02T12:03:00Z"
+      "at": "2026-01-02T12:03:00Z",
+      "authorization": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "authorization",
+        "id": "authorization_alt",
+        "version": 0,
+        "sha256": "a0128cdb641d52d25860963129a6e12c8a9a5bbe9678a8e40a9741cdc03f8a7a"
+      },
+      "request_id": "events-authorization_alt"
     },
     {
       "seq": 5,
       "op": "done",
       "arm": "main",
       "by": "core",
-      "at": "2026-01-02T12:04:00Z"
+      "at": "2026-01-02T12:04:00Z",
+      "request_id": "events-authorization",
+      "report": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "run_report",
+        "id": "main_report",
+        "version": 0,
+        "sha256": "f509a52836eed331cfc980501ff7d85428f9b1425abf021b928abdfb32247c1f"
+      }
     },
     {
       "seq": 6,
       "op": "done",
       "arm": "alt",
       "by": "core",
-      "at": "2026-01-02T12:05:00Z"
+      "at": "2026-01-02T12:05:00Z",
+      "request_id": "events-authorization_alt",
+      "report": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "run_report",
+        "id": "alt_report",
+        "version": 0,
+        "sha256": "c62f66f637bf507b5ea1d83e4e58df34a913cbe081baa06f932a8b3736a7ad29"
+      }
     }
   ],
   "abandon": [
@@ -124,14 +242,35 @@
       "op": "authorize",
       "arm": "main",
       "by": "researcher",
-      "at": "2026-01-02T12:00:00Z"
+      "at": "2026-01-02T12:00:00Z",
+      "authorization": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "authorization",
+        "id": "authorization",
+        "version": 0,
+        "sha256": "cd7ccbfb902361aa15ccf1e519f02e6d22c15df684d61cc7f321cd295dd3acd7"
+      }
     },
     {
       "seq": 2,
       "op": "dispatch",
       "arm": "main",
       "by": "core",
-      "at": "2026-01-02T12:01:00Z"
+      "at": "2026-01-02T12:01:00Z",
+      "authorization": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "authorization",
+        "id": "authorization",
+        "version": 0,
+        "sha256": "cd7ccbfb902361aa15ccf1e519f02e6d22c15df684d61cc7f321cd295dd3acd7"
+      },
+      "request_id": "abandon-authorization"
     },
     {
       "seq": 3,
@@ -146,7 +285,18 @@
       "op": "done",
       "arm": "main",
       "by": "core",
-      "at": "2026-01-02T12:03:00Z"
+      "at": "2026-01-02T12:03:00Z",
+      "request_id": "abandon-authorization",
+      "report": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "run_report",
+        "id": "main_report",
+        "version": 0,
+        "sha256": "f509a52836eed331cfc980501ff7d85428f9b1425abf021b928abdfb32247c1f"
+      }
     }
   ],
   "retry": [
@@ -155,21 +305,43 @@
       "op": "authorize",
       "arm": "main",
       "by": "researcher",
-      "at": "2026-01-02T12:00:00Z"
+      "at": "2026-01-02T12:00:00Z",
+      "authorization": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "authorization",
+        "id": "authorization",
+        "version": 0,
+        "sha256": "cd7ccbfb902361aa15ccf1e519f02e6d22c15df684d61cc7f321cd295dd3acd7"
+      }
     },
     {
       "seq": 2,
       "op": "dispatch",
       "arm": "main",
       "by": "core",
-      "at": "2026-01-02T12:01:00Z"
+      "at": "2026-01-02T12:01:00Z",
+      "authorization": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "authorization",
+        "id": "authorization",
+        "version": 0,
+        "sha256": "cd7ccbfb902361aa15ccf1e519f02e6d22c15df684d61cc7f321cd295dd3acd7"
+      },
+      "request_id": "retry-authorization"
     },
     {
       "seq": 3,
       "op": "fail",
       "arm": "main",
       "by": "core",
-      "at": "2026-01-02T12:02:00Z"
+      "at": "2026-01-02T12:02:00Z",
+      "request_id": "retry-authorization"
     },
     {
       "seq": 4,
@@ -203,21 +375,53 @@
       "op": "authorize",
       "arm": "main",
       "by": "researcher",
-      "at": "2026-01-02T12:14:00Z"
+      "at": "2026-01-02T12:14:00Z",
+      "authorization": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "authorization",
+        "id": "authorization_retry",
+        "version": 0,
+        "sha256": "cd7ccbfb902361aa15ccf1e519f02e6d22c15df684d61cc7f321cd295dd3acd7"
+      }
     },
     {
       "seq": 8,
       "op": "dispatch",
       "arm": "main",
       "by": "core",
-      "at": "2026-01-02T12:15:00Z"
+      "at": "2026-01-02T12:15:00Z",
+      "authorization": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "authorization",
+        "id": "authorization_retry",
+        "version": 0,
+        "sha256": "cd7ccbfb902361aa15ccf1e519f02e6d22c15df684d61cc7f321cd295dd3acd7"
+      },
+      "request_id": "retry-authorization_retry"
     },
     {
       "seq": 9,
       "op": "done",
       "arm": "main",
       "by": "core",
-      "at": "2026-01-02T12:16:00Z"
+      "at": "2026-01-02T12:16:00Z",
+      "request_id": "retry-authorization_retry",
+      "report": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "run_report",
+        "id": "main_report",
+        "version": 0,
+        "sha256": "f509a52836eed331cfc980501ff7d85428f9b1425abf021b928abdfb32247c1f"
+      }
     },
     {
       "seq": 10,
@@ -287,8 +491,26 @@
     "amended": "2026-01-02T12:15:00Z",
     "root": "A",
     "result": {
-      "main": 2,
-      "alt": -2
+      "main": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "run_report",
+        "id": "main_report",
+        "version": 0,
+        "sha256": "f509a52836eed331cfc980501ff7d85428f9b1425abf021b928abdfb32247c1f"
+      },
+      "alt": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "run_report",
+        "id": "alt_report",
+        "version": 0,
+        "sha256": "c62f66f637bf507b5ea1d83e4e58df34a913cbe081baa06f932a8b3736a7ad29"
+      }
     }
   },
   "recovery": {

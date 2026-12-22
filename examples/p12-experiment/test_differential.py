@@ -27,6 +27,7 @@ class Influence(unittest.TestCase):
         self.plan = self.data["simulation"]
         self.story = self.data["story"]
         self.p = self.data["protocol"]
+        self.registry = c.fixture_registry(self.data,self.raw)
         self.design = self.data["design"]
         self.t = self.data["trials"]
         self.primary = self.data["analysis"]["primary"]
@@ -92,6 +93,7 @@ class Influence(unittest.TestCase):
     def test_material(self):
         a,b,z = [x["text"] for x in self.data["material"]["versions"]]
         self.pair(d.material,(a,b,"快點！"),(a,z,"快點！"))
+        self.pair(d.material,(a,b,"快點！"),(a,b,b))
 
     def test_decisions(self):
         self.pair(d.decisions,([self.data["pay"]],),([],))
@@ -155,7 +157,7 @@ class Influence(unittest.TestCase):
         self.pair(s.stop,(self.plan,"estimates",400,400,20),(self.plan,"estimates",400,400,200))
 
     def test_valid(self):
-        r = dict(estimate=1,se=.3,df=1,level=.95)
+        r = dict(estimate=1,se=.3,df=1,level=.95,ci=[0,2])
         self.pair(s.valid,(r,.95),(r,.9))
 
     def test_verdict(self):
@@ -184,7 +186,7 @@ class Influence(unittest.TestCase):
 
     def test_summary(self):
         summary = self.data["simulation_result"]
-        args = s.run_scenarios(self.plan,self.primary)[0],self.plan,"simulation_result"
+        args = s.run_scenarios(self.plan,self.primary)[0],self.plan,"simulation_result",self.data
         self.pair(s.verify_summary,(summary,*args),(dict(summary,verdict="fail"),*args),"verdict")
 
     def test_simulation(self):
@@ -214,8 +216,10 @@ class Influence(unittest.TestCase):
     def test_eligibility(self):
         self.pair(v.eligibility,(["x"],["x"],"y","y",True),(["x"],["x"],"y","z",True))
 
+        self.pair(v.eligibility,(["x"],["x"],"y","y",True),(["x"],["z"],"y","y",True))
+
     def test_affected(self):
-        a = dict(identity="person",keys=["x"],snapshot="s",outcome="y",term="fast")
+        a = dict(identity="person",domain="p",keys=["x"],snapshot="s",outcome="y",term="fast")
         self.pair(v.affected,(a,a),(a,dict(a,outcome="z")))
 
     def test_exposure_id(self):
@@ -257,13 +261,13 @@ class Influence(unittest.TestCase):
         self.pair(v.acknowledge,("new","overlap","researcher"),("new","overlap","agent"),"researcher")
 
     def test_reveal(self):
-        state = v.fold(self.p,self.story["events"])
+        state = v.fold(self.p,self.story["events"],self.registry)
         args = state,self.p["reveal"],v.utc(self.story["revision"]["shown"])
-        self.pair(v.reveal_allowed,(*args,[("blind","first")]),(*args,[]))
+        self.pair(v.reveal_allowed,(*args,state["reveal_log"]),(*args,[]))
 
     def test_entry(self):
-        state = v.fold(self.p,self.story["events"])
-        fresh = v.fold(self.p,self.story["events"][:1])
+        state = v.fold(self.p,self.story["events"],self.registry)
+        fresh = v.fold(self.p,self.story["events"][:1],self.registry)
         args = "main","dispatch",v.utc(self.story["revision"]["shown"]),self.p["reveal"]
         self.pair(v.entry,(fresh,*args),(state,*args))
 
@@ -273,7 +277,7 @@ class Influence(unittest.TestCase):
 
     def test_fold(self):
         seq = self.story["events"]
-        self.pair(v.fold,(self.p,seq),(self.p,seq[:-1]))
+        self.pair(v.fold,(self.p,seq,self.registry),(self.p,seq[:-1],self.registry))
 
     def test_allocate(self):
         req = self.story["requests"][0]
@@ -282,7 +286,7 @@ class Influence(unittest.TestCase):
     def test_confirmed(self):
         case = v.binding_case(self.story["protocol"],self.p,self.story["requests"][0],"r",self.story["authorization"])
         a = tuple(case[k] for k in ("manifest","settled","receipt","authorization","request","run"))
-        self.pair(v.confirmed,(*a,True),(*a,False))
+        self.pair(v.confirmed,(*a,True,self.registry),(*a,False,self.registry))
 
     def test_authorized(self):
         self.pair(v.authorized,(self.p,self.p,True),(self.p,self.p,False))
@@ -314,13 +318,50 @@ class Influence(unittest.TestCase):
 
     def test_summary_ok(self):
         result = self.data["simulation_result"]
-        args = self.plan,self.data["analysis"],self.plan["analysis"],"simulation_result.json"
+        args = self.plan,self.data["analysis"],self.plan["analysis"],"simulation_result.json",self.data
         self.pair(c.summary_ok,(result,*args),(dict(result,scenarios=result["scenarios"][:1]),*args),"incomplete")
 
     def test_check_analysis(self):
         design = self.design,"analysis.json"
         a = self.data["analysis"]
         self.pair(c.check_analysis,(a,*design),(dict(a,primary=dict(self.primary,outcome="z")),*design),"outcome")
+
+    def test_artifacts(self):
+        import tempfile,subprocess,shutil
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            for name in ("assignment","units","input"):
+                shutil.copyfile(ROOT/(("formal" if name=="input" else name)+".csv"),home/(name+".csv"))
+            (home/"out").mkdir()
+            text = subprocess.check_output(["/usr/bin/python3","-I",ROOT/"analyze.py"],cwd=home)
+            (home/"out/estimate.txt").write_bytes(text)
+            truth = check.estimate(self.data["formal.csv"],self.data["assignment.csv"],self.data["units.csv"])
+            self.pair(check.artifacts,(home/"out",truth),(home/"out",dict(truth,estimate=0.0)),"estimate")
+
+    def test_relationships(self):
+        change = dict(self.data,experiment=dict(self.data["experiment"],swap=["T99","T01"]))
+        self.pair(c.relationships,(self.data,self.raw),(change,self.raw),"swap")
+
+    def test_evidence(self):
+        rows = self.design["predictions"]
+        self.pair(d.evidence,(rows,),(rows[1:],))
+
+    def test_bound_files(self):
+        launch = self.data["launch"]
+        self.pair(c.bound_files,(self.raw,launch),(self.raw,dict(launch,hashes={})),"hashes")
+
+    def test_authority(self):
+        args = self.registry,self.story["authorization"]
+        self.pair(v.authority,(*args,"main"),(*args,"alt"),"arm")
+
+    def test_reports_for(self):
+        state = v.fold(self.p,self.story["events"],self.registry)
+        refs = self.story["revision"]["result"]
+        self.pair(v.reports_for,(state,self.p,refs,self.registry),
+                  (state,self.p,dict(refs,alt=None),self.registry),"report mismatch")
+
+    def test_public_binding(self):
+        self.pair(v.public_binding,("alpha",1),("beta",1))
 
     def test_block(self):
         row = dict(keys=["p"],estimate=1,se=.2)

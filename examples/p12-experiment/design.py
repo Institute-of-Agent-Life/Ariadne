@@ -36,22 +36,30 @@ def clusters(observations):
                 attrs |= keys
                 cluster += members
         groups.append((attrs,cluster))
-    return [members for _,members in groups]
+    def identity(row):
+        return row.get("observation","").encode()
+    return sorted((sorted(rows,key=identity) for _,rows in groups),key=lambda rows:identity(rows[0]))
+
+
+def evidence(observations,mediators=None):
+    independent = []
+    for members in clusters(observations):
+        r = members[0]
+        if (all(m["expected"]==r["expected"] for m in members) and r.get("item") and
+                prediction(list(r["expected"].values()))["kind"]=="differs"):
+            independent.append(r)
+    items = {r["item"] for r in independent}
+    valid = len(items)>=2 and (mediators is None or len(set(mediators))>=2 and set(mediators)<=items)
+    return independent,valid
 
 
 def distinguish(observations, passed, manipulated, separate=False,mediators=None):
-    groups = clusters(observations)
-    kinds,unique = [],set()
-    for members in groups:
-        vectors = {tuple(sorted(r["expected"].items())) for r in members}
-        kinds.append(prediction(list(members[0]["expected"].values()))["kind"]
-                     if len(vectors)==1 else "undetermined")
-        if kinds[-1]=="differs" and len(members)==1:
-            unique.update(r["item"] for r in members if r.get("item"))
-    valid = (len(unique)>=2 if mediators is None else len(set(mediators))>=2 and set(mediators)<=unique)
+    independent,valid = evidence(observations,mediators)
+    kinds = [prediction(list(g[0]["expected"].values()))["kind"]
+             if all(r["expected"]==g[0]["expected"] for r in g) else "undetermined"
+             for g in clusters(observations)]
     return dict(kind=kinds[0] if len(kinds)==1 else "combined",
-                distinguishable=passed and (manipulated or separate) and "differs" in kinds
-                and valid and len(groups)>=2)
+                distinguishable=passed and (manipulated or separate) and valid)
 
 
 def groups(factors,prices,planned,remove=None):
@@ -138,6 +146,8 @@ def power(t):
             "power.json r reduced positive ratio")
     z = NormalDist().inv_cdf
     factor = z(1-float(t["alpha"])/t.get("sides",2))+z(float(t["power"]))
+    require(Decimal(str(t["power"]))*t.get("sides",2)>Decimal(str(t["alpha"])) and factor>0,
+            "power.json power must exceed alpha/sides")
     m = t["m"]*(1-float(t["person_loss"]))
     weights = t.get("contrast",[1,-1])
     require(len(weights)==len(ratios) and sum(weights)==0 and any(weights),"power.json contrast")
@@ -198,7 +208,7 @@ def launch_actions(records,review,confirmed,complete):
 
 
 def align(domain,other,method,a,b):
-    if domain!=other:
+    if not domain or not other or domain!=other:
         return None
     f = {"casefold":str.casefold,"trim":str.strip,"exact":str}[method]
     return set(map(f,a)) & set(map(f,b))
@@ -251,16 +261,23 @@ def verify_population(expected,submitted,draws=None,config=None):
         require(config and type(config.get("seed")) is int and type(config.get("draws")) is int
                 and config["draws"]>0,"imputations.csv seed draws")
         targets = {(k,i+1) for k in keys for i in range(config["draws"])}
-        require(draws is not None and len(draws)==len(targets) and
-                all(type(r.get("draw")) is int and math.isfinite(r["value"]) for r in draws) and
-                {(r["observe_unit"],r["draw"]) for r in draws}==targets,"imputations.csv observe_unit draw coverage")
+        require(isinstance(draws,list),"imputations.csv observe_unit draw coverage")
+        for row in draws:
+            key = (row.get("observe_unit"),row.get("draw"))
+            require(type(key[1]) is int and isinstance(key[0],str) and key in targets and
+                    type(row.get("value")) in (int,float,Decimal) and math.isfinite(row["value"]),
+                    "imputations.csv observe_unit draw coverage "+str(key))
+            targets.remove(key)
+        require(not targets,"imputations.csv observe_unit draw coverage "+str(sorted(targets)))
+    else:
+        require(draws is None,"imputations.csv complete_case")
     return True
 
 
 def population(data,submitted=None):
     launch,p = data["experiment"],data["pilot"]
     units = {k:r["assign_unit"] for k,r in data["units.csv"].items()}
-    groups = {k:r["group"] for k,r in data["assignment.csv"].items()}
+    groups = {k:r["group"] for k,r in data[data["launch"]["assignment"]["file"]].items()}
     actual = {k:r["received"] for k,r in data["received.csv"].items()}
     y = {k:r["y"] for k,r in data["formal.csv"].items()}
     attr = data["attrition.csv"]
@@ -273,28 +290,37 @@ def population(data,submitted=None):
     diff = [k for k in groups if groups[k]!=actual[k]]
     from verify import utc
     for k,r in data["received.csv"].items():
-        utc(r["at"])
+        require(utc(r["at"])<=utc(data["story"]["revision"]["shown"]),"received.csv "+k+" at after reveal")
         require(actual[k] in groups.values() and (k in diff)==bool(r["reason"].strip()),"received.csv "+k+" reason/group")
-    sample = estimate(data["formal.csv"],data["assignment.csv"],data["units.csv"])
-    a = data["analysis"]
+    main = [arm["analysis"] for arm in data["protocol"]["arms"] if arm["id"]=="main"]
+    require(len(main)==1,"protocol.json main analysis")
+    a = data[main[0]["id"]]
     excluded = {k for rule in a["exclusions"] for k in data[rule["id"]]["excluded"]}
     itt,pp,rows = population_rows(units,groups,actual,y,excluded,a["missing"])
     _,_,filled = population_rows(units,groups,actual,y,excluded,"impute")
     draws = impute({k:y[k] for k in itt},units,**launch["imputation"])
-    if submitted is not None:
-        verify_population(rows,submitted["population"],submitted.get("imputations"),
-                          submitted.get("config",{}) if a["missing"]=="impute" else None)
-        if a["missing"]=="impute":
-            from check import same
-            same(launch["imputation"],submitted["config"],"imputations.csv seed draws")
-            same(draws,submitted["imputations"],"imputations.csv values")
-    elif a["missing"]=="complete_case" and not excluded:
-        verify_population(rows,sample["population"])
+    def verify(mode,submission):
+        from check import same
+        if mode=="complete_case":
+            require("config" not in submission and "imputations" not in submission,"imputations.csv complete_case")
+        expected = filled if mode=="impute" else population_rows(units,groups,actual,y,excluded,mode)[2]
+        verify_population(expected,submission["population"],submission.get("imputations"),submission.get("config"))
+        if mode=="impute":
+            same(launch["imputation"],submission["config"],"imputations.csv seed draws")
+            indexed = {(r["observe_unit"],r["draw"]):r for r in submission["imputations"]}
+            for r in draws:
+                key = r["observe_unit"],r["draw"]
+                same(r,indexed[key],"imputations.csv values "+str(key))
+    if submitted is None:
+        for mode in ("complete_case","impute"):
+            verify(mode,data["submissions"][mode])
+    else:
+        verify(a["missing"],submitted)
     x,z = launch["swap"]
     swapped = dict(groups)
     swapped[x],swapped[z] = groups[z],groups[x]
     def accepted(candidate):
-        return population_rows(units,candidate,actual,y,excluded,data["analysis"]["missing"])[2]==rows
+        return population_rows(units,candidate,actual,y,excluded,a["missing"])[2]==rows
     def overlap(keys):
         return align(launch["domain"],launch["domain"],data["domain"]["normalize"],units,keys)
     seen = overlap(launch["explore"])
@@ -308,9 +334,11 @@ def population(data,submitted=None):
         if intersect:
             return "overlap" if researcher else "blocked"
         return "new"
-    means = {key:estimate(data[key+".csv"],data["assignment.csv"],data["units.csv"])["estimate"]
+    means = {key:estimate(data[key+".csv"],data[data["launch"]["assignment"]["file"]],data["units.csv"])["estimate"]
              for key in ("formal","simulation")}
-    return dict(estimates=means,authorized_overlap=pilot_decision(True,overlap(p["keys"])),
+    main_analysis = dict(missing=a["missing"],included=sum(r["included"]=="1" for r in rows.values()),
+                         imputed=[k for k,r in rows.items() if r["imputed"]=="1"])
+    return dict(main_analysis=main_analysis,estimates=means,authorized_overlap=pilot_decision(True,overlap(p["keys"])),
                 unaligned=pilot_decision(False,align(launch["domain"],"foreign",data["domain"]["normalize"],units,p["keys"])),
                 draws=draws,n_assign=len(groups),n_observe=len(units),itt=itt,per_protocol=pp,complete=[k for k in itt if y[k]!=""],
                 imputed=[k for k,r in filled.items() if r["imputed"]=="1"],

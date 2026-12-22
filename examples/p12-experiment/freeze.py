@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 
 
-# These seven generator tests launch an isolated generation process. They
+# These generator tests launch an isolated generation process. They
 # cannot call any derived function. Run them once, before any substitution.
 GENERATOR = {"test_gate","test_duplicate","test_ref","test_cause","test_generation_actor",
              "test_generation_missing_step","test_generation_direction"}
@@ -24,7 +24,8 @@ def scenarios(original=False):
         tests = importlib.import_module(name)
         for group in unittest.defaultTestLoader.loadTestsFromModule(tests):
             for case in group:
-                if original or name!="test_revision" or case._testMethodName not in GENERATOR:
+                if original or name!="test_revision" or not (case._testMethodName in GENERATOR or
+                        case._testMethodName.startswith("test_generation_")):
                     suite.addTest(case)
     result = unittest.TestResult()
     suite.run(result)

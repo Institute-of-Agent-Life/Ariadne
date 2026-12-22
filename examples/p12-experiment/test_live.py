@@ -99,6 +99,16 @@ class Live(unittest.TestCase):
             print("independent check rejected estimate +2")
         else:
             check.artifacts(out,truth)
+            if case=="formal":
+                actual = check.decode((out/"model.json").read_bytes())
+                stats = actual["inference"]
+                registered = check.decode((ROOT/"main_report.json").read_bytes())
+                protocol = check.decode((ROOT/"protocol.json").read_bytes())
+                check.same(dict(basis="real_run",arm="main",analysis=protocol["arms"][0]["analysis"],
+                                snapshot=protocol["data"]["snapshot"],estimate=stats["estimate"],se=stats["se"],
+                                ci_low=stats["ci"][0],ci_high=stats["ci"][1],n=actual["n"]),
+                           registered,"main_report.json")
+                print("main_report.json matched",stats["estimate"],stats["se"],stats["ci"],actual["n"])
             comp = command("compare",run)
             self.assertEqual(comp.returncode,0,comp.stderr)
             result = json.loads((run/"comparison.json").read_bytes())

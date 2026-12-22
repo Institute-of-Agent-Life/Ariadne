@@ -150,6 +150,13 @@ def protocol_rules():
             r = dict(op=op,seq=i+1,arm="main" if c.islower() else "alt",
                      by="researcher" if c.lower() in "axpk" else "core",
                      at="2026-01-02T12:%02d:00Z"%(times[i] if times else i))
+            auth = "authorization_alt" if c.isupper() else "authorization_retry" if times and i>=6 else "authorization"
+            if op in ("authorize","dispatch"):
+                r["authorization"] = Ref(auth)
+            if op in ("dispatch","done","fail"):
+                r["request_id"] = ("retry" if times else "abandon" if "X" in labels else "events")+"-"+auth
+            if op=="done":
+                r["report"] = Ref(r["arm"]+"_report")
             if c in "pek":
                 r.update(slot="main-1",scope="execution_status")
             if c=="X":
@@ -176,7 +183,7 @@ def protocol_rules():
     story = dict(protocol=Ref("protocol"),authorization=Ref("authorization"),
         changes=dict(data="simulation.csv",code="inflated.py",caps=101,threshold="0",override="slow"),
         correction=dict(selected="main",used="alt",viewed_by=["person"],reason="合成錯用單尾版本"),
-        rounds=dict(submitted=[["other","first"]]),participants=["person"],sealed=["T01-1"],
+        rounds=dict(submitted=[["other","first"]]),participants=["person"],
         actors=[dict(name="observer" if i==0 else "alias",identity="person",window=i,
                      label="blind" if i==3 else "seen") for i in range(4)],
         events=sequence("adADsS"),abandon=sequence("adXs"),retry=sequence("adfpekadsX",[0,1,2,12,13,13,14,15,16,17]),
@@ -189,13 +196,19 @@ def protocol_rules():
         exposure=dict(source="reads.jsonl",seq=5,recorded_at="2026-01-02T11:59:00Z",
                       seen_at="2026-01-02T11:58:00Z",imported_at="2026-01-02T12:30:00Z"),
         revision=dict(locked="2026-01-02T12:00:00Z",shown="2026-01-02T12:14:00Z",
-                      amended="2026-01-02T12:15:00Z",root="A",result=dict(main=2,alt=-2)),
+                      amended="2026-01-02T12:15:00Z",root="A",result=dict(main=Ref("main_report"),alt=Ref("alt_report"))),
         recovery=dict(reserve=window(1),consume=window(2),copy=window(3),receipt=window(5),live=window(4,True),
                       dead=window(4),unreadable=window(4,False,False)),
         requests=[dict(request_id=k,arm="main",version=1,authorization=Ref("authorization")) for k in ("first","first","second")],
         operations=dict(copy_revoke=["copy","revoked","start"],status=["preview","expose","read_status"],
                         late_peek=["done","peek","acknowledge","reveal"]),
         candidate=dict(entry="baseline run",field="confirm"),external=dict(identity="person",keys=["T01-1"],outcome="y"))
+    from verify import digest
+    story["reveal_log"] = [dict(e,seq=i+1,at="2026-01-02T12:%02d:00Z"%(8+i),by="researcher")
+        for i,e in enumerate([dict(op="submitted",round=Ref("blind"),seat="first"),
+                              dict(op="round_opened",round=Ref("blind")),
+                              dict(op="set_unsealed",set="judgments"),dict(op="set_unsealed",set="labels"),
+                              dict(op="acknowledged",eligibility_sha256=digest(story["exposures"]),reason="已核對兩次查看")])]
     pairs = {"Q"+str(i):dict(channel=k,inputs=[dict(slot="main-1",direction=j) for j in (-1,1)])
              for i,k in enumerate(CHANNELS,9072)}
     return dict(protocol=protocol,story=story,
@@ -209,6 +222,28 @@ def protocol_rules():
 RULES = dict(**design_rules(),**simulation_rules(),**protocol_rules())
 
 
+RULES["authorization_retry"] = dict(RULES["authorization"])
+RULES["authorization_alt"] = dict(RULES["authorization"],arm="alt",analysis=Ref("alternative"))
+RULES["sealed_sets"] = dict(snapshot=Ref("snapshot"),sets=[
+    dict(set=name,owner=owner,items=[unit]) for name,owner,unit in (
+        ("judgments","P07","T01-1"),("labels","P11","T04-2"),("elsewhere","P07","T99-1"))])
+RULES["main_report"] = dict(arm="main",analysis=Ref("analysis"),snapshot=Ref("snapshot"),basis="real_run",
+                            estimate=2,se=D,ci_low=D,ci_high=D,n=23)
+RULES["alt_report"] = dict(arm="alt",analysis=Ref("alternative"),snapshot=Ref("snapshot"),basis="synthetic",
+                           estimate=-2,se=None,ci_low=None,ci_high=None,n=None)
+RULES["submissions"] = {}
+for mode in ("complete_case","impute"):
+    pop = {}
+    for team in range(1,9):
+        for person in range(1,4):
+            key = "T%02d-%d"%(team,person)
+            missing = key=="T02-2"
+            filled = missing and mode=="impute"
+            pop[key] = dict(observe_unit=key,group=Choice("fast","slow"),included=str(int(not missing or filled)),
+                            excluded_by="missing" if missing and not filled else "",outcome_missing=str(int(missing)),imputed=str(int(filled)))
+    RULES["submissions"][mode] = dict(population=pop)
+RULES["submissions"]["impute"].update(config=dict(seed=23,draws=2),
+    imputations=[dict(observe_unit="T02-2",draw=i,value=7) for i in (1,2)])
 RULES["alt_plan"] = dict(RULES["simulation"],analysis=Ref("alternative"))
 for target,analysis,plan in [("simulation_result","analysis","simulation"),("alt_result","alternative","alt_plan")]:
     RULES[target] = dict(simulated=True,analysis=Ref(analysis),plan=Ref(plan),

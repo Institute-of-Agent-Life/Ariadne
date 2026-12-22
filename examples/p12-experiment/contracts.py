@@ -26,6 +26,7 @@ class Registry:
     """The flat fixture catalog can be replaced with another study's immutable objects."""
     def __init__(self,data,raw,study,catalog):
         self.data,self.raw,self.study,self.catalog = data,raw,study,catalog
+        self.objects = {}
 
     def resolve(self,ref,kind,path):
         fields(ref,"id version kind study sha256",path)
@@ -35,8 +36,12 @@ class Registry:
         expected,version = self.catalog[name]
         require(type(ref["version"]) is int and ref["version"]==version,path+".version mismatch")
         require(kind==ref["kind"]==expected,path+".kind mismatch")
-        require(sha256(self.raw[name+".json"]).hexdigest()==ref["sha256"],path+".sha256 reference "+name+".json")
-        return self.data[name]
+        blob = self.raw.get(name+".json")
+        require(blob and sha256(blob).hexdigest()==ref["sha256"],path+".sha256 reference "+name+".json")
+        if blob not in self.objects:
+            from check import decode
+            self.objects[blob] = decode(blob)
+        return self.objects[blob]
 
     def walk(self,row,path):
         if isinstance(row,dict):
@@ -54,7 +59,9 @@ def fixture_registry(data,raw):
     catalog = {k:(k,1) for k in "analysis design material launch received protocol simulation pilot hypothesis".split()}
     catalog.update(authorization=("authorization",0),alternative=("analysis",1),alt_plan=("simulation",1),domain=("unit_domain",1),
                    alignment=("alignment_map",1),source=("dataset",0),snapshot=("snapshot",0),blind=("round",0))
-    for names,kind,v in [("recruit pay domain_confirmed overlap","research_decision",0),
+    for names,kind,v in [("authorization_alt authorization_retry","authorization",0),
+                         ("main_report alt_report","run_report",0),("sealed_sets","sealed_sets",0),
+                         ("analysis_impute","analysis",1),("recruit pay domain_confirmed overlap","research_decision",0),
                          ("warm skill","model",1),("simulation_result alt_result","simulation_result",0)]:
         catalog.update({k:(kind,v) for k in names.split()})
     return Registry(data,raw,dict(id="speed",synthetic=True),catalog)
@@ -65,6 +72,9 @@ def check_analysis(a,d,path):
     require(a["schema"]=="ariadne.analysis/v1" and a["missing"] in ("complete_case","impute"),path+" schema/missing")
     m,base,p = a["manifest"],a["decl"]["base"],a["primary"]
     fields(p,"outcome contrast test sides direction equivalence",path+".primary")
+    for i,col in enumerate(("term_field","estimate_field","se_field"),1):
+        pos = m["extract"]["estimate"].get(col)
+        require(type(pos) is int and pos==i,path+" manifest.extract.estimate."+col)
     term = p["contrast"]["term"]
     require(p["outcome"]==base["outcome"] and term in base["terms"] and
             (d is None or term==d["primary"]) and m["target"]["term"]==term and
@@ -78,12 +88,12 @@ def check_analysis(a,d,path):
                  len(eq)==2 and eq[0]<eq[1])),path+" primary test direction sides equivalence")
 
 
-def summary_ok(summary,plan,analysis,ref,path):
+def summary_ok(summary,plan,analysis,ref,path,data):
     import simulate
     fields(summary,"analysis plan scenarios verdict cells",path,"simulated")
     require(summary["analysis"]==plan["analysis"]==ref,path+" analysis binding")
     rows = plan["scenarios"]
-    require(simulate.admissible(rows,analysis["primary"]),path+" gates truth mode")
+    require(simulate.admissible(rows,analysis["primary"]),path+" gates truth mode min_share")
     ids = [r["id"] for r in rows]
     distinct(ids,path+" plan scenarios")
     keys = [r["id"] for r in summary["scenarios"]]
@@ -104,6 +114,7 @@ def summary_ok(summary,plan,analysis,ref,path):
                     (n>=max(400,plan["precision"]["min_valid"]) if mode=="estimates" else s["reps"]>=600),
                     path+" stop or repetitions")
             if mode=="estimates":
+                require((s["reps"]-n)/s["reps"]<=float(plan["precision"]["max_invalid_share"]),path+" invalid share")
                 require(type(s["power"]) in (int,float,Decimal) and 0<=s["power"]<=1 and
                         type(n) is int and n<=s["reps"],path+" scenarios power or valid")
                 rate = float(s["power"])
@@ -123,6 +134,24 @@ def summary_ok(summary,plan,analysis,ref,path):
         threshold = float(plan["discriminate_min"])
         require(cell["threshold"]==("above" if bounds[0]>threshold else "below" if bounds[1]<threshold else "undecided"),
                 path+" cells threshold")
+
+
+    results,_ = simulate.run_scenarios(plan,analysis["primary"])
+    simulate.verify_summary(summary,results,plan,path[:-5],data)
+
+
+def bound_files(raw,launch,received=None):
+    from check import csv_rows
+    file = launch["assignment"].get("file")
+    require(isinstance(file,str) and file in raw and
+            list(next(iter(csv_rows(raw[file]).values())))==["assign_unit","group"],
+            "launch.json assignment.file assign_unit group")
+    for name,obj,paths in (("launch",launch,{file,"units.csv"}),
+                           ("received",received,{"received.csv","attrition.csv"})):
+        if obj is not None:
+            require(isinstance(obj.get("hashes"),dict) and set(obj["hashes"])==paths and
+                    all(k in raw and sha256(raw[k]).hexdigest()==obj["hashes"][k] for k in paths),
+                    name+".json hashes file coverage")
 
 
 def lockable(p,registry,seen,bind=(),for_authorization=False):
@@ -147,6 +176,16 @@ def lockable(p,registry,seen,bind=(),for_authorization=False):
         require(p["schema"]=="ariadne.protocol/v1" and p["stop_rule"].strip(),"protocol.json schema stop_rule")
         fields(p["origin"],"exploration branch reason","protocol.json origin")
         require(p["origin"]["branch"] and p["origin"]["reason"].strip(),"protocol.json origin branch reason")
+        require(isinstance(p["origin"]["exploration"],list),"protocol.json origin exploration")
+        for ref in p["origin"]["exploration"]:
+            resolve(ref,"run","protocol.json origin exploration")
+        locked = utc(registry.data["story"]["revision"]["locked"])
+        experiment = registry.data["experiment"]
+        confirmation = resolve(experiment["confirmation"],"research_decision","experiment.json confirmation")
+        require(utc(confirmation["at"])<=locked,"domain_confirmed.json at after lock")
+        require(confirmation["by"]=="researcher" and confirmation["target"]==experiment["domain"] and
+                confirmation["kind"]=="unit_domain_confirmed" and confirmation["value"] is True,
+                "experiment.json confirmation domain")
         resolve(p["hypothesis"],"hypothesis","protocol.json hypothesis")
         if p["amends"] is not None:
             resolve(p["amends"],"protocol","protocol.json amends")
@@ -178,7 +217,7 @@ def lockable(p,registry,seen,bind=(),for_authorization=False):
             ref = arm["simulation_result"]
             summary = resolve(ref,"simulation_result","protocol.json simulation_result")
             plan = resolve(summary["plan"],"simulation",ref["id"]+".json plan")
-            summary_ok(summary,plan,a,arm["analysis"],ref["id"]+".json")
+            summary_ok(summary,plan,a,arm["analysis"],ref["id"]+".json",registry.data)
         distinct([r["id"] for r in p["revision_criteria"]],"protocol.json revision_criteria")
         for r in p["revision_criteria"]:
             fields(r,"id arm comparison kind test evidence would_change","protocol.json revision_criteria")
@@ -217,6 +256,7 @@ def lockable(p,registry,seen,bind=(),for_authorization=False):
                         "protocol.json launch or locked assignment required")
             if launch_ref:
                 launch = resolve(launch_ref,"launch","protocol.json launch")
+                bound_files(registry.raw,launch)
                 if p.get("assignment"):
                     frozen = p["assignment"]
                     require(all(launch["assignment"].get(k)==v for k,v in frozen.items()),
@@ -226,6 +266,7 @@ def lockable(p,registry,seen,bind=(),for_authorization=False):
             if for_authorization or p.get("received"):
                 require(launch_ref and p.get("received"),"protocol.json launch received required")
                 received = resolve(p["received"],"received","protocol.json received")
+                bound_files(registry.raw,launch,received)
                 require(received["launch"]==launch_ref,"received.json launch mismatch")
         overlaps = []
         for item in seen:
@@ -244,6 +285,7 @@ def lockable(p,registry,seen,bind=(),for_authorization=False):
                 reasons.append("pilot_overlap decision")
             else:
                 evidence = resolve(row["decision"],"research_decision","protocol.json pilot_overlap decision")
+                require(utc(evidence["at"])<=locked,"overlap.json at after lock")
                 require(evidence["target"]==row["source"] and evidence["value"] is True and evidence["by"]=="researcher"
                         and evidence["kind"]=="review" and row["domain"] in evidence["basis"],"protocol.json pilot_overlap researcher")
     except ValueError as exc:
@@ -261,7 +303,8 @@ def validate_inputs(data,raw):
     for name,row in data.items():
         if not name.endswith(".csv"):
             registry.walk(row,name+".json")
-    for file,columns in (("assignment","assign_unit group"),("units","observe_unit assign_unit"),
+    bound_files(raw,data["launch"],data["received"])
+    for file,columns in (("units","observe_unit assign_unit"),
                          ("received","assign_unit received at reason"),("attrition","observe_unit stage reason"),
                          *((key,"observe_unit y") for key in ("simulation","failed","formal","independent"))):
         rows = data[file+".csv"]
@@ -291,7 +334,7 @@ def validate_inputs(data,raw):
     require(launch["assignment"]["file"] in launch["hashes"] and not launch["missing"] and
             launch["review"]["state"] in ("not_needed","approved") and launch["review"]["by"]=="researcher"
             and launch["handling"].strip(),"launch.json assignment file / review readiness")
-    teams = data["assignment.csv"]
+    teams = data[data["launch"]["assignment"]["file"]]
     seed = launch["assignment"]["seed"]
     require(len(seed)==2 and all(type(x) is int and 0<=x<2**64 for x in seed),"launch.json seed")
     rng = random64(*seed)
@@ -310,7 +353,7 @@ def validate_inputs(data,raw):
     distinct([r["report_term"] for r in d["predictions"]],"design.json report_term")
     require(d["order"] and set(d["order"])==set("assign present check trust mediator outcome follow".split())
             and len(d["order"])==len(set(d["order"])),"design.json order")
-    for file in ("analysis","alternative"):
+    for file in ("analysis","alternative",*(["analysis_impute"] if "analysis_impute" in data else [])):
         a = data[file]
         path = file+".json"
         check_analysis(a,d,path)
@@ -383,8 +426,8 @@ def relationships(d,raw):
     from verify import utc
     design,story,p = d["design"],d["story"],d["protocol"]
     exp = d["experiment"]
-    require(all(x["assign_unit"] in d["assignment.csv"] for x in d["units.csv"].values()),"units.csv assign_unit target")
-    require(len(exp["swap"])==2 and set(exp["swap"])<=d["assignment.csv"].keys(),"experiment.json swap teams")
+    require(all(x["assign_unit"] in d[d["launch"]["assignment"]["file"]] for x in d["units.csv"].values()),"units.csv assign_unit target")
+    require(len(exp["swap"])==2 and set(exp["swap"])<=d[d["launch"]["assignment"]["file"]].keys(),"experiment.json swap teams")
     require(d["launch"]["materials"] and design["material"] in d["launch"]["materials"] and
             d["launch"]["assignment"]["unit"] in ("team","person"),"launch.json materials or assignment unit")
     require(d["launch"]["review"]["document_sha256"] is None or
@@ -406,11 +449,12 @@ def relationships(d,raw):
     require(d["pilot"]["next_version"]>d["pilot"]["material"]["version"] and d["pilot"]["batch"] and
             d["pilot"]["change"].strip(),"pilot.json next_version change batch")
     require(d["domain"]["id"].strip(),"domain.json id")
-    for key in ("analysis","alternative"):
+    for key in ("analysis","alternative",*(["analysis_impute"] if "analysis_impute" in d else [])):
         a = d[key]
         path = key+".json "
         for name in ("measures","exclusions","comparisons"):
             require(all(isinstance(x,dict) and "id" in x for x in a[name]),path+name+" reference")
+        check_analysis(a,design,path)
         dec,m = a["decl"],a["manifest"]
         base = dec["base"]
         require(m["steps"] and 0<=dec["stage"]["step"]<len(m["steps"]) and
@@ -423,7 +467,8 @@ def relationships(d,raw):
         require(all(k in ("--spec","--sample","--engine","--joint","--products","--vcov") for k in dec["flags"]),
                 path+"decl flags")
         for var in variables.values():
-            name = "formal.csv" if var["source"]=="input" else var["source"]+".csv"
+            name = {"input":"formal.csv","assignment":d["launch"]["assignment"]["file"]}.get(
+                var["source"],var["source"]+".csv")
             require(name in d and var["column"] in next(iter(d[name].values())),path+"decl variables source column")
         for spec in dec["samples"].values():
             require(set(spec["require"])<=variables.keys(),path+"decl samples.require")
@@ -443,7 +488,7 @@ def relationships(d,raw):
                 path+"manifest study target timeout_seconds")
         files = {x["path"] for x in m["files"] if x["role"]=="input"}
         require({n+".csv" for n in [x["source"] for x in variables.values()]}<=files and
-                files-{"input.csv"}<=d.keys(),path+"manifest input source")
+                files-{"input.csv","assignment.csv"}<=d.keys(),path+"manifest input source")
         require(all(x["role"] in ("original","support") and any(y.endswith("population.csv") for y in x["outputs"])
                     for x in m["steps"]),path+"steps role outputs")
         e = m["extract"]
@@ -467,8 +512,8 @@ def relationships(d,raw):
         require(all(checked_number(x,path+"tolerance")>=0 for x in m["tolerance"].values()),path+"tolerance decimal")
         require(not m["reference"]["file_sha256"] and m["reference"]["values"] is None and
                 m["reference"]["image"] is None,path+"reference template output")
-    require(all(r["reason"] or r["received"]==d["assignment.csv"][key]["group"]
-                for key,r in d["received.csv"].items() if key in d["assignment.csv"]),"received.csv deviation reason")
+    require(all(r["reason"] or r["received"]==d[d["launch"]["assignment"]["file"]][key]["group"]
+                for key,r in d["received.csv"].items() if key in d[d["launch"]["assignment"]["file"]]),"received.csv deviation reason")
     require(all(d[k]["by"]=="researcher" and d[k]["amount_micros"]>=0 and d[k]["reason"].strip()
                 for k in ("pay","recruit")),"experiment.json pay/recruit amount and reason")
     require(d["recruit"]["amount_micros"]==0 and d["pay"]["amount_micros"]<=
@@ -557,15 +602,16 @@ def relationships(d,raw):
     require(all(type(a["window"]) is int and a["window"]>=0 and a["name"].strip() for a in story["actors"]),
             "story.json actors name window")
     require(all(x["label"] in ("blind","seen") for x in story["actors"]),"story.json actors label")
-    require(all(len(x)==2 for x in story["rounds"]["submitted"]),"story.json rounds submitted pairs")
+    require(story["rounds"]["submitted"] and all(len(x)==2 for x in story["rounds"]["submitted"]),"story.json rounds submitted pairs")
     for w in story["recovery"].values():
-        require(w["live"]!=w["lock_free"],"story.json recovery supervisor run.lock")
         require(all(e["arm"] in ids for e in w["events"]),"story.json recovery arm")
     twin = d["twins"]
     require(twin["token"].strip(),"twins.json token")
     require(len(twin["elapsed"])==2 and set(twin["statuses"])=={"succeeded","failed"} and
             set(twin["protected"])<={"sealed_round","sealed_set","protocol","validation"} and
             twin["published_n"]==p["data"]["published_n"],"twins.json elapsed statuses protected published_n")
+    require(len({r["slot"] for pair in twin["pairs"].values() for r in pair["inputs"]})==1,
+            "twins.json pairs slot")
     channels = set("color size order notification note arrow count judgment role log".split())
     require({x["channel"] for x in twin["pairs"].values()}==channels and all(len(x["inputs"])==2 and
             {r["direction"] for r in x["inputs"]}=={-1,1} for x in twin["pairs"].values()),"twins.json pairs channel inputs")

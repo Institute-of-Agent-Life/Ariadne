@@ -1,4 +1,5 @@
 """Deterministic synthetic inputs and an independent, finite worked example."""
+from datetime import datetime, timedelta
 import csv
 from hashlib import sha256
 import io
@@ -195,7 +196,20 @@ def population(material,d,a):
         decisions=actions,notice="系統不會執行",swap=[order[0],order[-1]],submitted_exclusion=order[0],
         imputation=dict(seed=23,draws=2),explore=["T03-1"],pilot=pilot,source=source,decision=overlap))
     table("independent","observe_unit y",[("C-"+k,i%5) for i,k in enumerate(units)])
-    return dict(estimates=dict(formal=2.0,simulation=0.0),authorized_overlap="overlap",unaligned="unverified",n_assign=8,n_observe=24,itt=list(units),per_protocol=[k for k in units if units[k]!=order[0]],
+    submissions = {}
+    for mode in ("complete_case","impute"):
+        rows = {}
+        for key,team in units.items():
+            missing = key=="T02-2"
+            include = not missing or mode=="impute"
+            rows[key] = dict(observe_unit=key,group=assignment[team],included=str(int(include)),
+                             excluded_by="" if include else "missing",outcome_missing=str(int(missing)),
+                             imputed=str(int(include and missing)))
+        submissions[mode] = dict(population=rows)
+    submissions["impute"].update(config=dict(seed=23,draws=2),
+            imputations=[dict(observe_unit="T02-2",draw=i,value=7) for i in (1,2)])
+    document("submissions",submissions)
+    return dict(main_analysis=dict(missing="complete_case",included=23,imputed=[]),estimates=dict(formal=2.0,simulation=0.0),authorized_overlap="overlap",unaligned="unverified",n_assign=8,n_observe=24,itt=list(units),per_protocol=[k for k in units if units[k]!=order[0]],
                 complete=[k for k in units if k!="T02-2"],imputed=["T02-2"],
                 draws=[dict(observe_unit="T02-2",draw=n,value=7) for n in (1,2)],ignored=[order[0]],
                 deviations=[order[0]],primary_received=False,swapped=False,contradiction=False,comparable=False,differences=["measure","estimand","outcome_kind"],
@@ -308,7 +322,7 @@ def protocols(a,b,plan,sim):
     snapshot = document("snapshot",dict(source=ex["source"],files=[dict(path="formal.csv",size=len(FILES["formal.csv"]),
         sha256=sha256(FILES["formal.csv"]).hexdigest())],keys_sha256=sha256(key_bytes).hexdigest()),version=0)
 
-    def log(words):
+    def log(words,scenario=None):
         rows = []
         for seq,entry in enumerate(words.split(),1):
             minute,action,arm = entry.split(".")
@@ -318,6 +332,15 @@ def protocols(a,b,plan,sim):
                 event.update(reason="停止另一口徑")
             if action in ("preview","expose","peek"):
                 event.update(slot=arm+"-1",scope="execution_status")
+            if scenario:
+                auth_id = ("authorization_alt" if arm=="alt" else
+                           "authorization_retry" if scenario=="retry" and seq>=7 else "authorization")
+                if action in ("authorize","dispatch"):
+                    event["authorization"] = grants[auth_id]
+                if action in ("dispatch","done","fail"):
+                    event["request_id"] = scenario+"-"+auth_id
+                if action=="done":
+                    event["report"] = reports[arm]
             rows.append(event)
         return rows
     def criterion(arm):
@@ -341,25 +364,44 @@ def protocols(a,b,plan,sim):
     auth = document("authorization",dict(op="authorize",by="researcher",protocol=protocol,
         purpose="confirm",arm="main",snapshot=snapshot,analysis=a,caps=json.loads(FILES["protocol.json"])["caps"]),
         "authorization",0)
+    authority = json.loads(FILES["authorization.json"])
+    grants = {"authorization":auth,
+              "authorization_retry":document("authorization_retry",authority,"authorization",0),
+              "authorization_alt":document("authorization_alt",dict(authority,arm="alt",analysis=b),"authorization",0)}
+    # These four numbers come from the formal P01 archive and are checked by Live.
+    reports = {"main":document("main_report",dict(arm="main",analysis=a,snapshot=snapshot,basis="real_run",
+                    estimate=2,se=1.8257418583505538,ci_low=-1.5783882874343145,ci_high=5.578388287434315,n=23),"run_report",0),
+               "alt":document("alt_report",dict(arm="alt",analysis=b,snapshot=snapshot,basis="synthetic",
+                    estimate=-2,se=None,ci_low=None,ci_high=None,n=None),"run_report",0)}
+    document("sealed_sets",dict(snapshot=snapshot,sets=[
+        dict(set="judgments",owner="P07",items=["T01-1"]),dict(set="labels",owner="P11",items=["T04-2"]),
+        dict(set="elsewhere",owner="P07",items=["T99-1"])]),"sealed_sets",0)
+    exposures = [dict(seq=i+1,at="2026-01-02T12:%02d:00Z"%(i+6),op=op,identity="person",by="researcher")
+                 for i,op in enumerate(("peek","external"))]
+    acknowledgment = sha256(json.dumps(exposures,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    reveal_log = [dict(by="researcher",seq=i+1,at="2026-01-02T12:%02d:00Z"%(8+i),**event)
+                  for i,event in enumerate([dict(op="submitted",round=blind,seat="first"),
+                          dict(op="round_opened",round=blind),dict(op="set_unsealed",set="judgments"),
+                          dict(op="set_unsealed",set="labels"),
+                          dict(op="acknowledged",eligibility_sha256=acknowledgment,reason="已核對兩次查看")])]
     prefix = "reserve consume copy start"
     document("story",dict(protocol=protocol,authorization=auth,
         changes=dict(data="simulation.csv",code="inflated.py",caps=101,threshold="0",override="slow"),
         correction=dict(selected="main",used="alt",viewed_by=["person"],reason="合成錯用單尾版本"),
-        rounds=dict(submitted=[["other","first"]]),participants=["person"],sealed=["T01-1"],
+        rounds=dict(submitted=[["other","first"]]),participants=["person"],reveal_log=reveal_log,
         actors=[dict(name=k,identity="person",window=i,label=label) for i,(k,label) in enumerate(
                 [("observer","seen"),("alias","seen"),("alias","seen"),("alias","blind")])],
-        events=log("00.authorize.main 01.dispatch.main 02.authorize.alt 03.dispatch.alt 04.done.main 05.done.alt"),
-        abandon=log("00.authorize.main 01.dispatch.main 02.abandon.alt 03.done.main"),
-        retry=log("00.authorize.main 01.dispatch.main 02.fail.main 12.preview.main 13.expose.main 13.peek.main 14.authorize.main 15.dispatch.main 16.done.main 17.abandon.alt"),
+        events=log("00.authorize.main 01.dispatch.main 02.authorize.alt 03.dispatch.alt 04.done.main 05.done.alt","events"),
+        abandon=log("00.authorize.main 01.dispatch.main 02.abandon.alt 03.done.main","abandon"),
+        retry=log("00.authorize.main 01.dispatch.main 02.fail.main 12.preview.main 13.expose.main 13.peek.main 14.authorize.main 15.dispatch.main 16.done.main 17.abandon.alt","retry"),
         order=[dict(seq=i+1,op=op,by="researcher",at="2026-01-02T12:%02d:00Z"%minute)
                for i,(op,minute) in enumerate([("lock",0),("reveal",14),("amend",15)])],
-        exposures=[dict(seq=i+1,at="2026-01-02T12:%02d:00Z"%(i+6),op=op,identity="person",by="researcher")
-                   for i,op in enumerate(("peek","external"))],
+        exposures=exposures,
         views=dict(A="formal.csv",B="formal.csv",C="independent.csv"),peek=dict(actor="observer",scope="result",via="A"),
         exposure=dict(source="reads.jsonl",seq=5,recorded_at="2026-01-02T11:59:00Z",
                       seen_at="2026-01-02T11:58:00Z",imported_at="2026-01-02T12:30:00Z"),
         revision=dict(locked="2026-01-02T12:00:00Z",shown="2026-01-02T12:14:00Z",
-                      amended="2026-01-02T12:15:00Z",root="A",result=dict(main=2,alt=-2)),
+                      amended="2026-01-02T12:15:00Z",root="A",result=reports),
         recovery=dict(reserve=window("reserve"),consume=window("reserve consume"),copy=window("reserve consume copy"),
                       receipt=window(prefix+" receipt"),live=window(prefix,True),dead=window(prefix),
                       unreadable=window(prefix,False,False)),
@@ -370,7 +412,7 @@ def protocols(a,b,plan,sim):
     def state(phase,attempts):
         return dict(phase=phase,attempts=attempts)
     return dict(lock_allowed=True,unconfirmed=dict(allowed=False,reasons=["pilot_overlap decision"],independence="overlap"),hand_simulated=False,preserved=True,sealed_reveal=False,active_held=True,forged_simulation=False,manual_order="after",clock_revision="order_unverified",
-        cost_retry=False,analysis_swap=False,override=False,lock_edit=False,data=False,code=False,caps=False,
+        cost_retry=dict(allowed=False,reasons=["attempts_exhausted"]),analysis_swap=False,override=False,lock_edit=False,data=False,code=False,caps=False,
         status_peek=dict(retry="check_remaining",exposure="execution_status",estimate_visible=False),
         wrong_version="overlap",same_size=dict(started=False,reason="snapshot_changed",preflight=True),
         copy_revoke=dict(started=False,reason="revoked",preflight=True),double=1,hand_confirm=False,
@@ -475,10 +517,52 @@ def validate_sources():
              [(r["id"],r["kind"]) for r in sim["scenarios"]]==[(r["id"],r["kind"]) for r in plan["scenarios"]]
              and all(r["verdict"]=="pass" and r["stop"] in ("precision","fixed")
                      for r,s in zip(sim["scenarios"],plan["scenarios"]) if s["gate"]),"simulation_result.json coverage")
+    def instant(x):
+        return datetime.strptime(x,"%Y-%m-%dT%H:%M:%SZ")
+    locked = instant(story["revision"]["locked"])
+    shown = instant(story["revision"]["shown"])
+    need(locked<shown<instant(story["revision"]["amended"]) and
+         all(e["by"]=="researcher" for e in story["order"]),"story.json order researcher")
     need([e["op"] for e in story["retry"]]=="authorize dispatch fail preview expose peek authorize dispatch done abandon".split()
-         and story["retry"][3]["at"]>= "2026-01-02T12:12:00Z"
-         and story["revision"]["shown"]>="2026-01-02T12:14:00Z" and
-         story["revision"]["shown"]<story["revision"]["amended"],"story.json retry / reveal")
+         and story["operations"]["status"]==["preview","expose","read_status"],"story.json retry status order")
+    for scenario in ("events","abandon","retry"):
+        pending,authorities,ends = {},{},{}
+        for e in story[scenario]:
+            op,arm,at = e["op"],e["arm"],instant(e["at"])
+            need(at>=locked,"story.json "+scenario+" locked")
+            if op=="authorize":
+                grant = get(e["authorization"]["id"])
+                need(grant["arm"]==arm and grant["caps"]==spec["caps"] and grant["by"]=="researcher"
+                     and grant["protocol"]==story["protocol"] and grant["snapshot"]==spec["data"]["snapshot"] and
+                     grant["analysis"]==next(x["analysis"] for x in spec["arms"] if x["id"]==arm),
+                     "story.json authorization binding")
+                authorities[arm]=e["authorization"]
+            if op=="dispatch":
+                need(authorities[arm]==e["authorization"] and e["request_id"] not in pending,"story.json dispatch")
+                pending[e["request_id"]]=arm
+                ends[arm]=at+timedelta(minutes=get(authorities[arm]["id"])["caps"]["minutes"])
+                need(scenario!="events" or shown>=ends[arm],"story.json revision.shown publish_at")
+            if op in ("done","fail"):
+                need(pending.pop(e["request_id"],None)==arm,"story.json settlement request_id")
+                if op=="done":
+                    need(e["report"]==story["revision"]["result"][arm] and get(e["report"]["id"])["arm"]==arm,
+                         "story.json done report")
+            if op=="abandon":
+                need(e.get("reason","").strip(),"story.json abandon reason")
+            if op in ("preview","expose","peek"):
+                need(at>=ends[arm],"story.json retry publish_at")
+    for w in story["recovery"].values():
+        times = [instant(e["at"]) for e in w["events"]]
+        need(times==sorted(times),"story.json recovery time")
+    proof=story["reveal_log"]
+    need([e["op"] for e in proof]==["submitted","round_opened","set_unsealed","set_unsealed","acknowledged"]
+         and all(e["by"]=="researcher" and instant(e["at"])<shown for e in proof)
+         and [e["at"] for e in proof]==sorted(e["at"] for e in proof)
+         and proof[-1]["at"]>story["exposures"][-1]["at"]
+         and proof[-1]["eligibility_sha256"]==sha256(json.dumps(story["exposures"],sort_keys=True,
+                    separators=(",",":")).encode()).hexdigest(),"story.json reveal_log proof")
+    need(set(get("twins")["statuses"])=={"succeeded","failed"} and len(set(get("twins")["elapsed"]))==2,
+         "twins.json statuses elapsed")
     need(design["planned_n"] is None and [f["kind"] for f in design["factors"]]==["manipulated","measured"]
          and all(len({x["id"] for x in f["levels"] if x["operation"]})==2 for f in design["factors"])
          and len({r["observation"] for r in design["predictions"]})==4,"design.json factorial")

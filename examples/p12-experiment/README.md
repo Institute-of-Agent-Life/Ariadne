@@ -36,10 +36,14 @@ for f in "$d"/test_*.py; do /usr/bin/python3 -I "$f" -v || exit 1; done
 |pilot.json、alignment.json、domain.json、domain_confirmed.json、overlap.json|issue、change、next_version 記理解錯誤和材料修正。以研究者確認的 domain 對不同 batch 的 keys 和 explore 鍵先 casefold 再比對。兩筆決定以 target、basis、value、by、at 綁定鍵域和已知預試重疊。alignment 的 findings 列出人群、操作、測量、時間、估計目標、結果種類和支持範圍。|
 |source.json、snapshot.json|合成資料集以 as_of、count_basis、deleted、items_sha256、n 描述這次取樣。快照固定來源、files 的 path、size、sha256 和排序後單位鍵的 keys_sha256。|
 |hypothesis.json、blind.json、protocol.json、authorization.json|假設的 statement 和 direction、要求的輪次與席位由方案引用。方案有 schema、origin、hypothesis、design、arms、data、launch、received、stop_rule、caps、reveal、amends、pilot_overlap 與 revision_criteria。每支綁 analysis 和 simulation_result。授權另記 op、by、purpose、arm、摘要引用及 caps。|
-|story.json|events、abandon、retry 是三次獨立回放。recovery 為各中斷的事件前綴、live、lock_free、readable。事件有 seq、at、op、by，狀態查看另帶 slot。order 記鎖定、揭曉與修訂。participants、actors、views、exposures、external、exposure 指定參與、查看與延遲補登。revision、rounds、sealed 提供比較結果及揭曉條件。changes、correction、requests、operations、candidate 為替換、錯版、重送和拒絕輸入。|
+|story.json|events、abandon、retry 是三次獨立回放。recovery 為各中斷的事件前綴、live、lock_free、readable。事件有 seq、at、op、by，狀態查看另帶 slot。order 記鎖定、揭曉與修訂。participants、actors、views、exposures、external、exposure 指定參與、查看與延遲補登。revision.result 逐支引用已結算報告或為 null。rounds 是無關輪次反例。reveal_log 依次保存席位提交、輪次展開、兩次集合解除與資格確認，最後一項綁定先前查看的摘要與理由。changes、correction、requests、operations、candidate 為替換、錯版、重送和拒絕輸入。|
+|authorization_alt.json、authorization_retry.json|與 authorization.json 相同欄位。三份各給一次、100 微單位、11 分鐘。alt 用另一分析。主支重新授權內容相同但識別不同。authorize 與 dispatch 都用原始檔的 Ref。結算按 request_id 關聯派發，done 另帶報告 Ref 或 null。|
+|sealed_sets.json|snapshot 綁定快照。sets 以 set、owner、items 記集合與單位。judgments 和 labels 含正式鍵，elsewhere 的 T99-1 不在其中。|
+|main_report.json、alt_report.json|arm、analysis、snapshot 固定報告歸屬。main 的 basis 為 real_run，合成資料經真實基準執行，逐欄核對 estimate、se、ci_low、ci_high、n。alt 的 basis 為 synthetic，估計 −2 只示範相反結果的改判，未執行，其他四個數值皆為 null。|
+|submissions.json|complete_case、impute 各交 population，逐個 observe_unit 比對原始分組、納入及缺失。插補另附 config 的 seed、draws 及按 observe_unit、draw 識別的 imputations。T02-2 的兩抽均為 7。插補只核對合成提交，沒有運行報告。|
 |twins.json|pairs 的鍵為 Q9072 至 Q9081，每對相同 slot，direction 分別為 −1 和 1。另給 elapsed 秒、statuses、ordinary_at、publish_minutes、published_n、protected 和測試代號 token。|
 |analyze.py、inflated.py|分析腳本讀 input.csv、units.csv、assignment.csv，寫 out 下的 estimate.txt、sample.csv、population.csv、model.json。population 的 included、excluded_by、outcome_missing、imputed 逐人核對。錯誤腳本刻意加 2。|
-|expected.json|design、power、population、simulation、visibility、protocol 六個推導結果。固定值精確比較，計算值的絕對容差為 1e-10。真實 P01 模板容差為 1e-9。|
+|expected.json|design、power、population、simulation、visibility、protocol 六個推導結果。population.main_analysis 列 missing、included、imputed。protocol.cost_retry 列 allowed、reasons，區分同號衝突與次數用盡。固定值精確比較，計算值的絕對容差為 1e-10。真實 P01 模板容差為 1e-9。|
 |acceptance/|scope.json 固定範圍、required_kinds 和測試身份。p12.json 以 final、items、synthetic、evidence 記狀態。fixture.json 獨立釘住每輪必跑的 Python 身份。check.py 驗清單或結果。timing.py 在獨立測試中顯示每個測試耗時。|
 
 ## 第 10 節對照
@@ -98,11 +102,31 @@ for f in "$d"/test_*.py; do /usr/bin/python3 -I "$f" -v || exit 1; done
 |揭曉|分支公布、結算或有證據的釋放後放棄、輪次、封存及研究者的時間限制一起判斷|test_running、test_never_dispatched、test_no_result、test_release_abandon、test_no_live_release、test_absent_after、test_reveal_at、test_reveal_manual、test_sealed、test_round|
 |改判與身份|原門檻 1 改 0，沿 amends 檢查標準和結果，另一分支報告值相反|test_wrong_lineage、test_empty、test_mechanical、test_judgment、test_unbound_confirmation、test_other_criterion_arm、test_adopt、test_no_protocol_decisions、test_criterion_analysis、test_revision_both、test_order_gap|
 |暴露|系統與人工按同一鍵域比對，僅結果變量、對比、快照和查看內容相關時影響資格|test_content、test_casefold、test_participant、test_incomplete_log、test_unknown_domain、test_after_completed、test_view_history|
-|雙生|twins.json 三組各經十通道、公開游標、補發及七入口。入口以 12:03、12:13 比對成敗兩份回應與副作用|test_entry_reveal、test_entry_retry、test_entry_authorize、test_entry_abandon、test_entry_acknowledge、test_entry_stop、test_entry_query、test_early_notice、test_public_gap、test_backfill_time、test_backfill_flag|
+|雙生|twins.json 三組各經十通道、公開游標、補發及七入口。入口逐秒比對成敗兩份回應與副作用，另測 12:03、12:13|test_entry_reveal、test_entry_retry、test_entry_authorize、test_entry_abandon、test_entry_acknowledge、test_entry_stop、test_entry_query、test_early_notice、test_public_gap、test_backfill_time、test_backfill_flag|
 |分析與功效|simulate.py 與 design.py 推導各批結算、學生 t、等價兩界、區分向量及可行整數格點|test_cap、test_all_gates_stop、test_threshold、test_df、test_decimal、test_one_boundary、test_equivalence、test_subset、test_report_term、test_min、test_max|
 |人群與對齊|曝光、失訪、插補按單位鍵核對。意願和行為分列，研究者保留結論決定權|test_extra_team、test_extra_member、test_impute、test_imputation_unit、test_identical、test_alignment_notice|
 |首次生成|① 空目錄注入必測缺漏、重複鍵、壞引用與逆序。錯誤時無 JSON 或 CSV，復原後逐檔同值|test_gate、test_duplicate、test_ref、test_cause、test_generation_actor、test_generation_missing_step、test_generation_direction|
 |驗收清單|③ 各測試自建狀態和四類報告，正式狀態不作測試輸入|Acceptance.test_pending、test_partial、test_all_in_round、test_legal_final、test_previous_phase、test_rollback、test_stats_and_identity、test_package_diagnostic|
+
+### 綁定、因果與合法變體
+
+下列測試直接改動輸入。引用重綁按 study、kind、id、version 定位，核對原始位元組摘要。判定在停用合成前提後執行。拒絕、改判、等價分別表示具名拒絕、合法輸入導致結論改變、合法輸入保留結論。
+
+|驗證、條目|輸入及推導依據|代表方法與類別|
+|---|---|---|
+|② R11.04、R12.08|simulation_result、alt_result 按計畫重跑各批和六格。估計誤差與固定低品質失敗分開檢查|拒絕 test_zero_all_rejected、test_invalid_share、test_five_cells_missing、test_stop_contradiction、test_bad_share|
+|② R11.04、R12.11|launch、received 的完整表集、抽取欄位、決定不晚於鎖定|拒絕 test_partial_exploration、test_assignment_pointer、test_extract_se_column、test_overlap_after_lock。等價 test_assignment_rename|
+|② R11.08–09|authorization 原件與帳、工作、運行、回執逐項一致。重送先比較內容再檢查該份授權|等價 test_auth_order、test_auth_retry_order。拒絕 test_run_absent、test_auth_expanded、test_repeat_auth。改判 test_request_reason、test_other_arm_request|
+|② R11.09|recovery 以實際事件前綴辨認中斷。兩項停止證據都可核實才退回|改判 test_live_null。拒絕 test_consume_absent、test_receipt_cost_negative|
+|② R11.10|reveal_log 的五項證據與快照交集。席位、輪次、解除、確認缺一即停|拒絕 test_missing_submission、test_missing_open、test_missing_judgments、test_missing_labels、test_missing_ack、test_unrelated_set|
+|② R11.12|已結算報告與研究者肯定決定。無結果時可以揭曉，機械標準為空|改判 test_failure_main、test_failure_alt、test_se_missing、test_alt_rebound。拒絕 test_workflow_unsettled、test_swap_reports|
+|② R11.05–07|domain、experiment、story 按來源、內容與完整對比判讀樣本、結果與判斷|改判 test_no_domains、test_contrast_identity、test_status_only。拒絕 test_unknown_corrector|
+|② V300、Q1322|twins 的方向、成敗、耗時共同驅動 0 至 661 秒的通道和入口，日誌逐前綴核對，僅第 660 秒發一次通知|拒絕 test_notify_minus_one、test_failure_notice_658、test_failure_with_time、test_count_bytes、test_prefix_visible|
+|② R12.09|trials 每 200 次檢查首次停止點，固定模式只判 600 次|改判 test_prefix_401。拒絕 test_prefix_800、test_null_min_share|
+|② R12.02、R12.07|design 和區分率共用群組及最小識別。單尾功效須大於 α，雙尾須大於 α/2|等價 test_group_order。拒絕 test_group_transform、test_power_equal_one、test_power_equal_two|
+|② R12.12|submissions 由主支的分析決定，23 個完整案例或插補後 24 人。原報告不可移用|等價 test_draw_order。改判 test_main_imputed。拒絕 test_draw_extra、test_main_borrowed|
+|① 重建、普查|generate 獨立檢查派發與公布時限、身份、原因和前後順序。普查先驗旁支引用|拒絕 test_generation_alt_time、test_generation_retry_time、test_generation_reason、test_generation_recovery_time、test_generation_revealer、test_generation_outcomes、test_generation_status_order、test_global_hash_collision|
+|③ 驗收診斷|同時保留逐項結果、報告錯誤、計數錯誤|拒絕 Acceptance.test_playwright_combined|
 
 ### 手算與界限補充
 
@@ -114,12 +138,12 @@ for f in "$d"/test_*.py; do /usr/bin/python3 -I "$f" -v || exit 1; done
 
 [逐檔欄位表](CENSUS.md) 是普查使用的完整分類和允許清單。每個變異都先更新所有受影響的外層引用。直接呼叫時關閉前提，不把外層摘要拒絕算作推導。逐葉改答案另測。只快取輸入完全相同的計畫與未改變的部分。
 
-另執行 `python3 -I examples/p12-experiment/freeze.py`。它在專屬副本按原函式定義逐個替換回傳值，重載所有直接呼叫的模組。原實作必須先通過，之後只計 Influence 的同名成對對照在漏拒絕或結論不變時出現的斷言失敗。七個只啟動生成器的測試在替換前跑一次。測試結果和正式驗收證據分開。
+另執行 `python3 -I examples/p12-experiment/freeze.py`。它在專屬副本按原函式定義逐個替換回傳值，重載所有直接呼叫的模組。原實作必須先通過，之後只計 Influence 的同名成對對照在漏拒絕或結論不變時出現的斷言失敗。只啟動生成器的測試在替換前跑一次。測試結果和正式驗收證據分開。
 
 ## 待整合者確認
 
 - 此處用扁平檔名保存單一合成版本，操作劇本是送入推導的情境資料。正式工作區的版本儲存、鎖、令牌、P04 收據、真實 P12 執行事件和桌面投影待產品整合測試。時鐘、失敗和外部查看均為合成事件。
-- 分配的 PCG 初值與排序方式、隊內平均插補、材料計數的中文標點和稱謂詞表、有限噪聲分布及自訂報告欄位是本例的選擇。模擬批次是獨立數值推導，沒有對每次重複建立 P01 運行。兩種口徑相反的機械條件用獨立的合成結果測試。
+- 分配的 PCG 初值與排序方式、隊內平均插補、材料計數的中文標點和稱謂詞表、有限噪聲分布及自訂報告欄位是本例的選擇。模擬批次是獨立數值推導，沒有對每次重複建立 P01 運行。兩種口徑的比較使用主支的基準報告與備選支的合成估計。
 - 正式清單的產品身份是預定名稱。最終階段前置集合暫列 p10 和 p11。帶 --results 的整合檢查在同次 CI 收集四類結果後執行。單獨檢查只驗結構。合成測試報告不作產品證據。
 
 ## 產品驗收身份對照
@@ -183,27 +207,27 @@ for f in "$d"/test_*.py; do /usr/bin/python3 -I "$f" -v || exit 1; done
 |R11.02|test_previously_exposed|已看過共同結果，驗證資格降為重疊|
 |R11.03|test_outcome_order|盲序在成功與失敗時相同|
 |R11.04|test_override、test_analysis_swap|拒絕覆寫主要項或混用分析與模擬|
-|R11.05|test_incomplete_log|記錄缺段時無法核實資格|
+|R11.05|test_incomplete_log、test_confirmation_target|記錄缺段時無法核實資格。鍵域確認須指到本鍵域|
 |R11.06|test_rename、test_window、test_reset、test_after_completed|改名、窗口、標籤或完成後才看都保留暴露|
-|R11.07|test_no_peek|公布後未確認狀態前不得重派|
+|R11.07|test_no_peek、test_status_only|公布後未確認狀態前不得重派。查看狀態不等同看到估計|
 |R11.08|test_same_size|同大小變更在複製時才檢出|
-|R11.09|test_confirm、test_exhausted、test_consume、test_copy、test_dead、test_reserve|正式綁定、額度與四種中斷各按帳本判定|
-|R11.10|test_unrelated、test_never_dispatched、test_no_result|所需席位、放棄與無結果結算共同約束揭曉|
+|R11.09|test_confirm、test_exhausted、test_consume、test_copy、test_dead、test_reserve、test_auth_order、test_grants_separate|正式綁定、額度與四種中斷各按帳本判定。重排主授權的鍵只更新該身份的引用。查看後以新授權派發並分帳|
+|R11.10|test_unrelated、test_never_dispatched、test_no_result、test_missing_labels|所需席位、放棄與無結果結算共同約束揭曉。缺少快照內的集合解除證據時阻止揭曉|
 |R11.11|test_wrong_version|保留錯版並標註共同暴露|
-|R11.12|test_criterion_threshold、test_revision_both、test_delayed_import|門檻、舊新標準並列與延遲匯入分別核時|
+|R11.12|test_criterion_threshold、test_revision_both、test_delayed_import、test_failure_main|門檻、舊新標準並列與延遲匯入分別核時。無可信主支報告時改判未定|
 |R11.13|test_viewer_only、test_casefold|只有身份相同不足以判重疊，同人異形鍵可相交|
 |R12.01|test_design_term|路徑主要對比須與分析項相符|
-|R12.02|test_shared、test_subset|共同預測及缺少區分觀測不得判對|
+|R12.02|test_shared、test_subset、test_group_order|共同預測及缺少區分觀測不得判對。去重代表不隨列次序改變|
 |R12.03|test_deleted_cell|缺格列出失去的對照與成本|
 |R12.04|test_swap|因子次序不改變拆組|
 |R12.05|test_tone|原句語氣變動獨立標示|
 |R12.06|test_prompt、test_recall|檢查提示效應與刺激後回憶|
-|R12.07|test_inverse、test_free|正反查互逆與零邊際成本|
-|R12.08|test_mixed、test_all_fails、test_df|同類一敗、全失敗計畫及有限自由度的判定|
-|R12.09|test_interrupted、test_cap|不足精度與批次上限不能通過|
+|R12.07|test_inverse、test_free、test_power_low|正反查互逆與零邊際成本。分組功效拒絕負的可識別差異|
+|R12.08|test_mixed、test_all_fails、test_df、test_invalid_share|同類一敗、全失敗計畫及有限自由度的判定。無效率超限的摘要不得鎖定|
+|R12.09|test_interrupted、test_cap、test_prefix_401|不足精度與批次上限不能通過。未完成批次不能通過|
 |R12.10|test_lock、test_unknown_domain_lock、test_two_lock_scenarios|預試鍵重疊須有決定，鍵域不明則未核實|
 |R12.11/materials|test_auto_decision、test_assistant_decision、test_single_decision|兩項決定各自生效，拒絕自動或助手代決|
-|R12.12|test_received_primary、test_swap_teams、test_imputation_draw|按曝光冒充分配、互換隊伍及缺插補抽次均拒絕|
+|R12.12|test_received_primary、test_swap_teams、test_imputation_draw、test_main_imputed|按曝光冒充分配、互換隊伍及缺插補抽次均拒絕。由主分析重建插補人群|
 |R12.13|test_intention、test_alignment_notice|意願資料不推翻行為關聯|
 |R12.14|test_pilot|理解失敗只重做材料|
 |T05/speed-urgency-measured|test_measured|測得特徵不增加組別|
@@ -212,13 +236,13 @@ for f in "$d"/test_*.py; do /usr/bin/python3 -I "$f" -v || exit 1; done
 |T05/duplicated-item|test_copy_item|複製同一題不增加獨立觀測|
 |T05/planned-n-blank|test_planned|圖中人數不預填|
 |V202|test_missing_gate|必測種類缺少時無法通過|
-|V300|test_public_gap|公開事件連號|
+|V300|test_public_gap、test_prefix_visible|公開事件連號。公開日誌各前綴隱藏完成事件|
 |Q342|test_variance|以隊為分配單位只套用一次設計效應|
 |Q1322|test_internal_digest|中性輸出不帶受保護摘要|
-|Q9072|test_outcome_color、test_elapsed_color|顏色不得隨成敗或耗時改變|
+|Q9072|test_outcome_color、test_elapsed_color、test_failure_with_time|顏色不得隨成敗或耗時改變。含耗時的失敗紀錄不得變色|
 |Q9073|test_outcome_size、test_elapsed_size|檔案大小不得隨成敗或耗時改變|
 |Q9074|test_outcome_order、test_elapsed_order|排序不得隨成敗或耗時改變|
-|Q9075|test_outcome_notification、test_elapsed_notification|通知時機不得隨成敗或耗時改變|
+|Q9075|test_outcome_notification、test_elapsed_notification、test_failure_notice_658|通知時機不得隨成敗或耗時改變。失敗支在公布前兩秒不得發通知|
 |Q9076|test_outcome_note、test_elapsed_note|共享便箋不得隨成敗或耗時改變|
 |Q9077|test_outcome_arrow、test_elapsed_arrow|箭頭不得隨成敗或耗時改變|
 |Q9078|test_outcome_count、test_elapsed_count|樣本數不得隨成敗或耗時改變|

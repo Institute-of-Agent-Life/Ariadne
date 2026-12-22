@@ -57,6 +57,11 @@
   {
     "file": "examples/p12-experiment/test_acceptance.py",
     "class": "Acceptance",
+    "name": "test_playwright_combined"
+  },
+  {
+    "file": "examples/p12-experiment/test_acceptance.py",
+    "class": "Acceptance",
     "name": "test_stats_count"
   },
   {
@@ -203,6 +208,11 @@
     "file": "examples/p12-experiment/test_census.py",
     "class": "Census",
     "name": "test_census"
+  },
+  {
+    "file": "examples/p12-experiment/test_census.py",
+    "class": "Census",
+    "name": "test_diagnostic_order"
   },
   {
     "file": "examples/p12-experiment/test_census.py",
@@ -568,6 +578,41 @@
     "file": "examples/p12-experiment/test_differential.py",
     "class": "Influence",
     "name": "test_check_analysis"
+  },
+  {
+    "file": "examples/p12-experiment/test_differential.py",
+    "class": "Influence",
+    "name": "test_artifacts"
+  },
+  {
+    "file": "examples/p12-experiment/test_differential.py",
+    "class": "Influence",
+    "name": "test_relationships"
+  },
+  {
+    "file": "examples/p12-experiment/test_differential.py",
+    "class": "Influence",
+    "name": "test_evidence"
+  },
+  {
+    "file": "examples/p12-experiment/test_differential.py",
+    "class": "Influence",
+    "name": "test_bound_files"
+  },
+  {
+    "file": "examples/p12-experiment/test_differential.py",
+    "class": "Influence",
+    "name": "test_authority"
+  },
+  {
+    "file": "examples/p12-experiment/test_differential.py",
+    "class": "Influence",
+    "name": "test_reports_for"
+  },
+  {
+    "file": "examples/p12-experiment/test_differential.py",
+    "class": "Influence",
+    "name": "test_public_binding"
   },
   {
     "file": "examples/p12-experiment/test_differential.py",
@@ -1953,6 +1998,641 @@
     "file": "examples/p12-experiment/test_revision.py",
     "class": "Revision",
     "name": "test_cause"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_zero_all_rejected"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_invalid_share"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_five_cells_missing"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_stop_contradiction"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_received_hashes"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_units_hash"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_assignment_pointer"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_partial_exploration"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_extract_term_column"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_extract_se_column"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_extract_value_column"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_overlap_after_lock"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_domain_after_lock"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_run_absent"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_blank_request"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_auth_empty_caps"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_auth_expanded"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_auth_version"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_auth_order"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_before_lock"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_dispatch_collision"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_repeat_auth"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_other_arm_request"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_request_reason"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_branch_slots"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_live_null"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_copy_live_null"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_lock_non_boolean"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_readable_non_boolean"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_consume_absent"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_receipt_cost_negative"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_unknown_release"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_missing_submission"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_missing_open"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_missing_judgments"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_missing_labels"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_missing_ack"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_failure_main"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_failure_alt"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_workflow_unsettled"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_false_confirmation"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_false_adoption"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_partial_adoption"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_judgment_workflow"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_se_missing"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_no_domains"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_domain_source_column"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_confirmation_target"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_contrast_identity"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_status_only"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_unknown_corrector"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_notify_minus_one"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_failure_notice_658"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_failure_with_time"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_count_bytes"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_prefix_visible"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_prefix_400"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_prefix_401"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_prefix_600"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_prefix_800"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_append_bad"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_missing_ci"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_null_min_share"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_group_item"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_group_column"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_group_values"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_group_transform"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_group_order"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_power_low"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_power_equal_two"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_power_low_one"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_power_equal_one"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_draw_order"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_complete_extras"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_impute_old_result"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_exposure_after_reveal"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_generation_alt_time"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_generation_retry_time"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_generation_reason"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_generation_recovery_time"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_generation_revealer"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_generation_outcomes"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_generation_status_order"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_null_lock"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_null_readable"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_blank_job"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_summary_invalid"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_summary_nominal"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_bad_share"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_legal_pay"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_legal_reason"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_ci_reversed"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_cells_without_evidence"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_partial_summary_cells"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_lock_interrupted"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_cap_contradiction"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_status_observer"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_payment_above_limit"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_exposure_after_ack"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_sealed_overlap"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_alt_fabricated_se"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_bad_fixed_count"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_fixed_share_lock"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_assignment_rename"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_auth_retry_order"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_global_hash_collision"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_wrong_authority_arm"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_unknown_authority"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_unrebound_authority"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_retry_no_grant"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_grants_separate"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_bad_set"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_unrelated_set"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_alt_rebound"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_alt_digest"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_swap_reports"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_unsettled_report"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_alt_revision_without_result"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_report_on_failure"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_positive_one"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_positive_two"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_draw_duplicate"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_draw_extra"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_draw_value"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_main_complete"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_main_imputed"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_main_borrowed"
   },
   {
     "file": "examples/p12-experiment/test_rules.py",

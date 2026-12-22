@@ -177,7 +177,7 @@ class Cases(unittest.TestCase):
             "story":{"events.0.arm":"alt","retry.3.op":"dispatch","abandon.2.op":"authorize",
                         "correction.used":"main","views.B":"simulation.csv","views.C":"formal.csv","changes.code":"analyze.py",
                         "changes.data":"formal.csv","changes.caps":100,"changes.threshold":"1",
-                        "rounds.submitted.0.0":"blind","sealed":[],"requests.2.request_id":"first",
+                        "rounds.submitted.0.0":"blind","reveal_log":[],"requests.2.request_id":"first",
                         "recovery.dead.events.3.op":"receipt","recovery.consume.events.1.op":"start",
                         "revision.result.alt":2,"revision.amended":"2026-01-02T11:00:00Z",
                         "exposure.seq":0,"actors.3.identity":"replacement","candidate.field":"simulated"},

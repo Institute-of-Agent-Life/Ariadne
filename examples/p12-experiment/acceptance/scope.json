@@ -141,6 +141,15 @@
         "class": "Revision",
         "name": "test_incomplete_log",
         "assertion": "R11.05 記錄缺段時無法核實資格（incomplete_log）"
+      },
+      {
+        "id": "R11.05-fixture-confirmation_target",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_confirmation_target",
+        "assertion": "R11.05 鍵域確認須指到本鍵域（confirmation_target）"
       }
     ]
   },
@@ -236,6 +245,15 @@
         "class": "Revision",
         "name": "test_no_peek",
         "assertion": "R11.07 公布後未確認狀態前不得重派（no_peek）"
+      },
+      {
+        "id": "R11.07-fixture-status_only",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_status_only",
+        "assertion": "R11.07 查看狀態不等同看到估計（status_only）"
       }
     ]
   },
@@ -349,6 +367,24 @@
         "class": "Revision",
         "name": "test_reserve",
         "assertion": "R11.09 正式綁定、額度與四種中斷各按帳本判定（reserve）"
+      },
+      {
+        "id": "R11.09-fixture-auth_order",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_auth_order",
+        "assertion": "R11.09 重排主授權的鍵只更新該身份的引用（auth_order）"
+      },
+      {
+        "id": "R11.09-fixture-grants_separate",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_grants_separate",
+        "assertion": "R11.09 查看後以新授權派發並分帳（grants_separate）"
       }
     ]
   },
@@ -401,6 +437,15 @@
         "class": "Revision",
         "name": "test_no_result",
         "assertion": "R11.10 所需席位、放棄與無結果結算共同約束揭曉（no_result）"
+      },
+      {
+        "id": "R11.10-fixture-missing_labels",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_missing_labels",
+        "assertion": "R11.10 缺少快照內的集合解除證據時阻止揭曉（missing_labels）"
       }
     ]
   },
@@ -487,6 +532,15 @@
         "class": "Revision",
         "name": "test_delayed_import",
         "assertion": "R11.12 門檻、舊新標準並列與延遲匯入分別核時（delayed_import）"
+      },
+      {
+        "id": "R11.12-fixture-failure_main",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_failure_main",
+        "assertion": "R11.12 無可信主支報告時改判未定（failure_main）"
       }
     ]
   },
@@ -607,6 +661,15 @@
         "class": "Revision",
         "name": "test_subset",
         "assertion": "R12.02 共同預測及缺少區分觀測不得判對（subset）"
+      },
+      {
+        "id": "R12.02-fixture-group_order",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_group_order",
+        "assertion": "R12.02 去重代表不隨列次序改變（group_order）"
       }
     ]
   },
@@ -795,6 +858,15 @@
         "class": "Revision",
         "name": "test_free",
         "assertion": "R12.07 正反查互逆與零邊際成本（free）"
+      },
+      {
+        "id": "R12.07-fixture-power_low",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_power_low",
+        "assertion": "R12.07 分組功效拒絕負的可識別差異（power_low）"
       }
     ]
   },
@@ -847,6 +919,15 @@
         "class": "Revision",
         "name": "test_df",
         "assertion": "R12.08 同類一敗、全失敗計畫及有限自由度的判定（df）"
+      },
+      {
+        "id": "R12.08-fixture-invalid_share",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_invalid_share",
+        "assertion": "R12.08 無效率超限的摘要不得鎖定（invalid_share）"
       }
     ]
   },
@@ -890,6 +971,15 @@
         "class": "Revision",
         "name": "test_cap",
         "assertion": "R12.09 不足精度與批次上限不能通過（cap）"
+      },
+      {
+        "id": "R12.09-fixture-prefix_401",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_prefix_401",
+        "assertion": "R12.09 未完成批次不能通過（prefix_401）"
       }
     ]
   },
@@ -1046,6 +1136,15 @@
         "class": "Revision",
         "name": "test_imputation_draw",
         "assertion": "R12.12 按曝光冒充分配、互換隊伍及缺插補抽次均拒絕（imputation_draw）"
+      },
+      {
+        "id": "R12.12-fixture-main_imputed",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_main_imputed",
+        "assertion": "R12.12 由主分析重建插補人群（main_imputed）"
       }
     ]
   },
@@ -1361,6 +1460,15 @@
         "class": "Revision",
         "name": "test_public_gap",
         "assertion": "V300 公開事件連號（public_gap）"
+      },
+      {
+        "id": "V300-fixture-prefix_visible",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_prefix_visible",
+        "assertion": "V300 公開日誌各前綴隱藏完成事件（prefix_visible）"
       }
     ]
   },
@@ -1454,6 +1562,15 @@
         "class": "Revision",
         "name": "test_elapsed_color",
         "assertion": "Q9072 顏色不得隨成敗或耗時改變（elapsed_color）"
+      },
+      {
+        "id": "Q9072-fixture-failure_with_time",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_failure_with_time",
+        "assertion": "Q9072 含耗時的失敗紀錄不得變色（failure_with_time）"
       }
     ]
   },
@@ -1583,6 +1700,15 @@
         "class": "Revision",
         "name": "test_elapsed_notification",
         "assertion": "Q9075 通知時機不得隨成敗或耗時改變（elapsed_notification）"
+      },
+      {
+        "id": "Q9075-fixture-failure_notice_658",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p12-experiment/test_revision.py",
+        "class": "Revision",
+        "name": "test_failure_notice_658",
+        "assertion": "Q9075 失敗支在公布前兩秒不得發通知（failure_notice_658）"
       }
     ]
   },

@@ -310,6 +310,11 @@
     }
   },
   "population": {
+    "main_analysis": {
+      "missing": "complete_case",
+      "included": 23,
+      "imputed": []
+    },
     "estimates": {
       "formal": 2.0,
       "simulation": 0.0
@@ -763,7 +768,12 @@
     "forged_simulation": false,
     "manual_order": "after",
     "clock_revision": "order_unverified",
-    "cost_retry": false,
+    "cost_retry": {
+      "allowed": false,
+      "reasons": [
+        "attempts_exhausted"
+      ]
+    },
     "analysis_swap": false,
     "override": false,
     "lock_edit": false,

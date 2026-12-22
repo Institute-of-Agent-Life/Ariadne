@@ -57,7 +57,7 @@ def csv_read(file):
 def same(a,b,path):
     if isinstance(a,dict):
         require(isinstance(b,dict),path+" object")
-        require(a.keys()==b.keys(),path+" keys "+str(a.keys() ^ b.keys()))
+        require(a.keys()==b.keys(),path+" keys "+str(sorted(a.keys() ^ b.keys())))
         for k,v in a.items():
             same(v,b[k],path+"."+k)
     elif isinstance(a,list):

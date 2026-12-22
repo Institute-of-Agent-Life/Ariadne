@@ -10,8 +10,8 @@ import unicodedata
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[2]
-PIN = "049d679b797ad61b9eec318d29e794b377d1c1fed27a9ce0c1b903bb0f0cefc8"
-FIXTURE_PIN = "8a15b114737d1453f9d184a90abfa343bba58daff2c1cc3f358765a138f38746"
+PIN = "08f060289616587dce702b2bf9060983601466089fb672550d9f12f57ed696f4"
+FIXTURE_PIN = "80731a242019515b57f75fd4784f20956b88b160fbec56345e24cd2ae70ef29e"
 REQUIRED = set("""R11.02 R11.03 R11.04 R11.05 R11.06 R11.07 R11.08 R11.09 R11.10 R11.11 R11.12 R11.13
 R12.01 R12.02 R12.03 R12.04 R12.05 R12.06 R12.07 R12.08 R12.09 R12.10 R12.11/materials
 R12.12 R12.13 R12.14 T05/speed-urgency-measured T05/urgency-manipulated T05/missing-cell
@@ -156,13 +156,17 @@ def stream(folder, kind,index):
             need(report.get(counter,0)==0, "vitest "+counter)
     elif kind=="playwright":
         yield from playwright(report["suites"])
-        need(not report.get("errors"), "playwright errors "+str(report.get("errors")))
+        diagnostics = []
+        if report.get("errors"):
+            diagnostics.append("playwright errors "+str(report["errors"]))
         actual = defaultdict(int)
         for _,status in playwright(report["suites"]):
             actual[{"passed":"expected","skipped":"skipped"}.get(status,"unexpected")] += 1
-        stats = report["stats"]
-        need(all(type(stats.get(k)) is int and stats[k]==actual[k] for k in ("unexpected","expected","skipped","flaky"))
-             and not actual["unexpected"],"playwright stats.unexpected or counts mismatch")
+        stats = report.get("stats")
+        if (not isinstance(stats,dict) or any(type(stats.get(k)) is not int or stats[k]!=actual[k]
+                for k in ("unexpected","expected","skipped","flaky")) or actual["unexpected"]):
+            diagnostics.append("playwright stats.unexpected or counts mismatch")
+        need(not diagnostics," / ".join(diagnostics))
     else:
         for t in report:
             key = ("python", t["file"], t["class"], t["name"])

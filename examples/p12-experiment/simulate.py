@@ -121,6 +121,11 @@ def rejected(value,se,alpha,primary,df="normal"):
 
 
 def admissible(rows, primary):
+    for r in rows:
+        if r["expected"]["mode"]!="estimates":
+            threshold = r["expected"].get("min_share")
+            if type(threshold) not in (int,float,Decimal) or not math.isfinite(threshold) or not 0<threshold<=1:
+                return False
     if any(type(r["gate"]) is not bool or r["expected"]["mode"] not in ("estimates","biased","flags","fails")
            or (r["expected"]["mode"]=="fails" and Decimal(str(r["expected"].get("min_share")))!=Decimal(".99"))
            for r in rows):
@@ -186,7 +191,9 @@ def valid(row,level):
     df = row.get("df")
     def numeric(x):
         return type(x) in (int,float,Decimal) and math.isfinite(x)
-    return ("error" not in row and numeric(row.get("level")) and float(row["level"])==float(level) and
+    bounds = row.get("ci")
+    return (isinstance(bounds,list) and len(bounds)==2 and all(map(numeric,bounds)) and
+            bounds[0]<=bounds[1] and "error" not in row and numeric(row.get("level")) and float(row["level"])==float(level) and
             (df=="normal" or numeric(df) and df>0) and
             all(numeric(row.get(k)) for k in ("estimate","se")) and row["se"]>0)
 
@@ -200,6 +207,20 @@ def verdict(s,plan,reports,primary=None):
     truth = float(s["truth"])
     require(m<=min(plan["caps"]["reps"],5000),"simulation.json caps.reps exceeded")
     result = dict(executed=m,valid=n,invalid=m-n)
+    # Reconstruct the first stopping point, including an unaffordable first batch.
+    finish = stop(plan,mode,0,0,0)
+    count = used = 0
+    for start in range(0,m,200):
+        require(not finish,"simulation.json "+s["id"]+" 停止後追加")
+        batch = reports[start:start+200]
+        if len(batch)<200:
+            break
+        if mode=="estimates":
+            for r in batch:
+                if valid(r,level):
+                    used += 1
+                    count += rejected(r["estimate"],r["se"],alpha,primary,r["df"])
+        finish = stop(plan,mode,start+200,used,count)
     if mode!="estimates":
         def matches(r):
             if mode=="fails":
@@ -207,6 +228,8 @@ def verdict(s,plan,reports,primary=None):
             if mode=="flags":
                 return exp["flag"] in r.get("flags",[])
             return valid(r,level) and (float(r["estimate"])-truth)*(1 if exp["sign"]=="positive" else -1)>0
+        require(type(exp.get("min_share")) in (float,int,Decimal) and 0<exp["min_share"]<=1,
+                "simulation.json min_share domain")
         require(mode!="fails" or Decimal(str(exp["min_share"]))==Decimal(".99"),
                 "simulation.json fails min_share 0.99")
         count = sum(map(matches,reports))
@@ -214,12 +237,9 @@ def verdict(s,plan,reports,primary=None):
         threshold = float(exp["min_share"])
         status = "pass" if bounds[0]>=threshold else ("fail" if bounds[1]<threshold else "inconclusive")
         result.update(ci=bounds,share=count/m if m else None)
-        finish = stop(plan,mode,m,n,0)
         if finish!="fixed" or m<plan["precision"]["min_valid"]:
             status = "inconclusive"
     else:
-        count = sum(rejected(r["estimate"],r["se"],alpha,primary,r["df"]) for r in usable)
-        finish = stop(plan,mode,m,n,count)
         status = "inconclusive"
         if finish=="invalid":
             status = "fail"
@@ -268,16 +288,12 @@ def report(plan,row,i,offset=0):
 
 def distinguish(vector,predictions,alpha,minimum):
     keys = vector["terms"]
-    from design import clusters
-    grouped = clusters(predictions)
+    from design import evidence
+    independent,proof = evidence(predictions)
+    require(proof,"design.json independent differs observations required")
     info = {r.get("report_term",r["observation"]):r for r in predictions}
     require(len(info)==len(predictions),"design.json duplicate report_term")
-    lookup = {}
-    for members in grouped:
-        r = members[0]
-        if (all(m["expected"]==r["expected"] for m in members) and
-                len(set(r["expected"].values())-{"unspecified"})>1):
-            lookup[r.get("report_term",r["observation"])] = r["expected"]
+    lookup = {r.get("report_term",r["observation"]):r["expected"] for r in independent}
     require(keys and len(set(keys))==len(keys) and set(keys)==set(lookup),
             "trials.json vector terms require all differs observations exactly once")
     require(vector["reports"] and vector["mechanism"] in lookup[keys[0]],"trials.json reports mechanism")
@@ -316,6 +332,10 @@ def cells(conditions,vector,predictions,alpha,minimum):
 
 def run_scenarios(plan,primary):
     rows = plan["scenarios"]
+    for field,x in (("alpha",plan["alpha"]),("ci_level",plan["ci_level"]),
+                    ("mc_se_power",plan["precision"]["mc_se_power"]),("max_invalid_share",plan["precision"]["max_invalid_share"])):
+        require(type(x) in (int,float,Decimal) and math.isfinite(x) and
+                (0<=x<=1 if field=="max_invalid_share" else 0<x<1),"simulation.json "+field+" domain")
     require(admissible(rows,primary),"simulation.json scenarios gate mode truth or fails min_share")
     require(len({r["id"] for r in rows})==len(rows),"simulation.json scenarios duplicate id")
     results,reports = {},{}
@@ -335,15 +355,43 @@ def run_scenarios(plan,primary):
     return results,reports
 
 
-def verify_summary(summary,results,plan,name):
+def verify_summary(summary,results,plan,name,data=None):
     from check import same
     rows = plan["scenarios"]
     projection = []
     for s in rows:
         r = results[s["id"]]
+        if r["verdict"]=="pass":
+            path = name+".json "+s["id"]+" "
+            m,n = r["executed"],r["valid"]
+            exp = s["expected"]
+            require(m>0 and m%200==0 and n+r["invalid"]==m and 0<=n<=m,path+"invalid counts")
+            if exp["mode"]=="estimates":
+                require(r["stop"]=="precision",path+"stop")
+                require(r["invalid"]/m<=float(plan["precision"]["max_invalid_share"]),path+"invalid share")
+                if s["kind"]=="null_effect":
+                    lo,hi = interval(round(float(r["rate"])*n),n)
+                    require(lo<=float(plan["alpha"]) and (s["truth"]!=0 or float(plan["alpha"])<=hi),path+"power")
+            else:
+                require(m==600 and r["stop"]=="fixed",path+"stop fixed")
+                require(interval(round(float(r["share"])*m),m)[0]>=float(exp["min_share"]),path+"min_share")
         projection.append(dict(id=s["id"],kind=s["kind"],stop=r["stop"],valid=r["valid"],reps=r["executed"],power=r.get("rate"),
                                mc_se=r.get("mc_se"),verdict=r["verdict"]))
+    for row,observed in zip(projection,summary["scenarios"]):
+        if row["verdict"]!=observed.get("verdict"):
+            raise ValueError(name+".json scenarios "+row["id"]+" verdict expected "+row["verdict"])
     same(projection,summary["scenarios"],name+".json scenarios")
+    require(data is not None,name+".json cells missing design and trial evidence")
+    trial = data["trials"]
+    design = data["design"]
+    from design import distinguish as proof
+    ready = proof(design["predictions"],design["discriminant"]=="pass",
+                  any(f["kind"]=="manipulated" for f in design["factors"]),
+                  mediators=[data[r["id"]]["mediator"] for r in design["mechanisms"]])
+    require(ready["distinguishable"],"design.json independent differs observations")
+    expected = cells(trial["conditions"],trial["vector"],design["predictions"],
+                     float(plan["alpha"]),float(plan["discriminate_min"]))
+    same(expected,summary["cells"],name+".json cells")
     same(overall(rows,[r["verdict"] for r in projection]),summary["verdict"],name+".json verdict")
 
 
@@ -352,9 +400,9 @@ def evaluate(data):
     primary = data["analysis"]["primary"]
     rows = plan["scenarios"]
     results,reports = run_scenarios(plan,primary)
-    verify_summary(data["simulation_result"],results,plan,"simulation_result")
+    verify_summary(data["simulation_result"],results,plan,"simulation_result",data)
     alternate,_ = run_scenarios(data["alt_plan"],data["alternative"]["primary"])
-    verify_summary(data["alt_result"],alternate,data["alt_plan"],"alt_result")
+    verify_summary(data["alt_result"],alternate,data["alt_plan"],"alt_result",data)
     status = [r["verdict"] for r in results.values()]
     known = next(r for r in rows if r["kind"]=="known_effect")
     bad = next(r for r in rows if r["kind"]=="low_quality")
@@ -376,12 +424,6 @@ def evaluate(data):
     output["vector"] = distinguish(tests["vector"],data["design"]["predictions"],alpha,float(plan["discriminate_min"]))
     output["cells"] = cells(tests["conditions"],tests["vector"],data["design"]["predictions"],alpha,
                             float(plan["discriminate_min"]))
-    from check import same
-    for name in ("simulation_result","alt_result"):
-        config = data[data[name]["plan"]["id"]]
-        computed = cells(tests["conditions"],tests["vector"],data["design"]["predictions"],
-                         float(config["alpha"]),float(config["discriminate_min"]))
-        same(computed,data[name]["cells"],name+".json cells")
     output["short_reps"] = len(reports[known["id"]][:tests["short"]])
     output["short"] = verdict(known,plan,reports[known["id"]][:tests["short"]],primary)["verdict"]
     eq_primary = dict(primary,test="equivalence",equivalence=eq["limits"],direction="zero")
