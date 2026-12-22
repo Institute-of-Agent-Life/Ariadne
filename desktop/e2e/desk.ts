@@ -258,6 +258,13 @@ agent() { /usr/bin/python3 -I "$T/agent.py" "$1" "$PWD"; }
     await expect(this.id('task-' + task)).toBeVisible()
   }
 
+  // request reads through the bridge of the window.
+  async request<T>(path: string) {
+    const reply = await this.page.evaluate(path => window.ariadne.request('GET', path), '/v1/' + path)
+    expect(reply, path).not.toHaveProperty('error')
+    return reply as T
+  }
+
   // post sends an order through the bridge of the window, without a form.
   async post<T>(path: string, body: object) {
     const reply = await this.page.evaluate(([path, body]) => window.ariadne.request('POST', '/v1/' + path, body), [path, body] as const)

@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { dirs, focus, json, text } from './branches'
+import type { Channel, Draft } from '../src/desk'
 import { paths, type Entry } from './acceptance'
 import { broken, script, test, toolCall, words } from './desk'
 
@@ -160,7 +161,10 @@ test('V338-1 接管后旧回合只留在旧任务，交还后另一个模型从�
   await expect(study.id('draft-state')).toHaveText('已保存版本 1', { timeout: 30_000 })
   await study.page.getByRole('button', { name: '加上例外' }).click()
   await study.id('draft-field-exceptions').fill(exception)
-  await expect(study.id('draft-state')).toHaveText('已保存版本 2', { timeout: 30_000 })
+  // An empty exception was saved on the way there, so the version says little.
+  const draft = async () => (await study.request<{ drafts: Draft[] }>('drafts')).drafts.map(d => d.content.exceptions)
+  await expect.poll(draft, { timeout: 30_000 }).toEqual([exception])
+  await expect(study.id('draft-state')).toContainText('已保存版本')
   await study.shot('desk-exception', study.id('draft-state'))
   await study.id('draft-branch').click()
   await expect(study.id('proposal-label')).toHaveValue('接管后的本组例外')
@@ -193,6 +197,10 @@ test('V338-1 接管后旧回合只留在旧任务，交还后另一个模型从�
   await study.id('desk-switch').click()
   await study.id('task-open-' + old).click()
   await expect(study.id('task-turn-2')).toContainText('已完成')
+  await study.view('drafts')
+  await study.page.locator('[data-testid^="draft-open-"]').click()
+  await expect(study.id('draft-field-exceptions')).toHaveValue(exception)
+  await study.view('work')
   study.service.say(content => '采纳范围是本组 08-2025-05，依据是 ' + (/运行 (\d{8}T[\w.-]+)/.exec(content)?.[1] ?? '没有收到'))
   await study.id('task-move').locator('summary').click()
   await study.id('task-move-channel').selectOption('second')
@@ -528,7 +536,12 @@ test('V339-2 只握手的编程助手：没有交出改动，不算接通，也�
   await expect(study.id('task-' + task)).not.toContainText('通过核验的运行')
   await expect(study.id('code-look')).toHaveCount(0)
   await study.shot('desk-greeter', study.id('task-' + task))
+  // The card keeps what it last read, so it has to ask the core again first.
+  const { channels } = await study.request<{ channels: Channel[] }>('channels')
+  expect(channels.find(c => c.id === 'greeter')?.access?.sample_passed.passed).toBe(false)
   await study.view('rules')
+  await study.id('channel-probe-greeter').click()
+  await expect(study.id('channel-probe-greeter')).toBeEnabled({ timeout: 30_000 })
   await expect(sample).toHaveAttribute('data-passed', 'false')
   await expect(sample).toContainText('缺')
   study.record.did('没交改动不通过样例')
