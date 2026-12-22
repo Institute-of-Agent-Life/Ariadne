@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,9 +26,11 @@ func TestEngine(t *testing.T) {
 		r := &agent.Runner{}
 		e := newEngine(r)
 		var calls, now, most atomic.Int32
+		var asked [][]string // one advance at a time
 		hold := make(chan struct{})
-		e.advance = func(ctx context.Context, task string) (agent.State, error) {
+		e.advance = func(ctx context.Context, task string, seen []string) (agent.State, error) {
 			calls.Add(1)
+			asked = append(asked, seen)
 			most.Store(max(most.Load(), now.Add(1)))
 			defer now.Add(-1)
 			switch task {
@@ -41,8 +46,9 @@ func TestEngine(t *testing.T) {
 		if got := e.state("task").State; got != "idle" {
 			t.Fatal(got)
 		}
-		for range 5 {
-			e.drive("task")
+		for _, seen := range []string{"t1", "", "t2", "t1", ""} {
+			e.drive("task", seen)
+			synctest.Wait()
 		}
 		synctest.Wait()
 		if calls.Load() != 1 || e.state("task").State != "running" {
@@ -50,16 +56,17 @@ func TestEngine(t *testing.T) {
 		}
 		hold <- struct{}{}
 		synctest.Wait()
-		// What came in meanwhile is looked at once more, not five times.
-		if calls.Load() != 2 {
-			t.Fatal(calls.Load())
+		// What came in meanwhile is looked at once more, not five times. Each
+		// stuck turn that a request had seen is handed on once.
+		if calls.Load() != 2 || !reflect.DeepEqual(asked, [][]string{{"t1"}, {"t2", "t1"}}) {
+			t.Fatal(calls.Load(), asked)
 		}
 		hold <- struct{}{}
 		synctest.Wait()
 		if calls.Load() != 2 || most.Load() != 1 || e.state("task").State != "waiting" {
 			t.Fatal(calls.Load(), most.Load(), e.state("task"))
 		}
-		e.drive("bad")
+		e.drive("bad", "")
 		synctest.Wait()
 		if st := e.state("bad"); st.State != "error" || st.Detail != "無法讀取或保存工作紀錄" {
 			t.Fatal(st)
@@ -67,7 +74,7 @@ func TestEngine(t *testing.T) {
 		if r.Halt() {
 			t.Fatal("halted while the core runs")
 		}
-		e.drive("stuck")
+		e.drive("stuck", "")
 		synctest.Wait()
 		start := time.Now()
 		e.close(soon(t, 5*time.Second))
@@ -78,30 +85,29 @@ func TestEngine(t *testing.T) {
 		for wait, want := range map[time.Duration]time.Duration{2 * time.Second: 2 * time.Second, 9 * time.Second: 5 * time.Second} {
 			x := newEngine(&agent.Runner{})
 			var how error
-			go x.during(true, func() (any, error) {
+			leave, err := x.enter()
+			if err != nil {
+				t.Fatal(err)
+			}
+			go func() {
+				defer leave()
 				select {
 				case <-time.After(wait):
 				case <-x.ctx.Done():
 					how = x.ctx.Err()
 				}
-				return nil, nil
-			})
+			}()
 			synctest.Wait()
 			start = time.Now()
 			x.close(soon(t, 5*time.Second))
 			if took := time.Since(start); took != want || (how != nil) != (wait > want) {
 				t.Fatal(wait, took, how)
 			}
-			ran := false
-			f := func() (any, error) { ran = true; return nil, nil }
-			if _, err := x.during(true, f); !errors.Is(err, jobs.ErrConflict) || ran {
-				t.Fatal("ran while the core was ending", err)
-			}
-			if _, err := x.during(false, f); err != nil || !ran {
-				t.Fatal("a reader was refused", err)
+			if _, err := x.enter(); !errors.Is(err, jobs.ErrConflict) {
+				t.Fatal("admitted while the core was ending", err)
 			}
 		}
-		e.drive("late")
+		e.drive("late", "")
 		if e.state("late").State == "running" {
 			t.Fatal("started while the core was ending")
 		}
@@ -192,8 +198,8 @@ func TestEngineGivesUp(t *testing.T) {
 		r := &agent.Runner{}
 		e := newEngine(r)
 		release := make(chan struct{})
-		e.advance = func(context.Context, string) (agent.State, error) { <-release; return agent.State{}, nil }
-		e.drive("local")
+		e.advance = func(context.Context, string, []string) (agent.State, error) { <-release; return agent.State{}, nil }
+		e.drive("local", "")
 		synctest.Wait()
 		start := time.Now()
 		e.close(soon(t, 5*time.Second))
@@ -286,6 +292,12 @@ func TestOverruled(t *testing.T) {
 				t.Fatal(n, id == "mine", got, e)
 			}
 		}
+		// A decision about one job of a task counts for that job alone.
+		for of, want := range map[string]bool{"tasks/b": true, "jobs/b": false} {
+			if got, e := c.overruled(later, of); e != nil || got != want {
+				t.Fatal(n, of, got, e)
+			}
+		}
 	}
 }
 
@@ -332,15 +344,28 @@ func TestApprovalInterrupted(t *testing.T) {
 		now.Waiting = x.waiting
 		must(d.keep("jobs/"+j.ID+"/job.json", now))
 		for reason, same := range map[string]bool{"已核對": true, "別的理由": false, "": false} {
-			if v, e := c.resumedJob("again", approval{Reason: reason}); e != nil || (v != nil) != (same && x.done) {
-				t.Fatal(x.waiting, reason, v != nil, e)
+			for confirm, ok := range map[string]bool{confirmRisk: true, "": false} {
+				if v, e := c.resumedJob("again", approval{Confirm: confirm, Reason: reason}); e != nil || (v != nil) != (same && ok && x.done) {
+					t.Fatal(x.waiting, reason, confirm, v != nil, e)
+				}
 			}
 		}
 		for amount, same := range map[int64]bool{7: true, 8: false} {
-			if v, e := c.budgetConfirmed("again", costRequest{Job: j.ID, Amount: amount}); e != nil || (v != nil) != (same && x.waiting == "") {
-				t.Fatal(x.waiting, amount, v != nil, e)
+			for confirm, ok := range map[string]bool{confirmCost: true, "": false} {
+				if v, e := c.budgetConfirmed("again", costRequest{Job: j.ID, Amount: amount, Confirm: confirm}); e != nil || (v != nil) != (same && ok && x.waiting == "") {
+					t.Fatal(x.waiting, amount, confirm, v != nil, e)
+				}
 			}
 		}
+	}
+	// No confirmation at all is not one of nothing.
+	must(root.Remove("budget/confirmed/" + j.ID + ".json"))
+	now, e := s.Get(j.ID)
+	must(e)
+	now.Waiting = ""
+	must(d.keep("jobs/"+j.ID+"/job.json", now))
+	if v, e := c.budgetConfirmed("again", costRequest{Job: j.ID, Confirm: confirmCost}); e != nil || v != nil {
+		t.Fatal(v, e)
 	}
 }
 
@@ -442,10 +467,56 @@ func TestDecisionInterrupted(t *testing.T) {
 			t.Fatal(name, string(encoded(v)))
 		}
 	}
-	if p, e := policy.Current(s, "t01"); e != nil || p.Version != 3 || len(p.Risks) != 0 {
+	// Another request may publish the next version before this one is answered.
+	// Each gets its own.
+	for name, x := range map[string]struct{ mine, next func() (any, error) }{
+		"policy": {func() (any, error) { return publish("p4", 3, risky) }, func() (any, error) { return publish("p5", 4, plain) }},
+		"budget": {func() (any, error) { return set("b4", 3, price(8)) }, func() (any, error) { return set("b5", 4, price(7)) }},
+	} {
+		between := false
+		s.Fault = func(stage string) error {
+			if stage != "core-published" || between {
+				return nil
+			}
+			between = true
+			v, e := x.next()
+			if !strings.Contains(string(encoded(v)), `"version":5`) {
+				t.Error(name, string(encoded(v)))
+			}
+			return e
+		}
+		for range 2 {
+			if v, e := x.mine(); e != nil || !between || !strings.Contains(string(encoded(v)), `"version":4`) {
+				t.Fatal(name, between, string(encoded(v)), e)
+			}
+		}
+		s.Fault = nil
+	}
+	// A write that was cut off half way is completed by the first repetition.
+	policy.Attach(s, func(*jobs.Job) (policy.Object, error) { return policy.Object{Study: "t01"}, nil })
+	for i, stage := range []string{"policy-pending", "policy-version"} {
+		id := "half-" + strconv.Itoa(i)
+		run := func() (any, error) { return publish(id, 5+i, risky) }
+		s.Fault = func(at string) error {
+			if at == stage {
+				return cut
+			}
+			return nil
+		}
+		if _, e := run(); !errors.Is(e, cut) {
+			t.Fatal(stage, e)
+		}
+		s.Fault = nil
+		if v, e := run(); e != nil || !strings.Contains(string(encoded(v)), fmt.Sprintf(`"version":%d`, 6+i)) {
+			t.Fatal(stage, string(encoded(v)), e)
+		}
+	}
+	_, e = publish("last", 7, plain)
+	must(e)
+	if p, e := policy.Current(s, "t01"); e != nil || p.Version != 8 || len(p.Risks) != 0 {
 		t.Fatal(p, e)
 	}
-	if b, e := budget.Current(s); e != nil || b.Version != 3 || b.Prices["local/model_call"] != 7 {
+	if b, e := budget.Current(s); e != nil || b.Version != 5 || b.Prices["local/model_call"] != 7 {
 		t.Fatal(b, e)
 	}
 	if now, e := s.Get(j.ID); e != nil || now.Cost != 8 {

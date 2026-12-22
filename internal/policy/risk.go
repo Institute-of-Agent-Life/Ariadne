@@ -488,6 +488,9 @@ func approval(s *jobs.Store, c Checks, approved bool, reason string) func(*jobs.
 		if r.Approval == "" && (!approved || strings.TrimSpace(reason) == "") {
 			return r.deny(s, "需要研究者批准和理由")
 		}
+		if r.Approval != "" && approved && reason != r.Approval {
+			return jobs.ErrConflict // approved before, for a reason that stands
+		}
 		_, e = budget.Check(s, j, req)
 		if e != nil && !errors.Is(e, jobs.ErrBudget) {
 			return r.deny(s, "剩余额度不足")

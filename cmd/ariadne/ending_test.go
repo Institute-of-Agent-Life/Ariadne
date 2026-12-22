@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -16,6 +19,10 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
 )
+
+// A turn is marked before its last check and is sent right after it. If the core
+// ends between the two, it is rightly given up. These tests want one that left.
+const onItsWay = 700 * time.Millisecond
 
 // A core that ends lets the turn on its way finish within a few seconds and
 // starts no other. The next core leaves the task alone until the researcher
@@ -44,6 +51,7 @@ func TestCoreEnds(t *testing.T) {
 				f.api.ask(t, 200, "tasks/"+id, nil, &v)
 				return len(v.Agent.Turns) == 1 && (v.Agent.Turns[0].Exec == "intent" || v.Agent.Turns[0].Exec == "started")
 			})
+			time.Sleep(onItsWay)
 			// A connection without a request keeps the listener busy for longer
 			// than the first turn takes. No second turn may start meanwhile.
 			idle, e := net.Dial("tcp", strings.TrimPrefix(f.api.URL, "http://"))
@@ -133,7 +141,46 @@ func TestCoreLeavesRun(t *testing.T) {
 	if now, e := f.Jobs().Get(run.ID); e != nil || now.Exec != "started" || now.Waiting != "paused" {
 		t.Fatal(now, e)
 	}
+	// Late copies of a decision about the task leave a newer one about this run
+	// alone, in both directions.
+	now := time.Now()
+	keep := func(request, route string, after time.Duration, answered bool) obj {
+		body := obj{"request_id": request}
+		what := "POST /v1/" + route
+		x := obj{"request_sha256": fmt.Sprintf("%x", sha256.Sum256(append([]byte(what+"\n"), encodeTest(body)...))), "what": what, "at": now.Add(after * time.Millisecond).UTC().Format(time.RFC3339Nano)}
+		if answered {
+			x["answer"] = obj{}
+		}
+		require(t, os.WriteFile(filepath.Join(f.work, "core-requests", request+".json"), encodeTest(x), 0600))
+		return body
+	}
+	held := func() {
+		t.Helper()
+		if now, e := f.Jobs().Get(run.ID); e != nil || now.Exec != "started" || now.Waiting != "paused" {
+			t.Fatal("the later pause was undone", now, e)
+		}
+	}
+	on := keep("late-on", "jobs/"+run.ID+"/resume", 1, false)
+	keep("hold-task", "tasks/"+id+"/pause", 2, true)
+	f.api.ask(t, 200, "jobs/"+run.ID+"/resume", on, nil)
+	held()
+	var said struct {
+		Paused    []string `json:"paused"`
+		Overruled bool     `json:"overruled"`
+	}
+	resume := keep("late-resume", "tasks/"+id+"/resume", 3, false)
+	keep("hold", "jobs/"+run.ID+"/pause", 4, true)
+	f.api.ask(t, 200, "tasks/"+id+"/resume", resume, &said)
+	held()
+	if said.Overruled {
+		t.Fatal("the task itself was not resumed")
+	}
+	pause := keep("late-pause", "tasks/"+id+"/pause", 5, false)
 	f.api.ask(t, 200, "jobs/"+run.ID+"/resume", obj{"request_id": "on"}, nil)
+	f.api.ask(t, 200, "tasks/"+id+"/pause", pause, &said)
+	if len(said.Paused) != 0 || said.Overruled {
+		t.Fatal("the later resume was undone", said)
+	}
 	until(t, "the run", func() bool { now, e := f.Jobs().Get(run.ID); return e == nil && now.Terminal() })
 	f.api.ask(t, 200, "tasks/"+id+"/resume", obj{"request_id": "again"}, nil)
 	v = f.settled(t, id)
@@ -188,6 +235,7 @@ func TestCoreEndsRequest(t *testing.T) {
 				x := turns()
 				return len(x) == 1 && (x[0].Exec == "intent" || x[0].Exec == "started")
 			})
+			time.Sleep(onItsWay)
 			var core serve.Core
 			f.api.ask(t, 200, "core", nil, &core)
 			require(t, syscall.Kill(core.PID, syscall.SIGTERM))

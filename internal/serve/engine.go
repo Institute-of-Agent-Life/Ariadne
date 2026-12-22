@@ -14,7 +14,7 @@ import (
 // a restart a task goes on only when the researcher asks for it.
 type engine struct {
 	runner  *agent.Runner
-	advance func(context.Context, string) (agent.State, error)
+	advance func(context.Context, string, []string) (agent.State, error)
 	ctx     context.Context
 	cancel  context.CancelFunc
 	// remote ends as soon as the core does. What was sent to a service can be
@@ -32,11 +32,12 @@ var errClosing = fmt.Errorf("核心正在結束，沒有執行這個請求：%w"
 
 type progress struct {
 	running, again bool
+	seen           []string // turns that may be tried again
 	last           agent.State
 }
 
 func newEngine(r *agent.Runner) *engine {
-	e := &engine{runner: r, advance: r.Advance, tasks: map[string]*progress{}}
+	e := &engine{runner: r, advance: r.Proceed, tasks: map[string]*progress{}}
 	e.ctx, e.cancel = context.WithCancel(context.Background())
 	e.remote, e.cut = context.WithCancel(e.ctx)
 	r.Halt = func() bool {
@@ -48,18 +49,22 @@ func newEngine(r *agent.Runner) *engine {
 }
 
 // drive starts a task, or has a running one look again when it is done: what
-// changed in between may be what it waits for.
-func (e *engine) drive(task string) { e.start(task, nil) }
+// changed in between may be what it waits for. A turn that is stuck is tried
+// again only if seen names it.
+func (e *engine) drive(task, seen string) { e.start(task, seen, nil) }
 
 // start is drive with another first step. It reports false when the task is
 // busy or the core is ending. Then that step does not run.
-func (e *engine) start(task string, first func(context.Context) (agent.State, error)) bool {
+func (e *engine) start(task, seen string, first func(context.Context) (agent.State, error)) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	p := e.tasks[task]
 	if p == nil {
 		p = &progress{}
 		e.tasks[task] = p
+	}
+	if seen != "" {
+		p.seen = append(p.seen, seen)
 	}
 	if p.running {
 		p.again = true
@@ -71,13 +76,17 @@ func (e *engine) start(task string, first func(context.Context) (agent.State, er
 	p.running = true
 	e.group.Go(func() {
 		for {
+			e.mu.Lock()
+			seen := p.seen
+			p.seen, p.again = nil, false
+			e.mu.Unlock()
 			var st agent.State
 			var err error
 			if first != nil {
 				st, err = first(e.ctx)
 				first = nil
 			} else {
-				st, err = e.advance(e.ctx, task)
+				st, err = e.advance(e.ctx, task, seen)
 			}
 			if err != nil {
 				st = agent.State{State: "error", Detail: describe(err)}
@@ -89,27 +98,22 @@ func (e *engine) start(task string, first func(context.Context) (agent.State, er
 				e.mu.Unlock()
 				return
 			}
-			p.again = false
 			e.mu.Unlock()
 		}
 	})
 	return true
 }
 
-// during runs a request. One that changes something may send a turn itself, so
+// enter admits a request that changes something. It may send a turn itself, so
 // it gets the same grace as a task when the core ends, and none starts later.
-func (e *engine) during(writes bool, f func() (any, error)) (any, error) {
-	if writes {
-		e.mu.Lock()
-		if e.closing {
-			e.mu.Unlock()
-			return nil, errClosing
-		}
-		e.group.Add(1)
-		e.mu.Unlock()
-		defer e.group.Done()
+func (e *engine) enter() (leave func(), err error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closing {
+		return nil, errClosing
 	}
-	return f()
+	e.group.Add(1)
+	return e.group.Done, nil
 }
 
 // state is what the last advance of this core found. A task that this core has

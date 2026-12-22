@@ -66,11 +66,11 @@ func (d *desk) Close() {
 }
 
 // advance does the next thing for a task of either kind.
-func (d *desk) advance(ctx context.Context, task string) (agent.State, error) {
+func (d *desk) advance(ctx context.Context, task string, seen []string) (agent.State, error) {
 	if delegated(task) {
 		return d.follow(task)
 	}
-	return d.Advance(ctx, task)
+	return d.Proceed(ctx, task, seen)
 }
 
 var plainID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
@@ -85,7 +85,7 @@ const (
 
 // describe keeps paths and text from outside out of a message.
 func describe(e error) string {
-	for _, known := range []error{jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict} {
+	for _, known := range []error{errClosing, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict} {
 		if errors.Is(e, known) {
 			return known.Error()
 		}
@@ -134,6 +134,9 @@ type done struct {
 	// Failed says that the request was refused and had no effect. It may be
 	// sent again, also in a corrected form.
 	Failed bool `json:"failed,omitempty"`
+	// Stuck is the turn that a request to go on with a task may try again. One
+	// that got stuck after the request needs a new decision.
+	Stuck string `json:"stuck_turn,omitempty"`
 	// Answer is absent until the request was carried out.
 	Answer json.RawMessage `json:"answer,omitempty"`
 }
@@ -175,13 +178,17 @@ func (d *desk) once(id, what string, body []byte, found, run func() (any, error)
 	var v any
 	cut := old.SHA256 != "" && !old.Failed
 	if cut && found != nil {
+		// What an interrupted write left half done is completed first.
+		if e = d.s.Locked(func() error { return nil }); e != nil {
+			return nil, e
+		}
 		if v, e = found(); e != nil {
 			return nil, e
 		}
 	}
 	if v == nil {
 		if !cut {
-			old = done{SHA256: digest, What: what, At: time.Now().UTC().Format(time.RFC3339Nano)}
+			old = done{SHA256: digest, What: what, Stuck: d.stuck(what), At: time.Now().UTC().Format(time.RFC3339Nano)}
 			if e = d.keep(name, old); e != nil {
 				return nil, e
 			}
@@ -205,11 +212,31 @@ func (d *desk) once(id, what string, body []byte, found, run func() (any, error)
 	return old.Answer, d.keep(name, old)
 }
 
-// overruled reports a later pause or resume of the same task or job.
-func (c *visit) overruled(request string) (bool, error) {
-	var mine done
-	if data, e := c.work.ReadFile("core-requests/" + request + ".json"); e != nil || json.Unmarshal(data, &mine) != nil {
-		return false, errors.Join(e, jobs.ErrUnverified)
+// stuck is asked before the request does anything. If the turns cannot be read,
+// none is tried again, and the task itself will say what is wrong.
+func (d *desk) stuck(what string) string {
+	parts := strings.Split(what, "/")
+	if len(parts) != 5 || parts[2] != "tasks" || !strings.HasPrefix(parts[3], "agent-") || parts[4] != "resume" && parts[4] != "inputs" {
+		return ""
+	}
+	turn, _ := d.Stuck(parts[3])
+	return turn
+}
+
+func (c *visit) request(id string) (x done, e error) {
+	data, e := c.work.ReadFile("core-requests/" + id + ".json")
+	if e != nil || json.Unmarshal(data, &x) != nil {
+		e = errors.Join(e, jobs.ErrUnverified)
+	}
+	return x, e
+}
+
+// overruled reports a later pause or resume of what the request was about, or
+// of one of the others, such as "jobs/<id>".
+func (c *visit) overruled(request string, others ...string) (bool, error) {
+	mine, e := c.request(request)
+	if e != nil {
+		return false, e
 	}
 	names, e := c.dir("core-requests")
 	if e != nil {
@@ -220,17 +247,17 @@ func (c *visit) overruled(request string) (bool, error) {
 		return false, jobs.ErrUnverified
 	}
 	for _, name := range names {
-		var x done
-		data, e := c.work.ReadFile("core-requests/" + name)
-		if e != nil || json.Unmarshal(data, &x) != nil {
-			return false, errors.Join(e, jobs.ErrUnverified)
+		x, e := c.request(strings.TrimSuffix(name, ".json"))
+		if e != nil {
+			return false, e
 		}
 		at, e := time.Parse(time.RFC3339Nano, x.At)
 		if e != nil {
 			return false, jobs.ErrUnverified
 		}
-		dir, op := path.Split(x.What)
-		if at.After(since) && !x.Failed && dir == path.Dir(mine.What)+"/" && (op == "pause" || op == "resume") {
+		of, op := path.Dir(x.What), path.Base(x.What)
+		same := of == path.Dir(mine.What) || slices.Contains(others, strings.TrimPrefix(of, "POST /v1/"))
+		if at.After(since) && !x.Failed && same && (op == "pause" || op == "resume") {
 			return true, nil
 		}
 	}
@@ -249,6 +276,7 @@ type route struct {
 type visit struct {
 	*desk
 	r    *http.Request
+	path string // after the version, without any escapes
 	id   string // the part of the path that names one object
 	body []byte
 }
@@ -271,7 +299,7 @@ func writeOnce[T any](f, found func(*visit, string, T) (any, error)) func(*visit
 		if found != nil {
 			before = func() (any, error) { return found(c, in.RequestID, in.Body) }
 		}
-		return c.once(in.RequestID, c.r.Method+" "+c.r.URL.EscapedPath(), c.body, before, func() (any, error) { return f(c, in.RequestID, in.Body) })
+		return c.once(in.RequestID, c.r.Method+" /v1/"+c.path, c.body, before, func() (any, error) { return f(c, in.RequestID, in.Body) })
 	}
 }
 
@@ -344,7 +372,7 @@ func (d *desk) serve(w http.ResponseWriter, r *http.Request, path []string, body
 		if !ok || x.method != r.Method {
 			continue
 		}
-		v, e := d.engine.during(r.Method != "GET", func() (any, error) { return x.run(&visit{d, r, id, body}) })
+		v, e := x.run(&visit{d, r, strings.Join(path, "/"), id, body})
 		var c *jobs.DraftConflict
 		switch {
 		case errors.As(e, &c):
@@ -392,7 +420,7 @@ func (c *visit) newTask() (any, error) {
 	if in.Copy == "" && in.From == "" {
 		return c.createTask(in)
 	}
-	return c.once(in.RequestID, "POST "+c.r.URL.EscapedPath(), c.body, nil, func() (any, error) { return c.createTask(in) })
+	return c.once(in.RequestID, "POST /v1/"+c.path, c.body, nil, func() (any, error) { return c.createTask(in) })
 }
 
 func (c *visit) createTask(in taskRequest) (any, error) {
@@ -420,7 +448,7 @@ func (c *visit) createTask(in taskRequest) (any, error) {
 			return nil, e
 		}
 		if len(turns) == 0 {
-			c.engine.drive(id)
+			c.engine.drive(id, "")
 		}
 	}
 	return map[string]any{"created": true, "task_id": id}, nil
@@ -448,11 +476,14 @@ func (c *visit) task(id string) (*taskView, error) {
 		return nil, jobs.ErrUnverified
 	}
 	if strings.HasPrefix(id, "agent-") {
+		// Read first: a task that ends meanwhile then looks as if it still ran,
+		// and not as if it had ended with an unfinished turn.
+		state := c.engine.state(id)
 		x, e := c.Show(id)
 		if e != nil {
 			return nil, e
 		}
-		v.Agent, v.State, v.Paused = &x, c.engine.state(id), c.Paused(id)
+		v.Agent, v.State, v.Paused = &x, state, c.Paused(id)
 		v.Background = c.unattended(v.Task, x.Spec.Executor)
 	}
 	if delegated(id) {
@@ -523,9 +554,18 @@ func (c *visit) addInput(request string, in struct {
 }) (any, error) {
 	x, e := c.AddInput(c.id, request, in.Text)
 	if e == nil {
-		c.engine.drive(c.id)
+		e = c.goOn(request)
 	}
 	return x, e
+}
+
+// goOn moves the task of a request, also when the request comes again.
+func (c *visit) goOn(request string) error {
+	mine, e := c.request(request)
+	if e == nil {
+		c.engine.drive(c.id, mine.Stuck)
+	}
+	return e
 }
 
 type held struct {
@@ -534,7 +574,7 @@ type held struct {
 }
 
 // pauseTask holds the local processes too and names the work that goes on.
-func (c *visit) pauseTask(_ string, _ nothing) (any, error) {
+func (c *visit) pauseTask(request string, _ nothing) (any, error) {
 	if !delegated(c.id) {
 		if e := c.Pause(c.id); e != nil {
 			return nil, e
@@ -551,6 +591,10 @@ func (c *visit) pauseTask(_ string, _ nothing) (any, error) {
 		}
 		if !j.Pausable() {
 			running = append(running, held{j.ID, "已送出的外部工作無法暫停，會等它結束"})
+		} else if late, e := c.overruled(request, "jobs/"+j.ID); e != nil {
+			return nil, e
+		} else if late {
+			running = append(running, held{j.ID, "之後另有決定，保持不變"})
 		} else if e = c.s.Control(j.ID, "pause"); e != nil {
 			running = append(running, held{j.ID, describe(e)})
 		} else {
@@ -573,7 +617,11 @@ func (c *visit) pausedTask(request string, _ nothing) (any, error) {
 }
 
 func (c *visit) pausedJob(request string, _ nothing) (any, error) {
-	late, e := c.overruled(request)
+	var task []string
+	if j, e := c.s.Get(c.id); e == nil && j.Exec == "started" {
+		task = append(task, "tasks/"+j.TaskID) // its pause holds this process too
+	}
+	late, e := c.overruled(request, task...)
 	if e != nil || !late {
 		return nil, e
 	}
@@ -586,7 +634,7 @@ func (c *visit) resumedJob(request string, in approval) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	if r, e := policy.RiskState(c.s, c.id); e == nil && r.Approved && in.Reason != "" && r.Approval == in.Reason && j.Waiting != "paused" {
+	if r, e := policy.RiskState(c.s, c.id); e == nil && r.Approved && in.Confirm == confirmRisk && in.Reason != "" && r.Approval == in.Reason && j.Waiting != "paused" {
 		return c.job(c.id)
 	}
 	return c.pausedJob(request, nothing{})
@@ -611,8 +659,8 @@ func (c *visit) resolvedJob(_ string, in jobs.Resolution) (any, error) {
 // policySet and budgetSet look at the version that the request would have made.
 // A later one may have replaced it since.
 func (c *visit) policySet(_ string, in policyRequest) (any, error) {
-	if _, e := policy.Current(c.s, c.id); e != nil {
-		return nil, e
+	if in.Confirm != confirmPolicy {
+		return nil, nil
 	}
 	made, e := policy.Version(c.s, c.id, in.Base+1)
 	if errors.Is(e, os.ErrNotExist) {
@@ -629,6 +677,9 @@ func (c *visit) policySet(_ string, in policyRequest) (any, error) {
 }
 
 func (c *visit) budgetSet(_ string, in budgetRequest) (any, error) {
+	if in.Confirm != confirmBudget {
+		return nil, nil
+	}
 	made, e := budget.Version(c.s, in.Base+1)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil, nil
@@ -647,6 +698,9 @@ func (c *visit) budgetConfirmed(_ string, in costRequest) (any, error) {
 	if !plainID.MatchString(in.Job) {
 		return nil, lineage.ErrBadRequest
 	}
+	if in.Confirm != confirmCost || in.Amount <= 0 {
+		return nil, nil // it cannot have been accepted
+	}
 	j, e := c.s.Get(in.Job)
 	if e != nil {
 		return nil, e
@@ -664,7 +718,7 @@ func same(a, b any) bool {
 	return e == nil && bad == nil && bytes.Equal(x, y)
 }
 
-func (c *visit) resumeTask(_ string, _ nothing) (any, error) {
+func (c *visit) resumeTask(request string, _ nothing) (any, error) {
 	if t, e := c.held(c.id); e != nil {
 		return nil, e
 	} else if t != nil {
@@ -681,13 +735,17 @@ func (c *visit) resumeTask(_ string, _ nothing) (any, error) {
 	}
 	for _, j := range list {
 		if j.Waiting == "paused" && j.Pausable() {
+			if late, e := c.overruled(request, "jobs/"+j.ID); e != nil {
+				return nil, e
+			} else if late {
+				continue
+			}
 			if e = c.s.Control(j.ID, "resume"); e != nil {
 				return nil, e
 			}
 		}
 	}
-	c.engine.drive(c.id)
-	return map[string]any{"task_id": c.id}, nil
+	return map[string]any{"task_id": c.id}, c.goOn(request)
 }
 
 func (c *visit) stopTask(_ string, _ nothing) (any, error) {
@@ -726,7 +784,7 @@ func (c *visit) takeOver(request string, in struct {
 		}
 		stopping = append(stopping, c.view(j))
 		if j.Kind == "yuki" {
-			c.next(j) // whoever follows it sends the cancellation
+			c.next(j, "") // whoever follows it sends the cancellation
 		}
 	}
 	list, e := c.s.Jobs(c.id)
@@ -874,14 +932,14 @@ func (c *visit) resumeJob(_ string, in approval) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	c.next(j)
+	c.next(j, "")
 	return c.job(j.ID)
 }
 
 // next lets the task of a job go on after a decision.
-func (c *visit) next(j *jobs.Job) {
+func (c *visit) next(j *jobs.Job, seen string) {
 	if strings.HasPrefix(j.TaskID, "agent-") || delegated(j.TaskID) {
-		c.engine.drive(j.TaskID)
+		c.engine.drive(j.TaskID, seen)
 	}
 }
 
@@ -940,7 +998,10 @@ func (c *visit) setPolicy(_ string, in policyRequest) (any, error) {
 	if e := policy.Publish(c.s, in.Policy, in.Confirm == confirmPolicy, in.Base); e != nil {
 		return nil, e
 	}
-	return policy.Current(c.s, c.id)
+	if e := c.s.Boundary("core-published"); e != nil {
+		return nil, e
+	}
+	return policy.Version(c.s, c.id, in.Base+1) // the current one may be newer
 }
 
 func (c *visit) budget() (any, error) {
@@ -966,7 +1027,10 @@ func (c *visit) setBudget(_ string, in budgetRequest) (any, error) {
 	if e := budget.Publish(c.s, in.Config, true, in.Base); e != nil {
 		return nil, e
 	}
-	return budget.Current(c.s)
+	if e := c.s.Boundary("core-published"); e != nil {
+		return nil, e
+	}
+	return budget.Version(c.s, in.Base+1)
 }
 
 type costRequest struct {
@@ -1003,7 +1067,7 @@ func (c *visit) confirmBudget(_ string, in costRequest) (any, error) {
 			return nil, e
 		}
 	}
-	c.next(j)
+	c.next(j, j.ID)
 	return c.job(j.ID)
 }
 

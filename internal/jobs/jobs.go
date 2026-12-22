@@ -947,6 +947,15 @@ func (j *Job) conflictingUsage() bool {
 	return !ok || len(j.Usage) != 1 || n != *r.Usage || j.Cost != n
 }
 
+// leadsTo reports whether a log that holds next can follow a file that holds r.
+// A decision about how a job ended may be followed by one about its cost.
+func (r *Resolution) leadsTo(next *Resolution) bool {
+	if r == nil || next != nil && sum(raw(r)) == sum(raw(next)) {
+		return true
+	}
+	return next != nil && r.Usage == nil && next.Usage != nil && next.ConfirmUsage && next.Outcome == r.Outcome
+}
+
 func (g Grant) matches(j *Job) bool {
 	return g.Nonce != "" && sum([]byte(g.Nonce)) == j.GrantNonceSHA256 && g.Digest == sum(raw(j.Binding))
 }
@@ -960,6 +969,9 @@ func (s *Store) Resolve(id string, r Resolution) error {
 	return s.change(id, func(j *Job) error {
 		if j.UsageConflict || j.conflictingUsage() {
 			return ErrConflict
+		}
+		if old := j.Resolution; old != nil && old.Usage != nil && j.CostState != "settled" && (r.Usage == nil || *r.Usage != *old.Usage || r.ProviderID != old.ProviderID) {
+			return ErrConflict // an earlier decision waits for its charge
 		}
 		if j.Exec == "registered" && j.Waiting == "budget_confirm" {
 			if r.Outcome != "abandoned" || strings.TrimSpace(r.Reason) == "" || r.Usage != nil || r.ProviderID != "" {
@@ -991,7 +1003,7 @@ func (s *Store) Resolve(id string, r Resolution) error {
 				return ErrConflict
 			}
 			if old := j.Resolution; old != nil && old.Usage != nil && sum(raw(old)) != sum(raw(&r)) {
-				return ErrConflict // an earlier decision waits for its charge
+				return ErrConflict // the same amount, but for another reason
 			}
 			if e := s.checkUsage(j, r.ProviderID, *r.Usage); e != nil {
 				return e

@@ -100,7 +100,7 @@ func (s *Store) replay(startup bool) error {
 				// Never overwrite stronger projection evidence with a prefix.
 				missing := b == nil || old.Exec == "unverified" && !lost[id] ||
 					old.executed() && !j.Executed || old.Accepted != "" && old.Accepted != j.Accepted ||
-					!usagePreserved(old.Usage, j.Usage) || old.Resolution != nil && !bytes.Equal(raw(old.Resolution), raw(j.Resolution))
+					!usagePreserved(old.Usage, j.Usage) || !old.Resolution.leadsTo(j.Resolution)
 				if missing || old.UsageConflict || startup && old.conflictingUsage() {
 					j = *old
 					j.Executed = j.executed() || started[id]
