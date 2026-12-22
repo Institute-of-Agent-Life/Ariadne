@@ -1353,6 +1353,9 @@ func TestRepeatedRequestSaysHowItStands(t *testing.T) {
 				t.Fatal("too early", got)
 			}
 			l.until("a reading", func() bool { v := l.look(made.Task); return v.Errand.Observation != nil })
+			if strings.HasSuffix(way, "/stop") {
+				l.until("the cancel command", func() bool { return len(l.yuki.Cancels()) == 1 })
+			}
 			before := len(l.yuki.Cancels())
 			l.yuki.set(map[bool]string{true: "cancelled", false: "succeeded"}[strings.HasSuffix(way, "/stop")], 90, false)
 			l.until("its end", func() bool { return l.look(made.Task).Jobs[0].Exec == "exited" })
