@@ -133,7 +133,7 @@ export function jobMark(j: Job): [Mark, string] {
 const states: Record<string, [Mark, string]> = {
   running: ['running', '进行中'], unverified: ['unverified', '待核实'], blocked: ['blocked', '已拦截'],
   taken_over: ['taken', '已接管'], paused: ['paused', '已暂停'], halted: ['paused', '核心结束时停下，可以恢复'],
-  completed: ['done', '已完成'], limit: ['ended', '已到上限'], stopped: ['ended', '已停止'], error: ['ended', '出错'],
+  completed: ['done', '已完成'], failed: ['ended', '失败'], limit: ['ended', '已到上限'], stopped: ['ended', '已停止'], error: ['ended', '出错'],
   idle: ['ended', '未在推进']
 }
 // One line for a task. What may still have an effect comes before its plan.

@@ -6,6 +6,7 @@ import { decide, move, write } from './requests'
 import { Changed } from './Changed'
 import type { Lead } from './Drafts'
 import { useAction, useSaved } from './useDesk'
+import { plain } from './words'
 
 const layers: Record<string, [name: string, missing: string]> = {
   plan: ['方案', '还没有登记方案'], command: ['命令', '还没有发出预览或运行'],
@@ -31,7 +32,7 @@ export function JobCard({ job, channels, after }: { job: Job; channels: string[]
   const why = job.risk?.approval || reason.trim()
   const doubted = !!job.verdict && job.verdict.conclusion !== 'agree'
   return <article data-testid={'job-' + job.job_id}>
-    <p><b>{job.tool ?? job.kind}</b> <Chip id={'job-state-' + job.job_id} mark={mark}>{text}</Chip></p>
+    <p><b title={job.tool ?? job.kind}>{plain(job.tool ?? job.kind)}</b> <Chip id={'job-state-' + job.job_id} mark={mark}>{text}</Chip></p>
     <small>{job.job_id}{job.note && ' · ' + job.note}</small>
     {job.receipt?.run && <p>运行 · {job.receipt.run}</p>}
     {job.cost_state === 'unknown' && <p className="warning">费用未知，额度仍被占用</p>}
@@ -231,7 +232,7 @@ export function TaskCard({ task, place, channels, after, lead, enter }: {
         {t.model_reported && t.model_requested !== t.model_reported &&
           <p className="warning">请求 {t.model_requested}，实际返回 {t.model_reported}</p>}
         {t.text && <><small>助手的说法，未经核验</small><blockquote data-testid={'task-said-' + t.n}>{t.text}</blockquote></>}
-        {(t.calls ?? []).map(c => <p key={c.call_id}>{c.tool} · {c.outcome}{c.reason && ' · ' + c.reason}{c.run && ' · ' + c.run}</p>)}
+        {(t.calls ?? []).map(c => <p key={c.call_id}>{plain(c.tool)} · {plain(c.outcome)}{c.reason && ' · ' + c.reason}{c.run && ' · ' + c.run}</p>)}
         {t.egress_id && <Sent id={t.egress_id} />}
       </details>)}
       {agent.handoff && <details data-testid="task-handoff"><summary>交接内容</summary>
@@ -254,13 +255,13 @@ function Delegated({ task, place, lead }: { task: Task; place: Place; lead: Lead
   const seen = d.observation
   return <div data-testid="task-delegation">
     <p>{d.provider === 'yuki' ? 'Yuki 委派' : '编程助手'}{d.trial && ' · 样例'}{!d.confirmed && ' · 未确认外发'}</p>
-    {seen && <p>执行 {seen.execution} · 产物 {seen.artifacts}{seen.outcome && ' · 结论 ' + seen.outcome}
-      {!!seen.reasons?.length && ' · ' + seen.reasons.join('；')}</p>}
-    {d.cancellations?.map(c => <p key={c.work_id}>取消 {c.work_id} · {c.state}</p>)}
+    {seen && <p>执行 {plain(seen.execution)} · 产物 {plain(seen.artifacts)}{seen.outcome && ' · 结论 ' + plain(seen.outcome)}
+      {!!seen.reasons?.length && ' · ' + seen.reasons.map(plain).join('；')}</p>}
+    {d.cancellations?.map(c => <p key={c.work_id}>取消 {c.work_id} · {plain(c.state)}</p>)}
     {d.result && <>
       <p>代码变更 · {d.result.code_change || '未接收'}</p>
       {d.result.changes?.map(c => <p key={c.path}>{c.op} {c.path} · {c.kind}</p>)}
-      {d.result.reasons?.map((r, i) => <p key={i} className="warning">{[r.code, r.path, r.detail].filter(Boolean).join(' · ')}</p>)}
+      {d.result.reasons?.map((r, i) => <p key={i} title={r.code} className="warning">{[plain(r.code), r.path, r.detail].filter(Boolean).join(' · ')}</p>)}
       {d.result.code_change && <Changed id={d.result.code_change} task={task} place={place} lead={lead} />}
     </>}
   </div>
