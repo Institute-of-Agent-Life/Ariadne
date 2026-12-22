@@ -1,13 +1,15 @@
 import { useState } from 'react'
 import { api } from '../../api'
-import { jobMark, running, taskMark, type Job, type Task } from '../../desk'
+import { jobMark, outcomes, running, taskMark, unfinished, type Job, type Task } from '../../desk'
 import { Chip, Choice, Field, lines, Problem } from './parts'
 import { decide, move, write } from './requests'
 import type { Lead } from './Drafts'
 import { useAction, useSaved } from './useDesk'
 
-const layers: Record<string, string> = {
-  plan: '方案', command: '命令', execution: '执行收据', artifacts: '运行产物', review: '内容复核', adoption: '研究者采纳'
+const layers: Record<string, [name: string, missing: string]> = {
+  plan: ['方案', '还没有登记方案'], command: ['命令', '还没有发出预览或运行'],
+  execution: ['执行收据', '没有收据，不能当作已经运行'], artifacts: ['运行产物', '没有通过核验的产物'],
+  review: ['内容复核', '还没有完成复核'], adoption: ['研究者采纳', '你还没有采纳']
 }
 type After = () => Promise<unknown>
 
@@ -173,19 +175,20 @@ export function TaskCard({ task, channels, after, lead }: { task: Task; channels
   const at = 'tasks/' + id
   const asked = agent && task.state.waiting === 'authorization'
     ? task.jobs.find(j => j.job_id === task.state.job_id)?.proposal : undefined
-  const over = !!agent?.stopped || ['completed', 'limit'].includes(task.state.state)
+  const sample = agent?.spec.kind === 'capability'
+  const over = !!agent?.stopped || ['completed', 'limit'].includes(task.state.state) || sample && !task.jobs.some(running)
   const act = (path: string, body?: object) => run(async () => {
     const reply = await write<{ running?: { job_id: string; reason: string }[] }>(at + path, body)
     setNote((reply.running ?? []).map(r => r.job_id + ' · ' + r.reason))
   })
   return <section className="derive" data-testid={'task-' + id}>
     <h2>{task.task.goal || id}</h2>
-    <p><Chip id={'task-state-' + id} mark={mark}>{text}</Chip>{task.state.detail && ' ' + task.state.detail}</p>
+    <p><Chip id={'task-state-' + id} mark={mark}>{text}</Chip>{task.state.state === 'completed' ? ' 有一个通过核验的运行，等你决定是否采纳' : task.state.detail && ' ' + task.state.detail}</p>
     <small>{task.task.channel} · 研究 {task.task.study} · 发起 {task.task.by}
       {task.task.continues_from && ' · 接续 ' + task.task.continues_from} · {id}</small>
     {agent && <p data-testid="task-usage">已用费用 {agent.usage.settled} · 预留 {agent.usage.held} · 待核实 {agent.usage.unverified}
       {' · 回合 ' + agent.turns.length + ' / ' + agent.spec.limits.turns}</p>}
-    <p>{task.background ? '策略允许关窗后继续' : '关窗前需要决定去留'}</p>
+    {unfinished([task], []).length > 0 && <p>{task.background ? '策略允许关窗后继续' : '关窗前需要决定去留'}</p>}
     {asked && !task.takeover && <div className="warning" data-testid="task-asks">
       <p>助手想正式运行一个方案。先核对它改了什么，授权后再让任务继续。</p>
       <button data-testid="task-authorize" onClick={() => lead(agent!.spec.base_run, asked)}>去看方案并授权</button>
@@ -217,10 +220,10 @@ export function TaskCard({ task, channels, after, lead }: { task: Task; channels
     {agent && <>
       <h3>证据</h3>
       {agent.evidence.map(l => <p key={l.name} data-testid={'task-layer-' + l.name} data-state={l.state}>
-        {layers[l.name] ?? l.name} · {l.state === 'present' ? l.evidence.join('、') || '有' : '缺 ' + (l.missing ?? '')}</p>)}
+        {layers[l.name]?.[0] ?? l.name} · {l.state === 'present' ? l.evidence.join('、') || '有' : layers[l.name]?.[1] ?? l.missing}</p>)}
       <h3>回合</h3>
       {agent.turns.map(t => <details key={t.job_id} data-testid={'task-turn-' + t.n}>
-        <summary>第 {t.n} 回合 · {t.outcome || t.exec}{t.model_reported && ' · ' + t.model_reported}</summary>
+        <summary>第 {t.n} 回合 · {t.outcome ? outcomes[t.outcome] ?? t.outcome : t.exec === 'unverified' ? '待核实' : '进行中'}{t.model_reported && ' · ' + t.model_reported}</summary>
         {t.model_reported && t.model_requested !== t.model_reported &&
           <p className="warning">请求 {t.model_requested}，实际返回 {t.model_reported}</p>}
         {(t.calls ?? []).map(c => <p key={c.call_id}>{c.tool} · {c.outcome}{c.reason && ' · ' + c.reason}{c.run && ' · ' + c.run}</p>)}

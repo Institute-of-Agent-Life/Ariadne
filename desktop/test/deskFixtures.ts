@@ -7,7 +7,7 @@ export const job = (over: Partial<Job> = {}): Job => ({
 export const task = (over: Partial<Task> = {}): Task => ({
   task: { task_id: 'agent-1', study: 't01', branch: 'base', selection: '', goal: '核对产品月', channel: 'local', by: '研究者' },
   agent: {
-    spec: { base_run: 'r1', fields: { Key: 'comment_id', Account: 'account', Text: 'text', Label: 'label', Relations: ['unit'] },
+    spec: { kind: 'task', base_run: 'r1', fields: { Key: 'comment_id', Account: 'account', Text: 'text', Label: 'label', Relations: ['unit'] },
       limits: { turns: 8 } },
     stopped: false, turns: [], inputs: [], evidence: [], usage: { settled: 3, held: 2, unverified: 0 }
   },

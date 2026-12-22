@@ -7,6 +7,7 @@ import { useAction } from './useDesk'
 
 type GrantObject = Grant['object']
 const day = 24 * 3600 * 1000
+const risky = ['model_call', 'propose', 'preview', 'run_derived', 'assist_code', 'yuki_delegate'] as const
 
 export function PolicyPanel({ place, channels }: { place: Place; channels: Channel[] }) {
   const [now, setNow] = useState<Policy>()
@@ -53,6 +54,12 @@ export function PolicyPanel({ place, channels }: { place: Place; channels: Chann
           executor={c.access!.executor} />
       </article>
     })}
+    <fieldset data-testid="policy-risks"><legend>先停下，等我复核</legend>
+      <small>选中的动作有授予也会先暂停。看过理由和独立复核后，由你批准继续。</small>
+      {risky.map(a => <label key={a}><input type="checkbox" data-testid={'policy-risk-' + a} checked={!!edit.risks?.includes(a)}
+        onChange={e => setEdit({ ...edit, risks: e.target.checked ? [...edit.risks ?? [], a] : edit.risks!.filter(x => x !== a) })} />
+        {actions[a]}</label>)}
+    </fieldset>
     {!!now.always_ask?.length && <p>始终要问我 · {now.always_ask.join('、')}</p>}
     {changed && <div className="warning" data-testid="policy-changed">
       <p>有未发布的修改。发布后立即对新动作生效，已送出的工作不受影响。</p>

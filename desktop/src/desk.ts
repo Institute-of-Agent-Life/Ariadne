@@ -17,7 +17,7 @@ export interface Task {
     continues_from?: string }
   agent: {
     // The columns keep the names of the core here.
-    spec: { base_run: string; fields: { Key: string; Account: string; Text: string; Label: string; Relations: string[] | null }
+    spec: { kind: 'task' | 'capability'; base_run: string; fields: { Key: string; Account: string; Text: string; Label: string; Relations: string[] | null }
       limits: { turns: number; cost?: number } }
     stopped: boolean
     turns: { n: number; job_id: string; exec: Exec; outcome: string; cost_state: string; cost: number; egress_id: string
@@ -102,6 +102,9 @@ export const waits: Record<string, string> = {
 }
 
 export type Mark = 'running' | 'stopping' | 'unverified' | 'blocked' | 'waiting' | 'paused' | 'taken' | 'done' | 'ended'
+export const outcomes: Record<string, string> = {
+  succeeded: '已完成', failed: '失败', stopped: '已停止', abandoned: '未执行，已放弃', blocked: '已拦截'
+}
 export function jobMark(j: Job): [Mark, string] {
   if (j.exec === 'unverified') return ['unverified', '待核实']
   if (running(j)) {
@@ -112,8 +115,7 @@ export function jobMark(j: Job): [Mark, string] {
   if (j.exec === 'registered') {
     return j.waiting === 'paused' ? ['waiting', '风险暂停，待复核'] : ['waiting', waits[j.waiting ?? ''] ?? '排队中']
   }
-  const names: Record<string, string> = { succeeded: '已完成', failed: '失败', stopped: '已停止', abandoned: '未执行，已放弃' }
-  return [j.outcome === 'succeeded' ? 'done' : 'ended', names[j.outcome] ?? j.outcome]
+  return [j.outcome === 'succeeded' ? 'done' : 'ended', outcomes[j.outcome] ?? j.outcome]
 }
 
 const states: Record<string, [Mark, string]> = {
@@ -132,6 +134,10 @@ export function taskMark(t: Task): [Mark, string] {
   if (t.agent?.stopped) return ['ended', '已停止']
   if (t.state.state === 'waiting') return ['waiting', waits[t.state.waiting ?? ''] ?? '等待中']
   if (t.state.state === 'idle' && t.jobs.some(running)) return ['running', '进行中']
+  // A sample and a single preview are never advanced as a task. Their work says how it went.
+  if (!t.agent && !t.state.state || t.agent?.spec.kind === 'capability' && t.state.state === 'idle') {
+    return t.jobs.length ? jobMark(t.jobs.find(j => j.outcome !== 'succeeded') ?? t.jobs[0]) : ['ended', '没有工作']
+  }
   return states[t.state.state] ?? ['ended', t.state.state]
 }
 
