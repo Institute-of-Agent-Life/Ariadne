@@ -87,6 +87,72 @@ func TestP10_R05_10_Layout(t *testing.T) {
 	}
 }
 
+// Any model can be settled, whoever wrote it.
+func TestNormalizeAnything(t *testing.T) {
+	l := fixture(t)
+	draw := func(targets ...*string) Model {
+		m := blankModel("story")
+		for _, id := range []string{"speed", "resp", "urgency", "trust"} {
+			m.Nodes = append(m.Nodes, l.node(id))
+		}
+		m.Edges = []Edge{Edge{ID: "speed-resp", From: "speed", To: "resp"}.filled()}
+		for i, id := range []string{"urgency", "trust"} {
+			m.Moderations = append(m.Moderations, Moderation{ID: "w-" + id, Moderator: id, Target: targets[i], Status: Active})
+		}
+		m.Joints = []Joint{{ID: "joint", Moderations: []string{"w-trust", "w-urgency"}, Status: Active}}
+		return m
+	}
+	b := book{}
+	for _, n := range draw(nil, nil).Nodes {
+		b[n.ID] = entry{Node: n}
+	}
+	for name, c := range map[string]struct {
+		target, was *string
+	}{"nothing": {}, "gone": {new("gone"), new("gone")}, "a variable": {new("resp"), new("resp")}} {
+		m := draw(new("speed-resp"), c.target)
+		must(t, Normalize(&m))
+		w := m.moderation("w-trust")
+		equal(t, []any{w.Status, w.Target, w.Was, m.Joints[0].Status, m.moderation("w-urgency").Status}, []any{Pending, nil, c.was, Invalid, Active})
+		equal(t, equations(m, b)[0].names(), []string{"speed", "speed:urgency", "urgency"})
+		for _, e := range project(m, b, func(id string) string { return id }).Edges {
+			if e.ID == "w-trust" {
+				t.Errorf("%s: %+v", name, e)
+			}
+		}
+		// A second time nothing is left to do.
+		again, err := m.clone()
+		must(t, err)
+		must(t, Normalize(&again))
+		equal(t, again, m)
+	}
+	m := draw(new("speed-resp"), new("speed-resp"))
+	must(t, Normalize(&m))
+	equal(t, []string{m.Moderations[0].Status, m.Moderations[1].Status, m.Joints[0].Status}, []string{Active, Active, Active})
+	// One that waits points at nothing, and was where it says.
+	m.Moderations[1].Status = Pending
+	must(t, Normalize(&m))
+	if w := m.Moderations[1]; w.Target != nil || w.Was == nil || *w.Was != "speed-resp" || m.Joints[0].Status != Invalid {
+		t.Fatalf("%+v %+v", w, m.Joints[0])
+	}
+	m.Focal = nil
+	must(t, Normalize(&m))
+	must(t, (&setFocal{Outcome: "resp", Node: "speed"}).apply(&m))
+	for name, edit := range map[string]func(*Model){
+		"state":   func(m *Model) { m.Moderations[0].Status = "maybe" },
+		"joint":   func(m *Model) { m.Joints[0].Status = "" },
+		"control": func(m *Model) { m.Controls = []Control{{ID: "c", Node: "trust", Outcomes: []string{"resp"}}} },
+	} {
+		m := draw(new("speed-resp"), new("speed-resp"))
+		edit(&m)
+		if err := Normalize(&m); !errors.Is(err, refs.ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	m = draw(new("speed-resp"), new("speed-resp"))
+	m.Moderations[0].Moderator = "speed"
+	refused(t, Normalize(&m), "node_is_endpoint")
+}
+
 // No operation leaves a part without its variable, and none could be stored.
 func TestDanglingParts(t *testing.T) {
 	for name, edit := range map[string]func(*Model){

@@ -144,21 +144,15 @@ func claimsOf(list []Evidence) (out []refs.Ref) {
 	return out
 }
 
-// parts lists what some elements of a model rest on, with their ends.
+// parts lists what some elements of a model rest on.
 func parts(r refs.Resolver, model refs.Ref, elements []string) (out []refs.Ref, err error) {
 	m, err := load[Model](r, "model", model)
 	if err != nil {
 		return nil, err
 	}
 	all, err := m.rests(r)
-	for _, id := range elements {
+	for _, id := range m.needs(elements...) {
 		out = append(out, all[id]...)
-		if e := m.edge(id); e != nil {
-			out = slices.Concat(out, all[e.From], all[e.To])
-		}
-		if w := m.moderation(id); w != nil {
-			out = append(out, all[w.Moderator]...)
-		}
 	}
 	return out, err
 }

@@ -87,6 +87,17 @@ func (r *Run) explains(e Equation) bool {
 	return r.Estimate != nil && r.same(y) == Yes && y.Name == r.Estimate.Settings.Outcome
 }
 
+// reported is the term of an equation whose coefficient the run was made to
+// report. One of the same name that reads something else is not.
+func (r *Run) reported(e Equation) *Term {
+	for i, t := range e.Terms {
+		if r.term(t) == r.Target && !slices.ContainsFunc(t.Factors, func(f Factor) bool { return r.same(r.named(f)) == No }) {
+			return &e.Terms[i]
+		}
+	}
+	return nil
+}
+
 // States of a run that could be repeated for a changed equation.
 const (
 	NotExecutable = "not_executable"
@@ -173,7 +184,7 @@ func (r *Run) rerun(all []Equation, order Order) (Rerun, error) {
 	want, now := m.names(), canonicals(e.Settings.Terms)
 	known := !slices.ContainsFunc(q.factors(), func(f Factor) bool { return r.same(r.named(f)) != Yes })
 	switch {
-	case !slices.Contains(want, r.Target):
+	case r.reported(q) == nil:
 		out.State = TargetRemoved
 		out.Reasons = append(out.Reasons, "need_target:"+r.Target)
 		return out, nil

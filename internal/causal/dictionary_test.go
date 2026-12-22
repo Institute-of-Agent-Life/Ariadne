@@ -175,6 +175,21 @@ func TestP10_Definition_Needs_Evidence(t *testing.T) {
 }
 
 // Two shared units always lie on a line, which says nothing.
+// A measure keeps the source of its scale while it is that scale of that
+// construct. Another one needs a source that can be used.
+func TestScaleKeepsItsSource(t *testing.T) {
+	l := fixture(t)
+	ask := func(base int, construct, name string) error {
+		_, err := l.SaveMeasure(study, me, MeasureRequest{Head: l.head("quoted", base), Construct: l.construct[construct], Kind: "scale", Scale: &Scale{Name: name, Items: []string{"题项"}, Passage: &l.passage}})
+		return err
+	}
+	must(t, ask(0, "warmth", "量表"))
+	l.withdraw(t)
+	must(t, ask(1, "warmth", "量表"))
+	refused(t, ask(2, "ability", "量表"), "passage_affected")
+	refused(t, ask(2, "warmth", "另一份量表"), "passage_affected")
+}
+
 func TestFewSharedUnits(t *testing.T) {
 	got := compare(map[string]string{"a": "1", "b": "2", "c": ""}, map[string]string{"a": "5", "b": "3", "d": "1"})
 	equal(t, got, Independence{Unknown, "few_units", 2})

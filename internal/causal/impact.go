@@ -153,18 +153,23 @@ func (m *Model) focal(outcome string, all []Equation, runs []*Run) *string {
 		if !r.explains(*e) {
 			continue
 		}
-		for _, t := range e.Terms {
-			if r.term(t) != r.Target {
-				continue
+		t := r.reported(*e)
+		if t == nil || slices.ContainsFunc(t.Factors, func(f Factor) bool { return r.same(r.named(f)) != Yes }) {
+			continue
+		}
+		from := []string{}
+		for _, id := range t.Elements {
+			at := m.edge(id)
+			if w := m.moderation(id); w != nil {
+				at = m.on(w)
 			}
-			for _, id := range t.Elements {
-				if w := m.moderation(id); w != nil && w.Status == Active {
-					id = *w.Target
-				}
-				if e := m.edge(id); e != nil && e.To == outcome {
-					return new(e.From)
-				}
+			if at != nil && at.To == outcome && !slices.Contains(from, at.From) {
+				from = append(from, at.From)
 			}
+		}
+		// Where two variables moderate each other, the product is about either.
+		if len(from) == 1 {
+			return &from[0]
 		}
 	}
 	return nil
@@ -194,7 +199,7 @@ func (m *Model) estimand(c Control, outcome string, focal *string) Estimand {
 // cells counts within the sample of the equation that the joint belongs to.
 func (r *reader) cells(m Model, b book, j Joint, all []Equation) (Cells, error) {
 	out := Cells{Joint: j.ID}
-	target := m.edge(*m.moderation(j.Moderations[0]).Target)
+	target := m.under(j)
 	x := find(all, target.To).Estimable
 	if x.N == nil {
 		return out, nil
@@ -718,16 +723,32 @@ func (s *Store) Change(study refs.Study, by refs.Actor, id string, q ChangeReque
 	})
 }
 
+// decideFocal records every treatment that was named, or that went with its
+// arrow.
 func (r *reader) decideFocal(tx *refs.Tx, old, now Model, ref refs.Ref, reason string) error {
-	outcomes := []string{}
-	for y, x := range now.Focal {
-		if was := old.Focal[y]; x != nil && (was == nil || *was != *x) {
-			outcomes = append(outcomes, y)
+	named := func(m Model, y string) string {
+		if x := m.Focal[y]; x != nil {
+			return *x
 		}
+		return ""
 	}
+	outcomes := slices.AppendSeq(slices.Collect(maps.Keys(old.Focal)), maps.Keys(now.Focal))
 	slices.Sort(outcomes)
-	for _, y := range outcomes {
-		value := map[string]string{"outcome": y, "node": *now.Focal[y]}
+	for _, y := range slices.Compact(outcomes) {
+		x := named(now, y)
+		if x == named(old, y) {
+			continue
+		}
+		value := map[string]string{"outcome": y, "node": x}
+		if x == "" {
+			// A branch of a fork has no decision of its own to take back.
+			is := func(raw json.RawMessage) bool { return member(raw, "outcome") == y }
+			if standing, err := r.Standing("focal", ref, is); err != nil {
+				return err
+			} else if standing == nil {
+				continue
+			}
+		}
 		if _, err := r.decide(tx, refs.Decision{Kind: "focal", Target: ref, Reason: reason}, value, "outcome"); err != nil {
 			return err
 		}

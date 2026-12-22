@@ -38,14 +38,15 @@ func project(m Model, b book, name func(node string) string) lineage.Theory {
 		out.Edges = append(out.Edges, lineage.TheoryEdge{ID: e.ID, From: e.From, To: e.To, Kind: kind, Term: name(e.From)})
 	}
 	for _, w := range m.Moderations {
-		if w.Status != Active {
+		on := m.on(&w)
+		if on == nil {
 			continue
 		}
 		term := ""
-		if a, b := name(m.edge(*w.Target).From), name(w.Moderator); a != "" && b != "" {
+		if a, b := name(on.From), name(w.Moderator); a != "" && b != "" {
 			term = a + ":" + b
 		}
-		out.Edges = append(out.Edges, lineage.TheoryEdge{ID: w.ID, From: w.Moderator, To: *w.Target, Kind: "moderation", Term: term})
+		out.Edges = append(out.Edges, lineage.TheoryEdge{ID: w.ID, From: w.Moderator, To: on.ID, Kind: "moderation", Term: term})
 	}
 	for _, c := range m.Controls {
 		if c.Status != Active {
@@ -101,6 +102,69 @@ func incoming(t lineage.Theory, outcome string) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// sources names the variable that each node of a declared theory stands for. The
+// terms say it: the one of an arrow is its source, and that of a moderation is
+// the product with the source of its arrow. A node with two names has none, and
+// neither have two nodes with one name.
+func sources(t lineage.Theory) map[string]string {
+	term := map[string]string{}
+	for _, e := range t.Edges {
+		term[e.ID] = canonical(e.Term)
+	}
+	names := map[string][]string{}
+	for _, n := range t.Nodes {
+		names[n.ID] = nil
+	}
+	for _, e := range t.Edges {
+		if e.Term == "" {
+			continue
+		}
+		parts := strings.Split(canonical(e.Term), ":")
+		if i := slices.Index(parts, term[e.To]); e.Kind == "moderation" && i >= 0 {
+			parts = slices.Delete(parts, i, i+1)
+		}
+		if name := strings.Join(parts, ":"); !slices.Contains(names[e.From], name) {
+			names[e.From] = append(names[e.From], name)
+		}
+	}
+	out := map[string]string{}
+	for id, list := range names {
+		if len(list) != 1 || strings.Contains(list[0], ":") {
+			continue
+		}
+		clash := false
+		for other, more := range names {
+			clash = clash || other != id && (other == list[0] || slices.Contains(more, list[0]))
+		}
+		if !clash {
+			out[id] = list[0]
+		}
+	}
+	return out
+}
+
+// verified says whether every arrow of an equation in a declared theory comes
+// from the variable that its term names.
+func verified(t lineage.Theory, outcome string) bool {
+	from, paths := sources(t), map[string]bool{}
+	for _, e := range t.Edges {
+		paths[e.ID] = e.To == outcome
+	}
+	return !slices.ContainsFunc(t.Edges, func(e lineage.TheoryEdge) bool {
+		return (e.To == outcome || paths[e.To]) && (e.Term == "" || from[e.From] == "")
+	})
+}
+
+// about keeps the outcome that a run estimated, where the theory shows which of
+// several it is.
+func about(t lineage.Theory, all []string, outcome string) []string {
+	from := sources(t)
+	is := func(y string) bool { return from[y] == outcome || from[y] == "" && y == outcome }
+	return slices.DeleteFunc(all, func(y string) bool {
+		return !is(y) && (from[y] != "" || slices.ContainsFunc(t.Nodes, func(n lineage.TheoryNode) bool { return is(n.ID) }))
+	})
 }
 
 // explained finds what the reported coefficient of a run explains.
@@ -195,6 +259,9 @@ func (r *reader) match(m Model, equation string, run *Run) (Matching, error) {
 		return out, err
 	}
 	theory, outcomes := run.Theory, explained(run.Theory, run.Target)
+	if run.Estimate != nil {
+		outcomes = about(theory, outcomes, run.Estimate.Settings.Outcome)
+	}
 	if run.Derived != nil {
 		x, state, err := r.binding(run)
 		if err != nil {
@@ -212,8 +279,12 @@ func (r *reader) match(m Model, equation string, run *Run) (Matching, error) {
 	mine := incoming(b.theory(m, run), equation)
 	if len(outcomes) > 0 {
 		out.Structure = "different"
-		if slices.ContainsFunc(outcomes, func(y string) bool { return slices.Equal(incoming(theory, y), mine) }) {
+		outcomes = slices.DeleteFunc(outcomes, func(y string) bool { return !slices.Equal(incoming(theory, y), mine) })
+		// The core itself wrote the sources of a bound theory.
+		if slices.ContainsFunc(outcomes, func(y string) bool { return out.Theory == "bound" || verified(theory, y) }) {
 			out.Structure = "same"
+		} else if len(outcomes) > 0 {
+			out.Structure = Unknown
 		}
 	}
 
@@ -425,7 +496,8 @@ func (s *Store) Links(study refs.Study, model string) (out []Linked, err error) 
 }
 
 // affected tells whether some elements or an equation of a model are changed in
-// the next one. An element is, when the equation that it belongs to is.
+// the next one. An element is, when the equation that it belongs to is, or
+// anything that it stands on. A variable can change where no equation shows it.
 func (r *reader) affected(old, now Model) (func(elements []string, equation string) bool, error) {
 	a, err := r.book(old)
 	if err != nil {
@@ -435,7 +507,14 @@ func (r *reader) affected(old, now Model) (func(elements []string, equation stri
 	if err != nil {
 		return nil, err
 	}
-	hit := set(touched(diff(old, now)))
+	hit, moved := map[string]bool{}, map[string]bool{}
+	for _, c := range diff(old, now) {
+		hit[c.Element.ID] = true
+		// Another treatment leaves the variable of that name as it was.
+		if c.Element.Kind != "focal" {
+			moved[c.Element.ID] = true
+		}
+	}
 	next := map[string]string{}
 	for _, e := range equations(now, b) {
 		next[e.Outcome.Node] = fs.Digest(e)
@@ -447,10 +526,13 @@ func (r *reader) affected(old, now Model) (func(elements []string, equation stri
 			for _, id := range e.elements() {
 				hit[id] = true
 			}
+		} else if slices.ContainsFunc(e.factors(), func(f Factor) bool { return moved[f.Node] }) {
+			changed[e.Outcome.Node] = true
 		}
 	}
 	return func(elements []string, equation string) bool {
-		return changed[equation] || slices.ContainsFunc(elements, func(id string) bool { return hit[id] })
+		return changed[equation] || slices.ContainsFunc(elements, func(id string) bool { return hit[id] }) ||
+			slices.ContainsFunc(old.needs(elements...), func(id string) bool { return moved[id] })
 	}, nil
 }
 

@@ -183,6 +183,55 @@ func TestRoundedCells(t *testing.T) {
 	equal(t, []any{got.State, got.Reasons, len(got.Dependent)}, []any{Unknown, []string{"rounding"}, 2})
 }
 
+// Two columns that a float cannot hold apart are one column to the script that
+// reads them, and still two measurements.
+func TestSameAsFloats(t *testing.T) {
+	x := []string{}
+	z, line := []string{}, []string{}
+	for i := range 12 {
+		x = append(x, "100000000000"+whole(i%3))
+		z = append(z, x[i]+".0000"+whole(i%2))
+		line = append(line, "200000000000"+whole(i%3*2)+".00001")
+	}
+	judge := func(a, b []string) (Independence, Estimable) {
+		t.Helper()
+		p, q, rows := map[string]string{}, map[string]string{}, [][]string{}
+		for i := range a {
+			k := whole(100 + i)
+			p[k], q[k] = a[i], b[i]
+			rows = append(rows, []string{k, "p", "m", a[i], b[i], "0"})
+		}
+		got, err := panel([]string{"x", "z", "y"}, rows).estimable(explaining([]string{"x"}, []string{"z"}), nil)
+		must(t, err)
+		return compare(p, q), got
+	}
+	apart, est := judge(x, z)
+	equal(t, apart, Independence{Yes, "distinct", 12})
+	equal(t, []any{est.State, est.Reasons}, []any{No, []string{"collinear"}})
+	// What is a line in the very cells is one.
+	apart, est = judge(x, line)
+	equal(t, apart, Independence{No, "linear", 12})
+	equal(t, []any{est.State, est.Reasons}, []any{No, []string{"collinear"}})
+	apart, _ = judge(x, x)
+	equal(t, apart, Independence{No, "same_values", 12})
+	// A column can also vary where a float does not.
+	tiny := []string{}
+	for i := range 12 {
+		tiny = append(tiny, "1000000000000.0000"+whole(i*i%7))
+	}
+	apart, _ = judge(x, tiny)
+	equal(t, apart, Independence{Yes, "distinct", 12})
+	// Nobody writes such a number, and it must not take for ever.
+	low := []string{}
+	for i := range 12 {
+		low = append(low, whole(i%3))
+	}
+	again := slices.Clone(low)
+	again[0] = "1e-999999999"
+	apart, _ = judge(low, again)
+	equal(t, apart, Independence{Unknown, "rounding", 12})
+}
+
 // TestExactRank compares the answer with one that is free of rounding, on uneven
 // panels, with values that are huge next to their differences.
 func TestExactRank(t *testing.T) {
@@ -290,12 +339,8 @@ func TestExactCorrelation(t *testing.T) {
 			continue
 		}
 		line := new(big.Rat).Mul(ab, ab).Cmp(new(big.Rat).Mul(bound, new(big.Rat).Mul(aa, bb))) >= 0
-		if got.State == Yes && line || got.State == No && !line || got.State == Unknown && got.Basis != "rounding" {
+		if got.State == Yes && line || got.State == No && !line || got.State == Unknown {
 			t.Fatalf("seed %d, offset %g, spread %g, off %g, slope %g: %+v, exactly a line: %v", seed, offset, spread, off, slope, got, line)
-		}
-		// Cells that are written with rounding are never called distinct for it.
-		if off == 0 && got.State == Yes {
-			t.Fatalf("seed %d: %+v", seed, got)
 		}
 		seen[got.State]++
 		back := compare(y, x)

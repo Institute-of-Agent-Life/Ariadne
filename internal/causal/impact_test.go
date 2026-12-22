@@ -1,6 +1,7 @@
 package causal
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/suggest"
 )
 
 func (l *lab) preview(t testing.TB, id string, base int, x Op) Preview {
@@ -333,6 +335,97 @@ func TestP10_Q992_Earlier(t *testing.T) {
 	is(t, err, refs.ErrIdentity)
 }
 
+// What the researcher found is taken back by another decision, which stands in
+// the place of the first.
+func TestOrderTakenBack(t *testing.T) {
+	l := fixture(t)
+	l.forked(t, "ability")
+	id, _ := l.judged(t)
+	version := 1
+	save := func(branch, basis, verdict string, passage *refs.Ref) error {
+		_, err := l.SaveOrder(study, me, OrderRequest{Head: l.head(id, version), Branch: branch, OrderBasis: basis, Passage: passage, Verdict: verdict, Predictions: []string{"x"}, Reason: "读原文"})
+		if err == nil {
+			version++
+		}
+		return err
+	}
+	decided := func(branch string) (standing *refs.Decided, n int) {
+		must(t, l.read(study, func(r *reader) error {
+			o, err := r.Latest("fork", id)
+			must(t, err)
+			mine := func(raw json.RawMessage) bool { return member(raw, "branch") == branch }
+			all, err := r.Decisions("fork", id)
+			must(t, err)
+			for _, d := range all {
+				if mine(d.Value) {
+					n++
+				}
+			}
+			standing, err = r.Standing("order_evidence", o.Ref, mine)
+			return err
+		}))
+		return standing, n
+	}
+	// Only a passage can show an order, and a theory has to be read somewhere too.
+	for _, basis := range []string{"timed_measurement", "response_time", "theory_only"} {
+		var field *refs.FieldError
+		if err := save("m1_first", basis, "", nil); !errors.As(err, &field) || !slices.Equal(field.Fields, []string{"passage"}) {
+			t.Errorf("%s without a passage: %v", basis, err)
+		}
+	}
+	must(t, save("m1_first", Undetermined, "", nil))
+	if _, n := decided("m1_first"); n != 0 {
+		t.Fatal("nothing was decided")
+	}
+	must(t, save("m1_first", "theory_only", "insufficient", &l.passage))
+	must(t, save("m1_first", "timed_measurement", Sufficient, &l.passage))
+	must(t, save("m2_first", "timed_measurement", Sufficient, &l.passage))
+	first, n := decided("m1_first")
+	if n != 2 || member(first.Value, "verdict") != Sufficient {
+		t.Fatalf("%d %+v", n, first)
+	}
+	other, _ := decided("m2_first")
+	must(t, save("m1_first", Undetermined, "", nil))
+	last, n := decided("m1_first")
+	if n != 3 || last.Supersedes == nil || *last.Supersedes != first.Ref.ID || member(last.Value, "verdict") == Sufficient || len(last.Basis) != 0 || last.Target.Version != version-1 {
+		t.Fatalf("%d %+v", n, last)
+	}
+	if again, _ := decided("m2_first"); again.Ref != other.Ref {
+		t.Fatal("another branch")
+	}
+	_, all := l.judged(t)
+	equal(t, []string{all[0].Order, all[1].Order, all[2].Order}, []string{Undetermined, Undetermined, Supported})
+	// Taking it back once is enough.
+	must(t, save("m1_first", Undetermined, "", nil))
+	if again, _ := decided("m1_first"); again.Ref != last.Ref {
+		t.Fatal("decided again")
+	}
+}
+
+// So it is with a treatment whose arrow goes.
+func TestFocalTakenBack(t *testing.T) {
+	l := fixture(t)
+	l.full(t)
+	standing := func() (d *refs.Decided) {
+		at := l.stored(t, "story")
+		must(t, l.read(study, func(r *reader) (err error) {
+			d, err = r.Standing("focal", at, func(raw json.RawMessage) bool { return member(raw, "outcome") == "resp" })
+			return err
+		}))
+		return d
+	}
+	l.change(t, "story", 2, op(t, "set_focal", object{"outcome": "resp", "node": "speed"}))
+	first := standing()
+	l.change(t, "story", 3, op(t, "redefine", object{"element": "resp-intent", "fields": object{"rationale": "x"}}))
+	if standing().Ref != first.Ref {
+		t.Fatal("the treatment is the same")
+	}
+	l.change(t, "story", 4, op(t, "reverse_edge", object{"edge": "speed-resp"}))
+	if d := standing(); d.Supersedes == nil || *d.Supersedes != first.Ref.ID || member(d.Value, "node") != "" {
+		t.Fatalf("%+v", d)
+	}
+}
+
 func TestP10_Q5772_Retime(t *testing.T) {
 	l := fixture(t)
 	f := l.forked(t, "ability")
@@ -465,6 +558,41 @@ func TestFocal(t *testing.T) {
 	}
 }
 
+// A run is about the variable that it read, and not about its name.
+func TestFocalOfSameName(t *testing.T) {
+	l := fixture(t)
+	l.full(t)
+	l.gauge(t, "elsewhere", 0, MeasureRequest{Construct: l.construct["speed"], Kind: "column", Column: column("outputs/out/frame.csv", "speed")})
+	control := op(t, "add_control", object{"node": l.node("inside"), "outcomes": []string{"resp"}, "reason": "x"})
+	other := op(t, "redefine", object{"element": "speed", "fields": object{"measure": l.measure["elsewhere"]}})
+	p := l.preview(t, "story", 2, control).After[0]
+	if got := p.Estimand[0]; got.Focal == nil || *got.Focal != "speed" {
+		t.Fatalf("%+v", got)
+	}
+	p = l.preview(t, "story", 2, op(t, "batch", object{"ops": []Op{other, control}})).After[0]
+	if got := p.Estimand[0]; got.State != "no_focal" || got.Focal != nil {
+		t.Fatalf("%+v", got)
+	}
+	// Nor does the run report a coefficient of this equation.
+	if x := p.Reruns[slices.IndexFunc(p.Reruns, func(x Rerun) bool { return x.Run == stocked.run["full"] })]; x.State != TargetRemoved {
+		t.Fatalf("%+v", x)
+	}
+	// What the researcher named comes first.
+	named := op(t, "set_focal", object{"outcome": "resp", "node": "speed"})
+	p = l.preview(t, "story", 2, op(t, "batch", object{"ops": []Op{other, named, control}})).After[0]
+	if got := p.Estimand[0]; got.Focal == nil || *got.Focal != "speed" {
+		t.Fatalf("%+v", got)
+	}
+	// Where each of the two moderates the other, the product names no treatment.
+	p = l.preview(t, "story", 2, op(t, "batch", object{"ops": []Op{
+		op(t, "add_edge", object{"edge": Edge{ID: "urgency-resp", From: "urgency", To: "resp"}}),
+		op(t, "add_moderation", object{"node": "speed", "edge": "urgency-resp"}), control,
+	}})).After[0]
+	if got := p.Estimand[0]; got.State != "no_focal" {
+		t.Fatalf("%+v", got)
+	}
+}
+
 // article stores an article of one sentence and a passage from it.
 func (l *lab) article(t testing.TB, id, quote string) refs.Ref {
 	t.Helper()
@@ -560,4 +688,144 @@ func TestNewEvidenceLost(t *testing.T) {
 		}
 		return err
 	}))
+}
+
+// Evidence stays with the arrow that it was put behind. Behind another one it is
+// new, whatever the name.
+func TestEvidenceOfAnotherArrow(t *testing.T) {
+	l := fixture(t)
+	d := l.dispatch(t)
+	l.full(t)
+	support := []Evidence{{Claim: l.claim, Use: "support", Parts: library.Parts{Passages: []int{0}, Statistics: []int{}}}}
+	behind := func(element string) Op {
+		return op(t, "redefine", object{"element": element, "fields": object{"evidence": support}})
+	}
+	many := func(ops ...Op) Op { return op(t, "batch", object{"ops": ops}) }
+	draw := func(id, from, to string) Op {
+		return op(t, "add_edge", object{"edge": Edge{ID: id, From: from, To: to, Evidence: support}})
+	}
+	cut := func(id string) Op { return op(t, "remove_edge", object{"edge": id}) }
+	off := func(id string) Op { return op(t, "remove_moderation", object{"moderation": id}) }
+	l.change(t, "story", 2, many(op(t, "add_joint", object{"moderations": []string{"w-urgency", "w-trust"}}), behind("speed-resp"), behind("w-trust"), behind("joint")))
+	l.withdraw(t)
+	base := l.stored(t, "story")
+	swap := op(t, "redefine", object{"element": "speed", "fields": object{"construct": l.construct["inside"], "measure": l.measure["inside"]}})
+	bad := map[string]Op{
+		"other end":     many(cut("speed-resp"), draw("speed-resp", "speed", "intent")),
+		"turned":        many(cut("speed-resp"), draw("speed-resp", "resp", "speed")),
+		"other kind":    many(off("w-trust"), draw("w-trust", "speed", "intent")),
+		"other arrow":   op(t, "retarget", object{"moderation": "w-trust", "edge": "resp-intent"}),
+		"back on":       many(cut("speed-resp"), op(t, "add_edge", object{"edge": Edge{ID: "speed-resp", From: "speed", To: "resp"}}), op(t, "retarget", object{"moderation": "w-trust", "edge": "speed-resp"}), op(t, "retarget", object{"moderation": "w-trust", "edge": "resp-intent"})),
+		"moved":         many(draw("new", "speed", "intent"), cut("speed-resp")),
+		"other meaning": swap,
+		"other joint": many(op(t, "retarget", object{"moderation": "w-trust", "edge": "resp-intent"}), op(t, "retarget", object{"moderation": "w-urgency", "edge": "resp-intent"}),
+			op(t, "redefine", object{"element": "w-trust", "fields": object{"evidence": []Evidence{}}}), op(t, "add_joint", object{"moderations": []string{"w-urgency", "w-trust"}}), behind("joint-2")),
+	}
+	for name, x := range bad {
+		p, err := l.Preview(study, "story", PreviewRequest{3, x})
+		var no *library.Refused
+		if !errors.As(err, &no) || !slices.Contains(no.Reasons, "passage_affected") {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		// Neither does the digest of today help.
+		if _, err = l.confirm("story", p); !errors.As(err, &no) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	s := l.suggestions()
+	o, err := s.Submit(study, bot, suggest.Submission{RequestID: l.request(), Tool: "suggest_model", Kind: "model", Content: l.candidate(t, bad["other arrow"])})
+	must(t, err)
+	_, err = s.Preview(study, suggest.Choice{ID: o.Ref.ID, Target: &base, Selection: suggest.Selection{Ops: []int{0}}})
+	if no := (*library.Refused)(nil); !errors.As(err, &no) {
+		t.Errorf("a suggestion: %v", err)
+	}
+	if l.stored(t, "story") != base || len(d.made(t)) != 0 {
+		t.Fatal("something was written")
+	}
+
+	// What stays where it was keeps its mark, and hinders nothing.
+	for name, x := range map[string]Op{
+		"elsewhere":  behindNothing(t),
+		"same ends":  many(cut("speed-resp"), draw("renamed", "speed", "resp")),
+		"let go":     cut("speed-resp"),
+		"joint gone": off("w-urgency"),
+		"no arrow":   op(t, "remove_node", object{"node": "speed"}),
+		"later":      op(t, "set_time", object{"node": "intent", "time": 9}),
+		"fork":       op(t, "fork_order", object{"edge": "resp-intent", "mediators": []any{l.node("warmth"), l.node("ability")}, "keep_direct": false}),
+	} {
+		p, err := l.Preview(study, "story", PreviewRequest{3, x})
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if !slices.ContainsFunc(p.After[0].Checks, func(f Finding) bool { return f.Element == "w-trust" && f.Code == "evidence_lost" }) {
+			t.Errorf("%s: %+v", name, p.After[0].Checks)
+		}
+	}
+}
+
+func behindNothing(t testing.TB) Op {
+	return op(t, "redefine", object{"element": "resp-intent", "fields": object{"rationale": "x"}})
+}
+
+// A variable that means, or is measured as, something else changes the arrows
+// that it is an end of, and what is on them, also where no equation shows it.
+func TestAffectedThroughVariables(t *testing.T) {
+	for _, element := range []string{"speed-resp", "w-trust"} {
+		l := fixture(t)
+		two := l.full(t).Ref
+		l.define(t, "speed", 1, Meaning{Name: "speed", Definition: &Definition{Text: "另一种说法"}})
+		draft := func(id string, elements ...string) {
+			q := l.design(two)
+			q.ID, q.Edges, q.Contrasts = id, []string{"resp-intent"}, []Planned{{ID: "c", Elements: elements, Weights: map[string]int{}}}
+			_, err := l.SaveExperiment(study, me, q)
+			must(t, err)
+		}
+		s := l.suggestions()
+		for i, x := range []Op{
+			op(t, "set_time", object{"node": "speed", "time": 2}),
+			op(t, "redefine", object{"element": "speed", "fields": object{"construct": l.construct["speed"]}}),
+		} {
+			p := l.preview(t, "story", 2, x)
+			o, err := s.Submit(study, bot, suggest.Submission{RequestID: l.request(), Tool: "suggest_model", Kind: "model", Content: l.candidate(t, x)})
+			must(t, err)
+			c := suggest.Choice{ID: o.Ref.ID, Target: &two, Selection: suggest.Selection{Ops: []int{0}}}
+			shown, err := s.Preview(study, c)
+			must(t, err)
+			// The next arrow does not start or end there.
+			draft("far-"+whole(i), "resp-intent")
+			equal(t, l.preview(t, "story", 2, x).SHA256, p.SHA256)
+			draft("near-"+whole(i), element)
+			_, err = l.confirm("story", p)
+			if now := stale(t, err); !slices.ContainsFunc(now.Affected.Experiments, func(r refs.Ref) bool { return r.ID == "near-"+whole(i) }) {
+				t.Fatalf("%+v", now.Affected)
+			}
+			var changed *suggest.Changed
+			if _, err = s.Adopt(study, me, suggest.AdoptRequest{RequestID: l.request(), Choice: c, SuggestionSHA256: o.Ref.SHA256, PreviewSHA256: shown.SHA256}); !errors.As(err, &changed) {
+				t.Fatal(err)
+			}
+		}
+	}
+	// A link is out of date for the same reason.
+	l := fixture(t)
+	l.full(t)
+	l.change(t, "story", 2, op(t, "add_control", object{"node": l.node("inside"), "outcomes": []string{"intent"}, "reason": "x"}))
+	l.link(t, "story", 3, "full", "resp", "w-trust")
+	l.link(t, "story", 3, "full", "resp", "resp-intent")
+	l.link(t, "story", 3, "full", "resp", controlEdge("ctl-inside", "intent"))
+	outdated := func() (out []bool) {
+		all, err := l.Links(study, "story")
+		must(t, err)
+		for _, x := range all {
+			out = append(out, x.Outdated)
+		}
+		return out
+	}
+	l.change(t, "story", 3, op(t, "add_node", object{"node": l.node("warmth")}))
+	equal(t, outdated(), []bool{false, false, false})
+	l.change(t, "story", 4, op(t, "set_time", object{"node": "inside", "time": 1}))
+	equal(t, outdated(), []bool{false, false, true})
+	l.change(t, "story", 5, op(t, "set_time", object{"node": "urgency", "time": 1}))
+	equal(t, outdated(), []bool{true, true, true}) // the equation of all three has this variable
 }

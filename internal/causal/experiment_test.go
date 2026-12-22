@@ -559,6 +559,34 @@ func TestUsesOfModerator(t *testing.T) {
 	}
 }
 
+// And on the arrow that is moderated, with both of its ends.
+func TestUsesOfModeratedArrow(t *testing.T) {
+	support := []Evidence{{Use: "support", Parts: library.Parts{Passages: []int{0}, Statistics: []int{}}}}
+	for _, lost := range []string{"speed", "resp", "arrow", "warmth"} {
+		l := fixture(t)
+		l.define(t, "warmth", 1, Meaning{Name: "warmth", Definition: &Definition{Text: "x", Passage: &l.passage}})
+		if lost == "speed" || lost == "resp" {
+			l.define(t, lost, 1, Meaning{Name: lost, Definition: &Definition{Text: "x", Passage: &l.passage}})
+		}
+		q := l.design(l.full(t).Ref)
+		if lost == "arrow" {
+			support[0].Claim = l.claim
+			q.Model = l.change(t, "story", 2, op(t, "redefine", object{"element": "speed-resp", "fields": object{"evidence": support}}))[0].Ref
+		}
+		q.Edges, q.Contrasts = []string{"resp-intent"}, []Planned{planned("c", "w-trust", "x", nil)}
+		if lost == "resp" {
+			q.Edges = []string{"speed-resp"}
+		}
+		_, err := l.SaveExperiment(study, me, q)
+		must(t, err)
+		all, err := l.Uses(study, []refs.Ref{l.passage, l.claim})
+		must(t, err)
+		if hit := slices.ContainsFunc(all, func(u library.Use) bool { return u.User.Kind == "experiment" }); hit != (lost != "warmth") {
+			t.Errorf("%s: %+v", lost, all)
+		}
+	}
+}
+
 func TestAliases(t *testing.T) {
 	l := fixture(t)
 	l.define(t, "trust", 1, Meaning{Name: "信任", Aliases: []string{"信赖", "共用"}})
@@ -630,6 +658,48 @@ func TestVerdictBelongs(t *testing.T) {
 			t.Errorf("%s: %+v", name, d.Experiment.Rule)
 		}
 	}
+
+	// Which contrast tests which arrow counts, and not only that somebody does.
+	both := func(first, second string) func(*ExperimentRequest) {
+		return func(x *ExperimentRequest) {
+			x.Edges = []string{"speed-resp", "resp-intent"}
+			x.Contrasts[0].Elements, x.Contrasts[1].Elements = []string{first}, []string{second}
+		}
+	}
+	save(both("speed-resp", "resp-intent"))
+	must(t, set("discriminant", "pass", first))
+	must(t, set("order_evidence", Sufficient, l.passage))
+	if d := save(func(x *ExperimentRequest) {
+		both("speed-resp", "resp-intent")(x)
+		slices.Reverse(x.Edges)
+		slices.Reverse(x.Contrasts)
+	}); d.Order != Supported {
+		t.Fatalf("%+v", d.Experiment.Rule)
+	}
+	standing := func() string {
+		value := ""
+		must(t, l.read(study, func(r *reader) error {
+			o, err := r.Latest("experiment", "draft")
+			must(t, err)
+			d, err := r.Standing("discriminant", o.Ref, nil)
+			value = string(d.Value)
+			return err
+		}))
+		return value
+	}
+	equal(t, standing(), `"pass"`)
+	if d := save(both("resp-intent", "speed-resp")); d.Order != Undetermined || d.Experiment.Rule.Discriminant.State != "untested" {
+		t.Fatalf("%+v", d.Experiment.Rule)
+	}
+	equal(t, standing(), `"untested"`)
+	// The researcher can take one back as well, and needs no basis for that.
+	must(t, set("discriminant", "pass", first))
+	_, err := l.SetVerdict(study, me, VerdictRequest{l.head("draft", version), "discriminant", "untested", nil, "重新检验"})
+	must(t, err)
+	version++
+	equal(t, standing(), `"untested"`)
+	_, err = l.SetVerdict(study, me, VerdictRequest{l.head("draft", version), "discriminant", "fail", nil, "x"})
+	is(t, err, refs.ErrInvalid)
 
 	// Each verdict stands on its own article.
 	settled()
@@ -723,6 +793,88 @@ func TestRuleBelongs(t *testing.T) {
 		if d := l.save(t, q); d.Timing != "after" || *d.Experiment.Rule.SetSeq != 2 {
 			t.Errorf("%s: %+v", name, d)
 		}
+	}
+
+	// So is one for groups that are made in another way.
+	pages := func(l *lab, q *ExperimentRequest) {
+		q.Measures = []refs.Ref{l.measure["speed"], l.measure["warmth"], l.measure["ability"]}
+		q.OrderConditions = [][]string{{"warmth", "ability"}, {"ability", "warmth"}}
+		q.Timing = []Step{{"warmth", "回信之后"}, {"ability", "一周之后"}}
+		q.Edges = []string{"speed-resp", "resp-intent"}
+	}
+	for name, c := range map[string]struct {
+		edit func(*ExperimentRequest)
+		same bool
+	}{
+		"operation": {func(q *ExperimentRequest) {
+			x := q.Factors[0].Levels
+			x[0].Operation, x[1].Operation = x[1].Operation, x[0].Operation
+		}, false},
+		"element":  {func(q *ExperimentRequest) { q.Factors[0].Levels[0].Element = "urgency" }, false},
+		"dropped":  {func(q *ExperimentRequest) { q.Dropped = []string{"slow-low"} }, false},
+		"when":     {func(q *ExperimentRequest) { q.Timing[0].When = "回信之前" }, false},
+		"pages":    {func(q *ExperimentRequest) { q.OrderConditions = q.OrderConditions[:1] }, false},
+		"question": {func(q *ExperimentRequest) { q.OrderConditions[1] = []string{"warmth", "ability"} }, false},
+		"failure":  {func(q *ExperimentRequest) { q.Contrasts[0].Failure = "别的结果" }, false},
+		"tested":   {func(q *ExperimentRequest) { q.Contrasts[0].Elements = []string{"resp-intent"} }, false},
+		"factor":   {func(q *ExperimentRequest) { q.Factors = append(q.Factors, Treatment{Node: "trust", Kind: "measured"}) }, false},
+		"lists": {func(q *ExperimentRequest) {
+			slices.Reverse(q.Measures)
+			slices.Reverse(q.OrderConditions)
+			slices.Reverse(q.Timing)
+			slices.Reverse(q.Edges)
+			slices.Reverse(q.Contrasts)
+			slices.Reverse(q.Factors[0].Levels)
+			q.Contrasts[0].Weights["fast-high"] += 0
+		}, true},
+		// The names of the groups follow the factors.
+		"factors": {func(q *ExperimentRequest) {
+			slices.Reverse(q.Factors)
+			for i, c := range q.Contrasts {
+				now := map[string]int{}
+				for group, w := range c.Weights {
+					a, b, _ := strings.Cut(group, "-")
+					now[b+"-"+a] = w
+				}
+				q.Contrasts[i].Weights = now
+			}
+		}, true},
+		"no weight": {func(q *ExperimentRequest) { q.Contrasts[0].Weights["fast-high"] = 0 }, true},
+	} {
+		l, a := start(t)
+		q := l.factorial(l.full(t).Ref, 0)
+		pages(l, &q)
+		if d := l.save(t, q); d.Timing != "before" {
+			t.Fatal(d.Timing)
+		}
+		a.add(ResultShown, "full")
+		q.BaseVersion, q.RequestID = 1, l.request()
+		c.edit(&q)
+		want := map[bool][]any{false: {"after", 2}, true: {"before", 1}}[c.same]
+		if d := l.save(t, q); d.Timing != want[0] || *d.Experiment.Rule.SetSeq != want[1] {
+			t.Errorf("%s: %s %d", name, d.Timing, *d.Experiment.Rule.SetSeq)
+		}
+	}
+
+	// An arrow that is drawn anew under another name is still the one that was
+	// seen.
+	l, a = start(t)
+	a.add(ResultShown, "full")
+	l.full(t)
+	link(l, t, "story", 2, "speed-resp")
+	anew := l.change(t, "story", 2, op(t, "batch", object{"ops": []Op{
+		op(t, "remove_edge", object{"edge": "speed-resp"}),
+		op(t, "add_edge", object{"edge": Edge{ID: "anew", From: "speed", To: "resp"}}),
+		op(t, "add_edge", object{"edge": Edge{ID: "speed-intent", From: "speed", To: "intent"}}),
+	}}))[0].Ref
+	for element, want := range map[string]string{"speed-intent": "before", "anew": "after"} {
+		q := l.design(anew)
+		q.ID, q.Edges = element, []string{element}
+		o, err := l.SaveExperiment(study, me, q)
+		must(t, err)
+		d, err := l.Draft(study, o.Ref.ID)
+		must(t, err)
+		equal(t, d.Timing, want)
 	}
 
 	// A branch comes from its base, with what was seen there.
@@ -876,5 +1028,39 @@ func TestStructure(t *testing.T) {
 	}
 	if _, err := structure(&two, l.candidate(t, op(t, "add_node", object{"node": reliance}), op(t, "add_node", object{"node": l.node("trust")}))); err == nil {
 		t.Fatal("one variable twice")
+	}
+
+	// New constructs that give each other's names are one.
+	fresh := func(content json.RawMessage, name string, aliases ...string) json.RawMessage {
+		return json.RawMessage(strings.Replace(string(named(name, content)), `"aliases":[]`, `"aliases":`+text(t, aliases), 1))
+	}
+	place := func(edge string) json.RawMessage { return l.candidate(t, moderate(reliance, edge)) }
+	tired := is(fresh(place("speed-resp"), "疲劳", "倦怠"))
+	if tired != is(fresh(place("speed-resp"), "倦怠", "疲劳")) {
+		t.Fatal("one names the other")
+	}
+	if tired == is(fresh(place("resp-intent"), "倦怠", "疲劳")) {
+		t.Fatal("another place")
+	}
+	if tired == is(fresh(place("speed-resp"), "倦怠")) {
+		t.Fatal("nobody says that these are one")
+	}
+	if first != is(fresh(place("speed-resp"), "依靠", "信赖")) {
+		t.Fatal("a stored construct has this alias")
+	}
+	twins := strings.Replace(string(fresh(l.candidate(t, op(t, "add_node", object{"node": reliance}), op(t, "add_node", object{"node": object{"id": "other", "construct": 1, "measure": nil, "time": 0}})), "疲劳", "倦怠")), `"name":"没有用到"`, `"name":"倦怠"`, 1)
+	if _, err := structure(&two, json.RawMessage(twins)); err == nil {
+		t.Fatal("two new constructs share a name")
+	}
+
+	// A stored one is what it is, whatever it is called today.
+	old := l.node("trust")
+	l.define(t, "trust", 2, Meaning{Name: "依赖"})
+	if is(l.candidate(t, moderate(old, "speed-resp"))) != is(l.candidate(t, moderate(l.node("trust"), "speed-resp"))) {
+		t.Fatal("a new name made it another construct")
+	}
+	l.define(t, "inside", 1, Meaning{Name: "信任"})
+	if is(l.candidate(t, moderate(old, "speed-resp"))) == is(l.candidate(t, moderate(l.node("inside"), "speed-resp"))) {
+		t.Fatal("another construct took the name over")
 	}
 }

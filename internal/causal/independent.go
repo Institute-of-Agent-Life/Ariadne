@@ -3,7 +3,9 @@ package causal
 import (
 	"maps"
 	"math"
+	"math/big"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -88,12 +90,18 @@ func (r *reader) measured(m Measure) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return run.values(m.Column)
+	c := *m.Column
+	if c.Source.Kind == "unit" && c.Source.Scale != 0 {
+		// A scale changes no correlation, and multiplying would round.
+		c.Source.Kind = "column"
+	}
+	return run.values(&c)
 }
 
 // compare aligns two columns by unit, whatever the order of their rows.
 func compare(x, y map[string]string) Independence {
 	var a, b []float64
+	cells := [2][]string{}
 	same, numeric, n := true, true, 0
 	for _, k := range slices.Sorted(maps.Keys(x)) {
 		v, w := x[k], y[k]
@@ -103,7 +111,7 @@ func compare(x, y map[string]string) Independence {
 		p, ok := number(v)
 		q, too := number(w)
 		n, same, numeric = n+1, same && v == w, numeric && ok && too
-		a, b = append(a, p), append(b, q)
+		a, b, cells = append(a, p), append(b, q), [2][]string{append(cells[0], v), append(cells[1], w)}
 	}
 	switch {
 	case n < fewest:
@@ -115,26 +123,74 @@ func compare(x, y map[string]string) Independence {
 	}
 	a, noise := centered(a)
 	b, more := centered(b)
-	if a == nil || b == nil {
-		return Independence{Unknown, "constant", n}
+	if a != nil && b != nil {
+		u, v := norm(a), norm(b)
+		scale(a, 1/u)
+		scale(b, 1/v)
+		if dot(a, b) < 0 {
+			scale(b, -1)
+		}
+		// Half the square of this distance is what the correlation lacks to one.
+		// Taking the correlation from one would lose it.
+		if gap(a, b) > math.Sqrt(2*1e-12)+noise/u+more/v {
+			return Independence{Yes, "distinct", n}
+		}
 	}
-	u, v := norm(a), norm(b)
-	scale(a, 1/u)
-	scale(b, 1/v)
-	if dot(a, b) < 0 {
-		scale(b, -1)
+	state, basis := line(cells[0], cells[1])
+	return Independence{state, basis, n}
+}
+
+// line compares the very decimals of two columns that look like one as floats.
+// They are a line when the correlation is within 1e-12 of one.
+func line(a, b []string) (state, basis string) {
+	x, y := integers(a), integers(b)
+	if x == nil || y == nil {
+		return Unknown, "rounding"
 	}
-	// Half the square of this distance is what the correlation lacks to one. Taking
-	// the correlation from one would lose it.
-	apart, limit := gap(a, b), math.Sqrt(2*1e-12)
-	switch {
-	case apart <= limit:
-		return Independence{No, "linear", n}
-	case apart <= limit+noise/u+more/v:
-		// Only the rounding of the cells may keep them from being a line.
-		return Independence{Unknown, "rounding", n}
+	of := func(u, v []*big.Int) *big.Int { // the covariance, n² times
+		s, su, sv := new(big.Int), new(big.Int), new(big.Int)
+		for i := range u {
+			s.Add(s, new(big.Int).Mul(u[i], v[i]))
+			su.Add(su, u[i])
+			sv.Add(sv, v[i])
+		}
+		return s.Sub(s.Mul(s, big.NewInt(int64(len(u)))), su.Mul(su, sv))
 	}
-	return Independence{Yes, "distinct", n}
+	xx, yy, xy := of(x, x), of(y, y), of(x, y)
+	if xx.Sign() == 0 || yy.Sign() == 0 {
+		return Unknown, "constant"
+	}
+	whole, least := big.NewInt(1e12), big.NewInt(1e12-1)
+	got, want := xy.Mul(xy, whole), new(big.Int).Mul(xx, yy)
+	if got.Mul(got, got).Cmp(want.Mul(want, least.Mul(least, least))) >= 0 {
+		return No, "linear"
+	}
+	return Yes, "distinct"
+}
+
+// integers multiplies the cells of a column by one number that makes all of them
+// whole. A cell with an absurd exponent, which would take for ever, gives nothing.
+func integers(cells []string) []*big.Int {
+	all, by := []*big.Rat{}, big.NewInt(1)
+	for _, c := range cells {
+		if i := strings.IndexAny(c, "eEpP"); i >= 0 {
+			if e, err := strconv.Atoi(c[i+1:]); err != nil || max(e, -e) > 1000 {
+				return nil
+			}
+		}
+		x, ok := new(big.Rat).SetString(c)
+		if !ok {
+			return nil
+		}
+		rest := new(big.Int).Quo(x.Denom(), new(big.Int).GCD(nil, nil, by, x.Denom()))
+		all, by = append(all, x), new(big.Int).Mul(by, rest)
+	}
+	out := []*big.Int{}
+	for _, x := range all {
+		n := new(big.Int).Quo(by, x.Denom())
+		out = append(out, n.Mul(n, x.Num()))
+	}
+	return out
 }
 
 // plain drops case, width, spaces and punctuation from the text of an item.

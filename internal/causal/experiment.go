@@ -172,8 +172,7 @@ func (s *Store) SaveExperiment(study refs.Study, by refs.Actor, q ExperimentRequ
 			return err
 		}
 		// The same words about something else are another rule.
-		if old.Rule.SetAt == nil || x.Rule.Text != old.Rule.Text || x.Rule.Test != old.Rule.Test ||
-			fs.Digest(x.about()) != fs.Digest(old.about()) || fs.Digest(x.Contrasts) != fs.Digest(old.Contrasts) {
+		if old.Rule.SetAt == nil || fs.Digest(x.meaning()) != fs.Digest(old.meaning()) {
 			x.Rule.SetAt, x.Rule.SetSeq = new(tx.At()), nil
 			if x.Rule.Seen, err = s.seen(study); err != nil {
 				return err
@@ -181,6 +180,9 @@ func (s *Store) SaveExperiment(study refs.Study, by refs.Actor, q ExperimentRequ
 			if s.Activity != nil {
 				x.Rule.SetSeq = &x.Rule.Seen.ToSeq
 			}
+		}
+		if err = r.lapse(tx, q.Head, old.Rule, x.Rule); err != nil {
+			return err
 		}
 		_, err = tx.Put("experiment", named(q.Head, "experiment"), q.BaseVersion, x)
 		return err
@@ -191,14 +193,84 @@ func (s *Store) SaveExperiment(study refs.Study, by refs.Actor, q ExperimentRequ
 	return done.Outputs[0], nil
 }
 
-// about is what a verdict on a draft was made for: the model, the measures and
-// the parts that are tested, in any order.
+// lapse takes back the decisions on verdicts that the new draft does not have
+// any more, so that none stands for what nobody judged.
+func (r *reader) lapse(tx *refs.Tx, h library.Head, old, now Rule) error {
+	for _, v := range []struct {
+		kind     string
+		old, now Verdict
+	}{{"discriminant", old.Discriminant, now.Discriminant}, {"order_evidence", old.OrderEvidence, now.OrderEvidence}} {
+		if v.old.Decision == nil || v.now.Decision != nil {
+			continue
+		}
+		o, err := r.Latest("experiment", h.ID)
+		if err != nil {
+			return err
+		}
+		if _, err = r.decide(tx, refs.Decision{Kind: v.kind, Target: o.Ref, Reason: "检验对象已改变，原判定不再适用"}, v.now.State, ""); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func unordered(x []string) []string { return slices.Compact(sortedCopy(x)) }
+
+// about is what a verdict on a draft was made for: the model, the measures, and
+// which parts each contrast tests and each factor changes. The order of a list
+// says nothing.
 func (x Experiment) about() any {
-	measures := []string{}
+	measures, tested, changed := []string{}, map[string][]string{}, map[string][]string{}
 	for _, m := range x.Measures {
 		measures = append(measures, refText(m))
 	}
-	return []any{x.Model, slices.Compact(sortedCopy(measures)), slices.Compact(sortedCopy(x.elements()))}
+	for _, c := range x.Contrasts {
+		tested[c.ID] = unordered(c.Elements)
+	}
+	for _, f := range x.Factors {
+		for _, l := range f.Levels {
+			changed[f.Node] = append(changed[f.Node], l.Element)
+		}
+		changed[f.Node] = unordered(changed[f.Node])
+	}
+	return []any{x.Model, unordered(measures), unordered(x.Edges), tested, changed}
+}
+
+// meaning is everything that says what the rule of a draft would decide on: what
+// is done to which group, what is asked when, and what each contrast compares.
+// The groups count by their levels, because their names follow the order of the
+// factors.
+func (x Experiment) meaning() any {
+	groups, level := []string{}, map[string]string{}
+	for _, g := range x.crossing() {
+		if level[g.name] = fs.Digest(unordered(g.levels)); slices.Contains(x.Groups, g.name) {
+			groups = append(groups, level[g.name])
+		}
+	}
+	contrasts, factors, pages, timing := map[string]any{}, []string{}, []string{}, []string{}
+	for _, c := range x.Contrasts {
+		weights := map[string]int{}
+		for g, w := range c.Weights {
+			if w != 0 {
+				weights[level[g]] = w
+			}
+		}
+		contrasts[c.ID] = []any{weights, c.Failure}
+	}
+	for _, f := range x.Factors {
+		levels := map[string]Level{}
+		for _, l := range f.Levels {
+			levels[l.ID] = l
+		}
+		factors = append(factors, fs.Digest([]any{f.Node, f.Kind, levels}))
+	}
+	for _, p := range x.OrderConditions {
+		pages = append(pages, fs.Digest(p))
+	}
+	for _, s := range x.Timing {
+		timing = append(timing, fs.Digest(s))
+	}
+	return []any{x.about(), x.Rule.Text, x.Rule.Test, unordered(groups), contrasts, unordered(factors), unordered(pages), unordered(timing)}
 }
 
 // design checks a draft against its model and works out the groups. A verdict
@@ -249,7 +321,7 @@ func (r *reader) design(model refs.Ref, d Design, old Experiment) (Experiment, e
 			}
 		}
 	}
-	all := x.crossing()
+	all := groupNames(x.crossing())
 	if len(slices.Compact(sortedCopy(all))) != len(all) {
 		return x, refuse("group_names_clash")
 	}
@@ -273,22 +345,36 @@ func (r *reader) design(model refs.Ref, d Design, old Experiment) (Experiment, e
 	return x, nil
 }
 
-// crossing lists every combination of the manipulated levels.
-func (x Experiment) crossing() []string {
+// group is one combination of manipulated levels, each with its variable.
+type group struct {
+	name   string
+	levels []string
+}
+
+func groupNames(all []group) []string {
 	out := []string{}
+	for _, g := range all {
+		out = append(out, g.name)
+	}
+	return out
+}
+
+// crossing lists every combination of the manipulated levels.
+func (x Experiment) crossing() []group {
+	out := []group{}
 	for _, f := range x.Factors {
 		if f.Kind != "manipulated" {
 			continue
 		}
-		next := []string{}
+		next := []group{}
 		for _, l := range f.Levels {
 			if len(out) == 0 {
-				next = append(next, l.ID)
+				next = append(next, group{l.ID, []string{fs.Digest([]string{f.Node, l.ID})}})
 			}
 		}
 		for _, g := range out {
 			for _, l := range f.Levels {
-				next = append(next, g+"-"+l.ID)
+				next = append(next, group{g.name + "-" + l.ID, append(slices.Clone(g.levels), fs.Digest([]string{f.Node, l.ID}))})
 			}
 		}
 		out = next
@@ -329,7 +415,7 @@ func (s *Store) Draft(study refs.Study, id string) (d Draft, err error) {
 
 func (r *reader) draft(d *Draft) (err error) {
 	x := d.Experiment
-	d.MissingGroups = without(x.crossing(), x.Groups)
+	d.MissingGroups = without(groupNames(x.crossing()), x.Groups)
 	d.IncompleteFactorial = len(d.MissingGroups) > 0
 	d.MissingContrasts, d.Incomplete, d.Notes = []string{}, []Finding{}, []string{}
 	add := func(element, code string) { d.Incomplete = append(d.Incomplete, Finding{Element: element, Code: code}) }
@@ -472,18 +558,34 @@ func (r *reader) timing(x Experiment) (string, error) {
 }
 
 // linkedTo lists the runs that anybody linked to a part that the draft tests, in
-// its model or in one that this was made from.
+// its model or in one that this was made from. An arrow that was drawn anew is
+// still the same one under another name.
 func (r *reader) linkedTo(x Experiment) (map[refs.Ref]bool, error) {
-	tested, out := x.elements(), map[refs.Ref]bool{}
+	mine, err := load[Model](r, "model", x.Model)
+	if err != nil {
+		return nil, err
+	}
+	tested, places, out := x.elements(), map[string]bool{}, map[refs.Ref]bool{}
+	for id, place := range mine.places() {
+		if slices.Contains(tested, id) {
+			places[place] = true
+		}
+	}
 	for at := &x.Model; at != nil; {
 		all, err := r.links(at.ID)
 		if err != nil {
 			return nil, err
 		}
 		for _, l := range all {
-			if l.Kind == "run" && slices.ContainsFunc(l.Elements, func(id string) bool { return slices.Contains(tested, id) }) {
-				out[l.Ref] = true
+			if l.Kind != "run" || out[l.Ref] {
+				continue
 			}
+			m, err := load[Model](r, "model", l.Model)
+			if err != nil {
+				return nil, err
+			}
+			at := m.places()
+			out[l.Ref] = slices.ContainsFunc(l.Elements, func(id string) bool { return slices.Contains(tested, id) || places[at[id]] })
 		}
 		id := at.ID
 		for at != nil && at.ID == id {
@@ -528,7 +630,8 @@ func (s *Store) SetVerdict(study refs.Study, by refs.Actor, q VerdictRequest) (r
 	if !slices.Contains(states, q.State) {
 		return refs.Object{}, invalid("state")
 	}
-	if q.Basis == nil && by.IsResearcher() {
+	// Taking a verdict back rests on nothing.
+	if q.Basis == nil && by.IsResearcher() && !one(q.State, "untested", "unreviewed") {
 		return refs.Object{}, &refs.FieldError{Fields: []string{"basis"}}
 	}
 	return s.settle(study, by, q.Head, q.Matter, q, q.Reason, q.State, q.Basis, func(x *Experiment, d refs.Ref) {

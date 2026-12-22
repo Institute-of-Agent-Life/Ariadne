@@ -138,6 +138,101 @@ func (m *Model) moderation(id string) *Moderation {
 	return nil
 }
 
+// on is the arrow that a moderation is on, or nothing while it waits for one.
+func (m *Model) on(w *Moderation) *Edge {
+	if w == nil || w.Status != Active || w.Target == nil {
+		return nil
+	}
+	return m.edge(*w.Target)
+}
+
+// under is the arrow that all moderations of a joint are on.
+func (m *Model) under(j Joint) *Edge {
+	if j.Status != Active || len(j.Moderations) == 0 {
+		return nil
+	}
+	return m.on(m.moderation(j.Moderations[0]))
+}
+
+// release takes a moderation off its arrow, and remembers which one it was.
+func (w *Moderation) release() {
+	if w.Target != nil {
+		w.Was = w.Target
+	}
+	w.Status, w.Target = Pending, nil
+}
+
+// needs lists some parts with everything that they stand on, down to the
+// variables. Whoever asks what a change or a withdrawal reaches asks here.
+func (m *Model) needs(ids ...string) (out []string) {
+	for queue := slices.Clone(ids); len(queue) > 0; queue = queue[1:] {
+		id := queue[0]
+		if slices.Contains(out, id) {
+			continue
+		}
+		out = append(out, id)
+		if e := m.edge(id); e != nil {
+			queue = append(queue, e.From, e.To)
+		}
+		if w := m.moderation(id); w != nil {
+			if queue = append(queue, w.Moderator); m.on(w) != nil {
+				queue = append(queue, *w.Target)
+			}
+		}
+		for _, j := range m.Joints {
+			if j.ID == id {
+				queue = append(queue, j.Moderations...)
+			}
+		}
+		for _, c := range m.Controls {
+			if c.ID == id {
+				queue = append(append(queue, c.Node), c.Outcomes...)
+			}
+			for _, y := range c.Outcomes {
+				if controlEdge(c.ID, y) == id {
+					out, queue = append(out, c.ID), append(queue, c.Node, y)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// places says where each part stands, whatever its name: an arrow by what it
+// goes from and to, and a moderation by its moderator and the arrow that it is
+// on. One that waits, or a joint that broke, is on none.
+func (m *Model) places() map[string]string {
+	of := func(parts ...string) string { return fmt.Sprintf("%q", parts) }
+	end := func(id string) string {
+		if n := m.node(id); n != nil {
+			return of(id, n.Construct.ID)
+		}
+		return of(id)
+	}
+	out := map[string]string{}
+	for _, e := range m.Edges {
+		out[e.ID] = of("edge", end(e.From), end(e.To))
+	}
+	for _, w := range m.Moderations {
+		at := ""
+		if e := m.on(&w); e != nil {
+			at = out[e.ID]
+		}
+		out[w.ID] = of("moderation", end(w.Moderator), at)
+	}
+	for _, j := range m.Joints {
+		all := []string{}
+		if j.Status == Active {
+			for _, id := range j.Moderations {
+				all = append(all, out[id])
+			}
+		}
+		slices.Sort(all)
+		out[j.ID] = of(append([]string{"joint"}, all...)...)
+	}
+	return out
+}
+
 // ids lists every name in the model, with those that its projection adds.
 func (m *Model) ids() (out []string) {
 	for _, x := range m.Nodes {
@@ -173,9 +268,15 @@ func (m *Model) free(name string) string {
 }
 
 // Normalize settles what a change leaves behind: nothing keeps pointing at an
-// element that is gone, and nothing becomes active again by itself. The
-// moderations of an edge are settled where it goes, by drop.
+// element that is gone, and nothing becomes active again by itself. It takes any
+// model. An operation that takes an edge away also settles its moderations at
+// once, by drop, because the name may be used again before this runs.
 func Normalize(m *Model) error {
+	for i := range m.Moderations {
+		if w := &m.Moderations[i]; w.Status == Pending || w.Status == Active && m.on(w) == nil {
+			w.release()
+		}
+	}
 	for i := range m.Joints {
 		if j := &m.Joints[i]; j.Status == Active && !m.joinable(j.Moderations) {
 			j.Status = Invalid
@@ -188,6 +289,9 @@ func Normalize(m *Model) error {
 			c.Status = Pending
 		}
 	}
+	if m.Focal == nil {
+		m.Focal = map[string]*string{}
+	}
 	for y, x := range m.Focal {
 		if m.node(y) == nil {
 			delete(m.Focal, y)
@@ -199,13 +303,13 @@ func Normalize(m *Model) error {
 }
 
 func (m *Model) joinable(list []string) bool {
-	target := ""
+	var target *Edge
 	for i, id := range list {
-		w := m.moderation(id)
-		if w == nil || w.Status != Active || slices.Contains(list[:i], id) || i > 0 && *w.Target != target {
+		e := m.on(m.moderation(id))
+		if e == nil || slices.Contains(list[:i], id) || i > 0 && e != target {
 			return false
 		}
-		target = *w.Target
+		target = e
 	}
 	return len(list) > 1
 }
@@ -234,10 +338,24 @@ func (m *Model) check() error {
 		if m.node(w.Moderator) == nil {
 			return invalid("moderator")
 		}
+		if !one(w.Status, Active, Pending) {
+			return invalid("moderation.status")
+		}
+		if e := m.on(&w); e != nil && one(w.Moderator, e.From, e.To) {
+			return refuse("node_is_endpoint")
+		}
+	}
+	for _, j := range m.Joints {
+		if !one(j.Status, Active, Invalid) {
+			return invalid("joint.status")
+		}
 	}
 	for _, c := range m.Controls {
 		if m.node(c.Node) == nil || slices.Contains(c.Outcomes, c.Node) {
 			return invalid("control")
+		}
+		if !one(c.Status, Active, Pending) {
+			return invalid("control.status")
 		}
 	}
 	return nil
@@ -392,12 +510,28 @@ func (r *reader) validate(m Model) error {
 }
 
 // admitted checks the new evidence of a model. What was there before may have
-// lost its standing since. Evidence for one arrow is new when it is put behind
-// another.
+// lost its standing since, and is only marked. Evidence is new when it is put
+// behind another arrow, also one that took over the name. What is no longer on
+// any arrow claims nothing, and keeps what it had.
 func (r *reader) admitted(m, old Model) error {
-	was, now := old.evidence(), m.evidence()
+	idle := old
+	idle.Moderations, idle.Joints = slices.Clone(old.Moderations), slices.Clone(old.Joints)
+	for i := range idle.Moderations {
+		idle.Moderations[i].Status = Pending
+	}
+	for i := range idle.Joints {
+		idle.Joints[i].Status = Invalid
+	}
+	was := map[string][]Evidence{}
+	for _, x := range []Model{old, idle} {
+		at := x.places()
+		for id, list := range x.evidence() {
+			was[at[id]] = append(was[at[id]], list...)
+		}
+	}
+	at, now := m.places(), m.evidence()
 	for _, id := range slices.Sorted(maps.Keys(now)) {
-		if err := r.admit(now[id], was[id]); err != nil {
+		if err := r.admit(now[id], was[at[id]]); err != nil {
 			return err
 		}
 	}

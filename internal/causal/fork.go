@@ -111,8 +111,9 @@ type OrderRequest struct {
 	Reason      string    `json:"reason"`
 }
 
-// SaveOrder records what the researcher found about the order of one branch. A
-// verdict needs the passage that it was read from.
+// SaveOrder records what the researcher found about the order of one branch.
+// Anything but undetermined needs the passage that it was read from. Going back
+// to that is a decision too, in the place of the one that it takes back.
 func (s *Store) SaveOrder(study refs.Study, by refs.Actor, q OrderRequest) (refs.Object, error) {
 	done, err := s.write(study, by, q.RequestID, "order", q, func(r *reader, tx *refs.Tx) error {
 		f, err := before[Fork](r, q.Head, "fork")
@@ -127,10 +128,12 @@ func (s *Store) SaveOrder(study refs.Study, by refs.Actor, q OrderRequest) (refs
 			return invalid("order_basis")
 		}
 		b := &f.Branches[i]
+		was := b.OrderEvidence
 		b.OrderBasis, b.Predictions, b.Limits, b.OrderEvidence = q.OrderBasis, list(q.Predictions), q.Limits, nil
-		if q.Passage == nil && (q.Verdict != "" || one(q.OrderBasis, "timed_measurement", "response_time")) {
+		if q.Passage == nil && (q.Verdict != "" || q.OrderBasis != Undetermined) {
 			return &refs.FieldError{Fields: []string{"passage"}}
 		}
+		value, basis := map[string]string{"branch": q.Branch, "order_basis": q.OrderBasis, "verdict": "unreviewed"}, []refs.Ref{}
 		if q.Passage != nil {
 			if !one(q.Verdict, Sufficient, "insufficient", "unreviewed") {
 				return invalid("verdict")
@@ -139,12 +142,14 @@ func (s *Store) SaveOrder(study refs.Study, by refs.Actor, q OrderRequest) (refs
 				return err
 			}
 			b.OrderEvidence = &OrderEvidence{*q.Passage, q.Verdict, tx.By(), tx.At()}
+			value["verdict"], basis = q.Verdict, append(basis, *q.Passage)
+		}
+		if was != nil || b.OrderEvidence != nil {
 			o, err := r.Latest("fork", q.ID)
 			if err != nil {
 				return err
 			}
-			value := map[string]string{"branch": q.Branch, "verdict": q.Verdict}
-			if _, err = r.decide(tx, refs.Decision{Kind: "order_evidence", Target: o.Ref, Basis: []refs.Ref{*q.Passage}, Reason: q.Reason}, value, "branch"); err != nil {
+			if _, err = r.decide(tx, refs.Decision{Kind: "order_evidence", Target: o.Ref, Basis: basis, Reason: q.Reason}, value, "branch"); err != nil {
 				return err
 			}
 		}

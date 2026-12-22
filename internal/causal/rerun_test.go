@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
@@ -503,6 +504,62 @@ func TestMatchPlace(t *testing.T) {
 		t.Fatalf("%+v", x)
 	}
 	if x := l.matched(t, two, "resp", stocked.run["reduced"]); x.State != Mismatch || x.Structure != "different" || len(x.Terms.Missing)+len(x.Terms.Extra) != 0 {
+		t.Fatalf("%+v", x)
+	}
+}
+
+// A name in a declared theory has to belong to one variable. Where it does not,
+// nobody can say that the structures are the same.
+func TestMatchSource(t *testing.T) {
+	l := fixture(t)
+	model := l.full(t).Ref
+	declare := func(edit func(*lineage.Theory)) Matching {
+		t.Helper()
+		l.edit(t, "full", "full", func(r *Run) {
+			r.Theory.Nodes, r.Theory.Edges = slices.Clone(r.Theory.Nodes), slices.Clone(r.Theory.Edges)
+			edit(&r.Theory)
+		})
+		return l.matched(t, model, "resp", stocked.run["full"])
+	}
+	at := func(x *lineage.Theory, id string) *lineage.TheoryEdge {
+		return &x.Edges[slices.IndexFunc(x.Edges, func(e lineage.TheoryEdge) bool { return e.ID == id })]
+	}
+	if x := declare(func(*lineage.Theory) {}); x.State != Match {
+		t.Fatalf("%+v", x)
+	}
+	for name, edit := range map[string]func(*lineage.Theory){
+		"another moderator": func(x *lineage.Theory) { at(x, "w-urgency").From = "trust" },
+		"an idle variable":  func(x *lineage.Theory) { at(x, "w-urgency").From = "intent" },
+		"exchanged":         func(x *lineage.Theory) { at(x, "w-urgency").From, at(x, "w-trust").From = "trust", "urgency" },
+		"another source":    func(x *lineage.Theory) { at(x, "speed-resp").From = "ability" },
+		"source and idle":   func(x *lineage.Theory) { at(x, "speed-resp").From = "intent" },
+		"a used variable":   func(x *lineage.Theory) { at(x, "w-urgency").From = "warmth" },
+	} {
+		if x := declare(edit); x.State != Unverifiable || x.Structure != Unknown || len(x.Terms.Missing)+len(x.Terms.Extra) != 0 {
+			t.Errorf("%s: %s %s", name, x.State, x.Structure)
+		}
+	}
+	// The declaration may call its variables what it likes.
+	if x := declare(func(x *lineage.Theory) {
+		for i := range x.Nodes {
+			x.Nodes[i].ID = "n-" + x.Nodes[i].ID
+		}
+		for i, e := range x.Edges {
+			if x.Edges[i].From = "n-" + e.From; e.Kind != "moderation" {
+				x.Edges[i].To = "n-" + e.To
+			}
+		}
+	}); x.State != Match {
+		t.Fatalf("%+v", x)
+	}
+	// The equation is that of the outcome, and not another one with this term.
+	if x := declare(func(x *lineage.Theory) {
+		x.Edges = append(x.Edges, lineage.TheoryEdge{ID: "more", From: "speed", To: "ability", Kind: "effect", Term: "speed"},
+			lineage.TheoryEdge{ID: "w-more", From: "urgency", To: "more", Kind: "moderation", Term: "speed:urgency"},
+			lineage.TheoryEdge{ID: "w-most", From: "trust", To: "more", Kind: "moderation", Term: "speed:trust"},
+			lineage.TheoryEdge{ID: "extra", From: "warmth", To: "resp", Kind: "control", Term: "warmth"})
+		x.Edges = slices.DeleteFunc(x.Edges, func(e lineage.TheoryEdge) bool { return e.ID == "resp-ability" })
+	}); x.State != Mismatch || x.Structure != "different" {
 		t.Fatalf("%+v", x)
 	}
 }

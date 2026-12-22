@@ -2,7 +2,6 @@ package causal
 
 import (
 	"encoding/json"
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -369,8 +368,8 @@ func (m *Model) drop(gone func(Edge) bool) {
 			continue
 		}
 		for i := range m.Moderations {
-			if w := &m.Moderations[i]; w.Status == Active && *w.Target == e.ID {
-				w.Status, w.Was, w.Target = Pending, w.Target, nil
+			if w := &m.Moderations[i]; w.Status == Active && w.Target != nil && *w.Target == e.ID {
+				w.release()
 			}
 		}
 	}
@@ -873,13 +872,4 @@ func (r *reader) history(id string, base int) (At, error) {
 		}
 		return refs.Read[Model](o)
 	}}, err
-}
-
-// touched names the elements that a change is about.
-func touched(changes []Change) []string {
-	out := map[string]bool{}
-	for _, c := range changes {
-		out[c.Element.ID] = true
-	}
-	return slices.Sorted(maps.Keys(out))
 }

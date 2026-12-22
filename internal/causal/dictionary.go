@@ -216,7 +216,7 @@ func (r *reader) measure(q MeasureRequest, old Measure) (Measure, error) {
 		}
 		x.Items = list(x.Items)
 		var was *refs.Ref
-		if old.Scale != nil {
+		if old.Scale != nil && old.Scale.Name == x.Name && old.Construct.ID == q.Construct.ID {
 			was = old.Scale.Passage
 		}
 		if err := r.quoted(x.Passage, was); err != nil {

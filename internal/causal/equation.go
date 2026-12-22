@@ -189,13 +189,13 @@ func (q *builder) edge(m Model, e Edge) {
 		t.Blocked = append(t.Blocked, "time_reversed")
 	}
 	for _, w := range m.Moderations {
-		if w.Status == Active && *w.Target == e.ID {
+		if on := m.on(&w); on != nil && on.ID == e.ID {
 			q.add(Main, w.Moderator, w.Moderator)
 			q.add(Interaction, w.ID, e.From, w.Moderator)
 		}
 	}
 	for _, j := range m.Joints {
-		if j.Status != Active || *m.moderation(j.Moderations[0]).Target != e.ID {
+		if on := m.under(j); on == nil || on.ID != e.ID {
 			continue
 		}
 		for _, nodes := range m.together(j) {
@@ -252,13 +252,13 @@ func (m *Model) effect(route []string, b book) Path {
 		in := b.factor(e.To).Name
 		sum := []string{"β[" + b.factor(from).Name + "→" + in + "]"}
 		for _, w := range m.Moderations {
-			if w.Status == Active && *w.Target == e.ID {
+			if m.on(&w) == e {
 				by := b.factor(w.Moderator).Name
 				sum = append(sum, "β["+canonical(b.factor(from).Name+":"+by)+"→"+in+"]·"+by)
 			}
 		}
 		for _, j := range m.Joints {
-			if j.Status != Active || *m.moderation(j.Moderations[0]).Target != e.ID {
+			if m.under(j) != e {
 				continue
 			}
 			for _, nodes := range m.together(j) {
@@ -360,6 +360,8 @@ func (r *Run) estimable(e Equation, within []string) (Estimable, error) {
 		out.Reasons = append(out.Reasons, reason)
 		return out, nil
 	}
+	// The script reads the cells as float64 too. Columns that are the same after
+	// that are the same to the run, whatever other digits their cells have.
 	bad := dependent(columns, tolerance)
 	if len(bad) > 0 {
 		out.State, out.Reasons = No, append(out.Reasons, "collinear")

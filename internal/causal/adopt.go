@@ -239,16 +239,20 @@ func (a Models) Structure(v *refs.View, c suggest.Content, target *refs.Ref) (st
 	if err != nil {
 		return "", err
 	}
-	names, err := r.aliases()
+	all, err := r.aliases()
 	if err != nil {
 		return "", err
+	}
+	names := map[string][]string{}
+	for name, ids := range all {
+		names[fold(name)] = append(names[fold(name)], ids...)
 	}
 	out := []any{}
 	if body.Recommendation != nil {
 		out = append(out, body.Recommendation.Expected)
 	}
 	for _, m := range models {
-		x, err := plan.reader.shape(m, names)
+		x, err := plan.reader.shape(m, r, names)
 		if err != nil {
 			return "", err
 		}
@@ -257,12 +261,16 @@ func (a Models) Structure(v *refs.View, c suggest.Content, target *refs.Ref) (st
 	return refs.Digest(out)
 }
 
-// shape writes a graph without the names that somebody gave to its parts.
-func (r *reader) shape(m Model, names map[string][]string) ([]string, error) {
-	node, out := map[string]string{}, []string{}
+// fold drops what does not tell two names apart.
+func fold(name string) string { return strings.ToLower(strings.Join(strings.Fields(name), " ")) }
+
+// shape writes a graph without the names that somebody gave to its parts. Stored
+// is the study without the suggestion.
+func (r *reader) shape(m Model, stored *reader, names map[string][]string) ([]string, error) {
+	node, out, owner := map[string]string{}, []string{}, map[string]refs.Ref{}
 	add := func(parts ...any) { out = append(out, fmt.Sprintf("%q", parts)) }
 	for _, n := range m.Nodes {
-		id, err := r.meaning(n.Construct, names)
+		id, err := r.meaning(n.Construct, stored, names, owner)
 		if err != nil {
 			return nil, err
 		}
@@ -278,10 +286,10 @@ func (r *reader) shape(m Model, names map[string][]string) ([]string, error) {
 		add("node", id)
 	}
 	place := func(w Moderation) string {
-		if w.Status != Active {
+		e := m.on(&w)
+		if e == nil {
 			return w.Status
 		}
-		e := m.edge(*w.Target)
 		return fmt.Sprintf("%q", []string{node[w.Moderator], node[e.From], node[e.To]})
 	}
 	for _, e := range m.Edges {
@@ -309,29 +317,34 @@ func (r *reader) shape(m Model, names map[string][]string) ([]string, error) {
 	return out, nil
 }
 
-// meaning is the stored construct that a reference means. One that is only in a
-// suggestion is known by its names.
-func (r *reader) meaning(ref refs.Ref, names map[string][]string) (string, error) {
+// meaning says which construct a reference means. A stored one is itself, by
+// whatever name it went then or goes now. One that is only in the suggestion is
+// known by its names, and is a stored one if that has any of them. Owner keeps
+// two new ones of the same name apart.
+func (r *reader) meaning(ref refs.Ref, stored *reader, names map[string][]string, owner map[string]refs.Ref) (string, error) {
+	if _, err := stored.Resolve(ref); err == nil {
+		return "stored " + ref.ID, nil
+	} else if !isMissing(err) {
+		return "", err
+	}
 	c, err := load[Construct](r, "construct", ref)
 	if err != nil {
 		return "", err
 	}
-	ids := []string{}
+	called, ids := []string{}, []string{}
 	for _, name := range append([]string{c.Name}, c.Aliases...) {
-		for _, id := range names[name] {
-			if id == ref.ID {
-				return id, nil
-			}
-			if !slices.Contains(ids, id) {
-				ids = append(ids, id)
-			}
+		name = fold(name)
+		if other, ok := owner[name]; ok && other != ref {
+			return "", refuse("ambiguous_variable")
 		}
+		owner[name] = ref
+		called, ids = append(called, name), append(ids, names[name]...)
 	}
-	switch len(ids) {
+	switch ids = unordered(ids); len(ids) {
 	case 0:
-		return "new " + plain(c.Name), nil
+		return fmt.Sprintf("new %q", unordered(called)), nil
 	case 1:
-		return ids[0], nil
+		return "stored " + ids[0], nil
 	}
 	return "", refuse("ambiguous_variable")
 }
