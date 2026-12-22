@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 // Describe is what an adapter says about its database. Lookup tells whether
@@ -36,10 +38,18 @@ type Hit struct {
 	Access string `json:"access"` // full, abstract or none
 }
 
+// Results is the reply to a query. An empty list of hits says that there are
+// none, and a missing one that the reply does not tell.
 type Results struct {
 	Hits              []Hit            `json:"hits"`
 	Usage             map[string]int64 `json:"usage"`
 	ProviderRequestID string           `json:"provider_request_id"`
+}
+
+// settles says whether a reply can close a request. It has to tell what was
+// found, what that cost and what the provider calls it.
+func (r Results) settles() bool {
+	return r.Hits != nil && len(r.Usage) > 0 && !blank(r.ProviderRequestID)
 }
 
 // What a provider knows about a request.
@@ -99,6 +109,10 @@ type LookupNotFound struct {
 // Ledger is what a search needs from the store of tasks, which owns grants,
 // limits and receipts.
 type Ledger interface {
+	// Find returns the job of a request id, or an empty one if there is none yet.
+	// Another task under that id is a conflict. It goes by everything in the task
+	// but the egress, which only exists once something is about to leave.
+	Find(Task) (job, state string, err error)
 	// Register checks the grant, reserves the limits and returns the job. The
 	// same task gets the same job, and another one under its request id is a
 	// conflict.
@@ -119,6 +133,8 @@ type Search struct {
 	// records what is about to leave and returns the id of that record.
 	Guard func(study refs.Study, by refs.Actor, q Query) (string, error)
 	Now   func() time.Time
+
+	mu sync.Mutex // one claim at a time, so that a repeat leaves no second record
 }
 
 type SearchRequest struct {
@@ -171,44 +187,61 @@ type Outcome struct {
 // Run sends a query once. Repeating the request returns the same job and does
 // not search again, whatever became of it.
 func (s *Search) Run(ctx context.Context, study refs.Study, by refs.Actor, q SearchRequest) (Outcome, error) {
-	a := s.Adapters[q.Library]
-	if a == nil || !slices.Contains(a.Describe().Disciplines, q.Discipline) {
-		return Outcome{}, refuse("out_of_scope")
+	out, mine, err := s.claim(study, by, q)
+	if err != nil || !mine {
+		return out, err
 	}
-	if blank(q.Query.Query) {
-		return Outcome{}, invalid("query")
-	}
-	record, err := s.Guard(study, by, q.Query)
+	r, err := s.Adapters[q.Library].Search(ctx, out.Job, q.Query)
 	if err != nil {
-		return Outcome{}, err
+		out.State = Unverified
+		return out, s.Ledger.Lost(out.Job)
 	}
+	return s.finish(study, by, out, q.Query, r)
+}
+
+// claim finds the job of a request, or makes it. Mine says that the caller has
+// to send it. What is checked and recorded before a query leaves says nothing
+// about one that left already, so a repeat goes by the ledger alone.
+func (s *Search) claim(study refs.Study, by refs.Actor, q SearchRequest) (out Outcome, mine bool, err error) {
 	query, err := refs.Digest(q.Query.Query)
 	if err != nil {
-		return Outcome{}, err
+		return out, false, err
 	}
 	filters, err := refs.Digest(q.Filters)
 	if err != nil {
-		return Outcome{}, err
+		return out, false, err
 	}
 	parent, _ := by.Seat()
-	job, state, err := s.Ledger.Register(Task{q.RequestID, study, parent, q.Library, query, filters, []string{q.Discipline}, record})
-	out := Outcome{Job: job, State: state}
+	task := Task{RequestID: q.RequestID, Study: study, Parent: parent, Library: q.Library,
+		QuerySHA256: query, FiltersSHA256: filters, Disciplines: []string{q.Discipline}}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out.Job, out.State, err = s.Ledger.Find(task)
 	if err != nil {
-		return out, err
+		return out, false, err
 	}
-	if state != Prepared {
-		return s.stored(study, out)
+	if out.Job == "" || out.State == Prepared {
+		a := s.Adapters[q.Library]
+		if a == nil || !slices.Contains(a.Describe().Disciplines, q.Discipline) {
+			return out, false, refuse("out_of_scope")
+		}
+		if blank(q.Query.Query) {
+			return out, false, invalid("query")
+		}
+		if task.Egress, err = s.Guard(study, by, q.Query); err != nil {
+			return out, false, err
+		}
+		if out.Job, out.State, err = s.Ledger.Register(task); err != nil {
+			return out, false, err
+		}
 	}
-	if mine, err := s.Ledger.Send(job); err != nil || !mine {
-		out.State = Sent
-		return out, err
+	if out.State != Prepared {
+		out, err = s.stored(study, out)
+		return out, false, err
 	}
-	r, err := a.Search(ctx, job, q.Query)
-	if err != nil {
-		out.State = Unverified
-		return out, s.Ledger.Lost(job)
-	}
-	return s.finish(study, by, out, q.Query, r)
+	mine, err = s.Ledger.Send(out.Job)
+	out.State = Sent
+	return out, mine, err
 }
 
 func (s *Search) stored(study refs.Study, out Outcome) (Outcome, error) {
@@ -225,8 +258,13 @@ func (s *Search) stored(study refs.Study, out Outcome) (Outcome, error) {
 }
 
 // finish stores the results before it settles the job, so a job that has a
-// receipt always has its results.
+// receipt always has its results. A reply that leaves something open is not
+// taken for one that found nothing.
 func (s *Search) finish(study refs.Study, by refs.Actor, out Outcome, q Query, found Results) (Outcome, error) {
+	out.State = Unverified
+	if !found.settles() {
+		return out, s.Ledger.Lost(out.Job)
+	}
 	req := refs.Request{Study: study, ID: "results-" + out.Job, Op: "search", Body: out.Job, By: by, Locks: []refs.Lock{refs.Library}}
 	r, err := s.Store.Journal.Write(req, func(tx *refs.Tx) error {
 		rec, err := s.Store.At(&tx.View).record(q, found)
@@ -371,44 +409,69 @@ func (s *Store) SaveScreening(study refs.Study, by refs.Actor, q ScreeningReques
 // a real adapter is installed.
 type Scripted struct {
 	About   Describe
-	Answers map[string]Results // by the words of the query
+	Answers map[string]Results // by the words of the query, one without hits too
 	Lose    map[string]bool    // queries whose answer is lost on the way back
+	// Taken is a folder of its own that remembers which requests arrived, as a
+	// provider does. Without it nobody can say that one never did.
+	Taken *os.Root
 
-	mu    sync.Mutex
-	taken map[string]string // client token to query
+	mu       sync.Mutex
+	requests int
 }
+
+var (
+	errUnscripted = errors.New("剧本没有登记这个检索式的回复")
+	errForgotten  = errors.New("没有保存已接纳的请求，无法判断")
+)
 
 func (s *Scripted) Describe() Describe { return s.About }
 
 func (s *Scripted) Search(_ context.Context, clientToken string, q Query) (Results, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.taken == nil {
-		s.taken = map[string]string{}
+	s.requests++
+	answer, ok := s.Answers[q.Query]
+	if !ok {
+		return Results{}, errUnscripted
 	}
-	s.taken[clientToken] = q.Query
+	if s.Taken != nil {
+		if err := fs.Publish(s.Taken, takenName(clientToken), q.Query, nil); err != nil {
+			return Results{}, err
+		}
+	}
 	if s.Lose[q.Query] {
 		return Results{}, io.ErrUnexpectedEOF
 	}
-	return s.Answers[q.Query], nil
+	return answer, nil
 }
 
 func (s *Scripted) Lookup(_ context.Context, clientToken string) (string, Results, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	q, ok := s.taken[clientToken]
 	switch {
 	case !s.About.Lookup:
 		return "", Results{}, errors.ErrUnsupported
-	case !ok:
-		return NotAccepted, Results{}, nil
+	case s.Taken == nil:
+		return "", Results{}, errForgotten
 	}
-	return Found, s.Answers[q], nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var words string
+	if err := fs.Read(s.Taken, takenName(clientToken), &words); errors.Is(err, os.ErrNotExist) {
+		return NotAccepted, Results{}, nil
+	} else if err != nil {
+		return "", Results{}, err
+	}
+	answer, ok := s.Answers[words]
+	if !ok {
+		return "", Results{}, errUnscripted
+	}
+	return Found, answer, nil
 }
+
+func takenName(clientToken string) string { return fs.Hash([]byte(clientToken)) + ".json" }
 
 // Requests is the number of requests that reached the script.
 func (s *Scripted) Requests() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.taken)
+	return s.requests
 }

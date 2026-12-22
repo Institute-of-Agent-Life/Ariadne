@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -21,21 +23,35 @@ type book struct {
 	evidence map[string]LookupNotFound
 	refuse   error
 	fail     bool // the process ends before the receipt
+	guarded  int  // records of what left
 }
 
-func (b *book) Register(x Task) (string, string, error) {
+func (b *book) Find(x Task) (string, string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.refuse != nil {
-		return "", "", b.refuse
-	}
 	job := "job-" + x.RequestID
-	if old, ok := b.tasks[job]; !ok {
-		b.tasks[job], b.states[job] = x, Prepared
-	} else if old.QuerySHA256 != x.QuerySHA256 || old.Library != x.Library || old.FiltersSHA256 != x.FiltersSHA256 {
+	old, ok := b.tasks[job]
+	if !ok {
+		return "", "", nil
+	}
+	if x.Egress = old.Egress; !reflect.DeepEqual(old, x) {
 		return "", "", refs.ErrConflict
 	}
 	return job, b.states[job], nil
+}
+func (b *book) Register(x Task) (string, string, error) {
+	if b.refuse != nil {
+		return "", "", b.refuse
+	}
+	job, state, err := b.Find(x)
+	if job != "" || err != nil {
+		return job, state, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	job = "job-" + x.RequestID
+	b.tasks[job], b.states[job] = x, Prepared
+	return job, Prepared, nil
 }
 func (b *book) Send(job string) (bool, error) {
 	b.mu.Lock()
@@ -76,18 +92,25 @@ func (l *lab) desk(t testing.TB) (*Search, *book, map[string]*Scripted) {
 	adapters, scripts := map[string]Searcher{}, map[string]*Scripted{}
 	for id, disciplines := range s.Story.Libraries {
 		x := &Scripted{About: Describe{ID: id, Disciplines: disciplines, Lookup: id != "offline"}, Answers: map[string]Results{}, Lose: map[string]bool{"lost": true}}
+		dir := l.dir + "/provider-" + id
+		must(t, os.MkdirAll(dir, 0700))
+		x.Taken, err = os.OpenRoot(dir)
+		must(t, err)
+		t.Cleanup(func() { x.Taken.Close() })
 		var hits []Hit
 		for _, access := range s.Story.Searches[0].Access {
 			hits = append(hits, Hit{Title: access, DOI: "10.1/" + access, Access: access})
 		}
 		x.Answers["reply"] = Results{hits, map[string]int64{"requests": 1}, "p-1"}
 		x.Answers["lost"] = x.Answers["reply"]
+		x.Answers["no hits"] = Results{[]Hit{}, map[string]int64{"requests": 1}, "p-0"}
 		adapters[id], scripts[id] = x, x
 	}
 	guard := func(_ refs.Study, _ refs.Actor, q Query) (string, error) {
 		if strings.Contains(q.Query, "受限") {
 			return "", errors.New("restricted")
 		}
+		b.guarded++
 		return "egress-1", nil
 	}
 	return &Search{Store: l.Store, Adapters: adapters, Ledger: b, Guard: guard, Now: func() time.Time { return noon }}, b, scripts
@@ -185,6 +208,9 @@ func TestSearchOnce(t *testing.T) {
 	wait.Wait()
 	first, err := ask(bot, "one", "reply")
 	must(t, err)
+	if b.guarded != 1 {
+		t.Fatal("records of one request:", b.guarded)
+	}
 	if first.State != Finished || scripts["fixture"].Requests() != 1 || b.tasks[first.Job].Parent != "job-1" || b.tasks[first.Job].Egress != "egress-1" {
 		t.Fatalf("%+v %+v", first, b.tasks)
 	}
@@ -261,7 +287,7 @@ func TestReconcile(t *testing.T) {
 		t.Fatal("no receipt was written")
 	}
 	b.fail = false
-	delete(scripts["fixture"].taken, "job-b")
+	must(t, scripts["fixture"].Taken.Remove(takenName("job-b")))
 	if out, err = search.Reconcile(t.Context(), Pending{"job-b", study, me, q}); err != nil || out.State != Finished || b.receipts["job-b"].Usage["requests"] != 1 {
 		t.Fatal(out, err)
 	}
@@ -272,6 +298,104 @@ func TestReconcile(t *testing.T) {
 		if out, err = search.Reconcile(t.Context(), Pending{"job-c", study, me, q}); err != nil || out.State != Unverified || b.states["job-c"] != Unverified {
 			t.Error(name, out, err)
 		}
+	}
+}
+
+// What a request became is in the ledger. Neither the adapter nor the check of
+// what may leave has to be there to read it.
+func TestResend(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	search, b, scripts := l.desk(t)
+	ask := func(words, discipline string) (Outcome, error) {
+		return search.Run(t.Context(), study, me, SearchRequest{"one", Query{"fixture", discipline, words, nil}})
+	}
+	first, err := ask("reply", "psychology")
+	must(t, err)
+	delete(search.Adapters, "fixture")
+	search.Guard = func(refs.Study, refs.Actor, Query) (string, error) {
+		t.Error("checked again")
+		return "", errors.New("restricted")
+	}
+	again, err := ask("reply", "psychology")
+	must(t, err)
+	equal(t, again, first)
+	for _, other := range [][2]string{{"other", "psychology"}, {"reply", "finance"}, {" ", "psychology"}} {
+		_, err = ask(other[0], other[1])
+		is(t, err, refs.ErrConflict)
+	}
+	if b.guarded != 1 || scripts["fixture"].Requests() != 1 || len(b.tasks) != 1 {
+		t.Fatal("a repeat left something:", b.guarded, scripts["fixture"].Requests(), len(b.tasks))
+	}
+	// A new request still needs both.
+	_, err = search.Run(t.Context(), study, me, SearchRequest{"two", Query{"fixture", "psychology", "reply", nil}})
+	refused(t, err, "out_of_scope")
+}
+
+// A provider remembers what it took, whoever restarts in the meantime.
+func TestRestart(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	search, _, _ := l.desk(t)
+	q := Query{"fixture", "psychology", "lost", nil}
+	lost, err := search.Run(t.Context(), study, me, SearchRequest{"one", q})
+	if err != nil || lost.State != Unverified {
+		t.Fatal(lost, err)
+	}
+	l.Store = open(t, l.dir)
+	search, b, scripts := l.desk(t)
+	taken := scripts["fixture"].Taken
+	scripts["fixture"].Taken = nil
+	out, err := search.Reconcile(t.Context(), Pending{lost.Job, study, me, q})
+	if err != nil || out.State != Unverified || len(b.evidence) != 0 {
+		t.Fatal("a provider without a memory is no evidence", out, err)
+	}
+	scripts["fixture"].Taken = taken
+	out, err = search.Reconcile(t.Context(), Pending{lost.Job, study, me, q})
+	if err != nil || out.State != Finished || len(b.evidence) != 0 {
+		t.Fatal(out, err)
+	}
+}
+
+// Only a reply that says so means that nothing was found.
+func TestNothingFound(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	search, b, scripts := l.desk(t)
+	x := scripts["fixture"]
+	usage := map[string]int64{"requests": 1}
+	x.Answers["no list"] = Results{nil, usage, "p-2"}
+	x.Answers["no usage"] = Results{[]Hit{}, nil, "p-3"}
+	x.Answers["no number"] = Results{[]Hit{}, usage, " "}
+	for i, c := range []struct{ words, state string }{
+		{"no hits", Finished}, {"unscripted", Unverified}, {"lost", Unverified}, {"no list", Unverified}, {"no usage", Unverified}, {"no number", Unverified},
+	} {
+		q := Query{"fixture", "psychology", c.words, nil}
+		out, err := search.Run(t.Context(), study, me, SearchRequest{string(rune('a' + i)), q})
+		must(t, err)
+		if out.State != c.state || b.states[out.Job] != c.state || (out.Record != nil) != (c.state == Finished) {
+			t.Errorf("%s: %+v", c.words, out)
+			continue
+		}
+		if c.state == Finished {
+			if text := decode[Record](t, *out.Record).Empty(); !strings.Contains(text, "未找到") {
+				t.Error(text)
+			}
+			continue
+		}
+		// Asking later finds what was lost, but completes no half reply.
+		want := map[string]string{"unscripted": NotRun, "lost": Finished}[c.words]
+		if want == "" {
+			want = Unverified
+		}
+		if out, err = search.Reconcile(t.Context(), Pending{out.Job, study, me, q}); err != nil || out.State != want || (out.Record != nil) != (want == Finished) {
+			t.Errorf("%s, asked later: %+v %v", c.words, out, err)
+		}
+	}
+	var ids []string
+	must(t, l.Read(study, func(r *Reader) (err error) { ids, err = r.IDs("search"); return err }))
+	if len(ids) != 2 {
+		t.Fatal("stored searches:", ids)
 	}
 }
 
