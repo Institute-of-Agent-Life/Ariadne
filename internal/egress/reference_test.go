@@ -63,6 +63,10 @@ func TestReferences(t *testing.T) {
 	s := workspace(t)
 	task(t, s, "task", "t01")
 	task(t, s, "foreign", "another")
+	// The service checks the job records when it starts. The replies below have
+	// no metering, so the selections come first.
+	ex := selectText(t, s, c, pick{"c00001", 2, 4})
+	diff := selectText(t, s, c, pick{"c00002", 2, 4})
 	in := inputRef(t, s, "task", "核對單位")
 	report := Report{Run: c.run.ID, Units: []string{"01-2025-03"}}
 	pub, e := c.Publish(s, "table", summary, report)
@@ -174,7 +178,6 @@ func TestReferences(t *testing.T) {
 	fa := makeReply(t, s, "full-turn", "task", fp, nil)
 	deny("full-summary", summary, fa)
 	stage("full-ok", full, fa)
-	ex := selectText(t, s, c, pick{"c00001", 2, 4})
 	grant(t, s, c, ex, 1)
 	ep, e := c.Publish(s, "excerpt", ex, report)
 	must(t, e)
@@ -186,7 +189,6 @@ func TestReferences(t *testing.T) {
 	grant(t, s, c, ex, 0)
 	deny("full-excerpt", ex, fa)
 	grant(t, s, c, ex, 1)
-	diff := selectText(t, s, c, pick{"c00002", 2, 4})
 	for i, ref := range []Reference{ea, prev} {
 		id := fmt.Sprintf("inherit-%d-", i)
 		deny(id+"level", summary, ref)
