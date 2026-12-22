@@ -152,7 +152,7 @@ func TestWaitingAndReplay(t *testing.T) {
 		t.Fatal(got)
 	}
 	s.Reserve = nil
-	j, e = s.Continue(j.ID)
+	j, e = s.ContinueExternal(j.ID, func(j *Job) error { return nil })
 	must(t, e)
 	if j.Exec != "intent" {
 		t.Fatal(j)
