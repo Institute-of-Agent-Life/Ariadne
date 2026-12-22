@@ -72,6 +72,10 @@ def exact(fraction):
     return fraction.numerator if fraction.denominator == 1 else str(fraction)
 
 
+def amounts(values, path, least=0):
+    need(all(type(x) is int and x >= least for x in values), path, "integer of at least "+str(least))
+
+
 def aligned(d, *keys):
     size = len(d[keys[0]])
     for key in keys:

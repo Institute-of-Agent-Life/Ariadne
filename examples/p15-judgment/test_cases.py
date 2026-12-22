@@ -374,7 +374,7 @@ INVARIANTS={
     "gate.missing":("gate","decide(None,op)","decide('system',op)"),
     "habits.cli_allowed":("habits",'len(set(d["cli"]))','len(set(d["cli"])-{"attach"})'),
     "habits.cli_block":("habits",'decide("researcher","habit edit")','decide("researcher","habit list")'),
-    "habits.digest_reject":("habits","!=digest(terminal[first])","!=digest(shown[first])"),
+    "habits.digest_reject":("habits","!=digest(terminal[k])","!=digest(shown[k])"),
     "habits.ordered":("habits","records==reorder","records==reorder[::-1]"),
     "habits.p09":("p09","rejects+=1","rejects+=0"),
     "habits.signals":("habits",'len(set(d["signals"]))','len(set(d["signals"])-{"revoke"})'),
@@ -385,7 +385,7 @@ INVARIANTS={
                       'unchanged=original==encode([scores,d["opinions"][-1]])'),
     "panel.original":("panel","unchanged=original==encode([scores","unchanged=original==encode([altered"),
     "panel.self_unchanged":("panel",'authors[target]!=d["labels"][-1]','authors[target]!=d["labels"][1]'),
-    "rounds.causal":("rounds",'causal=len([r for r in valid if r["initial"]!=r["revised"]])>1 and len(set(exposure))==1',
+    "rounds.causal":("rounds",'causal=len(reconsider)>1 and len(set(exposure))==1',
                      'causal=bool(reconsider)'),
     "rounds.discussion_hidden":("rounds",'any(r["read"] for r in d["discussion_reads"]','any(not r["read"] for r in d["discussion_reads"]'),
     "rounds.distinct":("rounds","set(map(encode,writes.values()))","set(r['actor'] for r in writes.values())"),
@@ -474,6 +474,7 @@ for i,v in enumerate([["時間"],["協助"],["期限","時間","協助"],["期�
 for part,v in enumerate([[True,None],[True,None],[True,None]]):
     EFFECTS["twin.matched.1."+str(part)]=v
 
+REFUSALS["branches.edit_isolated"]=("trace.after_edit.2.choice","續","trace.after_edit.2")
 REFUSALS["habits.stored"]=("preview.output_before",["side","inline","bottom"],"preview.output_before")
 # Boolean domains have exactly one other value. Spell out which direction
 # applies, independent of the implementation.
@@ -682,6 +683,9 @@ class Scenarios(unittest.TestCase):
                 if path.endswith(".choice"):
                     value="續"
             replace(broken,path,value)
+            if field=="branches.edit_isolated":
+                # The spill persists, so only the comparison across the edit can see it.
+                replace(broken,path.replace("after_edit","after_stop"),value)
             if field=="habits.fallback_order":
                 broken["preview"].update(output_before=broken["layouts"],output_after=["side","top","bottom"])
             with self.assertRaisesRegex(Invalid,reason,msg=field+" not rejected"):

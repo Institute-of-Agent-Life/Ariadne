@@ -2987,6 +2987,11 @@
  {
   "file": "examples/p15-judgment/test_census.py",
   "class": "Census",
+  "name": "test_contract_agreement"
+ },
+ {
+  "file": "examples/p15-judgment/test_census.py",
+  "class": "Census",
   "name": "test_semantics"
  },
  {
@@ -5723,6 +5728,701 @@
   "file": "examples/p15-judgment/test_revision.py",
   "class": "Audit",
   "name": "test_zero_weight"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_accepted_citation_order"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_active_per_unit"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_answered_still_sealed"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_branches_confirmed_null"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_branches_confirmed_number"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_branches_confirmed_text"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_clean_history"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_closed_citation_order"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_contract_sources"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_contract_types"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_decisions_completed"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_disabled_after_registration"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_disabled_before_registration"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_execution_rep"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_forecast_actor"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_forecast_version"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_judgment_confirmed"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_late_offline_restart"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_lost_participant"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_missing_cell_reason"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_negative_amendment"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_negative_budget"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_negative_sample"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_no_forecast_experiences"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_no_plan_versions"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_offline_restart"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_partial_decision"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_partial_exclusion"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_partial_reordered"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_polluted_history"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_polluted_history_kept"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_prepared_tail"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_present_cell_reason"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_public_events"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_public_not_ready"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_public_recovery"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_branches_confirmed_null"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_branches_confirmed_number"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_branches_confirmed_text"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_execution_rep"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_forecast_actor"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_forecast_version"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_judgment_confirmed"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_late_seal"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_late_seal_broken"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_lost_participant"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_negative_amendment"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_negative_budget"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_negative_sample"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_no_forecast_experiences"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_no_plan_versions"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_not_run"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_not_run_broken"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_repeated_factor"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_rights_point"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_rights_time"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_rights_version"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_rounds_confirmed_null"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_rounds_confirmed_number"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_rounds_confirmed_text"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_same_resend"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_same_resend_broken"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_sealed_mark"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_sealed_order"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_sealed_order_broken"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_seat_submission"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_seat_submission_broken"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_stop_budget"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_stop_delta"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_stop_mode"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_stop_window"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_submit_attempt"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_system_absence"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_system_absence_broken"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_unknown_reassess"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_unregistered_candidate"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_unregistered_correction"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_unregistered_preview"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_unregistered_researcher"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_unregistered_rule"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_unregistered_settings"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recipe_zero_cost"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recorded_start"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_nobody_disabled"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_nobody_expired"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_nobody_valid"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_nobody_withdrawn"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_partial"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_researcher_disabled"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_researcher_expired"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_researcher_valid"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_researcher_withdrawn"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_simulation_disabled"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_simulation_expired"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_simulation_valid"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_simulation_withdrawn"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_system_disabled"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_system_expired"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_system_valid"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_system_withdrawn"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_twin_disabled"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_twin_expired"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_twin_valid"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_twin_withdrawn"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_unknown_disabled"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_unknown_expired"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_unknown_valid"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_recover_unknown_withdrawn"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_reordered_experiences"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_repeated_factor"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_resumed_independence"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_resumed_peeked"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_rights_point"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_rights_time"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_rights_version"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_rounds_confirmed_null"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_rounds_confirmed_number"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_rounds_confirmed_text"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_rule_withdrawn"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_sealed_mark"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_selected_both"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_selected_layout_only"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_selected_timing_only"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_shared_reason_revealed"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_skipped_reasons"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_stop_budget"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_stop_delta"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_stop_mode"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_stop_window"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_submit_attempt"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_unit_assignment"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_unknown_reassess"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_unregistered_candidate"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_unregistered_correction"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_unregistered_preview"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_unregistered_researcher"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_unregistered_settings"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_unsealed_reasons"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Closing",
+  "name": "test_zero_cost"
  },
  {
   "file": "examples/p15-judgment/test_revision.py",

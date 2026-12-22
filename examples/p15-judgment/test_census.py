@@ -2,6 +2,7 @@
 import copy
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,7 @@ ROOT=Path(__file__).resolve().parent
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(ROOT))
 import check
+import generate
 import policy
 import records
 import replay
@@ -405,7 +407,48 @@ def classify(key,source,base):
     return 2 if encode(result)!=encode(base) else 4
 
 
+# The generator writes one clean recipe, so its contract is narrower than the reducers in
+# these places. Anything else that only one side refuses is a defect.
+STRICTER=[(key,re.compile(key+r"\.json[ .](?:"+pattern+")")) for key,pattern in [
+    ("panel",r"factors\.\d\.\d none|series\.[23]\.version none"),     # unread label or malformed version
+    ("rounds",r"(attempts\.\d+\.received|shared) stage whitelist"),    # contamination is a direct input
+    ("rounds",r"requested none|(log\.\d+\.at|log_round\.absent_after) UTC time"),
+    ("stop",r"cap window|pair\.\d\.\d none"),
+    ("habits",r"preview\.rule_version withdrawn rule|rules empty"),    # a withdrawn rule is a 409, not an error
+    ("habits",r"(cache\.now\.\d|events\.\d+\.at) UTC time|(decisions\.h[23]|legacy\.(env|node)) none|edits\.2\.0 text"),
+    ("twin",r"sealed_events pair coverage"),                       # an unsealed cell is a group that is not ready
+    ("twin",r"(classification\.0\.0|unanswered|unknown) none|(early|recent|person)\.\d binary"),
+    ("daily",r"files isolation"),
+    ("decisions",r"operations\..*command binding"),                # the recipe also fixes every command name
+]]
+
+
 class Census(unittest.TestCase):
+    def test_contract_agreement(self):
+        def outcome(fn,*args):
+            try:
+                fn(*copy.deepcopy(args))
+            except Invalid as e:
+                return str(e)
+        disagreed=[]
+        used=set()
+        for key,reduce in check.FUNCTIONS.items():
+            doc=read(ROOT/(key+".json"))
+            self.assertIsNone(outcome(generate.contract,key,doc))
+            for path,value in enumerate_paths(key,doc):
+                if path==("synthetic",):
+                    continue
+                edited=linked(key,doc,path,value)
+                derived,contract=outcome(reduce,edited),outcome(generate.contract,key,edited)
+                if bool(derived)==bool(contract):
+                    continue
+                rules=[p for k,p in STRICTER if k==key and contract and p.match(contract)]
+                used.update(rules)
+                if not rules:
+                    disagreed.append((key,path,derived,contract))
+        self.assertEqual(disagreed,[])
+        self.assertEqual(used,{p for _,p in STRICTER})
+
     def test_semantics(self):
         start=time.monotonic()
         expected=check.compute(ROOT)

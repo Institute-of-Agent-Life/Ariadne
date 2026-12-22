@@ -4,7 +4,7 @@ from itertools import combinations
 from collections import Counter
 from fractions import Fraction
 import replay
-from records import aligned, unique, width, exact, execution, events, Versions, decide
+from records import amounts, aligned, unique, width, exact, execution, events, Versions, decide
 from common import digest
 from common import need, encode, utc
 import re
@@ -288,6 +288,7 @@ def rounds(d):
     need(set(d["modes"])<=set("swap random free limited".split()) and "swap" in d["modes"],
          "modes","discussion types")
     unique(d["modes"],"modes")
+    need(type(d["confirmed"]) is bool,"confirmed","boolean approval")
     allowed=["問題","證據"]
     contaminated=[]
     need(set(d["order"])==set(d["seats"]) and d["author"] in d["order"],"order","participants")
@@ -310,6 +311,7 @@ def rounds(d):
     sizes=[]
     extra=[]
     history={}
+    exposed={}
     diagnosis=[]
     gaps=[]
     reconsider=[]
@@ -331,15 +333,18 @@ def rounds(d):
             need(encode(row["identity"])==encode(ident),"attempts.identity","execution mismatch")
             need(row["revisit"]==history.get(seat),"attempts.revisit","own prior only")
             need(row["basis"] in d["evidence"],"attempts.basis","missing evidence")
+            earlier=exposed.get(seat,False)
             history[seat]=row["initial"]
+            exposed[seat]=row["session"] in contaminated
             prior.append(seat)
-            if row["session"] in contaminated:
+            if exposed[seat]:
                 continue
             if row["basis"] in d["supplement"] and row["initial"]=="解除":
                 diagnosis.append(seat)
             if row["initial"]=="推廣" and "可比性" not in allowed:
                 gaps.append(seat)
-            if row["initial"]!=row["revised"]:
+            # The log keeps an exposed opinion, but it cannot ground a later revision.
+            if row["initial"]!=row["revised"] and not earlier:
                 reconsider.append([row["revisit"],row["initial"],row["revised"]])
         need(prior==d["seats"],stage,"complete seats")
         extra.append(d["extras"][i] not in allowed)
@@ -381,7 +386,7 @@ def rounds(d):
                 parallel=[s in {"核心","異常"} for s in d["triggers"]],
                 matched=all(set(v)-{"舊意見","反向"}==base for v in fields.values()),exposure=exposure,
                 contaminated=exposure_for("without",fields["without"]+["舊意見"])=="contaminated",
-                confounded=sorted((base|{d["extra"]})-base),causal=len([r for r in valid if r["initial"]!=r["revised"]])>1 and len(set(exposure))==1,
+                confounded=sorted((base|{d["extra"]})-base),causal=len(reconsider)>1 and len(set(exposure))==1,
                 history_sizes=list(map(len,d["conditions"])),direction_only=left[0]==right[0] and left[1]!=right[1],
                 leak=any(v[1] in d["leaked"] for v in (left,right)),
                 export_isolated=left[0]=="模擬" and right[0] not in d["history"],
@@ -415,14 +420,25 @@ def stopping(seq,w,minimum,delta,cap,attempts,manual=False,budget=True):
     return "continue"
 
 
+def activity(units,progress,judge):
+    """Active units at each point. A unit is one seat in one comparison set, given by the
+    executed answers of its arms, so a prepared answer behind a stop is never read."""
+    return [replay.active_units({key:[judge(arm[:n]) for arm in arms] for key,arms in units.items()})
+            for n in progress]
+
+
 def stop(d):
     need(len(d["pair"])==2,"pair","conditions")
     need(d["modes"] and set(d["modes"])<=set(["fixed","auto"]),"modes","mode")
     def judge(s,**kw):
         return stopping(s,d["window"],d["minimum"],ratio(d["delta"]),d["cap"],d["attempts"],**kw)
     need(type(d["window"]) is int and d["window"]>0,"window","positive")
+    amounts(d["budgets"],"budgets")
+    amounts(d["batch"],"batch")
+    amounts(d["progress"],"progress")
     stats=[]
     counts=[]
+    runs=[]
     for idx,s in enumerate(d["series"]):
         need(s and set(s)<=set("01-"),"series","binary attempts")
         executions=[]
@@ -438,20 +454,23 @@ def stop(d):
             n=event["seq"]
             need(n<=i,"series","execution after stop")
             need(event["answer"]==s[n-1],"series","execution mismatch")
-        if idx==0:
-            active=[bool(replay.active_units({"seat":[judge("".join(r["answer"] for r in recorded[:n]))]}))
-                    for n in d["progress"]]
+        runs.append("".join(r["answer"] for r in recorded))
         clean=s[:i].replace("-","")
         counts.append([len(clean),i-len(clean)])
         stats.append([state,i,state=="stable_share" and max(Counter(clean).values())*4<3*len(clean)])
     pairs=replay.repeated(["with","without"],d["pair"])
     empty=replay.repeated(["with","without"],[d["pair"][0][1:],d["pair"][1][1:]])
+    # The series are separate cases. The progress points follow the first unless units assigns arms.
+    units=d.get("units",{"seat":[0]})
+    active=[bool(keys) for keys in activity({k:[runs[i] for i in v] for k,v in units.items()},d["progress"],judge)]
     priority=[]
+    # Each pair meets both conditions by construction, starting from a settled run.
+    settled="0"*max(d["minimum"],2*d["window"])
     for a,b in combinations(range(5),2):
         cases=(a,b)
-        s=d["series"][0]
+        s=settled
         if 3 in cases:
-            s=(s*d["cap"])[:d["cap"]]
+            s="0"*d["cap"]
         if 2 in cases:
             s+="-----"
         priority.append(judge(s,manual=0 in cases,budget=1 not in cases))
@@ -474,6 +493,7 @@ def closure(graph, roots):
 
 def branches(d):
     width(d["changes"],3,"changes")
+    need(type(d["confirmed"]) is bool,"confirmed","boolean approval")
     need(all(type(x) is int and x in (0,1) for row in d["changes"] for x in row),"changes","binary")
     width(d["evidence"],3,"evidence")
     need(len(d["paths"])==2 and len(d["intervention"])==4,"paths","two paths and factorial design")

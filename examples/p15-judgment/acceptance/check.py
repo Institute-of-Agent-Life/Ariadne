@@ -10,7 +10,7 @@ import unicodedata
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[2]
 PIN="15d8f14d222b285f8dc6051184bda6b420562cbe5fe88f0eead1337e979875df"
-MANDATORY="2e4926b81b8ef25559cf7ce8f81cef712294375d0059124919404b45851c73aa"
+MANDATORY="06b85cfd433e7933c61b5ebfcf0075935bab810a6e0b86d52b5550b179d4b623"
 PRIOR={"p07","p08","p10","p11","s01","p12","p13","p14"}
 DEFERRED={"R17.05/real_reviewers","R17.10/real_history","R17.12/real_old_model"}
 REASON="需要真實評審、真實歷史或真實舊模型，本輪沒有這些前提；合成樣例的通過不能填寫本項"

@@ -1,5 +1,7 @@
 """Synthetic r7 controls. Direct calls deliberately bypass fixture premises."""
 import copy
+from contextlib import redirect_stdout
+import io
 import sys
 import subprocess
 import tempfile
@@ -320,6 +322,7 @@ class Review(unittest.TestCase):
         self.bad_recipe("d['decisions.json']['operations']['POST /v1/adoptions']['cli']=None","cli")
 
 
+import generate
 import panel
 import policy
 import records
@@ -887,6 +890,439 @@ def audits():
 
 
 audits()
+
+
+class Closing(unittest.TestCase):
+    """Recipes must fail before the first write. Derivations read every relevant record."""
+    def generated(self,*edits):
+        docs,answer=generate.build()
+        for key,edit in edits:
+            edit(docs[key+".json"])
+        with tempfile.TemporaryDirectory() as tmp:
+            error=None
+            with patch.object(generate,"build",lambda:(docs,answer)),redirect_stdout(io.StringIO()):
+                try:
+                    generate.main(Path(tmp))
+                except Invalid as e:
+                    error=str(e)
+            return len(list(Path(tmp).iterdir())),error
+
+    def result(self,key,edit=None):
+        d=source(key)
+        if edit:
+            edit(d)
+        return check.FUNCTIONS[key](d)
+
+    def test_contract_types(self):
+        for form,good,bad in [(generate.NAT,0,-1),(generate.POS,1,0),(generate.BIT,1,True),(generate.TEXT,"x",""),
+                              (generate.DAY,"2025-01-05T00:00:00Z","2025-01-05"),(bool,False,0),([generate.NAT],[],[None]),
+                              ({"a":bool,"b?":bool},{"a":True},{"b":True}),((None,"x"),None,"y")]:
+            generate.shape(good,form,"p")
+            with self.assertRaisesRegex(ValueError,"p"):
+                generate.shape(bad,form,"p")
+
+    def test_contract_sources(self):
+        docs,answer=generate.build()
+        generate.preflight(docs,answer)
+        del docs["stop.json"]
+        with self.assertRaisesRegex(Invalid,"file set"):
+            generate.preflight(docs,answer)
+
+    # Several selected judgments and several citations
+    def selected(self,order,h1="confirmed",h2="confirmed"):
+        d=source("habits")
+        d["decision_seq"]=1
+        d["decisions"].update(h1=h1,h2=h2)
+        d["judgments"][0]["confirmed"]=h1=="confirmed"
+        d["judgments"][1]["confirmed"]=h2=="confirmed"
+        d["preview"]["items"]=order
+        if h1!="confirmed":
+            d["preview"]["output_after"]=d["layouts"]
+        return policy.habits(d)
+
+    def test_selected_both(self):
+        a,b=self.selected(["h1","h2"]),self.selected(["h2","h1"])
+        self.assertEqual((a["reminders"],a["after"]),([False]*3,["side","inline","bottom"]))
+        for key in set(a)-{"preview"}:
+            self.assertEqual(a[key],b[key],key)
+
+    def test_selected_layout_only(self):
+        for order in (["h1","h2"],["h2","h1"]):
+            a=self.selected(order,h2="undecided")
+            self.assertEqual((a["reminders"],a["after"]),([True]*3,["side","inline","bottom"]))
+
+    def test_selected_timing_only(self):
+        for order in (["h1","h2"],["h2","h1"]):
+            a=self.selected(order,h1="kept")
+            self.assertEqual((a["reminders"],a["after"]),([False]*3,["inline","side","bottom"]))
+
+    def accepted(self,cites,action):
+        d=source("habits")
+        d["events"]=[]
+        for r in d["feedback"]:
+            r["events_head"]=0
+        d["feedback"][1]["response"]=action
+        d["judgments"][0]["cites"]=cites
+        return policy.habits(d)
+
+    def test_accepted_citation_order(self):
+        for cites in (["s0","s1"],["s1","s0"]):
+            a=self.accepted(cites,"accepted")
+            self.assertEqual((a["questioned"],a["ranking"][-1]),(["h1"],["inline","side","bottom"]),cites)
+
+    def test_closed_citation_order(self):
+        for cites in (["s0","s1"],["s1","s0"]):
+            a=self.accepted(cites,"closed")
+            self.assertEqual((a["questioned"],a["ranking"][-1]),([],["inline","bottom","side"]),cites)
+
+    def test_rule_withdrawn(self):
+        d=source("habits")
+        old=policy.preview_inputs(d)
+        self.assertEqual(replay.confirm(old,d),(200,"ok"))
+        d["rules"]=[1,2]
+        self.assertEqual(replay.confirm(old,d),(200,"ok"))
+        d["rules"]=[2]
+        self.assertEqual(replay.confirm(old,d),(409,"preview_changed"))
+
+    # Recovery
+    def recovery(self,role,case="valid"):
+        d=source("gate")
+        d.update(role=role,expires=None,rights_log=[],states=["enabled"])
+        for c in d["checkpoints"]:
+            c.update(rights=0,states=1)
+        n=d["points"].index("recover")
+        if case=="expired":
+            d["expires"]=d["checkpoints"][n]["at"]
+        if case=="withdrawn":
+            d["rights_log"]=source("gate")["rights_log"][:1]
+            for c in d["checkpoints"][n:]:
+                c["rights"]=1
+        if case=="disabled":
+            d["states"]=["enabled","disabled"]
+            for c in d["checkpoints"][n:]:
+                c["states"]=2
+        seen={}
+        original=replay.run_batch
+        def follow(*args):
+            return original(*args,trace=seen)
+        with patch.object(replay,"run_batch",follow):
+            a=policy.gate(d)
+        return a["recovered"],a["idempotent"],seen["intents"],sorted(seen["receipts"])
+
+    def test_recover_partial(self):
+        # A registration interrupted after its first row is completed before any intent.
+        for partial in ([True,True],[True,False],[False,False]):
+            trace={}
+            self.assertEqual(replay.run_batch([3,2],partial,["waiting"]*2,True,trace),([2,2],True))
+            self.assertEqual(sorted(trace["receipts"].items()),[(0,(0,3)),(1,(1,2))])
+            self.assertEqual(replay.run_batch([3,2],partial,["waiting"]*2,False,trace),([2,0],True))
+            self.assertEqual((trace["intents"],trace["receipts"]),([],{}))
+
+    def settings(self,states,first,later):
+        d=source("gate")
+        d.update(role="researcher",expires=None,rights_log=[],states=states)
+        for i,c in enumerate(d["checkpoints"]):
+            c.update(rights=0,states=later if i else first)
+        a=policy.gate(d)
+        return a["points"],a["invalidated"]
+
+    def test_disabled_before_registration(self):
+        self.assertEqual(self.settings(["disabled","enabled"],2,2),([True]*5,False))
+
+    def test_disabled_after_registration(self):
+        self.assertEqual(self.settings(["enabled","disabled","enabled"],1,3),([True]+[False]*4,True))
+
+    # Contaminated history
+    def revisited(self,polluted):
+        def edit(d):
+            rows={r["session"]:r for r in d["attempts"]}
+            if polluted:
+                rows["S22"]["received"]=rows["S22"]["received"]+["舊意見"]
+            rows["S22"]["initial"]=rows["S23"]["revisit"]="須可比"
+        a=self.result("rounds",edit)
+        return a["contamination"],a["reconsider"],a["revisions"]
+
+    def test_polluted_history(self):
+        self.assertEqual(self.revisited(True),(["S22"],None,0))
+
+    def test_clean_history(self):
+        self.assertEqual(self.revisited(False),([],["限新","須可比","限新"],2))
+
+    def test_polluted_history_kept(self):
+        # The log still has to name the opinion that the seat really gave.
+        def edit(d):
+            rows={r["session"]:r for r in d["attempts"]}
+            rows["S22"]["received"]=rows["S22"]["received"]+["舊意見"]
+            rows["S22"]["initial"]="須可比"
+        with self.assertRaisesRegex(Invalid,"attempts.revisit own prior only"):
+            self.result("rounds",edit)
+
+    # Active units and prepared answers
+    def test_prepared_tail(self):
+        base=self.result("stop")
+        self.assertEqual((base["alternate"],base["active"]),(["stable_share",16,True],[True,False]))
+        for tail in ("","-----","1111","0-0-0","1"*12):
+            a=self.result("stop",lambda d:d["series"].__setitem__(0,"01"*8+tail))
+            self.assertEqual(a,base,tail)
+
+    def test_active_per_unit(self):
+        d=source("stop")
+        def judge(s):
+            return panel.stopping(s,d["window"],d["minimum"],panel.ratio(d["delta"]),d["cap"],d["attempts"])
+        settled,moving="01"*8,"0"*8+"1"*12
+        units={("Codex","a"):[settled],("Claude Code","a"):[moving],("Codex","b"):[settled,moving]}
+        at=panel.activity(units,[15,16,20],judge)
+        self.assertEqual(at,[set(units),{("Claude Code","a"),("Codex","b")},{("Claude Code","a"),("Codex","b")}])
+        units[("Claude Code","a")]=[settled]
+        self.assertEqual(panel.activity(units,[16],judge),[{("Codex","b")}])
+
+    def test_unit_assignment(self):
+        self.assertEqual(self.result("stop",lambda d:d.update(units={"a":[0]}))["active"],[True,False])
+        self.assertEqual(self.result("stop",lambda d:d.update(units={"a":[0],"b":[1]}))["active"],[True,True])
+
+    # Question groups
+    def test_unsealed_reasons(self):
+        self.assertEqual([self.result("twin")[k] for k in ("reason_pair","legal")],[["期限","測量"],9])
+        a=self.result("twin",lambda d:d["sealed_events"].pop())
+        self.assertEqual((a["ready"],a["reason_pair"],a["legal"],a["independent_items"]),([False,False],[None,None],0,[]))
+
+    def test_missing_cell_reason(self):
+        def edit(text):
+            def change(d):
+                d["marked"]=[[],[[0,1],[1,1]]]
+                d["participation"][0][1]=False
+                d["sealed_events"].remove([0,1])
+                d["reasons"][1][0]=text
+            return change
+        a,b=(self.result("twin",edit(t)) for t in ("測量","期限"))
+        self.assertEqual(a,b)
+        self.assertEqual((a["ready"][-1],a["reason_pair"]),(True,["期限",None]))
+        self.assertEqual([row[1] for row in a["matched"][0]],[None]*3)
+
+    def test_present_cell_reason(self):
+        a,b=(self.result("twin",lambda d:d["reasons"][1].__setitem__(0,t))["reason_pair"] for t in ("測量","期限"))
+        self.assertEqual((a,b),(["期限","測量"],["期限","期限"]))
+
+    def test_skipped_reasons(self):
+        a=self.result("twin",lambda d:d.update(states=[["skip"]]*4,action_at_reveal=[1]*4))
+        self.assertEqual((a["opened"],a["reason_pair"],a["independent_items"],a["legal"]),([],[None,None],[],4))
+
+    def resumed(self,peek,order=("skip","resume","answer")):
+        return self.result("twin",lambda d:d.update(peek=peek,states=[list(order)]*4,action_at_reveal=[1]*4))
+
+    def test_resumed_independence(self):
+        # Question 0 is answered while nothing is open. Every later one follows a reveal.
+        a=self.resumed(3)
+        self.assertEqual((a["opened"],a["resumed_open"],a["independent_items"]),([],[0,1,2,3],[0]))
+
+    def test_resumed_peeked(self):
+        for peek in (0,1):
+            self.assertEqual(self.resumed(peek)["independent_items"],[])
+
+    def test_shared_reason_revealed(self):
+        def edit(d,reason):
+            d["reasons_shared"]=["欄義","別的","期限",reason]
+        a=self.result("twin",lambda d:edit(d,"欄義"))
+        self.assertEqual((a["opened"],a["independent_items"]),([0,3],[]))
+        b=self.result("twin",lambda d:edit(d,"日誌"))
+        self.assertEqual((b["opened"],b["independent_items"]),([0,3],[3]))
+
+    def test_answered_still_sealed(self):
+        record=dict(choice="甲")
+        def view(*flags):
+            return replay.sealed_question("group","q","due",record,*flags)
+        sealed=dict(set="group",question="q",sealed=True,due="due")
+        self.assertEqual([view(True,False),view(False,True),view(False,False)],[sealed]*3)
+        self.assertEqual(view(True,True),record)
+        self.assertIsNone(view(True,True,False))
+
+    def opened(self,states,cut,participation=None):
+        rows=participation or [[True]]*len(states)
+        return replay.question_set(rows,[[]],states,cut,[1],detail=True)["public"]
+
+    def test_public_events(self):
+        self.assertEqual(self.opened([["answer"],["answer"]],[1,1]),["group_started","item_opened","item_opened","group_opened"])
+        self.assertEqual(self.opened([["answer"],["postpone"]],[1,1]),["group_started","item_opened"])
+
+    def test_public_recovery(self):
+        states=[["answer"],["postpone","resume","answer"]]
+        self.assertEqual(self.opened(states,[1,1]),["group_started","item_opened","item_opened","group_opened"])
+        self.assertEqual(self.opened([states[0],["postpone","resume"]],[1,1]),["group_started","item_opened"])
+
+    def test_public_not_ready(self):
+        self.assertEqual(self.opened([["answer"],["answer"]],[1,1],[[True],[False]]),[])
+
+    # Amendments
+    def amended(self,choices,edit=None):
+        def change(d):
+            d["choices"]=choices
+            if edit:
+                edit(d)
+        a=self.result("twin",change)
+        return [a["amend_states"],a["direct"],a["indirect"],a["rerun"],a["pending"]]
+
+    def test_partial_decision(self):
+        self.assertEqual(self.amended(["include",None,None]),
+            [{"預測":"waiting_resources","另案":"undecided","比較":"waiting_resources","無關":"unaffected"},["預測"],["比較"],[0,0],True])
+
+    def test_partial_exclusion(self):
+        a=self.amended(["exclude",None,None])
+        self.assertEqual((a[0]["預測"],a[0]["另案"],a[1],a[3],a[4]),("excluded","undecided",[],[0,0],True))
+
+    def test_partial_reordered(self):
+        def swap(d):
+            for k in ("decision_ids","choices"):
+                d[k][:2]=d[k][:2][::-1]
+        self.assertEqual(self.amended(["include",None,None],swap),self.amended(["include",None,None]))
+
+    def test_decisions_completed(self):
+        a=self.amended(["include","include",None])
+        self.assertEqual((a[0]["預測"],a[0]["另案"],a[1],a[3],a[4]),("done","done",["預測","另案"],[1,3],False))
+        b=self.amended(["include","exclude",None])
+        self.assertEqual((b[0]["預測"],b[0]["另案"],b[4]),("done","excluded",False))
+
+    # Experiences
+    def test_reordered_experiences(self):
+        base=self.result("action")
+        self.assertEqual(base["unknown"],"未知")
+        for order in ([2,1,0,3],[3,2,1,0],[1,2,3,0]):
+            a=self.result("action",lambda d:d.update(episodes=[d["episodes"][i] for i in order]))
+            for key in base:
+                # These two list each experience by position, without the reassessed one.
+                want=[base[key][i] for i in order if i<3] if key in ("observations","first") else base[key]
+                self.assertEqual(a[key],want,key)
+
+    def test_recorded_start(self):
+        def edit(d):
+            d["episodes"][2].update(start=5,work=[5])
+        self.assertNotEqual(self.result("action",edit)["unknown"],"未知")
+
+    def restarted(self,days,offline):
+        def edit(d):
+            row=next(r for r in d["episodes"] if r["id"]==d["reassess"]["experience"])
+            row["stop"]=[14]
+            if not offline:
+                row["work"]+=days
+            d["offline"]=days if offline else []
+        return self.result("action",edit)["restarts"]["改期"]
+
+    def test_offline_restart(self):
+        self.assertEqual((self.restarted([15,25],True),self.restarted([15,25],False)),([15],[15]))
+        self.assertEqual(self.restarted([],True),[])
+
+    def test_late_offline_restart(self):
+        self.assertEqual(self.restarted([101,102],True),self.restarted([],True))
+
+
+def closures():
+    def add(name,fn):
+        name="test_"+name
+        if hasattr(Closing,name):
+            raise ValueError(name)
+        fn.__name__=name
+        setattr(Closing,name,fn)
+
+    def refuse(name,key,edit,pattern,control=None):
+        """The derivation and the generator refuse it, without a file. The control differs in that field only."""
+        def derived(self):
+            self.result(key,control)
+            with self.assertRaisesRegex(Invalid,pattern[0]):
+                self.result(key,edit)
+        def recipe(self):
+            self.assertEqual(self.generated((key,control or (lambda d:None))),(12,None))
+            count,error=self.generated((key,edit))
+            self.assertEqual(count,0)
+            self.assertRegex(error or "accepted",key+r"\.json.*"+pattern[-1])
+        if pattern[0]:
+            add(name,derived)
+        add("recipe_"+name,recipe)
+
+    def factor(d,row):
+        d["changes"][1]=row
+        for rows in d["trace"].values():
+            rows[1]["conditions"]=row
+    refuse("forecast_version","twin",lambda d:d["forecast_log"][1].update(version=99),["forecast_log.version","forecast_log.1.version"])
+    refuse("forecast_actor","twin",lambda d:d["forecast_log"][0].update(actor="researcher"),["forecast_log.0.actor"])
+    refuse("rights_version","gate",lambda d:d["rights_log"][0].update(version=99),["rights_log"],
+           lambda d:d["rights_log"][0].update(version=2))
+    refuse("rights_time","gate",lambda d:d["checkpoints"][3].update(at="2025-01-07T00:00:00Z"),["checkpoints"],
+           lambda d:d["checkpoints"][3].update(at=d["checkpoints"][4]["at"]))
+    refuse("rights_point","gate",lambda d:d["checkpoints"].pop(),["points|checkpoints"])
+    refuse("submit_attempt","rounds",lambda d:d["log"][1]["execution"].update(attempt=0),["attempt"],
+           lambda d:d["log"][1]["execution"].update(attempt=2))
+    refuse("execution_rep","rounds",lambda d:d["attempts"][0]["identity"].update(rep=3),["attempts.*identity"])
+    refuse("sealed_mark","twin",lambda d:d["marked"][1].append([0,0]),["marked"])
+    refuse("unknown_reassess","action",lambda d:d["reassess"].update(experience="未登記"),["reassess.experience"],
+           lambda d:d["reassess"].update(experience="補記"))
+    for key in ("plan_versions","forecast_experiences"):
+        refuse("no_"+key,"action",lambda d,key=key:d.pop(key),[key])
+    refuse("repeated_factor","branches",lambda d:factor(d,d["changes"][0]),["changes"])
+    refuse("lost_participant","panel",lambda d:d.update(participating=d["participating"][:-1]),["participating"],
+           lambda d:d.update(participating=d["participating"][::-1]))
+    refuse("stop_window","stop",lambda d:d.update(window=0),["window"])
+    refuse("stop_delta","stop",lambda d:d.update(delta="1_0"),["delta"],lambda d:d.update(delta="0.25"))
+    refuse("stop_mode","stop",lambda d:d.update(modes=["fixed","later"]),["modes"],lambda d:d.update(modes=["auto","fixed"]))
+    refuse("stop_budget","stop",lambda d:d.update(budgets=[-1,4]),["budgets"],lambda d:d.update(budgets=[0,4]))
+    refuse("negative_budget","cross",lambda d:d.update(budgets=[0,-1]),["budgets"],lambda d:d.update(budgets=[0,0]))
+    refuse("negative_sample","cross",lambda d:d.update(importance=[1,-1]),["importance"],lambda d:d.update(importance=[1,0]))
+    refuse("zero_cost","cross",lambda d:d.update(cost=0),["cost"],lambda d:d.update(cost=1))
+    refuse("negative_amendment","twin",lambda d:d.update(budgets=[1,-1]),["budgets"],lambda d:d.update(budgets=[1,0]))
+    for key in ("branches","rounds"):
+        for name,value in (("text","false"),("number",1),("null",None)):
+            refuse(key+"_confirmed_"+name,key,lambda d,value=value:d.update(confirmed=value),["confirmed"],
+                   lambda d:d.update(confirmed=True))
+    refuse("judgment_confirmed","habits",lambda d:d["judgments"][0].update(confirmed="false"),["judgments.confirmed","judgments.0.confirmed"])
+    for name,edit,path in [
+        ("candidate",lambda d:d["preview"]["candidates"][0].update(version=99),"candidates"),
+        ("settings",lambda d:d["preview"]["settings"].__setitem__(1,99),"settings"),
+        ("researcher",lambda d:d["preview"].update(researcher_setting=99),"settings|researcher_setting"),
+        ("correction",lambda d:d["preview"].update(corrections=[99]),"corrections"),
+        ("preview",lambda d:d["preview"].update(version=99),"version|corrections")]:
+        refuse("unregistered_"+name,"habits",edit,["preview.*("+path+")"])
+    refuse("unregistered_rule","habits",lambda d:d.update(rules=[2]),[None,"rule_version"],lambda d:d.update(rules=[1,2]))
+
+    def allow(name,key,edit,broken,pattern,want=None):
+        """A legal recipe that differs from the bundled one, next to its illegal neighbour."""
+        def legal(self):
+            result=self.result(key,edit)
+            for field,value in (want or {}).items():
+                self.assertEqual(select(result,field),value,field)
+            self.assertEqual(self.generated((key,edit)),(12,None))
+        def illegal(self):
+            count,error=self.generated((key,broken))
+            self.assertEqual(count,0)
+            self.assertRegex(error or "accepted",key+r"\.json.*"+pattern)
+        add("recipe_"+name,legal)
+        add("recipe_"+name+"_broken",illegal)
+
+    def absence(at):
+        return lambda d:d["log"][2].update(actor="system",at=at)
+    allow("system_absence","rounds",absence("2025-01-05T00:00:00Z"),absence("2025-01-04T23:59:59Z"),"absence before the deadline")
+    allow("seat_submission","rounds",lambda d:d["log"][1].update(actor="seat"),
+          lambda d:d["log"][1].update(actor="simulation"),"operation role")
+    allow("same_resend","rounds",lambda d:d["log"].append(dict(d["log"][1])),
+          lambda d:d["log"].append(dict(d["log"][1],actor="seat")),"different retry",{"replay_once":True})
+    def seal(d,event=True):
+        d["marked"]=[[],[]]
+        d["participation"][1][1]=True
+        if event:
+            d["sealed_events"].append([1,1])
+    allow("late_seal","twin",seal,lambda d:seal(d,False),"pair coverage",{"ready":[True,True],"missing":0})
+    def unrun(**extra):
+        return lambda d:d["cells"][0]["output"].__setitem__(0,dict(state="not_run",reason="budget",**extra))
+    allow("not_run","cross",unrun(),unrun(output=1),r"cells\.0\.output\.0")
+    allow("sealed_order","twin",lambda d:d["sealed_events"].reverse(),
+          lambda d:d["sealed_events"].append(d["sealed_events"][0]),"sealed_events",{"ready":[False,True]})
+
+    for role in (None,"unknown","simulation","twin","system","researcher"):
+        for case in ("valid","expired","withdrawn","disabled"):
+            def recover(self,role=role,case=case):
+                issued=[0,1] if role=="researcher" and case=="valid" else []
+                self.assertEqual(self.recovery(role,case),([2,len(issued)],True,issued,issued))
+            add("recover_"+(role or "nobody")+"_"+case,recover)
+
+
+closures()
 
 
 if __name__=="__main__":

@@ -1,5 +1,5 @@
 """Synthetic stimuli drive these pure reducers. No case IDs or fixture constants."""
-from records import bind_design, read_answer, Versions, decide, events, execution, fold_questions, aligned, unique
+from records import amounts, bind_design, read_answer, Versions, decide, events, execution, fold_questions, aligned, unique
 from common import need, digest, encode, utc
 
 
@@ -40,6 +40,7 @@ def remind(context,settings,history,closed):
 
 def reserve(costs,total,budget,cancel=None):
     need(costs and all(type(c) is int and c>0 for c in costs),"costs","positive batch")
+    amounts([total,budget],"budgets")
     if sum(costs)>min(total,budget):
         return [],0
     active=[i for i in range(len(costs)) if i!=cancel]
@@ -82,9 +83,11 @@ def amend(d):
         registry.get(event["prediction"],"prediction")
         need(event["decision"] in (None,"include","exclude"),"choices","enum")
         by_ref[event["prediction"]["id"]]=event["decision"]
-    decisions=[by_ref.get(k) for k in candidates]
-    pending=any(x is None for x in decisions)
-    direct=[k for k,choice in zip(candidates,decisions) if choice=="include"] if not pending else []
+    # A decided candidate keeps its own state. Only dispatch waits for the whole batch.
+    pending=any(by_ref.get(k) is None for k in candidates)
+    direct=[k for k in candidates if by_ref.get(k)=="include"]
+    amounts(d["budgets"],"budgets")
+    amounts(d["costs"],"costs",1)
     affected=direct.copy()
     for source in affected:
         for k,v in graph.items():
@@ -93,7 +96,7 @@ def amend(d):
     counts=[]
     attempts={}
     for budget in d["budgets"]:
-        for i,k in enumerate(affected):
+        for i,k in enumerate(affected if not pending else []):
             cost=d["costs"][min(i,len(d["costs"])-1)]
             if k in attempts:
                 continue
@@ -144,6 +147,10 @@ def owner_view(obj,owner=None):
 
 
 def sample_plans(models,sources,bank,budgets,importance,cost):
+    # A negative size would slice from the end of the bank.
+    amounts(budgets,"budgets")
+    amounts(importance,"importance")
+    amounts([cost],"cost",1)
     pairs=[(m,s) for m in models for s in sources]
     need(pairs and len(set(pairs))==len(pairs),"cells","distinct combinations")
     for budget,weight in zip(budgets,importance):
@@ -218,10 +225,10 @@ def correction_versions(edits,decisions,modes,selected):
     immutable=encode(decisions)
     history=[]
     for scope in edits:
-        history.append(tuple(scope) if decisions[selected]=="confirmed" else ())
+        history.append(tuple(scope) if any(decisions[k]=="confirmed" for k in selected) else ())
     data=tuple(history)
     frozen=encode(data)
-    only=[selected] if "this_only" in modes else list(decisions)
+    only=list(selected) if "this_only" in modes else list(decisions)
     return dict(reopened=list(history[0]),shrink=sorted(set(data[0])-set(data[1])),
                 history=list(map(len,data)),this_only=only,
                 unrelated=encode(decisions)==immutable and encode(data)==frozen and
@@ -309,19 +316,22 @@ def repeated(conditions,attempts):
     return len(keys),sum(x[i]-y[i] for i in keys)
 
 
-def run_batch(costs,registered,waiting):
-    jobs={i:"waiting" for i,x in enumerate(registered) if x}
+def run_batch(costs,registered,waiting,permitted,trace=None):
+    """Return the reconciled jobs, the intents issued by this recovery and whether a rerun adds none."""
     # Reconcile all records from the reservation before issuing any intent.
-    if len(jobs)!=len(costs):
-        jobs.update({i:"waiting" for i in range(len(costs))})
-    count=len(jobs)
+    jobs=[i for i,x in enumerate(registered) if x]
+    jobs+=[i for i in range(len(costs)) if i not in jobs]
+    pending=[i for i in jobs if waiting[i]=="waiting"]
     receipts={}
+    issued=[]
     for _ in range(2):
-        for i in jobs:
-            if i not in receipts and jobs[i]=="waiting" and waiting[i]=="waiting":
+        for i in pending:
+            if permitted and i not in receipts:
+                issued.append(i)
                 receipts[i]=(i,costs[i])
-                jobs[i]="intent"
-    return [count,0],len(receipts)==count
+    if trace is not None:
+        trace.update(intents=issued,receipts=receipts)
+    return [len(jobs),len(issued)],len(pending)==len(jobs) and len(issued)==len(receipts)
 
 
 def question_set(participation,marked,states,cut,versions,*,detail=False,complete=True):
@@ -356,7 +366,8 @@ def question_set(participation,marked,states,cut,versions,*,detail=False,complet
             append("missing",question=questions[i],twin_version=twins[j])
         ready.append(complete and fold_questions(log,registry,questions,twins)["ready"])
     if not ready[-1]:
-        return (ready,[],[]) if detail else (ready,[])
+        blank=dict(ready=ready,opened=[],resumed=[],seen={},actions=0,public=[])
+        return blank if detail else (ready,[])
     append("start")
     pending=False
     from twin import fold
@@ -372,7 +383,6 @@ def question_set(participation,marked,states,cut,versions,*,detail=False,complet
     published=[i for i,q in enumerate(questions) if encode(q) in result["opened"]]
     if not detail:
         return ready,published
-    resumed=[]
     if result["submitted"]:
         for i,(actions,n) in enumerate(zip(states,cut)):
             for op in actions[n:]:
@@ -380,9 +390,11 @@ def question_set(participation,marked,states,cut,versions,*,detail=False,complet
                 if op=="answer":
                     append("submit")
                     append("reveal")
-        final=fold_questions(log,registry,questions,twins)
-        resumed=[i for i,q in enumerate(questions) if encode(q) in final["after"]]
-    return ready,published,resumed
+        result=fold_questions(log,registry,questions,twins)
+    number={encode(q):i for i,q in enumerate(questions)}
+    seen={number[q]:sorted(number[x] for x in before) for q,before in result["after"].items()}
+    return dict(ready=ready,opened=published,resumed=sorted(seen),seen=seen,public=result["public"],
+                actions=sum("question" in e and e["op"]!="missing" for e in log))
 
 
 def amend_binding(names,materials,base,candidates,graph):
@@ -404,15 +416,17 @@ def close_sequence(events):
     return conclusion
 
 
-def correction_log(scopes,layouts,target,decision,node=None,layout=True):
-    need(scopes and layouts and target in layouts,"edits","nonempty correction")
+def correction_log(scopes,layouts,target,decision):
+    """A target is one layout, or a mapping from each layout to the nodes where it was closed."""
+    nodes=target if isinstance(target,dict) else {target:None}
+    need(scopes and layouts and set(nodes)<=set(layouts),"edits","nonempty correction")
     versions=Versions()
     saved=[]
     old=set()
     for i,scope in enumerate(scopes,1):
         active=scope if decision=="confirmed" else []
-        moves=[target]+[x for x in layouts if x!=target] if layout and active and (node is None or node in active) else layouts
-        row=dict(active=active,removed=sorted(old-set(active)),output=moves,
+        lifted=[x for x in layouts if x in nodes and active and (nodes[x] is None or nodes[x]&set(active))]
+        row=dict(active=active,removed=sorted(old-set(active)),output=lifted+[x for x in layouts if x not in lifted],
                  parent=saved[-1] if saved else None)
         saved.append(versions.put("_person","correction","layout",i,row))
         old=set(active)

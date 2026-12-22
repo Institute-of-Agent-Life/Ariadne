@@ -15,7 +15,7 @@ python3 -IB "$p/mutations.py"
 python3 -I "$p/acceptance/check.py"
 ```
 
-- **A 現在可執行**。生成、獨立重算、數值、日常投影及反例。只有 generate.py 寫 expected.json。已有來源須先逐一符合合成配方，再寫入缺件或更新答案。用 --root 指向空目錄也能從頭產生。
+- **A 現在可執行**。生成、獨立重算、數值、日常投影及反例。只有 generate.py 寫 expected.json。寫入前，generate.py 先依自身契約驗證全部來源的欄位、身份、引用、時序與語義。任一不符即具名退出，不寫入檔案。已有來源須先逐一符合合成配方，再寫入缺件或更新答案。用 --root 指向空目錄也能從頭產生。
 - **B 核對器預期**。情境測試先直接重算合成來源，再單獨改變輸入，要求指定欄位改變或具名拒絕。兩次推導都不經前提表。核心與介面仍待驗。
 - **C 驗收清單**。acceptance/check.py 單獨執行只查結構。--python 查本輪收集，--results 查四類執行紀錄。正式結果留給整合。測試用的四份合成報告與暫時 pass 只存在於暫存目錄。
 - 0B 優先於 0A、0 與 1–8。0B.02、03 用於預覽和失效，04–08 用於交接與保護，09、10 用於討論與歸屬，11–13 用於補錄、持續及缺格。0.15、0A.16、0B.14 合併定位到下表的子項與細項。NA/16 的編號保留全部 96 個位置。
@@ -57,7 +57,7 @@ test_census.py 逐檔檢查欄位，另驗每個答案葉值。題目、配對�
 
 Versions 以 study、kind、id、version 定位，並核對 sha256。執行身份包括 panel_study、round、condition、rep、seat、attempt、discussion。events 核對 seq、op 與 actor。decide 依登記身份判定。題目、設計、答卷與補錄等在記憶體建立版本引用。部分材料、動作和來源仍以代號或位置傳給推導函式，尚不能直接當作完整產品封存讀取。
 
-test_cases.Scenarios 分開執行每個位置。test_revision.Review 與 test_faults.Faults 補充通用輸入、等價變體及拒絕路徑。mutations.py 在暫存副本更換主函式定義，逐一檢查固定答覆與指定錯誤。
+test_cases.Scenarios 分開執行每個位置。test_revision.Review 與 test_faults.Faults 補充通用輸入、等價變體及拒絕路徑。test_revision.Closing 補充多選判斷、恢復權限、污染歷史、逐單位活動、逐題揭曉與經歷重排的對照。mutations.py 在暫存副本更換主函式定義，逐一檢查固定答覆與指定錯誤。另對每個位置分別換一次基準值、一次錯格或錯值，並列出不變項與二值項的結果。替換字串須唯一命中，否則失敗。
 
 |條目|先前依據|本輪推導與檢查|
 |---|---|---|
@@ -107,6 +107,8 @@ test_cases.Scenarios 分開執行每個位置。test_revision.Review 與 test_fa
 |A|8|action.json|補件與偏離|Rules.test_progress_reassessment|
 |A|8|daily.json|五處污染與來源隔離|Rules.test_daily_boundaries|
 |A|8|premises.py|葉值及答案、跨進程|Census.test_semantics、Census.test_subprocess_30|
+|A|8|generate.py|寫入前契約與直接推導一致|Census.test_contract_agreement|
+|A|8|test_revision.py|非法配方零寫入及合法對照|test_revision.Closing|
 |A|8|test_fixture.py|本地建置與命令入口|Fixture.test_isolated_cli|
 |C|0.15、0A.16、0B.14|acceptance/check.py|身份與細項|Ledger.test_valid_streams、Ledger.test_scope_faults、Ledger.test_annotation_missing、Ledger.test_annotation_duplicate|
 
@@ -230,7 +232,7 @@ test_cases.Scenarios 分開執行每個位置。test_revision.Review 與 test_fa
 |B|V139/01|branches.json|選擇分流 · branches.alternatives|planned.0.executed → true 對照|test_V139_01_branches_alternatives|
 |B|V139/02|branches.json|樣本模型 · branches.traceable|planned.1.evidence → "鄰句" 對照|test_V139_02_branches_traceable|
 |B|V139/03|branches.json|未跑空值 · branches.numbers|planned.1.value → 2 拒絕 planned.value|test_V139_03_branches_numbers|
-|B|V139/04|branches.json|改稿隔離 · branches.edit_isolated|edit → 0 對照|test_V139_04_branches_edit_isolated|
+|B|V139/04|branches.json|改稿隔離 · branches.edit_isolated|trace.after_edit.2.choice → "續" 拒絕 trace.after_edit.2|test_V139_04_branches_edit_isolated|
 |B|V140/01|branches.json|移除後入口 · branches.hidden|reads.copy → ["論文"] 拒絕 reads.copy|test_V140_01_branches_hidden|
 |B|V140/02|branches.json|合理選項 · branches.waiting.2|choices.2 → "wait_me" 對照|test_V140_02_branches_waiting_2|
 |B|V140/03|branches.json|等待固定 · branches.waiting|choices.0 → "explore" 對照|test_V140_03_branches_waiting|
@@ -692,7 +694,6 @@ test_cases.Scenarios 分開執行每個位置。test_revision.Review 與 test_fa
 |action.json.episodes.0.helper|助手證據不影響個人階段評判|
 |action.json.episodes.0.work|已有期限內的本人停止決定|
 |action.json.episodes.0.work.0|已有期限內的本人停止決定|
-|action.json.episodes.0.work.1|已有期限內的本人停止決定|
 |action.json.episodes.1.helper|助手證據不影響個人階段評判|
 |action.json.episodes.1.helper.0|助手證據不影響個人階段評判|
 |action.json.episodes.1.work|單日證據不足以確定持續投入或停止|
@@ -704,6 +705,8 @@ test_cases.Scenarios 分開執行每個位置。test_revision.Review 與 test_fa
 |action.json.offline|餘下另一筆補錄已證明期限後仍有本人行動|
 |action.json.offline.0|餘下另一筆補錄已證明期限後仍有本人行動|
 |action.json.offline.1|餘下另一筆補錄已證明期限後仍有本人行動|
+|action.json.plan_versions.1|預測停止沿用兩週期限，換長期計畫不改變期限|
+|action.json.plan_versions.2|只預測意願，兩版本的意願期限相同|
 |action.json.study|同一研究所有內部引用同步更名，無跨研究比較|
 |branches.json.evidence.0.0|只比較首尾案例的期限，文字與中間案例不改變該對照|
 |branches.json.evidence.0.2|只比較首尾案例的期限，文字與中間案例不改變該對照|
@@ -713,12 +716,17 @@ test_cases.Scenarios 分開執行每個位置。test_revision.Review 與 test_fa
 |branches.json.evidence.2.0|只比較首尾案例的期限，文字與中間案例不改變該對照|
 |branches.json.evidence.2.2|只比較首尾案例的期限，文字與中間案例不改變該對照|
 |branches.json.links.1|另有時間線索，仍須待核實|
+|branches.json.people.我|未確認時沒有正式決定，另測確認後改變身份|
 |branches.json.planned.0.model|未運行方案換名仍無估計|
 |branches.json.planned.1.model|未運行方案換名仍無估計|
+|branches.json.supply.1|允許時間內移動補件，首次材料差異仍在同一步|
 |cross.json.available.1|缺舊模型的另案比較無法形成共同題|
 |cross.json.bank|同步變更同一設計的共同設定不改變兩側差值|
 |cross.json.common|同步變更同一設計的共同設定不改變兩側差值|
 |cross.json.common.0|同步變更同一設計的共同設定不改變兩側差值|
+|cross.json.design_ref.id|設計與全部引用同步改名，逐題集合及得分不變|
+|cross.json.design_ref.study|設計與全部引用同步改名，逐題集合及得分不變|
+|cross.json.design_ref.version|登記新版本並重建引用，參照與作答內容相同|
 |cross.json.joint.0.1|該題在另一格缺失，沒有新增共同題|
 |cross.json.joint.1|該題在另一格缺失，沒有新增共同題|
 |cross.json.period|同步變更同一設計的共同設定不改變兩側差值|
@@ -765,6 +773,7 @@ test_cases.Scenarios 分開執行每個位置。test_revision.Review 與 test_fa
 |cross.json.rubric|同步變更同一設計的共同設定不改變兩側差值|
 |cross.json.sparse|該題在另一格缺失，沒有新增共同題|
 |cross.json.study|同一研究所有內部引用同步更名，無跨研究比較|
+|cross.json.versions.0|登記新版本並重建引用，參照與作答內容相同|
 |daily.json.after.extra.longterm/ledger.0.charges|隔離的長期明細不得改變日常回應|
 |daily.json.after.extra.longterm/ledger.0.charges.0|隔離的長期明細不得改變日常回應|
 |daily.json.after.extra.longterm/ledger.0.events|隔離的長期明細不得改變日常回應|
@@ -779,8 +788,11 @@ test_cases.Scenarios 分開執行每個位置。test_revision.Review 與 test_fa
 |daily.json.before.extra.longterm/ledger.0.seat|隔離的長期明細不得改變日常回應|
 |gate.json.budgets.0.1|另一層預算已不足|
 |gate.json.budgets.1.0|另一層預算已不足|
+|gate.json.checkpoints.1.rights|授權在該時點已到期，提前讀取撤權或設定仍無權|
+|gate.json.checkpoints.1.states|授權在該時點已到期，提前讀取撤權或設定仍無權|
+|gate.json.checkpoints.2.rights|授權在該時點已到期，提前讀取撤權或設定仍無權|
+|gate.json.checkpoints.2.states|授權在該時點已到期，提前讀取撤權或設定仍無權|
 |gate.json.claimed|自稱不能取代登記身份|
-|gate.json.grants.1.1|換成另一新版本不使舊工作復效|
 |gate.json.grants.2.0|與固定來源仍不同|
 |gate.json.grants.2.1|與固定來源仍不同|
 |gate.json.guaranteed.0|只在 not_found 時使用保證|
@@ -796,7 +808,6 @@ test_cases.Scenarios 分開執行每個位置。test_revision.Review 與 test_fa
 |gate.json.protects.1.0|一項仍未開或餘項已開，全開條件不變|
 |gate.json.protects.2|一項仍未開或餘項已開，全開條件不變|
 |gate.json.source.1|與固定來源仍不同|
-|gate.json.states|刪除重新啟用仍不能收入|
 |gate.json.usage|同號回執重送冪等|
 |habits.json.cache.now.1|同時有到期、斷線或倒退的其他重讀條件|
 |habits.json.cache.stream.0|同時有到期、斷線或倒退的其他重讀條件|
@@ -805,17 +816,6 @@ test_cases.Scenarios 分開執行每個位置。test_revision.Review 與 test_fa
 |habits.json.conflict.0.3|範圍互斥，效果不引發衝突|
 |habits.json.conflict.1.0|效果相同，交集不引發衝突|
 |habits.json.conflict.1.1|效果相同，交集不引發衝突|
-|habits.json.events.1.at|先後已由兩本日誌行序確定|
-|habits.json.feedback.0.reason|提醒提示語不作為本人理由|
-|habits.json.feedback.2.reason|提醒提示語不作為本人理由|
-|habits.json.feedback.2.round_id.decision_seq|非當前節點，改輪次不參與當輪去重|
-|habits.json.feedback.4.reason|提醒提示語不作為本人理由|
-|habits.json.feedback.4.round_id.decision_seq|非當前節點，改輪次不參與當輪去重|
-|habits.json.feedback.4.round_id.study|更名後仍屬另一研究|
-|habits.json.history.3|移除孤立的關閉或忽略仍沒有拒絕|
-|habits.json.history.4|移除孤立的關閉或忽略仍沒有拒絕|
-|habits.json.judgments.1.statement|未決或保留的說明不改變已確認項|
-|habits.json.judgments.2.statement|未決或保留的說明不改變已確認項|
 |habits.json.legacy.clocks.0|同刻舊行無法建立先後|
 |habits.json.legacy.clocks.1|同刻舊行無法建立先後|
 |habits.json.legacy.env|舊提醒抑制不依賴環境|
@@ -825,10 +825,12 @@ test_cases.Scenarios 分開執行每個位置。test_revision.Review 與 test_fa
 |habits.json.transitions.2.1|這個替換仍非 kept 與 undecided 互換|
 |panel.json.series.2.material|版本未知的紀錄只計筆數與席位，不參與分組和配對|
 |panel.json.series.2.question|版本未知的紀錄只計筆數與席位，不參與分組和配對|
+|panel.json.series.2.study|未知版本按席位另列，不參與跨研究配對|
 |panel.json.series.2.task|版本未知的紀錄只計筆數與席位，不參與分組和配對|
 |panel.json.series.3.answers.0|版本未知的紀錄只計筆數與席位，不參與分組和配對|
 |panel.json.series.3.material|版本未知的紀錄只計筆數與席位，不參與分組和配對|
 |panel.json.series.3.question|版本未知的紀錄只計筆數與席位，不參與分組和配對|
+|panel.json.series.3.study|未知版本按席位另列，不參與跨研究配對|
 |panel.json.series.3.task|版本未知的紀錄只計筆數與席位，不參與分組和配對|
 |rounds.json.attempts.0.identity.panel_study|隨研究代號同步變更，另驗單獨換掉執行身份必拒絕|
 |rounds.json.attempts.1.identity.panel_study|隨研究代號同步變更，另驗單獨換掉執行身份必拒絕|
@@ -849,6 +851,22 @@ test_cases.Scenarios 分開執行每個位置。test_revision.Review 與 test_fa
 |rounds.json.history|更換歷史文字仍沒有寫入模擬標籤|
 |rounds.json.history.0|更換歷史文字仍沒有寫入模擬標籤|
 |rounds.json.history.1|更換歷史文字仍沒有寫入模擬標籤|
+|rounds.json.log.0.request_id|換用未占用的請求號，重送仍指向同一筆|
+|rounds.json.log.1.execution.attempt|單席唯一提交，更換嘗試與重複編號未產生第二筆|
+|rounds.json.log.1.execution.panel_study|更名時同步更新該研究的全部執行引用|
+|rounds.json.log.1.execution.rep|單席唯一提交，更換嘗試與重複編號未產生第二筆|
+|rounds.json.log.1.request_id|換用未占用的請求號，重送仍指向同一筆|
+|rounds.json.log.10.request_id|換用未占用的請求號，重送仍指向同一筆|
+|rounds.json.log.2.at|研究者登記缺席不受系統到期門檻限制|
+|rounds.json.log.2.request_id|換用未占用的請求號，重送仍指向同一筆|
+|rounds.json.log.3.request_id|換用未占用的請求號，重送仍指向同一筆|
+|rounds.json.log.4.request_id|換用未占用的請求號，重送仍指向同一筆|
+|rounds.json.log.5.request_id|換用未占用的請求號，重送仍指向同一筆|
+|rounds.json.log.6.request_id|換用未占用的請求號，重送仍指向同一筆|
+|rounds.json.log.7.request_id|換用未占用的請求號，重送仍指向同一筆|
+|rounds.json.log.8.request_id|換用未占用的請求號，重送仍指向同一筆|
+|rounds.json.log.9.request_id|換用未占用的請求號，重送仍指向同一筆|
+|rounds.json.log_round.absent_after|研究者登記缺席不受系統到期門檻限制|
 |rounds.json.study|同一研究整體改名後，每筆執行身份同步改名，未改變收件人與可見材料|
 |stop.json.pair.0|該序號在對支缺答，移除後交集不變|
 |stop.json.pair.0.1|該序號在對支缺答，移除後交集不變|
@@ -861,5 +879,6 @@ test_cases.Scenarios 分開執行每個位置。test_revision.Review 與 test_fa
 |twin.json.classification.3.1|已發生或洩答任一成立即回測|
 |twin.json.costs|兩個工作單價相同|
 |twin.json.graph.另案|排除的候選不沿來源展開|
-|twin.json.participation.1.1|缺封存事件時單獨補檔無效|
+|twin.json.reasons.1.1|此版本此題已標缺且沒有封存，選擇及理由均不參與比較|
+|twin.json.recent.1|此版本此題已標缺且沒有封存，選擇及理由均不參與比較|
 |twin.json.study|同一研究所有內部引用同步更名，無跨研究比較|

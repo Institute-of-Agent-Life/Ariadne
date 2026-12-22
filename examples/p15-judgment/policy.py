@@ -62,6 +62,28 @@ def publish(steps):
     return state,revoked and state=="published"
 
 
+def corrected(d,selected,shown,scope):
+    """Apply every confirmed layout correction to every reminder it cites."""
+    lifted={}
+    for j in selected:
+        if j["about"]=="layout" and d["decisions"].get(j["id"])=="confirmed":
+            for row in (shown[k] for k in j["cites"]):
+                lifted.setdefault(row["layout_id"],set()).add(row["round_id"]["node"])
+    moves={layout:"up" for layout,nodes in lifted.items() if nodes.intersection(scope)}
+    return rank_layouts(d["layouts"],moves),lifted
+
+
+def registered(d,p):
+    """Versions the current records hold: one row per settings layer, layout and correction edit."""
+    known=list(range(1,len(d["edits"])+1))
+    layers=[1,2]
+    return (("corrections",len(p["corrections"])==1 and p["corrections"][0] in known),
+            ("version",p["version"] in known),
+            ("settings",p["settings"]==layers),
+            ("researcher_setting",p["researcher_setting"]==layers[0]),
+            ("candidates",p["candidates"]==[dict(id=k,version=1) for k in d["layouts"]]))
+
+
 def preview_inputs(d,verify=True):
     p=deepcopy(d["preview"])
     store=Versions()
@@ -71,20 +93,21 @@ def preview_inputs(d,verify=True):
         refs.append(store.put("_person","habit",j["id"],j["version"],j))
     lookup={ref["id"]:store.get(ref,"habit") for ref in refs}
     need(p["items"] and all(i in lookup for i in p["items"]),"preview.items","unknown judgment")
-    selected=lookup[p["items"][0]]
-    cite=selected["cites"][0]
-    base=next((r for r in d["feedback"] if r["type"]=="shown" and r["suggestion_id"]==cite),None)
-    need(base,"judgments.cites","missing shown")
-    scope=d["edits"][0]
-    active=(selected["about"]=="layout" and d["decisions"].get(selected["id"])=="confirmed"
-            and base["round_id"]["node"] in scope)
+    selected=[lookup[i] for i in p["items"]]
+    shown={r["suggestion_id"]:r for r in d["feedback"] if r["type"]=="shown"}
+    need(all(j["cites"] and set(j["cites"])<=shown.keys() for j in selected),"judgments.cites","missing shown")
+    for key,known in registered(d,p):
+        need(not verify or known,"preview."+key,"unregistered version")
+    edition=p["corrections"][0] if p["corrections"] else 0
+    scope=d["edits"][edition-1] if 0<edition<=len(d["edits"]) else []
     before=rank_layouts(d["layouts"],{})
-    after=rank_layouts(before,{base["layout_id"]:"up"} if active else {})
+    after=corrected(d,selected,shown,scope)[0]
     for key,value in (("habits",[ref["version"] for ref in refs]),
                       ("output_before",before),("output_after",after)):
         need(not verify or encode(p[key])==encode(value),"preview."+key,"registered versions and recomputed snapshot")
         p[key]=value
     p.update(scope=scope,judgments=refs,decisions=d["decisions"],feedback=d["feedback"],events=d["events"],
+             rule_registered=p["rule_version"] in d["rules"],
              input=dict(settings=d["settings"],contexts=p["contexts"],models=d["models"],
                         decision_seq=d["decision_seq"],history=d["history"],candidates=p["candidates"]))
     return deepcopy(p)
@@ -154,6 +177,7 @@ def habits(d):
     for j in d["judgments"]:
         need(j["effect"] in ("up","down","suppress","none") and j["source"] in ("core_rule","helper","p09_setting")
              and j["about"] in ("layout","timing"),"judgments","effect, source, about")
+        need(type(j["confirmed"]) is bool,"judgments.confirmed","boolean approval")
     for h in d["history"]:
         need(set(h)<={"closed","ignored","accepted","manual_apply","other_accept","rejected"},"history","terminal")
     for r in d["reason"]:
@@ -188,17 +212,22 @@ def habits(d):
                 closed[tag]=row
     need(terminal,"feedback","no linked terminal")
     unique([j["id"] for j in d["judgments"]],"judgments.id")
-    first=d["preview"]["items"][0]
-    selected=next((j for j in d["judgments"] if j["id"]==first),None)
-    need(selected and selected["cites"] and selected["cites"][0] in terminal,"judgments.cites","target response")
-    first=selected["cites"][0]
-    base=shown[first]
+    for j in d["judgments"]:
+        need(j["cites"] and set(j["cites"])<=shown.keys(),"judgments.cites","missing behaviour")
+    unique(d["preview"]["items"],"preview.items")
+    selected=[j for j in d["judgments"] if j["id"] in d["preview"]["items"]]
+    need(len(selected)==len(d["preview"]["items"]),"preview.items","unknown judgment")
+    # Log order, so neither the selection nor the citation order picks a target.
+    targets=[k for k in shown if k in terminal and any(k in j["cites"] for j in selected)]
+    need(targets,"judgments.cites","target response")
+    cited_layouts={shown[k]["layout_id"] for k in targets}
+    studies={shown[k]["round_id"]["study"] for k in targets}
     for r in d["reason"]:
         system=r["text"] in ("未說明","晚於忽略判定的關閉")
         origin=r.get("origin","system" if system else "researcher")
         need(origin in ("researcher","system") and not (origin=="researcher" and system),
              "reason.origin","system annotation")
-        if origin=="researcher" and r["suggestion_id"]==first:
+        if origin=="researcher" and r["suggestion_id"] in targets:
             heard.append(r["text"])
     line_refs={}
     for n,row in enumerate(d["feedback"],1):
@@ -223,24 +252,24 @@ def habits(d):
                         and records.index(r)>records.index(c))
         if c["response"]=="accepted":
             later[k]=[]
-    for j in d["judgments"]:
-        need(j["cites"] and set(j["cites"])<=shown.keys(),"judgments.cites","missing behaviour")
-    cited=[j["id"] for j in d["judgments"] if first in j["cites"]]
-    questioned=[j["id"] for j in d["judgments"] if j["about"]=="layout" and
-                j["effect"]=="down" and any(later.get(k) or terminal.get(k,{}).get("response")=="accepted" for k in j["cites"])]
-    similar=[k for k in closed if k!=first and shown[k]["layout_id"]==base["layout_id"]]
-    here=[k for k in similar if shown[k]["round_id"]["study"]==base["round_id"]["study"]]
+    cited=[j["id"] for j in d["judgments"] if set(targets)&set(j["cites"])]
+    def accepted(j):
+        return any(terminal.get(k,{}).get("response")=="accepted" for k in j["cites"])
+    def refuted(j):
+        return accepted(j) or any(later.get(k) for k in j["cites"])
+    questioned=[j["id"] for j in d["judgments"] if j["about"]=="layout" and j["effect"]=="down" and refuted(j)]
+    similar=[k for k in closed if k not in targets and shown[k]["layout_id"] in cited_layouts]
+    here=[k for k in similar if shown[k]["round_id"]["study"] in studies]
     elsewhere=[k for k in similar if k not in here]
-    diff=[name for name,changed in [("節點",any(shown[k]["node"]!=base["node"] for k in similar)),
-          ("屏幕",any(shown[k]["env"]!=base["env"] for k in similar)),
-          ("後續",any(bool(later[k])!=bool(later[first]) for k in similar))] if changed]
+    def differs(trait):
+        return any(trait(k)!=trait(t) for k in similar for t in targets)
+    diff=[name for name,trait in [("節點",lambda k:shown[k]["node"]),("屏幕",lambda k:shown[k]["env"]),
+                                  ("後續",lambda k:bool(later[k]))] if differs(trait)]
     states=[[k for k,v in d["decisions"].items() if v==choice] for choice in ("confirmed","kept","undecided")]
     layouts=d["layouts"]
     edits=d["edits"]
-    target=base["layout_id"]
     def advised(scope):
-        moves={target:"up"} if selected["about"]=="layout" and selected["id"] in states[0] and base["node"] in scope else {}
-        return rank_layouts(layouts,moves)
+        return corrected(d,selected,shown,scope)[0]
     original=advised([])
     suppression,moved=map(list,zip(*(preference(h) for h in d["history"])))
     old=d["legacy"]
@@ -266,25 +295,32 @@ def habits(d):
     def verify(p):
         return replay.confirm(preview,p)[0]
     # Show the current study first, then other affected corrections.
-    active={k:d["effective"][k] for k in sorted(d["effective"],key=lambda key:(base["round_id"]["study"] not in d["effective"][key],key))}
+    active={k:d["effective"][k] for k in sorted(d["effective"],key=lambda key:(not studies&set(d["effective"][key]),key))}
     partial,revoked=partition(active,d["supersedes"],d["restore"])
     cache=d["cache"]
     invalidate=[not live or utc(now)>=utc(cache["valid_until"]) or utc(now)<utc(cache["last"])
                 for now,live in zip(cache["now"],cache["stream"])]
     locks=list(map(publish,d["locks"]))
     lock=[x for x,_ in locks]
-    helper=selected
-    def scoped(inside,adopt):
-        active=(helper["about"]=="layout" and helper["confirmed"] and inside and not adopt
-                and terminal[first]["response"]!="accepted")
-        return rank_layouts(layouts,{target:helper["effect"]} if active else {})
+    def scoped(inside,counter):
+        votes={}
+        for j in selected:
+            if j["about"]=="layout" and j["confirmed"] and j["effect"]!="none" and inside and not counter(j):
+                for k in j["cites"]:
+                    votes.setdefault(shown[k]["layout_id"],set()).add(j["effect"])
+        # Opposite confirmed effects on one layout cancel, whichever is listed first.
+        return rank_layouts(layouts,{k:v.pop() for k,v in votes.items() if len(v)==1})
     def visibility(level):
         return level=="full",level in ("summary","full")
     before=encode([d["settings"],d["models"]])
     close_pairs=[(k,any(e.get("via")=="manual" and e.get("node")!=shown[k]["node"]
                              for e in later[k])) for k in closed]
-    response=[r["response"] for k,r in terminal.items()
-              if shown[k]["scenario"]==base["scenario"] and shown[k]["round_id"]["study"]==base["round_id"]["study"]]
+    def setting(k):
+        return shown[k]["scenario"],shown[k]["round_id"]["study"]
+    def heard_in(scene):
+        return [r["response"] for k,r in terminal.items() if setting(k)==scene]
+    scenes=sorted({setting(k) for k in targets})
+    response=[r["response"] for k,r in terminal.items() if setting(k) in scenes]
     legacy=any("events_head" not in x or "seq" not in x for x in records)
     reorder=records if legacy else sorted(records,key=lambda x:(x["events_head"],x["seq"]))
     keys=[r.get("seq",n) for n,r in enumerate(reorder,1)]
@@ -299,17 +335,17 @@ def habits(d):
              "feedback.round_id","node and sequence")
     need(set(d["decisions"])=={j["id"] for j in d["judgments"]},"decisions","judgment coverage")
     need(cited,"judgments.cites","correction target")
-    need(len(base["scenario"].split("/"))==2,"feedback.scenario","task/trigger")
-    task,trigger=base["scenario"].split("/")
-    context=dict(task=task,trigger=trigger,visible=False,failures=2,preview=True)
-    versioned=replay.correction_versions(edits,d["decisions"],d["modes"],selected["id"])
-    decision=d["decisions"][selected["id"]]
-    audit=replay.correction_log(edits,layouts,target,decision,base["node"],selected["about"]=="layout")
-    current=dict(base["round_id"],decision_seq=d["decision_seq"])
-    dedup=any(shown[tag]["round_id"]==current and shown[tag]["layout_id"]==target
+    need(all(len(scene.split("/"))==2 for scene,_ in scenes),"feedback.scenario","task/trigger")
+    contexts=[(dict(task=scene.split("/")[0],trigger=scene.split("/")[1],visible=False,failures=2,preview=True),
+               heard_in((scene,study))) for scene,study in scenes]
+    versioned=replay.correction_versions(edits,d["decisions"],d["modes"],[j["id"] for j in selected])
+    confirmed=any(j["id"] in states[0] for j in selected)
+    audit=replay.correction_log(edits,layouts,corrected(d,selected,shown,[])[1],"confirmed" if confirmed else "kept")
+    current=[(dict(shown[k]["round_id"],decision_seq=d["decision_seq"]),shown[k]["layout_id"]) for k in targets]
+    dedup=any((shown[tag]["round_id"],shown[tag]["layout_id"]) in current
               and r["response"] in ("closed","ignored","rejected") for tag,r in terminal.items())
-    suppress=(selected["about"]=="timing" and selected["effect"]=="suppress"
-              and decision=="confirmed" and base["node"] in edits[0])
+    suppress=any(j["about"]=="timing" and j["effect"]=="suppress" and j["id"] in states[0]
+                 and any(shown[k]["node"] in edits[0] for k in j["cites"]) for j in selected)
     need(audit["sizes"]==versioned["history"] and audit["replayed"]==[advised(e) for e in edits],
          "edits","snapshot and current scope disagree")
     return dict(layout_scenarios=len({row["scenario"] for row in shown.values()}),
@@ -318,26 +354,28 @@ def habits(d):
                 same_node=sum(any(e.get("node")==shown[k]["node"] for e in later[k]) for k in closed),
                 potential=[j["id"] for j in d["judgments"] if j["confirmed"] and j["id"] not in questioned],
                 single=int(replay.close_sequence(d.get("initial_feedback",response[:1])) is not None),
-                reminders=[replay.remind(context,d["settings"],response,dedup or suppress) for _ in d["switches"]],rejected=response.count("rejected"),
-                manual=any(e.get("via")=="manual" and utc(e["at"])>utc(d["finished"]) for e in later[first]),followed=sum(bool(x) for x in later.values()),
-                said=heard,inferred_separate=helper["statement"] not in heard,no_reason=first in closed and "reason" not in terminal[first],
+                reminders=[all(replay.remind(context,d["settings"],acts,dedup or suppress) for context,acts in contexts)
+                           for _ in d["switches"]],rejected=response.count("rejected"),
+                manual=any(e.get("via")=="manual" and utc(e["at"])>utc(d["finished"]) for k in targets for e in later[k]),followed=sum(bool(x) for x in later.values()),
+                said=heard,inferred_separate=all(j["statement"] not in heard for j in selected),
+                no_reason=all(k in closed and "reason" not in terminal[k] for k in targets),
                 no_dnd=not d["settings"].get("dnd"),questioned=questioned,direct=cited,similar_here=here,
                 similar_elsewhere=elsewhere,difference=diff,before=original,after=advised(edits[0]),states=states,
                 **versioned,undo=advised(edits[-1])==original,
                 same_context=before==encode([d["settings"],d.get("preview_models",d["models"])]),suppression=suppression,moved=moved,
-                p09=suppression==list(map(p09,d["history"])),ranking=[scoped(True,False),scoped(d.get("in_scope",False),False),scoped(True,bool(later[first]))],
+                p09=suppression==list(map(p09,d["history"])),ranking=[scoped(True,accepted),scoped(d.get("in_scope",False),accepted),scoped(True,refuted)],
                 ordered=records==reorder,unknown=[not trusted or records[0]["at"]==records[2]["at"] for trusted in old["clocks"]],
                 legacy_system=old["note"] in ("晚於忽略判定的關閉","未說明"),
-                digest_reject=line_refs[first].split("@")[-1]!=digest(terminal[first]),missing="缺原始提醒" if old["orphan"] not in shown else None,
+                digest_reject=all(line_refs[k].split("@")[-1]!=digest(terminal[k]) for k in targets),missing="缺原始提醒" if old["orphan"] not in shown else None,
                 old_suppression=p09(old["responses"]),old_node=old["node"],study_visible=sorted({shown[k]["round_id"]["study"] for k in here}),
                 summary=visibility(d["views"][1])[0],admin_error="未能查" if "error" in d["views"] else None,
                 revoked="已撤權" if "revoked" in d["views"] else None,
                 restricted=[j["id"] for j in d["judgments"] if set(j["cites"])&set(elsewhere)],
                 summary_effect=visibility(d["views"][1])[1],remaining=[n-1>=2 for n in d["counts"]],
-                admin_only=not visibility(d["views"][2])[0],confirmed_disabled=helper["confirmed"] and not visibility("revoked")[1],
+                admin_only=not visibility(d["views"][2])[0],confirmed_disabled=any(j["confirmed"] for j in selected) and not visibility("revoked")[1],
                 preview={k:verify(v) for k,v in changed.items()},
-                snapshots=audit["replayed"],active_round=base["round_id"]["decision_seq"]==d["decision_seq"],
-                timing=p09(response),single_down=preference(response[:1])[1],
+                snapshots=audit["replayed"],active_round=any(shown[k]["round_id"]["decision_seq"]==d["decision_seq"] for k in targets),
+                timing=any(p09(acts) for _,acts in contexts),single_down=preference(response[:1])[1],
                 conflicts=["correction_conflict" if set(a if isinstance(a,list) else [a]) & set(b if isinstance(b,list) else [b]) and x!=y else "ok" for a,b,x,y in d["conflict"]],
                 updates=["active" if x==y else "needs_review" for x,y in d["versions"]],
                 stored=encode(original)==encode(preview["output_before"]),
@@ -350,7 +388,7 @@ def habits(d):
                 unregistered=preview["rule_version"]+1 not in d["rules"],cli_allowed=len(set(d["cli"])),
                 cli_block=decide("researcher","habit edit"),cache=invalidate,signals=len(set(d["signals"])),
                 fallback=["習慣暫不可用" for delay in [None,2] if delay is None or delay>=cache["timeout"]],
-                fallback_order=rank_layouts(layouts,{}),unblocked=not p09(response),
+                fallback_order=rank_layouts(layouts,{}),unblocked=not any(p09(acts) for _,acts in contexts),
                 refresh=[d["settings"]["scenario"]!="write_draft/difficulty",digest(original)!=digest(layouts)],
                 dedup=dedup)
 
@@ -369,8 +407,6 @@ def gate(d):
     need(len(d["grants"])==len(d["source"])+1 and len(d["grants"])>=3,"grants","renewal")
     need(all(x in ("enabled","disabled") for x in d["states"]),"states","settings")
     total=sum(d["costs"])
-    valid,usage=replay.histories(d["states"],d["usage"])
-    invalid=not valid
     allowed={"settings","list","export","delete","cancel","settle","resolve"}
     released=[total if not sent or receipt==d["execution"] else 0 for sent,receipt in d["handoff"]]
     lookup=[]
@@ -393,7 +429,6 @@ def gate(d):
         expected=replay.project("group",d["protects"][0],{"route":via})
         need(via in d["views"] and encode(received)==encode(expected),"receipts."+via,"sealed projection")
     waiting=[s for s in d["batch"] if s=="waiting"]
-    recovered,idempotent=replay.run_batch(d["costs"],d["registered"],d["batch"])
     pinned=[tuple(first)]
     aligned(d,"checkpoints","points")
     for i,event in enumerate(d["rights_log"],1):
@@ -409,8 +444,13 @@ def gate(d):
              and type(r) is int and previous[1]<=r<=len(banned)
              and type(s) is int and previous[2]<=s<=len(d["states"]),"checkpoints","point or log cursor")
         previous=now,r,s
-        checks.append(replay.authorized(phase,"disabled" not in d["states"][:s],
-                                        pinned,banned[:r],now,expiry))
+        # The setting in force at registration opens the history. Earlier rows cannot invalidate this job.
+        life=d["states"][d["checkpoints"][0]["states"]-1:s]
+        checks.append(replay.authorized(phase,"disabled" not in life,pinned,banned[:r],now,expiry))
+    valid,usage=replay.histories(d["states"][d["checkpoints"][0]["states"]-1:],d["usage"])
+    invalid=not valid
+    recovered,idempotent=replay.run_batch(d["costs"],d["registered"],d["batch"],
+        decide(actor,"recover")=="ok" and checks[d["points"].index("recover")])
     return dict(unregistered=sum(not x for x in d["registered"]),
                 points=checks,settled=[sum(usage.values()),not invalid],
                 debits=len(usage),budget=[bool(replay.reserve(d["costs"],*b)[0]) for b in d["budgets"]],

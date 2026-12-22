@@ -79,7 +79,8 @@ def twin(d):
             need(type(present) is bool,"participation","boolean")
             complete &= present==([i,j] in d["sealed_events"])
             row[j]=present and [i,j] in d["sealed_events"]
-    ready,published,resumed=replay.question_set(seals,d["marked"],d["states"],d["action_at_reveal"],d["versions"],detail=True,complete=complete)
+    group=replay.question_set(seals,d["marked"],d["states"],d["action_at_reveal"],d["versions"],detail=True,complete=complete)
+    ready,published,resumed=(group[k] for k in ("ready","opened","resumed"))
     pending=sum(not x for row in seals for x in row)
     valid=[{i for i in published+resumed if seals[i][v]} for v in range(len(d["versions"]))]
     try:
@@ -114,6 +115,10 @@ def twin(d):
     runs=amendment["rerun"]
     leak=found and d["today"] in note["text"]
     shared=d["reasons_shared"]
+    need(d["peek"] in range(len(shared)),"peek","question")
+    # An answer given after other items were revealed is counted apart, like one that shares
+    # its reason with the item seen early.
+    independent=sorted(i for i in set().union(*valid) if shared[i]!=shared[d["peek"]] and not group["seen"].get(i))
     prior=d["prediction"]==d["today"]
     reveal=times[4]
     sealed=[replay.sealed_question("group",d["questions"][0],d["schedule"][-1],
@@ -136,11 +141,10 @@ def twin(d):
     need(type(d["blank"]) is int and 0<=d["blank"]<len(reasons[0]),"blank","question")
     blank=list(reasons[0])
     blank[d["blank"]]=None
-    need(d["peek"] in range(len(shared)),"peek","question")
     revisions,retained=forecast_history(d)
     return dict(grid=grid,forecast_changes=revisions,recorded=[utc(t).day if t else None for t in d["grid"][0][::2]],
                 grid_n=sum(x is not None for r in grid for x in r),
-                independent_items=[i for i in published if any(i in v for v in valid) and shared[i]!=shared[d["peek"]]],
+                independent_items=independent,
                 note_leak=leak,note_class=classify(found if found else None,leak),
                 backtest_hit=prior if d["today"] not in d["summary"] else None,
                 retained_forecasts=retained,before_answer=before_answer,due_sealed=due_sealed,
@@ -151,13 +155,13 @@ def twin(d):
                 visible=[sum(utc(t)<=utc(c) for t in d["events"]) for c in d["cutoffs"]],
                 ready=ready,missing=pending,opened=published,orphan=orphan is not None,readings=sum(set(row)=={"set","question","due","sealed"} for row in sealed),
                 classes=[classify(*row) for row in d["classification"]],new_set=len(set(d["versions"]))>1,
-                legal=sum(len(row) for row in d["states"]),illegal=invalid,
+                legal=group["actions"],illegal=invalid,
                 blocked=any(fold(row[:-1])=="pending" for row in d["states"]),
                 resumed_open=resumed,after_group=published if resumed else [],reset="predicting" if d["before_start_edit"] else "ready",
                 late=times[-1]>times[2],matched=pairs,
                 correct=[q for q,r in zip(d["questions"],pairs) if r[0][0]],
                 different=[q for q,r in zip(d["questions"],pairs) if r[0][0] is False and r[2][0] is False],
-                reason_pair=[r[0] for r in reasons[:2]],blank="待核實" if not blank[d["blank"]] else None,
+                reason_pair=[r[0] if 0 in v else None for r,v in zip(reasons,valid)],blank="待核實" if not blank[d["blank"]] else None,
                 prospective_pair=sum(bool(v) and times[1]<times[2] for v in valid),
                 old_intact=utc(note["ingested_at"])>cut,late_found=found,excluded_unknown=d["unknown"] is None,
                 candidates=amendment['candidates'],direct=amendment['direct'],indirect=amendment['indirect'],
@@ -246,20 +250,23 @@ def action(d):
         return out
     def first(result):
         return next((k for k,v in zip(["want","decide","start","continue"],result) if v=="錯"),None)
-    ids=d.get("forecast_experiences",[rows[0]["id"]]*len(d["forecasts"]))
-    versions=d.get("plan_versions",[sealed+1]*len(ids))
-    need(ids and len(ids)==len(versions)==len(d["forecasts"]) and all(i in by_id for i in ids),
-         "forecasts","experience and sealed plan")
+    for key in ("forecast_experiences","plan_versions"):
+        need(key in d and len(d[key])==len(d["forecasts"]),key,"one per forecast")
+    ids,versions=d["forecast_experiences"],d["plan_versions"]
+    need(ids and all(i in by_id for i in ids),"forecast_experiences","unknown experience")
     stages=[assess(by_id[key],p,v) for key,p,v in zip(ids,d["forecasts"],versions)]
     name=d["reassess"]["experience"]
     need(name in by_id,"reassess.experience","unknown experience")
-    original=[assess(row,d["forecasts"][0],versions[0]) for row in rows if row["id"]!=name]
+    others=[row for row in rows if row["id"]!=name]
+    original=[assess(row,d["forecasts"][0],versions[0]) for row in others]
+    # The unrecorded experience is the one without a start, wherever it is listed.
+    unrecorded=[result[-1] for row,result in zip(others,original) if row["start"] is None]
     active=by_id[name]
     additions=[t for t in d["offline"] if t<=d["observed"]]
     updated=dict(active,work=sorted(set(active["work"]+additions)))
     restarts={}
     for row in rows:
-        obs=observations(row,d["observed"])
+        obs=observations(updated if row["id"]==name else row,d["observed"])
         dates=set()
         for day in obs["stop"]:
             following=[t for t in obs["work"] if t>day]
@@ -276,7 +283,7 @@ def action(d):
     uncertain=["首次可證實的偏離，之前有未知階段" if "錯" in row and "未知" in row[:row.index("錯")] else None
                for row in stages]
     return dict(observations=original,stages=stages,reassessment=list(map(first,changes)),restart=[checks[9],resumed],first=list(map(first,original)),unique=len(set(ids)),
-                unknown=original[-1][-1],progress=changes[0][-1],
+                unknown=min(unrecorded,key=("未知","未到期","錯","對","未預測").index,default=None),progress=changes[0][-1],
                 helper="只有助手紀錄" if any(short<x<=d["observed"] for x in active["helper"])
                 and not any(short<x<=d["observed"] for x in active["work"]) else None,
                 revised=replay.trial_stages(d)==[False,True] and d["plans"][0]!=d["plans"][-1],original=d["plans"][d["sealed_plan"]],
