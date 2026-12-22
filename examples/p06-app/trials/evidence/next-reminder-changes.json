@@ -1,0 +1,13 @@
+{
+  "synthetic": true,
+  "kind": "changes",
+  "id": "next-reminder-changes",
+  "study": {
+    "id": "t04",
+    "synthetic": true
+  },
+  "session": "next-reminder",
+  "version": 1,
+  "at": "2025-09-11T09:10:00Z",
+  "events": []
+}

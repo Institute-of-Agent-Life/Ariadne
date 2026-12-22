@@ -1,0 +1,22 @@
+{
+  "synthetic": true,
+  "seq": 8,
+  "participant": {
+    "role": "future_self",
+    "code": "s06"
+  },
+  "task": "v324_next_day",
+  "tool": "new",
+  "material": "sample-a",
+  "equiv": "a",
+  "difficulty": 2,
+  "pair": "next-ok",
+  "order_index": 1,
+  "error_position": "left",
+  "started_at": "2025-09-09T09:00:00Z",
+  "criteria_lock": {
+    "version": 1,
+    "sha256": "8e9641ba27deb63a8e8feeb568d638c417320f2c3bc79e3ee169db64c6124d73"
+  },
+  "interview": "合成访谈，上次返修时难以解释六月的缺口"
+}

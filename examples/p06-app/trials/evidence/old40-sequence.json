@@ -1,0 +1,20 @@
+{
+  "synthetic": true,
+  "kind": "sequence",
+  "id": "old40-sequence",
+  "study": {
+    "id": "t04",
+    "synthetic": true
+  },
+  "session": "old40",
+  "version": 1,
+  "at": "2025-09-02T09:10:00Z",
+  "exits": [
+    "2025-01",
+    "2025-06"
+  ],
+  "steps": [
+    "sample",
+    "spec"
+  ]
+}

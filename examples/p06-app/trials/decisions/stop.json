@@ -1,0 +1,29 @@
+{
+  "synthetic": true,
+  "schema": "ariadne.trial-decision/v1",
+  "at": "2025-09-25T09:00:00Z",
+  "criteria": {
+    "version": 1,
+    "sha256": "8e9641ba27deb63a8e8feeb568d638c417320f2c3bc79e3ee169db64c6124d73"
+  },
+  "decided_by": "synthetic-observer",
+  "outcome": "stop",
+  "per_criterion": [
+    {
+      "id": "independent",
+      "met": false,
+      "sessions": [
+        {
+          "id": "next-reminder",
+          "end_sha256": "305579fddb837e03930aed9ad86582d71d1067072897356321589f7da7c4baf4",
+          "correction": null
+        }
+      ]
+    }
+  ],
+  "failing_step": "independent",
+  "retest": null,
+  "hypothesis_outcome": "未检验",
+  "tool_outcome": "未达标",
+  "reason": "合成场次需要提醒"
+}

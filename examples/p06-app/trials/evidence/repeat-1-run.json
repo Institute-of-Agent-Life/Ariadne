@@ -1,0 +1,14 @@
+{
+  "synthetic": true,
+  "kind": "run",
+  "id": "repeat-1-run",
+  "study": {
+    "id": "t04",
+    "synthetic": true
+  },
+  "session": "repeat-1",
+  "version": 1,
+  "at": "2025-09-21T09:10:00Z",
+  "record": "n0008",
+  "kept": 1
+}
