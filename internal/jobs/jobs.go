@@ -497,7 +497,9 @@ func (s *Store) Begin(b Binding, t Task, runs string, version int, register func
 		return j, "", s.pending(j, b.Required)
 	}
 	if reuse != nil {
-		if e := s.review(j); e != nil {
+		if e := s.review(j); errors.Is(e, ErrHeld) {
+			return nil, "", s.block(j, e)
+		} else if e != nil {
 			return nil, "", e
 		}
 		r := *reuse.Receipt
@@ -510,6 +512,17 @@ func (s *Store) Begin(b Binding, t Task, runs string, version int, register func
 		return j, "", s.save(j, "reused")
 	}
 	return s.issue(j, nonce)
+}
+
+// block ends a registration that its last check refused.
+func (s *Store) block(j *Job, cause error) error {
+	if errors.Is(cause, ErrHeld) {
+		j.Note = cause.Error()
+	}
+	j.Exec = "exited"
+	j.Outcome = "blocked"
+	j.CostState = "settled"
+	return errors.Join(cause, s.save(j, "blocked"))
 }
 func (s *Store) issue(j *Job, nonce string) (*Job, string, error) {
 	// The check below can publish a risk record. Save the nonce first, so an
@@ -533,10 +546,7 @@ func (s *Store) issue(j *Job, nonce string) (*Job, string, error) {
 				return nil, "", err
 			}
 		}
-		j.Exec = "exited"
-		j.Outcome = "blocked"
-		j.CostState = "settled"
-		return nil, "", errors.Join(e, s.save(j, "blocked"))
+		return nil, "", s.block(j, e)
 	}
 	if s.Reserve != nil {
 		if e := s.Reserve(j); e != nil {

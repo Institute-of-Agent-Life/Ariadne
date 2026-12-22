@@ -327,8 +327,9 @@ func (s *Store) names(dir string) ([]string, error) {
 	return names, e
 }
 
-// TakenLocked refuses work of anyone but the researcher inside a takeover.
-// Every last check before a start calls it. The caller holds dispatch.lock.
+// TakenLocked refuses work of anyone but the researcher inside a takeover, and
+// all work in a direction that is deferred or rejected. Every last check before
+// a start calls it. The caller holds dispatch.lock.
 func (s *Store) TakenLocked(j *Job) error {
 	if e := s.repairDirty(); e != nil {
 		return e
@@ -344,7 +345,7 @@ func (s *Store) TakenLocked(j *Job) error {
 			return ErrTaken
 		}
 	}
-	return nil
+	return s.heldLocked(j)
 }
 
 // within reports work of others in a scope: of the task, of one that continues
