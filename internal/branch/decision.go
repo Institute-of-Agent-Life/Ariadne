@@ -2,8 +2,12 @@ package branch
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
@@ -23,7 +27,10 @@ func (d *Dispatcher) Decide(request string, input any, plan func(*Dispatcher) (*
 	var planned *decisions.Intent
 	return indexed(d, "decision", request, input, operation[decisions.Decision]{
 		plan: func(r *httpIndex) (e error) {
-			if planned, e = d.newDecision(request, r, plan); e != nil {
+			if e = d.unclaimed("decision", request); e != nil {
+				return e
+			}
+			if planned, e = plan(d); e != nil {
 				return e
 			}
 			r.ID, r.Planned = planned.Decision.ID, []string{}
@@ -33,7 +40,7 @@ func (d *Dispatcher) Decide(request string, input any, plan func(*Dispatcher) (*
 			return nil
 		},
 		file: func(r httpIndex) string { return decisions.Path(r.ID) },
-		load: func(r httpIndex) (*decisions.Decision, error) { return decisions.Load(d.work, r.ID) },
+		load: func(r httpIndex) (*decisions.Decision, error) { return d.promised("decision", r) },
 		publish: func(d *Dispatcher, r httpIndex) (*decisions.Decision, error) {
 			if planned == nil {
 				in, e := plan(d)
@@ -48,19 +55,66 @@ func (d *Dispatcher) Decide(request string, input any, plan func(*Dispatcher) (*
 	})
 }
 
-// newDecision refuses a request that already led to a decision of another kind.
-func (d *Dispatcher) newDecision(request string, r *httpIndex, plan func(*Dispatcher) (*decisions.Intent, error)) (*decisions.Intent, error) {
-	if known, e := decisions.Known(d.work, request); e != nil {
-		return nil, e
-	} else if known {
+// migrated precedes the id of an adoption from before decisions existed in the
+// request of its decision.
+const migrated = "migrated-"
+
+// unclaimed refuses a request id that another entry holds, even if it got no
+// further than its index there, and one that led to a decision already. The
+// caller holds dispatch.lock and has written nothing for the request yet.
+func (d *Dispatcher) unclaimed(kind, request string) error {
+	if strings.HasPrefix(request, migrated) {
+		return ErrConflict
+	}
+	for _, other := range []string{"decision", "adoption"} {
+		if other == kind {
+			continue
+		}
+		if _, e := d.work.Lstat(decisions.IndexFile(other, request)); e == nil {
+			return ErrConflict
+		} else if !errors.Is(e, os.ErrNotExist) {
+			return e
+		}
+	}
+	known, e := decisions.Known(d.work, request)
+	if known {
+		return ErrConflict
+	}
+	return e
+}
+
+// promised returns the decision that a request led to, if it is the one that the
+// index of this entry promised.
+func (d *Dispatcher) promised(kind string, r httpIndex) (*decisions.Decision, error) {
+	in, e := decisions.Promised(d.work, r.RequestID)
+	if errors.Is(e, os.ErrNotExist) {
 		return nil, ErrConflict
 	}
-	return plan(d)
+	if e != nil {
+		return nil, e
+	}
+	x, e := decisions.Load(d.work, in.Decision.ID)
+	if e != nil {
+		return nil, e
+	}
+	var done httpIndex
+	if in.Index == nil || in.Index.Path != decisions.IndexFile(kind, r.RequestID) || json.Unmarshal(in.Index.Data, &done) != nil {
+		return nil, ErrConflict
+	}
+	r.Complete, r.ResultSHA256 = done.Complete, done.ResultSHA256
+	if canonical(r) != canonical(done) || canonical(x) != canonical(in.Decision) {
+		return nil, ErrConflict
+	}
+	return x, nil
 }
 
 func (d *Dispatcher) commit(kind string, r httpIndex, in *decisions.Intent, result any) error {
+	// This request may go on from an index that was left alone for a while.
+	if e := d.unclaimed(kind, r.RequestID); e != nil {
+		return e
+	}
 	r.Complete, r.ResultSHA256 = true, hash(encode(result))
-	in.Index = &decisions.File{Path: "http-requests/" + kind + "/" + r.RequestID + ".json", Data: encode(r)}
+	in.Index = &decisions.File{Path: decisions.IndexFile(kind, r.RequestID), Data: encode(r)}
 	if e := decisions.Commit(d.work, in, d.stage); e != nil || in.Decision.Hold == nil {
 		return e
 	}
@@ -93,7 +147,8 @@ func (d *Dispatcher) PlanAdoption(identity, request, proposal, run, by string) (
 		return nil, nil, e
 	}
 	a.DecisionRequestID = request
-	x, e := d.adoptionRecord(a, request)
+	data := encode(a)
+	x, e := d.adoptionRecord(a, hash(data), request, decisions.EntryLegacy)
 	if e != nil {
 		return nil, nil, e
 	}
@@ -101,23 +156,35 @@ func (d *Dispatcher) PlanAdoption(identity, request, proposal, run, by string) (
 		return nil, nil, e
 	}
 	in := decisions.NewIntent(x)
-	in.Add("adoptions/"+a.ID+".json", encode(a))
+	in.Add("adoptions/"+a.ID+".json", data)
 	return a, in, nil
 }
 
-func (d *Dispatcher) adoptionRecord(a *Adoption, request string) (decisions.Decision, error) {
-	x := decisions.Decision{RequestID: request, Kind: decisions.AdoptException, Study: decisions.Study{ID: a.Study, Synthetic: a.Synthetic}, At: a.At, Entry: decisions.EntryLegacy, DecidedBy: a.By, Reason: a.Reason,
-		Exception: &decisions.Exception{Proposal: a.Proposal, Run: a.Run},
-		Inputs:    []decisions.Ref{{Kind: "run", ID: a.Run, SHA256: a.RunSHA256}},
-		Outputs:   []decisions.Ref{{Kind: "adoption", ID: a.ID, SHA256: hash(encode(a))}}}
+// adoptionRecord describes an adoption as a decision. What an earlier adoption
+// rested on can be gone. Its own file is enough, and the rest is not known.
+func (d *Dispatcher) adoptionRecord(a *Adoption, digest, request, entry string) (decisions.Decision, error) {
+	x := decisions.Decision{RequestID: request, Kind: decisions.AdoptException, Study: decisions.Study{ID: a.Study, Synthetic: a.Synthetic}, At: a.At, Entry: entry, DecidedBy: a.By, Reason: a.Reason,
+		ProposedBy: decisions.Unknown,
+		Exception:  &decisions.Exception{Proposal: a.Proposal, Run: a.Run},
+		Inputs:     []decisions.Ref{{Kind: "run", ID: a.Run, SHA256: a.RunSHA256}},
+		Outputs:    []decisions.Ref{{Kind: "adoption", ID: a.ID, SHA256: digest}}}
+	lost := func(e error) bool {
+		var io *fs.PathError
+		return e != nil && entry == decisions.EntryMigrated && (errors.Is(e, os.ErrNotExist) || !errors.As(e, &io))
+	}
+	by, e := d.Executor(a.Run)
+	if e != nil && !lost(e) {
+		return x, e
+	}
+	x.ExecutedBy = cmp.Or(by, decisions.Unknown)
 	p, e := d.Proposal(a.Proposal)
+	if lost(e) {
+		return x, nil
+	}
 	if e != nil {
 		return x, e
 	}
-	x.ProposedBy = p.CreatedBy
-	if x.ExecutedBy, e = d.Executor(a.Run); e != nil {
-		return x, e
-	}
+	x.ProposedBy, x.Evidence = p.CreatedBy, []decisions.Ref{}
 	refs := []*Reference{p.Selection, p.Judgment}
 	for i, kind := range []string{"selection", "judgment"} {
 		if refs[i] != nil {
@@ -129,36 +196,55 @@ func (d *Dispatcher) adoptionRecord(a *Adoption, request string) (decisions.Deci
 	return x, e
 }
 
-// Executor returns the identity that a derived run was dispatched under. Work
-// from before the job log was always local. A run that nobody derived has none.
+// Executor returns the identity that a run was dispatched under. A run that
+// nobody derived has none. It is decisions.Unknown unless this workspace has the
+// record of the dispatch, and that record names this very run.
 func (d *Dispatcher) Executor(run string) (string, error) {
-	x, e := d.origin(run)
+	x, digest, e := d.origin(run)
 	if e != nil || x == nil {
 		return "", e
 	}
 	j, e := d.store().Get(jobs.ID(x.RequestID))
-	if errors.Is(e, os.ErrNotExist) {
-		return policy.Local(), nil
+	if e == nil {
+		by, e := decodeRun(j)
+		if r := j.Receipt; e == nil && j.Kind == "run" && by.matches(x) && r != nil && r.Run == run && r.RunSHA256 == digest {
+			return j.Executor, nil
+		}
+		return decisions.Unknown, nil
 	}
-	if e != nil {
+	if !errors.Is(e, os.ErrNotExist) {
 		return "", e
 	}
-	return j.Executor, nil
+	// Work from before the job log was always local. Its registration is in
+	// another form, and the count of the authorization names its run.
+	b, e := readJSON[Binding](d.work, Binding{RequestID: x.RequestID}.registration())
+	if e != nil || !b.matches(x) {
+		return decisions.Unknown, nil
+	}
+	if raw, e := readFile(d.work, b.registration()); e != nil || string(raw) != string(encode(b)) {
+		return decisions.Unknown, nil
+	}
+	use, e := readJSON[Reservation](d.work, b.use())
+	if e != nil || use.Binding != *b || use.Result == nil || use.Result.Run != run || use.Result.RunSHA256 != digest {
+		return decisions.Unknown, nil
+	}
+	return policy.Local(), nil
 }
 
-func (d *Dispatcher) origin(run string) (*baseline.Derivation, error) {
+// origin returns how a run was derived, and the digest of its record.
+func (d *Dispatcher) origin(run string) (*baseline.Derivation, string, error) {
 	if !valid(run) {
-		return nil, ErrInvalid
+		return nil, "", ErrInvalid
 	}
 	raw, e := readFile(d.runs, run+"/run.json")
 	if e != nil {
-		return nil, e
+		return nil, "", e
 	}
 	var x baseline.Record
 	if json.Unmarshal(raw, &x) != nil {
-		return nil, ErrStale
+		return nil, "", ErrStale
 	}
-	return x.Derivation, nil
+	return x.Derivation, hash(raw), nil
 }
 
 // Pin completes a reference with the digest of the file that it names. A digest
@@ -187,6 +273,23 @@ func (d *Dispatcher) Pin(ref decisions.Ref) (decisions.Ref, error) {
 	return ref, nil
 }
 
+// adoption reads one adoption and the digest of its file.
+func (d *Dispatcher) adoption(file string) (*Adoption, string, error) {
+	a, e := readJSON[Adoption](d.work, "adoptions/"+file)
+	if e != nil || a.ID+".json" != file || a.Schema != "ariadne.adoption/v1" || !a.identified() {
+		return nil, "", fmt.Errorf("%w：%w：采纳记录 %s", ErrStale, decisions.ErrDamaged, file)
+	}
+	return a, hash(encode(a)), nil
+}
+
+// identified reports whether the file alone tells who adopted what, where and
+// when.
+func (a *Adoption) identified() bool {
+	_, e := time.Parse(time.RFC3339Nano, a.At)
+	sum, bad := hex.DecodeString(a.RunSHA256)
+	return e == nil && bad == nil && len(sum) == sha256.Size && valid(a.ID) && valid(a.Study) && valid(a.Proposal) && valid(a.Run) && strings.TrimSpace(a.By) != "" && slices.Contains([]string{"adopted", "undetermined"}, a.Status)
+}
+
 // migrate gives the adoptions from before decisions existed one each. Nobody
 // recorded what had been seen, so that stays open.
 func (d *Dispatcher) migrate() error {
@@ -195,21 +298,20 @@ func (d *Dispatcher) migrate() error {
 		return e
 	}
 	for _, file := range files {
-		a, e := readJSON[Adoption](d.work, "adoptions/"+file)
-		if e != nil || a.ID+".json" != file || a.DecisionRequestID != "" {
+		a, digest, e := d.adoption(file)
+		if e != nil || a.DecisionRequestID != "" {
 			continue // whoever reads the adoptions reports damage
 		}
-		request := "migrated-" + a.ID
+		request := migrated + a.ID
 		if known, e := decisions.Known(d.work, request); e != nil {
 			return e
 		} else if known {
 			continue
 		}
-		x, e := d.adoptionRecord(a, request)
+		x, e := d.adoptionRecord(a, digest, request, decisions.EntryMigrated)
 		if e != nil {
-			continue // its proposal or its run is lost, so there is nothing to decide on
+			return e
 		}
-		x.Entry = decisions.EntryMigrated
 		if e = decisions.Commit(d.work, decisions.NewIntent(x), d.stage); errors.Is(e, decisions.ErrDamaged) {
 			return nil // new work is refused until the damage is gone
 		} else if e != nil {
@@ -222,17 +324,6 @@ func (d *Dispatcher) migrate() error {
 	return nil
 }
 
-// withdrawn returns what ended the decision of an adoption. ok is false while
-// the decision of a new adoption is not recorded yet.
-func (a *Adoption) withdrawn(log decisions.Log) (by string, ok bool) {
-	request := a.DecisionRequestID
-	if request == "" {
-		return log.WithdrawnBy(decisions.ID("migrated-" + a.ID)), true
-	}
-	id := decisions.ID(request)
-	return log.WithdrawnBy(id), log.Find(id) != nil
-}
-
 // AdoptionState is an adoption with the withdrawal that ended it, if any.
 type AdoptionState struct {
 	Adoption
@@ -242,27 +333,73 @@ type AdoptionState struct {
 // Effective reports whether an adoption applies. One with a conflict never did.
 func (a AdoptionState) Effective() bool { return a.Status == "adopted" && a.WithdrawnBy == "" }
 
-// AdoptionHistory lists every adoption that was decided, also the withdrawn.
+// AdoptionHistory lists every adoption that was decided, also the withdrawn. An
+// adoption and its decision have to agree. It does not need dispatch.lock.
 func (d *Dispatcher) AdoptionHistory() ([]AdoptionState, error) {
-	files, e := list(d.work, "adoptions")
-	if e != nil {
-		return nil, e
+	damaged := func(id string) error {
+		return fmt.Errorf("%w：%w：采纳 %s 与它的决定不符", ErrStale, decisions.ErrDamaged, id)
 	}
 	log, e := decisions.All(d.work)
 	if e != nil {
 		return nil, errors.Join(ErrStale, e)
 	}
+	before := log
+	files, e := list(d.work, "adoptions")
+	if e != nil {
+		return nil, e
+	}
 	out := []AdoptionState{}
 	for _, file := range files {
-		a, e := readJSON[Adoption](d.work, "adoptions/"+file)
-		if e != nil || a.ID+".json" != file || a.Schema != "ariadne.adoption/v1" {
-			return nil, ErrStale
+		a, digest, e := d.adoption(file)
+		if e != nil {
+			return nil, e
 		}
-		if by, ok := a.withdrawn(log); ok {
-			out = append(out, AdoptionState{*a, by})
+		request := a.DecisionRequestID
+		if request == "" {
+			request = migrated + a.ID
+		}
+		id := decisions.ID(request)
+		x := log.Find(id)
+		if x == nil && a.DecisionRequestID != "" {
+			if open, e := d.unfinished(request); e != nil {
+				return nil, e
+			} else if open {
+				continue
+			}
+			// It can have been finished since the log was read.
+			if log, e = decisions.All(d.work); e != nil {
+				return nil, errors.Join(ErrStale, e)
+			}
+			if x = log.Find(id); x == nil {
+				return nil, damaged(a.ID)
+			}
+		}
+		if x != nil {
+			if y := x.Output("adoption"); y == nil || y.ID != a.ID || y.SHA256 != digest || x.Exception.Proposal != a.Proposal || x.Exception.Run != a.Run {
+				return nil, damaged(a.ID)
+			}
+		}
+		out = append(out, AdoptionState{*a, log.WithdrawnBy(id)})
+	}
+	for _, x := range before {
+		if y := x.Output("adoption"); y != nil && !slices.Contains(files, y.ID+".json") {
+			return nil, damaged(y.ID)
 		}
 	}
 	return out, nil
+}
+
+// unfinished reports whether the decision of a request is being written, or was
+// cut off and will be completed by the next holder of dispatch.lock.
+func (d *Dispatcher) unfinished(request string) (bool, error) {
+	open, e := decisions.Unfinished(d.work)
+	if e == nil && open == request {
+		_, e = decisions.Promised(d.work, request)
+	}
+	if e != nil {
+		return false, errors.Join(ErrStale, e)
+	}
+	return open == request, nil
 }
 
 // Claim identifies what a proposal asks for, whoever asks and why. A deferral or
@@ -335,6 +472,16 @@ func (d *Dispatcher) Fit(f *Facts) error { return d.fit(f.data) }
 
 // Member returns a column of the membership table, such as unit or group.
 func (f *Facts) Member(key, column string) string { return f.data.member(key, column) }
+
+// Reaches lists what a change of this run can alter. It is empty if the declared
+// flow does not lead from the change to an estimate.
+func (f *Facts) Reaches() []Reached {
+	out := f.data.reaches()
+	if !slices.ContainsFunc(out, func(x Reached) bool { return x.Kind == "estimate" }) {
+		return nil
+	}
+	return out
+}
 
 // Product returns the product that a unit belongs to.
 func (f *Facts) Product(unit string) string { return f.data.product(unit) }

@@ -627,10 +627,8 @@ func (d *Dispatcher) AdoptRequest(request, id, run, by string) (*Adoption, error
 			if !valid(id) || !valid(run) || strings.TrimSpace(by) == "" {
 				return ErrInvalid
 			}
-			if known, e := decisions.Known(d.work, request); e != nil {
+			if e := d.unclaimed("adoption", request); e != nil {
 				return e
-			} else if known {
-				return ErrConflict // of a decision that came in another way
 			}
 			r.ID, r.Planned = "adopt-"+token(), []string{decisions.ID(request)}
 			return nil
@@ -639,6 +637,16 @@ func (d *Dispatcher) AdoptRequest(request, id, run, by string) (*Adoption, error
 		load: func(r httpIndex) (*Adoption, error) {
 			a, e := readJSON[Adoption](d.work, file(r))
 			if e != nil || a.Schema != "ariadne.adoption/v1" || a.ID != r.ID || a.Proposal != id || a.Run != run || a.By != by || a.DecisionRequestID != "" && a.DecisionRequestID != request {
+				return nil, ErrStale
+			}
+			if a.DecisionRequestID == "" {
+				return a, nil // from before decisions existed
+			}
+			x, e := d.promised("adoption", r)
+			if e != nil {
+				return nil, e
+			}
+			if x.Output("adoption").SHA256 != hash(encode(a)) {
 				return nil, ErrStale
 			}
 			return a, nil
