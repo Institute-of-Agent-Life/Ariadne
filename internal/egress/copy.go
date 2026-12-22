@@ -17,13 +17,17 @@ type column struct {
 	missing    map[int]bool
 }
 
-func describe(name string, rows [][]string, i int, seed string) column {
+// kept marks rows whose original cell stays in the copy. Their empty cells
+// stay where they are, and only the other empty cells move.
+func describe(name string, rows [][]string, i int, seed string, kept func(int) bool) column {
 	c := column{name: name, missing: map[int]bool{}}
 	missing := 0
-	for _, row := range rows[1:] {
+	for j, row := range rows[1:] {
 		x := row[i]
 		if x == "" {
-			missing++
+			if !kept(j) {
+				missing++
+			}
 			continue
 		}
 		kind := "text"
@@ -49,11 +53,14 @@ func describe(name string, rows [][]string, i int, seed string) column {
 		}
 	}
 	if missing > 0 {
-		order := make([]string, len(rows)-1)
+		var order []string
 		index := map[string]int{}
-		for j := range order {
-			order[j] = hash([]byte(seed + strconv.Itoa(j)))
-			index[order[j]] = j
+		for j := range rows[1:] {
+			if !kept(j) {
+				x := hash([]byte(seed + strconv.Itoa(j)))
+				order = append(order, x)
+				index[x] = j
+			}
 		}
 		slices.Sort(order)
 		for _, x := range order[:missing] {
@@ -76,7 +83,10 @@ func (c *Catalog) copy(sel selection, seed string, full bool) (map[string]string
 		key := slices.Index(h, c.fields.Key)
 		cols := make([]column, len(h))
 		for i, n := range h {
-			cols[i] = describe(n, rows, i, seed+"\x00"+name+"\x00"+n)
+			cols[i] = describe(n, rows, i, seed+"\x00"+name+"\x00"+n, func(j int) bool {
+				_, yes := sel.text[field(rows[j+1], key)]
+				return yes && (n == c.fields.Text || n == c.fields.Label)
+			})
 		}
 		var buf strings.Builder
 		w := csv.NewWriter(&buf)

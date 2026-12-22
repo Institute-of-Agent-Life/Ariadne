@@ -199,7 +199,7 @@ func (c *Catalog) Publish(s *jobs.Store, id string, a Access, report Report) (Re
 		if e != nil {
 			return nil, nil, e
 		}
-		fields, _ := inspectJSON(body)
+		fields, _, _ := inspectJSON(body)
 		for _, v := range fields {
 			if c.inspect(sel, v, a.Level == "full") != nil {
 				return body, nil, ErrRestricted

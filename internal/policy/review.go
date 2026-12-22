@@ -107,7 +107,18 @@ func RecordReview(s *jobs.Store, v ReviewResult) error {
 		if e = r.evidence(s); e != nil {
 			return r.deny(s, e.Error())
 		}
-		if e = s.CreateLocked(reviewFile(r), v); e != nil {
+		if e = s.CreateLocked(reviewFile(r), v); errors.Is(e, os.ErrExist) {
+			// The result was saved before the risk record. The same result
+			// completes the pair. A different one never replaces it.
+			var old ReviewResult
+			if load(s, reviewFile(r), &old) == nil {
+				v.At = old.At
+				if v == old {
+					e = nil
+				}
+			}
+		}
+		if e != nil {
 			return e
 		}
 		r.Status = Reviewed
@@ -182,12 +193,29 @@ func Review(s *jobs.Store, id, peer string, probe Probe, run func(jobs.Binding) 
 		if r.ReviewOf != "" || r.Approved {
 			return jobs.ErrConflict
 		}
+		if j, e := s.Get(id); e != nil || j.Terminal() {
+			return errors.Join(jobs.ErrConflict, e)
+		}
 		p, e := Current(s, r.Object.Study)
 		if e != nil {
 			return e
 		}
 		if e = r.refresh(s); e != nil {
 			return e
+		}
+		old, e := s.Get(jobs.ID(r.Review.RequestID))
+		if e != nil && !errors.Is(e, os.ErrNotExist) {
+			return e
+		}
+		if e != nil && r.Status == Ready {
+			// The pinned request was never registered. Bind another one when
+			// the policy no longer covers it.
+			if _, e = p.Authorize(&jobs.Job{Binding: r.Review}, r.Object, "model_call"); e != nil {
+				r.Status = Invalid
+				if e = r.save(s, "待送複核的授予已失效"); e != nil {
+					return e
+				}
+			}
 		}
 		if r.Status != Invalid && r.Review.RequestID != "" {
 			if r.validate(s, p, r.Review.Executor, probe) != nil {
@@ -222,6 +250,12 @@ func Review(s *jobs.Store, id, peer string, probe Probe, run func(jobs.Binding) 
 			// An earlier approval was tied to a review which is no longer valid.
 			r.Approval = ""
 			r.DissentSeen = false
+			// The replaced review can no longer be approved. Close it too.
+			if old != nil && old.Exec == "registered" && old.Waiting != "" {
+				if e = s.WithdrawLocked(old, "複核已由新請求取代"); e != nil {
+					return e
+				}
+			}
 		}
 		req, e := p.Authorize(&jobs.Job{Binding: b}, r.Object, "model_call")
 		if e != nil {

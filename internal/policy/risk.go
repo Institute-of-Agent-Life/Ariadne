@@ -118,6 +118,64 @@ func risks(s *jobs.Store) ([]Risk, error) {
 	}
 	return list, nil
 }
+
+// retired lists unapproved risks that nobody can approve any more: their job
+// ended before it ran, or a later review replaced it. They keep their records
+// and stay closed themselves, but do not hold back other work on the step.
+func retired(s *jobs.Store, list []Risk) (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, r := range list {
+		if r.Approved {
+			continue
+		}
+		j, e := s.Get(r.Job)
+		if e != nil && !errors.Is(e, os.ErrNotExist) {
+			return nil, e
+		}
+		if e == nil && j.NeverRan() {
+			out[r.Job] = true
+		}
+		if r.ReviewOf == "" {
+			continue
+		}
+		if i := slices.IndexFunc(list, func(p Risk) bool { return p.Job == r.ReviewOf }); i >= 0 && (list[i].Status == Invalid || jobs.ID(list[i].Review.RequestID) != r.Job) {
+			out[r.Job] = true
+		}
+	}
+	return out, nil
+}
+
+// paused reports whether the gate recorded a reason to park this job.
+func paused(s *jobs.Store, j *jobs.Job) (bool, error) {
+	r, e := RiskState(s, j.ID)
+	if e == nil {
+		return !r.Approved, nil
+	}
+	if !errors.Is(e, os.ErrNotExist) {
+		return false, e
+	}
+	_, e = s.Root.Stat(waitFile(j.ID))
+	if errors.Is(e, os.ErrNotExist) {
+		return false, nil
+	}
+	return e == nil, e
+}
+
+// checkpoint identifies the immutable request that a review covers.
+func checkpoint(j *jobs.Job) string {
+	if j.Kind == "tool_call" {
+		return j.ArgumentsSHA256
+	}
+	if j.Kind == "yuki" && j.Yuki != nil {
+		return j.Yuki.PayloadHash
+	}
+	for _, x := range []string{j.ContentSHA256, j.InstructionSHA256, j.ContextSHA256} {
+		if x != "" {
+			return x
+		}
+	}
+	return ""
+}
 func waitFile(id string) string { return "policy/waiting/" + id + ".json" }
 func gate(s *jobs.Store, j *jobs.Job, p Policy, o Object, approving bool) error {
 	list, e := risks(s)
@@ -127,8 +185,13 @@ func gate(s *jobs.Store, j *jobs.Job, p Policy, o Object, approving bool) error 
 	if len(list) == 0 && len(p.Risks) == 0 {
 		return nil
 	}
+	closed, e := retired(s, list)
+	if e != nil {
+		return e
+	}
 	seen := map[string]bool{}
 	origins := map[string]bool{}
+	var unfinished []string
 	var walk func(*jobs.Job) error
 	walk = func(x *jobs.Job) error {
 		if seen[x.ID] {
@@ -140,6 +203,7 @@ func gate(s *jobs.Store, j *jobs.Job, p Policy, o Object, approving bool) error 
 		if e := load(s, waitFile(x.ID), &w); e != nil && !errors.Is(e, os.ErrNotExist) {
 			return e
 		}
+		w.Upstream = slices.DeleteFunc(w.Upstream, func(id string) bool { return closed[id] })
 		for _, id := range append(w.Upstream, x.Parent, x.Continues) {
 			if id == "" {
 				continue
@@ -147,6 +211,11 @@ func gate(s *jobs.Store, j *jobs.Job, p Policy, o Object, approving bool) error 
 			prior, e := s.Get(id)
 			if e != nil {
 				return e
+			}
+			// A parked ancestor has not been judged on its own yet. It may
+			// still need a review, whatever its upstream risks now say.
+			if prior.Exec == "registered" && prior.Waiting == "paused" && !slices.Contains(unfinished, id) {
+				unfinished = append(unfinished, id)
 			}
 			if e = walk(prior); e != nil {
 				return e
@@ -168,8 +237,13 @@ func gate(s *jobs.Store, j *jobs.Job, p Policy, o Object, approving bool) error 
 		if r.Review.RequestID != "" && same(r.Review, j.Binding) {
 			of = r.Job
 		}
-		if !r.Approved && (seen[r.Job] || origins[r.Origin] || slices.ContainsFunc(r.Dependencies, func(x string) bool { return origins[x] || seen[x] })) {
+		if !r.Approved && (seen[r.Job] || !closed[r.Job] && (origins[r.Origin] || slices.ContainsFunc(r.Dependencies, func(x string) bool { return origins[x] || seen[x] }))) {
 			w.Upstream = append(w.Upstream, r.Job)
+		}
+	}
+	for _, id := range unfinished {
+		if !slices.Contains(w.Upstream, id) {
+			w.Upstream = append(w.Upstream, id)
 		}
 	}
 	if len(w.Upstream) > 0 {
@@ -189,14 +263,7 @@ func gate(s *jobs.Store, j *jobs.Job, p Policy, o Object, approving bool) error 
 	if !slices.Contains(p.Risks, action) {
 		return nil
 	}
-	checkpoint := j.ContentSHA256
-	if checkpoint == "" {
-		checkpoint = j.InstructionSHA256
-	}
-	if checkpoint == "" {
-		checkpoint = j.ContextSHA256
-	}
-	r := Risk{Status: NotRequested, ReviewOf: of, Job: j.ID, Author: j.Executor, Origin: j.OriginStep, Object: o, Action: action, Plan: action, Alternative: "停止该步骤，改由研究者核验", Evidence: "策略标记不可逆风险", Checkpoint: checkpoint, Inputs: o.BaseRunSHA256}
+	r := Risk{Status: NotRequested, ReviewOf: of, Job: j.ID, Author: j.Executor, Origin: j.OriginStep, Object: o, Action: action, Plan: action, Alternative: "停止该步骤，改由研究者核验", Evidence: "策略标记不可逆风险", Checkpoint: checkpoint(j), Inputs: o.BaseRunSHA256}
 	j.Note = "风险暂停 " + r.Job
 	if of != "" {
 		return r.deny(s, "等待研究者批准複核 "+of)
@@ -359,7 +426,7 @@ func approval(s *jobs.Store, c Checks, approved bool, reason string) func(*jobs.
 			return r.deny(s, "缺检查点")
 		}
 		cp, inputs, e := c.Snapshot(j)
-		if e != nil || cp == "" || inputs == "" || cp != r.Checkpoint || inputs != r.Inputs {
+		if e != nil || cp == "" || inputs == "" || cp != r.Checkpoint || cp != checkpoint(j) || inputs != r.Inputs {
 			return r.deny(s, "检查点或输入改变")
 		}
 		if c.Volumes != nil {

@@ -412,12 +412,26 @@ func Reserve(s *jobs.Store, j *jobs.Job, r Request) error {
 func Release(s *jobs.Store, j *jobs.Job) error {
 	v, e := lookup(s, j.ID)
 	if errors.Is(e, os.ErrNotExist) {
-		if expected(j) {
+		if !expected(j) {
+			return nil
+		}
+		// Work registered before metering has at most the old reservation.
+		m, err := meter(s, "")
+		if err != nil {
+			return err
+		}
+		if slices.Contains(m.Legacy, j.ID) {
+			if v, err = legacy(s, j.ID, j, taskOf(s, j).Study); err != nil {
+				return err
+			}
+			if v.Schema == "" && (j.Kind == "run" || j.Kind == "preview") && len(j.GrantIDs) == 0 {
+				return nil
+			}
+		}
+		if v.Schema == "" {
 			return fmt.Errorf("%s: %w", authority(j.ID), jobs.ErrUnverified)
 		}
-		return nil
-	}
-	if e != nil {
+	} else if e != nil {
 		return e
 	}
 	if v.State == Settled {
@@ -425,6 +439,25 @@ func Release(s *jobs.Store, j *jobs.Job) error {
 	}
 	v.State = Released
 	return persist(s, v)
+}
+
+// Usage can arrive long after the work stopped. Charge only the recorded run.
+// Without a recorded end, the reserved wall time bounds what it can have used.
+func elapsed(j *jobs.Job, v Commitment) int64 {
+	start := v.Start
+	if t, e := time.Parse(time.RFC3339Nano, j.Began); e == nil && t.After(start) {
+		start = t
+	}
+	seconds := func(d time.Duration) int64 { return max(0, int64(math.Ceil(d.Seconds()))) }
+	end, e := time.Parse(time.RFC3339Nano, j.Ended)
+	if e == nil {
+		return seconds(end.Sub(start))
+	}
+	n := seconds(time.Since(start))
+	if v.Seconds > 0 {
+		n = min(n, v.Seconds)
+	}
+	return n
 }
 func Charge(s *jobs.Store, j *jobs.Job, key string, n int64) error {
 	if j.Exec != "exited" && j.Exec != "unverified" || key == "" || n < 0 {
@@ -452,7 +485,7 @@ func Charge(s *jobs.Store, j *jobs.Job, key string, n int64) error {
 	if v.State == Reserved {
 		v.State = Settled
 		v.Settled.Usage = map[string]int64{}
-		v.Settled.Seconds = max(0, int64(math.Ceil(time.Since(v.Start).Seconds())))
+		v.Settled.Seconds = elapsed(j, v)
 	}
 	v.Settled.Usage[key] = n
 	return persist(s, v)

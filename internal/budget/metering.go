@@ -155,7 +155,12 @@ func taskOf(s *jobs.Store, j *jobs.Job) jobs.Task {
 }
 
 func expected(j *jobs.Job) bool {
-	if j == nil || j.ReuseFrom != "" || j.Outcome == "blocked" {
+	if j == nil || j.ReuseFrom != "" {
+		return false
+	}
+	// A provider can accept a request and then report it blocked. That job
+	// still owes an amount. One blocked before delivery owes nothing.
+	if j.Outcome == "blocked" && j.NeverRan() {
 		return false
 	}
 	return j.CostState == "reserved" || j.Exec == "reserved" || j.Exec == "intent" || j.Exec == "started" || j.Exec == "unverified" || j.Exec == "exited" && j.Receipt != nil

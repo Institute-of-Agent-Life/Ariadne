@@ -225,7 +225,21 @@ func (s *Store) recoverOne(j *Job) error {
 	switch j.Exec {
 	case "registered", "reserved":
 		if j.Waiting != "" {
+			if j.StopRequested && s.voidable(j) == nil {
+				return s.cancelUnstarted(j, false)
+			}
 			return nil
+		}
+		if j.Exec == "registered" && !j.StopRequested && s.Paused != nil {
+			paused, e := s.Paused(j)
+			if e != nil {
+				return e
+			}
+			var nonce string
+			if paused && s.load(j.dir()+"pending-nonce.json", &nonce) == nil && sum([]byte(nonce)) == j.GrantNonceSHA256 {
+				j.Waiting = "paused"
+				return s.save(j, "waiting")
+			}
 		}
 		return s.abandon(j)
 	case "exited":

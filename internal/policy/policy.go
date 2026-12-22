@@ -76,7 +76,20 @@ func load(s *jobs.Store, name string, x any) error {
 	return json.Unmarshal(raw, x)
 }
 
+// Current refuses to answer while a publication is unfinished. The previous
+// version may hold a grant which the pending one withdraws. Stores with the
+// policy hooks finish it on their next locked operation.
 func Current(s *jobs.Store, study string) (Policy, error) {
+	var m Change
+	if e := load(s, pendingFile, &m); e == nil && m.Policy.Study == study {
+		return Policy{}, fmt.Errorf("策略發布未完成: %w", jobs.ErrUnverified)
+	} else if e != nil && !errors.Is(e, os.ErrNotExist) {
+		return Policy{}, jobs.ErrUnverified
+	}
+	return published(s, study)
+}
+
+func published(s *jobs.Store, study string) (Policy, error) {
 	var p Policy
 	if !safe.MatchString(study) {
 		return p, ErrDenied
@@ -114,7 +127,7 @@ func Publish(s *jobs.Store, p Policy, confirmed bool, base int) error {
 		if e := replay(s); e != nil {
 			return e
 		}
-		old, e := Current(s, p.Study)
+		old, e := published(s, p.Study)
 		if e != nil {
 			return e
 		}
@@ -171,7 +184,7 @@ func replay(s *jobs.Store) error {
 	if m.Version != p.Version || p.Version < 1 || digest(data) != m.SHA256 || p.Schema != "ariadne.policy/v1" {
 		return jobs.ErrUnverified
 	}
-	old, e := Current(s, p.Study)
+	old, e := published(s, p.Study)
 	if e != nil {
 		return e
 	}
@@ -191,7 +204,7 @@ func replay(s *jobs.Store) error {
 		return e
 	}
 	for _, j := range active {
-		if exempt(j) || j.Terminal() || j.StopRequested {
+		if exempt(j) || j.Terminal() || j.StopRequested && !j.Unstarted() {
 			continue
 		}
 		var t jobs.Task
@@ -413,6 +426,8 @@ func AttachVerified(s *jobs.Store, resolve Resolver, device func() (string, erro
 		return json.Marshal(o)
 	}
 	s.RequireIdentity = true
+	s.MayPause = func(j *jobs.Job) bool { return !exempt(j) }
+	s.Paused = func(j *jobs.Job) (bool, error) { return paused(s, j) }
 	s.CheckStorage = func(j *jobs.Job) error {
 		if e := CheckVolumes(s, j.Runs, nil); e != nil {
 			return e

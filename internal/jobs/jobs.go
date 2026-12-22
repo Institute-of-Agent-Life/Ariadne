@@ -88,6 +88,10 @@ type Job struct {
 	Note          string            `json:"note,omitempty"`
 	Receipt       *Receipt          `json:"receipt,omitempty"`
 	Resolution    *Resolution       `json:"resolution,omitempty"`
+	// Wall time is charged from these two marks. An empty end means that
+	// nothing recorded when the work stopped.
+	Began string `json:"began_at,omitempty"`
+	Ended string `json:"ended_at,omitempty"`
 }
 type Receipt struct {
 	ReplySHA256   string            `json:"reply_sha256,omitempty"`
@@ -102,6 +106,7 @@ type Receipt struct {
 	Scripts       map[string]string `json:"scripts,omitempty"`
 	Reason        string            `json:"reason,omitempty"`
 	Keys          []string          `json:"keys,omitempty"`
+	Ended         string            `json:"ended_at,omitempty"`
 }
 type Grant struct {
 	Nonce  string `json:"nonce"`
@@ -135,9 +140,13 @@ type Store struct {
 	CheckStorage            func(*Job) error
 	CheckGrant              func(*Job) error
 	RequireIdentity         bool
-	PreviewIdentity         func(Binding) bool
-	Charge                  func(*Job, string, int64) error
-	Query                   func(*Job) (string, *Receipt, error)
+	// MayPause reports whether policy can park a job. Paused reports whether
+	// it already recorded a reason to park this one.
+	MayPause        func(*Job) bool
+	Paused          func(*Job) (bool, error)
+	PreviewIdentity func(Binding) bool
+	Charge          func(*Job, string, int64) error
+	Query           func(*Job) (string, *Receipt, error)
 	// P03-specific reservation and evidence operations.
 	CheckConflict, CheckDebit                          func(*Job) error
 	Restore, Debit, Validate, Started, CheckVoid, Void func(*Job) error
@@ -454,6 +463,13 @@ func (s *Store) Begin(b Binding, t Task, runs string, version int, register func
 	return s.issue(j, nonce)
 }
 func (s *Store) issue(j *Job, nonce string) (*Job, string, error) {
+	// The check below can publish a risk record. Save the nonce first, so an
+	// interruption between the two leaves a registration that can be resumed.
+	if s.MayPause != nil && s.MayPause(j) {
+		if err := s.write(j.dir()+"pending-nonce.json", nonce, false); err != nil {
+			return nil, "", err
+		}
+	}
 	if e := s.review(j); e != nil {
 		if errors.Is(e, ErrRisk) {
 			if err := s.write(j.dir()+"pending-nonce.json", nonce, false); err != nil {
@@ -631,6 +647,7 @@ func (s *Store) accept(j *Job, provider string) error {
 		return ErrConflict
 	}
 	j.Accepted = provider
+	j.Began = now()
 	j.Exec = "started"
 	j.CostState = "committed"
 	return s.save(j, "started")
@@ -649,6 +666,7 @@ func (s *Store) Lost(id string) error {
 		if j.script() || j.Exec != "intent" && j.Exec != "started" {
 			return ErrConflict
 		}
+		j.Ended = now()
 		return s.lost(j)
 	})
 }
@@ -658,6 +676,7 @@ func (s *Store) FinishExternal(id string, r Receipt) error {
 			return ErrConflict
 		}
 		r.JobID = id
+		j.Ended = now()
 		return s.finish(j, &r)
 	})
 }
@@ -673,6 +692,9 @@ func (s *Store) finish(j *Job, r *Receipt) error {
 	j.Exec = "exited"
 	j.Outcome = r.Outcome
 	j.Receipt = r
+	if j.Ended == "" {
+		j.Ended = r.Ended
+	}
 	j.Waiting = ""
 	if j.StopRequested && j.Outcome == "succeeded" {
 		j.Note = "停止请求早于成功退出"
@@ -723,8 +745,26 @@ func (s *Store) Settle(id, source string, amount int64) error {
 		if j.Exec != "exited" && j.Exec != "unverified" {
 			return ErrConflict
 		}
+		if e := s.checkUsage(j, source, amount); e != nil {
+			return e
+		}
 		return s.settle(j, source, amount)
 	})
+}
+
+// Recovery settles a saved reply under the accepted request id. A second name
+// for the same usage would count it twice, depending on which call came first.
+func (s *Store) checkUsage(j *Job, source string, amount int64) error {
+	if j.Kind != "model_turn" || j.Accepted == "" || j.Receipt == nil || j.Receipt.ReplySHA256 == "" {
+		return nil
+	}
+	if source != j.Accepted {
+		return ErrConflict
+	}
+	if _, t, e := s.Turn(j); e == nil && t.Usage != nil && *t.Usage != amount {
+		return ErrConflict
+	}
+	return nil
 }
 
 // A lost response may replace committed with unknown in the projection.

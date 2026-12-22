@@ -163,6 +163,7 @@ func (s *Store) recoverTurn(j *Job) error {
 		}
 	}
 	if j.Exec == "started" {
+		j.Ended = t.At.UTC().Format(time.RFC3339Nano)
 		if e = s.finish(j, &Receipt{JobID: j.ID, Outcome: "succeeded", ReplySHA256: sum(data)}); e != nil {
 			return e
 		}

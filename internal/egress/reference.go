@@ -194,9 +194,9 @@ func (c *Catalog) Stage(s *jobs.Store, id string, a Access, refs []Reference) (R
 			case json.RawMessage:
 				// Published numbers were checked against the ledger. Only strings
 				// participate in cross-reference text checks.
-				fields, _ := inspectJSON(v)
+				fields, values, _ := inspectJSON(v)
 				visible = append(visible, fields...)
-				sequence = append(sequence, fields...)
+				sequence = append(sequence, values...)
 			default:
 				raw, e := json.Marshal(v)
 				if e != nil {
@@ -204,7 +204,13 @@ func (c *Catalog) Stage(s *jobs.Store, id string, a Access, refs []Reference) (R
 				}
 				visible = append(visible, string(raw))
 				if reply, ok := part.(response); ok {
+					// Names and keys around an argument must not hide that its
+					// text continues the previous reference.
 					sequence = append(sequence, reply.Text)
+					for _, call := range reply.ToolCalls {
+						_, values, _ := inspectJSON(call.Arguments)
+						sequence = append(sequence, values...)
+					}
 				} else {
 					sequence = append(sequence, string(raw))
 				}

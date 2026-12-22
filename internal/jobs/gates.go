@@ -1,7 +1,10 @@
 package jobs
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path"
 )
@@ -18,7 +21,23 @@ func (s *Store) RestoreUsageLocked(j *Job, usage map[string]int64) error {
 	}
 	return nil
 }
-func (s *Store) CreateLocked(name string, v any) error { return s.write(name, v, true) }
+
+// CreateLocked publishes a complete value once. dispatch.lock serializes
+// creators, and the rename leaves no half-written file under the final name.
+// Bytes that are not JSON come from an interrupted create, so they move aside.
+func (s *Store) CreateLocked(name string, v any) error {
+	data, e := s.Root.ReadFile(name)
+	if e == nil {
+		if json.Valid(data) {
+			return &fs.PathError{Op: "create", Path: name, Err: os.ErrExist}
+		}
+		e = s.Root.Rename(name, name+".partial-"+token())
+	}
+	if e != nil && !errors.Is(e, os.ErrNotExist) {
+		return e
+	}
+	return s.write(name, v, false)
+}
 func (s *Store) RemoveLocked(name string) error {
 	if e := s.Root.Remove(name); e != nil && !errors.Is(e, os.ErrNotExist) {
 		return e
@@ -46,13 +65,54 @@ func (s *Store) GroupGone(j *Job) bool {
 // SaveLocked publishes a policy or budget snapshot under dispatch.lock.
 func (s *Store) SaveLocked(name string, v any) error { return s.write(name, v, false) }
 
-// RevokeLocked shares the lock used to publish a new policy and issue grants.
-func (s *Store) RevokeLocked(j *Job, reason string) error {
-	if j.Terminal() || j.StopRequested {
+// A formal run also holds a slot in the branch ledger. Only a store that can
+// verify and void that slot may cancel the run before it starts.
+func (s *Store) voidable(j *Job) error {
+	if j.Kind == "run" && j.ReuseFrom == "" && j.Runs != "" && (s.CheckVoid == nil || s.Void == nil) {
+		return fmt.Errorf("%s 需由分支派發程序恢復: %w", j.ID, ErrUnverified)
+	}
+	return nil
+}
+
+// WithdrawLocked ends a registration that is still waiting. The stop request
+// is saved first, so recovery can finish an interrupted withdrawal.
+func (s *Store) WithdrawLocked(j *Job, reason string) error {
+	if j.Exec != "registered" || j.Waiting == "" {
+		return ErrConflict
+	}
+	if !j.StopRequested {
+		j.StopRequested = true
+		j.Note = reason
+		if e := s.save(j, "stop_requested"); e != nil {
+			return e
+		}
+	}
+	if s.voidable(j) != nil {
 		return nil
 	}
+	return s.cancelUnstarted(j, false)
+}
+
+// Unstarted reports whether a job has no execution to wait for.
+func (j *Job) Unstarted() bool { return j.Exec == "registered" || j.Exec == "reserved" }
+
+// NeverRan reports a closed job that no executor accepted.
+func (j *Job) NeverRan() bool {
+	return !j.executed() && (j.Exec == "abandoned" || j.Exec == "exited" && j.Outcome == "blocked")
+}
+
+// RevokeLocked shares the lock used to publish a new policy and issue grants.
+func (s *Store) RevokeLocked(j *Job, reason string) error {
+	if j.Terminal() || j.StopRequested && !j.Unstarted() {
+		return nil
+	}
+	if j.Unstarted() {
+		if e := s.voidable(j); e != nil {
+			return e
+		}
+	}
 	j.Note = reason
-	if j.Exec == "registered" || j.Exec == "reserved" {
+	if j.Unstarted() {
 		if !j.script() {
 			var g Grant
 			if e := s.load(j.dir()+"grant.json", &g); e == nil {

@@ -24,6 +24,31 @@ func normalize(s string) string {
 		return unicode.ToLower(r)
 	}, s)
 }
+
+// contains finds normalized short text between word boundaries of the original.
+// Both sides drop the same punctuation and fold the same wide forms.
+func contains(raw, part string) bool {
+	want := []rune(part)
+	source := []rune(raw)
+	var text []rune
+	var at []int
+	for i, r := range source {
+		for _, n := range normalize(string(r)) {
+			text = append(text, n)
+			at = append(at, i)
+		}
+	}
+	for i := 0; len(want) > 0 && i+len(want) <= len(text); i++ {
+		if !slices.Equal(text[i:i+len(want)], want) {
+			continue
+		}
+		left, right := at[i]-1, at[i+len(want)-1]+1
+		if (left < 0 || !word(source[left])) && (right == len(source) || !word(source[right])) {
+			return true
+		}
+	}
+	return false
+}
 func field(row []string, i int) string {
 	if i < 0 {
 		return ""
@@ -42,14 +67,21 @@ func number(x string) string {
 	}
 	return strconv.FormatFloat(n, 'g', -1, 64)
 }
-func numbers(s string) string {
-	var out strings.Builder
-	out.WriteByte('|')
+func numbers(s string) []string {
+	var out []string
 	for _, n := range numeric.FindAllString(s, -1) {
-		out.WriteString(number(n))
-		out.WriteByte('|')
+		out = append(out, number(n))
 	}
-	return out.String()
+	return out
+}
+func count(values []string, x string) int {
+	n := 0
+	for _, v := range values {
+		if v == x {
+			n++
+		}
+	}
+	return n
 }
 
 func word(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' }
@@ -85,7 +117,7 @@ func (c *Catalog) text(sel selection, raw string, full bool) error {
 	// shorter than the sliding window used on the complete sentence.
 	matches := func(part string) bool {
 		if utf8.RuneCountInString(part) <= 3 {
-			return whole(lower, part)
+			return contains(raw, part)
 		}
 		return strings.Contains(norm, part)
 	}
@@ -162,11 +194,12 @@ var separators = regexp.MustCompile(`[,;|\s]+`)
 
 // Decode arrays and objects separately. Numbers from different containers
 // are not a single row. Preserve string order, including escaped keys.
-func inspectJSON(raw []byte) ([]string, map[pair]bool) {
+// The second list holds the values alone, without object keys.
+func inspectJSON(raw []byte) ([]string, []string, map[pair]bool) {
 	pairs := map[pair]bool{}
-	var text []string
+	var text, values []string
 	if !json.Valid(raw) {
-		return nil, pairs
+		return nil, nil, pairs
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
@@ -178,6 +211,7 @@ func inspectJSON(raw []byte) ([]string, map[pair]bool) {
 			return number(x.String())
 		case string:
 			text = append(text, x)
+			values = append(values, x)
 		case json.Delim:
 			var nums []string
 			for d.More() {
@@ -197,11 +231,11 @@ func inspectJSON(raw []byte) ([]string, map[pair]bool) {
 		return ""
 	}
 	visit()
-	return text, pairs
+	return text, values, pairs
 }
 
 func (c *Catalog) numericRows(raw string, pairs map[pair]bool) bool {
-	nums := numbers(raw)
+	nums := "|" + strings.Join(numbers(raw), "|") + "|"
 	lines := strings.Split(raw, "\n")
 	// Index pure data lines once, independently of any one source row.
 	candidates := map[pair][][]string{}
@@ -255,7 +289,7 @@ func (c *Catalog) numericRows(raw string, pairs map[pair]bool) bool {
 			for _, line := range lines {
 				if strings.Contains(line, columns[0]) && strings.Contains(line, columns[1]) {
 					n := numbers(line)
-					if strings.Contains(n, "|"+idx[0]+"|") && strings.Contains(n, "|"+idx[1]+"|") && (idx[0] != idx[1] || strings.Count(n, "|"+idx[0]+"|") >= 2) {
+					if a, b := count(n, idx[0]), count(n, idx[1]); a > 0 && b > 0 && (idx[0] != idx[1] || a >= 2) {
 						return true
 					}
 				}
@@ -269,7 +303,7 @@ func (c *Catalog) inspect(sel selection, raw string, full bool) error {
 	if e := c.text(sel, raw, full); e != nil {
 		return e
 	}
-	decoded, pairs := inspectJSON([]byte(raw))
+	decoded, _, pairs := inspectJSON([]byte(raw))
 	if len(decoded) > 0 {
 		// Keep string boundaries for short values (including JSON escapes).
 		// The normalized long-text check still spans all values.
@@ -285,7 +319,7 @@ func (c *Catalog) inspect(sel selection, raw string, full bool) error {
 			if !numeric.MatchString(v) {
 				continue
 			}
-			_, nested := inspectJSON([]byte(v))
+			_, _, nested := inspectJSON([]byte(v))
 			if c.numericRows(v, nested) {
 				return ErrRestricted
 			}
