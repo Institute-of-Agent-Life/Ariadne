@@ -14,21 +14,18 @@ import (
 )
 
 // Uses finds everything that rests on some passages or claims, directly or
-// through a variable, a measure or a model. The library asks while it holds both
-// locks of the study and has no view to pass on, so this reads the published
-// files, whose places it has to know.
+// through a variable, a measure or a model. The library names every affected
+// version of a claim, so another version is not one of them. It asks while it
+// holds both locks of the study and has no view to pass on, so this reads the
+// published files, whose places it has to know.
 func (s *Store) Uses(study refs.Study, of []refs.Ref) ([]library.Use, error) {
 	d := disk{s.Journal.Root, study}
 	out := []library.Use{}
 	use := func(user refs.Ref, element string, rests []refs.Ref) {
 		for _, x := range of {
-			if slices.ContainsFunc(rests, func(y refs.Ref) bool {
-				return x == y || x.Kind == "claim" && y.Kind == x.Kind && y.ID == x.ID && y.Study == x.Study
-			}) {
-				u := library.Use{User: user, Element: element, Of: x}
-				if !slices.Contains(out, u) {
-					out = append(out, u)
-				}
+			u := library.Use{User: user, Element: element, Of: x}
+			if slices.Contains(rests, x) && !slices.Contains(out, u) {
+				out = append(out, u)
 			}
 		}
 	}

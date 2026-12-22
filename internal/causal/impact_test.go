@@ -420,3 +420,21 @@ func TestPathsAndCells(t *testing.T) {
 	// Two values of speed, two of urgency and nine of trust. Some cells are empty.
 	equal(t, []any{after.Cells[0].Cells, after.Cells[0].Smallest}, []any{36, 0})
 }
+
+// A declaration that does not give back the units of the run says nothing about
+// who was left out.
+func TestUntrustedRules(t *testing.T) {
+	fixture(t)
+	run, err := stocked.kept.Open(stocked.run["full"])
+	must(t, err)
+	again := *run
+	must(t, again.readRules())
+	if again.rules == nil {
+		t.Fatal("the declaration gives back the sample")
+	}
+	again.Keys = again.Keys[1:]
+	must(t, again.readRules())
+	if again.rules != nil {
+		t.Fatal("trusted another sample")
+	}
+}

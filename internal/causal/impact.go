@@ -702,10 +702,7 @@ func (s *Store) Change(study refs.Study, by refs.Actor, id string, q ChangeReque
 				return err
 			}
 		}
-		for i, option := range q.Rerun {
-			if slices.Contains(q.Rerun[:i], option) {
-				return invalid("rerun")
-			}
+		for _, option := range q.Rerun {
 			if err = r.request(tx, p, stored, option, q); err != nil {
 				return err
 			}

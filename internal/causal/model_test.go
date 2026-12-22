@@ -86,3 +86,19 @@ func TestP10_R05_10_Layout(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// No operation leaves a part without its variable, and none could be stored.
+func TestDanglingParts(t *testing.T) {
+	for name, edit := range map[string]func(*Model){
+		"moderator": func(m *Model) { m.Moderations = []Moderation{{ID: "w", Moderator: "nobody"}} },
+		"control":   func(m *Model) { m.Controls = []Control{{Node: "nobody"}} },
+		"itself":    func(m *Model) { m.Controls = []Control{{Node: "x", Outcomes: []string{"x"}}} },
+	} {
+		m := Model{Nodes: []Node{{ID: "x"}}}
+		must(t, m.check())
+		edit(&m)
+		if err := m.check(); !errors.Is(err, refs.ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

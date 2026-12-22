@@ -87,8 +87,19 @@ func (a Models) adopt(res refs.Resolver, c suggest.Content, target *refs.Ref, s 
 		if places[kind][i], err = o.Ref(r.Study); err != nil {
 			return err
 		}
-		out.outputs = append(out.outputs, o)
-		r, err = r.with(o)
+		next, err := r.with(o)
+		if stale := (*refs.Stale)(nil); errors.As(err, &stale) {
+			// Another part of this suggestion, adopted before, may have brought it.
+			first, e := r.Version(kind, o.ID, 1)
+			var by struct{ Origin *refs.Ref }
+			if e == nil && json.Unmarshal(first.Content, &by) == nil && by.Origin != nil && *by.Origin == *c.Origin.Origin {
+				places[kind][i] = first.Ref
+				return nil
+			}
+		}
+		if err == nil {
+			r, out.outputs = next, append(out.outputs, o)
+		}
 		return err
 	}
 

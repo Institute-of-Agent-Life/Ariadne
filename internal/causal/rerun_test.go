@@ -453,3 +453,15 @@ func (l *lab) kill(t testing.TB, q ChangeRequest, at string) {
 		t.Fatal("not killed")
 	}
 }
+
+// What a script makes itself cannot be checked, even when the run says what it
+// estimated.
+func TestDerivedFactor(t *testing.T) {
+	fixture(t)
+	run, err := stocked.kept.Open(stocked.run["full"])
+	must(t, err)
+	f := run.declared("speed")
+	equal(t, run.same(f), Yes)
+	f.Source = &Source{Kind: "derived", From: "speed", Rule: "center"}
+	equal(t, run.same(f), Unknown)
+}

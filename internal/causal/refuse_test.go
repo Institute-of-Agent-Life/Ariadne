@@ -43,6 +43,7 @@ func TestInvalidRequests(t *testing.T) {
 		"alias":          construct(Meaning{Name: "x", Aliases: []string{" "}}),
 		"theory":         construct(Meaning{Name: "x", Theories: []string{""}}),
 		"definition":     construct(Meaning{Name: "x", Definition: &Definition{Text: " "}}),
+		"quote":          construct(Meaning{Name: "x", Definition: &Definition{Text: "x", Passage: &l.claim}}),
 		"evidence":       construct(Meaning{Name: "x", Evidence: []Evidence{{Claim: l.passage, Use: "support"}}}),
 		"kind":           measure(func(q *MeasureRequest) { q.Kind = "guess" }),
 		"no column":      measure(func(q *MeasureRequest) { q.Column = nil }),

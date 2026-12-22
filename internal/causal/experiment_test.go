@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
@@ -139,7 +140,9 @@ func TestP10_R05_14_Experiment(t *testing.T) {
 		"edge":     func(q *ExperimentRequest) { q.Edges = []string{"nothing"} },
 		"factor":   func(q *ExperimentRequest) { q.Factors[0].Node = "nobody" },
 		"kind":     func(q *ExperimentRequest) { q.Factors[0].Kind = "measured" },
-		"level":    func(q *ExperimentRequest) { q.Factors[0].Levels[1].ID = "slow" },
+		"level":    func(q *ExperimentRequest) { q.Factors[0].Levels[1].ID, q.Contrasts = "slow", nil },
+		"level id": func(q *ExperimentRequest) { q.Factors[0].Levels[1].ID, q.Contrasts = "../x", nil },
+		"part":     func(q *ExperimentRequest) { q.Factors[0].Levels[1].Element = "nobody" },
 		"group":    func(q *ExperimentRequest) { q.Dropped = []string{"never"} },
 		"weight":   func(q *ExperimentRequest) { q.Contrasts[0].Weights["slow-low"] = 2 },
 		"cell":     func(q *ExperimentRequest) { q.Contrasts[0].Weights["nowhere"] = 1 },
@@ -413,6 +416,45 @@ func TestAdoptModel(t *testing.T) {
 	}
 }
 
+// The rest of a suggestion can follow later, with the variables of the first part.
+func TestAdoptRest(t *testing.T) {
+	l := fixture(t)
+	s := l.suggestions()
+	at := l.full(t).Ref
+	add := func(id string) Op {
+		return op(t, "add_node", object{"node": object{"id": id, "construct": 0, "measure": 0, "time": 0}})
+	}
+	submit := func() refs.Object {
+		o, err := s.Submit(study, bot, suggest.Submission{RequestID: l.request(), Tool: "suggest_model", Kind: "model", Content: l.candidate(t, add("reliance"), add("again"))})
+		must(t, err)
+		return o
+	}
+	o := submit()
+	nodes := []Node{}
+	for i, claims := range [][]int{{0}, {}} {
+		c := suggest.Choice{ID: o.Ref.ID, Target: &at, Selection: suggest.Selection{Claims: claims, Ops: []int{i}}}
+		p, err := s.Preview(study, c)
+		must(t, err)
+		done, err := s.Adopt(study, me, suggest.AdoptRequest{RequestID: l.request(), Choice: c, SuggestionSHA256: o.Ref.SHA256, PreviewSHA256: p.SHA256})
+		must(t, err)
+		last := done.Outputs[len(done.Outputs)-1]
+		m := decode[Model](t, last)
+		at = last.Ref
+		nodes = append(nodes, *m.node([]string{"reliance", "again"}[i]))
+	}
+	if nodes[0].Construct != nodes[1].Construct || *nodes[0].Measure != *nodes[1].Measure {
+		t.Fatalf("%+v", nodes)
+	}
+
+	// Something else of that name does not pass for what the assistant proposed.
+	o = submit()
+	l.define(t, "construct-"+strings.TrimPrefix(o.Ref.ID, "s-")+"-0", 0, Meaning{Name: "别的东西"})
+	_, err := s.Preview(study, suggest.Choice{ID: o.Ref.ID, Target: &at, Selection: suggest.Selection{Ops: []int{0}}})
+	if x := (*refs.Stale)(nil); !asStale(err, &x) {
+		t.Fatal(err)
+	}
+}
+
 func TestAdoptFork(t *testing.T) {
 	l := fixture(t)
 	s := l.suggestions()
@@ -462,6 +504,18 @@ func TestUses(t *testing.T) {
 	}
 	equal(t, names(line.Impact.Direct), []string{"construct:speed:", "experiment:draft:", "measure:speed:", "model:story:speed"})
 	equal(t, names(line.Impact.Indirect), []string{"construct:inside:"})
+
+	// Only the version that something rests on counts.
+	other := l.claim
+	other.Version++
+	list, err := l.Uses(study, []refs.Ref{l.claim, other})
+	must(t, err)
+	if len(list) != 1 || list[0].Of != l.claim {
+		t.Fatalf("%+v", list)
+	}
+	list, err = l.Uses(study, []refs.Ref{other})
+	must(t, err)
+	equal(t, len(list), 0)
 }
 
 func TestAliases(t *testing.T) {

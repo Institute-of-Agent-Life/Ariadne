@@ -173,3 +173,9 @@ func TestP10_Definition_Needs_Evidence(t *testing.T) {
 	}
 	must(t, save(Meaning{Evidence: []Evidence{{Claim: l.claim, Use: "support", Parts: library.Parts{Passages: []int{0}}}}}))
 }
+
+// Two shared units always lie on a line, which says nothing.
+func TestFewSharedUnits(t *testing.T) {
+	got := compare(map[string]string{"a": "1", "b": "2", "c": ""}, map[string]string{"a": "5", "b": "3", "d": "1"})
+	equal(t, got, Independence{Unknown, "few_units", 2})
+}
