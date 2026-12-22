@@ -1,8 +1,10 @@
 package jobs
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -474,5 +476,44 @@ func TestAwaiting(t *testing.T) {
 	}))
 	if got := list("proposal", "p"); len(got) != 0 {
 		t.Fatal("its run exists", got)
+	}
+}
+
+// A script goes from one stage to the next by itself. The takeover was written
+// down, but the process that did ended before it asked the script to stop.
+func TestTakenBetweenStages(t *testing.T) {
+	s := setup(t)
+	s.tasks(t, Task{ID: "task", Study: "study", Branch: "main"}, Task{ID: "side", Study: "study", Branch: "side"})
+	stage := func(j *Job) (bool, error) {
+		cmd := exec.Command("true")
+		e := (&Group{store: s, JobID: j.ID}).Start(t.Context(), cmd)
+		if e == nil {
+			must(t, cmd.Wait())
+		}
+		return cmd.Process != nil, e
+	}
+	taken := s.started(t, "taken")
+	if ran, e := stage(taken); !ran || e != nil {
+		t.Fatal(e)
+	}
+	errCut := errors.New("cut")
+	s.Fault = func(at string) error {
+		if at == tookOver {
+			return errCut
+		}
+		return nil
+	}
+	if _, e := s.TakeOver("over", "task", "tester", "researcher"); !errors.Is(e, errCut) {
+		t.Fatal(e)
+	}
+	s.Fault = nil
+	for range 2 {
+		if ran, e := stage(taken); ran || !errors.Is(e, context.Canceled) {
+			t.Fatal("the next stage started", e)
+		}
+		must(t, s.Recover())
+	}
+	if j, e := s.Get(taken.ID); e != nil || !j.StopRequested || s.stops(t, j.ID) != 1 {
+		t.Fatal(j, e)
 	}
 }
