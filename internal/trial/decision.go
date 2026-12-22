@@ -35,6 +35,9 @@ func (c Criterion) exceeded(x *End) (bool, error) {
 // participant got wrong is a result and not a failure of the evidence.
 func unusable(s Session) Reason {
 	for _, code := range slices.Sorted(maps.Keys(required[s.Start.Task])) {
+		if s.broken[code] {
+			return s.Verified[code]
+		}
 		switch r := s.Verified[code]; r {
 		case "", AnswerMismatch, Reminder, NotKept, WrongVersion:
 		default:
@@ -176,9 +179,6 @@ func (d *db) assessDecision(v *Decision, replay bool) ([]Session, error) {
 		}
 		if lock.Version == 0 || lock != v.Criteria {
 			return nil, reject(Unlocked, "criteria")
-		}
-		if e = d.kept(sessionFiles...); e != nil {
-			return nil, e
 		}
 	}
 	var c Criteria

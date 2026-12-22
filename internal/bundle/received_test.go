@@ -2,6 +2,7 @@ package bundle
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"maps"
@@ -77,6 +78,15 @@ func damageTest(t *testing.T, f *study.Fixture, q Request) {
 		level("mark altered", rep, true, false)
 		t04.Write(t, target+"/"+p, b)
 	}
+	// A second preview made after the run is not what the run came from.
+	d, e := branch.Open(f.Runs, w)
+	t04.Must(t, e)
+	late, e := d.PreviewRequest("preview-late", f.Proposal)
+	t04.Must(t, e)
+	d.Close()
+	if late.Version != 2 {
+		t.Fatal("version", late.Version)
+	}
 	file, a = emit(t, f.Runs, w, q, "whole")
 	target = t.TempDir() + "/received"
 	rep, e = Open(file, target)
@@ -85,26 +95,44 @@ func damageTest(t *testing.T, f *study.Fixture, q Request) {
 	job := jobs.ID("exec-" + f.Proposal)
 	// Losing any member that led to the run is enough, also one that the
 	// verification of the run itself does not read.
-	lost := 0
+	var proposal struct{ Judgment struct{ ID string } }
+	t04.Must(t, json.Unmarshal(t04.Read(t, w+"/proposals/"+f.Proposal+"/proposal.json"), &proposal))
+	first := jobs.ID("preview-" + t04.SHA([]byte(f.IDs["A"]))[:32])
+	dirs := []string{"proposals/" + f.Proposal, "authorizations/" + f.Auth, "jobs/" + job, "requests/exec-" + f.Proposal, "jobs/" + first, "requests/preview-" + t04.SHA([]byte(f.IDs["A"]))[:32]}
+	if proposal.Judgment.ID != "" {
+		dirs = append(dirs, "judgments/"+proposal.Judgment.ID)
+	}
+	lost, later := 0, 0
 	for _, x := range a.m.Items {
 		led := false
-		for _, dir := range []string{"proposals/" + f.Proposal, "authorizations/" + f.Auth, "jobs/" + job, "requests/exec-" + f.Proposal} {
+		for _, dir := range dirs {
 			led = led || strings.HasPrefix(x.Path, "workspace/"+dir)
 		}
 		if !led || x.Decision != Include {
 			continue
 		}
-		lost++
+		other := strings.Contains(x.Path, "previews/2/") || strings.HasSuffix(x.Path, "/previews/index.json")
+		if other {
+			later++
+		} else {
+			lost++
+		}
 		b := t04.Read(t, target+"/"+x.Path)
 		t04.Must(t, os.Remove(target+"/"+x.Path))
 		rep, e = Check(target, nil)
 		t04.Must(t, e)
-		level("lost "+x.Path, rep, true, false)
+		level("lost "+x.Path, rep, true, other)
 		t04.Write(t, target+"/"+x.Path, b)
 	}
-	if lost < 8 {
-		t.Fatal("members", lost)
+	if lost < 12 || later < 2 {
+		t.Fatal("members", lost, later)
 	}
+	base := target + "/runs/" + f.IDs["A"]
+	t04.Must(t, os.Rename(base, base+"-gone"))
+	rep, e = Check(target, nil)
+	t04.Must(t, e)
+	level("lost base run", rep, true, false)
+	t04.Must(t, os.Rename(base+"-gone", base))
 	for _, p := range []string{
 		"selections/" + selectionOf(t, w, f.Proposal) + "/selection.json", "proposals/" + f.Proposal + "/proposal.json",
 		"authorizations/" + f.Auth + "/authorization.json", "jobs/" + job + "/job.json", "jobs/" + job + "/receipt.json",
@@ -265,6 +293,33 @@ func receivedTest(t *testing.T, f *study.Fixture, q Request) {
 	if rows, e := Changes(runs, work, q.Study, 0, 1000); e != nil || len(rows) == 0 {
 		t.Fatal(rows, e)
 	}
+	// It can be previewed and shared without a trace. Only that is allowed.
+	before := tree(t, target)
+	plan, e := Preview(runs, work, q)
+	if e != nil {
+		t.Fatalf("%#v", e)
+	}
+	if !slices.ContainsFunc(plan.Items, func(x Item) bool { return x.Path == journal && x.Decision == Include }) {
+		t.Fatal("no log listed")
+	}
+	if _, e = Preview(runs, work, sharing(0)); e != nil {
+		t.Fatalf("%#v", e)
+	}
+	_, e = Export(runs, work, ExportRequest{q, "again", plan.PreviewSHA256})
+	refused(t, e, Invalid, "storage")
+	if !maps.Equal(before, tree(t, target)) {
+		t.Fatal("preview wrote to a received copy")
+	}
+	sent := t04.Read(t, work+"/events.jsonl")
+	t04.Write(t, work+"/events.jsonl", sent[:bytes.LastIndexByte(sent[:len(sent)-1], '\n')+1])
+	_, e = Preview(runs, work, q)
+	refused(t, e, Unavailable, journal)
+	t04.Write(t, work+"/events.jsonl", sent)
+	index := t04.Read(t, work+"/events-index.json")
+	t04.Write(t, work+"/events-index.json", append(bytes.Clone(index), ' '))
+	_, e = Preview(runs, work, q)
+	refused(t, e, Unavailable, journalIndex)
+	t04.Write(t, work+"/events-index.json", index)
 	// Stop before every step. Only marked workspaces may exist.
 	var steps []string
 	count := func(s string) error { steps = append(steps, s); return nil }

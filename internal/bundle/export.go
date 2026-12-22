@@ -18,6 +18,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/storage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
 
 type roots struct {
@@ -79,11 +80,14 @@ func capture(runs, work string, q Request, stage string) (*snapshot, error) {
 		return nil, e
 	}
 	defer r.Close()
-	l, e := storage.Lock(r, "dispatch.lock", syscall.LOCK_SH)
-	if e != nil {
-		return nil, e
+	// Nothing writes to an opened handoff, so a preview of it needs no lock file.
+	if e = jobs.Received(r); stage != "" || !errors.Is(e, jobs.ErrReceived) {
+		l, e := storage.Lock(r, "dispatch.lock", syscall.LOCK_SH)
+		if e != nil {
+			return nil, e
+		}
+		defer l.Close()
 	}
-	defer l.Close()
 	c, e := scan(runs, work, q.Study, false)
 	if e != nil {
 		return nil, e

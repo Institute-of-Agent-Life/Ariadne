@@ -19,6 +19,7 @@ import (
 type db struct {
 	Store
 	root *os.Root
+	log  [][]byte // events of the study, once they have been proven whole
 }
 
 func (s Store) dir() string { return "trials/" + s.Study.Key() }
@@ -30,7 +31,7 @@ func (s Store) open() (*db, error) {
 	if e != nil {
 		return nil, reject(Invalid, "workspace")
 	}
-	return &db{s, r}, nil
+	return &db{Store: s, root: r}, nil
 }
 
 func safe(e error) error {
@@ -143,6 +144,9 @@ func write[T any](s Store, req, key string, base int, value T, prepare func(*db,
 		if e = d.kept(old.Path); e != nil {
 			return nil, safe(e)
 		}
+		if b, e := storage.Read(d.root, s.dir()+"/"+old.Path); e != nil || !replaceable(old.Path) && !bytes.Equal(b, old.Body) {
+			return nil, reject(WrongDigest, old.Path)
+		}
 		return &result, nil
 	} else if !errors.Is(e, fs.ErrNotExist) {
 		return nil, safe(e)
@@ -151,9 +155,14 @@ func write[T any](s Store, req, key string, base int, value T, prepare func(*db,
 	if e != nil {
 		return nil, safe(e)
 	}
+	// A result that was published and is gone is a gap. Another request must not
+	// fill it with something else.
+	if e = d.kept(p); e != nil {
+		return nil, safe(e)
+	}
 	x := intent{req, digest, p, "", storage.JSON(value)}
 	if b, err := storage.Read(d.root, s.dir()+"/"+p); err == nil {
-		if p != "materials.json" && path.Dir(p) != "revisions" {
+		if !replaceable(p) {
 			return nil, reject(Conflict, "id")
 		}
 		x.Before = estmodel.SHA(b)
@@ -182,6 +191,10 @@ func (d *db) names(p string) ([]string, error) {
 	}
 	return names, nil
 }
+
+// replaceable reports whether later versions take the place of a file. All other
+// results are published once.
+func replaceable(p string) bool { return p == "materials.json" || path.Dir(p) == "revisions" }
 
 // Session files are published once and never replaced.
 var sessionFiles = []string{"sessions/*/*.json", "sessions/*/corrections/*.json"}
@@ -237,7 +250,8 @@ func (d *db) versions(p string) (int, error) {
 }
 
 func (d *db) starts() (map[string]Start, Lock, error) {
-	if e := d.kept("sessions/*/start.json"); e != nil {
+	// The end or a correction also proves that a session was started.
+	if e := d.kept(sessionFiles...); e != nil {
 		return nil, Lock{}, e
 	}
 	names, e := d.names("sessions")

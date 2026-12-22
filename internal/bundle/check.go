@@ -142,6 +142,7 @@ func tableRuns(b []byte) []string {
 			out = append(out, r.id)
 		}
 	}
+	slices.Sort(out)
 	return out
 }
 
@@ -301,9 +302,9 @@ func Check(target string, probe Probe) (*Report, error) {
 			x.Readable = err == nil && d != nil && studyOf(d) == m.Study
 			// A record that this run came from and that was altered or lost
 			// takes away the proof, also when it only marked the run as isolated.
-			on := c.depends(id, v.Record)
+			on := c.depends(id)
 			for _, g := range rep.Gaps {
-				if f := classify(g.Path, nil); g.Kind != Withheld && on[f.node()] {
+				if f := classify(g.Path, nil); g.Kind != Withheld && on[f.member(g.Path)] {
 					gap = true
 				}
 			}

@@ -212,9 +212,6 @@ func handoff(t *testing.T, f *study.Fixture, q Request) {
 	if !rep.ReadOnly || len(rep.Runs) != 4 || !x.Readable || !x.Recheckable || !x.Rerunnable || x.EnvOK {
 		t.Fatal(x)
 	}
-	if _, e = Preview(target+"/runs", target+"/workspace", q); e == nil {
-		t.Fatal("imported workspace writable")
-	}
 	if _, e = Open(moved, target); e == nil {
 		t.Fatal("merged into target")
 	}

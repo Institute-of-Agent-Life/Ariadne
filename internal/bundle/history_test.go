@@ -43,6 +43,31 @@ func historyTest(t *testing.T, f *study.Fixture, q Request) {
 		t04.Write(t, w+"/events.jsonl", tc.data)
 		gap(name, tc.path)
 	}
+	// The job files still match, but no event of this kind ends a job.
+	for i, line := range lines {
+		var ev object
+		t04.Must(t, json.Unmarshal(line, &ev))
+		if kind := ev["type"]; kind == "exited" || kind == "settled" {
+			ev["type"] = "started"
+			mixed := slices.Clone(lines)
+			mixed[i] = append(t04.JSON(t, ev), '\n')
+			t04.Write(t, w+"/events.jsonl", bytes.Join(mixed, nil))
+			gap("type", journal)
+			if kind != "exited" {
+				continue
+			}
+			// The numbers run on, but the job ends without its event.
+			var left [][]byte
+			for k, line := range slices.Delete(slices.Clone(lines), i, i+1) {
+				var x jobs.Event
+				t04.Must(t, json.Unmarshal(line, &x))
+				x.Seq = int64(k + 1)
+				left = append(left, append(t04.JSON(t, x), '\n'))
+			}
+			t04.Write(t, w+"/events.jsonl", bytes.Join(left, nil))
+			gap("removed", journal)
+		}
+	}
 	t04.Must(t, os.Remove(w+"/events.jsonl"))
 	gap("absent", journal)
 	t04.Write(t, w+"/events.jsonl", log)

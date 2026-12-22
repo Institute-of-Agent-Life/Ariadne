@@ -122,6 +122,41 @@ func sourcesTest(t *testing.T, f *study.Fixture, _ Request) {
 	}
 }
 
+// Once small cells are suppressed, a key that is missing from the sample would
+// give the cell away, although keys and names are open.
+func absentTest(t *testing.T, f *study.Fixture, _ Request) {
+	const missing = "a01-2025-06"
+	for _, tc := range []struct {
+		names []string
+		stop  bool
+	}{{[]string{"B"}, true}, {[]string{"C"}, true}, {[]string{"B", "C"}, true}, {[]string{"A"}, false}} {
+		t.Run(strings.Join(tc.names, ""), func(t *testing.T) {
+			t.Parallel()
+			runs, w := only(t, f, tc.names...), t.TempDir()
+			q := sharing(3)
+			q.Question = missing
+			_, e := Preview(runs, w, q)
+			if tc.stop {
+				verifyErr(t, e, Restricted, "text")
+			} else if e != nil {
+				t.Fatalf("%#v", e)
+			}
+		})
+	}
+	t.Run("script", func(t *testing.T) {
+		t.Parallel()
+		g := t04.Suite{Bin: f.Bin, Runs: t.TempDir(), Work: t.TempDir(), IDs: map[string]string{}, Oracle: f.Oracle}
+		g.Add(t, "marked", "B", func(t *testing.T, s t04.Source) {
+			s.Script(t, "import argparse", "# "+missing+"\nimport argparse")
+		})
+		_, e := Preview(g.Runs, g.Work, sharing(15))
+		var bad *Error
+		if !errors.As(e, &bad) || bad.Code != Restricted || bad.Line != 2 {
+			t.Fatalf("%#v", e)
+		}
+	})
+}
+
 func boundariesTest(t *testing.T, f *study.Fixture, _ Request) {
 	w := copyWork(t, f)
 	find := func(a *archive, name string) Boundary {
@@ -155,7 +190,12 @@ func boundariesTest(t *testing.T, f *study.Fixture, _ Request) {
 	slices.Sort(on)
 	want := []string{name(f.IDs["A"]), name(f.IDs["B"]), name(f.IDs["C"])}
 	slices.Sort(want)
-	if !slices.Equal(on, want) || table.Sample != "" || table.Model == "" || bytes.Contains(t04.JSON(t, a.m), []byte("compared")) {
+	// B and C share an engine and a sample. Only a term separates them.
+	b, c := find(a, name(f.IDs["B"])), find(a, name(f.IDs["C"]))
+	if b.Sample != c.Sample || b.Model == c.Model || !strings.Contains(c.Model, "lag_active") {
+		t.Fatalf("%+v %+v", b, c)
+	}
+	if !slices.Equal(on, want) || table.Sample != "" || table.Model != "" || bytes.Contains(t04.JSON(t, a.m), []byte("compared")) {
 		t.Fatalf("%+v", table)
 	}
 	// The plain run rests on no proposal. The derived one does. Neither lacks

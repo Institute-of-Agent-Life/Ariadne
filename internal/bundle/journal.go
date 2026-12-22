@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/storage"
@@ -29,9 +30,26 @@ func job(f source) (jobs.Job, error) {
 
 func atLine(r Reason, p string, line int) error { return &Error{r, []string{p}, line} }
 
-// history proves that the log of a source workspace is whole. Numbers alone do
-// not show that its end is missing, so every job and task that is not part of
-// another study must also match its last event.
+// closes lists the events that may bring a job to its end. A log in which some
+// other event does so has lost or changed the real one.
+var closes = map[string][]string{
+	"exited":    {"exited", "reused", "blocked", "resolved"},
+	"abandoned": {"abandoned"},
+	"settled":   {"settled", "reused", "blocked", "abandoned"},
+}
+
+// lifecycle reports whether an event of this type can lead from old to next.
+func lifecycle(old, next jobs.Job, kind string) bool {
+	ends := func(before, after string) bool {
+		return before == after || closes[after] == nil || slices.Contains(closes[after], kind)
+	}
+	return ends(old.Exec, next.Exec) && ends(old.CostState, next.CostState) &&
+		(kind != "exited" || next.Exec == "exited") && (kind != "settled" || next.CostState == "settled")
+}
+
+// history proves that the log is whole. Numbers alone do not show that its end
+// is missing, so every job and task that is not part of another study must also
+// match its last event. The numbers of a received log were checked before.
 func (c *catalog) history() error {
 	last := map[string]jobs.Job{}
 	registered := map[string]bool{}
@@ -44,7 +62,7 @@ func (c *catalog) history() error {
 		}
 		n++
 		var ev jobs.Event
-		if json.Unmarshal(line, &ev) != nil || ev.Seq != int64(n) || line[len(line)-1] != '\n' {
+		if json.Unmarshal(line, &ev) != nil || ev.Seq != int64(n) && !c.imported || line[len(line)-1] != '\n' {
 			return atLine(Unavailable, journal, n)
 		}
 		if ev.Type == "task" {
@@ -53,6 +71,9 @@ func (c *catalog) history() error {
 		if ev.JobID != "" {
 			var j jobs.Job
 			if json.Unmarshal(ev.Data, &j) == nil && j.ID == ev.JobID {
+				if !lifecycle(last[ev.JobID], j, ev.Type) {
+					return atLine(Unavailable, journal, n)
+				}
 				last[ev.JobID] = j
 			}
 			registered[ev.JobID] = registered[ev.JobID] || ev.Type == "registered"
@@ -126,9 +147,25 @@ func Changes(runs, work string, s Study, after, until int64) ([]EventDigest, err
 	if after < 0 || until < after {
 		return nil, fail(Invalid, "seq")
 	}
+	idx, lines, e := Journal(runs, work, s)
+	if e != nil {
+		return nil, e
+	}
+	out := []EventDigest{}
+	for i, line := range lines {
+		if idx[i] > after && idx[i] <= until {
+			out = append(out, EventDigest{idx[i], estmodel.SHA(line)})
+		}
+	}
+	return out, nil
+}
+
+// Journal returns the events of a study with their original numbers, after the
+// same proof that Changes needs.
+func Journal(runs, work string, s Study) (EventIndex, [][]byte, error) {
 	r, e := os.OpenRoot(work)
 	if e != nil {
-		return nil, fail(Invalid, "roots")
+		return nil, nil, fail(Invalid, "roots")
 	}
 	defer r.Close()
 	var idx EventIndex
@@ -138,16 +175,7 @@ func Changes(runs, work string, s Study, after, until int64) ([]EventDigest, err
 	} else if e == nil {
 		idx, lines, e = original(r, runs, work, s)
 	}
-	if e != nil {
-		return nil, clean(e)
-	}
-	out := []EventDigest{}
-	for i, line := range lines {
-		if idx[i] > after && idx[i] <= until {
-			out = append(out, EventDigest{idx[i], estmodel.SHA(line)})
-		}
-	}
-	return out, nil
+	return idx, lines, clean(e)
 }
 
 // received reads the log of an opened handoff. bundle.json fixes both files, so

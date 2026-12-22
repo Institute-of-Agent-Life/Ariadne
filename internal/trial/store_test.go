@@ -1,8 +1,12 @@
 package trial
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -104,12 +108,13 @@ func remove(t *testing.T, name string) { t.Helper(); t04.Must(t, os.Remove(name)
 func TestMissingStart(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name string
-		drop []string
+		name, gap string
+		drop      []string
 	}{
-		{"journal and end", []string{"sessions/one/start.json"}},
-		{"end only", []string{"requests/first.json", "sessions/one/start.json"}},
-		{"journal only", []string{"sessions/one/end.json", "requests/finish.json", "sessions/one/start.json", "sessions/one"}},
+		{"journal and end", "sessions/one/start.json", []string{"sessions/one/start.json"}},
+		{"end only", "sessions/one/start.json", []string{"requests/first.json", "sessions/one/start.json"}},
+		{"journal only", "sessions/one/start.json", []string{"sessions/one/end.json", "requests/finish.json", "sessions/one/start.json", "sessions/one"}},
+		{"journal of the end only", "sessions/one/end.json", []string{"sessions/one/end.json", "requests/first.json", "sessions/one/start.json", "sessions/one"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := testStore(t)
@@ -119,13 +124,14 @@ func TestMissingStart(t *testing.T) {
 			_, e = s.End("finish", "one", End{EndedAt: "2025-09-02T10:00:00Z"})
 			t04.Must(t, e)
 			start := t04.Read(t, file(s, "sessions/one/start.json"))
+			finish := t04.Read(t, file(s, "sessions/one/end.json"))
 			journal := t04.Read(t, file(s, "requests/first.json"))
 			for _, p := range tc.drop {
 				remove(t, file(s, p))
 			}
 			// The interrupted reservation of another session is no evidence.
 			t04.Must(t, os.MkdirAll(file(s, "sessions/interrupted"), 0700))
-			const gap = "sessions/one/start.json"
+			gap := tc.gap
 			_, e = s.Criteria("late", 1, Criteria{ChosenBy: "observer"})
 			expect(t, e, EvidenceMissing, gap)
 			_, e = s.Start("second", "two", x)
@@ -139,7 +145,10 @@ func TestMissingStart(t *testing.T) {
 					t.Fatal("published over a gap", p)
 				}
 			}
-			t04.Write(t, file(s, gap), start)
+			t04.Write(t, file(s, "sessions/one/start.json"), start)
+			if slices.Contains(tc.drop, "requests/first.json") {
+				t04.Write(t, file(s, "sessions/one/end.json"), finish)
+			}
 			t04.Write(t, file(s, "requests/first.json"), journal)
 			c, e := s.Criteria("late", 1, Criteria{ChosenBy: "observer"})
 			t04.Must(t, e)
@@ -189,6 +198,57 @@ func TestResend(t *testing.T) {
 	t04.Write(t, file(s, "sessions/one/end.json"), end)
 	_, e = s.Sessions()
 	t04.Must(t, e)
+}
+
+// Whatever was published once cannot be published again after it was lost.
+func TestRepublish(t *testing.T) {
+	t.Parallel()
+	s := testStore(t)
+	start := first(t, s)
+	_, e := s.Start("go", "one", start)
+	t04.Must(t, e)
+	end := End{EndedAt: "2025-09-02T10:00:00Z"}
+	var adopted Adoption
+	study.Load(t, "adoption/interest", &adopted)
+	for _, tc := range []struct {
+		path    string
+		publish func(req string) error
+	}{
+		{"sessions/one/end.json", func(req string) error { _, e := s.End(req, "one", end); return e }},
+		{"sessions/one/corrections/v1.json", func(req string) error {
+			_, e := s.Correct(req, "one", 0, Correction{Reason: "timing", Segments: []Segment{}})
+			return e
+		}},
+		{"adoption/v321.json", func(req string) error { _, e := s.Adoption(req, "v321", adopted); return e }},
+		{"criteria/v2.json", func(req string) error {
+			_, e := s.Criteria(req, 1, Criteria{ChosenBy: "observer"})
+			return e
+		}},
+	} {
+		name := strings.ReplaceAll(strings.TrimSuffix(tc.path, ".json"), "/", "-")
+		t04.Must(t, tc.publish(name))
+		old := t04.Read(t, file(s, tc.path))
+		remove(t, file(s, tc.path))
+		expect(t, tc.publish(name+"-again"), EvidenceMissing, tc.path)
+		if _, e := os.Stat(file(s, tc.path)); !os.IsNotExist(e) {
+			t.Fatal("filled the gap", tc.path)
+		}
+		t04.Write(t, file(s, tc.path), old)
+		disturb(t, file(s, tc.path), func(b []byte) []byte { return append(bytes.Clone(b), ' ') }, func() {
+			expect(t, tc.publish(name), WrongDigest, tc.path)
+		})
+		t04.Must(t, tc.publish(name))
+	}
+	// Older journals may hold two publications of one path. A resend must not
+	// confirm the one that is no longer there.
+	var x intent
+	t04.Must(t, json.Unmarshal(t04.Read(t, file(s, "requests/sessions-one-end.json")), &x))
+	x.RequestID, x.Body = "forged", append(bytes.TrimSuffix(bytes.Clone(x.Body), []byte("}")), []byte(`,"note":1}`)...)
+	t04.Write(t, file(s, "requests/forged.json"), t04.JSON(t, x))
+	t04.Must(t, json.Unmarshal(t04.Read(t, file(s, "requests/forged.json")), &x))
+	t04.Write(t, file(s, "sessions/one/end.json"), x.Body)
+	_, e = s.End("sessions-one-end", "one", end)
+	expect(t, e, WrongDigest, "sessions/one/end.json")
 }
 
 func TestEmptyCorrection(t *testing.T) {

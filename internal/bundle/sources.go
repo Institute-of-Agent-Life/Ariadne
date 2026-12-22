@@ -3,6 +3,7 @@ package bundle
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"maps"
 	"os"
@@ -98,6 +99,7 @@ type catalog struct {
 	decl            map[string]*lineage.Declaration
 	inputs, scripts map[string]bool
 	busy            []string
+	imported        bool // whether the workspace is an opened handoff
 }
 
 func newCatalog(s Study) *catalog {
@@ -149,7 +151,7 @@ func (c *catalog) collect(root *os.Root, prefix string, eventsOnly bool) error {
 		if eventsOnly {
 			f := classify(name, nil)
 			switch {
-			case f.class == Event, f.via == "selection", f.via == "request" && f.class == Registration:
+			case f.class == Event, f.via == "selection", f.via == "judgment", f.via == "sweep" && f.schema != "", f.via == "request" && f.class == Registration:
 			case (f.via == "proposal" || f.via == "job") && f.schema != "" && f.class != PreviewFile:
 			case f.via == "task" && name == "workspace/tasks/"+f.id+"/task.json":
 			default:
@@ -226,6 +228,10 @@ func scan(runs, work string, s Study, eventsOnly bool) (*catalog, error) {
 	}
 	d.Close()
 	c := newCatalog(s)
+	if r, e := os.OpenRoot(work); e == nil {
+		c.imported = errors.Is(jobs.Received(r), jobs.ErrReceived)
+		r.Close()
+	}
 	for _, x := range [][2]string{{"runs", runs}, {"workspace", work}} {
 		root, e := os.OpenRoot(x[1])
 		if e != nil {
@@ -244,6 +250,14 @@ func scan(runs, work string, s Study, eventsOnly bool) (*catalog, error) {
 	}
 	if !c.found {
 		return nil, fail(Empty, "study")
+	}
+	if c.imported {
+		// Both were made for the handoff. A new one gets its own.
+		if _, _, e := received(work, s); e != nil {
+			return nil, e
+		}
+		delete(c.files, journalIndex)
+		delete(c.files, "workspace/relocation.json")
 	}
 	if e := c.link(); e != nil {
 		return nil, e

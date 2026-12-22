@@ -2,13 +2,17 @@ package bundle
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"io"
 	"path"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
 
@@ -38,8 +42,20 @@ type node struct {
 var edges = map[string]string{
 	"run": "run", "run_id": "run", "base_run": "run", "runs": "run",
 	"selection": "selection", "proposal": "proposal", "sweep": "sweep",
-	"job_id": "job", "parent": "job", "origin_step": "job", "task_id": "task",
-	"target_decision": "decision",
+	"job_id": "job", "parent": "job", "continues": "job", "reuse_from": "job", "origin_step": "step",
+	"task_id": "task", "continues_from": "task", "target_decision": "decision",
+}
+
+// special lists fields that are references in one class of record. Elsewhere the
+// same names hold other values.
+var special = map[Class]map[string]string{
+	Proposal: {"parents": "proposal", "judgment": "judgment"},
+}
+
+// requested are the fields of a comparison request.
+var requested = map[string]string{
+	"original_old": "run", "common_old": "run", "common_new": "run", "original_new": "run", "joint_sample": "run", "joint_spec": "run",
+	"a": "run", "b": "run", "base": "run", "against": "run", "grid": "run",
 }
 
 // kinds are the values of a {kind, id} reference.
@@ -88,8 +104,8 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 			}
 		}
 	}
-	var walk func(v any, decided bool)
-	walk = func(v any, decided bool) {
+	var walk func(v any, decided, request bool)
+	walk = func(v any, decided, request bool) {
 		switch x := v.(type) {
 		case string:
 			if decided && x != "" {
@@ -97,7 +113,7 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 			}
 		case []any:
 			for _, item := range x {
-				walk(item, decided)
+				walk(item, decided, request)
 			}
 		case object:
 			id := text(x["id"])
@@ -121,13 +137,17 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 				}
 			}
 			for k, item := range x {
-				if kind := edges[k]; kind != "" {
+				kind := cmp.Or(edges[k], special[class][k])
+				if request {
+					kind = cmp.Or(kind, requested[k])
+				}
+				if kind != "" {
 					if _, path := item.(string); !path || k != "runs" {
 						add(kind, item)
 					}
 				}
 				_, plain := item.(string)
-				walk(item, class == DecisionFile && (decides[k] || decided && !plain))
+				walk(item, class == DecisionFile && (decides[k] || decided && !plain), class == Comparison && k == "request")
 			}
 		}
 	}
@@ -139,7 +159,7 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 		} else if e != nil {
 			return n, false
 		}
-		walk(v, false)
+		walk(v, false, false)
 	}
 }
 
@@ -157,7 +177,7 @@ func (c *catalog) own(p string, f source) node {
 		return node{}
 	}
 	n, ok := c.references(f.class, f.data)
-	if !ok && ext == ".json" {
+	if !ok {
 		n.owner |= unknown
 	}
 	if f.via == "http" {
@@ -189,32 +209,117 @@ func (f source) node() ref {
 	return r
 }
 
-// depends returns the records that lead to one run: what it was derived from,
-// who allowed it and the job that produced it.
-func (c *catalog) depends(id string, r baseline.Record) map[ref]bool {
-	out := map[ref]bool{{"run", id}: true}
-	d := r.Derivation
-	if d == nil {
-		return out
+// member names the part of a proposal that a file belongs to. Its previews are
+// separate, because a run rests on one of them only.
+func (f source) member(p string) ref {
+	r := f.node()
+	if m := previewed.FindStringSubmatch(p); r.kind == "proposal" && m != nil {
+		return ref{"preview", r.id + "/" + m[1]}
 	}
-	out[ref{"run", d.BaseRun}] = true
-	out[ref{"proposal", d.Proposal}] = true
-	out[ref{"auth", d.Authorization}] = true
-	out[ref{"request", d.RequestID}] = true
-	out[ref{"job", jobs.ID(d.RequestID)}] = true
+	// Lists that are written after the fact are not what a run came from.
+	if r.kind == "proposal" && strings.HasSuffix(p, "/previews/index.json") || r.kind == "sweep" && strings.HasPrefix(path.Base(p), "summary-") {
+		return ref{}
+	}
+	if m := claimed.FindStringSubmatch(p); m != nil {
+		return ref{"request", m[1]}
+	}
+	return r
+}
+
+var (
+	previewed = regexp.MustCompile("/(?:http-)?previews/([0-9]+)/")
+	claimed   = regexp.MustCompile("^workspace/(?:preview-claims|void)/([^/]+)\\.json$")
+)
+
+// swept names the sweep that a job worked for.
+func swept(j jobs.Job) string {
+	var args struct{ Sweep string }
+	json.Unmarshal(j.Args, &args)
+	return args.Sweep
+}
+
+// depends returns the records that lead to one run: what it was derived from,
+// who allowed it, and the jobs that made the run and its preview. A record that
+// is lost still counts, because the one that names it is read here.
+func (c *catalog) depends(id string) map[ref]bool {
+	out := map[ref]bool{}
+	previews := map[string][]jobs.Job{}
 	for p, f := range c.files {
-		switch {
-		case p == "workspace/proposals/"+d.Proposal+"/proposal.json":
-			var x branch.Proposal
-			if json.Unmarshal(f.data, &x) == nil && x.Selection != nil {
-				out[ref{"selection", x.Selection.ID}] = true
+		if f.via == "job" && f.schema != "" {
+			if j, e := job(f); e == nil && j.Kind == "preview" {
+				key := j.Proposal + "/" + strconv.Itoa(j.Version)
+				previews[key] = append(previews[key], j)
 			}
-		case p == "workspace/jobs/"+jobs.ID(d.RequestID)+"/job.json":
-			if j, e := job(f); e == nil && j.TaskID != "" {
-				out[ref{"task", j.TaskID}] = true
+		} else if m := previewed.FindStringSubmatch(p); f.via == "proposal" && m != nil && path.Base(p) == "owner.json" {
+			// The owner names the job also when job.json is lost. A sweep makes
+			// many previews for one request, so its jobs are named by the owner.
+			var x map[string]string
+			if json.Unmarshal(f.data, &x) != nil || x["request_id"] == "" {
+				continue
+			}
+			args, _ := json.Marshal(x)
+			request, key := x["request_id"], f.id+"/"+m[1]
+			if x["sweep"] != "" {
+				request = "preview-" + estmodel.SHA(args)[:32]
+			}
+			previews[key] = append(previews[key], jobs.Job{ID: jobs.ID(request), Binding: jobs.Binding{RequestID: request, Args: args}})
+		}
+	}
+	read := func(p string, v any) bool { return json.Unmarshal(c.files["workspace/"+p].data, v) == nil }
+	var add func(kind, id string)
+	add = func(kind, id string) {
+		r := ref{kind, id}
+		if id == "" || out[r] {
+			return
+		}
+		out[r] = true
+		switch kind {
+		case "run":
+			var x baseline.Record
+			if json.Unmarshal(c.files["runs/"+id+"/run.json"].data, &x) != nil || x.Derivation == nil {
+				return
+			}
+			d := x.Derivation
+			add("run", d.BaseRun)
+			add("proposal", d.Proposal)
+			add("preview", d.Proposal+"/"+strconv.Itoa(d.Preview.Version))
+			add("auth", d.Authorization)
+			add("request", d.RequestID)
+			add("job", jobs.ID(d.RequestID))
+		case "proposal":
+			var x branch.Proposal
+			if !read("proposals/"+id+"/proposal.json", &x) {
+				return
+			}
+			if x.Selection != nil {
+				add("selection", x.Selection.ID)
+			}
+			if x.Judgment != nil {
+				add("judgment", x.Judgment.ID)
+			}
+			for _, p := range x.Parents {
+				add("proposal", p)
+			}
+		case "preview":
+			for _, j := range previews[id] {
+				add("job", j.ID)
+				add("request", j.RequestID)
+				add("sweep", swept(j))
+			}
+		case "job":
+			var j jobs.Job
+			if !read("jobs/"+id+"/job.json", &j) {
+				return
+			}
+			add("sweep", swept(j))
+			add("request", j.RequestID)
+			add("task", j.TaskID)
+			for _, next := range []string{j.Parent, j.Continues, j.ReuseFrom} {
+				add("job", next)
 			}
 		}
 	}
+	add("run", id)
 	return out
 }
 
@@ -228,7 +333,14 @@ func (c *catalog) node(r ref) *node {
 }
 
 // find resolves a bare identifier in a decision to every record with that name.
+// A step may bear any name. It leads further only when it names a job.
 func (c *catalog) find(r ref) []ref {
+	if r.kind == "step" {
+		if c.nodes[ref{"job", r.id}] == nil {
+			return nil
+		}
+		return []ref{{"job", r.id}}
+	}
 	if r.kind != "" {
 		return []ref{r}
 	}

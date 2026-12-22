@@ -143,10 +143,11 @@ func (c *catalog) column(id, file, name string) ([]string, error) {
 
 // collect restricts values that the archived files hold, whether or not they
 // reached the sample. Record keys and texts are never released. Unit keys and
-// product names follow the settings.
+// product names follow the settings, unless small cells are suppressed. Then a
+// key that is absent would give the cell away. Call it once that is known.
 func (r *restrictions) collect(c *catalog, x checked, s Settings) error {
 	id, decl := x.model.Run, c.decl[x.model.Run]
-	units, products := !s.SampleKeys || !s.ProductNames, !s.ProductNames
+	units, products := !s.SampleKeys || !s.ProductNames || r.suppress, !s.ProductNames || r.suppress
 	add := func(restricted bool, file, name string) error {
 		if !restricted || file == "" || name == "" {
 			return nil
@@ -314,6 +315,22 @@ func totals(ch audit.Check) map[string]int {
 	return out
 }
 
+// specification names a model so that two different ones never look the same. It
+// holds declared settings only, and nothing that was counted.
+func specification(s estmodel.Settings) string {
+	out := s.Engine + ": " + s.Outcome + " ~ " + strings.Join(s.Terms, " + ") + " | " + strings.Join(s.FixedEffects, " + ") + " | " + s.Inference.SEType
+	if s.Inference.Cluster != nil {
+		out += "(" + *s.Inference.Cluster + ")"
+	}
+	if s.Weights != nil {
+		out += " | weights " + string(storage.JSON(s.Weights))
+	}
+	if s.Products != "" {
+		out += " | " + s.Products
+	}
+	return out
+}
+
 type checked struct {
 	model *estmodel.Model
 	a     *audit.Result
@@ -434,9 +451,6 @@ func (s *snapshot) share(c *catalog, models []checked, q Request) error {
 	union := map[string]bool{}
 	for _, x := range models {
 		m, a := x.model, x.a
-		if e := r.collect(c, x, settings); e != nil {
-			return e
-		}
 		for _, key := range m.Keys {
 			union[key] = true
 		}
@@ -485,6 +499,11 @@ func (s *snapshot) share(c *catalog, models []checked, q Request) error {
 			}
 		}
 	}
+	for _, x := range models {
+		if e := r.collect(c, x, settings); e != nil {
+			return e
+		}
+	}
 	s.Documents = map[string]json.RawMessage{}
 	add := func(p string, v any, cl Class) {
 		b := storage.JSON(v)
@@ -507,8 +526,8 @@ func (s *snapshot) share(c *catalog, models []checked, q Request) error {
 				continue
 			}
 			m := models[i].model
-			b.Runs = append(b.Runs, Scope{fmt.Sprintf("run-%d", i+1), c.decl[id].Branch.ID, m.Expected.Sample, m.Expected.Engine})
-			maps.Copy(on, c.depends(id, c.runs[id]))
+			b.Runs = append(b.Runs, Scope{fmt.Sprintf("run-%d", i+1), c.decl[id].Branch.ID, m.Expected.Sample, specification(m.Expected)})
+			maps.Copy(on, c.depends(id))
 		}
 		same := func(field func(Scope) string) string {
 			for _, x := range b.Runs {
@@ -526,7 +545,7 @@ func (s *snapshot) share(c *catalog, models []checked, q Request) error {
 		b.Model = same(func(x Scope) string { return x.Model })
 		counts := map[Class]int{}
 		for p, f := range c.files {
-			if (on[f.node()] || p == "runs/RECEIPTS.jsonl") && !slices.Contains(published, f.class) {
+			if (on[f.member(p)] || p == "runs/RECEIPTS.jsonl") && !slices.Contains(published, f.class) {
 				counts[f.class]++
 			}
 		}

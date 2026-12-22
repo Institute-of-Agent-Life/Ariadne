@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
 
 func TestClassification(t *testing.T) {
@@ -96,5 +97,30 @@ func TestSanitizedError(t *testing.T) {
 	t.Parallel()
 	if _, e := Open("absent", t.TempDir()); e == nil || os.IsNotExist(e) {
 		t.Fatal("unsanitized path error")
+	}
+}
+
+// A sweep makes many previews for one request, so their jobs carry the digest
+// of the owner record. The run needs them also when the job file is lost.
+func TestSweepPreview(t *testing.T) {
+	c := newCatalog(Study{"t04", true})
+	const owner = `{"key":"u1","proposal":"prop-a","request_id":"scan","sweep":"sweep-a"}`
+	for p, b := range map[string]string{
+		"runs/r1/run.json":                                 `{"derivation":{"base_run":"r0","proposal":"prop-a","authorization":"auth-a","request_id":"go","preview":{"version":2}}}`,
+		"workspace/proposals/prop-a/proposal.json":         `{"schema":"ariadne.proposal/v1","judgment":{"id":"judg-a"},"selection":{"id":"sel-a"},"parents":["prop-b"]}`,
+		"workspace/proposals/prop-a/previews/2/owner.json": `{"request_id":"scan","proposal":"prop-a","sweep":"sweep-a","key":"u1"}`,
+		"workspace/proposals/prop-a/previews/1/owner.json": `{"request_id":"other","proposal":"prop-a"}`,
+	} {
+		c.files[p] = classify(p, []byte(b))
+	}
+	on := c.depends("r1")
+	request := "preview-" + t04.SHA([]byte(owner))[:32]
+	for _, r := range []ref{{"run", "r0"}, {"auth", "auth-a"}, {"job", jobs.ID("go")}, {"job", jobs.ID(request)}, {"request", request}, {"sweep", "sweep-a"}, {"judgment", "judg-a"}, {"selection", "sel-a"}, {"proposal", "prop-b"}} {
+		if !on[r] {
+			t.Fatal("not followed", r, on)
+		}
+	}
+	if on[ref{"job", jobs.ID("other")}] || on[ref{"job", jobs.ID("scan")}] {
+		t.Fatal(on)
 	}
 }

@@ -215,6 +215,7 @@ type Session struct {
 	EndSHA256   string          `json:"end_sha256"`
 	Corrections []Correction    `json:"corrections"`
 	Verified    map[Code]Reason `json:"verified"`
+	broken      map[Code]bool   // the evidence itself failed, not what it shows
 }
 type Target struct {
 	Path    string `json:"path"`

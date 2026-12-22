@@ -191,6 +191,11 @@ func timeEvidence(t *testing.T, f *study.Fixture) {
 		t04.Write(t, log, orig)
 		t04.Must(t, s.VerifyEvidence("one", end, *ref))
 	}
+	// The pinned line is intact, but the log around it is not.
+	cut := bytes.SplitAfterN(orig, []byte("\n"), 3)
+	t04.Write(t, log, append(bytes.Clone(cut[0]), cut[2]...))
+	expect(t, s.VerifyEvidence("one", end, *ref), TimeUnknown, "exited")
+	t04.Write(t, log, orig)
 	s.Clock = fixed(exit.At)
 	later := window(t, s, "two", exit.At, end.EndedAt, Rescue)
 	r := bind(t, s, "two", "later", Run, target(t, s, "runs/"+f.Derived+"/run.json", 1))

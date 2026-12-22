@@ -97,7 +97,7 @@ func (d *db) checks(s *Session) {
 	if x == nil {
 		return
 	}
-	s.Verified = map[Code]Reason{}
+	s.Verified, s.broken = map[Code]Reason{}, map[Code]bool{}
 	evidence := map[Code]map[Kind]*proof{}
 	cache := map[Ref]*proof{}
 	for code, kinds := range required[s.Start.Task] {
@@ -119,6 +119,7 @@ func (d *db) checks(s *Session) {
 					if errors.As(e, &bad) {
 						reason = bad.Code
 					}
+					s.broken[code] = true
 					break
 				}
 				cache[ref] = p
@@ -210,9 +211,6 @@ func (s Store) Sessions() ([]Session, error) {
 	}
 	defer d.root.Close()
 	starts, _, e := d.starts()
-	if e == nil {
-		e = d.kept(sessionFiles...)
-	}
 	if e != nil {
 		return nil, safe(e)
 	}

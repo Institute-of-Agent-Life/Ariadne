@@ -393,10 +393,21 @@ func (d *db) exited(p *proof, kind, id string) (string, error) {
 	if e != nil {
 		return "", reject(TimeUnknown, "exited")
 	}
-	lines := bytes.Split(raw, []byte("\n"))
-	if p.changed(lines...) {
+	if p.changed(bytes.Split(raw, []byte("\n"))...) {
 		return "", reject(WrongDigest, "time_source")
 	}
+	// The time counts only if the whole log can be trusted.
+	if d.log == nil {
+		_, lines, e := bundle.Journal(d.Runs, d.Workspace, d.Study)
+		if e != nil {
+			return "", reject(TimeUnknown, "exited")
+		}
+		d.log = [][]byte{}
+		for _, line := range lines {
+			d.log = append(d.log, bytes.TrimSuffix(line, []byte("\n")))
+		}
+	}
+	lines := d.log
 	sha := p.binding.Target.SHA256
 	var at string
 	for _, line := range lines {

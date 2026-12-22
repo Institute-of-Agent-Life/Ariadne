@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -57,9 +58,6 @@ func identify(runs *os.Root, id string, sealed map[string][]string) (*lineage.De
 		}
 	}
 	raw, e := storage.Read(runs, id+"/manifest.json")
-	if errors.Is(e, fs.ErrNotExist) && r.Status == "refused" {
-		return nil, nil
-	}
 	var m baseline.Manifest
 	if e != nil || estmodel.SHA(raw) != r.ManifestSHA256 {
 		return nil, damaged
@@ -85,9 +83,11 @@ func identify(runs *os.Root, id string, sealed map[string][]string) (*lineage.De
 		if out != nil || i < 0 || e != nil {
 			return nil, damaged
 		}
-		// A run may have been refused because a file differs from its manifest.
+		// The archive may differ from the manifest only when the run was refused
+		// for exactly this file.
 		kept := r.Inventory[i].SHA256
-		if estmodel.SHA(b) != kept || f.SHA256 != "" && f.SHA256 != kept && r.Status != "refused" ||
+		stated := r.Refusal != nil && r.Refusal.Kind == "hash_mismatch" && slices.Contains(r.Refusal.Paths, f.Path)
+		if estmodel.SHA(b) != kept || f.SHA256 != kept && !stated ||
 			json.Unmarshal(b, &d) != nil || d.Schema != "ariadne.lineage/v1" || d.Synthetic != m.Synthetic || !storage.ID(d.Study.ID) {
 			return nil, damaged
 		}
@@ -137,6 +137,12 @@ func (c *catalog) identities(root *os.Root, runs string) error {
 	entries, e := storage.List(root, ".")
 	if e != nil {
 		return e
+	}
+	for _, id := range slices.Sorted(maps.Keys(sealed)) {
+		// Nothing tells which study a lost run belonged to.
+		if !slices.ContainsFunc(entries, func(x fs.DirEntry) bool { return x.IsDir() && x.Name() == id }) {
+			return fail(Unclassified, "runs/RECEIPTS.jsonl", "runs/"+id)
+		}
 	}
 	for _, x := range entries {
 		id := x.Name()

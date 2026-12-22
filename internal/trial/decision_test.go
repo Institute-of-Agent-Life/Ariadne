@@ -256,6 +256,7 @@ func decisionBasis(t *testing.T, b *bench) {
 	disturb(t, file(b.Store, "sessions/b/end.json"), swap(`"errors_found":1`, `"errors_found":2`), replay(WrongDigest, "basis.sessions"))
 	disturb(t, file(b.Store, "sessions/a/corrections/v1.json"), func([]byte) []byte { return []byte("{") }, replay(WrongDigest, "basis.sessions"))
 	disturb(t, file(b.Store, "decisions/first.json"), swap(`"tool_outcome":"`, `"tool_outcome":"x`), replay(WrongDigest, "decisions/first.json"))
+	disturb(t, b.Workspace+"/decisions/adopted-b.json", set(t, "outputs", []objectRef{{"proposal", "p", 2}}), replay(WrongVersion, "retest"))
 	disturb(t, file(b.Store, "requests/registry.json"), swap(`"id":"two"`, `"id":"six"`), replay(WrongDigest, "basis.materials"))
 	same()
 	if made.Basis == nil || made.Basis.Materials.Version != 1 || len(made.Basis.Materials.Used) != 2 || len(made.Basis.Sessions) != 2 {
@@ -319,14 +320,34 @@ func metClaims(t *testing.T, b *bench) {
 	name := file(b.Store, "evidence/a-session.json")
 	disturb(t, name, swap(`"response":null`, `"response": null`), func() { refuse(WrongDigest, "per_criterion", nil) })
 	disturb(t, file(b.Store, "evidence/b-session.json"), swap(`"response":null`, `"response": null`), func() { refuse(WrongDigest, "retest", nil) })
+	// A record that no longer shows the version is broken evidence, unlike a
+	// participant who chose a wrong one.
+	other := set(t, "outputs", []objectRef{{"proposal", "p", 2}})
+	disturb(t, b.Workspace+"/decisions/adopted-b.json", other, func() { refuse(WrongVersion, "retest", nil) })
+	disturb(t, b.Workspace+"/decisions/adopted-a.json", other, func() { refuse(WrongVersion, "per_criterion", nil) })
 	old := t04.Read(t, name)
 	remove(t, name)
 	refuse(EvidenceMissing, "per_criterion", nil)
 	t04.Write(t, name, old)
+	// A participant who looked at the wrong version is a result like any other.
+	lost := b.session(t, "c", NextDay, func(x *Start) { x.Material, x.Pair = "one", "c" }, func(x *End) {
+		ch := x.Checks[OldVersion]
+		for i, r := range ch.Evidence {
+			if r.Kind == View {
+				ch.Evidence[i] = *bind(t, b.Store, "c", "c-elsewhere", View, b.look(t, "elsewhere", objectRef{"proposal", "p", 2}))
+			}
+		}
+	})
+	b.failed(t, "c", OldVersion, WrongVersion)
+	wrong := v
+	wrong.Outcome, wrong.Retest = Continue, nil
+	wrong.PerCriterion = []Assessment{{v.PerCriterion[0].ID, true, []SessionRef{lost}}}
+	_, e := b.Decision("wrong", "wrong", wrong)
+	t04.Must(t, e)
 	// The researcher may still stop on a failed session without a retest.
 	stop := v
 	stop.Outcome, stop.Retest = Stop, nil
-	_, e := b.Decision("stop", "stop", stop)
+	_, e = b.Decision("stop", "stop", stop)
 	t04.Must(t, e)
 	_, e = b.Decision("decide", "first", v)
 	t04.Must(t, e)

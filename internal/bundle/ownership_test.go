@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/testdata/study"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
@@ -158,6 +159,124 @@ func ownershipTest(t *testing.T, f *study.Fixture, q Request) {
 	}
 }
 
+// Every field that names another record is followed, wherever it stands.
+func edgesTest(t *testing.T, f *study.Fixture, q Request) {
+	w := copyWork(t, f)
+	job := "/jobs/" + jobs.ID("exec-"+f.Proposal) + "/job.json"
+	var j jobs.Job
+	t04.Must(t, json.Unmarshal(t04.Read(t, w+job), &j))
+	other := jobs.ID("exec-" + f.Other)
+	var foreign jobs.Job
+	t04.Must(t, json.Unmarshal(t04.Read(t, w+"/jobs/"+other+"/job.json"), &foreign))
+	var x struct{ Judgment struct{ ID string } }
+	t04.Must(t, json.Unmarshal(t04.Read(t, w+"/proposals/"+f.Other+"/proposal.json"), &x))
+	judged := x.Judgment.ID
+	if judged == "" {
+		// The fixture judges a selection without naming the judgment.
+		for _, id := range names(t, w+"/judgments") {
+			if bytes.Contains(t04.Read(t, w+"/judgments/"+id+"/v1.json"), []byte(selectionOf(t, w, f.Other))) {
+				judged = id
+			}
+		}
+	}
+	proposal, task := "/proposals/"+f.Proposal+"/proposal.json", "/tasks/"+j.TaskID+"/task.json"
+	try := func(file, field string, value any, want Reason, change func(object)) {
+		t.Helper()
+		defer edit(t, w+file, change)()
+		_, e := Preview(f.Runs, w, q)
+		var bad *Error
+		if !errors.As(e, &bad) || bad.Code != want || !slices.Contains(bad.Paths, "workspace"+file) {
+			t.Fatalf("%s=%v: want %s, got %#v", field, value, want, e)
+		}
+	}
+	for _, tc := range []struct {
+		file, field string
+		value       any
+	}{
+		{proposal, "parents", []string{f.Other}}, {proposal, "judgment", object{"id": judged}},
+		{job, "continues", other}, {job, "reuse_from", other}, {job, "origin_step", other}, {job, "parent", other},
+	} {
+		try(tc.file, tc.field, tc.value, Shared, func(v object) { v[tc.field] = tc.value })
+	}
+	for _, field := range []string{"continues", "reuse_from", "parent"} {
+		try(job, field, "lost", Unclassified, func(v object) { v[field] = "job-lost" })
+	}
+	// The log repeats a task word for word, so both have to change.
+	orig := t04.Read(t, w+"/events.jsonl")
+	kept := t04.Read(t, w+task)
+	next := t04.JSON(t, func() (v object) {
+		t04.Must(t, json.Unmarshal(kept, &v))
+		v["continues_from"] = foreign.TaskID
+		return v
+	}())
+	t04.Write(t, w+task, next)
+	t04.Write(t, w+"/events.jsonl", bytes.Replace(orig, bytes.TrimSpace(kept), next, 1))
+	_, e := Preview(f.Runs, w, q)
+	refused(t, e, Shared, "workspace"+task)
+	t04.Write(t, w+task, kept)
+	t04.Write(t, w+"/events.jsonl", orig)
+	const table = "/comparisons/sequence.json"
+	for _, field := range []string{"original_old", "common_old", "common_new", "original_new", "joint_sample", "joint_spec", "a", "b", "base", "against", "grid"} {
+		var value any = f.IDs["t01"]
+		if field == "against" || field == "grid" {
+			value = []string{f.IDs["t01"]}
+		}
+		try(table, field, value, Shared, func(v object) {
+			request, _ := v["request"].(object)
+			if request == nil {
+				request = object{}
+				v["request"] = request
+			}
+			request[field] = value
+		})
+	}
+	log := "/sessions/" + q.Study.Key() + "/activity.jsonl"
+	t04.Write(t, w+log, []byte("{\"seq\":1\n"))
+	_, e = Preview(f.Runs, w, q)
+	refused(t, e, Unclassified, "workspace"+log)
+}
+
+func names(t *testing.T, dir string) (out []string) {
+	t.Helper()
+	entries, e := os.ReadDir(dir)
+	t04.Must(t, e)
+	for _, x := range entries {
+		if x.IsDir() {
+			out = append(out, x.Name())
+		}
+	}
+	return out
+}
+
+// A step of a model turn has a name of its own and is no lost job.
+func stepsTest(t *testing.T, f *study.Fixture, q Request) {
+	w := copyWork(t, f)
+	s, closeStore, e := branch.RecoveryStore(w, f.Runs)
+	t04.Must(t, e)
+	task := jobs.Task{ID: "talk", Study: "t04", Branch: "base", Selection: selectionOf(t, w, f.Proposal), Goal: "核對", Channel: "local", By: "tester"}
+	t04.Must(t, s.Locked(func() error { return s.Task(task) }))
+	turn := jobs.Binding{Kind: "model_turn", TaskID: task.ID, RequestID: "turn-one", StepKey: "think", OriginStep: "think", Executor: "fake", ContextID: "ctx", ContextSHA256: t04.SHA(nil)}
+	j, e := s.ExecuteExternal(turn, func(j *jobs.Job) error {
+		if e := s.Accept(j.ID, j.RequestID); e != nil {
+			return e
+		}
+		return s.FinishExternal(j.ID, jobs.Receipt{Outcome: "succeeded"})
+	})
+	t04.Must(t, e)
+	closeStore()
+	_, a := emit(t, f.Runs, w, q, "steps")
+	if a.members["workspace/jobs/"+j.ID+"/job.json"] == nil {
+		t.Fatal("turn not exported")
+	}
+	rows, e := Changes(f.Runs, w, q.Study, 0, 1000)
+	t04.Must(t, e)
+	last := bytes.TrimSuffix(t04.Read(t, w+"/events.jsonl"), []byte("\n"))
+	last = last[bytes.LastIndexByte(last, '\n')+1:]
+	if !bytes.Contains(last, []byte(j.ID)) || rows[len(rows)-1].SHA256 != t04.SHA(append(bytes.Clone(last), '\n')) {
+		t.Fatal("turn is not among the changes", string(last))
+	}
+}
+
 // archiveRun adds a real run from a changed copy of a manifest.
 func archiveRun(t *testing.T, f *t04.Suite, src, status string, change func(*baseline.Manifest)) string {
 	t.Helper()
@@ -286,6 +405,21 @@ func runsTest(t *testing.T, f *study.Fixture, q Request) {
 				v["files"] = slices.DeleteFunc(v["files"].([]any), func(x any) bool { return x.(object)["path"] == "base.lineage.json" })
 			})
 		},
+		"digest": func() func() {
+			// Every digest around the manifest agrees. Only the list is wrong.
+			manifest := edit(t, dir+"/manifest.json", func(v object) {
+				for _, x := range v["files"].([]any) {
+					if x := x.(object); x["path"] == "base.lineage.json" {
+						x["sha256"] = strings.Repeat("0", 64)
+					}
+				}
+			})
+			old := t04.SHA(t04.Read(t, dir+"/run.json"))
+			record := edit(t, dir+"/run.json", func(v object) { v["manifest_sha256"] = t04.SHA(t04.Read(t, dir+"/manifest.json")) })
+			log := t04.Read(t, g.Runs+"/RECEIPTS.jsonl")
+			t04.Write(t, g.Runs+"/RECEIPTS.jsonl", bytes.ReplaceAll(log, []byte(old), []byte(t04.SHA(t04.Read(t, dir+"/run.json")))))
+			return func() { manifest(); record(); t04.Write(t, g.Runs+"/RECEIPTS.jsonl", log) }
+		},
 		"missing": func() func() {
 			b := t04.Read(t, declared)
 			t04.Must(t, os.Remove(declared))
@@ -309,6 +443,19 @@ func runsTest(t *testing.T, f *study.Fixture, q Request) {
 		refused(t, e, Invalid, "runs/"+id)
 		restore()
 	}
+	// The manifest is archived before anything can be refused.
+	manifest := t04.Read(t, g.Runs+"/"+stopped+"/manifest.json")
+	t04.Must(t, os.Remove(g.Runs+"/"+stopped+"/manifest.json"))
+	_, e = Preview(g.Runs, w, q)
+	refused(t, e, Invalid, "runs/"+stopped)
+	t04.Write(t, g.Runs+"/"+stopped+"/manifest.json", manifest)
+	// A receipt outlives its run.
+	t04.Must(t, os.Rename(g.Runs+"/"+plain, g.Runs+"/.tmp-"+plain))
+	_, e = Preview(g.Runs, w, q)
+	refused(t, e, Unclassified, "runs/"+plain)
+	_, e = Changes(g.Runs, w, q.Study, 0, 1000)
+	refused(t, e, Unclassified, "runs/"+plain)
+	t04.Must(t, os.Rename(g.Runs+"/.tmp-"+plain, g.Runs+"/"+plain))
 	receipts := t04.Read(t, g.Runs+"/RECEIPTS.jsonl")
 	t04.Write(t, g.Runs+"/RECEIPTS.jsonl", append(slices.Clone(receipts), []byte(`{"type":"run","run_id":"nowhere","run_json_sha256":""}`+"\n")...))
 	_, e = Preview(g.Runs, w, q)
