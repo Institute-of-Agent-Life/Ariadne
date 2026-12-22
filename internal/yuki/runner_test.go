@@ -8,7 +8,10 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -463,6 +466,60 @@ func TestBrokenHistory(t *testing.T) {
 	}
 }
 
+// A Work that existed before belongs to nobody's request, however the service
+// words it later.
+func TestAdoptedWork(t *testing.T) {
+	t.Parallel()
+	root := func(id string, revision int) map[string]any { return yukitest.Root(id, "running", revision, true) }
+	for name, x := range map[string]struct {
+		first, next yukitest.View
+		reason      string
+	}{
+		"adopted to root":  {yukitest.View{Adopted: root("existing", 1)}, yukitest.View{Works: []map[string]any{root("existing", 1)}}, "works_changed"},
+		"newer root":       {yukitest.View{Adopted: root("existing", 1)}, yukitest.View{Works: []map[string]any{root("existing", 2)}}, "works_changed"},
+		"root to adopted":  {yukitest.View{Works: []map[string]any{root("w1", 1)}}, yukitest.View{Adopted: root("w1", 2)}, "works_changed"},
+		"adopted is gone":  {yukitest.View{Adopted: root("existing", 1)}, yukitest.View{Turn: "ended", Outcome: "reply"}, "works_changed"},
+		"both":             {yukitest.View{Adopted: root("existing", 1)}, yukitest.View{Turn: "ended", Outcome: "reply", Works: []map[string]any{yukitest.Root("existing", "cancelled", 1, false)}, Adopted: root("existing", 1)}, "response_invalid"},
+		"both at first":    {yukitest.View{Turn: "running"}, yukitest.View{Works: []map[string]any{root("existing", 1)}, Adopted: root("existing", 1)}, "response_invalid"},
+		"another root":     {yukitest.View{Works: []map[string]any{root("w1", 1)}}, yukitest.View{Works: []map[string]any{root("w1", 1), root("w2", 1)}}, ""},
+		"adopted moves on": {yukitest.View{Adopted: root("existing", 1)}, yukitest.View{Adopted: root("existing", 2)}, ""},
+	} {
+		l, svc := serving(t, "summary")
+		view := x.first
+		svc.View = func(string) yukitest.View {
+			if view.Turn == "" {
+				view.Turn = "running"
+			}
+			return view
+		}
+		l.clocked(0)
+		j, e := l.Delegate(t.Context(), l.request)
+		paused(t, e)
+		known := l.state().Observation
+		view = x.next
+		if x.reason == "" {
+			_, e = l.Follow(t.Context(), j.ID)
+			paused(t, e)
+			if l.job().Exec != "started" || l.reasons() != "" || reflect.DeepEqual(known, l.state().Observation) {
+				t.Error(name, l.job().Exec, l.reasons())
+			}
+			continue
+		}
+		must(t, l.Store.Control(j.ID, "stop"))
+		j, e = l.Follow(t.Context(), j.ID)
+		must(t, e)
+		now := l.state().Observation
+		if j.Exec != "unverified" || l.reasons() != x.reason || len(svc.Cancels()) != 0 || !slices.Equal(now.Works, known.Works) || !reflect.DeepEqual(now.Adopted, known.Adopted) {
+			t.Error(name, j.Exec, l.reasons(), svc.Cancels(), now)
+		}
+		again := l.request
+		again.ID, again.StepKey = "second", "second"
+		if _, e = l.Delegate(t.Context(), again); !errors.Is(e, jobs.ErrConflict) {
+			t.Error(name, "opened the step", e)
+		}
+	}
+}
+
 // Two readers overtake each other between the reading and the store.
 func TestOvertaken(t *testing.T) {
 	t.Parallel()
@@ -507,6 +564,27 @@ func TestOvertaken(t *testing.T) {
 		}
 		if sent, e := l.stop(t.Context(), j, a.seen, true); e != nil || len(sent) != 0 {
 			t.Fatal("cancelled by an older reading", sent, e)
+		}
+	})
+	t.Run("adopted", func(t *testing.T) {
+		l, svc := serving(t, "summary")
+		svc.View = func(string) yukitest.View { return yukitest.View{Turn: "running"} }
+		l.clocked(0)
+		j, e := l.Delegate(t.Context(), l.request)
+		paused(t, e)
+		must(t, l.Store.Control(j.ID, "stop"))
+		w := yukitest.Root("existing", "running", 1, true)
+		svc.View = func(string) yukitest.View {
+			return yukitest.View{Turn: "running", Works: []map[string]any{w}}
+		}
+		a := l.assess(t.Context(), l.job())
+		svc.View = func(string) yukitest.View { return yukitest.View{Turn: "running", Adopted: w} }
+		b := l.assess(t.Context(), l.job())
+		must(t, l.apply(j, b, 0))
+		must(t, l.apply(j, a, 0))
+		sent, e := l.stop(t.Context(), j, a.seen, true)
+		if now := l.state().Observation; e != nil || len(sent) != 0 || len(svc.Cancels()) != 0 || now.Adopted == nil || len(now.Works) != 0 || l.job().Exec != "started" {
+			t.Fatal(sent, svc.Cancels(), now, l.job().Exec, e)
 		}
 	})
 	t.Run("own answers", func(t *testing.T) {
@@ -751,10 +829,30 @@ func TestRevoked(t *testing.T) {
 		if _, e = l.Hints(t.Context(), j.ID); !errors.Is(e, policy.ErrDenied) {
 			t.Error("hints under another identity", e)
 		}
+		events := svc.Count("GET", "/client/v1/conversations/")
+		svc.Handle = func(_ http.ResponseWriter, r *http.Request, _ []byte) bool {
+			if r.URL.Path == "/client/v1/me" {
+				l.revoke()
+			}
+			return false
+		}
+		if got, e := l.Hints(t.Context(), j.ID); !errors.Is(e, policy.ErrDenied) || got != nil || svc.Count("GET", "/client/v1/conversations/") != events {
+			t.Error("hints withdrawn during the identity check", got, e)
+		}
 		before := svc.Count("", "/")
-		l.revoke()
 		if _, e = l.Hints(t.Context(), j.ID); !errors.Is(e, policy.ErrDenied) || svc.Count("", "/") != before {
 			t.Error("hints after the withdrawal", e)
+		}
+	})
+	// The lock is free while the service answers. A withdrawal then comes after
+	// the submission, which is followed to its end.
+	t.Run("on the way", func(t *testing.T) {
+		l, svc := serving(t, "summary")
+		svc.Taken = func(http.ResponseWriter) bool { l.reopen(l.channel).revoke(); return false }
+		j, e := l.Delegate(t.Context(), l.request)
+		must(t, e)
+		if j.Exec != "exited" || svc.Count("POST", "/") != 1 {
+			t.Fatal(j.Exec, svc.Count("POST", "/"))
 		}
 	})
 	t.Run("accepted", func(t *testing.T) {
@@ -784,6 +882,107 @@ func TestRevoked(t *testing.T) {
 			t.Fatal(e)
 		}
 	})
+}
+
+// Another process publishes a policy right when the submission is due. It is
+// neither refused for that nor sent under the old policy.
+func TestPublishedMeanwhile(t *testing.T) {
+	t.Parallel()
+	for name, x := range map[string]struct {
+		edit  func(*policy.Policy)
+		crash bool
+		posts int
+	}{
+		"kept":        {func(*policy.Policy) {}, false, 1},
+		"interrupted": {func(*policy.Policy) {}, true, 1},
+		"withdrawn":   {func(p *policy.Policy) { p.Grants = nil }, false, 0},
+		"lowered": {func(p *policy.Policy) {
+			ch := p.Channels["yuki"]
+			ch.Egress = "summary"
+			p.Channels["yuki"] = ch
+		}, false, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l, svc := serving(t, "full")
+			l.request.Access.Level = "full"
+			other := l.reopen(l.channel).Store
+			pending, done, broken := make(chan struct{}), make(chan error, 1), errors.New("interrupted")
+			other.Fault = func(at string) error {
+				if at != "policy-pending" {
+					return nil
+				}
+				close(pending)
+				if x.crash {
+					return broken
+				}
+				time.Sleep(200 * time.Millisecond)
+				return nil
+			}
+			l.fault = func(at string) {
+				if at != "submit" {
+					return
+				}
+				l.fault = nil
+				p, e := policy.Current(l.Store, "t01")
+				must(t, e)
+				x.edit(&p)
+				go func() { done <- policy.Publish(other, p, true, p.Version) }()
+				<-pending
+			}
+			j, e := l.Delegate(t.Context(), l.request)
+			if err := <-done; x.crash != errors.Is(err, broken) || !x.crash && err != nil {
+				t.Fatal("publication", err)
+			}
+			if svc.Count("POST", "/") != x.posts || x.posts == 1 && (e != nil || j.Exec != "exited") || x.posts == 0 && (e == nil || j.Exec != "abandoned") {
+				t.Fatal(e, j.Exec, svc.Count("POST", "/"))
+			}
+			if p, e := policy.Current(l.Store, "t01"); e != nil || p.Version != 2 {
+				t.Fatal(p.Version, e)
+			}
+		})
+	}
+}
+
+// Start returns only after the transport took the request over, and before the
+// answer. Whoever holds a lock around it has ordered the request.
+func TestStart(t *testing.T) {
+	t.Parallel()
+	answer := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-answer }))
+	defer srv.Close()
+	var results []func() (int, error)
+	for i := range 50 {
+		var taken atomic.Bool
+		// The transport asks for the proxy just before the connection.
+		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, Proxy: func(*http.Request) (*url.URL, error) { taken.Store(true); return nil, nil }}}
+		results = append(results, Start(t.Context(), func(ctx context.Context) (int, error) {
+			time.Sleep(time.Millisecond)
+			req, e := http.NewRequestWithContext(ctx, "GET", srv.URL, nil)
+			if e != nil {
+				return 0, e
+			}
+			resp, e := client.Do(req)
+			if e != nil {
+				return 0, e
+			}
+			return i, resp.Body.Close()
+		}))
+		if !taken.Load() {
+			t.Fatal("returned before the request started")
+		}
+	}
+	close(answer)
+	for i, result := range results {
+		if n, e := result(); e != nil || n != i {
+			t.Fatal(n, e)
+		}
+	}
+	// An exchange that never reaches the network ends the wait as well.
+	broken := errors.New("broken")
+	if _, e := Start(t.Context(), func(context.Context) (int, error) { return 0, broken })(); !errors.Is(e, broken) {
+		t.Fatal(e)
+	}
 }
 
 // Nothing that identifies a record leaves in any request of a summary channel.
@@ -832,6 +1031,35 @@ func TestSummaryBodies(t *testing.T) {
 			t.Error("not refused before it was stored:", name, e)
 		}
 	}
+	// A reference resolves to its text only when the delivery is composed. Its
+	// refusal leaves a receipt without the text.
+	l.say("see " + synthetic + " here")
+	copies := func() (n int) {
+		must(t, fs.WalkDir(l.Store.Root.FS(), ".", func(name string, d fs.DirEntry, e error) error {
+			if e == nil && !d.IsDir() {
+				if raw, err := l.Store.Root.ReadFile(name); err != nil || bytes.Contains(raw, []byte(synthetic)) {
+					n++
+				}
+			}
+			return e
+		}))
+		return n
+	}
+	typed := copies()
+	l.request.InputVersion = "v1"
+	if e := send("resolved", l.request.References...); !errors.Is(e, egress.ErrRestricted) || strings.Contains(e.Error(), synthetic) || copies() != typed {
+		t.Error("the token was stored with the delivery", copies(), typed, e)
+	}
+	if _, e := l.Store.Get(jobs.ID("resolved")); e == nil {
+		t.Error("a job for a refused delivery")
+	}
+	for name, edit := range map[string]func(*Channel){"device": func(c *Channel) { c.DeviceID = synthetic }, "instance": func(c *Channel) { c.InstanceID = "a-" + synthetic }, "entry": func(c *Channel) { c.Entry = synthetic }} {
+		ch := l.channel
+		edit(&ch)
+		if _, e := Open(ch); !errors.Is(e, ErrChannel) || strings.Contains(e.Error(), synthetic) {
+			t.Error("opened with the token as", name, e)
+		}
+	}
 	bodies := strings.Join(svc.Bodies(), "\n")
 	if svc.Count("POST", "/") != 1 || !strings.Contains(bodies, "-0.345329896") {
 		t.Fatal(svc.Count("POST", "/"), bodies)
@@ -844,7 +1072,6 @@ func TestSummaryBodies(t *testing.T) {
 		}
 	}
 	t.Logf("%d requests searched for %d keys and %d texts", len(svc.Bodies()), len(keys), len(texts))
-	l.sound()
 }
 
 // A grant for one study does not carry the content of another one.
@@ -875,10 +1102,9 @@ func TestOtherStudy(t *testing.T) {
 	}
 }
 
-// A grant for one excerpt covers one delegation, its repeats included.
-func TestCountedExcerpt(t *testing.T) {
-	t.Parallel()
-	l, svc := serving(t, "excerpt")
+// excerpt selects one comment and grants one reading of it until a moment.
+func (l *lab) excerpt(t *testing.T, until time.Time) string {
+	t.Helper()
 	keys, _ := originals(t)
 	run := lineage.Open(archive.runs + "/" + archive.run)
 	rec, e := run.Record(keys[0])
@@ -898,11 +1124,19 @@ func TestCountedExcerpt(t *testing.T) {
 	p, e := policy.Current(l.Store, "t01")
 	must(t, e)
 	fp := l.request.Access.Recipient
-	p.Grants = append(p.Grants, policy.Grant{ID: "read", Fingerprint: fp, Action: "read_excerpt", Limits: budget.Limits{Count: 1}, ExpiresAt: time.Now().Add(time.Hour),
+	p.Grants = append(p.Grants, policy.Grant{ID: "read", Fingerprint: fp, Action: "read_excerpt", Limits: budget.Limits{Count: 1}, ExpiresAt: until,
 		Object: policy.Object{Study: "t01", BaseRunSHA256: digest(record), Selection: id, SelectionSHA256: digest(file)}})
 	must(t, policy.Publish(l.Store, p, true, p.Version))
 	l.request.Access = egress.Access{Recipient: fp, Study: "t01", Channel: "yuki", Level: "excerpt", PolicyVersion: 2, Selection: id, GrantID: "read"}
 	l.say("請核對這一條：" + text)
+	return text
+}
+
+// A grant for one excerpt covers one delegation, its repeats included.
+func TestCountedExcerpt(t *testing.T) {
+	t.Parallel()
+	l, svc := serving(t, "excerpt")
+	text := l.excerpt(t, time.Now().Add(time.Hour))
 	for range 2 {
 		j, e := l.Delegate(t.Context(), l.request)
 		must(t, e)
@@ -917,6 +1151,34 @@ func TestCountedExcerpt(t *testing.T) {
 	if _, e := l.Delegate(t.Context(), l.request); !errors.Is(e, egress.ErrRestricted) || svc.Count("POST", "/") != 1 {
 		t.Fatal("the grant was used twice", e)
 	}
+}
+
+// The reading ends just before the submission. No policy was published and the
+// grant for the delegation itself still holds.
+func TestExpiredExcerpt(t *testing.T) {
+	t.Parallel()
+	// A busy machine may need longer to get to the submission.
+	for _, d := range []time.Duration{2 * time.Second, 10 * time.Second, time.Minute} {
+		l, svc := serving(t, "excerpt")
+		until := time.Now().Add(d)
+		l.excerpt(t, until)
+		reached := false
+		l.fault = func(at string) {
+			if at == "submit" {
+				reached = time.Now().Before(until)
+				time.Sleep(time.Until(until) + 10*time.Millisecond)
+			}
+		}
+		j, e := l.Delegate(t.Context(), l.request)
+		if !reached {
+			continue
+		}
+		if e == nil || svc.Count("POST", "/") != 0 || j.Exec != "abandoned" || j.CostState != "settled" {
+			t.Fatal(e, svc.Count("POST", "/"), j.Exec)
+		}
+		return
+	}
+	t.Fatal("never got to the submission in time")
 }
 
 // The service may repeat an original in a reason. It is not stored.

@@ -85,7 +85,7 @@ func (r *Runner) claim(j *jobs.Job, c Cancellation, explicit bool) (mine bool, e
 		if e != nil {
 			return e
 		}
-		if o := state.Observation; now.Exec != "started" || !now.StopRequested || o == nil || !slices.ContainsFunc(o.Works, func(w Work) bool { return w.Active && w.ID == c.WorkID && w.Revision == c.Revision }) {
+		if o := state.Observation; now.Exec != "started" || !now.StopRequested || o == nil || o.Adopted != nil && o.Adopted.ID == c.WorkID || !slices.ContainsFunc(o.Works, func(w Work) bool { return w.Active && w.ID == c.WorkID && w.Revision == c.Revision }) {
 			return nil
 		}
 		for _, old := range state.Cancels {

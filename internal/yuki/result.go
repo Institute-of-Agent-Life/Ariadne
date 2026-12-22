@@ -125,24 +125,21 @@ func (r *Runner) conclude(j *jobs.Job, a answer) (string, *jobs.Receipt, error) 
 }
 
 // follows reports whether a reading can come after an earlier one. A known Work
-// does not leave its request, and its content changes only with its revision.
+// does not leave its request, a created one never turns into an adopted one or
+// back, and its content changes only with its revision.
 func follows(old *Observation, now Observation) bool {
 	if old == nil {
 		return true
 	}
-	all := func(o Observation) []Work {
-		if o.Adopted != nil {
-			return append(slices.Clone(o.Works), *o.Adopted)
-		}
-		return o.Works
+	later := func(list []Work, w Work) bool {
+		return slices.ContainsFunc(list, func(x Work) bool { return x == w || x.ID == w.ID && x.Revision > w.Revision })
 	}
-	list := all(now)
-	for _, w := range all(*old) {
-		if !slices.ContainsFunc(list, func(x Work) bool { return x == w || x.ID == w.ID && x.Revision > w.Revision }) {
+	for _, w := range old.Works {
+		if !later(now.Works, w) {
 			return false
 		}
 	}
-	return true
+	return old.Adopted == nil || now.Adopted != nil && later([]Work{*now.Adopted}, *old.Adopted)
 }
 
 // shown hides remote text that repeats a restricted original.
@@ -383,7 +380,21 @@ func (r *Runner) Hints(ctx context.Context, id string) ([]Work, error) {
 	if e != nil {
 		return nil, e
 	}
-	list, e := r.Client.workEvents(ctx, j.Yuki.Conversation)
+	a, e := r.access(j)
+	if e != nil {
+		return nil, e
+	}
+	var page func() ([]Work, error)
+	if e = r.Store.Locked(func() error {
+		if e := r.authorized(j.Binding, a); e != nil {
+			return e
+		}
+		page = Start(ctx, func(ctx context.Context) ([]Work, error) { return r.Client.workEvents(ctx, j.Yuki.Conversation) })
+		return nil
+	}); e != nil {
+		return nil, e
+	}
+	list, e := page()
 	if e != nil {
 		return nil, e
 	}

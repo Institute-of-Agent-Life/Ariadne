@@ -274,6 +274,10 @@ func (c *Client) request(ctx context.Context, uuid string) (snapshot, error) {
 		}
 		seen[w.ID] = true
 	}
+	// A Work is either created by the request or adopted by it.
+	if s.adopted != nil && seen[s.adopted.ID] {
+		o.fail("adopted_work")
+	}
 	return s, *o.err
 }
 

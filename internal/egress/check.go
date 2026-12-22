@@ -346,35 +346,34 @@ func (c *Catalog) Check(s *jobs.Store, a Access, data []byte) error {
 	})
 }
 
-// Recheck repeats Check for the content of one delivery that already passed.
-// That delivery does not count against its own grant again.
-func (c *Catalog) Recheck(s *jobs.Store, id string, data []byte) (Record, error) {
+// Standing repeats the authorization of one delivery that already passed. That
+// delivery does not count against its own grant again. The caller holds
+// dispatch.lock, so it can act before anything changes. The content needs no
+// second look: its digest, base, level and selection are those that passed.
+func (c *Catalog) Standing(s *jobs.Store, id, sha string) (Record, error) {
 	var r Record
-	e := s.Locked(func() error {
-		raw, e := s.Root.ReadFile(receipt(id))
-		if e != nil || json.Unmarshal(raw, &r) != nil || !r.valid() {
-			return ErrRestricted
-		}
-		st, e := audit(s.Root, r.Access)
-		if e != nil {
-			return e
-		}
-		r = st.records[id]
-		if !r.Passed || hash(data) != r.SHA256 {
-			return ErrRestricted
-		}
-		delete(st.records, id)
-		sel, e := c.authorize(s, r.Access, st.records)
-		if e != nil {
-			return e
-		}
-		if sel.digest != r.SelectionSHA256 {
-			return ErrRestricted
-		}
-		return c.inspect(sel, string(data), r.Level == "full")
-	})
+	raw, e := s.Root.ReadFile(receipt(id))
+	if e != nil || json.Unmarshal(raw, &r) != nil || !r.valid() {
+		return r, ErrRestricted
+	}
+	st, e := audit(s.Root, r.Access)
+	if e != nil {
+		return r, e
+	}
+	r = st.records[id]
+	if !r.Passed || r.SHA256 != sha || st.requests[id].Base != c.base {
+		return r, ErrRestricted
+	}
+	delete(st.records, id)
+	sel, e := c.authorize(s, r.Access, st.records)
+	if e == nil && sel.digest != r.SelectionSHA256 {
+		e = ErrRestricted
+	}
 	return r, e
 }
+
+// Base is the digest of the archived run that every delivery is made from.
+func (c *Catalog) Base() string { return c.base }
 
 // Log returns text that may be written to a log, or nothing.
 func (c *Catalog) Log(data []byte) string {

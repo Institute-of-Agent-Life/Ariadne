@@ -167,7 +167,19 @@ func (c *Connector) Pull(ctx context.Context) (Counts, error) {
 		if x.Executor.Fingerprint() != c.Access.Recipient {
 			return at.Counts, fmt.Errorf("%w: Yuki 執行身份已改變", policy.ErrDenied)
 		}
-		events, e := c.Client.Events(ctx, c.Conversation, at.After)
+		var page func() ([]yuki.Event, error)
+		if e = c.Store.Locked(func() error {
+			if e := c.permitted(); e != nil {
+				return e
+			}
+			page = yuki.Start(ctx, func(ctx context.Context) ([]yuki.Event, error) {
+				return c.Client.Events(ctx, c.Conversation, at.After)
+			})
+			return nil
+		}); e != nil {
+			return at.Counts, e
+		}
+		events, e := page()
 		if e != nil || len(events) == 0 {
 			return at.Counts, e
 		}

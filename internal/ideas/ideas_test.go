@@ -332,7 +332,7 @@ func TestInterruptedPage(t *testing.T) {
 }
 
 func TestRevokedPull(t *testing.T) {
-	for _, when := range []string{"before", "during", "between"} {
+	for _, when := range []string{"before", "identity", "during", "between"} {
 		svc := converse(t)
 		c := connector(t, t.TempDir(), svc.URL, "notes", true)
 		var list []message
@@ -350,6 +350,14 @@ func TestRevokedPull(t *testing.T) {
 		switch when {
 		case "before":
 			revoke()
+		case "identity":
+			handle := svc.Handle
+			svc.Handle = func(w http.ResponseWriter, r *http.Request, b []byte) bool {
+				if r.URL.Path == "/client/v1/me" {
+					revoke()
+				}
+				return handle(w, r, b)
+			}
 		case "during":
 			svc.read = func(string) { pages++; revoke() }
 		case "between":
@@ -367,7 +375,7 @@ func TestRevokedPull(t *testing.T) {
 		if !errors.Is(e, policy.ErrDenied) {
 			t.Error(when, e)
 		}
-		want := map[string]int{"before": 0, "during": 0, "between": yuki.PageSize}[when]
+		want := map[string]int{"between": yuki.PageSize}[when]
 		if n := len(drafts(t, c.Store)); n != want {
 			t.Error(when, "drafts", n)
 		}
@@ -376,7 +384,7 @@ func TestRevokedPull(t *testing.T) {
 		if at.After != map[string]string{"between": "e-49"}[when] {
 			t.Error(when, "cursor", at.After)
 		}
-		if when == "before" && svc.Count("", "/") != calls {
+		if svc.Count("GET", "/client/v1/conversations/") != map[string]int{"during": 1, "between": 2}[when] || when == "before" && svc.Count("", "/") != calls {
 			t.Error("read after the withdrawal")
 		}
 	}

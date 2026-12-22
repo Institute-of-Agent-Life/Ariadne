@@ -143,6 +143,11 @@ func Open(ch Channel) (*Client, error) {
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
+	for _, id := range []string{origin, ch.Entry, ch.DeviceID, ch.InstanceID} {
+		if strings.Contains(id, token) {
+			return nil, fmt.Errorf("%w: 標識含憑據", ErrChannel)
+		}
+	}
 	// One connection per request: a reused connection lets the transport
 	// repeat a request on its own.
 	return &Client{origin: origin, entry: ch.Entry, device: ch.DeviceID, instance: ch.InstanceID, token: token, timeout: timeout, http: &http.Client{

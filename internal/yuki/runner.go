@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http/httptrace"
 	"os"
 	"strings"
 	"sync"
@@ -210,7 +211,7 @@ func (r *Runner) Delegate(ctx context.Context, q Request) (*jobs.Job, error) {
 		defer r.hold(b.Executor)()
 		b.Yuki.RequestPersonID, b.Yuki.Conversation = x.Me.RequestPersonID, x.Me.Conversation
 	}
-	rec, e := r.Catalog.Stage(r.Store, egressID(id), q.Access, q.References)
+	rec, e := r.Catalog.Stage(r.Store, egressID(id), q.Access, q.References, r.Client.token)
 	if e != nil {
 		return nil, e
 	}
@@ -218,7 +219,7 @@ func (r *Runner) Delegate(ctx context.Context, q Request) (*jobs.Job, error) {
 	if e != nil {
 		return nil, e
 	}
-	if digest(text) != rec.SHA256 || r.Client.holds(string(text)) {
+	if digest(text) != rec.SHA256 {
 		return nil, egress.ErrRestricted
 	}
 	b.ContextID, b.ContextSHA256 = rec.ID, rec.SHA256
@@ -302,66 +303,59 @@ func (r *Runner) Resume(ctx context.Context, id string, c policy.Checks, approve
 	return r.recorded(id)(policy.ResumeExternal(r.Store, id, c, approved, reason, r.deliver(ctx)))
 }
 
-type submitted struct {
-	receipt
-	err error
+// Start begins an exchange and returns once the transport has taken it. A
+// caller that holds dispatch.lock thereby orders the exchange before any later
+// withdrawal, without waiting for the network. The result waits for the end.
+func Start[T any](ctx context.Context, exchange func(context.Context) (T, error)) func() (T, error) {
+	var value T
+	var err error
+	taken, done := make(chan struct{}), make(chan struct{})
+	mark := sync.OnceFunc(func() { close(taken) })
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GetConn: func(string) { mark() }})
+	go func() {
+		value, err = exchange(ctx)
+		mark()
+		close(done)
+	}()
+	<-taken
+	return func() (T, error) { <-done; return value, err }
 }
 
 // send repeats the policy and disclosure checks and starts the submission in
 // the same step under dispatch.lock. A withdrawal is either seen here or comes
 // after the start. An error means that nothing was sent.
-func (r *Runner) send(ctx context.Context, j *jobs.Job) (<-chan submitted, error) {
+func (r *Runner) send(ctx context.Context, j *jobs.Job) (func() (receipt, error), error) {
 	var p payload
 	if json.Unmarshal(j.Yuki.Payload, &p) != nil || digest([]byte(p.Text)) != j.ContextSHA256 {
 		return nil, egress.ErrRestricted
 	}
-	a, e := r.access(j)
-	if e != nil {
-		return nil, e
+	r.point("submit")
+	var answer func() (receipt, error)
+	e := r.Store.Locked(func() error {
+		now, e := r.Store.Get(j.ID)
+		if e != nil {
+			return e
+		}
+		if now.Exec != "intent" || now.StopRequested || r.Store.CheckGrant == nil {
+			return policy.ErrDenied
+		}
+		rec, e := r.Catalog.Standing(r.Store, now.ContextID, now.ContextSHA256)
+		if e != nil {
+			return e
+		}
+		if rec.Recipient != now.Executor {
+			return egress.ErrRestricted
+		}
+		if e = errors.Join(r.authorized(now.Binding, rec.Access), r.Store.CheckGrant(now)); e != nil {
+			return e
+		}
+		answer = Start(ctx, func(ctx context.Context) (receipt, error) { return r.Client.submit(ctx, RequestID(j.ID), j.Yuki) })
+		return nil
+	})
+	if answer != nil {
+		return answer, nil
 	}
-	for {
-		before, e := policy.Current(r.Store, a.Study)
-		if e != nil {
-			return nil, e
-		}
-		rec, e := r.Catalog.Recheck(r.Store, j.ContextID, []byte(p.Text))
-		if e != nil {
-			return nil, e
-		}
-		if rec.Access != a || rec.Recipient != j.Executor {
-			return nil, egress.ErrRestricted
-		}
-		r.point("submit")
-		var out chan submitted
-		e = r.Store.Locked(func() error {
-			now, e := r.Store.Get(j.ID)
-			if e != nil {
-				return e
-			}
-			if now.Exec != "intent" || now.StopRequested || r.Store.CheckGrant == nil {
-				return policy.ErrDenied
-			}
-			latest, e := policy.Current(r.Store, a.Study)
-			if e != nil || latest.Version != before.Version {
-				return e // the content was checked against an older policy
-			}
-			if e = errors.Join(r.authorized(now.Binding, a), r.Store.CheckGrant(now)); e != nil {
-				return e
-			}
-			out = make(chan submitted, 1)
-			go func() {
-				got, e := r.Client.submit(ctx, RequestID(j.ID), j.Yuki)
-				out <- submitted{got, e}
-			}()
-			return nil
-		})
-		if out != nil {
-			return out, nil
-		}
-		if e != nil {
-			return nil, e
-		}
-	}
+	return nil, e
 }
 
 // track times the contact with the service. The caller of deliver owns the
@@ -374,14 +368,13 @@ type track struct {
 // deliver runs while the store holds the job for this process.
 func (r *Runner) deliver(ctx context.Context) func(*jobs.Job) error {
 	return func(j *jobs.Job) error {
-		sent, e := r.send(ctx, j)
+		answered, e := r.send(ctx, j)
 		if e != nil {
 			// Nothing was sent, so the service need not be asked.
 			return errors.Join(e, r.apply(j, answer{state: "not_found", seen: r.blank(j, "not_sent")}, 0))
 		}
 		t := &track{sent: r.now(), contact: r.now(), owner: true}
-		got := <-sent
-		e = got.err
+		got, e := answered()
 		r.point("submitted")
 		if e == nil && got.conversation != j.Yuki.Conversation {
 			return r.apply(j, answer{state: "unverified", seen: r.blank(j, "conversation_mismatch")}, 0)
