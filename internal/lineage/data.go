@@ -1,0 +1,85 @@
+package lineage
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+)
+
+// DataRun is what a run says about its sample: the declaration, the units, the
+// members and the records. The run may have no coefficient, or may have failed
+// with its evidence intact. It is another type than Run, so that nothing which
+// needs an estimate accepts it.
+type DataRun struct{ run *Run }
+
+// OpenData opens a run to explain its sample. It reads no estimate.
+func OpenData(dir string) (*DataRun, error) {
+	v, err := baseline.OpenVerified(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer v.Close()
+	r := &Run{ID: filepath.Base(dir)}
+	if err = r.load(v, true); err != nil {
+		return nil, err
+	}
+	q := r.Eligibility
+	for _, c := range []Check{q.Run.Check, q.Extract, q.Lineage} {
+		if !c.OK {
+			reason := "前置核验未通过"
+			if c.Reason != nil {
+				reason = *c.Reason
+			}
+			return nil, fmt.Errorf("%w：%s", ErrIneligible, reason)
+		}
+	}
+	return &DataRun{r}, nil
+}
+
+func (d *DataRun) Declaration() *Declaration         { return d.run.Declaration }
+func (d *DataRun) Unit(id string) (*Unit, error)     { return d.run.Unit(id) }
+func (d *DataRun) Record(id string) (*Record, error) { return d.run.Record(id) }
+
+var ErrNoTable = errors.New("缺少可核对的来源表")
+
+// Entry is one original record with what became of it.
+type Entry struct {
+	Key, Unit string
+	Membership
+}
+
+// Entries lists every original record in its order. A record without a member,
+// or a member without a record, is an error: the list would not be complete.
+func (d *DataRun) Entries() ([]Entry, error) {
+	r := d.run
+	for _, t := range []*table{r.records, r.members} {
+		if t.issue != nil {
+			return nil, fmt.Errorf("%w：%s", ErrNoTable, t.issue.detail)
+		}
+	}
+	out := []Entry{}
+	for _, key := range r.records.keys {
+		x, err := r.Record(key)
+		if err != nil {
+			return nil, err
+		}
+		if x.Membership == nil {
+			return nil, fmt.Errorf("%w：记录 %s 没有对应成员", ErrNoTable, key)
+		}
+		out = append(out, Entry{key, r.records.rows[key]["unit"], *x.Membership})
+	}
+	if len(r.members.keys) != len(out) {
+		return nil, fmt.Errorf("%w：有成员找不到原始记录", ErrNoTable)
+	}
+	return out, nil
+}
+
+// Units lists the units of the panel in its order.
+func (d *DataRun) Units() ([]string, error) {
+	if p := d.run.units.issue; p != nil {
+		return nil, fmt.Errorf("%w：%s", ErrNoTable, p.detail)
+	}
+	return d.run.units.keys, nil
+}
