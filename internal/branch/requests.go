@@ -1,0 +1,559 @@
+package branch
+
+import (
+	"errors"
+	"os"
+	"path"
+	"strconv"
+	"strings"
+)
+
+// The index is a durable promise of an identity, not a pointer to the latest
+// object. At is part of the authorization hash and distinguishes judgments
+// by different writers at the same version.
+type httpIndex struct {
+	RequestID    string `json:"request_id"`
+	Digest       string `json:"content_sha256"`
+	ID           string `json:"id"`
+	Version      int    `json:"version,omitempty"`
+	At           string `json:"at"`
+	Allocated    bool   `json:"allocated,omitempty"`
+	Complete     bool   `json:"complete"`
+	ResultSHA256 string `json:"result_sha256,omitempty"`
+}
+
+type operation[T any] struct {
+	plan    func(*httpIndex) error
+	check   func(string, *httpIndex) error
+	file    func(httpIndex) string
+	load    func(httpIndex) (*T, error)
+	publish func(httpIndex) (*T, error)
+}
+
+// The index is replaced at allocation and completion. Require the same
+// identity throughout the unlocked read, including decoding. A bare
+// ErrStale from readFile denotes an identity race; malformed JSON or a
+// noncanonical record is a persistent error and must not be retried.
+func (d *Dispatcher) precheckIndex(name string) (*httpIndex, error) {
+	if e := parents(d.work, name, false); e != nil {
+		return nil, e
+	}
+	for range 5 {
+		before, e := d.work.Lstat(name)
+		if e != nil {
+			return nil, e
+		}
+		if e = d.httpStage("http-index-stat"); e != nil {
+			return nil, e
+		}
+		idx, e := readJSON[httpIndex](d.work, name)
+		if e == ErrStale {
+			continue
+		}
+		if e != nil {
+			return nil, e
+		}
+		after, e := d.work.Lstat(name)
+		if e != nil {
+			return nil, e
+		}
+		if os.SameFile(before, after) {
+			return idx, nil
+		}
+	}
+	return nil, ErrStale
+}
+
+func indexed[T any](d *Dispatcher, kind, request string, input any, op operation[T]) (*T, error) {
+	if !valid(request) {
+		return nil, ErrInvalid
+	}
+	name := "http-requests/" + kind + "/" + request + ".json"
+	digest := canonical(input)
+	// The digest is immutable. Reject known conflicts before locked writes
+	// holder information or reconciles unrelated interrupted operations.
+	old, err := d.precheckIndex(name)
+	if err == nil && (old.Digest != digest || old.RequestID != request) {
+		return nil, ErrConflict
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		if e := d.httpStage("http-prechecked"); e != nil {
+			return nil, e
+		}
+	} else if err != nil {
+		return nil, err
+	}
+	return locked(d, func() (*T, error) {
+		r, e := readJSON[httpIndex](d.work, name)
+		if errors.Is(e, os.ErrNotExist) {
+			r = &httpIndex{RequestID: request, Digest: digest, At: now()}
+			if e = op.plan(r); e != nil {
+				return nil, e
+			}
+			if e = replace(d.work, name, encode(r)); e != nil {
+				return nil, e
+			}
+			if e = syncDir(d.work, "http-requests"); e != nil {
+				return nil, e
+			}
+			if e = syncDir(d.work, "."); e != nil {
+				return nil, e
+			}
+		} else if e != nil {
+			return nil, e
+		} else if r.Digest != digest || r.RequestID != request || !valid(r.ID) {
+			return nil, ErrConflict
+		}
+		if op.check != nil {
+			if e = op.check(name, r); e != nil {
+				return nil, e
+			}
+		}
+		var obj *T
+		file := op.file(*r)
+		if e = parents(d.work, file, false); e == nil {
+			_, e = d.work.Lstat(file)
+		}
+		switch {
+		case e == nil:
+			obj, e = op.load(*r)
+			if e != nil {
+				return nil, e
+			}
+		case !errors.Is(e, os.ErrNotExist):
+			return nil, e
+		case r.Complete:
+			return nil, ErrStale
+		default:
+			if e = d.httpStage("http-indexed"); e != nil {
+				return nil, e
+			}
+			obj, e = op.publish(*r)
+			if e != nil {
+				return nil, e
+			}
+			if e = d.httpStage("http-published"); e != nil {
+				return nil, e
+			}
+		}
+		result := hash(encode(obj))
+		if r.Complete {
+			if r.ResultSHA256 != result {
+				return nil, ErrStale
+			}
+		} else {
+			r.Complete = true
+			r.ResultSHA256 = result
+			if e = replace(d.work, name, encode(r)); e != nil {
+				return nil, e
+			}
+		}
+		return obj, nil
+	})
+}
+
+func (d *Dispatcher) httpStage(stage string) error {
+	if d.interrupt != nil {
+		return d.interrupt(stage)
+	}
+	return nil
+}
+
+// The version directory reserves the number for all writers. HTTP
+// bookkeeping lives outside the namespace of declared study products.
+type previewOwner struct {
+	Request  string `json:"request_id"`
+	Proposal string `json:"proposal"`
+	Sweep    string `json:"sweep,omitempty"`
+	Key      string `json:"key,omitempty"`
+}
+
+func httpPreviewPath(id string, n int) string {
+	return "proposals/" + id + "/http-previews/" + strconv.Itoa(n)
+}
+
+func (d *Dispatcher) reservePreview(owner previewOwner) (int, error) {
+	parent := "proposals/" + owner.Proposal + "/previews"
+	names, e := list(d.work, parent)
+	if e != nil {
+		return 0, e
+	}
+	for _, name := range names {
+		n, e := strconv.Atoi(name)
+		if e != nil || n < 1 {
+			continue
+		}
+		existing, e := readJSON[previewOwner](d.work, httpPreviewPath(owner.Proposal, n)+"/owner.json")
+		if errors.Is(e, os.ErrNotExist) {
+			continue
+		}
+		if e != nil {
+			return 0, e
+		}
+		if *existing == owner {
+			return n, nil
+		}
+	}
+	n, e := d.indexPreviews(owner.Proposal)
+	if e != nil {
+		return 0, e
+	}
+	dir := previewPath(owner.Proposal, n)
+	if e = parents(d.work, dir, true); e != nil {
+		return 0, e
+	}
+	if e = d.work.Mkdir(dir, 0700); e != nil {
+		return 0, e
+	}
+	if e = syncDir(d.work, parent); e != nil {
+		return 0, e
+	}
+	if e = d.publish(httpPreviewPath(owner.Proposal, n), "owner.json", owner); e != nil {
+		return 0, e
+	}
+	return n, syncDir(d.work, path.Dir(parent))
+}
+
+// An incomplete legacy marker is not a publication. Only the owner may
+// discard it, and never once the request was acknowledged as complete.
+func (d *Dispatcher) checkPreview(owner previewOwner, n int, completed bool) (bool, error) {
+	dir := previewPath(owner.Proposal, n)
+	stored, e := readJSON[previewOwner](d.work, httpPreviewPath(owner.Proposal, n)+"/owner.json")
+	if e != nil || *stored != owner {
+		return false, ErrConflict
+	}
+	mark, e := readFile(d.work, dir+"/complete")
+	if errors.Is(e, os.ErrNotExist) {
+		return false, nil
+	}
+	if e != nil {
+		return false, e
+	}
+	if !completed && len(strings.TrimSpace(string(mark))) < 64 {
+		return false, d.work.Remove(dir + "/complete")
+	}
+	return true, nil
+}
+
+var ErrPreviewName = errors.New("预览产物与保留名称冲突")
+
+// list filters workspace metadata and staging names. A study may declare
+// outputs such as .tmp-results/check.csv, so publication needs raw names.
+func (d *Dispatcher) previewNames(dir string) ([]string, error) {
+	if e := parents(d.work, dir+"/entry", false); e != nil {
+		return nil, e
+	}
+	f, e := d.work.Open(dir)
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	return f.Readdirnames(-1)
+}
+
+func (d *Dispatcher) publishPreview(p *Proposal, b *baseData, n int) (*Preview, error) {
+	dir := previewPath(p.ID, n)
+	// The owner was verified under dispatch.lock. Never touch an old
+	// attempt: its child may still be writing after a server restart.
+	names, e := d.previewNames(dir)
+	if e != nil {
+		return nil, e
+	}
+	for _, name := range names {
+		if strings.EqualFold(name, "complete") {
+			return nil, ErrConflict
+		}
+		if e = d.work.RemoveAll(dir + "/" + name); e != nil {
+			return nil, e
+		}
+	}
+	if e = d.httpStage("http-recovery-reset"); e != nil {
+		return nil, e
+	}
+	// The preview command itself writes manifest.json before it can
+	// create output directories. Detect this collision before setup.
+	usesManifest := func(file string) bool {
+		top, _, _ := strings.Cut(file, "/")
+		return strings.EqualFold(top, "manifest.json")
+	}
+	for file := range b.files {
+		if usesManifest(file) {
+			return nil, ErrPreviewName
+		}
+	}
+	if cmd := b.commands.Preview; cmd != nil {
+		for _, file := range cmd.Outputs {
+			if usesManifest(file) {
+				return nil, ErrPreviewName
+			}
+		}
+	}
+	attempt := httpPreviewPath(p.ID, n) + "/attempts/" + token()
+	if e = parents(d.work, attempt, true); e != nil {
+		return nil, e
+	}
+	if e = d.work.Mkdir(attempt, 0700); e != nil {
+		return nil, e
+	}
+	v, e := d.computePreview(p, b, n, attempt, func() error { return d.httpStage("http-manifest") })
+	if e != nil {
+		return nil, e
+	}
+	// Check the entire namespace before moving even the first product.
+	names, e = d.previewNames(attempt)
+	if e != nil {
+		return nil, e
+	}
+	for _, name := range names {
+		if strings.EqualFold(name, "complete") || strings.EqualFold(name, "preview.json") || strings.EqualFold(name, "interrupted") ||
+			name != "manifest.json" && usesManifest(name) {
+			return nil, ErrPreviewName
+		}
+	}
+	for _, name := range names {
+		if e = d.work.Rename(attempt+"/"+name, dir+"/"+name); e != nil {
+			// On exFAT, macOS can move AppleDouble metadata with its
+			// companion. Accept that move only if the destination exists.
+			if errors.Is(e, os.ErrNotExist) && strings.HasPrefix(name, "._") {
+				if _, err := d.work.Lstat(dir + "/" + name); err == nil {
+					continue
+				}
+			}
+			return nil, e
+		}
+	}
+	raw := encode(v)
+	if e = write(d.work, dir+"/preview.json", raw); e != nil {
+		return nil, e
+	}
+	if e = d.httpStage("http-preview-json"); e != nil {
+		return nil, e
+	}
+	tmp := dir + "/.tmp-" + token()
+	if e = write(d.work, tmp, []byte(hash(raw))); e != nil {
+		return nil, e
+	}
+	if e = syncDir(d.work, dir); e != nil {
+		return nil, e
+	}
+	if e = d.httpStage("http-marker-ready"); e != nil {
+		return nil, e
+	}
+	if e = d.verifyOutputs(dir, v); e != nil {
+		return nil, e
+	}
+	if e = d.work.Rename(tmp, dir+"/complete"); e != nil {
+		return nil, e
+	}
+	if e = syncDir(d.work, dir); e != nil {
+		return nil, e
+	}
+	if e = d.httpStage("http-marker-renamed"); e != nil {
+		return nil, e
+	}
+	_, e = d.indexPreviews(p.ID)
+	return v, e
+}
+
+func (d *Dispatcher) PreviewRequest(request, id string) (*Preview, error) {
+	owner := previewOwner{Request: request, Proposal: id}
+	return indexed(d, "preview", request, id, operation[Preview]{
+		plan: func(r *httpIndex) error {
+			if _, _, e := d.checked(id); e != nil {
+				return d.refuse(Request{Proposal: id, RequestID: request}, "", e)
+			}
+			r.ID = id
+			n, e := d.reservePreview(owner)
+			r.Version = n
+			return e
+		},
+		check: func(name string, r *httpIndex) error {
+			if r.ID != id || r.Version < 1 {
+				return ErrConflict
+			}
+			if !r.Allocated {
+				if e := d.httpStage("http-index-synced"); e != nil {
+					return e
+				}
+			}
+			if _, e := d.checkPreview(owner, r.Version, r.Complete); e != nil {
+				return e
+			}
+			if r.Allocated {
+				return nil
+			}
+			if e := d.httpStage("http-preview-created"); e != nil {
+				return e
+			}
+			r.Allocated = true
+			return replace(d.work, name, encode(r))
+		},
+		file: func(r httpIndex) string { return previewPath(id, r.Version) + "/complete" },
+		load: func(r httpIndex) (*Preview, error) {
+			return d.ReadPreview(id, r.Version)
+		},
+		publish: func(r httpIndex) (*Preview, error) {
+			p, b, e := d.checked(id)
+			if e != nil {
+				return nil, e
+			}
+			return d.publishPreview(p, b, r.Version)
+		},
+	})
+}
+
+func (d *Dispatcher) sweepPreview(request string, s *Sweep, key string, p *Proposal, b *baseData) (*Preview, error) {
+	if e := d.httpStage("http-sweep-proposal"); e != nil {
+		return nil, e
+	}
+	owner := previewOwner{Request: request, Proposal: p.ID, Sweep: s.ID, Key: key}
+	n, e := d.reservePreview(owner)
+	if e != nil {
+		return nil, e
+	}
+	published, e := d.checkPreview(owner, n, false)
+	if e != nil {
+		return nil, e
+	}
+	var v *Preview
+	if published {
+		v, e = d.ReadPreview(p.ID, n)
+	} else {
+		v, e = d.publishPreview(p, b, n)
+	}
+	if e != nil {
+		return nil, e
+	}
+	if v.ContentSHA256 != p.ContentSHA256 {
+		return nil, ErrStale
+	}
+	if key == s.Expected[0] {
+		if e = d.httpStage("http-sweep-first"); e != nil {
+			return nil, e
+		}
+	}
+	if key == s.Expected[len(s.Expected)-1] {
+		if e = d.httpStage("http-sweep-last"); e != nil {
+			return nil, e
+		}
+	}
+	return v, nil
+}
+
+func (d *Dispatcher) JudgeRequest(request string, in JudgmentInput) (*Judgment, error) {
+	var planned *Judgment
+	file := func(r httpIndex) string { return judgmentPath(r.ID, r.Version) }
+	return indexed(d, "judgment", request, in, operation[Judgment]{
+		plan: func(r *httpIndex) error {
+			j, e := d.judge(in, in.Supersedes+1, r.At)
+			if e != nil {
+				return e
+			}
+			r.ID, r.Version, planned = j.ID, j.Version, j
+			return nil
+		},
+		file: file,
+		load: func(r httpIndex) (*Judgment, error) {
+			j, e := readJSON[Judgment](d.work, file(r))
+			if e != nil || j.Schema != "ariadne.judgment/v1" || j.ID != r.ID || j.Version != r.Version || j.At != r.At || canonical(j.JudgmentInput) != r.Digest {
+				return nil, ErrConflict
+			}
+			return j, nil
+		},
+		publish: func(r httpIndex) (*Judgment, error) {
+			if planned == nil {
+				j, e := d.judge(in, r.Version, r.At)
+				if e != nil {
+					return nil, e
+				}
+				planned = j
+			}
+			if planned.ID != r.ID {
+				return nil, ErrConflict
+			}
+			return planned, replace(d.work, file(r), encode(planned))
+		},
+	})
+}
+func (d *Dispatcher) AuthorizeRequest(request, by, note string, items []Item, limit int) (*Authorization, error) {
+	var planned *Authorization
+	input := struct {
+		By, Note string
+		Items    []Item
+		Limit    int
+	}{by, note, items, limit}
+	return indexed(d, "authorization", request, input, operation[Authorization]{
+		plan: func(r *httpIndex) error {
+			a, e := d.prepareAuthorization(by, note, items, limit, r.At)
+			if e != nil {
+				return e
+			}
+			planned = a
+			r.ID = a.ID
+			return nil
+		},
+		file: func(r httpIndex) string { return "authorizations/" + r.ID + "/authorization.json" },
+		load: func(r httpIndex) (*Authorization, error) { return d.Authorization(r.ID) },
+		publish: func(r httpIndex) (*Authorization, error) {
+			if planned == nil {
+				a, e := d.prepareAuthorization(by, note, items, limit, r.At)
+				if e != nil {
+					return nil, e
+				}
+				planned = a
+			}
+			if planned.ID != r.ID {
+				return nil, ErrStale
+			}
+			return d.authorize(planned)
+		},
+	})
+}
+func (d *Dispatcher) CreateSweepRequest(request, base, lever, each string) (*Sweep, error) {
+	return indexed(d, "sweep", request, []string{base, lever, each}, operation[Sweep]{
+		plan: func(r *httpIndex) error { r.ID = "sweep-" + token(); return nil },
+		file: func(r httpIndex) string { return "sweeps/" + r.ID + "/sweep.json" },
+		load: func(r httpIndex) (*Sweep, error) {
+			s, e := d.Sweep(r.ID)
+			if e != nil {
+				return nil, e
+			}
+			if s.Base.Run != base || s.Lever != lever || each != "unit" {
+				return nil, ErrStale
+			}
+			return s, nil
+		},
+		publish: func(r httpIndex) (*Sweep, error) {
+			return d.createSweep(r.ID, base, lever, each, func(s *Sweep, k string, p *Proposal, b *baseData) (*Preview, error) {
+				return d.sweepPreview(request, s, k, p, b)
+			})
+		},
+	})
+}
+func (d *Dispatcher) AdoptRequest(request, id, run, by string) (*Adoption, error) {
+	file := func(r httpIndex) string { return "adoptions/" + r.ID + ".json" }
+	return indexed(d, "adoption", request, []string{id, run, by}, operation[Adoption]{
+		plan: func(r *httpIndex) error {
+			if !valid(id) || !valid(run) || strings.TrimSpace(by) == "" {
+				return ErrInvalid
+			}
+			r.ID = "adopt-" + token()
+			return nil
+		},
+		file: file,
+		load: func(r httpIndex) (*Adoption, error) {
+			a, e := readJSON[Adoption](d.work, file(r))
+			if e != nil || a.Schema != "ariadne.adoption/v1" || a.ID != r.ID || a.Proposal != id || a.Run != run || a.By != by {
+				return nil, ErrStale
+			}
+			return a, nil
+		},
+		publish: func(r httpIndex) (*Adoption, error) {
+			a, e := d.adopt(r.ID, id, run, by)
+			if e != nil {
+				return nil, e
+			}
+			return a, replace(d.work, file(r), encode(a))
+		},
+	})
+}

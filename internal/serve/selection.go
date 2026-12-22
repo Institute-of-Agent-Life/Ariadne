@@ -183,9 +183,9 @@ func (i *selected) update(record *lineage.Record) {
 	}
 }
 
-func (a *api) create(w http.ResponseWriter, r *http.Request) {
+func (a *api) create(w http.ResponseWriter, data []byte) {
 	var c createRequest
-	if !body(r, &c) || !c.valid() {
+	if !decode(data, &c) || !c.valid() {
 		failure(w, lineage.ErrBadRequest)
 		return
 	}

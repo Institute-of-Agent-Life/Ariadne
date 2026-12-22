@@ -101,64 +101,74 @@ func (d *Dispatcher) Judgments(selectionID string) ([]Judgment, error) {
 }
 func (d *Dispatcher) Judge(in JudgmentInput) (*Judgment, error) {
 	return locked(d, func() (*Judgment, error) {
-		s, _, e := d.selection(in.Selection, nil)
+		j, e := d.judge(in, in.Supersedes+1, "")
 		if e != nil {
 			return nil, e
-		}
-		b, e := d.base(s.Context.Run)
-		if e != nil {
-			return nil, e
-		}
-		s, digest, e := d.selection(in.Selection, b)
-		if e != nil {
-			return nil, e
-		}
-		keys := map[string]bool{}
-		for _, v := range s.Items {
-			keys[v.Record] = true
-		}
-		if len(keys) < 2 || len(in.Answers) != 6 {
-			return nil, ErrInvalid
-		}
-		for _, k := range []string{"duplicate_capture", "same_account", "same_event", "same_phenomenon", "original_speaker", "text_source"} {
-			a := in.Answers[k]
-			if !slices.Contains([]string{"yes", "no", "undetermined"}, a.Value) || strings.TrimSpace(a.Basis) == "" {
-				return nil, fmt.Errorf("%w: %s", ErrInvalid, k)
-			}
-		}
-		old, e := d.Judgments(s.ID)
-		if e != nil {
-			return nil, e
-		}
-		if in.Supersedes != len(old) {
-			return nil, ErrConflict
-		}
-		j := &Judgment{Schema: "ariadne.judgment/v1", ID: "judg-" + hash([]byte(s.ID))[:32], At: now(), Version: len(old) + 1, SelectionSHA256: digest, JudgmentInput: in, MatchingFields: map[string]map[string]string{}, ConflictingFields: map[string]map[string]string{}}
-		ref := b.data["record"][s.Items[0].Record]
-		fields := in.Fields
-		if len(fields) == 0 {
-			fields = slices.Sorted(maps.Keys(ref))
-		}
-		for _, k := range fields {
-			if _, ok := ref[k]; !ok {
-				return nil, ErrInvalid
-			}
-			vals := map[string]string{}
-			match := true
-			for key := range keys {
-				val := b.data["record"][key][k]
-				vals[key] = val
-				match = match && val == ref[k]
-			}
-			if match {
-				j.MatchingFields[k] = vals
-			} else {
-				j.ConflictingFields[k] = vals
-			}
 		}
 		if e = write(d.work, judgmentPath(j.ID, j.Version), encode(j)); e != nil {
 			return nil, e
 		}
 		return j, syncDir(d.work, "judgments/"+j.ID)
 	})
+}
+func (d *Dispatcher) judge(in JudgmentInput, version int, at string) (*Judgment, error) {
+	s, _, e := d.selection(in.Selection, nil)
+	if e != nil {
+		return nil, e
+	}
+	b, e := d.base(s.Context.Run)
+	if e != nil {
+		return nil, e
+	}
+	s, digest, e := d.selection(in.Selection, b)
+	if e != nil {
+		return nil, e
+	}
+	keys := map[string]bool{}
+	for _, v := range s.Items {
+		keys[v.Record] = true
+	}
+	if len(keys) < 2 || len(in.Answers) != 6 {
+		return nil, ErrInvalid
+	}
+	for _, k := range []string{"duplicate_capture", "same_account", "same_event", "same_phenomenon", "original_speaker", "text_source"} {
+		a := in.Answers[k]
+		if !slices.Contains([]string{"yes", "no", "undetermined"}, a.Value) || strings.TrimSpace(a.Basis) == "" {
+			return nil, fmt.Errorf("%w: %s", ErrInvalid, k)
+		}
+	}
+	old, e := d.Judgments(s.ID)
+	if e != nil {
+		return nil, e
+	}
+	if in.Supersedes != len(old) || version != len(old)+1 {
+		return nil, ErrConflict
+	}
+	if at == "" {
+		at = now()
+	}
+	j := &Judgment{Schema: "ariadne.judgment/v1", ID: "judg-" + hash([]byte(s.ID))[:32], At: at, Version: version, SelectionSHA256: digest, JudgmentInput: in, MatchingFields: map[string]map[string]string{}, ConflictingFields: map[string]map[string]string{}}
+	ref := b.data["record"][s.Items[0].Record]
+	fields := in.Fields
+	if len(fields) == 0 {
+		fields = slices.Sorted(maps.Keys(ref))
+	}
+	for _, k := range fields {
+		if _, ok := ref[k]; !ok {
+			return nil, ErrInvalid
+		}
+		vals := map[string]string{}
+		match := true
+		for key := range keys {
+			val := b.data["record"][key][k]
+			vals[key] = val
+			match = match && val == ref[k]
+		}
+		if match {
+			j.MatchingFields[k] = vals
+		} else {
+			j.ConflictingFields[k] = vals
+		}
+	}
+	return j, nil
 }

@@ -84,23 +84,36 @@ func samePin(i, w Item) bool {
 // Authorize is called only after explicit confirmation by the researcher.
 func (d *Dispatcher) Authorize(by, note string, items []Item, limit int) (*Authorization, error) {
 	return locked(d, func() (*Authorization, error) {
-		if limit == 0 {
-			limit = 1
-		}
-		if len(items) == 0 || limit < 1 || strings.TrimSpace(by) == "" {
-			return nil, ErrInvalid
-		}
-		pins, e := d.AuthorizationItems(items, limit)
+		a, e := d.prepareAuthorization(by, note, items, limit, "")
 		if e != nil {
 			return nil, e
 		}
-		a := &Authorization{Schema: "ariadne.authorization/v1", By: by, At: now(), Note: note, Limit: limit, Items: pins}
-		a.ID = a.id()
-		if e := d.publish("authorizations/"+a.ID, "authorization.json", a); e != nil {
-			return nil, e
-		}
-		return a, nil
+		return d.authorize(a)
 	})
+}
+func (d *Dispatcher) prepareAuthorization(by, note string, items []Item, limit int, at string) (*Authorization, error) {
+	if limit == 0 {
+		limit = 1
+	}
+	if len(items) == 0 || limit < 1 || strings.TrimSpace(by) == "" {
+		return nil, ErrInvalid
+	}
+	pins, e := d.AuthorizationItems(items, limit)
+	if e != nil {
+		return nil, e
+	}
+	if at == "" {
+		at = now()
+	}
+	a := &Authorization{Schema: "ariadne.authorization/v1", By: by, At: at, Note: note, Limit: limit, Items: pins}
+	a.ID = a.id()
+	return a, nil
+}
+func (d *Dispatcher) authorize(a *Authorization) (*Authorization, error) {
+	if e := d.publish("authorizations/"+a.ID, "authorization.json", a); e != nil {
+		return nil, e
+	}
+	return a, nil
 }
 
 // AuthorizationItems resolves the exact digests shown by the terminal.

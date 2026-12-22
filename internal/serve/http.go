@@ -100,9 +100,25 @@ func matches(d *json.Decoder, expected any) bool {
 	}
 }
 
-func body(r *http.Request, dst any) bool {
-	data, err := io.ReadAll(r.Body)
-	return err == nil && decode(data, dst)
+const maxBody = 8 << 20
+
+func requestBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	if r.ContentLength <= maxBody {
+		if r.Body == nil || r.Body == http.NoBody {
+			return nil, true
+		}
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+		if err == nil {
+			return data, true
+		}
+		var limit *http.MaxBytesError
+		if !errors.As(err, &limit) {
+			failure(w, lineage.ErrBadRequest)
+			return nil, false
+		}
+	}
+	reject(w, 413, "payload_too_large", "请求体超过 8 MiB", nil)
+	return nil, false
 }
 
 func validName(name string) bool {
@@ -179,6 +195,10 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reject(w, 403, "forbidden", "不允许此主机或来源", nil)
 		return
 	}
+	data, ok := requestBody(w, r)
+	if !ok {
+		return
+	}
 	// Split before unescaping so record and unit keys remain opaque.
 	path := strings.Split(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "/")
 	for i, p := range path {
@@ -196,18 +216,20 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == "GET" && path[1] == "tree" && len(path) == 2:
 		a.tree(w)
+	case r.Method == "GET" && path[1] == "runs" && len(path) == 4 && path[3] == "levers":
+		a.branch(w, r, path, data)
 	case r.Method == "GET" && path[1] == "runs" && len(path) >= 4:
 		a.paths(w, r.URL.Query(), path[2], path[3:])
 	case r.Method == "POST" && path[1] == "locate" && len(path) == 2:
-		a.locate(w, r)
+		a.locate(w, data)
 	case r.Method == "POST" && path[1] == "selections" && len(path) == 2:
-		a.create(w, r)
+		a.create(w, data)
 	case r.Method == "GET" && path[1] == "selections" && len(path) == 2:
 		a.list(w)
 	case r.Method == "GET" && path[1] == "selections" && len(path) == 3:
 		a.get(w, path[2])
 	default:
-		failure(w, lineage.ErrNotFound)
+		a.branch(w, r, path, data)
 	}
 }
 
@@ -262,12 +284,12 @@ func (a *api) paths(w http.ResponseWriter, q url.Values, id string, parts []stri
 	reply(w, 200, result)
 }
 
-func (a *api) locate(w http.ResponseWriter, r *http.Request) {
+func (a *api) locate(w http.ResponseWriter, data []byte) {
 	var input struct {
 		Context lineage.Context `json:"context"`
 		To      string          `json:"to"`
 	}
-	if !body(r, &input) || !validContext(input.Context) {
+	if !decode(data, &input) || !validContext(input.Context) {
 		failure(w, lineage.ErrBadRequest)
 		return
 	}
