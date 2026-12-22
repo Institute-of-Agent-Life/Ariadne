@@ -2,6 +2,7 @@ package yuki
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
@@ -45,6 +46,9 @@ func (r *Runner) stop(ctx context.Context, j *jobs.Job, seen Observation) ([]Can
 			continue
 		}
 		r.point("cancel")
+		if e := r.Client.ready(); e != nil {
+			return out, e
+		}
 		c, mine, e := r.claim(j, w)
 		if e != nil {
 			return out, e
@@ -53,9 +57,12 @@ func (r *Runner) stop(ctx context.Context, j *jobs.Job, seen Observation) ([]Can
 			continue
 		}
 		e = r.Client.cancel(ctx, w.ID, c.RequestID, w.Revision)
+		var why error
 		switch {
 		case e == nil:
 			c.State = "accepted"
+		case errors.Is(e, ErrHeld):
+			c.State, why = "held", e
 		case refused(e, "version_conflict"), refused(e, "precondition_failed"):
 			c.State = e.(*Refusal).Code
 			if now, _, e := r.Client.work(ctx, w.ID); e == nil {
@@ -67,6 +74,9 @@ func (r *Runner) stop(ctx context.Context, j *jobs.Job, seen Observation) ([]Can
 		}
 		if e = r.Store.Locked(func() error { return r.Store.Emit(cancelled, j.TaskID, "", c) }); e != nil {
 			return out, e
+		}
+		if why != nil {
+			return out, why
 		}
 		out = append(out, c)
 	}
@@ -97,6 +107,9 @@ func (r *Runner) claim(j *jobs.Job, w Work) (c Cancellation, mine bool, e error)
 		decision := said[len(said)-1]
 		c = Cancellation{JobID: j.ID, WorkID: w.ID, Revision: w.Revision, RequestID: CancelID(j.ID, w.ID, w.Revision, decision), Decision: decision, State: "sent", SentAt: r.now().UTC()}
 		for _, old := range state.Cancels {
+			if old.State == "held" {
+				continue
+			}
 			under := old.State == "sent" && c.SentAt.Sub(old.SentAt) <= r.Client.timeout
 			if old.WorkID == w.ID && (old.Decision == decision || under || old.Revision == w.Revision && old.State == "accepted") {
 				return nil

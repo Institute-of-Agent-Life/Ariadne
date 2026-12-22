@@ -313,6 +313,7 @@ func (d *desk) worker(x errand, task jobs.Task) (*worker, error) {
 	if e != nil {
 		return nil, e
 	}
+	c.Ready = func() error { return d.still(w) }
 	w.yuki = yuki.New(w.s, c, w.catalog)
 	ask := w.s.Query
 	w.s.Query = func(j *jobs.Job) (string, *jobs.Receipt, error) {
@@ -461,6 +462,39 @@ func (w *worker) intact(j *jobs.Job) error {
 	return w.agreed(w.bound(b))
 }
 
+// still refuses every contact with a service unless the settings are the ones
+// that this worker goes by, and those and the job on record are what the
+// researcher confirmed. Nothing here speaks for the service, so whatever cannot
+// be read counts as a change.
+func (d *desk) still(w *worker) error {
+	now, e := d.tool(w.Channel)
+	if e == nil && !same(now.fixed(), w.tool.fixed()) {
+		return errChanged
+	}
+	if e == nil {
+		var j *jobs.Job
+		if j, e = d.jobOf(w.errand); e == nil {
+			e = w.intact(j)
+		} else if errors.Is(e, os.ErrNotExist) {
+			var b jobs.Binding
+			if b, e = w.binding(nil, yuki.Me{}); e == nil {
+				e = w.agreed(w.bound(b))
+			}
+		}
+	}
+	if e != nil && !errors.Is(e, errChanged) {
+		e = fmt.Errorf("%w（%v）", errChanged, e)
+	}
+	return e
+}
+
+// fixed leaves out what is no part of a delegation: how long to wait for an
+// answer and where ideas are read.
+func (t tool) fixed() tool {
+	t.Timeout, t.Conversation = 0, ""
+	return t
+}
+
 // seal is the one digest under which a delegation is shown, confirmed, sent and
 // taken up again. It covers the whole errand, the content and the channel as it
 // is set up now. A channel that is no longer the named recipient has none.
@@ -468,9 +502,6 @@ func (w *worker) seal(content []part) (string, error) {
 	if !w.known(w.Access.Recipient) {
 		return "", errChanged
 	}
-	channel := w.tool
-	// How long to wait for an answer and where ideas are read is no part of it.
-	channel.Timeout, channel.Conversation = 0, ""
 	raw, e := json.Marshal(struct {
 		Errand  errand    `json:"delegation"`
 		Task    jobs.Task `json:"task"`
@@ -478,7 +509,7 @@ func (w *worker) seal(content []part) (string, error) {
 		Origin  string    `json:"origin_step"`
 		Channel tool      `json:"channel"`
 		Content []part    `json:"content"`
-	}{w.errand, w.task, w.tool.action(), w.origin(w.task.Goal), channel, content})
+	}{w.errand, w.task, w.tool.action(), w.origin(w.task.Goal), w.tool.fixed(), content})
 	return digest(string(raw)), e
 }
 
@@ -1030,12 +1061,11 @@ func (c *visit) halt(request, task, id string) error {
 		return e
 	}
 	c.engine.drive(j.TaskID, "")
-	w, e := c.workerFor(j.TaskID)
-	if e != nil || !w.known(w.Access.Recipient) {
-		return nil // the request to stop stays, and the task shows the reason
+	// The request to stop stays, and the task shows why it does not get further.
+	// Otherwise the follower sends it if this try does not get so far.
+	if w, e := c.workerFor(j.TaskID); e == nil {
+		w.yuki.Cancel(c.engine.remote, j.ID, request)
 	}
-	// The follower sends it if this try does not get so far.
-	w.yuki.Cancel(c.engine.remote, j.ID, request)
 	return nil
 }
 
@@ -1065,6 +1095,9 @@ func (c *visit) settle(j *jobs.Job, in jobs.Resolution) error {
 		return c.s.Resolve(j.ID, in)
 	}
 	w, e := c.workerFor(j.TaskID)
+	if e == nil && w.yuki != nil {
+		e = c.still(w)
+	}
 	if e != nil {
 		return e
 	}

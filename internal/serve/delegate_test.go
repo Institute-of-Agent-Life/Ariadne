@@ -701,6 +701,71 @@ func TestOneStopOneCancellation(t *testing.T) {
 	})
 }
 
+// Once the settings are not the confirmed ones any more, nothing is read from the
+// service and nothing is sent there, whoever asks. A stop stays decided. With the
+// settings back it is carried out once, and the work is not sent again.
+func TestSettingsChangedWhileItRuns(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"endpoint", "instance_id", "credential", "timeout_seconds"} {
+		for _, reopened := range []bool{false, true} {
+			t.Run(fmt.Sprint(name, " reopened ", reopened), func(t *testing.T) {
+				t.Parallel()
+				l := newLab(t)
+				l.yuki.set("running", 1, true)
+				in := l.want("remote", "yuki", "核對產品月的規則。")
+				task := l.shown(in).Task
+				l.ask("delegations", in, nil)
+				l.until("a reading", func() bool { v := l.look(task); return v.Errand.Observation != nil })
+				other := newService(t)
+				must(t, os.WriteFile(l.tools+"/same", []byte(labToken+"\n"), 0600))
+				first, second := l.remote(l.yuki.URL), l.remote(l.yuki.URL)
+				second[name] = map[string]any{"endpoint": other.URL, "instance_id": "instance-2", "credential": object{"file": l.tools + "/same"}, "timeout_seconds": 31}[name]
+				l.settings("yuki", second)
+				total := func() int { return l.yuki.Count("", "/") + other.Count("", "/") }
+				if name == "timeout_seconds" {
+					// How long to wait for an answer is nobody's decision about the work.
+					l.ask("tasks/"+task+"/stop", stopping("enough"), nil)
+					l.reaches(task, "stopped")
+				} else {
+					l.until("the reason", func() bool {
+						v := l.look(task).State
+						return v.State == "error" && strings.Contains(v.Detail, "設定")
+					})
+					l.desk.engine.group.Wait()
+					if reopened {
+						l.restart()
+						l.desk.engine.group.Wait()
+					}
+					before := total()
+					l.ask("tasks/"+task+"/stop", stopping("enough"), nil)
+					l.desk.engine.group.Wait()
+					l.ask("tasks/"+task+"/resume", stopping("on"), nil)
+					l.desk.engine.group.Wait()
+					v := l.look(task)
+					said, e := l.desk.s.Stops(task, v.Jobs[0].ID)
+					if total() != before || len(l.yuki.Cancels()) != 0 || len(v.Errand.Cancels) != 0 {
+						t.Fatal("it went on", total()-before, l.yuki.Cancels(), string(encoded(v.Errand.Cancels)))
+					}
+					if e != nil || !slices.Equal(said, []string{"enough"}) || !v.Jobs[0].StopRequested || v.Jobs[0].Exec != "started" || v.State.State != "error" || !strings.Contains(v.State.Detail, "設定") {
+						t.Fatal(said, e, string(encoded(v.Jobs)), string(encoded(v.State)))
+					}
+					l.settings("yuki", first)
+					if reopened {
+						l.restart()
+					} else {
+						l.ask("tasks/"+task+"/resume", stopping("again"), nil)
+					}
+					l.reaches(task, "stopped")
+				}
+				l.desk.engine.group.Wait()
+				if n := l.yuki.Cancels(); len(n) != 1 || n["w1"] != 1 || l.yuki.posts() != 1 || other.Count("", "/") != 0 {
+					t.Fatal(n, l.yuki.posts(), other.Count("", "/"))
+				}
+			})
+		}
+	}
+}
+
 // stopWanted reads the request to stop without asking the core.
 func (l *lab) stopWanted(task string) bool {
 	list, e := l.desk.s.Jobs(task)
@@ -744,6 +809,56 @@ func TestSettleWithoutTheChannel(t *testing.T) {
 			task := l.shown(next).Task
 			l.ask("delegations", next, nil)
 			l.reaches(task, "completed")
+		})
+	}
+}
+
+// A settlement that rests on what the service says needs the settings that were
+// confirmed, and otherwise says what is wrong without asking anybody.
+func TestSettleByTheConfirmedService(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"endpoint", "instance_id", "credential"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := newLab(t)
+			gone := false
+			l.yuki.first = func(w http.ResponseWriter, q *http.Request) bool {
+				if strings.HasPrefix(q.URL.Path, "/client/v1/requests/") {
+					if gone {
+						yukitest.Reply(w, 404, map[string]any{"error": "not_found"})
+					} else {
+						yukitest.Reply(w, 200, map[string]any{})
+					}
+					return true
+				}
+				return false
+			}
+			in := l.want("unproven", "yuki", "核對產品月的規則。")
+			made := l.shown(in)
+			l.ask("delegations", in, &made)
+			l.reaches(made.Task, "unverified")
+			l.desk.engine.group.Wait()
+			gone = true
+			other := newService(t)
+			must(t, os.WriteFile(l.tools+"/same", []byte(labToken+"\n"), 0600))
+			first, second := l.remote(l.yuki.URL), l.remote(l.yuki.URL)
+			second[name] = map[string]any{"endpoint": other.URL, "instance_id": "instance-2", "credential": object{"file": l.tools + "/same"}}[name]
+			settle := func(request string) object {
+				return object{"request_id": request, "body": object{"outcome": "abandoned", "not_found": true, "accept_unknown_cost": true, "reason": "服務方說沒有"}}
+			}
+			l.settings("yuki", second)
+			before := l.yuki.Count("", "/")
+			if code, got := l.call("jobs/"+made.Job+"/resolve", settle("one")); code != 409 || !strings.Contains(string(got), "設定") {
+				t.Fatal(code, string(got))
+			}
+			if n := l.yuki.Count("", "/") - before + other.Count("", "/"); n != 0 || l.look(made.Task).State.State != "unverified" {
+				t.Fatal("asked", n)
+			}
+			l.settings("yuki", first)
+			l.ask("jobs/"+made.Job+"/resolve", settle("one"), nil)
+			if j := l.look(made.Task).Jobs[0]; j.Outcome != "abandoned" || l.yuki.posts() != 1 {
+				t.Fatal(j.Outcome, l.yuki.posts())
+			}
 		})
 	}
 }

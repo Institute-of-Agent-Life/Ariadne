@@ -832,6 +832,106 @@ func TestChangedEntry(t *testing.T) {
 	}
 }
 
+// holding refuses every contact after the first n questions. The result says
+// what had reached the service when it first refused.
+func (l *lab) holding(svc *yukitest.Service, n int) *int {
+	at := -1
+	l.Client.Ready = func() error {
+		if n--; n >= 0 {
+			return nil
+		}
+		if at < 0 {
+			at = svc.Count("", "/")
+		}
+		return errMade
+	}
+	return &at
+}
+
+var errMade = errors.New("made by the test")
+
+// Wherever a follower is held, it leaves the service alone and the job as it is.
+// A stop goes out once the follower may go on, and only once.
+func TestHeldFollower(t *testing.T) {
+	t.Parallel()
+	l, svc := serving(t, "summary")
+	c := &cancelling{works: map[string]map[string]any{"w1": yukitest.Root("w1", "running", 1, true)}, codes: map[string]string{}}
+	c.attach(svc, nil)
+	l.clocked(0)
+	j, e := l.Delegate(t.Context(), l.request)
+	paused(t, e)
+	must(t, l.Store.Stop("enough", "task", j.ID))
+	inTheWay := false
+	for n := 0; ; n++ {
+		x := l.reopen(l.channel)
+		x.clocked(9)
+		at := x.holding(svc, n)
+		j, e := x.Follow(t.Context(), j.ID)
+		if *at < 0 {
+			must(t, e)
+			if n < 6 || j.Outcome != "stopped" {
+				t.Fatal(n, j.Exec, j.Outcome)
+			}
+			break
+		}
+		must(t, x.Store.Recover())
+		if j, _ = x.Store.Get(j.ID); !errors.Is(e, ErrHeld) || !errors.Is(e, errMade) || svc.Count("", "/") != *at || j.Exec != "started" {
+			t.Fatal(n, e, svc.Count("", "/"), *at, j.Exec)
+		}
+		if made := x.state().Cancels; len(c.sent) == 0 && len(made) > 0 {
+			if inTheWay = true; len(made) != 1 || made[0].State != "held" {
+				t.Fatal(n, made)
+			}
+		}
+	}
+	if made := l.state().Cancels; !inTheWay || len(c.sent) != 1 || len(made) != 1 || made[0].State != "accepted" || svc.Count("POST", "/client/v1/messages") != 1 {
+		t.Fatal(inTheWay, c.sent, made)
+	}
+}
+
+// Work whose submission was held was never sent. Once it was sent, holding the
+// follower does not close it.
+func TestHeldSubmission(t *testing.T) {
+	t.Parallel()
+	l, svc := serving(t, "summary")
+	kept, sent := 0, 0
+	for n := 0; ; n++ {
+		name := fmt.Sprint("held-", n)
+		l.request.ID, l.request.StepKey, l.request.OriginStep = name, name, name
+		x := l.reopen(l.channel)
+		x.clocked(9)
+		before := svc.Count("POST", "/client/v1/messages")
+		at := x.holding(svc, n)
+		j, e := x.Delegate(t.Context(), x.request)
+		posts := svc.Count("POST", "/client/v1/messages") - before
+		if *at < 0 {
+			if must(t, e); posts != 1 || j.Exec != "exited" {
+				t.Fatal(n, posts, j.Exec)
+			}
+			break
+		}
+		if !errors.Is(e, ErrHeld) || svc.Count("", "/") != *at {
+			t.Fatal(n, e, svc.Count("", "/"), *at)
+		}
+		if j, e = x.Store.Get(jobs.ID(name)); errors.Is(e, os.ErrNotExist) && posts == 0 {
+			continue
+		}
+		must(t, e)
+		if posts == 0 {
+			if kept++; !j.NeverRan() || j.CostState != "settled" || x.reasons() != "not_sent" {
+				t.Fatal(n, j.Exec, j.CostState, x.reasons())
+			}
+			continue
+		}
+		if sent++; posts != 1 || j.Exec != "started" {
+			t.Fatal(n, posts, j.Exec)
+		}
+	}
+	if kept < 2 || sent < 2 {
+		t.Fatal("not every moment was tried", kept, sent)
+	}
+}
+
 // A stop counts at the last check before the submission, although the core that
 // took the decision died before it asked the job.
 func TestStoppedBeforeSubmission(t *testing.T) {

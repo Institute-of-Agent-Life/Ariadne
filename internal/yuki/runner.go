@@ -60,7 +60,11 @@ func New(s *jobs.Store, c *Client, catalog *egress.Catalog) *Runner {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*c.timeout)
 		defer cancel()
-		return r.conclude(j, r.assess(ctx, j))
+		a := r.assess(ctx, j)
+		if errors.Is(a.err, ErrHeld) {
+			return "", nil, jobs.ErrElsewhere // nobody asked, so the job stays as it is
+		}
+		return r.conclude(j, a)
 	}
 	return r
 }
@@ -374,7 +378,7 @@ func (r *Runner) send(ctx context.Context, j *jobs.Job) (func() (receipt, error)
 		if rec.Recipient != now.Executor {
 			return egress.ErrRestricted
 		}
-		if e = errors.Join(r.Store.TakenLocked(now), r.authorized(now.Binding, rec.Access), r.Store.CheckGrant(now)); e != nil {
+		if e = errors.Join(r.Client.ready(), r.Store.TakenLocked(now), r.authorized(now.Binding, rec.Access), r.Store.CheckGrant(now)); e != nil {
 			return e
 		}
 		answer = egress.Start(ctx, func(ctx context.Context) (receipt, error) { return r.Client.submit(ctx, RequestID(j.ID), now.Yuki) })
@@ -396,13 +400,18 @@ type track struct {
 // deliver runs while the store holds the job for this process.
 func (r *Runner) deliver(ctx context.Context) func(*jobs.Job) error {
 	return func(j *jobs.Job) error {
+		var got receipt
 		answered, e := r.send(ctx, j)
-		if e != nil {
+		t := &track{sent: r.now(), contact: r.now(), owner: true}
+		unsent := e != nil
+		if !unsent {
+			got, e = answered()
+			unsent = errors.Is(e, ErrHeld)
+		}
+		if unsent {
 			// Nothing was sent, so the service need not be asked.
 			return errors.Join(e, r.apply(j, answer{state: "not_found", seen: r.blank(j, "not_sent")}, 0))
 		}
-		t := &track{sent: r.now(), contact: r.now(), owner: true}
-		got, e := answered()
 		r.point("submitted")
 		if e == nil && got.conversation != j.Yuki.Conversation {
 			return r.apply(j, answer{state: "unverified", seen: r.blank(j, "conversation_mismatch")}, 0)
@@ -487,6 +496,9 @@ func (r *Runner) step(ctx context.Context, id string, t *track) (bool, error) {
 	a := r.assess(ctx, j)
 	if ctx.Err() != nil {
 		return false, ctx.Err()
+	}
+	if errors.Is(a.err, ErrHeld) {
+		return false, a.err
 	}
 	if a.err == nil {
 		t.contact = r.now()

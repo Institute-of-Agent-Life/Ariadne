@@ -238,6 +238,15 @@ func (m *moment) verify(event string, early bool) {
 		want, states = 0, map[string][]string{"stop": {"stopped"}, "takeover": {"stopped", "blocked"}, "revoke": {"stopped", "blocked", "error"}}[event]
 	case held && event == "settings" && m.point == "delegation-prepared":
 		want, states = 0, []string{"idle"}
+	case event == "settings" && m.channel == "yuki":
+		// Nobody talks to a service under other settings than the confirmed ones.
+		// Work that was not sent by then ends unsent.
+		if want, states = m.count(), []string{"error"}; early && recorded {
+			states = []string{"blocked"}
+		}
+		if (want == 0) != early {
+			m.Error("it was sent", want, "times")
+		}
 	case held && (event == "end" || event == "kill") && recorded, event == "kill" && slices.Contains([]string{"registered", "issued", "intent-synced", "intent"}, m.point):
 		want, states = 0, []string{"blocked", "stopped"}
 	case event == "kill" && m.channel == "helper" && (m.point == "started" || m.point == "started-synced"):
@@ -255,7 +264,9 @@ func (m *moment) verify(event string, early bool) {
 	}
 	if event == "settings" {
 		m.settings(m.channel, m.first)
-		want, states = 1, []string{"completed"}
+		if m.channel != "yuki" || !early || !recorded {
+			want, states = 1, []string{"completed"}
+		}
 	}
 	if event == "revoke" {
 		m.publish(nil)
