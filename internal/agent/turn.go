@@ -44,8 +44,8 @@ type turnState struct {
 type bound struct {
 	Request string   `json:"request_sha256"`
 	Inputs  []string `json:"inputs"`
-	// Runs are those whose numbers the request carries.
-	Runs []string `json:"runs,omitempty"`
+	// Reads are the readings whose numbers the request carries.
+	Reads []reading `json:"reads,omitempty"`
 }
 
 func (t turnState) inputs() []string {
@@ -108,14 +108,20 @@ func (r *Runner) history(task string) ([]turnState, error) {
 type message struct {
 	lines []string
 	refs  []egress.Reference
-	runs  []string
+	reads []reading
 }
 
-// report adds published numbers of a run.
-func (m *message) report(run, id, line string) {
+// reading is what a grant to read has to cover.
+type reading struct {
+	Tool string `json:"tool"`
+	Run  string `json:"run"`
+}
+
+// report adds published numbers.
+func (m *message) report(x reading, id, line string) {
 	m.part(egress.Reference{Kind: "published", ID: id}, "%s", line)
-	if !slices.Contains(m.runs, run) {
-		m.runs = append(m.runs, run)
+	if !slices.Contains(m.reads, x) {
+		m.reads = append(m.reads, x)
 	}
 }
 
@@ -137,7 +143,7 @@ func (r *Runner) turns(m *message, spec Spec, t jobs.Task, hist []turnState) err
 		return e
 	}
 	excerpt := a.Level == "excerpt"
-	may := map[string]bool{}
+	may := map[reading]bool{}
 	for _, x := range hist {
 		if !x.answered() {
 			continue
@@ -175,13 +181,13 @@ func (r *Runner) turns(m *message, spec Spec, t jobs.Task, hist []turnState) err
 				}
 			}
 			if res.Published != "" && res.Outcome == "succeeded" {
-				run := res.Report.Run
-				if _, known := may[run]; !known {
-					if may[run], e = r.readable(spec, t, run); e != nil {
+				seen := reading{c.job.Tool, res.Report.Run}
+				if _, known := may[seen]; !known {
+					if may[seen], e = r.readable(spec, t, seen); e != nil {
 						return e
 					}
 				}
-				if !may[run] {
+				if !may[seen] {
 					m.line("这个工具读到的统计现在不能提供给你。")
 					continue
 				}
@@ -189,7 +195,7 @@ func (r *Runner) turns(m *message, spec Spec, t jobs.Task, hist []turnState) err
 				if c.job.Tool == "contrast" {
 					line = "与基准的对照：coefficient 是这次运行的 estimate，added 与 removed 是相对基准的成员计数。"
 				}
-				m.report(run, res.Published, line)
+				m.report(seen, res.Published, line)
 				if c.job.Tool == "describe_unit" && excerpt {
 					m.part(egress.Reference{Kind: "copy", Seed: t.ID}, "可见副本：只有获准记录的原文与标签为真，其余单元格都是替代值。")
 					excerpt = false
@@ -277,7 +283,7 @@ func (r *Runner) compose(spec Spec, t jobs.Task, request string, turn int, m mes
 	if inputs == nil {
 		inputs = []string{}
 	}
-	b.Args, e = json.Marshal(bound{hash(body), inputs, m.runs})
+	b.Args, e = json.Marshal(bound{hash(body), inputs, m.reads})
 	return b, e
 }
 
@@ -358,8 +364,8 @@ func (r *Runner) launch(ctx context.Context, j *jobs.Job) (func() (model.Respons
 		if sent.Study != t.Study || sent.Channel != t.Channel || sent.Recipient != now.Executor {
 			return egress.ErrRestricted
 		}
-		for _, run := range b.Runs {
-			if ok, e := r.readableLocked(spec, t, run); e != nil || !ok {
+		for _, x := range b.Reads {
+			if ok, e := r.readableLocked(spec, t, x); e != nil || !ok {
 				return errors.Join(policy.ErrDenied, e)
 			}
 		}
@@ -692,7 +698,6 @@ type CallView struct {
 	Result
 	CallID    string `json:"call_id"`
 	Exec      string `json:"exec"`
-	Outcome   string `json:"outcome"`
 	Origin    string `json:"origin_step"`
 	PreviewID string `json:"preview_job,omitempty"`
 	RunJob    string `json:"run_job,omitempty"`
@@ -725,7 +730,7 @@ func (r *Runner) Turns(task string) ([]TurnView, error) {
 			if e != nil {
 				return nil, e
 			}
-			y := CallView{Result: res, CallID: c.call.ID, Exec: c.job.Exec, Outcome: c.job.Outcome, Origin: c.job.OriginStep}
+			y := CallView{Result: res, CallID: c.call.ID, Exec: c.job.Exec, Origin: c.job.OriginStep}
 			preview, e := r.child(spec, c.job, "preview")
 			if e != nil {
 				return nil, e

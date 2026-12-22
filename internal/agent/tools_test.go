@@ -327,7 +327,7 @@ func TestExcerpt(t *testing.T) {
 	must(t, e)
 	picked := string([]rune(*item.Text)[:1])
 	q := f.request("excerpt", "model/normal.json")
-	f.permit("excerpt", append([]string{"read_excerpt"}, actions...), q.Settings)
+	f.permit("excerpt", append([]string{"read_excerpt"}, slices.DeleteFunc(slices.Clone(actions), func(a string) bool { return a == "read_summary" })...), q.Settings)
 	f.trust(q.Settings)
 	f.edit = func(n int, r *model.Response) {
 		if n == 1 {
@@ -347,6 +347,16 @@ func TestExcerpt(t *testing.T) {
 	}
 	if strings.Contains(string(f.bodies[1]), record) || strings.Contains(string(f.bodies[1]), *item.Text) {
 		t.Fatal("more than the selected part was sent")
+	}
+	// Without that grant, nothing that follows from it goes out again.
+	f.republish(func(p *policy.Policy) {
+		p.Grants = slices.DeleteFunc(p.Grants, func(g policy.Grant) bool { return g.Action == "read_excerpt" })
+	})
+	_, e = f.AddInput(id, "more", "继续。")
+	must(t, e)
+	f.advance(id, "blocked", "")
+	if len(f.bodies) != 2 {
+		t.Fatal("sent without the grant")
 	}
 }
 

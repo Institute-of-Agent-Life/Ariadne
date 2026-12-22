@@ -285,9 +285,9 @@ func (r *Runner) grants(study, fp string, actions ...string) ([]string, int, err
 	return ids, p.Version, e
 }
 
-// allowed asks the policy about work that nobody registered. New work also
-// has to fit the budget. The caller holds dispatch.lock.
-func (r *Runner) allowed(study string, b jobs.Binding, fresh bool) (bool, error) {
+// allowed asks the policy, and what else is given, about work that nobody
+// registered. The caller holds dispatch.lock.
+func (r *Runner) allowed(study string, b jobs.Binding, checks ...func(*jobs.Job, budget.Request) error) (bool, error) {
 	p, e := policy.Current(r.s, study)
 	if e != nil {
 		return false, e
@@ -299,8 +299,10 @@ func (r *Runner) allowed(study string, b jobs.Binding, fresh bool) (bool, error)
 		return false, nil
 	}
 	q, e := p.Authorize(j, o, policy.Action(j, o.Excerpt))
-	if e == nil && fresh {
-		_, e = budget.Check(r.s, j, q)
+	for _, check := range checks {
+		if e == nil {
+			e = check(j, q)
+		}
 	}
 	if errors.Is(e, policy.ErrDenied) || errors.Is(e, budget.ErrLimit) {
 		return false, nil
@@ -308,20 +310,26 @@ func (r *Runner) allowed(study string, b jobs.Binding, fresh bool) (bool, error)
 	return e == nil, e
 }
 
-// readable reports whether the task may see the numbers of a run now. Numbers
-// that it has read before need the permission, but no new count.
-func (r *Runner) readable(spec Spec, t jobs.Task, run string) (ok bool, e error) {
-	e = r.s.Locked(func() (e error) { ok, e = r.readableLocked(spec, t, run); return e })
+// affordable reports whether new work fits the budget.
+func (r *Runner) affordable(j *jobs.Job, q budget.Request) error {
+	_, e := budget.Check(r.s, j, q)
+	return e
+}
+
+// readable reports whether the task may still see what it has read. That needs
+// the permission, but no new count.
+func (r *Runner) readable(spec Spec, t jobs.Task, x reading) (ok bool, e error) {
+	e = r.s.Locked(func() (e error) { ok, e = r.readableLocked(spec, t, x); return e })
 	return ok, e
 }
-func (r *Runner) readableLocked(spec Spec, t jobs.Task, run string) (bool, error) {
-	b := jobs.Binding{Kind: "tool_call", Tool: "describe_run", TaskID: t.ID, RequestID: "read-" + t.ID, Executor: spec.Executor}
-	b.Args, _ = json.Marshal(toolArgs{Run: run})
+func (r *Runner) readableLocked(spec Spec, t jobs.Task, x reading) (bool, error) {
+	b := jobs.Binding{Kind: "tool_call", Tool: x.Tool, TaskID: t.ID, RequestID: "read-" + t.ID, Executor: spec.Executor}
+	b.Args, _ = json.Marshal(toolArgs{Run: x.Run})
 	var e error
-	if b.GrantIDs, b.PolicyVersion, e = r.grants(t.Study, spec.Executor, "read_summary"); e != nil {
+	if b.GrantIDs, b.PolicyVersion, e = r.grants(t.Study, spec.Executor, "read_summary", "read_excerpt"); e != nil {
 		return false, e
 	}
-	return r.allowed(t.Study, b, false)
+	return r.allowed(t.Study, b)
 }
 
 type toolArgs struct {

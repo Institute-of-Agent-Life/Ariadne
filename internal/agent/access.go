@@ -354,7 +354,7 @@ func (r *Runner) Capability(ctx context.Context, q Request) (Access, error) {
 		if hist, e = r.history(t.ID); e != nil {
 			return Access{}, e
 		}
-		if e = r.settle(ctx, spec, t, hist[i:]); e != nil {
+		if e = r.join(spec, hist[i]); e != nil {
 			return Access{}, e
 		}
 		if st, e := r.open(spec, hist[i]); e != nil {

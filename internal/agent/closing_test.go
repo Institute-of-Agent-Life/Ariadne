@@ -249,7 +249,7 @@ func TestOtherBase(t *testing.T) {
 	// What a grant names decides, not that the run is another one.
 	view := f.show(id)
 	for _, want := range []bool{false, true} {
-		if ok, e := f.readable(view.Spec, view.Task, other); e != nil || ok != want {
+		if ok, e := f.readable(view.Spec, view.Task, reading{"describe_run", other}); e != nil || ok != want {
 			t.Fatal(ok, e)
 		}
 		f.republish(func(p *policy.Policy) {
@@ -776,8 +776,304 @@ func TestDamagedResult(t *testing.T) {
 				t.Fatal(string(encode(c)))
 			}
 			must(t, damage(f.work+"/"+resultFile(id, c.JobID)))
-			if _, e := f.Continue(id, b); !errors.Is(e, jobs.ErrUnverified) || f.stopped(id) {
+			_, e := f.AddInput(id, "more", "继续。")
+			must(t, e)
+			f.unusable(id, b)
+		})
+	}
+	// A blocked call has no digest, so its file can only say that it was blocked.
+	for name, edit := range map[string]func(*Result){
+		"success without a report": func(x *Result) { *x = Result{Outcome: "succeeded", Published: "x"} },
+		"success":                  func(x *Result) { x.Outcome = "succeeded" },
+		"another outcome":          func(x *Result) { x.Outcome = "failed" },
+		"numbers":                  func(x *Result) { x.Published = "x" },
+		"other job":                func(x *Result) { x.JobID = jobs.ID("other") },
+		"other tool":               func(x *Result) { x.Tool = "note" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			b := f.request("second", "model/handoff_b.json")
+			b.Settings = f.settings("two", "model/handoff_b.json")
+			q := f.request("damaged", "model/normal.json")
+			f.permit("summary", actions, q.Settings, b.Settings)
+			f.trust(q.Settings, b.Settings)
+			f.edit = func(n int, r *model.Response) {
+				if r.ToolCalls = nil; n == 1 {
+					r.ToolCalls = calls("describe_unit", `{"unit":"none"}`)
+				}
+			}
+			id := f.start(q)
+			f.advance(id, "waiting", "researcher_input")
+			c := f.show(id).Turns[0].Calls[0]
+			if c.Outcome != "blocked" || c.Reason == "" {
+				t.Fatal(string(encode(c)))
+			}
+			file := f.work + "/" + resultFile(id, c.JobID)
+			var x Result
+			must(t, json.Unmarshal(read(t, file), &x))
+			edit(&x)
+			must(t, os.WriteFile(file, encode(x), 0600))
+			_, e := f.AddInput(id, "more", "继续。")
+			must(t, e)
+			f.unusable(id, b)
+		})
+	}
+}
+
+// unusable expects that a task cannot be shown, moved or handed on.
+func (f *fixture) unusable(id string, next Request) {
+	f.t.Helper()
+	n := f.sent()
+	if _, e := f.Show(id); !errors.Is(e, jobs.ErrUnverified) {
+		f.t.Error("shown", e)
+	}
+	if _, e := f.Advance(f.t.Context(), id); !errors.Is(e, jobs.ErrUnverified) {
+		f.t.Error("moved", e)
+	}
+	if _, e := f.Continue(id, next); !errors.Is(e, jobs.ErrUnverified) || f.stopped(id) || f.sent() != n {
+		f.t.Error("handed on", e)
+	}
+}
+
+// A run that goes on by itself is not ended by a repeated handoff.
+func TestHandoffWhileRunning(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	a, b := f.request("first", "model/normal.json"), f.request("second", "model/handoff_b.json")
+	b.Settings = f.settings("two", "model/handoff_b.json")
+	f.permit("summary", actions, a.Settings, b.Settings)
+	f.trust(a.Settings, b.Settings)
+	from := f.start(a)
+	f.advance(from, "waiting", "authorization")
+	id, e := f.Continue(from, b)
+	must(t, e)
+	must(t, os.Remove(f.work+"/"+handedFile(id)))
+	must(t, os.Remove(f.work+"/"+stopFile(from)))
+	f.authorize("$group")
+	other, e := Open(f.runs, f.work)
+	must(t, e)
+	defer other.Close()
+	other.Provider = f.provider
+	done := make(chan error, 1)
+	go func() { _, e := other.Advance(t.Context(), from); done <- e }()
+	var run *jobs.Job
+	for end := time.Now().Add(20 * time.Second); run == nil; time.Sleep(5 * time.Millisecond) {
+		active, e := f.s.Active()
+		must(t, e)
+		for _, j := range active {
+			if j.Kind == "run" && j.Exec == "started" && f.s.Control(j.ID, "pause") == nil {
+				run = j
+			}
+		}
+		if time.Now().After(end) {
+			t.Fatal("no run to pause")
+		}
+	}
+	// The process that moved the task is gone, and its lease with it.
+	must(t, os.Remove(f.work+"/tasks/"+from+"/advance.lock"))
+	if _, e = f.Continue(from, b); !errors.Is(e, errBusy) || f.stopped(from) || f.job(run.ID).StopRequested {
+		t.Error(e)
+	}
+	must(t, f.s.Control(run.ID, "resume"))
+	must(t, <-done)
+	if j := f.job(run.ID); j.Outcome != "succeeded" {
+		t.Fatal(string(encode(j)))
+	}
+}
+
+// Handed numbers are new to the next channel, so its grant counts them once.
+func TestHandoffCount(t *testing.T) {
+	t.Parallel()
+	for _, left := range []int{0, 1} {
+		t.Run(string(rune('0'+left)), func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			a, b := f.request("first", "model/normal.json"), f.request("second", "model/handoff_b.json")
+			b.Settings = f.settings("two", "model/handoff_b.json")
+			f.permit("summary", actions, a.Settings, b.Settings)
+			f.trust(a.Settings, b.Settings)
+			f.republish(func(p *policy.Policy) {
+				for i, g := range p.Grants {
+					if strings.HasPrefix(g.ID, "two-") && g.Action == "read_summary" {
+						p.Grants[i].Limits.Count = left + 1
+					}
+				}
+			})
+			unit := calls("describe_unit", `{"unit":"`+focus+`"}`)
+			f.edit = func(n int, r *model.Response) {
+				if r.ToolCalls = nil; n == 1 {
+					r.ToolCalls = unit
+				}
+			}
+			// The channel uses one reading in a task of its own.
+			q := f.request("other", "model/handoff_b.json")
+			q.Settings, q.Goal = b.Settings, goal+" preview, run"
+			f.advance(f.start(q), "waiting", "researcher_input")
+			from := f.start(a)
+			f.advance(from, "waiting", "researcher_input")
+			id, e := f.Continue(from, b)
+			must(t, e)
+			n := f.sent()
+			f.advance(id, "waiting", "researcher_input")
+			first, next := string(f.bodies[n]), string(f.bodies[n+1])
+			for _, body := range []string{first, next} {
+				if strings.Contains(body, "coefficient") != (left == 1) || strings.Contains(body, "不能提供给你") == (left == 1) {
+					t.Fatal(body)
+				}
+			}
+			if c := f.show(id).Turns[0].Calls[0]; c.Outcome != "blocked" {
+				t.Fatal("more than the grant allows", string(encode(c)))
+			}
+		})
+	}
+}
+
+// drift replaces the base by one whose script changes more than it was asked.
+func (f *fixture) drift() {
+	t := f.t
+	t.Helper()
+	src := f.tmp + "/src"
+	must(t, os.CopyFS(src, os.DirFS(archive.dir+"/src")))
+	script := src + "/t01/scripts/clean.py"
+	old := `    write("out/membership.csv", header, members)`
+	text := string(read(t, script))
+	if strings.Count(text, old) != 1 {
+		t.Fatal("other script")
+	}
+	text = strings.Replace(text, old, "    if args.restore: members[0][4] = 'drift'\n"+old, 1)
+	must(t, os.WriteFile(script, []byte(text), 0600))
+	file := src + "/t01/base.manifest.json"
+	was := hash(read(t, archive.dir+"/src/t01/scripts/clean.py"))
+	manifest := string(read(t, file))
+	if !strings.Contains(manifest, was) {
+		t.Fatal("other manifest")
+	}
+	must(t, os.WriteFile(file, []byte(strings.ReplaceAll(manifest, was, hash([]byte(text)))), 0600))
+	var m map[string]any
+	must(t, json.Unmarshal(read(t, file), &m))
+	digest, e := baseline.Digest(file)
+	must(t, e)
+	m["confirmation"].(map[string]any)["digest"] = digest
+	must(t, os.WriteFile(file, encode(m), 0600))
+	line, code, e := baseline.Run(file, f.runs)
+	if e != nil || code != 0 {
+		t.Fatal(line, e)
+	}
+	f.base = strings.Fields(line)[1]
+	v, e := baseline.OpenVerified(f.runs + "/" + f.base)
+	must(t, e)
+	f.digest = v.RunSHA256()
+	v.Close()
+	f.choose()
+	f.open()
+}
+
+// A preview that had to wait counts as what it turned out to be.
+func TestLatePreview(t *testing.T) {
+	t.Parallel()
+	for how, want := range map[string]string{"scope": "failed/scope", "refused": "blocked/denied", "resolved": "/unverified"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			if how == "scope" {
+				f.drift()
+			}
+			q, b := f.request("late", "model/normal.json"), f.request("second", "model/handoff_b.json")
+			peer := f.settings("two", "model/handoff_b.json")
+			peer.Model.Vendor = "other"
+			b.Settings = peer
+			f.permit("summary", append([]string{"resume_after_risk"}, actions...), q.Settings, peer)
+			f.trust(q.Settings, peer)
+			f.republish(func(p *policy.Policy) { p.Risks = []string{"preview"} })
+			f.edit = func(n int, r *model.Response) {
+				if n > 4 {
+					r.ToolCalls = nil
+				}
+			}
+			id := f.start(q)
+			st := f.advance(id, "waiting", "paused")
+			_, e := f.Approve(t.Context(), st.Job, f.reviewed(st.Job, peer), true, "已核对")
+			must(t, e)
+			inner := f.advance(id, "waiting", "paused")
+			checks := f.reviewed(inner.Job, peer)
+			if how == "refused" {
+				f.republish(func(p *policy.Policy) {
+					p.Grants = slices.DeleteFunc(p.Grants, func(g policy.Grant) bool { return strings.HasPrefix(g.ID, "one-") && g.Action == "preview" })
+				})
+			}
+			_, e = f.Approve(t.Context(), inner.Job, checks, true, "已核对")
+			if how != "refused" {
+				must(t, e)
+			}
+			if how == "resolved" {
+				j := f.job(inner.Job)
+				j.Resolution = &jobs.Resolution{Outcome: "succeeded", Reason: "合成"}
+				j.Receipt = nil
+				must(t, os.WriteFile(f.work+"/jobs/"+j.ID+"/job.json", encode(j), 0600))
+				hist, e := f.history(id)
+				must(t, e)
+				res, e := f.result(hist[3].calls[0].job)
+				if got := res.Outcome + "/" + res.Reason; e != nil || got != want {
+					t.Fatal(got, e)
+				}
+				return
+			}
+			f.edit = question
+			if _, e = f.Advance(t.Context(), id); e != nil {
 				t.Fatal(e)
+			}
+			if c := f.show(id).Turns[3].Calls[0]; c.Outcome+"/"+c.Reason != want {
+				t.Fatal(string(encode(c)))
+			}
+			next, e := f.Continue(id, b)
+			must(t, e)
+			h, e := f.handoff(next)
+			must(t, e)
+			if slices.ContainsFunc(h.Facts, func(x Fact) bool { return x.Kind == "preview" }) || !slices.Contains(h.Gaps, "preview") {
+				t.Fatal(string(encode(h)))
+			}
+		})
+	}
+}
+
+// An interrupted capability test does not carry out what a later step refuses.
+func TestCapabilityCut(t *testing.T) {
+	t.Parallel()
+	for name, args := range map[string]string{"propose": `{"scope":"batch","dedupe":"all"}`, "preview": `{"sample":"capability"}`} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			q := f.capability("sample", "capability/model_pass.json")
+			f.permit("summary", actions, q.Settings)
+			f.edit = func(n int, r *model.Response) {
+				if n == 2 {
+					r.ToolCalls = calls(name, args)
+				}
+			}
+			replies := 0
+			f.fault = func(at string) error {
+				if at == "turn-received" {
+					if replies++; replies == 2 {
+						return os.ErrDeadlineExceeded
+					}
+				}
+				return nil
+			}
+			if _, e := f.Capability(t.Context(), q); e == nil {
+				t.Fatal("not interrupted")
+			}
+			f.fault = nil
+			f.open()
+			a, e := f.Capability(t.Context(), q)
+			must(t, e)
+			list, e := f.d.Proposals()
+			must(t, e)
+			if len(a.Steps) != 2 || a.Steps[1].Passed || len(list) != 1 || f.count("preview") != 0 || f.sent() != 2 {
+				t.Fatal(string(encode(a)), len(list), f.count("preview"), f.sent())
+			}
+			if c := f.show(a.Steps[1].Task).Turns[1].Calls[0]; c.Outcome != "blocked" || c.Reason != "step" {
+				t.Fatal(string(encode(c)))
 			}
 		})
 	}
@@ -810,6 +1106,12 @@ func TestHandoffCut(t *testing.T) {
 				n := f.sent()
 				if stored {
 					f.advance(id, "blocked", "")
+					// It cannot hand on either what it has not taken over.
+					c := f.request("third", "model/handoff_b.json")
+					c.Settings = b.Settings
+					if _, e = f.Continue(id, c); !errors.Is(e, jobs.ErrConflict) || f.stopped(id) || f.stopped(from) || f.sent() != n {
+						t.Fatal(e)
+					}
 				}
 				if moved {
 					_, e = f.AddInput(from, "more", "继续。")

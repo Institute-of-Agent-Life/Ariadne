@@ -102,24 +102,17 @@ func (r *Runner) Continue(from string, q Request) (string, error) {
 		return "", errBusy
 	}
 	defer release()
+	if t.ContinuesFrom != "" && !r.handed(from) {
+		return "", fmt.Errorf("來源任務自己的交接還沒有完成：%w", jobs.ErrConflict)
+	}
 	if e = r.s.Locked(r.s.RecoverLocked); e != nil {
 		return "", e
 	}
 	h, e := r.handoff(spec.TaskID)
-	if e == nil && !r.handed(spec.TaskID) {
-		// An earlier attempt was cut off. Its summary counts only if the source
-		// did nothing since.
-		now, e := r.summarize(old, t)
-		if e != nil {
-			return "", e
-		}
-		a, _ := json.Marshal(h)
-		b, _ := json.Marshal(now)
-		if string(a) != string(b) {
-			return "", fmt.Errorf("來源任務在上次交接中斷後又有進展，請用新的請求號交接：%w", jobs.ErrConflict)
-		}
+	if e != nil && !errors.Is(e, os.ErrNotExist) {
+		return "", e
 	}
-	if errors.Is(e, os.ErrNotExist) {
+	if !r.handed(spec.TaskID) {
 		active, bad := r.s.Active()
 		if bad != nil {
 			return "", bad
@@ -127,10 +120,18 @@ func (r *Runner) Continue(from string, q Request) (string, error) {
 		if slices.ContainsFunc(active, func(j *jobs.Job) bool { return j.TaskID == from && (j.Exec == "intent" || j.Exec == "started") }) {
 			return "", errBusy
 		}
-		h, e = r.summarize(old, t)
-	}
-	if e != nil {
-		return "", e
+		now, bad := r.summarize(old, t)
+		if bad != nil {
+			return "", bad
+		}
+		// An earlier attempt was cut off if there is a summary. It counts only
+		// if the source did nothing since.
+		a, _ := json.Marshal(h)
+		b, _ := json.Marshal(now)
+		if e == nil && string(a) != string(b) {
+			return "", fmt.Errorf("來源任務在上次交接中斷後又有進展，請用新的請求號交接：%w", jobs.ErrConflict)
+		}
+		h = now
 	}
 	if e = r.create(q, spec, next, &h); e != nil {
 		return "", e
@@ -236,7 +237,7 @@ func (r *Runner) collect(h *Handoff, spec Spec, call *jobs.Job) error {
 		case child == nil:
 		case child.Exec == "unverified":
 			h.Unsettled = append(h.Unsettled, child.ID)
-		case kind == "preview" && child.Outcome == "succeeded" && call.Outcome == "succeeded":
+		case kind == "preview" && res.Outcome == "succeeded" && res.Preview > 0:
 			add(Fact{Job: child.ID, Kind: kind})
 		case kind == "run" && r.verified(child) == nil:
 			// The request names the run for later tools.
@@ -296,24 +297,69 @@ func (r *Runner) handover(m *message, spec Spec, t jobs.Task) error {
 	return nil
 }
 
-// numbers adds a report if this channel may read the run. The originals that a
-// researcher selected are not part of a handoff.
+// numbers adds a report if this channel may read the run.
 func (r *Runner) numbers(m *message, spec Spec, t jobs.Task, name string, report egress.Report, line string) (bool, error) {
-	ok, e := r.readable(spec, t, report.Run)
+	x, e := r.acquire(spec, t, name, report)
+	if e != nil || x.Outcome != "succeeded" || x.Published == "" {
+		return false, e
+	}
+	seen := reading{Tool: "describe_run", Run: report.Run}
+	ok, e := r.readable(spec, t, seen)
 	if e != nil || !ok {
 		return false, e
 	}
-	a, e := r.access(spec, t)
+	m.report(seen, x.Published, line)
+	return true, nil
+}
+
+// acquire reads handed numbers for the first time. To this channel they are
+// new, so the reading is a job of its own that the grant counts, once. The
+// originals that a researcher selected are not part of a handoff.
+func (r *Runner) acquire(spec Spec, t jobs.Task, name string, report egress.Report) (Result, error) {
+	request, e := r.name(spec, "read-"+t.ID+"-"+name)
 	if e != nil {
-		return false, e
+		return Result{}, e
 	}
-	a.Level, a.Selection, a.GrantID = "summary", "", ""
-	id, e := r.publishTo(spec, a, "pub-"+t.ID+"-"+name, report)
-	if errors.Is(e, egress.ErrRestricted) || errors.Is(e, policy.ErrDenied) {
-		return false, nil
+	id := jobs.ID(request)
+	if _, e = r.s.Get(id); errors.Is(e, os.ErrNotExist) {
+		b := jobs.Binding{RequestID: request, Kind: "tool_call", TaskID: t.ID, StepKey: "handoff-" + name, OriginStep: "step-" + letters(request), Executor: spec.Executor, Tool: "describe_run"}
+		b.Args, _ = json.Marshal(toolArgs{Run: report.Run})
+		b.CallID, b.ArgumentsSHA256 = b.StepKey, hash(b.Args)
+		if b.GrantIDs, b.PolicyVersion, e = r.grants(t.Study, spec.Executor, "read_summary"); e != nil {
+			return Result{}, e
+		}
+		_, e = r.s.ExecuteExternal(b, func(j *jobs.Job) error {
+			if e := r.s.Accept(j.ID, "ariadne"); e != nil {
+				return e
+			}
+			a, e := r.access(spec, t)
+			if e != nil {
+				return e
+			}
+			a.Level, a.Selection, a.GrantID = "summary", "", ""
+			out := Result{Report: &report}
+			out.Published, e = r.publishTo(spec, a, "pub-"+t.ID+"-"+name, report)
+			if errors.Is(e, egress.ErrRestricted) || errors.Is(e, policy.ErrDenied) {
+				out = Result{Outcome: "blocked", Reason: "restricted"}
+			} else if e != nil {
+				return e
+			}
+			return r.keep(t, j, out)
+		})
 	}
-	if e == nil {
-		m.report(report.Run, id, line)
+	j, bad := r.s.Get(id)
+	if bad != nil {
+		return Result{}, errors.Join(e, bad)
 	}
-	return e == nil, e
+	if j.Exec == "started" && e != nil {
+		return Result{}, e
+	}
+	if j.Exec == "registered" && j.Waiting != "" {
+		// Nobody asked for this reading, so nobody has to decide about it.
+		return Result{}, r.s.Control(id, "stop")
+	}
+	if !j.Terminal() || j.Exec == "unverified" || j.Outcome == "abandoned" {
+		return Result{}, nil
+	}
+	return r.result(j)
 }

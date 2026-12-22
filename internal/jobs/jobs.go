@@ -387,7 +387,9 @@ func (s *Store) Begin(b Binding, t Task, runs string, version int, register func
 			return nil, "", ErrConflict
 		}
 	}
-	if b.Kind == "tool_call" && b.Parent == "" {
+	// Only a model turn asks for a call, except that a continued task first
+	// reads the numbers that were handed to it.
+	if b.Kind == "tool_call" && b.Parent == "" && (t.ContinuesFrom == "" || b.Tool != "describe_run") {
 		return nil, "", ErrConflict
 	}
 	if b.Parent != "" {

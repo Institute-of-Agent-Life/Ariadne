@@ -177,22 +177,33 @@ func (r *Runner) settle(ctx context.Context, spec Spec, t jobs.Task, hist []turn
 		return e
 	}
 	for _, x := range hist {
+		if e := r.join(spec, x); e != nil {
+			return e
+		}
 		for _, c := range x.calls {
-			if c.job != nil && c.job.Tool == "preview" {
-				child, e := r.child(spec, c.job, "preview")
-				if e == nil && child != nil && !child.Terminal() && child.Exec != "unverified" && child.Waiting == "" {
-					_, e = r.s.Wait(child.ID)
-				}
-				if e != nil {
-					return e
-				}
-			}
 			if !pending(c.job) {
 				continue
 			}
 			if _, e := r.start(spec, t, c.job); e != nil {
 				return e
 			}
+		}
+	}
+	return nil
+}
+
+// join waits for the previews of a turn that run on their own by now.
+func (r *Runner) join(spec Spec, x turnState) error {
+	for _, c := range x.calls {
+		if c.job == nil || c.job.Tool != "preview" {
+			continue
+		}
+		child, e := r.child(spec, c.job, "preview")
+		if e == nil && child != nil && !child.Terminal() && child.Exec != "unverified" && child.Waiting == "" {
+			_, e = r.s.Wait(child.ID)
+		}
+		if e != nil {
+			return e
 		}
 	}
 	return nil

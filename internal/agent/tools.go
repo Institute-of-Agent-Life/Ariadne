@@ -195,10 +195,10 @@ func (r *Runner) result(j *jobs.Job) (Result, error) {
 	}
 	x = Result{}
 	if e = json.Unmarshal(raw, &x); e != nil {
-		return x, fmt.Errorf("%s: %w: %w", j.ID, jobs.ErrUnverified, e)
+		return Result{}, fmt.Errorf("%s: %w: %w", j.ID, jobs.ErrUnverified, e)
 	}
-	if x.Outcome == "succeeded" && !x.whole() {
-		return x, fmt.Errorf("%s: %w", j.ID, jobs.ErrUnverified)
+	if x.Schema != "ariadne.tool-result/v1" || x.JobID != j.ID || x.Tool != j.Tool || x.Outcome != j.Outcome || !x.whole() {
+		return Result{}, fmt.Errorf("%s: %w", j.ID, jobs.ErrUnverified)
 	}
 	if x.Tool == "preview" && x.Outcome == "succeeded" && x.Preview == 0 {
 		return r.previewResult(j, x)
@@ -206,17 +206,26 @@ func (r *Runner) result(j *jobs.Job) (Result, error) {
 	return x, nil
 }
 
-// whole reports whether a result has what its tool must return.
+// whole reports whether a result has what its tool must return, and numbers
+// only together with the report that they come from.
 func (x Result) whole() bool {
+	if x.Outcome != "succeeded" {
+		return x.Report == nil && x.Published == ""
+	}
+	if (x.Report == nil) != (x.Published == "") || x.Report != nil && x.Report.Run == "" {
+		return false
+	}
 	switch x.Tool {
 	case "describe_run":
-		return x.Path != "" || x.Report != nil && x.Published != ""
+		return x.Path != "" || x.Report != nil
 	case "describe_unit", "contrast":
-		return x.Report != nil && x.Published != ""
+		return x.Report != nil
 	case "propose", "preview", "request_run":
 		return x.Proposal != ""
+	case "note":
+		return x.Note != "" || x.Path != ""
 	}
-	return true
+	return false
 }
 
 // previewResult follows a preview that had to wait. Its own job knows the end.
@@ -230,7 +239,7 @@ func (r *Runner) previewResult(call *jobs.Job, x Result) (Result, error) {
 	case e != nil:
 		return x, e
 	case child == nil || child.Exec == "unverified" || child.Resolution != nil:
-		x.Reason = "unverified"
+		x.Outcome, x.Reason = "", "unverified"
 	case !child.Terminal():
 		x.Reason = "waiting"
 	case child.Outcome == "blocked":
@@ -361,7 +370,7 @@ func (r *Runner) runnable(spec Spec, t jobs.Task, p *branch.Proposal) (jobs.Bind
 		return b, false, e
 	}
 	ok := false
-	e = r.s.Locked(func() (e error) { ok, e = r.allowed(t.Study, b, true); return e })
+	e = r.s.Locked(func() (e error) { ok, e = r.allowed(t.Study, b, r.affordable); return e })
 	return b, ok, e
 }
 
@@ -610,6 +619,11 @@ func (r *Runner) execute(ctx context.Context, spec Spec, t jobs.Task, j *jobs.Jo
 	if e != nil {
 		return e
 	}
+	return r.keep(t, j, out)
+}
+
+// keep saves a result and ends its call with the digest.
+func (r *Runner) keep(t jobs.Task, j *jobs.Job, out Result) error {
 	out.Schema, out.JobID, out.Tool = "ariadne.tool-result/v1", j.ID, j.Tool
 	if out.Outcome == "" {
 		out.Outcome = "succeeded"
