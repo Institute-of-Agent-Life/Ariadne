@@ -65,6 +65,9 @@ const (
 type Searcher interface {
 	Describe() Describe
 	Search(ctx context.Context, clientToken string, q Query) (Results, error)
+	// Lookup tells what became of a request. NotAccepted closes it as never sent,
+	// so a provider only says so while it is not working on that request. It says
+	// Processing, or waits, from the moment it took one until the reply is there.
 	Lookup(ctx context.Context, clientToken string) (state string, r Results, err error)
 }
 
@@ -108,7 +111,10 @@ type LookupNotFound struct {
 }
 
 // Ledger is what a search needs from the store of tasks, which owns grants,
-// limits and receipts.
+// limits and receipts. Several callers may use it at once. Each method is one
+// step under the lock of the ledger, and none takes a job back to an earlier
+// state: a job that was sent is never prepared again, and one that is finished
+// or not run stays so.
 type Ledger interface {
 	// Find returns the job of a request id, or an empty one if there is none yet.
 	// Another task under that id is a conflict. It goes by everything in the task
@@ -116,11 +122,14 @@ type Ledger interface {
 	Find(Task) (job, state string, err error)
 	// Register checks the grant, reserves the limits and returns the job. The
 	// same task gets the same job, and another one under its request id is a
-	// conflict.
+	// conflict. It looks for the job under the same lock under which it makes one,
+	// because two callers may both have had nothing from Find.
 	Register(Task) (job, state string, err error)
 	// Send claims a prepared job. Only one caller ever gets true.
 	Send(job string) (bool, error)
 	Finish(job string, r Receipt) error
+	// Lost marks a request that has no answer yet. An answer may have come in the
+	// meantime, and then it does nothing.
 	Lost(job string) error
 	NotRun(job string, e LookupNotFound) error
 }
@@ -423,8 +432,9 @@ type Scripted struct {
 	// did.
 	Taken *os.Root
 
-	mu       sync.Mutex
+	mu       sync.Mutex // held from taking a request until its reply is stored
 	requests int
+	stage    func(string) // for tests, while a reply is stored
 }
 
 var (
@@ -443,7 +453,7 @@ func (s *Scripted) Search(_ context.Context, clientToken string, q Query) (Resul
 		return Results{}, errUnscripted
 	}
 	if s.Taken != nil {
-		if err := fs.Publish(s.Taken, takenName(clientToken), answer, nil); err != nil {
+		if err := fs.Publish(s.Taken, takenName(clientToken), answer, s.stage); err != nil {
 			return Results{}, err
 		}
 	}
@@ -460,6 +470,8 @@ func (s *Scripted) Lookup(_ context.Context, clientToken string) (string, Result
 	case s.Taken == nil:
 		return "", Results{}, errForgotten
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var answer Results
 	if err := fs.Read(s.Taken, takenName(clientToken), &answer); errors.Is(err, os.ErrNotExist) {
 		return NotAccepted, Results{}, nil

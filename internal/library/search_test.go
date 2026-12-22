@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,6 +32,9 @@ type book struct {
 func (b *book) Find(x Task) (string, string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.find(x)
+}
+func (b *book) find(x Task) (string, string, error) {
 	job := "job-" + x.RequestID
 	old, ok := b.tasks[job]
 	if !ok {
@@ -42,15 +46,15 @@ func (b *book) Find(x Task) (string, string, error) {
 	return job, b.states[job], nil
 }
 func (b *book) Register(x Task) (string, string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.refuse != nil {
 		return "", "", b.refuse
 	}
-	job, state, err := b.Find(x)
+	job, state, err := b.find(x)
 	if job != "" || err != nil {
 		return job, state, err
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	job = "job-" + x.RequestID
 	b.tasks[job], b.states[job] = x, Prepared
 	return job, Prepared, nil
@@ -64,23 +68,26 @@ func (b *book) Send(job string) (bool, error) {
 	}
 	return mine, nil
 }
-func (b *book) set(job, state string) error {
+
+// move takes a job on, unless it came to its end before.
+func (b *book) move(job, state string, keep func()) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.states[job] = state
+	if old := b.states[job]; old != Finished && old != NotRun {
+		keep()
+		b.states[job] = state
+	}
 	return nil
 }
 func (b *book) Finish(job string, r Receipt) error {
 	if b.fail {
 		return errors.New("stopped")
 	}
-	b.receipts[job] = r
-	return b.set(job, Finished)
+	return b.move(job, Finished, func() { b.receipts[job] = r })
 }
-func (b *book) Lost(job string) error { return b.set(job, Unverified) }
+func (b *book) Lost(job string) error { return b.move(job, Unverified, func() {}) }
 func (b *book) NotRun(job string, e LookupNotFound) error {
-	b.evidence[job] = e
-	return b.set(job, NotRun)
+	return b.move(job, NotRun, func() { b.evidence[job] = e })
 }
 
 var noon = time.Date(2026, 10, 1, 12, 1, 0, 0, time.UTC)
@@ -300,6 +307,138 @@ func TestSearchRace(t *testing.T) {
 	out, err := search.Run(t.Context(), study, me, SearchRequest{"q", Query{"fixture", "psychology", "reply", nil}})
 	if err != nil || out.State != Sent || scripts["fixture"].Requests() != 0 {
 		t.Fatal(out, err)
+	}
+}
+
+// meeting is a ledger that answers nobody before all have looked.
+type meeting struct {
+	*book
+	all *sync.WaitGroup
+}
+
+func (m meeting) Find(x Task) (string, string, error) {
+	job, state, err := m.book.Find(x)
+	m.all.Done()
+	m.all.Wait()
+	return job, state, err
+}
+
+// Two callers that both found no job still get the same one, and one of them
+// sends it. Two other requests at the same time have nothing to do with it.
+func TestSearchTogether(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	search, b, scripts := l.desk(t)
+	all := &sync.WaitGroup{}
+	search.Ledger = meeting{b, all}
+	ids := []string{"one", "one", "two", "three"}
+	all.Add(len(ids))
+	outs := make([]Outcome, len(ids))
+	var wait sync.WaitGroup
+	for i, id := range ids {
+		wait.Go(func() {
+			var err error
+			if outs[i], err = search.Run(t.Context(), study, me, SearchRequest{id, Query{"fixture", "psychology", "reply", nil}}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wait.Wait()
+	if outs[0].Job != outs[1].Job || outs[0].State != Finished && outs[1].State != Finished {
+		t.Error(outs[:2])
+	}
+	if scripts["fixture"].Requests() != 3 || len(b.tasks) != 3 || len(b.receipts) != 3 || len(b.egress) != 3 || b.states["job-one"] != Finished {
+		t.Fatal(scripts["fixture"].Requests(), b.states, b.receipts, b.egress)
+	}
+}
+
+// To look a job up and to make it is one step, so no caller makes one again that
+// another has sent already.
+func TestLedgerOnce(t *testing.T) {
+	t.Parallel()
+	b := &book{tasks: map[string]Task{}, states: map[string]string{}}
+	for i := range 20000 {
+		x := Task{RequestID: fmt.Sprint(i)}
+		var sent atomic.Int32
+		var wait sync.WaitGroup
+		for range 2 {
+			wait.Go(func() {
+				job, state, err := b.Register(x)
+				if err == nil && state == Prepared {
+					if mine, _ := b.Send(job); mine {
+						sent.Add(1)
+					}
+				}
+			})
+		}
+		if wait.Wait(); sent.Load() != 1 || b.states["job-"+x.RequestID] != Sent {
+			t.Fatal("round", i, "sent:", sent.Load(), b.states["job-"+x.RequestID])
+		}
+	}
+}
+
+// looked tells when somebody looks a request up.
+type looked struct {
+	*Scripted
+	looking chan bool
+}
+
+func (a looked) Lookup(ctx context.Context, clientToken string) (string, Results, error) {
+	a.looking <- true
+	return a.Scripted.Lookup(ctx, clientToken)
+}
+
+// The provider took the request and has not written its reply down yet. Whoever
+// looks it up then learns nothing that would close it as not run.
+func TestLookupMeanwhile(t *testing.T) {
+	t.Parallel()
+	for _, words := range []string{"reply", "lost"} {
+		t.Run(words, func(t *testing.T) {
+			t.Parallel()
+			l := fresh(t)
+			search, b, scripts := l.desk(t)
+			x := scripts["fixture"]
+			a := looked{x, make(chan bool, 1)}
+			search.Adapters["fixture"] = a
+			q := Query{"fixture", "psychology", words, nil}
+			p := Pending{"job-one", study, me, q}
+			done := make(chan Outcome, 1)
+			x.stage = func(at string) {
+				if at != "before-rename" {
+					return
+				}
+				go func() {
+					out, err := search.Reconcile(t.Context(), p)
+					if err != nil {
+						t.Error(err)
+					}
+					done <- out
+				}()
+				<-a.looking
+				select {
+				case out := <-done:
+					t.Errorf("before the reply was there: %+v %+v", out, b.evidence)
+					done <- out
+				case <-time.After(200 * time.Millisecond):
+				}
+			}
+			_, err := search.Run(t.Context(), study, me, SearchRequest{"one", q})
+			must(t, err)
+			if out := <-done; out.State != Finished || len(b.evidence) != 0 || b.states["job-one"] != Finished || len(b.receipts) != 1 || x.Requests() != 1 {
+				t.Fatal(out, b.evidence, b.states, b.receipts, x.Requests())
+			}
+			// Whoever starts again later finds the same reply.
+			l.Store = open(t, l.dir)
+			search, b, _ = l.desk(t)
+			out, err := search.Reconcile(t.Context(), p)
+			if err != nil || out.State != Finished || !reflect.DeepEqual(b.receipts["job-one"].Usage, x.Answers[words].Usage) {
+				t.Fatal(out, err, b.receipts)
+			}
+			state, found, err := search.Adapters["fixture"].Lookup(t.Context(), "job-one")
+			if err != nil || state != Found || !reflect.DeepEqual(found, x.Answers[words]) {
+				t.Fatal(state, found, err)
+			}
+		})
 	}
 }
 
