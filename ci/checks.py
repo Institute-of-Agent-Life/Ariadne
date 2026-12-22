@@ -322,6 +322,48 @@ def check_p13(results):
         subprocess.run(cmd, env=env, check=True)
 
 
+P14 = Path("examples/p14-atlas")
+
+
+def check_p14(results):
+    with tempfile.TemporaryDirectory(prefix="ariadne-p14-") as tmp:
+        env = dict(os.environ, TMPDIR=tmp)
+        report = results/"p14-check.json"
+        subprocess.run([sys.executable, "-I", P14/"check.py", "--json", report], env=env, check=True)
+        data = json.loads(report.read_bytes())
+        if data != {"kind": "python", "file": (P14/"check.py").as_posix(),
+                    "tests": [{"name": "check", "outcome": "passed"}]}:
+            sys.exit("P14 check.py missing or unsuccessful result")
+        python = results/"python.json"
+        # Only this invocation may satisfy the pinned P14 identities.
+        current = Path(tmp)/"python.json"
+        current.write_text(json.dumps([{"file": data["file"], "class": "Checker",
+                                       "name": "check", "status": "passed"}]))
+        failures = []
+        for path in sorted(P14.glob("test_*.py")):
+            try:
+                collect_python(path, current.parent, env)
+            except subprocess.CalledProcessError as error:
+                failures.append(error)
+        subprocess.run([sys.executable, "-I", P14/"acceptance/check.py", "--fixtures", current],
+                       env=env, check=True)
+        if failures:
+            raise failures[0]
+        prior = json.loads(python.read_bytes()) if python.exists() else []
+        rows = [row for row in prior if not row["file"].startswith(P14.as_posix()+"/")]
+        rows.extend(json.loads(current.read_bytes()))
+        python.write_text(json.dumps(rows, ensure_ascii=False, indent=2))
+
+
+def acceptance_p14(results=None):
+    cmd = [sys.executable, "-I", P14/"acceptance/check.py"]
+    if results is not None:
+        cmd.extend(["--results", results])
+    if "p14" in FINAL_PHASES:
+        cmd.append("--final")
+    subprocess.run(cmd, check=True)
+
+
 def acceptance(results):
     cmd = [sys.executable, "-I", P10/"acceptance/check.py", "--results", results]
     if "p10" in FINAL_PHASES:
@@ -361,7 +403,7 @@ def check_desktop(results):
 
 # Every suite builds its own binary and temporary files, so they do not depend on
 # each other. The order here is only the order of the report.
-SUITES = ["p07", "p08", "p09_layout", "p10", "p11", "p12", "p13"]
+SUITES = ["p07", "p08", "p09_layout", "p10", "p11", "p12", "p13", "p14"]
 
 
 def run_suite(name, folder):
@@ -442,3 +484,4 @@ if __name__ == "__main__":
         subprocess.run(p12_ledger(results), check=True)
         subprocess.run([sys.executable, "-I", P13/"acceptance/check.py", "--results", results,
                         *(["--final"] if "p13" in FINAL_PHASES else [])], check=True)
+        acceptance_p14(results)
