@@ -1,0 +1,455 @@
+package causal
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"syscall"
+	"testing"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
+)
+
+// dispatcher stands for the real one. It keeps its proposals on disk, so that
+// they outlive the process that made them.
+type dispatcher struct {
+	dir           string
+	levers, model string
+	err           error
+}
+
+func (d *dispatcher) ProposeIf(input json.RawMessage, request string, cond func() error) (refs.Receipt, error) {
+	r := refs.Receipt{ID: "p-" + request, ContentSHA256: fs.Hash(input)}
+	name := filepath.Join(d.dir, "proposal-"+request)
+	if _, err := os.Stat(name); err == nil {
+		return r, nil
+	}
+	if err := cond(); err != nil {
+		return refs.Receipt{}, err
+	}
+	return r, os.WriteFile(name, input, 0o600)
+}
+
+func (d *dispatcher) Declarations(refs.Ref) (string, string, error) { return d.levers, d.model, d.err }
+
+func (d *dispatcher) made(t testing.TB) (out []branch.Input) {
+	t.Helper()
+	names, err := filepath.Glob(d.dir + "/proposal-*")
+	must(t, err)
+	for _, name := range names {
+		b, err := os.ReadFile(name)
+		must(t, err)
+		var x branch.Input
+		must(t, fs.Decode(b, &x))
+		out = append(out, x)
+	}
+	return out
+}
+
+func (l *lab) dispatch(t testing.TB) *dispatcher {
+	t.Helper()
+	run, err := stocked.kept.Open(stocked.run["full"])
+	must(t, err)
+	d := &dispatcher{dir: l.dir, levers: run.Estimate.LeversSHA256, model: run.Estimate.SHA256}
+	l.Journal.Proposer, l.Journal.Baseline = d, d
+	return d
+}
+
+// authorized stands for the runs after the researcher let a proposal run. The
+// archived run with that specification plays the derived one, and declares the
+// theory of its base as every derived run does.
+type authorized struct {
+	Runs
+	run    refs.Ref
+	origin Origin
+}
+
+func (a authorized) Open(ref refs.Ref) (*Run, error) {
+	x, err := a.Runs.Open(ref)
+	if err != nil || ref != a.run {
+		return x, err
+	}
+	base, err := a.Runs.Open(stocked.run["full"])
+	if err != nil {
+		return nil, err
+	}
+	y := *x
+	y.Derived, y.Theory = &a.origin, base.Theory
+	return &y, nil
+}
+
+func (l *lab) authorize(p refs.Proposal, id string) refs.Ref {
+	l.Runs = authorized{l.Runs, stocked.run[id], Origin{Proposal: *p.Proposal, Request: p.ChildRequestID}}
+	return stocked.run[id]
+}
+
+func (l *lab) matched(t testing.TB, model refs.Ref, equation string, run refs.Ref) Matching {
+	t.Helper()
+	m, err := l.Match(study, model, equation, run)
+	must(t, err)
+	return m
+}
+
+func TestRerun(t *testing.T) {
+	l := fixture(t)
+	d := l.dispatch(t)
+	two := l.full(t)
+	p := l.preview(t, "story", 2, op(t, "remove_moderation", object{"moderation": "w-trust"}))
+	x := p.After[0].Reruns[0]
+	if x.State != Ready || len(x.Options) != 1 || !slices.Contains(x.Options[0].Argv.After, "reduced") || slices.Contains(x.Options[0].Argv.Before, "reduced") {
+		t.Fatalf("%+v", x)
+	}
+	_, err := l.confirm("story", p, "another option")
+	is(t, err, refs.ErrInvalid)
+	_, err = l.confirm("story", p, x.Options[0].ID, x.Options[0].ID)
+	is(t, err, refs.ErrInvalid)
+	done, err := l.confirm("story", p, x.Options[0].ID)
+	must(t, err)
+	if len(done.Proposals) != 1 || done.Proposals[0].State != refs.Proposed {
+		t.Fatalf("%+v", done.Proposals)
+	}
+	made := d.made(t)
+	if len(made) != 1 || made[0].Scope != "model" || made[0].Base.Run != stocked.run["full"].ID {
+		t.Fatalf("%+v", made)
+	}
+	equal(t, made[0].Changes, []branch.Change{{Lever: "spec", Old: "full", New: "reduced"}})
+
+	// The run belongs to the new model, and not to the old one.
+	run, three := l.authorize(done.Proposals[0], "reduced"), done.Outputs[0].Ref
+	now := l.matched(t, three, "resp", run)
+	equal(t, []any{now.State, now.Theory}, []any{Match, "bound"})
+	if old := l.matched(t, two.Ref, "resp", run); old.State != Mismatch || old.Structure != "different" {
+		t.Fatalf("%+v", old)
+	}
+
+	locate := func(element, to string) Located {
+		t.Helper()
+		x, err := l.LocateBound(study, run, element, to)
+		must(t, err)
+		return x
+	}
+	if x := locate("w-urgency", "flow"); x.State != "located" || !slices.Contains(x.Location.Highlight, "fit") {
+		t.Fatalf("%+v", x)
+	}
+	for element, want := range map[string]string{"w-trust": NotInBound, "speed-resp": NotEstimated, "resp-intent": NotEstimated} {
+		if x := locate(element, "flow"); x.State != want || x.Reason == "" || x.Location != nil {
+			t.Fatalf("%s: %+v", element, x)
+		}
+	}
+	_, err = l.LocateBound(study, run, "nothing", "flow")
+	is(t, err, refs.ErrNotFound)
+}
+
+func TestRerunLater(t *testing.T) {
+	for name, c := range map[string]struct {
+		edit   func(*dispatcher)
+		reason string
+	}{
+		"levers":     {func(d *dispatcher) { d.levers = "new" }, "levers_changed"},
+		"model":      {func(d *dispatcher) { d.model = "new" }, "model_changed"},
+		"quarantine": {func(d *dispatcher) { d.err = &refs.Refusal{Reason: "base_run_quarantined"} }, "base_run_quarantined"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := fixture(t)
+			d := l.dispatch(t)
+			l.full(t)
+			p := l.preview(t, "story", 2, op(t, "remove_moderation", object{"moderation": "w-trust"}))
+			c.edit(d)
+			done, err := l.confirm("story", p, p.After[0].Reruns[0].Options[0].ID)
+			must(t, err)
+			if x := done.Proposals[0]; x.State != refs.Failed || x.Reason != c.reason || len(d.made(t)) != 0 {
+				t.Fatalf("%+v", x)
+			}
+			must(t, l.read(study, func(r *reader) error {
+				o, err := r.Latest("model", "story")
+				if o.Ref.Version != 3 {
+					t.Fatal("the model went away with the proposal")
+				}
+				return err
+			}))
+		})
+	}
+}
+
+// Nothing but a listed option makes a proposal, whichever way it is missing.
+func TestNoRerun(t *testing.T) {
+	l := fixture(t)
+	d := l.dispatch(t)
+	l.full(t)
+	good := l.preview(t, "story", 2, op(t, "remove_moderation", object{"moderation": "w-trust"})).After[0].Reruns[0].Options[0].ID
+	for state, x := range map[string]Op{
+		TargetRemoved: op(t, "remove_moderation", object{"moderation": "w-urgency"}),
+		SpecGap:       op(t, "add_joint", object{"moderations": []string{"w-urgency", "w-trust"}}),
+		NoChange:      op(t, "redefine", object{"element": "speed-resp", "fields": object{"rationale": "x"}}),
+		NotExecutable: op(t, "add_edge", object{"edge": Edge{ID: "intent-speed", From: "intent", To: "speed"}}),
+	} {
+		p := l.preview(t, "story", 2, x)
+		r := p.After[0].Reruns[0]
+		if r.State != state || len(r.Options) != 0 {
+			t.Errorf("%s: %+v", state, r)
+		}
+		_, err := l.confirm("story", p, good)
+		is(t, err, refs.ErrInvalid)
+	}
+	if len(d.made(t)) != 0 {
+		t.Fatal("a proposal without an option")
+	}
+}
+
+func TestP10_R05_15_Match(t *testing.T) {
+	l := fixture(t)
+	s, err := script()
+	must(t, err)
+	model := l.full(t).Ref
+	reduced := l.change(t, "story", 2, op(t, "remove_moderation", object{"moderation": "w-trust"}))[0].Ref
+	for id, want := range s.Expected.Match {
+		m := map[string]refs.Ref{"full": model, "missing": model, "reduced": reduced}[id]
+		got := l.matched(t, m, "resp", stocked.run[id])
+		equal(t, []any{got.State, got.Terms.Missing, got.Terms.Extra}, []any{want.State, sorted(want.Missing), sorted(want.Extra)})
+	}
+	if x := l.matched(t, model, "resp", stocked.run["reduced"]); x.State != Mismatch || x.Structure != "different" {
+		t.Fatalf("%+v", x)
+	}
+	if x := l.matched(t, model, "intent", stocked.run["full"]); x.State != Mismatch || x.OutcomeSame != No {
+		t.Fatalf("another outcome: %+v", x)
+	}
+
+	// A column of the same name in another file is another variable.
+	l.gauge(t, "elsewhere", 0, MeasureRequest{Construct: l.construct["trust"], Kind: "column", Column: column("outputs/out/frame.csv", "trust")})
+	other := l.change(t, "story", 3, op(t, "batch", object{"ops": []Op{
+		op(t, "redefine", object{"element": "trust", "fields": object{"measure": l.measure["elsewhere"]}}),
+		op(t, "add_moderation", object{"node": "trust", "edge": "speed-resp"}),
+	}}))[0].Ref
+	x := l.matched(t, other, "resp", stocked.run["full"])
+	if x.State != Mismatch || x.Structure != "same" || !slices.ContainsFunc(x.Measures, func(c Compared) bool { return c.Factor == "trust" && c.Same == No }) {
+		t.Fatalf("%+v", x)
+	}
+	link := func(version int, run string) (Link, error) {
+		return l.AddLink(study, me, LinkRequest{RequestID: l.request(), Model: "story", BaseVersion: version, Kind: "run", Elements: []string{"speed-resp"}, Ref: stocked.run[run], Equation: "resp"})
+	}
+	_, err = link(4, "full")
+	refused(t, err, Mismatch)
+	_, err = link(3, "reduced")
+	if y := (*refs.Stale)(nil); !asStale(err, &y) {
+		t.Fatal(err)
+	}
+	l.change(t, "story", 4, op(t, "restore", object{"version": 2}))
+	part, err := link(5, "missing")
+	must(t, err)
+	equal(t, part.Match.State, Partial)
+	is(t, func() error {
+		_, err := l.AddLink(study, bot, LinkRequest{RequestID: l.request(), Model: "story", BaseVersion: 5, Kind: "run", Elements: []string{"speed-resp"}, Ref: stocked.run["full"], Equation: "resp"})
+		return err
+	}(), refs.ErrIdentity)
+	_, err = l.AddLink(study, me, LinkRequest{RequestID: l.request(), Model: "story", BaseVersion: 5, Kind: "run", Elements: []string{"nothing"}, Ref: stocked.run["full"], Equation: "resp"})
+	is(t, err, refs.ErrInvalid)
+}
+
+// simple stores a model of one arrow, with more on request.
+func (l *lab) simple(t testing.TB, id string, nodes []string, ops ...Op) refs.Ref {
+	t.Helper()
+	q := ModelRequest{RequestID: l.request(), ID: id, Edges: []Edge{{ID: nodes[0] + "-" + nodes[1], From: nodes[0], To: nodes[1]}}}
+	for i, n := range nodes {
+		time := map[bool]int{true: 1}[i == 1]
+		q.Nodes = append(q.Nodes, Node{ID: n, Construct: l.construct[id+"-"+n], Measure: new(l.measure[id+"-"+n]), Time: &time})
+	}
+	o, err := l.CreateModel(study, me, q)
+	must(t, err)
+	if len(ops) > 0 {
+		o = l.change(t, id, 1, op(t, "batch", object{"ops": ops}))[0]
+	}
+	return o.Ref
+}
+
+func (l *lab) measured(t testing.TB, model, node, run string, c ColumnRequest) {
+	t.Helper()
+	id := model + "-" + node
+	l.define(t, id, 0, Meaning{Name: id, Definition: &Definition{Text: id}})
+	c.Run = stocked.run[run]
+	l.gauge(t, id, 0, MeasureRequest{Construct: l.construct[id], Kind: "column", Column: &c})
+}
+
+func TestMatchOtherStudies(t *testing.T) {
+	l := fixture(t)
+	units := "outputs/out/product_month.csv"
+	l.measured(t, "app", "x", "app", ColumnRequest{File: units, Column: "x", Variable: "x"})
+	l.measured(t, "app", "y", "app", ColumnRequest{File: "data/panel.csv", Column: "y"})
+	app := l.simple(t, "app", []string{"x", "y"})
+	if x := l.matched(t, app, "y", stocked.run["app"]); x.State != Match {
+		t.Fatalf("%+v", x)
+	}
+	r, err := l.Read(study, app)
+	must(t, err)
+	if e := r.Equations[0].Estimable; e.State != Yes || e.N == 0 {
+		t.Fatalf("with fixed effects: %+v", e)
+	}
+	// The script centres the moderator itself, so nothing can be verified.
+	l.measured(t, "t01", "x", "derived", ColumnRequest{File: units, Column: "x"})
+	l.measured(t, "t01", "y", "derived", ColumnRequest{File: "data/units.csv", Column: "y"})
+	l.measured(t, "t01", "a", "derived", ColumnRequest{File: "data/units.csv", Column: "a"})
+	c := ColumnRequest{File: "data/units.csv", Column: "n"}
+	must(t, json.Unmarshal([]byte(`{"name":"nc","rule":"center"}`), &c.Derived))
+	l.measured(t, "t01", "n", "derived", c)
+	t01 := l.simple(t, "t01", []string{"x", "y", "n", "a"},
+		op(t, "add_moderation", object{"node": "n", "edge": "x-y"}), op(t, "add_control", object{"node": "a", "outcomes": []string{"y"}, "reason": "x"}))
+	if x := l.matched(t, t01, "y", stocked.run["derived"]); x.State != Unverifiable || x.Structure != "same" {
+		t.Fatalf("%+v", x)
+	}
+	// Measures of two runs have no run in common.
+	l.construct["mixed-x"], l.measure["mixed-x"] = l.construct["app-x"], l.measure["app-x"]
+	l.construct["mixed-y"], l.measure["mixed-y"] = l.construct["resp"], l.measure["resp"]
+	r, err = l.Read(study, l.simple(t, "mixed", []string{"x", "y"}))
+	must(t, err)
+	if e := r.Equations[0].Estimable; e.State != Unknown || !slices.Contains(e.Reasons, "no_common_run") {
+		t.Fatalf("%+v", e)
+	}
+}
+
+// Two variables read from one column are one term of a run.
+func TestDuplicateColumn(t *testing.T) {
+	l := fixture(t)
+	l.full(t)
+	twin := l.node("trust")
+	twin.ID = "twin"
+	p := l.preview(t, "story", 2, op(t, "add_moderation", object{"node": twin, "edge": "speed-resp"}))
+	if x := p.After[0].Reruns[0]; x.State != NotExecutable || !slices.Equal(x.Reasons, []string{"collinear", "duplicate_term"}) {
+		t.Fatalf("%+v", x)
+	}
+	done, err := l.confirm("story", p)
+	must(t, err)
+	_, err = l.Match(study, done.Outputs[0].Ref, "resp", stocked.run["full"])
+	refused(t, err, "duplicate_term")
+}
+
+func TestCrash(t *testing.T) {
+	if dir := os.Getenv("CAUSAL_DIR"); dir != "" {
+		child(t, dir)
+		return
+	}
+	l := fixture(t)
+	two := l.full(t)
+	p := l.preview(t, "story", 2, op(t, "remove_moderation", object{"moderation": "w-trust"}))
+	reduce := ChangeRequest{RequestID: "crashed", BaseVersion: 2, Op: p.Op, SHA256: p.SHA256, Rerun: []string{p.After[0].Reruns[0].Options[0].ID}}
+	p = l.preview(t, "story", 2, op(t, "fork_order", object{"edge": "resp-intent", "mediators": []any{l.node("warmth"), l.node("ability")}, "keep_direct": false}))
+	split := ChangeRequest{RequestID: "crashed", BaseVersion: 2, Op: p.Op, SHA256: p.SHA256}
+	from := l.dir
+
+	for _, at := range []string{"prepared", "committed", "published", "answered", "bound"} {
+		t.Run(at, func(t *testing.T) {
+			l := l.copied(t, from)
+			d := l.dispatch(t)
+			l.kill(t, reduce, at)
+			latest := func() (o refs.Object) {
+				must(t, l.read(study, func(r *reader) (err error) { o, err = r.Latest("model", "story"); return err }))
+				return o
+			}
+			if want := map[bool]int{true: 2, false: 3}[at == "prepared"]; latest().Ref.Version != want {
+				t.Fatal(latest().Ref)
+			}
+			if at == "answered" {
+				// The proposal exists already, and its binding does not yet.
+				made := d.made(t)[0]
+				l.authorize(refs.Proposal{ChildRequestID: made.RequestID, Proposal: &refs.Receipt{ID: "p-" + made.RequestID, ContentSHA256: "any"}}, "reduced")
+				equal(t, l.matched(t, latest().Ref, "resp", stocked.run["reduced"]).State, refs.BindingPending)
+			}
+			must(t, l.Journal.Recover())
+			for range 2 {
+				done, err := l.Change(study, me, "story", reduce)
+				must(t, err)
+				if len(done.Outputs) != 1 || done.Outputs[0].Ref.Version != 3 || done.Proposals[0].State != refs.Proposed {
+					t.Fatalf("%+v", done)
+				}
+				l.Runs = stocked.kept
+				run := l.authorize(done.Proposals[0], "reduced")
+				if x := l.matched(t, done.Outputs[0].Ref, "resp", run); x.State != Match {
+					t.Fatalf("%+v", x)
+				}
+				if x := l.matched(t, two.Ref, "resp", run); x.State != Mismatch {
+					t.Fatalf("%+v", x)
+				}
+			}
+			if n := len(d.made(t)); n != 1 {
+				t.Fatal("proposals", n)
+			}
+		})
+	}
+	t.Run("fork", func(t *testing.T) {
+		l := l.copied(t, from)
+		l.kill(t, split, "first-output")
+		must(t, l.read(study, func(r *reader) error {
+			ids, err := r.IDs("model")
+			must(t, err)
+			forks, err := r.IDs("fork")
+			if len(ids) != 4 || len(forks) != 1 {
+				t.Fatal("half of a fork", ids, forks)
+			}
+			return err
+		}))
+	})
+}
+
+func (l *lab) copied(t testing.TB, from string) *lab {
+	t.Helper()
+	next := &lab{dir: t.TempDir(), claim: l.claim, passage: l.passage, calls: l.calls, construct: maps.Clone(l.construct), measure: maps.Clone(l.measure)}
+	must(t, os.CopyFS(next.dir, os.DirFS(from)))
+	next.Store = open(t, next.dir)
+	return next
+}
+
+type crash struct {
+	Runs string
+	Run  map[string]refs.Ref
+	At   string
+	Q    ChangeRequest
+}
+
+// child makes one change and stops at a point, until it is killed.
+func child(t *testing.T, dir string) {
+	var c crash
+	must(t, json.NewDecoder(os.Stdin).Decode(&c))
+	stocked.runs, stocked.run = c.Runs, c.Run
+	l := &lab{Store: open(t, dir), dir: dir}
+	l.dispatch(t)
+	l.Journal.Fault = func(at string) {
+		if at == c.At {
+			json.NewEncoder(os.Stdout).Encode(at)
+			io.Copy(io.Discard, os.Stdin)
+			os.Exit(3)
+		}
+	}
+	_, err := l.Change(study, me, "story", c.Q)
+	t.Fatal("not stopped", err)
+}
+
+// kill makes a change in another process and ends that process at a point.
+func (l *lab) kill(t testing.TB, q ChangeRequest, at string) {
+	t.Helper()
+	bin, err := os.Executable()
+	must(t, err)
+	c := exec.Command(bin, "-test.run=^TestCrash$")
+	c.Env = append(os.Environ(), "CAUSAL_DIR="+l.dir)
+	c.Stderr = os.Stderr
+	in, err := c.StdinPipe()
+	must(t, err)
+	defer in.Close()
+	out, err := c.StdoutPipe()
+	must(t, err)
+	must(t, c.Start())
+	must(t, json.NewEncoder(in).Encode(crash{stocked.runs, stocked.run, at, q}))
+	var got string
+	if err = json.NewDecoder(out).Decode(&got); err != nil || got != at {
+		c.Process.Kill()
+		t.Fatal("did not reach", at, got, errors.Join(err, c.Wait()))
+	}
+	must(t, c.Process.Signal(syscall.SIGKILL))
+	if c.Wait() == nil || c.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+		t.Fatal("not killed")
+	}
+}

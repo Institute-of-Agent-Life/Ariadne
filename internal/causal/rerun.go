@@ -2,11 +2,13 @@ package causal
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -139,9 +141,17 @@ func (r *Run) rerun(list []Equation, order Order) (Rerun, error) {
 	if out.Reasons = q.blocked(); len(out.Reasons) > 0 {
 		return out, nil
 	}
+	if x := q.Estimable; x != nil && x.State == No {
+		out.Reasons = append(out.Reasons, x.Reasons...)
+	}
 	m, err := r.mapping(q)
-	if err != nil {
+	if no := (*library.Refused)(nil); errors.As(err, &no) {
+		out.Reasons = append(out.Reasons, no.Reasons...)
+	} else if err != nil {
 		return out, err
+	}
+	if len(out.Reasons) > 0 {
+		return out, nil
 	}
 	want, now := m.names(), canonicals(e.Settings.Terms)
 	known := !slices.ContainsFunc(q.factors(), func(f Factor) bool { return r.same(r.named(f)) != Yes })

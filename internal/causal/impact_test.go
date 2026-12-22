@@ -307,6 +307,8 @@ func TestP10_Q992_Earlier(t *testing.T) {
 		t.Fatal("a verdict without its passage", err)
 	}
 	is(t, save("guess", "", nil), refs.ErrInvalid)
+	_, err := l.SaveOrder(study, me, OrderRequest{Head: l.head(id, 1), Branch: "third", OrderBasis: Undetermined})
+	is(t, err, refs.ErrInvalid)
 	is(t, save("timed_measurement", "maybe", &l.passage), refs.ErrInvalid)
 	for _, x := range []struct{ basis, verdict, want string }{
 		{"timed_measurement", "unreviewed", Undetermined},
@@ -327,7 +329,7 @@ func TestP10_Q992_Earlier(t *testing.T) {
 	if now() != Undetermined {
 		t.Fatal("the passage was withdrawn")
 	}
-	_, err := l.SaveOrder(study, bot, OrderRequest{Head: l.head(id, version), Branch: "m1_first", OrderBasis: Undetermined})
+	_, err = l.SaveOrder(study, bot, OrderRequest{Head: l.head(id, version), Branch: "m1_first", OrderBasis: Undetermined})
 	is(t, err, refs.ErrIdentity)
 }
 
@@ -403,4 +405,18 @@ func TestSharedSample(t *testing.T) {
 	m.Nodes[1].Time = new(0)
 	must(t, r.conclude(f, m, book{}, nil, &j))
 	equal(t, j.Conclusion.Missing, []string{"source_before_mediators"})
+}
+
+func TestPathsAndCells(t *testing.T) {
+	l := fixture(t)
+	l.full(t)
+	p := l.preview(t, "story", 2, op(t, "add_joint", object{"moderations": []string{"w-urgency", "w-trust"}}))
+	after := p.After[0]
+	equal(t, after.Paths, []Path{{Nodes: []string{"speed", "resp", "intent"}, Edges: []string{"speed-resp", "resp-intent"}, Conditional: true,
+		Product: "(β[speed→resp] + β[speed:urgency→resp]·urgency + β[speed:trust→resp]·trust + β[speed:trust:urgency→resp]·trust·urgency) × β[resp→intent]"}})
+	if len(p.Before.Cells) != 0 || len(after.Cells) != 1 || after.Cells[0].Joint != "joint" {
+		t.Fatalf("%+v", after.Cells)
+	}
+	// Two values of speed, two of urgency and nine of trust. Some cells are empty.
+	equal(t, []any{after.Cells[0].Cells, after.Cells[0].Smallest}, []any{36, 0})
 }

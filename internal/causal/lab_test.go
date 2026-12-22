@@ -200,8 +200,9 @@ func fixture(t *testing.T) *lab {
 		must(t, err)
 		stocked.lab = &lab{dir: dir, construct: map[string]refs.Ref{}, measure: map[string]refs.Ref{}}
 		stocked.runs, stocked.run = filepath.Join(dir, "runs"), map[string]refs.Ref{}
-		for _, id := range []string{"full", "reduced", "missing"} {
-			stocked.run[id] = archived(t, examples+id+".manifest.json")
+		for id, manifest := range map[string]string{"full": "p10-literature/full", "reduced": "p10-literature/reduced", "missing": "p10-literature/missing",
+			"app": "p06-app/python-A", "derived": "p02-three-maps/t01/interaction"} {
+			stocked.run[id] = archived(t, "../../examples/"+manifest+".manifest.json")
 		}
 		must(t, os.Mkdir(filepath.Join(dir, "study"), 0o700))
 		root, err := os.OpenRoot(filepath.Join(dir, "study"))

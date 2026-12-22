@@ -582,13 +582,13 @@ func (x *toModerator) apply(m *Model) error {
 	}
 	target := x.Target.id
 	if target == "" {
+		if m.node(x.Target.From) == nil || m.node(x.Target.To) == nil {
+			return refuse("node_missing")
+		}
 		if m.between(x.Target.From, x.Target.To) == nil {
 			if err = m.join(x.Target.From, x.Target.To); err != nil {
 				return err
 			}
-		}
-		if m.node(x.Target.From) == nil || m.node(x.Target.To) == nil {
-			return refuse("node_missing")
 		}
 		target = m.between(x.Target.From, x.Target.To).ID
 	}

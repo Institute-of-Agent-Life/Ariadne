@@ -1,0 +1,479 @@
+package causal
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/suggest"
+)
+
+// activity is a log in memory.
+type activity struct {
+	list []Event
+	torn bool
+}
+
+func (a *activity) Events(refs.Study) ([]Event, bool, error) { return a.list, !a.torn, nil }
+
+func (a *activity) add(kind string, run string) {
+	e := Event{Seq: len(a.list) + 1, Kind: kind}
+	if run != "" {
+		e.Run = new(stocked.run[run])
+	}
+	a.list = append(a.list, e)
+}
+
+func speed(low, high string) Treatment {
+	return Treatment{Node: "speed", Kind: "manipulated", Levels: []Level{{"slow", low, "speed"}, {"fast", high, "speed"}}}
+}
+
+func urgency() Treatment {
+	return Treatment{Node: "urgency", Kind: "manipulated", Levels: []Level{{"low", "一个月后到职", "urgency"}, {"high", "次日到职", "urgency"}}}
+}
+
+func planned(id, element, failure string, weights map[string]int) Planned {
+	return Planned{ID: id, Elements: []string{element}, Weights: weights, Failure: failure}
+}
+
+// factorial is the design with both factors manipulated.
+func (l *lab) factorial(model refs.Ref, base int) ExperimentRequest {
+	q := l.design(model)
+	q.BaseVersion = base
+	q.Factors = []Treatment{speed("隔日回信", "立刻回信"), urgency()}
+	q.Contrasts = []Planned{
+		planned("low", "speed-resp", "快速组不较高", map[string]int{"slow-low": -1, "fast-low": 1}),
+		planned("high", "speed-resp", "快速组不较高", map[string]int{"slow-high": -1, "fast-high": 1}),
+		planned("interaction", "w-urgency", "两个差相同", map[string]int{"slow-low": 1, "slow-high": -1, "fast-low": -1, "fast-high": 1}),
+	}
+	return q
+}
+
+func (l *lab) draft(t testing.TB) Draft {
+	t.Helper()
+	d, err := l.Draft(study, "draft")
+	must(t, err)
+	return d
+}
+
+func (l *lab) save(t testing.TB, q ExperimentRequest) Draft {
+	t.Helper()
+	_, err := l.SaveExperiment(study, me, q)
+	must(t, err)
+	return l.draft(t)
+}
+
+func TestP10_T05_Factorial(t *testing.T) {
+	l := fixture(t)
+	model := l.full(t).Ref
+	q := l.design(model)
+	q.Factors = []Treatment{speed("隔日回信", "立刻回信"), {Node: "urgency", Kind: "measured"}}
+	q.Contrasts = []Planned{planned("speed", "speed-resp", "快速组不较高", map[string]int{"slow": -1, "fast": 1})}
+	d := l.save(t, q)
+	equal(t, []any{d.Experiment.Groups, d.IncompleteFactorial, d.Incomplete}, []any{[]string{"slow", "fast"}, false, []Finding{}})
+
+	d = l.save(t, l.factorial(model, 1))
+	equal(t, []any{d.Experiment.Groups, d.MissingContrasts}, []any{[]string{"slow-low", "slow-high", "fast-low", "fast-high"}, []string{}})
+	if d.Experiment.Sample.N != nil || d.Experiment.Sample.Decision != nil {
+		t.Fatal("somebody filled in how many to recruit")
+	}
+
+	_, err := l.SetSample(study, me, SampleRequest{l.head("draft", 2), 0, "x"})
+	is(t, err, refs.ErrInvalid)
+	_, err = l.SetSample(study, bot, SampleRequest{l.head("draft", 2), 312, "x"})
+	is(t, err, refs.ErrIdentity)
+	for i, n := range []int{312, 400} {
+		o, err := l.SetSample(study, me, SampleRequest{l.head("draft", 2+i), n, "按最小可检测效应"})
+		must(t, err)
+		if x := decode[Experiment](t, o).Sample; *x.N != n || x.Decision == nil {
+			t.Fatalf("%+v", x)
+		}
+	}
+	// A new design keeps the decision, and an earlier one is not mine to change.
+	if d = l.save(t, l.factorial(model, 4)); *d.Experiment.Sample.N != 400 {
+		t.Fatal(d.Experiment.Sample)
+	}
+	_, err = l.SetSample(study, me, SampleRequest{l.head("draft", 2), 1, "x"})
+	if x := (*refs.Stale)(nil); !asStale(err, &x) {
+		t.Fatal(err)
+	}
+}
+
+func TestP10_R05_14_Experiment(t *testing.T) {
+	l := fixture(t)
+	model := l.full(t).Ref
+	q := l.factorial(model, 0)
+	q.Dropped = []string{"fast-high"}
+	q.Measures = []refs.Ref{l.measure["warmth"], l.measure["ability"]}
+	q.OrderConditions = [][]string{{"warmth", "ability"}, {"ability", "warmth"}}
+	d := l.save(t, q)
+	equal(t, []any{d.Experiment.Groups, d.MissingGroups, d.MissingContrasts, d.IncompleteFactorial, len(d.Notes)},
+		[]any{[]string{"slow-low", "slow-high", "fast-low"}, []string{"fast-high"}, []string{"high", "interaction"}, true, 1})
+
+	// The draft keeps the scale that it was planned with.
+	old := l.measure["warmth"]
+	l.gauge(t, "warmth", 1, MeasureRequest{Construct: l.construct["warmth"], Kind: "scale", Scale: &Scale{Name: "新量表", Items: []string{"新题项"}}})
+	l.change(t, "story", 2, op(t, "remove_moderation", object{"moderation": "w-urgency"}))
+	d = l.draft(t)
+	if d.Experiment.Measures[0] != old || d.Experiment.Model != model {
+		t.Fatal("the draft moved along")
+	}
+
+	// Four groups are not enough without how and what would count against it.
+	q = l.factorial(model, 1)
+	q.Factors[0].Levels[0].Operation = ""
+	q.Factors[1].Levels[1].Element = ""
+	q.Contrasts[2].Failure = " "
+	d = l.save(t, q)
+	equal(t, d.Incomplete, []Finding{{Element: "speed.slow", Code: "no_operation"}, {Element: "urgency.high", Code: "no_element"}, {Element: "interaction", Code: "no_failure"}})
+	if len(d.Experiment.Groups) != 4 {
+		t.Fatal(d.Experiment.Groups)
+	}
+
+	for name, edit := range map[string]func(*ExperimentRequest){
+		"rule":     func(q *ExperimentRequest) { q.Rule.Text = " " },
+		"edges":    func(q *ExperimentRequest) { q.Edges = nil },
+		"edge":     func(q *ExperimentRequest) { q.Edges = []string{"nothing"} },
+		"factor":   func(q *ExperimentRequest) { q.Factors[0].Node = "nobody" },
+		"kind":     func(q *ExperimentRequest) { q.Factors[0].Kind = "measured" },
+		"level":    func(q *ExperimentRequest) { q.Factors[0].Levels[1].ID = "slow" },
+		"group":    func(q *ExperimentRequest) { q.Dropped = []string{"never"} },
+		"weight":   func(q *ExperimentRequest) { q.Contrasts[0].Weights["slow-low"] = 2 },
+		"cell":     func(q *ExperimentRequest) { q.Contrasts[0].Weights["nowhere"] = 1 },
+		"element":  func(q *ExperimentRequest) { q.Contrasts[0].Elements = []string{"speed"} },
+		"contrast": func(q *ExperimentRequest) { q.Contrasts[1].ID = "low" },
+		"page":     func(q *ExperimentRequest) { q.OrderConditions = [][]string{{"ability"}} },
+	} {
+		q := l.factorial(model, 2)
+		edit(&q)
+		if _, err := l.SaveExperiment(study, me, q); !errors.Is(err, refs.ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	_, err := l.SaveExperiment(study, bot, l.factorial(model, 2))
+	is(t, err, refs.ErrIdentity)
+	// A request has no place for what the researcher decides elsewhere.
+	for _, field := range []string{"sample", "groups", "origin"} {
+		var q ExperimentRequest
+		is(t, refs.Parse([]byte(`{"`+field+`":{}}`), &q), refs.ErrInvalid)
+	}
+}
+
+func TestVerdicts(t *testing.T) {
+	l := fixture(t)
+	q := l.factorial(l.full(t).Ref, 0)
+	q.Rule.Test = "两因子验证性因素分析"
+	version := 1
+	if d := l.save(t, q); d.Order != Undetermined || d.Experiment.Rule.OnMissing != Undetermined {
+		t.Fatalf("%+v", d)
+	}
+	set := func(by refs.Actor, matter, state string, basis *refs.Ref) error {
+		_, err := l.SetVerdict(study, by, VerdictRequest{l.head("draft", version), matter, state, basis, "核对"})
+		if err == nil {
+			version++
+		}
+		return err
+	}
+	var field *refs.FieldError
+	if err := set(me, "discriminant", "pass", nil); !errors.As(err, &field) || field.Fields[0] != "basis" {
+		t.Fatal(err)
+	}
+	is(t, set(bot, "discriminant", "pass", nil), refs.ErrIdentity)
+	is(t, set(bot, "order_evidence", Sufficient, &l.passage), refs.ErrIdentity)
+	is(t, set(me, "discriminant", Sufficient, &l.passage), refs.ErrInvalid)
+	is(t, set(me, "significance", "pass", &l.passage), refs.ErrInvalid)
+
+	run := stocked.run["full"]
+	must(t, set(me, "order_evidence", Sufficient, &l.passage))
+	if l.draft(t).Order != Undetermined {
+		t.Fatal("nobody showed that the two are distinct")
+	}
+	must(t, set(me, "discriminant", "fail", &run))
+	if l.draft(t).Order != Undetermined {
+		t.Fatal("they are not distinct")
+	}
+	must(t, set(me, "discriminant", "pass", &run))
+	if l.draft(t).Order != Supported {
+		t.Fatalf("%+v", l.draft(t).Experiment.Rule)
+	}
+	l.withdraw(t)
+	if l.draft(t).Order != Undetermined {
+		t.Fatal("the passage was withdrawn")
+	}
+	is(t, set(me, "order_evidence", Sufficient, &l.claim), refs.ErrInvalid)
+	// Another test has to be passed anew.
+	q.BaseVersion, q.RequestID, q.Rule.Test = version, l.request(), "另一种检验"
+	if d := l.save(t, q); d.Experiment.Rule.Discriminant.State != "untested" {
+		t.Fatalf("%+v", d.Experiment.Rule)
+	}
+}
+
+func TestRuleTiming(t *testing.T) {
+	seen := func(l *lab, columns ...string) ExperimentRequest {
+		q := l.factorial(l.full(t).Ref, 0)
+		for _, id := range columns {
+			q.Measures = append(q.Measures, l.measure[id])
+		}
+		return q
+	}
+	t.Run("after", func(t *testing.T) {
+		l, a := fixture(t), &activity{}
+		l.Activity = a
+		a.add(CoverageStarted, "")
+		a.add(ResultShown, "full")
+		if d := l.save(t, seen(l, "speed")); d.Timing != "after" || d.Experiment.Rule.Seen.ToSeq != 2 || d.Experiment.Rule.SetAt == nil {
+			t.Fatalf("%+v", d)
+		}
+	})
+	t.Run("before", func(t *testing.T) {
+		l, a := fixture(t), &activity{}
+		l.Activity = a
+		a.add(CoverageStarted, "")
+		q := seen(l, "speed")
+		if d := l.save(t, q); d.Timing != "before" {
+			t.Fatalf("%+v", d)
+		}
+		a.add(ResultShown, "full")
+		if d := l.draft(t); d.Timing != "before" {
+			t.Fatal("the snapshot changed")
+		}
+		// The same rule keeps its time, and another one is written now.
+		q.BaseVersion, q.RequestID = 1, l.request()
+		if d := l.save(t, q); d.Timing != "before" {
+			t.Fatal(d.Timing)
+		}
+		q.BaseVersion, q.RequestID, q.Rule.Text = 2, l.request(), "改写后的规则"
+		if d := l.save(t, q); d.Timing != "after" {
+			t.Fatal(d.Timing)
+		}
+	})
+	t.Run("link", func(t *testing.T) {
+		l, a := fixture(t), &activity{}
+		l.Activity = a
+		a.add(CoverageStarted, "")
+		a.add(ResultShown, "full")
+		// The draft measures something that this run did not use.
+		if d := l.save(t, seen(l, "inside")); d.Timing != "before" {
+			t.Fatal(d.Timing)
+		}
+		_, err := l.AddLink(study, me, LinkRequest{RequestID: l.request(), Model: "story", BaseVersion: 2, Kind: "run", Elements: []string{"speed-resp"}, Ref: stocked.run["full"], Equation: "resp"})
+		must(t, err)
+		if d := l.draft(t); d.Timing != "after" {
+			t.Fatal("a later link has to count", d.Timing)
+		}
+	})
+	for name, c := range map[string]func(*activity){
+		"no start":    func(a *activity) { a.list = a.list[1:] },
+		"hole":        func(a *activity) { a.list[1].Seq++ },
+		"torn":        func(a *activity) { a.torn = true },
+		"older runs":  func(a *activity) { a.list[0].Older = true },
+		"unknown run": func(a *activity) { a.add(ResultShown, "derived") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			l, a := fixture(t), &activity{}
+			l.Activity = a
+			a.add(CoverageStarted, "")
+			a.add("other", "")
+			c(a)
+			if d := l.save(t, seen(l, "inside")); d.Timing != Unknown {
+				t.Fatalf("%+v", d.Experiment.Rule.Seen)
+			}
+		})
+	}
+	t.Run("no log", func(t *testing.T) {
+		l := fixture(t)
+		if d := l.save(t, seen(l, "inside")); d.Timing != Unknown {
+			t.Fatal(d.Timing)
+		}
+	})
+}
+
+func (l *lab) suggestions() *suggest.Store {
+	s := suggest.New(l.Library, Models{l.Store}, Experiments{l.Store})
+	s.Aliases = l.Aliases
+	return s
+}
+
+func TestAdoptExperiment(t *testing.T) {
+	l := fixture(t)
+	s := l.suggestions()
+	q := l.factorial(l.full(t).Ref, 0)
+	body := func(more object) json.RawMessage {
+		var x object
+		must(t, json.Unmarshal([]byte(text(t, ExperimentBody{q.Model, q.Design})), &x))
+		// The core keeps this name for itself wherever an assistant writes it.
+		delete(x, "timing")
+		for k, v := range more {
+			x[k] = v
+		}
+		return json.RawMessage(text(t, x))
+	}
+	submit := func(content json.RawMessage) (refs.Object, error) {
+		return s.Submit(study, bot, suggest.Submission{RequestID: l.request(), Tool: "suggest_model", Kind: "experiment", Content: content})
+	}
+	_, err := submit(body(object{"sample": object{"n": 312}}))
+	if field := (*refs.FieldError)(nil); !errors.As(err, &field) {
+		t.Fatal("an assistant filled in the size of the sample", err)
+	}
+	o, err := submit(body(nil))
+	must(t, err)
+	c := suggest.Choice{ID: o.Ref.ID}
+	p, err := s.Preview(study, c)
+	must(t, err)
+	done, err := s.Adopt(study, me, suggest.AdoptRequest{RequestID: l.request(), Choice: c, SuggestionSHA256: o.Ref.SHA256, PreviewSHA256: p.SHA256})
+	must(t, err)
+	x := decode[Experiment](t, done.Outputs[0])
+	if x.Sample.N != nil || len(x.Groups) != 4 || *x.Origin.Origin != o.Ref || x.Rule.SetAt != nil {
+		t.Fatalf("%+v", x)
+	}
+	d, err := l.Draft(study, done.Outputs[0].Ref.ID)
+	must(t, err)
+	if d.Timing != Unknown {
+		t.Fatal(d.Timing)
+	}
+}
+
+func (l *lab) candidate(t testing.TB, ops ...Op) json.RawMessage {
+	t.Helper()
+	claim := object{"text": "信任改变速度的作用", "relation": "causal", "constructs": []string{}, "measure": nil, "measurable": "pending", "scope": object{"population": "", "setting": "", "time": "", "design": "experiment", "n": nil}, "boundary": "",
+		"strength": "unclear", "refutes": nil, "inference_scope": "", "passages": []object{{"passage": l.passage, "role": "support"}}, "statistics": []object{}}
+	return json.RawMessage(text(t, object{
+		"passages": []object{}, "claims": []object{claim, claim},
+		"recommendation": suggest.Recommendation{Role: "moderator", Theory: "理论推演", Claims: []suggest.Pointer{{Index: 0}}, Node: "trust", Edge: "speed-resp",
+			Indicator: "trust", Time: "回信之前", Competitor: "招聘时间压力", Test: "固定紧迫性后比较", Expected: "+", Opposite: "信任较高时减弱"},
+		"constructs": []object{{"name": "信赖", "definition": object{"text": "愿意依靠对方", "passage": l.passage}, "theories": []string{}, "aliases": []string{}, "evidence": []object{{"claim": 0, "use": "support", "parts": object{"passages": []int{0}, "statistics": []int{}}}}}, {"name": "没有用到"}},
+		"measures":   []object{{"construct": 0, "kind": "scale", "scale": object{"name": "信赖量表", "items": []string{"我信得过他"}, "passage": nil}}},
+		"ops":        ops,
+	}))
+}
+
+func TestAdoptModel(t *testing.T) {
+	l := fixture(t)
+	s := l.suggestions()
+	two := l.full(t)
+	evidence := func(claim int) []object {
+		return []object{{"claim": claim, "use": "support", "parts": object{"passages": []int{0}, "statistics": []int{}}}}
+	}
+	reliance := object{"id": "reliance", "construct": 0, "measure": 0, "time": 0}
+	ops := []Op{
+		op(t, "add_moderation", object{"node": reliance, "edge": "resp-intent"}),
+		op(t, "redefine", object{"element": "w-reliance", "fields": object{"evidence": append(evidence(0), evidence(1)...)}}),
+		op(t, "remove_moderation", object{"moderation": "w-trust"}),
+	}
+	o, err := s.Submit(study, bot, suggest.Submission{RequestID: l.request(), Tool: "suggest_model", Kind: "model", Content: l.candidate(t, ops...)})
+	must(t, err)
+	c := suggest.Choice{ID: o.Ref.ID, Target: &two.Ref, Selection: suggest.Selection{Claims: []int{0}, Ops: []int{0, 1}}}
+	p, err := s.Preview(study, c)
+	must(t, err)
+	kinds := []string{}
+	for _, x := range p.Outputs {
+		kinds = append(kinds, x.Kind)
+	}
+	equal(t, kinds, []string{"claim", "construct", "measure", "model"})
+	left := []string{}
+	for _, x := range p.Omitted {
+		left = append(left, x.Item)
+	}
+	equal(t, sorted(left), []string{"claims[1]", "constructs[1]", "ops[1].evidence", "ops[2]"})
+
+	// Something new rests on the arrow after the preview.
+	adopt := func() (refs.Result, error) {
+		return s.Adopt(study, me, suggest.AdoptRequest{RequestID: l.request(), Choice: c, SuggestionSHA256: o.Ref.SHA256, PreviewSHA256: p.SHA256})
+	}
+	q := l.design(two.Ref)
+	q.Edges = []string{"resp-intent"}
+	_, err = l.SaveExperiment(study, me, q)
+	must(t, err)
+	_, err = adopt()
+	var now *suggest.Changed
+	if !errors.As(err, &now) {
+		t.Fatal(err)
+	}
+	p = now.Now
+	done, err := adopt()
+	must(t, err)
+	m := decode[Model](t, done.Outputs[3])
+	w := m.moderation("w-reliance")
+	if done.Outputs[3].Ref.Version != 3 || w == nil || len(w.Evidence) != 1 || w.Evidence[0].Claim != done.Outputs[0].Ref || m.moderation("w-trust") == nil || *m.Origin.Origin != o.Ref {
+		t.Fatalf("%+v", m)
+	}
+	// The next change by hand is the researcher's own.
+	next := decode[Model](t, l.change(t, "story", 3, op(t, "remove_moderation", object{"moderation": "w-trust"}))[0])
+	if next.Origin.Origin != nil {
+		t.Fatal(next.Origin)
+	}
+
+	for _, bad := range []suggest.Selection{{}, {Ops: []int{9}}, {Ops: []int{1, 0}}, {Ops: []int{0, 0}}} {
+		c.Selection, c.Target = bad, nil
+		_, err := s.Preview(study, c)
+		is(t, err, refs.ErrInvalid)
+	}
+}
+
+func TestAdoptFork(t *testing.T) {
+	l := fixture(t)
+	s := l.suggestions()
+	ops := []Op{}
+	for _, id := range []string{"resp", "intent"} {
+		ops = append(ops, op(t, "add_node", object{"node": l.node(id)}))
+	}
+	ops = append(ops, op(t, "add_edge", object{"edge": Edge{ID: "resp-intent", From: "resp", To: "intent", Expected: "+", Evidence: []Evidence{}}}),
+		op(t, "fork_order", object{"edge": "resp-intent", "mediators": []any{l.node("warmth"), l.node("ability")}, "keep_direct": false}))
+	o, err := s.Submit(study, bot, suggest.Submission{RequestID: l.request(), Tool: "suggest_model", Kind: "model", Content: l.candidate(t, ops...)})
+	must(t, err)
+	c := suggest.Choice{ID: o.Ref.ID, Selection: suggest.Selection{Ops: []int{0, 1, 2, 3}}}
+	p, err := s.Preview(study, c)
+	must(t, err)
+	done, err := s.Adopt(study, me, suggest.AdoptRequest{RequestID: l.request(), Choice: c, SuggestionSHA256: o.Ref.SHA256, PreviewSHA256: p.SHA256})
+	must(t, err)
+	kinds := []string{}
+	for _, x := range done.Outputs {
+		kinds = append(kinds, x.Ref.Kind)
+	}
+	equal(t, kinds, []string{"model", "model", "model", "fork"})
+	if f := decode[Fork](t, done.Outputs[3]); f.Base != nil || *f.Origin.Origin != o.Ref {
+		t.Fatalf("%+v", f)
+	}
+}
+
+func TestUses(t *testing.T) {
+	l := fixture(t)
+	l.Library.Impact = l.Store
+	support := []Evidence{{Claim: l.claim, Use: "support", Parts: library.Parts{Passages: []int{0}, Statistics: []int{}}}}
+	l.define(t, "inside", 1, Meaning{Name: "inside", Definition: &Definition{Text: "x"}, Evidence: support})
+	l.define(t, "speed", 1, Meaning{Name: "speed", Definition: &Definition{Text: "x", Passage: &l.passage}})
+	l.gauge(t, "speed", 1, MeasureRequest{Construct: l.construct["speed"], Kind: "column", Column: column("data/panel.csv", "speed")})
+	model := l.full(t).Ref
+	_, err := l.SaveExperiment(study, me, l.factorial(model, 0))
+	must(t, err)
+
+	// The library asks with the locks of the study in its hands.
+	line, err := l.Library.SetStatus(study, me, library.StatusRequest{RequestID: l.request(), ID: "article", Status: "retracted", Reason: "撤回", Affected: library.Affected{All: true}})
+	must(t, err)
+	names := func(list []library.Use) []string {
+		out := []string{}
+		for _, u := range list {
+			out = append(out, u.User.Kind+":"+u.User.ID+":"+u.Element)
+		}
+		return slices.Compact(sorted(out))
+	}
+	equal(t, names(line.Impact.Direct), []string{"construct:speed:", "experiment:draft:", "measure:speed:", "model:story:speed"})
+	equal(t, names(line.Impact.Indirect), []string{"construct:inside:"})
+}
+
+func TestAliases(t *testing.T) {
+	l := fixture(t)
+	l.define(t, "trust", 1, Meaning{Name: "信任", Aliases: []string{"信赖", "共用"}})
+	l.define(t, "speed", 1, Meaning{Name: "速度", Aliases: []string{"共用"}})
+	must(t, l.read(study, func(r *reader) error {
+		got, err := l.Aliases(r.View)
+		must(t, err)
+		if _, ok := got["共用"]; ok || got["信赖"] != "trust" || got["速度"] != "speed" {
+			t.Fatal(got)
+		}
+		return nil
+	}))
+}

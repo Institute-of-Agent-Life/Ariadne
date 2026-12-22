@@ -2,6 +2,9 @@ package causal
 
 import (
 	"errors"
+	"io/fs"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -63,6 +66,21 @@ func TestP10_R05_10_Layout(t *testing.T) {
 	is(t, err, refs.ErrInvalid)
 	_, err = l.SaveLayout(study, bot, LayoutRequest{l.head("story", 3), nil, 1})
 	is(t, err, refs.ErrIdentity)
+	// Everything but the layout and the records of the requests themselves.
+	files := func() (out []string) {
+		must(t, fs.WalkDir(os.DirFS(l.dir), ".", func(name string, d fs.DirEntry, err error) error {
+			if !d.IsDir() && !strings.Contains(name, "layout") && !strings.HasPrefix(name, "intents/") {
+				out = append(out, name)
+			}
+			return err
+		}))
+		return out
+	}
+	before := files()
+	for i := range 10 {
+		move(3+i, 0, map[string]Point{"speed": {float64(i), 0}})
+	}
+	equal(t, files(), before)
 	_, err = l.SaveLayout(study, me, LayoutRequest{l.head("story", 1), nil, 0})
 	if stale := (*refs.Stale)(nil); !asStale(err, &stale) {
 		t.Fatal(err)

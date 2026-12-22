@@ -397,6 +397,7 @@ func TestP10_V190_Role(t *testing.T) {
 	}
 	denied(t, turned, "edges_do_not_meet", "to_moderator", object{"node": "resp", "in_edge": "speed-trust", "out_edge": "trust-resp", "target": "resp-intent"})
 	denied(t, turned, "edge_missing", "to_moderator", object{"node": "trust", "in_edge": "speed-trust", "out_edge": "trust-resp", "target": "speed-resp"})
+	denied(t, turned, "node_missing", "to_moderator", object{"node": "trust", "in_edge": "speed-trust", "out_edge": "trust-resp", "target": object{"from": "speed", "to": "nobody"}})
 	denied(t, turned, "edge_missing", "to_moderator", object{"node": "trust", "in_edge": "nothing", "out_edge": "trust-resp", "target": "resp-intent"})
 
 	// A structure is taken back as another version.
