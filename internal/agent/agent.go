@@ -38,8 +38,8 @@ const turnSeconds = 600
 
 func hash(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 
-// letters names a value without digits, so that it never looks like a key.
-func letters(s string) string {
+// Letters names a value without digits, so that it never looks like a key.
+func Letters(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= 'a' {
 			return r - 'a' + 'q'
@@ -173,7 +173,7 @@ func (r *Runner) guard(s *jobs.Store) {
 			}
 		}
 		if j.Kind == "model_turn" && spec.Kind == "task" {
-			if e := passed(s, spec); e != nil {
+			if e := passed(s, spec.Settings.ID, spec.Executor); e != nil {
 				return e
 			}
 		}
@@ -210,7 +210,9 @@ func (r *Runner) spec(task string) (Spec, jobs.Task, error) {
 	return spec, t, e
 }
 
-func (r *Runner) catalog(spec Spec) (*egress.Catalog, error) { return r.Catalog(spec.Base, spec.Fields) }
+func (r *Runner) catalog(spec Spec) (*egress.Catalog, error) {
+	return r.Catalog(spec.Base, spec.Fields)
+}
 
 // Catalog opens a run for the disclosure checks, once for all users.
 func (r *Runner) Catalog(base string, fields egress.Fields) (*egress.Catalog, error) {
@@ -239,7 +241,7 @@ func (r *Runner) name(spec Spec, base string) (string, error) {
 	for n := range 100 {
 		id := base
 		if n > 0 {
-			id += "-" + letters(fmt.Sprint(n))[:4]
+			id += "-" + Letters(fmt.Sprint(n))[:4]
 		}
 		if c.Log([]byte(id+" "+jobs.ID(id))) != "" {
 			return id, nil
@@ -429,7 +431,7 @@ func (r *Runner) begin(q Request, kind, from string) (Spec, jobs.Task, error) {
 	if q.Sample != "" {
 		spec.Sample = hash([]byte(q.Sample))
 	}
-	if spec.TaskID, e = r.name(spec, "agent-"+letters(q.RequestID)); e != nil {
+	if spec.TaskID, e = r.name(spec, "agent-"+Letters(q.RequestID)); e != nil {
 		return none(e)
 	}
 	t := jobs.Task{ID: spec.TaskID, Study: q.Study, Branch: run.Declaration.Branch.ID, Selection: q.Selection, Goal: q.Goal, Channel: q.Settings.ID, By: q.By, ContinuesFrom: from}
@@ -500,7 +502,7 @@ func (r *Runner) create(q Request, spec Spec, t jobs.Task, handoff *Handoff) err
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return e
 	} else if spec.Kind == "task" {
-		if e = passed(r.s, spec); e != nil {
+		if e = passed(r.s, spec.Settings.ID, spec.Executor); e != nil {
 			return e
 		}
 		shown, e := r.copy(spec, t)

@@ -95,6 +95,11 @@ func textID(request string) string {
 	return "assist-text-" + strings.TrimPrefix(jobs.ID(request), "job-")
 }
 
+// Deliveries names what Prepare stages for a request.
+func Deliveries(request string) (files, instruction string) {
+	return copyID(request), textID(request)
+}
+
 // Prepare stages the visible copy and the instruction. The two digests belong
 // in the job binding. An excerpt grant with a count is used once for each.
 func (r *Runner) Prepare(request string, a egress.Access, seed string, instruction []egress.Reference) (copySHA, instructionSHA string, err error) {
@@ -410,3 +415,16 @@ func (c Channel) secret() (string, error) {
 }
 
 var variable = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+
+// Read returns the result of a finished delegation.
+func Read(s *jobs.Store, job string) (*Result, error) {
+	b, e := s.Root.ReadFile(resultFile(job))
+	if e != nil {
+		return nil, e
+	}
+	var r Result
+	if json.Unmarshal(b, &r) != nil || r.Job != job {
+		return nil, jobs.ErrUnverified
+	}
+	return &r, nil
+}

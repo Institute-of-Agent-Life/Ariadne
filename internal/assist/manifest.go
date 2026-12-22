@@ -388,14 +388,18 @@ func (r *Runner) clean(id, secret string, free bool) ([]string, error) {
 	return found, err
 }
 
-// Sweep cleans the copies that an interrupted core left behind. It leaves a
-// copy alone while its job is open or a process still uses it.
+// Sweep ends the assistants of a core that died and cleans the copies that it
+// left behind. It leaves a copy alone while its job is open or a process still
+// uses it.
 func (r *Runner) Sweep() error {
 	dirs, err := fs.ReadDir(r.Store.Root.FS(), "assist")
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	for _, d := range dirs {
+		if j, e := r.Store.Get(d.Name()); e == nil {
+			err = errors.Join(err, orphan(j))
+		}
 		if _, e := r.Store.Root.Lstat(folder(d.Name()) + "/" + credentialFile); e == nil {
 			err = errors.Join(err, r.sweep(d.Name()))
 		}

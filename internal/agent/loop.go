@@ -24,7 +24,7 @@ type State struct {
 // Exactly one job belongs to a send, and an existing job is never sent again.
 func (r *Runner) send(ctx context.Context, spec Spec, t jobs.Task, n int, origin string, m message, inputs []string) (*jobs.Job, error) {
 	if origin == "" {
-		origin = "step-" + letters(fmt.Sprintf("%s/%d", t.ID, n))
+		origin = "step-" + Letters(fmt.Sprintf("%s/%d", t.ID, n))
 	}
 	b, e := r.turnBinding(spec, t, n, origin)
 	if e != nil {
@@ -107,7 +107,7 @@ func (r *Runner) step(t jobs.Task, hist []turnState) (string, error) {
 		h, e := r.handoff(t.ID)
 		return h.Origin, e
 	}
-	return "step-" + letters(fmt.Sprintf("%s/%d", t.ID, n)), nil
+	return "step-" + Letters(fmt.Sprintf("%s/%d", t.ID, n)), nil
 }
 
 // pending reports a run request that only the researcher holds up.

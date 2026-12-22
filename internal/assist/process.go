@@ -67,6 +67,41 @@ func (p *process) name() string {
 	return fmt.Sprintf("local-%d-%d", p.cmd.Process.Pid, p.began.UnixNano())
 }
 
+// orphan ends an assistant whose core died, because nobody holds it to its time
+// or its cost any more. Only a leader with the recorded id and start is proven
+// to be ours. Without one nothing is touched.
+func orphan(j *jobs.Job) error {
+	var pid int
+	var began int64
+	if n, _ := fmt.Sscanf(j.Accepted, "local-%d-%d", &pid, &began); j.Kind != "assist" || j.Exec != "unverified" || n != 2 || pid < 2 {
+		return nil
+	}
+	ours := func() bool {
+		cmd := exec.Command("/bin/ps", "-o", "pgid=,lstart=", "-p", strconv.Itoa(pid))
+		cmd.Env = []string{"LC_ALL=C"}
+		out, err := cmd.Output()
+		words := strings.Fields(string(out))
+		if err != nil || len(words) != 6 || words[0] != strconv.Itoa(pid) {
+			return false
+		}
+		at, err := time.ParseInLocation("Mon Jan 2 15:04:05 2006", strings.Join(words[1:], " "), time.Local)
+		return err == nil && at.Sub(time.Unix(0, began)).Abs() <= 2*time.Second
+	}
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+		if !ours() {
+			return nil
+		}
+		if err := syscall.Kill(-pid, sig); err != nil {
+			return ignore(err, syscall.ESRCH)
+		}
+		syscall.Kill(-pid, syscall.SIGCONT)
+		for end := time.Now().Add(2 * time.Second); syscall.Kill(-pid, 0) == nil && time.Now().Before(end); {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	return nil
+}
+
 // launch makes the last check and the fork one step under dispatch.lock. A
 // withdrawal is either seen here or finds a process to stop.
 func (x *work) launch(p *process) error {

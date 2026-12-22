@@ -36,9 +36,10 @@ type desk struct {
 	*agent.Runner
 	s        *jobs.Store
 	branches *branch.Dispatcher // for the stores of delegated tasks
-	work   *os.Root
-	engine *engine
-	ending context.Context // ends the event streams
+	runs     string
+	work     *os.Root
+	engine   *engine
+	ending   context.Context // ends the event streams
 
 	mu    sync.Mutex
 	turns map[string]*sync.Mutex // one per request id
@@ -54,7 +55,7 @@ func openDesk(ctx context.Context, runs, work *os.Root) (*desk, error) {
 		r.Close()
 		return nil, e
 	}
-	d := &desk{Runner: r, s: r.Jobs(), branches: b, work: work, engine: newEngine(r), ending: ctx, turns: map[string]*sync.Mutex{}}
+	d := &desk{Runner: r, s: r.Jobs(), branches: b, runs: runs.Name(), work: work, engine: newEngine(r), ending: ctx, turns: map[string]*sync.Mutex{}}
 	d.engine.advance = d.advance
 	return d, nil
 }
@@ -83,7 +84,7 @@ const (
 
 // describe keeps paths and text from outside out of a message.
 func describe(e error) string {
-	for _, known := range []error{jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict} {
+	for _, known := range []error{jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict} {
 		if errors.Is(e, known) {
 			return known.Error()
 		}
@@ -97,7 +98,7 @@ func status(e error) (int, string) {
 		status int
 		code   string
 	}{
-		{lineage.ErrBadRequest, 400, "bad_request"}, {agent.ErrInvalid, 400, "bad_request"}, {branch.ErrInvalid, 400, "bad_request"}, {branch.ErrStale, 409, "stale"}, {model.ErrSettings, 400, "bad_request"}, {yuki.ErrChannel, 400, "settings"}, {assist.ErrSetting, 400, "settings"},
+		{lineage.ErrBadRequest, 400, "bad_request"}, {agent.ErrInvalid, 400, "bad_request"}, {agent.ErrAccess, 409, "access"}, {branch.ErrInvalid, 400, "bad_request"}, {branch.ErrStale, 409, "stale"}, {model.ErrSettings, 400, "bad_request"}, {yuki.ErrChannel, 400, "settings"}, {assist.ErrSetting, 400, "settings"},
 		{yuki.ErrOffline, 503, "offline"}, {assist.ErrSandbox, 409, "sandbox"}, {assist.ErrCopy, 409, "stale"},
 		{lineage.ErrNotFound, 404, "not_found"}, {os.ErrNotExist, 404, "not_found"},
 		{jobs.ErrTaken, 409, "taken_over"}, {jobs.ErrRisk, 409, "risk"}, {jobs.ErrBudget, 409, "budget"}, {budget.ErrLimit, 409, "limit"},
@@ -439,10 +440,9 @@ func (c *visit) task(id string) (*taskView, error) {
 		v.Agent, v.State, v.Paused = &x, c.engine.state(id), c.Paused(id)
 	}
 	if delegated(id) {
-		if v.Errand, e = c.errandView(id); e != nil {
+		if v.Errand, v.State, e = c.errandView(id); e != nil {
 			return nil, e
 		}
-		v.State = c.engine.state(id)
 	}
 	if v.Takeover, e = c.held(id); e != nil {
 		return nil, e

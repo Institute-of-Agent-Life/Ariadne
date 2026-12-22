@@ -208,7 +208,7 @@ func TestStopAndLimits(t *testing.T) {
 	f.edit = nil
 	for limit, sent := range map[int64]int{999: 0, 1100: 1, 1130: 2} {
 		q := f.request("cost", "model/normal.json")
-		q.RequestID, q.Limits.Cost = "cost-"+letters(string(rune(sent)))[:8], limit
+		q.RequestID, q.Limits.Cost = "cost-"+Letters(string(rune(sent)))[:8], limit
 		f.bodies = nil
 		id = f.start(q)
 		if st := f.advance(id, "limit", ""); f.sent() != sent || len(f.show(id).Turns) != sent {

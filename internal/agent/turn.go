@@ -253,7 +253,7 @@ func (r *Runner) compose(spec Spec, t jobs.Task, request string, turn int, m mes
 	// A crash can leave content that no job took. If something is added before
 	// the next attempt, that is another delivery and needs another name.
 	draft, _ := json.Marshal([]any{a, m.refs})
-	b.ContextID = fmt.Sprintf("ctx-%s-v%d-%s", request, a.PolicyVersion, letters(string(draft))[:16])
+	b.ContextID = fmt.Sprintf("ctx-%s-v%d-%s", request, a.PolicyVersion, Letters(string(draft))[:16])
 	record, e := c.Stage(r.s, b.ContextID, a, m.refs, secret)
 	if e != nil {
 		return b, e
@@ -547,7 +547,7 @@ func clean(in jobs.Response, safe func(string) bool) (jobs.Response, []jobs.Reda
 		if strings.TrimSpace(c.ID) == "" || !safe(c.ID) {
 			// The same id gets the same name, so a repeated one is still found.
 			first := slices.IndexFunc(in.ToolCalls, func(o jobs.ToolCall) bool { return strings.TrimSpace(o.ID) == strings.TrimSpace(c.ID) })
-			c.ID = fmt.Sprintf("hidden-%s", letters(fmt.Sprint(first))[:8])
+			c.ID = fmt.Sprintf("hidden-%s", Letters(fmt.Sprint(first))[:8])
 			count[inCalls]++
 		}
 		if c.Name == "" || !safe(c.Name) {
