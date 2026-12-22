@@ -434,6 +434,8 @@ func pauseAccept(t *testing.T, dir, phase string, names ...string) (func(), <-ch
 			})
 			v := reviewer{}
 			switch phase {
+			case "initial_open":
+				v.beforeAcceptanceOpen = pause
 			case "initial_ledger", "final_ledger":
 				v.afterLedger = func(final bool) {
 					if final == (phase == "final_ledger") {
@@ -513,7 +515,7 @@ func checkWinner(t *testing.T, dir, by, original string) {
 }
 
 func TestAcceptStaleLedger(t *testing.T) {
-	for _, phase := range []string{"initial_ledger", "final_ledger"} {
+	for _, phase := range []string{"initial_ledger", "initial_open", "final_ledger"} {
 		for _, mode := range []string{"completed", "tampered"} {
 			t.Run(phase+"/"+mode, func(t *testing.T) {
 				dir := passedDir(t)
@@ -524,7 +526,15 @@ func TestAcceptStaleLedger(t *testing.T) {
 					must(t, err)
 					write(t, journal(dir), read(t, journal(dir))+string(entry)+"\n")
 				}
+				// Model the exFAT inode transition deterministically on either volume.
+				// Keep the first inode alive while the competing writer publishes.
+				if phase == "initial_open" {
+					write(t, adopted(dir), "pending")
+				}
 				release, done := pauseAccept(t, dir, phase, "first")
+				if phase == "initial_open" {
+					must(t, os.Rename(adopted(dir), filepath.Join(t.TempDir(), "pending")))
+				}
 				competingAccept(t, dir)
 				if mode == "tampered" {
 					write(t, adopted(dir), strings.Replace(read(t, adopted(dir)), "second", "Second", 1))
