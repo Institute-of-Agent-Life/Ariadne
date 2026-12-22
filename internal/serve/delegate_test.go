@@ -1761,6 +1761,47 @@ func TestAlteredJob(t *testing.T) {
 	}
 }
 
+// Work at the service is judged by what was registered. If its job says something
+// else meanwhile, the job stays as it is until that is put right.
+func TestAlteredWhileItRuns(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"origin", "payload_hash", "conversation_id"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := newLab(t)
+			l.yuki.set("running", 1, true)
+			in := l.want("running", "yuki", "核對產品月的規則。")
+			made := l.shown(in)
+			l.ask("delegations", in, &made)
+			l.until("a reading", func() bool { v := l.look(made.Task); return v.Errand.Observation != nil })
+			file := l.work + "/jobs/" + made.Job + "/job.json"
+			var whole []byte
+			must(t, l.desk.s.Locked(func() error {
+				var x map[string]any
+				whole = contents(t, file)
+				must(t, json.Unmarshal(whole, &x))
+				x["yuki"].(map[string]any)[name] = "http://127.0.0.1:1"
+				return os.WriteFile(file, raw(t, x), 0600)
+			}))
+			l.until("the reason", func() bool {
+				v := l.look(made.Task).State
+				return v.State == "error" && strings.Contains(v.Detail, "委派")
+			})
+			l.desk.engine.group.Wait()
+			if j := l.look(made.Task).Jobs[0]; j.Exec != "started" {
+				t.Fatal("judged", j.Exec)
+			}
+			must(t, os.WriteFile(file, whole, 0600))
+			l.yuki.set("succeeded", 2, false)
+			l.ask("tasks/"+made.Task+"/resume", stopping("on"), nil)
+			l.reaches(made.Task, "completed")
+			if l.yuki.posts() != 1 {
+				t.Fatal(l.yuki.posts())
+			}
+		})
+	}
+}
+
 // The job is compared once more in the step that starts the work.
 func TestAlteredAtTheLastMoment(t *testing.T) {
 	t.Parallel()

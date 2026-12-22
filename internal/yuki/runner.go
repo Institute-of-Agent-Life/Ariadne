@@ -378,7 +378,7 @@ func (r *Runner) send(ctx context.Context, j *jobs.Job) (func() (receipt, error)
 		if rec.Recipient != now.Executor {
 			return egress.ErrRestricted
 		}
-		if e = errors.Join(r.Client.ready(), r.Store.TakenLocked(now), r.authorized(now.Binding, rec.Access), r.Store.CheckGrant(now)); e != nil {
+		if e = errors.Join(r.Store.TakenLocked(now), r.authorized(now.Binding, rec.Access), r.Store.CheckGrant(now)); e != nil {
 			return e
 		}
 		answer = egress.Start(ctx, func(ctx context.Context) (receipt, error) { return r.Client.submit(ctx, RequestID(j.ID), now.Yuki) })

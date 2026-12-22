@@ -46,9 +46,6 @@ func (r *Runner) stop(ctx context.Context, j *jobs.Job, seen Observation) ([]Can
 			continue
 		}
 		r.point("cancel")
-		if e := r.Client.ready(); e != nil {
-			return out, e
-		}
 		c, mine, e := r.claim(j, w)
 		if e != nil {
 			return out, e
