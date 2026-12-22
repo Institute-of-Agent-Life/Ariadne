@@ -48,6 +48,19 @@ var kinds = map[string]place{
 	"direction":  {lock: Library, top: "directions"},
 	"suggestion": {lock: Library, top: "suggestions", shape: single},
 
+	// The rawdata package keeps captures, record versions and deletions itself:
+	// they are too many for an intent.
+	"import":      {lock: Library, top: "raw", group: "imports", shape: single},
+	"batch":       {lock: Library, top: "raw", group: "batches", shape: single},
+	"schema":      {lock: Library, top: "raw", group: "schemas"},
+	"row_meaning": {lock: Library, top: "raw", group: "row-meanings"},
+	"dataset":     {lock: Library, top: "datasets", shape: single},
+	"product":     {lock: Library, top: "products"},
+	"join":        {lock: Library, top: "joins"},
+	"window":      {lock: Library, top: "windows"},
+	"issue":       {lock: Library, top: "issues"},
+	"template":    {lock: Library, top: "templates"},
+
 	"construct":  {lock: Models, top: "dictionary", group: "constructs"},
 	"measure":    {lock: Models, top: "dictionary", group: "measures"},
 	"model":      {lock: Models, top: "models"},
