@@ -233,8 +233,8 @@ func allocate(ratio []int, n int) []int {
 	return out
 }
 
-// recruit adds the units that will be lost. An approximate ratio is kept, so a
-// launch with the same ratio gives every group enough.
+// recruit adds the units that each group will lose. The result is a ratio of its
+// own, by which a launch draws the groups.
 func (p *power) recruit(units []int) (list []int, total int) {
 	for _, k := range units {
 		x := new(big.Rat).Quo(big.NewRat(int64(k), 1), p.kept)
@@ -244,18 +244,6 @@ func (p *power) recruit(units []int) (list []int, total int) {
 			return nil, maxUnits + 1
 		}
 		list, total = append(list, int(n.Int64())), total+int(n.Int64())
-	}
-	if p.Approximate {
-		total = sort.Search(maxUnits+1, func(n int) bool {
-			got := allocate(p.R, n)
-			for i, need := range list {
-				if got[i] < need {
-					return false
-				}
-			}
-			return true
-		})
-		list = allocate(p.R, total)
 	}
 	return list, total
 }

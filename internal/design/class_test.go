@@ -161,7 +161,9 @@ func TestSpellingProvesNothing(t *testing.T) {
 		return q
 	}
 	told("two days", timed("day 1", "day 2"), true, "")
-	for _, x := range [][2]string{{"day 1", "day 1 "}, {"day 1", "Day  1"}, {"day 1", " "}, {"\t", "day 1"}, {" ", "\t"}, {"day 1", "\u200b"}, {"day 1", "day\u00a01"}} {
+	told("an accent", timed("de", "dé"), true, "")
+	told("a combining accent", timed("de", "de\u0301"), true, "")
+	for _, x := range [][2]string{{"day 1", "day 1 "}, {"day 1", "Day  1"}, {"day 1", " "}, {"\t", "day 1"}, {" ", "\t"}, {"day 1", "\u200b"}, {"day 1", "day\u00a01"}, {"day 1", "day 1\u034f"}, {"day 1", "day\ufe0f 1"}, {"day 1", "\U000e0100"}, {"day 1", "\u3164day 1"}} {
 		told(fmt.Sprintf("%q", x), timed(x[0], x[1]), false, "single_correlation")
 	}
 
@@ -177,7 +179,7 @@ func TestSpellingProvesNothing(t *testing.T) {
 	}
 	bare := func(p *Plan) { p.Material = nil }
 	told("two operations", operated("5 days", "1 day", bare), true, "")
-	for _, x := range [][2]string{{"", ""}, {" ", ""}, {"5 days", ""}, {"5 days", " 5  Days"}} {
+	for _, x := range [][2]string{{"", ""}, {" ", ""}, {"5 days", ""}, {"5 days", " 5  Days"}, {"5 days", "5 days\ufe0f"}, {"5 days", "\u034f"}} {
 		told(fmt.Sprintf("operations %q", x), operated(x[0], x[1], bare), false, "single_correlation")
 		told(fmt.Sprintf("operations %q and one material", x), operated(x[0], x[1]), false, "single_correlation")
 	}
@@ -198,6 +200,34 @@ func TestSpellingProvesNothing(t *testing.T) {
 		q.Versions[0].ID, q.Versions[0].Text, q.Tones = "renamed", q.Versions[0].Text+" ", nil
 		slices.Reverse(q.Versions)
 	}))), false, "single_correlation")
+
+	// Copies of a text add nothing to what a group reads.
+	copies := func(id string, texts ...string) *refs.Ref {
+		return write(id, func(q *MaterialRequest) {
+			q.Versions, q.Tones = nil, nil
+			for i, text := range texts {
+				q.Versions = append(q.Versions, Version{ID: fmt.Sprint(id, i), Text: text})
+			}
+		})
+	}
+	reads := func(slow, fast *refs.Ref) Plan {
+		return operated("read it", "read it", func(p *Plan) { p.Material = slow }, given(fast))
+	}
+	two, three := copies("two", "請閱讀。", "請閱讀。"), copies("three", "請閱讀。", "請閱讀。", " 請閱讀\u034f。")
+	told("two copies and three", reads(two, three), false, "single_correlation")
+	told("one version again", reads(copies("pair", "甲。", "乙。"), copies("again", "乙。", "甲。", "乙。")), false, "single_correlation")
+	told("one more text", reads(two, copies("more", "請閱讀。", "請快點閱讀。")), true, "")
+	// Without the material of one group, nobody knows whether it reads the same.
+	lone := reads(nil, three)
+	told("one material missing", lone, false, "single_correlation")
+	told("one material missing, named", lone, false, "material_unknown")
+	equal(t, l.page(lone).Layout.Unknown, []Simple{{"speed", [2]string{"slow", "fast"}}})
+	told("one material missing, two operations", operated("5 days", "1 day", bare, given(three)), true, "")
+	for name, p := range map[string]Plan{"both missing": operated("", "", bare), "none missing": reads(two, three)} {
+		if x := l.page(p); len(x.Layout.Unknown) > 0 || slices.Contains(codes(x.Predictions.Missing), "material_unknown") {
+			t.Error(name, x.Layout.Unknown)
+		}
+	}
 
 	// One construct under two spellings is one mediator, which its measure finds.
 	warm := l.graph.models["warm"]
@@ -235,6 +265,8 @@ func TestNamesApart(t *testing.T) {
 			p.Factors[1].Levels[0].Element, p.Factors[1].Levels[1].Element = "speed ", "speed "
 		},
 		"predictions#1": func(p *Plan) { p.Predictions[1].Observation = "\u00a0" + p.Predictions[0].Observation },
+		"predictions#2": func(p *Plan) { p.Predictions[1].ReportTerm = p.Predictions[0].ReportTerm + "\u034f" },
+		"predictions#3": func(p *Plan) { p.Predictions[1].ReportTerm = p.Predictions[0].ReportTerm + "\ufe0f" },
 		"controls":      func(p *Plan) { p.Controls = []string{"age", "age\u200b"} },
 	} {
 		p := d.Plan
@@ -250,12 +282,38 @@ func TestNamesApart(t *testing.T) {
 	for name, change := range map[string]func([]Unit){
 		"a team twice":   func(u []Unit) { u[0].Assign += " " },
 		"a person twice": func(u []Unit) { u[1].Observe = u[0].Observe + " " },
+		"a joiner":       func(u []Unit) { u[1].Observe = u[0].Observe + "\u034f" },
+		"a variation":    func(u []Unit) { u[1].Observe = u[0].Observe + "\ufe0f" },
+		"a supplement":   func(u []Unit) { u[1].Observe = u[0].Observe + "\U000e01ef" },
+		"a blank person": func(u []Unit) { u[1].Observe = "\u034f\ufe00" },
 	} {
 		x := q
 		x.Head, x.Units = l.head("launch", 1), slices.Clone(q.Units)
 		change(x.Units)
 		if _, err := l.SaveLaunch(study, me, x); !errors.Is(err, refs.ErrInvalid) {
 			t.Error(name, err)
+		}
+	}
+	// What can be seen keeps two people apart, and is stored as it was written.
+	x := q
+	x.Head, x.Units = l.head("launch", 1), slices.Clone(q.Units)
+	x.Units[1].Observe, x.Units[2].Observe, x.Units[3].Observe = "e\ufe0f", "E", "e\u0301"
+	o, err := l.SaveLaunch(study, me, x)
+	must(t, err)
+	a, _, err := l.assignment(study, decode[Launch](t, o))
+	must(t, err)
+	if a[1].Observe != "e\ufe0f" {
+		t.Errorf("%q", a[1].Observe)
+	}
+	s := samples(t)
+	pilot := s.pilot("pilot", "P1\u034f", "é")
+	for _, normalize := range []string{"exact", "trim", "casefold"} {
+		d := s.domain(normalize, true, s.formal, pilot)
+		if x := s.state(d, "P1"); !x.Blocked {
+			t.Error(normalize, "a person with an invisible mark", x)
+		}
+		if x := s.state(d, "e", "P\u0301"); x.State != "new" {
+			t.Error(normalize, "other people", x)
 		}
 	}
 	// Two findings about the same people do contradict each other.
@@ -372,9 +430,10 @@ func TestKnownOverlapStays(t *testing.T) {
 		t.Error("a decision about the other version", x)
 	}
 	// A new version of the domain that leaves the pilot out.
+	normalize := "exact"
 	next := func(base refs.Ref, confirm bool, sources ...refs.Ref) refs.Ref {
 		t.Helper()
-		q := DomainRequest{Head: l.head(domain.ID, base.Version), Unit: "person", Normalize: "exact", Confirm: confirm, Reason: "逐项核对"}
+		q := DomainRequest{Head: l.head(domain.ID, base.Version), Unit: "person", Normalize: normalize, Confirm: confirm, Reason: "逐项核对"}
 		must(t, l.Read(study, func(r *Reader) error {
 			d, err := r.Standing("unit_domain_confirmed", base, nil)
 			if err == nil && d != nil {
@@ -442,8 +501,46 @@ func TestKnownOverlapStays(t *testing.T) {
 		t.Error("one source in one domain", x)
 	}
 	l.Seen = views(nil)
-	if x := l.state(next(domain, true, l.formal, one), "A"); x.State != "new" {
+	corrected := next(domain, true, l.formal, one)
+	if x := l.state(corrected, "A"); x.State != "new" {
 		t.Error("a corrected domain", x)
+	}
+	// Once the source is left out, its last correction still holds.
+	if x := l.state(next(corrected, true, l.formal), "A"); x.Blocked || x.State != "unverified" {
+		t.Error("a correction before the source was left out", x)
+	}
+	// A report goes by the present version of its domain, whichever it names.
+	for _, c := range []struct {
+		before, after, seen, key, state string
+		blocked                         bool
+	}{
+		{"exact", "casefold", "a", "A", "overlap", true},
+		{"exact", "casefold", "a", "b", "new", false},
+		{"casefold", "exact", "a", "A", "new", false},
+		{"casefold", "exact", "a", "a", "overlap", true},
+	} {
+		l = samples(t)
+		log := l.keep("measure", "log")
+		domain = l.domain(c.before, true, l.formal, log)
+		l.Seen = views{{Domain: &domain, Source: log, Keys: []string{c.seen}, Complete: true, Use: "explore"}, {Source: log, Keys: []string{"z"}, Complete: true, Use: "explore"}}
+		accept(log, domain)
+		normalize = c.after
+		later := next(domain, true, l.formal, log)
+		x := l.state(later, c.key)
+		if x.State != c.state || x.Blocked != c.blocked || len(x.Batches) != 1 || x.Batches[0].Domain != later {
+			t.Errorf("%s to %s, %s and %s: %v", c.before, c.after, c.seen, c.key, x)
+		}
+		if c.blocked {
+			if accept(log, later); l.state(later, c.key).Blocked {
+				t.Error("decided in the present version")
+			}
+		}
+		normalize = "exact"
+		foreign := l.domain("exact", true, l.formal, log)
+		l.Seen = views{{Domain: &foreign, Source: log, Keys: []string{c.key}, Complete: true, Use: "explore"}}
+		if x := l.state(later, c.key); x.Blocked || x.State != "unverified" {
+			t.Error("a report in another domain", x)
+		}
 	}
 }
 
@@ -496,8 +593,11 @@ func TestOneAllocation(t *testing.T) {
 			for least := 10; least < 32; least++ {
 				for _, loss := range []json.Number{"0", "0.1", "0.37"} {
 					x := plan(r, true, least, loss)
-					if got := assigned(groups, r, sum(x.Recruit)); !slices.Equal(got, x.Recruit) {
+					if got := assigned(groups, x.Recruit, sum(x.Recruit)); !slices.Equal(got, x.Recruit) {
 						t.Fatalf("%v %v: planned %v, assigned %v", groups, r, x.Recruit, got)
+					}
+					if got := assigned(groups, r, sum(x.Units)); !slices.Equal(got, x.Units) {
+						t.Fatalf("%v %v: planned %v, assigned %v", groups, r, x.Units, got)
 					}
 					for i, n := range x.Recruit {
 						if left := float64(n) * (1 - map[json.Number]float64{"0": 0, "0.1": .1, "0.37": .37}[loss]); left < float64(x.Units[i])-1e-9 || x.Units[i] < least {
@@ -524,6 +624,39 @@ func TestOneAllocation(t *testing.T) {
 	page, err := l.LaunchPage(o.Ref)
 	must(t, err)
 	equal(t, page.Groups, map[string]int{"slow": x.Units[0], "fast": x.Units[1]})
+
+	// Each group recruits for its own loss and for nothing more.
+	a := scenarios(t)["ratio"]
+	a.R, a.Approximate, a.TeamLoss, a.Delta, a.MaxUnits = []int{1, 2}, true, "0.1", "1", 34
+	for _, c := range []struct {
+		budget  int64
+		reverse bool
+	}{{730, true}, {729, false}} {
+		a.Budget = &c.budget
+		got, err := a.Estimate()
+		must(t, err)
+		x = got.Forward
+		if !x.Feasible {
+			t.Fatal("34 units are enough", x)
+		}
+		equal(t, []any{x.Units, x.Recruit, *x.Cost, *got.Minimum.Cost}, []any{[]int{10, 19}, []int{12, 22}, 730, 730})
+		if got.Reverse.Feasible != c.reverse || c.reverse && !slices.Equal(got.Reverse.Recruit, x.Recruit) || !c.reverse && *got.Reverse.MinimumCost != 730 {
+			t.Error(c.budget, got.Reverse)
+		}
+	}
+	a.MaxUnits = 33
+	if got, err := a.Estimate(); err != nil || got.Forward.Feasible {
+		t.Error("33 units are too few", got.Forward, err)
+	}
+	q.Head, q.Ratio, q.Units = l.head("launch", 2), x.Recruit, nil
+	for _, u := range names(34) {
+		q.Units = append(q.Units, Unit{u + "-1", u})
+	}
+	o, err = l.SaveLaunch(study, me, q)
+	must(t, err)
+	page, err = l.LaunchPage(o.Ref)
+	must(t, err)
+	equal(t, page.Groups, map[string]int{"slow": 12, "fast": 22})
 }
 
 // broken gives every way to leave out one member of a JSON text or to put
@@ -725,6 +858,7 @@ func TestDeclarationAgreesWithArchive(t *testing.T) {
 	}
 	sample := flags("--sample", object{"all": object{"sample": "complete_case"}})
 	spec := flags("--spec", object{"alt": object{"terms": []string{"slow"}}, "wide": object{"terms": []string{"fast", "slow"}}})
+	terms := func(list ...any) func(*Analysis) { return flags("--spec", object{"x": object{"terms": list}}) }
 	robust := object{"se_type": "robust", "cluster": nil}
 	cases := map[string]struct {
 		change func(*Analysis)
@@ -774,22 +908,29 @@ func TestDeclarationAgreesWithArchive(t *testing.T) {
 		"abbreviated in another command":        {all(sample, before("--sa=all")), false, "decl.command.--sa"},
 		"another flag in another command":       {all(sample, before("--quiet", "x")), true, ""},
 		"flag after another in another command": {all(sample, before("--quiet", "--sample", "all")), false, "decl.command.--sample"},
-		"schema":                                {decl("ariadne.model-decl/v2", "schema"), false, "decl.schema"},
-		"no outcome":                            {decl("", "base", "outcome"), false, "decl.base"},
-		"weights empty":                         {decl("", "base", "weights"), false, "decl.base.weights"},
-		"weights a number":                      {decl(3, "base", "weights"), false, "decl.base.weights"},
-		"weights unknown":                       {decl("w", "base", "weights"), false, "decl.base.weights"},
-		"weights known":                         {decl("y", "base", "weights"), true, ""},
-		"weights left out":                      {func(a *Analysis) { a.Decl = []byte(strings.Replace(string(a.Decl), `"weights": null,`, "", 1)) }, false, "decl.base.weights"},
-		"stage null":                            {decl(nil, "stage"), false, "decl.stage"},
-		"step null":                             {decl(nil, "stage", "step"), false, "decl.stage"},
-		"stage beyond":                          {decl(1, "stage", "stage"), false, "decl.stage"},
-		"engines alike":                         {decl(object{"probe": "python_version", "argv": []string{"x"}, "version": "(.)", "files": []string{}}, "engines", "twin"), false, "decl.engines.twin"},
+		"engine without a name": {all(func(a *Analysis) {
+			var d struct{ Engines object }
+			must(t, json.Unmarshal(a.Decl, &d))
+			a.Decl = edit(t, a.Decl, object{"": d.Engines["python"]}, "engines")
+		}, flags("--engine", object{"empty": object{"engine": ""}}), command("--engine=empty")), false, "decl.base.engine"},
+		"terms in two cases":        {all(terms("fast", "Fast"), command("--spec=x")), true, ""},
+		"terms with a mark, unused": {terms("fast", "fast\u200b"), true, ""},
+		"schema":                    {decl("ariadne.model-decl/v2", "schema"), false, "decl.schema"},
+		"no outcome":                {decl("", "base", "outcome"), false, "decl.base"},
+		"weights empty":             {decl("", "base", "weights"), false, "decl.base.weights"},
+		"weights a number":          {decl(3, "base", "weights"), false, "decl.base.weights"},
+		"weights unknown":           {decl("w", "base", "weights"), false, "decl.base.weights"},
+		"weights known":             {decl("y", "base", "weights"), true, ""},
+		"weights left out":          {func(a *Analysis) { a.Decl = []byte(strings.Replace(string(a.Decl), `"weights": null,`, "", 1)) }, false, "decl.base.weights"},
+		"stage null":                {decl(nil, "stage"), false, "decl.stage"},
+		"step null":                 {decl(nil, "stage", "step"), false, "decl.stage"},
+		"stage beyond":              {decl(1, "stage", "stage"), false, "decl.stage"},
+		"engines alike":             {decl(object{"probe": "python_version", "argv": []string{"x"}, "version": "(.)", "files": []string{}}, "engines", "twin"), false, "decl.engines.twin"},
 	}
 	// Every row was compared with the archive when it was written. A run takes long
 	// to store, so only one of each kind is compared again.
 	again := []string{"unused null", "inference with more", "joint value unknown", "used", "used empties a field", "used fills a field",
-		"used twice", "abbreviated", "abbreviated in another command", "another flag in another command", "flag after another in another command", "step null", "engines alike"}
+		"used twice", "abbreviated", "abbreviated in another command", "engine without a name", "terms in two cases", "another flag in another command", "flag after another in another command", "step null", "engines alike"}
 	for name, c := range cases {
 		a := analysis(t)
 		c.change(&a)
@@ -810,6 +951,32 @@ func TestDeclarationAgreesWithArchive(t *testing.T) {
 	if len(again) > 0 {
 		t.Error("not compared", again)
 	}
+	// Terms that nobody can tell apart are refused here, whether the declaration or
+	// a flag gives them. The archive has no such rule.
+	stored := func() (n int) {
+		must(t, l.Read(study, func(r *Reader) error { list, err := r.IDs("analysis"); n = len(list); return err }))
+		return n
+	}
+	count, compared := stored(), false
+	for name, list := range map[string][]any{"space": {"fast", "fast "}, "no width": {"fast", "fast\u200b"}, "joiner": {"fast", "fast\u034f"}, "null": {"fast", nil}, "blank": {"fast", " "}, "twice": {"fast", "fast"}} {
+		for _, change := range []func(*Analysis){all(terms(list...), command("--spec=x")), decl(list, "base", "terms")} {
+			a := analysis(t)
+			change(&a)
+			_, err := l.SaveAnalysis(study, me, AnalysisRequest{l.head("", 0), a})
+			field(t, err, "decl.base.terms")
+			if name == "no width" && !compared {
+				compared = true
+				must(t, archived(t, t.TempDir(), a))
+			}
+		}
+	}
+	if stored() != count {
+		t.Error("a refused analysis was stored")
+	}
+	// The flag may repair what the declaration has.
+	mended := analysis(t)
+	all(decl([]string{"fast", "fast "}, "base", "terms"), spec, command("--spec=wide"))(&mended)
+	must(t, mended.check())
 	// The archive takes a run without the main comparison. The analysis does not.
 	for name, change := range map[string]func(*Analysis){
 		"the command drops the main term":  all(spec, command("--spec=alt")),

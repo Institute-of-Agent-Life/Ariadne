@@ -35,15 +35,21 @@ func refuse(reasons ...string) error { return &Refused{Reasons: reasons} }
 
 func invalid(field string) error { return fmt.Errorf("%w：%s", refs.ErrInvalid, field) }
 
-// words is a text without the space that nobody sees. Marks without a width
-// count as nothing.
-func words(s string) string {
-	return strings.Join(strings.FieldsFunc(strings.Map(func(r rune) rune {
-		if unicode.Is(unicode.Cf, r) {
+// visible is a text without the characters that Unicode lets a display ignore,
+// such as joiners and variation selectors. It is for comparing only. What is
+// stored stays as it was written.
+func visible(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) {
 			return -1
 		}
 		return r
-	}, s), func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+	}, s)
+}
+
+// words is what can be seen of a text, with one space wherever there is any.
+func words(s string) string {
+	return strings.Join(strings.FieldsFunc(visible(s), func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
 }
 
 func blank(s string) bool { return words(s) == "" }

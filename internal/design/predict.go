@@ -364,6 +364,9 @@ func missing(d Design, layout Layout, models []Model, seen []observed, list []Ob
 	// Without a comparison that changes one factor alone, only time can help.
 	if len(layout.Remaining) == 0 && !apart {
 		out = append(out, note("single_correlation", ""))
+		for _, x := range layout.Unknown {
+			out = append(out, note("material_unknown", strings.Join(x.Groups[:], "、")))
+		}
 	}
 	return out
 }

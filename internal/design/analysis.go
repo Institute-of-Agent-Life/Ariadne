@@ -196,14 +196,10 @@ func runnable(manifest []byte) error {
 // would refuse of a declaration once the model has run, as far as that shows
 // without a run.
 func declared(d estmodel.Declaration, m baseline.Manifest) (estmodel.Settings, error) {
-	weight, named := d.Base.Weights.(string)
-	_, weighted := d.Variables[weight]
 	none := estmodel.Settings{}
 	switch {
 	case d.Schema != "ariadne.model-decl/v1":
 		return none, invalid("decl.schema")
-	case d.Base.Weights != nil && !(named && weight != "" && weighted):
-		return none, invalid("decl.base.weights")
 	case d.Stage.Step < 0 || d.Stage.Step >= len(m.Steps) || d.Stage.Stage < 0 || d.Stage.Stage >= len(m.Steps[d.Stage.Step].Pipeline):
 		return none, invalid("decl.stage")
 	}
@@ -222,11 +218,8 @@ func declared(d estmodel.Declaration, m baseline.Manifest) (estmodel.Settings, e
 	if err != nil {
 		return none, err
 	}
-	if blank(run.Outcome) || len(run.Terms) == 0 || run.Sample == "" || run.Inference.SEType == "" || run.Products == "" {
-		return none, invalid("decl.base")
-	}
-	if _, known := d.Engines[run.Engine]; !known {
-		return none, invalid("decl.base.engine")
+	if err = effective(d, run); err != nil {
+		return none, err
 	}
 	for _, name := range slices.Sorted(maps.Keys(d.Engines)) {
 		if !bound(d.Engines[name], m) {
@@ -239,6 +232,26 @@ func declared(d estmodel.Declaration, m baseline.Manifest) (estmodel.Settings, e
 		}
 	}
 	return run, nil
+}
+
+// effective checks the settings that the model really has, wherever they come
+// from. Two terms that nobody can tell apart would be one, which the archive does
+// not notice.
+func effective(d estmodel.Declaration, run estmodel.Settings) error {
+	weight, named := run.Weights.(string)
+	_, weighted := d.Variables[weight]
+	_, known := d.Engines[run.Engine]
+	switch {
+	case blank(run.Outcome) || len(run.Terms) == 0 || run.Sample == "" || run.Inference.SEType == "" || run.Products == "":
+		return invalid("decl.base")
+	case !distinct(run.Terms):
+		return invalid("decl.base.terms")
+	case run.Weights != nil && !(named && weight != "" && weighted):
+		return invalid("decl.base.weights")
+	case run.Engine == "" || !known:
+		return invalid("decl.base.engine")
+	}
+	return nil
 }
 
 // apply changes the one setting that a flag stands for. The archive reads a patch

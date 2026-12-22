@@ -225,6 +225,7 @@ func (d UnitDomain) has(source refs.Ref) bool {
 }
 
 func (d UnitDomain) key(k string) string {
+	k = visible(k) // no rule can tell two people apart by what nobody sees
 	switch d.Normalize {
 	case "trim":
 		// Python counts the four separators of ASCII as space as well.
@@ -304,12 +305,11 @@ func (s *Store) Independence(study refs.Study, domain, sample refs.Ref, keys []s
 			if now.holds(b) {
 				x.Keys, whole = d.shared(keys, b)
 			}
-			// An overlap that a confirmed version of the domain showed stays known.
-			for _, k := range known {
-				if len(x.Keys) == 0 && k.holds(b) {
-					if x.Keys, _ = k.shared(keys, b); len(x.Keys) > 0 {
-						x.Domain = k.ref
-					}
+			// Where this version cannot compare, the last confirmed one that could
+			// keeps the overlap that it showed.
+			if i := slices.IndexFunc(known, func(k scope) bool { return k.holds(b) }); i >= 0 && !now.holds(b) {
+				if x.Keys, _ = known[i].shared(keys, b); len(x.Keys) > 0 {
+					x.Domain = known[i].ref
 				}
 			}
 			if x.Count = len(x.Keys); x.Count > 0 {
@@ -388,14 +388,20 @@ type scope struct {
 	valid bool
 }
 
-// holds reports whether the keys of a batch are in the domain. The domain that a
-// report names itself decides, and only without one do the listed sources.
+// holds reports whether the keys of a batch are in the domain. A report that
+// names another domain is not. One that names any version of this domain goes by
+// the sources that this version lists.
 func (s scope) holds(b Batch) bool {
-	if b.Domain != nil {
-		return s.valid && *b.Domain == s.ref
+	switch {
+	case !s.valid || b.Domain != nil && !sameObject(*b.Domain, s.ref):
+		return false
+	case b.Domain != nil && *b.Domain == s.ref:
+		return true
 	}
-	return s.valid && s.has(b.Source)
+	return s.has(b.Source)
 }
+
+func sameObject(a, b refs.Ref) bool { return a.Study == b.Study && a.Kind == b.Kind && a.ID == b.ID }
 
 // scopes lists the versions of a domain up to this one that were confirmed at
 // some time and list the sample, the latest first.

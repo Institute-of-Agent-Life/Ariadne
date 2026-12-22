@@ -34,12 +34,14 @@ type Simple struct {
 // still be compared, which only a Reader knows. The cost is open until every
 // group has a size.
 type Layout struct {
-	Groups      []Group    `json:"groups"`
-	Complete    bool       `json:"complete"`
-	Lost        [][]string `json:"lost"`
-	Remaining   []Simple   `json:"remaining"`
-	FixedMicros int64      `json:"fixed_micros"`
-	CostMicros  *int64     `json:"cost_micros"`
+	Groups    []Group    `json:"groups"`
+	Complete  bool       `json:"complete"`
+	Lost      [][]string `json:"lost"`
+	Remaining []Simple   `json:"remaining"`
+	// Unknown are pairs that nothing compares, because one of them lacks its material.
+	Unknown     []Simple `json:"unknown"`
+	FixedMicros int64    `json:"fixed_micros"`
+	CostMicros  *int64   `json:"cost_micros"`
 }
 
 // Kept lists the groups that are not removed.
@@ -57,7 +59,7 @@ func (l Layout) ids() []string {
 
 // Layout crosses the manipulated factors.
 func (p Plan) Layout() (Layout, error) {
-	out := Layout{Groups: []Group{}, Lost: [][]string{}, Remaining: []Simple{}, FixedMicros: p.Groups.FixedMicros}
+	out := Layout{Groups: []Group{}, Lost: [][]string{}, Remaining: []Simple{}, Unknown: []Simple{}, FixedMicros: p.Groups.FixedMicros}
 	factors := []Factor{}
 	for _, f := range p.Factors {
 		if f.Kind == Manipulated {
@@ -154,7 +156,9 @@ func effects(factors []Factor) [][]string {
 }
 
 // layout adds what can still be compared: two groups that differ in one factor
-// and are really treated in two ways. The names of the levels do not show that.
+// and are really treated in two ways. Neither the names of the levels nor the
+// number of copies of a text show that, and a material that is missing shows
+// nothing at all.
 func (r *Reader) layout(p Plan) (Layout, error) {
 	l, err := p.Layout()
 	if err != nil {
@@ -171,7 +175,7 @@ func (r *Reader) layout(p Plan) (Layout, error) {
 			list = append(list, plain(v.Text))
 		}
 		slices.Sort(list)
-		texts = append(texts, list)
+		texts = append(texts, slices.Compact(list))
 	}
 	for i, a := range kept {
 		for j := i + 1; j < len(kept); j++ {
@@ -186,8 +190,14 @@ func (r *Reader) layout(p Plan) (Layout, error) {
 				continue
 			}
 			x, y := p.operation(a, differ[0]), p.operation(b, differ[0])
-			if x != "" && y != "" && x != y || !slices.Equal(texts[i], texts[j]) {
-				l.Remaining = append(l.Remaining, Simple{differ[0], [2]string{a.ID, b.ID}})
+			pair := Simple{differ[0], [2]string{a.ID, b.ID}}
+			switch {
+			case x != "" && y != "" && x != y:
+				l.Remaining = append(l.Remaining, pair)
+			case (len(texts[i]) == 0) != (len(texts[j]) == 0):
+				l.Unknown = append(l.Unknown, pair)
+			case !slices.Equal(texts[i], texts[j]):
+				l.Remaining = append(l.Remaining, pair)
 			}
 		}
 	}

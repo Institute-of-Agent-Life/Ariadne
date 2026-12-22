@@ -1,6 +1,7 @@
 package design
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -262,7 +263,8 @@ func (r *Reader) assemble(p Plan, old *Design) (Design, error) {
 }
 
 // assigned is what a sample size was decided for: the groups, what each of them
-// is given and reads, and the units that are drawn and that answer.
+// is given and reads, the traits that are measured, and the units that are drawn
+// and that answer. How a trait enters the analysis is not part of it.
 func (r *Reader) assigned(p Plan) (any, error) {
 	type level struct{ Factor, Level, Operation string }
 	type text struct {
@@ -293,11 +295,22 @@ func (r *Reader) assigned(p Plan) (any, error) {
 		slices.SortFunc(row, func(a, b level) int { return strings.Compare(a.Factor, b.Factor) })
 		groups = append(groups, row, texts)
 	}
+	traits := []level{}
+	for _, f := range p.Factors {
+		for _, x := range f.Levels {
+			if f.Kind == Measured {
+				traits = append(traits, level{f.Node, x.ID, x.Operation})
+			}
+		}
+	}
+	slices.SortFunc(traits, func(a, b level) int {
+		return cmp.Or(strings.Compare(a.Factor, b.Factor), strings.Compare(a.Level, b.Level))
+	})
 	units := [2]string{}
 	if a := p.Allocation; a != nil {
 		units = [2]string{a.AssignUnit, a.ObserveUnit}
 	}
-	return []any{groups, units}, nil
+	return []any{groups, traits, units}, nil
 }
 
 // trace finds the element of a model behind each part, and lists what is open.

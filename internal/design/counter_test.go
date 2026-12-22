@@ -689,6 +689,16 @@ func TestSizeBelongsToTheGroups(t *testing.T) {
 		change(&q)
 		x, err = l.Page(l.save(q), nil)
 		must(t, err)
+		r := LaunchRequest{Head: l.head("", 0), Design: l.refs["design"], Unit: q.Allocation.AssignUnit, Review: Ethics{State: "not_needed"}}
+		for i := range 24 {
+			u := fmt.Sprint("p", i)
+			r.Units = append(r.Units, Unit{u, u})
+		}
+		o, err = l.SaveLaunch(study, me, r)
+		must(t, err)
+		if n := x.Design.PlannedN; (n == nil) != (x.Design.Decision == nil) || (n == nil) != slices.Contains(decode[Launch](t, o).Missing, "planned_n") {
+			t.Error("the launch list does not follow the decision")
+		}
 		return x.Design.PlannedN
 	}
 	for name, change := range map[string]func(*Plan){
@@ -700,7 +710,19 @@ func TestSizeBelongsToTheGroups(t *testing.T) {
 		},
 		"another treatment": func(p *Plan) { p.Factors[0].Levels[0].Operation = "9 天" },
 		"another unit":      func(p *Plan) { p.Allocation = &Allocation{"person", "person", nil, nil, false} },
-		"another team":      func(p *Plan) { p.Allocation = &Allocation{"class", "person", nil, nil, true} },
+		"another trait": func(p *Plan) {
+			p.Factors[1].Node = "age"
+			for i := range p.Factors[1].Levels {
+				p.Factors[1].Levels[i].Element = "age"
+			}
+		},
+		"another level of a trait": func(p *Plan) { p.Factors[1].Levels[0].ID = "middle" },
+		"another reading of it":    func(p *Plan) { p.Factors[1].Levels[0].Operation = "中" },
+		"one more level of it": func(p *Plan) {
+			p.Factors[1].Levels = append(p.Factors[1].Levels, Level{"middle", "中", p.Factors[1].Node})
+		},
+		"no trait":     func(p *Plan) { p.Factors = p.Factors[:1] },
+		"another team": func(p *Plan) { p.Allocation = &Allocation{"class", "person", nil, nil, true} },
 	} {
 		if n := decided(change); n != nil {
 			t.Error(name, *n)
