@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -188,6 +189,13 @@ type Outcome struct {
 // Run sends a query once. Repeating the request returns the same job and does
 // not search again, whatever became of it.
 func (s *Search) Run(ctx context.Context, study refs.Study, by refs.Actor, q SearchRequest) (Outcome, error) {
+	raw, err := json.Marshal(q)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if err = refs.Reserved(raw, nil); err != nil {
+		return Outcome{}, err
+	}
 	out, mine, err := s.claim(study, by, q)
 	if err != nil || !mine {
 		return out, err

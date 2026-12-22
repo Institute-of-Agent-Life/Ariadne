@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"reflect"
 	"strings"
@@ -311,6 +312,33 @@ func TestParse(t *testing.T) {
 		_, err = j.Write(Request{Study: study, ID: "r", Op: "op", Body: body, By: Researcher(), Locks: []Lock{Library}}, func(*Tx) error { t.Error("ran"); return nil })
 		if !errors.As(err, &fields) || len(fields.Fields) != 1 {
 			t.Error(body, err)
+		}
+	}
+	// A judgment is made by the core or kept as a decision, whoever asks. The same
+	// member with an open answer, and the answer elsewhere, are as good as any.
+	for _, c := range []struct{ judged, open string }{
+		{`"pass":true`, `"passes":true`}, {`"sufficient":false`, `"enough":false`}, {`"set_at":"2026-10-01"`, `"at":"2026-10-01"`},
+		{`"set_seq":1`, `"seq":1`}, {`"seen":{"state":"complete"}`, `"show":{"state":"complete"}`}, {`"state":"pass"`, `"state":"untested"`},
+		{`"state":"fail"`, `"state":"kept"`}, {`"verdict":"sufficient"`, `"verdict":"unreviewed"`}, {`"verdict":"insufficient"`, `"note":"insufficient"`},
+		{`"discriminant":"pass"`, `"discriminant":{"test":"pass"}`}, {`"order_evidence":"sufficient"`, `"order_evidence":null`},
+	} {
+		name, _, _ := strings.Cut(c.judged[1:], `"`)
+		for body, want := range map[string][]string{`{"rule":[{` + c.judged + `}]}`: {"rule." + name}, `{"rule":[{` + c.open + `}]}`: nil} {
+			var out map[string]any
+			errs := []error{Parse([]byte(body), &out)}
+			ran := false
+			_, err := j.Write(Request{Study: study, ID: "judged", Op: "op", Body: json.RawMessage(body), By: Researcher(), Locks: []Lock{Library}}, func(*Tx) error { ran = true; return io.EOF })
+			if want == nil && err == io.EOF {
+				err = nil
+			}
+			for _, err := range append(errs, err) {
+				if fields = nil; errors.As(err, &fields) != (want != nil) || want == nil && err != nil || want != nil && !reflect.DeepEqual(fields.Fields, want) {
+					t.Error(body, err)
+				}
+			}
+			if ran != (want == nil) {
+				t.Error("ran:", ran, body)
+			}
 		}
 	}
 	for _, bad := range []string{`{"text":"a","by":"researcher"}`, `{"text":"a","note":1}`, `{"text":"a","text":"b"}`, `{"Text":"a"}`, `{}{}`} {

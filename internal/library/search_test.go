@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -247,6 +248,42 @@ func TestSearchOnce(t *testing.T) {
 	}
 	if n := scripts["fixture"].Requests(); n != 2 {
 		t.Fatal("a refused query was sent", n)
+	}
+}
+
+// Whoever searches writes nothing that only the core writes, also not in a
+// filter. That is seen before anything is asked or recorded.
+func TestSearchFields(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	search, b, scripts := l.desk(t)
+	ledger, guard := search.Ledger, search.Guard
+	ask := func(filters map[string]string) error {
+		_, err := search.Run(t.Context(), study, me, SearchRequest{"one", Query{"fixture", "psychology", "reply", filters}})
+		return err
+	}
+	search.Ledger, search.Guard = nil, nil // nobody may ask them
+	for member, value := range map[string]string{"pass": "true", "sufficient": "true", "state": "pass", "verdict": "sufficient", "set_at": "2026-10-01", "set_seq": "1",
+		"seen": "", "proposed_by": "researcher", "Decided_By": "", "by": "researcher", "kind": "decision", "Kind": "research_decision"} {
+		err := func() (err error) {
+			defer func() {
+				if x := recover(); x != nil {
+					err = fmt.Errorf("went on: %v", x)
+				}
+			}()
+			return ask(map[string]string{"year": "2026", member: value})
+		}()
+		if fields := (*refs.FieldError)(nil); !errors.As(err, &fields) || !reflect.DeepEqual(fields.Fields, []string{"filters." + member}) {
+			t.Error(member, err)
+		}
+	}
+	if b.checked != 0 || len(b.tasks) != 0 || scripts["fixture"].Requests() != 0 {
+		t.Fatal(b.checked, b.tasks, scripts["fixture"].Requests())
+	}
+	search.Ledger, search.Guard = ledger, guard
+	must(t, ask(map[string]string{"year": "2026", "state": "published", "kind": "article"}))
+	if scripts["fixture"].Requests() != 1 {
+		t.Fatal("not sent")
 	}
 }
 
