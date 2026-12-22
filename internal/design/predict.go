@@ -83,10 +83,16 @@ func (p Prediction) rule() SignRule {
 	return SignRule{p.ReportTerm, p.Direction, p.Equivalence, p.Alpha}
 }
 
-// sorts reports whether the rule can give every sign that is expected.
+// sorts reports whether the rule can give every sign that is expected. A test of
+// one side never gives the other.
 func (r SignRule) sorts(expected map[string]string) bool {
-	zero := slices.Contains(slices.Collect(maps.Values(expected)), "0")
-	return !blank(r.ReportTerm) && r.Alpha != nil && (!zero || r.Equivalence != nil)
+	gives := map[string]bool{Unspecified: true, "+": r.Direction != "negative", "-": r.Direction != "positive", "0": r.Equivalence != nil}
+	for _, sign := range expected {
+		if !gives[sign] {
+			return false
+		}
+	}
+	return !blank(r.ReportTerm) && r.Alpha != nil
 }
 
 // alike compares two rules apart from their terms.
@@ -149,9 +155,6 @@ func (r *Reader) observed(list []Prediction) ([]observed, error) {
 	}
 	return out, nil
 }
-
-// plain is a question without the differences that only spelling makes.
-func plain(s string) string { return fold(strings.Join(strings.Fields(s), " ")) }
 
 // asks names the questions of a measure, or the column of one that asks none.
 func (m Measure) asks() []string {
@@ -249,7 +252,7 @@ func (r *Reader) Predictions(d Design) (Reading, error) {
 	if err != nil {
 		return out, err
 	}
-	layout, err := d.Layout()
+	layout, err := r.layout(d.Plan)
 	if err != nil {
 		return out, err
 	}
@@ -317,7 +320,7 @@ func missing(d Design, layout Layout, models []Model, seen []observed, list []Ob
 	// A question asked for two constructs belongs to neither of them.
 	of := func(construct string) (rows []int) {
 		for i, o := range list {
-			if construct != "" && !slices.ContainsFunc(o.rows, func(k int) bool { return !seen[k].known() || seen[k].construct != construct }) {
+			if !blank(construct) && !slices.ContainsFunc(o.rows, func(k int) bool { return !seen[k].known() || !alike(seen[k].construct, construct) }) {
 				rows = append(rows, i)
 			}
 		}
@@ -334,7 +337,7 @@ func missing(d Design, layout Layout, models []Model, seen []observed, list []Ob
 				}
 			}
 			differs, own = differs && x, own && y
-			separate = separate && a.Mediator != b.Mediator && len(of(a.Mediator)) > 0 && len(of(b.Mediator)) > 0
+			separate = separate && !alike(a.Mediator, b.Mediator) && len(of(a.Mediator)) > 0 && len(of(b.Mediator)) > 0
 			apart = apart && occasions(d, list, of(a.Mediator), of(b.Mediator))
 		}
 	}
@@ -370,7 +373,7 @@ func occasions(d Design, list []Observation, a, b []int) bool {
 	at := func(rows []int) (out []string) {
 		for _, i := range rows {
 			for _, k := range list[i].rows {
-				out = append(out, d.Predictions[k].Occasion)
+				out = append(out, plain(d.Predictions[k].Occasion))
 			}
 		}
 		return out
@@ -397,9 +400,8 @@ func (r Reading) Judge(signs map[string]string) string {
 			if _, ok := fits[m]; !ok {
 				fits[m] = true
 			}
-			// A mechanism that expects nothing here is ruled out by another observation.
-			got := signs[o.Members[0]]
-			fits[m] = fits[m] && slices.Contains(Signs, got) && (sign == Unspecified || sign == got)
+			// Every sign has to match. No result is what a mechanism left open.
+			fits[m] = fits[m] && slices.Contains(Signs, sign) && sign == signs[o.Members[0]]
 		}
 	}
 	found := ""

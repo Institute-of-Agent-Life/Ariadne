@@ -31,7 +31,8 @@ type Simple struct {
 }
 
 // Layout shows all groups, what the removed ones cost the design, and what can
-// still be compared. The cost is open until every group has a size.
+// still be compared, which only a Reader knows. The cost is open until every
+// group has a size.
 type Layout struct {
 	Groups      []Group    `json:"groups"`
 	Complete    bool       `json:"complete"`
@@ -101,7 +102,6 @@ func (p Plan) Layout() (Layout, error) {
 	if !out.Complete {
 		out.Lost = effects(factors)
 	}
-	out.compare(factors)
 	return out, out.price()
 }
 
@@ -153,21 +153,66 @@ func effects(factors []Factor) [][]string {
 	return out
 }
 
-func (l *Layout) compare(factors []Factor) {
-	kept := l.Kept()
+// layout adds what can still be compared: two groups that differ in one factor
+// and are really treated in two ways. The names of the levels do not show that.
+func (r *Reader) layout(p Plan) (Layout, error) {
+	l, err := p.Layout()
+	if err != nil {
+		return l, err
+	}
+	kept, texts := l.Kept(), [][]string{}
+	for _, g := range kept {
+		versions, err := r.given(g)
+		if err != nil {
+			return l, err
+		}
+		list := []string{}
+		for _, v := range versions {
+			list = append(list, plain(v.Text))
+		}
+		slices.Sort(list)
+		texts = append(texts, list)
+	}
 	for i, a := range kept {
-		for _, b := range kept[i+1:] {
+		for j := i + 1; j < len(kept); j++ {
+			b := kept[j]
 			differ := []string{}
-			for _, f := range factors {
-				if a.Levels[f.Node] != b.Levels[f.Node] {
-					differ = append(differ, f.Node)
+			for node, level := range a.Levels {
+				if b.Levels[node] != level {
+					differ = append(differ, node)
 				}
 			}
-			if len(differ) == 1 {
+			if len(differ) != 1 {
+				continue
+			}
+			x, y := p.operation(a, differ[0]), p.operation(b, differ[0])
+			if x != "" && y != "" && x != y || !slices.Equal(texts[i], texts[j]) {
 				l.Remaining = append(l.Remaining, Simple{differ[0], [2]string{a.ID, b.ID}})
 			}
 		}
 	}
+	return l, nil
+}
+
+// operation is what a group is given for one factor.
+func (p Plan) operation(g Group, node string) string {
+	for _, f := range p.Factors {
+		for _, x := range f.Levels {
+			if f.Node == node && x.ID == g.Levels[node] {
+				return plain(x.Operation)
+			}
+		}
+	}
+	return ""
+}
+
+// given reads the material of a group.
+func (r *Reader) given(g Group) ([]Version, error) {
+	if g.Material == nil {
+		return nil, nil
+	}
+	m, err := r.Material(*g.Material)
+	return m.Versions, err
 }
 
 func (l *Layout) price() error {

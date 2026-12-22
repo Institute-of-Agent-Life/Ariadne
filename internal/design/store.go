@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -34,15 +35,33 @@ func refuse(reasons ...string) error { return &Refused{Reasons: reasons} }
 
 func invalid(field string) error { return fmt.Errorf("%w：%s", refs.ErrInvalid, field) }
 
-func blank(s string) bool { return strings.TrimSpace(s) == "" }
+// words is a text without the space that nobody sees. Marks without a width
+// count as nothing.
+func words(s string) string {
+	return strings.Join(strings.FieldsFunc(strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s), func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+}
+
+func blank(s string) bool { return words(s) == "" }
+
+// plain is a text without the differences that only spelling makes. Texts are
+// brought to it before they may prove that two things differ.
+func plain(s string) string { return fold(words(s)) }
+
+func alike(a, b string) bool { return plain(a) == plain(b) }
 
 func one[T comparable](x T, of ...T) bool { return slices.Contains(of, x) }
 
-// distinct reports whether every name is filled in and appears once.
+// distinct reports whether every name is filled in and appears once. Case counts,
+// since the terms of a report and the keys of people may differ in nothing else.
 func distinct(list []string) bool {
 	seen := map[string]bool{}
 	for _, x := range list {
-		if blank(x) || seen[x] {
+		if x = words(x); x == "" || seen[x] {
 			return false
 		}
 		seen[x] = true
@@ -108,14 +127,15 @@ type Discriminant struct {
 func (e Discriminant) covers(models []Model, seen []observed) bool {
 	asked := map[string][]string{}
 	for _, m := range e.Measures {
-		asked[m.Construct] = append(asked[m.Construct], m.asks()...)
+		asked[plain(m.Construct)] = append(asked[plain(m.Construct)], m.asks()...)
 	}
 	for _, m := range models {
-		if m.Mediator == "" || len(asked[m.Mediator]) == 0 {
+		questions := asked[plain(m.Mediator)]
+		if blank(m.Mediator) || len(questions) == 0 {
 			return false
 		}
 		for _, x := range seen {
-			if x.construct == m.Mediator && (len(x.asks) == 0 || slices.ContainsFunc(x.asks, func(q string) bool { return !slices.Contains(asked[m.Mediator], q) })) {
+			if alike(x.construct, m.Mediator) && (len(x.asks) == 0 || slices.ContainsFunc(x.asks, func(q string) bool { return !slices.Contains(questions, q) })) {
 				return false
 			}
 		}

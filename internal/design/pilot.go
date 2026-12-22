@@ -288,32 +288,40 @@ func (s *Store) Independence(study refs.Study, domain, sample refs.Ref, keys []s
 		if err != nil {
 			return err
 		}
-		aligned = aligned && d.has(sample)
+		now := scope{domain, d, aligned && d.has(sample)}
+		known, err := r.scopes(domain, sample)
+		if err != nil {
+			return err
+		}
 		var people []person
 		people, out.Unaligned = d.people(keys)
-		verified, overlaps := aligned && !out.NotWired && len(people) > 0 && len(out.Unaligned) == 0, false
-		if seen, err = r.batches(seen, domain); err != nil {
+		verified, overlaps := now.valid && !out.NotWired && len(people) > 0 && len(out.Unaligned) == 0, false
+		if seen, err = r.batches(seen, now, known); err != nil {
 			return err
 		}
 		for _, b := range seen {
-			x := Overlap{Source: b.Source, Domain: domain, Use: b.Use, State: "unverified", Keys: []string{}}
-			known, unnamed := d.people(b.Keys)
-			// The same person twice in a batch changes nothing. One without a key may be anybody.
-			whole := b.Complete && !slices.ContainsFunc(unnamed, func(k string) bool { return blank(d.key(k)) })
-			if aligned && (d.has(b.Source) || b.Domain != nil && *b.Domain == domain) {
-				x.Keys = shared(people, known)
-				if x.Count = len(x.Keys); x.Count > 0 {
-					if x.State, x.Decision, err = r.accepted(b.Source, domain); err != nil {
-						return err
+			x, whole := Overlap{Source: b.Source, Domain: domain, Use: b.Use, State: "unverified", Keys: []string{}}, false
+			if now.holds(b) {
+				x.Keys, whole = d.shared(keys, b)
+			}
+			// An overlap that a confirmed version of the domain showed stays known.
+			for _, k := range known {
+				if len(x.Keys) == 0 && k.holds(b) {
+					if x.Keys, _ = k.shared(keys, b); len(x.Keys) > 0 {
+						x.Domain = k.ref
 					}
-				} else if whole {
-					x.State = "new"
 				}
+			}
+			if x.Count = len(x.Keys); x.Count > 0 {
+				if x.State, x.Decision, err = r.accepted(b.Source, x.Domain); err != nil {
+					return err
+				}
+			} else if whole {
+				x.State = "new"
 			}
 			out.Batches = append(out.Batches, x.explained())
 			out.Blocked = out.Blocked || x.State == "overlap_undecided"
-			overlaps = overlaps || x.Count > 0
-			verified = verified && whole && x.State != "unverified"
+			overlaps, verified = overlaps || x.Count > 0, verified && whole
 		}
 		switch {
 		case !verified:
@@ -354,17 +362,59 @@ func (d UnitDomain) people(keys []string) (list []person, rest []string) {
 	return list, rest
 }
 
-func shared(sample, seen []person) []string {
-	known, out := map[string]bool{}, []string{}
+// shared lists the people of a sample that a batch has too. Whole says that the
+// batch names everybody. The same person twice changes nothing, but one without a
+// key may be anybody.
+func (d UnitDomain) shared(keys []string, b Batch) (list []string, whole bool) {
+	sample, _ := d.people(keys)
+	seen, rest := d.people(b.Keys)
+	known, list := map[string]bool{}, []string{}
 	for _, p := range seen {
 		known[p.key] = true
 	}
 	for _, p := range sample {
 		if known[p.key] {
-			out = append(out, p.written)
+			list = append(list, p.written)
 		}
 	}
-	return out
+	return list, b.Complete && !slices.ContainsFunc(rest, func(k string) bool { return blank(d.key(k)) })
+}
+
+// scope is one version of a domain. It is valid for a sample that it lists, once
+// the researcher confirmed it.
+type scope struct {
+	ref refs.Ref
+	UnitDomain
+	valid bool
+}
+
+// holds reports whether the keys of a batch are in the domain. The domain that a
+// report names itself decides, and only without one do the listed sources.
+func (s scope) holds(b Batch) bool {
+	if b.Domain != nil {
+		return s.valid && *b.Domain == s.ref
+	}
+	return s.valid && s.has(b.Source)
+}
+
+// scopes lists the versions of a domain up to this one that were confirmed at
+// some time and list the sample, the latest first.
+func (r *Reader) scopes(domain, sample refs.Ref) ([]scope, error) {
+	out := []scope{}
+	for v := domain.Version; v > 0; v-- {
+		o, err := r.Version("unit_domain", domain.ID, v)
+		if err != nil {
+			return nil, err
+		}
+		d, err := refs.Read[UnitDomain](o)
+		if err != nil {
+			return nil, err
+		}
+		if d.ConfirmedBy != nil && d.has(sample) {
+			out = append(out, scope{o.Ref, d, true})
+		}
+	}
+	return out, nil
 }
 
 func (r *Reader) confirmed(domain refs.Ref) (bool, error) {
@@ -393,38 +443,61 @@ func (r *Reader) accepted(source, domain refs.Ref) (string, *refs.Ref, error) {
 	return "overlap", &d.Ref, nil
 }
 
-// batches puts the pilots of the study and the reports together, one batch for
-// each source. A batch is complete only if every report about it says so.
-func (r *Reader) batches(reports []Batch, domain refs.Ref) ([]Batch, error) {
+// pilots lists the latest version of every pilot and each earlier one that a
+// domain refers to, since a decision there is about that very version.
+func (r *Reader) pilots(known []scope) ([]Batch, error) {
 	ids, err := r.IDs("pilot")
 	if err != nil {
 		return nil, err
 	}
-	all, out := []Batch{}, []Batch{}
+	list, out := []refs.Ref{}, []Batch{}
 	for _, id := range ids {
 		o, err := r.Latest("pilot", id)
 		if err != nil {
 			return nil, err
 		}
-		p, err := refs.Read[Pilot](o)
+		list = append(list, o.Ref)
+	}
+	for _, d := range known {
+		for _, x := range d.Sources {
+			if x.Source.Kind == "pilot" && !slices.Contains(list, x.Source) {
+				list = append(list, x.Source)
+			}
+		}
+	}
+	for _, ref := range list {
+		p, err := r.Pilot(ref)
 		if err != nil {
 			return nil, err
 		}
 		// A pilot has people. Without keys, nobody knows who they were.
-		all = append(all, Batch{Source: o.Ref, Keys: p.Keys, Complete: len(p.Keys) > 0, Use: "pilot"})
+		out = append(out, Batch{Source: ref, Keys: p.Keys, Complete: len(p.Keys) > 0, Use: "pilot"})
 	}
+	return out, nil
+}
+
+// batches puts the pilots of the study and the reports together. Keys of one
+// source are merged only within one domain, and a merged batch is complete only
+// if every report about it says so.
+func (r *Reader) batches(reports []Batch, now scope, known []scope) ([]Batch, error) {
+	all, err := r.pilots(known)
+	if err != nil {
+		return nil, err
+	}
+	out := []Batch{}
 	for _, b := range append(all, reports...) {
-		i := slices.IndexFunc(out, func(x Batch) bool { return x.Source == b.Source })
+		if now.holds(b) {
+			b.Domain = &now.ref
+		}
+		i := slices.IndexFunc(out, func(x Batch) bool {
+			return x.Source == b.Source && (x.Domain == nil) == (b.Domain == nil) && (b.Domain == nil || *x.Domain == *b.Domain)
+		})
 		if i < 0 {
 			b.Keys = slices.Clone(b.Keys)
 			out = append(out, b)
 			continue
 		}
-		x := &out[i]
-		x.Keys, x.Complete = append(x.Keys, b.Keys...), x.Complete && b.Complete
-		if x.Domain == nil || b.Domain != nil && *b.Domain == domain {
-			x.Domain = b.Domain
-		}
+		out[i].Keys, out[i].Complete = append(out[i].Keys, b.Keys...), out[i].Complete && b.Complete
 	}
 	return out, nil
 }

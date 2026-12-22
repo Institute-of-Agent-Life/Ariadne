@@ -284,12 +284,12 @@ func TestThreeMechanisms(t *testing.T) {
 	if x := l.page(p).Predictions; !x.Distinguishable {
 		t.Fatal(codes(x.Missing))
 	}
-	// One that expects nothing of an observation is told apart by the others.
+	// One that expects nothing of an observation fits no result of it.
 	open := p
 	open.Predictions = slices.Clone(p.Predictions)
 	open.Predictions[0].Expected = map[string]string{"warm": "+", "skill": "-", "third": Unspecified}
 	x := l.page(open).Predictions
-	for signs, want := range map[string]string{"+-+0": "warm", "-++0": "skill", "+0++": "third", "-0++": "third", "+-++": "", "?0++": ""} {
+	for signs, want := range map[string]string{"+-+0": "warm", "-++0": "skill", "+0++": "", "-0++": "", "00++": "", "+-++": "", "?0++": ""} {
 		got := map[string]string{}
 		for i, name := range []string{"unique", "second", "shared", "unknown"} {
 			got[name] = signs[i : i+1]
@@ -297,6 +297,9 @@ func TestThreeMechanisms(t *testing.T) {
 		if m := x.Judge(got); m != want {
 			t.Errorf("%s: %q", signs, m)
 		}
+	}
+	if m := x.Judge(map[string]string{"unique": Unspecified, "second": "0", "shared": "+", "unknown": "+"}); m != "" {
+		t.Errorf("no result of the first: %q", m)
 	}
 	// Measured at different times, but only the first pair.
 	q := p

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -95,9 +96,9 @@ func (s *Store) SaveAnalysis(study refs.Study, by refs.Actor, q AnalysisRequest)
 	})
 }
 
-func (c Comparison) check(base estmodel.Settings) bool {
+func (c Comparison) check(run estmodel.Settings) bool {
 	switch {
-	case c.Outcome != base.Outcome, !slices.Contains(base.Terms, c.Contrast.Term), c.Sides != 1 && c.Sides != 2:
+	case c.Outcome != run.Outcome, !slices.Contains(run.Terms, c.Contrast.Term), c.Sides != 1 && c.Sides != 2:
 		return false
 	case c.Test == "difference":
 		return one(c.Direction, "positive", "negative") && c.Equivalence == nil
@@ -114,25 +115,30 @@ func (a Analysis) check() error {
 	if !one(a.Missing, CompleteCase, Impute) {
 		return invalid("missing")
 	}
-	// What is left out must not pass for the first step or for no weights.
+	// What is left out must not pass for the first step or for no weights. The
+	// archive reads a null in the same way, so its reader has the last word.
 	decl := estmodel.Declaration{Stage: estmodel.Stage{Step: -1, Stage: -1}, Base: estmodel.Settings{Weights: ""}}
-	if fs.Decode(a.Decl, &decl) != nil {
+	if fs.Decode(a.Decl, &estmodel.Declaration{}) != nil {
+		return invalid("decl")
+	}
+	if _, err := contrast.DecodeUnique(a.Decl, &decl); err != nil {
 		return invalid("decl")
 	}
 	m, err := a.template()
 	if err != nil {
 		return err
 	}
-	if err = declared(decl, m); err != nil {
+	run, err := declared(decl, m)
+	if err != nil {
 		return err
 	}
-	if !a.Primary.check(decl.Base) {
+	if !a.Primary.check(run) {
 		return invalid("primary")
 	}
 	ids := []string{}
 	for _, c := range a.Comparisons {
 		ids = append(ids, c.ID)
-		if !c.check(decl.Base) {
+		if !c.check(run) {
 			return invalid("comparisons." + c.ID)
 		}
 	}
@@ -186,49 +192,127 @@ func runnable(manifest []byte) error {
 	return nil
 }
 
-// declared checks what the archive would refuse of a declaration once the model
-// has run, as far as that shows without a run.
-func declared(d estmodel.Declaration, m baseline.Manifest) error {
-	b := d.Base
-	_, known := d.Engines[b.Engine]
-	weight, named := b.Weights.(string)
+// declared gives the settings that the model runs with. It checks what the archive
+// would refuse of a declaration once the model has run, as far as that shows
+// without a run.
+func declared(d estmodel.Declaration, m baseline.Manifest) (estmodel.Settings, error) {
+	weight, named := d.Base.Weights.(string)
 	_, weighted := d.Variables[weight]
-	for _, x := range []struct {
-		ok    bool
-		field string
-	}{
-		{d.Schema == "ariadne.model-decl/v1", "schema"},
-		{!blank(b.Outcome) && len(b.Terms) > 0 && b.Sample != "" && b.Inference.SEType != "" && b.Products != "", "base"},
-		{b.Weights == nil || named && weighted, "base.weights"},
-		{d.Stage.Step >= 0 && d.Stage.Step < len(m.Steps) && d.Stage.Stage >= 0 && d.Stage.Stage < len(m.Steps[d.Stage.Step].Pipeline), "stage"},
-		{known, "base.engine"},
-	} {
-		if !x.ok {
-			return invalid("decl." + x.field)
-		}
+	none := estmodel.Settings{}
+	switch {
+	case d.Schema != "ariadne.model-decl/v1":
+		return none, invalid("decl.schema")
+	case d.Base.Weights != nil && !(named && weight != "" && weighted):
+		return none, invalid("decl.base.weights")
+	case d.Stage.Step < 0 || d.Stage.Step >= len(m.Steps) || d.Stage.Stage < 0 || d.Stage.Stage >= len(m.Steps[d.Stage.Step].Pipeline):
+		return none, invalid("decl.stage")
 	}
+	// An option that is never used is part of the declaration as well.
 	for _, flag := range slices.Sorted(maps.Keys(d.Flags)) {
-		field := estmodel.Field(flag)
-		for value, patch := range d.Flags[flag] {
-			if _, ok := patch[field]; value == "" || len(patch) != 1 || !ok {
-				return invalid("decl.flags." + flag)
+		for value := range d.Flags[flag] {
+			if !apply(&estmodel.Settings{}, flag, value, d.Flags[flag][value]) {
+				return none, invalid("decl.flags." + flag)
 			}
 		}
-		if field == "" || len(d.Flags[flag]) == 0 {
-			return invalid("decl.flags." + flag)
+		if estmodel.Field(flag) == "" || len(d.Flags[flag]) == 0 {
+			return none, invalid("decl.flags." + flag)
 		}
+	}
+	run, err := commanded(d, m)
+	if err != nil {
+		return none, err
+	}
+	if blank(run.Outcome) || len(run.Terms) == 0 || run.Sample == "" || run.Inference.SEType == "" || run.Products == "" {
+		return none, invalid("decl.base")
+	}
+	if _, known := d.Engines[run.Engine]; !known {
+		return none, invalid("decl.base.engine")
 	}
 	for _, name := range slices.Sorted(maps.Keys(d.Engines)) {
 		if !bound(d.Engines[name], m) {
-			return invalid("decl.engines." + name)
+			return none, invalid("decl.engines." + name)
 		}
 		for _, other := range slices.Sorted(maps.Keys(d.Engines)) {
 			if o := d.Engines[other]; other < name && (o.Probe == d.Engines[name].Probe || slices.Equal(o.Argv, d.Engines[name].Argv)) {
-				return invalid("decl.engines." + name)
+				return none, invalid("decl.engines." + name)
 			}
 		}
 	}
-	return nil
+	return run, nil
+}
+
+// apply changes the one setting that a flag stands for. The archive reads a patch
+// by the same rules, which it keeps to itself.
+func apply(s *estmodel.Settings, flag, value string, p estmodel.Patch) bool {
+	field := estmodel.Field(flag)
+	raw, ok := p[field]
+	if value == "" || len(p) != 1 || !ok || string(raw) == "null" {
+		return false
+	}
+	joint := value
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	switch field {
+	case "terms":
+		s.Terms = nil // the declaration keeps its own list
+		return d.Decode(&s.Terms) == nil
+	case "sample":
+		return d.Decode(&s.Sample) == nil
+	case "inference":
+		s.Inference = estmodel.Inference{}
+		return d.Decode(&s.Inference) == nil
+	case "engine":
+		return d.Decode(&s.Engine) == nil
+	case "products":
+		return d.Decode(&s.Products) == nil
+	}
+	return d.Decode(&joint) == nil && joint == value && one(joint, "sample", "spec")
+}
+
+// commanded applies the flags that the command of the model carries.
+func commanded(d estmodel.Declaration, m baseline.Manifest) (estmodel.Settings, error) {
+	s, used := d.Base, map[string]bool{}
+	// Its levers may allow more flags, which only the archive can read.
+	levers := slices.ContainsFunc(m.Files, func(f baseline.Source) bool { return f.Role == "support" && f.Path == "levers.json" })
+	for i, step := range m.Steps {
+		for j, argv := range step.Pipeline {
+			for len(argv) > 0 {
+				flag, value, width := option(argv)
+				argv = argv[width:]
+				if flag == "" {
+					continue
+				}
+				options, ok := d.Flags[flag]
+				if d.Stage != (estmodel.Stage{Step: i, Stage: j}) {
+					// A command may take the start of a flag for the whole of it.
+					if slices.ContainsFunc(slices.Collect(maps.Keys(d.Flags)), func(name string) bool { return strings.HasPrefix(name, flag) }) {
+						return s, invalid("decl.command." + flag)
+					}
+					continue
+				}
+				if !ok && levers {
+					continue
+				}
+				if used[flag] || !apply(&s, flag, value, options[value]) {
+					return s, invalid("decl.command." + flag)
+				}
+				used[flag] = true
+			}
+		}
+	}
+	return s, nil
+}
+
+// option reads one argument, or a long option with its value.
+func option(argv []string) (name, value string, width int) {
+	if !strings.HasPrefix(argv[0], "--") {
+		return "", "", 1
+	}
+	name, value, joined := strings.Cut(argv[0], "=")
+	if joined || len(argv) < 2 || strings.HasPrefix(argv[1], "--") {
+		return name, value, 1
+	}
+	return name, argv[1], 2
 }
 
 // bound reports whether the probe of an engine runs its command and yields one
@@ -322,15 +406,16 @@ func complete(template []byte, inputs []Input) ([]byte, error) {
 	d := json.NewDecoder(bytes.NewReader(template))
 	d.UseNumber()
 	var m map[string]any
-	if err := d.Decode(&m); err != nil {
-		return nil, err
+	if d.Decode(&m) != nil {
+		return nil, invalid("manifest")
 	}
-	for _, f := range m["files"].([]any) {
-		f := f.(map[string]any)
+	files, _ := m["files"].([]any)
+	for _, x := range files {
+		f, _ := x.(map[string]any)
 		if f["role"] != "input" {
 			continue
 		}
-		path := f["path"].(string)
+		path, _ := f["path"].(string)
 		if given[path] == "" {
 			return nil, invalid("inputs." + path)
 		}

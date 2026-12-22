@@ -86,7 +86,7 @@ func (m AlignmentMap) Pairs() []Pair {
 				switch {
 				case blank(x[k][1]) || blank(y[k][1]):
 					p.Unknown = append(p.Unknown, x[k][0])
-				case x[k][1] != y[k][1]:
+				case !alike(x[k][1], y[k][1]):
 					p.Differences = append(p.Differences, x[k][0])
 				}
 			}

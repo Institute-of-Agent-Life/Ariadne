@@ -48,7 +48,8 @@ type Assumptions struct {
 }
 
 // Point is one feasible size of a design. Units are analysed and Recruit adds
-// the units that will be lost. Q multiplies the ratio, or is the number of all
+// the units that will be lost. A launch that takes Recruit as its ratio assigns
+// exactly these numbers. Q multiplies the ratio, or is the number of all
 // units when the ratio is only approximate.
 type Point struct {
 	Feasible    bool     `json:"feasible"`
@@ -182,25 +183,32 @@ func (a Assumptions) check() (*power, error) {
 	return p, nil
 }
 
-// units gives the analysed units of each group. An approximate ratio hands out
-// q units one at a time, each to the group that is furthest behind its share, so
-// that they add up to q and no group shrinks as q grows.
+// units gives the analysed units of each group.
 func (p *power) units(q int) []int {
-	out := make([]int, len(p.R))
-	for i, r := range p.R {
-		out[i] = q * r
+	if p.Approximate {
+		return allocate(p.R, q)
 	}
-	if !p.Approximate {
-		return out
+	return allocate(p.R, q*p.total)
+}
+
+// allocate divides n units by a ratio. It is the only place that does, so that a
+// plan and the draw of the groups give the same numbers. It hands out one unit at
+// a time, each to the group that is furthest behind its share, so that no group
+// shrinks as n grows.
+func allocate(ratio []int, n int) []int {
+	total := 0
+	for _, r := range ratio {
+		total += r
 	}
-	// Rounding each share gives the same as handing out nearly q of them.
-	left := q
-	for i := range out {
-		out[i] = (2*out[i] + p.total) / (2 * p.total)
+	out, whole, left := make([]int, len(ratio)), n/total, n%total
+	// Rounding each share gives the same as handing out nearly all that is left.
+	rest := left
+	for i, r := range ratio {
+		out[i] = (2*rest*r + total) / (2 * total)
 		left -= out[i]
 	}
-	// The unit k of group i is due at (2k-1)/R[i]. Ties go to the first group.
-	due := func(i, k, j, l int) int { return cmp.Compare((2*k-1)*p.R[j], (2*l-1)*p.R[i]) }
+	// The unit k of group i is due at (2k-1)/ratio[i]. Ties go to the first group.
+	due := func(i, k, j, l int) int { return cmp.Compare((2*k-1)*ratio[j], (2*l-1)*ratio[i]) }
 	for ; left > 0; left-- {
 		next := 0
 		for i := range out {
@@ -219,10 +227,14 @@ func (p *power) units(q int) []int {
 		}
 		out[last]--
 	}
+	for i, r := range ratio {
+		out[i] += whole * r
+	}
 	return out
 }
 
-// recruit adds the units that will be lost.
+// recruit adds the units that will be lost. An approximate ratio is kept, so a
+// launch with the same ratio gives every group enough.
 func (p *power) recruit(units []int) (list []int, total int) {
 	for _, k := range units {
 		x := new(big.Rat).Quo(big.NewRat(int64(k), 1), p.kept)
@@ -232,6 +244,18 @@ func (p *power) recruit(units []int) (list []int, total int) {
 			return nil, maxUnits + 1
 		}
 		list, total = append(list, int(n.Int64())), total+int(n.Int64())
+	}
+	if p.Approximate {
+		total = sort.Search(maxUnits+1, func(n int) bool {
+			got := allocate(p.R, n)
+			for i, need := range list {
+				if got[i] < need {
+					return false
+				}
+			}
+			return true
+		})
+		list = allocate(p.R, total)
 	}
 	return list, total
 }

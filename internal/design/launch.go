@@ -113,17 +113,10 @@ func Assign(units, groups []string, ratio []int, seed [2]uint64) ([][]string, er
 	if ratio == nil {
 		ratio = slices.Repeat([]int{1}, len(groups))
 	}
-	total := 0
-	for _, r := range ratio {
-		if r <= 0 || r > maxUnits {
-			return nil, invalid("ratio")
-		}
-		total += r
-	}
-	if len(ratio) != len(groups) {
+	if len(ratio) != len(groups) || slices.ContainsFunc(ratio, func(r int) bool { return r <= 0 || r > maxUnits }) {
 		return nil, invalid("ratio")
 	}
-	// The names decide who comes first, so that the order of the levels does not.
+	// The names decide who is drawn first, so that the order of the levels does not.
 	places := make([]int, len(groups))
 	for i := range places {
 		places[i] = i
@@ -136,10 +129,9 @@ func Assign(units, groups []string, ratio []int, seed [2]uint64) ([][]string, er
 	}
 	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(keys[a], keys[b]) })
 	out := make([][]string, len(units))
-	from, share := 0, 0
+	from, sizes := 0, allocate(ratio, len(units))
 	for _, g := range places {
-		share += ratio[g]
-		to := share * len(units) / total
+		to := from + sizes[g]
 		if to == from {
 			return nil, invalid("units") // a group would be empty
 		}
@@ -155,10 +147,11 @@ func Assign(units, groups []string, ratio []int, seed [2]uint64) ([][]string, er
 func teams(units []Unit) ([]string, error) {
 	out, seen, people := []string{}, map[string]bool{}, map[string]bool{}
 	for _, u := range units {
-		if blank(u.Observe) || people[u.Observe] {
+		who := words(u.Observe)
+		if who == "" || people[who] {
 			return nil, invalid("units." + u.Observe)
 		}
-		people[u.Observe] = true
+		people[who] = true
 		if !seen[u.Assign] {
 			seen[u.Assign], out = true, append(out, u.Assign)
 		}

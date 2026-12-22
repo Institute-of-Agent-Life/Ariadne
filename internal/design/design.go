@@ -184,7 +184,7 @@ func (p Plan) check() error {
 		return invalid("factors")
 	}
 	if a := p.Allocation; a != nil {
-		if blank(a.AssignUnit) || blank(a.ObserveUnit) || a.Nested != (a.AssignUnit != a.ObserveUnit) {
+		if blank(a.AssignUnit) || blank(a.ObserveUnit) || a.Nested == alike(a.AssignUnit, a.ObserveUnit) {
 			return invalid("allocation")
 		}
 		if a.NAssign != nil && *a.NAssign <= 0 || a.NObserve != nil && *a.NObserve <= 0 || a.NAssign != nil && a.NObserve != nil &&
@@ -211,8 +211,7 @@ func (r *Reader) assemble(p Plan, old *Design) (Design, error) {
 	if err := p.check(); err != nil {
 		return d, err
 	}
-	layout, err := p.Layout()
-	if err != nil {
+	if _, err := p.Layout(); err != nil {
 		return d, err
 	}
 	materials := []*refs.Ref{p.Material}
@@ -247,11 +246,15 @@ func (r *Reader) assemble(p Plan, old *Design) (Design, error) {
 	}
 	d.trace(models, seen)
 	if old != nil && old.PlannedN != nil {
-		before, err := old.Layout()
+		before, err := r.assigned(old.Plan)
 		if err != nil {
 			return d, err
 		}
-		if reflect.DeepEqual(old.assigned(before), p.assigned(layout)) {
+		now, err := r.assigned(p)
+		if err != nil {
+			return d, err
+		}
+		if reflect.DeepEqual(before, now) {
 			d.PlannedN, d.Decision = old.PlannedN, old.Decision
 		}
 	}
@@ -259,12 +262,27 @@ func (r *Reader) assemble(p Plan, old *Design) (Design, error) {
 }
 
 // assigned is what a sample size was decided for: the groups, what each of them
-// receives, and the units that are drawn and that answer.
-func (p Plan) assigned(l Layout) any {
+// is given and reads, and the units that are drawn and that answer.
+func (r *Reader) assigned(p Plan) (any, error) {
 	type level struct{ Factor, Level, Operation string }
-	groups := [][]level{}
+	type text struct {
+		Text           string
+		Carries, Order []string
+	}
+	l, err := p.Layout()
+	if err != nil {
+		return nil, err
+	}
+	groups := []any{}
 	for _, g := range l.Kept() {
-		row := []level{}
+		row, texts := []level{}, []text{}
+		versions, err := r.given(g)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range versions {
+			texts = append(texts, text{v.Text, v.Carries, v.Order})
+		}
 		for _, f := range p.Factors {
 			for _, x := range f.Levels {
 				if g.Levels[f.Node] == x.ID {
@@ -273,13 +291,13 @@ func (p Plan) assigned(l Layout) any {
 			}
 		}
 		slices.SortFunc(row, func(a, b level) int { return strings.Compare(a.Factor, b.Factor) })
-		groups = append(groups, row)
+		groups = append(groups, row, texts)
 	}
 	units := [2]string{}
 	if a := p.Allocation; a != nil {
 		units = [2]string{a.AssignUnit, a.ObserveUnit}
 	}
-	return []any{groups, units}
+	return []any{groups, units}, nil
 }
 
 // trace finds the element of a model behind each part, and lists what is open.
@@ -466,7 +484,7 @@ type Page struct {
 func (r *Reader) page(d Design, before *Design) (Page, error) {
 	p := Page{Design: d, Timing: Timing(d.Order), Split: map[string][]string{}, Mentioned: []Mentioned{}, Conditions: []Condition{}}
 	var err error
-	if p.Layout, err = d.Layout(); err != nil {
+	if p.Layout, err = r.layout(d.Plan); err != nil {
 		return p, err
 	}
 	if before != nil {
