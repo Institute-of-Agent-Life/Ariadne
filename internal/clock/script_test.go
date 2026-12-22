@@ -95,3 +95,23 @@ func TestRecordedNights(t *testing.T) {
 		})
 	}
 }
+
+// A reading that the state file cannot hold starts no workspace.
+func TestScriptLimits(t *testing.T) {
+	for ms, ok := range map[int64]bool{century: true, century + 1: false, -1: false, 18446744073710: false} {
+		path := filepath.Join(t.TempDir(), "script.json")
+		text := `{"samples":[{"wall":"2026-12-21T22:00:00Z","mono_ms":` + strconv.FormatInt(ms, 10) + `,"boot_session":"a","sleep_wake":null}]}`
+		if e := os.WriteFile(path, []byte(text), 0600); e != nil {
+			t.Fatal(e)
+		}
+		if e := hostprobe.UseScript(path); e != nil {
+			t.Fatal(e)
+		}
+		c := Open(workspace(t), hostprobe.Default())
+		r, e := c.Effective()
+		_, stat := c.root.Stat(file)
+		if (e == nil) != ok || r.Lost == ok || (stat == nil) != ok {
+			t.Error(ms, r, e, stat)
+		}
+	}
+}

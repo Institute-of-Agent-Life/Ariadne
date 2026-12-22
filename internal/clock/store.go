@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"syscall"
+	"time"
 )
 
 const (
@@ -21,6 +22,9 @@ const (
 // After any other failure the file may be intact.
 var errReplaceable = fmt.Errorf("%w (confirm version 0 to replace it)", ErrState)
 
+// errVanished is a missing file that this Clock has read before.
+var errVanished = fmt.Errorf("%s has disappeared: %w", file, errReplaceable)
+
 func broken(what string, e error) error {
 	return fmt.Errorf("%w: %s: %w", ErrState, what, e)
 }
@@ -32,7 +36,7 @@ func (c *Clock) load() (State, []byte, error) {
 	if errors.Is(e, os.ErrNotExist) {
 		dir, e := c.root.Open("night")
 		if errors.Is(e, os.ErrNotExist) {
-			return State{}, nil, os.ErrNotExist
+			return State{}, nil, c.absent()
 		}
 		if e != nil {
 			return State{}, nil, broken("night", e)
@@ -47,7 +51,7 @@ func (c *Clock) load() (State, []byte, error) {
 				return State{}, nil, fmt.Errorf("%s is missing: %w", file, errReplaceable)
 			}
 		}
-		return State{}, nil, os.ErrNotExist
+		return State{}, nil, c.absent()
 	}
 	if e != nil {
 		return State{}, nil, broken(file, e)
@@ -60,7 +64,15 @@ func (c *Clock) load() (State, []byte, error) {
 	if e != nil || !bytes.Equal(raw, want) || !st.valid() {
 		return State{}, append([]byte{}, raw...), fmt.Errorf("%s: %w", file, errReplaceable)
 	}
+	c.known.Store(&st)
 	return st, nil, nil
+}
+
+func (c *Clock) absent() error {
+	if c.known.Load() != nil {
+		return errVanished
+	}
+	return os.ErrNotExist
 }
 
 func (st State) valid() bool {
@@ -69,7 +81,13 @@ func (st State) valid() bool {
 			return false
 		}
 	}
-	return st.Version >= 1 && st.Version < maxVersion && st.SleepMS >= 0 && within(st.SleepMS) && within(st.OffsetMS) &&
+	v := st.Seen
+	for _, t := range []time.Time{v.Sleep, v.Wake, v.PendingFrom} {
+		if !t.IsZero() && !plausible(t) {
+			return false
+		}
+	}
+	return v.PendingMS >= 0 && within(v.PendingMS) && (v.PendingMS == 0) == v.PendingFrom.IsZero() && st.Version >= 1 && st.Version < maxVersion && st.SleepMS >= 0 && within(st.SleepMS) && within(st.OffsetMS) &&
 		(!st.Trusted || st.Anchor.BootSession != "") && st.Seen.At.BootSession != ""
 }
 
@@ -151,6 +169,7 @@ func (c *Clock) write(st State) error {
 	if e = c.root.Rename(tmp, file); e != nil {
 		return broken(file, e)
 	}
+	c.known.Store(&st)
 	c.stage("renamed")
 	if e = c.sync("night"); e != nil {
 		return broken("night", e)

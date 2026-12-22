@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -96,8 +97,19 @@ func (s *script) Now() (t time.Time) {
 
 func (s *script) Mono() (time.Duration, error) {
 	var ms int64
-	e := s.read("mono_ms", &ms)
-	return time.Duration(ms) * time.Millisecond, e
+	if e := s.read("mono_ms", &ms); e != nil {
+		return 0, e
+	}
+	return span(ms)
+}
+
+// span refuses readings that a duration cannot hold. Multiplied first, they
+// would wrap around to ordinary values.
+func span(ms int64) (time.Duration, error) {
+	if ms < 0 || ms > math.MaxInt64/int64(time.Millisecond) {
+		return 0, errors.New("hostprobe: script mono_ms out of range")
+	}
+	return time.Duration(ms) * time.Millisecond, nil
 }
 
 func (s *script) BootSession() (id string, e error) {
@@ -151,6 +163,8 @@ func (s *script) Sample() (Sample, error) {
 		}
 	}
 	out.Wall = out.Wall.UTC()
-	out.Mono = time.Duration(ms) * time.Millisecond
+	if out.Mono, e = span(ms); e != nil {
+		return Sample{}, e
+	}
 	return out, nil
 }

@@ -96,6 +96,18 @@ const short = `{"samples":[
  {"wall":"2026-12-21T23:00:00Z","mono_ms":2},
  {"wall":"2026-12-22T00:00:00Z","mono_ms":3,"boot_session":"b","network":null}]}`
 
+// Multiplied before the check, the first value would wrap to less than a millisecond.
+func TestScriptRange(t *testing.T) {
+	for ms, ok := range map[string]bool{"18446744073710": false, "9223372036855": false, "-1": false, "9223372036854": true, "3155760000000": true, "3155760000001": true} {
+		p, _ := load(t, `{"samples":[{"wall":"2026-12-21T22:00:00Z","mono_ms":`+ms+`,"boot_session":"a","sleep_wake":null}]}`)
+		_, e1 := p.Mono()
+		_, e2 := p.Sample()
+		if (e1 == nil) != ok || (e2 == nil) != ok {
+			t.Error(ms, e1, e2)
+		}
+	}
+}
+
 func TestScriptPosition(t *testing.T) {
 	p, move := load(t, short)
 	move("1")
