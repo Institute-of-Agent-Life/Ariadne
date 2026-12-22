@@ -316,18 +316,29 @@ test('等授权的任务带到它的方案，授权后由研究者继续', async
   expect(sent('POST /v1/tasks/agent-1/resume')).toHaveLength(1)
 })
 
+test('任务按开始的先后排，最新的在最上面并先打开', async () => {
+  const at = (id: string) => { const t = task(); t.task = { ...t.task, task_id: id }; return t }
+  replies.set('/v1/events?after=0', { events: [{ seq: 3, task_id: 'agent-z' }, { seq: 5, task_id: 'agent-m' }, { seq: 7, task_id: 'agent-a' }] })
+  replies.set('/v1/tasks', { tasks: [at('agent-a'), at('agent-m'), at('agent-z')] })
+  await desk()
+  expect([...document.querySelectorAll<HTMLElement>('[data-testid^=task-open-]')].map(n => n.dataset.testid)).toEqual(
+    ['task-open-agent-a', 'task-open-agent-m', 'task-open-agent-z'])
+  expect(find('task-agent-a')).toBeTruthy()
+})
+
 test('做完的任务和样例不再要求决定去留，也不叫未在推进', async () => {
   const done = job({ exec: 'exited', outcome: 'succeeded' })
   const other = task({ state: { state: 'idle' }, jobs: [done] })
   other.task = { ...other.task, task_id: 'agent-2' }
   other.agent!.spec = { ...other.agent!.spec, kind: 'capability' }
   const ended = task({ state: { state: 'completed', detail: 'x' }, jobs: [done] })
-  ended.agent!.turns = [{ n: 1, job_id: 'job-1', exec: 'exited', outcome: 'succeeded', cost_state: '', cost: 0, egress_id: '', calls: [] }]
+  ended.agent!.turns = [{ n: 1, job_id: 'job-1', exec: 'exited', outcome: 'succeeded', cost_state: '', cost: 0, egress_id: '', text: '只恢复本组', calls: [] }]
   replies.set('/v1/tasks', { tasks: [other, ended] })
   await desk()
   expect(el('task-agent-1').textContent).toContain('等你决定是否采纳')
   expect(el('task-agent-1').textContent).not.toContain('去留')
   expect(el('task-turn-1').textContent).toContain('第 1 回合 · 已完成')
+  expect(el('task-said-1').textContent).toBe('只恢复本组')
   await click('task-open-agent-2')
   expect(el('task-state-agent-2').textContent).toBe('已完成')
   expect(find('task-stop')).toBeNull()

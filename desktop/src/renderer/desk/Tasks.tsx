@@ -131,6 +131,7 @@ function HandBack({ task, by, after }: { task: Task; by: string; after: After })
   return <details data-testid="task-handback">
     <summary>交还任务</summary>
     <p>每行一条。换通道继续时，新任务只收到交接内容和这几条。</p>
+    <small>写了单条评论的编号或原句，只准看汇总的通道就收不到这些决定。请用产品月和运行编号来说明。</small>
     {(Object.keys(names) as (keyof typeof names)[]).map(key =>
       <Field key={key} id={'task-handback-' + key} label={names[key]} area value={form[key]}
         set={v => setForm({ ...form, [key]: v })} />)}
@@ -143,8 +144,8 @@ function HandBack({ task, by, after }: { task: Task; by: string; after: After })
   </details>
 }
 
-function MoveOn({ task, channels, by, after }: { task: Task; channels: string[]; by: string; after: After }) {
-  const { busy, error, run } = useAction(after)
+function MoveOn({ task, channels, by, enter }: { task: Task; channels: string[]; by: string; enter: (task: string) => Promise<unknown> }) {
+  const { busy, error, run } = useAction()
   const [to, setTo] = useState('')
   const [turns, setTurns] = useState('8')
   const spec = task.agent!.spec
@@ -156,15 +157,17 @@ function MoveOn({ task, channels, by, after }: { task: Task; channels: string[];
       options={Object.fromEntries(channels.filter(id => id !== task.task.channel).map(id => [id, id]))} />
     <Field id="task-move-turns" label="最多回合" type="number" min={1} value={turns} set={setTurns} />
     <button className="primary" data-testid="task-move-send" disabled={busy || !to || !by.trim() || !(Number(turns) > 0)}
-      onClick={() => run(() => move({ continues_from: task.task.task_id, channel: to, study: task.task.study,
+      onClick={() => run(async () => enter((await move<{ task_id: string }>({ continues_from: task.task.task_id, channel: to, study: task.task.study,
         base_run: spec.base_run, fields: { key: f.Key, account: f.Account, text: f.Text, label: f.Label,
           relations: f.Relations ?? [] }, selection: task.task.selection,
-        goal: task.task.goal, by: by.trim(), limits: { turns: Number(turns) } }))}>交接给新任务</button>
+        goal: task.task.goal, by: by.trim(), limits: { turns: Number(turns) } })).task_id))}>交接给新任务</button>
     <Problem>{error}</Problem>
   </details>
 }
 
-export function TaskCard({ task, channels, after, lead }: { task: Task; channels: string[]; after: After; lead: Lead }) {
+export function TaskCard({ task, channels, after, lead, enter }: {
+  task: Task; channels: string[]; after: After; lead: Lead; enter: (task: string) => Promise<unknown>
+}) {
   const id = task.task.task_id
   const [mark, text] = taskMark(task)
   const { busy, error, run } = useAction(after)
@@ -222,10 +225,11 @@ export function TaskCard({ task, channels, after, lead }: { task: Task; channels
       {agent.evidence.map(l => <p key={l.name} data-testid={'task-layer-' + l.name} data-state={l.state}>
         {layers[l.name]?.[0] ?? l.name} · {l.state === 'present' ? l.evidence.join('、') || '有' : layers[l.name]?.[1] ?? l.missing}</p>)}
       <h3>回合</h3>
-      {agent.turns.map(t => <details key={t.job_id} data-testid={'task-turn-' + t.n}>
+      {agent.turns.map(t => <details key={t.job_id} data-testid={'task-turn-' + t.n} open={t === agent.turns.at(-1) || undefined}>
         <summary>第 {t.n} 回合 · {t.outcome ? outcomes[t.outcome] ?? t.outcome : t.exec === 'unverified' ? '待核实' : '进行中'}{t.model_reported && ' · ' + t.model_reported}</summary>
         {t.model_reported && t.model_requested !== t.model_reported &&
           <p className="warning">请求 {t.model_requested}，实际返回 {t.model_reported}</p>}
+        {t.text && <><small>助手的说法，未经核验</small><blockquote data-testid={'task-said-' + t.n}>{t.text}</blockquote></>}
         {(t.calls ?? []).map(c => <p key={c.call_id}>{c.tool} · {c.outcome}{c.reason && ' · ' + c.reason}{c.run && ' · ' + c.run}</p>)}
         {t.egress_id && <Sent id={t.egress_id} />}
       </details>)}
@@ -236,7 +240,7 @@ export function TaskCard({ task, channels, after, lead }: { task: Task; channels
           list?.length ? <p key={name}>{name} · {list.join('；')}</p> : null)}
         {agent.handoff.returned?.some(r => r.withheld) && <p className="warning">有交还决定因外发限制没有送出，只告知其存在</p>}
       </details>}
-      <MoveOn task={task} channels={channels} by={by} after={after} />
+      <MoveOn task={task} channels={channels} by={by} enter={enter} />
     </>}
     {task.delegation && <Delegated task={task} />}
     <h3>工作</h3>

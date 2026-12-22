@@ -366,8 +366,8 @@ func TestNormal(t *testing.T) {
 	f.authorize("$group")
 	f.advance(id, "completed", "")
 	v := f.show(id)
-	if len(v.Turns) != 8 || f.sent() != 8 {
-		t.Fatal(len(v.Turns), f.sent())
+	if len(v.Turns) != 8 || f.sent() != 8 || v.Turns[0].Text != "读取基准。" {
+		t.Fatal(len(v.Turns), f.sent(), v.Turns[0].Text)
 	}
 	if got := states(v.Evidence); got != "plan command execution artifacts" {
 		t.Fatal(got)

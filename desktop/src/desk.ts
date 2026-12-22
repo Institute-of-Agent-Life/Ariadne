@@ -21,7 +21,7 @@ export interface Task {
       limits: { turns: number; cost?: number } }
     stopped: boolean
     turns: { n: number; job_id: string; exec: Exec; outcome: string; cost_state: string; cost: number; egress_id: string
-      model_requested?: string; model_reported?: string
+      model_requested?: string; model_reported?: string; text?: string
       calls: { call_id: string; tool: string; outcome: string; reason?: string; job_id: string; run?: string }[] }[]
     inputs: { input_id: string }[]
     evidence: Layer[]

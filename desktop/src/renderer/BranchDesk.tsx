@@ -70,7 +70,7 @@ export function authorizable(status: Preview['status'] | undefined, inScope: boo
 
 const reveal = (card: HTMLElement | null) => card?.scrollIntoView?.({ block: 'center' })
 
-export function BranchDesk({ seed, sought, ...props }: ProposalProps & { seed?: Description; sought?: string }) {
+export function BranchDesk({ seed, sought, fresh, ...props }: ProposalProps & { seed?: Description; sought?: string; fresh?: number }) {
   const [levers, setLevers] = useState<LeverState>()
   const [states, setStates] = useState<ProposalState[]>([])
   const proposals = states.map(s => s.proposal).filter(p => !p.generated)
@@ -140,6 +140,17 @@ export function BranchDesk({ seed, sought, ...props }: ProposalProps & { seed?: 
     })
     return () => { active = false; mounted.current = false }
   }, [props.run, reload])
+
+  // Work that a helper finished adds proposals and runs. What the researcher
+  // has checked or looked at stays.
+  useEffect(() => {
+    if (!fresh) return
+    let active = true
+    api<{ proposals: ProposalState[] }>('proposals').then(({ proposals }) => {
+      if (active) setStates(proposals.filter(s => s.proposal.base.run === props.run))
+    }, (e: Error) => { if (active) setError(e.message) })
+    return () => { active = false }
+  }, [props.run, fresh])
 
   async function refresh(p: Proposal) {
     const status = await api<ProposalState>('proposals/' + p.id)

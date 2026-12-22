@@ -1,10 +1,12 @@
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { dirs, text } from './branches'
-import { test, toolCall } from './desk'
+import { broken, recheck, test, toolCall } from './desk'
+
+// The time covers the baseline runs that each scene starts from.
+test.describe.configure({ timeout: 300_000 })
 
 test('让一个模型动手：看过外发内容才开始，授权后才运行，重开窗口接回原任务', async ({ study }) => {
-  test.setTimeout(240_000)
   await study.select(study.ids.base)
   const proposal = await study.propose('group', '样例预览', ['08-2025-05'])
   await study.id('desk-switch').click()
@@ -46,8 +48,32 @@ test('让一个模型动手：看过外发内容才开始，授权后才运行�
   await expect(study.id('task-state-' + id)).toHaveText('已完成', { timeout: 60_000 })
   expect(study.service.requests).toHaveLength(before + 8)
   expect(dirs(study.runs)).toHaveLength(runs + 1)
+  const layer = study.id('task-layer-artifacts')
+  await expect(layer).toHaveAttribute('data-state', 'present')
+  const made = /\d{8}T\S+/.exec(await layer.innerText())![0]
   for (const sent of study.service.requests) expect(sent).not.toContain(text)
   await study.shot('desk-done', study.id('task-usage'))
+
+  // The original, the branch that ran and the proposal for all batches stand
+  // side by side. Nobody permitted the last one, so it has no run.
+  await study.id('desk-switch').click()
+  await study.contrast([made])
+  await study.shot('desk-contrast', study.id('contrast-table'))
+  const whole = study.page.locator('article[data-testid^="proposal-prop-"]').filter({ hasText: '· batch' })
+  await expect(whole).toHaveCount(1)
+  await expect(whole).toContainText('未授权')
+  await expect(whole).toContainText('此版本无成功运行')
+
+  // The check is worth something only if it finds planted faults.
+  expect(recheck(study, join(study.runs, made), ['08-2025-05'])).toEqual({ status: 0, differences: 'PASS' })
+  expect(recheck(study, broken(study))).toEqual({ status: 0, differences: 'PASS' })
+  const dropped = recheck(study, broken(study, 'consistent-drop.patch'))
+  expect(dropped.status).toBe(1)
+  expect(dropped.differences).toContain('member c00002: missing')
+  const shifted = recheck(study, broken(study, 'coef-shift.patch'))
+  expect(shifted.status).toBe(1)
+  expect(shifted.differences).toMatch(/^coef x delta=/m)
+  expect(shifted.differences).not.toContain('member')
 
   // The core and the task are still there after the window was closed.
   await study.app!.close()
@@ -56,4 +82,74 @@ test('让一个模型动手：看过外发内容才开始，授权后才运行�
   await study.id('task-open-' + id).click()
   await expect(study.id('task-state-' + id)).toHaveText('已完成')
   expect(study.service.requests).toHaveLength(before + 8)
+})
+
+test('接管后旧回合只留在旧任务，交还后另一个模型从交接内容接着做', async ({ study }) => {
+  study.channel('second', 'other')
+  await study.select(study.ids.base)
+  const proposal = await study.propose('group', '样例预览', ['08-2025-05'])
+  await study.id('desk-switch').click()
+  const [selection] = dirs(join(study.workspace, 'selections'))
+  await study.allow('local', [selection, ''])
+  await study.allow('second', [selection, ''])
+  await study.qualify('local', proposal)
+  await study.qualify('second', proposal)
+
+  // The first answer is still on its way when the researcher takes over.
+  study.service.play('model/handoff_a.json', { base: () => study.ids.base })
+  const answer = study.service.pause()
+  const before = study.service.requests.length
+  const old = await study.start('local', selection, '核对产品月 08-2025-05 的规则。')
+  await expect.poll(() => study.service.requests.length).toBe(before + 1)
+  await expect(study.id('task-state-' + old)).toHaveText('进行中')
+
+  // Nobody has decided about this task, so the window does not just go.
+  await study.closing()
+  const dialog = study.id('close-dialog')
+  await expect(dialog).toContainText('已送出的回合会等它结束')
+  await expect(study.id('close-dialog-leave')).toBeDisabled()
+  await study.shot('desk-close', dialog.locator('h2'))
+  await study.id('close-dialog-stay').click()
+
+  await study.id('task-takeover').click()
+  await expect(study.id('task-state-' + old)).toContainText('已接管')
+  answer()
+  await expect(study.id('task-turn-1')).toContainText('已完成', { timeout: 30_000 })
+  await expect(study.id('task-said-1')).toHaveText('读取基准。')
+  await expect(study.id('task-state-' + old)).toHaveText('已接管')
+  expect(study.service.requests).toHaveLength(before + 1)
+  await study.shot('desk-taken', study.id('task-takeover-state'))
+
+  // The researcher runs the group that they decided on and adopts only that.
+  await study.id('desk-switch').click()
+  await study.authorize([proposal])
+  const run = await study.run(proposal)
+  await study.adopt(proposal, run, 'group')
+  await study.id('desk-switch').click()
+  const back = study.id('task-handback')
+  await back.locator('summary').click()
+  await study.id('task-handback-changes').fill('只采纳本组 08-2025-05，依据是运行 ' + run)
+  await study.id('task-handback-exceptions').fill('本组同文逐条计数')
+  await study.id('task-handback-next').fill('说明采纳范围，不再改全局规则')
+  await study.id('task-handback-send').click()
+  await expect(study.id('task-takeover-state')).toHaveCount(0)
+
+  // Another core and another model go on. The model gets the decisions, not
+  // the old conversation.
+  await study.restart()
+  await study.id('desk-switch').click()
+  await study.id('task-open-' + old).click()
+  await expect(study.id('task-turn-1')).toContainText('已完成')
+  study.service.say(content => '采纳范围是本组 08-2025-05，依据是 ' + (/运行 (\d{8}T[\w.-]+)/.exec(content)?.[1] ?? '没有收到'))
+  await study.id('task-move').locator('summary').click()
+  await study.id('task-move-channel').selectOption('second')
+  await study.id('task-move-send').click()
+  await expect.poll(() => study.service.requests.length, { timeout: 30_000 }).toBe(before + 2)
+  const sent = study.service.requests.at(-1)!
+  for (const x of ['只采纳本组', run, '本组同文逐条计数', '不能做的事']) expect(sent).toContain(x)
+  for (const x of [text, '读取基准']) expect(sent).not.toContain(x)
+  // The new task is the one on screen.
+  await expect(study.id('task-said-1')).toContainText('依据是 ' + run, { timeout: 30_000 })
+  await expect(study.id('task-handoff')).toContainText(old)
+  await study.shot('desk-next', study.id('task-said-1'))
 })

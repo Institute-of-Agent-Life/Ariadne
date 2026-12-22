@@ -1,9 +1,32 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { expect } from '@playwright/test'
 import { Study, test as base } from './branches'
+
+// A second program, written without the research scripts, computes the answer
+// again from the same input. It returns what differs.
+const python = '/usr/bin/python3'
+const agents = resolve('../examples/p04-agents')
+export function recheck(study: Study, out: string, restore: string[] = []) {
+  const answer = execFileSync(python, ['-I', join(agents, 'oracle.py'), '--data', study.info.outputPath('samples', 't01', 'data'),
+    '--rule', 'text', ...restore.length ? ['--restore', ...restore] : []], { encoding: 'utf8' })
+  const file = study.info.outputPath('oracle.json')
+  writeFileSync(file, answer)
+  const { status, stdout } = spawnSync(python, ['-I', join(agents, 'compare.py'), '--oracle', file, '--run', out], { encoding: 'utf8' })
+  return { status, differences: stdout.trim() }
+}
+// broken runs a copy of the study, with a fault if a patch is named.
+export function broken(study: Study, patch = '') {
+  const copy = join(mkdtempSync(join(study.root, 'copy-')), 't01')
+  cpSync(study.info.outputPath('samples', 't01'), copy, { recursive: true })
+  if (patch) execFileSync('/usr/bin/patch', ['-s', '-p0', '-i', join(agents, 'mutants', patch)], { cwd: copy })
+  mkdirSync(join(copy, 'out'), { recursive: true })
+  writeFileSync(join(copy, 'out', 'estimate.txt'), execFileSync(python, ['scripts/pipeline.py', 'text'], { cwd: copy }))
+  return join(copy, 'out')
+}
 
 interface Script { turns: { response: { text: string; tool_calls: { id: string; name: string; arguments: Record<string, unknown> }[] } }[] }
 // The model learns the number of its nth tool call from the state it is shown.
@@ -18,6 +41,7 @@ export async function model() {
   let turns: Script['turns'] = []
   let names: Names = {}
   let hold: Promise<void> | undefined
+  let word: ((content: string) => string) | undefined
   const server = createServer(async (request, response) => {
     response.setHeader('request-id', 'e2e-' + (requests.length + 1))
     response.setHeader('content-type', 'application/json')
@@ -27,7 +51,7 @@ export async function model() {
     const content = (JSON.parse(body) as { messages: { content: { text: string }[] }[] }).messages
       .flatMap(m => m.content).map(p => p.text).join('\n')
     requests.push(content)
-    const next = turns.shift()
+    const next: Script['turns'][number] | undefined = word ? { response: { text: word(content), tool_calls: [] } } : turns.shift()
     if (!next) return response.writeHead(400).end('{}')
     await hold
     // $name in a script stands for something that only this run knows.
@@ -49,7 +73,10 @@ export async function model() {
     play(file: string, known: Names = {}) {
       turns = (JSON.parse(readFileSync('../examples/p04-agents/' + file, 'utf8')) as Script).turns
       names = known
+      word = undefined
     },
+    // Every answer from now on is made from what the model was sent.
+    say(answer: (content: string) => string) { word = answer },
     // The next answer waits until the returned function is called.
     pause() {
       let go!: () => void
@@ -64,13 +91,13 @@ type Service = Awaited<ReturnType<typeof model>>
 export class DeskStudy extends Study {
   service!: Service
 
-  channel(id: string) {
+  channel(id: string, vendor = 'synthetic') {
     const dir = join(this.workspace, 'channel-settings')
     mkdirSync(dir, { recursive: true })
     const secret = join(this.root, id + '.secret')
     writeFileSync(secret, 'synthetic-' + id + '-0123456789', { mode: 0o600 })
     writeFileSync(join(dir, id + '.json'), JSON.stringify({ id, provider: 'anthropic', endpoint: this.service.url,
-      model: { vendor: 'synthetic', name: 'fixture', version: '1' }, max_tokens: 1000, credential: { file: secret } }), { mode: 0o600 })
+      model: { vendor, name: 'fixture', version: '1' }, max_tokens: 1000, credential: { file: secret } }), { mode: 0o600 })
   }
   async view(name: 'work' | 'new' | 'rules' | 'drafts') { await this.id('desk-view-' + name).click() }
 
@@ -104,8 +131,37 @@ export class DeskStudy extends Study {
     await this.id('policy-publish').click()
     await expect(this.id('policy-changed')).toHaveCount(0)
     await this.id('price-' + id + '/model_call').fill('1000')
+    const version = Number(/\d+/.exec(await this.id('budget').locator('h2').innerText())![0])
     await this.id('budget-publish').click()
-    await expect(this.id('budget').locator('h2')).toContainText('版本 1')
+    await expect(this.id('budget').locator('h2')).toContainText('版本 ' + (version + 1))
+  }
+
+  // start looks at what would leave the machine and then sends it.
+  async start(channel: string, selection: string, goal: string) {
+    await this.view('new')
+    await this.id('task-new-channel').selectOption(channel)
+    await this.id('task-new-selection').selectOption(selection)
+    await this.id('task-new-goal').fill(goal)
+    await this.id('task-new-by').fill('synthetic-test')
+    await this.id('task-new-look').click()
+    await this.id('task-new-start').click({ timeout: 30_000 })
+    const state = this.page.locator('[data-testid^="task-state-agent-"]')
+    await expect(this.id('desk').locator('.canvas h2').first()).toHaveText(goal)
+    return (await state.getAttribute('data-testid'))!.slice('task-state-'.length)
+  }
+
+  // closing asks the window to go, as its red button does.
+  closing() { return this.app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close()) }
+  async core() {
+    return (await this.page.evaluate(() => window.ariadne.request('GET', '/v1/core')) as { pid?: number }).pid
+  }
+  // restart leaves neither the window nor the core.
+  async restart() {
+    const pid = await this.core()
+    await this.app!.close()
+    if (pid) try { process.kill(pid, 'SIGTERM') } catch { /* it went with the window */ }
+    await this.launch()
+    expect(await this.core()).not.toBe(pid)
   }
 
   async qualify(id: string, proposal: string) {
@@ -141,7 +197,7 @@ export const test = base.extend<{ study: DeskStudy }>({
       if (core?.pid) process.kill(core.pid, 'SIGTERM')
       await study?.app?.close()
       await service.close()
-      rmSync(root, { recursive: true, force: true })
+      rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }) // the core may still end
     }
   }
 })
