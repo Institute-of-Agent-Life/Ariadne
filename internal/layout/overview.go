@@ -79,30 +79,55 @@ func Overview(runs []*lineage.Run, known []Study, r Reader) Summary {
 
 const jobSchema = "ariadne.job/v1"
 
-// snapshots are the events that carry the whole job, and notes are those that
-// do not. A job event of an unknown type may be a state that this version
-// cannot read, so it does not pass as a note.
+// states has the events that carry the whole job. For each it says in which
+// execution state the job store writes it, and what the job may wait for then.
+// Work that was lost while it waited keeps the reason, also once it is
+// resolved and settled.
 var (
-	snapshots = []string{"registered", "waiting", "reserved", "intent", "started", "unverified", "exited", "settled", "abandoned", "resolved",
-		"blocked", "reused", "stop_requested", "paused", "resumed", "budget_confirmed", "risk_approved", "researcher_answered",
-		"committed"} // Only in older logs.
-	notes = []string{"task", "taken_over", "handed_back", "draft_saved", "researcher_asked", "tool_blocked", "turn_blocked",
-		"yuki_observed", "yuki_cancel", "log_repaired"}
-	execs = []string{"registered", "reserved", "intent", "started", "exited", "abandoned", "unverified"}
+	none   = []jobs.Wait{""}
+	held   = []jobs.Wait{"", "paused"}
+	parked = []jobs.Wait{"", "paused", "budget_confirm", "researcher_input"}
+	states = map[string]map[string][]jobs.Wait{
+		"registered":          {"registered": {"", "researcher_input"}},
+		"waiting":             {"registered": {"paused", "budget_confirm"}},
+		"budget_confirmed":    {"registered": none},
+		"risk_approved":       {"registered": none},
+		"researcher_answered": {"registered": none},
+		"reserved":            {"reserved": none},
+		"intent":              {"intent": none},
+		"started":             {"started": none},
+		"committed":           {"started": none}, // Only in older logs.
+		"paused":              {"started": {"paused"}},
+		"resumed":             {"started": none},
+		"stop_requested":      {"registered": parked, "reserved": none, "intent": none, "started": held},
+		"exited":              {"exited": none},
+		"blocked":             {"exited": none},
+		"reused":              {"exited": none},
+		"abandoned":           {"abandoned": none},
+		"unverified":          {"unverified": parked},
+		"resolved":            {"exited": parked},
+		"settled":             {"exited": parked, "unverified": parked},
+	}
 )
+
+// notes are the events that do not carry the job. A job event of an unknown
+// type may be a state that this version cannot read, so it does not pass as
+// a note.
+var notes = []string{"task", "taken_over", "handed_back", "draft_saved", "researcher_asked", "tool_blocked", "turn_blocked",
+	"yuki_observed", "yuki_cancel", "log_repaired"}
 
 // snapshot reads the job from an event, nil from a note. It reports false for
 // an event that does not say what the job store would have written.
 func snapshot(e jobs.Event) (*jobs.Job, bool) {
 	var kind struct{ Schema string }
 	declared := json.Unmarshal(e.Data, &kind) == nil && kind.Schema == jobSchema
-	known := slices.Contains(snapshots, e.Type)
-	if !declared && !known && (e.JobID == "" || slices.Contains(notes, e.Type)) {
+	rows := states[e.Type]
+	if !declared && rows == nil && (e.JobID == "" || slices.Contains(notes, e.Type)) {
 		return nil, true
 	}
 	var j jobs.Job
-	ok := declared && known && json.Unmarshal(e.Data, &j) == nil && j.ID != "" && j.ID == e.JobID &&
-		j.TaskID != "" && j.TaskID == e.TaskID && slices.Contains(execs, j.Exec)
+	ok := declared && json.Unmarshal(e.Data, &j) == nil && j.ID != "" && j.ID == e.JobID &&
+		j.TaskID != "" && j.TaskID == e.TaskID && slices.Contains(rows[j.Exec], j.Waiting)
 	return &j, ok
 }
 

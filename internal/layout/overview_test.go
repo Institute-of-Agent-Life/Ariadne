@@ -5,6 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -192,6 +196,26 @@ func TestOverview(t *testing.T) {
 		{"no task", false, jobs.Event{JobID: "j", Type: started, Data: json.RawMessage(strings.Replace(string(good.Data), `"task_id":"task"`, `"task_id":""`, 1))}},
 		{"odd exec", false, jobEvent(1, started, "j", "odd", "")},
 		{"no exec", false, jobEvent(1, started, "j", "", "")},
+		{"exited, but started", false, jobEvent(1, "exited", "j", started, "")},
+		{"exited", true, jobEvent(1, "exited", "j", "exited", "")},
+		{"started, but exited", false, jobEvent(1, started, "j", "exited", "")},
+		{"started, but paused", false, jobEvent(1, started, "j", started, "paused")},
+		{"waiting for nothing", false, jobEvent(1, "waiting", "j", "registered", "")},
+		{"waiting for something odd", false, jobEvent(1, "waiting", "j", "registered", "odd")},
+		{"waiting while it runs", false, jobEvent(1, "waiting", "j", started, "paused")},
+		{"waiting for the risk review", true, jobEvent(1, "waiting", "j", "registered", "paused")},
+		{"question", true, jobEvent(1, "registered", "j", "registered", "researcher_input")},
+		{"confirmed, but waiting", false, jobEvent(1, "budget_confirmed", "j", "registered", waits)},
+		{"paused for nothing", false, jobEvent(1, "paused", "j", started, "")},
+		{"paused", true, jobEvent(1, "paused", "j", started, "paused")},
+		{"resumed, but paused", false, jobEvent(1, "resumed", "j", started, "paused")},
+		{"resumed", true, jobEvent(1, "resumed", "j", started, "")},
+		{"stop of ended work", false, jobEvent(1, "stop_requested", "j", "exited", "")},
+		{"stop of paused work", true, jobEvent(1, "stop_requested", "j", started, "paused")},
+		{"settled, but runs", false, jobEvent(1, "settled", "j", started, "")},
+		{"settled", true, jobEvent(1, "settled", "j", "exited", "")},
+		{"resolved, but open", false, jobEvent(1, "resolved", "j", "unverified", "")},
+		{"resolved after it was lost in a pause", true, jobEvent(1, "resolved", "j", "exited", "paused")},
 	} {
 		b := bench(t, "one")
 		b.run = list[0].ID
@@ -239,6 +263,175 @@ func TestOverview(t *testing.T) {
 	}
 }
 
+// combos writes a set of states like the table: exec, then its waits.
+func combos(rows map[string][]jobs.Wait) map[string]bool {
+	out := map[string]bool{}
+	for exec, waits := range rows {
+		for _, w := range waits {
+			out[exec+"/"+string(w)] = true
+		}
+	}
+	return out
+}
+
+// Each place in the job store that saves a job, with the states that it can
+// save. A new place, or one that saves under another type, fails the test
+// until someone has read what it writes. The waits follow from the code: only
+// finish, issue, continueWaiting, cancelUnstarted, resume and the abandoning
+// branch of Resolve clear them, so a job that was lost keeps its own.
+var jobWriters = map[string]string{
+	"register registered":                 "registered/ registered/researcher_input",
+	"issue waiting":                       "registered/paused registered/budget_confirm",
+	"issue blocked":                       "exited/",
+	"issue reserved":                      "reserved/",
+	"issue intent":                        "intent/",
+	"recoverOne waiting":                  "registered/paused",
+	"recoverOne unverified":               "unverified/ unverified/paused unverified/budget_confirm unverified/researcher_input",
+	"Begin reused":                        "exited/",
+	"Continue budget_confirmed":           "registered/",
+	"ContinueExternal budget_confirmed":   "registered/",
+	"ContinueRisk risk_approved":          "registered/",
+	"ContinueRiskExternal risk_approved":  "registered/",
+	"AwaitResearcher researcher_answered": "registered/",
+	"acceptAt started":                    "started/",
+	"external started":                    "started/",
+	"Supervise started":                   "started/",
+	"Control paused":                      "started/paused",
+	"Control resumed":                     "started/",
+	"WithdrawLocked stop_requested":       "registered/paused registered/budget_confirm registered/researcher_input",
+	"RevokeLocked stop_requested":         "intent/ started/ started/paused",
+	"stopLocked stop_requested":           "registered/ reserved/ intent/ started/ started/paused",
+	"lost unverified":                     "unverified/ unverified/paused unverified/budget_confirm unverified/researcher_input",
+	"finish exited":                       "exited/",
+	"settle settled":                      "exited/ exited/paused exited/budget_confirm exited/researcher_input unverified/ unverified/paused unverified/budget_confirm unverified/researcher_input",
+	"Resolve abandoned":                   "abandoned/",
+	"Resolve resolved":                    "exited/ exited/paused exited/budget_confirm exited/researcher_input",
+	"cancelUnstarted blocked":             "exited/",
+	"cancelUnstarted abandoned":           "abandoned/",
+	"pending blocked":                     "exited/",
+}
+
+// The table of states is the sum of what the places in the job store write.
+func TestJobStates(t *testing.T) {
+	t.Parallel()
+	saves := map[string]bool{}
+	files := 0
+	list, err := filepath.Glob("../jobs/*.go")
+	must(t, err)
+	for _, name := range list {
+		if strings.HasSuffix(name, "_test.go") || strings.HasPrefix(filepath.Base(name), "._") {
+			continue
+		}
+		files++
+		tree, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+		must(t, err)
+		for _, d := range tree.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			ast.Inspect(fn, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				to, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || to.Sel.Name != "save" && to.Sel.Name != "continueWaiting" {
+					return true
+				}
+				at := map[string]int{"save": 1, "continueWaiting": 2}[to.Sel.Name]
+				if kind, ok := call.Args[at].(*ast.BasicLit); ok {
+					saves[fn.Name.Name+" "+strings.Trim(kind.Value, `"`)] = true
+				} else if fn.Name.Name != "continueWaiting" {
+					t.Errorf("%s saves a job under a type that this test cannot read", fn.Name.Name)
+				}
+				return true
+			})
+		}
+	}
+	if got, want := slices.Sorted(maps.Keys(saves)), slices.Sorted(maps.Keys(jobWriters)); !slices.Equal(got, want) {
+		t.Errorf("writers in %d files:\n%q\nwant\n%q", files, got, want)
+	}
+	sum := map[string]map[string]bool{"committed": {"started/": true}} // Only in older logs.
+	for writer, written := range jobWriters {
+		kind := strings.Fields(writer)[1]
+		if sum[kind] == nil {
+			sum[kind] = map[string]bool{}
+		}
+		for _, x := range strings.Fields(written) {
+			sum[kind][x] = true
+		}
+	}
+	table := map[string]map[string]bool{}
+	for kind, rows := range states {
+		table[kind] = combos(rows)
+	}
+	if !reflect.DeepEqual(table, sum) {
+		t.Errorf("table\n%v\nwritten\n%v", table, sum)
+	}
+}
+
+// Jobs of the real store go through the rarer states. Every event that they
+// leave is one that the overview can read.
+func TestStatesOfRealJobs(t *testing.T) {
+	t.Parallel()
+	root, err := os.OpenRoot(t.TempDir())
+	must(t, err)
+	defer root.Close()
+	s := &jobs.Store{Root: root}
+	var check, reserve error
+	s.Check = func(*jobs.Job) error { return check }
+	s.Reserve = func(*jobs.Job) error { return reserve }
+	begin := func(id string, run func(*jobs.Job) error) *jobs.Job {
+		t.Helper()
+		j, err := s.ExecuteExternal(jobs.Binding{Kind: "assist", RequestID: id, TaskID: "task", StepKey: id, OriginStep: id, CopySHA256: "c", InstructionSHA256: "i"}, run)
+		must(t, err)
+		return j
+	}
+	accept := func(j *jobs.Job) error { return s.Accept(j.ID, "p") }
+	j := begin("whole", func(j *jobs.Job) error {
+		return errors.Join(accept(j), s.FinishExternal(j.ID, jobs.Receipt{Outcome: "succeeded"}))
+	})
+	must(t, s.Settle(j.ID, "p", 5))
+	must(t, s.Control(begin("stopped", accept).ID, "stop"))
+
+	reserve = jobs.ErrBudget
+	must(t, s.Control(begin("withdrawn", accept).ID, "stop"))
+	j = begin("confirmed", accept)
+	reserve = nil
+	_, err = s.ContinueExternal(j.ID, func(j *jobs.Job) error { return errors.Join(accept(j), s.Lost(j.ID)) })
+	must(t, err)
+	must(t, s.Resolve(j.ID, jobs.Resolution{Outcome: "failed", Reason: "gone"}))
+
+	// This one is lost while it still waits, and keeps the reason to the end.
+	check = jobs.ErrRisk
+	j = begin("parked", accept)
+	must(t, root.WriteFile("jobs/"+j.ID+"/grant.json", []byte("[]"), 0600))
+	must(t, s.Control(j.ID, "stop"))
+	must(t, s.Resolve(j.ID, jobs.Resolution{Outcome: "failed", Reason: "gone"}))
+	must(t, s.Settle(j.ID, "p", 0))
+
+	log, err := s.Read(&jobs.Cursor{})
+	must(t, err)
+	seen := map[string]bool{}
+	for _, e := range log {
+		j, ok := snapshot(e)
+		if !ok {
+			t.Errorf("refused a real event: %s", e.Data)
+		} else if j != nil {
+			seen[e.Type+" "+j.Exec+"/"+string(j.Waiting)] = true
+		}
+	}
+	for _, want := range []string{"registered registered/", "waiting registered/budget_confirm", "waiting registered/paused", "budget_confirmed registered/",
+		"reserved reserved/", "intent intent/", "started started/", "stop_requested started/", "stop_requested registered/budget_confirm", "stop_requested registered/paused",
+		"exited exited/", "settled exited/", "settled exited/paused", "abandoned abandoned/", "unverified unverified/", "unverified unverified/paused",
+		"resolved exited/", "resolved exited/paused"} {
+		if !seen[want] {
+			t.Errorf("no event %q in %v", want, slices.Sorted(maps.Keys(seen)))
+		}
+	}
+}
+
 // The lists of job events follow what the job store and its users write.
 func TestJobEventTypes(t *testing.T) {
 	t.Parallel()
@@ -264,7 +457,11 @@ func TestJobEventTypes(t *testing.T) {
 			return err
 		}))
 	}
-	for kind, list := range map[string][]string{"saved": snapshots, "noted": notes, "exec": execs} {
+	var execs []string
+	for _, rows := range states {
+		execs = slices.Compact(slices.Sorted(slices.Values(slices.AppendSeq(execs, maps.Keys(rows)))))
+	}
+	for kind, list := range map[string][]string{"saved": slices.Collect(maps.Keys(states)), "noted": notes, "exec": execs} {
 		names := slices.Compact(slices.Sorted(slices.Values(found[kind])))
 		want := slices.Sorted(slices.Values(list))
 		want = slices.DeleteFunc(want, func(s string) bool { return kind == "saved" && s == "committed" })
