@@ -1448,6 +1448,122 @@ func TestAlteredDelegation(t *testing.T) {
 	}
 }
 
+// What is sent has to be the delegation that was confirmed, and not only what
+// the job on record says it is. If anything in the job differs, nothing starts,
+// and the task says why until the job is the same again.
+func TestAlteredJob(t *testing.T) {
+	t.Parallel()
+	const cost, risk = "我接受這次費用", "我批准繼續這項工作"
+	for channel, fields := range map[string][]string{
+		"yuki": {"yuki.agent_target.device_id", "yuki.agent_target.instance_id", "yuki.agent_target.input_version", "yuki.operation", "yuki.target", "yuki.payload.text", "yuki.payload_hash",
+			"yuki.request_person_id", "yuki.conversation_id", "yuki.origin", "yuki.binding_id", "context_id", "context_sha256"},
+		"helper": {"copy_sha256", "instruction_sha256", "tool"},
+	} {
+		for _, way := range []string{"cost", "risk"} {
+			if channel == "yuki" && way == "risk" {
+				continue // nobody can tell which model a service uses, so its risks have no independent reviewer
+			}
+			t.Run(channel+" "+way, func(t *testing.T) {
+				t.Parallel()
+				l := newLab(t)
+				if way == "cost" {
+					l.prices(map[string]int64{map[string]string{"yuki": "helper/assist_code", "helper": "yuki/yuki_delegate"}[channel]: 3})
+				} else {
+					var calls atomic.Int32
+					l.reviewer(&calls, nil)
+				}
+				in := l.want("altered", channel, "核對產品月的規則。")
+				made := l.shown(in)
+				l.ask("delegations", in, &made)
+				if way == "risk" {
+					l.ask("jobs/"+made.Job+"/review", object{"request_id": "ask", "body": object{"channel": "peer"}}, nil)
+				}
+				n := 0
+				act := func() (int, []byte) {
+					n++
+					if way == "cost" {
+						return l.call("budget/confirm", object{"request_id": "pay-" + fmt.Sprint(n), "body": object{"job_id": made.Job, "amount": 8, "confirm": cost}})
+					}
+					return l.call("jobs/"+made.Job+"/resume", object{"request_id": "ok-" + fmt.Sprint(n), "body": object{"confirm": risk, "reason": "已核對"}})
+				}
+				file := l.work + "/jobs/" + made.Job + "/job.json"
+				whole := contents(t, file)
+				for _, name := range append(fields, "grant_ids", "policy_version", "step_key", "origin_step", "executor", "grant_nonce_sha256", "parent") {
+					var x map[string]any
+					must(t, json.Unmarshal(whole, &x))
+					at := x
+					path := strings.Split(name, ".")
+					for _, k := range path[:len(path)-1] {
+						at = at[k].(map[string]any)
+					}
+					switch k := path[len(path)-1]; k {
+					case "grant_ids":
+						at[k] = append([]any{"another"}, at[k].([]any)...)
+					case "policy_version":
+						at[k] = at[k].(float64) + 1
+					case "operation":
+						at[k] = "work_input"
+					case "executor":
+						at[k] = l.fps[map[string]string{"yuki": "helper", "helper": "yuki"}[channel]]
+					case "text":
+						at[k] = "另一句話。"
+					default:
+						was, _ := at[k].(string)
+						at[k] = "x" + strings.TrimPrefix(was, was[:min(1, len(was))])
+					}
+					must(t, os.WriteFile(file, raw(t, x), 0600))
+					code, got := act()
+					l.desk.engine.group.Wait()
+					v := l.look(made.Task)
+					if l.yuki.posts()+l.launches() != 0 {
+						t.Error(name, "started", code, string(got))
+						return
+					}
+					if v.Jobs[0].Exec != "registered" || code == 200 && (v.State.State != "error" || !strings.Contains(v.State.Detail, "委派")) {
+						t.Error(name, code, string(got), string(encoded(v.State)))
+					}
+					must(t, os.WriteFile(file, whole, 0600))
+				}
+				if code, got := act(); code != 200 {
+					t.Fatal(string(got))
+				}
+				l.reaches(made.Task, "completed")
+				if l.yuki.posts()+l.launches() != 1 {
+					t.Fatal(l.yuki.posts(), l.launches())
+				}
+			})
+		}
+	}
+}
+
+// The job is compared once more in the step that starts the work.
+func TestAlteredAtTheLastMoment(t *testing.T) {
+	t.Parallel()
+	for channel, was := range map[string]string{"yuki": "instance-1", "helper": "delegate"} {
+		for _, now := range []string{"instance-2", was} {
+			t.Run(channel+" "+now, func(t *testing.T) {
+				t.Parallel()
+				l := newLab(t)
+				in := l.want("altered", channel, "核對產品月的規則。")
+				made := l.shown(in)
+				done := false
+				l.at(map[string]string{"yuki": "external-delivered", "helper": "assist-forked"}[channel], func() error {
+					if file := l.work + "/jobs/" + jobs.ID("altered") + "/job.json"; !done {
+						done = true
+						must(t, os.WriteFile(file, bytes.ReplaceAll(contents(t, file), []byte(`"`+was+`"`), []byte(`"`+now+`"`)), 0600))
+					}
+					return nil
+				})
+				l.call("delegations", in)
+				l.desk.engine.group.Wait()
+				if n := l.yuki.posts() + l.launches(); !done || n != map[bool]int{true: 1}[now == was] {
+					t.Fatal(done, n, string(encoded(l.look(made.Task).State)))
+				}
+			})
+		}
+	}
+}
+
 // Work at the service that is no errand of this window is stopped by the same
 // rule: one request is one decision, however often it is sent.
 func TestStopOfOtherServiceWork(t *testing.T) {

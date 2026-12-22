@@ -143,6 +143,15 @@ func (s *Store) handoff(id string) (*Job, error) {
 	return j, s.stage("external-delivered")
 }
 
+// Registered returns what a request was registered as, whatever its job says now.
+func (s *Store) Registered(request string) (b Binding, e error) {
+	if !safe.MatchString(request) {
+		return b, ErrConflict
+	}
+	e = s.load((&Job{Binding: Binding{RequestID: request}}).requestFile(), &b)
+	return b, e
+}
+
 // AcceptLocked records the start of work inside the step that made the last
 // check of it. The work may begin only after this returned.
 func (s *Store) AcceptLocked(id, provider string) error {

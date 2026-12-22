@@ -171,14 +171,13 @@ func (r *Runner) permitted(b jobs.Binding, a egress.Access) error {
 	return r.Store.Locked(func() error { return r.authorized(b, a) })
 }
 
-// access returns the terms under which the content of a job was staged.
-func (r *Runner) access(j *jobs.Job) (egress.Access, error) {
-	var rec egress.Record
-	raw, e := r.Store.Root.ReadFile("egress/" + j.ContextID + ".json")
-	if e != nil || json.Unmarshal(raw, &rec) != nil || rec.ID != j.ContextID {
-		return rec.Access, egress.ErrRestricted
+// record returns the terms under which content was staged.
+func (r *Runner) record(id string) (rec egress.Record, e error) {
+	raw, e := r.Store.Root.ReadFile("egress/" + id + ".json")
+	if e != nil || json.Unmarshal(raw, &rec) != nil || rec.ID != id {
+		return rec, egress.ErrRestricted
 	}
-	return rec.Access, nil
+	return rec, nil
 }
 
 // Prepare checks and stores what a request would send. It sends nothing.
@@ -186,24 +185,57 @@ func (r *Runner) Prepare(q Request) (egress.Record, error) {
 	if _, e := r.bind(q); e != nil {
 		return egress.Record{}, e
 	}
-	rec, _, e := r.stage(q)
+	return r.stage(q)
+}
+
+func (r *Runner) stage(q Request) (egress.Record, error) {
+	rec, e := r.Catalog.Stage(r.Store, egressID(jobs.ID(q.ID)), q.Access, q.References, r.Client.token)
+	if e == nil {
+		_, e = r.staged(rec)
+	}
 	return rec, e
 }
 
-func (r *Runner) stage(q Request) (egress.Record, []byte, error) {
-	rec, e := r.Catalog.Stage(r.Store, egressID(jobs.ID(q.ID)), q.Access, q.References, r.Client.token)
-	if e != nil {
-		return rec, nil, e
-	}
+func (r *Runner) staged(rec egress.Record) ([]byte, error) {
 	text, e := r.Store.Root.ReadFile("egress/" + rec.ID + "/content.json")
 	if e != nil {
-		return rec, nil, e
+		return nil, e
 	}
 	// A delivery from an earlier attempt was not searched for today's token.
 	if digest(text) != rec.SHA256 || r.Client.holds(string(text)) {
-		return rec, nil, egress.ErrRestricted
+		return nil, egress.ErrRestricted
 	}
-	return rec, text, nil
+	return text, nil
+}
+
+// Binding derives all that a request is registered as, once its content is
+// staged: what is sent, to whom, and where the service attached the entry. The
+// first registration and every later look at the job go by it.
+func (r *Runner) Binding(q Request, at Me) (jobs.Binding, error) {
+	b, e := r.bind(q)
+	if e != nil {
+		return b, e
+	}
+	b.ContextID = egressID(jobs.ID(q.ID))
+	rec, e := r.record(b.ContextID)
+	if e != nil {
+		return b, e
+	}
+	text, e := r.staged(rec)
+	if e != nil {
+		return b, e
+	}
+	raw, e := json.Marshal(payload{[]json.RawMessage{}, string(text)})
+	if e != nil {
+		return b, e
+	}
+	b.ContextSHA256 = rec.SHA256
+	b.Yuki.RequestPersonID, b.Yuki.Conversation = at.RequestPersonID, at.Conversation
+	if b.Yuki.Payload, e = canonical(raw); e != nil {
+		return b, e
+	}
+	b.Yuki.PayloadHash, e = PayloadHash(b.Yuki.Operation, b.Yuki.Target, b.Yuki.Payload)
+	return b, e
 }
 
 // Delegate submits a request once and follows it. The same request id returns
@@ -214,12 +246,13 @@ func (r *Runner) Delegate(ctx context.Context, q Request) (*jobs.Job, error) {
 		return nil, e
 	}
 	id := jobs.ID(q.ID)
+	var at Me
 	old, e := r.Store.Get(id)
 	if e == nil {
 		if old.Yuki == nil {
 			return nil, jobs.ErrConflict
 		}
-		b.Yuki.RequestPersonID, b.Yuki.Conversation = old.Yuki.RequestPersonID, old.Yuki.Conversation
+		at.RequestPersonID, at.Conversation = old.Yuki.RequestPersonID, old.Yuki.Conversation
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return nil, e
 	} else {
@@ -234,21 +267,12 @@ func (r *Runner) Delegate(ctx context.Context, q Request) (*jobs.Job, error) {
 			return nil, fmt.Errorf("%w: Yuki 執行身份已改變", policy.ErrDenied)
 		}
 		defer r.hold(b.Executor)()
-		b.Yuki.RequestPersonID, b.Yuki.Conversation = x.Me.RequestPersonID, x.Me.Conversation
+		at = x.Me
 	}
-	rec, text, e := r.stage(q)
-	if e != nil {
+	if _, e = r.stage(q); e != nil {
 		return nil, e
 	}
-	b.ContextID, b.ContextSHA256 = rec.ID, rec.SHA256
-	raw, e := json.Marshal(payload{[]json.RawMessage{}, string(text)})
-	if e != nil {
-		return nil, e
-	}
-	if b.Yuki.Payload, e = canonical(raw); e != nil {
-		return nil, e
-	}
-	if b.Yuki.PayloadHash, e = PayloadHash(b.Yuki.Operation, b.Yuki.Target, b.Yuki.Payload); e != nil {
+	if b, e = r.Binding(q, at); e != nil {
 		return nil, e
 	}
 	return r.recorded(id)(r.Store.ExecuteExternal(b, r.deliver(ctx)))
@@ -275,11 +299,11 @@ func (r *Runner) current(ctx context.Context, id string) (*jobs.Job, error) {
 	if j.Yuki == nil || j.Yuki.Origin != r.Client.origin || j.Yuki.Entry != r.Client.entry {
 		return nil, jobs.ErrConflict
 	}
-	a, e := r.access(j)
+	rec, e := r.record(j.ContextID)
 	if e != nil {
 		return nil, e
 	}
-	if e = r.permitted(j.Binding, a); e != nil {
+	if e = r.permitted(j.Binding, rec.Access); e != nil {
 		return nil, e
 	}
 	x, e := r.Client.Connect(ctx)
@@ -325,10 +349,6 @@ func (r *Runner) Resume(ctx context.Context, id string, c policy.Checks, approve
 // the same step under dispatch.lock. A withdrawal is either seen here or comes
 // after the start. An error means that nothing was sent.
 func (r *Runner) send(ctx context.Context, j *jobs.Job) (func() (receipt, error), error) {
-	var p payload
-	if json.Unmarshal(j.Yuki.Payload, &p) != nil || digest([]byte(p.Text)) != j.ContextSHA256 {
-		return nil, egress.ErrRestricted
-	}
 	r.point("submit")
 	var answer func() (receipt, error)
 	e := r.Store.Locked(func() error {
@@ -342,6 +362,11 @@ func (r *Runner) send(ctx context.Context, j *jobs.Job) (func() (receipt, error)
 		if e = r.Store.StoppedLocked(now); e != nil {
 			return fmt.Errorf("%w: %v", policy.ErrDenied, e)
 		}
+		// What leaves is what these checks saw.
+		var p payload
+		if now.Yuki == nil || json.Unmarshal(now.Yuki.Payload, &p) != nil || digest([]byte(p.Text)) != now.ContextSHA256 {
+			return egress.ErrRestricted
+		}
 		rec, e := r.Catalog.Recheck(r.Store, now.ContextID, []byte(p.Text))
 		if e != nil {
 			return e
@@ -352,7 +377,7 @@ func (r *Runner) send(ctx context.Context, j *jobs.Job) (func() (receipt, error)
 		if e = errors.Join(r.Store.TakenLocked(now), r.authorized(now.Binding, rec.Access), r.Store.CheckGrant(now)); e != nil {
 			return e
 		}
-		answer = egress.Start(ctx, func(ctx context.Context) (receipt, error) { return r.Client.submit(ctx, RequestID(j.ID), j.Yuki) })
+		answer = egress.Start(ctx, func(ctx context.Context) (receipt, error) { return r.Client.submit(ctx, RequestID(j.ID), now.Yuki) })
 		return nil
 	})
 	if answer != nil {

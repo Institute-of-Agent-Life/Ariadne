@@ -397,13 +397,13 @@ func (r *Runner) Hints(ctx context.Context, id string) ([]Work, error) {
 	if e != nil {
 		return nil, e
 	}
-	a, e := r.access(j)
+	rec, e := r.record(j.ContextID)
 	if e != nil {
 		return nil, e
 	}
 	var page func() ([]Work, error)
 	if e = r.Store.Locked(func() error {
-		if e := r.authorized(j.Binding, a); e != nil {
+		if e := r.authorized(j.Binding, rec.Access); e != nil {
 			return e
 		}
 		page = egress.Start(ctx, func(ctx context.Context) ([]Work, error) { return r.Client.workEvents(ctx, j.Yuki.Conversation) })
