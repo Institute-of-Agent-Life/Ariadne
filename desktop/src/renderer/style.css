@@ -30,6 +30,7 @@ header {
 header strong { font: 600 23px Georgia, serif; color: var(--accent) }
 header span { max-width: 260px }
 main { display: flex; flex: 1; min-height: 0 }
+[hidden] { display: none !important }
 .canvas, aside { overflow: auto; padding: 0 22px 24px; overflow-wrap: anywhere }
 .canvas { flex: 1; min-width: 0 }
 aside { width: clamp(365px, 35vw, 560px); border-left: 1px solid var(--rule) }
@@ -102,7 +103,15 @@ textarea { display: block; width: 100%; margin: 8px 0; cursor: text; resize: ver
 .derive button { margin: 3px 4px 3px 0 }
 .derive [aria-pressed=true], .derive button:enabled[data-testid=authorize-confirm] { color: white; background: var(--accent) }
 .derive summary { cursor: pointer; color: var(--accent); padding: 4px 0 }
-.derive dialog { max-width: min(90vw, 560px); color: inherit; border: 0; border-radius: 16px; overflow-wrap: anywhere }
-.derive dialog::backdrop { background: #16353675 }
+:is(.derive dialog, .close) { max-width: min(90vw, 560px); color: inherit; border: 0; border-radius: 16px; overflow-wrap: anywhere }
+dialog::backdrop { background: #16353675 }
 .derive .run-choice { display: block; margin: 6px 0 }
 .derive > details, .derive > fieldset + fieldset { padding-top: 12px; border-top: 1px solid var(--rule) }
+
+.chip { display: inline-block; padding: 1px 8px; border-radius: 8px; font-size: 12px; background: #e3ebea }
+.chip:is([data-mark=running], [data-mark=done]) { background: #d3ece3; color: #075946 }
+.chip:is([data-mark=unverified], [data-mark=blocked], [data-mark=stopping]) { background: #fde3d0; color: #87411f }
+.chip:is([data-mark=waiting], [data-mark=paused], [data-mark=taken]) { background: #ffefbe; color: #553d04 }
+.derive textarea { min-height: 64px }
+.close label { display: block; margin: 6px 0 }
+.close button { margin: 3px 4px 3px 0 }

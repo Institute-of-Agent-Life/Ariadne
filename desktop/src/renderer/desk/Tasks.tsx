@@ -1,0 +1,232 @@
+import { useState } from 'react'
+import { api } from '../../api'
+import { jobMark, running, taskMark, type Job, type Task } from '../../desk'
+import { Chip, Choice, Field, lines, Problem } from './parts'
+import { decide, move, write } from './requests'
+import { useAction, useSaved } from './useDesk'
+
+const layers: Record<string, string> = {
+  plan: '方案', command: '命令', execution: '执行收据', artifacts: '运行产物', review: '内容复核', adoption: '研究者采纳'
+}
+type After = () => Promise<unknown>
+
+export function JobCard({ job, after }: { job: Job; after: After }) {
+  const [mark, text] = jobMark(job)
+  const { busy, error, run } = useAction(after)
+  const [reason, setReason] = useState('')
+  const [dissent, setDissent] = useState(false)
+  const [amount, setAmount] = useState('')
+  const at = 'jobs/' + job.job_id
+  const held = job.waiting === 'paused'
+  return <article data-testid={'job-' + job.job_id}>
+    <p><b>{job.tool ?? job.kind}</b> <Chip id={'job-state-' + job.job_id} mark={mark}>{text}</Chip></p>
+    <small>{job.job_id}{job.note && ' · ' + job.note}</small>
+    {job.receipt?.run && <p>运行 · {job.receipt.run}</p>}
+    {job.cost_state === 'unknown' && <p className="warning">费用未知，额度仍被占用</p>}
+    {!!job.cost && <p>费用 · {job.cost}</p>}
+    {running(job) && <div>
+      {job.pausable && <button data-testid={'job-hold-' + job.job_id} disabled={busy || job.stop_requested}
+        onClick={() => run(() => write(at + (held ? '/resume' : '/pause')))}>{held ? '继续' : '暂停'}</button>}
+      <button data-testid={'job-stop-' + job.job_id} disabled={busy || job.stop_requested}
+        onClick={() => run(() => write(at + '/stop'))}>停止</button>
+      {!job.pausable && <small>已送出的外部工作不支持暂停。停止只是请求，是否生效以回执为准。</small>}
+    </div>}
+    {job.waiting === 'budget_confirm' && <div data-testid={'job-cost-' + job.job_id}>
+      <Field id={'job-amount-' + job.job_id} label="这项工作没有已知价格。愿意接受的最高费用" type="number" min={1}
+        value={amount} set={setAmount} />
+      <button className="primary" disabled={busy || !(Number(amount) > 0)} data-testid={'job-accept-' + job.job_id}
+        onClick={() => run(() => decide('budget/confirm', { job_id: job.job_id, amount: Number(amount) }))}>接受这次费用</button>
+    </div>}
+    {job.exec === 'registered' && held && <div data-testid={'job-risk-' + job.job_id}>
+      <h3>风险暂停</h3>
+      {job.risk && <>
+        <p>证据 · {job.risk.evidence}</p><p>原计划 · {job.risk.plan}</p><p>替代做法 · {job.risk.alternative}</p>
+        <p>独立复核 · {job.risk.review_status}</p>
+        <label><input type="checkbox" checked={dissent} data-testid={'job-dissent-' + job.job_id}
+          onChange={e => setDissent(e.target.checked)} />我已看过复核中的不同意见</label>
+      </>}
+      <Field id={'job-reason-' + job.job_id} label="继续的理由" area value={reason} set={setReason} />
+      <button className="primary" disabled={busy || !reason.trim()} data-testid={'job-approve-' + job.job_id}
+        onClick={() => run(() => decide(at + '/resume', { reason: reason.trim(), dissent_seen: dissent }))}>批准继续</button>
+      <button disabled={busy} onClick={() => run(() => write(at + '/stop'))}>不继续</button>
+    </div>}
+    {job.exec === 'unverified' && <Settle job={job} after={after} />}
+    <Problem>{error}</Problem>
+  </article>
+}
+
+// Nobody knows what became of this work, so the core will not send it again.
+function Settle({ job, after }: { job: Job; after: After }) {
+  const { busy, error, run } = useAction(after)
+  const [outcome, setOutcome] = useState('')
+  const [proof, setProof] = useState({ provider_id: '', artifact: '', exit_evidence: '', usage: '', reason: '' })
+  const [unknown, setUnknown] = useState(false)
+  const [risk, setRisk] = useState(false)
+  const field = (key: keyof typeof proof, label: string, type?: string) =>
+    <Field id={'job-settle-' + key} label={label} type={type} value={proof[key]} set={v => setProof({ ...proof, [key]: v })} />
+  const usage = proof.usage.trim() ? Number(proof.usage) : null
+  return <details data-testid={'job-settle-' + job.job_id}>
+    <summary>核对后写明结果</summary>
+    <p>核心不会自动重发这项工作。先到执行方核对，再写结果。</p>
+    <Choice id="job-settle-outcome" label="核对结果" empty="请选择" value={outcome} set={setOutcome}
+      options={{ succeeded: '已完成', failed: '失败', stopped: '已停止', not_found: '执行方查无此工作' }} />
+    {field('provider_id', '执行方的编号')}
+    {field('artifact', '产物')}
+    {field('exit_evidence', '结束的证据')}
+    {field('usage', '实际费用，未知则留空', 'number')}
+    {usage === null && <label><input type="checkbox" checked={unknown} data-testid="job-settle-unknown"
+      onChange={e => setUnknown(e.target.checked)} />接受费用未知，按预留额度计</label>}
+    <label><input type="checkbox" checked={risk} data-testid="job-settle-risk"
+      onChange={e => setRisk(e.target.checked)} />我知道它可能仍有效果，接受这个风险</label>
+    {field('reason', '依据')}
+    <button className="primary" disabled={busy || !outcome || !proof.reason.trim()} data-testid="job-settle-send"
+      onClick={() => run(() => write('jobs/' + job.job_id + '/resolve', {
+        outcome: outcome === 'not_found' ? 'failed' : outcome, not_found: outcome === 'not_found',
+        exit_evidence: proof.exit_evidence, artifact: proof.artifact, provider_id: proof.provider_id,
+        usage, ...usage !== null && { confirm_usage: true }, ...usage === null && unknown && { accept_unknown_cost: true },
+        accept_risk: risk, reason: proof.reason.trim()
+      }))}>写入结果</button>
+    <Problem>{error}</Problem>
+  </details>
+}
+
+// What left the machine, word for word.
+function Sent({ id }: { id: string }) {
+  const [text, setText] = useState<string | null>()
+  const { busy, error, run } = useAction()
+  return <>
+    <button data-testid={'egress-open-' + id} disabled={busy} onClick={() => text === undefined ? run(async () => {
+      setText((await api<{ content: string | null }>('egress/' + encodeURIComponent(id))).content)
+    }) : setText(undefined)}>{text === undefined ? '查看外发内容' : '收起外发内容'}</button>
+    {text !== undefined && <blockquote data-testid={'egress-' + id}>{text ?? '内容已不在本机'}</blockquote>}
+    <Problem>{error}</Problem>
+  </>
+}
+
+function HandBack({ task, by, after }: { task: Task; by: string; after: After }) {
+  const { busy, error, run } = useAction(after)
+  const [form, setForm] = useState({ changes: '', exceptions: '', open: '', next: '' })
+  const names = { changes: '我改了什么', exceptions: '要保留的例外', open: '没解决的问题', next: '接下来可以做的' }
+  return <details data-testid="task-handback">
+    <summary>交还任务</summary>
+    <p>每行一条。换通道继续时，新任务只收到交接内容和这几条。</p>
+    {(Object.keys(names) as (keyof typeof names)[]).map(key =>
+      <Field key={key} id={'task-handback-' + key} label={names[key]} area value={form[key]}
+        set={v => setForm({ ...form, [key]: v })} />)}
+    <button className="primary" disabled={busy || !by.trim()} data-testid="task-handback-send"
+      onClick={() => run(() => write('tasks/' + task.task.task_id + '/handback', {
+        takeover_id: task.takeover!.takeover_id, by: by.trim(),
+        changes: lines(form.changes), exceptions: lines(form.exceptions), open: lines(form.open), next: lines(form.next)
+      }))}>交还并解除接管</button>
+    <Problem>{error}</Problem>
+  </details>
+}
+
+function MoveOn({ task, channels, by, after }: { task: Task; channels: string[]; by: string; after: After }) {
+  const { busy, error, run } = useAction(after)
+  const [to, setTo] = useState('')
+  const [turns, setTurns] = useState('8')
+  const spec = task.agent!.spec
+  const f = spec.fields
+  return <details data-testid="task-move">
+    <summary>换通道继续</summary>
+    <p>新任务只收到交接内容，看不到原对话。原任务已撤销的动作不会恢复。</p>
+    <Choice id="task-move-channel" label="通道" empty="请选择" value={to} set={setTo}
+      options={Object.fromEntries(channels.filter(id => id !== task.task.channel).map(id => [id, id]))} />
+    <Field id="task-move-turns" label="最多回合" type="number" min={1} value={turns} set={setTurns} />
+    <button className="primary" data-testid="task-move-send" disabled={busy || !to || !by.trim() || !(Number(turns) > 0)}
+      onClick={() => run(() => move({ continues_from: task.task.task_id, channel: to, study: task.task.study,
+        base_run: spec.base_run, fields: { key: f.Key, account: f.Account, text: f.Text, label: f.Label,
+          relations: f.Relations ?? [] }, selection: task.task.selection,
+        goal: task.task.goal, by: by.trim(), limits: { turns: Number(turns) } }))}>交接给新任务</button>
+    <Problem>{error}</Problem>
+  </details>
+}
+
+export function TaskCard({ task, channels, after }: { task: Task; channels: string[]; after: After }) {
+  const id = task.task.task_id
+  const [mark, text] = taskMark(task)
+  const { busy, error, run } = useAction(after)
+  const [by, setBy] = useSaved('by', '')
+  const [say, setSay] = useState('')
+  const [note, setNote] = useState<string[]>([])
+  const agent = task.agent
+  const at = 'tasks/' + id
+  const over = !!agent?.stopped || ['completed', 'limit'].includes(task.state.state)
+  const act = (path: string, body?: object) => run(async () => {
+    const reply = await write<{ running?: { job_id: string; reason: string }[] }>(at + path, body)
+    setNote((reply.running ?? []).map(r => r.job_id + ' · ' + r.reason))
+  })
+  return <section className="derive" data-testid={'task-' + id}>
+    <h2>{task.task.goal || id}</h2>
+    <p><Chip id={'task-state-' + id} mark={mark}>{text}</Chip>{task.state.detail && ' ' + task.state.detail}</p>
+    <small>{task.task.channel} · 研究 {task.task.study} · 发起 {task.task.by}
+      {task.task.continues_from && ' · 接续 ' + task.task.continues_from} · {id}</small>
+    {agent && <p data-testid="task-usage">已用费用 {agent.usage.settled} · 预留 {agent.usage.held} · 待核实 {agent.usage.unverified}
+      {' · 回合 ' + agent.turns.length + ' / ' + agent.spec.limits.turns}</p>}
+    <p>{task.background ? '策略允许关窗后继续' : '关窗前需要决定去留'}</p>
+    <div>
+      {!task.takeover && !over && <>
+        {agent && (task.paused || task.state.state === 'halted' || task.state.state === 'error'
+          ? <button data-testid="task-resume" disabled={busy} onClick={() => act('/resume')}>恢复</button>
+          : <button data-testid="task-pause" disabled={busy} onClick={() => act('/pause')}>暂停</button>)}
+        <button data-testid="task-stop" disabled={busy} onClick={() => act('/stop')}>停止</button>
+      </>}
+      {!task.takeover && <button className="primary" data-testid="task-takeover" disabled={busy || !by.trim()}
+        onClick={() => act('/takeover', { by: by.trim() })}>接管</button>}
+    </div>
+    <Field id="task-by" label="研究者" value={by} set={setBy} />
+    {note.map(n => <p key={n} className="warning">{n}</p>)}
+    <Problem>{error}</Problem>
+    {task.takeover && <div data-testid="task-takeover-state">
+      <p>{task.takeover.by} 于 {task.takeover.at} 接管。范围内不再派出新工作，其他分支照常。</p>
+      {task.takeover.jobs.length > 0 && <p>接管时已向 {task.takeover.jobs.length} 项工作发出停止，结果以各自回执为准。</p>}
+      <HandBack task={task} by={by} after={after} />
+    </div>}
+    {agent && !over && <div>
+      <Field id="task-input" label="补充说明" area value={say} set={setSay} />
+      <button data-testid="task-input-send" disabled={busy || !say.trim() || !!task.takeover}
+        onClick={() => run(async () => { await write(at + '/inputs', { text: say.trim() }); setSay('') })}>送给助手</button>
+    </div>}
+    {agent && <>
+      <h3>证据</h3>
+      {agent.evidence.map(l => <p key={l.name} data-testid={'task-layer-' + l.name} data-state={l.state}>
+        {layers[l.name] ?? l.name} · {l.state === 'present' ? l.evidence.join('、') || '有' : '缺 ' + (l.missing ?? '')}</p>)}
+      <h3>回合</h3>
+      {agent.turns.map(t => <details key={t.job_id} data-testid={'task-turn-' + t.n}>
+        <summary>第 {t.n} 回合 · {t.outcome || t.exec}{t.model_reported && ' · ' + t.model_reported}</summary>
+        {t.model_reported && t.model_requested !== t.model_reported &&
+          <p className="warning">请求 {t.model_requested}，实际返回 {t.model_reported}</p>}
+        {(t.calls ?? []).map(c => <p key={c.call_id}>{c.tool} · {c.outcome}{c.reason && ' · ' + c.reason}{c.run && ' · ' + c.run}</p>)}
+        {t.egress_id && <Sent id={t.egress_id} />}
+      </details>)}
+      {agent.handoff && <details data-testid="task-handoff"><summary>交接内容</summary>
+        <p>来自 {agent.handoff.from_task}</p>
+        {([['分歧', agent.handoff.disagreements], ['缺口', agent.handoff.gaps], ['禁止', agent.handoff.forbidden],
+          ['待核实', agent.handoff.unverified ?? []]] as const).map(([name, list]) =>
+          list?.length ? <p key={name}>{name} · {list.join('；')}</p> : null)}
+        {agent.handoff.returned?.some(r => r.withheld) && <p className="warning">有交还决定因外发限制没有送出，只告知其存在</p>}
+      </details>}
+      <MoveOn task={task} channels={channels} by={by} after={after} />
+    </>}
+    {task.delegation && <Delegated task={task} />}
+    <h3>工作</h3>
+    {task.jobs.length ? task.jobs.map(j => <JobCard key={j.job_id} job={j} after={after} />) : <p>还没有工作</p>}
+  </section>
+}
+
+function Delegated({ task }: { task: Task }) {
+  const d = task.delegation!
+  const seen = d.observation
+  return <div data-testid="task-delegation">
+    <p>{d.provider === 'yuki' ? 'Yuki 委派' : '编程助手'}{d.trial && ' · 样例'}{!d.confirmed && ' · 未确认外发'}</p>
+    {seen && <p>执行 {seen.execution} · 产物 {seen.artifacts}{seen.outcome && ' · 结论 ' + seen.outcome}
+      {!!seen.reasons?.length && ' · ' + seen.reasons.join('；')}</p>}
+    {d.cancellations?.map(c => <p key={c.work_id}>取消 {c.work_id} · {c.state}</p>)}
+    {d.result && <>
+      <p>代码变更 · {d.result.code_change || '未接收'}</p>
+      {d.result.changes?.map(c => <p key={c.path}>{c.op} {c.path} · {c.kind}</p>)}
+      {d.result.reasons?.map((r, i) => <p key={i} className="warning">{[r.code, r.path, r.detail].filter(Boolean).join(' · ')}</p>)}
+    </>}
+  </div>
+}

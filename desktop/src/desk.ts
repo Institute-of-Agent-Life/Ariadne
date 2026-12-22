@@ -1,5 +1,3 @@
-import type { Fields } from './api'
-
 // What the core reports about delegated work. The renderer shows it and never
 // derives a permission from it.
 export type Exec = 'registered' | 'reserved' | 'intent' | 'started' | 'exited' | 'abandoned' | 'unverified'
@@ -17,7 +15,9 @@ export interface Task {
   task: { task_id: string; study: string; branch: string; selection: string; goal: string; channel: string; by: string
     continues_from?: string }
   agent: {
-    spec: { base_run: string; limits: { turns: number; cost?: number } }
+    // The columns keep the names of the core here.
+    spec: { base_run: string; fields: { Key: string; Account: string; Text: string; Label: string; Relations: string[] | null }
+      limits: { turns: number; cost?: number } }
     stopped: boolean
     turns: { n: number; job_id: string; exec: Exec; outcome: string; cost_state: string; cost: number; egress_id: string
       model_requested?: string; model_reported?: string
@@ -32,7 +32,7 @@ export interface Task {
   delegation: {
     provider: string; base_run: string; work_id: string; trial: boolean; confirmed: boolean
     result: { code_change: string; changes: { path: string; op: string; kind: string }[] | null
-      reasons: { code?: string; reason?: string }[] | null; exit: { code?: number } } | null
+      reasons: { code: string; path?: string; detail?: string }[] | null; exit: { code?: number } } | null
     observation: { execution: string; artifacts: string; outcome?: string; works: { id?: string; work_id?: string }[]
       reasons?: string[] } | null
     cancellations: { work_id: string; state: string }[]
@@ -92,9 +92,8 @@ export interface Idea {
 export interface Query { id: string; study: string; received_at: string }
 type Verdict = { status: 'pending' | 'pass' | 'fail'; evidence: string[] | null; missing: string[] | null }
 export interface Acceptance { path: string; synthetic: Verdict; real: Verdict }
-export type NewTask = {
-  channel: string; study: string; base_run: string; fields: Fields; selection: string; goal: string; by: string
-}
+// Where the researcher stands in the maps. Forms start from it.
+export interface Place { study: string; run: string; selections: { id: string; note: string }[] }
 
 export const running = (j: Job) => j.exec === 'reserved' || j.exec === 'intent' || j.exec === 'started'
 export const waits: Record<string, string> = {
@@ -173,3 +172,19 @@ export function unfinished(tasks: Task[], jobs: Job[]): Work[] {
 }
 // The window may go only if nobody has to decide about any of these.
 export const undecided = (list: Work[]) => list.filter(w => !w.background && !w.settled)
+
+const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+export type Pick = 'yours' | 'theirs'
+// What one side changed alone stands. For the rest the researcher picks.
+export function mergeDraft({ start, theirs, yours, fields }: DraftConflict, picks: Record<string, Pick>): Content | undefined {
+  const out: Content = {}
+  // The first version has no start.
+  const from0 = start.content ?? {}
+  for (const name of new Set([from0, theirs.content, yours.content].flatMap(c => Object.keys(c)))) {
+    const both = fields?.includes(name)
+    if (both && !picks[name]) return undefined
+    const from = (both ? picks[name] === 'yours' : !equal(yours.content[name], from0[name])) ? yours : theirs
+    if (name in from.content) out[name] = from.content[name]
+  }
+  return out
+}

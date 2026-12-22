@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, expect, test, vi } from 'vitest'
-import { handshake, options, requestCore, startCore } from '../src/main/core'
+import { handshake, options, openCore, requestCore } from '../src/main/core'
 
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }))
 
@@ -40,29 +40,103 @@ test('主进程仅向核心转发接口请求，不跟随重定向，保留错�
   }))
 })
 
-test('完整首行前不发请求，核心关闭后停止转发，退出时关闭管道并发 SIGTERM', async () => {
+async function child() {
   const { PassThrough } = await import('node:stream')
   const { EventEmitter } = await import('node:events')
-  const proc = Object.assign(new EventEmitter(), {
-    pid: 123, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn()
-  })
+  const proc = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn() })
   const { spawn } = await import('node:child_process')
   vi.mocked(spawn).mockReturnValueOnce(proc as unknown as ReturnType<typeof spawn>)
-  const send = vi.fn().mockResolvedValue(new Response(JSON.stringify({ studies: [], unassigned: [] })))
+  return { proc, spawn }
+}
+
+test('完整首行前不发请求，启动命令退出后核心照常可用，连不上时说明核心已退出', async () => {
+  const { proc, spawn } = await child()
+  const send = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ studies: [], unassigned: [] })))
   vi.stubGlobal('fetch', send)
-  const core = startCore({ bin: 'ariadne', runs: 'r', workspace: 'w' })
-  expect(spawn).toHaveBeenCalledWith('ariadne', ['serve', '-runs', 'r', '-workspace', 'w'])
+  const core = openCore({ bin: 'ariadne', runs: 'r', workspace: 'w' })
+  expect(spawn).toHaveBeenCalledWith('ariadne', ['serve', '-detach', '-runs', 'r', '-workspace', 'w'], expect.anything())
   const pending = core.request('GET', '/v1/tree')
   proc.stdout.write(JSON.stringify(address))
   expect(send).not.toHaveBeenCalled()
   proc.stdout.write('\n')
   expect(await pending).toEqual({ studies: [], unassigned: [] })
-  core.stop()
-  expect(proc.stdin.writableEnded).toBe(true)
-  expect(proc.kill).toHaveBeenCalledWith('SIGTERM')
   proc.emit('close', 0)
+  await core.request('GET', '/v1/tree')
+  expect(send).toHaveBeenCalledTimes(2)
+  send.mockRejectedValue(Object.assign(TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }))
   await expect(core.request('GET', '/v1/tree')).rejects.toThrow('核心已退出')
-  expect(send).toHaveBeenCalledTimes(1)
+})
+
+test('启动失败时给出核心的诊断，不含令牌', async () => {
+  const { proc } = await child()
+  const core = openCore({ bin: 'ariadne', runs: 'r', workspace: 'w' })
+  const pending = core.request('GET', '/v1/tree')
+  proc.stderr.write('工作区正被使用 ' + token)
+  await new Promise(setImmediate)
+  proc.emit('close', 1)
+  await expect(pending).rejects.toThrow('工作区正被使用 [已隐藏]')
+})
+
+test('停止核心前向它本身确认进程号', async () => {
+  const { proc } = await child()
+  const kill = vi.spyOn(process, 'kill').mockImplementation((_pid, signal) => {
+    if (signal === 0) throw Error('gone')
+    return true
+  })
+  const send = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ pid: 4321 })))
+  vi.stubGlobal('fetch', send)
+  const core = openCore({ bin: 'ariadne', runs: 'r', workspace: 'w' })
+  proc.stdout.write(JSON.stringify(address) + '\n')
+  await core.stop()
+  expect(send).toHaveBeenCalledWith(address.url + '/v1/core', expect.anything())
+  expect(kill.mock.calls[0]).toEqual([4321, 'SIGTERM'])
+  send.mockImplementation(async () => new Response('{}'))
+  await expect(core.stop()).rejects.toThrow('进程')
+  expect(kill.mock.calls.filter(c => c[1] === 'SIGTERM')).toHaveLength(1)
+  kill.mockRestore()
+})
+
+test('扩大权限的决定只能经确认通道发出，确认语由主进程填写', async () => {
+  const send = vi.fn().mockImplementation(async () => new Response('{}'))
+  vi.stubGlobal('fetch', send)
+  const id = 'd'.repeat(32)
+  for (const [path, phrase] of [['policy/t01', '我確認這份策略'], ['budget', '我確認這份額度與價格'],
+    ['budget/confirm', '我接受這次費用'], ['jobs/job-1/resume', '我批准繼續這項工作']]) {
+    await requestCore(address, 'CONFIRM', '/v1/' + path, { request_id: id, body: { x: 1, confirm: '別的' } })
+    const [url, init] = send.mock.calls.at(-1)!
+    expect([url, init.method, JSON.parse(init.body)]).toEqual([address.url + '/v1/' + path, 'POST',
+      { request_id: id, body: { x: 1, confirm: phrase } }])
+  }
+  const count = send.mock.calls.length
+  for (const path of ['policy/t01', 'budget', 'budget/confirm']) {
+    await expect(requestCore(address, 'POST', '/v1/' + path, { request_id: id, body: {} })).rejects.toThrow()
+  }
+  await expect(requestCore(address, 'POST', '/v1/jobs/job-1/resume', { request_id: id, body: { confirm: '我批准繼續這項工作' } }))
+    .rejects.toThrow()
+  await expect(requestCore(address, 'CONFIRM', '/v1/tasks/a/stop', { request_id: id, body: {} })).rejects.toThrow()
+  expect(send).toHaveBeenCalledTimes(count)
+  await requestCore(address, 'POST', '/v1/jobs/job-1/resume', { request_id: id, body: {} })
+  expect(send).toHaveBeenCalledTimes(count + 1)
+})
+
+test('任务、通道和草稿的读写路径逐项放行', async () => {
+  const send = vi.fn().mockImplementation(async () => new Response('{}'))
+  vi.stubGlobal('fetch', send)
+  const reads = ['core', 'tasks', 'tasks/agent-1', 'jobs', 'jobs?task=agent-1', 'jobs/job-1', 'events?after=0', 'drafts', 'ideas',
+    'channels', 'acceptance', 'egress/e-1', 'policy/t01', 'budget?study=t01', 'grant-objects/r1?study=t01&selection=sel-1']
+  const writes = ['tasks', 'delegations', 'drafts', 'tasks/a/inputs', 'tasks/a/pause', 'tasks/a/resume', 'tasks/a/stop',
+    'tasks/a/takeover', 'tasks/a/handback', 'jobs/j/stop', 'jobs/j/pause', 'jobs/j/resolve', 'channels/c/probe',
+    'channels/c/capability', 'channels/c/ideas']
+  for (const path of reads) await requestCore(address, 'GET', '/v1/' + path)
+  for (const path of writes) await requestCore(address, 'POST', '/v1/' + path, {})
+  expect(send).toHaveBeenCalledTimes(reads.length + writes.length)
+  for (const path of ['events/stream', 'tasks/../core', 'jobs?task=a&x=1', 'tasks/a/inputs', 'grant-objects/r1']) {
+    await expect(requestCore(address, 'GET', '/v1/' + path)).rejects.toThrow()
+  }
+  for (const path of ['core', 'jobs', 'channels', 'tasks/a', 'ideas']) {
+    await expect(requestCore(address, 'POST', '/v1/' + path, {})).rejects.toThrow()
+  }
+  expect(send).toHaveBeenCalledTimes(reads.length + writes.length)
 })
 
 test('显式回环 HTTP 默认端口有效', async () => {

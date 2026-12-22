@@ -1,0 +1,386 @@
+// @vitest-environment jsdom
+import { act, type ReactNode } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import type { Channel, Draft, Item, Policy } from '../src/desk'
+import { App } from '../src/renderer/App'
+import { CloseDialog } from '../src/renderer/desk/CloseDialog'
+import { Desk } from '../src/renderer/desk/Desk'
+import { bad, distribution, tree } from './fixtures'
+import { job, task } from './deskFixtures'
+
+type Sent = { request_id: string; body: Record<string, unknown> } & Record<string, unknown>
+let root: Root
+let replies: Map<string, unknown>
+const request = vi.fn(async (method: string, path: string, body?: unknown): Promise<unknown> => {
+  const key = method === 'GET' ? path : method + ' ' + path
+  if (!replies.has(key)) throw Error('意外请求 ' + key)
+  const reply = replies.get(key)
+  return typeof reply === 'function' ? reply(body) : reply
+})
+const passed = (detail = '有'): Item => ({ passed: true, at: '2026-01-01', detail, without: '' })
+const lacks: Item = { passed: false, without: '没有凭证' }
+const channel = (id: string, provider = 'fake'): Channel => ({ id, provider, endpoint: '', problem: '',
+  model: { vendor: 'synthetic', name: 'fixture', version: '1' },
+  access: { executor: 'fp-' + id, study: 't01', found: passed(), handshake: passed(), authenticated: lacks, authorized: lacks,
+    sample_passed: lacks } })
+const policy: Policy = { schema: 'ariadne.policy/v1', study: 't01', version: 1, grants: null, channels: null, always_ask: ['扩大外发'] }
+const budget = { config: { schema: 's', version: 4, studies: { other: { cost: 9 } }, channels: null, prices: null },
+  status: { Consumed: 3, Committed: 2, Queued: 0, Unknown: 1, Seconds: 0, Processes: 0, Count: 0, Limits: {} } }
+const place = { study: 't01', run: 'r1', selections: [{ id: 'sel-1', note: '同文' }] }
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  window.ariadne = { request }
+  request.mockClear()
+  localStorage.clear()
+  localStorage.setItem('ariadne.by', JSON.stringify({ v: '研究者' }))
+  localStorage.setItem('ariadne.fields.t01', JSON.stringify({ v: { key: 'comment_id', account: 'account', text: 'text',
+    label: 'label', relations: 'unit, month' } }))
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  replies = new Map<string, unknown>([
+    ['/v1/events?after=0', { events: [{ seq: 7 }] }], ['/v1/events?after=7', { events: null }],
+    ['/v1/tasks', { tasks: [task()] }], ['/v1/jobs', { jobs: [job()] }],
+    ['/v1/channels', { channels: [channel('local'), channel('helper', 'assist'), channel('yuki', 'yuki')] }],
+    ['/v1/acceptance', { acceptance: [{ path: 'direct', synthetic: { status: 'pass', evidence: ['TestTask'], missing: null },
+      real: { status: 'pending', evidence: null, missing: ['凭据'] } }] }],
+    ['/v1/policy/t01', policy], ['/v1/budget?study=t01', budget], ['/v1/drafts', { drafts: [] }],
+    ['/v1/ideas', { drafts: null, queries: null }]
+  ])
+  root = createRoot(document.body.appendChild(document.createElement('div')))
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  document.body.replaceChildren()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+const find = (id: string) => document.querySelector<HTMLElement>('[data-testid="' + id + '"]')
+function el<T extends HTMLElement = HTMLButtonElement>(id: string) {
+  const node = find(id)
+  expect(node, id).toBeTruthy()
+  return node as T
+}
+const click = (id: string) => act(async () => el(id).click())
+const type = (id: string, value: string) => act(async () => {
+  const node = el<HTMLInputElement>(id)
+  const proto = node instanceof HTMLTextAreaElement ? HTMLTextAreaElement : node instanceof HTMLSelectElement ? HTMLSelectElement : HTMLInputElement
+  Object.getOwnPropertyDescriptor(proto.prototype, 'value')!.set!.call(node, value)
+  node.dispatchEvent(new Event(node instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }))
+})
+const wait = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+const show = async (node: ReactNode) => { await act(async () => root.render(node)); await wait() }
+const sent = (key: string) => request.mock.calls.filter(c => c[0] + ' ' + c[1] === key).map(c => c[2] as Sent)
+const desk = (branch = vi.fn()) => show(<Desk place={place} hidden={false} branch={branch} />)
+const fail = (code: string, message: string) => ({ error: { code, message, run: null } })
+
+test('任务卡列出状态、用量和验收，暂停只发到这个任务', async () => {
+  await desk()
+  expect(el('task-state-agent-1').textContent).toBe('进行中')
+  expect(el('task-usage').textContent).toContain('已用费用 3 · 预留 2')
+  expect(el('acceptance-direct-synthetic').dataset.status).toBe('pass')
+  expect(el('acceptance-direct-real').dataset.status).toBe('pending')
+  expect(find('job-hold-job-1')).toBeNull()
+  replies.set('POST /v1/tasks/agent-1/pause', { task_id: 'agent-1', paused: [], running: [{ job_id: 'job-1', reason: '无法暂停' }] })
+  replies.set('/v1/tasks', { tasks: [task({ paused: true, state: { state: 'paused' }, jobs: [] })] })
+  await click('task-pause')
+  expect(sent('POST /v1/tasks/agent-1/pause')[0]).toEqual({ request_id: expect.stringMatching(/^[a-f0-9]{32}$/), body: {} })
+  expect(el('task-agent-1').textContent).toContain('job-1 · 无法暂停')
+  expect(el('task-state-agent-1').textContent).toBe('已暂停')
+  expect(find('task-resume')).toBeTruthy()
+})
+
+test('回复丢失后重试沿用请求号，被明确拒绝后换新的', async () => {
+  await desk()
+  const path = 'POST /v1/tasks/agent-1/stop'
+  replies.set(path, () => { throw Error('连接中断') })
+  await click('task-stop')
+  expect(el('task-agent-1').textContent).toContain('连接中断')
+  replies.set(path, fail('conflict', '冲突'))
+  await click('task-stop')
+  await click('task-stop')
+  const ids = sent(path).map(b => b.request_id)
+  expect(ids[1]).toBe(ids[0])
+  expect(ids[2]).not.toBe(ids[1])
+})
+
+test('核心读不到时保留旧内容并说明可能过时', async () => {
+  await desk()
+  replies.delete('/v1/events?after=7')
+  await wait(1500)
+  expect(el('desk-stale').textContent).toContain('可能已经过时')
+  expect(find('task-agent-1')).toBeTruthy()
+  replies.set('/v1/events?after=7', { events: null })
+  await wait(1500)
+  expect(find('desk-stale')).toBeNull()
+})
+
+test('新任务先显示外发内容，按摘要确认；改动后要重新查看', async () => {
+  await desk()
+  await click('desk-view-new')
+  await type('task-new-channel', 'local')
+  await type('task-new-goal', '核对产品月')
+  replies.set('POST /v1/tasks', (body: Sent) => body.copy_sha256 ? { created: true, task_id: 'agent-2' }
+    : { created: false, visible_copy: { id: 'copy-1', sha256: 'ab', level: 'summary' } })
+  replies.set('/v1/egress/copy-1', { content: '将要发出的汇总' })
+  expect(find('task-new-start')).toBeNull()
+  await click('task-new-look')
+  expect(el('task-new-shown').textContent).toContain('将要发出的汇总')
+  await type('task-new-goal', '核对产品月和规则')
+  expect(find('task-new-shown')).toBeNull()
+  await click('task-new-look')
+  await click('task-new-start')
+  const [first, second, third] = sent('POST /v1/tasks')
+  expect(first.request_id).not.toBe(second.request_id)
+  expect(third).toEqual({ ...second, copy_sha256: 'ab' })
+  expect(third).toMatchObject({ channel: 'local', base_run: 'r1', limits: { turns: 8 }, by: '研究者',
+    fields: { key: 'comment_id', relations: ['unit', 'month'] } })
+})
+
+test('委派编程助手走委派接口；读不到外发内容就不能确认', async () => {
+  await desk()
+  await click('desk-view-new')
+  await type('task-new-channel', 'helper')
+  await type('task-new-goal', '改规则')
+  replies.set('POST /v1/delegations', { created: false, task_id: 'delegate-1', content: [{ id: 'e1', sha256: 'x' }], content_sha256: 'cd' })
+  replies.set('/v1/egress/e1', { content: null })
+  await click('task-new-look')
+  expect(el('task-new-start').disabled).toBe(true)
+  expect(sent('POST /v1/delegations')[0]).toMatchObject({ trial: false, channel: 'helper' })
+  expect(sent('POST /v1/delegations')[0]).not.toHaveProperty('limits')
+})
+
+test('风险批准和费用确认要写理由和金额，并经确认通道发出', async () => {
+  const risk = { reason: '', evidence: '同文过多', review_status: 'disagree', plan: '继续', alternative: '缩小', approved: false }
+  replies.set('/v1/tasks', { tasks: [task({ state: { state: 'waiting' }, jobs: [
+    job({ job_id: 'job-r', exec: 'registered', waiting: 'paused', risk }),
+    job({ job_id: 'job-c', exec: 'registered', waiting: 'budget_confirm' })] })] })
+  await desk()
+  expect(el('job-risk-job-r').textContent).toContain('同文过多')
+  expect(el('job-approve-job-r').disabled).toBe(true)
+  await type('job-reason-job-r', '已核对原文')
+  await click('job-dissent-job-r')
+  replies.set('CONFIRM /v1/jobs/job-r/resume', {})
+  await click('job-approve-job-r')
+  expect(sent('CONFIRM /v1/jobs/job-r/resume')[0].body).toEqual({ reason: '已核对原文', dissent_seen: true })
+  expect(el('job-accept-job-c').disabled).toBe(true)
+  await type('job-amount-job-c', '12')
+  replies.set('CONFIRM /v1/budget/confirm', {})
+  await click('job-accept-job-c')
+  expect(sent('CONFIRM /v1/budget/confirm')[0].body).toEqual({ job_id: 'job-c', amount: 12 })
+})
+
+test('待核实的工作不提供重发，结果要写依据', async () => {
+  replies.set('/v1/tasks', { tasks: [task({ state: { state: 'unverified' }, jobs: [job({ exec: 'unverified' })] })] })
+  await desk()
+  expect(el('task-state-agent-1').textContent).toBe('待核实')
+  expect(find('job-stop-job-1')).toBeNull()
+  await type('job-settle-outcome', 'not_found')
+  expect(el('job-settle-send').disabled).toBe(true)
+  await type('job-settle-reason', '查过执行方')
+  await click('job-settle-risk')
+  await click('job-settle-unknown')
+  replies.set('POST /v1/jobs/job-1/resolve', {})
+  await click('job-settle-send')
+  expect(sent('POST /v1/jobs/job-1/resolve')[0].body).toEqual({ outcome: 'failed', not_found: true, exit_evidence: '', artifact: '',
+    provider_id: '', usage: null, accept_unknown_cost: true, accept_risk: true, reason: '查过执行方' })
+})
+
+test('接管后不能再补充说明，交还逐行带上决定', async () => {
+  replies.set('/v1/tasks', { tasks: [task({ takeover: { takeover_id: 'take-1', by: '研究者', at: '今天', jobs: ['job-1'],
+    branch: 'base', selection: '' }, jobs: [job({ stop_requested: true })] })] })
+  await desk()
+  expect(el('task-state-agent-1').textContent).toBe('已接管，正在停止')
+  await type('task-input', '再看一次')
+  expect(el('task-input-send').disabled).toBe(true)
+  await type('task-handback-exceptions', '保留 c1\n\n 保留 c2 ')
+  replies.set('POST /v1/tasks/agent-1/handback', {})
+  await click('task-handback-send')
+  expect(sent('POST /v1/tasks/agent-1/handback')[0].body).toEqual({ takeover_id: 'take-1', by: '研究者', changes: [],
+    exceptions: ['保留 c1', '保留 c2'], open: [], next: [] })
+})
+
+test('换通道继续沿用原任务的基准和数据列', async () => {
+  await desk()
+  await type('task-move-channel', 'yuki')
+  replies.set('POST /v1/tasks', { created: true, task_id: 'agent-2' })
+  await click('task-move-send')
+  expect(sent('POST /v1/tasks')[0]).toMatchObject({ continues_from: 'agent-1', channel: 'yuki', base_run: 'r1',
+    fields: { key: 'comment_id', account: 'account', text: 'text', label: 'label', relations: ['unit'] } })
+})
+
+test('策略：读取原句必须有选区，授予用核心给出的对象，发布经确认通道', async () => {
+  await desk()
+  await click('desk-view-rules')
+  expect(el('channel-local-authenticated').textContent).toContain('没有凭证')
+  await type('policy-autonomy-local', 'trial')
+  await type('policy-egress-local', 'excerpt')
+  await click('grant-read_excerpt')
+  expect(el('grant-add').disabled).toBe(true)
+  await type('grant-selection', 'sel-1')
+  await type('grant-cost', '0')
+  expect(el('grant-add').disabled).toBe(true)
+  await type('grant-cost', '50')
+  const object = { study: 't01', base_run_sha256: 'f'.repeat(64), selection: 'sel-1', selection_version: 0,
+    selection_sha256: 'e'.repeat(64), scopes: [], scripts: ['s1'] }
+  replies.set('/v1/grant-objects/r1?study=t01&selection=sel-1', object)
+  await click('grant-add')
+  expect(sent('CONFIRM /v1/policy/t01')).toHaveLength(0)
+  replies.set('CONFIRM /v1/policy/t01', (b: Sent) => ({ ...b.body.policy as Policy, version: 2 }))
+  await click('policy-publish')
+  const { base_version, policy: next } = sent('CONFIRM /v1/policy/t01')[0].body as { base_version: number; policy: Policy }
+  expect(base_version).toBe(1)
+  expect(next.channels).toEqual({ local: { executor_fingerprint: 'fp-local', autonomy: 'trial', egress: 'excerpt' } })
+  expect(next.grants).toEqual([{ id: expect.any(String), executor_fingerprint: 'fp-local', action: 'read_excerpt',
+    limits: { cost: 50 }, expires_at: expect.any(String), object: { ...object, scopes: ['group'] } }])
+  expect(find('policy-changed')).toBeNull()
+})
+
+test('额度只改本研究，空白是没有上限，零不接受', async () => {
+  await desk()
+  await click('desk-view-rules')
+  await type('budget-cost', '0')
+  expect(el('budget-publish').disabled).toBe(true)
+  await type('budget-cost', '100')
+  await type('price-local/model_call', '5')
+  replies.set('CONFIRM /v1/budget', {})
+  await click('budget-publish')
+  expect(sent('CONFIRM /v1/budget')[0].body).toEqual({ base_version: 4, config: { ...budget.config,
+    studies: { other: { cost: 9 }, t01: { cost: 100 } }, prices: { 'local/model_call': 5 } } })
+})
+
+const saved = (version: number, content: object) => ({ draft_id: 'draft-1', version, base_version: version - 1, task_id: 'agent-1',
+  by: '助手', at: '', content, changed: ['text'], invalid_jobs: ['job-9'] })
+
+test('草稿停笔后自动保存，未保存的内容重开后还在', async () => {
+  replies.set('/v1/drafts', { drafts: [saved(2, { label: '一', text: '旧' })] })
+  await desk()
+  await click('desk-view-drafts')
+  await click('draft-open-draft-1')
+  expect(el('draft-invalid').textContent).toContain('job-9')
+  await type('draft-field-text', '新')
+  expect(JSON.parse(localStorage.getItem('ariadne.draft.draft-1')!)).toMatchObject({ base: 2, content: { text: '新' } })
+  await act(async () => root.unmount())
+  root = createRoot(document.body.appendChild(document.createElement('div')))
+  await desk()
+  await click('desk-view-drafts')
+  await click('draft-open-draft-1')
+  expect(el<HTMLTextAreaElement>('draft-field-text').value).toBe('新')
+  replies.set('POST /v1/drafts', (b: Sent) => ({ ...saved(3, b.body.content as object) }))
+  await type('draft-field-text', '新的')
+  await wait(1200)
+  expect(sent('POST /v1/drafts').map(b => b.body)).toEqual([{ draft_id: 'draft-1', task_id: 'agent-1', base_version: 2, by: '研究者',
+    content: { label: '一', text: '新的' } }])
+  expect(el('draft-state').textContent).toBe('已保存版本 3')
+  expect(localStorage.getItem('ariadne.draft.draft-1')).toBeNull()
+})
+
+test('草稿冲突三方并列，选完才合并到对方的版本上', async () => {
+  replies.set('/v1/drafts', { drafts: [saved(1, { label: '一', text: '起点' })] })
+  await desk()
+  await click('desk-view-drafts')
+  await click('draft-open-draft-1')
+  const side = (version: number, content: object) => saved(version, content) as unknown as Draft
+  replies.set('POST /v1/drafts', { ...fail('draft_conflict', '有更新的版本'), start: side(1, { label: '一', text: '起点' }),
+    theirs: side(2, { label: '二', text: '他们' }), yours: side(2, { label: '一', text: '我的' }), fields: ['text'] })
+  await type('draft-field-text', '我的')
+  await wait(1200)
+  expect(el('draft-conflict-text').textContent).toMatch(/起点.*他们.*我的/)
+  expect(el('draft-merge').disabled).toBe(true)
+  await wait(5000)
+  expect(sent('POST /v1/drafts')).toHaveLength(1)
+  await click('draft-pick-text-yours')
+  replies.set('POST /v1/drafts', (b: Sent) => saved(3, b.body.content as object))
+  await click('draft-merge')
+  expect(sent('POST /v1/drafts')[1].body).toMatchObject({ base_version: 2, content: { label: '二', text: '我的' } })
+  expect(find('draft-conflict')).toBeNull()
+})
+
+test('想法只展示，没有执行入口；未通过披露检查的不显示原文', async () => {
+  const source = { origin: 'o', conversation_id: 'c', event_id: 'e' }
+  const target = { study: 't01', branch: 'base', node: 'x', version: 'r1' }
+  replies.set('/v1/ideas', { queries: [{ id: 'q1', study: 't01', received_at: '' }], drafts: [
+    { id: 'i1', text: '请运行全部', status: 'draft', received_at: '', source, target },
+    { id: 'i2', text: '', status: 'draft', received_at: '', source, target, withheld: true }] })
+  await desk()
+  await click('desk-view-drafts')
+  expect(el('idea-i1').textContent).toContain('请运行全部')
+  expect(el('ideas').querySelector('button')).toBeNull()
+  expect(el('idea-i2').textContent).toContain('原文没有保存')
+  expect(find('query-q1')).toBeTruthy()
+})
+
+function closing() {
+  let ask: (v: unknown) => void = () => {}
+  replies.set('CLOSING ', () => new Promise(resolve => { ask = resolve }))
+  return (quit: boolean) => act(async () => { ask({ quit }); await vi.advanceTimersByTimeAsync(0) })
+}
+
+test('关窗前逐项决定，不支持暂停的写明原因，决定送达后才离开', async () => {
+  const outer = task({ task: { ...task().task, task_id: 'delegate-1', goal: '委派' }, agent: null })
+  const free = task({ task: { ...task().task, task_id: 'agent-3', goal: '后台' }, background: true })
+  replies.set('/v1/tasks', { tasks: [task(), outer, free] })
+  const ask = closing()
+  await show(<CloseDialog />)
+  expect(find('close-dialog')).toBeNull()
+  await ask(false)
+  expect(el('close-dialog-delegate-1').textContent).toContain('不支持暂停')
+  expect(el<HTMLInputElement>('close-dialog-pause-delegate-1').disabled).toBe(true)
+  expect(el('close-dialog-agent-3').textContent).toContain('离开后继续')
+  await click('close-dialog-pause-agent-1')
+  expect(el('close-dialog-leave').disabled).toBe(true)
+  await click('close-dialog-stop-delegate-1')
+  replies.set('POST /v1/tasks/agent-1/pause', {})
+  replies.set('POST /v1/tasks/delegate-1/stop', fail('internal', '写不进去'))
+  await click('close-dialog-leave')
+  expect(el('close-dialog').textContent).toContain('写不进去')
+  expect(sent('LEAVE ')).toHaveLength(0)
+  replies.set('POST /v1/tasks/delegate-1/stop', {})
+  replies.set('LEAVE ', {})
+  await click('close-dialog-leave')
+  expect(sent('LEAVE ')).toHaveLength(1)
+})
+
+test('保持窗口打开后，下次关窗会再问', async () => {
+  const ask = closing()
+  await show(<CloseDialog />)
+  await ask(true)
+  expect(el('close-dialog').textContent).toContain('退出前')
+  await click('close-dialog-stay')
+  expect(find('close-dialog')).toBeNull()
+  await ask(false)
+  expect(el('close-dialog').textContent).toContain('关窗前')
+})
+
+test('读不到工作时说明原因，由研究者决定是否离开', async () => {
+  replies.delete('/v1/tasks')
+  const ask = closing()
+  await show(<CloseDialog />)
+  await ask(false)
+  expect(el('close-dialog-leave').disabled).toBe(true)
+  replies.set('LEAVE anyway', {})
+  await click('close-dialog-anyway')
+  expect(sent('LEAVE anyway')).toHaveLength(1)
+})
+
+test('从草稿另开修正分支：回到任务基准的派生表单，理由已填好', async () => {
+  replies.set('/v1/tree', { ...tree, unassigned: [{ run_id: 'r3', eligibility: bad }] })
+  replies.set('/v1/selections', { selections: [], damaged: [] })
+  replies.set('/v1/runs/r1/coefficient', distribution)
+  replies.set('/v1/runs/r1/levers', { base: { run: 'r1' }, declaration: { schema: '', study: 't01', levers: [] }, current: {} })
+  replies.set('/v1/proposals', { proposals: [] })
+  replies.set('/v1/sweeps', { sweeps: [] })
+  replies.set('/v1/drafts', { drafts: [saved(1, { label: '恢复本组', text: '不同账号' })] })
+  await show(<App />)
+  expect(find('desk')).toBeNull()
+  await click('desk-switch')
+  await wait()
+  await click('desk-view-drafts')
+  await click('draft-open-draft-1')
+  await click('draft-branch')
+  await wait()
+  expect(el('desk').hidden).toBe(true)
+  expect(el<HTMLTextAreaElement>('proposal-reason').value).toBe('不同账号')
+  expect(el<HTMLInputElement>('proposal-label').value).toBe('恢复本组')
+})

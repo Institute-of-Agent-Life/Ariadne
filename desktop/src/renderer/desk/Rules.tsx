@@ -1,0 +1,157 @@
+import { useEffect, useState } from 'react'
+import { api } from '../../api'
+import { actions, levels, reads, type Budget, type Channel, type Grant, type Limits, type Place, type Policy } from '../../desk'
+import { Choice, Field, Problem } from './parts'
+import { decide, newID } from './requests'
+import { useAction } from './useDesk'
+
+type GrantObject = Grant['object']
+const day = 24 * 3600 * 1000
+
+export function PolicyPanel({ place, channels }: { place: Place; channels: Channel[] }) {
+  const [now, setNow] = useState<Policy>()
+  const [edit, setEdit] = useState<Policy>()
+  const { busy, error, run } = useAction()
+  const load = () => run(async () => {
+    const p = await api<Policy>('policy/' + encodeURIComponent(place.study))
+    setNow(p)
+    setEdit(p)
+  })
+  useEffect(() => { if (place.study) void load() }, [place.study])
+  if (!now || !edit) return <section className="derive"><h2>策略</h2><Problem>{error}</Problem>
+    <button disabled={busy || !place.study} onClick={load}>读取策略</button></section>
+  const known = channels.filter(c => c.access?.executor)
+  const changed = JSON.stringify(edit) !== JSON.stringify(now)
+  const setChannel = (id: string, next: { autonomy?: string; egress?: string }) => {
+    const fp = channels.find(c => c.id === id)!.access!.executor
+    const old = edit.channels?.[id]
+    setEdit({ ...edit, channels: { ...edit.channels,
+      [id]: { autonomy: 'suggest', egress: 'none', ...old, ...next, executor_fingerprint: fp } } })
+  }
+  return <section className="derive" data-testid="policy">
+    <h2>策略 <small>版本 {now.version}</small></h2>
+    <p>没有写明的一律不允许。新增授予要写明对象、动作和到期时间。</p>
+    {!known.length && <p>通道要先探测，才有可以授予的执行身份。</p>}
+    {known.map(c => {
+      const mine = edit.channels?.[c.id]
+      return <article key={c.id} data-testid={'policy-channel-' + c.id}>
+        <h3>{c.id}</h3>
+        {mine && mine.executor_fingerprint !== c.access!.executor &&
+          <p className="warning">执行身份已经变了，旧授予不再有效。重新选择级别才会写入新身份。</p>}
+        <Choice id={'policy-autonomy-' + c.id} label="自主级别" empty="未授予" options={levels}
+          value={mine?.autonomy ?? ''} set={v => v && setChannel(c.id, { autonomy: v })} />
+        <Choice id={'policy-egress-' + c.id} label="可以外发" empty="未授予" options={reads}
+          value={mine?.egress ?? ''} set={v => v && setChannel(c.id, { egress: v })} />
+        {(edit.grants ?? []).filter(g => g.executor_fingerprint === c.access!.executor).map(g =>
+          <p key={g.id} data-testid={'policy-grant-' + g.id}>
+            {actions[g.action as keyof typeof actions] ?? g.action} · 至 {new Date(g.expires_at).toLocaleString('zh-CN')}
+            {Date.parse(g.expires_at) < Date.now() && '（已到期）'}
+            <small> · 基准 {g.object.base_run_sha256.slice(0, 8)}{g.object.selection && ' · 选区 ' + g.object.selection}
+              {g.limits.cost ? ' · 费用上限 ' + g.limits.cost : ''}{g.limits.count ? ' · 次数上限 ' + g.limits.count : ''}</small>
+            <button onClick={() => setEdit({ ...edit, grants: edit.grants!.filter(x => x.id !== g.id) })}>撤销</button></p>)}
+        <NewGrant place={place} add={list => setEdit({ ...edit, grants: [...edit.grants ?? [], ...list] })}
+          executor={c.access!.executor} />
+      </article>
+    })}
+    {!!now.always_ask?.length && <p>始终要问我 · {now.always_ask.join('、')}</p>}
+    {changed && <div className="warning" data-testid="policy-changed">
+      <p>有未发布的修改。发布后立即对新动作生效，已送出的工作不受影响。</p>
+      <button className="primary" data-testid="policy-publish" disabled={busy} onClick={() => run(async () => {
+        const next = await decide<Policy>('policy/' + place.study, { base_version: now.version, policy: edit })
+        setNow(next)
+        setEdit(next)
+      })}>确认并发布策略</button>
+      <button onClick={() => setEdit(now)}>放弃修改</button>
+    </div>}
+    <button data-testid="policy-reload" disabled={busy} onClick={load}>重新读取</button>
+    <Problem>{error}</Problem>
+  </section>
+}
+
+function NewGrant({ place, executor, add }: { place: Place; executor: string; add: (g: Grant[]) => void }) {
+  const { busy, error, run } = useAction()
+  const [picked, setPicked] = useState<string[]>([])
+  const [selection, setSelection] = useState('')
+  const [scopes, setScopes] = useState('group')
+  const [form, setForm] = useState({ hours: '24', cost: '', count: '', seconds: '' })
+  const flip = (a: string) => setPicked(picked.includes(a) ? picked.filter(x => x !== a) : [...picked, a])
+  const bad = [form.cost, form.count, form.seconds].some(v => v.trim() !== '' && !(Number.isSafeInteger(Number(v)) && Number(v) > 0))
+  const wide = picked.includes('read_excerpt') && !selection
+  const make = () => run(async () => {
+    const o = await api<GrantObject>('grant-objects/' + encodeURIComponent(place.run) + '?study=' +
+      encodeURIComponent(place.study) + (selection && '&selection=' + encodeURIComponent(selection)))
+    const limits: Limits = Object.fromEntries((['cost', 'count', 'seconds'] as const)
+      .filter(k => form[k].trim()).map(k => [k, Number(form[k])]))
+    const expires_at = new Date(Date.now() + Number(form.hours) * day / 24).toISOString()
+    add(picked.map(action => ({
+      id: 'grant-' + newID(), executor_fingerprint: executor, action, limits, expires_at,
+      object: { ...o, scopes: scopes === 'both' ? ['group', 'batch'] : [scopes] }
+    })))
+    setPicked([])
+  })
+  return <details data-testid="grant-new"><summary>新增授予</summary>
+    <small>只对当前基准运行有效 · {place.run || '先在科技树选一个运行'}</small>
+    {Object.entries(actions).map(([id, text]) => <label key={id}><input type="checkbox" data-testid={'grant-' + id}
+      checked={picked.includes(id)} onChange={() => flip(id)} />{text}</label>)}
+    <Choice id="grant-selection" label="选区" empty="不限选区" value={selection} set={setSelection}
+      options={Object.fromEntries(place.selections.map(s => [s.id, s.note + ' · ' + s.id]))} />
+    <small>授予的选区要和任务的选区完全一致才有效。任务不带选区时，这里也不选。</small>
+    {bad && <p className="warning">上限要填正整数，或者留空。</p>}
+    {wide && <p className="warning">读取原句必须指定选区。</p>}
+    <Choice id="grant-scope" label="方案范围" value={scopes} set={setScopes}
+      options={{ group: '本组', batch: '整批', both: '本组和整批' }} />
+    <Field id="grant-hours" label="有效小时数" type="number" min={1} value={form.hours} set={v => setForm({ ...form, hours: v })} />
+    <Field id="grant-cost" label="费用上限，可留空" type="number" min={1} value={form.cost} set={v => setForm({ ...form, cost: v })} />
+    <Field id="grant-count" label="次数上限，可留空" type="number" min={1} value={form.count} set={v => setForm({ ...form, count: v })} />
+    <Field id="grant-seconds" label="机器秒数上限，可留空" type="number" min={1} value={form.seconds}
+      set={v => setForm({ ...form, seconds: v })} />
+    <button data-testid="grant-add" onClick={make}
+      disabled={busy || !picked.length || wide || bad || !place.run || !(Number(form.hours) > 0)}>加入草稿</button>
+    <Problem>{error}</Problem>
+  </details>
+}
+
+const names: Record<keyof Limits, string> = { cost: '费用', seconds: '机器秒数', processes: '同时进程', count: '次数' }
+export function BudgetPanel({ place, channels }: { place: Place; channels: Channel[] }) {
+  const [now, setNow] = useState<Budget>()
+  const [study, setStudy] = useState<Record<string, string>>({})
+  const [prices, setPrices] = useState<Record<string, string>>({})
+  const { busy, error, run } = useAction()
+  const load = () => run(async () => {
+    const b = await api<Budget>('budget?study=' + encodeURIComponent(place.study))
+    setNow(b)
+    setStudy(Object.fromEntries(Object.entries(b.config.studies?.[place.study] ?? {}).map(([k, v]) => [k, String(v)])))
+    setPrices(Object.fromEntries(Object.entries(b.config.prices ?? {}).map(([k, v]) => [k, String(v)])))
+  })
+  useEffect(() => { if (place.study) void load() }, [place.study])
+  if (!now) return <section className="derive"><h2>额度</h2><Problem>{error}</Problem>
+    <button disabled={busy || !place.study} onClick={load}>读取额度</button></section>
+  const s = now.status
+  const paid = channels.map(c => c.id + '/' + (c.provider === 'yuki' ? 'yuki_delegate' : c.provider === 'assist' ? 'assist_code' : 'model_call'))
+  // The core reads a limit of zero as none, so the form does not take one.
+  const numbers = (from: Record<string, string>) =>
+    Object.fromEntries(Object.entries(from).filter(([, v]) => v.trim() !== '').map(([k, v]) => [k, Number(v)]))
+  const wrong = (from: Record<string, string>, least: number) => Object.values(from).some(v =>
+    v.trim() !== '' && !(Number.isSafeInteger(Number(v)) && Number(v) >= least))
+  const bad = wrong(study, 1) || wrong(prices, 0)
+  return <section className="derive" data-testid="budget">
+    <h2>额度 <small>版本 {now.config.version}</small></h2>
+    <p data-testid="budget-status">已用 {s.Consumed} · 预留 {s.Committed} · 排队 {s.Queued} · 未知 {s.Unknown}</p>
+    <p>机器秒数 {s.Seconds} · 进程 {s.Processes} · 次数 {s.Count}</p>
+    <h3>本研究上限</h3>
+    {(Object.keys(names) as (keyof Limits)[]).map(k => <Field key={k} id={'budget-' + k} label={names[k] + '，留空为不设'}
+      type="number" min={1} value={study[k] ?? ''} set={v => setStudy({ ...study, [k]: v })} />)}
+    <h3>单次价格</h3>
+    <small>没有价格的通道，每次都要先确认费用。</small>
+    {[...new Set([...paid, ...Object.keys(prices)])].map(k => <Field key={k} id={'price-' + k} label={k} type="number" min={0}
+      value={prices[k] ?? ''} set={v => setPrices({ ...prices, [k]: v })} />)}
+    {bad && <p className="warning">上限要填正整数，不想花费就撤销授予。价格可以是 0。</p>}
+    <button className="primary" data-testid="budget-publish" disabled={busy || bad} onClick={() => run(async () => {
+      await decide('budget', { base_version: now.config.version, config: { ...now.config,
+        studies: { ...now.config.studies, [place.study]: numbers(study) }, prices: numbers(prices) } })
+      await load()
+    })}>确认并发布额度</button>
+    <button disabled={busy} onClick={load}>重新读取</button>
+    <Problem>{error}</Problem>
+  </section>
+}

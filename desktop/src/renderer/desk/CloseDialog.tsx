@@ -1,0 +1,79 @@
+import { useEffect, useRef, useState } from 'react'
+import { unwrap } from '../../api'
+import { undecided, unfinished, type Work } from '../../desk'
+import { Problem } from './parts'
+import { write } from './requests'
+import { readWork, useAction } from './useDesk'
+
+const again = (ms: number) => new Promise(next => setTimeout(next, ms))
+type Way = 'pause' | 'stop'
+
+// The main process holds the window until every piece of work was decided.
+export function CloseDialog() {
+  const [ask, setAsk] = useState<{ quit: boolean }>()
+  const [work, setWork] = useState<Work[]>()
+  const [ways, setWays] = useState<Record<string, Way>>({})
+  const box = useRef<HTMLDialogElement>(null)
+  const { busy, error, run } = useAction()
+  const read = async () => {
+    const { tasks, jobs } = await readWork()
+    const list = unfinished(tasks, jobs)
+    setWork(list)
+    return list
+  }
+  useEffect(() => {
+    let live = true
+    async function wait() {
+      while (live) {
+        try {
+          const next = unwrap<{ quit: boolean }>(await window.ariadne.request('CLOSING', ''))
+          if (!live) return
+          setWays({})
+          setWork(undefined)
+          setAsk(next)
+          void run(read)
+        } catch { await again(1000) }
+      }
+    }
+    void wait()
+    return () => { live = false }
+  }, [])
+  useEffect(() => {
+    if (ask && !box.current?.open) box.current?.showModal?.()
+  }, [ask])
+  if (!ask) return null
+  const open = undecided(work ?? [])
+  const ready = !!work && open.every(w => ways[w.id])
+  const leave = (how = '') => window.ariadne.request('LEAVE', how).then(unwrap)
+  return <dialog ref={box} className="close" data-testid="close-dialog" onCancel={() => setAsk(undefined)}>
+    <h2>{ask.quit ? '退出前' : '关窗前'}还有工作</h2>
+    {!work && !error && <p role="status">正在读取…</p>}
+    {work?.map(w => <article key={w.id} data-testid={'close-dialog-' + w.id}>
+      <b>{w.label}</b>
+      {w.stopping && <p className="warning">停止请求已发出，还没有确认</p>}
+      {w.settled ? !w.stopping && <p>已暂停，不会再推进</p>
+        : w.background ? <p>策略允许，离开后继续</p> : <>
+          {(['pause', 'stop'] as const).map(k => <label key={k}><input type="radio" name={'close-' + w.id}
+            data-testid={'close-dialog-' + k + '-' + w.id} checked={ways[w.id] === k} disabled={busy || k === 'pause' && !!w.noPause}
+            onChange={() => setWays({ ...ways, [w.id]: k })} />{k === 'pause' ? '暂停' : '取消'}</label>)}
+          {(w.noPause || w.detail) && <small>{w.noPause || w.detail}</small>}
+        </>}
+    </article>)}
+    {work && !work.length && <p>现在没有还在运行的工作了</p>}
+    <Problem>{error}</Problem>
+    <div>
+      <button className="primary" data-testid="close-dialog-stay" disabled={busy} onClick={() => setAsk(undefined)}>保持窗口打开</button>
+      <button data-testid="close-dialog-leave" disabled={busy || !ready} onClick={() => run(async () => {
+        try {
+          for (const w of open) await write(w.path + '/' + ways[w.id])
+          await leave()
+        } catch (e) {
+          await read()
+          throw e
+        }
+      })}>{open.length ? '按选择处理并离开' : '离开'}</button>
+      {error && !work && <button data-testid="close-dialog-anyway" disabled={busy} onClick={() => run(() => leave('anyway'))}>
+        仍然离开，核心保持原状</button>}
+    </div>
+  </dialog>
+}

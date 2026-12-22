@@ -68,13 +68,13 @@ export function authorizable(status: Preview['status'] | undefined, inScope: boo
   return inScope && (status === 'succeeded' || status === 'gap')
 }
 
-export function BranchDesk(props: ProposalProps) {
+export function BranchDesk({ seed, ...props }: ProposalProps & { seed?: Description }) {
   const [levers, setLevers] = useState<LeverState>()
   const [states, setStates] = useState<ProposalState[]>([])
   const proposals = states.map(s => s.proposal).filter(p => !p.generated)
   const [reload, setReload] = useState(0)
   const { submit, pending, sending, grant, setGrant, receipt, acknowledge } = useBranchWrites(props.run)
-  const [description, edit] = useState<Description>({ label: '', purpose: '', created_by: '', reason: '' })
+  const [description, edit] = useState<Description>(seed ?? { label: '', purpose: '', created_by: '', reason: '' })
   const [checked, setChecked] = useState<string[]>([])
   const [previews, setPreviews] = useState<Record<string, Preview>>({})
   const [shown, show] = useState<Preview>()

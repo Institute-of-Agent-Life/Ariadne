@@ -1,8 +1,9 @@
-import type { Judgment } from '../branch'
+import type { Description, Judgment } from '../branch'
 import { BranchDesk } from './BranchDesk'
 import { useEffect, useRef, useState, type Ref } from 'react'
 import { api, type CommentRecord, type Context, type Distribution,
   type Location, type MapName, type Maps, type Selection, type Submission, type Unit } from '../api'
+import { Desk } from './desk/Desk'
 import { DistributionPanel, RecordPanel, UnitPanel } from './Evidence'
 import { Diagram, ResearchTree } from './Maps'
 import { Card, useDraft } from './Selections'
@@ -47,6 +48,8 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
   const [view, setView] = useState<View>({})
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [desk, setDesk] = useState<'never' | 'open' | 'hidden'>('never')
+  const [seed, setSeed] = useState<{ run: string; description: Description }>()
   const sidebar = useRef<HTMLElement>(null)
   const latest = useRef(0)
   const { context: ctx, location, maps, unit, record, distribution } = view
@@ -216,6 +219,20 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     choose({ kind, id }, ctx.anchor, true)
   }
 
+  // A correction starts in the tree, at the run that the task began with.
+  function correct(run: string, description: Description) {
+    for (const study of tree?.studies ?? []) {
+      const branch = study.branches.find(b => b.runs.some(r => r.run_id === run))
+      if (!branch) continue
+      setSeed({ run, description })
+      setDesk('hidden')
+      return void navigate(() => load({ study: study.id, branch: branch.id, run, map: 'tree', object: { kind: 'run', id: run },
+        anchor: null, sample: [], time: null }), run)
+    }
+    setDesk('hidden')
+    setError('科技树里没有这个运行 · ' + run)
+  }
+
   useEffect(() => {
     if (sidebar.current) sidebar.current.scrollTop = 0
   }, [record, unit, distribution, view.returned])
@@ -228,6 +245,8 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
       <strong>Ariadne</strong>
       <button data-testid="ctx-back" onClick={back}
         disabled={!history.length && !direct}>返回</button>
+      <button data-testid="desk-switch" aria-pressed={desk === 'open'}
+        onClick={() => setDesk(desk === 'open' ? 'hidden' : 'open')}>{desk === 'open' ? '回到研究图' : '工作'}</button>
       <span data-testid="ctx-study">研究 <b>{ctx?.study || '—'}</b></span>
       <span data-testid="ctx-branch">分支 <b>{ctx?.branch || '—'}</b></span>
       <span data-testid="ctx-run" title={ctx?.run}>运行 <b>{ctx?.run.slice(-10) ?? '—'}</b></span>
@@ -237,7 +256,10 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
       <span data-testid="ctx-sample" title={ctx?.sample.join('、')}>样本 <b>{ctx?.sample.length || '—'}</b></span>
       <span data-testid="ctx-time">时间 <b>{ctx?.time ? ctx.time.from + ' 至 ' + ctx.time.to : '—'}</b></span>
     </header>
-    <main>
+    {desk !== 'never' && <Desk hidden={desk !== 'open'} branch={correct} place={{ study: ctx?.study ?? tree?.studies[0]?.id ?? '',
+      run: ctx?.run ?? '', selections: [...cards.values()].flatMap(c => c.phase === 'verified' && c.entry.context.run === ctx?.run
+        ? [{ id: c.entry.id, note: c.entry.note }] : []) }} />}
+    <main hidden={desk === 'open'}>
       <div className="canvas">
         <nav>{(Object.keys(names) as MapName[]).map(name =>
           <button key={name} data-testid={'map-switch-' + name} aria-pressed={map === name}
@@ -271,7 +293,8 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
         {unit && <UnitPanel data={unit} object={ctx?.object} highlight={highlight} open={id => drill('record', id)} />}
         {!record && draft.editor}
         {[...cards.keys()].filter(id => id !== view.returned).map(renderCard)}
-        {ctx && eligible.has(ctx.run) && <BranchDesk key={ctx.run} run={ctx.run}
+        {ctx && eligible.has(ctx.run) && <BranchDesk key={ctx.run + (seed?.run === ctx.run ? JSON.stringify(seed.description) : '')}
+          run={ctx.run} seed={seed?.run === ctx.run ? seed.description : undefined}
           selections={[...cards.values()].flatMap(c => c.phase === 'verified' ? [c.entry] : [])}
           judgments={Object.values(judgments).flat()} />}
       </aside>}

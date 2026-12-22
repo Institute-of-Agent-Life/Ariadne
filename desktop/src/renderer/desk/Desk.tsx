@@ -1,0 +1,69 @@
+import { useCallback, useEffect, useState } from 'react'
+import { api } from '../../api'
+import { running, taskMark, type Channel, type Place } from '../../desk'
+import { Channels } from './Channels'
+import { Drafts, type OpenBranch } from './Drafts'
+import { AcceptancePanel, Ideas } from './Ideas'
+import { NewTask } from './NewTask'
+import { Chip, Problem } from './parts'
+import { BudgetPanel, PolicyPanel } from './Rules'
+import { JobCard, TaskCard } from './Tasks'
+import { useAction, useDesk } from './useDesk'
+
+const views = { work: '任务', new: '新任务', rules: '通道与权限', drafts: '草稿与想法' }
+
+export function Desk({ place, hidden, branch }: { place: Place; hidden: boolean; branch: OpenBranch }) {
+  const desk = useDesk()
+  const [view, setView] = useState<keyof typeof views>('work')
+  const [picked, setPicked] = useState('')
+  const [channels, setChannels] = useState<Channel[]>([])
+  const [tick, setTick] = useState(0)
+  const { error, run } = useAction()
+  const readChannels = useCallback(async () => {
+    setChannels((await api<{ channels: Channel[] }>('channels')).channels)
+    setTick(n => n + 1)
+  }, [])
+  useEffect(() => { void run(readChannels) }, [readChannels])
+  const task = desk.tasks.find(t => t.task.task_id === picked) ?? desk.tasks.at(-1)
+  const known = new Set(desk.tasks.map(t => t.task.task_id))
+  const loose = desk.jobs.filter(j => !known.has(j.task_id))
+  const open = loose.filter(j => running(j) || j.exec === 'registered' || j.exec === 'unverified')
+  return <main hidden={hidden} data-testid="desk">
+    <div className="canvas">
+      <nav>{(Object.keys(views) as (keyof typeof views)[]).map(k =>
+        <button key={k} data-testid={'desk-view-' + k} aria-pressed={view === k} onClick={() => setView(k)}>{views[k]}</button>)}</nav>
+      {desk.error && <p role="alert" className="warning" data-testid="desk-stale">
+        读不到最新状态，下面可能已经过时 · {desk.error}</p>}
+      <Problem>{error}</Problem>
+      {view === 'work' && (task ? <TaskCard key={task.task.task_id} task={task} channels={channels.map(c => c.id)} after={desk.refresh} />
+        : <p className="empty">{desk.ready ? '还没有交给助手的任务' : '正在读取…'}</p>)}
+      <div hidden={view !== 'new'}><NewTask place={place} channels={channels}
+        after={async () => { await desk.refresh(); setPicked(''); setView('work') }} /></div>
+      {view === 'rules' && <>
+        <Channels place={place} list={channels} after={readChannels} />
+        <PolicyPanel place={place} channels={channels} />
+        <BudgetPanel place={place} channels={channels} />
+      </>}
+      {view === 'drafts' && <>
+        <Drafts tasks={desk.tasks} branch={branch} />
+        <Ideas tick={tick} />
+      </>}
+    </div>
+    <aside>
+      <section data-testid="task-list">
+        <h2>任务</h2>
+        {desk.tasks.toReversed().map(t => {
+          const [mark, text] = taskMark(t)
+          const id = t.task.task_id
+          return <p key={id}><button data-testid={'task-open-' + id} data-selected={t === task && view === 'work'}
+            onClick={() => { setPicked(id); setView('work') }}>{t.task.goal || id}</button> <Chip mark={mark}>{text}</Chip></p>
+        })}
+      </section>
+      {open.length > 0 && <section data-testid="job-list">
+        <h2>不属于助手任务的工作</h2>
+        {open.map(j => <JobCard key={j.job_id} job={j} after={desk.refresh} />)}
+      </section>}
+      <AcceptancePanel tick={tick} />
+    </aside>
+  </main>
+}
