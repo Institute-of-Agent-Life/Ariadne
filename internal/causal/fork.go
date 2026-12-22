@@ -220,10 +220,28 @@ func (r *reader) judge(f Fork, b Branch) (Judgment, error) {
 	if err != nil {
 		return out, err
 	}
-	if out.Equations, err = r.estimated(m, words, runs, nil); err != nil {
+	if out.Equations, runs, err = together(m, words, runs); err != nil {
 		return out, err
 	}
-	return out, r.conclude(f, m, words, runs, &out)
+	return out, conclude(f, m, words, runs, &out)
+}
+
+// together judges all equations on one run, the first that answers for each. If
+// there is none, every equation takes what run it can.
+func together(m Model, b book, runs []*Run) ([]Equation, []*Run, error) {
+	list := []*Equation{}
+	for _, e := range equations(m, b) {
+		list = append(list, &e)
+	}
+	for _, run := range holding(runs, list...) {
+		one := []*Run{run}
+		all, err := estimated(m, b, one, nil)
+		if err != nil || !slices.ContainsFunc(all, func(e Equation) bool { return e.Estimable.State == Unknown }) {
+			return all, one, err
+		}
+	}
+	all, err := estimated(m, b, runs, nil)
+	return all, runs, err
 }
 
 // stands reports whether a quoted passage may still be used.
@@ -239,10 +257,10 @@ func (r *reader) pair(b book, x, y string) (Independence, error) {
 	return r.independent(*b[x].Measure, *b[y].Measure)
 }
 
-func (r *reader) estimated(m Model, b book, runs []*Run, within []string) ([]Equation, error) {
+func estimated(m Model, b book, runs []*Run, within []string) ([]Equation, error) {
 	all := equations(m, b)
 	for i, e := range all {
-		x, err := r.estimable(e, runs, within)
+		x, err := estimable(e, runs, within)
 		if err != nil {
 			return nil, err
 		}
@@ -253,7 +271,7 @@ func (r *reader) estimated(m Model, b book, runs []*Run, within []string) ([]Equ
 
 // conclude allows one sentence about the indirect path, and only when nothing
 // that it needs is missing.
-func (r *reader) conclude(f Fork, m Model, b book, runs []*Run, j *Judgment) error {
+func conclude(f Fork, m Model, b book, runs []*Run, j *Judgment) error {
 	c := &j.Conclusion
 	c.State, c.Text, c.Missing = "none", "目前不能得出关于间接路径的结论", []string{}
 	if j.Independent.State != Yes {
@@ -292,7 +310,7 @@ func (r *reader) conclude(f Fork, m Model, b book, runs []*Run, j *Judgment) err
 		return nil
 	}
 	if !same {
-		again, err := r.estimated(m, b, runs, shared)
+		again, err := estimated(m, b, runs, shared)
 		if err != nil {
 			return err
 		}

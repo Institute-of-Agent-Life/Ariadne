@@ -2,8 +2,10 @@ package causal
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
@@ -46,9 +48,10 @@ type Estimand struct {
 
 // Cells counts the units for each combination of the moderators of a joint.
 type Cells struct {
-	Joint    string `json:"joint"`
-	Cells    int    `json:"cells"`
-	Smallest *int   `json:"smallest"`
+	Joint    string    `json:"joint"`
+	Run      *refs.Ref `json:"run"`
+	Cells    int       `json:"cells"`
+	Smallest *int      `json:"smallest"`
 }
 
 func (r *reader) reading(m Model, runs []*Run) (Reading, error) {
@@ -58,7 +61,7 @@ func (r *reader) reading(m Model, runs []*Run) (Reading, error) {
 	}
 	out := Reading{Model: m, Roles: Roles(m), Order: Check(m), Paths: paths(m, b), Theory: b.theory(m, nil), Retime: retime(m),
 		Checks: []Finding{}, Pairs: []Pair{}, Estimand: []Estimand{}, Cells: []Cells{}}
-	if out.Equations, err = r.estimated(m, b, runs, nil); err != nil {
+	if out.Equations, err = estimated(m, b, runs, nil); err != nil {
 		return out, err
 	}
 	for _, n := range m.Nodes {
@@ -100,7 +103,7 @@ func (r *reader) reading(m Model, runs []*Run) (Reading, error) {
 	}
 	for _, j := range m.Joints {
 		if j.Status == Active {
-			x, err := r.cells(m, b, j, runs)
+			x, err := r.cells(m, b, j, out.Equations)
 			if err != nil {
 				return out, err
 			}
@@ -136,25 +139,29 @@ func (r *reader) weighEvidence(m Model, out *Reading) error {
 }
 
 // focal is the variable whose effect an equation is about: the one that the
-// researcher named, or the source of what a run was made to report.
+// researcher named, or the source of what a run of this equation was made to
+// report.
 func (m *Model) focal(outcome string, all []Equation, runs []*Run) *string {
 	if x := m.Focal[outcome]; x != nil {
 		return x
 	}
-	i := slices.IndexFunc(all, func(e Equation) bool { return e.Outcome.Node == outcome })
-	if i < 0 {
+	e := find(all, outcome)
+	if e == nil {
 		return nil
 	}
 	for _, r := range runs {
-		for _, t := range all[i].Terms {
-			if t.Term != r.Target {
+		if !r.explains(*e) {
+			continue
+		}
+		for _, t := range e.Terms {
+			if r.term(t) != r.Target {
 				continue
 			}
 			for _, id := range t.Elements {
 				if w := m.moderation(id); w != nil && w.Status == Active {
 					id = *w.Target
 				}
-				if e := m.edge(id); e != nil {
+				if e := m.edge(id); e != nil && e.To == outcome {
 					return new(e.From)
 				}
 			}
@@ -184,45 +191,43 @@ func (m *Model) estimand(c Control, outcome string, focal *string) Estimand {
 	return out
 }
 
-func (r *reader) cells(m Model, b book, j Joint, runs []*Run) (Cells, error) {
+// cells counts within the sample of the equation that the joint belongs to.
+func (r *reader) cells(m Model, b book, j Joint, all []Equation) (Cells, error) {
 	out := Cells{Joint: j.ID}
-	nodes := []Factor{b.factor(m.edge(*m.moderation(j.Moderations[0]).Target).From)}
-	for _, id := range j.Moderations {
-		nodes = append(nodes, b.factor(m.moderation(id).Moderator))
-	}
-	for _, run := range runs {
-		if slices.ContainsFunc(nodes, func(f Factor) bool { return !run.holds(f.column) }) {
-			continue
-		}
-		keys, crossed := slices.Clone(run.Keys), 1
-		cell := map[string]string{}
-		for _, f := range nodes {
-			all, err := run.values(f.column)
-			if err != nil || all == nil {
-				return out, err
-			}
-			levels := map[string]bool{}
-			keys = slices.DeleteFunc(keys, func(k string) bool { return all[k] == "" })
-			for _, k := range keys {
-				levels[all[k]] = true
-				cell[k] += all[k] + "|"
-			}
-			crossed *= len(levels)
-		}
-		n := map[string]int{}
-		for _, k := range keys {
-			n[cell[k]]++
-		}
-		smallest := len(keys)
-		for _, x := range n {
-			smallest = min(smallest, x)
-		}
-		if len(n) < crossed {
-			smallest = 0
-		}
-		out.Cells, out.Smallest = crossed, &smallest
+	target := m.edge(*m.moderation(j.Moderations[0]).Target)
+	x := find(all, target.To).Estimable
+	if x.N == nil {
 		return out, nil
 	}
+	nodes := []string{target.From}
+	for _, id := range j.Moderations {
+		nodes = append(nodes, m.moderation(id).Moderator)
+	}
+	n, crossed := map[string]int{}, 1
+	cell := map[string]string{}
+	for _, id := range nodes {
+		values, err := x.run.values(b.factor(id).column)
+		if err != nil {
+			return out, err
+		}
+		levels := map[string]bool{}
+		for _, k := range x.keys {
+			levels[values[k]] = true
+			cell[k] += strconv.Quote(values[k])
+		}
+		crossed *= len(levels)
+	}
+	for _, k := range x.keys {
+		n[cell[k]]++
+	}
+	smallest := len(x.keys)
+	for _, count := range n {
+		smallest = min(smallest, count)
+	}
+	if len(n) < crossed {
+		smallest = 0
+	}
+	out.Run, out.Cells, out.Smallest = x.Run, crossed, &smallest
 	return out, nil
 }
 
@@ -260,17 +265,20 @@ type Basis struct {
 // Preview shows a change before it is made. SHA256 covers all of it except the
 // expected cost.
 type Preview struct {
-	Base     refs.Ref          `json:"base"`
-	Op       Op                `json:"op"`
-	Before   Reading           `json:"before"`
-	After    []Effect          `json:"after"`
-	Fork     *Fork             `json:"fork"`
-	Affected Affected          `json:"affected"`
-	Basis    []Basis           `json:"basis"`
-	Reviews  int               `json:"reviews"`
-	Links    int               `json:"links"`
-	Usage    map[string]*Usage `json:"usage"` // by run, null when unknown
-	SHA256   string            `json:"preview_sha256"`
+	Base     refs.Ref `json:"base"`
+	Op       Op       `json:"op"`
+	Before   Reading  `json:"before"`
+	After    []Effect `json:"after"`
+	Fork     *Fork    `json:"fork"`
+	Affected Affected `json:"affected"`
+	// Refused are the reasons why the new evidence may not be used, or no longer.
+	// Such a change can be looked at, and cannot be made.
+	Refused []string          `json:"refused"`
+	Basis   []Basis           `json:"basis"`
+	Reviews int               `json:"reviews"`
+	Links   int               `json:"links"`
+	Usage   map[string]*Usage `json:"usage"` // by run, null when unknown
+	SHA256  string            `json:"preview_sha256"`
 }
 
 // PreviewStale says that something changed since the preview was shown.
@@ -326,10 +334,19 @@ func (r *reader) runsFor(models []string, words ...book) (runs []*Run, states []
 	return runs, states, nil
 }
 
+// admissible gives the refusal of a change that rests on what may not be used.
+func (p Preview) admissible() error {
+	if len(p.Refused) > 0 {
+		return refuse(p.Refused...)
+	}
+	return nil
+}
+
 // impact is the one calculation behind every change of a model, whoever
-// proposed it. It writes nothing. The outputs are what a confirmation stores.
+// proposed it. It writes nothing. The outputs are what a confirmation stores, if
+// the preview is admissible.
 func (r *reader) impact(at At, op Op, origin library.Origin) (Preview, []refs.Output, error) {
-	p := Preview{Base: at.Ref, Op: op}
+	p := Preview{Base: at.Ref, Op: op, Refused: []string{}}
 	models, changes, err := Apply(at, op)
 	if err != nil {
 		return p, nil, err
@@ -337,7 +354,13 @@ func (r *reader) impact(at At, op Op, origin library.Origin) (Preview, []refs.Ou
 	outputs := []refs.Output{}
 	for i := range models {
 		models[i].Origin = origin
-		if err = r.validate(models[i], at.Model); err != nil {
+		if err = r.validate(models[i]); err != nil {
+			return p, nil, err
+		}
+		var no *library.Refused
+		if err = r.admitted(models[i], at.Model); errors.As(err, &no) {
+			p.Refused = append(p.Refused, no.Reasons...)
+		} else if err != nil {
 			return p, nil, err
 		}
 		content, err := encode(models[i])
@@ -427,12 +450,7 @@ func compareEquations(old, now []Equation, runs []*Run) ([]TermChange, []SampleC
 	slices.Sort(outcomes)
 	for _, y := range outcomes {
 		a, b := find(old, y), find(now, y)
-		both, was, is := Equation{}, []string{}, []string{}
-		for _, e := range []*Equation{a, b} {
-			if e != nil {
-				both.Outcome, both.Terms = e.Outcome, append(both.Terms, e.Terms...)
-			}
-		}
+		was, is := []string{}, []string{}
 		if a != nil {
 			was = a.names()
 		}
@@ -442,7 +460,7 @@ func compareEquations(old, now []Equation, runs []*Run) ([]TermChange, []SampleC
 		if c := (TermChange{y, without(is, was), without(was, is)}); len(c.Added)+len(c.Removed) > 0 {
 			terms = append(terms, c)
 		}
-		s, err := common(both, runs).change(a, b)
+		s, err := changedSample(a, b, runs)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -536,19 +554,12 @@ func (r *reader) basis(p *Preview, models []Model) error {
 		}
 	}
 	for _, m := range models {
-		b, err := r.book(m)
+		rests, err := m.rests(r)
 		if err != nil {
 			return err
 		}
-		for _, x := range b {
-			claims, passages := x.sources()
-			add(claims...)
-			add(passages...)
-		}
-		for _, list := range m.evidence() {
-			for _, e := range list {
-				add(e.Claim)
-			}
+		for _, list := range rests {
+			add(list...)
 		}
 	}
 	l := r.library()
@@ -589,20 +600,6 @@ func refText(r refs.Ref) string {
 	return string(b)
 }
 
-// sources lists the literature that a variable quotes.
-func (x entry) sources() (claims, passages []refs.Ref) {
-	if d := x.Construct.Definition; d != nil && d.Passage != nil {
-		passages = append(passages, *d.Passage)
-	}
-	for _, e := range x.Construct.Evidence {
-		claims = append(claims, e.Claim)
-	}
-	if x.Measure != nil && x.Measure.Scale != nil && x.Measure.Scale.Passage != nil {
-		passages = append(passages, *x.Measure.Scale.Passage)
-	}
-	return claims, passages
-}
-
 func (r *reader) usage(p *Preview) error {
 	p.Usage = map[string]*Usage{}
 	for _, e := range p.After {
@@ -634,6 +631,9 @@ func (s *Store) Preview(study refs.Study, id string, q PreviewRequest) (p Previe
 		at, err := r.history(id, q.BaseVersion)
 		if err == nil {
 			p, _, err = r.impact(at, q.Op, library.Origin{})
+		}
+		if err == nil {
+			err = p.admissible()
 		}
 		return err
 	})
@@ -688,6 +688,9 @@ func (s *Store) Change(study refs.Study, by refs.Actor, id string, q ChangeReque
 		}
 		if p.SHA256 != q.SHA256 {
 			return &PreviewStale{p}
+		}
+		if err = p.admissible(); err != nil {
+			return err
 		}
 		stored := []refs.Object{}
 		for _, o := range outputs {

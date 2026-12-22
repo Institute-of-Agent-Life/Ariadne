@@ -540,7 +540,7 @@ func TestP10_R05_12_Cycle(t *testing.T) {
 		must(t, err)
 		b, err := r.book(loop)
 		must(t, err)
-		all, err := r.estimated(loop, b, runs, nil)
+		all, err := estimated(loop, b, runs, nil)
 		must(t, err)
 		for _, e := range all {
 			if e.Estimable.State != No || !slices.Contains(e.Estimable.Reasons, "cycle") {

@@ -44,7 +44,7 @@ type Run struct {
 	Target  string // the coefficient that the run reports
 	Theory  lineage.Theory
 	Scripts []refs.Ref
-	Keys    []string // the units of the sample
+	Keys    []string // the units of the sample, or nil when the run does not list them
 	Derived *Origin
 	Lineage *lineage.Run
 	// Estimate is nil when the run declares no model.
@@ -141,11 +141,16 @@ func (r *Run) load() error {
 			return err
 		}
 		if i := slices.Index(t.header, s.Sample.KeyCols[0]); i >= 0 {
+			keys := []string{}
 			for _, row := range t.rows {
-				r.Keys = append(r.Keys, row[i])
+				keys = append(keys, row[i])
+			}
+			slices.Sort(keys)
+			// A list of anything else than units does not say which units there were.
+			if !slices.ContainsFunc(keys, func(k string) bool { _, ok := r.units[k]; return !ok }) {
+				r.Keys = keys
 			}
 		}
-		slices.Sort(r.Keys)
 	}
 	return r.estimate()
 }

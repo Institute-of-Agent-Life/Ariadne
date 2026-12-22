@@ -17,16 +17,17 @@ type Exit struct {
 	Columns []string `json:"columns"`
 }
 
-// SampleChange compares the units of an equation before and after. Readmitted is
-// null when nobody can know which units come back.
+// SampleChange compares the units of an equation before and after, in one run.
+// Readmitted is null when nobody can know which units come back.
 type SampleChange struct {
-	Outcome    string   `json:"outcome"`
-	State      string   `json:"state"` // known, or unknown with a reason
-	Reason     string   `json:"reason,omitempty"`
-	Before     *int     `json:"before"`
-	After      *int     `json:"after"`
-	Excluded   []Exit   `json:"excluded"`
-	Readmitted []string `json:"readmitted"`
+	Outcome    string    `json:"outcome"`
+	State      string    `json:"state"` // known, or unknown with a reason
+	Reason     string    `json:"reason,omitempty"`
+	Run        *refs.Ref `json:"run"`
+	Before     *int      `json:"before"`
+	After      *int      `json:"after"`
+	Excluded   []Exit    `json:"excluded"`
+	Readmitted []string  `json:"readmitted"`
 }
 
 // auditing is the part of the audit declaration that says which units a run
@@ -168,6 +169,9 @@ func (r *Run) sample(e *Equation) (sample, error) {
 }
 
 func (r *Run) complete(list []Factor) (sample, error) {
+	if r.Keys == nil {
+		return sample{}, nil
+	}
 	s := sample{keys: slices.Clone(r.Keys), known: true, missing: map[string][]string{}}
 	if r.rules != nil {
 		s.keys = slices.Clone(r.rules.units)
@@ -190,14 +194,26 @@ func (r *Run) complete(list []Factor) (sample, error) {
 	return s, nil
 }
 
-// change compares the units that two equations for the same outcome use. Whole
-// columns of missing values are never taken for a sample.
-func (r *Run) change(old, now *Equation) (SampleChange, error) {
-	out := SampleChange{State: Unknown, Excluded: []Exit{}}
-	if r == nil {
-		out.Reason = "no_common_run"
-		return out, nil
+// changedSample compares two equations for the same outcome in the first run that
+// has the columns of both and knows its units.
+func changedSample(old, now *Equation, runs []*Run) (SampleChange, error) {
+	out := SampleChange{State: Unknown, Reason: "no_common_run", Excluded: []Exit{}}
+	for _, run := range holding(runs, old, now) {
+		x, err := run.change(old, now)
+		if err != nil || x.State != Unknown {
+			return x, err
+		}
+		if out.Run == nil {
+			out = x
+		}
 	}
+	return out, nil
+}
+
+// change compares the units that two equations use. Whole columns of missing
+// values are never taken for a sample.
+func (r *Run) change(old, now *Equation) (SampleChange, error) {
+	out := SampleChange{State: Unknown, Run: &r.Ref, Excluded: []Exit{}}
 	a, err := r.sample(old)
 	if err != nil {
 		return out, err

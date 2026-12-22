@@ -2,10 +2,7 @@ package causal
 
 import (
 	"cmp"
-	"maps"
-	"math"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -287,205 +284,163 @@ func (m *Model) effect(route []string, b book) Path {
 }
 
 // Estimable says whether the data of one run can tell the terms of an equation
-// apart. Unknown is never a yes.
+// apart. Unknown is never a yes. The units, the fixed effects and the answer
+// are those of that run, and never say anything about another.
 type Estimable struct {
-	State     string    `json:"state"`
-	Reasons   []string  `json:"reasons"`
-	Dependent []string  `json:"dependent"` // terms that are combinations of each other
-	N         int       `json:"n"`
-	Run       *refs.Ref `json:"run"`
+	State        string    `json:"state"`
+	Reasons      []string  `json:"reasons"`
+	Dependent    []string  `json:"dependent"` // terms that are combinations of each other
+	N            *int      `json:"n"`         // null when the sample is not known
+	FixedEffects []string  `json:"fixed_effects"`
+	Run          *refs.Ref `json:"run"`
 
+	run  *Run
 	keys []string
 }
 
-// estimable judges an equation on the first of the runs that has all of its
-// columns. Within limits the units, for the common sample of several equations.
-func (r *reader) estimable(e Equation, runs []*Run, within []string) (Estimable, error) {
-	out := Estimable{State: No, Reasons: e.blocked(), Dependent: []string{}}
-	if len(out.Reasons) > 0 {
-		return out, nil
+// holding lists the runs that have every column of some equations, each in the
+// version that the equation asks for.
+func holding(runs []*Run, list ...*Equation) (out []*Run) {
+	for _, x := range runs {
+		if !slices.ContainsFunc(list, func(e *Equation) bool {
+			return e != nil && slices.ContainsFunc(e.factors(), func(f Factor) bool { return !x.holds(f.column) })
+		}) {
+			out = append(out, x)
+		}
 	}
-	out.State = Unknown
-	run := common(e, runs)
-	if run == nil {
-		out.Reasons = append(out.Reasons, "no_common_run")
-		return out, nil
+	return out
+}
+
+// estimable judges an equation on the first of the runs that gives an answer.
+// Within limits the units, for the common sample of several equations.
+func estimable(e Equation, runs []*Run, within []string) (Estimable, error) {
+	if reasons := e.blocked(); len(reasons) > 0 {
+		return Estimable{State: No, Reasons: reasons, Dependent: []string{}, FixedEffects: []string{}}, nil
 	}
-	out.Run = &run.Ref
-	s, err := run.sample(&e)
+	out := Estimable{State: Unknown, Reasons: []string{"no_common_run"}, Dependent: []string{}, FixedEffects: []string{}}
+	for _, run := range holding(runs, &e) {
+		x, err := run.estimable(e, within)
+		if err != nil || x.State != Unknown {
+			return x, err
+		}
+		if out.Run == nil {
+			out = x
+		}
+	}
+	return out, nil
+}
+
+func (r *Run) estimable(e Equation, within []string) (Estimable, error) {
+	out := Estimable{State: Unknown, Reasons: []string{}, Dependent: []string{}, FixedEffects: []string{}, Run: &r.Ref, run: r}
+	s, err := r.sample(&e)
 	if err != nil {
 		return out, err
 	}
-	if run.Estimate == nil || !s.known {
+	if r.Estimate == nil || !s.known {
 		out.Reasons = append(out.Reasons, "sample_unknown")
 		return out, nil
 	}
+	out.FixedEffects = list(r.Estimate.Settings.FixedEffects)
 	allowed := set(within)
 	for _, k := range s.keys {
 		if within == nil || allowed[k] {
 			out.keys = append(out.keys, k)
 		}
 	}
-	out.N = len(out.keys)
-	columns, err := run.design(e, out.keys)
+	out.N = new(len(out.keys))
+	if len(out.keys) == 0 {
+		out.State, out.Reasons = No, append(out.Reasons, "no_units")
+		return out, nil
+	}
+	columns, noise, reason, err := r.design(e, out.keys)
 	if err != nil {
 		return out, err
 	}
-	if columns == nil {
-		out.Reasons = append(out.Reasons, "values_unknown")
+	if reason != "" {
+		out.Reasons = append(out.Reasons, reason)
 		return out, nil
 	}
-	if bad := dependent(columns); len(bad) > 0 {
+	bad := dependent(columns, tolerance)
+	if len(bad) > 0 {
 		out.State, out.Reasons = No, append(out.Reasons, "collinear")
-		for _, i := range bad {
-			out.Dependent = append(out.Dependent, e.Terms[i].Term)
-		}
-		return out, nil
+	} else if bad = dependent(columns, max(noise, tolerance)); len(bad) > 0 {
+		// What tells these apart may be nothing but the rounding of the cells.
+		out.Reasons = append(out.Reasons, "rounding")
+	} else {
+		out.State = Yes
 	}
-	out.State = Yes
+	for _, i := range bad {
+		out.Dependent = append(out.Dependent, e.Terms[i].Term)
+	}
 	return out, nil
 }
 
-// common finds a run that has every column of an equation.
-func common(e Equation, runs []*Run) *Run {
-	for _, x := range runs {
-		if !slices.ContainsFunc(e.factors(), func(f Factor) bool { return !x.holds(f.column) }) {
-			return x
-		}
+// design gives one column of length one for each term, without the intercept and
+// the fixed effects of the run, or the reason why some value is not known. A
+// product comes with all that it is made of, so its factors may be centred.
+func (r *Run) design(e Equation, keys []string) (out [][]float64, worst float64, reason string, err error) {
+	type column struct {
+		x     []float64
+		noise float64
 	}
-	return nil
-}
-
-// design gives one column for each term, without the intercept and the fixed
-// effects of the run. It gives nothing if some value is not known.
-func (r *Run) design(e Equation, keys []string) ([][]float64, error) {
-	values := map[string][]float64{}
+	values := map[string]column{}
 	for _, f := range e.factors()[1:] {
 		all, err := r.values(f.column)
-		if err != nil || all == nil {
-			return nil, err
+		if err != nil {
+			return nil, 0, "", err
 		}
+		x := []float64{}
 		for _, k := range keys {
-			x, err := strconv.ParseFloat(all[k], 64)
-			if err != nil {
-				return nil, nil
+			v, ok := number(all[k])
+			if !ok {
+				return nil, 0, "values_unknown", nil
 			}
-			values[f.Node] = append(values[f.Node], x)
+			x = append(x, v)
 		}
+		x, noise := centered(x)
+		values[f.Node] = column{x, noise}
 	}
-	groups := [][]int{make([]int, len(keys))}
+	groups := []grouping{}
 	for _, name := range r.Estimate.Settings.FixedEffects {
 		all, err := r.groups(name)
-		if err != nil || all == nil {
-			return nil, err
+		if err != nil {
+			return nil, 0, "", err
 		}
-		seen, group := map[string]int{}, []int{}
+		names := []string{}
 		for _, k := range keys {
-			if _, ok := seen[all[k]]; !ok {
-				seen[all[k]] = len(seen)
-			}
-			group = append(group, seen[all[k]])
+			names = append(names, all[k])
 		}
-		groups = append(groups, group)
+		if slices.Contains(names, "") {
+			return nil, 0, "fixed_effects_unknown", nil
+		}
+		groups = append(groups, grouped(names))
 	}
-	out := [][]float64{}
+	if len(groups) == 0 {
+		groups = append(groups, grouped(make([]string, len(keys))))
+	}
 	for _, t := range e.Terms {
-		column := slices.Repeat([]float64{1}, len(keys))
+		x, noise := slices.Repeat([]float64{1}, len(keys)), 0.0
 		for _, f := range t.Factors {
-			for i, x := range values[f.Node] {
-				column[i] *= x
+			v := values[f.Node]
+			if v.x == nil {
+				v.x = make([]float64, len(keys))
 			}
+			for i := range x {
+				x[i] *= v.x[i]
+			}
+			noise += v.noise
 		}
-		out = append(out, demean(column, groups))
-	}
-	return out, nil
-}
-
-const tolerance = 1e-10
-
-// demean takes the means of every grouping out by turns, and gives a column of
-// length one. A column that the groups explain becomes zero.
-func demean(x []float64, groups [][]int) []float64 {
-	size := norm(x)
-	for range 10000 {
-		moved := 0.0
-		for _, g := range groups {
-			sum, n := map[int]float64{}, map[int]float64{}
-			for i, k := range g {
-				sum[k], n[k] = sum[k]+x[i], n[k]+1
-			}
-			for i, k := range g {
-				x[i] -= sum[k] / n[k]
-			}
-			for _, k := range slices.Sorted(maps.Keys(sum)) {
-				moved = max(moved, math.Abs(sum[k]/n[k]))
-			}
+		size := norm(x)
+		if !demean(x, groups) {
+			return nil, 0, "not_converged", nil
 		}
-		if len(groups) < 3 || moved <= 1e-14*size {
-			break
-		}
-	}
-	left := norm(x)
-	for i := range x {
-		if left <= tolerance*size {
-			x[i] = 0
+		if left := norm(x); left <= tolerance*size {
+			clear(x)
 		} else {
-			x[i] /= left
+			scale(x, 1/left)
+			worst = max(worst, (noise+1e-12*size)/left)
 		}
+		out = append(out, x)
 	}
-	return x
-}
-
-// dependent runs a QR decomposition with column pivoting on columns of length
-// one. It names the columns of one linear dependency, or none at full rank.
-func dependent(columns [][]float64) []int {
-	left := []int{}
-	work := [][]float64{}
-	for i, c := range columns {
-		left, work = append(left, i), append(work, slices.Clone(c))
-	}
-	var chosen []int
-	var basis [][]float64
-	for len(left) > 0 {
-		at := 0
-		for i := range left {
-			if norm(work[left[i]]) > norm(work[left[at]]) {
-				at = i
-			}
-		}
-		j := left[at]
-		size := norm(work[j])
-		if size <= tolerance {
-			return partners(columns, chosen, basis, j)
-		}
-		q := work[j]
-		for i := range q {
-			q[i] /= size
-		}
-		chosen, basis, left = append(chosen, j), append(basis, q), slices.Delete(left, at, at+1)
-		for _, k := range left {
-			c := dot(q, work[k])
-			for i := range q {
-				work[k][i] -= c * q[i]
-			}
-		}
-	}
-	return nil
-}
-
-// partners solves for the combination of the chosen columns that gives column j.
-func partners(columns [][]float64, chosen []int, basis [][]float64, j int) []int {
-	out, rest := []int{j}, slices.Clone(columns[j])
-	for i := len(chosen) - 1; i >= 0; i-- {
-		c := dot(basis[i], rest) / dot(basis[i], columns[chosen[i]])
-		if math.Abs(c) <= 1e-8 {
-			continue
-		}
-		out = append(out, chosen[i])
-		for k := range rest {
-			rest[k] -= c * columns[chosen[i]][k]
-		}
-	}
-	slices.Sort(out)
-	return out
+	return out, worst, "", nil
 }

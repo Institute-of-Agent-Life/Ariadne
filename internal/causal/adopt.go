@@ -190,6 +190,9 @@ func (a Models) adopt(res refs.Resolver, c suggest.Content, target *refs.Ref, s 
 		return out, err
 	}
 	p, models, err := r.impact(at, op, c.Origin)
+	if err == nil {
+		err = p.admissible()
+	}
 	out.impact, out.outputs = p, append(out.outputs, models...)
 	return out, err
 }

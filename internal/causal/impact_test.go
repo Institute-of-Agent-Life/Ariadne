@@ -392,18 +392,17 @@ func TestSharedSample(t *testing.T) {
 	m := Model{Nodes: []Node{{ID: "x", Time: new(0)}, {ID: "a", Time: new(1)}, {ID: "b", Time: new(1)}}}
 	f := Fork{From: "x", Mediators: []string{"a", "b"}}
 	j := Judgment{Independent: Independence{State: Yes}, Equations: []Equation{{Estimable: keys("1", "2")}, {Estimable: keys("3")}}}
-	r := &reader{}
-	must(t, r.conclude(f, m, book{}, nil, &j))
+	must(t, conclude(f, m, book{}, nil, &j))
 	equal(t, []any{j.Conclusion.State, j.Conclusion.Missing}, []any{"none", []string{"common_sample"}})
 	j.Equations[1].Estimable = keys("1", "2")
 	j.Equations[1].Estimable.Run = &refs.Ref{ID: "b"}
-	must(t, r.conclude(f, m, book{}, nil, &j))
+	must(t, conclude(f, m, book{}, nil, &j))
 	equal(t, j.Conclusion.Missing, []string{"common_run"})
 	j.Equations[1].Estimable = keys("1", "2")
-	must(t, r.conclude(f, m, book{}, nil, &j))
+	must(t, conclude(f, m, book{}, nil, &j))
 	equal(t, []any{j.Conclusion.State, j.Conclusion.N}, []any{"association", 2})
 	m.Nodes[1].Time = new(0)
-	must(t, r.conclude(f, m, book{}, nil, &j))
+	must(t, conclude(f, m, book{}, nil, &j))
 	equal(t, j.Conclusion.Missing, []string{"source_before_mediators"})
 }
 
@@ -437,4 +436,120 @@ func TestUntrustedRules(t *testing.T) {
 	if again.rules != nil {
 		t.Fatal("trusted another sample")
 	}
+}
+
+// A run speaks for the treatment of the equation that it estimated, and for no
+// other. A treatment that the researcher named goes with its arrow.
+func TestFocal(t *testing.T) {
+	l := fixture(t)
+	l.full(t)
+	l.change(t, "story", 2, op(t, "batch", object{"ops": []Op{
+		op(t, "add_edge", object{"edge": Edge{ID: "speed-intent", From: "speed", To: "intent"}}),
+		op(t, "add_moderation", object{"node": "urgency", "edge": "speed-intent"}),
+		op(t, "add_node", object{"node": l.node("warmth")}),
+	}}))
+	control := op(t, "add_control", object{"node": "warmth", "outcomes": []string{"intent"}, "reason": "x"})
+	if got := l.preview(t, "story", 3, control).After[0].Estimand[0]; got.State != "no_focal" || got.Focal != nil {
+		t.Fatalf("%+v", got)
+	}
+	l.change(t, "story", 3, op(t, "set_focal", object{"outcome": "intent", "node": "speed"}))
+	if got := l.preview(t, "story", 4, control).After[0].Estimand[0]; got.State != "changes" {
+		t.Fatalf("%+v", got)
+	}
+	p := l.preview(t, "story", 4, op(t, "batch", object{"ops": []Op{op(t, "remove_edge", object{"edge": "speed-intent"}), control}}))
+	if !slices.Contains(p.After[0].Changes, Change{Removed, Element{"focal", "intent"}}) {
+		t.Fatalf("%+v", p.After[0].Changes)
+	}
+	if got := p.After[0].Estimand[0]; got.State != "no_focal" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// article stores an article of one sentence and a passage from it.
+func (l *lab) article(t testing.TB, id, quote string) refs.Ref {
+	t.Helper()
+	sha, err := l.Library.AddFile(study, me, []byte(quote+"\n"))
+	must(t, err)
+	src, err := l.Library.AddSource(study, me, library.SourceRequest{Head: l.head(id, 0), Article: library.Article{Title: id, Edition: "published", File: library.File{SHA256: sha, Kind: "text"}}})
+	must(t, err)
+	p, err := l.Library.AddPassage(study, me, library.PassageRequest{Head: l.head(id+"-passage", 0), Excerpt: library.Excerpt{Source: src.Ref, Loc: library.Loc{Page: 1, Paragraph: 1}, Quote: quote, Span: library.Span{0, len([]rune(quote))}}})
+	must(t, err)
+	return p.Ref
+}
+
+func (l *lab) retract(t testing.TB, id string) library.StatusLine {
+	t.Helper()
+	line, err := l.Library.SetStatus(study, me, library.StatusRequest{RequestID: l.request(), ID: id, Status: "retracted", Reason: "撤回", Affected: library.Affected{All: true}})
+	must(t, err)
+	return line
+}
+
+// A variable can mean one version of a construct while its measure was made for
+// another. It rests on what both quote.
+func TestBothDefinitions(t *testing.T) {
+	for _, lost := range []string{"first", "second"} {
+		t.Run(lost, func(t *testing.T) {
+			l := fixture(t)
+			l.Library.Impact = l.Store
+			one, two := l.article(t, "first", "速度指回信之前的时间。"), l.article(t, "second", "速度指每天回信的次数。")
+			l.define(t, "speed", 1, Meaning{Name: "speed", Definition: &Definition{Text: "时间", Passage: &one}})
+			l.gauge(t, "speed", 1, MeasureRequest{Construct: l.construct["speed"], Kind: "column", Column: column("data/panel.csv", "speed")})
+			l.define(t, "speed", 2, Meaning{Name: "speed", Definition: &Definition{Text: "次数", Passage: &two}})
+			model := l.full(t).Ref
+			if n := l.node("speed"); n.Construct.Version != 3 || n.Measure.Version != 2 {
+				t.Fatalf("%+v", n)
+			}
+			_, err := l.SaveExperiment(study, me, l.factorial(model, 0))
+			must(t, err)
+			p := l.preview(t, "story", 2, op(t, "remove_moderation", object{"moderation": "w-trust"}))
+			for _, x := range []refs.Ref{one, two} {
+				if !slices.ContainsFunc(p.Basis, func(b Basis) bool { return b.Ref == x }) {
+					t.Errorf("%s is not in the basis", x.ID)
+				}
+			}
+			users := []string{}
+			for _, u := range l.retract(t, lost).Impact.Direct {
+				users = append(users, u.User.Kind+":"+u.User.ID+":"+u.Element)
+			}
+			for _, x := range []string{"model:story:speed", "experiment:draft:"} {
+				if !slices.Contains(users, x) {
+					t.Errorf("%s is not in %v", x, users)
+				}
+			}
+			_, err = l.confirm("story", p)
+			stale(t, err)
+		})
+	}
+}
+
+// Evidence that was fine in the preview and is withdrawn before the confirmation
+// is a change like any other, and nothing is written.
+func TestNewEvidenceLost(t *testing.T) {
+	l := fixture(t)
+	d := l.dispatch(t)
+	l.full(t)
+	support := []Evidence{{Claim: l.claim, Use: "support", Parts: library.Parts{Passages: []int{0}, Statistics: []int{}}}}
+	p := l.preview(t, "story", 2, op(t, "batch", object{"ops": []Op{
+		op(t, "redefine", object{"element": "resp-intent", "fields": object{"evidence": support}}),
+		op(t, "remove_moderation", object{"moderation": "w-trust"}),
+	}}))
+	option := p.After[0].Reruns[0].Options[0].ID
+	l.withdraw(t)
+	_, err := l.confirm("story", p, option)
+	now := stale(t, err)
+	if !slices.Contains(now.Refused, "passage_affected") || !slices.ContainsFunc(now.After[0].Checks, func(f Finding) bool {
+		return f.Element == "resp-intent" && f.Code == "evidence_lost" && strings.Contains(f.Detail, "passage_affected")
+	}) {
+		t.Fatalf("%v %+v", now.Refused, now.After[0].Checks)
+	}
+	// Seeing it does not make it possible.
+	_, err = l.confirm("story", now, option)
+	refused(t, err, now.Refused...)
+	must(t, l.read(study, func(r *reader) error {
+		o, err := r.Latest("model", "story")
+		if o.Ref.Version != 2 || len(d.made(t)) != 0 {
+			t.Fatal("something was written")
+		}
+		return err
+	}))
 }

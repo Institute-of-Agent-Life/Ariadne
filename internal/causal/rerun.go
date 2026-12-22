@@ -54,12 +54,10 @@ func (r *Run) mapping(e Equation) (Mapping, error) {
 		m.FixedEffects = list(r.Estimate.Settings.FixedEffects)
 	}
 	for _, t := range e.Terms {
-		x, names := MappedTerm{Elements: t.Elements}, []string{}
+		x := MappedTerm{Elements: t.Elements, Term: r.term(t)}
 		for _, f := range t.Factors {
-			f = r.named(f)
-			x.Factors, names = append(x.Factors, f), append(names, f.Name)
+			x.Factors = append(x.Factors, r.named(f))
 		}
-		x.Term = canonical(strings.Join(names, ":"))
 		if slices.ContainsFunc(m.Terms, func(o MappedTerm) bool { return o.Term == x.Term }) {
 			return m, refuse("duplicate_term")
 		}
@@ -73,6 +71,21 @@ func (r *Run) named(f Factor) Factor {
 		f.Name = r.nameOf(*f.column)
 	}
 	return f
+}
+
+// term is what the run calls a term.
+func (r *Run) term(t Term) string {
+	names := []string{}
+	for _, f := range t.Factors {
+		names = append(names, r.named(f).Name)
+	}
+	return canonical(strings.Join(names, ":"))
+}
+
+// explains says whether a run estimates the outcome of an equation.
+func (r *Run) explains(e Equation) bool {
+	y := r.named(e.Outcome)
+	return r.Estimate != nil && r.same(y) == Yes && y.Name == r.Estimate.Settings.Outcome
 }
 
 // States of a run that could be repeated for a changed equation.
@@ -108,8 +121,10 @@ type Rerun struct {
 	Equation string   `json:"equation"`
 	State    string   `json:"state"`
 	Reasons  []string `json:"reasons"`
-	Options  []Option `json:"options"`
-	Gap      *Gap     `json:"gap"`
+	// Estimable judges the changed equation on the data of this run.
+	Estimable *Estimable `json:"estimable"`
+	Options   []Option   `json:"options"`
+	Gap       *Gap       `json:"gap"`
 	// The proposal checks these digests again before it is made.
 	LeversSHA256 string `json:"levers_sha256"`
 	ModelSHA256  string `json:"model_sha256"`
@@ -125,9 +140,7 @@ func (r *Run) rerun(list []Equation, order Order) (Rerun, error) {
 		return out, nil
 	}
 	out.LeversSHA256, out.ModelSHA256 = e.LeversSHA256, e.SHA256
-	i := slices.IndexFunc(list, func(q Equation) bool {
-		return r.same(r.named(q.Outcome)) == Yes && r.named(q.Outcome).Name == e.Settings.Outcome
-	})
+	i := slices.IndexFunc(list, r.explains)
 	if i < 0 {
 		if !order.Executable() {
 			out.Reasons = append(out.Reasons, "graph")
@@ -141,7 +154,11 @@ func (r *Run) rerun(list []Equation, order Order) (Rerun, error) {
 	if out.Reasons = q.blocked(); len(out.Reasons) > 0 {
 		return out, nil
 	}
-	if x := q.Estimable; x != nil && x.State == No {
+	x, err := r.estimable(q, nil)
+	if err != nil {
+		return out, err
+	}
+	if out.Estimable = &x; x.State == No {
 		out.Reasons = append(out.Reasons, x.Reasons...)
 	}
 	m, err := r.mapping(q)

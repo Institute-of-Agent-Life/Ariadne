@@ -20,6 +20,14 @@ import (
 // published files, whose places it has to know.
 func (s *Store) Uses(study refs.Study, of []refs.Ref) ([]library.Use, error) {
 	d := disk{s.Journal.Root, study}
+	verdicts := func(x Experiment) (out []refs.Ref) {
+		for _, v := range []Verdict{x.Rule.Discriminant, x.Rule.OrderEvidence} {
+			if v.Basis != nil {
+				out = append(out, *v.Basis)
+			}
+		}
+		return out
+	}
 	out := []library.Use{}
 	use := func(user refs.Ref, element string, rests []refs.Ref) {
 		for _, x := range of {
@@ -32,22 +40,16 @@ func (s *Store) Uses(study refs.Study, of []refs.Ref) ([]library.Use, error) {
 	err := errors.Join(
 		each(d, "construct", func(ref refs.Ref, x Construct) error { use(ref, "", x.rests()); return nil }),
 		each(d, "measure", func(ref refs.Ref, x Measure) error {
-			rests, err := d.measure(x)
+			rests, err := x.rests(d)
 			use(ref, "", rests)
 			return err
 		}),
 		each(d, "model", func(ref refs.Ref, m Model) error {
-			for id, list := range m.evidence() {
-				use(ref, id, claimsOf(list))
+			all, err := m.rests(d)
+			for id, rests := range all {
+				use(ref, id, rests)
 			}
-			for _, n := range m.Nodes {
-				rests, err := d.node(n)
-				if err != nil {
-					return err
-				}
-				use(ref, n.ID, rests)
-			}
-			return nil
+			return err
 		}),
 		each(d, "fork", func(ref refs.Ref, f Fork) error {
 			for _, b := range f.Branches {
@@ -55,11 +57,7 @@ func (s *Store) Uses(study refs.Study, of []refs.Ref) ([]library.Use, error) {
 				if b.OrderEvidence != nil {
 					rests = append(rests, b.OrderEvidence.Passage)
 				}
-				m, err := stored[Model](d, b.Model)
-				if err != nil {
-					return err
-				}
-				more, err := d.parts(m, f.Mediators)
+				more, err := parts(d, b.Model, f.Mediators)
 				if err != nil {
 					return err
 				}
@@ -68,28 +66,19 @@ func (s *Store) Uses(study refs.Study, of []refs.Ref) ([]library.Use, error) {
 			return nil
 		}),
 		each(d, "experiment", func(ref refs.Ref, x Experiment) error {
-			rests := []refs.Ref{}
-			for _, v := range []Verdict{x.Rule.Discriminant, x.Rule.OrderEvidence} {
-				if v.Basis != nil {
-					rests = append(rests, *v.Basis)
-				}
-			}
+			rests := verdicts(x)
 			for _, r := range x.Measures {
-				m, err := stored[Measure](d, r)
+				m, err := load[Measure](d, "measure", r)
 				if err != nil {
 					return err
 				}
-				more, err := d.measure(m)
+				more, err := m.rests(d)
 				if err != nil {
 					return err
 				}
 				rests = append(rests, more...)
 			}
-			m, err := stored[Model](d, x.Model)
-			if err != nil {
-				return err
-			}
-			more, err := d.parts(m, x.elements())
+			more, err := parts(d, x.Model, x.elements())
 			use(ref, "", append(rests, more...))
 			return err
 		}))
@@ -99,6 +88,55 @@ func (s *Store) Uses(study refs.Study, of []refs.Ref) ([]library.Use, error) {
 	return out, err
 }
 
+// What an object rests on is written here once. The search above and the preview
+// of a change go by the same lists.
+func (c Construct) rests() (out []refs.Ref) {
+	if c.Definition != nil && c.Definition.Passage != nil {
+		out = append(out, *c.Definition.Passage)
+	}
+	return append(out, claimsOf(c.Evidence)...)
+}
+
+func (m Measure) rests(r refs.Resolver) ([]refs.Ref, error) {
+	c, err := load[Construct](r, "construct", m.Construct)
+	out := c.rests()
+	if m.Scale != nil && m.Scale.Passage != nil {
+		out = append(out, *m.Scale.Passage)
+	}
+	return out, err
+}
+
+// rests follows a variable to its construct, and to the version of the construct
+// that its measure was made for, which can be another one.
+func (n Node) rests(r refs.Resolver) ([]refs.Ref, error) {
+	c, err := load[Construct](r, "construct", n.Construct)
+	if err != nil || n.Measure == nil {
+		return c.rests(), err
+	}
+	m, err := load[Measure](r, "measure", *n.Measure)
+	if err != nil {
+		return nil, err
+	}
+	more, err := m.rests(r)
+	return append(c.rests(), more...), err
+}
+
+// rests lists the literature by element.
+func (m Model) rests(r refs.Resolver) (map[string][]refs.Ref, error) {
+	out := map[string][]refs.Ref{}
+	for id, list := range m.evidence() {
+		out[id] = claimsOf(list)
+	}
+	for _, n := range m.Nodes {
+		rests, err := n.rests(r)
+		if err != nil {
+			return nil, err
+		}
+		out[n.ID] = rests
+	}
+	return out, nil
+}
+
 func claimsOf(list []Evidence) (out []refs.Ref) {
 	for _, e := range list {
 		out = append(out, e.Claim)
@@ -106,9 +144,23 @@ func claimsOf(list []Evidence) (out []refs.Ref) {
 	return out
 }
 
-func (c Construct) rests() []refs.Ref {
-	claims, passages := entry{Construct: c}.sources()
-	return append(claims, passages...)
+// parts lists what some elements of a model rest on, with their ends.
+func parts(r refs.Resolver, model refs.Ref, elements []string) (out []refs.Ref, err error) {
+	m, err := load[Model](r, "model", model)
+	if err != nil {
+		return nil, err
+	}
+	all, err := m.rests(r)
+	for _, id := range elements {
+		out = append(out, all[id]...)
+		if e := m.edge(id); e != nil {
+			out = slices.Concat(out, all[e.From], all[e.To])
+		}
+		if w := m.moderation(id); w != nil {
+			out = append(out, all[w.Moderator]...)
+		}
+	}
+	return out, err
 }
 
 type disk struct {
@@ -124,20 +176,18 @@ func (d disk) dir(kind string) string {
 	return path.Join(kind+"s", d.study.Dir())
 }
 
-func (d disk) read(ref refs.Ref, x any) (string, error) {
+func (d disk) read(ref refs.Ref) (refs.Object, error) {
 	b, err := d.root.ReadFile(path.Join(d.dir(ref.Kind), ref.ID, "v"+strconv.Itoa(ref.Version)+".json"))
-	if err == nil && fs.Decode(b, x) != nil {
-		err = refs.ErrDamaged
-	}
-	return fs.Hash(b), err
+	ref.SHA256 = fs.Hash(b)
+	return refs.Object{Ref: ref, Content: b}, err
 }
 
-func stored[T any](d disk, ref refs.Ref) (x T, err error) {
-	sha, err := d.read(ref, &x)
-	if err == nil && sha != ref.SHA256 {
+func (d disk) Resolve(ref refs.Ref) (refs.Object, error) {
+	o, err := d.read(ref)
+	if err == nil && o.Ref != ref {
 		err = refs.ErrDamaged
 	}
-	return x, err
+	return o, err
 }
 
 // each reads the last version of every object of a kind.
@@ -160,11 +210,15 @@ func each[T any](d disk, kind string, fn func(refs.Ref, T) error) error {
 		if ref.Version == 0 {
 			continue
 		}
-		var x T
-		if ref.SHA256, err = d.read(ref, &x); err != nil {
+		o, err := d.read(ref)
+		if err != nil {
 			return err
 		}
-		if err = fn(ref, x); err != nil {
+		x, err := refs.Read[T](o)
+		if err != nil {
+			return errors.Join(refs.ErrDamaged, err)
+		}
+		if err = fn(o.Ref, x); err != nil {
 			return err
 		}
 	}
@@ -177,50 +231,6 @@ func (d disk) names(dir string) ([]string, error) {
 		return nil, nil
 	}
 	return slices.DeleteFunc(out, func(n string) bool { return strings.HasPrefix(n, ".") }), err
-}
-
-func (d disk) measure(m Measure) ([]refs.Ref, error) {
-	c, err := stored[Construct](d, m.Construct)
-	_, passages := entry{Measure: &m}.sources()
-	return append(passages, c.rests()...), err
-}
-
-func (d disk) node(n Node) ([]refs.Ref, error) {
-	if n.Measure == nil {
-		c, err := stored[Construct](d, n.Construct)
-		return c.rests(), err
-	}
-	m, err := stored[Measure](d, *n.Measure)
-	if err != nil {
-		return nil, err
-	}
-	return d.measure(m)
-}
-
-// parts lists what some elements of a model rest on, with their ends.
-func (d disk) parts(m Model, elements []string) ([]refs.Ref, error) {
-	out, all := []refs.Ref{}, m.evidence()
-	nodes := []string{}
-	for _, id := range elements {
-		out = append(out, claimsOf(all[id])...)
-		if e := m.edge(id); e != nil {
-			nodes = append(nodes, e.From, e.To)
-		}
-		if w := m.moderation(id); w != nil {
-			nodes = append(nodes, w.Moderator)
-		}
-		nodes = append(nodes, id)
-	}
-	for _, id := range nodes {
-		if n := m.node(id); n != nil {
-			rests, err := d.node(*n)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, rests...)
-		}
-	}
-	return out, nil
 }
 
 var _ library.ImpactSource = (*Store)(nil)

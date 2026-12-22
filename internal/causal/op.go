@@ -337,7 +337,7 @@ func (x *removeNode) apply(m *Model) error {
 		return refuse("node_missing")
 	}
 	m.Nodes = slices.DeleteFunc(m.Nodes, func(n Node) bool { return n.ID == x.Node })
-	m.Edges = slices.DeleteFunc(m.Edges, func(e Edge) bool { return e.From == x.Node || e.To == x.Node })
+	m.drop(func(e Edge) bool { return e.From == x.Node || e.To == x.Node })
 	m.Moderations = slices.DeleteFunc(m.Moderations, func(w Moderation) bool { return w.Moderator == x.Node })
 	m.Controls = slices.DeleteFunc(m.Controls, func(c Control) bool { return c.Node == x.Node })
 	return nil
@@ -361,14 +361,29 @@ func (x *removeEdge) apply(m *Model) error {
 	return err
 }
 
-// cut takes an edge away. Normalize finds the moderations that lose it.
+// drop takes edges away, and their moderations off them at once: an edge that is
+// drawn next may get the name of one that is gone.
+func (m *Model) drop(gone func(Edge) bool) {
+	for _, e := range m.Edges {
+		if !gone(e) {
+			continue
+		}
+		for i := range m.Moderations {
+			if w := &m.Moderations[i]; w.Status == Active && *w.Target == e.ID {
+				w.Status, w.Was, w.Target = Pending, w.Target, nil
+			}
+		}
+	}
+	m.Edges = slices.DeleteFunc(m.Edges, gone)
+}
+
 func (m *Model) cut(id string) (Edge, error) {
 	e := m.edge(id)
 	if e == nil {
 		return Edge{}, refuse("edge_missing")
 	}
 	old := *e
-	m.Edges = slices.DeleteFunc(m.Edges, func(e Edge) bool { return e.ID == id })
+	m.drop(func(e Edge) bool { return e.ID == id })
 	return old, nil
 }
 
@@ -821,7 +836,7 @@ func fork(at At, m Model, op, whole Op) ([]Model, error) {
 		if from == a || from == b || to == a || to == b {
 			return nil, refuse("node_is_endpoint")
 		}
-		n.Edges = slices.DeleteFunc(n.Edges, func(e Edge) bool {
+		n.drop(func(e Edge) bool {
 			p := [2]string{e.From, e.To}
 			return mine[p] && !slices.Contains(want, p) || e.ID == x.Edge && !x.KeepDirect
 		})

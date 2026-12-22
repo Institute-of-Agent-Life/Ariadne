@@ -1,9 +1,9 @@
 package causal
 
 import (
+	"maps"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 
@@ -86,16 +86,14 @@ func (r *reader) measured(m Measure) (map[string]string, error) {
 func compare(x, y map[string]string) Independence {
 	var a, b []float64
 	same, numeric, n := true, true, 0
-	for k, v := range x {
-		w := y[k]
+	for _, k := range slices.Sorted(maps.Keys(x)) {
+		v, w := x[k], y[k]
 		if v == "" || w == "" {
 			continue
 		}
-		n++
-		same = same && v == w
-		p, err := strconv.ParseFloat(v, 64)
-		q, e := strconv.ParseFloat(w, 64)
-		numeric = numeric && err == nil && e == nil
+		p, ok := number(v)
+		q, too := number(w)
+		n, same, numeric = n+1, same && v == w, numeric && ok && too
 		a, b = append(a, p), append(b, q)
 	}
 	switch {
@@ -106,14 +104,26 @@ func compare(x, y map[string]string) Independence {
 	case !numeric:
 		return Independence{Unknown, "not_numeric", n}
 	}
-	center(a)
-	center(b)
-	u, v := norm(a), norm(b)
-	if u == 0 || v == 0 {
+	a, noise := centered(a)
+	b, more := centered(b)
+	if a == nil || b == nil {
 		return Independence{Unknown, "constant", n}
 	}
-	if 1-math.Abs(dot(a, b)/u/v) <= 1e-12 {
+	u, v := norm(a), norm(b)
+	scale(a, 1/u)
+	scale(b, 1/v)
+	if dot(a, b) < 0 {
+		scale(b, -1)
+	}
+	// Half the square of this distance is what the correlation lacks to one. Taking
+	// the correlation from one would lose it.
+	apart, limit := gap(a, b), math.Sqrt(2*1e-12)
+	switch {
+	case apart <= limit:
 		return Independence{No, "linear", n}
+	case apart <= limit+noise/u+more/v:
+		// Only the rounding of the cells may keep them from being a line.
+		return Independence{Unknown, "rounding", n}
 	}
 	return Independence{Yes, "distinct", n}
 }
@@ -129,23 +139,4 @@ func plain(s string) string {
 		}
 		return unicode.ToLower(c)
 	}, s)
-}
-
-func dot(a, b []float64) (s float64) {
-	for i := range a {
-		s += a[i] * b[i]
-	}
-	return s
-}
-
-func norm(a []float64) float64 { return math.Sqrt(dot(a, a)) }
-
-func center(a []float64) {
-	mean := 0.0
-	for _, x := range a {
-		mean += x / float64(len(a))
-	}
-	for i := range a {
-		a[i] -= mean
-	}
 }

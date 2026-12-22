@@ -287,7 +287,7 @@ func TestMatchOtherStudies(t *testing.T) {
 	}
 	r, err := l.Read(study, app)
 	must(t, err)
-	if e := r.Equations[0].Estimable; e.State != Yes || e.N == 0 {
+	if e := r.Equations[0].Estimable; e.State != Yes || *e.N == 0 {
 		t.Fatalf("with fixed effects: %+v", e)
 	}
 	// The script centres the moderator itself, so nothing can be verified.

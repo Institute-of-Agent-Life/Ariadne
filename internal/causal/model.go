@@ -3,6 +3,7 @@ package causal
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -172,13 +173,9 @@ func (m *Model) free(name string) string {
 }
 
 // Normalize settles what a change leaves behind: nothing keeps pointing at an
-// element that is gone, and nothing becomes active again by itself.
+// element that is gone, and nothing becomes active again by itself. The
+// moderations of an edge are settled where it goes, by drop.
 func Normalize(m *Model) error {
-	for i := range m.Moderations {
-		if w := &m.Moderations[i]; w.Status == Active && (w.Target == nil || m.edge(*w.Target) == nil) {
-			w.Status, w.Was, w.Target = Pending, w.Target, nil
-		}
-	}
 	for i := range m.Joints {
 		if j := &m.Joints[i]; j.Status == Active && !m.joinable(j.Moderations) {
 			j.Status = Invalid
@@ -194,7 +191,7 @@ func Normalize(m *Model) error {
 	for y, x := range m.Focal {
 		if m.node(y) == nil {
 			delete(m.Focal, y)
-		} else if x != nil && m.node(*x) == nil {
+		} else if x != nil && m.between(*x, y) == nil {
 			m.Focal[y] = nil
 		}
 	}
@@ -369,9 +366,8 @@ func (m *Model) routes(from, to string) [][]string {
 	return out
 }
 
-// Validate resolves every reference of a model. Evidence that was there before
-// may have lost its standing since. New evidence has to have it.
-func (r *reader) validate(m, old Model) error {
+// Validate resolves every reference of a model.
+func (r *reader) validate(m Model) error {
 	for _, n := range m.Nodes {
 		if _, err := load[Construct](r, "construct", n.Construct); err != nil {
 			return err
@@ -392,10 +388,16 @@ func (r *reader) validate(m, old Model) error {
 			return err
 		}
 	}
-	// Evidence for one arrow is new when it is put behind another.
-	was := old.evidence()
-	for id, list := range m.evidence() {
-		if err := r.admit(list, was[id]); err != nil {
+	return nil
+}
+
+// admitted checks the new evidence of a model. What was there before may have
+// lost its standing since. Evidence for one arrow is new when it is put behind
+// another.
+func (r *reader) admitted(m, old Model) error {
+	was, now := old.evidence(), m.evidence()
+	for _, id := range slices.Sorted(maps.Keys(now)) {
+		if err := r.admit(now[id], was[id]); err != nil {
 			return err
 		}
 	}
@@ -437,7 +439,10 @@ func (s *Store) CreateModel(study refs.Study, by refs.Actor, q ModelRequest) (re
 		if err := Normalize(&m); err != nil {
 			return nil, err
 		}
-		return m, r.validate(m, Model{})
+		if err := r.validate(m); err != nil {
+			return nil, err
+		}
+		return m, r.admitted(m, Model{})
 	})
 }
 
