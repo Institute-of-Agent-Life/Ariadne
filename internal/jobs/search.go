@@ -96,10 +96,10 @@ func (s *Store) changeSearch(id string, fn func(*Job) error) error {
 	})
 }
 
-// SendSearch lets one caller send a prepared search. The grant, the limits and
-// the check of the caller are asked again at the last moment. What they refuse
-// stays prepared, and nothing has left.
-func (s *Store) SendSearch(id string, check func(*Job) error) (mine bool, e error) {
+// SendSearch lets one caller send a prepared search. The grant and the
+// limits are asked again at the last moment. What they refuse stays prepared,
+// and nothing has left.
+func (s *Store) SendSearch(id string) (mine bool, e error) {
 	e = s.changeSearch(id, func(j *Job) error {
 		if j.Exec != "intent" {
 			return nil
@@ -107,7 +107,7 @@ func (s *Store) SendSearch(id string, check func(*Job) error) (mine bool, e erro
 		if e := s.StoppedLocked(j); e != nil {
 			return errors.Join(e, s.cancelUnstarted(j, true))
 		}
-		if e := errors.Join(s.review(j), check(j)); e != nil {
+		if e := s.review(j); e != nil {
 			return e
 		}
 		mine = true

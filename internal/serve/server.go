@@ -74,6 +74,11 @@ func Run(ctx context.Context, runs, workspace, addr string, in io.Reader, out io
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(ln) }()
 	a.desk.reconnect()
+	a.desk.asking.Go(func() {
+		if err := a.desk.bench.Reconcile(ending); err != nil {
+			fmt.Fprintln(os.Stderr, "未能核实全部检索：", describe(err))
+		}
+	})
 	eof := make(chan struct{})
 	if in != nil {
 		go func() { io.Copy(io.Discard, in); close(eof) }()

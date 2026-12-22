@@ -7,6 +7,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/causal"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -21,11 +22,15 @@ type Bench struct {
 	Models      *causal.Store
 	Suggestions *suggest.Store
 
-	d       *branch.Dispatcher
-	root    *os.Root
-	runs    string
-	mu      sync.Mutex
-	studies map[string]refs.Study // of the runs that were verified
+	d        *branch.Dispatcher
+	root     *os.Root
+	runs     string
+	adapters map[string]library.Searcher
+	taken    []*os.Root // where the scripted databases remember their requests
+
+	mu       sync.Mutex
+	studies  map[string]refs.Study // of the runs that were verified
+	catalogs map[string]*egress.Catalog
 }
 
 // OpenBench does not take over the dispatcher, which has to stay open as long.
@@ -40,7 +45,11 @@ func OpenBench(d *branch.Dispatcher, runs, workspace string) (*Bench, error) {
 		return nil, err
 	}
 	archive.Close()
-	b := &Bench{d: d, root: work, runs: archive.Name(), studies: map[string]refs.Study{}}
+	b := &Bench{d: d, root: work, runs: archive.Name(), studies: map[string]refs.Study{}, catalogs: map[string]*egress.Catalog{}}
+	if b.adapters, b.taken, err = scripted(work); err != nil {
+		b.Close()
+		return nil, err
+	}
 	trusted := refs.Archive{Runs: b.runs, Trust: d.Trusted}
 	b.Journal = &refs.Journal{Root: work, External: refs.Registry{"run": trusted, "script": trusted}, Proposer: d, Baseline: d}
 	b.Library = &library.Store{Journal: b.Journal, HasRuns: b.hasRuns}
@@ -51,20 +60,31 @@ func OpenBench(d *branch.Dispatcher, runs, workspace string) (*Bench, error) {
 	return b, nil
 }
 
-func (b *Bench) Close() { b.root.Close() }
+func (b *Bench) Close() {
+	for _, r := range b.taken {
+		r.Close()
+	}
+	b.root.Close()
+}
 
 // Recover finishes what an earlier process left.
 func (b *Bench) Recover() error { return b.Journal.Recover() }
 
-// hasRuns looks at every run on the tree. A verified archive does not change its
-// study, so each is read once.
 func (b *Bench) hasRuns(study refs.Study) (bool, error) {
+	runs, err := b.runsOf(study)
+	return len(runs) > 0, err
+}
+
+// runsOf looks at every run on the tree. A verified archive does not change its
+// study, so each is read once.
+func (b *Bench) runsOf(study refs.Study) ([]string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	dirs, err := os.ReadDir(b.runs)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
+	out := []string{}
 	for _, d := range dirs {
 		if !d.IsDir() || strings.HasPrefix(d.Name(), ".") {
 			continue
@@ -79,8 +99,8 @@ func (b *Bench) hasRuns(study refs.Study) (bool, error) {
 			b.studies[d.Name()] = s
 		}
 		if s == study {
-			return true, nil
+			out = append(out, d.Name())
 		}
 	}
-	return false, nil
+	return out, nil
 }

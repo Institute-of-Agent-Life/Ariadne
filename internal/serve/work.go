@@ -43,6 +43,7 @@ type desk struct {
 	work     *os.Root
 	engine   *engine
 	ending   context.Context // ends the event streams
+	asking   sync.WaitGroup  // for searches that an earlier core left
 
 	mu    sync.Mutex
 	turns map[string]*sync.Mutex // one per request id
@@ -70,6 +71,7 @@ func openDesk(ctx context.Context, a *api) (*desk, error) {
 	return d, nil
 }
 func (d *desk) Close() {
+	d.asking.Wait()
 	d.bench.Close()
 	d.branches.Close()
 	d.Runner.Close()
@@ -571,18 +573,8 @@ func (c *visit) tasks() (any, error) {
 }
 
 func (c *visit) dir(name string) ([]string, error) {
-	f, e := c.work.Open(name)
-	if errors.Is(e, os.ErrNotExist) {
-		return nil, nil
-	}
-	if e != nil {
-		return nil, e
-	}
-	defer f.Close()
-	names, e := f.Readdirnames(-1)
-	names = slices.DeleteFunc(names, func(s string) bool { return !plainID.MatchString(strings.TrimSuffix(s, ".json")) })
-	slices.Sort(names)
-	return names, e
+	names, e := entriesOf(c.work, name)
+	return slices.DeleteFunc(names, func(s string) bool { return !plainID.MatchString(strings.TrimSuffix(s, ".json")) }), e
 }
 
 func (c *visit) addInput(request string, in struct {
@@ -1305,6 +1297,10 @@ func (c *visit) codeChange() (any, error) {
 
 // sent shows a delivery: what was checked and exactly what was let out.
 func (c *visit) sent() (any, error) {
+	if strings.HasPrefix(c.id, "search-") {
+		record, e := c.document(outgoingFile(c.id), "id", c.id)
+		return map[string]any{"record": record, "content": nil}, e
+	}
 	record, e := c.document("egress/"+c.id+".json", "id", c.id)
 	if e != nil {
 		return nil, e

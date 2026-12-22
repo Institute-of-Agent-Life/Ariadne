@@ -1,0 +1,232 @@
+package serve
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+)
+
+var v86 = refs.Study{ID: "v86", Synthetic: true}
+
+func saveJSON(t *testing.T, file string, v any) {
+	t.Helper()
+	raw, e := json.Marshal(v)
+	must(t, e)
+	must(t, os.MkdirAll(filepath.Dir(file), 0700))
+	must(t, os.WriteFile(file, raw, 0600))
+}
+
+// databases installs one scripted database that can be asked again and one that
+// cannot.
+func databases(t *testing.T, work string) {
+	t.Helper()
+	found := library.Results{Hits: []library.Hit{{Title: "合成文章", DOI: "10.1/a", Access: "abstract"}}, Usage: map[string]int64{"requests": 1}, ProviderRequestID: "p-1"}
+	for id, lookup := range map[string]bool{"one": true, "offline": false} {
+		saveJSON(t, filepath.Join(work, "library-scripts", id+".json"), script{Schema: "ariadne.library-script/v1",
+			About:   library.Describe{ID: id, Disciplines: []string{"psychology"}, Lookup: lookup, Price: 3},
+			Answers: map[string]library.Results{"reply speed": found, "lost": found}, Lose: []string{"lost"}})
+	}
+}
+
+// allow grants the researcher two databases, at a known price.
+func allow(t *testing.T, s *jobs.Store, study refs.Study) {
+	t.Helper()
+	raw, e := json.Marshal(map[string]any{"study": study, "run": nil, "libraries": []any{
+		map[string]any{"id": "one", "disciplines": []string{"psychology"}}, map[string]any{"id": "offline", "disciplines": []string{"psychology"}}}})
+	must(t, e)
+	must(t, policy.Publish(s, policy.Policy{Study: study.ID, Grants: []policy.Grant{{ID: "search", Fingerprint: policy.Local(), Action: "search_library",
+		Object: policy.Object{Study: study.ID, Runless: raw}, ExpiresAt: time.Now().Add(time.Hour)}}}, true, 0))
+	must(t, budget.Publish(s, budget.Config{Prices: map[string]int64{"local/search_library": 3}}, true, 0))
+}
+
+func asking(id, database, words string) library.SearchRequest {
+	return library.SearchRequest{RequestID: id, Query: library.Query{Library: database, Discipline: "psychology", Query: words}}
+}
+
+func TestLibrarySearch(t *testing.T) {
+	runs, _ := fixture(t)
+	work := t.TempDir()
+	databases(t, work)
+	b := openBench(t, runs, work)
+	s, me := b.d.Jobs(), refs.Researcher()
+	run := func(b *Bench, q library.SearchRequest) (library.Outcome, error) {
+		return b.Search().Run(t.Context(), v86, me, q)
+	}
+	requests := func(id string) int { return b.adapters[id].(*library.Scripted).Requests() }
+
+	if _, e := run(b, asking("early", "one", "reply speed")); !errors.Is(e, policy.ErrDenied) {
+		t.Fatal(e)
+	}
+	allow(t, s, v86)
+	out, e := run(b, asking("first", "one", "reply speed"))
+	must(t, e)
+	j, e := s.Get(out.Job)
+	must(t, e)
+	if out.State != library.Finished || out.Record == nil || j.Outcome != "succeeded" || j.CostState != "settled" || j.Cost != 3 {
+		t.Fatalf("%+v %+v", out, j)
+	}
+	again, e := run(b, asking("first", "one", "reply speed"))
+	must(t, e)
+	if again.Job != out.Job || again.State != library.Finished || requests("one") != 1 {
+		t.Fatalf("%+v %d", again, requests("one"))
+	}
+	if _, e = run(b, asking("first", "one", "lost")); !errors.Is(e, refs.ErrConflict) {
+		t.Fatal(e)
+	}
+
+	// Nothing of the records or of the library leaves in a query.
+	text := "只有这一句原文不能随检索式离开这台电脑，标题可以。"
+	sha, e := b.Library.AddFile(v86, me, []byte(text))
+	must(t, e)
+	_, e = b.Library.AddSource(v86, me, library.SourceRequest{Head: library.Head{RequestID: "source-a", ID: "a"},
+		Article: library.Article{Title: "合成标题", Edition: "published", File: library.File{SHA256: sha, Kind: "text"}}})
+	must(t, e)
+	for i, words := range []string{"自动保存覆盖了草稿，我只好重写", "c00001", "01-2025-03/u1", "api_key=x", "原文不能随检索式离开这台电脑"} {
+		_, e = run(b, asking("no-"+string(rune('a'+i)), "one", words))
+		if no := (*library.Refused)(nil); !errors.Is(e, egress.ErrRestricted) && !errors.As(e, &no) {
+			t.Errorf("%s: %v", words, e)
+		}
+	}
+	filtered := asking("no-filter", "one", "reply speed")
+	filtered.Filters = map[string]string{"account": "01-2025-03/u1"}
+	if _, e = run(b, filtered); !errors.Is(e, egress.ErrRestricted) {
+		t.Error(e)
+	}
+	left, e := entriesOf(b.root, "search-egress")
+	must(t, e)
+	if requests("one") != 1 || len(left) != 2 { // the denied one passed the check first
+		t.Fatal(requests("one"), left)
+	}
+	if _, e = run(b, asking("title", "one", "合成标题")); e != nil {
+		t.Error(e)
+	}
+	// The scripts are not for a real study of the same name.
+	_, e = b.Search().Run(t.Context(), refs.Study{ID: "v86"}, me, asking("real", "one", "reply speed"))
+	if no := (*library.Refused)(nil); !errors.As(e, &no) || no.Reasons[0] != "synthetic_library" {
+		t.Error("a synthetic answer in a real study", e)
+	}
+
+	// Lost ones are looked up by the next core, and never sent again.
+	for id, want := range map[string]string{"one": library.Finished, "offline": library.Unverified} {
+		before := requests(id)
+		out, e := run(b, asking("lost-"+id, id, "lost"))
+		must(t, e)
+		if out.State != library.Unverified {
+			t.Fatalf("%+v", out)
+		}
+		next := openBench(t, runs, work)
+		must(t, next.Reconcile(t.Context()))
+		out, e = run(next, asking("lost-"+id, id, "lost"))
+		must(t, e)
+		j, e := s.Get(out.Job)
+		must(t, e)
+		if out.State != want || (j.CostState == "settled") != (want == library.Finished) || requests(id) != before+1 || next.adapters[id].(*library.Scripted).Requests() != 0 {
+			t.Fatalf("%s: %+v %+v", id, out, j)
+		}
+	}
+
+	// One that never reached the database costs nothing.
+	sent := func(id string) string {
+		t.Helper()
+		search := b.Search()
+		search.Adapters = map[string]library.Searcher{"one": interrupted{b.adapters["one"]}}
+		func() {
+			defer func() { recover() }()
+			search.Run(t.Context(), v86, me, asking(id, "one", "reply speed"))
+		}()
+		j, e := s.Searched(id)
+		must(t, e)
+		if state(j) != library.Sent {
+			t.Fatalf("%+v", j)
+		}
+		return j.ID
+	}
+	never := sent("never")
+	proof := library.LookupNotFound{Adapter: "one", ClientToken: never, At: time.Now(), ResponseSHA256: strings.Repeat("a", 64)}
+	for name, spoil := range map[string]func(*library.LookupNotFound){"another database": func(x *library.LookupNotFound) { x.Adapter = "offline" },
+		"another request": func(x *library.LookupNotFound) { x.ClientToken = out.Job }, "no time": func(x *library.LookupNotFound) { x.At = time.Time{} },
+		"no reply": func(x *library.LookupNotFound) { x.ResponseSHA256 = "" }} {
+		x := proof
+		spoil(&x)
+		if e := b.Search().Ledger.NotRun(never, x); !errors.Is(e, jobs.ErrUnverified) {
+			t.Errorf("%s: %v", name, e)
+		}
+	}
+	must(t, openBench(t, runs, work).Reconcile(t.Context()))
+	if j, e = s.Get(never); e != nil || state(j) != library.NotRun || j.CostState != "settled" || j.Cost != 0 {
+		t.Fatalf("%+v %v", j, e)
+	}
+	// Without the database nobody can tell, and nothing is given back.
+	waiting := sent("waiting")
+	must(t, os.Remove(filepath.Join(work, "library-scripts", "one.json")))
+	must(t, openBench(t, runs, work).Reconcile(t.Context()))
+	if j, e = s.Get(waiting); e != nil || state(j) != library.Sent || j.CostState != "committed" {
+		t.Fatalf("%+v %v", j, e)
+	}
+}
+
+// interrupted ends the process right before a request leaves.
+type interrupted struct{ library.Searcher }
+
+func (interrupted) Search(context.Context, string, library.Query) (library.Results, error) {
+	panic("interrupted")
+}
+
+// A search whose price nobody knows waits, however often it is asked for.
+func TestSearchWaitsForItsPrice(t *testing.T) {
+	work := t.TempDir()
+	databases(t, work)
+	b := openBench(t, t.TempDir(), work)
+	s := b.d.Jobs()
+	allow(t, s, v86)
+	must(t, budget.Publish(s, budget.Config{}, true, 1))
+	run := func() (library.Outcome, error) {
+		return b.Search().Run(t.Context(), v86, refs.Researcher(), asking("first", "one", "reply speed"))
+	}
+	for range 2 {
+		if _, e := run(); !errors.Is(e, jobs.ErrBudget) {
+			t.Fatal(e)
+		}
+	}
+	before, e := s.Read(&jobs.Cursor{})
+	must(t, e)
+	_, e = run()
+	after, bad := s.Read(&jobs.Cursor{})
+	must(t, bad)
+	if !errors.Is(e, jobs.ErrBudget) || len(after) != len(before) {
+		t.Fatal(e, len(before), len(after))
+	}
+	must(t, budget.Confirm(s, jobs.ID("first"), 3, true))
+	if out, e := run(); e != nil || out.State != library.Finished {
+		t.Fatal(out, e)
+	}
+}
+
+// Nobody can say what the records of such a run hold, so no query leaves.
+func TestSearchNeedsRecordFields(t *testing.T) {
+	runs, id := fixture(t)
+	work := t.TempDir()
+	databases(t, work)
+	b := openBench(t, runs, work)
+	q := library.Query{Library: "one", Discipline: "psychology", Query: "reply speed"}
+	must(t, b.clean(v86, q))
+	b = openBench(t, runs, work)
+	_, e := b.runsOf(v86)
+	must(t, e)
+	must(t, os.Remove(filepath.Join(runs, id, "run.json")))
+	if e := b.clean(v86, q); !errors.Is(e, egress.ErrRestricted) || !strings.Contains(e.Error(), id) {
+		t.Fatal(e)
+	}
+}

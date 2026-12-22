@@ -48,8 +48,6 @@ func searches(t *testing.T) *jobs.Store {
 	return s
 }
 
-func none(*jobs.Job) error { return nil }
-
 func TestRunlessGrants(t *testing.T) {
 	s := searches(t)
 	p := granted("search_library", libraries)
@@ -125,7 +123,7 @@ func TestSearchJobs(t *testing.T) {
 	if j.Waiting != "budget_confirm" {
 		t.Fatal(j.Exec, j.Waiting)
 	}
-	if mine, e := s.SendSearch(j.ID, none); mine || e != nil {
+	if mine, e := s.SendSearch(j.ID); mine || e != nil {
 		t.Fatal(mine, e)
 	}
 	requireOK(t, budget.Confirm(s, j.ID, 3, true))
@@ -158,12 +156,8 @@ func TestSearchJobs(t *testing.T) {
 	if j := state(first); j.Exec != "intent" {
 		t.Fatal(j.Exec)
 	}
-	refused := errors.New("restricted")
-	if mine, e := s.SendSearch(first, func(*jobs.Job) error { return refused }); mine || !errors.Is(e, refused) {
-		t.Fatal(mine, e)
-	}
 	for _, want := range []bool{true, false} {
-		if mine, e := s.SendSearch(first, none); mine != want || e != nil {
+		if mine, e := s.SendSearch(first); mine != want || e != nil {
 			t.Fatal(mine, e)
 		}
 	}
@@ -185,7 +179,7 @@ func TestSearchJobs(t *testing.T) {
 
 	// A lost one keeps its reservation until the database says that it never came.
 	second := prepare("second")
-	_, e = s.SendSearch(second, none)
+	_, e = s.SendSearch(second)
 	requireOK(t, e)
 	requireOK(t, s.LoseSearch(second))
 	if j := state(second); j.Exec != "unverified" || j.CostState != "unknown" {
@@ -205,7 +199,7 @@ func TestSearchJobs(t *testing.T) {
 	// Stopping it before it leaves ends it.
 	third := prepare("third")
 	requireOK(t, s.Control(third, "stop"))
-	if mine, e := s.SendSearch(third, none); mine || e == nil {
+	if mine, e := s.SendSearch(third); mine || e == nil {
 		t.Fatal(mine, e)
 	}
 	if j := state(third); !j.NeverRan() {
