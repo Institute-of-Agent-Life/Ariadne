@@ -396,6 +396,28 @@ def check_p15(results):
         acceptance_p15(python=path)
 
 
+S01 = Path("examples/s01-details")
+
+
+def check_s01(results):
+    with tempfile.TemporaryDirectory(prefix="ariadne-s01-") as tmp:
+        env = dict(os.environ, TMPDIR=tmp)
+        subprocess.run([sys.executable, "-I", S01/"check.py"], env=env, check=True)
+        for path in sorted(S01.glob("test_*.py")):
+            collect_python(path, results, env)
+        subprocess.run([sys.executable, "-I", S01/"acceptance/check.py", "--python",
+                        results/"python.json"], env=env, check=True)
+
+
+def acceptance_s01(results=None):
+    cmd = [sys.executable, "-I", S01/"acceptance/check.py"]
+    if results is not None:
+        cmd.extend(["--results", results])
+    if "s01" in FINAL_PHASES:
+        cmd.append("--final")
+    subprocess.run(cmd, check=True)
+
+
 def acceptance(results):
     cmd = [sys.executable, "-I", P10/"acceptance/check.py", "--results", results]
     if "p10" in FINAL_PHASES:
@@ -435,7 +457,7 @@ def check_desktop(results):
 
 # Every suite builds its own binary and temporary files, so they do not depend on
 # each other. The order here is only the order of the report.
-SUITES = ["p07", "p08", "p09_layout", "p10", "p11", "p12", "p13", "p14", "p15"]
+SUITES = ["p07", "p08", "p09_layout", "p10", "p11", "p12", "p13", "p14", "p15", "s01"]
 
 
 def run_suite(name, folder):
@@ -518,3 +540,4 @@ if __name__ == "__main__":
                         *(["--final"] if "p13" in FINAL_PHASES else [])], check=True)
         acceptance_p14(results)
         acceptance_p15(results)
+        acceptance_s01(results)

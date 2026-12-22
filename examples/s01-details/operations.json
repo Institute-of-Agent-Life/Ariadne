@@ -1,0 +1,142 @@
+{
+  "base": {
+    "scale": 1,
+    "exit": null,
+    "sample": null,
+    "record": [],
+    "sample_swap": [],
+    "drop": "a7",
+    "variation": true
+  },
+  "legacy": {
+    "scale": 1,
+    "exit": null,
+    "sample": null,
+    "record": [],
+    "sample_swap": [],
+    "drop": null,
+    "variation": false
+  },
+  "inflated": {
+    "scale": 1.01,
+    "exit": null,
+    "sample": null,
+    "record": [],
+    "sample_swap": [],
+    "drop": null,
+    "variation": false
+  },
+  "inflated_legacy": {
+    "scale": 1.01,
+    "exit": null,
+    "sample": null,
+    "record": [],
+    "sample_swap": [],
+    "drop": null,
+    "variation": false
+  },
+  "mismatch": {
+    "scale": 1,
+    "exit": null,
+    "sample": "other",
+    "record": [],
+    "sample_swap": [],
+    "drop": null,
+    "variation": false
+  },
+  "absorbed": {
+    "scale": 1,
+    "exit": null,
+    "sample": null,
+    "record": [],
+    "sample_swap": [],
+    "drop": null,
+    "variation": false
+  },
+  "square": {
+    "scale": 1,
+    "exit": null,
+    "sample": null,
+    "record": [],
+    "sample_swap": [],
+    "drop": null,
+    "variation": false
+  },
+  "rank_drop": {
+    "scale": 1,
+    "exit": null,
+    "sample": null,
+    "record": [],
+    "sample_swap": [],
+    "drop": "a7",
+    "variation": false
+  },
+  "paths": {
+    "scale": 1,
+    "exit": null,
+    "sample": null,
+    "record": [],
+    "sample_swap": [],
+    "drop": null,
+    "variation": false
+  },
+  "ambiguous": {
+    "scale": 1,
+    "exit": null,
+    "sample": null,
+    "record": [],
+    "sample_swap": [],
+    "drop": null,
+    "variation": false
+  },
+  "broken_map": {
+    "scale": 1,
+    "exit": null,
+    "sample": null,
+    "record": [
+      [
+        0,
+        1
+      ]
+    ],
+    "sample_swap": [],
+    "drop": null,
+    "variation": false
+  },
+  "swapped": {
+    "scale": 1,
+    "exit": null,
+    "sample": null,
+    "record": [],
+    "sample_swap": [
+      [
+        0,
+        1
+      ],
+      [
+        1,
+        0
+      ]
+    ],
+    "drop": null,
+    "variation": false
+  },
+  "weighted": {
+    "scale": 1,
+    "exit": null,
+    "sample": null,
+    "record": [],
+    "sample_swap": [],
+    "drop": null,
+    "variation": false
+  },
+  "script_failed": {
+    "scale": 1,
+    "exit": "synthetic failure after fit",
+    "sample": null,
+    "record": [],
+    "sample_swap": [],
+    "drop": null,
+    "variation": false
+  }
+}

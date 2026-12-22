@@ -1,0 +1,47 @@
+{
+  "synthetic": true,
+  "limit": 1,
+  "request": {
+    "request_id": "s01-run",
+    "authorization": "authorization/n3",
+    "item": 0,
+    "proposal": "n3",
+    "content_sha256": "n3/content",
+    "base_run": "base",
+    "base_run_sha256": "base/run.json",
+    "preview": {
+      "version": 1,
+      "sha256": "n3/preview/1"
+    }
+  },
+  "use": {
+    "request_id": "s01-run",
+    "authorization": "authorization/n3",
+    "item": 0,
+    "proposal": "n3",
+    "content_sha256": "n3/content",
+    "base_run": "base",
+    "base_run_sha256": "base/run.json",
+    "preview": {
+      "version": 1,
+      "sha256": "n3/preview/1"
+    },
+    "result": {
+      "run": "child",
+      "run_sha256": "child/run.json",
+      "status": "succeeded"
+    }
+  },
+  "receipt": {
+    "run": "child",
+    "run_sha256": "child/run.json",
+    "status": "succeeded",
+    "request_id": "s01-run"
+  },
+  "receipt_sha256": "6a8547efd9ce0d1f467714c6c677a923318e09956935a75dee98d3034cfc9828",
+  "base": {
+    "run": "base",
+    "run_sha256": "base/run.json",
+    "status": "succeeded"
+  }
+}

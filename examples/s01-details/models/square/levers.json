@@ -1,0 +1,64 @@
+{
+  "schema": "ariadne.levers/v1",
+  "study": "s01",
+  "step": "estimate",
+  "stage": 0,
+  "gap_exit": 3,
+  "preview": {
+    "append": [
+      "--preview"
+    ],
+    "outputs": [
+      "out/membership.csv",
+      "out/units.csv",
+      "out/sample.csv"
+    ]
+  },
+  "levers": [
+    {
+      "id": "dedupe",
+      "kind": "enum",
+      "position": 2,
+      "label": "合成去重",
+      "values": {
+        "exclude": {
+          "argv": "exclude",
+          "rule": {
+            "label": "exclude",
+            "dedupe": "exclude",
+            "weights": "unit",
+            "missing": "complete",
+            "threshold": "none",
+            "restore": "none"
+          }
+        },
+        "text": {
+          "argv": "text",
+          "rule": {
+            "label": "text",
+            "dedupe": "text",
+            "weights": "unit",
+            "missing": "complete",
+            "threshold": "none",
+            "restore": "none"
+          }
+        }
+      }
+    },
+    {
+      "id": "definition",
+      "kind": "option",
+      "flag": "--definition",
+      "default": "standard",
+      "label": "合成定義",
+      "values": {
+        "standard": {
+          "label": "標準"
+        },
+        "review": {
+          "label": "覆核"
+        }
+      }
+    }
+  ]
+}

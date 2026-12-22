@@ -1,0 +1,430 @@
+{
+  "synthetic": true,
+  "nodes": [
+    {
+      "id": "n0",
+      "question": "合成需求",
+      "kind": "run",
+      "parent": null
+    },
+    {
+      "id": "n1",
+      "question": "合成需求",
+      "kind": "proposal",
+      "parent": "n0",
+      "request": {
+        "base": "base",
+        "changes": [
+          {
+            "lever": "dedupe",
+            "old": "exclude",
+            "new": "text"
+          }
+        ]
+      }
+    },
+    {
+      "id": "n2",
+      "question": "合成需求",
+      "kind": "proposal",
+      "parent": "n0",
+      "request": {
+        "base": "base",
+        "changes": [
+          {
+            "lever": "definition",
+            "old": "standard",
+            "new": "review"
+          }
+        ]
+      }
+    },
+    {
+      "id": "n3",
+      "question": "合成需求",
+      "kind": "proposal",
+      "parent": null,
+      "request": {
+        "base": "base",
+        "changes": [
+          {
+            "lever": "dedupe",
+            "old": "exclude",
+            "new": "text"
+          },
+          {
+            "lever": "definition",
+            "old": "standard",
+            "new": "review"
+          }
+        ]
+      }
+    },
+    {
+      "id": "n4",
+      "question": "合成需求",
+      "kind": "run",
+      "parent": "n3"
+    },
+    {
+      "id": "n5",
+      "question": "合成需求",
+      "kind": "branch",
+      "parent": "n4"
+    },
+    {
+      "id": "n6",
+      "question": "合成需求",
+      "kind": "branch",
+      "parent": "n5"
+    },
+    {
+      "id": "n7",
+      "question": "合成需求",
+      "kind": "branch",
+      "parent": "n6"
+    },
+    {
+      "id": "n8",
+      "question": "合成需求",
+      "kind": "branch",
+      "parent": "n7"
+    },
+    {
+      "id": "n9",
+      "question": "合成需求",
+      "kind": "branch",
+      "parent": "n8"
+    },
+    {
+      "id": "n10",
+      "question": "合成定價",
+      "kind": "branch",
+      "parent": null
+    },
+    {
+      "id": "n11",
+      "question": "合成定價",
+      "kind": "branch",
+      "parent": "n12"
+    },
+    {
+      "id": "n12",
+      "question": "合成定價",
+      "kind": "branch",
+      "parent": "n11"
+    },
+    {
+      "id": "n13",
+      "question": "合成定價",
+      "kind": "branch",
+      "parent": "n12"
+    },
+    {
+      "id": "n14",
+      "question": "合成定價",
+      "kind": "branch",
+      "parent": "n13"
+    },
+    {
+      "id": "n15",
+      "question": "合成定價",
+      "kind": "branch",
+      "parent": "n14"
+    },
+    {
+      "id": "n16",
+      "question": "合成定價",
+      "kind": "branch",
+      "parent": "n15"
+    },
+    {
+      "id": "n17",
+      "question": "合成定價",
+      "kind": "branch",
+      "parent": "n16"
+    },
+    {
+      "id": "n18",
+      "question": "合成定價",
+      "kind": "branch",
+      "parent": "n17"
+    },
+    {
+      "id": "n19",
+      "question": "合成定價",
+      "kind": "branch",
+      "parent": "n18"
+    },
+    {
+      "id": "n20",
+      "question": "合成留存",
+      "kind": "branch",
+      "parent": null
+    },
+    {
+      "id": "n21",
+      "question": "合成留存",
+      "kind": "branch",
+      "parent": "n20"
+    },
+    {
+      "id": "n22",
+      "question": "合成留存",
+      "kind": "branch",
+      "parent": "n21"
+    },
+    {
+      "id": "n23",
+      "question": "合成留存",
+      "kind": "branch",
+      "parent": "n22"
+    },
+    {
+      "id": "n24",
+      "question": "合成留存",
+      "kind": "branch",
+      "parent": "n23"
+    },
+    {
+      "id": "n25",
+      "question": "合成留存",
+      "kind": "branch",
+      "parent": "n24"
+    },
+    {
+      "id": "n26",
+      "question": "合成留存",
+      "kind": "branch",
+      "parent": "n25"
+    },
+    {
+      "id": "n27",
+      "question": "合成留存",
+      "kind": "branch",
+      "parent": "n26"
+    },
+    {
+      "id": "n28",
+      "question": "合成留存",
+      "kind": "branch",
+      "parent": "n27"
+    },
+    {
+      "id": "n29",
+      "question": "合成留存",
+      "kind": "branch",
+      "parent": "n28"
+    },
+    {
+      "id": "n30",
+      "question": "合成渠道",
+      "kind": "branch",
+      "parent": null
+    },
+    {
+      "id": "n31",
+      "question": "合成渠道",
+      "kind": "branch",
+      "parent": "n30"
+    },
+    {
+      "id": "n32",
+      "question": "合成渠道",
+      "kind": "branch",
+      "parent": "n31"
+    },
+    {
+      "id": "n33",
+      "question": "合成渠道",
+      "kind": "branch",
+      "parent": "n32"
+    },
+    {
+      "id": "n34",
+      "question": "合成渠道",
+      "kind": "branch",
+      "parent": "n33"
+    },
+    {
+      "id": "n35",
+      "question": "合成渠道",
+      "kind": "branch",
+      "parent": "n34"
+    },
+    {
+      "id": "n36",
+      "question": "合成渠道",
+      "kind": "branch",
+      "parent": "n35"
+    },
+    {
+      "id": "n37",
+      "question": "合成渠道",
+      "kind": "branch",
+      "parent": "n36"
+    },
+    {
+      "id": "n38",
+      "question": "合成渠道",
+      "kind": "branch",
+      "parent": "n37"
+    },
+    {
+      "id": "n39",
+      "question": "合成渠道",
+      "kind": "branch",
+      "parent": "n38"
+    }
+  ],
+  "merge": {
+    "cell": "n3",
+    "parents": [
+      "n1",
+      "n2"
+    ],
+    "common_base": "n0",
+    "produced": [
+      "n4"
+    ]
+  },
+  "alternate": {
+    "child": "n8",
+    "parent": "n6"
+  },
+  "archive": [
+    "n7"
+  ],
+  "rejections": {
+    "n2": "樣本期不符"
+  },
+  "seat": {
+    "role": "researcher",
+    "participated": true,
+    "exposed": false
+  },
+  "rounds": [
+    {
+      "id": "sealed",
+      "protected": true,
+      "closed": true,
+      "expanded": false,
+      "ruling": null
+    },
+    {
+      "id": "argument",
+      "protected": true,
+      "closed": true,
+      "expanded": true,
+      "ruling": null
+    },
+    {
+      "id": "decided",
+      "protected": true,
+      "closed": true,
+      "expanded": true,
+      "ruling": "keep"
+    }
+  ],
+  "decisions": [
+    "deadline",
+    "conflict"
+  ],
+  "notifications": [
+    "exact",
+    "wrong_origin",
+    "old_preview",
+    "no_ref"
+  ],
+  "progress": [
+    {
+      "datasets/d1/events.jsonl": 8,
+      "datasets/d2/events.jsonl": 2,
+      "jobs/n4/events.jsonl": 1,
+      "jobs/n0/events.jsonl": 1
+    },
+    {
+      "datasets/d1/events.jsonl": 3,
+      "datasets/d2/events.jsonl": 4,
+      "jobs/n4/events.jsonl": 2,
+      "jobs/n0/events.jsonl": 3
+    }
+  ],
+  "away": {
+    "left": "2025-05-01T01:00:00Z",
+    "returned": "2025-05-01T03:00:00Z",
+    "completions": {
+      "n4": {
+        "source": "jobs/n4/events.jsonl",
+        "seq": 3,
+        "at": "2025-05-01T02:00:00Z"
+      },
+      "n0": {
+        "source": "jobs/n0/events.jsonl",
+        "seq": 3,
+        "at": "2025-05-01T00:00:00Z"
+      }
+    }
+  },
+  "signals": [
+    "heartbeat",
+    "heartbeat"
+  ],
+  "support": {
+    "separate": [
+      {
+        "0": 10,
+        "1": 10
+      },
+      {
+        "8": 10,
+        "9": 10
+      }
+    ],
+    "partial": [
+      {
+        "0": 10,
+        "1": 10,
+        "2": 10
+      },
+      {
+        "1": 10,
+        "2": 10,
+        "3": 10
+      }
+    ],
+    "hole": [
+      {
+        "0": 10,
+        "1": 10,
+        "9": 10,
+        "10": 10
+      },
+      {
+        "4": 10,
+        "5": 10,
+        "6": 10
+      }
+    ],
+    "reference": [
+      {
+        "0": 30,
+        "10": 10
+      },
+      {
+        "8": 5,
+        "10": 10
+      }
+    ],
+    "near": [
+      {
+        "0": 30,
+        "49": 10
+      },
+      {
+        "50": 10,
+        "100": 30
+      }
+    ]
+  }
+}

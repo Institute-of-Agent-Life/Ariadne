@@ -1,0 +1,139 @@
+{
+  "synthetic": true,
+  "columns": {
+    "confirmed": {
+      "spec": "main",
+      "sample_period": [
+        "2025-01",
+        "2025-08"
+      ],
+      "script": "estimate.py",
+      "source": "panel.csv",
+      "file": "a/old.csv",
+      "column": "A",
+      "confirmed": true
+    },
+    "different_period": {
+      "spec": "main",
+      "sample_period": [
+        "2025-02",
+        "2025-08"
+      ],
+      "script": "estimate.py",
+      "source": "panel.csv",
+      "file": "a/old.csv",
+      "column": "A",
+      "confirmed": true
+    },
+    "no_script": {
+      "spec": "main",
+      "sample_period": [
+        "2025-01",
+        "2025-08"
+      ],
+      "script": null,
+      "source": "panel.csv",
+      "file": "a/old.csv",
+      "column": "A",
+      "confirmed": true
+    },
+    "wrong_n": {
+      "spec": "main",
+      "sample_period": [
+        "2025-01",
+        "2025-08"
+      ],
+      "script": "estimate.py",
+      "source": "panel.csv",
+      "file": "b/old.csv",
+      "column": "A",
+      "confirmed": true
+    },
+    "image": {
+      "spec": "main",
+      "sample_period": [
+        "2025-01",
+        "2025-08"
+      ],
+      "script": "estimate.py",
+      "source": "panel.csv",
+      "file": "scan.pbm",
+      "column": "A",
+      "confirmed": true,
+      "transcribed_by": "researcher",
+      "values": [
+        "0.682733560186",
+        "0.122854862095",
+        "64"
+      ]
+    },
+    "other_column": {
+      "spec": "main",
+      "sample_period": [
+        "2025-01",
+        "2025-08"
+      ],
+      "script": "estimate.py",
+      "source": "panel.csv",
+      "file": "a/old.csv",
+      "column": "B",
+      "confirmed": true
+    },
+    "latex": {
+      "spec": "main",
+      "sample_period": [
+        "2025-01",
+        "2025-08"
+      ],
+      "script": "estimate.py",
+      "source": "panel.csv",
+      "file": "table.tex",
+      "column": "A",
+      "confirmed": true
+    },
+    "namesake": {
+      "spec": "main",
+      "sample_period": [
+        "2025-01",
+        "2025-08"
+      ],
+      "script": "estimate.py",
+      "source": "panel.csv",
+      "file": "b/old.csv",
+      "column": "B",
+      "confirmed": true
+    }
+  },
+  "comparison": {
+    "manifest": "f17a3a5ba5668ab76b99a686b7f7e17bdac52e506c5cfde757b26dbe6298ba3f",
+    "reproduced": true,
+    "reference_sha256": "82666869d7f8c1d3dd55ea7c8aeb60502733701b309bcc0e30f3e133bddcb474",
+    "readings": {
+      "estimate": {
+        "line": 2,
+        "field": 3,
+        "raw": "0.682733560186"
+      },
+      "se": {
+        "line": 2,
+        "field": 5,
+        "raw": "0.122854862095"
+      },
+      "n": {
+        "line": 3,
+        "field": 3,
+        "raw": "64"
+      }
+    }
+  },
+  "scripts": {
+    "a/analyse.R": "e85f7d962cfabc51d8af1a4631eba52686c03fc06058398a14a6568d2e03756a",
+    "b/analyse.R": "e85f7d962cfabc51d8af1a4631eba52686c03fc06058398a14a6568d2e03756a",
+    "c/analyse.R": "e85f7d962cfabc51d8af1a4631eba52686c03fc06058398a14a6568d2e03756a",
+    "old.R": "e85f7d962cfabc51d8af1a4631eba52686c03fc06058398a14a6568d2e03756a",
+    "gone.R": "296c8744006e7c32a67d2d1b6723ca59b3f4cc4c8ee9b28ec65b7830e2e1e9f4"
+  },
+  "mapped": {
+    "old.R": "new.R"
+  }
+}
