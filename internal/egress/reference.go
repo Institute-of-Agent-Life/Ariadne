@@ -38,6 +38,8 @@ type input struct {
 	By     string    `json:"by"`
 	Text   string    `json:"text"`
 	At     time.Time `json:"at"`
+	// Takeover names the handback whose words were copied into the text.
+	Takeover string `json:"takeover_id,omitempty"`
 }
 
 func taskFor(s *jobs.Store, id string) (jobs.Task, error) {
@@ -54,12 +56,18 @@ func taskFor(s *jobs.Store, id string) (jobs.Task, error) {
 
 // RecordInput is only for the researcher input handler. Stage never creates inputs.
 func RecordInput(s *jobs.Store, task, by, text string) (string, error) {
+	return RecordDecision(s, task, by, text, "")
+}
+
+// RecordDecision is RecordInput for the words of a handback. The copy keeps
+// its origin, so that it can be held back wherever the handback itself is.
+func RecordDecision(s *jobs.Store, task, by, text, takeover string) (string, error) {
 	var id string
 	e := s.Locked(func() error {
 		if _, e := taskFor(s, task); e != nil || by == "" || text == "" || !utf8.ValidString(text) {
 			return ErrRestricted
 		}
-		b, e := json.Marshal(input{"ariadne.task-input/v1", task, by, text, time.Now().UTC()})
+		b, e := json.Marshal(input{"ariadne.task-input/v1", task, by, text, time.Now().UTC(), takeover})
 		if e != nil {
 			return e
 		}
@@ -116,6 +124,53 @@ func status(j *jobs.Job) (any, error) {
 	return map[string]any{"job_id": j.ID, "kind": j.Kind, "exec": j.Exec, "outcome": j.Outcome, "waiting": j.Waiting}, nil
 }
 
+// risk describes a step that waits for a review, from the records that Ariadne
+// wrote about it. The words of the author in it are checked like any text.
+func risk(s *jobs.Store, id, study string) (any, error) {
+	j, e := s.Get(id)
+	if e != nil {
+		return nil, ErrRestricted
+	}
+	task, e := taskFor(s, j.TaskID)
+	if e != nil || task.Study != study {
+		return nil, ErrRestricted
+	}
+	read := func(name string, to any) bool {
+		b, e := s.Root.ReadFile(name)
+		return e == nil && uniqueJSON(b) && json.Unmarshal(b, to) == nil
+	}
+	var why struct {
+		Job         string `json:"job_id"`
+		Action      string `json:"action"`
+		Evidence    string `json:"evidence"`
+		Plan        string `json:"plan"`
+		Alternative string `json:"alternative"`
+	}
+	if !read("policy/risks/"+id+".json", &why) || why.Job != id {
+		return nil, ErrRestricted
+	}
+	out := map[string]any{"goal": task.Goal, "action": why.Action, "evidence": why.Evidence, "plan": why.Plan, "alternative": why.Alternative}
+	if j.Kind == "tool_call" {
+		out["tool"], out["arguments"] = j.Tool, j.Args
+	}
+	if j.Proposal != "" {
+		var p struct {
+			ID      string          `json:"id"`
+			Digest  string          `json:"content_sha256"`
+			Scope   string          `json:"scope"`
+			Changes json.RawMessage `json:"changes"`
+			Purpose string          `json:"purpose"`
+			Reason  string          `json:"reason"`
+		}
+		if !identifier.MatchString(j.Proposal) || !read("proposals/"+j.Proposal+"/proposal.json", &p) || p.ID != j.Proposal || p.Digest != j.ContentSHA256 {
+			return nil, ErrRestricted
+		}
+		out["scope"], out["changes"], out["purpose"], out["reason"] = p.Scope, p.Changes, p.Purpose, p.Reason
+	}
+	raw, e := json.Marshal(out)
+	return string(raw), e
+}
+
 const instructions = "只根據已核准的資料回答。可用工具：describe_run。"
 
 func (c *Catalog) resolve(s *jobs.Store, ref Reference, a Access, sel selection, st *state) (any, error) {
@@ -156,6 +211,8 @@ func (c *Catalog) resolve(s *jobs.Store, ref Reference, a Access, sel selection,
 			return status(j)
 		}
 		return replyBody(s, j, a, sel, st)
+	case "risk":
+		return risk(s, ref.ID, a.Study)
 	case "published":
 		old := st.records[ref.ID]
 		if old.Kind != "publish" || !inherits(old, a, sel, false) {

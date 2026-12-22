@@ -112,7 +112,19 @@ func published(s *jobs.Store, study string) (Policy, error) {
 	if n == 0 {
 		return p, nil
 	}
-	e = load(s, fmt.Sprintf("%s/v%d.json", dir, n), &p)
+	return Version(s, study, n)
+}
+
+// Version reads one publication, which never changes.
+func Version(s *jobs.Store, study string, n int) (Policy, error) {
+	var p Policy
+	if !safe.MatchString(study) {
+		return p, ErrDenied
+	}
+	e := load(s, fmt.Sprintf("policy/%s/v%d.json", study, n), &p)
+	if errors.Is(e, os.ErrNotExist) {
+		return p, e
+	}
 	if e != nil || p.Study != study || p.Version != n || p.Schema != "ariadne.policy/v1" {
 		return p, ErrDenied
 	}

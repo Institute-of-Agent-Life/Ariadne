@@ -696,14 +696,18 @@ func (s *Store) Accept(id, provider string) error {
 }
 
 // Enter lets work inside this program start, unless it was stopped or taken
-// over since it was handed out. An error means that nothing ran.
+// over since it was handed out. An error means that nothing ran, and ErrTaken
+// or ErrConflict that the work can be given up.
 func (s *Store) Enter(id, name string) error {
 	return s.change(id, func(j *Job) error {
 		if j.StopRequested {
 			return ErrConflict
 		}
-		if e := s.TakenLocked(j); e != nil {
+		if e := s.TakenLocked(j); errors.Is(e, ErrTaken) {
 			return e
+		} else if e != nil {
+			// A record that cannot be read may be a takeover of this work.
+			return errors.Join(ErrConflict, e)
 		}
 		return s.accept(j, name)
 	})
@@ -985,6 +989,9 @@ func (s *Store) Resolve(id string, r Resolution) error {
 			}
 			if r != (Resolution{ConfirmUsage: true, Outcome: j.Outcome, ProviderID: r.ProviderID, Usage: r.Usage, Reason: r.Reason}) {
 				return ErrConflict
+			}
+			if old := j.Resolution; old != nil && old.Usage != nil && sum(raw(old)) != sum(raw(&r)) {
+				return ErrConflict // an earlier decision waits for its charge
 			}
 			if e := s.checkUsage(j, r.ProviderID, *r.Usage); e != nil {
 				return e

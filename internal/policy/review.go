@@ -84,6 +84,15 @@ func (r Risk) evidence(s *jobs.Store) error {
 	return nil
 }
 
+// Verdict returns the review of a risk, or nothing while there is none.
+func Verdict(s *jobs.Store, r Risk) *ReviewResult {
+	var v ReviewResult
+	if r.Status != Reviewed || load(s, reviewFile(r), &v) != nil || !r.matches(v) {
+		return nil
+	}
+	return &v
+}
+
 func (r Risk) matches(v ReviewResult) bool {
 	return v.Schema == "ariadne.review/v1" && v.RiskID == r.Job && v.ReviewID == jobs.ID(r.Review.RequestID) && v.Reviewer == r.Review.Executor && v.Checkpoint == r.Checkpoint && v.Inputs == r.Inputs &&
 		(v.Conclusion == Agree || v.Conclusion == Disagree || v.Conclusion == Unsure) && strings.TrimSpace(v.Reason) != "" && !v.At.IsZero()

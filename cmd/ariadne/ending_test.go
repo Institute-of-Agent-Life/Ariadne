@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net"
+	"net/http"
 	"os"
 	"strings"
 	"syscall"
@@ -143,5 +145,64 @@ func TestCoreLeavesRun(t *testing.T) {
 	}
 	if v.State.State != "completed" || runs != 1 {
 		t.Fatal(runs, string(encodeTest(v)))
+	}
+}
+
+// A turn that a request sent itself gets the same grace as that of a task.
+func TestCoreEndsRequest(t *testing.T) {
+	t.Parallel()
+	for exec, slow := range map[string]int{"exited": 2500, "unverified": 8000} {
+		t.Run(exec, func(t *testing.T) {
+			t.Parallel()
+			f := taskSetup(t)
+			f.share(t)
+			var script map[string]any
+			require(t, json.Unmarshal(data(t, "../../examples/p04-agents/capability/model_pass.json"), &script))
+			script["turns"].([]any)[0].(obj)["fault"] = obj{"slow_ms": slow}
+			require(t, os.WriteFile(f.script, encodeTest(script), 0600))
+			x := f.input("ability", "")
+			columns := obj{"key": x.Fields.Key, "account": x.Fields.Account, "text": x.Fields.Text, "label": x.Fields.Label, "relations": x.Fields.Relations}
+			body := encodeTest(obj{"request_id": "ability", "body": obj{"study": x.Study, "base_run": x.Base, "fields": columns, "by": x.By, "proposal": f.proposal(t, "capability-preview").ID, "sample": string(data(t, "../../examples/p04-agents/capability/records.csv"))}})
+			q, e := http.NewRequest("POST", f.api.URL+"/v1/channels/local/capability", bytes.NewReader(body))
+			require(t, e)
+			q.Header.Set("Authorization", "Bearer "+f.api.Token)
+			q.Header.Set("Content-Type", "application/json")
+			answered := make(chan struct{})
+			go func() {
+				defer close(answered)
+				if r, e := http.DefaultClient.Do(q); e == nil {
+					r.Body.Close()
+				}
+			}()
+			turns := func() (out []*jobs.Job) {
+				list, e := f.Jobs().Jobs("")
+				require(t, e)
+				for _, j := range list {
+					if j.Kind == "model_turn" {
+						out = append(out, j)
+					}
+				}
+				return out
+			}
+			until(t, "the send", func() bool {
+				x := turns()
+				return len(x) == 1 && (x[0].Exec == "intent" || x[0].Exec == "started")
+			})
+			var core serve.Core
+			f.api.ask(t, 200, "core", nil, &core)
+			require(t, syscall.Kill(core.PID, syscall.SIGTERM))
+			ended(t, f.api)
+			<-answered
+			d := detached{f.bin, f.runs, f.work}
+			f.api = d.attach(t)
+			next := d.record(t)
+			t.Cleanup(func() { syscall.Kill(next.PID, syscall.SIGTERM); ended(t, f.api) })
+			// A second turn may have been registered, but was not sent.
+			for _, j := range turns() {
+				if first := strings.HasSuffix(j.RequestID, "-turn-1"); first && j.Exec != exec || !first && !j.NeverRan() {
+					t.Fatal(string(encodeTest(j)))
+				}
+			}
+		})
 	}
 }
