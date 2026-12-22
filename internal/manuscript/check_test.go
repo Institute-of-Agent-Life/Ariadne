@@ -3,6 +3,7 @@ package manuscript
 import (
 	"encoding/json"
 	"errors"
+	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
@@ -182,6 +183,48 @@ func TestBindingOfAChangedSentence(t *testing.T) {
 	equal(t, []any{got.State, got.Pending, got.Expected}, []any{Unsourced, false, ""})
 }
 
+// One long sentence costs no more than many short ones.
+func TestLongSentences(t *testing.T) {
+	for _, x := range []string{"0.21 ", "從 20% 升至 21%，增加 1%，", "促進", "不促進 5%", "cause "} {
+		l := newLab(t)
+		began := spent(t)
+		l.write(strings.Repeat(x, 400000/len(x)) + "\n")
+		l.mark(Marks{CausalWords: []string{"帶動"}})
+		l.report()
+		l.search(Query{Results: []ResultLoc{at("old", "speed", "estimate")}, Names: []string{"進"}, Direction: up, Narrowed: "a"})
+		if took := spent(t) - began; took > 12*time.Second {
+			t.Errorf("%q took %v", x, took)
+		}
+	}
+}
+
+func TestNumberOfALostRun(t *testing.T) {
+	l := newLab(t)
+	line := "甲组 0.20，乙组 0.215。"
+	x := l.write(line + "\n")
+	l.mark(Marks{Numbers: []Binding{{ID: "a", Anchor: l.words(line, "0.20"), Value: Formula{Loc: new(at("old", "speed", "estimate"))}},
+		{ID: "b", Anchor: l.words(line, "0.215"), Value: Formula{Loc: new(at("new", "speed", "estimate"))}}}})
+	l.untrusted["old"] = true
+	got := l.report().Numbers
+	equal(t, []string{got[0].State, got[0].Note, got[1].State}, []string{NoValue, "result_unusable", Agrees})
+	l.claim("c", line, says("0", line, line, measured(at("new", "speed", "estimate"), Supports)))
+	bare := *l.Store
+	bare.Runs = nil
+	_, err := bare.Check(home, l.paper, "body")
+	is(t, err, ErrNotWired)
+	_, err = bare.Chain(home, x.ofSentence(x.Paragraphs[0].Sentences[0].ID), "sample")
+	is(t, err, ErrNotWired)
+}
+
+func TestNumbersThatAreNoStatement(t *testing.T) {
+	l := newLab(t)
+	l.write("正文一句話。\n\n```\nrate from 20% to 21%, a change of 1%, causes 0.5\n```\n")
+	r := l.report()
+	equal(t, []int{len(r.Numbers), len(r.Shares), len(r.Causal)}, []int{0, 0, 0})
+	c := l.number("系数为 0.215/2。", "0.215", Binding{Value: Formula{Loc: new(at("new", "speed", "estimate"))}})
+	equal(t, []string{c.State, c.Expected}, []string{Unclear, ""})
+}
+
 func TestSameResultInSeveralPlaces(t *testing.T) {
 	l := newLab(t)
 	value := Formula{Loc: new(at("new", "speed", "estimate"))}
@@ -217,6 +260,9 @@ func (l *lab) compared(name string) refs.Ref {
 	}
 	must(l.t, json.Unmarshal(b, &x))
 	x.Request.ComparisonRequest.Tolerance = &x.Request.Tolerance
+	for _, r := range x.Request.runs() {
+		l.runs[r.ID], l.digests[r.ID] = &Result{}, r.SHA256
+	}
 	l.Compare = func(specdiff.SequenceRequest) (any, error) { return x.Output, nil }
 	o, err := l.SaveComparison(home, me, SaveComparisonRequest{RequestID: l.head("", 0).RequestID, Paper: l.paper, ComparisonRequest: x.Request.ComparisonRequest})
 	must(l.t, err)
@@ -255,7 +301,7 @@ func TestComparisonValues(t *testing.T) {
 	l := newLab(t)
 	ref := l.compared("comparison-0.0001.json")
 	for _, x := range []struct{ table, key, field, want, reason string }{
-		{"cells", "A", "estimate", "0.215", ""}, {"cells", "A", "n", "4", ""}, {"cells", "A", "se", "", "missing"}, {"cells", "Z", "n", "", "missing"},
+		{"cells", "A", "ci.lo", "", "missing"}, {"cells", "A", "estimate", "0.215", ""}, {"cells", "A", "n", "4", ""}, {"cells", "A", "se", "", "missing"}, {"cells", "Z", "n", "", "missing"},
 		{"steps", "A>B:sample", "delta", "0.0", ""}, {"steps", "A>B:sample", "interval.lo", "", "not_estimated"}, {"steps", "B>A:sample", "delta", "", "missing"},
 		{"total", "", "delta", "0", ""}, {"total", "", "interval.hi", "", "not_estimated"},
 	} {
@@ -264,6 +310,29 @@ func TestComparisonValues(t *testing.T) {
 		equal(t, []string{q.Number, q.Reason}, []string{x.want, x.reason})
 	}
 	is(t, cell(ref, "total", "x", "delta").check(), refs.ErrInvalid)
+	x := Comparison{Output: json.RawMessage(`{"schema":"` + specdiff.SequenceSchema + `","steps":[{"from":"A","to":"B","kind":"sample","delta":0.1,"interval":{"status":"estimated","ci":[-0.1,0.3]}}],"total":0.4}`)}
+	for field, want := range map[string]string{"delta": "0.1", "interval.lo": "-0.1", "interval.hi": "0.3"} {
+		q, err := x.value(ComparisonAt{"steps", "A>B:sample", field})
+		must(t, err)
+		equal(t, q.Number, want)
+	}
+	q, err := x.value(ComparisonAt{"total", "", "delta"})
+	must(t, err)
+	equal(t, q.Number, "0.4")
+	for loc, want := range map[string]string{"speed/ci.lo": "0.1", "speed/ci.hi": "0.3", "speed/groups": "3", "warmth/n": ""} {
+		term, field, _ := strings.Cut(loc, "/")
+		q, err := l.value(at("new", term, field))
+		must(t, err)
+		equal(t, []string{q.Number, q.Reason}, []string{want, map[bool]string{true: "missing"}[want == ""]})
+	}
+	q, err = l.compute(Formula{Op: "diff", Args: []ResultLoc{at("new", "warmth", "n"), at("new", "speed", "n")}})
+	must(t, err)
+	equal(t, q.Reason, "missing")
+	l.cells["sun/score"] = "-"
+	q, err = l.value(measuredAt("sun"))
+	must(t, err)
+	equal(t, q.Reason, "missing")
+	equal(t, short(big.NewRat(1, 3)), "0.333333333333")
 	is(t, cell(ref, "steps", "A>B:sample", "se").check(), refs.ErrInvalid)
 	// Another tolerance is another object, and the first one stays as it was.
 	other := l.compared("comparison-0.001.json")
@@ -326,6 +395,13 @@ func TestCellsOfAFile(t *testing.T) {
 		must(t, err)
 		equal(t, []string{q.Number, q.Reason}, []string{x.want, x.reason})
 	}
+	for _, bad := range []ResultLoc{loc(map[string]string{"team": "fast"}, "rate"), loc(map[string]string{"group": "fast", "wave": "1"}, "share")} {
+		q, err := l.value(bad)
+		must(t, err)
+		equal(t, q.Reason != "", true)
+	}
+	twice := csvCell([]byte("group,rate,rate\nfast,1,2\n"), OutputAt{Key: map[string]string{"group": "fast"}, Column: "rate"})
+	equal(t, twice.rat, nil)
 	q, err := l.value(loc(nil, ""))
 	must(t, err)
 	equal(t, q.Reason, "not_a_number")
@@ -648,6 +724,23 @@ func TestUsesOfEverything(t *testing.T) {
 		equal(t, uses(x.of), []library.Use{{User: here, Element: x.element, Of: x.of}})
 	}
 	equal(t, uses(runRef("new")), []library.Use{})
+	// A claim, a note and an answered question name a result too.
+	fresh := at("new", "speed", "estimate")
+	q := l.asks("d", line, says("0", line, line))
+	q.Result = &fresh
+	_, err = l.SaveClaim(home, me, q)
+	must(t, err)
+	notes := l.desked().notes["body"].Is.Marks
+	notes.Margins = []Margin{{ID: "m", Anchor: l.words(line, "回覆"), Result: &fresh}}
+	l.mark(notes)
+	equal(t, uses(fresh.Ref), []library.Use{{User: here, Element: "", Of: fresh.Ref}, {User: here, Element: "m", Of: fresh.Ref}})
+	asked := l.scan(Query{Results: []ResultLoc{at("lost", "speed", "estimate")}, Names: []string{"回覆"}, Direction: up})[0].Ref
+	own := l.desked().claims[0].Ref
+	_, err = l.Answer(home, me, AnswerRequest{Head: l.head(asked.ID[len("paper/"):], 1), Paper: l.paper, State: Settled, Claim: &own, Assertion: "0", Result: new(measuredAt("sun"))})
+	must(t, err)
+	equal(t, uses(measuredAt("sun").Ref), []library.Use{{User: here, Element: "0", Of: measuredAt("sun").Ref}})
+	bound := l.search(Query{Results: []ResultLoc{fresh, measuredAt("sun")}}).Bound
+	equal(t, []string{bound[0].By, bound[1].By}, []string{"claim", "mention"})
 	// It follows the sentence, and needs no lock.
 	y := l.write("新加的一句話在前面。\n\n" + line + "\n")
 	must(t, l.Journal.Read(home, []refs.Lock{refs.Papers}, func(*refs.View) error {
@@ -725,6 +818,55 @@ func TestHiddenHypothesis(t *testing.T) {
 	equal(t, got, Judged{ID: "0", Span: a.Span, Text: a.Text, Restricted: protectedText})
 	_, err := l.Timeline(h)
 	refused(t, err, Protected)
+	l.blinded = map[refs.Ref]bool{}
+	bare := *l.Store
+	bare.Hypotheses = nil
+	_, err = bare.Assess(home, l.paper)
+	is(t, err, ErrNotWired)
+}
+
+// The evidence is still good, but the number beside it may not be shown.
+func TestRevokedNumberInAnAssertion(t *testing.T) {
+	l := newLab(t)
+	line := "回覆越快意願越高 0.20。"
+	l.write(line + "\n")
+	l.claim("c", line, says("0", line, "意願越高 0.20", l.of("a", nil)), says("1", line, "回覆越快", l.of("a", nil)))
+	l.mark(Marks{Numbers: []Binding{{ID: "n", Anchor: l.words(line, "0.20"), Value: Formula{Loc: new(at("old", "speed", "estimate"))}}}})
+	equal(t, l.assess().states(0), []string{Supported, Supported})
+	l.revoked[runRef("old")] = true
+	a := l.assess()
+	equal(t, a.states(0), []string{"", Supported})
+	equal(t, a.Claims[0].Assertions[0].Restricted, revokedText)
+	equal(t, len(a.Narrow), 1)
+	equal(t, []any{a.Narrow[0].Assertion, a.Narrow[0].Reason, a.Narrow[0].Remaining}, []any{"0", Restricted, []refs.Ref{l.lit["a"]}})
+}
+
+func TestProtectedAndRevokedNumbers(t *testing.T) {
+	line := "回覆 0.20 與意願 0.215。"
+	for _, order := range [][2]string{{"0.20", "0.215"}, {"0.215", "0.20"}} {
+		l := newLab(t)
+		l.write(line + "\n")
+		l.claim("c", line, says("0", line, line, l.of("a", nil)))
+		numbers := []Binding{}
+		for i, x := range order {
+			loc := at(map[string]string{"0.20": "old", "0.215": "new"}[x], "speed", "estimate")
+			numbers = append(numbers, Binding{ID: strconv.Itoa(i), Anchor: l.words(line, x), Value: Formula{Loc: &loc}})
+		}
+		l.mark(Marks{Numbers: numbers})
+		l.revoked[runRef("old")], l.blinded[runRef("new")] = true, true
+		equal(t, l.assess().Claims[0].Assertions[0], Judged{ID: "0", Span: Span{0, len([]rune(line))}, Text: line, Restricted: protectedText})
+	}
+}
+
+func TestCellsOfDifferentRunsMix(t *testing.T) {
+	l := newLab(t)
+	ref := l.compared("comparison-0.0001.json")
+	line := "系数为 0.215，共 4 组。"
+	l.write(line + "\n")
+	for size, want := range map[string]string{"A": Supported, "B": MixedRuns} {
+		l.claim("c", line, says("0", line, line, measured(cell(ref, "cells", "A", "estimate"), Supports), measured(cell(ref, "cells", size, "n"), Supports)))
+		equal(t, l.assess().states(0)[0], want)
+	}
 }
 
 func TestRunsOfTheArchive(t *testing.T) {

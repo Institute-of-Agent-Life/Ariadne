@@ -1,11 +1,11 @@
 package manuscript
 
 import (
+	"errors"
 	"math/big"
 	"regexp"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
@@ -97,9 +97,7 @@ func (s *Store) Check(study refs.Study, paper, document string) (*Report, error)
 	here := func(c Checked) bool { return strings.HasPrefix(c.Sentence.ID, head.ID+"#") }
 	out.Together = slices.DeleteFunc(out.Together, func(w Written) bool { return !slices.ContainsFunc(w.Numbers, here) || len(w.Numbers) < 2 })
 	for _, x := range t.spots() {
-		if x.kind != Code {
-			out.Shares = append(out.Shares, shares(t.ofSentence(t.Document.at(x).ID), x.text)...)
-		}
+		out.Shares = append(out.Shares, shares(t.ofSentence(t.Document.at(x).ID), x.text)...)
 	}
 	out.Causal, err = d.causal(t)
 	return out, err
@@ -122,9 +120,6 @@ func (d *desk) numbersOf(t *text, together *[]Written) ([]Checked, error) {
 	}
 	out := []Checked{}
 	for _, x := range t.spots() {
-		if x.kind == Code {
-			continue
-		}
 		id := t.Document.at(x).ID
 		for _, n := range numbers(x.text) {
 			if n.Kind == Label || n.Kind == Date {
@@ -170,8 +165,10 @@ func (d *desk) compare(c *Checked, b Binding) error {
 		return nil
 	}
 	q, err := d.compute(b.Value)
-	if err != nil {
+	if errors.Is(err, ErrNotWired) {
 		return err
+	} else if err != nil {
+		q = Quantity{Reason: "result_unusable"} // one lost run does not stop the check of the others
 	}
 	n := c.Number
 	c.Binding, c.Results, c.Note, c.Context = b.ID, b.Value.refs(), "", &b.Context
@@ -243,12 +240,12 @@ var (
 // shares checks "from a% to b%" against the changes that the sentence goes on to
 // state.
 func shares(ref refs.Ref, text string) []Share {
-	out, all := []Share{}, numbers(text)
-	between := func(a, b int) string { return cut(text, Span{a, b}) }
+	out, all, runes := []Share{}, numbers(text), []rune(text)
+	between := func(a, b int) string { return string(runes[a:b]) }
 	for i := 0; i+1 < len(all); i++ {
 		a, b := all[i], all[i+1]
 		if a.Unit != Percent && (a.Unit != "" || b.Unit != Percent) || b.Unit != Percent || a.Kind != Value || b.Kind != Value ||
-			!starts.MatchString(between(0, a.Span[0])) || !reaches.MatchString(between(a.Span[1], b.Span[0])) {
+			!starts.MatchString(between(max(0, a.Span[0]-20), a.Span[0])) || !reaches.MatchString(between(a.Span[1], b.Span[0])) {
 			continue
 		}
 		points := new(big.Rat).Sub(b.rat(), a.rat())
@@ -346,9 +343,7 @@ func (d *desk) causal(t *text) ([]Strong, error) {
 	out := []Strong{}
 	for _, x := range t.spots() {
 		id := t.Document.at(x).ID
-		if x.kind == Code {
-			continue
-		}
+		text := []rune(x.text)
 		for _, w := range find(verbs, "causal", x.text) {
 			s, hides := "", false
 			for _, a := range said {
@@ -359,7 +354,7 @@ func (d *desk) causal(t *text) ([]Strong, error) {
 					}
 				}
 			}
-			if s != "causal" && !hides && !denied(cut(x.text, Span{0, w.Span[0]})) {
+			if s != "causal" && !hides && !denial.MatchString(string(text[max(0, w.Span[0]-20):w.Span[0]])) {
 				out = append(out, Strong{t.ofSentence(id), w, s})
 			}
 		}
@@ -367,12 +362,5 @@ func (d *desk) causal(t *text) ([]Strong, error) {
 	return out, nil
 }
 
+// denial takes back the word that follows it.
 var denial = regexp.MustCompile(`(?i)(?:不|未|没有|沒有|并未|並未|不会|不會|不能|\b(?:not|never|cannot))\s*$`)
-
-// denied says whether the word that follows is taken back right before it.
-func denied(head string) bool {
-	if n := utf8.RuneCountInString(head); n > 20 {
-		head = cut(head, Span{n - 20, n})
-	}
-	return denial.MatchString(head)
-}

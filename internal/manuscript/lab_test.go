@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -246,6 +247,7 @@ type lab struct {
 type shelf struct {
 	sync.Mutex
 	runs      map[string]*Result
+	digests   map[string]string // of the runs that the examples name
 	outputs   map[string][]byte
 	cells     map[string]string
 	revoked   map[refs.Ref]bool
@@ -274,7 +276,7 @@ func (s *shelf) Result(ref refs.Ref) (*Result, error) {
 	if r == nil || s.untrusted[ref.ID] {
 		return nil, refs.ErrNotFound
 	}
-	if runRef(ref.ID) != ref {
+	if runRef(ref.ID) != ref && s.digests[ref.ID] != ref.SHA256 {
 		return nil, refs.ErrDigest
 	}
 	return r, nil
@@ -289,6 +291,9 @@ func (s *shelf) Output(ref refs.Ref, path, sha string) ([]byte, error) {
 func (s *shelf) Cell(ref refs.Ref, row, column string) (string, string, error) {
 	s.asked = append(s.asked, ref.ID)
 	v := s.cells[row+"/"+column]
+	if v == "-" {
+		return "", "", nil
+	}
 	if v == "" {
 		return "", "undetermined", nil
 	}
@@ -316,12 +321,21 @@ func at(run, term, field string) ResultLoc {
 	return ResultLoc{runRef(run), Locator{Report: &ReportAt{term, field}}}
 }
 
+// spent is the processor time of the test program. The time on the clock says
+// little on a busy machine.
+func spent(t testing.TB) time.Duration {
+	t.Helper()
+	var u syscall.Rusage
+	must(t, syscall.Getrusage(syscall.RUSAGE_SELF, &u))
+	return time.Duration(u.Utime.Nano() + u.Stime.Nano())
+}
+
 func newLab(t testing.TB) *lab {
 	t.Helper()
 	root, err := os.OpenRoot(t.TempDir())
 	must(t, err)
 	t.Cleanup(func() { root.Close() })
-	x := &shelf{runs: map[string]*Result{"old": report("speed", "0.20", "0.04", 3), "new": report("speed", "0.215", "0.04", 4)}, outputs: map[string][]byte{}, cells: map[string]string{},
+	x := &shelf{runs: map[string]*Result{"old": report("speed", "0.20", "0.04", 3), "new": report("speed", "0.215", "0.04", 4)}, digests: map[string]string{}, outputs: map[string][]byte{}, cells: map[string]string{},
 		revoked: map[refs.Ref]bool{}, blinded: map[refs.Ref]bool{}, untrusted: map[string]bool{}, past: map[string]Past{}}
 	j := &refs.Journal{Root: root}
 	l := &lab{Store: &Store{Journal: j, Library: &library.Store{Journal: j}, Runs: x, Access: x, Visibility: x, Measurements: x, Hypotheses: x}, shelf: x, t: t, paper: "paper", lit: map[string]refs.Ref{}}

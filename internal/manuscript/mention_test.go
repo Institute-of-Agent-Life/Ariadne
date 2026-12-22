@@ -9,6 +9,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/causal"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/specdiff"
 )
 
 // paper writes the scripted mentions, one paragraph each, and ties six of them
@@ -88,6 +89,8 @@ func TestP13_V285(t *testing.T) {
 	l.write(strings.Join(lines, "\n\n") + "\n")
 	m = l.search(q)
 	equal(t, []int{len(m.Bound), len(m.Candidates)}, []int{want.Bound, 2})
+	l.write("```\n回覆越快意願越高\n```\n")
+	equal(t, l.search(q).Candidates, []Candidate{})
 }
 
 func TestP13_Q1172(t *testing.T) {
@@ -143,6 +146,50 @@ func TestAnsweredMentions(t *testing.T) {
 	open, err = l.Open(home, l.paper, "")
 	must(t, err)
 	equal(t, len(open), 0)
+}
+
+func TestHiddenResultOfAMention(t *testing.T) {
+	l := newLab(t)
+	q := l.mentions()
+	id := l.scan(q)[0].Ref.ID[len("paper/"):]
+	claim := l.desked().claims[0].Ref
+	_, err := l.Answer(home, me, AnswerRequest{Head: l.head(id, 1), Paper: l.paper, State: Settled, Claim: &claim, Assertion: "0", Result: new(at("new", "speed", "estimate"))})
+	must(t, err)
+	get := func() Mention {
+		all, err := l.Open(home, l.paper, "")
+		must(t, err)
+		equal(t, len(all), 1)
+		return all[0].Mention
+	}
+	equal(t, get().Bound.Result, at("new", "speed", "estimate"))
+	for _, run := range []string{"old", "new"} { // the one that was asked for, and the one that was bound
+		l.revoked = map[refs.Ref]bool{runRef(run): true}
+		got := get()
+		equal(t, []any{got.Reason, got.Bound, got.Candidates, got.Words}, []any{revokedText, nil, nil, nil})
+	}
+}
+
+func TestWhatHoldsASentence(t *testing.T) {
+	l := newLab(t)
+	first, other := "快覆提升溫暖，兩組都是如此。", "旁邊的另一句話。"
+	x := l.write(first + "\n\n" + other + "\n")
+	l.claim("c", first, says("0", first, first, l.of("a", nil), l.of("d", nil)))
+	equal(t, l.holds(first), []string{Conflict})
+	equal(t, l.holds(other), []string{})
+	// The second text of the paper has sentences of the same names.
+	o, err := l.Import(home, me, ImportRequest{Head: l.head("talk", 0), Paper: l.paper, Format: Markdown, Data: []byte(first + "\n\n" + other + "\n")})
+	must(t, err)
+	talk := l.open(o.Ref)
+	equal(t, talk.Paragraphs[0].Sentences[0].ID, x.Paragraphs[0].Sentences[0].ID)
+	held, err := l.Holds(home, talk.ofSentence(talk.Paragraphs[0].Sentences[0].ID))
+	must(t, err)
+	equal(t, held, []string{})
+	l.revoked[l.lit["a"]] = true
+	equal(t, l.holds(first), []string{Restricted})
+	l.revoked = map[refs.Ref]bool{}
+	next := "快覆提升溫暖，只有一組如此。"
+	l.write(next+"\n\n"+other+"\n", Tie{x.Paragraphs[0].Sentences[0].ID, next})
+	equal(t, l.holds(next), []string{"anchor_pending", Conflict})
 }
 
 func directions(t *testing.T) {
@@ -220,11 +267,30 @@ func TestP13_Q7580(t *testing.T) {
 			_, err := words.SaveConstruct(home, me, causal.ConstructRequest{Head: l.head(name, 0), Meaning: causal.Meaning{Name: name, Aliases: names[name]}})
 			must(t, err)
 		}
+		must(t, l.Journal.Root.MkdirAll("dictionary/"+home.Dir()+"/constructs/empty", 0o700))
 		m := l.search(Query{Results: []ResultLoc{at("old", "speed", "estimate")}, Names: []string{"回覆", "reply"}, Direction: up})
 		equal(t, len(m.Conflicts) > 0, apart == s.Expected.V285.Alias_Conflict)
 		if apart {
 			equal(t, []string{m.Conflicts[0].Construct.ID, m.Conflicts[1].Construct.ID}, []string{"length", "speed"})
 		}
+	}
+}
+
+// The dictionary of every study is searched that a construct of the question is in.
+func TestAliasInAnotherStudy(t *testing.T) {
+	l := newLab(t)
+	l.mentions()
+	words := &causal.Store{Journal: l.Journal, Library: l.Library}
+	save := func(id, name string) refs.Ref {
+		o, err := words.SaveConstruct(south, me, causal.ConstructRequest{Head: l.head(id, 0), Meaning: causal.Meaning{Name: name, Aliases: []string{"reply"}}})
+		must(t, err)
+		return o.Ref
+	}
+	speed := save("speed", "速度")
+	save("length", "長度")
+	m := l.search(Query{Results: []ResultLoc{at("old", "speed", "estimate")}, Constructs: []refs.Ref{speed}, Direction: up})
+	for _, id := range []string{"speed", "length"} {
+		equal(t, slices.ContainsFunc(m.Conflicts, func(a Alias) bool { return a.Construct.ID == id }), true)
 	}
 }
 
@@ -300,6 +366,23 @@ func TestCausalWordNeedsEvidence(t *testing.T) {
 	e.Shows.Strength = "causal"
 	l.claim("c", line, says("0", line, line, e))
 	equal(t, l.report().Causal, []Strong{})
+	// The same words in another text have no such evidence.
+	o, err := l.Import(home, me, ImportRequest{Head: l.head("talk", 0), Paper: l.paper, Format: Markdown, Data: []byte(line + "\n")})
+	must(t, err)
+	talk := l.open(o.Ref)
+	equal(t, talk.Paragraphs[0].Sentences[0].ID, l.open(l.doc).Paragraphs[0].Sentences[0].ID)
+	other, err := l.Store.Check(home, l.paper, "talk")
+	must(t, err)
+	equal(t, len(other.Causal), 1)
+	// Nobody may say that hidden evidence does not show it.
+	weak := e
+	weak.Shows.Strength = "association"
+	l.claim("c", line, says("0", line, line, weak))
+	equal(t, l.report().Causal[0].Shown, "association")
+	l.blinded[runRef("new")] = true
+	equal(t, l.report().Causal, []Strong{})
+	delete(l.blinded, runRef("new"))
+	l.claim("c", line, says("0", line, line, e))
 	l.untrusted["new"] = true
 	equal(t, len(l.report().Causal), 1)
 	delete(l.untrusted, "new")
@@ -401,7 +484,42 @@ func TestChainToASource(t *testing.T) {
 	// A source that may not be shown stands without a name.
 	l.claim("c", line, says("0", line, line, l.of("a", nil)))
 	l.revoked[source] = true
-	equal(t, l.steps(line, "source"), []string{})
+	links, err := l.Chain(home, l.open(l.doc).ofSentence(here.ID[len("paper/body#"):]), "source")
+	must(t, err)
+	equal(t, links[1:], []Link{{Kind: "claim", Assertion: "0", Hidden: revokedText}})
+}
+
+func TestChainStopsAtWhatIsNoBasis(t *testing.T) {
+	l := newLab(t)
+	line := "一句有依據的話。"
+	x := l.write(line + "\n")
+	estimate := measured(at("new", "speed", "estimate"), Supports)
+	l.claim("c", line, says("0", line, line, estimate))
+	links, err := l.Chain(home, x.ofSentence("s2"), "sample")
+	must(t, err)
+	equal(t, []any{len(links), links[1].Result.field(), links[2].Label}, []any{3, "estimate", "full"})
+	l.runs["new"].Report = nil
+	equal(t, l.steps(line, "sample"), []string{})
+	l.untrusted["new"] = true
+	equal(t, l.steps(line, "sample"), []string{})
+	delete(l.untrusted, "new")
+	estimate.Relation = DoesNotAddress
+	l.runs["new"] = report("speed", "0.2", "0.04", 3)
+	l.claim("c", line, says("0", line, line, estimate))
+	equal(t, l.steps(line, "sample"), []string{})
+	// A sentence of another paper is where the chain of this one ends.
+	_, err = l.SavePaper(home, me, PaperRequest{Head: l.head("other", 0), Plan: Plan{Title: "另一篇"}})
+	must(t, err)
+	o, err := l.Import(home, me, ImportRequest{Head: l.head("body", 0), Paper: "other", Format: Markdown, Data: []byte(line + "\n")})
+	must(t, err)
+	d, err := l.desk(home, "other")
+	must(t, err)
+	there, err := d.text(o.Ref)
+	must(t, err)
+	l.claim("c", line, says("0", line, line, Support{Ref: there.ofSentence("s2"), Aspect: "inference", Relation: Supports}))
+	equal(t, l.steps(line, "sample"), []string{})
+	// And neither paper lists what is in the other.
+	equal(t, []int{len(d.claims), len(d.heads), len(l.desked().heads)}, []int{0, 1, 1})
 }
 
 func TestP13_Q7777_reversal(t *testing.T) {
@@ -409,6 +527,9 @@ func TestP13_Q7777_reversal(t *testing.T) {
 	first := "合成研究的回覆速度和意願正相關，這在兩組人裡都看得到。"
 	second := strings.Replace(first, "正相關", "負相關", 1)
 	l.write(first + "\n")
+	start, err := l.Reversals(home, l.paper, "body")
+	must(t, err)
+	equal(t, start, []Reversal{})
 	x := l.write(second + "\n")
 	get := func() []Reversal {
 		out, err := l.Reversals(home, l.paper, "body")
@@ -417,6 +538,12 @@ func TestP13_Q7777_reversal(t *testing.T) {
 	}
 	r := get()
 	equal(t, len(r), 1)
+	other := "旁邊的另一句話沒有改動。"
+	l.write(first + "\n\n" + other + "\n")
+	l.claim("other", other, says("0", other, other, l.of("a", nil)))
+	x = l.write(second + "\n\n" + other + "\n")
+	r = get()
+	equal(t, len(r), 1)
 	equal(t, []string{r[0].OldText, r[0].NewText, r[0].Was[0].Text, r[0].Is[0].Text}, []string{first, second, "正相關", "負相關"})
 	equal(t, []any{r[0].Gap, r[0].Evidence}, []any{true, []refs.Ref{}})
 	l.claim("c", second, says("0", second, "負相關", l.of("a", nil)))
@@ -424,8 +551,12 @@ func TestP13_Q7777_reversal(t *testing.T) {
 	equal(t, []any{r[0].Gap, r[0].Evidence, r[0].New}, []any{false, []refs.Ref{l.lit["a"]}, x.ofSentence(x.Paragraphs[0].Sentences[0].ID)})
 	l.write(second + "\n")
 	equal(t, get(), []Reversal{})
-	_, err := l.Reversals(home, l.paper, "talk")
+	_, err = l.Reversals(home, l.paper, "talk")
 	is(t, err, refs.ErrNotFound)
+	// Only the words that one of the two has are named.
+	was, now := apart("沒有證據說兩者正相關 0.2。", "沒有證據說兩者負相關 0.3。")
+	equal(t, []int{len(was), len(now)}, []int{2, 2})
+	equal(t, []string{was[0].Text, was[1].Text, now[0].Text, now[1].Text}, []string{"正相關", "0.2", "負相關", "0.3"})
 }
 
 func TestP13_Q7577(t *testing.T) {
@@ -454,6 +585,21 @@ func TestP13_Q7577(t *testing.T) {
 		_, err = l.Differences(pair[0], pair[1])
 		is(t, err, refs.ErrInvalid)
 	}
+	ref := l.compared("comparison-0.0001.json")
+	got, err = l.Differences(cell(ref, "steps", "A>B:sample", "delta"), cell(ref, "steps", "B>C:spec", "delta"))
+	must(t, err)
+	equal(t, got, Changed{Fields: []string{}})
+	got, err = l.Differences(cell(ref, "cells", "A", "n"), cell(ref, "cells", "D", "n"))
+	must(t, err)
+	equal(t, got.Fields, []string{"estimate", "se", "ci.lo", "ci.hi", "n", "groups"})
+	l.Compare = func(specdiff.SequenceRequest) (any, error) {
+		return json.RawMessage(`{"schema":"` + specdiff.SequenceSchema + `","cells":[{"cell":"A","status":"ok","estimate":1,"n":4},{"cell":"B","status":"ok","estimate":2,"n":4}]}`), nil
+	}
+	o, err := l.SaveComparison(home, me, SaveComparisonRequest{RequestID: "two", Paper: l.paper, ComparisonRequest: ComparisonRequest{OriginalOld: runRef("old"), CommonOld: runRef("old"), CommonNew: runRef("new")}})
+	must(t, err)
+	got, err = l.Differences(cell(o.Ref, "cells", "A", "n"), cell(o.Ref, "cells", "B", "n"))
+	must(t, err)
+	equal(t, got.Fields, []string{"estimate"})
 	l.blinded[runRef("old")] = true
 	_, err = l.Differences(a, b)
 	refused(t, err, Protected)

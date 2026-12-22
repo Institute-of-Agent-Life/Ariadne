@@ -117,9 +117,6 @@ func (d *desk) judge(a Assertion, list []weighed, numbers []ResultLoc) (verdict,
 		return out, err
 	}
 	out.state = decide(votes, out.mixed, len(out.beyond) > 0)
-	if out.state != OutOfScope {
-		out.beyond = []string{}
-	}
 	slices.Sort(out.flags)
 	return out, nil
 }
@@ -496,34 +493,23 @@ func (d *desk) deleted(ref refs.Ref) (bool, error) {
 	return true, nil
 }
 
-// boundIn lists the results that numbers inside a range are bound to.
+// boundIn lists the results that numbers inside a range are bound to, in the
+// newest version. A sentence that was rewritten waits for new evidence anyway.
 func (d *desk) boundIn(a Anchor, at Span) ([]ResultLoc, string, error) {
 	out, state := []ResultLoc{}, open
 	places, err := d.now(a)
-	if err != nil {
-		return nil, "", err
+	if err != nil || len(places) == 0 || places[0].State != Confirmed {
+		return out, state, err
 	}
-	for _, n := range d.notes {
-		for _, b := range n.Is.Numbers {
-			stands := []Place{{b.Anchor.Sentence, b.Anchor.Span, "", Confirmed}}
-			if b.Anchor.Document != a.Document {
-				if stands, err = d.follow(b.Anchor, a.Document); err != nil {
-					return nil, "", err
-				}
+	here := places[0].Sentence
+	at = carried(d.sentenceOf(a), d.texts[d.head(a.Document)].said(here), at)
+	for _, id := range sortedKeys(d.notes) {
+		for _, b := range d.notes[id].Is.Numbers {
+			stands, err := d.now(b.Anchor)
+			if err != nil {
+				return nil, "", err
 			}
-			same := slices.ContainsFunc(stands, func(p Place) bool { return p.Sentence == a.Sentence && inside(p.Span, at) })
-			if !same && b.Anchor.Document.ID == a.Document.ID && b.Anchor.Document.Version > a.Document.Version && len(places) > 0 {
-				// The number was bound in a later version of the same sentence.
-				now, err := d.now(b.Anchor)
-				if err != nil {
-					return nil, "", err
-				}
-				for _, p := range places {
-					in := carried(d.sentenceOf(a), d.texts[d.head(a.Document)].said(p.Sentence), at)
-					same = same || p.State == Confirmed && slices.ContainsFunc(now, func(q Place) bool { return q.Sentence == p.Sentence && inside(q.Span, in) })
-				}
-			}
-			if !same {
+			if b.Anchor.Document.ID != a.Document.ID || !slices.ContainsFunc(stands, func(p Place) bool { return p.Sentence == here && inside(p.Span, at) }) {
 				continue
 			}
 			hides, err := d.gate(Derived, b.Value.refs()...)

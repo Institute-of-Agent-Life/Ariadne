@@ -140,9 +140,6 @@ func (d *desk) search(q Query) (*Mentions, error) {
 	for _, t := range d.latest() {
 		for _, x := range t.spots() {
 			ref := t.ofSentence(t.Document.at(x).ID)
-			if x.kind == Code {
-				continue
-			}
 			if all := find(whole, "scope", x.text); q.Narrowed != "" && len(all) > 0 {
 				out.Scope = append(out.Scope, Candidate{ref, x.text, all, lowConfidence})
 			}
@@ -192,18 +189,22 @@ func (d *desk) anchored(document refs.Ref, figure string) bool {
 }
 
 func named(text string, names []string) []Word {
-	out := []Word{}
+	out, runes := []Word{}, []rune(text)
 	have, at := normalized(text)
+	taken := make([]bool, len(have))
 	for _, name := range names {
 		want := []rune(norm(name))
 		for i := 0; i+len(want) <= len(have); i++ {
-			if string(have[i:i+len(want)]) != string(want) || partOfWord(have, i, i+len(want)) {
+			end := i + len(want)
+			if !slices.Equal(have[i:end], want) || partOfWord(have, i, end) || slices.Contains(taken[i:end], true) {
 				continue
 			}
-			s := Span{at[i][0], at[i+len(want)-1][1]}
-			if !slices.ContainsFunc(out, func(w Word) bool { return meets(w.Span, s) }) {
-				out = append(out, Word{"name", s, cut(text, s)})
+			s := Span{at[i][0], at[end-1][1]}
+			out = append(out, Word{"name", s, string(runes[s[0]:s[1]])})
+			for ; i < end; i++ {
+				taken[i] = true
 			}
+			i--
 		}
 	}
 	slices.SortFunc(out, func(a, b Word) int { return a.Span[0] - b.Span[0] })

@@ -258,13 +258,9 @@ func (s *Store) gate(use string, list ...refs.Ref) (string, error) {
 		return "", ErrNotWired
 	}
 	out := open
-	seen := map[refs.Ref]bool{}
 	for len(list) > 0 {
 		ref := list[0]
-		if list = list[1:]; seen[ref] {
-			continue
-		}
-		seen[ref] = true
+		list = list[1:]
 		if err := s.Access.Check(ref, use); errors.Is(err, ErrRevoked) {
 			return Revoked, nil
 		} else if err != nil {
@@ -292,31 +288,19 @@ func (s *Store) behind(ref refs.Ref) ([]refs.Ref, error) {
 	switch ref.Kind {
 	case "comparison":
 		x, err := load[Comparison](s.disk(), "comparison", ref)
-		return x.Request.runs(), missing(err)
+		return x.Request.runs(), err
 	case "claim":
 		x, err := load[library.Claim](s.disk(), "claim", ref)
 		out := []refs.Ref{}
 		for _, p := range x.Passages {
 			out = append(out, p.Ref)
 		}
-		return out, missing(err)
+		return out, err
 	case "passage":
 		x, err := load[library.Passage](s.disk(), "passage", ref)
-		if err != nil {
-			return nil, missing(err)
-		}
-		return []refs.Ref{x.Source}, nil
+		return []refs.Ref{x.Source}, err
 	}
 	return nil, nil
-}
-
-// missing passes over an object that is not there. Whoever uses the object finds
-// that out later, after the gate.
-func missing(err error) error {
-	if errors.Is(err, refs.ErrNotFound) || errors.Is(err, refs.ErrDigest) {
-		return nil
-	}
-	return err
 }
 
 // cited checks a reference that a request wants to store. Studies that are made

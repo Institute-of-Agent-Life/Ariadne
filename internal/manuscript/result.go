@@ -313,9 +313,6 @@ func (s *Store) SaveComparison(study refs.Study, by refs.Actor, q SaveComparison
 		return refs.Object{}, invalid("output")
 	}
 	ref := refs.Ref{Study: study, Kind: "comparison", ID: fs.Hash(content), SHA256: fs.Hash(content)}
-	if o, err := s.disk().Resolve(ref); err == nil {
-		return o, nil
-	}
 	r, err := s.write(study, by, library.Head{RequestID: q.RequestID}, "comparison", q, func(tx *refs.Tx) error {
 		if _, err := tx.Latest("paper", q.Paper); err != nil {
 			return err
@@ -324,7 +321,7 @@ func (s *Store) SaveComparison(study refs.Study, by refs.Actor, q SaveComparison
 		return err
 	})
 	if err != nil {
-		// Two requests can have made the same comparison at the same time.
+		// Another request can have made the same comparison before.
 		if stale := (*refs.Stale)(nil); errors.As(err, &stale) && stale.Latest.Ref == ref {
 			return stale.Latest, nil
 		}

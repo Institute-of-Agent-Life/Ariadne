@@ -136,9 +136,6 @@ func (d *desk) receive(t, old *text) (Received, error) {
 	}
 	for _, x := range t.spots() {
 		id := t.Document.at(x).ID
-		if x.kind == Code {
-			continue
-		}
 		before := strings.Join(was[id], " ")
 		had := map[string]int{}
 		for _, text := range was[id] {

@@ -338,6 +338,23 @@ func TestP13_R16_11(t *testing.T) {
 	equal(t, []int{len(in.Received[0].NoRun), len(in.Received[0].Renumbered)}, []int{0, 2})
 }
 
+func TestLetterThatDividesASentence(t *testing.T) {
+	l := newLab(t)
+	first := "甲组的回复比较快而且稳定，乙组的回复比较慢，仍需另行核对。"
+	x := l.write(first + "\n\n```\nn = 3\n```\n")
+	a, b := "甲组的回复比较快而且稳定，", "乙组的回复比较慢，仍需另行核对。"
+	l.receive("l", 0, x.ref, a+"\n\n"+b+"\n\n```\nn = 4\n```\n")
+	in, err := l.Received(home, l.paper, "body")
+	must(t, err)
+	equal(t, in.Received[0].NoRun, []NewNumber{})
+	letter := l.open(in.Received[0].Document)
+	equal(t, letter.edits()[x.Structure.idOf(t, first)].Text, a+b)
+	// What stands in a letter stands nowhere in the main version.
+	places, err := l.desked().follow(Anchor{Document: letter.ref, Sentence: letter.Structure.idOf(t, b), Span: Span{0, 2}, Text: "乙组"}, l.doc)
+	must(t, err)
+	equal(t, places, []Place{})
+}
+
 func TestIncomingNumberWithARun(t *testing.T) {
 	l := newLab(t)
 	in := l.received(nil)
@@ -494,6 +511,7 @@ func TestMarkRefusals(t *testing.T) {
 		"unknown op":      {with(func(b *Binding) { b.Value = Formula{Op: "sum", Args: []ResultLoc{*value.Loc, *value.Loc}} }), refs.ErrInvalid},
 		"unknown run":     {with(func(b *Binding) { b.Value = Formula{Loc: new(at("lost", "speed", "estimate"))} }), refs.ErrNotFound},
 		"field":           {with(func(b *Binding) { b.Value = Formula{Loc: new(at("new", "speed", "beta"))} }), refs.ErrInvalid},
+		"margin result":   {Marks{Margins: []Margin{{ID: "m", Anchor: good.Anchor, Result: new(at("lost", "speed", "estimate"))}}}, refs.ErrNotFound},
 		"claim kind":      {Marks{Margins: []Margin{{ID: "m", Anchor: good.Anchor, Claim: &x.ref}}}, refs.ErrInvalid},
 		"unknown claim":   {Marks{Margins: []Margin{{ID: "m", Anchor: good.Anchor, Claim: &refs.Ref{Study: home, Kind: "paper_claim", ID: "paper/c", Version: 1}}}}, refs.ErrNotFound},
 		"reason":          {Marks{Deletions: []Deletion{{x.ofSentence("s2"), " "}}}, refs.ErrInvalid},

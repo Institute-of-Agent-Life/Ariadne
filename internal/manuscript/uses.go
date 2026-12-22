@@ -33,9 +33,6 @@ func (s *Store) Uses(study refs.Study, of []refs.Ref) ([]library.Use, error) {
 			return nil, err
 		}
 		for _, paper := range papers {
-			if slices.Contains(reserved, paper) || !plainID.MatchString(paper) {
-				continue
-			}
 			d, err := s.published(home, paper)
 			if err != nil {
 				return nil, err

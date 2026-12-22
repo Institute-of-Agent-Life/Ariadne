@@ -222,7 +222,7 @@ func TestP13_Q7877(t *testing.T) {
 	l.claim("c", "快覆提升溫暖。", a)
 	got := l.assess().Claims[0].Assertions[0]
 	equal(t, got.State, script(t).Expected.Literature.Level)
-	equal(t, got.Beyond[0].Kind, "level")
+	equal(t, got.Beyond, []Word{{"level", a.Span, a.Text}})
 	a.Wording.Level = "team"
 	l.claim("c", "快覆提升溫暖。", a)
 	equal(t, l.assess().states(0)[0], Supported)
@@ -338,6 +338,8 @@ func TestP13_Q7873(t *testing.T) {
 		got := l.judge(e...)
 		if joined {
 			equal(t, got.Independent, want)
+			// What speaks against the words is not one of the sources for them.
+			equal(t, l.judge(append(e, l.of("d", nil))...).Independent, want)
 		} else {
 			equal(t, got.Independent, 2)
 		}
@@ -385,6 +387,23 @@ func TestP13_Q7879(t *testing.T) {
 	// A number of the sentence that is bound to the other run mixes them again.
 	l.mark(Marks{Numbers: []Binding{{ID: "n", Anchor: l.words(line, "3"), Value: Formula{Loc: new(at("old", "speed", "n"))}}}})
 	equal(t, l.assess().states(0)[0], MixedRuns)
+	// It is found where both stand now, and only inside the words of the assertion.
+	l.write("新加的一段放在前面。\n\n" + line + "\n")
+	equal(t, l.assess().states(0)[0], MixedRuns)
+	l.claim("c", line, says("0", line, "快覆提升溫暖 0.215", measured(at("new", "speed", "estimate"), Supports)))
+	equal(t, l.assess().states(0)[0], Supported)
+}
+
+// A claim of the library shows at most what it says itself.
+func TestStrengthOfALibraryClaim(t *testing.T) {
+	l := newLab(t)
+	l.write("快覆提升溫暖。\n")
+	for strength, want := range map[string]string{"association": Supported, "causal": OutOfScope} {
+		a := says("0", "快覆提升溫暖。", "快覆提升溫暖", l.of("a", func(e *Support) { e.Shows = Wording{} }))
+		a.Wording = Wording{Strength: strength}
+		l.claim("c", "快覆提升溫暖。", a)
+		equal(t, l.assess().states(0)[0], want)
+	}
 }
 
 func TestUnfreeze(t *testing.T) {
@@ -461,6 +480,41 @@ func TestP13_C15_only_counterevidence_deleted(t *testing.T) {
 	// The finding still counts. The text is not better supported without it.
 	equal(t, []any{got.states(0)[0], got.Claims[0].Assertions[0].Frozen}, []any{Conflict, []string{Conflict, CounterRemoved}})
 	equal(t, got.Tombstones[0].Text, want.Tombstone)
+}
+
+// A finding that was only reworded is still in the paper.
+func TestCounterevidenceThatWasReworded(t *testing.T) {
+	l := newLab(t)
+	first, second := "快覆提升溫暖。", "唯一反證是另一組的反向訪談。"
+	x := l.write(first + "\n\n" + second + "\n")
+	counter := x.ofSentence(x.Structure.idOf(t, second))
+	l.claim("c", first, says("0", first, first, Support{Ref: counter, Aspect: "inference", Relation: Contradicts, Reviewed: true}))
+	l.write(first+"\n\n另一組的訪談方向相反。\n", Tie{x.Structure.idOf(t, second), "另一組的訪談方向相反。"})
+	equal(t, l.assess().Claims[0].Assertions[0].Frozen, nil)
+	l.write(first + "\n")
+	equal(t, l.assess().Claims[0].Assertions[0].Frozen, []string{CounterRemoved})
+	d := l.desked()
+	for _, ref := range []refs.Ref{{Study: south, Kind: "sentence", ID: counter.ID, Version: 1}, {Study: home, Kind: "sentence", ID: "other/body#s2", Version: 1}} {
+		gone, err := d.deleted(ref)
+		must(t, err)
+		equal(t, gone, false)
+	}
+}
+
+// What has to be narrowed is named where it stands now, and by the old text once
+// that was rewritten.
+func TestNarrowedSentenceIsTheNewest(t *testing.T) {
+	l := newLab(t)
+	first := "快覆提升溫暖，兩組都是如此。"
+	x := l.write(first + "\n")
+	l.claim("c", first, says("0", first, "快覆提升溫暖", l.of("a", nil)))
+	old := x.ofSentence(x.Structure.idOf(t, first))
+	y := l.write("新加的一段放在前面。\n\n" + first + "\n")
+	equal(t, l.assess(l.lit["a"]).Narrow[0].Sentence, y.ofSentence(y.Structure.idOf(t, first)))
+	l.write("快覆提升溫暖，只有一組如此。\n", Tie{y.Structure.idOf(t, first), "快覆提升溫暖，只有一組如此。"})
+	equal(t, l.assess(l.lit["a"]).Narrow[0].Sentence, old)
+	l.write("新加的一段放在前面。\n")
+	equal(t, l.assess(l.lit["a"]).Narrow, []Narrowed{})
 }
 
 func TestClaimRefusals(t *testing.T) {
@@ -563,6 +617,15 @@ func TestResultsThatLostTheirNumber(t *testing.T) {
 	bare.Library = nil
 	_, err := bare.Assess(home, l.paper)
 	is(t, err, ErrNotWired)
+	// Without a reader of runs nobody can say that a run fell away.
+	for _, loc := range []ResultLoc{at("new", "speed", "estimate"), measuredAt("sun")} {
+		l.cells["sun/score"] = "0.2"
+		l.judge(measured(loc, Supports))
+		bare = *l.Store
+		bare.Runs, bare.Measurements = nil, nil
+		_, err = bare.Assess(home, l.paper)
+		is(t, err, ErrNotWired)
+	}
 }
 
 // What fell away since does not stop the researcher from changing the claim.

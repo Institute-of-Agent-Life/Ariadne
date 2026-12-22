@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 func read(t testing.TB, format, text string) parsed {
@@ -289,13 +290,13 @@ func TestUnsafeFiles(t *testing.T) {
 		"long tag":        {Docx, docx(t, "<w:p "+strings.Repeat(`a=">" `, 20000)+"></w:p>", ""), "too_large"},
 		"many nodes":      {Docx, docx(t, "<w:p><w:r>"+strings.Repeat("<w:t/>", mostNodes+1)+"</w:r></w:p>", ""), "too_large"},
 	} {
-		began := time.Now()
+		began := spent(t)
 		_, err := parse(x.format, x.data)
 		var r *library.Refused
 		if x.want == "" && !errors.Is(err, ErrFile) || x.want != "" && (!errors.As(err, &r) || r.Reasons[0] != x.want) {
 			t.Errorf("%s: %v", name, err)
 		}
-		if took := time.Since(began); took > 20*time.Second {
+		if took := spent(t) - began; took > 20*time.Second {
 			t.Errorf("%s took %v", name, took)
 		}
 	}
@@ -322,7 +323,7 @@ func TestSlowFiles(t *testing.T) {
 		Latex:    {`\footnote{`, `\begin{x}`, `\begin{verbatim}`, "{", "[", "a&", `\input `, `\section{a}`, "%\n", "$$", `\begin{tabular}`, `\item `, `\label{a}`},
 	} {
 		for _, x := range parts {
-			began := time.Now()
+			began := spent(t)
 			data := strings.Repeat(x, n/len(x))
 			p, err := parse(format, []byte(data))
 			var r *library.Refused
@@ -333,9 +334,32 @@ func TestSlowFiles(t *testing.T) {
 				numbers(q.Text)
 				signs(q.Text)
 			}
-			if took := time.Since(began); took > 8*time.Second {
+			if took := spent(t) - began; took > 8*time.Second {
 				t.Errorf("%q took %v", x, took)
 			}
 		}
 	}
+}
+
+// reads checks that every sentence stands in the base where its ranges say.
+func (s *Structure) reads(base []byte) bool {
+	for _, p := range s.Paragraphs {
+		if fs.Hash([]byte(p.Text)) != p.SHA256 {
+			return false
+		}
+		runes := []rune(p.Text)
+		for _, x := range p.Sentences {
+			var text []byte
+			for _, r := range x.Base {
+				if r[0] < 0 || r[1] < r[0] || r[1] > len(base) {
+					return false
+				}
+				text = append(text, base[r[0]:r[1]]...)
+			}
+			if fs.Hash(text) != x.SHA256 || string(text) != string(runes[x.Span[0]:x.Span[1]]) {
+				return false
+			}
+		}
+	}
+	return true
 }

@@ -239,19 +239,12 @@ func carried(from, to string, s Span) Span {
 	}
 	_, a := normalized(from)
 	_, b := normalized(to)
-	out := Span{-1, -1}
-	for i, at := range a {
-		if i < len(b) && meets(at, s) {
-			if out[0] < 0 {
-				out[0] = b[i][0]
-			}
-			out[1] = b[i][1]
-		}
+	first := slices.IndexFunc(a, func(at Span) bool { return meets(at, s) })
+	last := first
+	for last+1 < len(a) && meets(a[last+1], s) {
+		last++
 	}
-	if out[0] < 0 {
-		return Span{0, len([]rune(to))}
-	}
-	return out
+	return Span{b[first][0], b[last][1]}
 }
 
 // head is the newest version of the document that a version belongs to.
@@ -270,11 +263,7 @@ func cutSentence(ref refs.Ref) (document refs.Ref, id string, ok bool) {
 
 // version completes the name of a version of this paper with its digest.
 func (d *desk) version(document refs.Ref) (refs.Ref, bool) {
-	head := d.head(document)
-	if head.Kind == "" {
-		return refs.Ref{}, false
-	}
-	chain, err := d.chain(head)
+	chain, err := d.chain(d.head(document))
 	if err != nil {
 		return refs.Ref{}, false
 	}

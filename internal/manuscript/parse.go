@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"unicode/utf8"
-
-	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 const (
@@ -51,26 +49,4 @@ func parse(format string, data []byte) (parsed, error) {
 	var err error
 	out.Structure, err = d.build()
 	return out, err
-}
-
-// reads checks that every sentence stands in the base where its ranges say.
-func (s *Structure) reads(base []byte) bool {
-	for _, p := range s.Paragraphs {
-		if fs.Hash([]byte(p.Text)) != p.SHA256 {
-			return false
-		}
-		for _, x := range p.Sentences {
-			var text []byte
-			for _, r := range x.Base {
-				if r[0] < 0 || r[1] < r[0] || r[1] > len(base) {
-					return false
-				}
-				text = append(text, base[r[0]:r[1]]...)
-			}
-			if fs.Hash(text) != x.SHA256 || string(text) != cut(p.Text, x.Span) {
-				return false
-			}
-		}
-	}
-	return true
 }

@@ -1,6 +1,7 @@
 package manuscript
 
 import (
+	"errors"
 	"slices"
 	"strings"
 
@@ -19,7 +20,8 @@ type Link struct {
 }
 
 // Chain finds the shortest way from a sentence to the sample or the model of a
-// run, or to a source. It is empty if there is none.
+// run, or to a source. If there is none it ends at the first basis that may not
+// be shown, and is empty without such a one.
 func (s *Store) Chain(study refs.Study, sentence refs.Ref, to string) ([]Link, error) {
 	if !one(to, "sample", "model", "source") {
 		return nil, invalid("to")
@@ -33,6 +35,7 @@ func (s *Store) Chain(study refs.Study, sentence refs.Ref, to string) ([]Link, e
 	if err != nil {
 		return nil, err
 	}
+	hides := []Link{}
 	todo := [][]Link{{{Kind: "sentence", Ref: sentence, Label: text}}}
 	seen := map[string]bool{}
 	for len(todo) > 0 {
@@ -46,6 +49,9 @@ func (s *Store) Chain(study refs.Study, sentence refs.Ref, to string) ([]Link, e
 		if err != nil {
 			return nil, err
 		}
+		if last.Hidden != "" && len(hides) == 0 {
+			hides = path
+		}
 		if seen[key] || last.Hidden != "" {
 			continue
 		}
@@ -58,7 +64,7 @@ func (s *Store) Chain(study refs.Study, sentence refs.Ref, to string) ([]Link, e
 			todo = append(todo, append(slices.Clone(path), x))
 		}
 	}
-	return []Link{}, nil
+	return hides, nil
 }
 
 func (d *desk) reads(sentence refs.Ref) (string, error) {
@@ -72,7 +78,9 @@ func (d *desk) links(at Link) ([]Link, error) {
 		return d.basis(at.Ref)
 	case "run":
 		r, err := d.result(at.Ref)
-		if err != nil || r.Report == nil {
+		if errors.Is(err, ErrNotWired) {
+			return nil, err
+		} else if err != nil || r.Report == nil {
 			return nil, nil // it may not serve as evidence any more
 		}
 		return []Link{{Kind: "sample", Ref: at.Ref, Label: r.Report.Sample}, {Kind: "model", Ref: at.Ref, Label: r.ModelSHA256}}, nil
@@ -229,15 +237,12 @@ type Changed struct {
 // Differences compares the same coefficient in two runs or two cells.
 func (s *Store) Differences(a, b ResultLoc) (Changed, error) {
 	out := Changed{Fields: []string{}}
-	if a.field() == "" || b.field() == "" || a.Ref.Kind != b.Ref.Kind {
+	steps := func(l ResultLoc) bool { return l.Locator.Comparison != nil && l.Locator.Comparison.Table != "cells" }
+	if a.field() == "" || b.field() == "" || a.Ref.Kind != b.Ref.Kind || steps(a) != steps(b) {
 		return out, invalid("locator")
 	}
 	if err := s.permitted(Derived, a.Ref, b.Ref); err != nil {
 		return out, err
-	}
-	steps := func(l ResultLoc) bool { return l.Locator.Comparison != nil && l.Locator.Comparison.Table != "cells" }
-	if steps(a) != steps(b) {
-		return out, invalid("locator")
 	}
 	fields := cellFields
 	if steps(a) {
