@@ -62,3 +62,12 @@ func (v *VerifiedRun) CSV(name string) (*csv.Reader, error) {
 	}
 	return sampleCSV(b), nil
 }
+
+// WithinTolerance compares decimal readings using the exact P01 metric.
+func WithinTolerance(a, b, tol string) (bool, error) {
+	left, right, limit := decimal(a), decimal(b), decimal(tol)
+	if left == nil || right == nil || limit == nil || limit.Sign() < 0 {
+		return false, errors.New("invalid decimal or tolerance")
+	}
+	return difference(left, right).Cmp(limit) <= 0, nil
+}
