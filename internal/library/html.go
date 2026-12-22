@@ -1,7 +1,9 @@
 package library
 
 import (
+	"cmp"
 	"html"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -10,6 +12,7 @@ import (
 
 var (
 	tag       = regexp.MustCompile(`^<(/?)([a-zA-Z][a-zA-Z0-9]*)((?:"[^"]*"|'[^']*'|[^'">])*)>`)
+	opening   = regexp.MustCompile(`^</?[a-zA-Z]`)
 	attribute = regexp.MustCompile(`(?i)\b(colspan|rowspan)\s*=\s*["']?\s*([0-9]{1,3})`)
 	blocks    = strings.Fields("p div h1 h2 h3 h4 h5 h6 li dt dd blockquote pre figcaption caption section article header footer main aside ul ol dl body table")
 	opaque    = strings.Fields("script style textarea title template noscript")
@@ -21,8 +24,6 @@ type table struct {
 	grid     map[[2]int]string
 	row, col int
 	cell     bool
-	rows     int
-	cols     int
 }
 
 type htmlReader struct {
@@ -30,7 +31,8 @@ type htmlReader struct {
 	tables     []*table // innermost last
 	done       []*table
 	count      int
-	spare      int // places that spanning cells may still fill
+	limits     *limits
+	err        error // the first limit that was passed
 	text       strings.Builder
 }
 
@@ -46,14 +48,21 @@ func (h *htmlReader) flush() string {
 }
 
 func (h *htmlReader) paragraph() {
-	if text := h.flush(); text != "" {
+	if text := h.flush(); text != "" && h.may(1, len(text)) {
 		h.paragraphs = append(h.paragraphs, text)
 	}
 }
 
+func (h *htmlReader) may(parts, text int) bool {
+	if h.err == nil {
+		h.err = h.limits.add(parts, text)
+	}
+	return h.err == nil
+}
+
 func (h *htmlReader) place(t *table, span Span, text string) {
-	if h.spare -= span[0] * span[1]; h.spare < 0 {
-		span = Span{1, 1}
+	if !h.may(max(span[0], 1)*max(span[1], 1), 0) {
+		return
 	}
 	for t.grid[[2]int{t.row, t.col}] != "" {
 		t.col++
@@ -62,7 +71,6 @@ func (h *htmlReader) place(t *table, span Span, text string) {
 		for c := range max(span[1], 1) {
 			// An empty cell still takes its place.
 			t.grid[[2]int{t.row + r, t.col + c}] = " " + text
-			t.rows, t.cols = max(t.rows, t.row+r+1), max(t.cols, t.col+c+1)
 		}
 	}
 	t.col += max(span[1], 1)
@@ -82,11 +90,12 @@ func (h *htmlReader) inner() *table {
 }
 
 // parseHTML reads the paragraphs and the table cells of a page. It has no
-// other effect, so the page cannot load anything or run a script.
-func parseHTML(src string) ([]string, []Cell) {
-	h := &htmlReader{spare: 1 << 20}
+// other effect, so the page cannot load anything or run a script. It passes over
+// the page once, however the page is made.
+func parseHTML(src string, m *limits) ([]string, []Cell, error) {
+	h := &htmlReader{limits: m}
 	var span Span
-	for len(src) > 0 {
+	for len(src) > 0 && h.err == nil {
 		i := strings.IndexByte(src, '<')
 		if i < 0 {
 			i = len(src)
@@ -104,6 +113,11 @@ func parseHTML(src string) ([]string, []Cell) {
 			continue
 		}
 		m := tag.FindStringSubmatch(src)
+		if m == nil && opening.MatchString(src) {
+			// This tag never ends, so there is no other one behind it.
+			h.text.WriteString(html.EscapeString(src))
+			break
+		}
 		if m == nil {
 			h.text.WriteString("&lt;")
 			src = src[1:]
@@ -112,18 +126,32 @@ func parseHTML(src string) ([]string, []Cell) {
 		src = src[len(m[0]):]
 		name, closing := strings.ToLower(m[2]), m[1] != ""
 		if !closing && slices.Contains(opaque, name) {
-			end := strings.Index(strings.ToLower(src), "</"+name)
-			if end < 0 {
-				break
-			}
-			src = src[end:]
+			src = src[ending(src, name):]
 			continue
 		}
 		h.element(name, closing, m[3], &span)
 	}
 	h.endCell(span)
 	h.paragraph()
-	return h.paragraphs, h.cells()
+	cells := h.cells()
+	if h.err != nil {
+		return nil, nil, h.err
+	}
+	return h.paragraphs, cells, nil
+}
+
+// ending finds the end tag of an element whose content is not read.
+func ending(src, name string) int {
+	for at := 0; ; at += 2 {
+		i := strings.Index(src[at:], "</")
+		if i < 0 {
+			return len(src)
+		}
+		at += i
+		if rest := src[at+2:]; len(rest) >= len(name) && strings.EqualFold(rest[:len(name)], name) {
+			return at
+		}
+	}
 }
 
 func (h *htmlReader) element(name string, closing bool, attributes string, span *Span) {
@@ -137,7 +165,9 @@ func (h *htmlReader) element(name string, closing bool, attributes string, span 
 		} else {
 			h.flush() // the text before a nested table is not a cell of its own
 		}
-		h.count++
+		if h.count++; len(h.tables) >= h.limits.tables {
+			h.err = ErrTooLarge
+		}
 		h.tables = append(h.tables, &table{number: h.count, grid: map[[2]int]string{}, row: -1})
 	case name == "table" && t != nil:
 		h.endCell(*span)
@@ -169,19 +199,20 @@ func (h *htmlReader) element(name string, closing bool, attributes string, span 
 func (h *htmlReader) cells() []Cell {
 	out := []Cell{}
 	slices.SortFunc(h.done, func(a, b *table) int { return a.number - b.number })
-	at := func(t *table, r, c int) (string, bool) {
-		x, ok := t.grid[[2]int{r, c}]
-		return strings.TrimPrefix(x, " "), ok
-	}
 	for _, t := range h.done {
-		for r := 1; r < t.rows; r++ {
-			for c := 1; c < t.cols; c++ {
-				if text, ok := at(t, r, c); ok {
-					row, _ := at(t, r, 0)
-					col, _ := at(t, 0, c)
-					out = append(out, Cell{t.number, r, c, row, col, text})
-				}
+		at := func(r, c int) string { return strings.TrimPrefix(t.grid[[2]int{r, c}], " ") }
+		// The table may be as wide as one row and as long as one column.
+		for _, p := range slices.SortedFunc(maps.Keys(t.grid), func(a, b [2]int) int {
+			return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]))
+		}) {
+			if p[0] == 0 || p[1] == 0 {
+				continue
 			}
+			x := Cell{t.number, p[0], p[1], at(p[0], 0), at(0, p[1]), at(p[0], p[1])}
+			if !h.may(0, len(x.RowHeader)+len(x.ColHeader)+len(x.Text)) {
+				return nil
+			}
+			out = append(out, x)
 		}
 	}
 	return out

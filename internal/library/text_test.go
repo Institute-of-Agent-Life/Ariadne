@@ -2,13 +2,17 @@ package library
 
 import (
 	"bytes"
+	"fmt"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -101,14 +105,151 @@ func TestNumbers(t *testing.T) {
 
 func TestHTML(t *testing.T) {
 	t.Parallel()
-	paragraphs, cells := parseHTML(`<!doctype html><style>p{}</style><!-- <p>no</p> --><h1>题 &amp; 目</h1><p>甲<br>乙  <b>丙</b></p>
+	paragraphs, cells, err := parseHTML(`<!doctype html><style>p{}</style><!-- <p>no</p> --><h1>题 &amp; 目</h1><p>甲<br>乙  <b>丙</b></p>
 <script>if (1 < 2) document.write("<p>no</p>")</script>1 < 2
-<table><tr><th>期</th><th colspan=2>值</th></tr><tr><th rowspan="2">短</th><td>1</td><td></td></tr><tr><td>2</td><td><p>3</p></td></tr></table><p>末`)
+<table><tr><th>期</th><th colspan=2>值</th></tr><tr><th rowspan="2">短</th><td>1</td><td></td></tr><tr><td>2</td><td><p>3</p></td></tr></table><p>末`, new(standard))
+	must(t, err)
 	equal(t, paragraphs, []string{"题 & 目", "甲\n乙 丙", "1 < 2", "末"})
 	equal(t, cells, []Cell{{1, 1, 1, "短", "值", "1"}, {1, 1, 2, "短", "值", ""}, {1, 2, 1, "短", "值", "2"}, {1, 2, 2, "短", "值", "3"}})
-	// A page cannot ask for more places than there is room for.
-	if _, cells = parseHTML("<table>" + strings.Repeat("<tr><td colspan=999 rowspan=999>x</td></tr>", 50) + "</table>"); len(cells) > 2<<20 {
-		t.Fatal(len(cells))
+	// A tag that never ends is text, like the rest of the page after it.
+	paragraphs, _, err = parseHTML(`<p>1 <b and "2 > 1`, new(standard))
+	must(t, err)
+	equal(t, paragraphs, []string{`1 <b and "2 > 1`})
+	paragraphs, _, err = parseHTML("<script>İİİ</p></SCRIPT ><p>甲<style>", new(standard))
+	must(t, err)
+	equal(t, paragraphs, []string{"甲"})
+	// A page made to be slow is read in one pass too.
+	for name, src := range map[string]string{
+		"open tags":   strings.Repeat(`<a "`, 1<<20),
+		"scripts":     strings.Repeat("<script></script>", 1<<18),
+		"end tags":    "<script>" + strings.Repeat("</", 1<<20),
+		"wide, long":  "<table><tr>" + strings.Repeat("<td>", 1<<18) + strings.Repeat("<tr><td>", 1<<18) + "</table>",
+		"comparisons": strings.Repeat("< ", 1<<20),
+	} {
+		start := time.Now()
+		if _, _, err := parseHTML(src, new(standard)); err != nil || time.Since(start) > 20*time.Second {
+			t.Error(name, err, time.Since(start))
+		}
+	}
+}
+
+// pdf makes a file with one line of text on each page.
+func pdf(pages int) []byte {
+	var b bytes.Buffer
+	at := []int{}
+	object := func(format string, x ...any) {
+		at = append(at, b.Len())
+		fmt.Fprintf(&b, "%d 0 obj\n"+format+"\nendobj\n", append([]any{len(at)}, x...)...)
+	}
+	b.WriteString("%PDF-1.4\n")
+	kids := ""
+	for i := range pages {
+		kids += fmt.Sprintf("%d 0 R ", 4+2*i)
+	}
+	object("<</Type/Catalog/Pages 2 0 R>>")
+	object("<</Type/Pages/Count %d/Kids[%s]>>", pages, kids)
+	object("<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>")
+	for i := range pages {
+		line := fmt.Sprintf("BT /F 24 Tf 20 100 Td (Synthetic %d) Tj ET", i+1)
+		object("<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Resources<</Font<</F 3 0 R>>>>/Contents %d 0 R>>", 5+2*i)
+		object("<</Length %d>>stream\n%s\nendstream", len(line), line)
+	}
+	start := b.Len()
+	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(at)+1)
+	for _, n := range at {
+		fmt.Fprintf(&b, "%010d 00000 n \n", n)
+	}
+	fmt.Fprintf(&b, "trailer<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n", len(at)+1, start)
+	return b.Bytes()
+}
+
+// A file that costs too much is refused whole. Nothing of it can be quoted, and
+// the next file is read as if it had never come.
+func TestLimits(t *testing.T) {
+	t.Parallel()
+	page := func(rows string) []byte { return []byte("<table>" + rows + "</table>") }
+	three := pdf(3)
+	for name, c := range map[string]struct {
+		kind  string
+		data  []byte
+		lower func(*limits)
+	}{
+		"text file":     {"text", []byte("甲乙丙"), func(m *limits) { m.file = 8 }},
+		"html file":     {"html", []byte("<p>甲</p>"), func(m *limits) { m.file = 8 }},
+		"pdf file":      {"pdf", three, func(m *limits) { m.file = 8 }},
+		"text":          {"text", []byte("甲乙丁"), func(m *limits) { m.text = 8 }},
+		"lines":         {"text", []byte("甲\n乙\n丙"), func(m *limits) { m.parts = 1 }},
+		"html text":     {"html", []byte("<p>甲乙</p><p>丙"), func(m *limits) { m.text = 8 }},
+		"paragraphs":    {"html", []byte("<p>甲<p>乙<p>丙"), func(m *limits) { m.parts = 2 }},
+		"nested tables": {"html", page("<tr><td>" + string(page("<tr><td>"+string(page(""))))), func(m *limits) { m.tables = 2 }},
+		"cells":         {"html", page("<tr><td>1<td>2<tr><td>3<td>4"), func(m *limits) { m.parts = 3 }},
+		"spans":         {"html", page("<tr><td colspan=9 rowspan=9>1"), func(m *limits) { m.parts = 80 }},
+		"headers":       {"html", page("<tr><td><td colspan=99>" + strings.Repeat("a", 99) + "<tr>" + strings.Repeat("<td>1", 99)), func(m *limits) { m.text = 9000 }},
+		"pages":         {"pdf", three, func(m *limits) { m.pages = 2 }},
+		"pdf text":      {"pdf", three, func(m *limits) { m.text = 30 }},
+		"pictures":      {"pdf", three, func(m *limits) { m.images = 5000 }},
+		"output":        {"pdf", three, func(m *limits) { m.text = -16 << 20 }},
+		"time":          {"pdf", three, func(m *limits) { m.time = 50 * time.Millisecond }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := fresh(t)
+			add := func() (refs.Object, error) {
+				sha, err := l.AddFile(study, me, c.data)
+				if err != nil {
+					return refs.Object{}, err
+				}
+				return l.AddSource(study, me, SourceRequest{l.head("", 0), Article{Title: "甲", Edition: "other", File: File{sha, c.kind}}})
+			}
+			m := standard
+			c.lower(&m)
+			l.limits = &m
+			_, err := add()
+			l.limits = nil
+			is(t, err, ErrTooLarge)
+			file := File{fs.Hash(c.data), c.kind}
+			_, err = l.Reading(study, file)
+			is(t, err, refs.ErrNotFound)
+			if left, err := filepath.Glob(l.dir + "/library/" + study.Dir() + "/text/*"); err != nil || len(left) != 0 {
+				t.Error("left behind:", left, err)
+			}
+			// The same file is fine under the usual limits.
+			o, err := add()
+			must(t, err)
+			got, err := l.Reading(study, decode[Source](t, o).File)
+			must(t, err)
+			if c.kind != "pdf" {
+				return
+			}
+			for i, p := range got.Pages {
+				if image, err := l.Image(study, file, i+1); err != nil || p.Text != "layer" || !strings.Contains(p.Paragraphs[0].Text, fmt.Sprint("Synthetic ", i+1)) || !bytes.HasPrefix(image, []byte("\x89PNG")) {
+					t.Error(i, p, err)
+				}
+			}
+			if len(got.Pages) != 3 {
+				t.Error("pages:", len(got.Pages))
+			}
+		})
+	}
+}
+
+// The reader is ended as soon as it prints too much, not when it is done.
+func TestEndless(t *testing.T) {
+	t.Parallel()
+	const endless = `ObjC.import("Foundation");
+function run() {
+	const line = $("0 ".repeat(1 << 15)).dataUsingEncoding(4);
+	for (;;) $.NSFileHandle.fileHandleWithStandardOutput.writeData(line);
+}`
+	start := time.Now()
+	is(t, confined(endless, nil, time.Hour, func(out io.Reader) error {
+		if _, err := io.CopyN(io.Discard, out, 1<<20); err != nil {
+			return err
+		}
+		return ErrTooLarge
+	}), ErrTooLarge)
+	if d := time.Since(start); d > time.Minute {
+		t.Fatal(d)
 	}
 }
 
@@ -151,8 +292,8 @@ func TestImport(t *testing.T) {
 	}
 }
 
-// The reader of PDF files gets text that nobody checked, so it may touch
-// nothing but its input and its output.
+// The reader of PDF files gets text that nobody checked, so it may read its
+// input and touch nothing else.
 func TestConfinement(t *testing.T) {
 	t.Parallel()
 	secret := t.TempDir() + "/secret"
@@ -164,7 +305,7 @@ func TestConfinement(t *testing.T) {
 	}))
 	defer server.Close()
 	const probe = `ObjC.import("Foundation");
-function run([input, output, secret, url]) {
+function run([input, secret, url]) {
 	const reads = (p) => !$.NSData.dataWithContentsOfFile(p).isNil();
 	const writes = (p) => $.NSString.alloc.initWithUTF8String("x").writeToFileAtomicallyEncodingError(p, false, 4, null);
 	let started = false;
@@ -174,13 +315,14 @@ function run([input, output, secret, url]) {
 		started = t.terminationStatus === 0;
 	} catch (e) {}
 	const answers = !$.NSData.dataWithContentsOfURL($.NSURL.URLWithString(url)).isNil();
-	return [reads(input), writes(output + "/a"), reads(secret), writes(secret), writes(output + "/../b"), started, answers].join();
+	return [reads(input), writes(input), writes(input + "2"), reads(secret), writes(secret), started, answers].join();
 }`
-	must(t, confined(probe, []byte("%PDF-"), func(out string, dir *os.Root) error {
-		if got := strings.TrimSpace(out); got != "true,true,false,false,false,false,false" {
-			t.Error("input, output, other file, other write, folder, process, network:", got)
+	must(t, confined(probe, []byte("%PDF-"), time.Minute, func(out io.Reader) error {
+		b, err := io.ReadAll(out)
+		if got := strings.TrimSpace(string(b)); got != "true,false,false,false,false,false,false" {
+			t.Error("input, its change, its folder, other file, other write, process, network:", got)
 		}
-		return nil
+		return err
 	}, secret, server.URL))
 	if asked.Load() != 0 {
 		t.Error("the reader reached the network")

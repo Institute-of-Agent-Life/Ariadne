@@ -23,6 +23,8 @@ type Store struct {
 	Impact ImpactSource
 	// HasRuns reports whether a study has runs on the tree.
 	HasRuns func(refs.Study) (bool, error)
+
+	limits *limits // of tests, instead of the standard ones
 }
 
 // Use says that an object rests on another. Element names the part of User, and
