@@ -456,6 +456,31 @@ func TestAdoptRest(t *testing.T) {
 	}
 }
 
+// Nor does an adoption bring in evidence that may not be used.
+func TestAdoptLostEvidence(t *testing.T) {
+	l := fixture(t)
+	s := l.suggestions()
+	at := l.full(t).Ref
+	support := []Evidence{{Claim: l.claim, Use: "support", Parts: library.Parts{Passages: []int{0}, Statistics: []int{}}}}
+	o, err := s.Submit(study, bot, suggest.Submission{RequestID: l.request(), Tool: "suggest_model", Kind: "model",
+		Content: l.candidate(t, op(t, "redefine", object{"element": "resp-intent", "fields": object{"evidence": support}}))})
+	must(t, err)
+	c := suggest.Choice{ID: o.Ref.ID, Target: &at, Selection: suggest.Selection{Ops: []int{0}}}
+	p, err := s.Preview(study, c)
+	must(t, err)
+	l.withdraw(t)
+	var no *library.Refused
+	if _, err = s.Preview(study, c); !errors.As(err, &no) {
+		t.Fatal(err)
+	}
+	if _, err = s.Adopt(study, me, suggest.AdoptRequest{RequestID: l.request(), Choice: c, SuggestionSHA256: o.Ref.SHA256, PreviewSHA256: p.SHA256}); !errors.As(err, &no) {
+		t.Fatal(err)
+	}
+	if l.stored(t, "story") != at {
+		t.Fatal("something was written")
+	}
+}
+
 func TestAdoptFork(t *testing.T) {
 	l := fixture(t)
 	s := l.suggestions()
@@ -517,6 +542,21 @@ func TestUses(t *testing.T) {
 	list, err = l.Uses(study, []refs.Ref{other})
 	must(t, err)
 	equal(t, len(list), 0)
+}
+
+// What a draft tests about a moderation rests on the moderator too.
+func TestUsesOfModerator(t *testing.T) {
+	l := fixture(t)
+	l.define(t, "trust", 1, Meaning{Name: "trust", Definition: &Definition{Text: "x", Passage: &l.passage}})
+	q := l.design(l.full(t).Ref)
+	q.Edges, q.Contrasts = []string{"resp-intent"}, []Planned{planned("c", "w-trust", "x", nil)}
+	_, err := l.SaveExperiment(study, me, q)
+	must(t, err)
+	all, err := l.Uses(study, []refs.Ref{l.passage})
+	must(t, err)
+	if !slices.ContainsFunc(all, func(u library.Use) bool { return u.User.Kind == "experiment" && u.User.ID == "draft" }) {
+		t.Fatalf("%+v", all)
+	}
 }
 
 func TestAliases(t *testing.T) {

@@ -114,6 +114,21 @@ func TestNoSampleList(t *testing.T) {
 		}
 	}
 
+	// Another run that knows its units answers in place of one that does not.
+	l = fixture(t)
+	l.full(t)
+	l.link(t, "story", 2, "missing", "resp", "speed-resp")
+	l.edit(t, "missing", "full", func(r *Run) { r.Keys, r.rules = nil, nil })
+	after := l.preview(t, "story", 2, op(t, "remove_moderation", object{"moderation": "w-trust"})).After[0]
+	if e := find(after.Equations, "resp").Estimable; e.State != Yes || *e.Run != stocked.run["full"] {
+		t.Fatalf("%+v", e)
+	}
+	for _, s := range after.Sample {
+		if s.State != "known" || *s.Run != stocked.run["full"] {
+			t.Fatalf("%+v", s)
+		}
+	}
+
 	// A list of something else than units is no list of units.
 	run, err := stocked.kept.Open(stocked.run["full"])
 	must(t, err)
@@ -168,6 +183,11 @@ func TestBothMeasures(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	equal(t, []any{s.State, s.Before, s.After, s.Excluded, s.Readmitted}, []any{"known", 33, 33, []Exit{{"p11-01", []string{"copy"}}}, []string{"p10-01"}})
+	// Without it no run has both.
+	l.Runs.(edited).run[stocked.run["reduced"]] = nil
+	p = l.preview(t, "story", 2, p.Op)
+	s = p.After[0].Sample[slices.IndexFunc(p.After[0].Sample, func(s SampleChange) bool { return s.Outcome == "resp" })]
+	equal(t, s, SampleChange{Outcome: "resp", State: Unknown, Reason: "no_common_run", Excluded: []Exit{}})
 }
 
 // The equations of a branch are judged on one run together, if there is one, and

@@ -429,8 +429,9 @@ func (f *filler) walk(item string, x any) (any, error) {
 	return x, nil
 }
 
-// Check looks at the claims of a suggestion when it arrives, and for what only the
-// researcher can do. Whether its operations fit depends on the model and the choice, so the preview says that.
+// Check looks at the claims of a suggestion when it arrives, and for what only
+// the researcher can do. Whether its operations fit depends on the model and the
+// choice, so the preview says that.
 func (a Models) Check(v *refs.View, body json.RawMessage) ([]suggest.Check, error) {
 	var x ModelBody
 	if fs.Decode(body, &x) != nil {

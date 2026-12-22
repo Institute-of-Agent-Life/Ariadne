@@ -359,7 +359,8 @@ func (r *reader) impact(at At, op Op, origin library.Origin) (Preview, []refs.Ou
 		}
 		var no *library.Refused
 		if err = r.admitted(models[i], at.Model); errors.As(err, &no) {
-			p.Refused = append(p.Refused, no.Reasons...)
+			// The branches of a fork share what they rest on.
+			p.Refused = append(p.Refused, without(no.Reasons, p.Refused)...)
 		} else if err != nil {
 			return p, nil, err
 		}

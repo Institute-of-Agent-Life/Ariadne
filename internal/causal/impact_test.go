@@ -534,8 +534,16 @@ func TestNewEvidenceLost(t *testing.T) {
 		op(t, "remove_moderation", object{"moderation": "w-trust"}),
 	}}))
 	option := p.After[0].Reruns[0].Options[0].ID
+	split := l.preview(t, "story", 2, op(t, "batch", object{"ops": []Op{
+		op(t, "redefine", object{"element": "speed-resp", "fields": object{"evidence": support}}),
+		op(t, "fork_order", object{"edge": "resp-intent", "mediators": []any{l.node("warmth"), l.node("ability")}, "keep_direct": true}),
+	}}))
 	l.withdraw(t)
-	_, err := l.confirm("story", p, option)
+	_, err := l.confirm("story", split)
+	if all := stale(t, err).Refused; len(all) == 0 || len(slices.Compact(sorted(all))) != len(all) {
+		t.Fatal(all)
+	}
+	_, err = l.confirm("story", p, option)
 	now := stale(t, err)
 	if !slices.Contains(now.Refused, "passage_affected") || !slices.ContainsFunc(now.After[0].Checks, func(f Finding) bool {
 		return f.Element == "resp-intent" && f.Code == "evidence_lost" && strings.Contains(f.Detail, "passage_affected")
