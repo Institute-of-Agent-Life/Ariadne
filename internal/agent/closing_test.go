@@ -1335,8 +1335,81 @@ func TestReviewInterrupted(t *testing.T) {
 	}
 	// The job never got its receipt. Nobody may guess it, so asking again is
 	// refused until the researcher settled that one.
-	if e = f.Review(t.Context(), st.Job, who); e == nil || f.sent() != before+1 {
+	f.open()
+	must(t, f.s.Recover())
+	if e = f.Review(t.Context(), st.Job, who); e == nil || f.sent() != before+1 || f.job(review).Exec != "unverified" {
 		t.Fatal(e, f.sent())
+	}
+	must(t, f.s.Resolve(review, jobs.Resolution{Outcome: "failed", AcceptRisk: true, Reason: "没有收到回执"}))
+	// The old answer is none now. A new review asks once more, and only what
+	// that one says counts.
+	f.edit = func(_ int, r *model.Response) { r.Text = "disagree\n先核对账号。" }
+	f.republish(func(p *policy.Policy) { p.Risks = []string{"propose"} })
+	must(t, f.Review(t.Context(), st.Job, who))
+	if f.sent() != before+2 {
+		t.Fatal(f.sent())
+	}
+	if risk, e = policy.RiskState(f.s, st.Job); e != nil {
+		t.Fatal(e)
+	}
+	if v := policy.Verdict(f.s, risk); v == nil || v.Conclusion != policy.Disagree || v.ReviewID == review {
+		t.Fatal(v, risk.Status)
+	}
+}
+
+// A reviewer sees the risk and the step that it stopped. The rest of the task
+// stays here, and a proposal that is no longer the one on record is not sent.
+func TestReviewSeesTheStep(t *testing.T) {
+	t.Parallel()
+	for _, action := range []string{"propose", "preview"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			const aside = "与这一步无关的安排"
+			q := f.request("reviewed", "model/normal.json")
+			q.Goal += "另有" + aside + "。"
+			peer := f.settings("two", "peer.json")
+			peer.Model.Vendor = "other"
+			must(t, os.WriteFile(peer.Script, []byte(`{"turns":[{"expect":{"tools":[],"contains":"`+action+`"},"response":{"text":"agree\n范围只有本组。","tool_calls":[],"usage":{"input_tokens":1,"output_tokens":1},"request_id":"synthetic-peer-1"}}]}`), 0600))
+			f.permit("summary", append([]string{"resume_after_risk"}, actions...), q.Settings, peer)
+			f.trust(q.Settings, peer)
+			f.republish(func(p *policy.Policy) { p.Risks = []string{action} })
+			st := f.advance(f.start(q), "waiting", "paused")
+			who := Reviewer{Settings: peer, Base: q.Base, Fields: q.Fields}
+			before := f.sent()
+			if p := f.aliased("$group"); p != nil {
+				name := f.work + "/proposals/" + p.ID + "/proposal.json"
+				whole, e := os.ReadFile(name)
+				must(t, e)
+				for _, field := range []string{"purpose", "reason", "changes"} {
+					var x map[string]any
+					must(t, json.Unmarshal(whole, &x))
+					x[field] = map[string]any{"purpose": "换过的目的", "reason": "换过的理由", "changes": []any{}}[field]
+					must(t, os.WriteFile(name, encode(x), 0600))
+					if e = f.Review(t.Context(), st.Job, who); e == nil || f.sent() != before {
+						t.Fatal("told about another proposal", field, e, f.sent()-before)
+					}
+				}
+				must(t, os.WriteFile(name, whole, 0600))
+				risk, e := policy.RiskState(f.s, st.Job)
+				if must(t, e); policy.Verdict(f.s, risk) != nil {
+					t.Fatal("a refused review has a result")
+				}
+			}
+			must(t, f.Review(t.Context(), st.Job, who))
+			if f.sent() != before+1 {
+				t.Fatal(f.sent() - before)
+			}
+			told := string(f.bodies[before])
+			if strings.Contains(told, aside) || strings.Contains(told, "另有") {
+				t.Error("told about the rest of the task", told)
+			}
+			for _, word := range []string{action, "08-2025-05", "group"} {
+				if !strings.Contains(told, word) {
+					t.Error("not told", word, told)
+				}
+			}
+		})
 	}
 }
 

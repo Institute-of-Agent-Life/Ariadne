@@ -85,7 +85,8 @@ func (r *Runner) entered(risk string) error {
 	return nil
 }
 
-// conclude enters a saved answer. Policy checks the review job again.
+// conclude enters a saved answer of a review that ended with its own receipt.
+// Any other end leaves the answer aside, and policy lets another one be asked.
 func (r *Runner) conclude(risk string) error {
 	x, e := policy.RiskState(r.s, risk)
 	if e != nil {
@@ -99,7 +100,7 @@ func (r *Runner) conclude(risk string) error {
 	if e = load(r.s, answerFile(id), &v); e != nil {
 		return e
 	}
-	if j, e := r.s.Get(id); e != nil || j.Exec != "exited" {
+	if j, e := r.s.Get(id); e != nil || j.Exec != "exited" || j.Outcome != "succeeded" || j.Receipt == nil || j.Resolution != nil {
 		return errors.Join(os.ErrNotExist, e)
 	}
 	return policy.RecordReview(r.s, policy.ReviewResult{RiskID: risk, ReviewID: id, Reviewer: x.Review.Executor, Checkpoint: x.Checkpoint, Inputs: x.Inputs, Conclusion: v.Conclusion, Reason: v.Reason})
