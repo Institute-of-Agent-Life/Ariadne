@@ -85,7 +85,7 @@ const (
 
 // describe keeps paths and text from outside out of a message.
 func describe(e error) string {
-	for _, known := range []error{errClosing, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict} {
+	for _, known := range []error{errClosing, errNotShown, errSameStep, errPending, jobs.ErrStopped, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict} {
 		if errors.Is(e, known) {
 			return known.Error()
 		}
@@ -748,22 +748,27 @@ func (c *visit) resumeTask(request string, _ nothing) (any, error) {
 	return map[string]any{"task_id": c.id}, c.goOn(request)
 }
 
-func (c *visit) stopTask(_ string, _ nothing) (any, error) {
+func (c *visit) stopTask(request string, _ nothing) (any, error) {
 	if !delegated(c.id) {
 		if e := c.Stop(c.id); e != nil {
 			return nil, e
 		}
 		return c.task(c.id)
 	}
-	list, e := c.s.Jobs(c.id)
+	x, _, e := c.errand(c.id)
+	if errors.Is(e, os.ErrNotExist) {
+		return c.task(c.id) // interrupted before it was shown, so nothing can start
+	}
 	if e != nil {
 		return nil, e
 	}
-	for _, j := range list {
-		if !j.Terminal() {
-			if e = c.halt(j); e != nil {
-				return nil, e
-			}
+	j, e := c.jobOf(x)
+	if e != nil && !errors.Is(e, os.ErrNotExist) {
+		return nil, e
+	}
+	if e != nil || !j.Terminal() {
+		if e = c.halt(request, x.Task, x.job()); e != nil {
+			return nil, e
 		}
 	}
 	return c.task(c.id)
@@ -784,7 +789,7 @@ func (c *visit) takeOver(request string, in struct {
 		}
 		stopping = append(stopping, c.view(j))
 		if j.Kind == "yuki" {
-			c.next(j, "") // whoever follows it sends the cancellation
+			c.next(j, "") // the service goes on, and its end still counts
 		}
 	}
 	list, e := c.s.Jobs(c.id)
@@ -883,10 +888,12 @@ func (c *visit) pauseJob(_ string, _ nothing) (any, error) {
 	return c.job(c.id)
 }
 
-func (c *visit) stopJob(_ string, _ nothing) (any, error) {
+func (c *visit) stopJob(request string, _ nothing) (any, error) {
 	j, e := c.s.Get(c.id)
-	if e == nil {
-		e = c.halt(j)
+	if e == nil && delegated(j.TaskID) {
+		e = c.halt(request, j.TaskID, j.ID)
+	} else if e == nil {
+		e = c.s.Control(j.ID, "stop")
 	}
 	if e != nil {
 		return nil, e

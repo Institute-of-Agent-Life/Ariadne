@@ -489,7 +489,7 @@ func (r *Runner) step(ctx context.Context, id string, t *track) (bool, error) {
 		return true, e
 	}
 	if j.StopRequested && a.state == "running" {
-		_, e = r.stop(ctx, j, a.seen, false)
+		_, e = r.stop(ctx, j, a.seen)
 	}
 	return false, e
 }

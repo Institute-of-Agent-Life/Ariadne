@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -165,8 +166,10 @@ func (d *desk) probeTool(t tool, study string) (agent.Access, error) {
 	return agent.Keep(d.s, a)
 }
 
-// errand is one piece of work for such a channel. It is fixed when its content
-// is shown. The task and its only job are named after the request.
+// errand is one piece of work for such a channel. The task and its only job are
+// named after the request. Each decision about it is a record of its own, which
+// is written once and outlives the core: what was shown, what the researcher
+// confirmed, and every request to stop, which the job store keeps.
 type errand struct {
 	Schema          string        `json:"schema"`
 	Task            string        `json:"task_id"`
@@ -188,8 +191,18 @@ const errands = "errand-"
 
 func delegated(task string) bool    { return strings.HasPrefix(task, errands) }
 func errandFile(task string) string { return "tasks/" + task + "/delegation.json" }
+func shownFile(task string) string  { return "tasks/" + task + "/shown.json" }
 func sentFile(task string) string   { return "tasks/" + task + "/confirmed.json" }
 func (x errand) job() string        { return jobs.ID(x.RequestID) }
+func (x errand) object(t jobs.Task) policy.Object {
+	return policy.Object{Study: t.Study, BaseRunSHA256: x.BaseSHA256, Selection: t.Selection, SelectionSHA256: x.SelectionSHA256, WallSeconds: x.Seconds}
+}
+
+var (
+	errNotShown = fmt.Errorf("要送出的內容還沒有展示過，請先查看再確認: %w", jobs.ErrConflict)
+	errSameStep = fmt.Errorf("同一步已交給另一個通道，結清之前不能再送: %w", jobs.ErrConflict)
+	errPending  = fmt.Errorf("已經確認，但還不知道對方是否接下，請稍後再看: %w", jobs.ErrUnverified)
+)
 
 // origin is the same for the same change, whoever is asked to make it. The job
 // layer then refuses a second one while the state of the first is unknown.
@@ -245,7 +258,7 @@ func (d *desk) worker(x errand, task jobs.Task) (*worker, error) {
 	other := d.s.ResourceObject
 	policy.Attach(w.s, func(j *jobs.Job) (o policy.Object, e error) {
 		if j.TaskID == x.Task {
-			return policy.Object{Study: task.Study, BaseRunSHA256: x.BaseSHA256, Selection: task.Selection, SelectionSHA256: x.SelectionSHA256, WallSeconds: x.Seconds}, nil
+			return x.object(task), nil
 		}
 		raw, e := other(j)
 		if e == nil {
@@ -253,6 +266,7 @@ func (d *desk) worker(x errand, task jobs.Task) (*worker, error) {
 		}
 		return o, e
 	})
+	d.limit(w)
 	if t.Provider == "assist" {
 		w.assist = t.assistant(w.s, d.runs)
 		w.assist.Catalog, w.assist.Run = w.catalog, x.Base
@@ -271,6 +285,34 @@ func (d *desk) worker(x errand, task jobs.Task) (*worker, error) {
 		return ask(j)
 	}
 	return w, nil
+}
+
+// limit adds to the final review, under the lock that starts work, that nothing
+// starts while the core ends, and that no other channel has the same step. One
+// that still waits for the researcher has it as well.
+func (d *desk) limit(w *worker) {
+	check, grant := w.s.Check, w.s.CheckGrant
+	w.s.CheckGrant = func(j *jobs.Job) error {
+		if d.engine.remote.Err() != nil {
+			return errClosing
+		}
+		return grant(j)
+	}
+	w.s.Check = func(j *jobs.Job) error {
+		if d.engine.remote.Err() != nil {
+			return errClosing
+		}
+		list, e := w.s.Active()
+		if e != nil {
+			return e
+		}
+		for _, a := range list {
+			if a.ID != j.ID && a.OriginStep == j.OriginStep && a.Exec != "exited" && a.Exec != "abandoned" {
+				return errSameStep
+			}
+		}
+		return check(j)
+	}
 }
 
 func (d *desk) workerFor(task string) (*worker, error) {
@@ -334,10 +376,11 @@ func (w *worker) send(ctx context.Context) (*jobs.Job, error) {
 	if e != nil {
 		return nil, e
 	}
-	raw, e := w.s.Root.ReadFile(sentFile(w.Task))
-	var said confirmed
-	if e != nil || json.Unmarshal(raw, &said) != nil || said.SHA256 != sum {
+	if said, e := w.said(sentFile(w.Task)); e != nil || said != sum {
 		return nil, errors.Join(e, jobs.ErrConflict)
+	}
+	if ctx.Err() != nil {
+		return nil, errClosing // before anything is registered, so it can be sent later
 	}
 	p, e := policy.Current(w.s, w.task.Study)
 	if e != nil {
@@ -360,14 +403,41 @@ func (w *worker) proceed(ctx context.Context) (*jobs.Job, error) {
 	return w.s.ContinueExternal(w.job(), w.assist.Execute)
 }
 
-type confirmed struct {
+// decision binds one act to the content that it was about.
+type decision struct {
 	SHA256 string `json:"content_sha256"`
 	At     string `json:"at"`
+}
+
+// say records that the content was shown or confirmed. It was the same content
+// if there is a record already.
+func (w *worker) say(name, sum string) error {
+	e := w.s.Locked(func() error {
+		return w.s.CreateLocked(name, decision{sum, time.Now().UTC().Format(time.RFC3339Nano)})
+	})
+	if errors.Is(e, os.ErrExist) {
+		var old string
+		if old, e = w.said(name); e == nil && old != sum {
+			return jobs.ErrConflict
+		}
+	}
+	return e
+}
+func (w *worker) said(name string) (string, error) {
+	var x decision
+	raw, e := w.s.Root.ReadFile(name)
+	if e == nil && (json.Unmarshal(raw, &x) != nil || x.SHA256 == "") {
+		e = jobs.ErrUnverified
+	}
+	return x.SHA256, e
 }
 
 // step runs one stretch of an errand under the engine and says where it stands.
 func (d *desk) step(w *worker, run func(context.Context) (*jobs.Job, error)) (agent.State, error) {
 	ctx := d.engine.remote
+	if ctx.Err() != nil {
+		return agent.State{}, errClosing
+	}
 	if w.assist != nil {
 		// An assistant cannot be asked again later. The end of the core stops it.
 		defer context.AfterFunc(ctx, func() {
@@ -452,6 +522,9 @@ func (d *desk) follow(task string) (agent.State, error) {
 	run := w.send
 	switch {
 	case errors.Is(e, os.ErrNotExist):
+		if said, e := d.s.Stops(task, w.job()); e != nil || len(said) > 0 {
+			return agent.State{State: "stopped"}, e
+		}
 		if _, e = d.work.Stat(sentFile(task)); errors.Is(e, os.ErrNotExist) {
 			return agent.State{State: "idle", Detail: "尚未確認要送出的內容"}, nil
 		} else if e != nil {
@@ -470,8 +543,8 @@ func (d *desk) follow(task string) (agent.State, error) {
 }
 
 // launch runs the first stretch in the background. It returns once the work was
-// taken, or with the reason why it was not. An answer that takes long is left to
-// the state of the task.
+// taken, or with the reason why it was not. An answer that takes long is not
+// known yet, and a repeated request asks for it again.
 func (d *desk) launch(w *worker, run func(context.Context) (*jobs.Job, error)) error {
 	done := make(chan error, 1)
 	if !d.engine.start(w.Task, "", func(context.Context) (agent.State, error) {
@@ -484,7 +557,10 @@ func (d *desk) launch(w *worker, run func(context.Context) (*jobs.Job, error)) e
 		done <- errors.Join(sent, e)
 		return st, e
 	}) {
-		return jobs.ErrConflict
+		if d.engine.remote.Err() != nil {
+			return errClosing
+		}
+		return errPending
 	}
 	tick := time.NewTicker(20 * time.Millisecond)
 	defer tick.Stop()
@@ -494,11 +570,11 @@ func (d *desk) launch(w *worker, run func(context.Context) (*jobs.Job, error)) e
 		case e := <-done:
 			return e
 		case <-tick.C:
-			if j, e := d.jobOf(w.errand); e == nil && j.Exec == "started" {
+			if j, e := d.jobOf(w.errand); e == nil && j.Accepted != "" {
 				return nil
 			}
 		case <-late:
-			return nil
+			return errPending
 		}
 	}
 }
@@ -551,11 +627,8 @@ func (c *visit) errandFrom(in errandRequest) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	if j, e := c.jobOf(w.errand); e == nil && in.Content != "" {
-		if j.NeverRan() {
-			return nil, jobs.ErrConflict // it stays refused, a new try is a new request
-		}
-		return map[string]any{"created": true, "task_id": w.Task, "job_id": j.ID}, nil // the answer was lost
+	if _, e := c.jobOf(w.errand); e == nil && in.Content != "" {
+		return c.receipt(w.errand) // the answer was lost
 	} else if e != nil && !errors.Is(e, os.ErrNotExist) {
 		return nil, e
 	}
@@ -564,9 +637,16 @@ func (c *visit) errandFrom(in errandRequest) (any, error) {
 		return nil, e
 	}
 	if in.Content == "" {
+		if e = w.say(shownFile(w.Task), sum); e != nil {
+			return nil, e
+		}
 		return map[string]any{"created": false, "task_id": w.Task, "content": content, "content_sha256": sum}, nil
 	}
-	if in.Content != sum {
+	if shown, e := w.said(shownFile(w.Task)); errors.Is(e, os.ErrNotExist) {
+		return nil, errNotShown
+	} else if e != nil {
+		return nil, e
+	} else if shown != sum || in.Content != sum {
 		return nil, jobs.ErrConflict
 	}
 	if !w.Trial {
@@ -574,23 +654,38 @@ func (c *visit) errandFrom(in errandRequest) (any, error) {
 			return nil, e
 		}
 	}
-	if e = c.s.Locked(func() error {
-		e := c.s.CreateLocked(sentFile(w.Task), confirmed{sum, time.Now().UTC().Format(time.RFC3339Nano)})
-		if errors.Is(e, os.ErrExist) {
-			return nil // send compares the digest
-		}
-		return e
-	}); e != nil {
+	if e = w.say(sentFile(w.Task), sum); e != nil {
 		return nil, e
 	}
-	if e = c.launch(w, w.send); e != nil {
+	if e = c.s.Boundary("delegation-confirmed"); e != nil {
 		return nil, e
 	}
-	return map[string]any{"created": true, "task_id": w.Task, "job_id": w.job()}, nil
+	e = c.launch(w, w.send)
+	if made, bad := c.receipt(w.errand); bad == nil || e == nil {
+		return made, bad
+	}
+	return nil, e
 }
 
-// prepare registers the task and the errand of a request, or returns those that
-// it already has.
+// receipt says that work was created only once its job shows it: it was taken,
+// it ended, or it waits for the researcher.
+func (d *desk) receipt(x errand) (any, error) {
+	j, e := d.jobOf(x)
+	switch {
+	case errors.Is(e, os.ErrNotExist):
+		return nil, errPending
+	case e != nil:
+		return nil, e
+	case j.NeverRan():
+		return nil, jobs.ErrConflict // it stays refused, a new try is a new request
+	case j.Accepted == "" && j.Waiting == "" && j.Exec != "exited":
+		return nil, errPending
+	}
+	return map[string]any{"created": true, "task_id": x.Task, "job_id": j.ID}, nil
+}
+
+// prepare registers the task and the errand of a request that is to be shown, or
+// returns those that it already has. A confirmation registers nothing.
 func (c *visit) prepare(in errandRequest) (*worker, error) {
 	in.Goal, in.By = strings.TrimSpace(in.Goal), strings.TrimSpace(in.By)
 	if in.Goal == "" || in.By == "" || !plainID.MatchString(in.Study) || !plainID.MatchString(in.Base) || in.Selection != "" && !plainID.MatchString(in.Selection) {
@@ -630,16 +725,11 @@ func (c *visit) prepare(in errandRequest) (*worker, error) {
 		x.SelectionSHA256 = digest(string(raw))
 	}
 	task := jobs.Task{ID: x.Task, Study: in.Study, Branch: run.Declaration.Branch.ID, Selection: in.Selection, Goal: in.Goal, Channel: t.ID, By: in.By}
-	old, was, e := c.errand(x.Task)
-	if e == nil {
-		x.Seconds, x.Access, x.Input = old.Seconds, old.Access, old.Input
-		if !same(x, old) || !same(task, was) {
-			return nil, jobs.ErrConflict
-		}
-		return c.worker(old, was)
+	if w, e := c.registered(x, task); !errors.Is(e, os.ErrNotExist) {
+		return w, e
 	}
-	if !errors.Is(e, os.ErrNotExist) {
-		return nil, e
+	if in.Content != "" {
+		return nil, errNotShown
 	}
 	fp := ""
 	if t.Provider == "assist" {
@@ -672,11 +762,28 @@ func (c *visit) prepare(in errandRequest) (*worker, error) {
 	if x.Input, e = egress.RecordInput(c.s, x.Task, in.By, in.Goal); e != nil {
 		return nil, e
 	}
+	if e = c.s.Boundary("delegation-prepared"); e != nil {
+		return nil, e
+	}
 	if e = c.s.Locked(func() error { return c.s.CreateLocked(errandFile(x.Task), x) }); e != nil && !errors.Is(e, os.ErrExist) {
 		return nil, e
 	}
-	// Another request may have stored the same errand first.
-	return c.workerFor(x.Task)
+	// Another request may have stored its errand under this id first.
+	return c.registered(x, task)
+}
+
+// registered returns the worker of an errand on record if it is the one that is
+// asked for. What was fixed when it was made is taken from the record.
+func (d *desk) registered(x errand, task jobs.Task) (*worker, error) {
+	old, was, e := d.errand(x.Task)
+	if e != nil {
+		return nil, e
+	}
+	x.Seconds, x.Access, x.Input = old.Seconds, old.Access, old.Input
+	if !same(x, old) || !same(task, was) {
+		return nil, jobs.ErrConflict
+	}
+	return d.worker(old, was)
 }
 
 type errandView struct {
@@ -704,7 +811,11 @@ func (c *visit) errandView(id string) (*errandView, agent.State, error) {
 	}
 	j, e := c.jobOf(x)
 	if errors.Is(e, os.ErrNotExist) {
-		return v, st, nil
+		said, e := c.s.Stops(id, x.job())
+		if len(said) > 0 {
+			st = agent.State{State: "stopped"}
+		}
+		return v, st, e
 	}
 	if e != nil {
 		return nil, st, e
@@ -727,22 +838,26 @@ func (c *visit) errandView(id string) (*errandView, agent.State, error) {
 	return v, st, e
 }
 
-// halt stops a job. Work at a service is cancelled there, once more if whoever
-// follows it does the same.
-func (c *visit) halt(j *jobs.Job) error {
-	if e := c.s.Control(j.ID, "stop"); e != nil {
+// halt records the request to stop a delegated job, which may not be registered
+// yet. Work at a service is cancelled there once for each request.
+func (c *visit) halt(request, task, id string) error {
+	if e := c.s.Stop(request, task, id); e != nil {
 		return e
 	}
-	if j.Kind != "yuki" || !delegated(j.TaskID) || j.Unstarted() {
+	j, e := c.s.Get(id)
+	if errors.Is(e, os.ErrNotExist) {
 		return nil
+	}
+	if e != nil || j.Kind != "yuki" || j.Unstarted() || j.Terminal() {
+		return e
 	}
 	c.engine.drive(j.TaskID, "")
 	w, e := c.workerFor(j.TaskID)
 	if e != nil {
 		return nil // the request to stop stays, and the task shows the reason
 	}
-	// The follower goes on asking if this try does not get through.
-	w.yuki.Cancel(c.engine.remote, j.ID)
+	// The follower sends it if this try does not get so far.
+	w.yuki.Cancel(c.engine.remote, j.ID, request)
 	return nil
 }
 
@@ -762,8 +877,12 @@ func (c *visit) approve(j *jobs.Job, checks policy.Checks, reason string) error 
 }
 
 // settle closes a job whose end is unknown with what the researcher found out.
-// One that a service still works on has to be stopped or answered first.
+// Only the claim that the service does not know it has to be proven there. For
+// anything else the channel may be gone.
 func (c *visit) settle(j *jobs.Job, in jobs.Resolution) error {
+	if !in.NotFound {
+		return c.s.Resolve(j.ID, in)
+	}
 	w, e := c.workerFor(j.TaskID)
 	if e != nil {
 		return e

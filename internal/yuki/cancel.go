@@ -9,8 +9,9 @@ import (
 
 // Cancel asks the service to stop the Works that this request created. The job
 // keeps its stop request until a later reading shows that all of them stopped.
-// Calling it again covers a Work whose revision moved in the meantime.
-func (r *Runner) Cancel(ctx context.Context, id string) ([]Cancellation, error) {
+// request names the decision of the researcher. A Work whose revision moved in
+// the meantime is asked again only by another decision.
+func (r *Runner) Cancel(ctx context.Context, id, request string) ([]Cancellation, error) {
 	j, e := r.Store.Get(id)
 	if e != nil {
 		return nil, e
@@ -18,7 +19,7 @@ func (r *Runner) Cancel(ctx context.Context, id string) ([]Cancellation, error) 
 	if j.Yuki == nil {
 		return nil, jobs.ErrConflict
 	}
-	if e = r.Store.Control(id, "stop"); e != nil {
+	if e = r.Store.Stop(request, j.TaskID, id); e != nil {
 		return nil, e
 	}
 	if j, e = r.Store.Get(id); e != nil || j.Exec != "started" {
@@ -32,19 +33,23 @@ func (r *Runner) Cancel(ctx context.Context, id string) ([]Cancellation, error) 
 	if e = r.apply(j, a, 0); e != nil || a.state != "running" {
 		return nil, e
 	}
-	return r.stop(ctx, j, a.seen, true)
+	return r.stop(ctx, j, a.seen)
 }
 
-// stop sends one command per Work. Only the researcher's own call may address
-// a Work again after a version conflict.
-func (r *Runner) stop(ctx context.Context, j *jobs.Job, seen Observation, explicit bool) ([]Cancellation, error) {
+// stop sends one command per Work and decision, whether Cancel or a follower
+// comes first. A job that stops for another reason goes on at the service.
+func (r *Runner) stop(ctx context.Context, j *jobs.Job, seen Observation) ([]Cancellation, error) {
+	said, e := r.Store.Stops(j.TaskID, j.ID)
+	if e != nil || len(said) == 0 {
+		return nil, e
+	}
 	var out []Cancellation
 	for _, w := range seen.Works {
 		if !w.Active || seen.Adopted != nil && seen.Adopted.ID == w.ID || w.ID == j.Yuki.Target {
 			continue
 		}
-		c := Cancellation{JobID: j.ID, WorkID: w.ID, Revision: w.Revision, RequestID: CancelID(j.ID, w.ID, w.Revision), State: "sent", SentAt: r.now().UTC()}
-		mine, e := r.claim(j, c, explicit)
+		c := Cancellation{JobID: j.ID, WorkID: w.ID, Revision: w.Revision, RequestID: CancelID(j.ID, w.ID, w.Revision), Decision: said[len(said)-1], State: "sent", SentAt: r.now().UTC()}
+		mine, e := r.claim(j, c)
 		if e != nil {
 			return out, e
 		}
@@ -75,7 +80,7 @@ func (r *Runner) stop(ctx context.Context, j *jobs.Job, seen Observation, explic
 // claim journals the command before it is sent, so that two followers of one
 // job do not both send it. Another reader may have closed the job or seen a
 // newer revision since. Then the command is not sent.
-func (r *Runner) claim(j *jobs.Job, c Cancellation, explicit bool) (mine bool, e error) {
+func (r *Runner) claim(j *jobs.Job, c Cancellation) (mine bool, e error) {
 	e = r.Store.Locked(func() error {
 		now, e := r.Store.Get(j.ID)
 		if e != nil {
@@ -90,7 +95,7 @@ func (r *Runner) claim(j *jobs.Job, c Cancellation, explicit bool) (mine bool, e
 		}
 		for _, old := range state.Cancels {
 			under := old.State == "sent" && c.SentAt.Sub(old.SentAt) <= r.Client.timeout
-			if old.WorkID == c.WorkID && (!explicit || under || old.RequestID == c.RequestID && old.State == "accepted") {
+			if old.WorkID == c.WorkID && (old.Decision == c.Decision || under || old.RequestID == c.RequestID && old.State == "accepted") {
 				return nil
 			}
 		}

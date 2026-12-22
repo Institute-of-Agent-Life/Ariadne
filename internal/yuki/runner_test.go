@@ -406,9 +406,9 @@ func TestCancelLateRoot(t *testing.T) {
 	if o := l.state().Observation; len(o.Works) != 2 || o.Works[0].State != "cancelled" {
 		t.Fatal(o.Works)
 	}
-	// The researcher repeats the call. Only the Work that still runs is asked.
+	// The researcher decides again. Only the Work that still runs is asked.
 	c.codes["w2"] = ""
-	sent, e := l.Cancel(t.Context(), j.ID)
+	sent, e := l.Cancel(t.Context(), j.ID, "again")
 	must(t, e)
 	if len(sent) != 1 || sent[0].WorkID != "w2" || sent[0].State != "accepted" || c.sent[1] != c.sent[2] {
 		t.Fatal(sent, c.sent)
@@ -541,7 +541,7 @@ func TestOvertaken(t *testing.T) {
 		_, e := l.reopen(l.channel).Follow(t.Context(), j.ID)
 		must(t, e)
 		must(t, l.apply(j, a, 0))
-		sent, e := l.stop(t.Context(), j, a.seen, true)
+		sent, e := l.stop(t.Context(), j, a.seen)
 		must(t, e)
 		if len(sent) != 0 || len(svc.Cancels()) != 0 || l.job().Exec != "unverified" {
 			t.Fatal(sent, svc.Cancels(), l.job().Exec)
@@ -560,7 +560,7 @@ func TestOvertaken(t *testing.T) {
 		if works := l.state().Observation.Works; len(works) != 2 || works[0].Revision != 2 || l.job().Exec != "started" {
 			t.Fatal("an older reading replaced a newer one", works)
 		}
-		if sent, e := l.stop(t.Context(), j, a.seen, true); e != nil || len(sent) != 0 {
+		if sent, e := l.stop(t.Context(), j, a.seen); e != nil || len(sent) != 0 {
 			t.Fatal("cancelled by an older reading", sent, e)
 		}
 	})
@@ -587,7 +587,7 @@ func TestOvertaken(t *testing.T) {
 				second := map[string]string{"root": "adopted", "adopted": "root"}[first]
 				must(t, l.apply(j, read[first], 0))
 				must(t, l.apply(j, read[second], 0))
-				sent, e := l.stop(t.Context(), j, read["root"].seen, true)
+				sent, e := l.stop(t.Context(), j, read["root"].seen)
 				if e != nil || len(sent) != 0 || len(svc.Cancels()) != 0 || l.job().Exec != "unverified" || l.reasons() != "works_changed" {
 					t.Fatal(sent, svc.Cancels(), l.job().Exec, l.reasons(), e)
 				}
@@ -626,7 +626,7 @@ func TestOvertaken(t *testing.T) {
 	})
 }
 
-// A changed revision is reported and not retried. The next call uses it.
+// A changed revision is reported and not retried. The next decision uses it.
 func TestVersionConflict(t *testing.T) {
 	t.Parallel()
 	l, svc := serving(t, "summary")
@@ -635,8 +635,8 @@ func TestVersionConflict(t *testing.T) {
 	l.clocked(0)
 	j, e := l.Delegate(t.Context(), l.request)
 	paused(t, e)
-	for i := range 2 {
-		sent, e := l.Cancel(t.Context(), j.ID)
+	for i, request := range []string{"enough", "really"} {
+		sent, e := l.Cancel(t.Context(), j.ID, request)
 		must(t, e)
 		if len(sent) != 1 || sent[0].State != "version_conflict" || sent[0].Latest == nil || len(c.sent) != i+1 {
 			t.Fatal(sent, c.sent)
@@ -645,8 +645,11 @@ func TestVersionConflict(t *testing.T) {
 		l.clocked(5)
 		_, e = l.Follow(t.Context(), j.ID)
 		paused(t, e)
-		if len(c.sent) != i+1 {
-			t.Fatal("retried by itself", c.sent)
+		// The same request comes again, here and in the next process.
+		for _, x := range []*lab{l, l.reopen(l.channel)} {
+			if sent, e = x.Cancel(t.Context(), j.ID, request); e != nil || len(sent) != 0 || len(c.sent) != i+1 {
+				t.Fatal("retried without a new decision", e, sent, c.sent)
+			}
 		}
 	}
 	if c.sent[0] == c.sent[1] || !strings.Contains(c.sent[0], CancelID(j.ID, "w1", 1)) || !strings.Contains(c.sent[1], CancelID(j.ID, "w1", 2)) {
@@ -881,12 +884,20 @@ func TestRevoked(t *testing.T) {
 				l.revoke()
 			}
 		}
-		l.clocked(3)
+		pauses := 0
+		l.Pause = func(context.Context, time.Duration) error {
+			if pauses++; pauses == 3 {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				c.works["w1"] = yukitest.Root("w1", "cancelled", 2, false) // by someone at the service
+			}
+			return nil
+		}
 		j, e := l.Delegate(t.Context(), l.request)
 		must(t, e)
-		// The accepted request is still followed to its end. Its stop is the
-		// only command that the service receives.
-		if j.Exec != "exited" || j.Outcome != "stopped" || j.CostState != "unknown" || svc.Count("POST", "/client/v1/messages") != 1 || svc.Cancels()["w1"] != 1 {
+		// The accepted request is still followed to its end. Nobody decided to
+		// cancel it at the service.
+		if j.Exec != "exited" || j.Outcome != "stopped" || !j.StopRequested || j.CostState != "unknown" || svc.Count("POST", "/client/v1/messages") != 1 || len(svc.Cancels()) != 0 {
 			t.Fatal(j.Exec, j.Outcome, j.CostState, svc.Cancels())
 		}
 		must(t, l.Store.Settle(j.ID, j.Accepted, 2))
