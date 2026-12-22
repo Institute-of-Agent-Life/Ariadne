@@ -15,6 +15,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/testdata/study"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
@@ -324,6 +325,59 @@ func stepsTest(t *testing.T, f *study.Fixture, q Request) {
 	last = last[bytes.LastIndexByte(last, '\n')+1:]
 	if !bytes.Contains(last, []byte(j.ID)) || rows[len(rows)-1].SHA256 != t04.SHA(append(bytes.Clone(last), '\n')) {
 		t.Fatal("turn is not among the changes", string(last))
+	}
+}
+
+// The researcher's drafts and notes at a handback stay here, though the log
+// holds a copy of them.
+func wordsTest(t *testing.T, f *study.Fixture, q Request) {
+	w := copyWork(t, f)
+	root, e := os.OpenRoot(w)
+	t04.Must(t, e)
+	s := &jobs.Store{Root: root}
+	task := jobs.Task{ID: "talk", Study: "t04", Branch: "base", Selection: selectionOf(t, w, f.Proposal), Goal: "核對", Channel: "local", By: "tester"}
+	t04.Must(t, s.Locked(func() error { return s.Task(task) }))
+	const draft, note = "只在草稿裡的句子", "只在交還說明裡的句子"
+	held, e := s.TakeOver("take", task.ID, "tester", "researcher")
+	t04.Must(t, e)
+	// A draft may look like any record, also one of another study.
+	content := map[string]json.RawMessage{"rule": t04.JSON(t, draft), "study": t04.JSON(t, object{"id": "none", "synthetic": true, "kind": "run"})}
+	_, e = s.SaveDraft(jobs.Draft{ID: "draft", RequestID: "one", TaskID: task.ID, By: "tester", Content: content})
+	t04.Must(t, e)
+	_, e = s.HandBack(task.ID, jobs.Handback{TakeoverID: held.ID, RequestID: "back", By: "tester", Exceptions: []string{note}})
+	t04.Must(t, e)
+	// The next channel gets a copy of the note as an input. What the researcher
+	// typed for a task goes along as before.
+	const typed = "研究者直接輸入的句子"
+	kept, e := egress.RecordInput(s, task.ID, "tester", typed)
+	t04.Must(t, e)
+	_, e = egress.RecordDecision(s, task.ID, "tester", "保留的例外："+note, held.ID)
+	t04.Must(t, e)
+	t04.Must(t, root.Close())
+	log := t04.Read(t, w+"/events.jsonl")
+	_, a := emit(t, f.Runs, w, q, "words")
+	for _, text := range []string{draft, note} {
+		if !bytes.Contains(log, []byte(text)) {
+			t.Fatal("the log does not hold", text)
+		}
+		for p, data := range a.members {
+			if bytes.Contains(data, []byte(text)) {
+				t.Error(text, "left in", p)
+			}
+		}
+	}
+	if !bytes.Contains(a.members["workspace/events.jsonl"], []byte(`"taken_over"`)) {
+		t.Fatal("the takeover itself is missing")
+	}
+	if !bytes.Contains(a.members["workspace/tasks/talk/inputs/"+kept+".json"], []byte(typed)) {
+		t.Fatal("an ordinary input is missing")
+	}
+	for _, name := range []string{"takeovers", "drafts", "tasks/talk/inputs"} {
+		if !slices.ContainsFunc(a.m.Items, func(it Item) bool {
+			return strings.HasPrefix(it.Path, "workspace/"+name+"/") && it.Decision == Withhold
+		}) {
+			t.Error("not listed as withheld", name)
+		}
 	}
 }
 

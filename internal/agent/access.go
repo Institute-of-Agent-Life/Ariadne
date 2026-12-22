@@ -90,6 +90,19 @@ func saveAccess(s *jobs.Store, a Access) error {
 	return s.SaveLocked(accessFile(a.Channel, a.Executor), a)
 }
 
+// Evidence returns what is proven about a channel as it is set up now.
+func (r *Runner) Evidence(s model.Settings) (*Access, error) {
+	x, e := r.executor(s)
+	if e != nil {
+		return nil, e
+	}
+	a, e := loadAccess(r.s, s.ID, x.Fingerprint())
+	if errors.Is(e, os.ErrNotExist) {
+		return nil, nil
+	}
+	return &a, e
+}
+
 // known refuses an identity whose provider reported another model or none.
 func known(s *jobs.Store, fp string) error {
 	dir, e := s.Root.Open("channels")

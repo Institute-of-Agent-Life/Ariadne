@@ -27,6 +27,7 @@ import (
 type taskFixture struct {
 	*jobFixture
 	dir, channel, script, selection, fp string
+	api                                 apiClient
 }
 
 // task runs the real command and reads its single JSON object.
@@ -66,6 +67,7 @@ func taskSetup(t *testing.T) *taskFixture {
 	f.play(t, "capability/model_pass.json")
 	f.channel = f.write(t, "channel.json", model.Settings{ID: "local", Provider: "fake", Model: policy.Model{Vendor: "synthetic", Name: "fixture", Version: "1"}, Script: f.script})
 	api := f.serve(t)
+	f.api = api
 	var made struct {
 		ID string `json:"id"`
 	}

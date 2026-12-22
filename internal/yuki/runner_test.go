@@ -151,8 +151,8 @@ func TestRestart(t *testing.T) {
 				} else if j.Exec != "exited" || j.Receipt.Reason != "reply_without_work" || posts != 1 || j.CostState != "unknown" {
 					t.Fatal(j.Exec, posts, j.CostState)
 				}
-				if way == "follow" && point != "submit" && j.Accepted != RequestID(j.ID) {
-					t.Error("acceptance not recorded", j.Accepted)
+				if point != "submit" && (j.Accepted != RequestID(j.ID) || j.Evidence["execution"] != "missing") {
+					t.Error("acceptance not recorded, or an execution claimed", j.Accepted, j.Evidence)
 				}
 				again, e := next.Delegate(t.Context(), l.request)
 				must(t, e)
@@ -809,7 +809,7 @@ func TestRevoked(t *testing.T) {
 		}
 	})
 	// The last moment before the submission starts, in its first or second check.
-	for name, lower := range map[string]bool{"grant": false, "disclosure": true} {
+	for name, lower := range map[string]bool{"grant": false, "disclosure": true, "takeover": false} {
 		t.Run("sending-"+name, func(t *testing.T) {
 			l, svc := serving(t, "full")
 			l.request.Access.Level = "full"
@@ -818,6 +818,11 @@ func TestRevoked(t *testing.T) {
 					return
 				}
 				l.fault = nil
+				if name == "takeover" {
+					held := jobs.Takeover{Schema: "ariadne.takeover/v1", ID: jobs.TakeoverID("take"), RequestID: "take", TaskID: l.request.TaskID, Study: "t01", By: "r", Researcher: policy.Local()}
+					must(t, l.Store.Locked(func() error { return l.Store.CreateLocked("takeovers/"+held.ID+".json", held) }))
+					return
+				}
 				if !lower {
 					l.revoke()
 					return

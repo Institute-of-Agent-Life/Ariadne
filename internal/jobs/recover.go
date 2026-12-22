@@ -52,6 +52,11 @@ func (s *Store) replay(startup bool) error {
 		if ev.Type == "task" && safe.MatchString(ev.TaskID) {
 			last["tasks/"+ev.TaskID+"/task.json"] = ev.Data
 		}
+		if name, e := decided(ev); e != nil {
+			return e
+		} else if name != "" {
+			last[name] = ev.Data
+		}
 		if safe.MatchString(ev.JobID) && bytes.Contains(ev.Data, []byte(`"schema":"ariadne.job/v1"`)) {
 			var step Job
 			if json.Unmarshal(ev.Data, &step) != nil || step.ID != ev.JobID {
@@ -95,7 +100,7 @@ func (s *Store) replay(startup bool) error {
 				// Never overwrite stronger projection evidence with a prefix.
 				missing := b == nil || old.Exec == "unverified" && !lost[id] ||
 					old.executed() && !j.Executed || old.Accepted != "" && old.Accepted != j.Accepted ||
-					!usagePreserved(old.Usage, j.Usage) || old.Resolution != nil && !bytes.Equal(raw(old.Resolution), raw(j.Resolution))
+					!usagePreserved(old.Usage, j.Usage) || !old.Resolution.leadsTo(j.Resolution)
 				if missing || old.UsageConflict || startup && old.conflictingUsage() {
 					j = *old
 					j.Executed = j.executed() || started[id]
@@ -137,6 +142,15 @@ func (s *Store) replay(startup bool) error {
 // RepairDirtyLocked restores the last synced projection before a writer
 // resumes a transaction after dropping dispatch.lock.
 func (s *Store) RepairDirtyLocked() error {
+	if e := s.repairDirty(); e != nil {
+		return e
+	}
+	if s.ReplayPolicy != nil {
+		return s.ReplayPolicy()
+	}
+	return nil
+}
+func (s *Store) repairDirty() error {
 	if _, e := s.Root.Stat("jobs/.dirty"); e == nil {
 		if e = s.replay(false); e != nil {
 			return e
@@ -146,9 +160,6 @@ func (s *Store) RepairDirtyLocked() error {
 		}
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return e
-	}
-	if s.ReplayPolicy != nil {
-		return s.ReplayPolicy()
 	}
 	return nil
 }
@@ -187,6 +198,11 @@ func (s *Store) recoverLocked(report bool) error {
 			return e
 		}
 	} else if !errors.Is(e, os.ErrNotExist) {
+		return e
+	}
+	// A record that cannot be read already keeps new work from starting. It must
+	// not keep finished work from being settled.
+	if e := s.stopTaken(); e != nil && !errors.Is(e, ErrUnverified) {
 		return e
 	}
 	list, e := s.Active()
@@ -246,6 +262,9 @@ func (s *Store) recoverOne(j *Job) error {
 		}
 		return s.abandon(j)
 	case "exited":
+		if r := j.Resolution; r != nil && r.Usage != nil && j.CostState != "settled" {
+			return s.settle(j, r.ProviderID, *r.Usage)
+		}
 		if j.Kind == "model_turn" && j.Outcome == "succeeded" && j.CostState != "settled" && j.Receipt != nil && j.Receipt.ReplySHA256 != "" {
 			// FinishExternal can precede the adapter's own Settle call.
 			lease, e := s.lock(j.dir()+"run.lock", true)
@@ -257,9 +276,6 @@ func (s *Store) recoverOne(j *Job) error {
 			}
 			defer lease.Close()
 			return s.recoverTurn(j)
-		}
-		if r := j.Resolution; r != nil && r.Usage != nil && j.CostState != "settled" {
-			return s.settle(j, r.ProviderID, *r.Usage)
 		}
 		if j.script() && j.CostState == "reserved" {
 			return s.settle(j, "local", 0)
@@ -380,6 +396,9 @@ func (s *Store) external(j *Job, retryable bool) error {
 			if j.Exec == "intent" {
 				j.Exec = "started"
 				j.CostState = "committed"
+				if s.Provider != nil {
+					j.Accepted = s.Provider(j)
+				}
 				if e = s.save(j, "started"); e != nil {
 					return e
 				}

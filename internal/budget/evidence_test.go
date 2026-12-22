@@ -192,3 +192,45 @@ func TestUpgradedLoss(t *testing.T) {
 		})
 	}
 }
+
+// The researcher settles a cost that was unknown. Wherever that is cut off, the
+// amount counts once and the reason stays with it.
+func TestResolvedCost(t *testing.T) {
+	for _, cut := range []string{"resolved-synced", "resolved", "commitment-settled", "settled-synced"} {
+		t.Run(cut, func(t *testing.T) {
+			s := openBudget(t)
+			wire(s, req)
+			check(t, Publish(s, config(6), true, 0))
+			j, e := s.Dispatch(model("turn"))
+			check(t, e)
+			check(t, s.Accept(j.ID, "p"))
+			check(t, s.FinishExternal(j.ID, jobs.Receipt{Outcome: "failed", Reason: "late"}))
+			n, reached := int64(4), false
+			r := jobs.Resolution{Outcome: "failed", ProviderID: "p", Usage: &n, ConfirmUsage: true, Reason: "對過帳單"}
+			s.Fault = func(at string) error {
+				if at == cut {
+					reached = true
+					return jobs.ErrUnverified
+				}
+				return nil
+			}
+			if e = s.Resolve(j.ID, r); e == nil || !reached {
+				t.Fatal(e, reached)
+			}
+			s.Fault = nil
+			for range 2 {
+				check(t, s.Recover())
+			}
+			if e = s.Resolve(j.ID, r); !errors.Is(e, jobs.ErrConflict) {
+				t.Fatal("closed twice", e)
+			}
+			got, e := s.Get(j.ID)
+			check(t, e)
+			st, e := Status(s, "s", "")
+			check(t, e)
+			if got.CostState != "settled" || got.Cost != 4 || got.Usage["p"] != 4 || st.Consumed != 4 || got.Resolution == nil || got.Resolution.Reason != r.Reason || !got.Resolution.ConfirmUsage {
+				t.Fatal(got.CostState, got.Cost, got.Resolution, st)
+			}
+		})
+	}
+}

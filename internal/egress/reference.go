@@ -38,6 +38,8 @@ type input struct {
 	By     string    `json:"by"`
 	Text   string    `json:"text"`
 	At     time.Time `json:"at"`
+	// Takeover names the handback whose words were copied into the text.
+	Takeover string `json:"takeover_id,omitempty"`
 }
 
 func taskFor(s *jobs.Store, id string) (jobs.Task, error) {
@@ -54,12 +56,18 @@ func taskFor(s *jobs.Store, id string) (jobs.Task, error) {
 
 // RecordInput is only for the researcher input handler. Stage never creates inputs.
 func RecordInput(s *jobs.Store, task, by, text string) (string, error) {
+	return RecordDecision(s, task, by, text, "")
+}
+
+// RecordDecision is RecordInput for the words of a handback. The copy keeps
+// its origin, so that it can be held back wherever the handback itself is.
+func RecordDecision(s *jobs.Store, task, by, text, takeover string) (string, error) {
 	var id string
 	e := s.Locked(func() error {
 		if _, e := taskFor(s, task); e != nil || by == "" || text == "" || !utf8.ValidString(text) {
 			return ErrRestricted
 		}
-		b, e := json.Marshal(input{"ariadne.task-input/v1", task, by, text, time.Now().UTC()})
+		b, e := json.Marshal(input{"ariadne.task-input/v1", task, by, text, time.Now().UTC(), takeover})
 		if e != nil {
 			return e
 		}

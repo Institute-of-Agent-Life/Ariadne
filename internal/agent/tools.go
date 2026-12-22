@@ -612,7 +612,10 @@ func (r *Runner) CallJob(task string, turn int, call string) (string, error) {
 }
 
 func (r *Runner) execute(ctx context.Context, spec Spec, t jobs.Task, j *jobs.Job, x plannedCall) error {
-	if e := r.s.Accept(j.ID, "ariadne"); e != nil {
+	if e := r.s.Enter(j.ID, "ariadne"); errors.Is(e, jobs.ErrTaken) || errors.Is(e, jobs.ErrConflict) {
+		// The task finds out for itself that it was stopped or taken over.
+		return r.abandon(j.ID, "開始前已停止或被接管，沒有執行")
+	} else if e != nil {
 		return e
 	}
 	out, e := r.perform(ctx, spec, t, j, x)

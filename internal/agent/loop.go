@@ -212,6 +212,18 @@ func (r *Runner) join(spec Spec, x turnState) error {
 // Advance moves a task until it needs the researcher, ends, or meets a limit.
 // One call retries a turn that failed or never ran at most once.
 func (r *Runner) Advance(ctx context.Context, task string) (State, error) {
+	return r.proceed(ctx, task, nil)
+}
+
+// Proceed is Advance for requests that may arrive twice. A turn that failed or
+// waits for its price is tried again only if it is one of those that the
+// researcher had seen so.
+func (r *Runner) Proceed(ctx context.Context, task string, seen []string) (State, error) {
+	return r.proceed(ctx, task, append([]string{}, seen...))
+}
+
+// proceed takes nil for whichever turn comes last.
+func (r *Runner) proceed(ctx context.Context, task string, seen []string) (State, error) {
 	spec, t, e := r.spec(task)
 	if e != nil {
 		return State{}, e
@@ -233,18 +245,34 @@ func (r *Runner) Advance(ctx context.Context, task string) (State, error) {
 	if t.ContinuesFrom != "" && !r.handed(t.ID) {
 		return State{State: "blocked", Detail: "交接還沒有完成。請以同一請求號重送續接"}, nil
 	}
-	retry := true
-	for {
+	for first := true; ; first = false {
 		if ctx.Err() != nil {
 			return State{}, ctx.Err()
 		}
 		if r.stopped(task) {
 			return State{State: "stopped"}, nil
 		}
+		if e := r.s.Locked(func() error {
+			return r.s.TakenLocked(&jobs.Job{Binding: jobs.Binding{TaskID: task, Executor: spec.Executor}})
+		}); errors.Is(e, jobs.ErrTaken) {
+			return State{State: "taken_over", Detail: e.Error()}, nil
+		} else if e != nil {
+			return State{}, e
+		}
+		if r.Halt != nil && r.Halt() {
+			return State{State: "halted", Detail: errHalted.Error()}, nil
+		}
 		hist, e := r.history(task)
 		if e != nil {
 			return State{}, e
 		}
+		if r.Paused(task) {
+			if len(hist) > 0 {
+				e = r.settle(ctx, spec, t, hist)
+			}
+			return State{State: "paused"}, e
+		}
+		retry := first && (seen == nil || len(hist) > 0 && slices.Contains(seen, hist[len(hist)-1].job.ID))
 		st, e := r.move(ctx, spec, t, hist, retry)
 		if e != nil {
 			return State{}, e
@@ -252,7 +280,6 @@ func (r *Runner) Advance(ctx context.Context, task string) (State, error) {
 		if st.State != "" {
 			return st, nil
 		}
-		retry = false
 	}
 }
 
@@ -296,11 +323,34 @@ func (r *Runner) move(ctx context.Context, spec Spec, t jobs.Task, hist []turnSt
 	return r.refusedState(t, e)
 }
 
+// Stuck names the last turn of a task if it goes on only when the researcher
+// asks for that: it failed, or its price is not known.
+func (r *Runner) Stuck(task string) (string, error) {
+	hist, e := r.history(task)
+	if e != nil || len(hist) == 0 {
+		return "", e
+	}
+	x := hist[len(hist)-1]
+	if x.answered() || !x.job.Terminal() && x.job.Waiting != "budget_confirm" {
+		return "", nil
+	}
+	return x.job.ID, nil
+}
+
 // refusedState turns a refusal into a state. Nothing was sent. When the content
 // itself was refused there is no job, so the journal names the task.
 func (r *Runner) refusedState(t jobs.Task, e error) (State, error) {
 	if e == nil {
 		return State{}, nil
+	}
+	if errors.Is(e, jobs.ErrTaken) {
+		return State{State: "taken_over", Detail: jobs.ErrTaken.Error()}, nil
+	}
+	if errors.Is(e, errHalted) {
+		return State{State: "halted", Detail: errHalted.Error()}, nil
+	}
+	if errors.Is(e, errPaused) {
+		return State{State: "paused"}, nil
 	}
 	hist, err := r.history(t.ID)
 	if err != nil {

@@ -176,6 +176,9 @@ func (x *work) permitted() error {
 	if j.StopRequested || j.Exec != "intent" {
 		return ErrStopped
 	}
+	if err = x.Store.TakenLocked(j); err != nil {
+		return err
+	}
 	if x.Store.Check != nil {
 		if err = x.Store.Check(j); err != nil {
 			return err

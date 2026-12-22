@@ -136,6 +136,9 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 				}
 			}
 			for k, item := range x {
+				if class == Task && k == "response" {
+					continue // what a model said; the jobs it led to say what is real
+				}
 				kind := cmp.Or(edges[k], special[class][k])
 				if request {
 					kind = cmp.Or(kind, requested[k])

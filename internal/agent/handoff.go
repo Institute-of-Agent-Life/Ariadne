@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
@@ -26,6 +27,14 @@ type Handoff struct {
 	Gaps      []string `json:"gaps"`
 	Unsettled []string `json:"unverified,omitempty"`
 	Forbidden []string `json:"forbidden"`
+	// Returned are the takeovers that the researcher ended. The new task gets
+	// their decisions as inputs, which pass the usual checks.
+	Returned []Returned `json:"returned,omitempty"`
+}
+
+type Returned struct {
+	Takeover string `json:"takeover_id"`
+	Withheld bool   `json:"withheld,omitempty"` // this channel may not read it
 }
 
 // Fact points to a finished job. A report is computed again from the archive
@@ -52,6 +61,7 @@ var forbidden = map[string]string{
 	"repeat":    "不能重发状态未核实的步骤",
 }
 
+var errProgress = fmt.Errorf("來源任務在交接期間又有進展，請用新的請求號交接：%w", jobs.ErrConflict)
 var errBusy = fmt.Errorf("來源任務還有步驟在進行，請等它結束再交接：%w", jobs.ErrConflict)
 
 func handoffFile(task string) string { return "tasks/" + task + "/handoff.json" }
@@ -112,7 +122,12 @@ func (r *Runner) Continue(from string, q Request) (string, error) {
 	if e != nil && !errors.Is(e, os.ErrNotExist) {
 		return "", e
 	}
+	source := &jobs.Job{Binding: jobs.Binding{TaskID: from, Executor: old.Executor}}
 	if !r.handed(spec.TaskID) {
+		// What the researcher decides is only known at the handback.
+		if bad := r.s.Locked(func() error { return r.s.TakenLocked(source) }); bad != nil {
+			return "", bad
+		}
 		active, bad := r.s.Active()
 		if bad != nil {
 			return "", bad
@@ -124,28 +139,86 @@ func (r *Runner) Continue(from string, q Request) (string, error) {
 		if bad != nil {
 			return "", bad
 		}
+		for i, x := range now.Returned {
+			text, bad := r.decisions(x.Takeover)
+			if bad == nil {
+				bad = errors.Join(withoutSecret(spec.Settings, text), r.check(spec, next, text))
+			}
+			if now.Returned[i].Withheld = errors.Is(bad, egress.ErrRestricted); bad != nil && !now.Returned[i].Withheld {
+				return "", bad
+			}
+		}
 		// An earlier attempt was cut off if there is a summary. It counts only
 		// if the source did nothing since.
 		a, _ := json.Marshal(h)
 		b, _ := json.Marshal(now)
 		if e == nil && string(a) != string(b) {
-			return "", fmt.Errorf("來源任務在上次交接中斷後又有進展，請用新的請求號交接：%w", jobs.ErrConflict)
+			return "", errProgress
 		}
 		h = now
 	}
 	if e = r.create(q, spec, next, &h); e != nil {
 		return "", e
 	}
+	for _, x := range h.Returned {
+		if x.Withheld {
+			continue
+		}
+		text, e := r.decisions(x.Takeover)
+		if e == nil {
+			_, e = r.input(next, "handback "+x.Takeover, text, x.Takeover)
+		}
+		if e != nil {
+			return "", e
+		}
+	}
 	if e = r.Stop(from); e != nil {
 		return "", e
 	}
+	if e = r.s.Boundary("handoff-ready"); e != nil {
+		return "", e
+	}
 	return spec.TaskID, r.s.Locked(func() error {
-		e := r.s.CreateLocked(handedFile(spec.TaskID), map[string]string{"from": from})
-		if errors.Is(e, os.ErrExist) {
+		if r.handed(spec.TaskID) {
 			return nil
 		}
-		return e
+		// The new task must not start without a decision that was made since the
+		// summary.
+		if e := r.s.TakenLocked(source); e != nil {
+			return e
+		}
+		ended, e := r.s.Returned(from)
+		if e != nil {
+			return e
+		}
+		for i := range ended {
+			if n := len(h.Returned) - len(ended) + i; n < 0 || h.Returned[n].Takeover != ended[i] {
+				return errProgress
+			}
+		}
+		return r.s.CreateLocked(handedFile(spec.TaskID), map[string]string{"from": from})
 	})
+}
+
+// decisions words what the researcher decided when a takeover ended.
+func (r *Runner) decisions(takeover string) (string, error) {
+	b, e := r.s.HandedBack(takeover)
+	if e != nil {
+		return "", e
+	}
+	if b == nil {
+		return "", jobs.ErrUnverified
+	}
+	lines := []string{"研究者接管后交还，以下决定有效。"}
+	for _, x := range []struct {
+		name string
+		list []string
+	}{{"研究者的改动", b.Changes}, {"保留的例外", b.Exceptions}, {"未决问题", b.Open}, {"可以做的下一步", b.Next}} {
+		for _, text := range x.list {
+			lines = append(lines, x.name+"："+text)
+		}
+	}
+	return strings.Join(lines, "\n"), nil
 }
 
 // summarize reads the handoff from jobs, receipts and archives.
@@ -157,6 +230,16 @@ func (r *Runner) summarize(spec Spec, t jobs.Task) (Handoff, error) {
 			return h, e
 		}
 		h.Facts, h.Open, h.LastStep, h.LastTurn, h.Unsettled = append(h.Facts, prior.Facts...), append(h.Open, prior.Open...), prior.LastStep, prior.LastTurn, prior.Unsettled
+		for _, x := range prior.Returned {
+			h.Returned = append(h.Returned, Returned{Takeover: x.Takeover})
+		}
+	}
+	ended, e := r.s.Returned(t.ID)
+	if e != nil {
+		return h, e
+	}
+	for _, id := range ended {
+		h.Returned = append(h.Returned, Returned{Takeover: id})
 	}
 	hist, e := r.history(t.ID)
 	if e != nil {
@@ -276,6 +359,9 @@ func (r *Runner) handover(m *message, spec Spec, t jobs.Task) error {
 	for _, id := range h.Unsettled {
 		m.status(id, "状态未核实，不得重发。")
 	}
+	if slices.ContainsFunc(h.Returned, func(x Returned) bool { return x.Withheld }) {
+		m.line("研究者交还时另有决定，内容不能提供给你。相关步骤请先等研究者说明。")
+	}
 	for _, code := range h.Gaps {
 		m.line("材料缺口：%s。", gaps[code])
 	}
@@ -329,8 +415,8 @@ func (r *Runner) acquire(spec Spec, t jobs.Task, name string, report egress.Repo
 			return Result{}, e
 		}
 		_, e = r.s.ExecuteExternal(b, func(j *jobs.Job) error {
-			if e := r.s.Accept(j.ID, "ariadne"); e != nil {
-				return e
+			if e := r.s.Enter(j.ID, "ariadne"); e != nil {
+				return errors.Join(e, r.abandon(j.ID, "開始前已停止或被接管，沒有執行"))
 			}
 			a, e := r.access(spec, t)
 			if e != nil {

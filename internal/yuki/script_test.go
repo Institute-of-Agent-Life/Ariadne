@@ -179,6 +179,9 @@ func TestScripts(t *testing.T) {
 			if j.Exec == "unverified" && j.Evidence["execution"] != "missing" {
 				t.Error("execution claimed without evidence")
 			}
+			if j.Exec == "exited" && (j.Evidence["execution"] != got.execution || j.Evidence["artifacts"] != got.artifacts) {
+				t.Error("the job claims other evidence than was read", j.Evidence)
+			}
 			if j.Accepted != RequestID(id) {
 				t.Error("acceptance is not filed under the request id", j.Accepted)
 			}

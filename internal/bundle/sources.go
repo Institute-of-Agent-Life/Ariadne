@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
@@ -38,6 +39,7 @@ var sources = []rule{
 	at(`runs/RECEIPTS\.jsonl`, Receipt, "lines"),
 	at(`runs/([^/]+)/.+`, Archive, "run"),
 	at(`workspace/dispatch\.lock`, Control, "skip"),
+	at(`workspace/core\.(lock|json|token|log)`, Control, "skip"),
 	at(`workspace/jobs/\.(dirty|registering)`, Job, "busy"),
 	at(`workspace/active/([^/]+)`, Control, "job"),
 	at(`workspace/selections/([^/]+)/selection\.json`, Selection, "selection", "selection"),
@@ -183,14 +185,21 @@ func (c *catalog) lines(p string, f source) (out []byte, idx EventIndex, shared,
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
+		var ev jobs.Event
+		if f.class == Event {
+			json.Unmarshal(line, &ev)
+			if ev.Type == "draft_saved" || ev.Type == "handed_back" {
+				// These hold the researcher's own words. Their files are listed
+				// as withheld, so the log must not carry the text instead.
+				continue
+			}
+		}
 		said, ok := c.references(f.class, line)
 		if !ok {
 			return nil, nil, nil, atLine(Unclassified, p, n)
 		}
-		var ev jobs.Event
 		switch f.class {
 		case Event:
-			json.Unmarshal(line, &ev)
 			if ev.Type == "log_repaired" && len(said.refs) == 0 {
 				continue
 			}
@@ -278,6 +287,15 @@ func scan(runs, work string, s Study, eventsOnly bool) (*catalog, error) {
 	return c, nil
 }
 
+// returned reports a task input with the words of a handback, which is itself
+// withheld.
+func returned(data []byte) bool {
+	var x struct {
+		Takeover string `json:"takeover_id"`
+	}
+	return json.Unmarshal(data, &x) == nil && x.Takeover != ""
+}
+
 func (c *catalog) filter(q Request) (map[string]Reason, error) {
 	withheld := map[string]Reason{}
 	var unresolved, shared []string
@@ -285,7 +303,11 @@ func (c *catalog) filter(q Request) (map[string]Reason, error) {
 		c.files[journal] = classify(journal, []byte{})
 	}
 	owners := map[string]owner{}
+	told := map[string]bool{} // tasks whose model was given the words of a handback
 	for p, f := range c.files {
+		if f.class == Task && returned(f.data) {
+			told[f.id] = true
+		}
 		owners[p] = c.resolve(p, f)
 		if f.via == "busy" || (f.via == "pending" || f.via == "saving") && owners[p] != foreign {
 			c.busy = append(c.busy, p)
@@ -321,6 +343,9 @@ func (c *catalog) filter(q Request) (map[string]Reason, error) {
 		case o == local|foreign:
 			shared = append(shared, p)
 			withheld[p] = Shared
+		case f.class == Task && (returned(f.data) || told[f.id] && strings.HasPrefix(p, "workspace/tasks/"+f.id+"/turns/")):
+			// A reply may repeat what its model was told.
+			withheld[p] = Unclassified
 		}
 		if q.Profile == Share && (withheld[p] == Shared || withheld[p] == Unclassified || withheld[p] == Undeclared) {
 			f.class = Unknown

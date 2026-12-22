@@ -136,7 +136,7 @@ func handoff(t *testing.T, f *study.Fixture, q Request) {
 		t.Fatal("missing interleaving")
 	}
 	// Synthetic P04 follow-ups and P05 records, not job/task/event fixtures.
-	for _, p := range []string{"policy/rules.json", "egress/log.json", "budget/prices.json", "tasks/" + task + "/inputs/1.json", "tasks/" + task + "/turns/1.json", "jobs/" + jobs.ID("exec-"+f.Proposal) + "/commitment.json", "unmapped.json", "._ignored"} {
+	for _, p := range []string{"policy/rules.json", "egress/log.json", "budget/prices.json", "tasks/" + task + "/inputs/1.json", "tasks/" + task + "/turns/1.json", "jobs/" + jobs.ID("exec-"+f.Proposal) + "/commitment.json", "unmapped.json", "._ignored", "core.lock", "core.json", "core.token", "core.log"} {
 		t04.Write(t, w+"/"+p, []byte("{}"))
 	}
 	leave := t04.JSON(t, object{"type": "leave", "seq": 1, "events_seq": cursor})
@@ -174,6 +174,9 @@ func handoff(t *testing.T, f *study.Fixture, q Request) {
 	for _, it := range a.m.Items {
 		if strings.Contains(it.Path, "._") {
 			t.Fatal("metadata included")
+		}
+		if strings.HasPrefix(it.Path, "workspace/core.") {
+			t.Fatal("a bundle names the files of a running core", it.Path)
 		}
 		switch it.Class {
 		case Unknown:

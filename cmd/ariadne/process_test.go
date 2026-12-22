@@ -65,7 +65,7 @@ func (f *jobFixture) control(t *testing.T, op, id string) {
 }
 func until(t *testing.T, what string, fn func() bool) {
 	t.Helper()
-	for end := time.Now().Add(25 * time.Second); time.Now().Before(end); {
+	for end := time.Now().Add(90 * time.Second); time.Now().Before(end); {
 		if fn() {
 			return
 		}

@@ -38,7 +38,7 @@ func (f *fixture) at(point string, do func()) {
 func TestWithdrawnBeforeStart(t *testing.T) {
 	var cases []string
 	for _, point := range []string{"external-delivered", "assist-copied", "assist-ready"} {
-		cases = append(cases, point+" revoke", point+" cancel")
+		cases = append(cases, point+" revoke", point+" cancel", point+" takeover")
 	}
 	rounds(t, cases, func(f *fixture, name string) {
 		t := f.T
@@ -47,11 +47,25 @@ func TestWithdrawnBeforeStart(t *testing.T) {
 		f.at(point, func() {
 			if how == "revoke" {
 				f.publish(false)
+			} else if how == "takeover" {
+				// On record, before anyone asked the job to stop.
+				held := jobs.Takeover{Schema: "ariadne.takeover/v1", ID: jobs.TakeoverID(f.binding.RequestID), RequestID: f.binding.RequestID, TaskID: f.binding.TaskID, Study: "t01", By: "r", Researcher: policy.Local()}
+				must(t, f.s.Locked(func() error { return f.s.CreateLocked("takeovers/"+held.ID+".json", held) }))
 			} else {
 				must(t, f.s.Control(jobs.ID(f.binding.RequestID), "stop"))
 			}
 		})
 		_, e := f.r.Start(f.binding)
+		if how == "takeover" {
+			j := f.job()
+			if !errors.Is(e, jobs.ErrTaken) || j.Exec != "abandoned" || len(f.lines("launches")) != 0 || len(f.changeFiles()) != 0 {
+				t.Fatal(e, j.Exec, f.lines("launches"))
+			}
+			// The next round uses the same task.
+			_, e = f.s.HandBack("task", jobs.Handback{TakeoverID: jobs.TakeoverID(f.binding.RequestID), RequestID: "back", By: "r"})
+			must(t, e)
+			return
+		}
 		j := f.job()
 		st, err := budget.Status(f.s, "t01", "")
 		must(t, err)

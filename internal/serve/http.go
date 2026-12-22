@@ -2,7 +2,6 @@ package serve
 
 import (
 	"bytes"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
@@ -186,8 +185,7 @@ func (a *api) tree(w http.ResponseWriter) {
 }
 
 func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	auth := r.Header.Values("Authorization")
-	if len(auth) != 1 || subtle.ConstantTimeCompare([]byte(auth[0]), []byte("Bearer "+a.token)) != 1 {
+	if !authorized(r, a.token) {
 		reject(w, 401, "unauthorized", "令牌缺失或错误", nil)
 		return
 	}
@@ -213,7 +211,28 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		failure(w, lineage.ErrNotFound)
 		return
 	}
+	// A client may send its body slowly. It is admitted only now, so nothing
+	// changes any more once the core ends.
+	if a.desk != nil && r.Method != "GET" {
+		leave, e := a.desk.engine.enter()
+		if e != nil {
+			refuse(w, e)
+			return
+		}
+		defer leave()
+	}
+	if a.desk != nil {
+		if e := a.store.checkLocation(); e != nil {
+			failure(w, e)
+			return
+		}
+		if a.desk.serve(w, r, path[1:], data) {
+			return
+		}
+	}
 	switch {
+	case r.Method == "GET" && path[1] == "core" && len(path) == 2:
+		reply(w, 200, a.core)
 	case r.Method == "GET" && path[1] == "tree" && len(path) == 2:
 		a.tree(w)
 	case r.Method == "GET" && path[1] == "runs" && len(path) == 4 && path[3] == "levers":

@@ -50,6 +50,7 @@ func New(s *jobs.Store, c *Client, catalog *egress.Catalog) *Runner {
 		}
 		return validate(fingerprint)
 	}
+	s.Provider = func(j *jobs.Job) string { return RequestID(j.ID) }
 	s.Query = func(j *jobs.Job) (string, *jobs.Receipt, error) {
 		if a, ok := r.take(j.ID); ok {
 			return r.conclude(j, a)
@@ -328,7 +329,7 @@ func (r *Runner) send(ctx context.Context, j *jobs.Job) (func() (receipt, error)
 		if rec.Recipient != now.Executor {
 			return egress.ErrRestricted
 		}
-		if e = errors.Join(r.authorized(now.Binding, rec.Access), r.Store.CheckGrant(now)); e != nil {
+		if e = errors.Join(r.Store.TakenLocked(now), r.authorized(now.Binding, rec.Access), r.Store.CheckGrant(now)); e != nil {
 			return e
 		}
 		answer = egress.Start(ctx, func(ctx context.Context) (receipt, error) { return r.Client.submit(ctx, RequestID(j.ID), j.Yuki) })

@@ -96,6 +96,8 @@ type Copy struct {
 type Runner struct {
 	// Provider opens the adapter of a channel.
 	Provider func(model.Settings) (model.Provider, error)
+	// Halt stops an advance before its next step.
+	Halt func() bool
 
 	d        *branch.Dispatcher
 	s        *jobs.Store
@@ -491,6 +493,9 @@ func (r *Runner) create(q Request, spec Spec, t jobs.Task, handoff *Handoff) err
 	var old Spec
 	if e := load(r.s, specFile(spec.TaskID), &old); e == nil {
 		// A retry can come after a policy change. The first copy stays.
+		if handoff == nil && spec.Kind == "task" && (old.Copy == nil || q.Copy != old.Copy.SHA256) {
+			return jobs.ErrConflict
+		}
 		spec.Copy = old.Copy
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return e
@@ -544,9 +549,9 @@ func (r *Runner) create(q Request, spec Spec, t jobs.Task, handoff *Handoff) err
 		return e
 	}
 	if spec.Kind == "capability" {
-		_, e = r.input(t, "sample", q.Sample)
+		_, e = r.input(t, "sample", q.Sample, "")
 	} else {
-		_, e = r.input(t, "goal", t.Goal)
+		_, e = r.input(t, "goal", t.Goal, "")
 	}
 	return e
 }
@@ -580,9 +585,9 @@ func (r *Runner) AddInput(task, request, text string) (Input, error) {
 	if e = errors.Join(withoutSecret(spec.Settings, request, text), r.check(spec, t, text)); e != nil {
 		return Input{}, e
 	}
-	return r.input(t, "add "+request, text)
+	return r.input(t, "add "+request, text, "")
 }
-func (r *Runner) input(t jobs.Task, request, text string) (Input, error) {
+func (r *Runner) input(t jobs.Task, request, text, takeover string) (Input, error) {
 	x := Input{RequestID: request, SHA256: hash([]byte(text))}
 	find := func() (list []Input, found bool, e error) {
 		if list, e = r.inputs(t.ID); e != nil {
@@ -603,7 +608,7 @@ func (r *Runner) input(t jobs.Task, request, text string) (Input, error) {
 	if _, found, e := find(); e != nil || found {
 		return x, e
 	}
-	id, e := egress.RecordInput(r.s, t.ID, t.By, text)
+	id, e := egress.RecordDecision(r.s, t.ID, t.By, text, takeover)
 	if e != nil {
 		return x, e
 	}
@@ -647,6 +652,50 @@ func (r *Runner) Stop(task string) error {
 	}
 	return nil
 }
+
+// Pause keeps a task from sending another turn. A turn that is on its way
+// cannot be held. Its answer and the calls in it are still finished.
+func (r *Runner) Pause(task string) error {
+	if _, _, e := r.spec(task); e != nil {
+		return e
+	}
+	return r.s.Locked(func() error {
+		return r.s.SaveLocked(pauseFile(task), map[string]string{"at": time.Now().UTC().Format(time.RFC3339Nano)})
+	})
+}
+
+// Unpause lets the task go on. The caller advances it.
+func (r *Runner) Unpause(task string) error {
+	if _, _, e := r.spec(task); e != nil {
+		return e
+	}
+	return r.s.Locked(func() error {
+		return r.s.RemoveLocked(pauseFile(task))
+	})
+}
+
+// Paused reports whether the researcher holds the task.
+func (r *Runner) Paused(task string) bool {
+	_, e := r.s.Root.Lstat(pauseFile(task))
+	return !errors.Is(e, os.ErrNotExist)
+}
+
+var errHalted = errors.New("核心正在結束，沒有發送")
+var errPaused = errors.New("任務已暫停，沒有發送")
+
+// waits is the last word on pauses for every way to send a turn. The caller
+// holds dispatch.lock, which a pause takes too.
+func (r *Runner) waits(spec Spec) error {
+	if r.Halt != nil && r.Halt() {
+		return errHalted
+	}
+	if spec.Kind == "task" && r.Paused(spec.TaskID) {
+		return errPaused
+	}
+	return nil
+}
+func pauseFile(task string) string { return "tasks/" + task + "/paused.json" }
+
 func (r *Runner) stopped(task string) bool {
 	_, e := r.s.Root.Lstat(stopFile(task))
 	return !errors.Is(e, os.ErrNotExist)

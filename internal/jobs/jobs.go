@@ -109,6 +109,9 @@ type Receipt struct {
 	Reason        string            `json:"reason,omitempty"`
 	Keys          []string          `json:"keys,omitempty"`
 	Ended         string            `json:"ended_at,omitempty"`
+	// Evidence says for a remote job which layers were proven. Without it the
+	// end of the job counts as proof, as it does for a local process.
+	Evidence map[string]string `json:"evidence,omitempty"`
 }
 type Grant struct {
 	Nonce  string `json:"nonce"`
@@ -149,6 +152,8 @@ type Store struct {
 	PreviewIdentity func(Binding) bool
 	Charge          func(*Job, string, int64) error
 	Query           func(*Job) (string, *Receipt, error)
+	// Provider names a remote request as the other side knows it.
+	Provider func(*Job) string
 	// P03-specific reservation and evidence operations.
 	CheckConflict, CheckDebit                          func(*Job) error
 	Restore, Debit, Validate, Started, CheckVoid, Void func(*Job) error
@@ -169,6 +174,35 @@ func (s *Store) stage(name string) error {
 }
 func (j *Job) dir() string  { return "jobs/" + j.ID + "/" }
 func (j *Job) script() bool { return j.Kind == "run" || j.Kind == "preview" }
+
+// Pausable reports whether the processes of a job can be held where they are.
+// Nothing outside this machine can.
+func (j *Job) Pausable() bool { return j.script() && j.Exec == "started" && !j.StopRequested }
+
+// Jobs lists the jobs of a task, or all of them, in the order of their ids.
+func (s *Store) Jobs(task string) ([]*Job, error) {
+	names, e := s.names("jobs")
+	if e != nil {
+		return nil, e
+	}
+	out := []*Job{}
+	for _, id := range names {
+		if !strings.HasPrefix(id, "job-") {
+			continue
+		}
+		j, e := s.Get(id)
+		if errors.Is(e, os.ErrNotExist) {
+			continue // a registration that was interrupted or is in conflict
+		}
+		if e != nil {
+			return nil, e
+		}
+		if task == "" || j.TaskID == task {
+			out = append(out, j)
+		}
+	}
+	return out, nil
+}
 func (j *Job) Terminal() bool {
 	return j.Exec == "exited" || j.Exec == "abandoned" || j.Exec == "unverified"
 }
@@ -299,6 +333,9 @@ func (s *Store) checkOrigin(j *Job) error {
 }
 func (s *Store) review(j *Job) error {
 	if e := s.checkOrigin(j); e != nil {
+		return e
+	}
+	if e := s.TakenLocked(j); e != nil {
 		return e
 	}
 	if s.Check != nil {
@@ -657,6 +694,24 @@ func (s *Store) Accept(id, provider string) error {
 		return s.accept(j, provider)
 	})
 }
+
+// Enter lets work inside this program start, unless it was stopped or taken
+// over since it was handed out. An error means that nothing ran, and ErrTaken
+// or ErrConflict that the work can be given up.
+func (s *Store) Enter(id, name string) error {
+	return s.change(id, func(j *Job) error {
+		if j.StopRequested {
+			return ErrConflict
+		}
+		if e := s.TakenLocked(j); errors.Is(e, ErrTaken) {
+			return e
+		} else if e != nil {
+			// A record that cannot be read may be a takeover of this work.
+			return errors.Join(ErrConflict, e)
+		}
+		return s.accept(j, name)
+	})
+}
 func (s *Store) accept(j *Job, provider string) error { return s.acceptAt(j, provider, now()) }
 func (s *Store) acceptAt(j *Job, provider, at string) error {
 	if provider == "" || j.script() || j.Exec != "intent" {
@@ -700,6 +755,11 @@ func (s *Store) finish(j *Job, r *Receipt) error {
 	if r.JobID != j.ID || !slices.Contains([]string{"failed", "stopped", "succeeded", "blocked"}, r.Outcome) {
 		return ErrUnverified
 	}
+	for _, layer := range []string{"execution", "artifacts"} {
+		if v := r.Evidence[layer]; r.Evidence != nil && v != "present" && (v != "missing" || r.Outcome == "succeeded") {
+			return ErrUnverified
+		}
+	}
 	if s.Commit != nil && j.script() {
 		if e := s.Commit(j, r); e != nil {
 			return e
@@ -718,6 +778,9 @@ func (s *Store) finish(j *Job, r *Receipt) error {
 	j.Evidence["execution"] = "present"
 	if r.Outcome == "succeeded" {
 		j.Evidence["artifacts"] = "present"
+	}
+	for layer, v := range r.Evidence {
+		j.Evidence[layer] = v
 	}
 	if !j.script() {
 		j.CostState = "unknown"
@@ -884,6 +947,15 @@ func (j *Job) conflictingUsage() bool {
 	return !ok || len(j.Usage) != 1 || n != *r.Usage || j.Cost != n
 }
 
+// leadsTo reports whether a log that holds next can follow a file that holds r.
+// A decision about how a job ended may be followed by one about its cost.
+func (r *Resolution) leadsTo(next *Resolution) bool {
+	if r == nil || next != nil && sum(raw(r)) == sum(raw(next)) {
+		return true
+	}
+	return next != nil && r.Usage == nil && next.Usage != nil && next.ConfirmUsage && next.Outcome == r.Outcome
+}
+
 func (g Grant) matches(j *Job) bool {
 	return g.Nonce != "" && sum([]byte(g.Nonce)) == j.GrantNonceSHA256 && g.Digest == sum(raw(j.Binding))
 }
@@ -897,6 +969,9 @@ func (s *Store) Resolve(id string, r Resolution) error {
 	return s.change(id, func(j *Job) error {
 		if j.UsageConflict || j.conflictingUsage() {
 			return ErrConflict
+		}
+		if old := j.Resolution; old != nil && old.Usage != nil && j.CostState != "settled" && (r.Usage == nil || *r.Usage != *old.Usage || r.ProviderID != old.ProviderID) {
+			return ErrConflict // an earlier decision waits for its charge
 		}
 		if j.Exec == "registered" && j.Waiting == "budget_confirm" {
 			if r.Outcome != "abandoned" || strings.TrimSpace(r.Reason) == "" || r.Usage != nil || r.ProviderID != "" {
@@ -918,6 +993,28 @@ func (s *Store) Resolve(id string, r Resolution) error {
 			}
 			j.Exec, j.Outcome, j.Waiting, j.CostState = "abandoned", "abandoned", "", "settled"
 			return s.save(j, "abandoned")
+		}
+		if j.Exec == "exited" && j.CostState == "unknown" && !j.script() {
+			// The job has ended and only its cost is open.
+			if r.Usage == nil || *r.Usage < 0 || r.ProviderID == "" || r.ProviderID != j.Accepted || !r.ConfirmUsage || strings.TrimSpace(r.Reason) == "" {
+				return ErrUnverified
+			}
+			if r != (Resolution{ConfirmUsage: true, Outcome: j.Outcome, ProviderID: r.ProviderID, Usage: r.Usage, Reason: r.Reason}) {
+				return ErrConflict
+			}
+			if old := j.Resolution; old != nil && old.Usage != nil && sum(raw(old)) != sum(raw(&r)) {
+				return ErrConflict // the same amount, but for another reason
+			}
+			if e := s.checkUsage(j, r.ProviderID, *r.Usage); e != nil {
+				return e
+			}
+			// The decision is kept before the charge. A charge that is found later
+			// then still says why.
+			j.Resolution = &r
+			if e := s.save(j, "resolved"); e != nil {
+				return e
+			}
+			return s.settle(j, r.ProviderID, *r.Usage)
 		}
 		if j.Exec != "unverified" || !slices.Contains([]string{"abandoned", "succeeded", "stopped", "failed"}, r.Outcome) {
 			return ErrConflict
