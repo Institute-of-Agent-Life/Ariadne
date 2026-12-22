@@ -2,6 +2,7 @@ package decision
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"strings"
 	"syscall"
@@ -53,11 +54,11 @@ func TestHoldWork(t *testing.T) {
 	base, e := archive(f.runs, "base", gate)
 	must(t, e)
 	for _, c := range []struct {
-		name, stage, exec, outcome string
+		name, stage, exec, outcome, after string
 	}{
-		{"queued", "before-lock", "abandoned", "abandoned"},
-		{"running", "", "exited", "stopped"},
-		{"reporting", "receipt", "exited", "succeeded"},
+		{"queued", "before-lock", "abandoned", "abandoned", "resume"},
+		{"running", "", "exited", "stopped", "resume"},
+		{"reporting", "receipt", "exited", "succeeded", "ended"},
 	} {
 		if c.name == "reporting" {
 			must(t, os.WriteFile(gate+"/go", nil, 0600))
@@ -110,7 +111,7 @@ func TestHoldWork(t *testing.T) {
 		list, e := f.Jobs().Jobs("")
 		must(t, e)
 		r := f.withdrawal(x.ID)
-		if v := f.examine(t, r); len(v.Work) != 1 || v.Work[0].Job != at.ID || v.Work[0].Effect != "resume" || v.Work[0].Before != at.State {
+		if v := f.examine(t, r); len(v.Work) != 1 || v.Work[0].Job != at.ID || v.Work[0].Effect != c.after || v.Work[0].Before != at.State {
 			t.Fatalf("%s: %+v", c.name, v.Work)
 		}
 		f.decide(t, r)
@@ -182,6 +183,14 @@ func TestHoldCalls(t *testing.T) {
 	// The scope of a task ends with it. The proposal itself may go on.
 	if _, e := f.Preview(p.ID); e != nil {
 		t.Fatal(e)
+	}
+	// What has ended by itself or is not known cannot be taken up again.
+	effects = map[string]string{}
+	for _, w := range f.examine(t, f.withdrawal(x.ID)).Work {
+		effects[w.Job] = w.Effect + " " + w.State
+	}
+	if len(effects) != 2 || effects[jobs.ID("lost")] != "verify unverified" || effects[jobs.ID("late")] != "ended exited:succeeded:stop_requested" {
+		t.Fatal(effects)
 	}
 }
 
@@ -308,5 +317,176 @@ func TestHeldProposal(t *testing.T) {
 	third := f.propose(t, f.base, "group", restore)
 	if len(third.Prior) != 1 || third.Prior[0].WithdrawnBy != end.ID {
 		t.Fatalf("%+v", third.Prior)
+	}
+}
+
+// The request to a channel passed its last check. Then the researcher defers its
+// task, and the process that writes this down is killed. Whoever holds the lock
+// next, the request does not go out.
+func TestHoldBeforeDelivery(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.channel(t)
+	s := calls(f.Dispatcher)
+	p := f.propose(t, f.base, "group", restore)
+	n := 0
+	for _, stage := range []string{"decision-intent", "decision-recorded"} {
+		for _, next := range []string{"the delivery", "a note"} {
+			held, free := f.id("held"), f.id("free")
+			var out []*process
+			for _, task := range []string{held, free} {
+				must(t, s.Locked(func() error { return s.Task(jobs.Task{ID: task, Study: "t01", Branch: "base", Channel: "synthetic"}) }))
+				out = append(out, f.start(t, order{Op: "call", Stage: "external-delivery", Task: task, Run: branch.Request{RequestID: task + "-call"}}))
+				out[len(out)-1].ready(t)
+			}
+			r := f.deferral(p)
+			r.Hold.Impact = record.Impact{Scope: "task", ID: held}
+			r.PreviewSHA256 = f.examine(t, r).SHA256
+			cut := f.start(t, order{Op: "decide", Request: r, Kill: stage})
+			if line := cut.says(t); line != "" {
+				t.Fatal(stage, line)
+			}
+			cut.Wait()
+			if next == "a note" {
+				f.save(t, "base", "idea", "另一处的编辑", n)
+				n++
+			}
+			for i, c := range out {
+				c.proceed(t)
+				line := c.says(t)
+				if i == 0 && !strings.HasPrefix(line, "refused ") {
+					t.Fatal(stage, next, "the request went out: ", line)
+				}
+				if i == 1 {
+					if line != "ready" {
+						t.Fatal(stage, next, "work elsewhere: ", line)
+					}
+					c.proceed(t)
+					if line = c.says(t); line != "done" {
+						t.Fatal(line)
+					}
+				}
+			}
+			id := jobs.ID(held + "-call")
+			for range 2 {
+				must(t, s.Recover())
+				if f.stops(t, id) != 1 || f.stops(t, jobs.ID(free+"-call")) != 0 {
+					t.Fatal(stage, next, f.stops(t, id), "requests to stop")
+				}
+			}
+			if j := f.job(t, held+"-call"); j.Outcome != "blocked" || j.Executed || j.Cost != 0 {
+				t.Fatalf("%s %+v", stage, j)
+			}
+			x, e := Decide(f.Dispatcher, r)
+			must(t, e)
+			if len(f.log(t).Holds()) != 1 || x.Output("job").ID != id {
+				t.Fatal(stage, x.Outputs)
+			}
+			f.decide(t, f.withdrawal(x.ID))
+		}
+	}
+}
+
+// An agent works on a proposal from a task on the base. Deferring the branch
+// that the proposal makes reaches this work too, and the run requests that only
+// lack an authorization.
+func TestHoldAgent(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	a := f.agent(t)
+	s := calls(f.Dispatcher)
+	must(t, s.Locked(func() error { return s.Task(jobs.Task{ID: "work", Study: "t01", Branch: "base", Channel: "synthetic"}) }))
+	p, q := f.propose(t, f.base, "batch", global), f.propose(t, f.base, "batch", branch.Change{Lever: "dedupe", Old: "text", New: "user"})
+	approved := f.authorize(t, p)
+	f.call(t, a, "work", "asked", "request_run", p.ID)
+	f.call(t, a, "work", "elsewhere", "request_run", q.ID)
+	look := f.call(t, a, "work", "look", "preview", p.ID)
+	step := func(parent *jobs.Job, key string) branch.Agent {
+		b := a
+		b.Step = &branch.Step{TaskID: "work", Parent: parent.ID, StepKey: key, OriginStep: parent.OriginStep}
+		return b
+	}
+	child := f.start(t, order{Op: "preview", Stage: "before-lock", Agent: new(step(look, "preview")), Run: branch.Request{RequestID: "seen", Proposal: p.ID}})
+	child.ready(t)
+	r := f.deferral(p)
+	r.Hold.Impact = record.Impact{Scope: "branch", ID: p.ID}
+	list := func(v *Preview) map[string]string {
+		out := map[string]string{}
+		for _, w := range v.Work {
+			for _, id := range []string{"seen", "asked", "late", "elsewhere"} {
+				if w.Job == jobs.ID(id) {
+					out[id] = w.Effect
+				}
+			}
+			if (w.Effect == "block" || w.Job == jobs.ID("asked") && w.Effect == "resume") && w.State != Awaiting {
+				t.Errorf("%+v", w)
+			}
+		}
+		if len(out) != len(v.Work) {
+			t.Errorf("%+v", v.Work)
+		}
+		return out
+	}
+	v := f.examine(t, r)
+	if got := list(v); !maps.Equal(got, map[string]string{"seen": "stop", "asked": "block"}) {
+		t.Fatal(got)
+	}
+	r.PreviewSHA256 = v.SHA256
+	f.call(t, a, "work", "late", "request_run", p.ID)
+	var stale *Stale
+	if _, e := Decide(f.Dispatcher, r); !errors.As(e, &stale) || len(stale.Preview.Work) != 3 || len(f.log(t)) != 0 {
+		t.Fatal("a request came in after the preview", e)
+	}
+	x := f.decide(t, r)
+	states := map[string]string{}
+	for _, out := range x.Outputs {
+		states[out.ID] = out.State
+	}
+	if len(states) != 3 || states[jobs.ID("asked")] != Awaiting || states[jobs.ID("late")] != Awaiting || states[jobs.ID("seen")] == "" {
+		t.Fatal(x.Outputs)
+	}
+	child.proceed(t)
+	child.says(t)
+	for range 2 {
+		must(t, s.Recover())
+	}
+	if j := f.job(t, "seen"); f.stops(t, j.ID) != 1 || j.Outcome != "abandoned" || j.Executed {
+		t.Fatalf("%d %+v", f.stops(t, j.ID), j)
+	}
+	back := f.withdrawal(x.ID)
+	if got := list(f.examine(t, back)); !maps.Equal(got, map[string]string{"seen": "resume", "asked": "resume", "late": "resume"}) {
+		t.Fatal(got)
+	}
+	// Neither the agent nor an approval gets past the deferral.
+	if _, e := f.AgentPreview(step(look, "again"), "again", p.ID); !errors.Is(e, jobs.ErrHeld) {
+		t.Fatal(e)
+	}
+	goes := step(f.job(t, "asked"), "run")
+	goes.Step.Continues = jobs.ID("asked")
+	approved.RequestID = "asked-run"
+	if _, e := f.AgentRun(goes, approved); !errors.Is(e, jobs.ErrHeld) {
+		t.Fatal(e)
+	}
+	if j := f.job(t, "asked-run"); j.Outcome != "blocked" || j.Executed {
+		t.Fatalf("%+v", j)
+	}
+	if list, e := f.Refusals(); e != nil || len(list) != 1 || list[0].Reason != "held" {
+		t.Fatal(list, e)
+	}
+	if v, e := f.AgentPreview(step(look, "other"), "other", q.ID); e != nil || !v.InScope {
+		t.Fatal("work on another proposal", e)
+	}
+	// The request has had its run.
+	if got := list(f.examine(t, back)); !maps.Equal(got, map[string]string{"seen": "resume", "asked": "ended", "late": "resume"}) {
+		t.Fatal(got)
+	}
+	before, e := f.Jobs().Jobs("")
+	must(t, e)
+	f.decide(t, back)
+	if after, e := f.Jobs().Jobs(""); e != nil || len(after) != len(before) {
+		t.Fatal("went on by itself", e)
+	}
+	if _, e = f.AgentPreview(step(look, "third"), "third", p.ID); e != nil {
+		t.Fatal("still held", e)
 	}
 }

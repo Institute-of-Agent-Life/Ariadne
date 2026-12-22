@@ -90,6 +90,20 @@ func names(list []Affected, kind string) (ids []string) {
 	return ids
 }
 
+// reaches checks what the declared flow of the study leads to. Only the estimate
+// has to run again. The rest is what lies on the way.
+func reaches(t *testing.T, g Group, detail string) {
+	t.Helper()
+	if !slices.Equal(g.Required, []Affected{{"estimate", "f-est", detail}}) || g.Untraceable {
+		t.Fatalf("%+v", g.Required)
+	}
+	for _, want := range []Affected{{"aggregate", "f-agg", detail}, {"sample", "f-sample", detail}, {"coefficient", "x", detail}} {
+		if !slices.Contains(g.Candidates, want) {
+			t.Fatalf("%+v without %+v", g.Candidates, want)
+		}
+	}
+}
+
 // Each exception lists the estimates to run again, what was left out, and what
 // was computed for it.
 func TestImpactGroups(t *testing.T) {
@@ -108,10 +122,8 @@ func TestImpactGroups(t *testing.T) {
 		if x.Cause.Key != class[i] || x.Cause.Lever != "restore" || x.Cause.Proposal != p.ID || !x.Previewed {
 			t.Fatalf("%+v", x.Cause)
 		}
-		if len(x.Required) != len(v.Downstream) || x.Required[0].ID != v.Downstream[0].ID || x.Required[0].Detail != "未重算" {
-			t.Fatalf("%+v", x.Required)
-		}
-		if len(x.Candidates) != len(v.NearMisses) {
+		reaches(t, x, "未重算")
+		if len(names(x.Candidates, "unit")) != len(v.NearMisses) {
 			t.Fatalf("%+v", x.Candidates)
 		}
 		if u := names(x.Computed, "unit"); !slices.Equal(u, []string{class[i]}) {
@@ -129,14 +141,16 @@ func TestImpactGroups(t *testing.T) {
 	if g = f.examine(t, hold).Groups; len(g) != 1 || g[0].Previewed || len(g[0].Computed) != 0 || g[0].Cause.Old != "text" {
 		t.Fatalf("%+v", g)
 	}
+	reaches(t, g[0], "未计算")
 	w, e := f.Preview(whole.ID)
 	must(t, e)
 	if g = f.examine(t, hold).Groups; len(g) != 1 || !g[0].Previewed || len(names(g[0].Computed, "unit")) != len(w.Units) {
 		t.Fatalf("%+v", g)
 	}
-	if g = f.examine(t, f.withdrawal(f.decide(t, hold).ID)).Groups; len(g) != 1 || !g[0].Cause.Leaves || len(g[0].Required) != len(w.Downstream) {
+	if g = f.examine(t, f.withdrawal(f.decide(t, hold).ID)).Groups; len(g) != 1 || !g[0].Cause.Leaves {
 		t.Fatalf("%+v", g)
 	}
+	reaches(t, g[0], "未重算")
 	// A mainline that carries the result shows the same causes.
 	if v := f.examine(t, f.choice(run, 0)); len(v.Groups) != len(class) || v.Groups[0].Cause.Leaves {
 		t.Fatalf("%+v", v.Groups)
@@ -150,5 +164,63 @@ func TestImpactGroups(t *testing.T) {
 	f.decide(t, f.withdrawal(f.log(t)[1].ID, 1))
 	if g = f.examine(t, f.passage("insert", 1, [2]int{0, 1}, [2]int{0, 0})).Groups; len(g) != 1 || !slices.Equal(names(g[0].Computed, "note"), []string{"base/idea"}) || !slices.Equal(names(g[0].Candidates, "note"), []string{"user/idea"}) {
 		t.Fatalf("%+v", g)
+	}
+}
+
+// The history of a run names the preview that it rests on, not the others of the
+// same proposal. A change whose base is gone leads nowhere that could be told.
+func TestBoundHistory(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	p := f.propose(t, f.base, "group", restore)
+	authorized := f.authorize(t, p)
+	_, e := f.Preview(p.ID)
+	must(t, e)
+	res, e := f.Run(authorized)
+	must(t, e)
+	previews := func(object string) (versions []int) {
+		t.Helper()
+		h, e := History(f.Dispatcher, object)
+		must(t, e)
+		for _, x := range h {
+			if x.Action == "previewed" {
+				versions = append(versions, x.Outputs[0].Version)
+			}
+		}
+		return versions
+	}
+	if got := previews("run:" + res.Run); !slices.Equal(got, []int{1}) {
+		t.Fatal(got)
+	}
+	if got := previews("proposal:" + p.ID); !slices.Equal(got, []int{1, 2}) {
+		t.Fatal(got)
+	}
+	x := f.decide(t, f.deferral(f.propose(t, f.user, "batch", elsewhere)))
+	must(t, os.RemoveAll(f.runs+"/"+f.user))
+	g := f.examine(t, f.withdrawal(x.ID)).Groups
+	if len(g) != 1 || !g[0].Untraceable || g[0].Previewed || len(g[0].Required)+len(g[0].Candidates) != 0 || g[0].Cause.Lever != "dedupe" {
+		t.Fatalf("%+v", g)
+	}
+	f.decide(t, f.withdrawal(x.ID))
+}
+
+// A derived run from another workspace says how it was made, but not by whom.
+func TestForeignRun(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	_, run := f.result(t, f.base, "group", restore)
+	f.Close()
+	f.work = t.TempDir()
+	f.Dispatcher = nil
+	f.open(t)
+	x := f.decide(t, f.choice(run, 0))
+	if x.ExecutedBy != record.Unknown {
+		t.Fatalf("%+v", x)
+	}
+	if y := f.decide(t, f.choice(f.base, 2)); y.ExecutedBy != "" {
+		t.Fatalf("%+v", y)
+	}
+	if h, e := History(f.Dispatcher, "run:"+run); e != nil || len(h) != 1 || h[0].ExecutedBy != record.Unknown {
+		t.Fatal(h, e)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
@@ -170,6 +171,10 @@ func (s subject) touches(x record.Decision) bool {
 	if x.Hold != nil && x.Hold.Target.ID == s.proposal && s.proposal != "" {
 		return true
 	}
+	// The proposal of an earlier adoption can be lost.
+	if x.Exception != nil && x.Exception.Proposal == s.proposal && (s.run == "" || s.run == x.Exception.Run) {
+		return true
+	}
 	return slices.ContainsFunc(refs, func(a record.Ref) bool {
 		return slices.ContainsFunc(s.refs, func(b record.Ref) bool {
 			if a.Kind != b.Kind || a.ID != b.ID {
@@ -180,8 +185,8 @@ func (s subject) touches(x record.Decision) bool {
 	})
 }
 
-// work tells how a proposal became a result. For one run it leaves out the
-// others that came from the same proposal.
+// work tells how a proposal became a result. For one run it only takes what that
+// run rests on: its preview, its authorization and its own job.
 func work(d *branch.Dispatcher, s subject) ([]Entry, error) {
 	p, e := d.Proposal(s.proposal)
 	if errors.Is(e, os.ErrNotExist) {
@@ -202,30 +207,56 @@ func work(d *branch.Dispatcher, s subject) ([]Entry, error) {
 		first.Evidence = append(first.Evidence, record.Ref{Kind: "judgment", ID: p.Judgment.ID, Version: p.Judgment.Version, SHA256: p.Judgment.SHA256})
 	}
 	out := []Entry{first}
-	authorized := "" // the authorization of the run in question
+	var origin baseline.Derivation // of the run in question. Nothing matches one that is lost
+	digest := ""
 	if s.run != "" {
-		f, e := d.Facts(s.run)
-		if e != nil {
+		if _, e = d.Pin(record.Ref{Kind: "run", ID: s.run}); e == nil {
+			f, e := d.Facts(s.run)
+			if e != nil {
+				return nil, e
+			}
+			if digest = f.RunSHA256; f.Origin != nil {
+				origin = *f.Origin
+			}
+		} else if !errors.Is(e, os.ErrNotExist) {
 			return nil, e
 		}
-		authorized = f.Origin.Authorization
+	}
+	mine := func(j *jobs.Job) bool {
+		r := j.Receipt
+		if s.run == "" || r == nil {
+			return s.run == ""
+		}
+		if j.Kind == "preview" {
+			return r.Version == origin.Preview.Version && r.PreviewSHA256 == origin.Preview.SHA256
+		}
+		return r.Run == s.run && (digest == "" || r.RunSHA256 == digest)
 	}
 	list, e := d.Jobs().Jobs("")
 	if e != nil {
 		return nil, e
 	}
 	for _, j := range list {
-		if j.Proposal != p.ID || j.Kind != "preview" && j.Kind != "run" || s.run != "" && j.Kind == "run" && (j.Receipt == nil || j.Receipt.Run != s.run) {
+		if j.Proposal != p.ID || j.Kind != "preview" && j.Kind != "run" || !mine(j) {
 			continue
 		}
 		out = append(out, ran(j, self))
 	}
-	status, e := d.ProposalStatus(p.ID)
+	status := &branch.ProposalState{}
+	if s.run == "" || origin.Authorization != "" {
+		status, e = d.ProposalStatus(p.ID)
+	}
+	if errors.Is(e, branch.ErrStale) || errors.Is(e, branch.ErrConflict) {
+		// Work that an authorization was used for is lost. What is on record is
+		// still worth telling, but not how it was authorized.
+		out = append(out, Entry{At: p.CreatedAt, Action: "unverified", Object: self, Reason: "授权与工作记录无法核对：" + e.Error(), Status: record.Unknown})
+		status, e = &branch.ProposalState{}, nil
+	}
 	if e != nil {
 		return nil, e
 	}
 	for _, x := range status.Authorizations {
-		if authorized != "" && x.ID != authorized {
+		if s.run != "" && x.ID != origin.Authorization {
 			continue
 		}
 		a, e := d.Authorization(x.ID)

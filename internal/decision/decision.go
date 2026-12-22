@@ -13,6 +13,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
@@ -145,6 +146,8 @@ type draft struct {
 	log     record.Log // of the study
 	line    []Mainline
 	current Mainline
+	next    *Mainline    // what the decision makes the mainline
+	read    []record.Ref // the computed previews of proposals
 	x       record.Decision
 	p       *Preview
 	files   []record.File
@@ -166,7 +169,7 @@ func plan(d *branch.Dispatcher, r Request) (*Preview, *record.Intent, error) {
 	}
 	t.x = record.Decision{RequestID: r.RequestID, Kind: r.Kind, Study: r.Study, At: time.Now().UTC().Format(time.RFC3339Nano), ProposedBy: r.By, DecidedBy: r.By, Reason: r.Reason, Evidence: []record.Ref{}}
 	for _, ref := range r.Evidence {
-		if ref, e = d.Pin(ref); e != nil {
+		if ref, e = t.evidence(ref); e != nil {
 			return nil, nil, fmt.Errorf("%w：依据 %s %s%s：%w", branch.ErrInvalid, ref.Kind, ref.ID, ref.File, e)
 		}
 		t.x.Evidence = merge(t.x.Evidence, ref)
@@ -222,6 +225,40 @@ func (t *draft) add(ref record.Ref, name string, data []byte) {
 	t.files = append(t.files, record.File{Path: name, Data: data})
 	ref.SHA256 = fs.Hash(data)
 	t.x.Outputs = append(t.x.Outputs, ref)
+}
+
+// evidence completes a reference that the researcher gives. The files of jobs and
+// tasks go on changing, so it keeps what they were doing.
+func (t *draft) evidence(ref record.Ref) (record.Ref, error) {
+	ref.State = ""
+	ref, e := t.Pin(ref)
+	if e != nil {
+		return ref, e
+	}
+	switch ref.Kind {
+	case "job":
+		j, e := t.Jobs().Get(ref.ID)
+		if e != nil {
+			return ref, e
+		}
+		ref.State, e = t.state(j)
+		return ref, e
+	case "task":
+		ref.State, e = t.standing(ref.ID)
+	}
+	return ref, e
+}
+
+// standing says whether a task was stopped for good, or has work under way.
+func (t *draft) standing(task string) (string, error) {
+	if ended, e := t.Jobs().Ended(task); ended || e != nil {
+		return "stopped", e
+	}
+	list, e := t.Jobs().Active()
+	if slices.ContainsFunc(list, func(j *jobs.Job) bool { return j.TaskID == task && !j.Terminal() }) {
+		return "running", e
+	}
+	return "idle", e
 }
 
 // input pins a version that the decision rests on.

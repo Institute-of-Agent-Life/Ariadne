@@ -2,11 +2,13 @@ package decision
 
 import (
 	"errors"
+	"os"
 	"slices"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
 )
 
@@ -245,5 +247,153 @@ func TestPreviewBinding(t *testing.T) {
 	var stale *Stale
 	if _, e := Decide(f.Dispatcher, r); !errors.As(e, &stale) || len(stale.Preview.Versions.Decisions) != 3 {
 		t.Fatal(e)
+	}
+}
+
+// An adopted passage is found by where it was put, not by what it says.
+func TestTextPlaces(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.save(t, "user", "idea", "甲乙丙丁", 0)
+	f.save(t, "base", "idea", "一甲二", 0)
+	check := func(text string, at [2]int, overlaps, review []string) {
+		t.Helper()
+		if got := f.note(t, "base", "idea", 0); got != text {
+			t.Fatal(got)
+		}
+		op := "replace"
+		if at[0] == at[1] {
+			op = "insert"
+		}
+		latest, e := notes.Read(f.work, notes.Key{Study: "t01", Branch: "base", Node: "idea"}, 0)
+		must(t, e)
+		p := f.examine(t, f.passage(op, latest.Version, [2]int{3, 4}, at)).Passage
+		if !slices.Equal(p.Overlaps, append([]string{}, overlaps...)) || !slices.Equal(p.Review, append([]string{}, review...)) {
+			t.Errorf("%s %v: overlaps %v, review %v", text, at, p.Overlaps, p.Review)
+		}
+	}
+	a := f.decide(t, f.passage("insert", 1, [2]int{0, 1}, [2]int{0, 0})).ID
+	check("甲一甲二", [2]int{0, 1}, []string{a}, nil)
+	check("甲一甲二", [2]int{2, 3}, nil, nil) // the same character, but not the adopted one
+	check("甲一甲二", [2]int{1, 1}, nil, nil)
+	b := f.decide(t, f.passage("insert", 2, [2]int{0, 1}, [2]int{4, 4})).ID
+	check("甲一甲二甲", [2]int{0, 1}, []string{a}, nil)
+	check("甲一甲二甲", [2]int{4, 5}, []string{b}, nil)
+	f.save(t, "base", "idea", "〇〇甲一甲二甲", 3)
+	check("〇〇甲一甲二甲", [2]int{0, 2}, nil, nil)
+	check("〇〇甲一甲二甲", [2]int{2, 3}, []string{a}, nil)
+	check("〇〇甲一甲二甲", [2]int{1, 7}, []string{a, b}, nil)
+	c := f.decide(t, f.passage("insert", 4, [2]int{1, 4}, [2]int{0, 0})).ID
+	check("乙丙丁〇〇甲一甲二甲", [2]int{1, 1}, []string{c}, nil)
+	f.save(t, "base", "idea", "乙丙新丁〇〇甲一甲二甲", 5)
+	check("乙丙新丁〇〇甲一甲二甲", [2]int{0, 1}, nil, []string{c})
+	check("乙丙新丁〇〇甲一甲二甲", [2]int{6, 7}, []string{a}, []string{c})
+	f.save(t, "base", "idea", "丁〇〇甲一甲二甲", 6)
+	check("丁〇〇甲一甲二甲", [2]int{7, 8}, []string{b}, []string{c})
+	// The passage is taken back, and the same words are written again by hand.
+	f.decide(t, f.withdrawal(c, 4))
+	check("〇〇甲一甲二甲", [2]int{2, 3}, []string{a}, nil)
+	f.save(t, "base", "idea", "乙丙丁〇〇甲一甲二甲", 8)
+	check("乙丙丁〇〇甲一甲二甲", [2]int{0, 3}, nil, nil)
+	check("乙丙丁〇〇甲一甲二甲", [2]int{5, 6}, []string{a}, nil)
+	// Nobody can tell which of two equal characters was the adopted one.
+	f.save(t, "base", "idea", "乙丙丁〇〇甲甲一甲二甲", 9)
+	check("乙丙丁〇〇甲甲一甲二甲", [2]int{0, 1}, nil, []string{a})
+}
+
+func TestFollow(t *testing.T) {
+	edited := place{edited: true}
+	for name, c := range map[string]struct {
+		before, after string
+		from, to      place
+	}{
+		"nothing":            {"一甲二", "一甲二", place{1, 2, false}, place{1, 2, false}},
+		"before":             {"一甲二", "零一甲二", place{1, 2, false}, place{2, 3, false}},
+		"right before":       {"一甲二", "一新甲二", place{1, 2, false}, place{2, 3, false}},
+		"right after":        {"一甲二", "一甲新二", place{1, 2, false}, place{1, 2, false}},
+		"after":              {"一甲二", "一甲二三", place{1, 2, false}, place{1, 2, false}},
+		"inside":             {"一甲乙二", "一甲新乙二", place{1, 3, false}, edited},
+		"partly gone":        {"一甲乙二", "一甲二", place{1, 3, false}, edited},
+		"gone":               {"一甲乙二", "一二", place{1, 3, false}, edited},
+		"gone before":        {"零一甲二", "一甲二", place{2, 3, false}, place{1, 2, false}},
+		"replaced before":    {"一甲二", "三四五甲二", place{1, 2, false}, place{3, 4, false}},
+		"replaced across":    {"一甲二", "三四二", place{1, 2, false}, edited},
+		"on both sides":      {"一甲二", "零甲三", place{1, 2, false}, edited},
+		"either of two":      {"甲乙", "甲甲乙", place{0, 1, false}, edited},
+		"one of two is gone": {"甲甲乙", "甲乙", place{0, 1, false}, edited},
+		"repeated before":    {"一一甲", "一一一甲", place{2, 3, false}, place{3, 4, false}},
+		"repeated after":     {"甲一一", "甲一一一", place{0, 1, false}, place{0, 1, false}},
+		"was edited":         {"一甲二", "一甲二三", edited, edited},
+	} {
+		if got := c.from.follow(c.before, c.after); got != c.to {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
+// What a preview was computed from is part of it, also if nothing that it shows
+// would be different.
+func TestUnseenChange(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.channel(t)
+	s := calls(f.Dispatcher)
+	for _, id := range []string{"task", "ended"} {
+		must(t, s.Locked(func() error {
+			return s.Task(jobs.Task{ID: id, Study: "t01", Branch: "elsewhere", Channel: "synthetic"})
+		}))
+	}
+	f.save(t, "base", "idea", "初稿", 0)
+	call := f.start(t, order{Op: "call", Task: "task", Run: branch.Request{RequestID: "evidence"}})
+	call.ready(t)
+	p := f.propose(t, f.base, "batch", global)
+	_, e := f.Preview(p.ID)
+	must(t, e)
+	cite := func(ref record.Ref) Request {
+		r := f.choice(f.user, 0)
+		r.Evidence = []record.Ref{ref}
+		return r
+	}
+	n := 1
+	for name, c := range map[string]struct {
+		r      Request
+		change func()
+	}{
+		// The mainline of now and the one to come are the same run.
+		"a note of the mainline": {f.choice(f.base, 0), func() { f.save(t, "base", "idea", "续写", n); n++ }},
+		"a newer preview":        {f.deferral(p), func() { _, e := f.Preview(p.ID); must(t, e) }},
+		"a job": {cite(record.Ref{Kind: "job", ID: jobs.ID("evidence"), State: "forged"}), func() {
+			call.proceed(t)
+			if line := call.says(t); line != "done" {
+				t.Fatal(line)
+			}
+		}},
+		"a task": {cite(record.Ref{Kind: "task", ID: "ended"}), func() {
+			must(t, s.Locked(func() error { return s.CreateLocked("tasks/ended/stopped.json", map[string]string{"at": "now"}) }))
+		}},
+	} {
+		v := f.examine(t, c.r)
+		if again := f.examine(t, c.r); again.SHA256 != v.SHA256 {
+			t.Fatal(name, "is not stable")
+		}
+		if len(c.r.Evidence) > 0 && (v.Content.Evidence[0].State == "" || v.Content.Evidence[0].State == "forged" || v.Content.Evidence[0].SHA256 != "") {
+			t.Fatalf("%s %+v", name, v.Content.Evidence)
+		}
+		c.change()
+		c.r.PreviewSHA256 = v.SHA256
+		var stale *Stale
+		if _, e := Decide(f.Dispatcher, c.r); !errors.As(e, &stale) || stale.Preview.SHA256 == v.SHA256 {
+			t.Error(name, e)
+		}
+	}
+	if _, e = os.Stat(f.work + "/mainline"); !errors.Is(e, os.ErrNotExist) || len(f.log(t)) != 0 {
+		t.Fatal("something was decided", e)
+	}
+	v := f.examine(t, f.choice(f.user, 0)).Versions
+	if v.Notes["idea"] != n || v.Next.Run != f.user || len(v.Next.Notes) != 0 || len(v.Next.RunSHA256) != 64 {
+		t.Fatalf("%+v", v)
+	}
+	if v = f.examine(t, f.deferral(p)).Versions; len(v.Previews) != 1 || v.Previews[0].Version != 2 || len(v.Previews[0].SHA256) != 64 || v.Next != nil {
+		t.Fatalf("%+v", v)
 	}
 }

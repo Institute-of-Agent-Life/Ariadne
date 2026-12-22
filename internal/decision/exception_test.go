@@ -15,6 +15,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 )
 
 // An adoption that is cut off anywhere becomes one decision, with what had been
@@ -304,5 +305,154 @@ func TestSeparateAuthorization(t *testing.T) {
 	}
 	if _, e = f.Jobs().Get(jobs.ID("unauthorized")); !errors.Is(e, os.ErrNotExist) {
 		t.Fatal(e)
+	}
+}
+
+// Part of what an adoption rested on is gone, or the adoption and its decision do
+// not fit. What the adoption itself tells is enough to decide on it. Anything
+// less is refused, and never passed over.
+func TestLostRecords(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	p, run := f.result(t, f.base, "group", restore)
+	_, back := f.result(t, run, "group", branch.Change{Lever: "restore", Base: []string{unit}, Remove: []string{unit}})
+	opposite := f.adoption(p, back)
+	facts, e := f.Facts(back)
+	must(t, e)
+	opposite.Exception.Proposal = facts.Origin.Proposal
+	a, e := f.Adopt(p.ID, run, "earlier")
+	must(t, e)
+	f.Close()
+	whole := f.work
+	const file = "/adoptions/"
+	earlier := func(t *testing.T, change func(*branch.Adoption)) {
+		x := *a
+		x.DecisionRequestID = ""
+		change(&x)
+		for _, dir := range []string{"/decisions", "/http-requests/adoption"} {
+			must(t, os.RemoveAll(f.work+dir))
+		}
+		must(t, os.WriteFile(f.work+file+a.ID+".json", encode(x), 0600))
+	}
+	same := func(*branch.Adoption) {}
+	for name, c := range map[string]struct {
+		lose    func(*testing.T)
+		by, ran string // who proposed and who ran it, if there is a decision
+	}{
+		"nothing":      {func(t *testing.T) { earlier(t, same) }, "proposer", policy.Local()},
+		"the proposal": {func(t *testing.T) { earlier(t, same); must(t, os.RemoveAll(f.work+"/proposals/"+p.ID)) }, record.Unknown, policy.Local()},
+		"the job": {func(t *testing.T) {
+			earlier(t, same)
+			for _, x := range []string{"/jobs", "/events.jsonl", "/active"} {
+				must(t, os.RemoveAll(f.work+x))
+			}
+		}, "proposer", record.Unknown},
+		"the run":       {func(t *testing.T) { earlier(t, same); must(t, os.RemoveAll(f.runs+"/"+run)) }, "proposer", record.Unknown},
+		"who adopted":   {func(t *testing.T) { earlier(t, func(x *branch.Adoption) { x.By = "" }) }, "", ""},
+		"which content": {func(t *testing.T) { earlier(t, func(x *branch.Adoption) { x.RunSHA256 = "" }) }, "", ""},
+		"when":          {func(t *testing.T) { earlier(t, func(x *branch.Adoption) { x.At = "earlier" }) }, "", ""},
+		"the decision":  {func(t *testing.T) { must(t, os.Remove(f.work+"/"+record.Path(record.ID(a.DecisionRequestID)))) }, "", ""},
+		"the adoption":  {func(t *testing.T) { must(t, os.Remove(f.work+file+a.ID+".json")) }, "", ""},
+		"what was adopted": {func(t *testing.T) {
+			x := *a
+			x.Reason += "。"
+			must(t, os.WriteFile(f.work+file+a.ID+".json", encode(x), 0600))
+		}, "", ""},
+		"the shape of it": {func(t *testing.T) { must(t, os.WriteFile(f.work+file+a.ID+".json", []byte("{"), 0600)) }, "", ""},
+		"which decision it is": {func(t *testing.T) {
+			x := *a
+			x.DecisionRequestID = "none"
+			must(t, os.WriteFile(f.work+file+a.ID+".json", encode(x), 0600))
+		}, "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f.work = t.TempDir()
+			must(t, os.CopyFS(f.work, os.DirFS(whole)))
+			runs := f.runs
+			f.runs = t.TempDir()
+			must(t, os.CopyFS(f.runs, os.DirFS(runs)))
+			defer func() { f.runs = runs }()
+			c.lose(t)
+			before := files(t, f.work+"/adoptions")
+			f.Dispatcher = nil
+			f.open(t)
+			defer f.Close()
+			for range 2 {
+				must(t, f.Transact(func(*branch.Dispatcher) error { return nil }))
+			}
+			kept(t, before, files(t, f.work+"/adoptions"))
+			all, e := f.AdoptionHistory()
+			if c.by == "" {
+				if !errors.Is(e, record.ErrDamaged) {
+					t.Fatal(all, e)
+				}
+				if _, e = f.Adoptions(); !errors.Is(e, record.ErrDamaged) {
+					t.Fatal(e)
+				}
+				if _, e = Examine(f.Dispatcher, opposite); !errors.Is(e, record.ErrDamaged) {
+					t.Fatal("adopted beside it", e)
+				}
+				if _, e = History(f.Dispatcher, "adoption:"+a.ID); e == nil {
+					t.Fatal("its history")
+				}
+				return
+			}
+			must(t, e)
+			log := f.log(t)
+			if len(all) != 1 || !all[0].Effective() || len(log) != 1 {
+				t.Fatal(all, log)
+			}
+			x := log[0]
+			if x.Entry != record.EntryMigrated || x.ProposedBy != c.by || x.ExecutedBy != c.ran || x.DecidedBy != "earlier" || (x.Evidence == nil) != (c.by == record.Unknown) || x.Output("adoption").SHA256 == "" {
+				t.Fatalf("%+v", x)
+			}
+			if name != "the run" {
+				if v, e := Examine(f.Dispatcher, opposite); name == "nothing" && (e != nil || v.Status != "undetermined") {
+					t.Fatal("not in the way of its opposite", v, e)
+				}
+			}
+			h, e := History(f.Dispatcher, "adoption:"+a.ID)
+			if e != nil || h[len(h)-1].Object.ID != x.ID || h[len(h)-1].ProposedBy != c.by {
+				t.Fatal(h, e)
+			}
+			if h, e = History(f.Dispatcher, "proposal:"+p.ID); e != nil || h[len(h)-1].Object.ID != x.ID {
+				t.Fatal(h, e)
+			}
+			f.decide(t, f.withdrawal(x.ID))
+			if list, e := f.Adoptions(); e != nil || len(list) != 0 {
+				t.Fatal(list, e)
+			}
+		})
+	}
+	f.work = whole
+}
+
+// Reading needs no lock. An adoption that is being written is not there yet, and
+// is no damage either.
+func TestReadWhileDeciding(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	p, run := f.result(t, f.base, "group", restore)
+	for _, stage := range []string{"decision-output", "decision-recorded", "decision-indexed"} {
+		r := f.adoption(p, run)
+		r.PreviewSHA256 = f.examine(t, r).SHA256
+		child := f.start(t, order{Op: "decide", Request: r, Stage: stage})
+		child.ready(t)
+		want := 1
+		if stage == "decision-output" {
+			want = 0
+		}
+		if list, e := f.Adoptions(); e != nil || len(list) != want {
+			t.Fatal(stage, list, e)
+		}
+		child.proceed(t)
+		if line := child.says(t); line != "done" {
+			t.Fatal(line)
+		}
+		list, e := f.Adoptions()
+		if e != nil || len(list) != 1 || list[0].DecisionRequestID != r.RequestID {
+			t.Fatal(stage, list, e)
+		}
+		f.decide(t, f.withdrawal(record.ID(r.RequestID)))
 	}
 }

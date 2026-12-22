@@ -45,10 +45,23 @@ type Content struct {
 
 // Versions are the inputs that can change while the researcher reads.
 type Versions struct {
-	Inputs    []record.Ref `json:"inputs"`
-	Mainline  int          `json:"mainline"`
-	Run       string       `json:"mainline_run"`
-	Decisions []string     `json:"decisions"` // those in force
+	Inputs   []record.Ref `json:"inputs"`
+	Mainline int          `json:"mainline"`
+	Run      string       `json:"mainline_run"`
+	// Notes are the versions that the mainline has now. They and Next are only
+	// set if the decision is about the mainline.
+	Notes     map[string]int `json:"mainline_notes,omitempty"`
+	Next      *Line          `json:"next_mainline,omitempty"`
+	Previews  []record.Ref   `json:"previews"`  // of proposals, as far as they were read
+	Decisions []string       `json:"decisions"` // those in force
+}
+
+// Line is what a mainline is made of.
+type Line struct {
+	Branch    string         `json:"branch"`
+	Run       string         `json:"run"`
+	RunSHA256 string         `json:"run_sha256"`
+	Notes     map[string]int `json:"notes"`
 }
 
 // Cause is one reason for a change: a change of a lever, an exception, a change
@@ -70,14 +83,17 @@ type Affected struct {
 }
 
 // Group lists what one cause touches: the estimates that have to run again, what
-// it can be traced to although nobody computed it, and what was computed. None
-// of it is authorized by the decision.
+// else it can be traced to although nobody computed it, and what was computed.
+// None of it is authorized by the decision.
 type Group struct {
-	Cause      Cause      `json:"cause"`
-	Previewed  bool       `json:"previewed"`
-	Required   []Affected `json:"required"`
-	Candidates []Affected `json:"candidates"`
-	Computed   []Affected `json:"computed"`
+	Cause     Cause `json:"cause"`
+	Previewed bool  `json:"previewed"`
+	// Untraceable says that no declared flow leads from the cause to an estimate,
+	// so that empty lists do not mean that nothing depends on it.
+	Untraceable bool       `json:"untraceable,omitempty"`
+	Required    []Affected `json:"required"`
+	Candidates  []Affected `json:"candidates"`
+	Computed    []Affected `json:"computed"`
 }
 
 // Passage shows the text of the target that changes.
@@ -87,6 +103,9 @@ type Passage struct {
 	After        string   `json:"after"`
 	SourceLatest int      `json:"source_latest"` // newer than the version that is taken, if they differ
 	Overlaps     []string `json:"overlaps"`      // decisions whose text would be cut
+	// Review names decisions whose text was edited since, or whose place cannot
+	// be told any more. Whether this change cuts them is for the researcher.
+	Review []string `json:"review"`
 }
 
 // NoteVersion is a note whose version differs between two mainlines.
@@ -104,7 +123,9 @@ type Work struct {
 	Task   string `json:"task_id"`
 	State  string `json:"state"`
 	Before string `json:"before,omitempty"`
-	Effect string `json:"effect"` // stop, block, verify, continue or resume
+	// Effect is stop, block, verify or continue, and after a withdrawal also
+	// resume or ended.
+	Effect string `json:"effect"`
 }
 
 // Later is a decision that still holds beside the one that is withdrawn.
@@ -125,7 +146,10 @@ func newPreview() *Preview {
 func (t *draft) seal() {
 	x, p := t.x, t.p
 	p.Content = Content{x.Kind, x.Study, x.DecidedBy, x.Reason, x.Evidence, x.Exception, x.Text, x.Mainline, x.Hold, x.Withdraw}
-	p.Versions = Versions{Inputs: append([]record.Ref{}, x.Inputs...), Mainline: t.current.Version, Run: t.current.Run, Decisions: []string{}}
+	p.Versions = Versions{Inputs: append([]record.Ref{}, x.Inputs...), Mainline: t.current.Version, Run: t.current.Run, Previews: append([]record.Ref{}, t.read...), Decisions: []string{}}
+	if n := t.next; n != nil {
+		p.Versions.Notes, p.Versions.Next = t.current.Notes, &Line{n.Branch, n.Run, n.RunSHA256, n.Notes}
+	}
 	for _, d := range t.log.Effective() {
 		p.Versions.Decisions = append(p.Versions.Decisions, d.ID)
 	}
@@ -133,29 +157,70 @@ func (t *draft) seal() {
 	p.SHA256 = fs.Digest(p)
 }
 
-// causes groups the computed preview of a proposal by what causes each change.
-// Version zero stands for the latest preview, if there is one.
-func (t *draft) causes(id string, version int, leaves bool) error {
-	p, e := t.Proposal(id)
-	if e != nil {
-		return e
+// Which preview of a proposal counts, if not a version of it.
+const latest, none = 0, -1
+
+// onRecord loads a run that an earlier decision or a proposal names. It returns
+// nothing if the run is gone from the archive.
+func (t *draft) onRecord(run string) (*branch.Facts, error) {
+	if _, e := t.Pin(record.Ref{Kind: "run", ID: run}); errors.Is(e, os.ErrNotExist) {
+		return nil, nil
 	}
-	if version == 0 {
+	return t.Facts(run)
+}
+
+// computed reads a preview of a proposal and notes that the decision used it.
+func (t *draft) computed(id string, version int) (*branch.Preview, error) {
+	if version == latest {
 		versions, e := t.PreviewVersions(id)
 		if e != nil {
-			return e
+			return nil, e
 		}
-		version = slices.Max(append(versions, 0))
-	}
-	v := &branch.Preview{}
-	if version > 0 {
-		if v, e = t.ReadPreview(id, version); e != nil {
-			return e
+		if len(versions) == 0 {
+			return nil, nil
 		}
+		version = slices.Max(versions)
 	}
-	f, e := t.Facts(p.Base.Run)
+	if version == none {
+		return nil, nil
+	}
+	v, e := t.ReadPreview(id, version)
+	if e != nil {
+		return nil, e
+	}
+	ref, e := t.Pin(record.Ref{Kind: "preview", ID: id, Version: version})
+	t.read = merge(t.read, ref)
+	return v, e
+}
+
+// causes groups the computed preview of a proposal by what causes each change.
+// Without one it still tells what depends on the change.
+func (t *draft) causes(id string, version int, leaves bool) error {
+	p, e := t.Proposal(id)
+	if errors.Is(e, os.ErrNotExist) {
+		// The run came from another workspace, without its proposal.
+		t.p.Groups = append(t.p.Groups, Group{Cause: Cause{Kind: "change", Proposal: id, Leaves: leaves}, Untraceable: true, Required: []Affected{}, Candidates: []Affected{}, Computed: []Affected{}})
+		return nil
+	}
 	if e != nil {
 		return e
+	}
+	v, e := t.computed(id, version)
+	if e != nil && !errors.Is(e, os.ErrNotExist) {
+		return e
+	}
+	detail := "未重算"
+	previewed := v != nil
+	if !previewed {
+		v, detail = &branch.Preview{}, "未计算"
+	}
+	f, e := t.onRecord(p.Base.Run)
+	if e != nil {
+		return e
+	}
+	var reached []branch.Reached
+	if f != nil {
+		reached = f.Reaches()
 	}
 	unit := func(kind, key string) string {
 		if kind == "record" {
@@ -165,9 +230,17 @@ func (t *draft) causes(id string, version int, leaves bool) error {
 	}
 	add := func(c Cause, touches func(kind, key string) bool) {
 		c.Proposal, c.Leaves = id, leaves
-		g := Group{Cause: c, Previewed: version > 0, Required: []Affected{}, Candidates: []Affected{}, Computed: []Affected{}}
-		for _, x := range v.Downstream {
-			g.Required = append(g.Required, Affected{"estimate", x.ID, x.Status})
+		g := Group{Cause: c, Previewed: previewed, Untraceable: len(reached) == 0, Required: []Affected{}, Candidates: []Affected{}, Computed: []Affected{}}
+		if f == nil {
+			t.p.Groups = append(t.p.Groups, g)
+			return
+		}
+		for _, x := range reached {
+			if a := (Affected{x.Kind, x.ID, detail}); x.Kind == "estimate" {
+				g.Required = append(g.Required, a)
+			} else {
+				g.Candidates = append(g.Candidates, a)
+			}
 		}
 		for _, x := range v.NearMisses {
 			if near(f, p.Scope, c, x.Key) {
@@ -230,35 +303,6 @@ func near(f *branch.Facts, scope string, c Cause, key string) bool {
 	return true
 }
 
-// passage shows what a passage replaces and which adopted text it would cut.
-func (t *draft) passage(from *notes.Version, base int, before, after string, into []rune) {
-	c := t.x.Text
-	p := &Passage{Start: c.TargetStart, Before: before, After: after, SourceLatest: from.Version, Overlaps: []string{}}
-	if latest, e := notes.ReadLocked(t.Workspace(), t.key(c.SourceNote), 0); e == nil {
-		p.SourceLatest = latest.Version
-	}
-	for _, d := range t.log.Effective() {
-		if d.Text == nil || d.Text.TargetNote != c.TargetNote || d.Output("note").Version > base {
-			continue
-		}
-		text, e := notes.ReadLocked(t.Workspace(), t.key(d.Text.SourceNote), d.Text.SourceVersion)
-		if e == nil && cuts(into, []rune(text.Text)[d.Text.SourceStart:d.Text.SourceEnd], c.TargetStart, c.TargetEnd) {
-			p.Overlaps = append(p.Overlaps, d.ID)
-		}
-	}
-	t.p.Passage = p
-}
-
-// cuts reports whether a change of [start, end) alters an occurrence of part.
-func cuts(text, part []rune, start, end int) bool {
-	for i := 0; i+len(part) <= len(text); i++ {
-		if slices.Equal(text[i:i+len(part)], part) && start < i+len(part) && end > i && (start != end || start > i) {
-			return true
-		}
-	}
-	return false
-}
-
 // wording groups a change of one note. The notes on other branches keep theirs.
 func (t *draft) wording(target notes.Key, op, before, after string) error {
 	g := Group{Cause: Cause{Kind: "text", Key: target.Node, Old: before, New: after, Leaves: op == "withdraw"}, Previewed: true, Required: []Affected{}, Candidates: []Affected{},
@@ -287,6 +331,7 @@ func (t *draft) wording(target notes.Key, op, before, after string) error {
 // turn compares two mainlines: the changes that only one of the runs has, the
 // notes, and the work on the new branch.
 func (t *draft) turn(next Mainline) error {
+	t.next = &next
 	come, e := t.ancestry(next.Run)
 	if e != nil {
 		return e
@@ -303,10 +348,7 @@ func (t *draft) turn(next Mainline) error {
 			if a.proposal == "" || slices.Contains(other, a) {
 				continue
 			}
-			if e = t.causes(a.proposal, a.preview, i == 1); errors.Is(e, os.ErrNotExist) {
-				// The run came from another workspace, without its proposal.
-				t.p.Groups = append(t.p.Groups, Group{Cause: Cause{Kind: "change", Proposal: a.proposal, Leaves: i == 1}, Required: []Affected{}, Candidates: []Affected{}, Computed: []Affected{}})
-			} else if e != nil {
+			if e = t.causes(a.proposal, a.preview, i == 1); e != nil {
 				return e
 			}
 		}
@@ -332,13 +374,17 @@ type ancestor struct {
 	preview       int
 }
 
-// ancestry follows a run to the one that nobody derived.
+// ancestry follows a run to the one that nobody derived, or as far as the archive
+// goes.
 func (t *draft) ancestry(run string) ([]ancestor, error) {
 	var out []ancestor
 	for {
-		f, e := t.Facts(run)
+		f, e := t.onRecord(run)
 		if e != nil {
 			return nil, e
+		}
+		if f == nil {
+			return out, nil
 		}
 		if f.Origin == nil {
 			return append(out, ancestor{run: run}), nil
@@ -346,18 +392,4 @@ func (t *draft) ancestry(run string) ([]ancestor, error) {
 		out = append(out, ancestor{run, f.Origin.Proposal, f.Origin.Preview.Version})
 		run = f.Origin.BaseRun
 	}
-}
-
-// difference returns the passage in which two texts differ.
-func difference(a, b string) *record.Edit {
-	x, y := []rune(a), []rune(b)
-	start := 0
-	for start < len(x) && start < len(y) && x[start] == y[start] {
-		start++
-	}
-	end := 0
-	for end < len(x)-start && end < len(y)-start && x[len(x)-1-end] == y[len(y)-1-end] {
-		end++
-	}
-	return &record.Edit{Start: start, Removed: string(x[start : len(x)-end]), Added: string(y[start : len(y)-end])}
 }

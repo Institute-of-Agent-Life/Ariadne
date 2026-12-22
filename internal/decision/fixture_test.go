@@ -293,6 +293,57 @@ func turn(t *testing.T, s *jobs.Store, request, task string) jobs.Binding {
 	return jobs.Binding{RequestID: request, StepKey: request, OriginStep: request, TaskID: task, Kind: "model_turn", Executor: p.Channels["synthetic"].Fingerprint, PolicyVersion: p.Version, GrantIDs: []string{"call"}, ContextID: "ctx", ContextSHA256: strings.Repeat("0", 64)}
 }
 
+// agent lets the agent of the channel preview and run changes of the base too.
+func (f *fixture) agent(t *testing.T) branch.Agent {
+	t.Helper()
+	f.channel(t)
+	s := calls(f.Dispatcher)
+	p, e := policy.Current(s, "t01")
+	must(t, e)
+	v, e := baseline.OpenVerified(f.runs + "/" + f.base)
+	must(t, e)
+	defer v.Close()
+	o := policy.Object{Study: "t01", BaseRunSHA256: v.RunSHA256(), Scopes: []string{"batch"}}
+	for _, x := range v.Manifest.Files {
+		if x.Role == "script" {
+			o.Scripts = append(o.Scripts, x.SHA256)
+		}
+	}
+	a := branch.Agent{Executor: p.Channels["synthetic"].Fingerprint, GrantIDs: []string{"view", "execute"}, PolicyVersion: p.Version + 1}
+	for i, action := range []string{"preview", "run_derived"} {
+		p.Grants = append(p.Grants, policy.Grant{ID: a.GrantIDs[i], Fingerprint: a.Executor, Action: action, Object: o, ExpiresAt: time.Now().Add(time.Hour)})
+	}
+	must(t, policy.Publish(s, p, true, p.Version))
+	return a
+}
+
+// call records a tool call of the agent. One that asks for a run lacks the
+// authorization.
+func (f *fixture) call(t *testing.T, a branch.Agent, task, id, tool, proposal string) *jobs.Job {
+	t.Helper()
+	done := func(s *jobs.Store) func(*jobs.Job) error {
+		return func(j *jobs.Job) error {
+			return errors.Join(s.Accept(j.ID, "provider"), s.FinishExternal(j.ID, jobs.Receipt{Outcome: "succeeded"}), s.Settle(j.ID, "provider", 0))
+		}
+	}
+	s := calls(f.Dispatcher)
+	parent, e := s.ExecuteExternal(turn(t, s, id+"-turn", task), done(s))
+	must(t, e)
+	b := jobs.Binding{Kind: "tool_call", Tool: tool, TaskID: task, Parent: parent.ID, StepKey: id, OriginStep: id, RequestID: id, CallID: id, ArgumentsSHA256: strings.Repeat("0", 64), Executor: a.Executor, GrantIDs: a.GrantIDs, PolicyVersion: a.PolicyVersion, Proposal: proposal}
+	var j *jobs.Job
+	if tool == "request_run" {
+		j, e = s.BlockRun(b, []string{"authorization"})
+	} else {
+		// Only the parentage of this call matters, so no policy looks at it.
+		raw, one := &jobs.Store{Root: s.Root}, budget.Request{Study: "t01", Channel: "synthetic", Grant: "view", Local: budget.LocalProcess(b.Kind), Seconds: 1}
+		raw.Reserve = func(j *jobs.Job) error { return budget.Reserve(raw, j, one) }
+		raw.Charge = func(j *jobs.Job, k string, n int64) error { return budget.Charge(raw, j, k, n) }
+		j, e = raw.ExecuteExternal(b, done(raw))
+	}
+	must(t, e)
+	return j
+}
+
 // view records that the researcher opened a run.
 func (f *fixture) view(t *testing.T, run string) {
 	t.Helper()

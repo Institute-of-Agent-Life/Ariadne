@@ -103,7 +103,9 @@ func (t *draft) text() error {
 	}
 	t.add(noteRef(target, w.BaseVersion+1), name, data)
 	t.x.Text = c
-	t.passage(from, len(old), string(into[c.TargetStart:c.TargetEnd]), string(text), into)
+	if e = t.passage(old, string(into[c.TargetStart:c.TargetEnd]), string(text)); e != nil {
+		return e
+	}
 	return t.wording(target, c.Op, t.p.Passage.Before, t.p.Passage.After)
 }
 
@@ -126,7 +128,7 @@ func (t *draft) mainline() error {
 		t.write(first)
 	}
 	next.Reason, next.Evidence, next.Scope = t.r.Reason, t.x.Evidence, c.Scope
-	next.Version, next.BaseVersion = t.next(), c.BaseVersion
+	next.Version, next.BaseVersion = t.number(), c.BaseVersion
 	t.write(next)
 	t.x.Mainline = c
 	if t.x.ExecutedBy, e = t.Executor(c.Run); e != nil {
@@ -153,7 +155,7 @@ func (t *draft) usable(run string) (Mainline, error) {
 	return mainline(t.Dispatcher, f)
 }
 
-func (t *draft) next() int { return max(len(t.line), len(t.files)) + 1 }
+func (t *draft) number() int { return max(len(t.line), len(t.files)) + 1 }
 
 func (t *draft) write(m Mainline) {
 	m.At, m.DecisionRequestID = t.x.At, t.r.RequestID
@@ -198,7 +200,7 @@ func (t *draft) hold() error {
 	for _, w := range t.p.Work {
 		t.x.Outputs = append(t.x.Outputs, record.Ref{Kind: "job", ID: w.Job, State: w.State})
 	}
-	return t.causes(p.ID, 0, false)
+	return t.causes(p.ID, latest, false)
 }
 
 // reach checks that a scope belongs to the proposal or to the study.
@@ -222,8 +224,21 @@ func (t *draft) reach(p *branch.Proposal, at record.Impact) error {
 	return fmt.Errorf("%w：影响范围", branch.ErrInvalid)
 }
 
+// Awaiting is the state of a run request that an approval would still continue.
+const Awaiting = "awaiting_authorization"
+
+func (t *draft) state(j *jobs.Job) (string, error) {
+	if open, e := t.Jobs().Approvable(j); open || e != nil {
+		return Awaiting, e
+	}
+	return state(j), nil
+}
+
 func state(j *jobs.Job) string {
 	s := j.Exec
+	if j.Exec == "exited" {
+		s += ":" + j.Outcome
+	}
 	if j.Waiting != "" {
 		s += ":" + string(j.Waiting)
 	}
@@ -235,7 +250,8 @@ func state(j *jobs.Job) string {
 
 // work lists what has not ended in a scope and what a decision does to it.
 func (t *draft) work(at record.Impact, effect string) error {
-	list, e := t.Jobs().HeldLocked(record.Decision{Study: t.r.Study, Hold: &record.Hold{Impact: at}})
+	scope := record.Decision{Study: t.r.Study, Hold: &record.Hold{Impact: at}}
+	list, e := t.Jobs().HeldLocked(scope)
 	if e != nil {
 		return e
 	}
@@ -250,6 +266,16 @@ func (t *draft) work(at record.Impact, effect string) error {
 			default:
 				w.Effect = "block"
 			}
+		}
+		t.p.Work = append(t.p.Work, w)
+	}
+	if list, e = t.Jobs().AwaitingLocked(scope); e != nil {
+		return e
+	}
+	for _, j := range list {
+		w := Work{Job: j.ID, Kind: j.Kind, Task: j.TaskID, State: Awaiting, Effect: "continue"}
+		if effect != "" {
+			w.Effect = "block"
 		}
 		t.p.Work = append(t.p.Work, w)
 	}
@@ -288,14 +314,18 @@ func (t *draft) withdraw() error {
 		if e := t.resume(target); e != nil {
 			return e
 		}
-		return t.causes(target.Hold.Target.ID, 0, true)
+		return t.causes(target.Hold.Target.ID, latest, true)
 	}
 	t.x.Withdraw.NotCarried = append(t.x.Withdraw.NotCarried, record.Item{Ref: *target.Output("adoption")})
-	f, e := t.Facts(target.Exception.Run)
+	f, e := t.onRecord(target.Exception.Run)
 	if e != nil {
 		return e
 	}
-	return t.causes(target.Exception.Proposal, f.Origin.Preview.Version, true)
+	version := none
+	if f != nil && f.Origin != nil {
+		version = f.Origin.Preview.Version
+	}
+	return t.causes(target.Exception.Proposal, version, true)
 }
 
 // revertText writes the note again as it was at an earlier version. What was
@@ -370,7 +400,7 @@ func (t *draft) revertMainline(target *record.Decision) error {
 	}
 	next := old
 	next.Reason, next.Evidence, next.FromVersion = t.r.Reason, merge(old.Evidence, t.x.Evidence...), point
-	next.Version, next.BaseVersion = t.next(), t.current.Version
+	next.Version, next.BaseVersion = t.number(), t.current.Version
 	t.write(next)
 	if e := t.input(record.Ref{Kind: "run", ID: old.Run}); e != nil {
 		return e
@@ -378,17 +408,58 @@ func (t *draft) revertMainline(target *record.Decision) error {
 	return t.turn(next)
 }
 
-// resume lists the work that a deferral stopped or kept waiting. Nothing goes on
-// by itself.
+// resume lists the work that a deferral stopped or kept from starting, as it is
+// now. Nothing goes on by itself.
 func (t *draft) resume(target *record.Decision) error {
+	before, ids := map[string]string{}, []string{}
 	for _, ref := range target.Outputs {
-		j, e := t.Jobs().Get(ref.ID)
+		before[ref.ID] = ref.State
+		ids = append(ids, ref.ID)
+	}
+	// A request can also have come in since.
+	list, e := t.Jobs().AwaitingLocked(*target)
+	if e != nil {
+		return e
+	}
+	for _, j := range list {
+		if !slices.Contains(ids, j.ID) {
+			ids = append(ids, j.ID)
+		}
+	}
+	for _, id := range ids {
+		j, e := t.Jobs().Get(id)
 		if e != nil {
 			return e
 		}
-		t.p.Work = append(t.p.Work, Work{Job: j.ID, Kind: j.Kind, Task: j.TaskID, State: state(j), Before: ref.State, Effect: "resume"})
+		w := Work{Job: j.ID, Kind: j.Kind, Task: j.TaskID, Before: before[id]}
+		if w.State, e = t.state(j); e != nil {
+			return e
+		}
+		if w.Effect, e = t.after(j, w.State, target.ID); e != nil {
+			return e
+		}
+		t.p.Work = append(t.p.Work, w)
 	}
 	return nil
+}
+
+// after tells what is left of a job once a deferral is withdrawn. Only work that
+// the deferral itself cut short or refused can be taken up again.
+func (t *draft) after(j *jobs.Job, state, hold string) (string, error) {
+	switch {
+	case j.Exec == "unverified":
+		return "verify", nil
+	case state == Awaiting:
+		return "resume", nil
+	case !j.Terminal() && j.StopRequested:
+		return "stop", nil // the request to stop stands
+	}
+	ended, e := t.Jobs().Ended(j.TaskID)
+	held := j.StopRequested || strings.Contains(j.Note, hold)
+	if ended || j.Terminal() && (!held || j.Resolution != nil || !slices.Contains([]string{"stopped", "abandoned", "blocked"}, j.Outcome)) {
+		return "ended", e
+	}
+	return "resume", e
 }
 
 // later lists the decisions since the target, and those whose version is not

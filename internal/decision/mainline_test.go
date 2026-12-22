@@ -26,6 +26,7 @@ type order struct {
 	Request        Request
 	Run            branch.Request
 	Task           string
+	Agent          *branch.Agent
 }
 
 // TestChild is the body of that process.
@@ -70,7 +71,11 @@ func TestChild(t *testing.T) {
 		}
 		_, e = Decide(d, o.Request)
 	case "preview":
-		_, e = d.PreviewRequest(o.Run.RequestID, o.Run.Proposal)
+		if o.Agent != nil {
+			_, e = d.AgentPreview(*o.Agent, o.Run.RequestID, o.Run.Proposal)
+		} else {
+			_, e = d.PreviewRequest(o.Run.RequestID, o.Run.Proposal)
+		}
 	case "call": // a request to a channel whose reply takes its time
 		s := calls(d)
 		_, e = s.ExecuteExternal(turn(t, s, o.Run.RequestID, o.Task), func(j *jobs.Job) error {
