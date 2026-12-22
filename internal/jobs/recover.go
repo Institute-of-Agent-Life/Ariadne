@@ -285,6 +285,12 @@ func (s *Store) recoverOne(j *Job) error {
 		}
 		return nil
 	case "started", "intent":
+		if j.Kind == LibrarySearch {
+			if j.Exec == "intent" && j.StopRequested && s.voidable(j) == nil {
+				return s.abandon(j)
+			}
+			return nil // only whoever has the database can say what became of it
+		}
 	default:
 		return nil
 	}

@@ -416,7 +416,7 @@ func (s *Store) dispatch(b Binding, run func(*Job) error) (*Job, error) {
 // Begin is called under dispatch.lock. A P03 caller supplies the legacy
 // registration writer to keep its exact authorization binding readable.
 func (s *Store) Begin(b Binding, t Task, runs string, version int, register func() error) (*Job, string, error) {
-	if !safe.MatchString(b.RequestID) || !safe.MatchString(t.ID) || t.ID != b.TaskID || b.StepKey == "" || b.OriginStep == "" || !slices.Contains([]string{"run", "preview", "model_turn", "tool_call", "assist", "yuki"}, b.Kind) {
+	if !safe.MatchString(b.RequestID) || !safe.MatchString(t.ID) || t.ID != b.TaskID || b.StepKey == "" || b.OriginStep == "" || !slices.Contains([]string{"run", "preview", "model_turn", "tool_call", "assist", "yuki", LibrarySearch}, b.Kind) {
 		return nil, "", ErrConflict
 	}
 	if _, err := json.Marshal(b); err != nil {
@@ -425,6 +425,7 @@ func (s *Store) Begin(b Binding, t Task, runs string, version int, register func
 	if b.Kind == "model_turn" && (b.ContextID == "" || b.ContextSHA256 == "") ||
 		b.Kind == "tool_call" && (b.Tool == "" || b.ArgumentsSHA256 == "" || b.CallID == "") ||
 		b.Kind == "assist" && (b.CopySHA256 == "" || b.InstructionSHA256 == "") ||
+		b.Kind == LibrarySearch && !b.searches() ||
 		b.Kind == "yuki" && (b.Yuki == nil || b.Yuki.Origin == "" || b.Yuki.Operation == "" || b.Yuki.PayloadHash == "") {
 		return nil, "", ErrConflict
 	}
