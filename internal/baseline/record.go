@@ -1,6 +1,7 @@
 package baseline
 
 type Record struct {
+	Derivation         *Derivation       `json:"derivation"`
 	Schema             string            `json:"schema"`
 	RunID              string            `json:"run_id"`
 	ManifestSHA256     string            `json:"manifest_sha256"`

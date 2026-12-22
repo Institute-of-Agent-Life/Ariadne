@@ -33,6 +33,10 @@ type keySet struct {
 	order []string
 }
 
+// NewCSVReader uses the same field-preserving parser as P01 membership.
+// A bare carriage return outside quotes is invalid and yields nil.
+func NewCSVReader(b []byte) *csv.Reader { return sampleCSV(b) }
+
 // encoding/csv normally skips blank records and converts embedded CRLF
 // to LF. A one-column blank record is an empty key, and line endings
 // inside quoted fields are part of the key bytes. Preserve both while

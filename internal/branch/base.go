@@ -1,0 +1,404 @@
+package branch
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"io"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
+
+type Base struct {
+	Run            string `json:"run"`
+	RunSHA256      string `json:"run_sha256"`
+	ManifestSHA256 string `json:"manifest_sha256"`
+	LeversSHA256   string `json:"levers_sha256"`
+	LineageSHA256  string `json:"lineage_sha256"`
+	Branch         string `json:"branch"`
+}
+type Levers struct {
+	Schema  string          `json:"schema"`
+	Study   string          `json:"study"`
+	Step    string          `json:"step"`
+	Stage   int             `json:"stage"`
+	Preview *PreviewCommand `json:"preview,omitempty"`
+	GapExit int             `json:"gap_exit"`
+	Batch   *Batch          `json:"batch,omitempty"`
+	Levers  []Lever         `json:"levers"`
+}
+type PreviewCommand struct {
+	Append  []string `json:"append"`
+	Outputs []string `json:"outputs"`
+}
+type Batch struct {
+	Flag  string   `json:"flag"`
+	File  string   `json:"file"`
+	Units []string `json:"units"`
+}
+type Lever struct {
+	ID       string           `json:"id"`
+	Label    string           `json:"label"`
+	Kind     string           `json:"kind"`
+	Position int              `json:"position,omitempty"`
+	Domain   string           `json:"domain,omitempty"`
+	Flag     string           `json:"flag,omitempty"`
+	Rule     string           `json:"rule,omitempty"`
+	Default  string           `json:"default,omitempty"`
+	Values   map[string]Value `json:"values,omitempty"`
+}
+type Value struct {
+	Argv              string            `json:"argv,omitempty"`
+	Rule              *lineage.Rule     `json:"rule,omitempty"`
+	Label             string            `json:"label,omitempty"`
+	MembershipColumns map[string]string `json:"membership_columns,omitempty"`
+	File              string            `json:"file,omitempty"`
+}
+type row map[string]string
+type table map[string]row
+type tables map[string]table
+type baseData struct {
+	Base
+	manifest        baseline.Manifest
+	decl            lineage.Declaration
+	declarationFile string
+	files           map[string][]byte
+	commands        Levers
+	levers          map[string]Lever
+	sets            map[string][]string
+	values          map[string]string
+	data            tables
+}
+
+func parseCSV(b []byte, key string) (table, error) {
+	if !utf8.Valid(b) {
+		return nil, ErrInvalid
+	}
+	r := baseline.NewCSVReader(b)
+	if r == nil {
+		return nil, ErrInvalid
+	}
+	header, e := r.Read()
+	if e != nil || !slices.Contains(header, key) {
+		return nil, fmt.Errorf("%w: 需要键 %s", ErrInvalid, key)
+	}
+	if !unique(header) {
+		return nil, ErrInvalid
+	}
+	t := table{}
+	for {
+		cells, e := r.Read()
+		if e == io.EOF {
+			break
+		}
+		if e != nil {
+			return nil, e
+		}
+		v := row{}
+		for i, k := range header {
+			v[k] = cells[i]
+		}
+		id := v[key]
+		if id == "" || t[id] != nil {
+			return nil, ErrInvalid
+		}
+		t[id] = v
+	}
+	return t, nil
+}
+func unique(keys []string) bool {
+	seen := map[string]bool{}
+	for _, s := range keys {
+		if !valid(s) || seen[s] {
+			return false
+		}
+		seen[s] = true
+	}
+	return true
+}
+func sorted[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
+func (d *Dispatcher) base(id string) (*baseData, error) {
+	if !valid(id) {
+		return nil, ErrInvalid
+	}
+	dir := filepath.Join(d.runs.Name(), id)
+	v, e := baseline.OpenVerified(dir)
+	if e != nil {
+		return nil, fmt.Errorf("%w: %v", ErrStale, e)
+	}
+	defer v.Close()
+	r := lineage.Open(dir)
+	if !r.Eligibility.OK() {
+		return nil, lineage.ErrIneligible
+	}
+	b := &baseData{Base: Base{Run: id, RunSHA256: v.RunSHA256(), ManifestSHA256: v.Record.ManifestSHA256, Branch: r.Declaration.Branch.ID}, manifest: v.Manifest, decl: *r.Declaration, files: map[string][]byte{}, data: tables{}, levers: map[string]Lever{}, values: map[string]string{}, sets: map[string][]string{}}
+	if b.manifest.Spec == nil {
+		return nil, ErrInvalid
+	}
+	for _, f := range v.Record.Files {
+		data, e := v.Evidence("evidence/files/" + f.Path)
+		if e != nil || hash(data) != f.SHA256 {
+			return nil, ErrStale
+		}
+		b.files[f.Path] = data
+		if f.Role == "support" {
+			if strings.HasSuffix(f.Path, ".lineage.json") {
+				b.declarationFile = f.Path
+				b.LineageSHA256 = f.SHA256
+			}
+			if f.Path == "levers.json" {
+				b.LeversSHA256 = f.SHA256
+			}
+		}
+	}
+	if b.LeversSHA256 == "" || len(b.files) != len(v.Manifest.Files) {
+		return nil, fmt.Errorf("%w: 缺少 levers.json 或登记来源", ErrInvalid)
+	}
+	for _, level := range []string{"unit", "sample", "membership", "record"} {
+		spec := b.decl.Levels[level]
+		if spec.File == "" && level == "record" {
+			continue
+		}
+		data, e := v.Evidence(spec.File)
+		if e != nil {
+			return nil, e
+		}
+		b.data[level], e = parseCSV(data, spec.Key)
+		if e != nil {
+			return nil, e
+		}
+	}
+	if e = b.parseLevers(); e != nil {
+		return nil, fmt.Errorf("%w: levers.json: %v", ErrInvalid, e)
+	}
+	return b, nil
+}
+
+// Reject shadowed settings before decoding into a struct (where the last
+// occurrence would otherwise silently override the first).
+func distinctKeys(dec *json.Decoder) bool {
+	t, e := dec.Token()
+	if e != nil {
+		return false
+	}
+	if t != json.Delim('{') && t != json.Delim('[') {
+		return true
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		if t == json.Delim('{') {
+			k, e := dec.Token()
+			if e != nil || seen[k.(string)] {
+				return false
+			}
+			seen[k.(string)] = true
+		}
+		if !distinctKeys(dec) {
+			return false
+		}
+	}
+	_, e = dec.Token()
+	return e == nil
+}
+
+// flagValue handles both --name value and --name=value. The width
+// tells the argv rewriter exactly which arguments belong to this flag.
+func flagValue(argv []string, i int) (name, value string, width int) {
+	name, value, joined := strings.Cut(argv[i], "=")
+	if joined || i+1 == len(argv) {
+		return name, value, 1
+	}
+	return name, argv[i+1], 2
+}
+
+func (b *baseData) parseLevers() error {
+	raw := b.files["levers.json"]
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	l := &b.commands
+	var required struct {
+		Stage *int `json:"stage"`
+	}
+	if !utf8.Valid(raw) || !json.Valid(raw) || !distinctKeys(json.NewDecoder(bytes.NewReader(raw))) || json.Unmarshal(raw, &required) != nil || required.Stage == nil {
+		return ErrInvalid
+	}
+	if e := dec.Decode(l); e != nil {
+		return e
+	}
+	step := b.manifest.Steps[0]
+	if l.Schema != "ariadne.levers/v1" || l.Study != b.decl.Study.ID || l.Step != step.Name || l.Stage < 0 || l.Stage >= len(step.Pipeline) || l.GapExit < 1 || l.GapExit > 255 || len(l.Levers) == 0 {
+		return ErrInvalid
+	}
+	if p := l.Preview; p != nil {
+		if len(p.Append) == 0 || len(p.Outputs) == 0 {
+			return ErrInvalid
+		}
+		seen := map[string]bool{}
+		for _, file := range p.Outputs {
+			if !slices.Contains(step.Outputs, file) || seen[file] {
+				return ErrInvalid
+			}
+			seen[file] = true
+		}
+		for _, k := range []string{"membership", "unit", "sample"} {
+			if !seen[strings.TrimPrefix(b.decl.Levels[k].File, "outputs/")] {
+				return ErrInvalid
+			}
+		}
+	}
+	flags := map[string]bool{}
+	if batch := l.Batch; batch != nil {
+		if b.files[batch.File] == nil || !strings.HasPrefix(batch.Flag, "--") || len(batch.Units) == 0 || !unique(batch.Units) {
+			return ErrInvalid
+		}
+		for _, k := range batch.Units {
+			if b.data["unit"][k] != nil {
+				return ErrInvalid
+			}
+		}
+		flags[batch.Flag] = true
+	}
+	argv := step.Pipeline[l.Stage]
+	positions := map[int]bool{}
+	for _, x := range l.Levers {
+		if b.levers[x.ID].ID != "" || strings.TrimSpace(x.Label) == "" {
+			return ErrInvalid
+		}
+		b.levers[x.ID] = x
+		for id, v := range x.Values {
+			if !valid(id) || v.File != "" && b.files[v.File] == nil {
+				return ErrInvalid
+			}
+			for k, val := range v.MembershipColumns {
+				if x.Kind != "option" || k != "label_state" || val == "" {
+					return ErrInvalid
+				}
+			}
+		}
+		switch x.Kind {
+		case "enum":
+			if x.ID != "dedupe" || x.Position <= 0 || x.Position >= len(argv) || positions[x.Position] {
+				return ErrInvalid
+			}
+			positions[x.Position] = true
+			seen := map[string]bool{}
+			for key, v := range x.Values {
+				if seen[v.Argv] || v.Rule == nil || !slices.Contains([]string{"text", "all", "user", "exclude"}, v.Argv) {
+					return ErrInvalid
+				}
+				for _, s := range []string{v.Rule.Label, v.Rule.Dedupe, v.Rule.Weights, v.Rule.Missing, v.Rule.Threshold, v.Rule.Restore} {
+					if strings.TrimSpace(s) == "" {
+						return ErrInvalid
+					}
+				}
+				seen[v.Argv] = true
+				if v.Argv == argv[x.Position] {
+					b.values[x.ID] = key
+				}
+			}
+			if b.values[x.ID] == "" {
+				return ErrInvalid
+			}
+		case "set", "option":
+			if flags[x.Flag] || !strings.HasPrefix(x.Flag, "--") || strings.ContainsAny(x.Flag, " =\x00") {
+				return ErrInvalid
+			}
+			flags[x.Flag] = true
+			if x.Kind == "set" {
+				domain := map[string]string{"restore": "unit", "restore_record": "record", "exclude_product": "product"}[x.ID]
+				if domain == "" || domain != x.Domain || x.ID == "restore" && x.Rule != "all" || x.ID != "restore" && x.Rule != "" {
+					return ErrInvalid
+				}
+			} else {
+				if _, ok := x.Values[x.Default]; !ok || x.ID != "definition" {
+					return ErrInvalid
+				}
+				b.values[x.ID] = x.Default
+			}
+			for i := 1; i < len(argv); i++ {
+				if flag, value, width := flagValue(argv, i); flag == x.Flag {
+					i += width - 1
+					if !valid(value) {
+						return ErrInvalid
+					}
+					if x.Kind == "set" {
+						b.sets[x.ID] = append(b.sets[x.ID], value)
+					} else {
+						if _, ok := x.Values[value]; !ok || b.values[x.ID] != x.Default || value == x.Default {
+							return ErrInvalid
+						}
+						b.values[x.ID] = value
+					}
+				}
+			}
+			if !unique(b.sets[x.ID]) {
+				return ErrInvalid
+			}
+			slices.Sort(b.sets[x.ID])
+		default:
+			return ErrInvalid
+		}
+	}
+	// A script can accept abbreviated long options. Only the full declared
+	// names are unambiguous to both the proposal and the argv rewriter.
+	for _, arg := range argv[1:] {
+		flag, _, _ := strings.Cut(arg, "=")
+		if !strings.HasPrefix(flag, "--") || flags[flag] {
+			continue
+		}
+		for _, lever := range l.Levers {
+			if strings.HasPrefix(lever.Flag, flag) {
+				return fmt.Errorf("%w: argv 参数 %q 可能是 %q 的缩写，请使用完整旗标", ErrInvalid, arg, lever.Flag)
+			}
+		}
+	}
+	if l.Preview != nil {
+		for _, arg := range l.Preview.Append {
+			flag, _, _ := strings.Cut(arg, "=")
+			if arg == "" || flags[flag] {
+				return ErrInvalid
+			}
+		}
+	}
+	if x, ok := b.levers["restore"]; ok && b.rule(x.Rule) == nil {
+		return ErrInvalid
+	}
+	return nil
+}
+func (b *baseData) rule(argv string) *lineage.Rule {
+	for _, v := range b.levers["dedupe"].Values {
+		if v.Argv == argv {
+			return v.Rule
+		}
+	}
+	return nil
+}
+func (b *baseData) col(level, k string) string {
+	spec := b.decl.Levels[level]
+	if k == "unit" && spec.Unit != "" {
+		return spec.Unit
+	}
+	if k == "label_state" && spec.Columns[k] == "" {
+		return "label_state"
+	}
+	return spec.Columns[k]
+}
+func (b *baseData) get(data tables, level, id, k string) string {
+	return data[level][id][b.col(level, k)]
+}
+func (b *baseData) member(key, k string) string { return b.get(b.data, "membership", key, k) }
+
+// The pipeline consumes the product key of <product>-YYYY-MM, not
+// the display name in the product column.
+func (b *baseData) product(unit string) string {
+	if b.data["unit"][unit] == nil {
+		return ""
+	}
+	key, _, _ := strings.Cut(unit, "-")
+	return key
+}

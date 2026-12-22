@@ -53,6 +53,17 @@ func (r *Run) index() {
 	if r.members.issue != nil {
 		return
 	}
+	r.exceptions = map[string]Exception{}
+	for _, e := range r.Declaration.Exceptions {
+		r.exceptions[e.Key] = e
+		if r.members.rows[e.Key] == nil {
+			if x := r.records.rows[e.Key]; x != nil {
+				get(x["unit"]).conflict("exception", "例外缺少成员", e.Key)
+			} else {
+				r.Eligibility.Lineage = fail("invalid: $.exceptions 无法解析 " + e.Key)
+			}
+		}
+	}
 	for _, id := range r.records.keys {
 		x := r.records.rows[id]
 		m := r.members.rows[id]
@@ -242,6 +253,18 @@ func (r *Run) checkGroup(u *unitState, g *Group, keys []string, accounts map[str
 				}
 				weight = nil
 			}
+		}
+		if m["label_state"] == "undetermined" && (kept || m["in_numerator"] != "0") {
+			conflict("label_state", "未定标签不能计入", id)
+		}
+		if e, ok := r.exceptions[id]; ok {
+			if m["reason_code"] != e.ReasonCode || m["rule"] != e.Rule || !kept {
+				conflict("exception", "成员与恢复例外不符", id)
+			} else {
+				want = true
+			}
+		} else if m["reason_code"] == "exception_restore" {
+			conflict("exception", "未声明的恢复例外", id)
 		}
 		if kept != want {
 			conflict("kept", "保留标志与规则不符", id)

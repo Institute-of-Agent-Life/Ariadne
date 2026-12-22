@@ -5,6 +5,7 @@ package baseline
 // Fields are required unless the manifest tag marks them optional or
 // limits the requirement to one reference kind.
 type Manifest struct {
+	Derivation   *Derivation   `json:"derivation,omitempty" manifest:"optional"`
 	Schema       string        `json:"schema"`
 	Study        string        `json:"study"`
 	Synthetic    bool          `json:"synthetic"`
@@ -17,6 +18,32 @@ type Manifest struct {
 	Extract      *Extract      `json:"extract"`
 	Tolerance    *Tolerance    `json:"tolerance"`
 	Reference    Reference     `json:"reference"`
+}
+
+type Derivation struct {
+	Proposal      string         `json:"proposal"`
+	ContentSHA256 string         `json:"content_sha256"`
+	BaseRun       string         `json:"base_run"`
+	BaseRunSHA256 string         `json:"base_run_sha256"`
+	Changes       []LeverChange  `json:"changes"`
+	Preview       PreviewBinding `json:"preview"`
+	Mode          string         `json:"mode"`
+	RequestID     string         `json:"request_id"`
+	Authorization string         `json:"authorization"`
+	Item          int            `json:"item"`
+	SweepKey      string         `json:"sweep_key"`
+}
+type PreviewBinding struct {
+	Version int    `json:"version"`
+	SHA256  string `json:"sha256"`
+}
+type LeverChange struct {
+	Lever  string   `json:"lever"`
+	Old    string   `json:"old,omitempty" manifest:"optional"`
+	New    string   `json:"new,omitempty" manifest:"optional"`
+	Base   []string `json:"base,omitempty" manifest:"optional"`
+	Add    []string `json:"add,omitempty" manifest:"optional"`
+	Remove []string `json:"remove,omitempty" manifest:"optional"`
 }
 
 type Confirmation struct {

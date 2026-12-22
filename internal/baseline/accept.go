@@ -25,6 +25,7 @@ type Acceptance struct {
 }
 
 type reviewer struct {
+	readOnly bool
 	runner
 	beforePublish        func()
 	afterLedger          func(final bool)
@@ -123,6 +124,10 @@ func (v reviewer) loadReview(dir string, diagnostics io.Writer) (*review, error)
 	a, err := openArchive(dir, diagnostics)
 	if err != nil {
 		return nil, err
+	}
+	if !v.readOnly && a.record.Derivation != nil {
+		a.close()
+		return nil, errDerived
 	}
 	result, err := a.recompute()
 	if err != nil {

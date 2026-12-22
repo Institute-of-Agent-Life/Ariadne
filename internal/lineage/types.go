@@ -100,6 +100,7 @@ type Coefficient struct {
 	Units    []UnitSummary `json:"units"`
 }
 type Membership struct {
+	LabelState     string  `json:"label_state,omitempty"`
 	Kept           bool    `json:"kept"`
 	ReasonCode     string  `json:"reason_code"`
 	Reason         string  `json:"reason"`

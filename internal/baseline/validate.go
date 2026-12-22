@@ -252,7 +252,14 @@ func validate(m *Manifest, root *os.Root) *Refusal {
 
 func (d *declarations) reference(m *Manifest, probes map[string]bool) *Refusal {
 	r := &m.Reference
+	if m.Derivation != nil && r.Kind != "none" {
+		return invalid("derivation requires reference.kind none")
+	}
 	switch r.Kind {
+	case "none":
+		if m.Derivation == nil || m.Extract == nil || r.Values != nil || r.Image != nil || r.Spec != nil || r.SampleFile != nil || len(r.Files)+len(r.Commands)+len(r.FileSHA256)+len(r.Env) > 0 {
+			return invalid("reference.kind none requires derived manifest without reference data")
+		}
 	case "transcribed":
 		if m.Extract != nil || len(r.Files)+len(r.Commands)+len(r.FileSHA256)+len(r.Env) > 0 || r.SampleFile != nil {
 			return invalid("reference: invalid transcribed fields")

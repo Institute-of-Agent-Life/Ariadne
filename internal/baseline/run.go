@@ -14,6 +14,7 @@ import (
 
 // Hooks are scoped to a single invocation; the CLI always uses a zero runner.
 type runner struct {
+	reserve        func(*Derivation, string) error
 	beforeCreate   func(*os.Root, string)
 	beforeOriginal func(*os.Root)
 	writeReceipt   func(*os.File, []byte) (int, error)
@@ -33,6 +34,17 @@ type session struct {
 }
 
 func Run(manifest, runs string) (string, int, error) { return (runner{}).run(manifest, runs) }
+
+// RunDerived binds the exact bytes about to run to a durable dispatcher
+// reservation. No run directory or ledger is opened before this check.
+func RunDerived(manifest, runs string, reserve func(*Derivation, string) error) (string, int, error) {
+	if reserve == nil {
+		return "", 2, errDerived
+	}
+	return (runner{reserve: reserve}).run(manifest, runs)
+}
+
+var errDerived = errors.New("派生运行只能通过 ariadne branch 执行，不能使用 baseline run、compare 或 accept")
 
 func stamp() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 
@@ -66,6 +78,27 @@ func (r runner) run(filename, runs string) (string, int, error) {
 		return "", 2, err
 	}
 	defer source.Close()
+	b, err := readManifest(source, name)
+	if err != nil {
+		return "", 2, err
+	}
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(b, &fields)
+	var derivation *Derivation
+	if r.reserve == nil {
+		if _, ok := fields["derivation"]; ok {
+			return "", 2, errDerived
+		}
+	} else {
+		m, digest, e := decode(b)
+		if e != nil || m.Derivation == nil || m.Derivation.Mode != "run" || m.Confirmation == nil || m.Confirmation.Digest != digest || validate(&m, source) != nil {
+			return "", 2, errDerived
+		}
+		derivation = m.Derivation
+		if e = r.reserve(derivation, hashBytes(b)); e != nil {
+			return "", 2, e
+		}
+	}
 	parent, err := openRuns(runs, source)
 	if err != nil {
 		return "", 2, err
@@ -76,10 +109,6 @@ func (r runner) run(filename, runs string) (string, int, error) {
 		return "", 2, err
 	}
 	defer ledger.Close()
-	b, err := readManifest(source, name)
-	if err != nil {
-		return "", 2, err
-	}
 	id := time.Now().UTC().Format("20060102T150405.000000000Z") + "-" + rand.Text()
 	tmp, work := ".tmp-"+id, ".work-"+id
 	if err = parent.Mkdir(tmp, 0700); err != nil {
@@ -91,6 +120,7 @@ func (r runner) run(filename, runs string) (string, int, error) {
 	}
 	defer archive.Close()
 	rec := newRecord(id, source.Name(), b)
+	rec.Derivation = derivation
 	s := session{
 		runner: r, rec: rec, source: source, archive: destination{archive, r.beforeCreate},
 		evidence:  map[string]string{"manifest.json": rec.ManifestSHA256},
