@@ -801,6 +801,7 @@ func TestHandoffCut(t *testing.T) {
 				id, e := f.Continue(from, b)
 				must(t, e)
 				// The process died before the source was ended.
+				must(t, os.Remove(f.work+"/"+handedFile(id)))
 				must(t, os.Remove(f.work+"/"+stopFile(from)))
 				if !stored {
 					must(t, os.Remove(f.work+"/"+specFile(id)))
@@ -824,9 +825,21 @@ func TestHandoffCut(t *testing.T) {
 					}
 				}
 				f.edit = nil
+				if moved {
+					if _, e = f.Continue(from, b); !errors.Is(e, jobs.ErrConflict) || f.stopped(from) {
+						t.Fatal(e)
+					}
+				}
+				// The researcher can also end the source by hand.
+				if moved || stored {
+					must(t, f.Stop(from))
+				}
+				if stored {
+					f.advance(id, "blocked", "")
+				}
 				_, e = f.Continue(from, b)
 				if moved {
-					if !errors.Is(e, jobs.ErrConflict) || f.stopped(from) {
+					if !errors.Is(e, jobs.ErrConflict) {
 						t.Fatal(e)
 					}
 					return

@@ -55,6 +55,14 @@ var forbidden = map[string]string{
 var errBusy = fmt.Errorf("來源任務還有步驟在進行，請等它結束再交接：%w", jobs.ErrConflict)
 
 func handoffFile(task string) string { return "tasks/" + task + "/handoff.json" }
+
+// The new task may start once this file exists. That the source has ended does
+// not tell: a researcher can end it too, after more steps.
+func handedFile(task string) string { return "tasks/" + task + "/handed.json" }
+func (r *Runner) handed(task string) bool {
+	_, e := r.s.Root.Lstat(handedFile(task))
+	return e == nil
+}
 func (r *Runner) handoff(task string) (Handoff, error) {
 	var h Handoff
 	e := load(r.s, handoffFile(task), &h)
@@ -98,9 +106,9 @@ func (r *Runner) Continue(from string, q Request) (string, error) {
 		return "", e
 	}
 	h, e := r.handoff(spec.TaskID)
-	if e == nil && !r.stopped(from) {
-		// An earlier attempt was cut off before the end of the source. Its
-		// summary counts only if the source did nothing since.
+	if e == nil && !r.handed(spec.TaskID) {
+		// An earlier attempt was cut off. Its summary counts only if the source
+		// did nothing since.
 		now, e := r.summarize(old, t)
 		if e != nil {
 			return "", e
@@ -127,7 +135,16 @@ func (r *Runner) Continue(from string, q Request) (string, error) {
 	if e = r.create(q, spec, next, &h); e != nil {
 		return "", e
 	}
-	return spec.TaskID, r.Stop(from)
+	if e = r.Stop(from); e != nil {
+		return "", e
+	}
+	return spec.TaskID, r.s.Locked(func() error {
+		e := r.s.CreateLocked(handedFile(spec.TaskID), map[string]string{"from": from})
+		if errors.Is(e, os.ErrExist) {
+			return nil
+		}
+		return e
+	})
 }
 
 // summarize reads the handoff from jobs, receipts and archives.

@@ -219,8 +219,8 @@ func (r *Runner) Advance(ctx context.Context, task string) (State, error) {
 	if e = r.s.Locked(r.s.RecoverLocked); e != nil {
 		return State{}, e
 	}
-	if t.ContinuesFrom != "" && !r.stopped(t.ContinuesFrom) {
-		return State{State: "blocked", Detail: "交接還沒有完成，來源任務尚未結束。請以同一請求號重送續接"}, nil
+	if t.ContinuesFrom != "" && !r.handed(t.ID) {
+		return State{State: "blocked", Detail: "交接還沒有完成。請以同一請求號重送續接"}, nil
 	}
 	retry := true
 	for {
