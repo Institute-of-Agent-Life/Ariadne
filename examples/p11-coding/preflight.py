@@ -8,14 +8,16 @@ def raw(files,d,measure):
         need(utc(b["collected_at"],"raw.json.collected_at")<=utc(b["arrived_at"],"raw.json.arrived_at"),
              "raw.json.arrived_at","before collection")
         need(b["file"] in files and all(x in files for x in b["extra"]),"raw.json.batches","file")
-    need([b["id"] for b in d["batches"]]==["may","june","edit","cut","fail","late"] and
-         d["source"]=="store" and d["batches"][1]["received_pages"]==[1] and
-         d["batches"][3]["truncated"] and d["batches"][4]["failures"]==[2],"raw.json.batches","controls")
+    batches={b["id"]:b for b in d["batches"]}
+    need(len(batches)==len(d["batches"]) and set(batches)=={"may","june","edit","cut","fail","late"} and
+         d["source"]=="store" and batches["june"]["received_pages"]==[1] and
+         batches["cut"]["truncated"] and batches["fail"]["failures"]==[2],"raw.json.batches","controls")
     history=measure({k:files[k] for k in ("may.csv","page2.csv")},d["schemas"][0],"2025-05-31T00:00:00Z")
     need(history["binding"]==d["frozen"] and canonical(history)+b"\n"==files["history/measurement-v1.json"],
          "raw.json.frozen","history binding")
-    need(d["batches"][-1]["arrived_at"]>d["frozen"]["as_of"] and
-         history["records"]["001"]["missing"]=="unknown" and d["schemas"][1]["missing_codes"]["-99"]=="not_visible",
+    need(utc(batches["late"]["arrived_at"],"raw.json.late.arrived_at")>utc(d["frozen"]["as_of"],"raw.json.frozen.as_of"),
+         "raw.json.late.arrived_at","must follow frozen.as_of")
+    need(history["records"]["001"]["missing"]=="unknown" and d["schemas"][1]["missing_codes"]["-99"]=="not_visible",
          "raw.json.frozen","late batch and schema change")
 
 

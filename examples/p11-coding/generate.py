@@ -178,7 +178,7 @@ def labels(files):
     group=dict(members=["r1","r2"],representative="r1",version=1,
                judgments=[link("identity_judgment","pair",0,judgment)])
     captures={"c1":"閃退","c2":"修好了"}
-    timeline=[dict(capture=k,state=state,basis=dict(span=[0,len(captures[k])],quote=captures[k]))
+    timeline=[dict(capture=k,state=state,basis=dict(span=[0,len(captures[k])],quote=captures[k]),by="researcher")
               for k,state in zip(captures,["persisting","resolved"])]
     files["labels.json"]=encoded(dict(synthetic=True,records=records,versions=layers,group=group,
         record_versions={k:1 for k in records},judgments=[judgment],captures=captures,
@@ -237,19 +237,20 @@ def bounds(files):
 
 
 def rules(files):
-    rows = [dict(item=k,language=lang,text=t,group=g,score=n)
+    def dataset(study,batch):
+        return link("dataset",batch,1,dict(study=study,batch=batch),study)
+    preview=dataset("jia","second")
+    rows = [dict(item=k,language=lang,text=t,group=g,score=n,dataset=preview)
             for k,lang,t,g,n in [
                 ("out","en","fix","x",1),("except","zh","補","p",1),("drop","zh","略","d",0),
                 ("dup","zh","補","a",1),("maybe","zh","補","m",None),("both","zh","補好","b",1),
                 ("ok","zh","補","a",2),("none","zh","好嗎","n",1)]]
     swap = [dict(item=x,g=g,h="h1",rank=i) for i,(x,g) in enumerate(zip("ABC",["g1","g1","g2"]))]
-    data=dict(synthetic=True,rows=rows,language="zh",exceptions=["except"],drop="略",
+    data=dict(synthetic=True,rows=rows,language="zh",exceptions=[dict(dataset=preview,item="except")],drop="略",
               labels=["補","補好"],exclusive=["negative","positive"],swap=swap,
               order=[0,1,2],steps=["dedupe:g","filter:A","dedupe:h"],
               comments={"m1":"補","m2":"補","m3":"補","new":"補"},
               studies=["jia","yi"],corrections={"jia":"keep_original","yi":"accept_correction"},version=1)
-    def dataset(study,batch):
-        return link("dataset",batch,1,dict(study=study,batch=batch),study)
     ds=dataset("jia","first")
     manual=[dict(dataset=ds,item=k) for k in ("m1","m2")]
     ruleset=link("ruleset","review",1,{k:data[k] for k in ("language","labels","exclusive","steps","order")},"jia")
@@ -270,7 +271,7 @@ def rules(files):
         for k in dest[key]:
             del pending[k]
     take("out_of_scope",lambda r:r["language"]!=data["language"])
-    take("exception",lambda r:r["item"] in data["exceptions"])
+    take("exception",lambda r:dict(dataset=r["dataset"],item=r["item"]) in data["exceptions"])
     take("filtered",lambda r:data["drop"] in r["text"])
     take("merged",lambda r:any(s["group"]==r["group"] and s["score"]>r["score"]
                               for s in pending.values() if s is not r))
@@ -300,7 +301,7 @@ def rules(files):
     changed=sorted(set(original[-1])^set(reverse[-1]))
     next_batch=[x for x in data["later"] if x in data["accept"]["items"]]
     conflicts=[locked] if locked["label"]!=data["exclusive"][0] and data["labels"][0] in data["comments"][locked["item"]] else []
-    return dict(destinations=dest,accepted=manual,next_batch=next_batch,locked_reason=locked["reason"],conflicts=conflicts,
+    return dict(destinations=dest,accepted=manual,next_batch=next_batch,held=[],locked_reason=locked["reason"],conflicts=conflicts,
                 order=dict(original=original[-1],swapped=reverse[-1],first=first,same=not changed,changed=changed),
                 script=dict(same=not diff,changed=sorted(diff),authoritative=trial),after_withdraw=[a["study"] for a in actions if a["op"]=="commit"],
                 corrected=[k for k,v in data["corrections"].items() if v=="accept_correction"],
@@ -405,7 +406,7 @@ def sample(files):
     ratio=sum(w for k,w in weights.items() if k in data["errors"])/sum(weights.values())
     require(ratio==Fraction(35,53) and both==["f"],"sample hand estimate")
     return dict(main=dict(pi={k:str(v) for k,v in p.items()},both=both,selected=sorted(selected),
-                          estimate=str(ratio),overlap={"a":["Y"]}),
+                          estimate=str(ratio),estimable=all(p.values()),missing=[],overlap={"a":["Y"]}),
                 zero=dict(estimable=False,missing=["Y"],with_random=str(Fraction(data["random_n"],len(frame)))),purpose=dict(estimable=False),
                 excluded=["i","j"],protected=2)
 

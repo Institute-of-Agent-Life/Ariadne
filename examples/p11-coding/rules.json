@@ -6,61 +6,153 @@
       "language": "en",
       "text": "fix",
       "group": "x",
-      "score": 1
+      "score": 1,
+      "dataset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "dataset",
+        "id": "second",
+        "version": 1,
+        "sha256": "38ae77637cd5651b50f66b8ca5883e96257abb9ed82583d58d6c0e3d35304bdc"
+      }
     },
     {
       "item": "except",
       "language": "zh",
       "text": "補",
       "group": "p",
-      "score": 1
+      "score": 1,
+      "dataset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "dataset",
+        "id": "second",
+        "version": 1,
+        "sha256": "38ae77637cd5651b50f66b8ca5883e96257abb9ed82583d58d6c0e3d35304bdc"
+      }
     },
     {
       "item": "drop",
       "language": "zh",
       "text": "略",
       "group": "d",
-      "score": 0
+      "score": 0,
+      "dataset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "dataset",
+        "id": "second",
+        "version": 1,
+        "sha256": "38ae77637cd5651b50f66b8ca5883e96257abb9ed82583d58d6c0e3d35304bdc"
+      }
     },
     {
       "item": "dup",
       "language": "zh",
       "text": "補",
       "group": "a",
-      "score": 1
+      "score": 1,
+      "dataset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "dataset",
+        "id": "second",
+        "version": 1,
+        "sha256": "38ae77637cd5651b50f66b8ca5883e96257abb9ed82583d58d6c0e3d35304bdc"
+      }
     },
     {
       "item": "maybe",
       "language": "zh",
       "text": "補",
       "group": "m",
-      "score": null
+      "score": null,
+      "dataset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "dataset",
+        "id": "second",
+        "version": 1,
+        "sha256": "38ae77637cd5651b50f66b8ca5883e96257abb9ed82583d58d6c0e3d35304bdc"
+      }
     },
     {
       "item": "both",
       "language": "zh",
       "text": "補好",
       "group": "b",
-      "score": 1
+      "score": 1,
+      "dataset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "dataset",
+        "id": "second",
+        "version": 1,
+        "sha256": "38ae77637cd5651b50f66b8ca5883e96257abb9ed82583d58d6c0e3d35304bdc"
+      }
     },
     {
       "item": "ok",
       "language": "zh",
       "text": "補",
       "group": "a",
-      "score": 2
+      "score": 2,
+      "dataset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "dataset",
+        "id": "second",
+        "version": 1,
+        "sha256": "38ae77637cd5651b50f66b8ca5883e96257abb9ed82583d58d6c0e3d35304bdc"
+      }
     },
     {
       "item": "none",
       "language": "zh",
       "text": "好嗎",
       "group": "n",
-      "score": 1
+      "score": 1,
+      "dataset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "dataset",
+        "id": "second",
+        "version": 1,
+        "sha256": "38ae77637cd5651b50f66b8ca5883e96257abb9ed82583d58d6c0e3d35304bdc"
+      }
     }
   ],
   "language": "zh",
   "exceptions": [
-    "except"
+    {
+      "dataset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "dataset",
+        "id": "second",
+        "version": 1,
+        "sha256": "38ae77637cd5651b50f66b8ca5883e96257abb9ed82583d58d6c0e3d35304bdc"
+      },
+      "item": "except"
+    }
   ],
   "drop": "略",
   "labels": [

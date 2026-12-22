@@ -68,8 +68,8 @@ def declaration():
     labels=dict(records=records,record_versions={k:1 for k in records},versions=versions,variant=dict(r2="undetermined"),
                 group=dict(members=["r1","r2"],representative="r1",version=1,judgments=[link]),
                 judgments=[judgment],captures=dict(c1="閃退",c2="修好了"),timeline=[
-                    dict(capture="c1",state="persisting",basis=dict(span=[0,2],quote="閃退")),
-                    dict(capture="c2",state="resolved",basis=dict(span=[0,3],quote="修好了"))])
+                    dict(capture="c1",state="persisting",basis=dict(span=[0,2],quote="閃退"),by="researcher"),
+                    dict(capture="c2",state="resolved",basis=dict(span=[0,3],quote="修好了"),by="researcher")])
     ids=["a1","a2","a3","a4","b1","b2","b3","b4"]
     text={k:"合成證詞"+k[-1] for k in ids}
     cases=[dict(id=name,constraints=[dict(kind="fixed",item=k,value=1,basis="researcher") for k in keys])
@@ -90,7 +90,10 @@ def declaration():
             if c["kind"]=="fixed":
                 decision=bounds["decisions"][c["item"]]
                 c["event"]=ref("judgment_event","pairs#"+str(decision["seq"]),0,decision)
-    rules=dict(language="zh",exceptions=["except"],drop="略",labels=["補","補好"],
+    def ds(owner,batch="first"):
+        return ref("dataset",batch,1,dict(study=owner,batch=batch),owner)
+    preview=ds("jia","second")
+    rules=dict(language="zh",exceptions=[dict(dataset=preview,item="except")],drop="略",labels=["補","補好"],
                exclusive=["negative","positive"],order=[0,1,2],steps=["dedupe:g","filter:A","dedupe:h"],
                locked=dict(item="m3",by="researcher",reason="引用他人",label="positive"),
                comments={k:"補" for k in ("m1","m2","m3","new")},studies=["jia","yi"],
@@ -98,11 +101,9 @@ def declaration():
                misuse=dict(item="old",actual="positive",reviewed="negative",version=1),
                corrections=dict(jia="keep_original",yi="accept_correction"),script=dict(min_score=1),
                swap=[dict(item=k,g=g,h="h1",rank=i) for i,(k,g) in enumerate(zip("ABC",("g1","g1","g2")))],
-               rows=[dict(item=k,language="en" if k=="out" else "zh",text=t,group=g,score=v)
+               rows=[dict(item=k,language="en" if k=="out" else "zh",text=t,group=g,score=v,dataset=preview)
                      for k,t,g,v in zip("out except drop dup maybe both ok none".split(),
                          ["fix","補","略","補","補","補好","補","好嗎"],"xpdamban",[1,1,0,1,None,1,2,1])])
-    def ds(owner,batch="first"):
-        return ref("dataset",batch,1,dict(study=owner,batch=batch),owner)
     local=ds("jia")
     fixed=ref("ruleset","review",1,{k:rules[k] for k in ("language","labels","exclusive","order","steps")},"jia")
     rules["locked"]["dataset"]=rules["misuse"]["dataset"]=local

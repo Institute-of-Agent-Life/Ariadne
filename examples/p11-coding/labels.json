@@ -122,7 +122,8 @@
           2
         ],
         "quote": "閃退"
-      }
+      },
+      "by": "researcher"
     },
     {
       "capture": "c2",
@@ -133,7 +134,8 @@
           3
         ],
         "quote": "修好了"
-      }
+      },
+      "by": "researcher"
     }
   ]
 }

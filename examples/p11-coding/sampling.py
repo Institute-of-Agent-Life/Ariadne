@@ -259,12 +259,24 @@ def verify_draws(doc,private):
          len(private["draws"])==len(doc["public"]),path,"one per projection")
     numbers=set()
     strings=set()
-    hidden={item for row in private["draws"] for item in row["items"] if isinstance(item,str)}
+    hidden=set()
+    parameters={"seed":set(),"salt":set()}
+    for row in private["draws"]:
+        need(isinstance(row,dict) and set(row)=={"seed","salt","items","excluded"},path,"fields")
+        seed=integer(row["seed"],path+".seed")
+        salt=row["salt"]
+        need(isinstance(salt,str) and re.fullmatch("[a-f0-9]{64}",salt),path+".salt","32 bytes")
+        parameters["seed"].update((str(seed),format(seed,"x")))
+        parameters["salt"].add(salt)
+        hidden.update(item for item in row["items"] if isinstance(item,str))
     def visit(x,field):
         if type(x) is int:
             numbers.add(x)
         elif isinstance(x,str):
             need(not any(k in x for k in hidden),field,"private item identifier")
+            lower=x.lower()
+            for name,values in parameters.items():
+                need(not any(value in lower for value in values),field,"private "+path+"."+name)
             strings.add(x)
         elif isinstance(x,dict):
             for key,val in x.items():
@@ -279,13 +291,11 @@ def verify_draws(doc,private):
     salts=strings|{digest(t.encode()) for t in strings}
     seeds=set()
     for i,(public,row) in enumerate(zip(doc["public"],private["draws"]),1):
-        need(set(row)=={"seed","salt","items","excluded"},path,"fields")
-        seed=integer(row["seed"],path+".seed")
+        seed=row["seed"]
         salt=row["salt"]
         need(0<=seed<2**64 and seed not in seeds and all(abs(seed-n)>1000 for n in numbers),
              path+".seed","independent uint64")
-        need(isinstance(salt,str) and re.fullmatch("[a-f0-9]{64}",salt) and salt not in salts,
-             path+".salt","independent 32 bytes")
+        need(salt not in salts,path+".salt","independent 32 bytes")
         seeds.add(seed)
         salts.add(salt)
         items=[f"held-{i}-{k}" for k in draw(doc,seed)[0]]
@@ -304,13 +314,18 @@ def sample(doc):
         for s in strata for k in members[s["id"]]}
     need(set(pi)==set(frame) and frame,"sample.pi","coverage")
     selected,both=draw(doc,integer(doc["seed"],"sample.json.seed"))
-    need(selected,"sample.json.random_n","nonempty selection")
-    total=sum(1/pi[k] for k in selected)
-    estimate=sum(int(k in doc["errors"])/pi[k] for k in selected)/total
+    estimable=all(pi.values())
+    absent=[s["id"] for s in strata if all(pi[k]==0 for k in members[s["id"]])]
+    estimate=None
+    if estimable:
+        need(selected,"sample.json.random_n","nonempty selection")
+        total=sum(1/pi[k] for k in selected)
+        estimate=str(sum(int(k in doc["errors"])/pi[k] for k in selected)/total)
     missing=[s["id"] for s,n in zip(strata,doc["zero"]) if n==0]
     with_random=str(Fraction(random_n,len(frame))) if missing else None
     return dict(main=dict(pi={k:str(v) for k,v in pi.items()},selected=selected,both=both,
-                          estimate=str(estimate),overlap=overlaps),zero=dict(estimable=not missing,missing=missing,with_random=with_random),
+                          estimate=estimate,estimable=estimable,missing=absent,overlap=overlaps),
+                zero=dict(estimable=not missing,missing=missing,with_random=with_random),
                 purpose=dict(estimable=not bool(doc["purposive"])),excluded=excluded,protected=len(doc["public"]))
 
 

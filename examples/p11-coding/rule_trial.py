@@ -3,13 +3,22 @@ import json
 import sys
 
 d=json.load(sys.stdin)
-eligible={}
+groups={}
 for row in d["rows"]:
-    if row["language"]!=d["language"] or row["item"] in d["exceptions"] or d["drop"] in row["text"]:
+    target=dict(dataset=row["dataset"],item=row["item"])
+    if row["language"]!=d["language"] or target in d["exceptions"] or d["drop"] in row["text"]:
         continue
-    if row["score"] is None or all(x in row["text"] for x in d["labels"]):
+    key=(json.dumps(row["dataset"],sort_keys=True),row["group"])
+    groups.setdefault(key,[]).append(row)
+
+selected=[]
+for group in groups.values():
+    ordered=sorted(group,key=lambda r:r["item"].encode())
+    winner=max(ordered,key=lambda r:(r["score"] is not None,r["score"]))
+    if winner["score"] is None:
         continue
-    previous=eligible.get(row["group"])
-    if not previous or row["score"]>previous["score"]:
-        eligible[row["group"]]=row
-print(json.dumps(sorted(r["item"] for r in eligible.values() if r["score"]>=d["script"]["min_score"])))
+    if sum(word in winner["text"] for word in d["labels"])>1:
+        continue
+    if winner["score"]>=d["script"]["min_score"]:
+        selected.append(winner["item"])
+print(json.dumps(sorted(selected)))

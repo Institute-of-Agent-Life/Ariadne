@@ -63,6 +63,71 @@ def matches(d,text):
     return {label for word,label in zip(words,labels) if word in text}
 
 
+def subject(row):
+    return dict(dataset=row["dataset"],item=row["item"])
+
+
+def classifier(d):
+    """Index preview rows once. Comment-only subjects have no group or score gate."""
+    def identity(obj,field):
+        path=PATH+field
+        need(isinstance(obj,dict) and set(obj)=={"dataset","item"},path,"dataset and item fields only")
+        item=obj["item"]
+        need(isinstance(item,str) and item,path+".item","item reference")
+        ds=obj["dataset"]
+        need(isinstance(ds,dict) and isinstance(ds.get("study"),dict),path+".dataset","fixed dataset")
+        study=ds["study"].get("id")
+        name=ds.get("id")
+        need(study in d["studies"] and name and ds==ref("dataset",name,1,dict(study=study,batch=name),study),
+             path+".dataset","fixed version")
+        return canonical(ds),item
+
+    exceptions={identity(obj,"exceptions") for obj in d["exceptions"]}
+    rows={}
+    winners={}
+
+    def exclude(key,row,text):
+        if row and row["language"]!=d["language"]:
+            return "out_of_scope"
+        if key in exceptions:
+            return "exception"
+        if d["drop"] in text:
+            return "filtered"
+
+    for row in d["rows"]:
+        need("dataset" in row and "item" in row,PATH+"rows","dataset and item")
+        key=identity(subject(row),"rows")
+        need(key not in rows,PATH+"rows","unique dataset and item")
+        rows[key]=row
+        if exclude(key,row,row["text"]):
+            continue
+        group=(key[0],row["group"])
+        score=row["score"]
+        need(score is None or type(score) is int,PATH+"rows.score","nullable integer")
+        rank=(score is None,-score if score is not None else 0,key[1].encode())
+        if group not in winners or rank<winners[group][0]:
+            winners[group]=(rank,key)
+
+    def classify(obj,field):
+        key=identity(obj,field)
+        row=rows.get(key)
+        item=obj["item"]
+        need(row or item in d["comments"],PATH+field+".item","comment reference")
+        text=row["text"] if row else d["comments"][item]
+        reason=exclude(key,row,text)
+        if reason:
+            return reason,set()
+        if row:
+            if winners[key[0],row["group"]][1]!=key:
+                return "merged",set()
+            if row["score"] is None:
+                return "ambiguous",set()
+        hits=matches(d,text)
+        return ("conflict" if len(hits)>1 else "applied" if hits else "no_match"),hits
+
+    return classify
+
+
 def revise(d,accept):
     need(isinstance(accept,dict) and accept.get("mode") in ("items","rule"),PATH+"accept.mode","items or rule")
     locked=d["locked"]
@@ -70,28 +135,16 @@ def revise(d,accept):
     need(locked["label"] in d["exclusive"] and locked["by"]=="researcher" and locked["reason"].strip(),
          PATH+"locked","label, researcher and reason")
 
-    def classify(obj,field):
-        path=PATH+field
-        need(isinstance(obj,dict) and set(obj)=={"dataset","item"},path,"dataset and item fields only")
-        item=obj["item"]
-        need(isinstance(item,str) and item in d["comments"],path+".item","comment reference")
-        ds=obj["dataset"]
-        need(isinstance(ds,dict) and isinstance(ds.get("study"),dict),path+".dataset","fixed dataset")
-        study=ds["study"].get("id")
-        name=ds.get("id")
-        need(study in d["studies"] and name and ds==ref("dataset",name,1,dict(study=study,batch=name),study),
-             path+".dataset","fixed version")
-        return matches(d,d["comments"][item])
+    classify=classifier(d)
 
     def preview(items,field):
         path=PATH+field
         need(isinstance(items,list) and items,path,"nonempty preview")
         for obj in items:
-            hits=classify(obj,field)
+            route,_=classify(obj,field)
             at=path+"."+obj["item"]
             need(obj!=target,at,"locked")
-            need(hits,at,"no_match")
-            need(len(hits)==1,at,"conflict")
+            need(route=="applied",at,route)
         need(len(set(map(canonical,items)))==len(items),path,"unique items")
 
     def conflict(obj,hits):
@@ -99,7 +152,7 @@ def revise(d,accept):
 
     manual=d["manual"]
     preview(manual,"manual")
-    hits=classify(target,"locked")
+    _,hits=classify(target,"locked")
     conflicts=[]
     if len(hits)>1:
         conflicts.append(conflict(locked,hits))
@@ -118,15 +171,18 @@ def revise(d,accept):
         chosen=[x for x in manual if x["dataset"]==scope]
 
     later=[]
+    held=[]
     for obj in d["later"]:
-        hits=classify(obj,"later")
+        route,hits=classify(obj,"later")
         if by_item or obj==target or obj["dataset"]!=scope:
             continue
-        if len(hits)>1:
-            conflicts.append(conflict(obj,hits))
-        elif hits:
+        if route=="applied":
             later.append(obj)
-    return dict(accepted=chosen,next_batch=later,locked_reason=locked["reason"],conflicts=conflicts)
+        elif route=="conflict":
+            conflicts.append(conflict(obj,hits))
+        elif route in ("exception","ambiguous"):
+            held.append(dict(obj,reason=route))
+    return dict(accepted=chosen,next_batch=later,held=held,locked_reason=locked["reason"],conflicts=conflicts)
 
 
 def corrections(d):

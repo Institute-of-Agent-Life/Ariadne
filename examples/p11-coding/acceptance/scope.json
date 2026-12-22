@@ -571,9 +571,9 @@
         "type": "fixture",
         "assertion": "兩次採集的狀態證據核實",
         "kind": "python",
-        "file": "examples/p11-coding/test_revision.py",
-        "class": "Evidence",
-        "name": "test_unresolved_text"
+        "file": "examples/p11-coding/test_controls.py",
+        "class": "Timeline",
+        "name": "test_reject_swapped_evidence"
       }
     ]
   },
@@ -809,9 +809,9 @@
         "type": "fixture",
         "assertion": "異資料集同名不繼承",
         "kind": "python",
-        "file": "examples/p11-coding/test_revision.py",
-        "class": "Rules",
-        "name": "test_same_name_other_dataset"
+        "file": "examples/p11-coding/test_controls.py",
+        "class": "Eligibility",
+        "name": "test_same_exception_elsewhere"
       }
     ]
   },
@@ -945,9 +945,9 @@
         "type": "fixture",
         "assertion": "腳本真實試算的命中名單",
         "kind": "python",
-        "file": "examples/p11-coding/test_fixture.py",
-        "class": "Fixture",
-        "name": "test_wire_and_scripts"
+        "file": "examples/p11-coding/test_controls.py",
+        "class": "Trial",
+        "name": "test_change_conflicting_winner"
       }
     ]
   },

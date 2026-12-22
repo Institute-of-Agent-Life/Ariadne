@@ -18,7 +18,7 @@ ROOT=Path(__file__).resolve().parent
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(ROOT))
 from contracts import Invalid, need, integer, number, utc, canonical, digest, complete_token, ref
-from effects import corrections, effect, matches, revise
+from effects import classifier, corrections, effect, matches, revise, subject
 from events import event_line, simulate, fold, journal
 from sampling import (audit, audit_series, design_audit, design_sample, groups, perm, probability, public_projection,
                       public_sample, sample, upper, verify_draws)
@@ -179,6 +179,8 @@ def raw(doc,data):
         return dict(synthetic=True,binding=binding,records=records,
                     numerator=sum("閃退" in r["row"]["text"] for r in chosen.values()),denominator=len(chosen))
     cutoff=utc(frozen["as_of"],"raw.json.frozen.as_of")
+    arrival=batches["late"]["arrived_at"]
+    need(utc(arrival,"raw.json.late.arrived_at")>cutoff,"raw.json.late.arrived_at","must follow frozen.as_of")
     paths=[]
     for key in frozen["batches"]:
         need(key in batches,"raw.json.frozen.batches","batch reference")
@@ -197,8 +199,9 @@ def raw(doc,data):
     before=canonical(history)
     after=canonical(restored)
     revised=replay(dict(batches=frozen["batches"]+["late"],schema=len(doc["schemas"]),
-                        schema_sha256=digest(canonical(doc["schemas"][-1])),as_of=batches["late"]["arrived_at"]))
+                        schema_sha256=digest(canonical(doc["schemas"][-1])),as_of=arrival))
     old,new=restored["records"],revised["records"]
+    need(old.keys()<=new.keys(),"raw.json.late","missing frozen records")
     def share(snapshot):
         return f"{snapshot['numerator']}/{snapshot['denominator']}"
     need(old and new and before==after and old!=new,"raw.json.frozen","frozen/revised snapshot")
@@ -346,11 +349,21 @@ def measure(labels,group,mode):
 def t02(doc):
     need(len(doc["versions"])>=3,"labels.json.versions","two layers and offsetting control")
     group=identity_group(doc)
+    captures=doc["captures"]
+    path="labels.json.timeline"
+    need(isinstance(captures,dict) and captures and all(isinstance(k,str) and re.fullmatch(r"c[1-9][0-9]*",k)
+         for k in captures),"labels.json.captures","positive capture numbers")
+    rows=doc["timeline"]
+    need(isinstance(rows,list) and len(rows)==len(captures),path+".capture","one per capture")
     timeline=[]
-    for row in doc["timeline"]:
-        need(row["capture"] in doc["captures"] and row["state"] in ("persisting","resolved"),
-             "labels.json.timeline","capture or state")
-        text=doc["captures"][row["capture"]]
+    for row,key in zip(rows,sorted(captures,key=lambda k:(len(k),k))):
+        need(isinstance(row,dict),path,"row")
+        diff=sorted(set(row)^{"capture","state","basis","by"})
+        need(not diff,path,"fields "+str(diff))
+        need(row["capture"]==key,path+".capture","expected "+key)
+        need(row["by"]=="researcher",path+".by","researcher")
+        need(row["state"] in ("persisting","resolved"),path+".state","judgment")
+        text=captures[key]
         evidence(text,row["basis"],"labels.json.timeline")
         need(row["basis"]["span"]==[0,len(text)] and row["basis"]["quote"]==text,
              "labels.json.timeline.basis.quote","complete capture required")
@@ -459,41 +472,17 @@ def execute_order(rows,steps):
 
 def destinations(d):
     queues=defaultdict(list)
-    pool=[]
-    for r in d["rows"]:
-        if r["language"]!=d["language"]:
-            route="out_of_scope"
-        elif r["item"] in d["exceptions"]:
-            route="exception"
-        elif d["drop"] in r["text"]:
-            route="filtered"
-        else:
-            pool.append(r)
-            continue
-        queues[route].append(r["item"])
-    representatives={}
-    for r in sorted(pool,key=lambda r:(-(r["score"] or 0),r["item"])):
-        representatives.setdefault(r["group"],r["item"])
-    for r in pool:
-        matched=matches(d,r["text"])
-        if representatives[r["group"]]!=r["item"]:
-            route="merged"
-        elif r["score"] is None:
-            route="ambiguous"
-        elif len(matched)>1:
-            route="conflict"
-        elif matched:
-            route="applied"
-        else:
-            route="no_match"
-        queues[route].append(r["item"])
+    classify=classifier(d)
+    for row in d["rows"]:
+        route,_=classify(subject(row),"rows")
+        queues[route].append(row["item"])
     return dict(queues)
 
 
 def trial(d,minimum):
-    routes=destinations(d)
-    candidates=set(routes.get("applied",[])+routes.get("no_match",[]))
-    return sorted(r["item"] for r in d["rows"] if r["item"] in candidates and r["score"]>=minimum)
+    classify=classifier(d)
+    return sorted(r["item"] for r in d["rows"]
+                  if classify(subject(r),"rows")[0] in ("applied","no_match") and r["score"]>=minimum)
 
 
 def rules(d):

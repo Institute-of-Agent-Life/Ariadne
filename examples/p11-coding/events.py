@@ -19,36 +19,51 @@ COMMON={"seq","set","request_id","at","by"}
 CHILD={"item","type","prev","body"}
 BATCH=COMMON|{"type","events"}
 SINGLE=COMMON|CHILD
+REQUEST={"request_id","at","caller","definition"}
+ACTION={"type","item","label","quote","prev"}
+INPUTS={"judged":ACTION,"returned":ACTION,"seen":{"type","item","suggestion"}}
+BODIES={"judged":{"definition","labels","reason","undetermined_reason","reason_code","evidence"},
+        "returned":{"definition","reason"},"seen":{"suggestion"}}
 
 
 def fields(value,allowed,path):
+    need(isinstance(value,dict),PATH+path,"object")
     diff=sorted(set(value)^allowed)
     need(not diff,PATH+path,"event fields "+str(diff))
 
 
+def request_fields(a):
+    need(isinstance(a,dict),PATH+"request","object")
+    kind=a.get("type")
+    need(kind in ("judged","returned","seen","batch"),PATH+"type","operation")
+    outer=REQUEST|({"delivery"} if "delivery" in a else set())
+    fields(a,outer|({"type","items"} if kind=="batch" else INPUTS[kind]),"request")
+    if kind=="batch":
+        need(isinstance(a["items"],list) and a["items"],PATH+"items","nonempty batch")
+        for i,action in enumerate(a["items"]):
+            need(isinstance(action,dict) and action.get("type") in ("judged","returned","seen"),
+                 PATH+f"items.{i}.type","operation")
+            fields(action,INPUTS[action["type"]],f"items.{i}")
+
+
 def event_line(a,seq,doc):
-    need(a.get("set") is None,PATH+"set","dataset journal")
+    request_fields(a)
     caller=doc["callers"].get(a.get("caller"))
-    need(caller and caller["id"] and caller["role"]=="researcher" and "by" not in a,
+    need(caller and caller["id"] and caller["role"]=="researcher",
          PATH+"caller","registered researcher")
-    need(a["type"] in ("judged","returned","seen","batch"),PATH+"type","operation")
     version=a["definition"]
     fixed=definition(doc,version)
 
     def child(action):
-        if a["type"]=="batch":
-            forbidden=sorted(COMMON.intersection(action))
-            need(not forbidden,PATH+"items","outer fields "+str(forbidden))
         kind=action["type"]
         item=action["item"]
-        need("by" not in action and item in doc["text"],PATH+"item","registered subject, no by")
+        need(item in doc["text"],PATH+"item","registered subject")
         body=dict(definition=fixed)
         if kind=="seen":
             s=suggestion(doc,action["suggestion"])
             need((s["item"],s["definition"])==(item,version),PATH+"suggestion","item and version")
             body=dict(suggestion=dict(id=s["id"],sha256=digest(canonical(s))))
         else:
-            need("prev" in action,PATH+"prev","explicit state version")
             need(action["quote"]==doc["text"][item],PATH+"quote","evidence")
             if kind=="judged":
                 label=action["label"]
@@ -67,6 +82,23 @@ def event_line(a,seq,doc):
     return dict(common,**child(a))
 
 
+def body_definition(child,doc):
+    kind=child["type"]
+    body=child["body"]
+    need(kind in ("judged","returned","seen"),PATH+"events.type","operation")
+    fields(body,BODIES[kind],"body")
+    if kind=="seen":
+        link=body["suggestion"]
+        fields(link,{"id","sha256"},"suggestion")
+        s=suggestion(doc,link["id"])
+        need(link["sha256"]==digest(canonical(s)) and child["item"]==s["item"],PATH+"suggestion","fixed content")
+        return definition(doc,s["definition"])
+    binding=body["definition"]
+    need(isinstance(binding,dict) and binding==definition(doc,binding.get("version")),PATH+"definition","fixed content")
+    need(isinstance(body["reason"],str) and body["reason"],PATH+"body.reason","text")
+    return binding
+
+
 def changes(row,doc,states):
     """Validate the entire row against the same state before applying any child."""
     seq=row["seq"]
@@ -76,31 +108,25 @@ def changes(row,doc,states):
     need(row["set"] is None,PATH+"set","dataset journal")
     children=row.get("events") if batch else [row]
     need(children and isinstance(children,list),PATH+"events","nonempty")
-    updates={}
-    opened=[]
-    stale=[]
+    fixed=None
     for i,child in enumerate(children):
         need(isinstance(child,dict),PATH+"events","event object")
         if batch:
             fields(child,CHILD,f"events.{i}")
-        body=child.get("body")
-        item=child.get("item")
-        kind=child.get("type")
-        need(item in doc["text"] and isinstance(body,dict),PATH+"events.item","registered item and body")
+        need(child["item"] in doc["text"],PATH+"events.item","registered item")
+        binding=body_definition(child,doc)
+        need(fixed is None or binding==fixed,PATH+"definition","one fixed definition per batch")
+        fixed=binding
+    v=fixed["version"]
+    updates={}
+    opened=[]
+    stale=[]
+    for i,child in enumerate(children):
+        body,item,kind=child["body"],child["item"],child["type"]
         if kind=="seen":
-            link=body.get("suggestion",{})
-            need(isinstance(link,dict),PATH+"suggestion","fixed reference")
-            s=suggestion(doc,link.get("id"))
-            v=s["definition"]
-            need(link.get("sha256")==digest(canonical(s)) and item==s["item"],
-                 PATH+"suggestion","fixed content")
             eligible(states.get((item,v),{}).get("label"),PATH+"seen")
             opened.append(dict(item=item,definition=v,seq=seq))
             continue
-        binding=body.get("definition",{})
-        need(isinstance(binding,dict),PATH+"definition","reference")
-        v=binding.get("version")
-        need(binding==definition(doc,v),PATH+"definition","fixed content")
         key=(item,v)
         need(key not in updates,PATH+"events","unique keys")
         latest=states.get(key,{}).get("seq",0)
@@ -110,14 +136,21 @@ def changes(row,doc,states):
         if kind=="judged":
             claims=body.get("labels")
             need(isinstance(claims,list) and len(claims)==1,PATH+"labels","one judgment")
-            need(isinstance(claims[0],dict),PATH+"labels","claim")
-            label=claims[0].get("label")
-            need(label in {r["id"] for r in doc["definitions"][v-1]["labels"]},PATH+"label","definition")
+            claim=claims[0]
+            fields(claim,{"label","count","roles","spans"},"labels")
+            fields(claim["roles"],{"speaker","reporter","target","behaviour","stance"},"labels.roles")
+            need(all(isinstance(x,str) for x in claim["roles"].values()),PATH+"labels.roles","text")
+            integer(claim["count"],PATH+"labels.count")
+            need(isinstance(body["reason_code"],str) and
+                 (body["undetermined_reason"] is None or isinstance(body["undetermined_reason"],str)),
+                 PATH+"body.reason_code/undetermined_reason","text")
+            label=claim["label"]
+            need(isinstance(label,str) and label in {r["id"] for r in doc["definitions"][v-1]["labels"]},
+                 PATH+"label","definition")
             text=doc["text"][item]
             spans=[dict(span=[0,len(text)],quote=text)]
-            need(body.get("evidence")==claims[0].get("spans")==spans,PATH+"quote","evidence")
+            need(body["evidence"]==claim["spans"]==spans,PATH+"quote","evidence")
         else:
-            need(kind=="returned" and body.get("reason"),PATH+"type","return reason")
             eligible(states.get(key,{}).get("label"),PATH+"returned")
         event=f"tone#{seq}"+(f".{i}" if batch else "")
         updates[key]=dict(seq=seq,label=label,event=event)
@@ -155,6 +188,8 @@ def simulate(attempts,doc):
     saved={}
     previous=None
     for a in attempts:
+        seq=len(events)+1
+        event=event_line(a,seq,doc)
         stamp=utc(a["at"],PATH+"at")
         need(previous is None or stamp>=previous,PATH+"at","order")
         previous=stamp
@@ -165,8 +200,6 @@ def simulate(attempts,doc):
         payload=canonical({k:v for k,v in a.items() if k not in ("at","delivery")})
         result=dict(request_id=request,seq=None)
         results.append(result)
-        seq=len(events)+1
-        event=event_line(a,seq,doc)
         if request in saved:
             prior,old_seq=saved[request]
             result.update(outcome="replayed" if payload==prior else "content_differs",seq=old_seq)

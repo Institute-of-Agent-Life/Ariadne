@@ -218,7 +218,7 @@ def verify_p11(rows, scope):
         if item not in mandatory or states != ["passed"]:
             keys = " ".join(owners.get(item, ["P11"]))
             raise ValueError(f"{keys} fixture {item} {states or 'missing'}")
-    if sha256(payload).hexdigest() != "c27ef4d70ae3baa67cb85dfeb967af87b1f9e63f7be850d1279d15a2ae37c577":
+    if sha256(payload).hexdigest() != "0b5074e4d2d64b552311ecf9a3575d53ebb09ea4332e34e289ae16d12a4b9de8":
         raise ValueError("P11 mandatory.json sha256")
 
 
