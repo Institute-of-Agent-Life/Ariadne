@@ -12,11 +12,14 @@ import (
 // A preview owns its request before Begin. Keep a reverse lookup so every
 // writer can check known requests directly, including during a sweep.
 type PreviewClaim struct {
-	Request  string          `json:"request_id"`
-	Proposal string          `json:"proposal"`
-	Content  string          `json:"content_sha256"`
-	Owner    json.RawMessage `json:"owner"`
-	Version  int             `json:"version"`
+	Executor      string          `json:"executor,omitempty"`
+	Grants        []string        `json:"grant_ids,omitempty"`
+	PolicyVersion int             `json:"policy_version,omitempty"`
+	Request       string          `json:"request_id"`
+	Proposal      string          `json:"proposal"`
+	Content       string          `json:"content_sha256"`
+	Owner         json.RawMessage `json:"owner"`
+	Version       int             `json:"version"`
 }
 
 func (s *Store) PreviewClaim(request string) (*PreviewClaim, error) {
@@ -29,6 +32,10 @@ func (s *Store) PreviewClaim(request string) (*PreviewClaim, error) {
 		return s.originalOwner(request)
 	}
 	if e != nil || claim.Request != request || claim.Version < 1 {
+		return nil, ErrConflict
+	}
+	want, e := makeClaim(request, claim.Proposal, claim.Content, claim.Owner, claim.Version)
+	if e != nil || string(raw(want)) != string(raw(claim)) {
 		return nil, ErrConflict
 	}
 	return &claim, nil
@@ -65,13 +72,21 @@ func (s *Store) originalOwner(request string) (*PreviewClaim, error) {
 				continue
 			}
 			data, e := s.Root.ReadFile(dir + "/" + v.Name() + "/owner.json")
-			var owner map[string]string
+			var owner struct {
+				Request  string `json:"request_id"`
+				Proposal string `json:"proposal"`
+				Sweep    string `json:"sweep"`
+			}
 			if e != nil || json.Unmarshal(data, &owner) != nil {
 				return nil, ErrConflict
 			}
-			key := owner["request_id"]
-			if owner["sweep"] != "" {
-				key = "preview-" + sum(raw(owner))[:32]
+			key := owner.Request
+			if owner.Sweep != "" {
+				var fields map[string]string
+				if json.Unmarshal(data, &fields) != nil {
+					return nil, ErrConflict
+				}
+				key = "preview-" + sum(raw(fields))[:32]
 			}
 			if key != request {
 				continue
@@ -79,17 +94,33 @@ func (s *Store) originalOwner(request string) (*PreviewClaim, error) {
 			var p struct {
 				Content string `json:"content_sha256"`
 			}
-			if found != nil || owner["proposal"] != id || s.load("proposals/"+id+"/proposal.json", &p) != nil || p.Content == "" {
+			if found != nil || owner.Proposal != id || s.load("proposals/"+id+"/proposal.json", &p) != nil || p.Content == "" {
 				return nil, ErrConflict
 			}
-			found = &PreviewClaim{request, id, p.Content, data, n}
+			claim, e := makeClaim(request, id, p.Content, data, n)
+			if e != nil {
+				return nil, e
+			}
+			found = &claim
 		}
 	}
 	return found, nil
 }
 
+func makeClaim(request, proposal, content string, owner json.RawMessage, n int) (PreviewClaim, error) {
+	var c PreviewClaim
+	var x Binding
+	if json.Unmarshal(owner, &x) != nil {
+		return c, ErrConflict
+	}
+	c = PreviewClaim{Request: request, Proposal: proposal, Content: content, Owner: owner, Version: n, Executor: x.Executor, Grants: x.GrantIDs, PolicyVersion: x.PolicyVersion}
+	return c, nil
+}
 func (s *Store) ClaimPreview(request, proposal, content string, owner json.RawMessage, n int) error {
-	next := PreviewClaim{request, proposal, content, owner, n}
+	next, e := makeClaim(request, proposal, content, owner, n)
+	if e != nil {
+		return e
+	}
 	old, e := s.PreviewClaim(request)
 	if e != nil || old != nil && string(raw(old)) != string(raw(next)) {
 		return ErrConflict
@@ -120,10 +151,22 @@ func (s *Store) CheckPreviewClaim(request, proposal, content string) error {
 	} else {
 		var b Binding
 		if e := s.load("requests/"+request+".json", &b); e == nil {
-			if b.RequestID != request || b.Kind != "preview" || b.Proposal != proposal || b.ContentSHA256 != content {
+			matches := func(b Binding) bool {
+				return b.RequestID == request && b.Kind == "preview" && (s.PreviewIdentity == nil || s.PreviewIdentity(b)) && b.Proposal == proposal && b.ContentSHA256 == content
+			}
+			if !matches(b) {
+				return ErrConflict
+			}
+			if j, err := s.Get(ID(request)); err == nil {
+				if !matches(j.Binding) || string(raw(j.Binding)) != string(raw(b)) {
+					return ErrConflict
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
 				return ErrConflict
 			}
 		} else if !errors.Is(e, os.ErrNotExist) {
+			return ErrConflict
+		} else if _, err := s.Root.Lstat("jobs/" + ID(request) + "/job.json"); !errors.Is(err, os.ErrNotExist) {
 			return ErrConflict
 		}
 	}

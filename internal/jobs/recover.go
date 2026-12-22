@@ -14,13 +14,18 @@ import (
 // Recover replays the authoritative log before accepting new traffic.
 func (s *Store) Recover() error {
 	if _, e := s.Root.Stat("events.jsonl"); errors.Is(e, os.ErrNotExist) {
-		if _, e = s.Root.Stat("jobs"); errors.Is(e, os.ErrNotExist) {
+		if _, e = s.Root.Stat("jobs"); errors.Is(e, os.ErrNotExist) && s.ReplayPolicy == nil {
 			return nil
 		}
 	}
 	return s.Locked(func() error {
 		if e := s.replay(true); e != nil {
 			return e
+		}
+		if s.RepairMetering != nil {
+			if e := s.RepairMetering(); e != nil {
+				return e
+			}
 		}
 		return s.recoverLocked(true)
 	})
@@ -142,6 +147,9 @@ func (s *Store) RepairDirtyLocked() error {
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return e
 	}
+	if s.ReplayPolicy != nil {
+		return s.ReplayPolicy()
+	}
 	return nil
 }
 func (s *Store) RecoverLocked() error { return s.recoverLocked(false) }
@@ -197,13 +205,59 @@ func (s *Store) recoverOne(j *Job) error {
 		j.Exec, j.UsageConflict = "unverified", true
 		return s.save(j, "unverified")
 	}
+	if s.RepairCharge != nil && (j.Exec == "exited" || j.Exec == "unverified") && j.CostState != "settled" {
+		if err := s.RepairCharge(j); err != nil {
+			return err
+		}
+	}
+	if s.Release != nil && (j.Exec == "unverified" || j.Exec == "registered" && j.Waiting == "budget_confirm" && j.CostState == "reserved") {
+		var r Resolution
+		if e := s.load(j.dir()+"pending-release.json", &r); e == nil {
+			if r.Outcome != "abandoned" {
+				return ErrUnverified
+			}
+			j.Resolution = &r
+			return s.abandon(j)
+		} else if !errors.Is(e, os.ErrNotExist) {
+			return e
+		}
+	}
 	switch j.Exec {
 	case "registered", "reserved":
 		if j.Waiting != "" {
+			if j.StopRequested && s.voidable(j) == nil {
+				return s.cancelUnstarted(j, false)
+			}
+			return nil
+		}
+		if j.Exec == "registered" && !j.StopRequested && s.Paused != nil {
+			paused, e := s.Paused(j)
+			if e != nil {
+				return e
+			}
+			var nonce string
+			if paused && s.load(j.dir()+"pending-nonce.json", &nonce) == nil && sum([]byte(nonce)) == j.GrantNonceSHA256 {
+				j.Waiting = "paused"
+				return s.save(j, "waiting")
+			}
+		}
+		if s.Release == nil && s.voidable(j) != nil {
 			return nil
 		}
 		return s.abandon(j)
 	case "exited":
+		if j.Kind == "model_turn" && j.Outcome == "succeeded" && j.CostState != "settled" && j.Receipt != nil && j.Receipt.ReplySHA256 != "" {
+			// FinishExternal can precede the adapter's own Settle call.
+			lease, e := s.lock(j.dir()+"run.lock", true)
+			if errors.Is(e, syscall.EWOULDBLOCK) {
+				return nil
+			}
+			if e != nil {
+				return e
+			}
+			defer lease.Close()
+			return s.recoverTurn(j)
+		}
 		if r := j.Resolution; r != nil && r.Usage != nil && j.CostState != "settled" {
 			return s.settle(j, r.ProviderID, *r.Usage)
 		}
@@ -228,7 +282,21 @@ func (s *Store) recoverOne(j *Job) error {
 		defer l.Close()
 	}
 	if !j.script() {
+		if s.neverDelivered(j) {
+			if s.voidable(j) != nil {
+				return nil
+			}
+			return s.abandon(j)
+		}
+		if j.Kind == "model_turn" {
+			return s.recoverTurn(j)
+		}
 		return s.external(j, false)
+	}
+	if s.CheckStorage != nil && j.Runs != "" {
+		if err := s.CheckStorage(j); err != nil {
+			return err
+		}
 	}
 	if j.Exec == "intent" {
 		var g Grant
@@ -265,7 +333,9 @@ func (s *Store) recoverOne(j *Job) error {
 func Recover(work, runs string, open func(string, string) (*Store, func(), error)) error {
 	if _, e := os.Stat(filepath.Join(work, "events.jsonl")); errors.Is(e, os.ErrNotExist) {
 		if _, e = os.Stat(filepath.Join(work, "jobs")); errors.Is(e, os.ErrNotExist) {
-			return nil
+			if _, e = os.Stat(filepath.Join(work, "policy", "pending.json")); errors.Is(e, os.ErrNotExist) {
+				return nil
+			}
 		}
 	}
 	s, close, e := open(work, runs)
