@@ -98,9 +98,11 @@ func seen(t *testing.T, j *Journal, locks ...Lock) int {
 			must(t, err)
 			n += len(lines)
 		}
-		all, err := v.Decisions("", "")
-		must(t, err)
-		n += len(all)
+		if v.holds(Library) {
+			all, err := v.Decisions("claim", "c")
+			must(t, err)
+			n += len(all)
+		}
 		return nil
 	}))
 	return n
@@ -161,7 +163,7 @@ func TestCrash(t *testing.T) {
 			}
 			j, d, _ := linked(t, dir)
 			// A reader with one lock finishes a change that needs both.
-			want := map[bool][2]int{true: {0, 0}, false: {2, 4}}[undone]
+			want := map[bool][2]int{true: {0, 0}, false: {1, 4}}[undone]
 			if n := seen(t, j, Models); n != want[0] {
 				t.Fatalf("%d of the parts are visible with the model lock, want %d", n, want[0])
 			}
@@ -262,7 +264,7 @@ func TestProposals(t *testing.T) {
 			must(t, j.Recover())
 			r, err = j.Status(study, "r")
 			must(t, err)
-			if seen(t, j, Models) != 2 || r.Proposals[0].State != Failed {
+			if seen(t, j, Models) != 1 || r.Proposals[0].State != Failed {
 				t.Fatal("partial result was rolled back or retried", r.Proposals[0])
 			}
 		})

@@ -48,7 +48,8 @@ type Output struct {
 	Content     json.RawMessage `json:"content"`
 }
 
-// Stored is an output with the place that it gets.
+// Stored is an output with the place that it gets. Version is the number of a
+// line in a log.
 type Stored struct {
 	Path    string          `json:"path"`
 	Kind    string          `json:"kind"`
@@ -59,7 +60,8 @@ type Stored struct {
 }
 
 func (s Stored) object(study Study) Object {
-	return Object{Ref{study, s.Kind, s.ID, s.Version, s.SHA256}, s.Content}
+	p, _ := placeOf(s.Kind)
+	return Object{p.ref(study, s.Kind, s.ID, s.Version, s.SHA256), s.Content}
 }
 
 // Ref names the output as it will be stored. Only outputs of the kinds that
@@ -289,8 +291,27 @@ func (j *Journal) settled(it *intent) error {
 	return err
 }
 
+// claimed returns the change that the same request made before, or nothing while
+// its id is free. The digest covers the locks, so nobody takes over what a
+// writer with other locks began, who may still be at it.
+func (j *Journal) claimed(it *intent) (*intent, error) {
+	old, err := j.load(it.name())
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case old.RequestSHA256 != it.RequestSHA256:
+		return nil, ErrConflict
+	case old.State == committed || old.State == published:
+		return old, nil
+	}
+	return nil, nil
+}
+
 // begin stores the intent. Two writers with different locks may use the same
-// request id at once, so a lock of its own decides which of them has it.
+// request id at once and both find it free, so a lock of its own decides which
+// of them has it.
 func (j *Journal) begin(it *intent) error {
 	dir := path.Join("intents", it.Study.Dir())
 	if err := mkdir(j.Root, dir); err != nil {
@@ -301,9 +322,7 @@ func (j *Journal) begin(it *intent) error {
 		return err
 	}
 	defer l.Close()
-	if old, err := j.load(it.name()); err == nil && old.RequestSHA256 != it.RequestSHA256 {
-		return ErrConflict
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if _, err = j.claimed(it); err != nil {
 		return err
 	}
 	return j.save(it)
@@ -344,33 +363,29 @@ func (j *Journal) Read(s Study, locks []Lock, fn func(*View) error) error {
 
 // Write runs plan under the locks and publishes all it planned, or nothing. The
 // result of a request that was already carried out comes back without running
-// plan. Proposals follow after the locks are released.
+// plan. Proposals follow after the locks are released, which takes dispatch.lock:
+// those of this change, and those that an earlier one could not make.
 func (j *Journal) Write(r Request, plan func(*Tx) error) (Result, error) {
 	if !fs.ID(r.ID) {
 		return Result{}, ErrInvalid
 	}
-	sha, err := Digest(map[string]any{"op": r.Op, "body": r.Body, "by": r.By})
+	locks, _ := ordered(r.Locks)
+	sha, err := Digest(map[string]any{"op": r.Op, "body": r.Body, "by": r.By, "locks": locks})
 	if err != nil {
 		return Result{}, err
 	}
-	locks, _ := ordered(r.Locks)
 	it := &intent{Study: r.Study, RequestID: r.ID, RequestSHA256: sha, Locks: locks, By: r.By, State: prepared,
 		Outputs: []Stored{}, Decisions: []Stored{}, Proposals: []Proposal{}}
 	err = j.hold(r.Study, locks, func() error {
-		old, err := j.load(it.name())
-		if err == nil && old.RequestSHA256 != sha {
-			return ErrConflict
-		}
-		if err == nil && (old.State == committed || old.State == published) {
+		if old, err := j.claimed(it); err != nil {
+			return err
+		} else if old != nil {
 			it = old
 			return nil
 		}
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
 		it.At = time.Now().UTC()
 		tx := &Tx{View{Study: r.Study, journal: j, locks: locks}, it}
-		if err = plan(tx); err != nil {
+		if err := plan(tx); err != nil {
 			return err
 		}
 		return j.commit(it)
@@ -378,10 +393,10 @@ func (j *Journal) Write(r Request, plan func(*Tx) error) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if it.pending() && j.Proposer != nil {
-		// What fails now stays pending and is tried again later.
-		if err = j.Settle(r.Study); err == nil {
-			return j.Status(r.Study, r.ID)
+	if j.Proposer != nil {
+		_ = j.Settle(r.Study) // what fails now stays pending and is tried again later
+		if now, err := j.load(it.name()); err == nil {
+			it = now
 		}
 	}
 	return it.result(), nil

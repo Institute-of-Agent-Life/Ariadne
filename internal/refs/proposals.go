@@ -129,8 +129,13 @@ func (j *Journal) Settle(s Study) error {
 	if j.Proposer == nil {
 		return nil
 	}
-	var open []*intent
-	if err := j.hold(s, []Lock{Models}, func() (err error) { open, err = j.open(s); return err }); err != nil {
+	// Every write comes here. It looks without a lock, because intents are replaced
+	// as a whole and never removed, and so seldom has to wait for the models.
+	open, err := j.open(s)
+	if err != nil || len(open) == 0 {
+		return err
+	}
+	if err = j.hold(s, []Lock{Models}, func() (err error) { open, err = j.open(s); return err }); err != nil {
 		return err
 	}
 	var failed error
