@@ -72,6 +72,14 @@ type scripts struct {
 			Meaning_Changed bool
 			Decision        string
 		}
+		V287 struct {
+			Order                []string
+			Split                int
+			Detached, Shifted    bool
+			Protected, Tombstone string
+			Frozen               []int
+			Margin_To            int
+		}
 	}
 }
 

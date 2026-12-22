@@ -1,0 +1,668 @@
+package manuscript
+
+import (
+	"cmp"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+)
+
+// Pair says where a part of an old sentence went. Only an unchanged sentence
+// keeps what was decided about it.
+type Pair struct {
+	Old            string `json:"old"`
+	New            string `json:"new"`
+	Source         Span   `json:"source"`
+	Target         Span   `json:"target"`
+	How            string `json:"how"`
+	MeaningChanged bool   `json:"meaning_changed"`
+	Decision       string `json:"decision"`
+}
+
+// Moves says what became of a paragraph. Several things can be true at once.
+type Moves struct {
+	Old   []string `json:"old"`
+	New   []string `json:"new"`
+	Marks []string `json:"marks"`
+}
+
+const (
+	Moved   = "moved"
+	Added   = "added"
+	Deleted = "deleted"
+	Kept    = "unchanged"
+)
+
+// Shift is a sentence whose "previous section" is another section now.
+type Shift struct {
+	Sentence string   `json:"sentence"`
+	Word     Word     `json:"word"`
+	Was      string   `json:"was"`
+	Now      string   `json:"now"`
+	Order    []string `json:"order"` // the titles of the old sections
+}
+
+// Alignment compares a version with the one that it was made from.
+type Alignment struct {
+	Against    refs.Ref `json:"against"`
+	Pairs      []Pair   `json:"pairs"`
+	Added      []string `json:"added"`
+	Deleted    []string `json:"deleted"`
+	Pending    []string `json:"pending"`     // new sentences in another language, which nobody tied to the old ones
+	PendingOld []string `json:"pending_old"` // and the old ones
+	Paragraphs []Moves  `json:"paragraphs"`
+	Detached   []string `json:"footnote_detached"`
+	Shifted    []Shift  `json:"reference_shifted"`
+	Partial    bool     `json:"partial,omitempty"` // there was too much to compare everything
+}
+
+// spot is a sentence with the place that it stands at.
+type spot struct {
+	section, paragraph, sentence int
+	kind, text                   string
+}
+
+func (s *Structure) spots() []spot {
+	section := map[string]int{}
+	for i, x := range s.Sections {
+		for _, id := range x.Paragraphs {
+			section[id] = i
+		}
+	}
+	out := []spot{}
+	for i, p := range s.Paragraphs {
+		at, ok := section[p.ID]
+		if !ok {
+			at = -1
+		}
+		for j, x := range p.Sentences {
+			out = append(out, spot{at, i, j, p.Kind, cut(p.Text, x.Span)})
+		}
+	}
+	return out
+}
+
+func (s *Structure) at(x spot) *Sentence { return &s.Paragraphs[x.paragraph].Sentences[x.sentence] }
+
+// succession is the old version, the new one and how their parts belong together.
+type succession struct {
+	old, new   *Structure
+	from, to   []spot
+	pairs      []match // by index in from and to
+	sections   map[int]int
+	tables     map[int]int
+	figures    map[int]int
+	footnotes  map[int]int
+	paragraphs map[int]int // those that went into one, as a whole
+	whole      bool
+}
+
+// Tie says that a new sentence, which is named by its words, puts an old one in
+// other words or in another language.
+type Tie struct {
+	Sentence string `json:"sentence"`
+	Text     string `json:"text"`
+}
+
+func succeed(old, now *Structure, ties []Tie) (*succession, error) {
+	s := &succession{old: old, new: now, from: old.spots(), to: now.spots(), whole: true}
+	tied, err := s.ties(ties)
+	if err != nil {
+		return nil, err
+	}
+	s.partners()
+	for _, kinds := range [][]string{{Text, Item}, {Caption}, {Note}} {
+		pick := func(all []spot) (at []int, text []string) {
+			for i, x := range all {
+				if slices.Contains(kinds, x.kind) {
+					at, text = append(at, i), append(text, x.text)
+				}
+			}
+			return at, text
+		}
+		a, before := pick(s.from)
+		b, after := pick(s.to)
+		own := [][2]int{}
+		for _, t := range tied {
+			if i, j := slices.Index(a, t[0]), slices.Index(b, t[1]); i >= 0 && j >= 0 {
+				own = append(own, [2]int{i, j})
+			}
+		}
+		pairs, whole := align(before, after, own)
+		s.whole = s.whole && whole
+		for _, m := range pairs {
+			m.old, m.new = a[m.old], b[m.new]
+			s.pairs = append(s.pairs, m)
+		}
+	}
+	s.cells()
+	slices.SortFunc(s.pairs, func(x, y match) int { return cmp.Or(x.old-y.old, x.new-y.new) })
+	s.renamed()
+	s.wholes()
+	return s, nil
+}
+
+func (s *succession) ties(list []Tie) ([][2]int, error) {
+	out := [][2]int{}
+	for _, t := range list {
+		i := slices.IndexFunc(s.from, func(x spot) bool { return s.old.at(x).ID == t.Sentence })
+		j := slices.IndexFunc(s.to, func(x spot) bool { return x.text == t.Text })
+		if i < 0 || j < 0 || slices.IndexFunc(s.to[j+1:], func(x spot) bool { return x.text == t.Text }) >= 0 {
+			return nil, invalid("anchors")
+		}
+		out = append(out, [2]int{i, j})
+	}
+	return out, nil
+}
+
+// partner pairs two lists, one to one, by names. A list of names is one way to
+// name everything, and every way is tried on all before the next one.
+func partner(names ...[2][]string) map[int]int {
+	out, taken := map[int]int{}, map[int]bool{}
+	for _, way := range names {
+		at := map[string][]int{}
+		for j, name := range way[1] {
+			if name != "" && !taken[j] {
+				at[name] = append(at[name], j)
+			}
+		}
+		for i, name := range way[0] {
+			if _, done := out[i]; !done && len(at[name]) > 0 {
+				out[i], taken[at[name][0]], at[name] = at[name][0], true, at[name][1:]
+			}
+		}
+	}
+	return out
+}
+
+func named[T any](list []T, name func(T) string) []string {
+	out := []string{}
+	for _, x := range list {
+		out = append(out, norm(name(x)))
+	}
+	return out
+}
+
+// places names the members of two lists by their number, if there are as many.
+func places(n, m int) (out [2][]string) {
+	if n == m {
+		for i := range n {
+			out[0], out[1] = append(out[0], strconv.Itoa(i)), append(out[1], strconv.Itoa(i))
+		}
+	}
+	return out
+}
+
+func (s *Structure) texts() map[string]string {
+	out := map[string]string{}
+	for _, p := range s.Paragraphs {
+		out[p.ID] = p.Text
+	}
+	return out
+}
+
+// partners finds the tables, figures, footnotes and sections of the old version
+// by what names them.
+func (s *succession) partners() {
+	type side struct{ sections, tables, tableLabels, files, figures, figureLabels, notes, noteLabels []string }
+	names := func(x *Structure) side {
+		text := x.texts()
+		return side{
+			named(x.Sections, func(x Section) string { return x.Title }),
+			named(x.Tables, func(x Table) string { return text[x.Caption] }), named(x.Tables, func(x Table) string { return x.Label }),
+			named(x.Figures, func(x Figure) string { return x.File }), named(x.Figures, func(x Figure) string { return text[x.Caption] }),
+			named(x.Figures, func(x Figure) string { return x.Label }),
+			named(x.Footnotes, func(x Footnote) string { return text[x.Paragraph] }), named(x.Footnotes, func(x Footnote) string { return x.Label }),
+		}
+	}
+	a, b := names(s.old), names(s.new)
+	s.sections = partner([2][]string{a.sections, b.sections})
+	if len(a.sections) > 0 && len(b.sections) > 0 && a.sections[0] == "" && b.sections[0] == "" {
+		s.sections[0] = 0 // what stands before the first title
+	}
+	s.tables = partner([2][]string{a.tables, b.tables}, [2][]string{a.tableLabels, b.tableLabels}, places(len(a.tables), len(b.tables)))
+	s.figures = partner([2][]string{a.files, b.files}, [2][]string{a.figures, b.figures}, [2][]string{a.figureLabels, b.figureLabels}, places(len(a.files), len(b.files)))
+	s.footnotes = partner([2][]string{a.notes, b.notes}, [2][]string{a.noteLabels, b.noteLabels})
+}
+
+// renamed pairs the sections with new titles by the sentences that they share.
+func (s *succession) renamed() {
+	taken, votes := map[int]bool{}, map[[2]int]int{}
+	for _, j := range s.sections {
+		taken[j] = true
+	}
+	for _, m := range s.pairs {
+		votes[[2]int{s.from[m.old].section, s.to[m.new].section}]++
+	}
+	for i := range s.old.Sections {
+		if _, done := s.sections[i]; done {
+			continue
+		}
+		best := -1
+		for j := range s.new.Sections {
+			if n := votes[[2]int{i, j}]; !taken[j] && n > 0 && (best < 0 || n > votes[[2]int{i, best}]) {
+				best = j
+			}
+		}
+		if best >= 0 {
+			s.sections[i], taken[best] = best, true
+		}
+	}
+}
+
+// cells pairs the cells of a table by their headers, because the same number
+// stands in many places. Without telling headers the place decides.
+func (s *succession) cells() {
+	names := func(x *Structure, all []spot, t Table) (map[string]int, map[[2]int]int) {
+		index := map[string]int{}
+		for i, p := range all {
+			if p.kind == CellText {
+				index[x.Paragraphs[p.paragraph].ID] = i
+			}
+		}
+		text, places := map[[2]int]string{}, map[[2]int]int{}
+		for _, c := range t.Cells {
+			at := [2]int{c.Row, c.Col}
+			places[at] = index[c.Paragraph]
+			text[at] = norm(all[index[c.Paragraph]].text)
+		}
+		named, twice := map[string]int{}, map[string]bool{}
+		for _, c := range t.Cells {
+			key := text[[2]int{c.Row, 0}] + "\n" + text[[2]int{0, c.Col}]
+			if _, twice[key] = named[key]; !twice[key] {
+				named[key] = places[[2]int{c.Row, c.Col}]
+			}
+		}
+		for key, x := range twice {
+			if x {
+				delete(named, key)
+			}
+		}
+		return named, places
+	}
+	for i := range s.old.Tables {
+		j, ok := s.tables[i]
+		if !ok {
+			continue
+		}
+		a, x := names(s.old, s.from, s.old.Tables[i])
+		b, y := names(s.new, s.to, s.new.Tables[j])
+		used, done := map[int]bool{}, map[int]bool{}
+		add := func(i, j int) {
+			if used[j] || done[i] {
+				return
+			}
+			used[j], done[i] = true, true
+			how := Edited
+			if norm(s.from[i].text) == norm(s.to[j].text) {
+				how = Same
+			}
+			s.pairs = append(s.pairs, match{i, j, Span{0, len([]rune(s.from[i].text))}, Span{0, len([]rune(s.to[j].text))}, how})
+		}
+		for key, i := range a {
+			if j, ok := b[key]; ok {
+				add(i, j)
+			}
+		}
+		if len(x) == len(y) {
+			for at, i := range x {
+				if j, ok := y[at]; ok {
+					add(i, j)
+				}
+			}
+		}
+	}
+}
+
+// wholes finds the paragraphs that went into one paragraph and nothing else.
+func (s *succession) wholes() {
+	to, from := map[int][]int{}, map[int][]int{}
+	note := func(m map[int][]int, a, b int) {
+		if !slices.Contains(m[a], b) {
+			m[a] = append(m[a], b)
+		}
+	}
+	for _, m := range s.pairs {
+		note(to, s.from[m.old].paragraph, s.to[m.new].paragraph)
+		note(from, s.to[m.new].paragraph, s.from[m.old].paragraph)
+	}
+	s.paragraphs = map[int]int{}
+	for i, list := range to {
+		if len(list) == 1 && len(from[list[0]]) == 1 {
+			s.paragraphs[i] = list[0]
+		}
+	}
+}
+
+// name gives the parts of the new version their ids: the old one where a part is
+// the same, and one that was never used elsewhere.
+func (s *Structure) name(from *succession, next int) int {
+	renamed := map[string]string{}
+	fresh := func(letter string) string {
+		next++
+		return letter + strconv.Itoa(next)
+	}
+	inverse := func(m map[int]int) map[int]int {
+		out := map[int]int{}
+		for a, b := range m {
+			out[b] = a
+		}
+		return out
+	}
+	if from == nil {
+		from = &succession{old: &Structure{}, new: s, to: s.spots()}
+	}
+	back := inverse(from.paragraphs)
+	for i := range s.Paragraphs {
+		p := &s.Paragraphs[i]
+		id := ""
+		if a, ok := back[i]; ok {
+			id = from.old.Paragraphs[a].ID
+		} else {
+			id = fresh("p")
+		}
+		renamed["p"+p.ID], p.ID = id, id
+	}
+	same := map[int]string{}
+	for _, m := range from.pairs {
+		x := from.old.at(from.from[m.old])
+		if m.how == Same {
+			same[m.new] = x.ID
+		} else {
+			y := s.at(from.to[m.new])
+			y.From = append(y.From, Origin{x.ID, m.source})
+		}
+	}
+	for i, x := range from.to {
+		y := s.at(x)
+		id := same[i]
+		if id == "" {
+			id = fresh("s")
+		}
+		renamed["s"+y.ID], y.ID = id, id
+	}
+	back = inverse(from.sections)
+	for i := range s.Sections {
+		x := &s.Sections[i]
+		if a, ok := back[i]; ok {
+			x.ID = from.old.Sections[a].ID
+		} else {
+			x.ID = fresh("h")
+		}
+		for j := range x.Paragraphs {
+			x.Paragraphs[j] = renamed["p"+x.Paragraphs[j]]
+		}
+	}
+	back = inverse(from.tables)
+	for i := range s.Tables {
+		x := &s.Tables[i]
+		if a, ok := back[i]; ok {
+			x.ID = from.old.Tables[a].ID
+		} else {
+			x.ID = fresh("t")
+		}
+		x.Caption = renamed["p"+x.Caption]
+		for j := range x.Cells {
+			x.Cells[j].Paragraph = renamed["p"+x.Cells[j].Paragraph]
+		}
+	}
+	back = inverse(from.figures)
+	for i := range s.Figures {
+		x := &s.Figures[i]
+		if a, ok := back[i]; ok {
+			x.ID = from.old.Figures[a].ID
+		} else {
+			x.ID = fresh("f")
+		}
+		x.Caption = renamed["p"+x.Caption]
+	}
+	back = inverse(from.footnotes)
+	for i := range s.Footnotes {
+		x := &s.Footnotes[i]
+		if a, ok := back[i]; ok {
+			x.ID = from.old.Footnotes[a].ID
+		} else {
+			x.ID = fresh("n")
+		}
+		x.Paragraph, x.Sentence = renamed["p"+x.Paragraph], renamed["s"+x.Sentence]
+	}
+	return next
+}
+
+var pointing = regexp.MustCompile(`(?i)((?:上|前)一?[节節章]|前文|上文|前述|\b(?:previous|preceding|last) (?:section|chapter)\b|\b(?:see|shown|noted|described|discussed|reported) (?:above|earlier)\b)|(下一?[节節章]|[后後]文|下文|\b(?:next|following) (?:section|chapter)\b|\b(?:see|shown|noted|described|discussed|reported) below\b)`)
+
+// alignment reports the succession by the names of the parts, which the new
+// version has to have by now.
+func (s *succession) alignment(against refs.Ref) *Alignment {
+	out := &Alignment{Against: against, Pairs: []Pair{}, Added: []string{}, Deleted: []string{}, Pending: []string{}, PendingOld: []string{}, Detached: []string{}, Shifted: []Shift{}, Partial: !s.whole}
+	became := map[string][]Pair{}
+	left, right := make([]bool, len(s.from)), make([]bool, len(s.to))
+	for _, m := range s.pairs {
+		p := Pair{Old: s.old.at(s.from[m.old]).ID, New: s.new.at(s.to[m.new]).ID, Source: m.source, Target: m.target, How: m.how, Decision: Reconfirm}
+		p.MeaningChanged = m.how != Same && !slices.Equal(signs(cut(s.from[m.old].text, m.source)), signs(cut(s.to[m.new].text, m.target)))
+		if m.how == Same {
+			p.Decision = Inherited
+		}
+		out.Pairs, left[m.old], right[m.new] = append(out.Pairs, p), true, true
+		became[p.Old] = append(became[p.Old], p)
+	}
+	// What is left on both sides may be one text in two languages.
+	foreign := func(all []spot, paired []bool) func(spot) bool {
+		seen := map[string]bool{}
+		for i, x := range all {
+			seen[language(x.text)] = seen[language(x.text)] || !paired[i]
+		}
+		return func(x spot) bool {
+			lang := language(x.text)
+			return lang == "han" && seen["other"] || lang == "other" && seen["han"]
+		}
+	}
+	translated, original := foreign(s.to, right), foreign(s.from, left)
+	for i, x := range s.from {
+		if !left[i] {
+			if id := s.old.at(x).ID; translated(x) {
+				out.PendingOld = append(out.PendingOld, id)
+			} else {
+				out.Deleted = append(out.Deleted, id)
+			}
+		}
+	}
+	for i, x := range s.to {
+		if !right[i] {
+			if id := s.new.at(x).ID; original(x) {
+				out.Pending = append(out.Pending, id)
+			} else {
+				out.Added = append(out.Added, id)
+			}
+		}
+	}
+	for i, j := range s.footnotes {
+		// The part of the sentence that the mark stood at has to hold it still.
+		from, to, at := s.old.Footnotes[i], s.new.Footnotes[j], ""
+		for _, p := range became[from.Sentence] {
+			if at == "" || p.Source[0] < from.At-s.old.start(from.Sentence) {
+				at = p.New
+			}
+		}
+		if from.Sentence != "" && at != to.Sentence {
+			out.Detached = append(out.Detached, to.ID)
+		}
+	}
+	slices.Sort(out.Detached)
+	out.Paragraphs = s.moves()
+	s.shifts(out)
+	return out
+}
+
+func (x spot) body() bool { return x.kind == Text || x.kind == Item }
+
+// kept finds the pairs that stand in their old order: the longest such list.
+func (s *succession) kept() map[int]bool {
+	best, before := []int{}, make([]int, len(s.pairs))
+	for i, m := range s.pairs {
+		if !s.from[m.old].body() {
+			continue
+		}
+		k, _ := slices.BinarySearchFunc(best, m.new, func(j, to int) int { return s.pairs[j].new - to })
+		before[i] = -1
+		if k > 0 {
+			before[i] = best[k-1]
+		}
+		if k == len(best) {
+			best = append(best, i)
+		} else {
+			best[k] = i
+		}
+	}
+	out := map[int]bool{}
+	if len(best) > 0 {
+		for i := best[len(best)-1]; i >= 0; i = before[i] {
+			out[i] = true
+		}
+	}
+	return out
+}
+
+// letters counts what is no white space.
+func letters(s string) int { return len([]rune(strings.Join(strings.Fields(s), ""))) }
+
+// moves derives what became of the paragraphs from what became of their
+// sentences.
+func (s *succession) moves() []Moves {
+	type fate struct {
+		to            []int
+		moved, edited bool
+	}
+	fates, sources, order := map[int]*fate{}, map[int][]int{}, s.kept()
+	seen, covered := map[int]bool{}, map[int]int{}
+	for i, m := range s.pairs {
+		a, b := s.from[m.old], s.to[m.new]
+		f := fates[a.paragraph]
+		if f == nil {
+			f = &fate{}
+			fates[a.paragraph] = f
+		}
+		if !slices.Contains(f.to, b.paragraph) {
+			f.to = append(f.to, b.paragraph)
+		}
+		if !slices.Contains(sources[b.paragraph], a.paragraph) {
+			sources[b.paragraph] = append(sources[b.paragraph], a.paragraph)
+		}
+		at, ok := s.sections[a.section]
+		f.moved = f.moved || !order[i] || a.section >= 0 && (!ok || at != b.section)
+		f.edited = f.edited || m.how == Edited || m.how == Rewritten
+		seen[m.new] = true
+		covered[m.old] += letters(cut(a.text, m.source))
+	}
+	partly, more := map[int]bool{}, map[int]bool{}
+	for i, x := range s.from {
+		if covered[i] < letters(x.text) {
+			partly[x.paragraph] = true
+		}
+	}
+	for i, x := range s.to {
+		more[x.paragraph] = more[x.paragraph] || !seen[i]
+	}
+	own := func(p Paragraph) bool { return p.Kind == Text || p.Kind == Item }
+	out := []Moves{}
+	for i, p := range s.old.Paragraphs {
+		if !own(p) {
+			continue
+		}
+		f := fates[i]
+		if f == nil {
+			out = append(out, Moves{[]string{p.ID}, []string{}, []string{Deleted}})
+			continue
+		}
+		slices.Sort(f.to)
+		x := Moves{[]string{p.ID}, []string{}, []string{}}
+		merged, edited := false, f.edited || partly[i]
+		for _, j := range f.to {
+			x.New = append(x.New, s.new.Paragraphs[j].ID)
+			merged, edited = merged || len(sources[j]) > 1, edited || more[j]
+		}
+		for _, mark := range []struct {
+			name string
+			on   bool
+		}{{Moved, f.moved}, {Split, len(f.to) > 1}, {Merged, merged}, {Edited, edited}} {
+			if mark.on {
+				x.Marks = append(x.Marks, mark.name)
+			}
+		}
+		if len(x.Marks) == 0 {
+			x.Marks = append(x.Marks, Kept)
+		}
+		out = append(out, x)
+	}
+	for j, p := range s.new.Paragraphs {
+		if own(p) && len(sources[j]) == 0 {
+			out = append(out, Moves{[]string{}, []string{p.ID}, []string{Added}})
+		}
+	}
+	return out
+}
+
+// shifts finds the sentences that point at the section before or after them,
+// where that is not the same section any more.
+func (s *succession) shifts(out *Alignment) {
+	titles := []string{}
+	for _, x := range s.old.Sections {
+		titles = append(titles, x.Title)
+	}
+	title := func(x *Structure, i int) string {
+		if i < 0 || i >= len(x.Sections) {
+			return ""
+		}
+		return x.Sections[i].Title
+	}
+	for _, m := range s.pairs {
+		a, b := s.from[m.old], s.to[m.new]
+		w := pointing.FindStringSubmatchIndex(b.text)
+		if w == nil || a.section < 0 || b.section < 0 {
+			continue
+		}
+		step := -1
+		if w[2] < 0 {
+			step = 1
+		}
+		was, now := a.section+step, b.section+step
+		target, ok := s.sections[was]
+		if was < 0 || was >= len(s.old.Sections) {
+			target = -1 // it pointed at nothing before
+		} else if !ok {
+			target = -2 // the section is gone
+		}
+		if now < 0 || now >= len(s.new.Sections) {
+			now = -1
+		}
+		if target == now {
+			continue
+		}
+		at := counter(b.text)
+		out.Shifted = append(out.Shifted, Shift{s.new.at(b).ID, Word{"pointer", Span{at(w[0]), at(w[1])}, b.text[w[0]:w[1]]},
+			title(s.old, was), title(s.new, now), titles})
+	}
+}
+
+// start is the place of a sentence in its paragraph.
+func (s *Structure) start(sentence string) int {
+	for _, p := range s.Paragraphs {
+		for _, x := range p.Sentences {
+			if x.ID == sentence {
+				return x.Span[0]
+			}
+		}
+	}
+	return 0
+}
+
+func (s *Structure) paragraph(id string) *Paragraph {
+	i := slices.IndexFunc(s.Paragraphs, func(p Paragraph) bool { return p.ID == id })
+	if i < 0 {
+		return &Paragraph{}
+	}
+	return &s.Paragraphs[i]
+}
