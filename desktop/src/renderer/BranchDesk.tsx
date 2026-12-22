@@ -35,6 +35,7 @@ function Confirmation({ choice, cancel, confirm, busy }: {
   choice: DialogChoice; cancel: () => void; confirm: (intent: Intent) => void; busy: boolean
 }) {
   const [note, setNote] = useState(choice.retry?.note ?? '')
+  const [problem, setProblem] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => { dialog.current?.showModal?.() }, [])
   const sweep = 'sweep' in choice ? choice.sweep : undefined
@@ -42,12 +43,13 @@ function Confirmation({ choice, cancel, confirm, busy }: {
     key: p.label, proposal: p.id, content_sha256: p.content_sha256, version
   }))
   function accept() {
-    if (choice.retry) return confirm(choice.retry)
-    if ('sweep' in choice) {
-      confirm({ note, sweep: { id: choice.sweep.id, digest: choice.sweep.sweep_sha256 } })
-    } else {
-      confirm({ note, proposals: choice.proposals.map(({ proposal: p, version }) =>
-        ({ id: p.id, digest: p.content_sha256, base: p.base.run_sha256, version })) })
+    try {
+      confirm(choice.retry ?? { note, ...'sweep' in choice
+        ? { sweep: { id: choice.sweep.id, digest: choice.sweep.sweep_sha256 } }
+        : { proposals: choice.proposals.map(({ proposal: p, version }) =>
+          ({ id: p.id, digest: p.content_sha256, base: p.base.run_sha256, version })) } })
+    } catch (e) {
+      setProblem((e as Error).message)
     }
   }
   return <dialog ref={dialog} data-testid="authorization-dialog" aria-label="授权运行"
@@ -60,6 +62,7 @@ function Confirmation({ choice, cancel, confirm, busy }: {
       <p>{e.proposal}</p><small>{e.content_sha256}</small>
     </div>)}
     <label>授权备注<textarea readOnly={!!choice.retry} value={note} onChange={e => setNote(e.target.value)} /></label>
+    {problem && <p role="alert" className="warning">{problem}</p>}
     <button disabled={busy} data-testid="cancel-authorization" onClick={cancel}>取消</button>
     <button disabled={busy} data-testid="authorize-confirm" onClick={accept}>再次确认授权</button>
   </dialog>
@@ -200,9 +203,15 @@ export function BranchDesk({ seed, sought, fresh, grown, ran, ...props }: Propos
   }
   function execute(op: Operation) {
     if (busy || sending) return
-    if (op.kind === '授权运行') setChoice(undefined)
     setError('')
-    void submit(op)
+    try { void submit(op) } catch (e) { setError((e as Error).message) }
+  }
+  // The dialog keeps what was written until the request is on its way.
+  function authorize(intent: Intent) {
+    if (busy || sending || !choice) return
+    void submit({ kind: '授权运行', intent, choice })
+    setChoice(undefined)
+    setError('')
   }
 
   // Apply the receipt after this mount has loaded its baseline. If the desk
@@ -446,6 +455,6 @@ export function BranchDesk({ seed, sought, fresh, grown, ran, ...props }: Propos
     <ContrastPanel base={props.run} states={states} summary={summary} />
     <BoundsPanel />
     {choice && <Confirmation choice={choice} cancel={() => setChoice(undefined)}
-      confirm={intent => execute({ kind: '授权运行', intent, choice })} busy={busy} />}
+      confirm={authorize} busy={busy} />}
   </section>
 }

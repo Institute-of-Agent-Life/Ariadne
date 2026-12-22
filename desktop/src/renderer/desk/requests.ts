@@ -1,5 +1,7 @@
 import { useMemo, useSyncExternalStore } from 'react'
-import { unwrap, type Method } from '../../api'
+import { api, unwrap, type Method } from '../../api'
+import type { Task } from '../../desk'
+import { persist } from '../persist'
 
 interface Open { id: string; sent?: Promise<unknown> }
 const open = new Map<string, Open>()
@@ -27,13 +29,12 @@ const watch = (changed: () => void) => { watchers.add(changed); return () => { w
 function unanswered(): Kept[] {
   try { return JSON.parse(localStorage.getItem(box) ?? '[]') } catch { return [] }
 }
-function store(list: Kept[]) {
-  localStorage.setItem(box, JSON.stringify(list))
-  for (const changed of watchers) changed()
-}
+const notify = () => { for (const changed of watchers) changed() }
 export function drop(id: string) {
   for (const [key, entry] of open) if (entry.id === id) open.delete(key)
-  store(unanswered().filter(k => k.id !== id))
+  // One that stays by mistake is sent again as it was, which changes nothing.
+  try { persist(box, unanswered().filter(k => k.id !== id)) } catch { /* no room */ }
+  notify()
 }
 // Requests without an answer. Those that are still under way are marked.
 export function useUnanswered() {
@@ -44,28 +45,41 @@ export function useUnanswered() {
 const deliver = <T>({ id, method, path, body, flat }: Kept) =>
   window.ariadne.request(method, '/v1/' + path, flat ? { request_id: id, ...body } : { request_id: id, body }).then(unwrap<T>)
 
-// ask sends a request that is kept, or sends it again as it was.
-export function ask<T>(k: Kept): Promise<T> {
+// The other side may have the order already, and nothing may invite a second
+// one. Only the core knows whether it was confirmed.
+async function confirmed(task?: string) {
+  try {
+    return !!task && (await api<Task>('tasks/' + encodeURIComponent(task))).delegation?.confirmed === true
+  } catch { return false }
+}
+
+// ask stores a request and then sends it, or sends it again as it was.
+export async function ask<T>(k: Kept): Promise<T> {
   const now = flying.get(k.id)
   if (now) return now as Promise<T>
-  const sent = deliver<T>(k).then(value => {
+  const { id, method, path, body, flat, task } = k
+  if (!unanswered().some(x => x.id === id)) persist(box, [...unanswered(), { id, method, path, body, flat, task }])
+  const sent = settle<T>(k)
+  flying.set(id, sent)
+  notify()
+  return sent
+}
+async function settle<T>(k: Kept): Promise<T> {
+  try {
+    const value = await deliver<T>(k)
     flying.delete(k.id)
     drop(k.id)
     return value
-  }, error => {
-    flying.delete(k.id)
-    // The other side may have the order already. Its task tells, and nothing may
-    // invite a second one.
-    const known = k.task && error.code === 'unverified'
+  } catch (e) {
+    const error = e as Error & { code?: string }
+    const known = error.code === 'unverified' && await confirmed(k.task)
     const answered = known || definite(error)
+    flying.delete(k.id)
     if (answered) drop(k.id)
-    else store(unanswered())
+    else notify()
     if (known) return { task_id: k.task } as T
     throw Object.assign(error, { answered })
-  })
-  flying.set(k.id, sent)
-  store([...unanswered().filter(x => x.id !== k.id), { id: k.id, method: k.method, path: k.path, body: k.body, flat: k.flat, task: k.task }])
-  return sent
+  }
 }
 
 // The object that a path changes: a task, a job, a policy and so on.

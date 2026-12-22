@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { unselected, type GrantState } from './sweepGrant'
 import { api, unwrap } from '../api'
+import { persist } from './persist'
 import type { Intent, Proposal, ProposalInput, Result, Sweep } from '../branch'
 
 export type Choice = { sweep: Sweep } | { proposals: { proposal: Proposal; version: number }[] }
@@ -41,9 +42,7 @@ function stored(): Write[] {
 }
 function store(writes: Write[]) {
   const open = writes.filter(w => !w.receipt || 'error' in w.receipt && w.receipt.retry)
-  try {
-    localStorage.setItem(box, JSON.stringify(open.map(w => ({ ...w, receipt: undefined, sending: false }))))
-  } catch { /* without room it lasts as long as the window */ }
+  persist(box, open.map(w => ({ ...w, receipt: undefined, sending: false })))
 }
 const sessions = new WeakMap<Window['ariadne'], ReturnType<typeof createSession>>()
 
@@ -62,7 +61,8 @@ function createSession(bridge: Window['ariadne']) {
   function update(id: string, next?: Write) {
     writes = writes.filter(w => w.id !== id)
     if (next) writes.push(next)
-    store(writes)
+    // A request that stays by mistake is sent again as it was.
+    try { store(writes) } catch { /* no room */ }
     listeners.forEach(notify => notify())
   }
 
@@ -74,12 +74,17 @@ function createSession(bridge: Window['ariadne']) {
 
   function send<T>(run: string, path: string, fields: object): Promise<T>
   function send(run: string, path: string, fields: object, operation: Operation): Promise<void>
-  async function send(run: string, path: string, fields: object, operation?: Operation) {
+  // Throws at once if the request cannot be stored.
+  function send(run: string, path: string, fields: object, operation?: Operation) {
     const body = JSON.stringify(fields)
     const previous = writes.find(w => w.run === run && w.path === path && w.body === body)
     if (previous?.sending || previous?.receipt) throw Error('正在等待原请求回执')
-    const write = previous ?? { path, body, run, id: crypto.randomUUID().replaceAll('-', ''), operation }
+    const write = previous ?? { path, body, run, id: crypto.randomUUID().replaceAll('-', ''), operation, sending: false }
+    if (!previous) store([...writes, write])
     update(write.id, { ...write, sending: true })
+    return settle(write, path, operation)
+  }
+  async function settle(write: Write, path: string, operation?: Operation) {
     try {
       const payload = JSON.parse(write.body)
       const value = path === 'AUTHORIZE'

@@ -55,6 +55,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount())
   document.body.replaceChildren()
+  vi.restoreAllMocks()
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -308,6 +309,14 @@ test('不知道对方是否接下时进入那个任务，不留在表单上再�
   await click('task-new-start')
   expect(el('task-new').textContent).toContain('没有回音') // nothing was sent, so the form stays
   code = 'unverified'
+  // Without the word of the core that it took the order, nothing is known.
+  for (const known of [fail('unverified', '读不到'), task({ agent: null, delegation: errand({ confirmed: false }) })]) {
+    replies.set('/v1/tasks/agent-1', known)
+    await click('task-new-start')
+    expect(el('task-new-goal').value).toBe('改规则')
+    expect(el('unanswered').textContent).toMatch(/改规则.*不知道核心是否已经接下/)
+  }
+  replies.set('/v1/tasks/agent-1', task({ agent: null, delegation: errand({ confirmed: true }) }))
   await click('task-new-start')
   expect(find('task-new-shown')).toBeNull()
   expect(el('task-new-goal').value).toBe('')
@@ -1310,4 +1319,50 @@ test('每一处金额、次数和回合都只收能精确表示的正整数', as
   expect(el('budget-publish').disabled).toBe(false)
   await type('price-local/model_call', '1.5')
   expect(el('budget-publish').disabled).toBe(true)
+})
+
+test('重开后又收到无法核实时，只有核心记下已确认才说已确认', async () => {
+  const k = { id: 'g'.repeat(32), method: 'POST', path: 'delegations', flat: true, task: 'agent-1', body: { goal: '改规则', content_sha256: 'cd' } }
+  localStorage.setItem('ariadne.unanswered', JSON.stringify([k]))
+  replies.set('POST /v1/delegations', fail('unverified', '没有回执'))
+  replies.set('/v1/tasks/agent-1', task({ agent: null, delegation: errand({ confirmed: false }) }))
+  await desk()
+  expect(el('unanswered').textContent).not.toContain('核心已确认')
+  expect(JSON.parse(localStorage.getItem('ariadne.unanswered')!)).toHaveLength(1)
+  replies.set('/v1/tasks/agent-1', task({ agent: null, delegation: errand() }))
+  await click('unanswered-retry')
+  expect(el('unanswered').textContent).toContain('核心已确认')
+  expect(JSON.parse(localStorage.getItem('ariadne.unanswered')!)).toEqual([])
+  const orders = sent('POST /v1/delegations')
+  expect(orders).toHaveLength(2)
+  expect(orders[1]).toEqual(orders[0])
+})
+
+// full leaves no room on this machine for what is not kept yet.
+const full = () => vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('满了', 'QuotaExceededError') })
+
+test('本机存不下请求时不送出，输入留着；腾出空间后先存再送，丢了回复也只有一份', async () => {
+  await desk()
+  await fill('只做一次')
+  replies.set('/v1/egress/c1', { content: '内容' })
+  replies.set('POST /v1/tasks', (b: Sent) => { if (b.copy_sha256) throw Error('连接中断'); return copy('c1') })
+  await click('task-new-look')
+  const orders = () => sent('POST /v1/tasks').filter(b => b.copy_sha256)
+  const room = full()
+  await click('task-new-start')
+  expect(orders()).toEqual([])
+  expect(el('task-new').textContent).toContain('没有送出')
+  expect(el('task-new-goal').value).toBe('只做一次')
+  expect(find('unanswered')).toBeNull()
+  await click('desk-view-work')
+  await type('task-input', '先看账号')
+  await click('task-input-send')
+  expect(sent('POST /v1/tasks/agent-1/inputs')).toEqual([])
+  expect(el('task-input').value).toBe('先看账号')
+
+  room.mockRestore()
+  await click('task-new-start')
+  await reopen()
+  expect(orders()).toHaveLength(2)
+  expect(orders()[1]).toEqual(orders()[0])
 })

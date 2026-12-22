@@ -1351,3 +1351,32 @@ test('界限的计数只收能精确表示的整数', async () => {
     expect(disabled('bounds-submit'), key).toBe(false)
   }
 })
+
+test('本机存不下请求时，建案和授权都不送出，填好的内容还在', async () => {
+  await propose(group)
+  await preview(group, 'group')
+  await click('check-' + group.id)
+  request.mockClear()
+  const room = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('满了', 'QuotaExceededError') })
+  await fill('proposal-reason', '另一句原话')
+  await click('proposal-new')
+  expect(request.mock.calls).toEqual([])
+  expect(document.body.textContent).toContain('没有送出')
+  expect((el('proposal-reason') as HTMLTextAreaElement).value).toBe('另一句原话')
+  expect(document.querySelector('[data-testid=retry-write]')).toBeNull()
+  await click('authorize')
+  const note = document.querySelector<HTMLTextAreaElement>('[data-testid=authorization-dialog] textarea')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(note, '只跑一次')
+    note.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await click('authorize-confirm')
+  expect(intents()).toEqual([])
+  expect(el('authorization-dialog').textContent).toContain('没有送出')
+  room.mockRestore()
+  // With room again the same words go out, once, and are kept until answered.
+  await click('authorize-confirm')
+  expect(intents()).toHaveLength(1)
+  expect(intents()[0][2]).toMatchObject({ note: '只跑一次' })
+  expect(JSON.parse(localStorage.getItem('ariadne.branch.unanswered')!)).toHaveLength(1)
+})
