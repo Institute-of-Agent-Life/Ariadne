@@ -132,6 +132,11 @@ func TestDrafts(t *testing.T) {
 	if !errors.As(e, &c) || c.Start.Version != 1 || c.Theirs.Version != 2 || c.Yours.By != "r" || !slices.Equal(c.Fields, []string{"label", "note"}) {
 		t.Fatalf("%v %+v", e, c)
 	}
+	// Both sides made the same change. That is still a newer version, but
+	// nothing to decide.
+	if _, e = save("same", 1, "r", content("b", "x", "")); !errors.As(e, &c) || len(c.Fields) != 0 {
+		t.Fatal(e, c.Fields)
+	}
 	if all, e := s.Draft("draft"); e != nil || len(all) != 2 || all[1].At != theirs.At {
 		t.Fatal(all, e)
 	}
