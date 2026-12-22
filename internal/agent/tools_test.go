@@ -238,7 +238,9 @@ func TestWithdrawnLaunch(t *testing.T) {
 		"stopped": func(f *fixture, id string) { must(f.t, f.Stop(id)) },
 		// The takeover is on record, but nobody has asked the turn to stop yet.
 		"taken": func(f *fixture, id string) {
-			held := jobs.Takeover{Schema: "ariadne.takeover/v1", ID: jobs.TakeoverID("take"), RequestID: "take", TaskID: id, Study: "t01", By: "r", Researcher: policy.Local()}
+			var of jobs.Task
+			must(f.t, load(f.s, "tasks/"+id+"/task.json", &of))
+			held := jobs.Takeover{Schema: "ariadne.takeover/v1", ID: jobs.TakeoverID("take"), RequestID: "take", TaskID: id, Study: of.Study, Branch: of.Branch, Selection: of.Selection, By: "r", Researcher: policy.Local()}
 			must(f.t, f.s.Locked(func() error { return f.s.CreateLocked("takeovers/"+held.ID+".json", held) }))
 		},
 		// Nothing announces that a grant ran out.

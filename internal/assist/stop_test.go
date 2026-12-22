@@ -48,7 +48,7 @@ func TestWithdrawnBeforeStart(t *testing.T) {
 				f.publish(false)
 			} else if how == "takeover" {
 				// On record, before anyone asked the job to stop.
-				held := jobs.Takeover{Schema: "ariadne.takeover/v1", ID: jobs.TakeoverID(f.binding.RequestID), RequestID: f.binding.RequestID, TaskID: f.binding.TaskID, By: "r", Researcher: policy.Local()}
+				held := jobs.Takeover{Schema: "ariadne.takeover/v1", ID: jobs.TakeoverID(f.binding.RequestID), RequestID: f.binding.RequestID, TaskID: f.binding.TaskID, Study: "t01", By: "r", Researcher: policy.Local()}
 				must(t, f.s.Locked(func() error { return f.s.CreateLocked("takeovers/"+held.ID+".json", held) }))
 			} else {
 				must(t, f.s.Control(jobs.ID(f.binding.RequestID), "stop"))

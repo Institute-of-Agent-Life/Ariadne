@@ -210,6 +210,14 @@ func (f *fixture) task(id, script string) string {
 	return f.start(q)
 }
 
+// copied is the digest that a retry of the same request has to repeat.
+func (f *fixture) copied(task string) string {
+	f.t.Helper()
+	var spec Spec
+	must(f.t, load(f.s, specFile(task), &spec))
+	return spec.Copy.SHA256
+}
+
 func (f *fixture) advance(task, state, waiting string) State {
 	f.t.Helper()
 	st, e := f.Advance(context.Background(), task)

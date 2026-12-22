@@ -136,6 +136,7 @@ func TestRestarts(t *testing.T) {
 	f := setup(t)
 	q := f.request("again", "model/normal.json")
 	id := f.task(q.RequestID, "model/normal.json")
+	q.Copy = f.copied(id)
 	same := func() {
 		t.Helper()
 		f.open()
