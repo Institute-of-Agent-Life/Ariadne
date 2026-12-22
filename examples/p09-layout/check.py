@@ -1726,7 +1726,8 @@ class Registrations:
             require("intent" not in begun or marks[field] >= utc(begun["intent"], where), where+" before the grant")
             if field not in prior:
                 require(stage in first, where+" at "+stage)
-        if stage != "started" and data.get("began_at") != prior.get("began_at"):
+        written = stage == "started" and "began_at" not in prior
+        if not written and data.get("began_at") != prior.get("began_at"):
             # A settlement fills in a start, or replaces one after the end. It
             # takes the first time in the journal that is not after the end.
             end = marks.get("ended_at", now)

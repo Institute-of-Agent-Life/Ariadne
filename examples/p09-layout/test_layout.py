@@ -940,6 +940,8 @@ class Evidence(Timed):
         for stage, start in (("resolved", at[0]), ("settled", between)):
             with self.assertRaisesRegex(ValueError, "began_at"):
                 times(stage, dict(ended, began_at=start), ended, at[3], "a")
+        with self.assertRaisesRegex(ValueError, "began_at changed"):
+            times("started", dict(begun, began_at=at[3]), begun, at[3], "a")
         sound = dict(begun, began_at=at[1], ended_at=at[2])
         with self.assertRaisesRegex(ValueError, "began_at changed"):
             times("settled", dict(sound, began_at=at[2]), sound, at[3], "a")
