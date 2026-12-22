@@ -6,8 +6,10 @@ package hostprobe
 
 import (
 	"encoding/binary"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"strconv"
 	"strings"
@@ -63,9 +65,15 @@ func parseTimeval(b []byte) (time.Time, error) {
 
 var (
 	nwiInterface = regexp.MustCompile(`^\s*(\S+)\s+:\s+flags\s`)
-	nwiReach     = regexp.MustCompile(`^\s*reach\s+:\s+0x[0-9a-fA-F]+\s+\((.*)\)\s*$`)
-	idleTime     = regexp.MustCompile(`"HIDIdleTime"\s*=\s*(\S+)`)
-	volumeKey    = regexp.MustCompile(`<key>VolumeUUID</key>\s*(?:<string>([^<]*)</string>)?`)
+	nwiReach     = regexp.MustCompile(`^\s*reach\s+:\s+0x([0-9a-fA-F]{8})\s+\((.*)\)\s*$`)
+	idleTime     = regexp.MustCompile(`"HIDIdleTime"[ \t]*=[ \t]*([^\s,}]*)`)
+	uuid         = regexp.MustCompile(`^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$`)
+)
+
+// Reachability bits of SCNetworkReachabilityFlags.
+const (
+	flagReachable  = 1 << 1
+	flagConnection = 1 << 2
 )
 
 // parseNetwork reports whether any interface other than loopback is reachable
@@ -86,20 +94,28 @@ func parseNetwork(out string) (bool, error) {
 			}
 			continue
 		}
-		m := nwiReach.FindStringSubmatch(line)
-		if m == nil || open == "" {
+		if !strings.HasPrefix(strings.TrimSpace(line), "reach ") {
 			continue
 		}
-		reachable, blocked := false, false
-		for _, flag := range strings.Split(m[1], ",") {
-			switch strings.TrimSpace(flag) {
-			case "Reachable":
-				reachable = true
-			case "Not Reachable", "Connection Required":
-				blocked = true
-			}
+		// Each interface has exactly one such line, and its number and its
+		// words say the same.
+		m := nwiReach.FindStringSubmatch(line)
+		if m == nil || open == "" {
+			return false, malformed("network output")
 		}
-		online = online || reachable && !blocked && !strings.HasPrefix(open, "lo")
+		flags, e := strconv.ParseUint(m[1], 16, 32)
+		if e != nil {
+			return false, malformed("network output")
+		}
+		words := map[string]bool{}
+		for _, word := range strings.Split(m[2], ",") {
+			words[strings.TrimSpace(word)] = true
+		}
+		reachable, connect := flags&flagReachable != 0, flags&flagConnection != 0
+		if words["Reachable"] != reachable || words["Connection Required"] != connect || words["Not Reachable"] && reachable {
+			return false, malformed("network output")
+		}
+		online = online || reachable && !connect && !strings.HasPrefix(open, "lo")
 		open = ""
 	}
 	if open != "" {
@@ -114,6 +130,9 @@ func parseIdle(out string) (int64, error) {
 	if len(found) == 0 {
 		return 0, malformed("idle output")
 	}
+	if len(found) != strings.Count(out, `"HIDIdleTime"`) {
+		return 0, malformed("idle output")
+	}
 	least := ^uint64(0)
 	for _, m := range found {
 		n, e := strconv.ParseUint(m[1], 10, 64)
@@ -125,17 +144,57 @@ func parseIdle(out string) (int64, error) {
 	return int64(least / uint64(time.Second)), nil
 }
 
+// parseVolume reads VolumeUUID from the outer dictionary of a property list.
+// Inner dictionaries describe other volumes and disks.
 func parseVolume(out string) (string, error) {
-	id := ""
-	for _, m := range volumeKey.FindAllStringSubmatch(out, -1) {
-		v := strings.TrimSpace(m[1])
-		if v == "" || id != "" && v != id {
-			return "", malformed("volume identity")
+	bad := malformed("volume identity")
+	d := xml.NewDecoder(strings.NewReader(out))
+	id, key, open := "", "", []string{}
+	for {
+		token, e := d.Token()
+		if e == io.EOF {
+			break
 		}
-		id = v
+		if e != nil {
+			return "", bad
+		}
+		switch x := token.(type) {
+		case xml.EndElement:
+			open = open[:len(open)-1]
+		case xml.StartElement:
+			if strings.Join(open, "/") != "plist/dict" {
+				open = append(open, x.Name.Local)
+				continue
+			}
+			if x.Name.Local != "key" {
+				if key == "VolumeUUID" && x.Name.Local != "string" {
+					return "", bad
+				}
+				if key != "VolumeUUID" {
+					key = ""
+					if e = d.Skip(); e != nil {
+						return "", bad
+					}
+					continue
+				}
+			}
+			var text string
+			if e = d.DecodeElement(&text, &x); e != nil {
+				return "", bad
+			}
+			if x.Name.Local == "key" {
+				key = text
+				continue
+			}
+			key = ""
+			if !uuid.MatchString(text) || id != "" && text != id {
+				return "", bad
+			}
+			id = text
+		}
 	}
 	if id == "" {
-		return "", malformed("volume identity")
+		return "", bad
 	}
 	return id, nil
 }

@@ -10,6 +10,7 @@ package clock
 import (
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"sync"
 	"time"
@@ -26,6 +27,17 @@ var (
 // Largest difference between wall and monotonic time that is not a jump.
 const tolerance = 30_000
 
+// Every stored duration stays below a century, and every stored time below
+// farthest. Their sums and differences then always fit a time.Duration.
+const century = 36525 * 24 * int64(time.Hour/time.Millisecond)
+
+var farthest = time.Date(2200, 1, 1, 0, 0, 0, 0, time.UTC)
+
+func plausible(t time.Time) bool { return !t.Before(time.Unix(0, 0)) && t.Before(farthest) }
+
+// The user interface reads versions as JSON numbers, which are exact to here.
+const maxVersion = 1 << 53
+
 // Anchor pairs a raw system wall time with the monotonic reading taken with it.
 type Anchor struct {
 	Wall        time.Time `json:"wall"`
@@ -33,14 +45,36 @@ type Anchor struct {
 	BootSession string    `json:"boot_session"`
 }
 
+// Seen is the latest Tick of any process, with the sleep it found recorded.
+type Seen struct {
+	At    Anchor    `json:"at"`
+	Sleep time.Time `json:"sleep"`
+	Wake  time.Time `json:"wake"`
+}
+
 // State is night/clock.json. OffsetMS is the correction the researcher last
-// confirmed. SleepMS only records sleep since the anchor.
+// confirmed. SleepMS only records sleep since the anchor. Version names one
+// state for Confirm. It grows by one, but starts from a new random number when
+// a damaged or missing file is replaced.
 type State struct {
 	Trusted  bool   `json:"trusted"`
 	Anchor   Anchor `json:"anchor"`
+	Seen     Seen   `json:"seen"`
 	SleepMS  int64  `json:"sleep_ms"`
 	OffsetMS int64  `json:"offset_ms"`
 	Version  int    `json:"version"`
+}
+
+// restart returns a version that no earlier state of the workspace had. What
+// they were cannot be read from a damaged file, and a confirmation for one of
+// them may still be on its way.
+func restart() int { return 1<<32 + rand.IntN(1<<52) }
+
+func following(version int) int {
+	if version+1 >= maxVersion {
+		return restart()
+	}
+	return version + 1
 }
 
 // Reading is one decision. At is the time to act on. When Lost is set nothing
@@ -58,9 +92,9 @@ func lost(st State) Reading { return Reading{Lost: true, State: st} }
 
 func (r Reading) Expired(until time.Time) bool { return r.Lost || !r.At.Before(until) }
 
-// Tick is one periodic sample compared with the previous one. Sleep is set
-// once per sleep in each process. After a restart during an untrusted period
-// the same interval can be returned again, so record it by its two times.
+// Tick is one periodic sample compared with the previous one. Each sleep is
+// returned once per workspace, by the first Tick after it. The state keeps that
+// sleep in Seen, for a caller that stopped before it recorded the result.
 // Jumped is true only for the call that found the jump.
 type Tick struct {
 	Reading Reading
@@ -76,9 +110,7 @@ type Clock struct {
 	check func() error
 	stage func(string) // tests stop the process between two steps of a write
 
-	mu    sync.Mutex
-	last  *Anchor         // previous Tick of this process
-	slept hostprobe.Sleep // latest sleep this process has seen
+	mu sync.Mutex
 }
 
 func Open(root *os.Root, p hostprobe.Probe) *Clock {
@@ -107,7 +139,11 @@ func (c *Clock) Effective() (Reading, error) {
 		return lost(st), e
 	}
 	if next, r := judge(st, s); next == st {
-		return r, nil
+		// The decision holds only if the state was the same on both sides of
+		// the sample. Otherwise decide again under the lock.
+		if again, _, e := c.load(); e == nil && again == st {
+			return r, nil
+		}
 	}
 	return c.update(false)
 }
@@ -137,7 +173,7 @@ func (c *Clock) locked(advance bool) (t Tick, err error) {
 		return Tick{Reading: lost(st)}, e
 	}
 	if fresh {
-		st = State{Trusted: true, Anchor: anchor(s), Version: 1}
+		st = State{Trusted: true, Anchor: anchor(s), Seen: seen(s), Version: 1}
 	}
 	next, r := judge(st, s)
 	t.Reading = r
@@ -145,8 +181,9 @@ func (c *Clock) locked(advance bool) (t Tick, err error) {
 		t.Jumped, t.JumpMS = true, r.DriftMS
 	}
 	if advance {
-		t.Sleep, t.SleepMS = c.sleep(st.Anchor, s)
-		next.SleepMS += t.SleepMS
+		t.Sleep, t.SleepMS = st.Seen.sleep(s)
+		next.SleepMS = min(next.SleepMS+t.SleepMS, century)
+		next.Seen = seen(s)
 		if next.Trusted {
 			next.Anchor, next.SleepMS = anchor(s), 0
 		}
@@ -154,13 +191,6 @@ func (c *Clock) locked(advance bool) (t Tick, err error) {
 	if fresh || next != st {
 		if e = c.write(next); e != nil {
 			return Tick{Reading: lost(st)}, e
-		}
-	}
-	if advance {
-		now := anchor(s)
-		c.last = &now
-		if !s.Sleep.Sleep.IsZero() {
-			c.slept = s.Sleep
 		}
 	}
 	t.Reading.State = next
@@ -187,39 +217,38 @@ func (c *Clock) Confirm(version int, choice string, at time.Time) (State, error)
 	}
 	defer release()
 	st, damaged, e := c.load()
-	broken := errors.Is(e, ErrState)
+	replace := errors.Is(e, errReplaceable)
 	switch {
 	case errors.Is(e, os.ErrNotExist):
 		return State{}, ErrStale
-	case broken && version != 0:
+	case e != nil && (!replace || version != 0):
 		return State{}, e
-	case broken && choice == "derived":
+	case replace && choice == "derived":
 		return State{}, ErrChoice
-	case e != nil && !broken:
-		return State{}, e
-	case !broken && st.Version != version:
+	case !replace && st.Version != version:
 		return st, ErrStale
 	}
 	s, e := c.sample()
 	if e != nil {
 		return st, e
 	}
-	next := State{Trusted: true, Anchor: anchor(s), Version: st.Version + 1}
+	next := State{Trusted: true, Anchor: anchor(s), Seen: st.Seen, Version: following(st.Version)}
+	if replace {
+		next.Seen, next.Version = seen(s), restart()
+	}
 	switch choice {
 	case "manual":
-		// A time centuries away does not fit an offset and would be stored as
-		// another time.
-		offset := at.Sub(next.Anchor.Wall)
-		if !next.Anchor.Wall.Add(offset).Equal(at) {
-			return st, ErrChoice
-		}
-		next.OffsetMS = offset.Milliseconds()
+		next.OffsetMS = at.Sub(next.Anchor.Wall).Milliseconds()
 	case "derived":
 		_, r := judge(st, s)
 		if r.Lost {
 			return st, ErrChoice
 		}
 		next.OffsetMS = r.At.Sub(r.Wall).Milliseconds()
+	}
+	// Sub returns the longest duration for times further apart than that.
+	if !within(next.OffsetMS) {
+		return st, ErrChoice
 	}
 	if damaged != nil {
 		if e = c.keep(damaged); e != nil {
@@ -237,17 +266,29 @@ func (c *Clock) sample() (hostprobe.Sample, error) {
 	if e != nil {
 		return s, e
 	}
-	if s.Wall.IsZero() || s.Mono < 0 || s.BootSession == "" {
+	if !plausible(s.Wall) || s.Mono < 0 || !within(s.Mono.Milliseconds()) || s.BootSession == "" {
 		return s, fmt.Errorf("clock: incomplete sample")
+	}
+	for _, t := range []time.Time{s.Sleep.Sleep, s.Sleep.Wake} {
+		if !t.IsZero() && !plausible(t) {
+			return s, fmt.Errorf("clock: incomplete sample")
+		}
 	}
 	// Milliseconds are the unit of the state file. Rounding here once keeps
 	// every later difference exact.
 	s.Wall = s.Wall.UTC().Truncate(time.Millisecond)
+	s.Sleep.Sleep, s.Sleep.Wake = s.Sleep.Sleep.UTC(), s.Sleep.Wake.UTC()
 	return s, nil
 }
 
+func within(ms int64) bool { return -century <= ms && ms <= century }
+
 func anchor(s hostprobe.Sample) Anchor {
 	return Anchor{Wall: s.Wall, MonoMS: s.Mono.Milliseconds(), BootSession: s.BootSession}
+}
+
+func seen(s hostprobe.Sample) Seen {
+	return Seen{At: anchor(s), Sleep: s.Sleep.Sleep, Wake: s.Sleep.Wake}
 }
 
 // judge applies one sample to a state. It returns the state to store, equal to
@@ -270,7 +311,7 @@ func judge(st State, s hostprobe.Sample) (State, Reading) {
 		// the counter later passes the old value again.
 		if st.Trusted {
 			st.Trusted = false
-			st.Version++
+			st.Version = following(st.Version)
 		}
 		st.Anchor.BootSession = ""
 		r.Lost = true
@@ -278,7 +319,7 @@ func judge(st State, s hostprobe.Sample) (State, Reading) {
 		r.DriftMS = now.Wall.Sub(st.Anchor.Wall).Milliseconds() - elapsed
 		if st.Trusted && (r.DriftMS > tolerance || r.DriftMS < -tolerance) {
 			st.Trusted = false
-			st.Version++
+			st.Version = following(st.Version)
 		}
 	}
 	r.Trusted, r.State = st.Trusted, st
@@ -291,19 +332,12 @@ func judge(st State, s hostprobe.Sample) (State, Reading) {
 	return st, r
 }
 
-// sleep returns a sleep that ended since the previous sample. Its length comes
+// sleep returns a sleep that ended since the previous Tick. Its length comes
 // from monotonic time: a clock change during the sleep moves the recorded wall
 // times apart, and the same change appears as drift between the two samples.
-func (c *Clock) sleep(from Anchor, s hostprobe.Sample) (*hostprobe.Sleep, int64) {
-	now := anchor(s)
-	known := c.last != nil && c.last.BootSession == now.BootSession && c.last.MonoMS >= from.MonoMS
-	if known {
-		from = *c.last
-	}
-	if from.BootSession != now.BootSession || s.Sleep.Sleep.IsZero() || s.Sleep.Wake.IsZero() {
-		return nil, 0
-	}
-	if known && s.Sleep == c.slept || !known && !s.Sleep.Wake.After(from.Wall) {
+func (v Seen) sleep(s hostprobe.Sample) (*hostprobe.Sleep, int64) {
+	from, now := v.At, anchor(s)
+	if from.BootSession != now.BootSession || s.Sleep.Sleep.IsZero() || s.Sleep.Wake.IsZero() || s.Sleep == (hostprobe.Sleep{Sleep: v.Sleep, Wake: v.Wake}) {
 		return nil, 0
 	}
 	elapsed := now.MonoMS - from.MonoMS

@@ -16,15 +16,17 @@ const (
 	backup = file + ".bad-"
 )
 
+// errReplaceable marks the two states that Confirm may replace: content that was
+// read and is damaged, and a missing file whose damaged copy is still there.
+// After any other failure the file may be intact.
+var errReplaceable = fmt.Errorf("%w (confirm version 0 to replace it)", ErrState)
+
 func broken(what string, e error) error {
-	if e == nil {
-		return fmt.Errorf("%w: %s", ErrState, what)
-	}
 	return fmt.Errorf("%w: %s: %w", ErrState, what, e)
 }
 
 // load returns os.ErrNotExist only for a workspace that never had a state. The
-// raw bytes accompany a damaged file, with whatever version it still shows.
+// raw bytes accompany a damaged file.
 func (c *Clock) load() (State, []byte, error) {
 	raw, e := c.root.ReadFile(file)
 	if errors.Is(e, os.ErrNotExist) {
@@ -42,7 +44,7 @@ func (c *Clock) load() (State, []byte, error) {
 		}
 		for _, n := range names {
 			if strings.HasPrefix("night/"+n, backup) {
-				return State{}, nil, broken(file+" is missing", nil)
+				return State{}, nil, fmt.Errorf("%s is missing: %w", file, errReplaceable)
 			}
 		}
 		return State{}, nil, os.ErrNotExist
@@ -55,10 +57,20 @@ func (c *Clock) load() (State, []byte, error) {
 	// Only this package writes the file, so any other spelling of the same
 	// value, an unknown, repeated or missing field, or trailing text is damage.
 	want, _ := json.Marshal(st)
-	if e != nil || !bytes.Equal(raw, want) || st.Version < 1 || st.SleepMS < 0 || st.Anchor.MonoMS < 0 || st.Anchor.Wall.IsZero() || st.Trusted && st.Anchor.BootSession == "" {
-		return State{Version: max(0, st.Version)}, append([]byte{}, raw...), broken(file, nil)
+	if e != nil || !bytes.Equal(raw, want) || !st.valid() {
+		return State{}, append([]byte{}, raw...), fmt.Errorf("%s: %w", file, errReplaceable)
 	}
 	return st, nil, nil
+}
+
+func (st State) valid() bool {
+	for _, a := range []Anchor{st.Anchor, st.Seen.At} {
+		if a.MonoMS < 0 || !within(a.MonoMS) || !plausible(a.Wall) {
+			return false
+		}
+	}
+	return st.Version >= 1 && st.Version < maxVersion && st.SleepMS >= 0 && within(st.SleepMS) && within(st.OffsetMS) &&
+		(!st.Trusted || st.Anchor.BootSession != "") && st.Seen.At.BootSession != ""
 }
 
 // lock serialises writers in all processes and runs the write check.

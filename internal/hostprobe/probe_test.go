@@ -55,6 +55,15 @@ func TestNetwork(t *testing.T) {
 			t.Error(name, online, e)
 		}
 	}
+	for name, reach := range map[string]string{
+		"reachable without its bit": "0x00000000 (Reachable)", "connection not named": "0x00000006 (Reachable)", "bit without its word": "0x00000002 (Not Reachable)",
+		"both words": "0x00000002 (Reachable,Not Reachable)", "no number": "(Reachable)", "short number": "0x2 (Reachable)", "no words": "0x00000002",
+		"twice": good + "\n           reach      : 0x00000000 (Not Reachable)",
+	} {
+		if online, e := parseNetwork(head + entry("en0", reach)); e == nil {
+			t.Error("accepted", name, online)
+		}
+	}
 	unclosed := head + "     en0 : flags      : 0x5 (IPv4,DNS)\n           address    : 192.0.2.7\n"
 	for name, out := range map[string]string{"empty": "", "other": "command not found", "no reach": unclosed, "two without reach": unclosed + entry("en1", good)} {
 		if online, e := parseNetwork(out); e == nil {
@@ -81,7 +90,8 @@ func TestIdle(t *testing.T) {
 			t.Errorf("%q: %d %v", out, n, e)
 		}
 	}
-	for _, out := range []string{"", "\"HIDIdleTimeout\" = 3\n", line("-1"), line("x"), line("18446744073709551616"), line("5000000000") + line("x")} {
+	for _, out := range []string{"", "\"HIDIdleTimeout\" = 3\n", line("-1"), line("x"), line("18446744073709551616"), line("5000000000") + line("x"),
+		line("800000000000") + line(""), line("") + line("800000000000"), line("800000000000") + "  | |   \"HIDIdleTime\" =", line("800000000000") + "\"HIDIdleTime\""} {
 		if n, e := parseIdle(out); e == nil {
 			t.Errorf("accepted %q as %d", out, n)
 		}
@@ -91,16 +101,25 @@ func TestIdle(t *testing.T) {
 func TestVolume(t *testing.T) {
 	const id = "00000000-0000-4000-8000-000000000001"
 	key := "<key>VolumeUUID</key>\n\t<string>" + id + "</string>\n"
-	for _, out := range []string{"<dict>" + key + "</dict>", key + key} {
+	other := strings.Replace(key, "0001", "0002", 1)
+	const head = `<?xml version="1.0" encoding="UTF-8"?>` + "\n" + `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">` + "\n<plist version=\"1.0\">\n"
+	list := func(body string) string { return head + "<dict>" + body + "</dict>\n</plist>\n" }
+	for _, out := range []string{list(key), list(key + key), list("<key>Inner</key><dict>" + other + "</dict><key>All</key><array><dict>" + other + "</dict></array><key>Bootable</key><true/>" + key)} {
 		if v, e := parseVolume(out); e != nil || v != id {
 			t.Error(v, e)
 		}
 	}
 	for name, out := range map[string]string{
-		"missing": "<dict><key>DiskUUID</key><string>" + id + "</string></dict>",
-		"empty":   "<key>VolumeUUID</key><string></string>",
-		"other":   "<key>VolumeUUID</key><integer>1</integer>",
-		"two":     key + strings.Replace(key, "0001", "0002", 1),
+		"missing":   list("<key>DiskUUID</key><string>" + id + "</string>"),
+		"empty":     list("<key>VolumeUUID</key><string></string>"),
+		"other":     list("<key>VolumeUUID</key><integer>1</integer>"),
+		"unknown":   list("<key>VolumeUUID</key><string>unknown</string>"),
+		"no value":  list("<key>VolumeUUID</key><key>Name</key><string>" + id + "</string>"),
+		"two":       list(key + other),
+		"inner":     list("<key>Inner</key><dict>" + key + "</dict>"),
+		"truncated": strings.TrimSuffix(list(key), "</plist>\n"),
+		"cut value": head + "<dict>" + key[:len(key)-12],
+		"no list":   key,
 	} {
 		if v, e := parseVolume(out); e == nil {
 			t.Error("accepted", name, v)
