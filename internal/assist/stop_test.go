@@ -587,8 +587,9 @@ func TestWaitingForPrice(t *testing.T) {
 	}
 }
 
-// crashPoints says how often the assistant runs before the core dies there.
-var crashPoints = map[string]int{"external-delivered": 0, "assist-copied": 0, "assist-ready": 0, "assist-forked": 0, "assist-started": 1, "assist-exited": 1, "assist-content": 1, "assist-change": 1}
+// crashPoints says how often the assistant runs before the core dies there. The
+// work starts at once, or after its cost was confirmed or its risk accepted.
+var crashPoints = map[string]int{"intent-synced": 0, "intent": 0, "intent cost": 0, "intent risk": 0, "external-delivered": 0, "assist-copied": 0, "assist-ready": 0, "assist-forked": 0, "assist-started": 1, "assist-exited": 1, "assist-content": 1, "assist-change": 1}
 
 // crashChild is the core in another process. It dies at one boundary.
 func crashChild() {
@@ -612,17 +613,39 @@ func crashChild() {
 		}
 		return nil
 	}
-	_, e = newRunner(s).Start(b)
+	id, r := jobs.ID(b.RequestID), newRunner(s)
+	switch os.Getenv("ASSIST_WAY") {
+	case "cost":
+		_, e = s.ContinueExternal(id, r.Execute)
+	case "risk":
+		_, e = s.ContinueRiskExternal(id, func(*jobs.Job) error { return nil }, r.Execute)
+	default:
+		_, e = r.Start(b)
+	}
 	fail(e)
 	fail(errors.New("not interrupted"))
 }
 
 func TestCoreDies(t *testing.T) {
-	rounds(t, slices.Collect(keys(crashPoints)), func(f *fixture, point string) {
-		t, launches := f.T, crashPoints[point]
+	rounds(t, slices.Collect(keys(crashPoints)), func(f *fixture, name string) {
+		t, launches := f.T, crashPoints[name]
+		point, way, _ := strings.Cut(name, " ")
 		f.body("agent edit_pipeline")
+		if way != "" {
+			check, reserve := f.s.Check, f.s.Reserve
+			if way == "cost" {
+				f.s.Reserve = func(*jobs.Job) error { return jobs.ErrBudget }
+			} else {
+				f.s.Check = func(*jobs.Job) error { return jobs.ErrRisk }
+			}
+			j, e := f.r.Start(f.binding)
+			f.s.Check, f.s.Reserve = check, reserve
+			if e != nil || j.Waiting == "" {
+				t.Fatal(e, j)
+			}
+		}
 		c := exec.Command(os.Args[0])
-		c.Env = append(os.Environ(), "ASSIST_CRASH="+point, "ASSIST_WORK="+f.ws, "ASSIST_SOURCE="+study.source, "ASSIST_RUNS="+study.runs, "ASSIST_RUN="+study.run, "ASSIST_BINDING="+encode(f.binding))
+		c.Env = append(os.Environ(), "ASSIST_WAY="+way, "ASSIST_CRASH="+point, "ASSIST_WORK="+f.ws, "ASSIST_SOURCE="+study.source, "ASSIST_RUNS="+study.runs, "ASSIST_RUN="+study.run, "ASSIST_BINDING="+encode(f.binding))
 		out, _ := c.CombinedOutput()
 		if ws, ok := c.ProcessState.Sys().(syscall.WaitStatus); !ok || ws.Signal() != syscall.SIGKILL {
 			t.Fatal(c.ProcessState, string(out))

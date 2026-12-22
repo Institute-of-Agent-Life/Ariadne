@@ -11,6 +11,11 @@ func remote(request string) Binding {
 	return Binding{RequestID: request, Kind: "yuki", TaskID: "task", StepKey: request, OriginStep: request, Executor: "service",
 		Yuki: &YukiBinding{Origin: "https://service.invalid", Operation: "message", PayloadHash: "x"}}
 }
+func local(request string) Binding {
+	b := remote(request)
+	b.Kind, b.Yuki, b.CopySHA256, b.InstructionSHA256 = "assist", nil, "x", "y"
+	return b
+}
 
 // A stop counts from the moment it is on record: before there is a job, and in
 // the next process.
@@ -107,8 +112,7 @@ func TestStopDecision(t *testing.T) {
 // Other work may have been sent as soon as it was handed over.
 func TestHeldUntilItsStart(t *testing.T) {
 	cut := errors.New("cut")
-	b := remote("work")
-	b.Kind, b.Yuki, b.CopySHA256, b.InstructionSHA256 = "assist", nil, "x", "y"
+	b := local("work")
 	start := func(s *Store, id string) error {
 		return s.Locked(func() error { return s.AcceptLocked(id, "p") })
 	}
@@ -159,6 +163,98 @@ func TestHeldUntilItsStart(t *testing.T) {
 					t.Error(name, gives, j.Exec, e)
 				}
 			}
+		}
+	}
+}
+
+// Every way to a start says that the work is held before the job can be found
+// on its way. A core that ends in between leaves work that never ran.
+func TestHeldFromItsFirstIntent(t *testing.T) {
+	cut := errors.New("cut")
+	work := func(request string) Binding {
+		b := local(request)
+		b.OriginStep = "step"
+		return b
+	}
+	for _, way := range []string{"at once", "cost confirmed", "risk resumed"} {
+		for point, ran := range map[string]bool{"reserved": false, "intent-synced": false, "intent": false, "external-delivery": false, "external-delivered": true} {
+			for _, gated := range []bool{true, false} {
+				name := way + " " + point + " " + map[bool]string{true: "gated", false: "not gated"}[gated]
+				started, released := 0, 0
+				run := func(j *Job) error { started++; return nil }
+				s := setup(t)
+				open := func() {
+					s = &Store{Root: s.Root, Gated: gated, Release: func(*Job) error { released++; return nil }}
+				}
+				open()
+				s.tasks(t, Task{ID: "task", Study: "study"})
+				start := func() error { _, e := s.ExecuteExternal(work("one"), run); return e }
+				if way != "at once" {
+					s.Reserve = func(*Job) error { return ErrBudget }
+					next := func() error { _, e := s.ContinueExternal(ID("one"), run); return e }
+					if way == "risk resumed" {
+						s.Reserve, s.Check = nil, func(*Job) error { return ErrRisk }
+						next = func() error {
+							_, e := s.ContinueRiskExternal(ID("one"), func(*Job) error { return nil }, run)
+							return e
+						}
+					}
+					must(t, start())
+					s.Reserve, s.Check, start = nil, nil, next
+				}
+				s.Fault = func(at string) error {
+					if at == point {
+						return cut
+					}
+					return nil
+				}
+				if e := start(); !errors.Is(e, cut) || started != 0 {
+					t.Fatal(name, "not cut", e, started)
+				}
+				ran := ran && !gated // what is gated says itself that it started
+				for range 2 {
+					open()
+					must(t, s.Recover())
+					j, e := s.Get(ID("one"))
+					must(t, e)
+					if j.NeverRan() == ran || ran != (j.Exec == "unverified") || (released == 1) == ran || (j.CostState == "settled") == ran {
+						t.Error(name, j.Exec, j.CostState, released)
+					}
+				}
+				_, e := s.ExecuteExternal(work("two"), run)
+				if ran != errors.Is(e, ErrConflict) || !ran && e != nil || started != map[bool]int{false: 1}[ran] {
+					t.Error(name, "the same step again", e, started)
+				}
+			}
+		}
+	}
+}
+
+// A job of an earlier version says nothing about its start.
+func TestIntentWithoutItsMark(t *testing.T) {
+	cut := errors.New("cut")
+	for _, gone := range []bool{true, false} {
+		s := setup(t)
+		s.Gated, s.Release = true, func(*Job) error { return nil }
+		s.tasks(t, Task{ID: "task", Study: "study"})
+		s.Fault = func(at string) error {
+			if at == "external-delivery" {
+				return cut
+			}
+			return nil
+		}
+		if _, e := s.ExecuteExternal(local("work"), func(*Job) error { return nil }); !errors.Is(e, cut) {
+			t.Fatal(e)
+		}
+		s.Fault = nil
+		j, e := s.Get(ID("work"))
+		must(t, e)
+		if gone {
+			must(t, s.Root.Remove(j.handoffFile()))
+		}
+		must(t, s.Recover())
+		if j, e = s.Get(j.ID); e != nil || j.NeverRan() == gone {
+			t.Error(gone, j.Exec, e)
 		}
 	}
 }

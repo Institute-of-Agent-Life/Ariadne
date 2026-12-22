@@ -103,9 +103,9 @@ func (s *Store) WithdrawLocked(j *Job, reason string) error {
 }
 
 // The handoff file separates issued external work from work whose callback may
-// have begun. Jobs without it come from an earlier version, or stopped before
-// it was written, and count as possibly started. Gated work stays held until its
-// start is on record.
+// have begun. It is written before the intent, so a job without it comes from
+// an earlier version and counts as possibly started. Gated work stays held until
+// its start is on record.
 const held, delivered = "held", "delivered"
 
 func (j *Job) handoffFile() string { return j.dir() + "handoff.json" }

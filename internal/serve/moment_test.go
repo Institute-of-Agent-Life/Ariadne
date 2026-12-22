@@ -28,12 +28,12 @@ var moments = map[string]struct {
 	"helper": {
 		[]string{"delegation-prepared", "delegation-confirmed", "external-delivery", "external-delivered", "assist-copied", "assist-ready", "assist-forked"},
 		[]string{"assist-started", "assist-exited", "assist-content", "assist-change"},
-		[]string{"registered", "issued", "started-synced", "started", "exited"},
+		[]string{"registered", "issued", "intent-synced", "intent", "started-synced", "started", "exited"},
 	},
 	"yuki": {
 		[]string{"delegation-prepared", "delegation-confirmed", "external-delivery", "external-delivered"},
 		[]string{"posted"},
-		[]string{"registered", "issued", "started-synced", "started", "exited"},
+		[]string{"registered", "issued", "intent-synced", "intent", "started-synced", "started", "exited"},
 	},
 }
 
@@ -238,7 +238,7 @@ func (m *moment) verify(event string, early bool) {
 		want, states = 0, map[string][]string{"stop": {"stopped"}, "takeover": {"stopped", "blocked"}, "revoke": {"stopped", "blocked", "error"}}[event]
 	case held && event == "settings" && m.point == "delegation-prepared":
 		want, states = 0, []string{"idle"}
-	case held && (event == "end" || event == "kill") && recorded, event == "kill" && (m.point == "registered" || m.point == "issued"):
+	case held && (event == "end" || event == "kill") && recorded, event == "kill" && slices.Contains([]string{"registered", "issued", "intent-synced", "intent"}, m.point):
 		want, states = 0, []string{"blocked", "stopped"}
 	case event == "kill" && m.channel == "helper" && (m.point == "started" || m.point == "started-synced"):
 		want, states = 0, []string{"unverified"} // it was let go, and nobody saw whether it went

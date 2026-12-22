@@ -385,13 +385,17 @@ func (s *Store) dispatch(b Binding, run func(*Job) error) (*Job, error) {
 			return ErrConflict
 		}
 		j, nonce, err = s.Begin(b, t, "", 0, nil)
-		if err != nil || nonce == "" || run == nil {
+		if err != nil || nonce == "" {
 			return err
 		}
-		if lease, err = s.lock(j.dir()+"run.lock", true); err != nil {
-			return err
+		if run == nil {
+			if j.script() {
+				return nil
+			}
+			return s.write(j.handoffFile(), delivered, false) // the caller has it now
 		}
-		return s.write(j.handoffFile(), held, false)
+		lease, err = s.lock(j.dir()+"run.lock", true)
+		return err
 	})
 	if lease == nil {
 		return j, err
@@ -602,6 +606,12 @@ func (s *Store) issue(j *Job, nonce string) (*Job, string, error) {
 	if e := s.save(j, "reserved"); e != nil {
 		return nil, "", e
 	}
+	if !j.script() {
+		// Before the job can be found on its way to a start.
+		if e := s.write(j.handoffFile(), held, false); e != nil {
+			return nil, "", e
+		}
+	}
 	j.Exec = "intent"
 	return j, g.Nonce, s.save(j, "intent")
 }
@@ -674,9 +684,6 @@ func (s *Store) continueWaiting(id string, waiting Wait, event string, check, ru
 			return nil, err
 		}
 		defer lease.Close()
-		if err = s.write(j.handoffFile(), held, false); err != nil {
-			return nil, err
-		}
 		l.Close()
 		if j, err = s.handoff(id); err != nil {
 			return nil, err
