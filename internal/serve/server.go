@@ -80,7 +80,6 @@ func Run(ctx context.Context, runs, workspace, addr string, in io.Reader, out io
 		return err
 	}
 	withdraw(a.store.work) // no window may join a core that ends
-	a.desk.engine.halt()
 	end()
 	// Requests and turns share one grace. A client that sends nothing must not
 	// give a turn more time.

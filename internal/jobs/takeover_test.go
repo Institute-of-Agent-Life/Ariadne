@@ -3,6 +3,7 @@ package jobs
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"testing"
@@ -161,68 +162,73 @@ func TestInterruptedDecisions(t *testing.T) {
 			if at == "stop_requested-synced" && kind != tookOver {
 				continue
 			}
-			t.Run(kind+"/"+at, func(t *testing.T) {
-				s := setup(t)
-				s.tasks(t, Task{ID: "task", Study: "study"})
-				q := turn("running")
-				q.Executor = "model"
-				j, e := s.Dispatch(q)
-				must(t, e)
-				must(t, s.Accept(j.ID, "p"))
-				var v any
-				do := func() (e error) {
-					switch kind {
-					case tookOver:
-						v, e = s.TakeOver("take", "task", "r", "researcher")
-					case gaveBack:
-						v, e = s.HandBack("task", Handback{TakeoverID: TakeoverID("take"), RequestID: "back", By: "r", Open: []string{"q"}})
-					default:
-						v, e = s.SaveDraft(Draft{ID: "draft", RequestID: "one", TaskID: "task", By: "r", Content: map[string]json.RawMessage{"rule": raw("x")}})
-					}
-					return e
-				}
-				if kind == gaveBack {
-					_, e = s.TakeOver("take", "task", "r", "researcher")
+			for _, again := range []bool{false, true} {
+				t.Run(fmt.Sprint(kind, "/", at, "/", again), func(t *testing.T) {
+					s := setup(t)
+					s.tasks(t, Task{ID: "task", Study: "study"})
+					q := turn("running")
+					q.Executor = "model"
+					j, e := s.Dispatch(q)
 					must(t, e)
-				}
-				s.Fault = func(name string) error {
-					if name == at {
-						return cut
+					must(t, s.Accept(j.ID, "p"))
+					var v any
+					do := func() (e error) {
+						switch kind {
+						case tookOver:
+							v, e = s.TakeOver("take", "task", "r", "researcher")
+						case gaveBack:
+							v, e = s.HandBack("task", Handback{TakeoverID: TakeoverID("take"), RequestID: "back", By: "r", Open: []string{"q"}})
+						default:
+							v, e = s.SaveDraft(Draft{ID: "draft", RequestID: "one", TaskID: "task", By: "r", Content: map[string]json.RawMessage{"rule": raw("x")}})
+						}
+						return e
 					}
-					return nil
-				}
-				if e = do(); !errors.Is(e, cut) {
-					t.Fatal(e)
-				}
-				s.Fault = nil
-				// A restart alone completes what the log holds.
-				must(t, s.Recover())
-				held, e := s.Takeovers()
-				must(t, e)
-				if len(held) != map[string]int{tookOver: 1}[kind] {
-					t.Fatal(held)
-				}
-				now, e := s.Get(j.ID)
-				must(t, e)
-				if now.StopRequested != (kind != draftSaved) {
-					t.Fatal(now.StopRequested)
-				}
-				must(t, do())
-				first := string(raw(v))
-				must(t, do())
-				if string(raw(v)) != first {
-					t.Fatal(string(raw(v)), first)
-				}
-				events, e := s.Read(&Cursor{})
-				must(t, e)
-				n := map[string]int{}
-				for _, ev := range events {
-					n[ev.Type]++
-				}
-				if n[kind] != 1 || kind != draftSaved && n["stop_requested"] != 1 {
-					t.Fatal(n)
-				}
-			})
+					if kind == gaveBack {
+						_, e = s.TakeOver("take", "task", "r", "researcher")
+						must(t, e)
+					}
+					s.Fault = func(name string) error {
+						if name == at {
+							return cut
+						}
+						return nil
+					}
+					if e = do(); !errors.Is(e, cut) {
+						t.Fatal(e)
+					}
+					s.Fault = nil
+					if again {
+						must(t, do())
+					}
+					// A restart alone completes what the log holds.
+					must(t, s.Recover())
+					held, e := s.Takeovers()
+					must(t, e)
+					if len(held) != map[string]int{tookOver: 1}[kind] {
+						t.Fatal(held)
+					}
+					now, e := s.Get(j.ID)
+					must(t, e)
+					if now.StopRequested != (kind != draftSaved) {
+						t.Fatal(now.StopRequested)
+					}
+					must(t, do())
+					first := string(raw(v))
+					must(t, do())
+					if string(raw(v)) != first {
+						t.Fatal(string(raw(v)), first)
+					}
+					events, e := s.Read(&Cursor{})
+					must(t, e)
+					n := map[string]int{}
+					for _, ev := range events {
+						n[ev.Type]++
+					}
+					if n[kind] != 1 || kind != draftSaved && n["stop_requested"] != 1 {
+						t.Fatal(n)
+					}
+				})
+			}
 		}
 	}
 }

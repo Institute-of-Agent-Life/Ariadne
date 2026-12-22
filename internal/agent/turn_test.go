@@ -33,6 +33,7 @@ func TestLostReply(t *testing.T) {
 	f := setup(t)
 	q := f.request("lost", "model/lost_reply.json")
 	id := f.task(q.RequestID, "model/lost_reply.json")
+	q.Copy = f.copied(id)
 	st := f.advance(id, "unverified", "")
 	if f.sent() != 2 {
 		t.Fatal(f.sent())
