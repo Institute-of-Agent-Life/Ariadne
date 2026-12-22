@@ -65,14 +65,15 @@
 .value { display: block; width: 100%; padding: 1px 1px 3px; border-color: transparent; background: none; text-align: center }
 .value b { display: block; font: 600 14.5px/1.45 ui-monospace, Menlo, monospace; color: var(--ink); text-shadow: 0 0 5px var(--sky) }
 .value span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.8px; line-height: 1.35; color: var(--soft); text-shadow: 0 0 5px var(--sky) }
+.value small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.8px; line-height: 1.35; color: var(--soft); text-shadow: 0 0 5px var(--sky) }
 .value[data-selected=true] { background: #10283acc }
-.value[data-highlighted=true] :is(b, span) { color: inherit; text-shadow: none }
+.value[data-highlighted=true] :is(b, span, small) { color: inherit; text-shadow: none }
 .problem { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 3px 0 0; font-size: 12px; line-height: 1.35; color: var(--red); text-shadow: 0 0 5px var(--sky) }
 /* Seen from far away the second lines cannot be read, so names and values use their room. */
 [data-far=true] .spot { width: 200px; margin-left: -100px }
 [data-far=true] .shape b { line-height: 1.2 }
 [data-far=true] .value b { white-space: nowrap; font-size: calc(14.5px * min(var(--up), 1.4)) }
-[data-far=true] :is(.shape small, .value span, .spot > .mark:not([data-mark=broken])) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+[data-far=true] :is(.shape small, .value :is(span, small), .spot > .mark:not([data-mark=broken])) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 
 .overlay { position: relative; height: 0 }

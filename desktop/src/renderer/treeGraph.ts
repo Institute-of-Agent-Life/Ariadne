@@ -123,7 +123,11 @@ const across = 5
 export function place(nodes: Node[], kept: ReadonlyMap<string, Cell>) {
   const cells = new Map(kept)
   const bands = new Map<string, Node[]>()
-  for (const node of nodes) bands.set(node.band, [...bands.get(node.band) ?? [], node])
+  for (const node of nodes) {
+    const band = bands.get(node.band)
+    if (band) band.push(node)
+    else bands.set(node.band, [node])
+  }
   const order = [...bands.keys()].sort((a, b) => Number(a === 'loose') - Number(b === 'loose'))
   for (const band of order) {
     const others = [...cells.values()].filter(c => c.band !== band)
@@ -152,19 +156,15 @@ function seatBand(nodes: Node[], seats: Map<string, Cell>, closed: Set<number>) 
     const holder = holders.get(col + ',' + row)
     return !closed.has(row) && (!holder || holder === parent)
   }
-  const open = new Set<string>()
-  function seat(node: Node): Cell {
-    const known = seats.get(node.key)
-    if (known) return known
-    open.add(node.key)
-    const above = node.parent ? byKey.get(node.parent) : undefined
-    // Declared parents can form a ring, which has no first branch.
-    const parent = above && (seats.get(above.key) ?? (open.has(above.key) ? undefined : seat(above)))
+  const above = (node: Node) => byKey.get(node.parent ?? '')
+  function seat(node: Node) {
+    // A parent in a ring of declared parents has no seat yet. It counts as none.
+    const parent = seats.get(above(node)?.key ?? '')
     const wide = node.kind === 'branch' || node.kind === 'proposal' || node.kind === 'sweep'
     let cell: Cell | undefined
     for (let i = 0; !cell; i++) {
       const spot = parent
-        ? { col: parent.col + (wide && above!.kind !== 'study' ? 2 : 1), row: parent.row + Math.ceil(i / 2) * (i % 2 ? 1 : -1) }
+        ? { col: parent.col + (wide && above(node)!.kind !== 'study' ? 2 : 1), row: parent.row + Math.ceil(i / 2) * (i % 2 ? 1 : -1) }
         : node.band === 'loose' ? { col: i % across, row: Math.floor(i / across) } : { col: wide ? 1 : 0, row: i }
       if (free(spot.col, spot.row, node.parent) && (!wide || node.band === 'loose' || free(spot.col + 1, spot.row))) {
         cell = { ...spot, band: node.band, wide: wide && node.band !== 'loose' }
@@ -172,7 +172,11 @@ function seatBand(nodes: Node[], seats: Map<string, Cell>, closed: Set<number>) 
     }
     seats.set(node.key, cell)
     hold(node.key, cell)
-    return cell
   }
-  nodes.forEach(seat)
+  // Parents are seated first. A chain can be longer than the call stack is deep.
+  for (const node of nodes) {
+    const chain = new Set<Node>()
+    for (let n: Node | undefined = node; n && !seats.has(n.key) && !chain.has(n); n = above(n)) chain.add(n)
+    for (const n of [...chain].reverse()) seat(n)
+  }
 }

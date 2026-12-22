@@ -86,6 +86,6 @@ export function RunValue({ run, context, highlight, open, study, branch }: {
     data-selected={active && context.object.id === coef.term} data-highlighted={active && highlight.includes(coef.term)}
     onClick={() => open({ ...runContext(id, study, branch), object: { kind: 'coefficient', id: coef.term }, anchor: { term: coef.term } })}>
     <b>{coef.estimate ?? '未知'}</b><span>{coef.label} ({coef.term})</span>
-    <small className="sr"> 标准误 {coef.se ?? '未知'} · N {coef.n ?? '未知'}</small>
+    <small>标准误 {coef.se ?? '未知'} · N {coef.n ?? '未知'}</small>
   </button>
 }

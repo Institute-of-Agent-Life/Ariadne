@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { App } from '../src/renderer/App'
+import { grow, place } from '../src/renderer/treeGraph'
 import { bad, distribution, eligibility, maps } from './fixtures'
 import type { Run, Tree } from '../src/api'
 import type { Adoption, AuthorizationState, ProposalState, Result } from '../src/branch'
@@ -311,4 +313,55 @@ test('互为父分支的声明也能画出来', async () => {
   world(tree(branch('a', 'b', run('A', 2)), branch('b', 'a', run('B', 3))))
   await show()
   expect(spots().size).toBe(7)
+})
+
+const seats = (study: Tree) => {
+  const nodes = grow(study, { states: [], adoptions: [] })
+  const cells = place(nodes, new Map())
+  const taken = [...cells.values()].map(c => c.col + ',' + c.row)
+  expect(cells.size).toBe(nodes.length)
+  expect(new Set(taken).size).toBe(taken.length)
+  return { nodes, col: (end: string) => cells.get([...cells.keys()].find(k => k.endsWith(end))!)!.col }
+}
+
+test('很深的分支链、子分支早于父分支时也能排开', () => {
+  const depth = 6500
+  // Children are older than their parents, so the first one looks up the whole chain.
+  const at = (n: number) => new Date(Date.UTC(2026, 0, 1) + (depth - n) * 60_000).toISOString().replace(/[-:]/g, '')
+  const chain = Array.from({ length: depth }, (_, n) => branch('d' + n, n ? 'd' + (n - 1) : null, { ...base, run_id: at(n) + '-D' + n }))
+  const { nodes, col } = seats({ studies: [{ id: 't01', question: '', synthetic: true, conflicts: [], branches: chain }], unassigned: [] })
+  expect(nodes).toHaveLength(2 * depth + 1)
+  expect(col(':d0')).toBe(1)
+  expect(col(':d' + (depth - 1))).toBe(1 + 2 * (depth - 1))
+})
+
+test('父分支成环、缺失或有多个起点时各有位置，不互相遮住', () => {
+  const study = (id: string, ...branches: Branch[]) => ({ id, question: id, synthetic: true, conflicts: [], branches })
+  const at = (n: number) => run('N' + n, n)
+  const { col } = seats({ studies: [
+    study('one', branch('a', 'c', at(2)), branch('b', 'a', at(3)), branch('c', 'b', at(4)), branch('orphan', 'gone', at(5))),
+    study('two', branch('root1', null, at(6)), branch('root2', null, at(7)), branch('leaf', 'root2', at(8)))
+  ], unassigned: [run('LOOSE', 9)] })
+  expect(col(':root1')).toBe(col(':root2'))
+  expect(col(':orphan')).toBe(col(':root1'))
+  expect(col(':leaf')).toBeGreaterThan(col(':root2'))
+})
+
+test('正常缩放时节点直接写出系数、标准误和样本量，缩远后只留名称和系数', async () => {
+  const style = document.head.appendChild(document.createElement('style'))
+  style.textContent = readFileSync('src/renderer/tree.css', 'utf8')
+  world(tree())
+  await show()
+  const value = spot('BASE').querySelector('[data-testid^=coef-]')!
+  const small = value.querySelector('small')!
+  const hidden = (e: Element) => getComputedStyle(e).position === 'absolute'
+  expect(small.textContent).toContain('标准误 0.02 · N 48')
+  const ground = document.querySelector<HTMLElement>('.world')!
+  ground.dataset.far = 'false'
+  expect(hidden(small)).toBe(false)
+  ground.dataset.far = 'true'
+  expect(hidden(small)).toBe(true)
+  expect(hidden(value.querySelector('b')!)).toBe(false)
+  expect(hidden(spot(':base').querySelector('.shape b')!)).toBe(false)
+  style.remove()
 })
