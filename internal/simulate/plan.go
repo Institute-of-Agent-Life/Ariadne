@@ -1,0 +1,428 @@
+package simulate
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/design"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
+)
+
+const (
+	batch     = 200
+	most      = 5000 // replicates of one scenario
+	fixed     = 600  // replicates of a scenario that is meant to go wrong
+	atLeast   = 400
+	hopeless  = 1000 // replicates without one usable estimate
+	maxPeople = 100_000
+	maxNames  = 32
+)
+
+// Plan says what is simulated and what counts as passing, before anything runs.
+type Plan struct {
+	Analysis        refs.Ref    `json:"analysis"`
+	Generator       Generator   `json:"generator"`
+	Scenarios       []Scenario  `json:"scenarios"`
+	Alpha           json.Number `json:"alpha"`
+	CILevel         json.Number `json:"ci_level"`
+	Seed            *uint64     `json:"seed"`
+	Caps            Caps        `json:"caps"`
+	Precision       Precision   `json:"precision"`
+	DiscriminateMin json.Number `json:"discriminate_min"`
+}
+
+// Caps are totals over all versions of a plan that share their replicates. Reps
+// holds for each scenario.
+type Caps struct {
+	Reps       int   `json:"reps"`
+	CostMicros int64 `json:"cost_micros"`
+	Minutes    int   `json:"minutes"`
+}
+
+type Precision struct {
+	MinValid        int         `json:"min_valid"`
+	MaxInvalidShare json.Number `json:"max_invalid_share"`
+	MCSEPower       json.Number `json:"mc_se_power"`
+}
+
+type Scenario struct {
+	ID       string      `json:"id"`
+	Kind     string      `json:"kind"`
+	Params   Setting     `json:"params"`
+	Truth    json.Number `json:"truth"`
+	Expected Expected    `json:"expected"`
+	Gate     *bool       `json:"gate"`
+}
+
+// Expected says how the analysis has to behave: give estimates that are right, or
+// fail, warn or miss the truth in the way that is named.
+type Expected struct {
+	Mode     string       `json:"mode"`
+	Class    *string      `json:"class"`
+	Flag     *string      `json:"flag"`
+	MinShare *json.Number `json:"min_share"`
+	Sign     *string      `json:"sign"`
+}
+
+// required are the kinds that a plan needs to pass.
+var required = []string{"null_effect", "known_effect", "missing", "low_quality"}
+
+// setup is a plan with all that it refers to, checked and ready to run.
+type setup struct {
+	ref      refs.Ref
+	plan     Plan
+	analysis design.Analysis
+	reading  design.Reading
+	manifest baseline.Manifest
+	terms    string // the file with the other terms, if the script writes one
+	streams  []stream
+	binding  string
+
+	alpha, level, precision, invalid, least float64
+	bounds                                  *[2]float64
+	quantiles                               quantiles
+}
+
+// stream is a sequence of replicates: those of a scenario, or those of one
+// mechanism under one condition.
+type stream struct {
+	key                  string
+	scenario             *Scenario
+	truth, share         float64
+	condition, mechanism string
+	world                world
+}
+
+func one[T comparable](x T, of ...T) bool { return slices.Contains(of, x) }
+
+func invalid(field string) error { return fmt.Errorf("%w：%s", refs.ErrInvalid, field) }
+
+func number(n json.Number, ok func(float64) bool) (float64, bool) {
+	x, err := strconv.ParseFloat(n.String(), 64)
+	return x, err == nil && !math.IsNaN(x) && ok(x)
+}
+
+func share(x float64) bool   { return x > 0 && x < 1 }
+func portion(x float64) bool { return x >= 0 && x <= 1 }
+func finite(x float64) bool  { return !math.IsInf(x, 0) }
+
+// clear refuses a name that does not look like what it is. Nobody could tell two
+// names apart that differ in a character without width.
+func clear(name string) bool {
+	hidden := strings.ContainsFunc(name, func(r rune) bool {
+		return r != ' ' && unicode.IsSpace(r) || unicode.IsControl(r) ||
+			unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point)
+	})
+	return name != "" && len(name) <= 200 && utf8.ValidString(name) && !hidden && strings.Join(strings.Fields(name), " ") == name
+}
+
+func names(list []string) bool {
+	if len(list) > maxNames {
+		return false
+	}
+	for i, x := range list {
+		if !clear(x) || strings.Contains(x, "/") || slices.Contains(list[:i], x) {
+			return false
+		}
+	}
+	return true
+}
+
+// prepare checks a plan against the analysis and the design that it is about.
+func prepare(r *design.Reader, p Plan) (*setup, error) {
+	x := &setup{plan: p, quantiles: quantiles{}}
+	var err error
+	if x.analysis, err = r.Analysis(p.Analysis); err != nil {
+		return nil, err
+	}
+	if err = json.Unmarshal(x.analysis.Manifest, &x.manifest); err != nil {
+		return nil, refs.ErrDamaged
+	}
+	var d *design.Design
+	if x.analysis.Design != nil {
+		got, err := r.Design(*x.analysis.Design)
+		if err != nil {
+			return nil, err
+		}
+		if x.reading, err = r.Predictions(got); err != nil {
+			return nil, err
+		}
+		d = &got
+	}
+	for _, step := range []func() error{x.numbers, x.outputs, func() error { return x.scenarios(d) }, func() error { return x.cells(d) }, x.inputs, x.bind} {
+		if err = step(); err != nil {
+			return nil, err
+		}
+	}
+	return x, nil
+}
+
+func (x *setup) numbers() error {
+	p := x.plan
+	for _, n := range []struct {
+		name  string
+		value json.Number
+		ok    func(float64) bool
+		to    *float64
+	}{
+		{"alpha", p.Alpha, share, &x.alpha}, {"ci_level", p.CILevel, share, &x.level},
+		{"precision.mc_se_power", p.Precision.MCSEPower, share, &x.precision},
+		{"precision.max_invalid_share", p.Precision.MaxInvalidShare, portion, &x.invalid},
+		{"discriminate_min", p.DiscriminateMin, share, &x.least},
+	} {
+		var ok bool
+		if *n.to, ok = number(n.value, n.ok); !ok {
+			return invalid(n.name)
+		}
+	}
+	switch {
+	case p.Seed == nil:
+		return invalid("seed")
+	case p.Precision.MinValid < 1 || p.Precision.MinValid > most:
+		return invalid("precision.min_valid")
+	case p.Caps.Reps < 1:
+		return invalid("caps.reps")
+	case p.Caps.CostMicros < 0:
+		return invalid("caps.cost_micros")
+	case p.Caps.Minutes < 1 || p.Caps.Minutes > 366*24*60:
+		return invalid("caps.minutes")
+	}
+	x.bounds = limits(x.analysis.Primary.Equivalence)
+	return nil
+}
+
+func limits(n *[2]json.Number) *[2]float64 {
+	if n == nil {
+		return nil
+	}
+	a, _ := n[0].Float64()
+	b, _ := n[1].Float64()
+	return &[2]float64{a, b}
+}
+
+// outputs finds the report with the terms besides the main one. An analysis that
+// tests several, or that is expected to warn, has to write it.
+func (x *setup) outputs() error {
+	var decl estmodel.Declaration
+	if json.Unmarshal(x.analysis.Decl, &decl) != nil {
+		return refs.ErrDamaged
+	}
+	name := path.Join(path.Dir(decl.Output), "terms.json")
+	for _, s := range x.manifest.Steps {
+		if slices.Contains(s.Outputs, name) {
+			x.terms = name
+		}
+	}
+	warns := slices.ContainsFunc(x.plan.Scenarios, func(s Scenario) bool { return s.Expected.Mode == "flags" })
+	if x.terms == "" && (warns || len(x.others()) > 0) {
+		return invalid("analysis.manifest.outputs." + name)
+	}
+	return nil
+}
+
+// others are the terms that the analysis tests besides the main one.
+func (x *setup) others() []string {
+	out := []string{}
+	for _, c := range x.analysis.Comparisons {
+		if t := c.Contrast.Term; t != x.analysis.Primary.Contrast.Term && !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+var className = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
+func (x *setup) scenarios(d *design.Design) error {
+	ids := []string{}
+	for _, s := range x.plan.Scenarios {
+		ids = append(ids, s.ID)
+	}
+	if len(ids) == 0 || !names(ids) {
+		return invalid("scenarios.id")
+	}
+	groups, err := x.groups(d)
+	if err != nil {
+		return err
+	}
+	gates, nulls := map[string]bool{}, map[float64]bool{}
+	for i := range x.plan.Scenarios {
+		s := &x.plan.Scenarios[i]
+		at := "scenarios." + s.ID
+		truth, ok := number(s.Truth, finite)
+		if !ok {
+			return invalid(at + ".truth")
+		}
+		if s.Gate == nil {
+			return invalid(at + ".gate")
+		}
+		least, ok := s.Expected.check()
+		if !ok {
+			return invalid(at + ".expected")
+		}
+		w, effect, err := x.plan.Generator.scenario(s.Params, groups)
+		if err != nil {
+			return invalid(at + "." + err.Error())
+		}
+		if !x.fits(s, truth, effect) {
+			return invalid(at)
+		}
+		if s.Expected.Mode == "estimates" && *s.Gate {
+			gates[s.Kind] = true
+			if s.Kind == "null_effect" {
+				nulls[truth] = true
+			}
+		}
+		x.streams = append(x.streams, stream{key: s.ID, scenario: s, truth: truth, share: least, world: w})
+	}
+	// Both ends of an equivalence test need a scenario of their own.
+	if !gates["known_effect"] || !gates["null_effect"] || x.bounds != nil && len(nulls) != 2 {
+		return invalid("scenarios.gate")
+	}
+	return nil
+}
+
+// check allows each mode its own members only.
+func (e Expected) check() (float64, bool) {
+	least := 0.0
+	if e.MinShare != nil {
+		var ok bool
+		if least, ok = number(*e.MinShare, func(v float64) bool { return v > 0 && v <= 1 }); !ok {
+			return 0, false
+		}
+	}
+	given := [4]bool{e.Class != nil, e.Flag != nil, e.Sign != nil, e.MinShare != nil}
+	switch e.Mode {
+	case "estimates":
+		return 0, given == [4]bool{}
+	case "fails":
+		return least, given == [4]bool{true, false, false, true} && className.MatchString(*e.Class) && least == 0.99
+	case "flags":
+		return least, given == [4]bool{false, true, false, true} && clear(*e.Flag)
+	case "biased":
+		return least, given == [4]bool{false, false, true, true} && one(*e.Sign, "positive", "negative")
+	}
+	return 0, false
+}
+
+// fits holds a scenario to its kind. The truth of the null hypothesis is a bound
+// when the test is one of equivalence, and zero otherwise.
+func (x *setup) fits(s *Scenario, truth, effect float64) bool {
+	mode, equivalence := s.Expected.Mode, x.bounds != nil
+	switch s.Kind {
+	case "null_effect":
+		null := truth == 0
+		if equivalence {
+			null = truth == x.bounds[0] || truth == x.bounds[1]
+		}
+		return mode == "estimates" && truth == effect && null
+	case "known_effect":
+		return mode == "estimates" && truth == effect && (truth == 0) == equivalence
+	case "missing":
+		return mode != "fails"
+	case "low_quality":
+		return mode != "estimates"
+	}
+	return one(s.Kind, "imbalance", "misunderstood", "custom")
+}
+
+// cells adds a stream for each mechanism under each condition.
+func (x *setup) cells(d *design.Design) error {
+	g := x.plan.Generator.Params
+	if len(g.Mechanisms) == 0 && len(g.Conditions) == 0 {
+		return nil
+	}
+	if d == nil {
+		return invalid("generator.params.mechanisms")
+	}
+	if !x.reading.Distinguishable {
+		return &design.Refused{Reasons: []string{"not_distinguishable"}}
+	}
+	if left := x.analysis.Uncovered(x.reading); len(left) > 0 {
+		return invalid("analysis.comparisons." + strings.Join(left, "、"))
+	}
+	ids, conditions := []string{}, []string{}
+	for _, m := range d.Mechanisms {
+		if g.Mechanisms[m.ID] == nil {
+			return invalid("generator.params.mechanisms." + m.ID)
+		}
+		ids = append(ids, m.ID)
+	}
+	for _, c := range g.Conditions {
+		conditions = append(conditions, c.ID)
+	}
+	if len(ids) != len(g.Mechanisms) || !names(ids) {
+		return invalid("generator.params.mechanisms")
+	}
+	if len(conditions) == 0 || !names(conditions) {
+		return invalid("generator.params.conditions")
+	}
+	groups, err := x.groups(d)
+	if err != nil {
+		return err
+	}
+	for _, c := range g.Conditions {
+		for _, m := range ids {
+			w, err := x.plan.Generator.condition(c.Params, m, groups)
+			if err != nil {
+				return invalid("generator.params.conditions." + c.ID + "." + err.Error())
+			}
+			x.streams = append(x.streams, stream{key: c.ID + "/" + m, condition: c.ID, mechanism: m, world: w})
+		}
+	}
+	return nil
+}
+
+// groups names the two groups, the one that the main term stands for first.
+func (x *setup) groups(d *design.Design) ([2]string, error) {
+	given := x.plan.Generator.Params.Groups
+	if given == nil && d != nil {
+		term := x.analysis.Primary.Contrast.Term
+		for _, f := range d.Factors {
+			if len(f.Levels) != 2 {
+				continue
+			}
+			for i, l := range f.Levels {
+				if l.ID == term && given == nil {
+					given = []string{term, f.Levels[1-i].ID}
+				}
+			}
+		}
+	}
+	if len(given) != 2 || !names(given) {
+		return [2]string{}, invalid("generator.params.groups")
+	}
+	return [2]string{given[0], given[1]}, nil
+}
+
+// inputs lets the analysis judge whether it reads the files that are generated.
+func (x *setup) inputs() error {
+	list := []design.Input{}
+	for _, name := range files {
+		list = append(list, design.Input{Path: name, SHA256: strings.Repeat("0", 64)})
+	}
+	_, err := design.Manifest(x.analysis, list)
+	return err
+}
+
+// bind sums up all that a replicate depends on. The caps and the target of the
+// precision only say how many there are, so a new version of the plan that
+// changes nothing else goes on with the replicates of the one before.
+func (x *setup) bind() error {
+	p := x.plan
+	p.Caps, p.Precision.MCSEPower = Caps{}, "0"
+	b, err := refs.Canonical(map[string]any{"generator": version, "plan": p})
+	x.binding = fs.Hash(b)
+	return err
+}

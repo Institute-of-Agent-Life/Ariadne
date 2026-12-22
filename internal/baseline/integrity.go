@@ -208,7 +208,7 @@ func (a *archive) readLedger(diagnostics io.Writer) error {
 	if err != nil {
 		return err
 	}
-	expected := runReceipt{scriptHashes(r), "run", id, a.runHash, r.ManifestSHA256, r.Status, r.EndedAt}
+	expected := r.receipt(a.runHash)
 	// P01/P03 receipts predate script hashes and supervised stage identities.
 	if a.receipts.run.Scripts == nil && r.Derivation != nil && r.Derivation.CodeChange == nil {
 		for _, step := range r.Steps {
@@ -224,6 +224,33 @@ func (a *archive) readLedger(diagnostics io.Writer) error {
 		return errors.New("運行記錄與回執不符")
 	}
 
+	return nil
+}
+
+// checkMark separates the runs of a simulation from all others. The manifest and
+// the record have to carry the same mark. The receipt was compared before.
+func (a *archive) checkMark(simulated bool) error {
+	raw, err := a.evidence("manifest.json")
+	if err != nil {
+		return err
+	}
+	var named struct {
+		Simulated json.RawMessage `json:"simulated"`
+	}
+	_ = json.Unmarshal(raw, &named)
+	if a.record.Simulated == nil && named.Simulated == nil {
+		if simulated {
+			return errors.New("不是模拟运行")
+		}
+		return nil
+	}
+	if !simulated {
+		return ErrSimulated
+	}
+	m, _, err := decode(raw)
+	if err != nil || m.Simulated == nil || !reflect.DeepEqual(m.Simulated, a.record.Simulated) {
+		return errors.New("模拟标记在清单与运行记录中不一致")
+	}
 	return nil
 }
 

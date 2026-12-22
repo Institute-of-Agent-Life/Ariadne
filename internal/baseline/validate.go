@@ -250,6 +250,24 @@ func validate(m *Manifest, root *os.Root) *Refusal {
 	return nil
 }
 
+// marks names what stands in for a reference.
+func (m *Manifest) marks() []string {
+	var out []string
+	if m.Derivation != nil {
+		out = append(out, "derivation")
+	}
+	if m.Simulated != nil {
+		out = append(out, "simulated")
+	}
+	return out
+}
+
+func (s *Simulation) valid() bool {
+	p := s.Plan
+	return p.Study.ID != "" && p.Kind == "simulation" && p.ID != "" && p.Version > 0 && hashPattern.MatchString(p.SHA256) &&
+		s.Scenario != "" && s.Rep > 0
+}
+
 func (d *declarations) reference(m *Manifest, probes map[string]bool) *Refusal {
 	r := &m.Reference
 	if m.Derivation != nil && m.Derivation.CodeChange != nil {
@@ -258,12 +276,19 @@ func (d *declarations) reference(m *Manifest, probes map[string]bool) *Refusal {
 			return invalid("derivation.code_change")
 		}
 	}
-	if m.Derivation != nil && r.Kind != "none" {
-		return invalid("derivation requires reference.kind none")
+	if s := m.Simulated; s != nil && !s.valid() {
+		return invalid("simulated")
+	}
+	marks := m.marks()
+	if len(marks) > 1 {
+		return invalid(strings.Join(marks, ", ") + ": expected at most one")
+	}
+	if len(marks) == 1 && r.Kind != "none" {
+		return invalid(marks[0] + " requires reference.kind none")
 	}
 	switch r.Kind {
 	case "none":
-		if m.Derivation == nil || m.Extract == nil || r.Values != nil || r.Image != nil || r.Spec != nil || r.SampleFile != nil || len(r.Files)+len(r.Commands)+len(r.FileSHA256)+len(r.Env) > 0 {
+		if len(marks) == 0 || m.Extract == nil || r.Values != nil || r.Image != nil || r.Spec != nil || r.SampleFile != nil || len(r.Files)+len(r.Commands)+len(r.FileSHA256)+len(r.Env) > 0 {
 			return invalid("reference.kind none requires derived manifest without reference data")
 		}
 	case "transcribed":

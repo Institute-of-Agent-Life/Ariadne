@@ -26,6 +26,8 @@ type Acceptance struct {
 
 type reviewer struct {
 	readOnly bool
+	// simulated opens the runs of a simulation and no others.
+	simulated bool
 	runner
 	beforePublish        func()
 	afterLedger          func(final bool)
@@ -128,6 +130,10 @@ func (v reviewer) loadReview(dir string, diagnostics io.Writer) (*review, error)
 	if !v.readOnly && a.record.Derivation != nil {
 		a.close()
 		return nil, errDerived
+	}
+	if err = a.checkMark(v.simulated); err != nil {
+		a.close()
+		return nil, err
 	}
 	result, err := a.recompute()
 	if err != nil {
