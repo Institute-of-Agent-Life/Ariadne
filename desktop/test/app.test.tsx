@@ -772,7 +772,14 @@ test.each(['text_changed', 'list_error'])('r8 F3 locate 200 path_up 受阻保留
   expect(posts('/v1/locate')).toHaveLength(1)
 })
 
-test.each([2, 0])('r8 F4 受阻单位跨图返回恢复 %i 个候选及完整定位', async count => {
+test.each([2, 0])('r8 F4 受阻单位跨图返回恢复 %i 个候选及完整定位', count => historyCase(count))
+test.each([2, 0])('P02-E F4 再点科技树仍能返回 %i 个候选的原图', count => historyCase(count, 'repeat'))
+test.each([2, 0])('P02-E F5 maps 500 后直接重试恢复 %i 个候选的原图', count => historyCase(count, 'retry'))
+test.each([2, 0])('P02-E F5 maps 500 后重连恢复 %i 个候选的原图', count => historyCase(count, 'reconnect'))
+test('P02-E F5 返回时运行失格，停用历史及选区', () => historyCase(2, 'ineligible'))
+
+async function historyCase(count: number, step?: 'repeat' | 'retry' | 'reconnect' | 'ineligible') {
+  if (step === 'ineligible') list([saved])
   conflictUnit('weight', '成员权重与规则不符', ['c1'])
   const candidates = count ? [
     { id: 'x', label: '占比', relation: 'measured_by' },
@@ -806,6 +813,26 @@ test.each([2, 0])('r8 F4 受阻单位跨图返回恢复 %i 个候选及完整定
     expect(el('panel-unit').dataset.highlighted).toBe('true')
   }
   await goTree()
+  if (step === 'repeat') {
+    await click('map-switch-tree')
+    expect(posts('/v1/locate')).toHaveLength(2)
+  } else if (step === 'ineligible') {
+    request.mockResolvedValueOnce({ error: { code: 'ineligible', message: '运行未通过资格核验', run: bad } })
+    replies.set('/v1/tree', { studies: [], unassigned: [{ run_id: 'r1', eligibility: bad }] })
+    list([unverified('run_unverifiable')])
+    await click('ctx-back')
+    unavailable(saved.id)
+    expect(find('coef-r1')).toBeNull()
+    expect(el('ctx-back').hasAttribute('disabled')).toBe(true)
+    return
+  } else if (step) {
+    request.mockResolvedValueOnce(internal)
+    await click('ctx-back')
+    expect(request.mock.calls.at(-1)?.[1]).toBe('/v1/runs/r1/maps')
+    expect(document.querySelector('.canvas [role=alert]')?.textContent).toContain(internal.error.message)
+    if (step === 'reconnect') await reconnect()
+    expect(el('ctx-back').hasAttribute('disabled')).toBe(false)
+  }
   await click('ctx-back')
   expect(posts('/v1/locate')).toHaveLength(2)
   expected()
@@ -822,7 +849,7 @@ test.each([2, 0])('r8 F4 受阻单位跨图返回恢复 %i 个候选及完整定
   await click('ctx-back')
   expect(posts('/v1/locate')).toHaveLength(4)
   expect(el('ctx-back').hasAttribute('disabled')).toBe(true)
-})
+}
 
 test('r8 F2 迟到的单笔 ok 不能覆盖更新的 damaged 列表', async () => {
   const { entry, finish } = await savingDuringReconnect()
@@ -867,4 +894,61 @@ test('r8 F3 选区列表重读失败时仍采用已读到的空树，保留未�
   unavailable(saved.id)
   expect(content('selection-card-' + saved.id)).toContain('🌍')
   expect(find('coef-r1')).toBeNull()
+})
+
+test.each([
+  ['record', 'ineligible'], ['record', 'missing'],
+  ['coefficient', 'ineligible'], ['coefficient', 'missing']
+])('P02-E r6 重连时树已失效、选区列表失败，撤下 %s 并保留草稿 (%s)', async (path, state) => {
+  list([saved])
+  await drill()
+  await fragment('c2')
+  await note()
+  const blocked = path === 'record'
+  if (blocked) await click('unit-member-c1')
+  else await click('coef-r1')
+  if (blocked) locate(null, [], ['c1 缺少与 theory 的对应关系'])
+  else locate({ kind: 'theory_edge', id: 'm-n-exy' }, ['m-n-exy'])
+  await click('map-switch-theory')
+  if (blocked) locate({ kind: 'record', id: 'c1' }, ['c1'], ['c1：来源不完整，无法核对首次出现或账号权重'])
+  else locate({ kind: 'coefficient', id: 'x:nc' }, ['x:nc'])
+  await click('map-switch-tree')
+  request.mockResolvedValueOnce(internal)
+  await click('ctx-back')
+  expect(request.mock.calls.at(-1)?.[1]).toBe('/v1/runs/r1/maps')
+  expect(el('ctx-back').hasAttribute('disabled')).toBe(false)
+  expect(find(blocked ? 'record-text-c1' : 'unit-cell-u1')).toBeTruthy()
+
+  const invalid = { studies: [], unassigned: state === 'missing' ? [] : [{ run_id: 'r1', eligibility: bad }] }
+  request.mockResolvedValueOnce(invalid)
+  const finishList = delayNext()
+  await reconnect()
+  expect(request.mock.calls.slice(-2).map(call => call[1])).toEqual(['/v1/tree', '/v1/selections'])
+  if (state === 'ineligible') expect(content('run-problem-r1')).toContain('清册已变更')
+  else expect(find('tree-run-r1')).toBeNull()
+  expect.soft(find(blocked ? 'selection-add' : 'unit-cell-u1')).toBeNull()
+  await finishList(internal)
+  expect(document.querySelector('.canvas [role=alert]')?.textContent).toContain(internal.error.message)
+  unavailable(saved.id)
+  expect(button(saved.id)?.disabled).toBe(true)
+  expect(el('ctx-back').hasAttribute('disabled')).toBe(true)
+  for (const id of ['coef-r1', 'panel-coefficient', 'unit-cell-u1', 'panel-record', 'record-text-c1', 'selection-add']) {
+    expect.soft(find(id), id).toBeNull()
+  }
+  const editor = el('selection-note').closest('section')!
+  expect(editor.textContent).toContain('r1 · c2 [1, 2)')
+  expect(editor.textContent).toContain('1 / 20')
+  expect((el('selection-note') as HTMLTextAreaElement).value).toBe('研究原话')
+  expect.soft(el('selection-save').hasAttribute('disabled')).toBe(true)
+
+  await reconnect()
+  expect(el('ctx-back').hasAttribute('disabled')).toBe(true)
+  expect(button(saved.id)?.disabled).toBe(false)
+  await click('coef-r2')
+  expect(el('selection-save').hasAttribute('disabled')).toBe(true)
+  await click('coef-r1')
+  expect(el('selection-save').hasAttribute('disabled')).toBe(false)
+  request.mockResolvedValueOnce(unconfirmed)
+  await click('selection-save')
+  expect(submissions()[0].items).toEqual([{ run: 'r1', record: 'c2', start: 1, end: 2 }])
 })

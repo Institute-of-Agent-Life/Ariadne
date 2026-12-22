@@ -50,6 +50,10 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
   const map = ctx?.map ?? 'tree'
   const highlight = location?.highlight ?? []
   const history = view.history ?? []
+  // The tree can revoke evidence before the selection list finishes. Discard
+  // the entire evidence view at that point, leaving the draft in useDraft.
+  const evidenceRun = history.at(-1)?.context.run ?? (ctx?.object.kind === 'run' ? undefined : ctx?.run)
+  if (tree && evidenceRun && !eligible.has(evidenceRun)) setView({})
   const detail = ctx && ['unit', 'record'].includes(ctx.object.kind)
   const direct = detail && !location
   const draft = useDraft(ctx, write, save)
@@ -94,7 +98,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
   }
 
   // A slower response from a previous click must never replace the active run.
-  async function navigate(load: () => Promise<View>, run = ctx?.run, selection = false) {
+  async function navigate(load: () => Promise<View>, run = ctx?.run, mode: 'open' | 'selection' | 'back' = 'open') {
     const id = ++latest.current
     setLoading(true)
     setError('')
@@ -110,9 +114,14 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     } catch (err) {
       if (id === latest.current) {
         const problem = err as Error & { code?: string }
-        setView({})
-        if (run && (selection || runFailure(problem))) await recheck(run, problem.message)
-        else setError(problem.message)
+        if (run && (mode === 'selection' || runFailure(problem))) {
+          setView({})
+          await recheck(run, problem.message)
+        } else {
+          // A transient read failure must not consume the pending return.
+          if (mode !== 'back') setView({})
+          setError(problem.message)
+        }
       }
     } finally {
       if (id === latest.current) setLoading(false)
@@ -122,8 +131,8 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
   function start() {
     navigate(async () => {
       await refresh()
-      return {}
-    })
+      return { history }
+    }, ctx?.run, history.length ? 'back' : 'open')
   }
   useEffect(start, [])
 
@@ -174,7 +183,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
       if (!entry && ctx && ctx.map !== to) next.history = [...history, { context: ctx, location }]
       if (entry && !blocked && result.context.object.kind === 'coefficient') next.returned = entry.id
       return next
-    }, entry?.context.run ?? ctx?.run, !!entry)
+    }, entry?.context.run ?? ctx?.run, entry ? 'selection' : 'open')
   }
 
   function back() {
@@ -182,7 +191,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     if (frame) {
       navigate(async () => ({
         ...await load(frame.context, frame.location), history: history.slice(0, -1)
-      }), frame.context.run)
+      }), frame.context.run, 'back')
     } else if (direct) locate('tree')
   }
 
@@ -228,7 +237,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
       <div className="canvas">
         <nav>{(Object.keys(names) as MapName[]).map(name =>
           <button key={name} data-testid={'map-switch-' + name} aria-pressed={map === name}
-            disabled={!ctx || !eligible.has(ctx.run) || map === name && !detail} onClick={() => locate(name)}>{names[name]}</button>)}</nav>
+            disabled={!ctx || !eligible.has(ctx.run) || map === name && (!direct || history.length > 0)} onClick={() => locate(name)}>{names[name]}</button>)}</nav>
         {loading && <p role="status">正在读取…</p>}
         {error && <div className="warning" role="alert">
           {tree ? '读取失败' : '无法读取核心数据'} · {error}
