@@ -197,10 +197,13 @@ func Reserved(raw []byte, match func(name string, value any) bool) error {
 	return nil
 }
 
-// Parse decodes a request. The core writes identities, so a request that
-// names one is refused, as is any member that the operation does not know.
+// Parse decodes a request. The core writes identities and decisions, so a
+// request that names one is refused, as is any member that the operation does
+// not know.
 func Parse(raw []byte, out any) error {
-	if err := Reserved(raw, func(k string, _ any) bool { return k == "by" || k == "proposed_by" || k == "decided_by" }); err != nil {
+	if err := Reserved(raw, func(k string, v any) bool {
+		return k == "by" || k == "proposed_by" || k == "decided_by" || k == "kind" && v == decisionKind
+	}); err != nil {
 		return err
 	}
 	if fs.Decode(raw, out) != nil {

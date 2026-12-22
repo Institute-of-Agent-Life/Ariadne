@@ -299,6 +299,10 @@ func TestParse(t *testing.T) {
 	if !errors.As(err, &fields) || !reflect.DeepEqual(fields.Fields, []string{"decided_by", "items.proposed_by"}) {
 		t.Fatal(err)
 	}
+	err = Parse([]byte(`{"text":"a","items":[{"kind":"claim"},{"kind":"research_decision","id":"d"}]}`), &out)
+	if !errors.As(err, &fields) || !reflect.DeepEqual(fields.Fields, []string{"items.kind"}) {
+		t.Fatal(err)
+	}
 	for _, bad := range []string{`{"text":"a","by":"researcher"}`, `{"text":"a","note":1}`, `{"text":"a","text":"b"}`, `{"Text":"a"}`, `{}{}`} {
 		is(t, Parse([]byte(bad), &out), ErrInvalid)
 	}

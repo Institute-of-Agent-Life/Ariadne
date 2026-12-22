@@ -177,7 +177,7 @@ func (r *Reader) Direct(p Plan, id string, base int) (Direction, error) {
 		}
 	}
 	for _, x := range p.Searched {
-		if x.Ref == nil && blank(x.Text) {
+		if x.Ref == nil && blank(x.Text) || x.Ref != nil && x.Ref.Kind != "search" {
 			return d, invalid("searched")
 		}
 		if x.Ref != nil {

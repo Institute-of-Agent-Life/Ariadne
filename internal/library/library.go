@@ -95,14 +95,14 @@ func (s *Store) write(study refs.Study, by refs.Actor, id, op string, body any, 
 }
 
 // put writes one version of one object.
-func (s *Store) put(study refs.Study, by refs.Actor, h Head, kind string, body any, content func(*Reader) (any, error)) (refs.Object, error) {
+func (s *Store) put(study refs.Study, by refs.Actor, h Head, kind string, body any, content func(*Reader) (any, error), locks ...refs.Lock) (refs.Object, error) {
 	r, err := s.write(study, by, h.RequestID, kind, body, func(at *Reader, tx *refs.Tx) error {
 		x, err := content(at)
 		if err == nil {
 			_, err = tx.Put(kind, h.name(kind), h.BaseVersion, x)
 		}
 		return err
-	})
+	}, locks...)
 	if err != nil {
 		return refs.Object{}, err
 	}

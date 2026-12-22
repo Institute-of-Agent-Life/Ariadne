@@ -446,6 +446,151 @@ func TestReject(t *testing.T) {
 	refused(t, err, "already_adopted")
 }
 
+// A preview shows what the researcher decided so far. Once another decision
+// falls, the preview says nothing about it and cannot be confirmed any more.
+func TestDecidedMeanwhile(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	o := l.submit(t, "claim", l.claims())
+	one, two := Choice{ID: o.Ref.ID, Selection: Selection{Claims: []int{0}}}, Choice{ID: o.Ref.ID, Selection: Selection{Claims: []int{1}}}
+	old, other := l.preview(t, one), l.preview(t, two)
+	rejected, err := l.Reject(study, me, RejectRequest{l.request(), o.Ref.ID, o.Ref.SHA256, "不合适"})
+	must(t, err)
+	_, err = l.adopt(one, old)
+	var changed *Changed
+	if !errors.As(err, &changed) {
+		t.Fatal("an old preview overruled a decision that it did not show", err)
+	}
+	if n := len(l.formal(t, "claim")) + len(l.formal(t, "passage")); n != 0 {
+		t.Fatal("a refused adoption wrote something", n)
+	}
+	all, err := l.List(study)
+	must(t, err)
+	if all[0].Decision.Ref != rejected.Decisions[0].Ref {
+		t.Fatalf("%+v", all[0].Decision)
+	}
+	now := l.preview(t, one)
+	equal(t, now, changed.Now)
+	if now.Decision == nil || *now.Decision != rejected.Decisions[0].Ref {
+		t.Fatalf("the preview hides the decision %+v", now.Decision)
+	}
+	r, err := l.adopt(one, now)
+	must(t, err)
+	if d := decode[refs.Decision](t, r.Decisions[0].Content); d.Supersedes == nil || *d.Supersedes != rejected.Decisions[0].Ref.ID {
+		t.Fatalf("%+v", d)
+	}
+	// An adoption of another part is a decision too.
+	_, err = l.adopt(two, other)
+	if !errors.As(err, &changed) {
+		t.Fatal(err)
+	}
+	_, err = l.adopt(two, changed.Now)
+	must(t, err)
+}
+
+// The name that a passage of a suggestion gets can be taken. What stands there
+// is not what the assistant quoted.
+func TestTakenPlace(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	o := l.submit(t, "claim", l.claims())
+	suffix := strings.TrimPrefix(o.Ref.ID, "s-")
+	taken, err := l.lib.AddPassage(study, me, library.PassageRequest{Head: library.Head{RequestID: l.request(), ID: "passage-" + suffix + "-0"}, Excerpt: l.excerpt(4, "Same population.")})
+	must(t, err)
+	// The same words are not the same passage: this one came from nobody.
+	same, err := l.lib.AddPassage(study, me, library.PassageRequest{Head: library.Head{RequestID: l.request(), ID: "passage-" + suffix + "-2"}, Excerpt: l.claims().Passages[2]})
+	must(t, err)
+	for i, want := range []refs.Ref{taken.Ref, same.Ref} {
+		_, err = l.Preview(study, Choice{ID: o.Ref.ID, Selection: Selection{Claims: []int{i}}})
+		var stale *refs.Stale
+		if !errors.As(err, &stale) || stale.Latest.Ref != want {
+			t.Errorf("claim %d took another passage for its own: %v", i, err)
+		}
+	}
+
+	o = l.submit(t, "claim", l.claims())
+	statement := library.Statement{Text: "主张", Relation: "descriptive", Scope: library.Scope{Design: "survey"}, Strength: "unclear", Measurable: "pending"}
+	mine, err := l.lib.AddClaim(study, me, library.ClaimRequest{Head: library.Head{RequestID: l.request(), ID: "claim-" + strings.TrimPrefix(o.Ref.ID, "s-") + "-0"}, Statement: statement})
+	must(t, err)
+	_, err = l.Preview(study, Choice{ID: o.Ref.ID, Selection: Selection{Claims: []int{0}}})
+	var stale *refs.Stale
+	if !errors.As(err, &stale) || stale.Latest.Ref != mine.Ref {
+		t.Error("a claim of the researcher is called an adopted suggestion:", err)
+	}
+}
+
+// A claim may name a construct by reference, or in words while there is none.
+// Nothing else can stand there, and least of all a decision.
+func TestConstructs(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	r, err := l.Journal.Write(refs.Request{Study: study, ID: l.request(), By: me, Locks: locks}, func(tx *refs.Tx) error {
+		c, err := tx.Put("construct", "autonomy", 0, map[string]any{"name": "自主感"})
+		if err != nil {
+			return err
+		}
+		_, err = tx.Decide(refs.Decision{Kind: "focal", Target: c.Ref, Value: raw(t, nil)}, nil)
+		return err
+	})
+	must(t, err)
+	construct, decision := r.Outputs[0].Ref, r.Decisions[0].Ref
+	with := func(change func(*refs.Ref)) refs.Ref { ref := construct; change(&ref); return ref }
+	for name, c := range map[string]struct {
+		is   library.RefOrText
+		want error
+	}{
+		"decision":  {library.RefOrText{Ref: &decision}, refs.ErrInvalid},
+		"study":     {library.RefOrText{Ref: new(with(func(r *refs.Ref) { r.Study.ID = "other" }))}, refs.ErrStudy},
+		"version":   {library.RefOrText{Ref: new(with(func(r *refs.Ref) { r.Version = 2 }))}, refs.ErrNotFound},
+		"digest":    {library.RefOrText{Ref: new(with(func(r *refs.Ref) { r.SHA256 = fs.Hash(nil) }))}, refs.ErrDigest},
+		"passage":   {library.RefOrText{Ref: &l.article}, refs.ErrInvalid},
+		"no name":   {library.RefOrText{Text: " "}, refs.ErrInvalid},
+		"construct": {library.RefOrText{Ref: &construct}, nil},
+		"words":     {library.RefOrText{Text: "自主感"}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := len(l.formal(t, "claim"))
+			set := l.claims()
+			set.Claims[0].Constructs = []library.RefOrText{c.is}
+			statement := set.Claims[0].Statement
+			_, err := l.lib.AddClaim(study, me, library.ClaimRequest{Head: library.Head{RequestID: l.request()}, Statement: statement})
+			if !errors.Is(err, c.want) {
+				t.Errorf("request: got %v, want %v", err, c.want)
+			}
+			o, err := l.propose(t, "claim", set)
+			if !errors.Is(err, c.want) {
+				t.Errorf("suggestion: got %v, want %v", err, c.want)
+			}
+			if c.want != nil {
+				if n := len(l.formal(t, "claim")); n != before {
+					t.Error("stored", n-before)
+				}
+				if name == "decision" && !strings.Contains(err.Error(), "claims.constructs.kind") {
+					t.Error("the field is not named:", err)
+				}
+				return
+			}
+			must(t, err)
+			q := Choice{ID: o.Ref.ID, Selection: Selection{Claims: []int{0}}}
+			r, err := l.adopt(q, l.preview(t, q))
+			must(t, err)
+			equal(t, decode[library.Claim](t, r.Outputs[len(r.Outputs)-1].Content).Constructs, []library.RefOrText{c.is})
+		})
+	}
+	// Neither may any other suggestion or request name one.
+	plan := l.plan()
+	plan.Searched = []library.RefOrText{{Ref: &decision}}
+	_, err = l.propose(t, "direction", plan)
+	is(t, err, refs.ErrInvalid)
+	_, err = l.lib.SaveDirection(study, me, library.DirectionRequest{Head: library.Head{RequestID: l.request()}, Plan: plan})
+	is(t, err, refs.ErrInvalid)
+	var q library.ClaimRequest
+	err = refs.Parse(raw(t, map[string]any{"request_id": "r", "constructs": []any{decision}}), &q)
+	if !errors.Is(err, refs.ErrInvalid) || !strings.Contains(err.Error(), "constructs.kind") {
+		t.Error(err)
+	}
+}
+
 // modeller stands for the package that keeps the models. A suggestion brings
 // claims and one model that rests on them.
 type modeller struct {

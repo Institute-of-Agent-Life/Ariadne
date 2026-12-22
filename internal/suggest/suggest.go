@@ -123,6 +123,8 @@ func reserved(kind string) func(string, any) bool {
 			return value == "pass" || value == "fail" || value == "sufficient" || value == "insufficient"
 		case "n":
 			return kind == "experiment" && value != nil
+		case "kind":
+			return value == "research_decision" || value == "decision" // of a reference
 		case "corrected":
 			return value != nil
 		case "column_confirmed":
@@ -192,7 +194,8 @@ type Planned struct {
 }
 
 // Preview is what adopting a selection would write. The digest covers all of
-// it, the suggestion, the target and the state of everything it rests on.
+// it, the suggestion, the target, the state of everything it rests on and the
+// decision that adopting it would replace.
 type Preview struct {
 	Suggestion refs.Ref  `json:"suggestion"`
 	Target     *refs.Ref `json:"target"`
@@ -200,7 +203,9 @@ type Preview struct {
 	Outputs    []Planned `json:"outputs"`
 	Details
 	Admissible []Judged `json:"admissible"`
-	SHA256     string   `json:"preview_sha256"`
+	// Decision is what the researcher decided about the suggestion so far.
+	Decision *refs.Ref `json:"decision"`
+	SHA256   string    `json:"preview_sha256"`
 }
 
 // Choice names a suggestion, what it is applied to and which part of it.
@@ -257,6 +262,11 @@ func (s *Store) preview(v *refs.View, q Choice) (Preview, []refs.Output, error) 
 		}
 	}
 	p.Suggestion = o.Ref
+	if d, err := v.Standing("suggestion_adopt", o.Ref, nil); err != nil {
+		return p, nil, err
+	} else if d != nil {
+		p.Decision = &d.Ref
+	}
 	by := refs.Researcher()
 	c := Content{library.Origin{Origin: &o.Ref, DecidedBy: &by}, x.Content}
 	outputs, err := a.Preview(v, c, q.Target, q.Selection)

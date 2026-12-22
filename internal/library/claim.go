@@ -2,6 +2,7 @@ package library
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"unicode/utf8"
 
@@ -91,7 +92,8 @@ type ClaimRequest struct {
 
 // AddClaim stores a draft, or a new version of a claim, which is a draft again.
 func (s *Store) AddClaim(study refs.Study, by refs.Actor, q ClaimRequest) (refs.Object, error) {
-	return s.put(study, by, q.Head, "claim", q, func(r *Reader) (any, error) { return r.Assemble(q.Statement, q.Statistics) })
+	// Its constructs are kept with the models.
+	return s.put(study, by, q.Head, "claim", q, func(r *Reader) (any, error) { return r.Assemble(q.Statement, q.Statistics) }, refs.Models)
 }
 
 func (x Statement) check() error {
@@ -119,13 +121,25 @@ func (x Statement) check() error {
 	return nil
 }
 
-// Assemble compares the numbers of a claim with the passages that it cites.
+// Assemble compares the numbers of a claim with the passages that it cites. A
+// claim that names a construct needs the lock of the models too.
 func (r *Reader) Assemble(x Statement, numbers []Statistic) (Claim, error) {
 	if err := x.check(); err != nil {
 		return Claim{}, err
 	}
 	if x.Constructs == nil {
 		x.Constructs = []RefOrText{}
+	}
+	for i, c := range x.Constructs {
+		if c.Ref == nil && blank(c.Text) || c.Ref != nil && c.Ref.Kind != "construct" {
+			return Claim{}, invalid(fmt.Sprintf("constructs[%d]", i))
+		}
+		if c.Ref == nil {
+			continue
+		}
+		if _, err := r.Resolve(*c.Ref); err != nil {
+			return Claim{}, err
+		}
 	}
 	if x.Passages == nil {
 		x.Passages = []Cited{}

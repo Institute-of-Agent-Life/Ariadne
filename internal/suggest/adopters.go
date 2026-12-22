@@ -65,18 +65,32 @@ type ClaimSet struct {
 func ClaimOutputs(l *library.Store, v *refs.View, c Content, set ClaimSet, chosen []int) ([]refs.Output, map[int]refs.Ref, error) {
 	out, claims := []refs.Output{}, map[int]refs.Ref{}
 	suffix := strings.TrimPrefix(c.Origin.Origin.ID, "s-")
+	// place also names the reference when the name of the object is taken.
 	place := func(kind string, i int, content any) (refs.Ref, error) {
 		b, err := json.Marshal(content)
 		if err != nil {
 			return refs.Ref{}, err
 		}
 		o := refs.Output{Kind: kind, ID: fmt.Sprintf("%s-%s-%d", kind, suffix, i), Content: b}
-		next, err := v.With(o)
+		ref, err := o.Ref(v.Study)
 		if err != nil {
-			return refs.Ref{}, err
+			return ref, err
 		}
-		v, out = next, append(out, o)
-		return o.Ref(v.Study)
+		next, err := v.With(o)
+		if err == nil {
+			v, out = next, append(out, o)
+		}
+		return ref, err
+	}
+	// brought says that a name is taken by the very content that this suggestion
+	// has for it. The researcher may have added versions since. Anything else
+	// there must not pass for what the assistant quoted.
+	brought := func(ref refs.Ref, err error) bool {
+		if stale := (*refs.Stale)(nil); !errors.As(err, &stale) {
+			return false
+		}
+		first, err := v.Version(ref.Kind, ref.ID, 1)
+		return err == nil && first.Ref == ref
 	}
 	passages := map[int]refs.Ref{}
 	passage := func(p Pointer) (refs.Ref, error) {
@@ -95,12 +109,8 @@ func ClaimOutputs(l *library.Store, v *refs.View, c Content, set ClaimSet, chose
 		}
 		x.Origin = c.Origin
 		ref, err := place("passage", p.Index, x)
-		if stale := (*refs.Stale)(nil); errors.As(err, &stale) {
-			// Another claim of this suggestion brought it. The researcher may have
-			// changed it since, but this claim was proposed with the first version.
-			var o refs.Object
-			o, err = v.Version("passage", stale.Latest.Ref.ID, 1)
-			ref = o.Ref
+		if brought(ref, err) {
+			err = nil // with another claim, adopted before
 		}
 		passages[p.Index] = ref
 		return ref, err
@@ -122,7 +132,7 @@ func ClaimOutputs(l *library.Store, v *refs.View, c Content, set ClaimSet, chose
 		}
 		x.Status, x.Origin = library.Adopted, c.Origin
 		claims[i], err = place("claim", i, x)
-		if stale := (*refs.Stale)(nil); errors.As(err, &stale) {
+		if brought(claims[i], err) {
 			return nil, nil, &library.Refused{Reasons: []string{"already_adopted"}}
 		}
 		if err != nil {
