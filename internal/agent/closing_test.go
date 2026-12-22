@@ -1344,3 +1344,51 @@ func TestOpinion(t *testing.T) {
 		}
 	}
 }
+
+// Half an answer, or one from another model, is no opinion. A reason with
+// restricted text is not kept, but the opinion is.
+func TestReviewAnswers(t *testing.T) {
+	t.Parallel()
+	for name, x := range map[string]struct {
+		edit   func(*model.Response)
+		want   policy.Conclusion
+		reason string
+	}{
+		"plain":   {func(*model.Response) {}, policy.Disagree, "范围太大。"},
+		"cut":     {func(r *model.Response) { r.Cut = true }, "", ""},
+		"another": {func(r *model.Response) { r.Model = "fixture-one" }, "", ""},
+		"text":    {func(r *model.Response) { r.Text = "disagree\n见 " + record }, policy.Disagree, "理由沒有通過披露檢查，沒有保存"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			q := f.request("reviewed", "model/normal.json")
+			peer := f.settings("two", "peer.json")
+			peer.Model.Vendor = "other"
+			must(t, os.WriteFile(peer.Script, []byte(`{"turns":[{"expect":{"tools":[],"contains":"propose"},"response":{"text":"disagree\n范围太大。","tool_calls":[],"usage":{"input_tokens":1,"output_tokens":1},"request_id":"synthetic-peer-1"}}]}`), 0600))
+			f.permit("summary", append([]string{"resume_after_risk"}, actions...), q.Settings, peer)
+			f.trust(q.Settings, peer)
+			f.republish(func(p *policy.Policy) { p.Risks = []string{"propose"} })
+			st := f.advance(f.start(q), "waiting", "paused")
+			f.edit = func(_ int, r *model.Response) { x.edit(r) }
+			before := f.sent()
+			asked := f.Review(t.Context(), st.Job, Reviewer{Settings: peer, Base: q.Base, Fields: q.Fields})
+			risk, e := policy.RiskState(f.s, st.Job)
+			must(t, e)
+			v := policy.Verdict(f.s, risk)
+			if f.sent() != before+1 || (v == nil) != (x.want == "") || v != nil && (v.Conclusion != x.want || v.Reason != x.reason) {
+				t.Fatal(asked, f.sent()-before, v, risk.Status)
+			}
+			if got := f.job(jobs.ID(risk.Review.RequestID)); got.CostState != "settled" || got.Cost != 2 {
+				t.Fatal("it was paid for all the same", got)
+			}
+			if got := f.everywhere("见 " + record); len(got) != 0 {
+				t.Fatal(got)
+			}
+			// The author never becomes the reviewer.
+			if e := f.Review(t.Context(), st.Job, Reviewer{Settings: q.Settings, Base: q.Base, Fields: q.Fields}); e == nil && v == nil {
+				t.Fatal("reviewed by the author")
+			}
+		})
+	}
+}
