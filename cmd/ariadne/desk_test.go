@@ -1,0 +1,315 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+)
+
+type obj = map[string]any
+
+// ask calls a route and requires the status.
+func (a apiClient) ask(t *testing.T, want int, route string, body, out any) {
+	t.Helper()
+	var raw json.RawMessage
+	code, e := a.call(route, body, &raw)
+	if e != nil || code != want {
+		t.Fatalf("%s: %d %v %s", route, code, e, raw)
+	}
+	if out != nil {
+		require(t, json.Unmarshal(raw, out))
+	}
+}
+
+// refused requires an error with a code.
+func (a apiClient) refused(t *testing.T, status int, code, route string, body any) {
+	t.Helper()
+	var x struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	a.ask(t, status, route, body, &x)
+	if x.Error.Code != code || strings.Contains(x.Error.Message, "/") {
+		t.Fatalf("%s: %+v", route, x)
+	}
+}
+
+type deskTask struct {
+	State    agent.State    `json:"state"`
+	Paused   bool           `json:"paused"`
+	Agent    *agent.View    `json:"agent"`
+	Takeover *jobs.Takeover `json:"takeover"`
+	Jobs     []*jobs.Job    `json:"jobs"`
+}
+
+func (f *taskFixture) settled(t *testing.T, id string) (v deskTask) {
+	t.Helper()
+	until(t, "the task", func() bool {
+		v = deskTask{}
+		f.api.ask(t, 200, "tasks/"+id, nil, &v)
+		return v.State.State != "running"
+	})
+	return v
+}
+
+func (f *taskFixture) share(t *testing.T) {
+	t.Helper()
+	dir := filepath.Join(f.work, "channel-settings")
+	require(t, os.MkdirAll(dir, 0700))
+	require(t, os.WriteFile(filepath.Join(dir, "local.json"), data(t, f.channel), 0600))
+}
+
+func TestDesk(t *testing.T) {
+	t.Parallel()
+	f := taskSetup(t)
+	f.share(t)
+	api := f.api
+	x := f.input("normal", "核对产品月 08-2025-05 的规则。")
+	columns := obj{"key": x.Fields.Key, "account": x.Fields.Account, "text": x.Fields.Text, "label": x.Fields.Label, "relations": x.Fields.Relations}
+	create := obj{"request_id": x.RequestID, "channel": "local", "study": x.Study, "base_run": x.Base, "fields": columns, "selection": x.Selection, "goal": x.Goal, "by": x.By, "limits": x.Limits}
+
+	var channels struct {
+		Channels []struct {
+			ID     string        `json:"id"`
+			Access *agent.Access `json:"access"`
+		} `json:"channels"`
+	}
+	api.ask(t, 200, "channels", nil, &channels)
+	if len(channels.Channels) != 1 || channels.Channels[0].Access == nil || channels.Channels[0].Access.SamplePassed.Passed {
+		t.Fatal(string(encodeTest(channels)))
+	}
+	var a agent.Access
+	probe := obj{"request_id": "ability", "body": obj{"study": x.Study, "base_run": x.Base, "fields": columns, "by": x.By, "proposal": f.proposal(t, "capability-preview").ID, "sample": string(data(t, "../../examples/p04-agents/capability/records.csv"))}}
+	for range 2 {
+		api.ask(t, 200, "channels/local/capability", probe, &a)
+		if !a.SamplePassed.Passed || len(a.Steps) != 5 {
+			t.Fatal(string(encodeTest(a)))
+		}
+	}
+
+	var shown struct {
+		Created bool       `json:"created"`
+		Copy    agent.Copy `json:"visible_copy"`
+	}
+	api.ask(t, 200, "tasks", create, &shown)
+	var sent struct {
+		Record  struct{ SHA256 string }
+		Content string
+	}
+	api.ask(t, 200, "egress/"+shown.Copy.ID, nil, &sent)
+	if shown.Created || sent.Record.SHA256 != shown.Copy.SHA256 || !strings.Contains(sent.Content, "comment_id") || strings.Contains(sent.Content, "c00650") {
+		t.Fatal(string(encodeTest(shown)), sent)
+	}
+	create["copy_sha256"] = strings.Repeat("0", 64)
+	if code, e := api.call("tasks", create, nil); e != nil || code == 200 {
+		t.Fatal("created without the copy that was shown", code, e)
+	}
+	// The same request comes from the command and twice from the window.
+	id := f.create(t, x)
+	r, e := agent.Open(f.runs, f.work)
+	require(t, e)
+	defer r.Close()
+	name := func(turn int) string {
+		job, e := r.CallJob(id, turn, "call-normal-"+string(rune('0'+turn)))
+		require(t, e)
+		return `"` + job + `"`
+	}
+	f.play(t, "model/normal.json", `"$base"`, `"`+f.base+`"`, `"$group"`, name(3), `"$group_run"`, name(5), `"$global"`, name(7))
+	create["copy_sha256"] = shown.Copy.SHA256
+	var group sync.WaitGroup
+	for range 2 {
+		group.Go(func() {
+			var made taskCreated
+			if code, e := api.call("tasks", create, &made); e != nil || code != 200 || made.TaskID != id {
+				t.Error(code, e, made)
+			}
+		})
+	}
+	group.Wait()
+	v := f.settled(t, id)
+	if v.State.State != "waiting" || v.State.Waiting != "authorization" {
+		t.Fatal(v.State)
+	}
+	turns := len(v.Agent.Turns)
+
+	take := obj{"request_id": "take", "body": obj{"by": "tester"}}
+	var held struct {
+		Takeover jobs.Takeover `json:"takeover"`
+		Cost     int64         `json:"cost"`
+	}
+	for range 2 {
+		api.ask(t, 200, "tasks/"+id+"/takeover", take, &held)
+	}
+	if held.Takeover.TaskID != id || held.Cost == 0 {
+		t.Fatal(string(encodeTest(held)))
+	}
+	// Permission for the run arrives too late, whoever asks for it.
+	call, e := f.Jobs().Get(v.State.Job)
+	require(t, e)
+	status, e := f.ProposalStatus(call.Proposal)
+	require(t, e)
+	_, e = f.Authorize("tester", "", []branch.Item{{Proposal: call.Proposal, Version: status.Previews[len(status.Previews)-1]}}, 1)
+	require(t, e)
+	api.refused(t, 409, "taken_over", "tasks/"+id+"/resume", obj{"request_id": "early"})
+	var st agent.State
+	f.task(t, &st, "run", "-task", id)
+	if v = f.settled(t, id); st.State != "taken_over" || len(v.Agent.Turns) != turns || v.Takeover == nil || slices.ContainsFunc(v.Jobs, func(j *jobs.Job) bool { return j.Kind == "run" }) {
+		t.Fatal(st, string(encodeTest(v)))
+	}
+
+	draft := func(request string, base int, by, label, rule string) obj {
+		return obj{"request_id": request, "body": obj{"draft_id": "rule", "task_id": id, "base_version": base, "by": by, "content": obj{"label": label, "rule": rule}}}
+	}
+	for range 2 {
+		api.ask(t, 200, "drafts", draft("d1", 0, "tester", "a", "x"), nil)
+	}
+	api.ask(t, 200, "drafts", draft("d2", 1, "model", "a", "y"), nil)
+	api.refused(t, 409, "draft_conflict", "drafts", draft("d3", 1, "tester", "b", "z"))
+	var three struct {
+		Start, Theirs, Yours jobs.Draft
+		Fields               []string
+	}
+	api.ask(t, 409, "drafts", draft("d3", 1, "tester", "b", "z"), &three)
+	if three.Start.Version != 1 || three.Theirs.By != "model" || three.Yours.By != "tester" || !slices.Equal(three.Fields, []string{"rule"}) {
+		t.Fatalf("%+v", three)
+	}
+	var drafts struct {
+		Drafts []struct {
+			Version int
+			Changed []string
+			Invalid []string `json:"invalid_jobs"`
+		}
+	}
+	api.ask(t, 200, "drafts?task="+id, nil, &drafts)
+	if len(drafts.Drafts) != 1 || drafts.Drafts[0].Version != 2 || !slices.Equal(drafts.Drafts[0].Changed, []string{"rule"}) || len(drafts.Drafts[0].Invalid) != 1 {
+		t.Fatalf("%+v", drafts)
+	}
+
+	back := obj{"request_id": "back", "body": obj{"takeover_id": held.Takeover.ID, "by": "tester", "exceptions": []string{"c00650"}}}
+	for range 2 {
+		api.ask(t, 200, "tasks/"+id+"/handback", back, nil)
+	}
+	api.ask(t, 200, "tasks/"+id+"/pause", obj{"request_id": "pause"}, nil)
+	f.task(t, &st, "run", "-task", id)
+	if v = f.settled(t, id); st.State != "paused" || !v.Paused || len(v.Agent.Turns) != turns {
+		t.Fatal(st, string(encodeTest(v)))
+	}
+	api.ask(t, 200, "tasks/"+id+"/resume", obj{"request_id": "go"}, nil)
+	if v = f.settled(t, id); v.State.State != "completed" || len(v.Agent.Turns) != 8 || v.Agent.Usage.Settled != 1032 {
+		t.Fatal(string(encodeTest(v)))
+	}
+	// Late copies of earlier requests change nothing.
+	api.ask(t, 200, "tasks/"+id+"/pause", obj{"request_id": "pause"}, nil)
+	api.ask(t, 200, "tasks/"+id+"/takeover", take, nil)
+	if v = f.settled(t, id); v.Paused || v.Takeover != nil || v.State.State != "completed" {
+		t.Fatal(string(encodeTest(v)))
+	}
+	api.refused(t, 409, "conflict", "tasks/"+id+"/pause", obj{"request_id": "go"})
+
+	var list struct {
+		Events []jobs.Event `json:"events"`
+	}
+	api.ask(t, 200, "events?after=3", nil, &list)
+	if len(list.Events) < 10 || list.Events[0].Seq != 4 {
+		t.Fatal(list)
+	}
+	q, e := http.NewRequestWithContext(t.Context(), "GET", api.URL+"/v1/events/stream?after=3", nil)
+	require(t, e)
+	q.Header.Set("Authorization", "Bearer "+api.Token)
+	stream, e := http.DefaultClient.Do(q)
+	require(t, e)
+	defer stream.Body.Close()
+	if line, e := bufio.NewReader(stream.Body).ReadString('\n'); e != nil || line != "id: 4\n" {
+		t.Fatal(line, e)
+	}
+}
+
+func TestDeskDecisions(t *testing.T) {
+	t.Parallel()
+	f := taskSetup(t)
+	f.share(t)
+	api := f.api
+	var p policy.Policy
+	api.ask(t, 200, "policy/t01", nil, &p)
+	if p.Version != 1 || len(p.Grants) != 10 {
+		t.Fatal(string(encodeTest(p)))
+	}
+	p.Grants = p.Grants[:1]
+	publish := func(request, confirm string, base int) obj {
+		return obj{"request_id": request, "body": obj{"base_version": base, "confirm": confirm, "policy": p}}
+	}
+	api.refused(t, 403, "unauthorized", "policy/t01", publish("p1", "", 1))
+	api.refused(t, 400, "bad_request", "policy/t02", publish("p2", "我確認這份策略", 1))
+	api.refused(t, 409, "conflict", "policy/t01", publish("p3", "我確認這份策略", 7))
+	for range 2 {
+		var now policy.Policy
+		api.ask(t, 200, "policy/t01", publish("p4", "我確認這份策略", 1), &now)
+		if now.Version != 2 || len(now.Grants) != 1 {
+			t.Fatal(string(encodeTest(now)))
+		}
+	}
+	var money struct {
+		Config struct {
+			Version int              `json:"version"`
+			Prices  map[string]int64 `json:"prices"`
+		} `json:"config"`
+	}
+	api.ask(t, 200, "budget?study=t01", nil, &money)
+	change := func(request, confirm string) obj {
+		return obj{"request_id": request, "body": obj{"base_version": money.Config.Version, "confirm": confirm, "config": obj{"prices": obj{"local/model_call": 5}}}}
+	}
+	api.refused(t, 403, "unauthorized", "budget", change("b1", "yes"))
+	api.ask(t, 200, "budget", change("b2", "我確認這份額度與價格"), nil)
+	api.ask(t, 200, "budget?study=t01", nil, &money)
+	if money.Config.Prices["local/model_call"] != 5 {
+		t.Fatal(money)
+	}
+	var all struct {
+		Acceptance []struct {
+			Path            string
+			Synthetic, Real struct{ Status string }
+		}
+	}
+	api.ask(t, 200, "acceptance", nil, &all)
+	if len(all.Acceptance) != 4 || all.Acceptance[0].Real.Status != "pending" || all.Acceptance[0].Synthetic.Status != "pending" {
+		t.Fatal(all)
+	}
+	require(t, os.MkdirAll(filepath.Join(f.work, "acceptance"), 0700))
+	require(t, os.WriteFile(filepath.Join(f.work, "acceptance", "direct.json"), []byte(`{"schema":"ariadne.acceptance/v1","path":"direct","synthetic":{"status":"pass","evidence":[]},"real":{"status":"pending"}}`), 0600))
+	api.refused(t, 409, "unverified", "acceptance", nil)
+
+	for _, route := range []string{"jobs/none", "tasks/agent-none", "code-changes/none", "egress/none", "drafts/none"} {
+		if code, e := api.call(route, nil, nil); e != nil || code != 404 {
+			t.Error(route, code, e)
+		}
+	}
+	for name, body := range map[string]any{
+		"no id":   obj{"body": obj{}},
+		"path":    obj{"request_id": "../x"},
+		"unknown": obj{"request_id": "u", "body": obj{"force": true}},
+	} {
+		if code, e := api.call("tasks/task/stop", body, nil); e != nil || code != 400 {
+			t.Error(name, code, e)
+		}
+	}
+	without := api
+	without.Token = strings.Repeat("0", 64)
+	for _, route := range []string{"tasks", "events", "policy/t01", "channels"} {
+		if code, e := without.call(route, nil, nil); e != nil || code != 401 {
+			t.Error(route, code, e)
+		}
+	}
+}

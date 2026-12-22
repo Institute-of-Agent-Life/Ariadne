@@ -184,6 +184,22 @@ func checkpoint(j *jobs.Job) string {
 	}
 	return ""
 }
+
+// Snapshot reads again what an approval compares with the risk record: the
+// checkpoint of the job and the inputs that it would use now.
+func Snapshot(s *jobs.Store) func(*jobs.Job) (string, string, error) {
+	return func(j *jobs.Job) (string, string, error) {
+		if s.ResourceObject == nil {
+			return "", "", jobs.ErrUnverified
+		}
+		raw, e := s.ResourceObject(j)
+		var o Object
+		if e == nil {
+			e = json.Unmarshal(raw, &o)
+		}
+		return checkpoint(j), o.BaseRunSHA256, e
+	}
+}
 func waitFile(id string) string { return "policy/waiting/" + id + ".json" }
 func gate(s *jobs.Store, j *jobs.Job, p Policy, o Object, approving bool) error {
 	list, e := risks(s)

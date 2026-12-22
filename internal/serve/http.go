@@ -211,6 +211,15 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		failure(w, lineage.ErrNotFound)
 		return
 	}
+	if a.desk != nil {
+		if e := a.store.checkLocation(); e != nil {
+			failure(w, e)
+			return
+		}
+		if a.desk.serve(w, r, path[1:], data) {
+			return
+		}
+	}
 	switch {
 	case r.Method == "GET" && path[1] == "core" && len(path) == 2:
 		reply(w, 200, a.core)

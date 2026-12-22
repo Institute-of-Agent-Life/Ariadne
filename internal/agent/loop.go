@@ -248,9 +248,18 @@ func (r *Runner) Advance(ctx context.Context, task string) (State, error) {
 		} else if e != nil {
 			return State{}, e
 		}
+		if r.Halt != nil && r.Halt() {
+			return State{State: "halted", Detail: "核心正在結束，任務沒有繼續"}, nil
+		}
 		hist, e := r.history(task)
 		if e != nil {
 			return State{}, e
+		}
+		if r.Paused(task) {
+			if len(hist) > 0 {
+				e = r.settle(ctx, spec, t, hist)
+			}
+			return State{State: "paused"}, e
 		}
 		st, e := r.move(ctx, spec, t, hist, retry)
 		if e != nil {

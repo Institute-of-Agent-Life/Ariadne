@@ -17,7 +17,6 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
 )
 
 func must(t *testing.T, e error) {
@@ -107,13 +106,17 @@ type pick struct {
 	Start, End int
 }
 
+// Serve is the real service. It uses this package, so only the external part
+// of the tests can import it.
+var Serve func(context.Context, string, string, string, io.Reader, io.Writer) error
+
 func selectText(t *testing.T, s *jobs.Store, c *Catalog, picks ...pick) Access {
 	t.Helper()
 	in, w := io.Pipe()
 	out, writer := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		done <- serve.Run(context.Background(), c.runs, s.Root.Name(), "127.0.0.1:0", in, writer)
+		done <- Serve(context.Background(), c.runs, s.Root.Name(), "127.0.0.1:0", in, writer)
 		writer.Close()
 	}()
 	defer func() { w.Close(); must(t, <-done); out.Close() }()

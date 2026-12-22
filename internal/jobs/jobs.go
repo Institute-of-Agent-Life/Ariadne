@@ -174,6 +174,35 @@ func (s *Store) stage(name string) error {
 }
 func (j *Job) dir() string  { return "jobs/" + j.ID + "/" }
 func (j *Job) script() bool { return j.Kind == "run" || j.Kind == "preview" }
+
+// Pausable reports whether the processes of a job can be held where they are.
+// Nothing outside this machine can.
+func (j *Job) Pausable() bool { return j.script() && j.Exec == "started" && !j.StopRequested }
+
+// Jobs lists the jobs of a task, or all of them, in the order of their ids.
+func (s *Store) Jobs(task string) ([]*Job, error) {
+	names, e := s.names("jobs")
+	if e != nil {
+		return nil, e
+	}
+	out := []*Job{}
+	for _, id := range names {
+		if !strings.HasPrefix(id, "job-") {
+			continue
+		}
+		j, e := s.Get(id)
+		if errors.Is(e, os.ErrNotExist) {
+			continue // a registration that was interrupted or is in conflict
+		}
+		if e != nil {
+			return nil, e
+		}
+		if task == "" || j.TaskID == task {
+			out = append(out, j)
+		}
+	}
+	return out, nil
+}
 func (j *Job) Terminal() bool {
 	return j.Exec == "exited" || j.Exec == "abandoned" || j.Exec == "unverified"
 }

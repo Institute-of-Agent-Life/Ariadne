@@ -24,6 +24,7 @@ type api struct {
 	store       *store
 	reader      func(*lineage.Run) evidence
 	core        Core
+	desk        *desk // only in a running core
 }
 
 // Run serves until ctx ends or in closes. A nil in is a resident core, which
@@ -52,6 +53,12 @@ func Run(ctx context.Context, runs, workspace, addr string, in io.Reader, out io
 	defer lock.Close()
 	withdraw(a.store.work)
 	defer withdraw(a.store.work)
+	ending, end := context.WithCancel(context.Background())
+	defer end()
+	if a.desk, err = openDesk(ending, a.runs, a.store.work); err != nil {
+		return err
+	}
+	defer a.desk.Close()
 	if err = a.announce(); err != nil {
 		return err
 	}
@@ -71,6 +78,8 @@ func Run(ctx context.Context, runs, workspace, addr string, in io.Reader, out io
 	case err = <-done:
 		return err
 	}
+	end()
+	defer a.desk.engine.close(5 * time.Second)
 	grace, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err = server.Shutdown(grace); err != nil {

@@ -46,7 +46,7 @@ func (s *Store) SaveDraft(d Draft) (Draft, error) {
 	if !safe.MatchString(d.ID) || !safe.MatchString(d.RequestID) || !safe.MatchString(d.TaskID) || strings.TrimSpace(d.By) == "" || d.Base < 0 || len(d.Content) == 0 {
 		return d, ErrConflict
 	}
-	return d, s.Locked(func() error {
+	e := s.Locked(func() error {
 		all, e := s.Draft(d.ID)
 		if e != nil && !errors.Is(e, os.ErrNotExist) {
 			return e
@@ -85,6 +85,7 @@ func (s *Store) SaveDraft(d Draft) (Draft, error) {
 		}
 		return s.Emit("draft_saved", d.TaskID, "", map[string]any{"draft_id": d.ID, "version": d.Version, "by": d.By})
 	})
+	return d, e
 }
 
 // Draft returns all versions of a draft, oldest first.

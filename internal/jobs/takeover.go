@@ -132,7 +132,7 @@ func (s *Store) HandBack(b Handback) (Handback, error) {
 	if !safe.MatchString(b.RequestID) || !safe.MatchString(b.TakeoverID) || strings.TrimSpace(b.By) == "" {
 		return b, ErrConflict
 	}
-	return b, s.Locked(func() error {
+	e := s.Locked(func() error {
 		if e := s.RepairDirtyLocked(); e != nil {
 			return e
 		}
@@ -159,6 +159,7 @@ func (s *Store) HandBack(b Handback) (Handback, error) {
 		}
 		return s.Emit("handed_back", t.TaskID, "", map[string]string{"takeover_id": t.ID, "by": b.By})
 	})
+	return b, e
 }
 
 // HandedBack returns the end of a takeover, or nil while it lasts.

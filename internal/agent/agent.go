@@ -96,6 +96,8 @@ type Copy struct {
 type Runner struct {
 	// Provider opens the adapter of a channel.
 	Provider func(model.Settings) (model.Provider, error)
+	// Halt stops an advance before its next step.
+	Halt func() bool
 
 	d        *branch.Dispatcher
 	s        *jobs.Store
@@ -647,6 +649,35 @@ func (r *Runner) Stop(task string) error {
 	}
 	return nil
 }
+
+// Pause keeps a task from sending another turn. A turn that is on its way
+// cannot be held. Its answer and the calls in it are still finished.
+func (r *Runner) Pause(task string) error {
+	if _, _, e := r.spec(task); e != nil {
+		return e
+	}
+	return r.s.Locked(func() error {
+		return r.s.SaveLocked(pauseFile(task), map[string]string{"at": time.Now().UTC().Format(time.RFC3339Nano)})
+	})
+}
+
+// Unpause lets the task go on. The caller advances it.
+func (r *Runner) Unpause(task string) error {
+	if _, _, e := r.spec(task); e != nil {
+		return e
+	}
+	return r.s.Locked(func() error {
+		return r.s.RemoveLocked(pauseFile(task))
+	})
+}
+
+// Paused reports whether the researcher holds the task.
+func (r *Runner) Paused(task string) bool {
+	_, e := r.s.Root.Lstat(pauseFile(task))
+	return !errors.Is(e, os.ErrNotExist)
+}
+func pauseFile(task string) string { return "tasks/" + task + "/paused.json" }
+
 func (r *Runner) stopped(task string) bool {
 	_, e := r.s.Root.Lstat(stopFile(task))
 	return !errors.Is(e, os.ErrNotExist)
