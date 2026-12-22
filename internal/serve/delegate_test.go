@@ -318,9 +318,13 @@ func (l *lab) look(task string) (v taskView) {
 	return v
 }
 
+// patience ends a wait for something that never comes. It says nothing about
+// speed: with the whole suite running, one errand can take half a minute.
+const patience = 5 * time.Minute
+
 func (l *lab) until(what string, ok func() bool) {
 	l.Helper()
-	for end := time.Now().Add(90 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(patience); !ok(); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
 			l.Fatal("no sign of ", what)
 		}

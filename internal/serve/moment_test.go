@@ -118,7 +118,7 @@ func (m *moment) begin() {
 	go func() { defer close(done); m.confirm() }()
 	select {
 	case <-done:
-	case <-time.After(30 * time.Second):
+	case <-time.After(patience):
 		m.Fatal("no answer")
 	}
 }
@@ -196,7 +196,7 @@ func (m *moment) killed() {
 	go m.confirm()
 	select {
 	case <-gone:
-	case <-time.After(30 * time.Second):
+	case <-time.After(patience):
 		m.Fatal("the errand never came here")
 	}
 	m.desk.engine.close(soon(m.T, 0))
