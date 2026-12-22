@@ -809,7 +809,7 @@ func TestRevoked(t *testing.T) {
 		}
 	})
 	// The last moment before the submission starts, in its first or second check.
-	for name, lower := range map[string]bool{"grant": false, "disclosure": true} {
+	for name, lower := range map[string]bool{"grant": false, "disclosure": true, "takeover": false} {
 		t.Run("sending-"+name, func(t *testing.T) {
 			l, svc := serving(t, "full")
 			l.request.Access.Level = "full"
@@ -818,6 +818,11 @@ func TestRevoked(t *testing.T) {
 					return
 				}
 				l.fault = nil
+				if name == "takeover" {
+					held := jobs.Takeover{Schema: "ariadne.takeover/v1", ID: jobs.TakeoverID("take"), RequestID: "take", TaskID: l.request.TaskID, By: "r", Researcher: policy.Local()}
+					must(t, l.Store.Locked(func() error { return l.Store.CreateLocked("takeovers/"+held.ID+".json", held) }))
+					return
+				}
 				if !lower {
 					l.revoke()
 					return

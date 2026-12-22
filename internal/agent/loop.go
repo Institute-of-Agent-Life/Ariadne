@@ -241,6 +241,13 @@ func (r *Runner) Advance(ctx context.Context, task string) (State, error) {
 		if r.stopped(task) {
 			return State{State: "stopped"}, nil
 		}
+		if e := r.s.Locked(func() error {
+			return r.s.TakenLocked(&jobs.Job{Binding: jobs.Binding{TaskID: task, Executor: spec.Executor}})
+		}); errors.Is(e, jobs.ErrTaken) {
+			return State{State: "taken_over", Detail: e.Error()}, nil
+		} else if e != nil {
+			return State{}, e
+		}
 		hist, e := r.history(task)
 		if e != nil {
 			return State{}, e
@@ -301,6 +308,9 @@ func (r *Runner) move(ctx context.Context, spec Spec, t jobs.Task, hist []turnSt
 func (r *Runner) refusedState(t jobs.Task, e error) (State, error) {
 	if e == nil {
 		return State{}, nil
+	}
+	if errors.Is(e, jobs.ErrTaken) {
+		return State{State: "taken_over", Detail: jobs.ErrTaken.Error()}, nil
 	}
 	hist, err := r.history(t.ID)
 	if err != nil {

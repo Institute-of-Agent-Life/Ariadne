@@ -236,6 +236,11 @@ func TestWithdrawnLaunch(t *testing.T) {
 			})
 		},
 		"stopped": func(f *fixture, id string) { must(f.t, f.Stop(id)) },
+		// The takeover is on record, but nobody has asked the turn to stop yet.
+		"taken": func(f *fixture, id string) {
+			held := jobs.Takeover{Schema: "ariadne.takeover/v1", ID: jobs.TakeoverID("take"), RequestID: "take", TaskID: id, Study: "t01", By: "r", Researcher: policy.Local()}
+			must(f.t, f.s.Locked(func() error { return f.s.CreateLocked("takeovers/"+held.ID+".json", held) }))
+		},
 		// Nothing announces that a grant ran out.
 		"expired": func(f *fixture, _ string) {
 			ends := time.Now().Add(500 * time.Millisecond)
@@ -280,7 +285,7 @@ func TestWithdrawnLaunch(t *testing.T) {
 				}
 				return
 			}
-			if f.sent() != 1 || turn.Exec != "abandoned" || turn.CostState != "settled" || turn.Cost != 0 || turn.Reply != "" || st.State != "blocked" && st.State != "stopped" {
+			if f.sent() != 1 || turn.Exec != "abandoned" || turn.CostState != "settled" || turn.Cost != 0 || turn.Reply != "" || st.State != map[string]string{"stopped": "stopped", "taken": "taken_over"}[name] && (st.State != "blocked" || name == "taken") {
 				t.Fatal(f.sent(), st, string(encode(turn)))
 			}
 			// The task is bound to its copy, so another attempt sends nothing either.
