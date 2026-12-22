@@ -1,0 +1,137 @@
+// Package serve exposes verified, read-only runs and workspace selections on loopback.
+package serve
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+)
+
+type api struct {
+	host, token string
+	runs        *os.Root
+	store       *store
+	reader      func(*lineage.Run) evidence
+}
+
+func Run(ctx context.Context, runs, workspace, addr string, in io.Reader, out io.Writer) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil || host != "127.0.0.1" && host != "::1" {
+		return errors.New("监听地址只允许 127.0.0.1 或 ::1，并须指定端口")
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("无法监听本机地址: %w", err)
+	}
+	defer ln.Close()
+	var secret [32]byte
+	rand.Read(secret[:])
+	a, err := newAPI(runs, workspace, ln.Addr().String(), hex.EncodeToString(secret[:]))
+	if err != nil {
+		return err
+	}
+	defer a.close()
+	if err = json.NewEncoder(out).Encode(map[string]string{"url": "http://" + a.host, "token": a.token}); err != nil {
+		return err
+	}
+	server := &http.Server{Handler: a, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second}
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(ln) }()
+	eof := make(chan struct{})
+	go func() { io.Copy(io.Discard, in); close(eof) }()
+	select {
+	case <-ctx.Done():
+	case <-eof:
+	case err = <-done:
+		return err
+	}
+	grace, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err = server.Shutdown(grace); err != nil {
+		return server.Close()
+	}
+	return nil
+}
+
+func realRoot(dir string) (*os.Root, error) {
+	p, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, err
+	}
+	p, err = filepath.Abs(p)
+	if err != nil {
+		return nil, err
+	}
+	return os.OpenRoot(p)
+}
+
+// The descriptors survive a rename. Check the original resolved paths as
+// well, including ancestors that may have been replaced by symlinks.
+func checkRoots(runs, work *os.Root) error {
+	runInfo, err := runs.Stat(".")
+	if err != nil {
+		return err
+	}
+	workInfo, err := work.Stat(".")
+	if err != nil {
+		return err
+	}
+	if err := disjoint(runs.Name(), runInfo, workInfo); err != nil {
+		return err
+	}
+	return disjoint(work.Name(), workInfo, runInfo)
+}
+
+func disjoint(name string, pinned, other os.FileInfo) error {
+	for p := name; ; p = filepath.Dir(p) {
+		current, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		if !current.IsDir() || p == name && !os.SameFile(pinned, current) {
+			return errors.New("运行目录或工作区已移动或被替换")
+		}
+		if os.SameFile(other, current) {
+			return errors.New("运行目录与工作区不能相同或互相包含")
+		}
+		if filepath.Dir(p) == p {
+			return nil
+		}
+	}
+}
+
+func newAPI(runs, workspace, host, token string) (*api, error) {
+	work, err := realRoot(workspace)
+	if err != nil {
+		return nil, fmt.Errorf("无法打开工作区: %w", err)
+	}
+	root, err := realRoot(runs)
+	if err != nil {
+		work.Close()
+		return nil, fmt.Errorf("无法打开运行目录: %w", err)
+	}
+	s, err := openStore(work, root)
+	if err != nil {
+		work.Close()
+		root.Close()
+		return nil, fmt.Errorf("无法打开选区目录: %w", err)
+	}
+	return &api{runs: root, store: s, host: host, token: token}, nil
+}
+
+func (a *api) close() {
+	a.store.root.Close()
+	a.store.work.Close()
+	a.runs.Close()
+}

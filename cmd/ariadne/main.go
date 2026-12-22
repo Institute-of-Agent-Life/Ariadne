@@ -12,6 +12,9 @@ import (
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, out, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "serve" {
+		return serveCommand(args[1:], out, stderr)
+	}
 	if len(args) >= 2 && args[0] == "baseline" && (args[1] == "compare" || args[1] == "accept") {
 		return review(args[1:], out, stderr)
 	}
