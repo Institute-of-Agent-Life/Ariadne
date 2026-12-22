@@ -6,7 +6,8 @@ import type { Adoption, Authorization, LeverState, ProposalState, SweepState, De
   Refusal, Summary, Sweep } from '../branch'
 import { changeText, ProposalForm, type ProposalProps } from './ProposalForm'
 import { AdoptionChecks, PreviewPanel, SweepSummary } from './BranchEvidence'
-import { progress, sweepGrants, validateSummary, validateSweep, type SweepGrant } from './sweepRecovery'
+import { sweepGrants, validateSweep } from './sweepRecovery'
+import { canExecute, checking, choose, fail, locked, missing, receive, unselected, verify, type GrantState } from './sweepGrant'
 import { useBranchWrites, type Choice, type Operation } from './branchRequests'
 
 function retryDetails(op: Exclude<Operation, { kind: '授权运行' }>) {
@@ -72,7 +73,7 @@ export function BranchDesk(props: ProposalProps) {
   const [states, setStates] = useState<ProposalState[]>([])
   const proposals = states.map(s => s.proposal).filter(p => !p.generated)
   const [reload, setReload] = useState(0)
-  const { submit, pending, sending, receipt, acknowledge } = useBranchWrites(props.run)
+  const { submit, pending, sending, grant, setGrant, receipt, acknowledge } = useBranchWrites(props.run)
   const [description, edit] = useState<Description>({ label: '', purpose: '', created_by: '', reason: '' })
   const [checked, setChecked] = useState<string[]>([])
   const [previews, setPreviews] = useState<Record<string, Preview>>({})
@@ -81,23 +82,20 @@ export function BranchDesk(props: ProposalProps) {
   const [auths, setAuths] = useState<Authorization[]>([])
   const [chosenRuns, setChosenRuns] = useState<Record<string, string>>({})
   const [refusals, setRefusals] = useState<Refusal[]>([])
-  const [sweep, setSweep] = useState<Sweep>()
+  const { sweep, summary, target } = grant
   const grants = sweepGrants(states)
-  const [restored, setRestored] = useState<ReturnType<typeof progress>>()
-  const [sweepReady, setSweepReady] = useState(false)
-  const [summary, setSummary] = useState<Summary>()
   const [adoptions, setAdoptions] = useState<Adoption[]>([])
   const [busy, setBusy] = useState(true)
   const mounted = useRef(false)
   const [error, setError] = useState('')
+  const verified = grant.phase === 'verified' ? grant : undefined
   const selected = proposals.filter(p => checked.includes(p.id))
   const sweeping = sweep && checked.includes(sweep.id)
-  const sweepAuth = restored ?? (sweep && auths.find(a => a.items.length === 1 && a.items.some(i =>
-    'sweep' in i && i.sweep === sweep.id && i.sweep_sha256 === sweep.sweep_sha256)))
-  const sweepComplete = summary ? summary.status === 'complete' : !!restored && restored.completed === sweep?.expected.length
+  const sweepComplete = summary?.status === 'complete' || !!sweep && grant.completed === sweep.expected.length
+  const draft = grant.phase === 'draft' && !grants.some(g => g.sweep === sweep?.id)
   const ready = (id: string) => authorizable(previews[id]?.status, !!previews[id]?.in_scope)
   const blocked = sweep?.entries.filter(e => previews[e.proposal] && !ready(e.proposal)) ?? []
-  const canAuthorize = sweeping ? sweepReady && !sweepAuth && !blocked.length : selected.length > 0 && selected.every(p => ready(p.id))
+  const canAuthorize = sweeping ? draft && !blocked.length : selected.length > 0 && selected.every(p => ready(p.id))
 
   useEffect(() => {
     mounted.current = true
@@ -109,10 +107,8 @@ export function BranchDesk(props: ProposalProps) {
     setChecked([])
     setPreviews({})
     setAuths([])
-    setSweep(undefined)
-    setRestored(undefined)
-    setSweepReady(false)
-    setSummary(undefined)
+    const check = checking(grant)
+    setGrant(check)
     setChosenRuns({})
     show(undefined)
     const run = props.run
@@ -125,17 +121,12 @@ export function BranchDesk(props: ProposalProps) {
       if (base.status === 'rejected') failures.push(base.reason.message)
       else if (base.value.base.run !== run) failures.push('杠杆基准不符')
       else setLevers(base.value)
-      if (list.status === 'rejected') failures.push(list.reason.message)
+      if (list.status === 'rejected') setGrant(fail(check, list.reason.message))
       else {
         const local = list.value.proposals.filter(s => s.proposal.base.run === run)
         setStates(local)
-        const available = sweepGrants(local)
-        const first = available.find(g => g.id === sweepAuth?.id) ?? available[0]
-        if (first) {
-          try { await restoreSweep(first, available, () => active) }
-          catch (e) { failures.push((e as Error).message) }
-          if (!active) return
-        }
+        await loadGrant(check, local, () => active)
+        if (!active) return
       }
       setError(failures.join(' · '))
       setBusy(false)
@@ -225,13 +216,11 @@ export function BranchDesk(props: ProposalProps) {
               'proposal' in i && i.proposal === p.id && i.version === p.version &&
               i.content_sha256 === p.digest && i.base_run_sha256 === p.base))
           if (!matches || auth.limit !== 1) throw Error('授权回执与确认范围不符')
-          setAuths([auth, ...auths])
           setChecked([])
-          if ('sweep' in op.choice && op.choice.sweep.id !== sweep?.id) {
-            setRestored(undefined)
-            setSweep(op.choice.sweep)
-            await readSummary(op.choice.sweep, auth.id)
-          }
+          if ('sweep' in op.choice) {
+            const s = op.choice.sweep
+            await loadGrant(choose(grant, { id: auth.id, sweep: s.id, digest: s.sweep_sha256 }))
+          } else setAuths([auth, ...auths])
           break
         }
         case '运行提案':
@@ -240,21 +229,13 @@ export function BranchDesk(props: ProposalProps) {
         case '建立扫描': {
           const s = value as Sweep
           validateSweep(s, props.run)
-          setRestored(undefined)
-          setSweep(s)
           setChecked([])
-          await readSummary(s)
+          await loadGrant({ phase: 'checking', sweep: s, errors: [] })
           break
         }
         case '执行扫描': {
-          const data = value as Summary
-          validateSummary(op.sweep, data)
-          if (data.authorization !== op.authorization) throw Error('摘要与扫描授权不符')
-          const grant = grants.find(g => g.id === op.authorization)
-          setRestored(grant ? progress(op.sweep, grant) : undefined)
-          setSweep(op.sweep)
-          setSweepReady(true)
-          setSummary(data)
+          try { setGrant(receive(grant, op.sweep, op.authorization, value as Summary)) }
+          catch (e) { setGrant(fail(grant, (e as Error).message)) }
           break
         }
         case '采纳': {
@@ -271,49 +252,30 @@ export function BranchDesk(props: ProposalProps) {
     })
   }, [receipt, busy, acknowledge])
 
-  async function restoreSweep(grant: SweepGrant, available = grants, active = () => true) {
-    setRestored(undefined)
-    setSweepReady(false)
-    setSweep(undefined)
-    setSummary(undefined)
+  async function loadGrant(check: GrantState, initial?: ProposalState[], active = () => mounted.current) {
+    const id = check.target?.sweep ?? check.sweep?.id
+    if (!id) return setGrant(unselected)
+    // Pin the choice before either GET. No read may choose a different grant.
+    setGrant(check)
     setChecked([])
-    const data = await api<SweepState>('sweeps/' + grant.sweep)
-    if (!active()) return
-    validateSweep(data.sweep, props.run)
-    setRestored(progress(data.sweep, grant))
-    setSweep(data.sweep)
-    if (data.summary) displaySummary(data.sweep, data.summary, grant.id, available)
-    setSweepReady(true)
-  }
-  async function readSummary(s: Sweep, grant?: string) {
-    setSweepReady(false)
-    setSummary(undefined)
-    const data = await api<SweepState>('sweeps/' + s.id)
-    validateSweep(data.sweep, props.run)
-    if (data.sweep.id !== s.id || data.sweep.sweep_sha256 !== s.sweep_sha256) throw Error('扫描绑定不符')
-    let available = grants
-    if (grant && grant === restored?.id && data.summary?.authorization !== grant) {
-      // Refresh the per-key results too when GET has no summary for this grant.
-      const list = await api<{ proposals: ProposalState[] }>('proposals')
-      const local = list.proposals.filter(state => state.proposal.base.run === props.run)
-      available = sweepGrants(local)
-      const selected = available.find(g => g.id === grant)
-      if (!selected) throw Error('缺少扫描授权')
-      setRestored(progress(s, selected))
-      setStates(local)
-    }
-    if (data.summary) displaySummary(s, data.summary, grant, available)
-    setSweepReady(true)
-  }
-  function displaySummary(s: Sweep, data: Summary, grant: string | undefined, available: SweepGrant[]) {
-    validateSummary(s, data)
-    // GET returns the newest summary across all grants. A different owner
-    // must also be bound to this sweep, but cannot supply our progress.
-    if (data.authorization === grant) setSummary(data)
-    else if (data.authorization) {
-      const owner = available.find(g => g.id === data.authorization)
-      if (!owner) throw Error('摘要与扫描授权不符')
-      progress(s, owner)
+    try {
+      let available = sweepGrants(initial ?? states)
+      if (initial && check.target && !available.some(g => g.id === check.target?.id)) {
+        return setGrant(missing(check))
+      }
+      const data = await api<SweepState>('sweeps/' + id)
+      if (!active()) return
+      if (!initial && check.target) {
+        // A switch may follow another grant's execution on the same mount.
+        const list = await api<{ proposals: ProposalState[] }>('proposals')
+        if (!active()) return
+        const local = list.proposals.filter(s => s.proposal.base.run === props.run)
+        setStates(local)
+        available = sweepGrants(local)
+      }
+      setGrant(verify(check, props.run, data, available))
+    } catch (e) {
+      if (active()) setGrant(fail(check, (e as Error).message))
     }
   }
   function statusDetails({ proposal: p, previews: versions, authorizations }: ProposalState) {
@@ -331,18 +293,20 @@ export function BranchDesk(props: ProposalProps) {
     </>
   }
   const generated = states.filter(s => s.proposal.generated)
+  const alerts = [...grant.errors, error].filter(Boolean)
   return <section className="derive">
-    {error && <p role="alert" className="warning">{error}</p>}
+    {alerts.length > 0 && <p role="alert" className="warning">{[...new Set(alerts)].join(' · ')}</p>}
     {(busy || sending) && <p role="status">正在处理…</p>}
     <fieldset disabled={busy || sending || !!choice}>
       {pending.map(({ id, operation: op }) => <div key={id} className="warning">
         <p>{op.kind} · 回执未确认 · {id}</p>
         {op.kind === '授权运行'
-          ? <button data-testid="retry-authorization"
+          ? <button data-testid="retry-authorization" disabled={'sweep' in op.choice && locked(grant)}
               onClick={() => setChoice({ ...op.choice, retry: op.intent })}>重新确认原授权</button>
           : <>
             <small>{retryDetails(op)}</small>
-            <button data-testid="retry-write" onClick={() => execute(op)}>重试原请求</button>
+            <button data-testid="retry-write" disabled={op.kind === '执行扫描' ? verified?.target.id !== op.authorization :
+              op.kind === '建立扫描' && locked(grant)} onClick={() => execute(op)}>重试原请求</button>
           </>}
       </div>)}
       <button data-testid="branch-reload" onClick={() => setReload(n => n + 1)}>重读杠杆与提案</button>
@@ -397,18 +361,19 @@ export function BranchDesk(props: ProposalProps) {
           {statusDetails(state)}
         </article>)}
       </details>}
-      <button data-testid="sweep-new" disabled={!levers?.declaration.levers.some(l => l.id === 'restore')}
+      <button data-testid="sweep-new" disabled={locked(grant) || !levers?.declaration.levers.some(l => l.id === 'restore')}
         onClick={() => execute({ kind: '建立扫描', base: props.run })}>建立扫描</button>
-      {grants.length > 0 && <label>已授权扫描<select value={restored?.id ?? ''}
+      {target && !verified && <p>待核验授权 · {target.id}</p>}
+      {grants.length > 0 && <label>已授权扫描<select disabled={locked(grant)} value={verified?.target.id ?? ''}
         onChange={e => {
           const selected = grants.find(g => g.id === e.target.value)
-          if (selected) perform(() => restoreSweep(selected))
+          if (selected && !locked(grant)) perform(() => loadGrant(choose(grant, selected)))
         }}>
-        {!restored && <option value="">选择已有扫描</option>}
+        {!verified && <option value="">选择已有扫描</option>}
         {grants.map(g => <option key={g.id} value={g.id}>{g.sweep} · {g.id}</option>)}
       </select></label>}
       {sweep && <article data-testid={'sweep-' + sweep.id}>
-        <label><input type="checkbox" data-testid={'check-' + sweep.id} disabled={!!selected.length || !!sweepAuth || !sweepReady}
+        <label><input type="checkbox" data-testid={'check-' + sweep.id} disabled={!!selected.length || !draft}
           checked={!!sweeping} onChange={e => setChecked(e.target.checked ? [sweep.id] : [])} />
           预期 {sweep.expected.length} 个键 · {sweep.id}</label>
         <details><summary>逐支预览</summary>
@@ -425,18 +390,19 @@ export function BranchDesk(props: ProposalProps) {
           </div>)}
         </details>
         {!!blocked.length && <p className="warning">以下键的预览未通过 · {blocked.map(e => e.key).join('、')}</p>}
-        <button data-testid="sweep-refresh" onClick={() => perform(() => readSummary(sweep, sweepAuth?.id))}>刷新摘要</button>
-        <button data-testid="sweep-run" disabled={!sweepReady || !sweepAuth || !!blocked.length ||
-          sweepComplete || pending.some(({ operation: op }) =>
-            op.kind === '执行扫描' && op.sweep.id === sweep.id)}
-          onClick={() => sweepAuth && execute({ kind: '执行扫描', sweep, authorization: sweepAuth.id })}>
-          {sweepComplete ? '扫描已完成' : restored?.completed || summary?.status === 'partial' ? '继续扫描' : '执行扫描'}</button>
       </article>}
+      {(sweep || target) && <>
+        <button data-testid="sweep-refresh" onClick={() => perform(() => loadGrant(checking(grant)))}>刷新摘要</button>
+        <button data-testid="sweep-run" disabled={!canExecute(grant) || !!blocked.length ||
+          pending.some(({ operation: op }) => op.kind === '执行扫描' && op.sweep.id === sweep?.id)}
+          onClick={() => verified && execute({ kind: '执行扫描', sweep: verified.sweep, authorization: verified.target.id })}>
+          {sweepComplete ? '扫描已完成' : verified?.completed || summary?.status === 'partial' ? '继续扫描' : '执行扫描'}</button>
+      </>}
       <button data-testid="authorize" disabled={!canAuthorize || !levers?.declaration.preview} onClick={ask}>授权运行</button>
       {!canAuthorize && <small>请勾选已通过范围核对的预览提案或一份扫描。</small>}
       {shown && <PreviewPanel preview={shown} />}
-      {sweep && sweepReady && !summary && <p data-testid="sweep-summary">
-        {sweepAuth ? '此授权暂无可用摘要' : '尚无摘要'} · 已成功 {restored?.completed ?? 0} / {sweep.expected.length}</p>}
+      {sweep && (verified || draft || grant.completed !== undefined && !sending) && !summary && <p data-testid="sweep-summary">
+        {locked(grant) ? '上次核验' : verified ? '此授权暂无可用摘要' : '尚无摘要'} · 已成功 {grant.completed ?? 0} / {sweep.expected.length}</p>}
       {summary && <SweepSummary data={summary} />}
       <div data-testid="refusals">
         <button onClick={() => perform(readRefusals)}>读取拦截记录</button>

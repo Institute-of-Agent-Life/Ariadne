@@ -207,12 +207,25 @@ def verify(folder):
     bind('sweep_result.sha256', summary['summary_sha256'])
     bind('sweep.pin', s['id']+':'+str(summary['version']))
 
+    auth_b = authorization('sweep_auth_b', [ref])
+
     def states(name):
         ps = data[name]['proposals']
         # The service sorts by proposal ID, which changes on regeneration.
         ps.sort(key=lambda st: roles[st['proposal']['id']])
         indexed = {x['proposal']['id']: x for x in ps}
         check(name+'.unique', len(ps), len(indexed))
+        # These earlier snapshots now also include B. Verify its unused
+        # binding for every key before comparing the original A timeline.
+        if name in ('proposals_dual_unused','proposals_sweep_partial','proposals','proposals_multiple'):
+            for pid, state in indexed.items():
+                if state['proposal'].get('generated'):
+                    grants = state['authorizations']
+                    grants.sort(key=lambda item: item['id'] != auth)
+                    check(name+'.'+pid+'.count',len(grants),2)
+                    check(name+'.'+pid+'.A',grants[0]['id'],auth)
+                    check(name+'.'+pid+'.B',grants[1],dict(grants[0],id=auth_b,used=0,runs=[]))
+                    indexed[pid] = dict(state,authorizations=grants[:1])
         return indexed
 
     manual = states('proposals_manual')
@@ -239,6 +252,7 @@ def verify(folder):
         for item in st['authorizations']:
             check(roles[pid]+'.used', item['used'], len(item['runs']))
     ready = states('proposals_sweep_ready')
+    check('proposals_dual_unused',states('proposals_dual_unused'),ready)
     partial = states('proposals_sweep_partial')
     for name, snapshot in [('ready',ready), ('partial',partial)]:
         check('proposals_sweep_'+name+'.ids',sorted(snapshot),sorted(all_states))
@@ -272,7 +286,6 @@ def verify(folder):
     use, = grant['runs']
     r = result('repeat', use, repeat, 0, pins['group'], t01)
     check('repeat_result',data['repeat_result'],r)
-    auth_b = authorization('sweep_auth_b', [ref])
     summary_b = data['sweep_result_b']
     check('after_b',data['after_b'],dict(sweep=s,summary=summary_b))
     for k, value in dict(ref, version=2, expected=s['expected'], authorization=auth_b, status='complete',

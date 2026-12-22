@@ -110,7 +110,7 @@ ARIADNE_BIN=../ariadne ARIADNE_RUNS=../../ariadne-p02-runs ARIADNE_WORKSPACE=../
 
 The loop runs the ten manifests in `examples/p02-three-maps/`. They belong to two synthetic studies. `t01` asks how the share of intervention feedback in a product-month relates to next-month retention. It has seven branches over 48 product-months. `v86` is a small example with three branches. Every product, account and comment in them is synthetic.
 
-The app starts `ariadne serve`, which reads the runs and never writes to them. It keeps your selections in the workspace directory. The workspace must exist and must not be inside the runs directory or contain it.
+The app starts `ariadne serve`, which reads the runs and never changes them. It adds a derived run to the runs directory only when you authorize and run a proposal, as described in the next section. It keeps your selections in the workspace directory. The workspace must exist and must not be inside the runs directory or contain it.
 
 The app interface is in Simplified Chinese. Walk through the runs in eight steps:
 
@@ -124,6 +124,38 @@ The app interface is in Simplified Chinese. Walk through the runs in eight steps
 8. Select part of a comment's text, add it to a selection, write a note and click `保存选区` (save selection). The app writes the selection under `selections/` in the workspace. It is still there after you restart the app. `回到系数` (back to the coefficient) returns to the coefficient of the same run.
 
 The desktop app's context bar uses `meniscus-glass`, licensed AGPL-3.0-only, and [`desktop/THIRD-PARTY.md`](desktop/THIRD-PARTY.md) lists the third-party notices.
+
+## Derive a branch and compare runs
+
+You can turn a question about the cleaning rules into a derived branch and compare the derived runs with the original. The workspace directory now also holds judgments, proposals, previews, authorizations, sweeps, adoptions and the dispatch ledger. Derived runs go to the runs directory next to the original runs. Existing runs are never changed. Start on the `base` branch of `t01` with the app running as in the previous section. No new install or command is needed for the walk:
+
+1. Select the text of comments `c00638` and `c00650` in product-month `08-2025-05` and save the selection, as in step 8 of the previous section.
+2. In `判断身份` (identity judgment), answer six questions about the selection. They cover duplicate capture, same account, same event, same phenomenon, original speaker and text source. Each answer is yes, no or undetermined and needs a basis. List the independent evidence still missing, then click `保存判断版本` (save judgment version). Saving again creates version 2 and keeps version 1 visible.
+3. Create a proposal with scope `本组` (this group). It restores `08-2025-05` so that every comment of its same-text group counts. Fill in the name, purpose, researcher and reason, then click `建立提案` (create proposal). The proposal cites judgment version 2.
+4. Click `生成预览` (generate preview). The preview shows 16 records entering and 0 leaving. Only one unit changes. The denominator of `08-2025-05` goes from 12 to 28. The estimation step `f-est` is marked as not rerun.
+5. Tick the proposal and click `授权运行` (authorize run). The dialog lists each item once with its preview version and asks for a note. Click `再次确认授权` (confirm authorization again), then click `运行` (run). A proposal run without authorization is refused. The refusal is recorded and no run is added.
+6. Create a second proposal with scope `整批` (whole batch) that changes the same-text rule from `text` to `all`. Preview, authorize and run it the same way.
+7. Tick both derived runs, enter `08-2025-05` as the focus unit and `c00650` as the comment to trace, and click `生成对照表` (build contrast table).
+
+   | Run | Participating comments | Focus share | Coefficient of `x` |
+   | --- | ---: | ---: | ---: |
+   | base | 576 | 1/12 (8.33%) | -0.345329896000 |
+   | this group | 592 | 17/28 (60.71%) | -0.293375927104 |
+   | whole batch | 980 | 17/28 (60.71%) | 0.563640801644 |
+
+   The whole-batch row rises by 0.908970697644 and is marked `reversed`. The table states that the differences are not a causal effect of user behavior, and that the joint effect of restoring several groups was not tested. `重放核对` (replay check) rebuilds the table from the pinned runs and reports `重放通过` (replay passed).
+
+8. Click `建立扫描` (create sweep) to restore each of the 48 product-months on its own. The sweep previews all 48 keys and runs nothing until it is authorized. Authorize it in one dialog and click `执行扫描` (run sweep). The summary reaches 48 of 48. In 42 of the 48 branches the product-month table changes. The coefficient of `x` ranges from -0.346606 to -0.217616, and no branch flips its sign. When the contrast table pins this sweep, the whole-batch row reports that none of the 48 single-group restorations flips the sign.
+9. To adopt a run, pick it under the proposal and click `采纳` (adopt). The adoption checks that the global rules stay unchanged and that it opens up neither units outside the scope nor new batches. Each check reads `pass`.
+10. A proposal with scope `整款产品` (whole product) that excludes product `08` runs on 44 product-months with 528 participating comments. The contrast table marks its sample as different and shows no difference for it.
+
+Compute bounds for undetermined labels from the repository root:
+
+```sh
+./ariadne bounds -in examples/p03-bounds/t03.json
+```
+
+The command prints JSON for five synthetic cases (`independent`, `fixed-a`, `fixed-b`, `paired`, `exclusive`). For each case it reports the number of label assignments that satisfy the constraints and the smallest and largest difference between two groups in percentage points. For `independent`, that is 256 assignments and a difference from -20 to 60 points. The output states that assignment counts are not probabilities of each case, and that a shared account alone is no ground for giving two comments the same label. The app's `未定标签界限计算` (bounds for undetermined labels) panel does the same calculation.
 
 ## Contributing from a Mac
 
