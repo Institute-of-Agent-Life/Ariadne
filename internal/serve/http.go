@@ -211,6 +211,16 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		failure(w, lineage.ErrNotFound)
 		return
 	}
+	// A client may send its body slowly. It is admitted only now, so nothing
+	// changes any more once the core ends.
+	if a.desk != nil && r.Method != "GET" {
+		leave, e := a.desk.engine.enter()
+		if e != nil {
+			refuse(w, e)
+			return
+		}
+		defer leave()
+	}
 	if a.desk != nil {
 		if e := a.store.checkLocation(); e != nil {
 			failure(w, e)

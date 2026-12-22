@@ -235,6 +235,77 @@ func TestReceiptEvidence(t *testing.T) {
 
 // A reply without usage leaves the cost to the researcher. A cut between that
 // decision and its charge must not leave the cost open, or open to another one.
+// A decision about the cost follows one about how the job ended. If it is cut
+// off, neither is lost and no other amount takes its place.
+func TestLateCostInterrupted(t *testing.T) {
+	cut := errors.New("cut")
+	for _, outcome := range []string{"failed", "stopped"} {
+		for _, at := range []string{"resolved-synced", "resolved", "settled-synced", "settled"} {
+			for _, restart := range []bool{false, true} {
+				t.Run(fmt.Sprint(outcome, "/", at, "/", restart), func(t *testing.T) {
+					s := setup(t)
+					j, e := s.Dispatch(turn("ended"))
+					must(t, e)
+					must(t, s.Accept(j.ID, "P"))
+					must(t, s.Lost(j.ID))
+					must(t, s.Resolve(j.ID, Resolution{Outcome: outcome, Reason: "對方沒有回覆"}))
+					n, other := int64(8), int64(9)
+					good := Resolution{Outcome: outcome, ProviderID: "P", Usage: &n, ConfirmUsage: true, Reason: "對過帳單"}
+					bad := good
+					bad.Usage = &other
+					s.Fault = func(name string) error {
+						if name == at {
+							return cut
+						}
+						return nil
+					}
+					if e = s.Resolve(j.ID, good); !errors.Is(e, cut) {
+						t.Fatal(e)
+					}
+					s.Fault = nil
+					if restart {
+						must(t, s.Recover())
+					}
+					if e = s.Resolve(j.ID, bad); !errors.Is(e, ErrConflict) {
+						t.Fatal("another amount", e)
+					}
+					if e = s.Resolve(j.ID, good); e != nil && !errors.Is(e, ErrConflict) {
+						t.Fatal(e)
+					}
+					must(t, s.Recover())
+					if now, e := s.Get(j.ID); e != nil || now.CostState != "settled" || now.Cost != 8 || now.Exec != "exited" || now.Outcome != outcome || now.Resolution == nil || now.Resolution.Reason != good.Reason {
+						t.Fatal(string(raw(now)), e)
+					}
+				})
+			}
+		}
+	}
+}
+
+// An amount that waits for its charge holds, also while the job is open again.
+func TestPendingCostStands(t *testing.T) {
+	s := setup(t)
+	j, e := s.Dispatch(turn("ended"))
+	must(t, e)
+	must(t, s.Accept(j.ID, "P"))
+	n, other := int64(8), int64(9)
+	j, e = s.Get(j.ID)
+	must(t, e)
+	j.Exec, j.CostState, j.Resolution = "unverified", "unknown", &Resolution{Outcome: "failed", ProviderID: "P", Usage: &n, ConfirmUsage: true, Reason: "對過帳單"}
+	must(t, s.Locked(func() error { return s.SaveLocked("jobs/"+j.ID+"/job.json", j) }))
+	bad := *j.Resolution
+	bad.Usage = &other
+	for _, r := range []Resolution{bad, {Outcome: "failed", Reason: "不管費用"}} {
+		if e = s.Resolve(j.ID, r); !errors.Is(e, ErrConflict) {
+			t.Fatal(e)
+		}
+	}
+	must(t, s.Resolve(j.ID, *j.Resolution))
+	if now, e := s.Get(j.ID); e != nil || now.Cost != 8 || now.CostState != "settled" {
+		t.Fatal(string(raw(now)), e)
+	}
+}
+
 func TestConfirmedCostInterrupted(t *testing.T) {
 	cut := errors.New("cut")
 	for _, at := range []string{"resolved-synced", "resolved", "settled-synced", "settled"} {

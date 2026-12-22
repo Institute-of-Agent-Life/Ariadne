@@ -193,6 +193,9 @@ func Review(s *jobs.Store, id, peer string, probe Probe, run func(jobs.Binding) 
 	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
 		return jobs.ErrConflict
 	}
+	// A child that is just starting shares the open file, so closing it may not
+	// end the lock yet.
+	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 	var b jobs.Binding
 	e = s.Locked(func() error {
 		r, e := RiskState(s, id)

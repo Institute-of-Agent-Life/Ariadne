@@ -474,7 +474,7 @@ func (d *desk) follow(task string) (agent.State, error) {
 // the state of the task.
 func (d *desk) launch(w *worker, run func(context.Context) (*jobs.Job, error)) error {
 	done := make(chan error, 1)
-	if !d.engine.start(w.Task, func(context.Context) (agent.State, error) {
+	if !d.engine.start(w.Task, "", func(context.Context) (agent.State, error) {
 		var sent error
 		st, e := d.step(w, func(ctx context.Context) (*jobs.Job, error) {
 			j, e := run(ctx)
@@ -512,7 +512,7 @@ func (d *desk) reconnect() {
 	}
 	for _, j := range list {
 		if j.Kind == "yuki" && delegated(j.TaskID) && !j.Unstarted() && !j.Terminal() {
-			d.engine.drive(j.TaskID)
+			d.engine.drive(j.TaskID, "")
 		}
 	}
 	d.engine.group.Go(func() { (&assist.Runner{Store: d.s}).Sweep() })
@@ -543,7 +543,7 @@ func (c *visit) delegate() (any, error) {
 	if in.Content == "" {
 		return run()
 	}
-	return c.once(in.RequestID, "POST "+c.r.URL.EscapedPath(), c.body, nil, run)
+	return c.once(in.RequestID, "POST /v1/"+c.path, c.body, nil, run)
 }
 
 func (c *visit) errandFrom(in errandRequest) (any, error) {
@@ -736,7 +736,7 @@ func (c *visit) halt(j *jobs.Job) error {
 	if j.Kind != "yuki" || !delegated(j.TaskID) || j.Unstarted() {
 		return nil
 	}
-	c.engine.drive(j.TaskID)
+	c.engine.drive(j.TaskID, "")
 	w, e := c.workerFor(j.TaskID)
 	if e != nil {
 		return nil // the request to stop stays, and the task shows the reason
