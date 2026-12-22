@@ -1,9 +1,13 @@
 package layout
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,8 +17,8 @@ import (
 )
 
 // seat stands in for the session service. The journal, the versions and the
-// target come from the real session store. Only the four optional parts of a
-// position, which that store does not have yet, are kept beside it.
+// target of a scene come from the real session store. Only the four optional
+// parts of a position, which that store does not have yet, are kept beside it.
 type seat struct {
 	t     *testing.T
 	store *session.Store
@@ -37,28 +41,75 @@ func (s sites) Work(study Study) ([]jobs.Event, error) {
 	}
 	return nil, nil
 }
-func (s sites) Session(study Study) (Site, error) {
+
+// Snapshot only reads files, since the session store has no reading that
+// leaves its folder alone. It counts the event of an interrupted request once
+// the version is there, as the next writer would.
+func (s sites) Snapshot(study Study) (Visit, error) {
+	var out Visit
 	b := s[study]
 	if b == nil {
-		return Site{}, nil
+		return out, nil
 	}
 	if b.fail != nil {
-		return Site{}, b.fail
+		return out, b.fail
 	}
+	dir := filepath.Join(b.store.Workspace, "sessions", b.store.Study)
+	raw, err := os.ReadFile(filepath.Join(dir, "activity.jsonl"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return out, err
+	}
+	lines := bytes.SplitAfter(raw, []byte("\n"))
+	for _, line := range lines[:len(lines)-1] {
+		var e session.Event
+		if err = json.Unmarshal(line, &e); err != nil {
+			return out, err
+		}
+		out.Events = append(out.Events, e)
+	}
+	var owed []struct {
+		Path  string        `json:"path"`
+		Event session.Event `json:"event"`
+	}
+	raw, err = os.ReadFile(filepath.Join(dir, "pending.json"))
+	if err == nil {
+		err = json.Unmarshal(raw, &owed)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return out, err
+	}
+	for _, p := range owed {
+		if _, err = os.Lstat(filepath.Join(b.store.Workspace, p.Path)); err == nil && p.Event.Seq == int64(len(out.Events))+1 {
+			out.Events = append(out.Events, p.Event)
+		}
+	}
+	out.Target = session.Resolve(session.Fold(out.Events))
+	return out, nil
+}
+
+// site restores the session, which may write.
+func (b *seat) site() Site {
+	b.t.Helper()
 	log, err := b.store.Events()
-	if err != nil {
-		return Site{}, err
-	}
+	must(b.t, err)
 	var site Site
 	for _, e := range log {
 		m := b.extra[e.RequestID]
 		m.Event = e
 		site.Moments = append(site.Moments, m)
 	}
-	if site.Restored, err = b.store.Restore(); err == nil {
-		site.Breakpoints, err = b.store.ListBreakpoints()
+	site.Restored, err = b.store.Restore()
+	must(b.t, err)
+	list, err := b.store.ListBreakpoints()
+	must(b.t, err)
+	for _, last := range list {
+		for n := range last.Version {
+			v, err := b.store.ReadBreakpoint(last.BPID, n+1)
+			must(b.t, err)
+			site.Versions = append(site.Versions, *v)
+		}
 	}
-	return site, err
+	return site
 }
 
 func (b *seat) place(branch, kind, id string) session.Place {
@@ -119,6 +170,9 @@ func (b *seat) save(id, kind, name, text string, caret int, change func(*session
 	if kind == "discuss_send" {
 		e.Pos.Discussion.MessageID = &id
 	}
+	if kind == "discuss_read" {
+		e.Pos.Discussion.MessageID = new("m1")
+	}
 	b.extra[id] = extra
 	_, _, err := b.store.WriteBreakpoint(session.Write{BPID: name, RequestID: id, BaseVersion: base, Breakpoint: bp, Event: &e})
 	must(b.t, err)
@@ -145,8 +199,7 @@ func (b *seat) mark(id string, p *session.Position) {
 }
 func (b *seat) scene() Scene {
 	b.t.Helper()
-	site, err := sites{jia: b}.Session(jia)
-	must(b.t, err)
+	site := b.site()
 	before := disk(b.t, b.store.Workspace)
 	scene, err := ResolveScene(site)
 	must(b.t, err)
@@ -290,6 +343,9 @@ func TestSceneCanvasUpdates(t *testing.T) {
 	}
 	b.save("c1", "cursor", "note", "字", 0, zoom(30), Moment{Depth: new(2)})
 	s := b.scene()
+	if s.Canvas.Selection != nil {
+		t.Fatalf("the breakpoint has no selection, got %+v", s.Canvas.Selection)
+	}
 	if s.Canvas.Viewport.X != 30 || s.Canvas.Depth != 2 || s.Canvas.Table.ID != "all" || s.Editor.Focus.Start != 0 {
 		t.Fatalf("edited note %+v", s.Canvas)
 	}
@@ -321,6 +377,38 @@ func TestSceneCanvasUpdates(t *testing.T) {
 	}
 }
 
+// A cleared selection stays cleared on either surface.
+func TestSceneSelectionCleared(t *testing.T) {
+	t.Parallel()
+	b := bench(t, "jia")
+	old := table("all", 1)
+	choose := func(s *session.Selection) func(*session.Breakpoint) {
+		return func(bp *session.Breakpoint) { bp.Selection = s }
+	}
+	b.save("e1", "edit", "note", "字", 1, choose(old.Selection), Moment{Table: old.Table})
+	if s := b.scene(); !reflect.DeepEqual(s.Canvas.Selection, old.Selection) {
+		t.Fatalf("selection of the edit %+v", s.Canvas.Selection)
+	}
+	b.save("c1", "cursor", "note", "字", 0, choose(nil), Moment{})
+	if s := b.scene(); s.Canvas.Selection != nil || s.Canvas.Table.ID != "all" || s.Target.Pos.Version != 2 {
+		t.Fatalf("cleared on the focused canvas %+v", s.Canvas)
+	}
+	b.view("v1", "a", old)
+	b.save("m1", "discuss_send", "b", "", 0, nil, Moment{})
+	if s := b.scene(); s.Focus != "discussion" || !reflect.DeepEqual(s.Canvas.Selection, old.Selection) {
+		t.Fatalf("selection of the view %+v", s.Canvas)
+	}
+	b.save("c2", "cursor", "note", "字", 1, nil, Moment{})
+	if s := b.scene(); s.Canvas.Selection != nil || s.Canvas.Table.ID != "all" {
+		t.Fatalf("cleared on the other canvas %+v", s.Canvas)
+	}
+	site := b.site()
+	site.Versions = slices.DeleteFunc(site.Versions, func(v session.Version) bool { return v.BPID == "note" })
+	if _, err := ResolveScene(site); !errors.Is(err, ErrDamaged) {
+		t.Fatal("accepted a missing version of the note", err)
+	}
+}
+
 func TestSceneOfNewStudy(t *testing.T) {
 	t.Parallel()
 	s := bench(t, "jia").scene()
@@ -331,13 +419,16 @@ func TestSceneOfNewStudy(t *testing.T) {
 	b.view("v", "a", Moment{})
 	b.save("m1", "discuss_send", "b", "", 0, nil, Moment{})
 	b.event("leave", "leave")
-	site, err := sites{jia: b}.Session(jia)
-	must(t, err)
+	site := b.site()
+	b.save("d1", "discuss_draft", "b", "字", 1, nil, Moment{})
+	b.save("d2", "discuss_draft", "b", "字字", 1, nil, Moment{})
+	hole := b.site()
+	hole.Versions = slices.DeleteFunc(hole.Versions, func(v session.Version) bool { return v.BPID == "b" && v.Version == 2 })
 	lost, gap := site, site
-	lost.Breakpoints = nil
+	lost.Versions = nil
 	gap.Moments = site.Moments[1:]
-	for name, x := range map[string]Site{"breakpoint": lost, "journal": gap} {
-		if _, err = ResolveScene(x); !errors.Is(err, ErrDamaged) {
+	for name, x := range map[string]Site{"breakpoint": lost, "version": hole, "journal": gap} {
+		if _, err := ResolveScene(x); !errors.Is(err, ErrDamaged) {
 			t.Fatal("accepted a missing", name, err)
 		}
 	}

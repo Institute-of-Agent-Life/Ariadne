@@ -41,7 +41,7 @@ func (s *Store) Use(w Write) (Used, error) {
 		return Used{}, ErrInvalid
 	}
 	var out Used
-	err := s.write(w.Study.folder(), w.RequestID, func(rm *room) error {
+	err := s.write(w.Study.folder(), w.RequestID, func(rm *room, known any) error {
 		list, err := rm.used(w.Study, w.Env)
 		if err != nil {
 			return err
@@ -61,7 +61,7 @@ func (s *Store) Use(w Write) (Used, error) {
 		}
 		// A preset gets its own event. Its id is derived, so it repeats too.
 		applied := "preset-" + fs.Hash([]byte(w.RequestID))[:32]
-		if len(list) != w.BaseVersion || rm.event(w.RequestID) != nil || rm.event(applied) != nil {
+		if known != nil || len(list) != w.BaseVersion || preset && rm.claims[applied] != nil {
 			return &Conflict{latest(list)}
 		}
 		var p pending
@@ -85,11 +85,8 @@ func (s *Store) Use(w Write) (Used, error) {
 		if err = log("applied", w.RequestID, appliedData{len(list) + 1, l.Source}); err != nil {
 			return err
 		}
-		if err = rm.commit(p); err != nil {
-			return err
-		}
 		out = Used{len(list) + 1, &l}
-		return nil
+		return rm.commit(p)
 	})
 	return out, err
 }
@@ -108,20 +105,20 @@ type Opening struct {
 	Others []Other `json:"other_envs"`
 }
 
-func (s *Store) Open(study Study, env string, sessions Sessions) (Opening, error) {
-	out := Opening{State: "first_open", Others: []Other{}}
+func (s *Store) Open(study Study, env string, sessions Snapshots) (Opening, error) {
 	if !fs.ID(env) {
-		return out, ErrInvalid
+		return Opening{}, ErrInvalid
 	}
-	err := s.read(study.folder(), func(rm *room) error {
+	out, err := look(s, study.folder(), func(rm *room) (Opening, error) {
+		out := Opening{State: "first_open", Others: []Other{}}
 		envs, err := rm.names("envs")
 		if err != nil {
-			return err
+			return out, err
 		}
 		for _, e := range envs {
 			list, err := rm.used(study, e)
 			if err != nil {
-				return err
+				return out, err
 			}
 			switch last := latest(list); {
 			case last.Version == 0:
@@ -131,18 +128,18 @@ func (s *Store) Open(study Study, env string, sessions Sessions) (Opening, error
 				out.Others = append(out.Others, Other{e, last.Layout.Displays, last.Version})
 			}
 		}
-		return nil
+		return out, nil
 	})
 	if err != nil || out.State == "used" {
 		return out, err
 	}
 	worked := len(out.Others) > 0
 	if !worked {
-		site, err := sessions.Session(study)
+		visit, err := sessions.Snapshot(study)
 		if err != nil {
 			return out, err
 		}
-		worked = slices.ContainsFunc(site.Moments, Moment.work)
+		worked = slices.ContainsFunc(visit.Events, work)
 	}
 	if worked {
 		out.State = "scene_only"

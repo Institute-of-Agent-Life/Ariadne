@@ -1,7 +1,6 @@
 package layout
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -9,6 +8,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"syscall"
 	"time"
 
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -36,13 +36,28 @@ func moment(at string) bool {
 	return err == nil && strings.HasSuffix(at, "Z")
 }
 
-// room is one locked folder with its interrupted write already settled.
+// room is one folder under its lock. It counts an interrupted write as what
+// the next writer makes of it.
 type room struct {
 	root     *os.Root
+	name     string
 	events   []Event
 	feedback []Entry
 	presets  []saved
-	stage    func(string)
+	settings []change // Only for a writer.
+	left     leftover
+	// claims holds the record that each request id of the folder stands for.
+	claims map[string]any
+	stage  func(string)
+}
+
+// leftover is what an interrupted writer left on the disk.
+type leftover struct {
+	cleanup fs.Cleanup
+	torn    map[string]int64 // The length of the whole lines of a journal.
+	intent  *pending
+	lost    bool  // The version of the intent was never published.
+	rows    []row // The rows of the intent that are missing.
 }
 
 // folder finds one directory under layouts/. A study's name contains an @,
@@ -88,32 +103,64 @@ func (s *Store) folder(name string, create bool) (*os.Root, error) {
 	return work.OpenRoot(dir)
 }
 
-func (s *Store) enter(root *os.Root, fn func(*room) error) error {
-	defer root.Close()
-	lock, err := fs.Lock(root, lockFile)
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	rm := &room{root: root, stage: s.stage}
-	if err = rm.settle(); err != nil {
-		return err
-	}
-	return fn(rm)
-}
-
-// read leaves a study that has no layouts yet without a folder.
-func (s *Store) read(name string, fn func(*room) error) error {
+// look reads a folder and changes nothing on the disk, not even to finish an
+// interrupted write or to create the lock. A study that has no layouts yet
+// reads as empty.
+func look[T any](s *Store, name string, fn func(*room) (T, error)) (T, error) {
+	var none T
 	root, err := s.folder(name, false)
 	if errors.Is(err, os.ErrNotExist) {
-		return fn(&room{})
+		return fn(&room{name: name})
 	}
 	if err != nil {
-		return err
+		return none, err
 	}
-	return s.enter(root, fn)
+	defer root.Close()
+	for {
+		lock, err := shared(root)
+		if err != nil {
+			return none, err
+		}
+		out, rm := none, &room{root: root, name: name}
+		if err = rm.load(); err == nil {
+			out, err = fn(rm)
+		}
+		if lock != nil {
+			lock.Close()
+			return out, err
+		}
+		// The first writer creates the lock. If it came meanwhile, this may
+		// have read half of its work.
+		if _, e := root.Lstat(lockFile); errors.Is(e, os.ErrNotExist) {
+			return out, err
+		}
+	}
 }
-func (s *Store) write(name, request string, fn func(*room) error) error {
+
+// shared waits for the writer. It returns nil when nobody ever wrote.
+func shared(root *os.Root) (*os.File, error) {
+	f, err := fs.File(root, lockFile, os.O_RDONLY)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for {
+		if err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH); err != syscall.EINTR {
+			break
+		}
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// write takes the lock and finishes an interrupted write first. Then fn gets
+// the record that the request id already stands for, nil for a new id.
+func (s *Store) write(name, request string, fn func(rm *room, old any) error) error {
 	if !fs.ID(request) {
 		return ErrInvalid
 	}
@@ -121,43 +168,119 @@ func (s *Store) write(name, request string, fn func(*room) error) error {
 	if err != nil {
 		return err
 	}
-	return s.enter(root, fn)
+	defer root.Close()
+	lock, err := fs.Lock(root, lockFile)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	rm := &room{root: root, name: name, stage: s.stage}
+	if err = rm.load(); err != nil {
+		return err
+	}
+	if rm.settings, err = rm.changes(); err != nil {
+		return err
+	}
+	if err = rm.register(); err != nil {
+		return err
+	}
+	if err = rm.settle(); err != nil {
+		return err
+	}
+	return fn(rm, rm.claims[request])
 }
 
-// lines reads the committed rows of a journal. A torn last line was never
-// acknowledged and is cut off. A damaged complete line stays and is reported.
-func lines[T any](r *os.Root, name string) ([]T, error) {
-	f, err := fs.File(r, name, os.O_RDWR)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+// register is the only place that says which request ids are in use. A layout
+// is known by its event. The event of a suggestion or of an answer shares the
+// id of its feedback row.
+func (rm *room) register() error {
+	rm.claims = map[string]any{}
+	ok := true
+	claim := func(id string, record any) {
+		ok = ok && fs.ID(id) && rm.claims[id] == nil
+		rm.claims[id] = record
 	}
-	if err != nil {
+	for _, e := range rm.feedback {
+		claim(e.RequestID, e)
+	}
+	for _, e := range rm.events {
+		if kind := map[string]string{"suggested": "shown", "feedback": "response"}[e.Type]; kind != "" {
+			row, found := rm.claims[e.RequestID].(Entry)
+			ok = ok && found && row.Type == kind
+			continue
+		}
+		claim(e.RequestID, e)
+	}
+	for _, p := range rm.presets {
+		claim(p.RequestID, p)
+	}
+	for _, c := range rm.settings {
+		claim(c.RequestID, c)
+	}
+	if !ok {
+		return ErrDamaged
+	}
+	return nil
+}
+
+// journal reads the committed rows and adds those that an interrupted write
+// still owes. A torn last line was never acknowledged and does not count. A
+// damaged complete line is reported.
+func journal[T any](rm *room, name string) ([]T, error) {
+	var raw []byte
+	f, err := fs.File(rm.root, name, os.O_RDONLY)
+	if err == nil {
+		raw, err = io.ReadAll(f)
+		f.Close()
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	defer f.Close()
-	var out []T
-	var end int64
-	for in := bufio.NewReader(f); ; {
-		line, err := in.ReadBytes('\n')
-		if err == io.EOF {
-			if len(line) == 0 {
-				return out, nil
+	lines := bytes.SplitAfter(raw, []byte("\n"))
+	last := len(lines) - 1
+	if len(lines[last]) > 0 {
+		rm.left.torn[name] = int64(len(raw) - len(lines[last]))
+	}
+	lines = lines[:last]
+	if rm.left.intent != nil && !rm.left.lost {
+		for _, r := range rm.left.intent.Rows {
+			if r.Log != name {
+				continue
 			}
-			return out, errors.Join(f.Truncate(end), f.Sync())
+			line := append(bytes.Clone(r.Line), '\n')
+			switch {
+			case r.N == len(lines)+1:
+				lines = append(lines, line)
+				rm.left.rows = append(rm.left.rows, r)
+			case r.N < 1 || r.N > len(lines) || !bytes.Equal(lines[r.N-1], line):
+				return nil, ErrDamaged
+			}
 		}
-		if err != nil {
-			return nil, err
-		}
-		var v T
-		if fs.Decode(line, &v) != nil {
+	}
+	out := make([]T, len(lines))
+	for i, line := range lines {
+		if fs.Decode(line, &out[i]) != nil {
 			return nil, ErrDamaged
 		}
-		out, end = append(out, v), end+int64(len(line))
 	}
+	return out, nil
 }
 
+// load reads and checks everything without a change on the disk.
 func (rm *room) load() (err error) {
-	if rm.events, err = lines[Event](rm.root, eventLog); err != nil {
+	rm.left.torn = map[string]int64{}
+	for dir, levels := range map[string]int{"envs": 1, "presets": 1, "settings": 0} {
+		if err = rm.left.cleanup.Tree(rm.root, dir, levels); err != nil {
+			return err
+		}
+	}
+	if _, err = rm.root.Lstat(".tmp-" + pendingFile); err == nil {
+		rm.left.cleanup = append(rm.left.cleanup, ".tmp-"+pendingFile)
+	}
+	if err = rm.intent(); err != nil {
+		return err
+	}
+	if rm.events, err = journal[Event](rm, eventLog); err != nil {
 		return err
 	}
 	seen := map[string]bool{}
@@ -167,10 +290,40 @@ func (rm *room) load() (err error) {
 		}
 		seen[e.RequestID] = true
 	}
-	if rm.feedback, err = lines[Entry](rm.root, feedbackLog); err != nil {
+	if rm.feedback, err = journal[Entry](rm, feedbackLog); err != nil {
 		return err
 	}
-	rm.presets, err = lines[saved](rm.root, presetLog)
+	rm.presets, err = journal[saved](rm, presetLog)
+	return err
+}
+
+// intent decides what becomes of an interrupted write. A published version
+// gets its missing rows. One that was not published does not count.
+func (rm *room) intent() error {
+	var p pending
+	err := fs.Read(rm.root, pendingFile, &p)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if p.SHA256 != p.digest() {
+		return ErrDamaged
+	}
+	rm.left.intent = &p
+	if p.File == "" {
+		return nil
+	}
+	var body json.RawMessage
+	err = fs.Read(rm.root, p.File, &body)
+	if errors.Is(err, os.ErrNotExist) {
+		rm.left.lost = true
+		return nil
+	}
+	if err == nil && !bytes.Equal(body, p.Body) {
+		return ErrDamaged
+	}
 	return err
 }
 
@@ -222,11 +375,11 @@ func (rm *room) commit(p pending) error {
 			return err
 		}
 	}
-	return rm.finish(p)
+	return rm.finish(p.Rows)
 }
 
-func (rm *room) finish(p pending) error {
-	for _, r := range p.Rows {
+func (rm *room) finish(rows []row) error {
+	for _, r := range rows {
 		if err := rm.append(r); err != nil {
 			return err
 		}
@@ -236,78 +389,58 @@ func (rm *room) finish(p pending) error {
 }
 
 func (rm *room) append(r row) error {
-	f, err := fs.File(rm.root, r.Log, os.O_CREATE|os.O_RDWR|os.O_APPEND)
+	f, err := fs.File(rm.root, r.Log, os.O_CREATE|os.O_WRONLY|os.O_APPEND)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	old, err := io.ReadAll(f)
-	if err != nil {
+	if _, err = f.Write(append(bytes.Clone(r.Line), '\n')); err != nil {
 		return err
 	}
-	line := append(bytes.Clone(r.Line), '\n')
-	switch rows := bytes.SplitAfter(old, []byte("\n")); {
-	case len(rows) > r.N && bytes.Equal(rows[r.N-1], line):
-		return nil // Written before the interruption.
-	case len(rows) != r.N:
-		return ErrDamaged
-	}
-	if _, err = f.Write(line); err != nil {
-		return err
-	}
-	if err = f.Sync(); err == nil && len(old) == 0 {
+	if err = f.Sync(); err == nil && r.N == 1 {
 		err = fs.Sync(rm.root, ".")
 	}
 	return err
 }
 
-// settle runs before anything else under the lock. A version that was
-// published gets its missing rows. One that was not is kept as a copy and
-// dropped, so that a retry starts from the same base.
+func (rm *room) cut(name string, end int64) error {
+	f, err := fs.File(rm.root, name, os.O_WRONLY)
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Truncate(end), f.Sync(), f.Close())
+}
+
+// settle brings the disk to the state that load has worked out. A version
+// that was not published is kept as a copy and dropped, so that a retry
+// starts from the same base.
 func (rm *room) settle() error {
-	var cleanup fs.Cleanup
-	for dir, levels := range map[string]int{"envs": 1, "presets": 1, "settings": 0} {
-		if err := cleanup.Tree(rm.root, dir, levels); err != nil {
-			return err
-		}
-	}
-	if _, err := rm.root.Lstat(".tmp-" + pendingFile); err == nil {
-		cleanup = append(cleanup, ".tmp-"+pendingFile)
-	}
-	if err := rm.load(); err != nil {
-		return err
-	}
-	var p pending
-	err := fs.Read(rm.root, pendingFile, &p)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if e := cleanup.Apply(rm.root); e != nil || err != nil {
-		return e
-	}
-	if p.SHA256 != p.digest() {
-		return ErrDamaged
-	}
-	if p.File != "" {
-		var body json.RawMessage
-		err = fs.Read(rm.root, p.File, &body)
-		if errors.Is(err, os.ErrNotExist) {
-			if err = fs.KeepConflict(rm.root, path.Dir(p.File), p); err != nil {
-				return err
-			}
-			return fs.Remove(rm.root, pendingFile)
-		}
+	l := rm.left
+	var keep func() error
+	if l.lost {
+		copies, err := fs.ReadConflicts[pending](rm.root, path.Dir(l.intent.File), nil)
 		if err != nil {
 			return err
 		}
-		if !bytes.Equal(body, p.Body) {
-			return ErrDamaged
-		}
+		keep = copies.Plan(rm.root, *l.intent)
 	}
-	if err = rm.finish(p); err != nil {
+	if err := l.cleanup.Apply(rm.root); err != nil {
 		return err
 	}
-	return rm.load()
+	for name, end := range l.torn {
+		if err := rm.cut(name, end); err != nil {
+			return err
+		}
+	}
+	if l.intent == nil {
+		return nil
+	}
+	if keep != nil {
+		if err := keep(); err != nil {
+			return err
+		}
+	}
+	return rm.finish(l.rows)
 }
 
 // history reads every version in dir. A missing directory is empty.

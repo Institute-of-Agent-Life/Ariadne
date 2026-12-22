@@ -1,8 +1,10 @@
 package layout
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -69,16 +71,22 @@ func events(t *testing.T, s *Store, study Study) []Event {
 	return list
 }
 
-// disk returns every file, to show that an operation wrote nothing.
+// disk describes every file and folder, to show that an operation wrote
+// nothing.
 func disk(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	files := map[string]string{}
 	must(t, filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || strings.HasPrefix(d.Name(), "._") {
+		if err != nil || strings.HasPrefix(d.Name(), "._") {
 			return err
 		}
-		raw, err := os.ReadFile(p)
-		files[strings.TrimPrefix(p, dir)] = string(raw)
+		info, err := d.Info()
+		must(t, err)
+		var raw []byte
+		if !d.IsDir() {
+			raw, err = os.ReadFile(p)
+		}
+		files[strings.TrimPrefix(p, dir)] = fmt.Sprint(info.Mode(), info.Size(), info.ModTime().UnixNano(), " ", string(raw))
 		return err
 	}))
 	return files
@@ -304,8 +312,10 @@ func TestRefusesBadLayouts(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if len(disk(t, s.Workspace)) > 1 { // Only the lock of the study may exist.
-		t.Fatal("a refused layout left something")
+	for name := range disk(t, s.Workspace) { // Only the lock of the study may exist.
+		if !strings.HasPrefix("/layouts/jia@synthetic/.lock", name) {
+			t.Fatal("a refused layout left", name)
+		}
 	}
 }
 
@@ -368,15 +378,27 @@ func TestReports(t *testing.T) {
 		if e.Seq != int64(i)+1 || e.Actor != "system" {
 			t.Fatalf("%+v", e)
 		}
-		if again, err := s.Report(r); err != nil || !reflect.DeepEqual(e, again) {
-			t.Fatal("retry", again, err)
+		// The order of the keys means nothing.
+		var fields map[string]any
+		must(t, json.Unmarshal(r.Data, &fields))
+		sorted, _ := json.Marshal(fields)
+		if bytes.Equal(sorted, r.Data) {
+			t.Fatal("the keys are in order already", r.Type)
+		}
+		for _, data := range [][]byte{r.Data, sorted} {
+			r.Data = data
+			if again, err := s.Report(r); err != nil || !reflect.DeepEqual(e, again) {
+				t.Fatal("retry", again, err)
+			}
 		}
 	}
-	changed := list[1]
-	changed.Data = json.RawMessage(`{"container":"right","activity":"read"}`)
-	_, err = s.Report(changed)
-	if old := collision(t, err).(Event); old.Seq != 2 {
-		t.Fatal("conflict", old)
+	for i, x := range map[int][2]string{1: {"read", "type"}, 2: {"945", "944"}, 4: {`"base_version":1`, `"base_version":2`}} {
+		changed := list[i]
+		changed.Data = bytes.Replace(changed.Data, []byte(x[0]), []byte(x[1]), 1)
+		_, err = s.Report(changed)
+		if old := collision(t, err).(Event); old.Seq != int64(i)+1 {
+			t.Fatal("conflict", old)
+		}
 	}
 	// The core alone states that a layout, a preset or an answer was recorded.
 	for kind, data := range map[string]string{"applied": `{"version":1,"source":"used"}`, "preset_applied": `{"name":"lab"}`,
@@ -385,6 +407,8 @@ func TestReports(t *testing.T) {
 		_, err = s.Report(Report{"x", jia, kind, one.Env, json.RawMessage(data)})
 		refused(t, err)
 	}
+	_, err = s.Report(Report{"x", jia, "fit", "", list[1].Data})
+	refused(t, err)
 	rest, err := s.Events(jia, 3)
 	must(t, err)
 	if len(rest) != 2 || rest[0].Seq != 4 {

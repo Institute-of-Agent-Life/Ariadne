@@ -2,6 +2,7 @@ package layout
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -93,6 +94,11 @@ func TestSettingConflicts(t *testing.T) {
 	if again, err := s.Set(w); err != nil || !reflect.DeepEqual(first, again) {
 		t.Fatal("retry", again, err)
 	}
+	// A window may send it again after it has learnt of a newer version.
+	w.BaseVersion = 2
+	if again, err := s.Set(w); err != nil || !reflect.DeepEqual(first, again) {
+		t.Fatal("retry on a newer base", again, err)
+	}
 	w.Set.Preview = "after_send"
 	_, err = s.Set(w)
 	if collision(t, err).(Layer).Version != 2 {
@@ -149,5 +155,11 @@ func TestStoredSettings(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s stored %s", name, raw)
 		}
+	}
+	// A change that lies in the folder of another study does not count there.
+	from, to := filepath.Join(s.Workspace, "layouts/jia@synthetic/settings"), filepath.Join(s.Workspace, "layouts/jia@real/settings")
+	must(t, os.CopyFS(to, os.DirFS(from)))
+	if _, err := s.Settings(real); !errors.Is(err, ErrDamaged) {
+		t.Fatal("took the settings of another study", err)
 	}
 }

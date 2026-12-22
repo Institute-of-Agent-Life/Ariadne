@@ -9,9 +9,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // operation is one write that a child process carries out.
@@ -111,10 +113,7 @@ func TestKilledWriter(t *testing.T) {
 		{"answer", operation{Answer: &answered}, []string{"feedback"}, 2, ""},
 		{"settings", operation{Set: &change}, nil, 0, "settings/v1.json"},
 	} {
-		var phases []string
-		if x.rows > 0 {
-			phases = append(phases, "pending")
-		}
+		phases := []string{"pending"}
 		if x.file != "" {
 			phases = append(phases, "writing", "before-rename", "published")
 		}
@@ -138,17 +137,35 @@ func TestKilledWriter(t *testing.T) {
 					t.Fatal("killed at the wrong moment", err)
 				}
 				var intent pending
-				if x.rows > 0 {
-					raw, err := os.ReadFile(filepath.Join(dir, pendingFile))
-					must(t, err)
-					must(t, json.Unmarshal(raw, &intent))
-				}
+				raw, err := os.ReadFile(filepath.Join(dir, pendingFile))
+				must(t, err)
+				must(t, json.Unmarshal(raw, &intent))
+
+				// Readers see what the next writer will make of it, and leave
+				// everything as it is.
+				was := disk(t, s.Workspace)
+				seen := reads(t, s)
+				unchanged(t, s.Workspace, was)
+				sealed(t, s.Workspace, func() {
+					if again := reads(t, s); again != seen {
+						t.Errorf("read-only folder\n%s\n%s", seen, again)
+					}
+				})
+				unchanged(t, s.Workspace, was)
 
 				// Another window writes first.
 				_, err = s.Report(Report{"other", jia, "fit", one.Env, json.RawMessage(`{"container":"float","activity":"type"}`)})
 				must(t, err)
 				log := events(t, s, jia)
 				added := log[len(before):]
+				for i, e := range log {
+					if e.Seq != int64(i)+1 {
+						t.Fatal("sequence", e)
+					}
+				}
+				if now := reads(t, s); strings.Replace(now, jsonOf(log), jsonOf(log[:len(log)-1]), 1) != seen {
+					t.Fatalf("a reader saw another state\nbefore %s\nafter  %s", seen, now)
+				}
 				if early {
 					if len(added) != 1 {
 						t.Fatalf("events of an unpublished version: %+v", added)
@@ -168,10 +185,8 @@ func TestKilledWriter(t *testing.T) {
 				if _, err = os.Lstat(filepath.Join(dir, pendingFile)); !errors.Is(err, os.ErrNotExist) {
 					t.Fatal("pending remains")
 				}
-				if early && x.rows > 0 {
-					if _, err = os.Lstat(filepath.Join(filepath.Dir(filepath.Join(dir, x.file)), "conflicts/1.json")); err != nil {
-						t.Fatal("the interrupted content is lost", err)
-					}
+				if x.file != "" {
+					copies(t, filepath.Dir(filepath.Join(dir, x.file)), early, intent)
 				}
 
 				first, err := x.op.run(s)
@@ -196,6 +211,179 @@ func TestKilledWriter(t *testing.T) {
 	}
 }
 
+// copies expects exactly one copy of an interrupted write, or none.
+func copies(t *testing.T, dir string, want bool, intent pending) {
+	t.Helper()
+	names, err := filepath.Glob(filepath.Join(dir, "conflicts/*.json"))
+	must(t, err)
+	if !want && len(names) == 0 {
+		return
+	}
+	var kept pending
+	if want && len(names) == 1 {
+		raw, err := os.ReadFile(names[0])
+		must(t, err)
+		must(t, json.Unmarshal(raw, &kept))
+	}
+	if !want || !reflect.DeepEqual(kept, intent) {
+		t.Fatalf("copies of the interrupted write: %v", names)
+	}
+}
+
+// reads calls every reading operation and joins the answers.
+func reads(t *testing.T, s *Store) string {
+	t.Helper()
+	one := screens(t, "single")
+	var out []string
+	keep := func(v any, err error) {
+		t.Helper()
+		must(t, err)
+		out = append(out, jsonOf(v))
+	}
+	keep(s.Events(jia, 0))
+	keep(s.Open(jia, Env(one), sites{}))
+	keep(s.Presets(jia))
+	keep(s.Settings(jia))
+	keep(s.Feedback(jia))
+	if r, err := s.Resolve("lab", ResolvePreset{jia, Env(one), one}); !errors.Is(err, os.ErrNotExist) {
+		keep(r, err)
+	}
+	return strings.Join(out, "\n")
+}
+
+// sealed takes the right to write away from the whole tree while fn runs.
+func sealed(t *testing.T, dir string, fn func()) {
+	t.Helper()
+	modes := map[string]os.FileMode{}
+	var names []string
+	must(t, filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		modes[p], names = info.Mode().Perm(), append(names, p)
+		return err
+	}))
+	defer func() {
+		for _, p := range names {
+			must(t, os.Chmod(p, modes[p]))
+		}
+	}()
+	for _, p := range slices.Backward(names) {
+		must(t, os.Chmod(p, modes[p]&^0222))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "probe"), nil, 0600); err == nil {
+		t.Fatal("this file system ignores the mode, so the test shows nothing")
+	}
+	fn()
+}
+
+// Reading a study or a workspace that has nothing creates nothing.
+func TestReadsCreateNothing(t *testing.T) {
+	t.Parallel()
+	s := fresh(t)
+	before := disk(t, s.Workspace)
+	empty := reads(t, s)
+	unchanged(t, s.Workspace, before)
+	sealed(t, s.Workspace, func() { reads(t, s) })
+
+	// A folder that was copied without its lock is still readable.
+	use(t, s, write("r1", jia, 0, arranged(screens(t, "single"), "float")))
+	full := reads(t, s)
+	must(t, os.Remove(filepath.Join(s.Workspace, "layouts/jia@synthetic", lockFile)))
+	before = disk(t, s.Workspace)
+	if again := reads(t, s); again != full || full == empty {
+		t.Fatal("without a lock", again)
+	}
+	unchanged(t, s.Workspace, before)
+}
+
+// A reader waits for a writer that is still at work.
+func TestReaderWaits(t *testing.T) {
+	t.Parallel()
+	s := fresh(t)
+	a := arranged(screens(t, "single"), "float")
+	use(t, s, write("r1", jia, 0, a))
+	reached, resume := make(chan bool), make(chan bool)
+	slow := &Store{Workspace: s.Workspace, stage: func(at string) {
+		if at == "published" {
+			reached <- true
+			<-resume
+		}
+	}}
+	wrote, read := make(chan error, 1), make(chan []Event, 1)
+	go func() { _, err := slow.Use(write("r2", jia, 1, a)); wrote <- err }()
+	<-reached
+	go func() { list, _ := s.Events(jia, 0); read <- list }()
+	select {
+	case <-read:
+		t.Fatal("read in the middle of a write")
+	case <-time.After(200 * time.Millisecond):
+	}
+	resume <- true
+	must(t, <-wrote)
+	if list := <-read; len(list) != 2 {
+		t.Fatal("events", list)
+	}
+}
+
+// The two layers of settings are separate folders with the same guarantee.
+func TestKilledSettings(t *testing.T) {
+	t.Parallel()
+	for folder, study := range map[string]*Study{researcher: nil, "jia@synthetic": &jia} {
+		for _, phase := range []string{"pending", "writing", "before-rename", "published"} {
+			t.Run(folder+"/"+phase, func(t *testing.T) {
+				t.Parallel()
+				s := fresh(t)
+				change := set("new", study, 0, Settings{Preview: "immediate"})
+				killed(t, s, operation{Set: &change}, phase)
+				dir := filepath.Join(s.Workspace, "layouts", folder)
+				var intent pending
+				raw, err := os.ReadFile(filepath.Join(dir, pendingFile))
+				must(t, err)
+				must(t, json.Unmarshal(raw, &intent))
+				layer := func() Layer {
+					e := effective(t, s, jia)
+					if study == nil {
+						return e.Researcher
+					}
+					return e.Study
+				}
+				early, version := phase != "published", 1
+				if early {
+					version = 0
+				}
+				was := disk(t, s.Workspace)
+				if l := layer(); l.Version != version {
+					t.Fatal("version for a reader", l)
+				}
+				unchanged(t, s.Workspace, was)
+				// A late window fails, and its attempt finishes the first one.
+				for range 2 {
+					_, err = s.Set(set("late", study, 7, Settings{IdleSeconds: 9}))
+					if l := collision(t, err).(Layer); l.Version != version {
+						t.Fatal("version for a writer", l)
+					}
+					copies(t, filepath.Join(dir, "settings"), early, intent)
+				}
+				l, err := s.Set(change)
+				must(t, err)
+				if l.Version != 1 || l.Settings.Preview != "immediate" || layer().Version != 1 {
+					t.Fatal("after the retry", l)
+				}
+				stored, err := os.ReadFile(filepath.Join(dir, "settings/v1.json"))
+				must(t, err)
+				if !early && string(stored) != string(intent.Body) {
+					t.Fatal("the published version changed")
+				}
+				if others, _ := filepath.Glob(filepath.Join(s.Workspace, "layouts/*")); len(others) != 1 {
+					t.Fatal("touched another layer", others)
+				}
+			})
+		}
+	}
+}
+
 func fsName(preset string) string { return presetDir(preset) + "/v1.json" }
 
 // A journal row that was cut off by a power loss was never acknowledged.
@@ -209,6 +397,9 @@ func TestTornAndDamagedRows(t *testing.T) {
 	must(t, os.WriteFile(log, append(bytes.Clone(whole), `{"seq":2,"at"`...), 0600))
 	if len(events(t, s, jia)) != 1 {
 		t.Fatal("torn row")
+	}
+	if raw, _ := os.ReadFile(log); len(raw) == len(whole) {
+		t.Fatal("a reader repaired the journal")
 	}
 	report := Report{"r2", jia, "fit", oneScreen, json.RawMessage(`{"container":"float","activity":"type"}`)}
 	e, err := s.Report(report)
@@ -228,6 +419,52 @@ func TestTornAndDamagedRows(t *testing.T) {
 			t.Error("changed a damaged journal")
 		}
 	}
+}
+
+// Rows that are whole one by one can still contradict each other.
+func TestContradictingJournals(t *testing.T) {
+	t.Parallel()
+	s := fresh(t)
+	one := arranged(screens(t, "single"), "float")
+	l := use(t, s, write("r1", jia, 0, one)).Layout
+	save(t, s, "p1", "lab", 0, *l)
+	_, err := s.Suggest(suggestion("s1", jia))
+	must(t, err)
+	dir := filepath.Join(s.Workspace, "layouts/jia@synthetic")
+	report := func() error {
+		_, err := s.Report(Report{"r2", jia, "fit", oneScreen, json.RawMessage(`{"container":"float","activity":"type"}`)})
+		return err
+	}
+	resolve := func() error {
+		_, err := s.Resolve("lab", ResolvePreset{jia, one.Env, one.Displays})
+		return err
+	}
+	for _, x := range []struct {
+		log, old, new string
+		do            func() error
+	}{
+		{presetLog, `"request_id":"p1"`, `"request_id":"r1"`, report},
+		{feedbackLog, `"type":"shown"`, `"type":"response"`, report},
+		{feedbackLog, `"request_id":"show-s1"`, `"request_id":"show-s2"`, report},
+		{eventLog, `"version":1`, `"version":9`, resolve},
+	} {
+		file := filepath.Join(dir, x.log)
+		raw, err := os.ReadFile(file)
+		must(t, err)
+		changed := strings.Replace(string(raw), x.old, x.new, 1)
+		if changed == string(raw) {
+			t.Fatal("nothing to change", x.old)
+		}
+		must(t, os.WriteFile(file, []byte(changed), 0600))
+		before := disk(t, s.Workspace)
+		if err = x.do(); !errors.Is(err, ErrDamaged) {
+			t.Error("accepted", x.new, err)
+		}
+		unchanged(t, s.Workspace, before)
+		must(t, os.WriteFile(file, raw, 0600))
+	}
+	must(t, resolve())
+	must(t, report())
 }
 
 func TestDamagedVersion(t *testing.T) {
@@ -277,6 +514,25 @@ func TestDamagedIntent(t *testing.T) {
 	}
 	if len(events(t, s, jia)) != 1 {
 		t.Fatal("not recovered")
+	}
+	// A row of the interrupted write is there, but not as it was announced.
+	// The first recovery is itself killed after its row.
+	next = write("r2", jia, 1, a)
+	killed(t, s, operation{Write: &next}, "row")
+	if len(events(t, s, jia)) != 1 {
+		t.Fatal("not recovered after a killed recovery")
+	}
+	killed(t, s, operation{Write: &next}, "row")
+	log := filepath.Join(dir, eventLog)
+	raw, err := os.ReadFile(log)
+	must(t, err)
+	must(t, os.WriteFile(log, bytes.Replace(raw, []byte(`"version":2`), []byte(`"version":3`), 1), 0600))
+	if _, err = s.Events(jia, 0); !errors.Is(err, ErrDamaged) {
+		t.Error("accepted another row than the announced one", err)
+	}
+	must(t, os.WriteFile(log, raw, 0600))
+	if len(events(t, s, jia)) != 2 {
+		t.Fatal("not recovered after the row")
 	}
 	link := fresh(t)
 	must(t, os.Mkdir(filepath.Join(link.Workspace, "layouts"), 0700))

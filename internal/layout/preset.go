@@ -90,28 +90,28 @@ func (s *Store) SavePreset(w SavePreset) (Preset, error) {
 		return Preset{}, ErrInvalid
 	}
 	var out Preset
-	err := s.write(w.Study.folder(), w.RequestID, func(rm *room) error {
+	err := s.write(w.Study.folder(), w.RequestID, func(rm *room, known any) error {
 		list, err := rm.preset(w.Study, w.Name)
 		if err != nil {
 			return err
 		}
 		digest := fs.Digest(w.Layouts)
-		i := slices.IndexFunc(rm.presets, func(r saved) bool { return r.RequestID == w.RequestID })
-		if i >= 0 && rm.presets[i].Name == w.Name && rm.presets[i].SHA256 == digest {
-			out = Preset{w.Name, rm.presets[i].Version, w.Layouts}
+		if old, ok := known.(saved); ok && old.Name == w.Name && old.SHA256 == digest {
+			out = Preset{w.Name, old.Version, w.Layouts}
 			return nil
 		}
-		if i >= 0 || len(list) != w.BaseVersion {
+		if known != nil || len(list) != w.BaseVersion {
 			return &Conflict{newest(w.Name, list)}
 		}
-		out = Preset{w.Name, len(list) + 1, w.Layouts}
-		p := pending{File: fs.Name(presetDir(w.Name), out.Version)}
+		n := len(list) + 1
+		p := pending{File: fs.Name(presetDir(w.Name), n)}
 		if p.Body, err = json.Marshal(w.Layouts); err != nil {
 			return err
 		}
-		if err = rm.add(&p, presetLog, len(rm.presets)+1, saved{w.Name, out.Version, w.RequestID, now(), digest}); err != nil {
+		if err = rm.add(&p, presetLog, len(rm.presets)+1, saved{w.Name, n, w.RequestID, now(), digest}); err != nil {
 			return err
 		}
+		out = Preset{w.Name, n, w.Layouts}
 		return rm.commit(p)
 	})
 	return out, err
@@ -119,8 +119,8 @@ func (s *Store) SavePreset(w SavePreset) (Preset, error) {
 
 // Presets lists the newest version of each name, in the order of first use.
 func (s *Store) Presets(study Study) ([]Preset, error) {
-	out := []Preset{}
-	err := s.read(study.folder(), func(rm *room) error {
+	return look(s, study.folder(), func(rm *room) ([]Preset, error) {
+		out := []Preset{}
 		seen := map[string]bool{}
 		for _, r := range rm.presets {
 			if seen[r.Name] {
@@ -129,13 +129,12 @@ func (s *Store) Presets(study Study) ([]Preset, error) {
 			seen[r.Name] = true
 			list, err := rm.preset(study, r.Name)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			out = append(out, newest(r.Name, list))
 		}
-		return nil
+		return out, nil
 	})
-	return out, err
 }
 
 type ResolvePreset struct {
@@ -152,36 +151,56 @@ type Resolved struct {
 
 // Resolve chooses and fits a layout of a preset. It stores nothing.
 func (s *Store) Resolve(name string, r ResolvePreset) (Resolved, error) {
-	var out Resolved
 	if !validName(name) || !validDisplays(r.Displays) || Env(r.Displays) != r.Env {
-		return out, ErrInvalid
+		return Resolved{}, ErrInvalid
 	}
-	err := s.read(r.Study.folder(), func(rm *room) error {
+	return look(s, r.Study.folder(), func(rm *room) (Resolved, error) {
+		var out Resolved
 		list, err := rm.preset(r.Study, name)
 		if err != nil {
-			return err
+			return out, err
 		}
 		if len(list) == 0 {
-			return os.ErrNotExist
+			return out, os.ErrNotExist
 		}
+		options := list[len(list)-1]
 		recent := map[string]int64{}
-		for _, e := range rm.events {
-			if e.Type == "applied" {
-				recent[e.Env] = e.Seq
+		for _, l := range options {
+			if recent[l.Env], err = rm.lastUse(r.Study, l); err != nil {
+				return out, err
 			}
 		}
-		best := choose(list[len(list)-1], r.Displays, recent)
-		out = Resolved{fromPreset + name, best.fit(r.Displays)}
-		return nil
+		return Resolved{fromPreset + name, choose(options, r.Displays, recent).fit(r.Displays)}, nil
 	})
-	return out, err
+}
+
+// lastUse is the row of the last use of exactly this arrangement, zero for
+// none. Another layout on the same screens does not count.
+func (rm *room) lastUse(study Study, l Layout) (int64, error) {
+	list, err := rm.used(study, l.Env)
+	if err != nil {
+		return 0, err
+	}
+	for _, e := range slices.Backward(rm.events) {
+		if e.Type != "applied" || e.Env != l.Env {
+			continue
+		}
+		var data appliedData
+		if json.Unmarshal(e.Data, &data) != nil || data.Version < 1 || data.Version > len(list) {
+			return 0, ErrDamaged
+		}
+		if fs.Digest(list[data.Version-1].Arrangement) == fs.Digest(l.Arrangement) {
+			return e.Seq, nil
+		}
+	}
+	return 0, nil
 }
 
 func abs(n int) int { return max(n, -n) }
 
 // choose takes the same environment first, then the closest sizes among
 // layouts with as many screens, then the closest number of screens. The one
-// applied last wins a tie.
+// used last wins a tie.
 func choose(list []Layout, screens []Display, recent map[string]int64) Layout {
 	env := Env(screens)
 	rank := func(l Layout) [2]int {

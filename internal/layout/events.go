@@ -79,17 +79,22 @@ func event(seq int64, at, request, kind, env, actor string, data any) Event {
 	return Event{seq, at, request, kind, env, actor, raw}
 }
 
-func shape[T any](ok func(string, T) bool) func(string, json.RawMessage) bool {
-	return func(env string, raw json.RawMessage) bool {
+// shape returns the data in the order of the fields of T, so that a repeat
+// with another order of keys is still the same.
+func shape[T any](ok func(string, T) bool) func(string, json.RawMessage) any {
+	return func(env string, raw json.RawMessage) any {
 		v, err := Parse[T](raw)
-		return err == nil && ok(env, v)
+		if err != nil || !ok(env, v) {
+			return nil
+		}
+		return v
 	}
 }
 
 // reported lists what a window may log. Each type has a fixed shape, so no
 // text from the research can enter. The core alone logs the other types,
 // together with the record they describe.
-var reported = map[string]func(string, json.RawMessage) bool{
+var reported = map[string]func(string, json.RawMessage) any{
 	"env_changed": shape(func(env string, v envChanged) bool {
 		return (v.Old == "" || fs.ID(v.Old)) && v.New == env && validDisplays(v.Displays) && Env(v.Displays) == env
 	}),
@@ -129,19 +134,22 @@ type Report struct {
 
 func (s *Store) Report(r Report) (Event, error) {
 	check := reported[r.Type]
-	if check == nil || !fs.ID(r.Env) || !check(r.Env, r.Data) {
+	if check == nil || !fs.ID(r.Env) {
+		return Event{}, ErrInvalid
+	}
+	data := check(r.Env, r.Data)
+	if data == nil {
 		return Event{}, ErrInvalid
 	}
 	var out Event
-	err := s.write(r.Study.folder(), r.RequestID, func(rm *room) error {
-		out = event(int64(len(rm.events))+1, now(), r.RequestID, r.Type, r.Env, "system", r.Data)
-		if old := rm.event(r.RequestID); old != nil {
-			same := out
-			same.Seq, same.At = old.Seq, old.At
-			if fs.Digest(same) != fs.Digest(*old) {
-				return &Conflict{*old}
+	err := s.write(r.Study.folder(), r.RequestID, func(rm *room, known any) error {
+		out = event(int64(len(rm.events))+1, now(), r.RequestID, r.Type, r.Env, "system", data)
+		if known != nil {
+			old, _ := known.(Event)
+			out.Seq, out.At = old.Seq, old.At
+			if fs.Digest(out) != fs.Digest(old) {
+				return &Conflict{known}
 			}
-			out = *old
 			return nil
 		}
 		line, err := json.Marshal(out)
@@ -155,15 +163,12 @@ func (s *Store) Report(r Report) (Event, error) {
 
 // Events returns the rows after a sequence number, zero for all.
 func (s *Store) Events(study Study, after int64) ([]Event, error) {
-	out := []Event{}
 	if after < 0 {
-		return out, ErrInvalid
+		return nil, ErrInvalid
 	}
-	err := s.read(study.folder(), func(rm *room) error {
-		out = append(out, rm.events[min(after, int64(len(rm.events))):]...)
-		return nil
+	return look(s, study.folder(), func(rm *room) ([]Event, error) {
+		return append([]Event{}, rm.events[min(after, int64(len(rm.events))):]...), nil
 	})
-	return out, err
 }
 
 // names lists a directory. A missing one is empty.

@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"reflect"
@@ -49,6 +50,28 @@ func TestOneAnswer(t *testing.T) {
 		if !reflect.DeepEqual(collision(t, err), shown) {
 			t.Fatal("same id, other content", err)
 		}
+	}
+	// A new request id does not make another content the same.
+	for _, spoil := range []func(*Suggestion){
+		func(v *Suggestion) {},
+		func(v *Suggestion) { v.Env = "94f08b3107308cd0" },
+		func(v *Suggestion) { v.Targets = nil },
+	} {
+		v := suggestion("s1", jia)
+		v.RequestID = "another"
+		same := jsonOf(v)
+		spoil(&v)
+		before := disk(t, s.Workspace)
+		got, err := s.Suggest(v)
+		if same == jsonOf(v) {
+			must(t, err)
+		} else {
+			got = collision(t, err).(Entry)
+		}
+		if !reflect.DeepEqual(got, shown) {
+			t.Fatal("stored suggestion", got)
+		}
+		unchanged(t, s.Workspace, before)
 	}
 	ignored := answer("s1", "ignored")
 	ignored.Cause = "desktop_restarted"
@@ -185,7 +208,57 @@ func TestRefusesBadFeedback(t *testing.T) {
 	}
 }
 
-// All journals of a study share the request ids of its layout events.
+// One request id stands for one thing in a study, whatever comes second.
+func TestRequestIDsOfAStudy(t *testing.T) {
+	t.Parallel()
+	one := arranged(screens(t, "single"), "float")
+	shown, done, note := suggestion("s2", jia), answer("s1", "closed"), Remark{"r", jia, "s0", "合成原因五"}
+	shown.RequestID, done.RequestID = "r", "r"
+	kinds := map[string]func(*Store) (any, error){
+		"layout": func(s *Store) (any, error) { return s.Use(write("r", jia, 0, one)) },
+		"report": func(s *Store) (any, error) {
+			return s.Report(Report{"r", jia, "fit", oneScreen, json.RawMessage(`{"container":"float","activity":"type"}`)})
+		},
+		"preset": func(s *Store) (any, error) {
+			return s.SavePreset(SavePreset{"r", jia, "lab", 0, []Layout{{Schema, jia, one, "used", now(), "old", 0}}})
+		},
+		"settings":   func(s *Store) (any, error) { return s.Set(set("r", &jia, 0, Settings{Preview: "immediate"})) },
+		"suggestion": func(s *Store) (any, error) { return s.Suggest(shown) },
+		"answer":     func(s *Store) (any, error) { return s.Answer(done) },
+		"remark":     func(s *Store) (any, error) { return s.Remark(note) },
+	}
+	for first, do := range kinds {
+		s := fresh(t)
+		for _, id := range []string{"s0", "s1"} {
+			_, err := s.Suggest(suggestion(id, jia))
+			must(t, err)
+		}
+		_, err := s.Answer(answer("s0", "closed"))
+		must(t, err)
+		if first == "preset" { // Its layouts carry the time, so keep them.
+			save := SavePreset{"r", jia, "lab", 0, []Layout{{Schema, jia, one, "used", now(), "old", 0}}}
+			do = func(s *Store) (any, error) { return s.SavePreset(save) }
+		}
+		stored, err := do(s)
+		must(t, err)
+		before := disk(t, s.Workspace)
+		for second, other := range kinds {
+			if second == first {
+				continue
+			}
+			_, err = other(s)
+			collision(t, err)
+			unchanged(t, s.Workspace, before)
+		}
+		again, err := do(s)
+		must(t, err)
+		if !reflect.DeepEqual(stored, again) {
+			t.Errorf("%s: the first request changed: %+v", first, again)
+		}
+	}
+}
+
+// The event of a preset has a derived id, which is in use as well.
 func TestRequestIDsAcrossJournals(t *testing.T) {
 	t.Parallel()
 	s := fresh(t)
@@ -205,5 +278,10 @@ func TestRequestIDsAcrossJournals(t *testing.T) {
 	collision(t, err)
 	if len(events(t, s, jia)) != 2 {
 		t.Fatal("events")
+	}
+	use(t, s, Write{"r3", jia, 1, "preset:lab", a})
+	_, err = s.Report(Report{"preset-" + fs.Hash([]byte("r3"))[:32], jia, "fit", oneScreen, json.RawMessage(`{"container":"float","activity":"type"}`)})
+	if collision(t, err).(Event).Type != "preset_applied" {
+		t.Fatal("derived id", err)
 	}
 }

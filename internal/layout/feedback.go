@@ -90,35 +90,29 @@ func (s *Store) record(study Study, env string, e Entry, kind string, data any) 
 	if !fs.ID(e.SuggestionID) || kind != "" && !fs.ID(env) {
 		return Entry{}, ErrInvalid
 	}
-	err := s.write(study.folder(), e.RequestID, func(rm *room) error {
-		find := func(match func(Entry) bool) *Entry {
-			if i := slices.IndexFunc(rm.feedback, match); i >= 0 {
-				return &rm.feedback[i]
+	err := s.write(study.folder(), e.RequestID, func(rm *room, known any) error {
+		has := func(kind string) any {
+			if i := slices.IndexFunc(rm.feedback, func(x Entry) bool { return x.Type == kind && x.SuggestionID == e.SuggestionID }); i >= 0 {
+				return rm.feedback[i]
 			}
 			return nil
 		}
-		has := func(kind string) *Entry {
-			return find(func(x Entry) bool { return x.Type == kind && x.SuggestionID == e.SuggestionID })
+		if known == nil && e.Type != "reason" {
+			known = has(e.Type)
 		}
-		old := find(func(x Entry) bool { return x.RequestID == e.RequestID })
-		if old == nil && e.Type != "reason" {
-			old = has(e.Type)
-		}
-		if old != nil {
-			// The screens and the compared cells are only in the event.
-			ev := rm.event(e.RequestID)
-			moved := ev != nil && fs.Digest(event(ev.Seq, ev.At, ev.RequestID, kind, env, "system", data)) != fs.Digest(*ev)
+		if known != nil {
+			old, _ := known.(Entry)
 			e.RequestID, e.At = old.RequestID, old.At
-			if moved || fs.Digest(e) != fs.Digest(*old) {
-				return &Conflict{*old}
+			// The screens and the compared cells are only in the event.
+			ev := rm.event(old.RequestID)
+			moved := ev != nil && fs.Digest(event(ev.Seq, ev.At, ev.RequestID, kind, env, "system", data)) != fs.Digest(*ev)
+			if moved || fs.Digest(e) != fs.Digest(old) {
+				return &Conflict{known}
 			}
 			return nil
 		}
 		if e.Type == "response" && has("shown") == nil || e.Type == "reason" && has("response") == nil {
 			return os.ErrNotExist
-		}
-		if other := rm.event(e.RequestID); other != nil {
-			return &Conflict{*other}
 		}
 		e.At = now()
 		var p pending
@@ -174,8 +168,8 @@ type Feedback struct {
 }
 
 func (s *Store) Feedback(study Study) (Feedback, error) {
-	out := Feedback{[]Entry{}, map[string]int{}}
-	err := s.read(study.folder(), func(rm *room) error {
+	return look(s, study.folder(), func(rm *room) (Feedback, error) {
+		out := Feedback{[]Entry{}, map[string]int{}}
 		out.Entries = append(out.Entries, rm.feedback...)
 		scenario := map[string]string{}
 		for _, e := range rm.feedback {
@@ -188,7 +182,6 @@ func (s *Store) Feedback(study Study) (Feedback, error) {
 				delete(out.Rejections, scenario[e.SuggestionID])
 			}
 		}
-		return nil
+		return out, nil
 	})
-	return out, err
 }

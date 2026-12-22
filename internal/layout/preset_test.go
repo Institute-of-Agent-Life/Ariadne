@@ -138,6 +138,10 @@ func TestPresetTieUsesHistory(t *testing.T) {
 		}
 		save(t, s, "p", "lab", 0, list...)
 		use(t, s, write("again", jia, 1, options[last]))
+		// A third layout on the screens of the other one is newer still.
+		third := options[1-last]
+		third.Discussion.Right.Width++
+		use(t, s, write("third", jia, 1, third))
 		now := []Display{display(1500, 1000, 0)}
 		r, err := s.Resolve("lab", ResolvePreset{jia, Env(now), now})
 		must(t, err)
@@ -168,6 +172,15 @@ func TestPresetFits(t *testing.T) {
 	want.Float = Box{470, 75, 210, 180}
 	if got.Discussion != want || got.Main.Box != (Box{0, 25, 756, 466}) {
 		t.Fatalf("scaled %+v", got)
+	}
+	// On the same screens the researcher's own places stay, also partly off
+	// the screen or on another one than the layout names.
+	for x, stays := range map[int]bool{-64: true, -128: true, -135: false, 1512 + 10: true} {
+		a := arranged(dual, "window")
+		a.Discussion.Window = Window{0, Box{x, 55, 640, 900}}
+		if got = a.fit(dual); (got.Discussion.Window == a.Discussion.Window) != stays || !got.Discussion.Window.reachable(dual) {
+			t.Fatalf("at %d: %+v", x, got.Discussion.Window)
+		}
 	}
 	// The Dock grew over the discussion window on the same screens.
 	dock := screens(t, "single")

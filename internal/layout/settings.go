@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
@@ -141,9 +142,17 @@ type Layer struct {
 	Settings Settings `json:"settings"`
 }
 
-func (rm *room) changes(study *Study) ([]change, error) {
+// folder is that of the study, or of the researcher for a change to no study.
+func (w SetSettings) folder() string {
+	if w.Study == nil {
+		return researcher
+	}
+	return w.Study.folder()
+}
+
+func (rm *room) changes() ([]change, error) {
 	return history(rm, "settings", func(c change, n int) string {
-		if !c.valid() || c.BaseVersion != n-1 || !moment(c.At) || (c.Study == nil) != (study == nil) || study != nil && *c.Study != *study {
+		if !c.valid() || c.BaseVersion != n-1 || !moment(c.At) || c.folder() != rm.name {
 			return ""
 		}
 		return c.RequestID
@@ -166,40 +175,27 @@ func (s *Store) Set(w SetSettings) (Layer, error) {
 	if !w.valid() {
 		return Layer{}, ErrInvalid
 	}
-	name := researcher
-	if w.Study != nil {
-		name = w.Study.folder()
-	}
 	var out Layer
-	err := s.write(name, w.RequestID, func(rm *room) error {
-		list, err := rm.changes(w.Study)
-		if err != nil {
-			return err
-		}
-		for i, old := range list {
-			if old.RequestID != w.RequestID {
-				continue
-			}
+	err := s.write(w.folder(), w.RequestID, func(rm *room, known any) error {
+		list := rm.settings
+		if old, ok := known.(change); ok {
 			same := w
 			same.BaseVersion = old.BaseVersion
-			if fs.Digest(same) != fs.Digest(old.SetSettings) {
-				break
+			if fs.Digest(same) == fs.Digest(old.SetSettings) {
+				out = sum(list[:old.BaseVersion+1])
+				return nil
 			}
-			out = sum(list[:i+1])
-			return nil
 		}
-		if len(list) != w.BaseVersion || slices.ContainsFunc(list, func(c change) bool { return c.RequestID == w.RequestID }) {
+		if known != nil || len(list) != w.BaseVersion {
 			return &Conflict{sum(list)}
 		}
 		c := change{w, now()}
-		if _, err = fs.Dir(rm.root, true, "settings"); err != nil {
-			return err
-		}
-		if err = fs.Publish(rm.root, fs.Name("settings", len(list)+1), c, rm.stage); err != nil {
+		body, err := json.Marshal(c)
+		if err != nil {
 			return err
 		}
 		out = sum(append(list, c))
-		return nil
+		return rm.commit(pending{File: fs.Name("settings", len(list)+1), Body: body})
 	})
 	return out, err
 }
@@ -212,18 +208,16 @@ type Effective struct {
 }
 
 func (s *Store) Settings(study Study) (Effective, error) {
-	var out Effective
-	layer := func(name string, study *Study, to *Layer) error {
-		return s.read(name, func(rm *room) error {
-			list, err := rm.changes(study)
-			*to = sum(list)
-			return err
-		})
+	layer := func(rm *room) (Layer, error) {
+		list, err := rm.changes()
+		return sum(list), err
 	}
-	if err := layer(study.folder(), &study, &out.Study); err != nil {
+	var out Effective
+	var err error
+	if out.Study, err = look(s, study.folder(), layer); err != nil {
 		return out, err
 	}
-	if err := layer(researcher, nil, &out.Researcher); err != nil {
+	if out.Researcher, err = look(s, researcher, layer); err != nil {
 		return out, err
 	}
 	out.Settings = out.Study.Settings.over(out.Researcher.Settings.over(defaults()))

@@ -45,7 +45,7 @@ func archive(t *testing.T, runs, id string) *lineage.Run {
 }
 
 func jobEvent(seq int64, kind, id, exec string, waiting jobs.Wait) jobs.Event {
-	raw, _ := json.Marshal(jobs.Job{ID: id, Exec: exec, Waiting: waiting})
+	raw, _ := json.Marshal(jobs.Job{Schema: jobSchema, ID: id, Exec: exec, Waiting: waiting})
 	return jobs.Event{Seq: seq, JobID: id, Type: kind, Data: raw}
 }
 
@@ -126,6 +126,81 @@ func TestOverview(t *testing.T) {
 			unchanged(t, reader[study].store.Workspace, before[i])
 		}
 	}
+	one := []*lineage.Run{list[0]}
+	overview := func(b *seat) Summary {
+		t.Helper()
+		before := disk(t, b.store.Workspace)
+		out := Overview(one, nil, sites{known[0]: b})
+		unchanged(t, b.store.Workspace, before)
+		return out
+	}
+	// Only what is still open or still the last word on a job is news.
+	const started, waits = "started", "budget_confirm"
+	for name, x := range map[string]struct {
+		unread, pending, running int
+		log                      []jobs.Event // The researcher left after the first event.
+	}{
+		"given up":            {0, 0, 0, []jobs.Event{jobEvent(1, "registered", "j", "registered", ""), jobEvent(2, "waiting", "j", "registered", waits), jobEvent(3, "abandoned", "j", "abandoned", "")}},
+		"confirmed":           {0, 0, 1, []jobs.Event{jobEvent(1, "registered", "j", "registered", ""), jobEvent(2, "waiting", "j", "registered", waits), jobEvent(3, "budget_confirmed", "j", "registered", ""), jobEvent(4, started, "j", started, "")}},
+		"resolved":            {0, 0, 0, []jobs.Event{jobEvent(1, started, "j", started, ""), jobEvent(2, "unverified", "j", "unverified", ""), jobEvent(3, "resolved", "j", "exited", "")}},
+		"still waiting":       {1, 1, 0, []jobs.Event{jobEvent(1, "registered", "j", "registered", ""), jobEvent(2, "waiting", "j", "registered", waits), jobEvent(3, "waiting", "j", "registered", waits)}},
+		"waited before":       {0, 1, 0, []jobs.Event{jobEvent(1, "waiting", "j", "registered", waits)}},
+		"waited, then ended":  {1, 0, 0, []jobs.Event{jobEvent(1, started, "j", started, ""), jobEvent(2, "waiting", "j", "registered", waits), jobEvent(3, "blocked", "j", "exited", "")}},
+		"blocked, then runs":  {0, 0, 1, []jobs.Event{jobEvent(1, "registered", "j", "registered", ""), jobEvent(2, "blocked", "j", "exited", ""), jobEvent(3, started, "j", started, "")}},
+		"reused":              {1, 0, 0, []jobs.Event{jobEvent(1, "registered", "j", "registered", ""), jobEvent(2, "reused", "j", "exited", "")}},
+		"ended, then settled": {0, 0, 0, []jobs.Event{jobEvent(1, "exited", "j", "exited", ""), jobEvent(2, "settled", "j", "exited", "")}},
+	} {
+		b := bench(t, "one")
+		b.run = list[0].ID
+		b.jobs = x.log[:1]
+		b.event("leave", "leave")
+		b.jobs = x.log
+		got := overview(b)
+		if len(got.Studies) != 1 {
+			t.Fatalf("%s: %+v", name, got)
+		}
+		if p := got.Studies[0]; p.Unread != x.unread || p.PendingDecisions != x.pending || p.Running != x.running {
+			t.Errorf("%s: %+v", name, p)
+		}
+	}
+	// A state that names another job than its event proves nothing. An event
+	// that is not a state is no harm.
+	for _, id := range []string{"other", ""} {
+		b := bench(t, "one")
+		e := jobEvent(1, started, "j", started, "")
+		e.JobID = id
+		b.jobs = []jobs.Event{{Seq: 1, JobID: "j", Type: "researcher_asked", Data: json.RawMessage(`{"job_id":"x"}`)}}
+		if got := overview(b); len(got.Studies) != 1 {
+			t.Fatalf("a note about a job: %+v", got)
+		}
+		b.jobs = []jobs.Event{e}
+		if got := overview(b); len(got.Studies) != 0 || got.Unavailable != 1 || strings.Contains(jsonOf(got), "one") {
+			t.Fatalf("job event under %q: %+v", id, got)
+		}
+	}
+	odd := bench(t, "one")
+	odd.jobs = []jobs.Event{{Seq: 1, JobID: "j", Type: started, Data: json.RawMessage(`"x"`)}}
+	if got := overview(odd); len(got.Studies) != 0 || got.Unavailable != 1 {
+		t.Fatalf("unreadable job event: %+v", got)
+	}
+	// The overview does not mend a session, whatever state it is in.
+	broken := bench(t, "one")
+	broken.run = list[0].ID
+	broken.view("v", "a", Moment{})
+	log := filepath.Join(broken.store.Workspace, "sessions/one/activity.jsonl")
+	whole, err := os.ReadFile(log)
+	must(t, err)
+	must(t, os.WriteFile(log, append(whole, `{"seq":2,`...), 0600))
+	must(t, os.WriteFile(filepath.Join(filepath.Dir(log), "pending.json"), []byte(`[{"path":"sessions/one/breakpoints/b/v1.json","event":{"seq":2}}]`), 0600))
+	sealed(t, broken.store.Workspace, func() {
+		if got := overview(broken); len(got.Studies) != 1 || got.Studies[0].Place.Run != list[0].ID {
+			t.Fatalf("interrupted session: %+v", got)
+		}
+	})
+	if got := overview(bench(t, "one")); len(got.Studies) != 1 || got.Studies[0].Place != nil {
+		t.Fatalf("no session yet: %+v", got)
+	}
+
 	// The archive is whole but the run did not pass.
 	failed := *list[0]
 	failed.Eligibility.Run.OK = false
