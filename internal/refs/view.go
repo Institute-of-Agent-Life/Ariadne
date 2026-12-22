@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,7 +39,7 @@ func (v *View) readable(kind, id string) (place, error) {
 		return p, ErrKind
 	case p.lock != "" && !v.holds(p.lock):
 		return p, errUnlocked
-	case p.sole && id != Sole && p.shape != lines, !objectID.MatchString(id):
+	case p.sole && id != Sole && p.shape != lines, !p.named(id):
 		return p, ErrNotFound
 	}
 	return p, nil
@@ -122,11 +123,17 @@ func (v *View) Latest(kind, id string) (Object, error) {
 
 // IDs lists the stored objects of a kind in order.
 func (v *View) IDs(kind string) ([]string, error) {
-	p, err := v.readable(kind, Sole)
-	if err != nil {
-		return nil, err
+	p, ok := placeOf(kind)
+	if !ok {
+		return nil, ErrKind
+	}
+	if p.lock != "" && !v.holds(p.lock) {
+		return nil, errUnlocked
 	}
 	r := v.journal.Root
+	if p.owned {
+		return p.members(r, v.Study)
+	}
 	if p.sole {
 		n, err := latest(r, p.dir(v.Study, Sole))
 		if n == 0 || err != nil {
@@ -152,6 +159,44 @@ func (v *View) IDs(kind string) ([]string, error) {
 		}
 		if ok {
 			out = append(out, name)
+		}
+	}
+	return out, nil
+}
+
+// members lists the objects of a kind in every paper.
+func (p place) members(r *os.Root, s Study) ([]string, error) {
+	out := []string{}
+	add := func(id string) error {
+		n, err := latest(r, p.dir(s, id))
+		if n > 0 {
+			out = append(out, id)
+		}
+		return err
+	}
+	owners, err := list(r, path.Join(p.top, s.Dir()))
+	if err != nil {
+		return nil, err
+	}
+	for _, owner := range owners {
+		names, err := list(r, path.Join(p.top, s.Dir(), owner, p.group))
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range names {
+			if p.shape == single {
+				out = append(out, owner+"/"+strings.TrimSuffix(name, ".json"))
+				continue
+			}
+			sent, err := list(r, path.Join(p.top, s.Dir(), owner, p.group, name, "incoming"))
+			if err = errors.Join(err, add(owner+"/"+name)); err != nil {
+				return nil, err
+			}
+			for _, x := range sent {
+				if err = add(owner + "/" + name + "@" + x); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
 	return out, nil
@@ -188,7 +233,7 @@ func (v *View) plan(o Output) (Stored, error) {
 	if !ok || p.shape == lines {
 		return Stored{}, ErrKind
 	}
-	if !objectID.MatchString(o.ID) || p.sole && o.ID != Sole {
+	if !p.named(o.ID) || p.sole && o.ID != Sole {
 		return Stored{}, ErrInvalid
 	}
 	if slices.ContainsFunc(v.planned, func(s Stored) bool { return s.Kind == o.Kind && s.ID == o.ID }) {

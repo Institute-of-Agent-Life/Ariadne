@@ -153,7 +153,7 @@ func (j *Journal) save(it *intent) error {
 }
 
 func (j *Journal) lock(s Study, l Lock) (*os.File, error) {
-	for _, top := range []Lock{Library, Models} {
+	for _, top := range every {
 		names, err := list(j.Root, string(top))
 		if err != nil {
 			return nil, err
@@ -415,7 +415,7 @@ func (j *Journal) commit(it *intent) error {
 // proposals.
 func (j *Journal) Status(s Study, request string) (Result, error) {
 	var out Result
-	err := j.hold(s, []Lock{Library, Models}, func() error {
+	err := j.hold(s, every, func() error {
 		it, err := j.load(intentName(s, request))
 		if errors.Is(err, os.ErrNotExist) || err == nil && it.State != published {
 			return ErrNotFound
@@ -459,7 +459,7 @@ func (j *Journal) Recover() error {
 		return err
 	}
 	for _, s := range all {
-		err = errors.Join(err, j.hold(s, []Lock{Library, Models}, func() error { return nil }), j.Settle(s))
+		err = errors.Join(err, j.hold(s, every, func() error { return nil }), j.Settle(s))
 	}
 	return err
 }
@@ -488,7 +488,7 @@ func (j *Journal) Kept(s Study, name string) ([]byte, error) {
 
 // Resolve reads a reference from outside any lock.
 func (j *Journal) Resolve(r Ref) (Object, error) {
-	locks := []Lock{Library, Models}
+	locks := every
 	if p, ok := placeOf(r.Kind); !ok {
 		return Object{}, ErrKind
 	} else if p.lock != "" {
