@@ -408,13 +408,16 @@ func (b *block) paragraph() Paragraph {
 	}
 	// Both lists run in the order of the text, so no piece is looked at twice
 	// but for the ones that two sentences share.
-	first, passed := 0, 0
+	first, passed, sizes := 0, 0, []int{}
+	for _, q := range b.pieces {
+		sizes = append(sizes, utf8.RuneCountInString(q.text))
+	}
 	for _, at := range spans {
 		x := Sentence{Span: at, SHA256: fs.Hash([]byte(text[bytes[at[0]]:bytes[at[1]]])), Base: []Range{}}
 		start := passed
 		for i := first; i < len(b.pieces) && start < at[1]; i++ {
 			q := b.pieces[i]
-			end := start + utf8.RuneCountInString(q.text)
+			end := start + sizes[i]
 			if from, to := max(start, at[0]), min(end, at[1]); from < to {
 				lo, hi := q.base+bytes[from]-bytes[start], q.base+bytes[to]-bytes[start]
 				if n := len(x.Base) - 1; n >= 0 && x.Base[n][1] == lo {

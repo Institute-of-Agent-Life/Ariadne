@@ -78,8 +78,9 @@ func (s *Structure) spots() []spot {
 		if !ok {
 			at = -1
 		}
+		text := []rune(p.Text)
 		for j, x := range p.Sentences {
-			out = append(out, spot{at, i, j, p.Kind, cut(p.Text, x.Span)})
+			out = append(out, spot{at, i, j, p.Kind, string(text[x.Span[0]:x.Span[1]])})
 		}
 	}
 	return out
