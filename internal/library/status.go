@@ -17,16 +17,21 @@ const (
 	Retracted = "retracted"
 )
 
-// Position is a place in an original. It outlives the passages, so one that is
-// quoted after a correction is affected too. Page zero is the whole file.
+// Position is a place in the original of a source. It outlives the passages, so
+// one that is quoted after a correction is affected too. Two sources can have
+// the same file, and what is said about one of them is not about the other.
+// Page zero is the whole file.
 type Position struct {
+	Source    string `json:"source"`
 	File      File   `json:"file"`
 	Page      int    `json:"page"`
 	Paragraph int    `json:"paragraph"`
 	Cell      [3]int `json:"cell"` // table, row and column of an HTML table
 }
 
-func (p Position) covers(q Position) bool { return p == q || p.Page == 0 && p.File == q.File }
+func (p Position) covers(q Position) bool {
+	return p == q || p.Page == 0 && p.Source == q.Source && p.File == q.File
+}
 
 // Affected says which part of a source a change of its status is about.
 type Affected struct {
@@ -95,6 +100,12 @@ type StatusLine struct {
 	At       time.Time  `json:"at"`
 }
 
+// about reports whether the line is about a version of its source: one that it
+// was written for, or a later one that still has a file which it names.
+func (l StatusLine) about(version int, f File) bool {
+	return version <= l.Through || slices.ContainsFunc(l.Affected, func(p Position) bool { return p.File == f })
+}
+
 func decodeLines[T any](r *Reader, kind, id string) ([]T, error) {
 	raw, err := r.Lines(kind, id)
 	if err != nil {
@@ -111,10 +122,14 @@ func decodeLines[T any](r *Reader, kind, id string) ([]T, error) {
 
 // standing is the state of one version of a source.
 func (r *Reader) standing(ref refs.Ref) (string, error) {
+	s, err := r.Source(ref)
+	if err != nil {
+		return "", err
+	}
 	list, err := decodeLines[StatusLine](r, "status", ref.ID)
 	state, open := Active, []Position{}
 	for _, l := range list {
-		if l.Through < ref.Version {
+		if !l.about(ref.Version, s.File) {
 			continue
 		}
 		if l.Status != Active {
@@ -132,10 +147,13 @@ func (r *Reader) standing(ref refs.Ref) (string, error) {
 }
 
 func (p Passage) position(s Source) Position {
+	at := Position{Source: p.Source.ID, File: s.File, Page: p.Loc.Page}
 	if c := p.Loc.Table; c != nil && s.File.Kind == "html" {
-		return Position{File: s.File, Page: p.Loc.Page, Cell: [3]int{c.Table, c.Row, c.Col}}
+		at.Cell = [3]int{c.Table, c.Row, c.Col}
+	} else {
+		at.Paragraph = p.Loc.Paragraph
 	}
-	return Position{File: s.File, Page: p.Loc.Page, Paragraph: p.Loc.Paragraph}
+	return at
 }
 
 // affected reports whether the place that a passage quotes was corrected or
@@ -234,6 +252,9 @@ func (r *Reader) places(id string, a Affected) (int, []Position, error) {
 		return through, out, nil
 	case a.All && a.ByDiff == nil && len(a.Passages) == 0:
 	case !a.All && a.ByDiff != nil && len(a.Passages) == 0:
+		if _, err = r.Source(*a.ByDiff); err != nil {
+			return 0, nil, err
+		}
 		if a.ByDiff.ID == id {
 			through = a.ByDiff.Version - 1
 		}
@@ -246,14 +267,14 @@ func (r *Reader) places(id string, a Affected) (int, []Position, error) {
 			return 0, nil, err
 		}
 		if a.All {
-			out = append(out, Position{File: s.File})
+			out = append(out, Position{Source: id, File: s.File})
 			continue
 		}
 		changes, err := r.Changes(o.Ref, *a.ByDiff)
 		if err != nil {
 			return 0, nil, err
 		}
-		out = append(out, changes.positions(s.File)...)
+		out = append(out, changes.positions(Position{Source: id, File: s.File})...)
 	}
 	if len(out) == 0 {
 		return 0, nil, refuse("no_difference")

@@ -27,15 +27,20 @@ type Changes struct {
 	Cells      [][3]int  `json:"cells"`
 }
 
-func (c Changes) positions(f File) []Position {
+// positions lists the changed places of the old edition, whose source and file
+// at names.
+func (c Changes) positions(at Position) []Position {
 	out := []Position{}
 	for _, x := range c.Paragraphs {
 		if x.Old != nil {
-			out = append(out, Position{File: f, Page: x.Old.Page, Paragraph: x.Old.Paragraph})
+			at.Page, at.Paragraph = x.Old.Page, x.Old.Paragraph
+			out = append(out, at)
 		}
 	}
+	at.Page, at.Paragraph = 1, 0
 	for _, cell := range c.Cells {
-		out = append(out, Position{File: f, Page: 1, Cell: cell})
+		at.Cell = cell
+		out = append(out, at)
 	}
 	return out
 }

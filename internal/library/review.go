@@ -83,8 +83,10 @@ type keep []kept
 func (k keep) passage(ref refs.Ref) bool {
 	return !slices.ContainsFunc(k, func(x kept) bool { return !slices.Contains(x.passages, ref) })
 }
+
+// number asks for the passage too: a number stands with the text that prints it.
 func (k keep) number(n CheckedStatistic) bool {
-	return !slices.ContainsFunc(k, func(x kept) bool {
+	return k.passage(n.Passage) && !slices.ContainsFunc(k, func(x kept) bool {
 		return !slices.ContainsFunc(x.statistics, func(m CheckedStatistic) bool { return reflect.DeepEqual(m, n) })
 	})
 }
@@ -100,8 +102,8 @@ func unsettled(all []ReviewLine) []ReviewLine {
 	return slices.DeleteFunc(slices.Clone(all), func(l ReviewLine) bool { return l.Kind != Opened || done[l.Seq] })
 }
 
-// reviewed gathers the reviews of a claim: what they kept, and the reason why
-// it cannot be used, if there is one.
+// reviewed gathers the reviews of a claim: what the settled ones kept, and the
+// reason why it cannot be used, if there is one.
 func (r *Reader) reviewed(ref refs.Ref, c Claim) (keep, string, error) {
 	all, err := r.Reviews()
 	if err != nil {
@@ -118,11 +120,15 @@ func (r *Reader) reviewed(ref refs.Ref, c Claim) (keep, string, error) {
 			continue
 		}
 		if slices.ContainsFunc(open, func(o ReviewLine) bool { return o.Seq == l.Seq }) {
-			return out, "review_open", nil
+			reason = "review_open"
+			continue
 		}
 		i := slices.IndexFunc(all, func(s ReviewLine) bool { return slices.Contains(s.Settles, l.Seq) })
 		if all[i].State == Revised {
-			reason = Revised
+			out = append(out, kept{})
+			if reason == "" {
+				reason = Revised
+			}
 			continue
 		}
 		target, err := r.Claim(l.Target)
@@ -222,7 +228,8 @@ func (r *Reader) decide(tx *refs.Tx, d refs.Decision, same func(json.RawMessage)
 	return tx.Decide(d, same)
 }
 
-// keepable checks the parts that a review wants to keep.
+// keepable checks the parts that a review wants to keep. They have to stand after
+// it, with everything that the reviews before it let go.
 func (r *Reader) keepable(q ReviewRequest) error {
 	c, err := r.Claim(q.Target)
 	if err != nil {
@@ -237,28 +244,29 @@ func (r *Reader) keepable(q ReviewRequest) error {
 	if !q.Keep.within(c) {
 		return invalid("keep")
 	}
+	after, _, err := r.reviewed(q.Target, c)
+	if err != nil {
+		return err
+	}
+	after = append(after, c.pick(q.Keep))
+	var why codes
 	supported := false
 	for _, i := range q.Keep.Passages {
-		reason, err := r.usable(c.Passages[i].Ref)
-		if err != nil {
+		if err = r.admitPassage(c.Passages[i].Ref, after, why.add); err != nil {
 			return err
-		}
-		if reason != "" {
-			return refuse(reason)
 		}
 		supported = supported || c.Passages[i].Role == "support"
 	}
 	for _, i := range q.Keep.Statistics {
-		reason, err := r.usable(c.Statistics[i].Passage)
-		if err != nil {
+		if err = r.admitNumber(c.Statistics[i], after, why.add); err != nil {
 			return err
-		}
-		if reason != "" {
-			return refuse(reason)
 		}
 	}
 	if !supported {
-		return refuse("no_support")
+		why.add("no_support")
+	}
+	if len(why) > 0 {
+		return refuse(why...)
 	}
 	return nil
 }
@@ -308,9 +316,18 @@ func (r *Reader) impact(places []Position, restored bool) (Impact, []ReviewLine,
 	if ids, err = r.IDs("claim"); err != nil {
 		return out, nil, err
 	}
-	reviews := []ReviewLine{}
+	reviews, of := []ReviewLine{}, slices.Clone(out.Passages)
 	for _, id := range ids {
-		state, review, err := r.touched(id, out.Passages)
+		list, err := r.editions(id)
+		if err != nil {
+			return out, nil, err
+		}
+		for _, x := range list {
+			if x.cites(out.Passages, "support") {
+				of = append(of, x.ref)
+			}
+		}
+		state, review, err := r.touched(list, out.Passages)
 		if err != nil {
 			return out, nil, err
 		}
@@ -321,31 +338,41 @@ func (r *Reader) impact(places []Position, restored bool) (Impact, []ReviewLine,
 			reviews = append(reviews, *review)
 		}
 	}
-	return out, reviews, r.uses(&out)
+	return out, reviews, r.uses(&out, of)
+}
+
+// edition is one version of a claim. Others may hold on to any of them.
+type edition struct {
+	ref refs.Ref
+	Claim
+}
+
+func (r *Reader) editions(id string) ([]edition, error) {
+	list, err := r.versions("claim", id)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]edition, len(list))
+	for i, o := range list {
+		out[i].ref = o.Ref
+		if out[i].Claim, err = refs.Read[Claim](o); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // touched judges a claim by its newest adopted version that rests on an
 // affected passage, because models may still refer to that one. Without any it
 // judges the latest version, which needs no review.
-func (r *Reader) touched(id string, hit []refs.Ref) (ClaimState, *ReviewLine, error) {
-	list, err := r.versions("claim", id)
-	if err != nil {
-		return ClaimState{}, nil, err
-	}
-	var at refs.Object
-	var c Claim
-	quoted := []refs.Ref{}
-	for _, o := range slices.Backward(list) {
-		x, err := refs.Read[Claim](o)
-		if err != nil {
-			return ClaimState{}, nil, err
-		}
-		adopted := x.Status == Adopted && x.cites(hit, "support")
-		if at.Ref.ID == "" || adopted && len(quoted) == 0 {
-			at, c = o, x
-		}
-		if !adopted {
+func (r *Reader) touched(list []edition, hit []refs.Ref) (ClaimState, *ReviewLine, error) {
+	c, quoted := list[len(list)-1], []refs.Ref{}
+	for _, x := range slices.Backward(list) {
+		if x.Status != Adopted || !x.cites(hit, "support") {
 			continue
+		}
+		if len(quoted) == 0 {
+			c = x
 		}
 		for _, p := range x.Passages {
 			if p.Role == "support" && slices.Contains(hit, p.Ref) && !slices.Contains(quoted, p.Ref) {
@@ -353,35 +380,36 @@ func (r *Reader) touched(id string, hit []refs.Ref) (ClaimState, *ReviewLine, er
 			}
 		}
 	}
-	out := ClaimState{Claim: at.Ref, State: Unchanged, Hint: c.cites(hit, "background", "against")}
+	out := ClaimState{Claim: c.ref, State: Unchanged, Hint: c.cites(hit, "background", "against")}
 	if !c.cites(hit, "support") {
 		return out, nil, nil
 	}
 	out.State = NeedsReview
+	kept, _, err := r.reviewed(c.ref, c.Claim)
+	if err != nil {
+		return out, nil, err
+	}
 	for _, p := range c.Passages {
 		if p.Role != "support" || slices.Contains(hit, p.Ref) {
 			continue
 		}
-		if reason, err := r.usable(p.Ref); err != nil {
+		var why codes
+		if err = r.admitPassage(p.Ref, kept, why.add); err != nil {
 			return out, nil, err
-		} else if reason == "" {
+		}
+		if len(why) == 0 {
 			out.State = PartlyAffected
 		}
 	}
 	if len(quoted) == 0 {
 		return out, nil, nil
 	}
-	return out, &ReviewLine{Kind: Opened, Target: at.Ref, State: out.State, Passages: quoted}, nil
+	return out, &ReviewLine{Kind: Opened, Target: c.ref, State: out.State, Passages: quoted}, nil
 }
 
-// uses asks the owner of the models what rests on the passages and claims.
-func (r *Reader) uses(out *Impact) error {
-	of := slices.Clone(out.Passages)
-	for _, c := range out.Claims {
-		if c.State != Unchanged {
-			of = append(of, c.Claim)
-		}
-	}
+// uses asks the owner of the models what rests on the passages and on every
+// version of the claims.
+func (r *Reader) uses(out *Impact, of []refs.Ref) error {
 	if r.store.Impact == nil || len(of) == 0 {
 		return nil
 	}

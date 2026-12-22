@@ -2,6 +2,7 @@ package library
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -125,8 +126,31 @@ func (p Plan) check() error {
 	return nil
 }
 
+// question is what a judgment about an observation answered. The order of the
+// explanations, what they cite and what comes next are no part of it.
+type question struct {
+	phenomenon   Phenomenon
+	observation  string
+	explanations map[string][3]string // text, mechanism and prediction
+}
+
+func (d Direction) question(p Phenomenon, w Watch) question {
+	q := question{p, w.Text, map[string][3]string{}}
+	for _, e := range d.Explanations {
+		expected := "?"
+		for _, x := range e.Predictions {
+			if x.Observation == w.ID {
+				expected = x.Expected
+			}
+		}
+		q.explanations[e.ID] = [3]string{e.Text, e.Mechanism, expected}
+	}
+	return q
+}
+
 // Direct checks a plan and makes the next version of the direction from it.
-// Evidence stays with an observation as long as its words stay the same.
+// Evidence stays with an observation as long as it answers the same question.
+// The decision behind it is kept in any case.
 func (r *Reader) Direct(p Plan, id string, base int) (Direction, error) {
 	d := Direction{Phenomenon: p.Phenomenon, Explanations: p.Explanations, Observations: []Observation{}, Gaps: p.Gaps,
 		NextTest: p.NextTest, StopWhen: p.StopWhen, Searched: p.Searched}
@@ -166,6 +190,7 @@ func (r *Reader) Direct(p Plan, id string, base int) (Direction, error) {
 		return d, refuse("searched_missing")
 	}
 	var old Direction
+	var was Phenomenon
 	if base > 0 {
 		o, err := r.Version("direction", id, base)
 		if err != nil {
@@ -174,20 +199,17 @@ func (r *Reader) Direct(p Plan, id string, base int) (Direction, error) {
 		if old, err = refs.Read[Direction](o); err != nil {
 			return d, err
 		}
+		seen, err := load[Start](r, "start", old.Phenomenon)
+		if err != nil {
+			return d, err
+		}
+		was = *seen.Phenomenon
 	}
 	for _, w := range p.Observations {
 		o := Observation{Watch: w, Evidence: []Evidence{}}
-		for _, was := range old.Observations {
-			if was.ID != w.ID || was.Text != w.Text {
-				continue
-			}
-			for _, e := range was.Evidence {
-				if e.Favors == Neither || slices.ContainsFunc(p.Explanations, func(x Explanation) bool {
-					return x.ID == e.Favors && x.Text == old.explanation(x.ID)
-				}) {
-					o.Evidence = append(o.Evidence, e)
-				}
-			}
+		i := slices.IndexFunc(old.Observations, func(x Observation) bool { return x.ID == w.ID })
+		if i >= 0 && reflect.DeepEqual(old.question(was, old.Observations[i].Watch), d.question(*start.Phenomenon, w)) {
+			o.Evidence = old.Observations[i].Evidence
 		}
 		d.Observations = append(d.Observations, o)
 	}

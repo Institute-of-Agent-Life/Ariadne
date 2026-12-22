@@ -197,7 +197,7 @@ func (r *Reader) Compare(x Excerpt) (Passage, error) {
 	p.Check = OK
 	p.Context = Context{string(around[max(0, x.Span[0]-40):x.Span[0]]), string(around[x.Span[1]:min(len(around), x.Span[1]+40)])}
 	if x.Loc.Table != nil {
-		p.table(text, page)
+		p.table(text)
 	}
 	return p, nil
 }
@@ -227,7 +227,7 @@ func (p *Passage) surroundings(t *Text) ([]rune, bool) {
 // table compares the headers. Only HTML has cells. In other text the label of
 // the row has to be on the line of the number, and nobody but the researcher
 // can tell the column.
-func (p *Passage) table(t *Text, page Page) {
+func (p *Passage) table(t *Text) {
 	at := p.Loc.Table
 	if len(t.Cells) > 0 {
 		same := slices.Contains(t.Cells, Cell{at.Table, at.Row, at.Col, at.RowHeader, at.ColHeader, p.Quote})
@@ -238,15 +238,11 @@ func (p *Passage) table(t *Text, page Page) {
 		return
 	}
 	around, _ := p.surroundings(t)
-	lines := []Span{{0, len(around)}}
-	if page.Text == "layer" {
-		lines = page.Paragraphs[p.Loc.Paragraph-1].Lines
-	}
 	label := p.RowLabelSpan
 	if label == nil || label[0] < 0 || label[1] <= label[0] || label[1] > len(around) || !p.ColumnConfirmed {
 		return
 	}
-	onLine := slices.ContainsFunc(lines, func(l Span) bool {
+	onLine := slices.ContainsFunc(lines(string(around)), func(l Span) bool {
 		return l[0] <= min(label[0], p.Span[0]) && max(label[1], p.Span[1]) <= l[1]
 	})
 	if onLine && strings.TrimSpace(string(around[label[0]:label[1]])) == at.RowHeader && !blank(at.RowHeader) && !blank(at.ColHeader) {

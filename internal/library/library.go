@@ -59,6 +59,15 @@ func (r *Refused) Error() string { return "条件未满足：" + strings.Join(r.
 
 func refuse(reasons ...string) error { return &Refused{reasons} }
 
+// codes collects reasons, each of them once.
+type codes []string
+
+func (c *codes) add(reason string) {
+	if reason != "" && !slices.Contains(*c, reason) {
+		*c = append(*c, reason)
+	}
+}
+
 func invalid(field string) error { return fmt.Errorf("%w：%s", refs.ErrInvalid, field) }
 
 // Head names the object that a request writes. An empty id with base version
