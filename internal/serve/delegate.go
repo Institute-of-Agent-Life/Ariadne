@@ -79,6 +79,11 @@ func (d *desk) tool(id string) (tool, error) {
 		}
 	} else if t.Adapter+t.Path+t.Version != "" || len(t.ConfigDirs) > 0 || t.Model != (policy.Model{}) || t.Seconds != 0 {
 		return tool{}, model.ErrSettings // Yuki chooses its model and its time itself
+	} else {
+		var e error
+		if t.Endpoint, e = yuki.Origin(t.Endpoint); e != nil {
+			return tool{}, e
+		}
 	}
 	return t, nil
 }
@@ -96,26 +101,30 @@ func (t tool) assistant(s *jobs.Store, runs string) *assist.Runner {
 	return &assist.Runner{Store: s, Runs: runs, Channel: assist.Channel{Adapter: t.Adapter, Model: t.Model.Name, ConfigDirs: t.ConfigDirs, Credential: t.Credential.Env,
 		Limit: time.Duration(t.Seconds) * time.Second, Grace: 2 * time.Second}}
 }
-func (t tool) client() (*yuki.Client, error) {
-	return yuki.Open(yuki.Channel{Origin: t.Endpoint, Entry: t.Entry, DeviceID: t.Device, InstanceID: t.Instance, TokenEnv: t.Credential.Env, TokenFile: t.Credential.File, Timeout: time.Duration(t.Timeout) * time.Second})
+func (t tool) service() yuki.Channel {
+	return yuki.Channel{Origin: t.Endpoint, Entry: t.Entry, DeviceID: t.Device, InstanceID: t.Instance, TokenEnv: t.Credential.Env, TokenFile: t.Credential.File, Timeout: time.Duration(t.Timeout) * time.Second}
 }
 func (d *desk) identify(t tool) (policy.Executor, error) {
 	x, e := t.assistant(d.s, d.runs).Identify(policy.Tool{Name: t.Adapter, Version: t.Version, Path: t.Path}, t.Model, t.Model)
 	return x.Executor, e
 }
 
-// evidence returns what is proven about a channel as it is set up now. The
-// identity of a service is only known from the last probe.
+// evidence returns what is proven about a channel as it is set up now. Only the
+// service names the person behind an entry, so there the identities that it
+// confirmed before are compared with the settings.
 func (d *desk) evidence(t tool) (*agent.Access, error) {
-	a, e := agent.Latest(d.s, t.ID)
-	if e != nil || a == nil || t.Provider == "yuki" {
-		return a, e
+	if t.Provider == "yuki" {
+		return agent.Latest(d.s, t.ID, func(fp string) bool {
+			var x policy.Executor
+			raw, e := d.work.ReadFile("policy/executors/" + fp + ".json")
+			return e == nil && json.Unmarshal(raw, &x) == nil && x.Fingerprint() == fp && t.service().Confirmed(x)
+		})
 	}
 	x, e := d.identify(t)
-	if e != nil || x.Fingerprint() != a.Executor {
+	if e != nil {
 		return nil, e
 	}
-	return a, nil
+	return agent.Latest(d.s, t.ID, func(fp string) bool { return fp == x.Fingerprint() })
 }
 
 // probeTool checks a channel without giving it work.
@@ -138,7 +147,7 @@ func (d *desk) probeTool(t tool, study string) (agent.Access, error) {
 			}
 		}
 	} else {
-		c, e := t.client()
+		c, e := yuki.Open(t.service())
 		if e != nil {
 			return a, e
 		}
@@ -272,7 +281,7 @@ func (d *desk) worker(x errand, task jobs.Task) (*worker, error) {
 		w.assist.Catalog, w.assist.Run = w.catalog, x.Base
 		return w, nil
 	}
-	c, e := t.client()
+	c, e := yuki.Open(t.service())
 	if e != nil {
 		return nil, e
 	}
@@ -490,25 +499,48 @@ func standing(j *jobs.Job) agent.State {
 }
 
 // credit accepts a trial once the program itself has checked its result. What
-// the channel says about its own work does not count.
+// the channel says about its own work does not count, and neither does a job
+// that the researcher closed by hand.
 func (d *desk) credit(w *worker, j *jobs.Job) error {
-	if !w.Trial || j.Outcome != "succeeded" {
+	if !w.Trial || j.Exec != "exited" || j.Outcome != "succeeded" || j.Receipt == nil || j.Resolution != nil {
 		return nil
 	}
 	detail := "試派工作的執行回執與產物已核對"
 	if w.assist != nil {
-		r, e := assist.Read(d.s, j.ID)
-		if e != nil || r.CodeChange == "" {
-			return e
-		}
-		if _, e = branch.ReadChange(d.work, r.CodeChange); e != nil {
+		if made, e := d.delivered(j); e != nil || !made {
 			return e
 		}
 		detail = "試派工作交付的改動已核對"
-	} else if j.Receipt == nil || j.Receipt.Evidence["execution"] != "present" || j.Receipt.Evidence["artifacts"] != "present" {
+	} else if j.Receipt.Evidence["execution"] != "present" || j.Receipt.Evidence["artifacts"] != "present" {
 		return nil
 	}
 	return agent.PassTrial(d.s, w.Channel, j.Executor, j.ID, detail)
+}
+
+// delivered reports whether a job made the change that its result names. The
+// receipt, the result and the change each have to say so.
+func (d *desk) delivered(j *jobs.Job) (bool, error) {
+	if j.Receipt.Reason != "code_only" {
+		return false, nil
+	}
+	r, e := assist.Read(d.s, j.ID)
+	if e != nil {
+		return false, e
+	}
+	if !slices.Equal(j.Receipt.Keys, []string{r.CodeChange}) || r.Job != j.ID || r.Executor != j.Executor || r.CopySHA256 != j.CopySHA256 || r.InstructionSHA256 != j.InstructionSHA256 {
+		return false, jobs.ErrUnverified
+	}
+	raw, e := branch.ReadChange(d.work, r.CodeChange)
+	if e != nil {
+		return false, e
+	}
+	var made struct {
+		Job string `json:"job"`
+	}
+	if json.Unmarshal(raw, &made) != nil || made.Job != j.ID {
+		return false, jobs.ErrUnverified
+	}
+	return true, nil
 }
 
 // follow goes on with an errand. It sends only what the researcher confirmed
@@ -580,7 +612,8 @@ func (d *desk) launch(w *worker, run func(context.Context) (*jobs.Job, error)) e
 }
 
 // reconnect asks again about what an earlier core sent to a service, and cleans
-// up after its assistants. It sends nothing.
+// up after its assistants. It sends nothing. What cannot be cleaned up shows in
+// the task as long as it is there.
 func (d *desk) reconnect() {
 	list, e := d.s.Active()
 	if e != nil {
@@ -705,9 +738,13 @@ func (c *visit) prepare(in errandRequest) (*worker, error) {
 	if secret != "" && slices.ContainsFunc([]string{in.RequestID, in.Goal, in.By, in.Work}, func(s string) bool { return strings.Contains(s, secret) }) {
 		return nil, egress.ErrRestricted
 	}
-	run := lineage.Open(filepath.Join(c.runs, in.Base))
-	if !run.Eligibility.OK() || run.Declaration.Study.ID != in.Study {
+	run := c.runOf(in.Base, in.Study)
+	if run == nil {
 		return nil, agent.ErrInvalid
+	}
+	selection, e := c.picked(in.Selection, run)
+	if e != nil {
+		return nil, e
 	}
 	v, e := baseline.OpenVerified(filepath.Join(c.runs, in.Base))
 	if e != nil {
@@ -716,14 +753,7 @@ func (c *visit) prepare(in errandRequest) (*worker, error) {
 	base := v.RunSHA256()
 	v.Close()
 	x := errand{Schema: "ariadne.delegation/v1", Task: errands + agent.Letters(in.RequestID), RequestID: in.RequestID, Channel: t.ID, Provider: t.Provider,
-		Base: in.Base, BaseSHA256: base, Fields: in.Fields, Seconds: t.Seconds, Work: in.Work, Trial: in.Trial}
-	if in.Selection != "" {
-		raw, e := c.work.ReadFile("selections/" + in.Selection + "/selection.json")
-		if e != nil {
-			return nil, e
-		}
-		x.SelectionSHA256 = digest(string(raw))
-	}
+		Base: in.Base, BaseSHA256: base, Fields: in.Fields, SelectionSHA256: selection, Seconds: t.Seconds, Work: in.Work, Trial: in.Trial}
 	task := jobs.Task{ID: x.Task, Study: in.Study, Branch: run.Declaration.Branch.ID, Selection: in.Selection, Goal: in.Goal, Channel: t.ID, By: in.By}
 	if w, e := c.registered(x, task); !errors.Is(e, os.ErrNotExist) {
 		return w, e
@@ -792,6 +822,8 @@ type errandView struct {
 	Result      *assist.Result      `json:"result"`
 	Observation *yuki.Observation   `json:"observation"`
 	Cancels     []yuki.Cancellation `json:"cancellations"`
+	// Leftover says what an assistant left behind that is not cleaned up yet.
+	Leftover string `json:"leftover"`
 }
 
 func (c *visit) errandView(id string) (*errandView, agent.State, error) {
@@ -831,6 +863,9 @@ func (c *visit) errandView(id string) (*errandView, agent.State, error) {
 			v.Cancels = s.Cancels
 		}
 		return v, st, e
+	}
+	if v.Leftover = assist.Leftover(c.s, j); v.Leftover != "" {
+		st.Detail = v.Leftover
 	}
 	if v.Result, e = assist.Read(c.s, j.ID); errors.Is(e, os.ErrNotExist) {
 		e = nil
@@ -906,15 +941,12 @@ func (c *visit) pullIdeas(_ string, in struct {
 		return nil, model.ErrSettings
 	}
 	o := policy.Object{Study: in.Study, Selection: in.Selection}
-	if in.Selection != "" {
-		raw, e := c.work.ReadFile("selections/" + in.Selection + "/selection.json")
-		if e != nil {
-			return nil, e
-		}
-		o.SelectionSHA256 = digest(string(raw))
-	}
-	if !c.ofStudy(in.Base, in.Study) {
+	run := c.runOf(in.Base, in.Study)
+	if run == nil {
 		return nil, agent.ErrInvalid
+	}
+	if o.SelectionSHA256, e = c.picked(in.Selection, run); e != nil {
+		return nil, e
 	}
 	v, e := baseline.OpenVerified(filepath.Join(c.runs, in.Base))
 	if e != nil {
@@ -935,7 +967,7 @@ func (c *visit) pullIdeas(_ string, in struct {
 	if e != nil {
 		return nil, e
 	}
-	client, e := t.client()
+	client, e := yuki.Open(t.service())
 	if e != nil {
 		return nil, e
 	}
@@ -946,20 +978,44 @@ func (c *visit) pullIdeas(_ string, in struct {
 	return map[string]any{"counts": n}, nil
 }
 
-func (c *visit) ofStudy(run, study string) bool {
-	r := lineage.Open(filepath.Join(c.runs, run))
-	return r.Eligibility.OK() && r.Declaration.Study.ID == study
+// runOf returns a usable run of a study, or nil.
+func (d *desk) runOf(id, study string) *lineage.Run {
+	if !plainID.MatchString(id) || !plainID.MatchString(study) {
+		return nil
+	}
+	r := lineage.Open(filepath.Join(d.runs, id))
+	if !r.Eligibility.OK() || r.Declaration.Study.ID != study {
+		return nil
+	}
+	return r
+}
+
+// picked returns the digest by which a grant names a selection, or "" without
+// one. A selection of another run is none of this one.
+func (d *desk) picked(id string, run *lineage.Run) (string, error) {
+	if id == "" {
+		return "", nil
+	}
+	s, raw, e := d.picks.load(id)
+	if errors.Is(e, errDamaged) {
+		return "", jobs.ErrUnverified
+	}
+	if e != nil {
+		return "", e
+	}
+	if !s.belongs(run) {
+		return "", lineage.ErrNotFound
+	}
+	return digest(string(raw)), nil
 }
 
 // known finds the node that a message points at. Its version is a run.
 func (c *visit) known(x ideas.Target) (bool, error) {
-	if !plainID.MatchString(x.Version) || !c.ofStudy(x.Version, x.Study) {
+	run := c.runOf(x.Version, x.Study)
+	if run == nil || run.Declaration.Branch.ID != x.Branch {
 		return false, nil
 	}
-	d := lineage.Open(filepath.Join(c.runs, x.Version)).Declaration
-	if d.Branch.ID != x.Branch {
-		return false, nil
-	}
+	d := run.Declaration
 	return slices.ContainsFunc(d.Theory.Nodes, func(n lineage.TheoryNode) bool { return n.ID == x.Node }) ||
 		slices.ContainsFunc(d.Flow.Nodes, func(n lineage.FlowNode) bool { return n.ID == x.Node }), nil
 }

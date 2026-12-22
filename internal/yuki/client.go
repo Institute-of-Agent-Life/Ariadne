@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 )
 
 var ErrChannel = errors.New("Yuki 通道設定無效")
@@ -39,6 +40,13 @@ type Channel struct {
 	TokenEnv   string
 	TokenFile  string
 	Timeout    time.Duration
+}
+
+// Confirmed reports whether a recorded identity was given by this service, for
+// this entry, device and instance. Only the service can name the person.
+func (c Channel) Confirmed(x policy.Executor) bool {
+	origin, e := Origin(c.Origin)
+	return e == nil && x.Kind == "yuki" && x.Tool.Path == origin && x.DeviceID == c.DeviceID && x.InstanceID == c.InstanceID && slices.Contains(x.Destinations, "entry:"+c.Entry)
 }
 
 type Client struct {
@@ -68,7 +76,9 @@ func status(e error) int {
 	return 0
 }
 
-func normalizeOrigin(raw string) (string, error) {
+// Origin returns the address of a service in its one normal form. Anything that
+// could carry a credential or a path is refused, and the error does not repeat it.
+func Origin(raw string) (string, error) {
 	u, e := url.Parse(raw)
 	if e != nil || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return "", ErrChannel
@@ -126,7 +136,7 @@ func (c Channel) token() (string, error) {
 
 // Open reads the token once. It contacts nothing.
 func Open(ch Channel) (*Client, error) {
-	origin, e := normalizeOrigin(ch.Origin)
+	origin, e := Origin(ch.Origin)
 	if e != nil {
 		return nil, e
 	}

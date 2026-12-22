@@ -10,16 +10,19 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/yuki/yukitest"
 )
@@ -173,7 +176,7 @@ func (l *lab) open() {
 	must(l.T, jobs.Recover(l.work, l.runs, branch.RecoveryStore))
 	a, e := newAPI(l.runs, l.work, host, token)
 	must(l.T, e)
-	a.desk, e = openDesk(l.Context(), a.runs, a.store.work)
+	a.desk, e = openDesk(l.Context(), a)
 	must(l.T, e)
 	l.api = a
 	a.desk.reconnect()
@@ -694,5 +697,289 @@ func TestSettleWithoutTheChannel(t *testing.T) {
 			l.ask("delegations", next, nil)
 			l.reaches(task, "completed")
 		})
+	}
+}
+
+func (l *lab) passes(id string) bool {
+	l.Helper()
+	for _, c := range l.channels() {
+		if c.ID == id {
+			return c.Access != nil && c.Access.SamplePassed.Passed
+		}
+	}
+	l.Fatal(id)
+	return false
+}
+func (l *lab) channels() []channelView {
+	l.Helper()
+	var v struct {
+		Channels []channelView `json:"channels"`
+	}
+	l.ask("channels", nil, &v)
+	return v.Channels
+}
+
+// A trial passes only with a change that this very job is proven to have
+// delivered.
+func TestTrialNeedsItsOwnChange(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	trial := func(id, does string) labAnswer {
+		l.does(does)
+		in := l.want(id, "helper", "試派 "+id)
+		made := l.shown(in)
+		l.ask("delegations", in, &made)
+		return made
+	}
+	first := trial("nothing", "echo '# nothing changed'")
+	l.until("the end", func() bool { return l.look(first.Task).State.State == "completed" })
+	if l.passes("helper") {
+		t.Fatal("a trial without a change passed")
+	}
+	result := func(job string) string { return l.work + "/assist/" + job + "/result.json" }
+	var mine, theirs map[string]any
+	must(t, json.Unmarshal(contents(t, result(first.Job)), &mine))
+	second := l.want("real", "other", "真正的改動")
+	must(t, os.WriteFile(l.tools+"/second", append(contents(t, l.tools+"/tool"), "# another assistant\n"...), 0700))
+	var s object
+	must(t, json.Unmarshal(contents(t, l.work+"/channel-settings/helper.json"), &s))
+	s["path"] = l.tools + "/second"
+	l.settings("other", s)
+	l.fps["other"] = l.probe("other")
+	l.publish(func(p *policy.Policy) {
+		ch := p.Channels["helper"]
+		ch.Fingerprint = l.fps["other"]
+		p.Channels["other"] = ch
+		g := p.Grants[slices.IndexFunc(p.Grants, func(g policy.Grant) bool { return g.ID == "helper" })]
+		g.ID, g.Fingerprint = "other", ch.Fingerprint
+		p.Grants = append(p.Grants, g)
+	})
+	l.prices(map[string]int64{"helper/assist_code": 5, "other/assist_code": 5})
+	l.does("agent edit_pipeline")
+	made := l.shown(second)
+	l.ask("delegations", second, &made)
+	l.reaches(made.Task, "completed")
+	must(t, json.Unmarshal(contents(t, result(made.Job)), &theirs))
+	mine["code_change"] = theirs["code_change"]
+	must(t, os.WriteFile(result(first.Job), raw(t, mine), 0600))
+	l.restart()
+	l.ask("tasks/"+first.Task+"/resume", stopping("again"), nil)
+	l.desk.engine.group.Wait()
+	if l.passes("helper") {
+		t.Fatal("a trial passed with the change of another job")
+	}
+	formal := l.want("formal", "helper", "正式工作")
+	formal["trial"] = false
+	l.shown(formal)
+	l.refused(409, "access", "delegations", formal)
+}
+
+// What an assistant left behind and nobody could clean up shows in the task for
+// as long as it is there.
+func TestLeftoverIsVisible(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	in := l.want("left", "helper", "核對產品月的規則。")
+	made := l.shown(in)
+	l.ask("delegations", in, &made)
+	l.reaches(made.Task, "completed")
+	mark := l.work + "/assist/" + made.Job + "/credential"
+	for _, left := range []bool{false, true, false} {
+		if left {
+			must(t, os.WriteFile(mark, []byte("SYNTHETIC_TOKEN unknown"), 0600))
+			l.restart()
+			l.desk.engine.group.Wait()
+		} else if e := os.Remove(mark); e != nil && !errors.Is(e, os.ErrNotExist) {
+			t.Fatal(e)
+		}
+		if v := l.look(made.Task); (v.Errand.Leftover != "") != left || (v.State.Detail != "") != left {
+			t.Error(left, string(encoded(v)))
+		}
+	}
+}
+
+// Work goes on without a window only where the grant names its base and its
+// selection.
+func TestBackgroundNamesItsObject(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	picked := l.pick(l.base, "base")
+	l.publish(func(p *policy.Policy) {
+		g := p.Grants[slices.IndexFunc(p.Grants, func(g policy.Grant) bool { return g.ID == "yuki" })]
+		g.ID, g.Object.Selection, g.Object.SelectionSHA256 = "yuki-picked", picked, digest(string(contents(t, l.work+"/selections/"+picked+"/selection.json")))
+		p.Grants = append(p.Grants, g)
+	})
+	l.yuki.set("running", 1, true)
+	tasks := map[string]string{}
+	for name, selection := range map[string]string{"whole": "", "picked": picked} {
+		in := l.want(name, "yuki", "核對 "+name)
+		in["selection"] = selection
+		tasks[name] = l.shown(in).Task
+		l.ask("delegations", in, nil)
+		l.reaches(tasks[name], "running")
+	}
+	allow := func(edit func(*policy.Object)) {
+		o := policy.Object{Study: "t01", BaseRunSHA256: l.sha}
+		p, e := policy.Current(l.desk.s, "t01")
+		must(t, e)
+		p.Grants = slices.DeleteFunc(p.Grants, func(g policy.Grant) bool { return g.Action == "background" })
+		if edit != nil {
+			edit(&o)
+			p.Grants = append(p.Grants, policy.Grant{ID: "alone", Fingerprint: l.fps["yuki"], Action: "background", Object: o, ExpiresAt: time.Now().Add(time.Hour)})
+		}
+		must(t, policy.Publish(l.desk.s, p, true, p.Version))
+	}
+	shows := func(what string, whole, part bool) {
+		t.Helper()
+		for name, want := range map[string]bool{"whole": whole, "picked": part} {
+			v := l.look(tasks[name])
+			if v.Background != want || v.Jobs[0].Background != want {
+				t.Error(what, name, v.Background, v.Jobs[0].Background)
+			}
+		}
+	}
+	allow(func(*policy.Object) {})
+	shows("the whole base", true, false)
+	allow(func(o *policy.Object) {
+		o.Selection, o.SelectionSHA256 = picked, digest(string(contents(t, l.work+"/selections/"+picked+"/selection.json")))
+	})
+	shows("the selection", false, true)
+	allow(func(o *policy.Object) { o.BaseRunSHA256 = strings.Repeat("0", 64) })
+	shows("another base", false, false)
+	allow(nil)
+	shows("nothing", false, false)
+}
+
+// pick stores a selection of a run the way the window does.
+func (l *lab) pick(run, branch string) string {
+	l.Helper()
+	code, got := l.call("selections", createRequest{RequestID: strings.Repeat("a", 32), Note: "合成選區", Items: []pick{{run, "c00650", 0, 1}},
+		Context: lineage.Context{Run: run, Study: "t01", Branch: branch, Map: "tree", Object: lineage.Object{Kind: "coefficient", ID: "x"}, Sample: []string{}}})
+	var made struct{ ID string }
+	must(l.T, json.Unmarshal(got, &made))
+	if code != 201 || made.ID == "" {
+		l.Fatal(code, string(got))
+	}
+	return made.ID
+}
+
+// A selection belongs to one run. Under another one it is no object of a grant,
+// of a delegation or of a message.
+func TestSelectionOfAnotherRun(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	mine, theirs := l.pick(l.base, "base"), l.pick(l.other, "all")
+	object1 := func(run, selection string) string {
+		return "grant-objects/" + run + "?study=t01&selection=" + selection
+	}
+	var o policy.Object
+	l.ask(object1(l.base, mine), nil, &o)
+	if o.Selection != mine || o.SelectionSHA256 != digest(string(contents(t, l.work+"/selections/"+mine+"/selection.json"))) {
+		t.Fatal(string(encoded(o)))
+	}
+	l.ask(object1(l.other, theirs), nil, nil)
+	ideas := func(request, selection string) object {
+		return object{"request_id": request, "body": object{"study": "t01", "base_run": l.base, "selection": selection, "fields": l.want("", "", "")["fields"]}}
+	}
+	delegation := func(id, selection string) object {
+		in := l.want(id, "yuki", "核對產品月的規則。")
+		in["selection"] = selection
+		return in
+	}
+	crossed := func(what string, status int, code string, id string) {
+		t.Helper()
+		before := l.yuki.Count("", "/")
+		l.refused(status, code, object1(l.base, id), nil)
+		in := delegation("d-"+what, id)
+		l.refused(status, code, "delegations", in)
+		l.refused(status, code, "channels/yuki/ideas", ideas("i-"+what, id))
+		if _, e := os.Lstat(l.work + "/tasks/" + errands + agent.Letters("d-"+what)); !errors.Is(e, os.ErrNotExist) {
+			t.Error("a delegation of", what, e)
+		}
+		if l.yuki.Count("", "/") != before {
+			t.Error("asked the service about", what)
+		}
+	}
+	crossed("foreign", 404, "not_found", theirs)
+	file := l.work + "/selections/" + mine + "/selection.json"
+	whole := contents(t, file)
+	for what, bad := range map[string][]byte{
+		"half":   whole[:len(whole)/2],
+		"edited": bytes.Replace(whole, []byte(`"status":"ok"`), []byte(`"status":"path_blocked"`), 1),
+	} {
+		if bytes.Equal(bad, whole) {
+			t.Fatal(what)
+		}
+		must(t, os.WriteFile(file, bad, 0600))
+		crossed(what, 409, "unverified", mine)
+	}
+	must(t, os.WriteFile(file, whole, 0600))
+	l.shown(delegation("right", mine))
+}
+
+// The list of channels shows where a service is, and nothing else that the
+// settings hold. What another service proved does not count for this one.
+func TestChannelsShowOnlyTheService(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	view := func(id string) channelView {
+		t.Helper()
+		all := l.channels()
+		i := slices.IndexFunc(all, func(v channelView) bool { return v.ID == id })
+		if i < 0 {
+			t.Fatal(id)
+		}
+		return all[i]
+	}
+	address := strings.TrimPrefix(l.yuki.URL, "http://")
+	for name, url := range map[string]string{
+		"user":     "http://marker:marker@" + address,
+		"query":    "http://" + address + "?key=marker",
+		"path":     "http://" + address + "/marker",
+		"fragment": "http://" + address + "#marker",
+		"plain":    "http://marker.example",
+		"file":     "/marker/token",
+	} {
+		l.settings("yuki", l.remote(url))
+		_, got := l.call("channels", nil)
+		if v := view("yuki"); bytes.Contains(got, []byte("marker")) || v.Problem == "" || v.Endpoint != "" || v.Access != nil {
+			t.Error(name, string(got))
+		}
+	}
+	l.settings("yuki", l.remote(strings.ToUpper("http")+"://"+address+"/"))
+	if v := view("yuki"); v.Endpoint != "http://"+address || v.Access == nil || !v.Access.Authenticated.Passed {
+		t.Fatal(string(encoded(v)))
+	}
+
+	in := l.want("trial", "yuki", "核對產品月的規則。")
+	task := l.shown(in).Task
+	l.ask("delegations", in, nil)
+	l.reaches(task, "completed")
+	if !l.passes("yuki") {
+		t.Fatal("the trial did not count")
+	}
+	second := newService(t)
+	for name, edit := range map[string]func(object){
+		"service":  func(s object) { s["endpoint"] = second.URL },
+		"entry":    func(s object) { s["entry"] = "another-entry" },
+		"device":   func(s object) { s["device_id"] = "device-2" },
+		"instance": func(s object) { s["instance_id"] = "instance-2" },
+	} {
+		s := l.remote(l.yuki.URL)
+		edit(s)
+		l.settings("yuki", s)
+		if v := view("yuki"); v.Access != nil {
+			t.Error(name, string(encoded(v)))
+		}
+	}
+	s := l.remote(second.URL)
+	l.settings("yuki", s)
+	l.probe("yuki")
+	if v := view("yuki"); v.Access == nil || !v.Access.Authenticated.Passed || v.Access.SamplePassed.Passed {
+		t.Fatal(string(encoded(v)))
+	}
+	l.settings("yuki", l.remote(l.yuki.URL))
+	if !l.passes("yuki") {
+		t.Fatal("the first service lost its trial")
 	}
 }

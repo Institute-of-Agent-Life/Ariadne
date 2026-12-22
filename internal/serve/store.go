@@ -88,35 +88,41 @@ func syncDirectory(dir *os.Root) error {
 const selectionFile = "selection.json"
 
 func (s *store) read(id string) (*selection, error) {
+	saved, _, err := s.load(id)
+	return saved, err
+}
+
+// load also returns the bytes that a grant names by their digest.
+func (s *store) load(id string) (*selection, []byte, error) {
 	if !idPattern.MatchString(id) {
-		return nil, lineage.ErrNotFound
+		return nil, nil, lineage.ErrNotFound
 	}
 	dir, err := child(s.root, id)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, lineage.ErrNotFound
+		return nil, nil, lineage.ErrNotFound
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer dir.Close()
 	f, err := dir.OpenFile(selectionFile, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, errDamaged
+		return nil, nil, errDamaged
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil || !st.Mode().IsRegular() {
-		return nil, errDamaged
+		return nil, nil, errDamaged
 	}
 	data, err := io.ReadAll(f)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var saved selection
 	if !decode(data, &saved) || !saved.valid(id) {
-		return nil, errDamaged
+		return nil, nil, errDamaged
 	}
-	return &saved, nil
+	return &saved, data, nil
 }
 
 func (s *store) list() ([]*selection, []damaged, error) {
