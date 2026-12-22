@@ -19,6 +19,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/assist"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
@@ -286,6 +287,7 @@ var routes = []route{
 	{"POST", "jobs/*/resolve", writeOnce((*visit).resolveJob, (*visit).resolvedJob)},
 	{"GET", "policy/*", func(c *visit) (any, error) { return policy.Current(c.s, c.id) }},
 	{"POST", "policy/*", writeOnce((*visit).setPolicy, (*visit).policySet)},
+	{"GET", "grant-objects/*", (*visit).object},
 	{"GET", "budget", (*visit).budget},
 	{"POST", "budget", writeOnce((*visit).setBudget, (*visit).budgetSet)},
 	{"POST", "budget/confirm", writeOnce((*visit).confirmBudget, (*visit).budgetConfirmed)},
@@ -857,6 +859,35 @@ func (c *visit) resolveJob(_ string, in jobs.Resolution) (any, error) {
 		return nil, e
 	}
 	return c.job(c.id)
+}
+
+// object describes a run, and a selection if one is given, the way a grant has
+// to name them. It gives no permission.
+func (c *visit) object() (any, error) {
+	q := c.r.URL.Query()
+	o := policy.Object{Study: q.Get("study"), Selection: q.Get("selection"), Scopes: []string{}, Scripts: []string{}}
+	if !plainID.MatchString(o.Study) || o.Selection != "" && !plainID.MatchString(o.Selection) || !c.ofStudy(c.id, o.Study) {
+		return nil, lineage.ErrNotFound
+	}
+	if o.Selection != "" {
+		raw, e := c.work.ReadFile("selections/" + o.Selection + "/selection.json")
+		if e != nil {
+			return nil, e
+		}
+		o.SelectionSHA256 = digest(string(raw))
+	}
+	v, e := baseline.OpenVerified(filepath.Join(c.runs, c.id))
+	if e != nil {
+		return nil, e
+	}
+	defer v.Close()
+	o.BaseRunSHA256 = v.RunSHA256()
+	for _, f := range v.Manifest.Files {
+		if f.Role == "script" {
+			o.Scripts = append(o.Scripts, f.SHA256)
+		}
+	}
+	return o, nil
 }
 
 type policyRequest struct {
