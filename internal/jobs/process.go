@@ -235,20 +235,23 @@ func (s *Store) takeover(j *Job) bool {
 	}
 	return false
 }
+func (s *Store) stopLocked(j *Job) error {
+	if j.StopRequested {
+		return nil
+	}
+	if j.Exec == "registered" && j.Waiting != "" {
+		return s.WithdrawLocked(j, "等待期間已停止")
+	}
+	j.StopRequested = true
+	return s.save(j, "stop_requested")
+}
 func (s *Store) Control(id, op string) error {
 	return s.change(id, func(j *Job) error {
 		if j.Terminal() {
 			return ErrConflict
 		}
 		if op == "stop" {
-			if j.StopRequested {
-				return nil
-			}
-			if j.Exec == "registered" && j.Waiting != "" {
-				return s.WithdrawLocked(j, "等待期間已停止")
-			}
-			j.StopRequested = true
-			return s.save(j, "stop_requested")
+			return s.stopLocked(j)
 		}
 		if j.Exec != "started" || !j.script() || j.StopRequested {
 			return ErrConflict

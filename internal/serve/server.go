@@ -82,9 +82,13 @@ func Run(ctx context.Context, runs, workspace, addr string, in io.Reader, out io
 	withdraw(a.store.work) // no window may join a core that ends
 	a.desk.engine.halt()
 	end()
-	defer a.desk.engine.close(5 * time.Second)
+	// Requests and turns share one grace. A client that sends nothing must not
+	// give a turn more time.
 	grace, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	closed := make(chan struct{})
+	go func() { a.desk.engine.close(grace); close(closed) }()
+	defer func() { <-closed }()
 	if err = server.Shutdown(grace); err != nil {
 		return server.Close()
 	}

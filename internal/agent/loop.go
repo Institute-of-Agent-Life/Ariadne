@@ -249,7 +249,7 @@ func (r *Runner) Advance(ctx context.Context, task string) (State, error) {
 			return State{}, e
 		}
 		if r.Halt != nil && r.Halt() {
-			return State{State: "halted", Detail: "核心正在結束，任務沒有繼續"}, nil
+			return State{State: "halted", Detail: errHalted.Error()}, nil
 		}
 		hist, e := r.history(task)
 		if e != nil {
@@ -320,6 +320,12 @@ func (r *Runner) refusedState(t jobs.Task, e error) (State, error) {
 	}
 	if errors.Is(e, jobs.ErrTaken) {
 		return State{State: "taken_over", Detail: jobs.ErrTaken.Error()}, nil
+	}
+	if errors.Is(e, errHalted) {
+		return State{State: "halted", Detail: errHalted.Error()}, nil
+	}
+	if errors.Is(e, errPaused) {
+		return State{State: "paused"}, nil
 	}
 	hist, err := r.history(t.ID)
 	if err != nil {

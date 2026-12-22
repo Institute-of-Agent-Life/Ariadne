@@ -354,7 +354,7 @@ func (r *Runner) launch(ctx context.Context, j *jobs.Job) (func() (model.Respons
 		if now.Exec != "intent" || now.StopRequested || r.stopped(t.ID) || r.s.CheckPrice == nil {
 			return policy.ErrDenied
 		}
-		if e = errors.Join(r.s.TakenLocked(now), known(r.s, now.Executor)); e != nil {
+		if e = errors.Join(r.s.TakenLocked(now), r.waits(spec), known(r.s, now.Executor)); e != nil {
 			return e
 		}
 		sent, e := c.Standing(r.s, now.ContextID, now.ContextSHA256)

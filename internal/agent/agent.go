@@ -493,6 +493,9 @@ func (r *Runner) create(q Request, spec Spec, t jobs.Task, handoff *Handoff) err
 	var old Spec
 	if e := load(r.s, specFile(spec.TaskID), &old); e == nil {
 		// A retry can come after a policy change. The first copy stays.
+		if handoff == nil && spec.Kind == "task" && (old.Copy == nil || q.Copy != old.Copy.SHA256) {
+			return jobs.ErrConflict
+		}
 		spec.Copy = old.Copy
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return e
@@ -675,6 +678,21 @@ func (r *Runner) Unpause(task string) error {
 func (r *Runner) Paused(task string) bool {
 	_, e := r.s.Root.Lstat(pauseFile(task))
 	return !errors.Is(e, os.ErrNotExist)
+}
+
+var errHalted = errors.New("核心正在結束，沒有發送")
+var errPaused = errors.New("任務已暫停，沒有發送")
+
+// waits is the last word on pauses for every way to send a turn. The caller
+// holds dispatch.lock, which a pause takes too.
+func (r *Runner) waits(spec Spec) error {
+	if r.Halt != nil && r.Halt() {
+		return errHalted
+	}
+	if spec.Kind == "task" && r.Paused(spec.TaskID) {
+		return errPaused
+	}
+	return nil
 }
 func pauseFile(task string) string { return "tasks/" + task + "/paused.json" }
 

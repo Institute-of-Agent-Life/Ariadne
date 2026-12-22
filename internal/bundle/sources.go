@@ -184,14 +184,21 @@ func (c *catalog) lines(p string, f source) (out []byte, idx EventIndex, shared,
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
+		var ev jobs.Event
+		if f.class == Event {
+			json.Unmarshal(line, &ev)
+			if ev.Type == "draft_saved" || ev.Type == "handed_back" {
+				// These hold the researcher's own words. Their files are listed
+				// as withheld, so the log must not carry the text instead.
+				continue
+			}
+		}
 		said, ok := c.references(f.class, line)
 		if !ok {
 			return nil, nil, nil, atLine(Unclassified, p, n)
 		}
-		var ev jobs.Event
 		switch f.class {
 		case Event:
-			json.Unmarshal(line, &ev)
 			if ev.Type == "log_repaired" && len(said.refs) == 0 {
 				continue
 			}

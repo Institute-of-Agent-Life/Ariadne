@@ -66,13 +66,13 @@ func TestTakeover(t *testing.T) {
 	}
 	back := Handback{TakeoverID: held.ID, RequestID: "back", By: "r", Exceptions: []string{"c1"}}
 	for range 2 {
-		b, e := s.HandBack(back)
+		b, e := s.HandBack("task", back)
 		if e != nil || b.At == "" || b.Next == nil {
 			t.Fatal(b, e)
 		}
 	}
 	back.Exceptions = nil
-	if _, e = s.HandBack(back); !errors.Is(e, ErrConflict) {
+	if _, e = s.HandBack("task", back); !errors.Is(e, ErrConflict) {
 		t.Fatal(e)
 	}
 	if _, e = send("task", "after", "model"); e != nil {
@@ -92,16 +92,203 @@ func TestTakeover(t *testing.T) {
 
 // A takeover that cannot be read keeps everything closed.
 func TestDamagedTakeover(t *testing.T) {
-	for name, text := range map[string]string{"cut": `{"schema":`, "empty": `{}`, "other": `{"schema":"ariadne.takeover/v1","takeover_id":"take-x","task_id":"task"}`} {
-		s := setup(t)
-		s.tasks(t, Task{ID: "task", Study: "study"})
-		held, e := s.TakeOver("take", "task", "r", "researcher")
-		must(t, e)
-		must(t, s.Root.WriteFile("takeovers/"+held.ID+".json", []byte(text), 0600))
-		if _, e = s.ExecuteExternal(turn("one"), func(*Job) error { t.Error(name, "started"); return nil }); e == nil {
-			t.Error(name, "accepted")
+	edit := func(f func(*Takeover)) func([]byte) []byte {
+		return func(b []byte) []byte {
+			var x Takeover
+			must(t, json.Unmarshal(b, &x))
+			f(&x)
+			return raw(x)
 		}
 	}
+	text := func(s string) func([]byte) []byte { return func([]byte) []byte { return []byte(s) } }
+	for name, change := range map[string]func([]byte) []byte{
+		"cut": text(`{"schema":`), "empty": text(`{}`), "other": text(`{"schema":"ariadne.takeover/v1","takeover_id":"take-x","task_id":"task"}`),
+		"no study":      edit(func(x *Takeover) { x.Study = "" }),
+		"no branch":     edit(func(x *Takeover) { x.Branch = "" }),
+		"new selection": edit(func(x *Takeover) { x.Selection = "sel-2" }),
+		"new task":      edit(func(x *Takeover) { x.TaskID = "side" }),
+	} {
+		s := setup(t)
+		scope := Task{ID: "task", Study: "study", Branch: "main", Selection: "sel"}
+		same, side := scope, scope
+		same.ID, side.ID, side.Branch = "same", "side", "side"
+		s.tasks(t, scope, same, side)
+		held, e := s.TakeOver("take", "task", "r", "researcher")
+		must(t, e)
+		file := "takeovers/" + held.ID + ".json"
+		b, e := s.Root.ReadFile(file)
+		must(t, e)
+		must(t, s.Root.WriteFile(file, change(b), 0600))
+		for _, task := range []string{"task", "same", "side"} {
+			q := turn("one-" + task)
+			q.TaskID, q.Executor = task, "model"
+			if _, e = s.ExecuteExternal(q, func(*Job) error { t.Error(name, task, "started"); return nil }); e == nil {
+				t.Error(name, task, "accepted")
+			}
+		}
+		// The log still knows the takeover. A restart restores it, and work on
+		// another branch goes on.
+		must(t, s.Recover())
+		if got, e := s.Root.ReadFile(file); e != nil || string(got) != string(b) {
+			t.Error(name, string(got), e)
+		}
+		q := turn("two")
+		q.TaskID, q.Executor = "side", "model"
+		if _, e = s.Dispatch(q); e != nil {
+			t.Error(name, e)
+		}
+	}
+}
+
+// Whose work a job is cannot be told without the tasks that it continues.
+func TestTakeoverLostTask(t *testing.T) {
+	s := setup(t)
+	s.tasks(t, Task{ID: "task", Study: "study"}, Task{ID: "next", Study: "study", Branch: "b", ContinuesFrom: "gone"})
+	_, e := s.TakeOver("take", "task", "r", "researcher")
+	must(t, e)
+	q := turn("one")
+	q.TaskID, q.Executor = "next", "model"
+	if _, e = s.ExecuteExternal(q, func(*Job) error { t.Error("started"); return nil }); !errors.Is(e, ErrUnverified) {
+		t.Fatal(e)
+	}
+}
+
+// Each decision survives a cut at every step, once.
+func TestInterruptedDecisions(t *testing.T) {
+	cut := errors.New("cut")
+	for _, kind := range []string{tookOver, gaveBack, draftSaved} {
+		for _, at := range []string{kind + "-synced", kind, "stop_requested-synced"} {
+			if at == "stop_requested-synced" && kind != tookOver {
+				continue
+			}
+			t.Run(kind+"/"+at, func(t *testing.T) {
+				s := setup(t)
+				s.tasks(t, Task{ID: "task", Study: "study"})
+				q := turn("running")
+				q.Executor = "model"
+				j, e := s.Dispatch(q)
+				must(t, e)
+				must(t, s.Accept(j.ID, "p"))
+				var v any
+				do := func() (e error) {
+					switch kind {
+					case tookOver:
+						v, e = s.TakeOver("take", "task", "r", "researcher")
+					case gaveBack:
+						v, e = s.HandBack("task", Handback{TakeoverID: TakeoverID("take"), RequestID: "back", By: "r", Open: []string{"q"}})
+					default:
+						v, e = s.SaveDraft(Draft{ID: "draft", RequestID: "one", TaskID: "task", By: "r", Content: map[string]json.RawMessage{"rule": raw("x")}})
+					}
+					return e
+				}
+				if kind == gaveBack {
+					_, e = s.TakeOver("take", "task", "r", "researcher")
+					must(t, e)
+				}
+				s.Fault = func(name string) error {
+					if name == at {
+						return cut
+					}
+					return nil
+				}
+				if e = do(); !errors.Is(e, cut) {
+					t.Fatal(e)
+				}
+				s.Fault = nil
+				// A restart alone completes what the log holds.
+				must(t, s.Recover())
+				held, e := s.Takeovers()
+				must(t, e)
+				if len(held) != map[string]int{tookOver: 1}[kind] {
+					t.Fatal(held)
+				}
+				now, e := s.Get(j.ID)
+				must(t, e)
+				if now.StopRequested != (kind != draftSaved) {
+					t.Fatal(now.StopRequested)
+				}
+				must(t, do())
+				first := string(raw(v))
+				must(t, do())
+				if string(raw(v)) != first {
+					t.Fatal(string(raw(v)), first)
+				}
+				events, e := s.Read(&Cursor{})
+				must(t, e)
+				n := map[string]int{}
+				for _, ev := range events {
+					n[ev.Type]++
+				}
+				if n[kind] != 1 || kind != draftSaved && n["stop_requested"] != 1 {
+					t.Fatal(n)
+				}
+			})
+		}
+	}
+}
+
+// Only the task that was taken over can be handed back.
+func TestHandBackOther(t *testing.T) {
+	s := setup(t)
+	s.tasks(t, Task{ID: "task", Study: "study"}, Task{ID: "free", Study: "study", Branch: "b"}, Task{ID: "ended", Study: "study", Branch: "c"})
+	_, e := s.TakeOver("old", "ended", "r", "researcher")
+	must(t, e)
+	_, e = s.HandBack("ended", Handback{TakeoverID: TakeoverID("old"), RequestID: "back", By: "r"})
+	must(t, e)
+	held, e := s.TakeOver("take", "task", "r", "researcher")
+	must(t, e)
+	for _, task := range []string{"free", "ended", "none"} {
+		if _, e = s.HandBack(task, Handback{TakeoverID: held.ID, RequestID: "x-" + task, By: "r"}); !errors.Is(e, ErrConflict) {
+			t.Error(task, e)
+		}
+	}
+	if list, e := s.Takeovers(); e != nil || len(list) != 1 {
+		t.Fatal(list, e)
+	}
+}
+
+// Work inside the program does not start once it was stopped or taken over.
+func TestEnter(t *testing.T) {
+	for name, stop := range map[string]func(*Store, string) error{
+		"stopped": func(s *Store, id string) error { return s.Control(id, "stop") },
+		"taken":   func(s *Store, _ string) error { _, e := s.TakeOver("take", "task", "r", "researcher"); return e },
+	} {
+		s := setup(t)
+		s.tasks(t, Task{ID: "task", Study: "study"})
+		q := turn("one")
+		q.Executor = "model"
+		j, e := s.Dispatch(q)
+		must(t, e)
+		must(t, stop(s, j.ID))
+		if e = s.Enter(j.ID, "ariadne"); e == nil {
+			t.Error(name, "started")
+		}
+		if now, e := s.Get(j.ID); e != nil || now.Exec != "intent" {
+			t.Error(name, now, e)
+		}
+	}
+}
+
+// Whether an edit belongs to a takeover is a fact of the store and not of who
+// saves it.
+func TestDraftTakeover(t *testing.T) {
+	s := setup(t)
+	s.tasks(t, Task{ID: "task", Study: "study"}, Task{ID: "side", Study: "study", Branch: "b"})
+	save := func(id, task string, base int, want string) {
+		t.Helper()
+		d, e := s.SaveDraft(Draft{ID: id, RequestID: id + string(rune('a'+base)), TaskID: task, By: "r", Base: base, Content: map[string]json.RawMessage{"n": raw(base)}, Takeover: "take-guess"})
+		if e != nil || d.Takeover != want {
+			t.Fatal(d, e)
+		}
+	}
+	save("draft", "task", 0, "")
+	held, e := s.TakeOver("take", "task", "r", "researcher")
+	must(t, e)
+	save("draft", "task", 1, held.ID)
+	save("other", "side", 0, "")
+	_, e = s.HandBack("task", Handback{TakeoverID: held.ID, RequestID: "back", By: "r"})
+	must(t, e)
+	save("draft", "task", 2, "")
 }
 
 func TestDrafts(t *testing.T) {
@@ -136,6 +323,24 @@ func TestDrafts(t *testing.T) {
 	// nothing to decide.
 	if _, e = save("same", 1, "r", content("b", "x", "")); !errors.As(e, &c) || len(c.Fields) != 0 {
 		t.Fatal(e, c.Fields)
+	}
+	// Null is a value. A field that both sides removed is not.
+	for i, x := range []struct {
+		start, theirs, yours map[string]json.RawMessage
+		want                 []string
+	}{
+		{content("a", "x", "n"), content("a", "y", ""), content("a", "x", ""), []string{}},
+		{content("a", "x", "n"), map[string]json.RawMessage{"label": raw("a"), "rule": raw("x"), "note": raw(nil)}, content("a", "x", ""), []string{"note"}},
+	} {
+		id := "removed-" + string(rune('a'+i))
+		for base, side := range []map[string]json.RawMessage{x.start, x.theirs} {
+			_, e = s.SaveDraft(Draft{ID: id, RequestID: "v" + string(rune('1'+base)), TaskID: "task", By: "r", Base: base, Content: side})
+			must(t, e)
+		}
+		if _, e = s.SaveDraft(Draft{ID: id, RequestID: "late", TaskID: "task", By: "r", Base: 1, Content: x.yours}); !errors.As(e, &c) || !slices.Equal(c.Fields, x.want) {
+			t.Error(i, e, c.Fields)
+		}
+		must(t, s.Root.RemoveAll("drafts/"+id))
 	}
 	if all, e := s.Draft("draft"); e != nil || len(all) != 2 || all[1].At != theirs.At {
 		t.Fatal(all, e)

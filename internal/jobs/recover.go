@@ -52,6 +52,11 @@ func (s *Store) replay(startup bool) error {
 		if ev.Type == "task" && safe.MatchString(ev.TaskID) {
 			last["tasks/"+ev.TaskID+"/task.json"] = ev.Data
 		}
+		if name, e := decided(ev); e != nil {
+			return e
+		} else if name != "" {
+			last[name] = ev.Data
+		}
 		if safe.MatchString(ev.JobID) && bytes.Contains(ev.Data, []byte(`"schema":"ariadne.job/v1"`)) {
 			var step Job
 			if json.Unmarshal(ev.Data, &step) != nil || step.ID != ev.JobID {
@@ -137,6 +142,15 @@ func (s *Store) replay(startup bool) error {
 // RepairDirtyLocked restores the last synced projection before a writer
 // resumes a transaction after dropping dispatch.lock.
 func (s *Store) RepairDirtyLocked() error {
+	if e := s.repairDirty(); e != nil {
+		return e
+	}
+	if s.ReplayPolicy != nil {
+		return s.ReplayPolicy()
+	}
+	return nil
+}
+func (s *Store) repairDirty() error {
 	if _, e := s.Root.Stat("jobs/.dirty"); e == nil {
 		if e = s.replay(false); e != nil {
 			return e
@@ -146,9 +160,6 @@ func (s *Store) RepairDirtyLocked() error {
 		}
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return e
-	}
-	if s.ReplayPolicy != nil {
-		return s.ReplayPolicy()
 	}
 	return nil
 }
@@ -187,6 +198,11 @@ func (s *Store) recoverLocked(report bool) error {
 			return e
 		}
 	} else if !errors.Is(e, os.ErrNotExist) {
+		return e
+	}
+	// A record that cannot be read already keeps new work from starting. It must
+	// not keep finished work from being settled.
+	if e := s.stopTaken(); e != nil && !errors.Is(e, ErrUnverified) {
 		return e
 	}
 	list, e := s.Active()

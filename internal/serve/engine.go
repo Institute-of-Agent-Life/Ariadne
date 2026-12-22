@@ -115,16 +115,20 @@ func (e *engine) halt() {
 	e.cut()
 }
 
-// close gives turns that are on their way some time. One that is cut off is
-// kept as unverified and never sent again.
-func (e *engine) close(grace time.Duration) {
+// close gives turns that are on their way until grace ends. One that is cut off
+// is kept as unverified and never sent again. A local process belongs to its own
+// supervisor, which goes on without the core, so waiting for it can be given up.
+func (e *engine) close(grace context.Context) {
 	e.halt()
 	done := make(chan struct{})
 	go func() { e.group.Wait(); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(grace):
+	case <-grace.Done():
 	}
 	e.cancel()
-	<-done
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+	}
 }

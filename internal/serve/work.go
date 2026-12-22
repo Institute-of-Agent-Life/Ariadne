@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,11 +9,13 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/assist"
@@ -80,7 +83,7 @@ const (
 
 // describe keeps paths and text from outside out of a message.
 func describe(e error) string {
-	for _, known := range []error{jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict} {
+	for _, known := range []error{jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict} {
 		if errors.Is(e, known) {
 			return known.Error()
 		}
@@ -88,14 +91,13 @@ func describe(e error) string {
 	return "無法讀取或保存工作紀錄"
 }
 
-func refuse(w http.ResponseWriter, e error) {
-	status, code := 500, "internal"
+func status(e error) (int, string) {
 	for _, x := range []struct {
 		error
 		status int
 		code   string
 	}{
-		{lineage.ErrBadRequest, 400, "bad_request"}, {agent.ErrInvalid, 400, "bad_request"}, {model.ErrSettings, 400, "bad_request"}, {yuki.ErrChannel, 400, "settings"}, {assist.ErrSetting, 400, "settings"},
+		{lineage.ErrBadRequest, 400, "bad_request"}, {agent.ErrInvalid, 400, "bad_request"}, {branch.ErrInvalid, 400, "bad_request"}, {branch.ErrStale, 409, "stale"}, {model.ErrSettings, 400, "bad_request"}, {yuki.ErrChannel, 400, "settings"}, {assist.ErrSetting, 400, "settings"},
 		{yuki.ErrOffline, 503, "offline"}, {assist.ErrSandbox, 409, "sandbox"}, {assist.ErrCopy, 409, "stale"},
 		{lineage.ErrNotFound, 404, "not_found"}, {os.ErrNotExist, 404, "not_found"},
 		{jobs.ErrTaken, 409, "taken_over"}, {jobs.ErrRisk, 409, "risk"}, {jobs.ErrBudget, 409, "budget"}, {budget.ErrLimit, 409, "limit"},
@@ -103,10 +105,14 @@ func refuse(w http.ResponseWriter, e error) {
 		{jobs.ErrUnverified, 409, "unverified"}, {jobs.ErrConflict, 409, "conflict"},
 	} {
 		if errors.Is(e, x.error) {
-			status, code = x.status, x.code
-			break
+			return x.status, x.code
 		}
 	}
+	return 500, "internal"
+}
+
+func refuse(w http.ResponseWriter, e error) {
+	status, code := status(e)
 	text := describe(e)
 	switch code {
 	case "bad_request":
@@ -121,11 +127,19 @@ func refuse(w http.ResponseWriter, e error) {
 // does nothing again, even if other requests came in between.
 type done struct {
 	SHA256 string `json:"request_sha256"`
+	What   string `json:"what"`
+	At     string `json:"at"`
+	// Failed says that the request was refused and had no effect. It may be
+	// sent again, also in a corrected form.
+	Failed bool `json:"failed,omitempty"`
 	// Answer is absent until the request was carried out.
 	Answer json.RawMessage `json:"answer,omitempty"`
 }
 
-func (d *desk) once(id, what string, body []byte, run func() (any, error)) (any, error) {
+// once runs a request. If an earlier attempt was cut off, nobody knows whether
+// it had an effect. Then found looks for that effect first and returns the
+// answer that belongs to it, or nil if there is none.
+func (d *desk) once(id, what string, body []byte, found, run func() (any, error)) (any, error) {
 	if !plainID.MatchString(id) {
 		return nil, lineage.ErrBadRequest
 	}
@@ -147,7 +161,7 @@ func (d *desk) once(id, what string, body []byte, run func() (any, error)) (any,
 		if json.Unmarshal(data, &old) != nil || old.SHA256 == "" {
 			return nil, jobs.ErrUnverified
 		}
-		if old.SHA256 != digest {
+		if old.SHA256 != digest && !(old.Failed && old.What == what) {
 			return nil, jobs.ErrConflict
 		}
 		if old.Answer != nil {
@@ -155,18 +169,60 @@ func (d *desk) once(id, what string, body []byte, run func() (any, error)) (any,
 		}
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return nil, e
-	} else if e = d.keep(name, done{SHA256: digest}); e != nil {
+	}
+	var v any
+	if old.SHA256 != "" && !old.Failed && found != nil {
+		if v, e = found(); e != nil {
+			return nil, e
+		}
+	}
+	if v == nil {
+		if old.SHA256 == "" || old.Failed {
+			old = done{SHA256: digest, What: what, At: time.Now().UTC().Format(time.RFC3339Nano)}
+			if e = d.keep(name, old); e != nil {
+				return nil, e
+			}
+		}
+		if v, e = run(); e != nil {
+			// After any other error the effect is as unknown as after a crash.
+			if n, code := status(e); n < 500 && code != "unverified" {
+				old.Failed = true
+				e = errors.Join(e, d.keep(name, old))
+			}
+			return nil, e
+		}
+	}
+	if old.Answer, e = json.Marshal(v); e != nil {
 		return nil, e
 	}
-	v, e := run()
+	if e = d.s.Boundary("core-answer"); e != nil {
+		return nil, e
+	}
+	return old.Answer, d.keep(name, old)
+}
+
+// overruled reports a later pause or resume of the same task or job.
+func (c *visit) overruled(request string) (bool, error) {
+	var mine done
+	if data, e := c.work.ReadFile("core-requests/" + request + ".json"); e != nil || json.Unmarshal(data, &mine) != nil {
+		return false, errors.Join(e, jobs.ErrUnverified)
+	}
+	names, e := c.dir("core-requests")
 	if e != nil {
-		return nil, e
+		return false, e
 	}
-	answer, e := json.Marshal(v)
-	if e != nil {
-		return nil, e
+	for _, name := range names {
+		var x done
+		data, e := c.work.ReadFile("core-requests/" + name)
+		if e != nil || json.Unmarshal(data, &x) != nil {
+			return false, errors.Join(e, jobs.ErrUnverified)
+		}
+		dir, op := path.Split(x.What)
+		if x.At > mine.At && !x.Failed && dir == path.Dir(mine.What)+"/" && (op == "pause" || op == "resume") {
+			return true, nil
+		}
 	}
-	return json.RawMessage(answer), d.keep(name, done{digest, answer})
+	return false, nil
 }
 
 func (d *desk) keep(name string, v any) error {
@@ -185,8 +241,12 @@ type visit struct {
 	body []byte
 }
 
-// write runs f once for the request id in the body.
+// write runs f once for the request id in the body. Without found, f itself has
+// to be safe to run again.
 func write[T any](f func(*visit, string, T) (any, error)) func(*visit) (any, error) {
+	return writeOnce(f, nil)
+}
+func writeOnce[T any](f, found func(*visit, string, T) (any, error)) func(*visit) (any, error) {
 	return func(c *visit) (any, error) {
 		var in struct {
 			writeID
@@ -195,7 +255,11 @@ func write[T any](f func(*visit, string, T) (any, error)) func(*visit) (any, err
 		if !input(c.body, &in) || in.RequestID == "" {
 			return nil, lineage.ErrBadRequest
 		}
-		return c.once(in.RequestID, c.r.Method+" "+c.r.URL.EscapedPath(), c.body, func() (any, error) { return f(c, in.RequestID, in.Body) })
+		var before func() (any, error)
+		if found != nil {
+			before = func() (any, error) { return found(c, in.RequestID, in.Body) }
+		}
+		return c.once(in.RequestID, c.r.Method+" "+c.r.URL.EscapedPath(), c.body, before, func() (any, error) { return f(c, in.RequestID, in.Body) })
 	}
 }
 
@@ -208,22 +272,22 @@ var routes = []route{
 	{"POST", "delegations", (*visit).delegate},
 	{"POST", "channels/*/ideas", write((*visit).pullIdeas)},
 	{"POST", "tasks/*/inputs", write((*visit).addInput)},
-	{"POST", "tasks/*/pause", write((*visit).pauseTask)},
-	{"POST", "tasks/*/resume", write((*visit).resumeTask)},
+	{"POST", "tasks/*/pause", writeOnce((*visit).pauseTask, (*visit).pausedTask)},
+	{"POST", "tasks/*/resume", writeOnce((*visit).resumeTask, (*visit).pausedTask)},
 	{"POST", "tasks/*/stop", write((*visit).stopTask)},
 	{"POST", "tasks/*/takeover", write((*visit).takeOver)},
 	{"POST", "tasks/*/handback", write((*visit).handBack)},
 	{"GET", "jobs", (*visit).jobs},
 	{"GET", "jobs/*", func(c *visit) (any, error) { return c.job(c.id) }},
 	{"POST", "jobs/*/stop", write((*visit).stopJob)},
-	{"POST", "jobs/*/pause", write((*visit).pauseJob)},
-	{"POST", "jobs/*/resume", write((*visit).resumeJob)},
-	{"POST", "jobs/*/resolve", write((*visit).resolveJob)},
+	{"POST", "jobs/*/pause", writeOnce((*visit).pauseJob, (*visit).pausedJob)},
+	{"POST", "jobs/*/resume", writeOnce((*visit).resumeJob, (*visit).resumedJob)},
+	{"POST", "jobs/*/resolve", writeOnce((*visit).resolveJob, (*visit).resolvedJob)},
 	{"GET", "policy/*", func(c *visit) (any, error) { return policy.Current(c.s, c.id) }},
-	{"POST", "policy/*", write((*visit).setPolicy)},
+	{"POST", "policy/*", writeOnce((*visit).setPolicy, (*visit).policySet)},
 	{"GET", "budget", (*visit).budget},
-	{"POST", "budget", write((*visit).setBudget)},
-	{"POST", "budget/confirm", write((*visit).confirmBudget)},
+	{"POST", "budget", writeOnce((*visit).setBudget, (*visit).budgetSet)},
+	{"POST", "budget/confirm", writeOnce((*visit).confirmBudget, (*visit).budgetConfirmed)},
 	{"GET", "channels", (*visit).channels},
 	{"POST", "channels/*/probe", write((*visit).probe)},
 	{"POST", "channels/*/capability", write((*visit).capability)},
@@ -311,6 +375,13 @@ func (c *visit) newTask() (any, error) {
 	if !input(c.body, &in) || !plainID.MatchString(in.RequestID) {
 		return nil, lineage.ErrBadRequest
 	}
+	if in.Copy == "" && in.From == "" {
+		return c.createTask(in)
+	}
+	return c.once(in.RequestID, "POST "+c.r.URL.EscapedPath(), c.body, nil, func() (any, error) { return c.createTask(in) })
+}
+
+func (c *visit) createTask(in taskRequest) (any, error) {
 	s, e := c.settings(in.Channel)
 	if e != nil {
 		return nil, e
@@ -470,6 +541,90 @@ func (c *visit) pauseTask(_ string, _ nothing) (any, error) {
 	return map[string]any{"task_id": c.id, "paused": paused, "running": running}, nil
 }
 
+// The next functions look for the effect of a request that was cut off before
+// its answer was kept. Without one the request runs again.
+
+// pausedTask lets a later pause or resume stand.
+func (c *visit) pausedTask(request string, _ nothing) (any, error) {
+	late, e := c.overruled(request)
+	if e != nil || !late {
+		return nil, e
+	}
+	return map[string]any{"task_id": c.id, "paused": []string{}, "running": []held{}, "overruled": true}, nil
+}
+
+func (c *visit) pausedJob(request string, _ nothing) (any, error) {
+	late, e := c.overruled(request)
+	if e != nil || !late {
+		return nil, e
+	}
+	return c.job(c.id)
+}
+
+func (c *visit) resumedJob(request string, _ approval) (any, error) {
+	if r, e := policy.RiskState(c.s, c.id); e == nil && r.Approved {
+		return c.job(c.id)
+	}
+	return c.pausedJob(request, nothing{})
+}
+
+func (c *visit) resolvedJob(_ string, in jobs.Resolution) (any, error) {
+	j, e := c.s.Get(c.id)
+	if errors.Is(e, os.ErrNotExist) {
+		x, e := c.s.Conflict(c.id)
+		if e != nil || x.Resolution == nil || !same(*x.Resolution, in) {
+			return nil, nil
+		}
+		return map[string]any{"conflict": x}, nil
+	}
+	if e != nil || j.Resolution == nil || !same(*j.Resolution, in) {
+		return nil, e
+	}
+	return c.job(c.id)
+}
+
+func (c *visit) policySet(_ string, in policyRequest) (any, error) {
+	now, e := policy.Current(c.s, c.id)
+	if e != nil {
+		return nil, e
+	}
+	want := in.Policy
+	want.Schema, want.Version, want.AlwaysAsk = now.Schema, now.Version, now.AlwaysAsk
+	if now.Version != in.Base+1 || !same(now, want) {
+		return nil, nil
+	}
+	return now, nil
+}
+
+func (c *visit) budgetSet(_ string, in budgetRequest) (any, error) {
+	now, e := budget.Current(c.s)
+	if e != nil {
+		return nil, e
+	}
+	want := in.Config
+	want.Schema, want.Version = now.Schema, now.Version
+	if now.Version != in.Base+1 || !same(now, want) {
+		return nil, nil
+	}
+	return now, nil
+}
+
+func (c *visit) budgetConfirmed(_ string, in costRequest) (any, error) {
+	if !plainID.MatchString(in.Job) {
+		return nil, lineage.ErrBadRequest
+	}
+	if j, e := c.s.Get(in.Job); e != nil || j.Waiting == "budget_confirm" {
+		return nil, e
+	}
+	return c.job(in.Job)
+}
+
+func same(a, b any) bool {
+	x, e := json.Marshal(a)
+	y, bad := json.Marshal(b)
+	return e == nil && bad == nil && bytes.Equal(x, y)
+}
+
 func (c *visit) resumeTask(_ string, _ nothing) (any, error) {
 	if t, e := c.held(c.id); e != nil {
 		return nil, e
@@ -554,15 +709,7 @@ func (c *visit) handBack(request string, in struct {
 	Open       []string `json:"open"`
 	Next       []string `json:"next"`
 }) (any, error) {
-	t, e := c.held(c.id)
-	if e != nil {
-		return nil, e
-	}
-	// A retry can come after the handback was stored.
-	if t != nil && t.ID != in.Takeover {
-		return nil, jobs.ErrConflict
-	}
-	b, e := c.s.HandBack(jobs.Handback{TakeoverID: in.Takeover, RequestID: request, By: in.By, Changes: in.Changes, Exceptions: in.Exceptions, Open: in.Open, Next: in.Next})
+	b, e := c.s.HandBack(c.id, jobs.Handback{TakeoverID: in.Takeover, RequestID: request, By: in.By, Changes: in.Changes, Exceptions: in.Exceptions, Open: in.Open, Next: in.Next})
 	if e != nil {
 		return nil, e
 	}
@@ -630,13 +777,15 @@ func (c *visit) stopJob(_ string, _ nothing) (any, error) {
 	return c.job(c.id)
 }
 
-// resumeJob continues held processes, or work that a risk stopped once the
-// researcher approves it with a reason.
-func (c *visit) resumeJob(_ string, in struct {
+type approval struct {
 	Confirm string `json:"confirm"`
 	Reason  string `json:"reason"`
 	Dissent bool   `json:"dissent_seen"`
-}) (any, error) {
+}
+
+// resumeJob continues held processes, or work that a risk stopped once the
+// researcher approves it with a reason.
+func (c *visit) resumeJob(_ string, in approval) (any, error) {
 	j, e := c.s.Get(c.id)
 	if e != nil {
 		return nil, e
@@ -686,11 +835,13 @@ func (c *visit) resolveJob(_ string, in jobs.Resolution) (any, error) {
 	return c.job(c.id)
 }
 
-func (c *visit) setPolicy(_ string, in struct {
+type policyRequest struct {
 	Base    int           `json:"base_version"`
 	Confirm string        `json:"confirm"`
 	Policy  policy.Policy `json:"policy"`
-}) (any, error) {
+}
+
+func (c *visit) setPolicy(_ string, in policyRequest) (any, error) {
 	if in.Policy.Study != c.id {
 		return nil, lineage.ErrBadRequest
 	}
@@ -710,11 +861,13 @@ func (c *visit) budget() (any, error) {
 	return map[string]any{"config": now, "status": used}, e
 }
 
-func (c *visit) setBudget(_ string, in struct {
+type budgetRequest struct {
 	Base    int           `json:"base_version"`
 	Confirm string        `json:"confirm"`
 	Config  budget.Config `json:"config"`
-}) (any, error) {
+}
+
+func (c *visit) setBudget(_ string, in budgetRequest) (any, error) {
 	if in.Confirm != confirmBudget {
 		return nil, policy.ErrDenied
 	}
@@ -724,12 +877,14 @@ func (c *visit) setBudget(_ string, in struct {
 	return budget.Current(c.s)
 }
 
-// confirmBudget accepts the cost of one job whose price is not known.
-func (c *visit) confirmBudget(_ string, in struct {
+type costRequest struct {
 	Job     string `json:"job_id"`
 	Amount  int64  `json:"amount"`
 	Confirm string `json:"confirm"`
-}) (any, error) {
+}
+
+// confirmBudget accepts the cost of one job whose price is not known.
+func (c *visit) confirmBudget(_ string, in costRequest) (any, error) {
 	if !plainID.MatchString(in.Job) {
 		return nil, lineage.ErrBadRequest
 	}
@@ -868,7 +1023,7 @@ func (c *visit) document(name, key, id string) (json.RawMessage, error) {
 }
 
 func (c *visit) codeChange() (any, error) {
-	return c.document("code_changes/"+c.id+".json", "id", c.id)
+	return branch.ReadChange(c.work, c.id)
 }
 
 // sent shows a delivery: what was checked and exactly what was let out.
@@ -941,20 +1096,26 @@ func (c *visit) draftsOf(task string) ([]draftView, error) {
 	return out, nil
 }
 
+// Drafts and the takeover that they belong to are read together.
 func (c *visit) drafts() (any, error) {
-	out, e := c.draftsOf(c.r.URL.Query().Get("task"))
+	var out []draftView
+	e := c.s.Locked(func() (e error) { out, e = c.draftsOf(c.r.URL.Query().Get("task")); return e })
 	return map[string]any{"drafts": out}, e
 }
 
 func (c *visit) draft() (any, error) {
-	all, e := c.s.Draft(c.id)
-	if e != nil {
-		return nil, e
-	}
-	v, e := c.compare(all)
+	var all []jobs.Draft
+	var v draftView
+	e := c.s.Locked(func() (e error) {
+		if all, e = c.s.Draft(c.id); e == nil {
+			v, e = c.compare(all)
+		}
+		return e
+	})
 	return map[string]any{"latest": v, "versions": all}, e
 }
 
+// saveDraft leaves it to the store whether the edit belongs to a takeover.
 func (c *visit) saveDraft(request string, in struct {
 	ID      string                     `json:"draft_id"`
 	Task    string                     `json:"task_id"`
@@ -962,15 +1123,7 @@ func (c *visit) saveDraft(request string, in struct {
 	By      string                     `json:"by"`
 	Content map[string]json.RawMessage `json:"content"`
 }) (any, error) {
-	t, e := c.held(in.Task)
-	if e != nil {
-		return nil, e
-	}
-	d := jobs.Draft{ID: in.ID, RequestID: request, TaskID: in.Task, By: in.By, Base: in.Base, Content: in.Content}
-	if t != nil {
-		d.Takeover = t.ID
-	}
-	return c.s.SaveDraft(d)
+	return c.s.SaveDraft(jobs.Draft{ID: in.ID, RequestID: request, TaskID: in.Task, By: in.By, Base: in.Base, Content: in.Content})
 }
 
 func (c *visit) ideas() (any, error) {
@@ -995,6 +1148,19 @@ type acceptance struct {
 	Real      verdict `json:"real"`
 }
 
+// sound asks a result for its evidence and an open check for what it needs.
+func (v verdict) sound() bool {
+	need := v.Evidence
+	switch v.Status {
+	case "pass", "fail":
+	case "pending":
+		need = v.Missing
+	default:
+		return false
+	}
+	return len(need) > 0 && !slices.ContainsFunc(slices.Concat(v.Evidence, v.Missing), func(s string) bool { return strings.TrimSpace(s) == "" })
+}
+
 func (c *visit) acceptance() (any, error) {
 	out := []acceptance{}
 	for _, path := range []string{"direct", "assist", "yuki", "t11-real"} {
@@ -1004,10 +1170,9 @@ func (c *visit) acceptance() (any, error) {
 			return nil, e
 		}
 		if e == nil {
+			// Once a path has a record, the synthetic part has a result.
 			var x acceptance
-			if !jobs.UniqueJSON(data) || json.Unmarshal(data, &x) != nil || x.Schema != a.Schema || x.Path != path ||
-				!slices.Contains([]string{"pending", "pass", "fail"}, x.Synthetic.Status) || !slices.Contains([]string{"pending", "pass", "fail"}, x.Real.Status) ||
-				x.Synthetic.Status == "pass" && len(x.Synthetic.Evidence) == 0 || x.Real.Status == "pass" && len(x.Real.Evidence) == 0 {
+			if !jobs.UniqueJSON(data) || json.Unmarshal(data, &x) != nil || x.Schema != a.Schema || x.Path != path || x.Synthetic.Status == "pending" || !x.Synthetic.sound() || !x.Real.sound() {
 				return nil, jobs.ErrUnverified
 			}
 			a = x

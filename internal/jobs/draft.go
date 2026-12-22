@@ -47,6 +47,9 @@ func (s *Store) SaveDraft(d Draft) (Draft, error) {
 		return d, ErrConflict
 	}
 	e := s.Locked(func() error {
+		if e := s.RepairDirtyLocked(); e != nil {
+			return e
+		}
 		all, e := s.Draft(d.ID)
 		if e != nil && !errors.Is(e, os.ErrNotExist) {
 			return e
@@ -56,7 +59,7 @@ func (s *Store) SaveDraft(d Draft) (Draft, error) {
 				continue
 			}
 			same := d
-			same.At = old.At
+			same.At, same.Takeover = old.At, old.Takeover
 			if sum(raw(same)) != sum(raw(old)) {
 				return ErrConflict
 			}
@@ -66,6 +69,17 @@ func (s *Store) SaveDraft(d Draft) (Draft, error) {
 		if d.Base > len(all) || len(all) > 0 && all[0].TaskID != d.TaskID {
 			return ErrConflict
 		}
+		// Whether the edit belongs to a takeover is decided with the edit.
+		held, e := s.Takeovers()
+		if e != nil {
+			return e
+		}
+		d.Takeover = ""
+		for _, t := range held {
+			if t.TaskID == d.TaskID {
+				d.Takeover = t.ID
+			}
+		}
 		if d.Base < len(all) {
 			c := &DraftConflict{Theirs: all[len(all)-1], Yours: d, Fields: []string{}}
 			if d.Base > 0 {
@@ -73,17 +87,14 @@ func (s *Store) SaveDraft(d Draft) (Draft, error) {
 			}
 			theirs := Changed(c.Start.Content, c.Theirs.Content)
 			for _, name := range Changed(c.Start.Content, d.Content) {
-				if slices.Contains(theirs, name) && !equal(c.Theirs.Content[name], d.Content[name]) {
+				if slices.Contains(theirs, name) && len(Changed(only(c.Theirs.Content, name), only(d.Content, name))) > 0 {
 					c.Fields = append(c.Fields, name)
 				}
 			}
 			return c
 		}
 		d.At = time.Now().UTC().Format(time.RFC3339Nano)
-		if e = s.CreateLocked(draftFile(d.ID, d.Version), d); e != nil {
-			return e
-		}
-		return s.Emit("draft_saved", d.TaskID, "", map[string]any{"draft_id": d.ID, "version": d.Version, "by": d.By})
+		return s.decide(draftSaved, d.TaskID, draftFile(d.ID, d.Version), d)
 	})
 	return d, e
 }
@@ -134,6 +145,14 @@ func (s *Store) Drafts() ([]Draft, error) {
 		out = append(out, all[len(all)-1])
 	}
 	return out, nil
+}
+
+// only keeps one field, if it is there at all.
+func only(content map[string]json.RawMessage, name string) map[string]json.RawMessage {
+	if v, ok := content[name]; ok {
+		return map[string]json.RawMessage{name: v}
+	}
+	return nil
 }
 
 // Changed names the fields that differ, in order.
