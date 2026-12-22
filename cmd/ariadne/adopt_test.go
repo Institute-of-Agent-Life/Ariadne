@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -103,8 +105,52 @@ func TestAdoptCommand(t *testing.T) {
 			require(t, e)
 		}
 	}
-	c, said := adopt("-preview", "short")
-	if out, e := c.Output(); e == nil || len(out) != 0 {
-		t.Fatal(string(out), said)
+	// A flag without a usable value is refused. It is not taken for a flag that was
+	// left out, and nothing is written.
+	written := func() (all []string) {
+		for _, dir := range []string{"adoptions", "decisions", "decisions/intents", "http-requests/adoption", "http-requests/decision"} {
+			list, e := os.ReadDir(f.work + "/" + dir)
+			require(t, e)
+			for _, x := range list {
+				all = append(all, dir+"/"+x.Name())
+			}
+		}
+		return all
+	}
+	before := written()
+	for _, bad := range [][]string{{"-preview", ""}, {"-preview="}, {"-preview", "short"}, {"-preview", strings.Repeat("0", 64)}, {"-request-id", ""}, {"-request-id="}} {
+		c, said := adopt(bad...)
+		if out, e := c.Output(); e == nil || !slices.Equal(written(), before) {
+			t.Fatal(bad, string(out), said)
+		}
+	}
+	// An id that went through with a preview means nothing else without one, and
+	// the other way round.
+	c, said := adopt("-preview", strings.Repeat("0", 64))
+	out, _ := c.Output()
+	var shown decision.Preview
+	require(t, json.Unmarshal(out, &shown))
+	all := log()
+	for _, entry := range []string{record.EntryLegacy, record.EntryCLI} {
+		x := all[slices.IndexFunc(all, func(x record.Decision) bool { return x.Entry == entry })]
+		again := []string{"-request-id", x.RequestID}
+		if entry == record.EntryLegacy {
+			again = append(again, "-preview", shown.SHA256)
+		}
+		c, said = adopt(again...)
+		if out, e := c.Output(); e == nil || !strings.Contains(said.String(), branch.ErrConflict.Error()) || !slices.Equal(written(), before) {
+			t.Fatal(entry, string(out), said)
+		}
+	}
+	// Nobody could finish an adoption whose id was not shown.
+	if _, e := branchAction([]string{"adopt", "-runs", f.runs, "-workspace", f.work, "-proposal", p.ID, "-run", r.Run, "-by", "tester"}, broken{}); !errors.Is(e, errBroken) || !slices.Equal(written(), before) {
+		t.Fatal(e)
 	}
 }
+
+var errBroken = errors.New("broken")
+
+// broken is an output that nobody reads any more.
+type broken struct{}
+
+func (broken) Write([]byte) (int, error) { return 0, errBroken }

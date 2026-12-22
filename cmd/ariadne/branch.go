@@ -96,6 +96,9 @@ func branchAction(args []string, prompt io.Writer) (any, error) {
 		flags.Usage()
 		return nil, usage
 	}
+	// An empty value is a mistake of the caller, not an omitted flag.
+	given := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { given[f.Name] = true })
 	d, e := branch.Open(*runs, *workspace)
 	if e != nil {
 		return nil, e
@@ -155,12 +158,15 @@ func branchAction(args []string, prompt io.Writer) (any, error) {
 	case "sweep summary":
 		return d.Summary(sweep, auth)
 	case "adopt":
-		if request == "" {
+		if !given["request-id"] {
 			request = branch.NewRequestID()
-			// An adoption that is cut off is finished by sending it again.
-			fmt.Fprintln(prompt, "-request-id", request)
+			// An adoption that is cut off is finished by sending it again, so
+			// nothing starts before the researcher has its id.
+			if _, e = fmt.Fprintln(prompt, "-request-id", request); e != nil {
+				return nil, e
+			}
 		}
-		if preview == "" {
+		if !given["preview"] {
 			return d.AdoptRequest(request, proposal, run, by)
 		}
 		return confirmAdoption(d, request, proposal, run, by, preview)
