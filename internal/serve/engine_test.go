@@ -311,6 +311,18 @@ func TestApprovalInterrupted(t *testing.T) {
 	must(d.keep("policy/risks/"+j.ID+".json", policy.Risk{Job: j.ID, Approved: true, Approval: "已核對"}))
 	must(d.keep("budget/confirmed/"+j.ID+".json", 7))
 	c := &visit{desk: d, id: j.ID}
+	// An accepted cost is not done before it was charged.
+	amount := int64(8)
+	cost := jobs.Resolution{Outcome: "succeeded", ProviderID: "p", Usage: &amount, ConfirmUsage: true, Reason: "對過帳單"}
+	for state, want := range map[string]bool{"unknown": false, "settled": true} {
+		now, e := s.Get(j.ID)
+		must(e)
+		now.Resolution, now.CostState = &cost, state
+		must(d.keep("jobs/"+j.ID+"/job.json", now))
+		if v, e := c.resolvedJob("again", cost); e != nil || (v != nil) != want {
+			t.Fatal(state, v != nil, e)
+		}
+	}
 	for _, x := range []struct {
 		waiting jobs.Wait
 		done    bool
