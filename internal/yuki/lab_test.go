@@ -198,7 +198,7 @@ func playing(t *testing.T, name string) (*lab, *yukitest.Script, *yukitest.Playe
 		if strings.HasSuffix(x.Path, "/cancel") {
 			var c yukitest.Submission
 			must(t, json.Unmarshal(x.Request, &c))
-			swap = append(swap, c.RequestID, CancelID(id, "w1", 1))
+			swap = append(swap, c.RequestID, CancelID(id, "w1", 1, "enough"))
 		}
 	}
 	script := yukitest.Load(t, scripts, name, swap...)

@@ -135,7 +135,7 @@ func object() policy.Object {
 }
 
 func attached(root *os.Root) *jobs.Store {
-	s := &jobs.Store{Root: root}
+	s := &jobs.Store{Root: root, Gated: true}
 	policy.Attach(s, func(*jobs.Job) (policy.Object, error) { return object(), nil })
 	return s
 }

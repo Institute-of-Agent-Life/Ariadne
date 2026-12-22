@@ -79,6 +79,18 @@ type Catalog struct {
 	scripts    map[string]string
 	fields     Fields
 	fault      func(string)
+	// Proposal reads a proposal that its own package has proven to be whole.
+	// Without it no review can show one.
+	Proposal func(id string) (Proposal, error)
+}
+
+// Proposal is what a reviewer sees of a proposal, and the digest of all of it.
+type Proposal struct {
+	SHA256  string `json:"-"`
+	Scope   string `json:"scope"`
+	Changes any    `json:"changes"`
+	Purpose string `json:"purpose"`
+	Reason  string `json:"reason"`
 }
 
 func Open(runs, run string, fields Fields) (*Catalog, error) {
