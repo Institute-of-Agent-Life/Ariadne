@@ -131,6 +131,13 @@ func (s *Store) handoff(id string) (*Job, error) {
 		if j.StopRequested {
 			return errors.Join(ErrConflict, s.cancelUnstarted(j, true))
 		}
+		// The last check was made before the lock was let go.
+		if e := s.TakenLocked(j); e != nil {
+			if errors.Is(e, ErrHeld) {
+				j.Note = e.Error()
+			}
+			return errors.Join(ErrConflict, e, s.cancelUnstarted(j, true))
+		}
 		return s.write(j.handoffFile(), delivered, false)
 	})
 	if e != nil {

@@ -1,11 +1,14 @@
 package notes
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 func adoption(t *testing.T, r *os.Root, w Write) *record.Intent {
@@ -14,8 +17,15 @@ func adoption(t *testing.T, r *os.Root, w Write) *record.Intent {
 	if e != nil {
 		t.Fatal(e)
 	}
-	in := record.NewIntent(record.Decision{RequestID: w.DecisionRequestID, Kind: record.AdoptText, Study: record.Study{ID: "t01", Synthetic: true}, At: "2025-01-01T00:00:00Z", Text: &record.Text{}})
+	zeros := strings.Repeat("0", 64)
+	d := record.Decision{RequestID: w.DecisionRequestID, Kind: record.AdoptText, Study: record.Study{ID: "t01", Synthetic: true}, At: "2025-01-01T00:00:00Z", Entry: record.EntryDecision,
+		ProposedBy: "tester", DecidedBy: "tester", Reason: "synthetic", Seen: &record.Seen{}, PreviewSHA256: &zeros,
+		Text:    &record.Text{SourceNote: record.NoteKey{Branch: "side", Node: w.Node}, SourceVersion: 1, SourceEnd: 1, TargetNote: record.NoteKey{Branch: w.Branch, Node: w.Node}, TargetBaseVersion: w.BaseVersion, Op: "insert"},
+		Outputs: []record.Ref{{Kind: "note", File: file, Version: w.BaseVersion + 1, SHA256: fs.Hash(data)}}}
+	in := record.NewIntent(d)
 	in.Add(file, data)
+	index, _ := json.Marshal(map[string]any{"request_id": in.RequestID, "id": in.Decision.ID, "complete": true, "planned": []string{file}, "result_sha256": fs.Digest(in.Decision)})
+	in.Index = &record.File{Path: record.IndexFile("decision", in.RequestID), Data: index}
 	return in
 }
 

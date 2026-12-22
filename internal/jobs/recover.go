@@ -149,7 +149,7 @@ func (s *Store) RepairDirtyLocked() error {
 	}
 	// A decision that cannot be completed keeps new work from starting, at the
 	// last check. It must not keep finished work from being settled.
-	if e := record.Reconcile(s.Root); e != nil && !errors.Is(e, record.ErrDamaged) {
+	if e := s.completeDecision(); e != nil && !errors.Is(e, record.ErrDamaged) {
 		return e
 	}
 	if s.ReplayPolicy != nil {

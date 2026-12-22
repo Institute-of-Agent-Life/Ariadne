@@ -10,24 +10,38 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 )
 
-// decide records a decision the way a dispatcher does and returns its id. It
-// does not ask anything to stop.
-func (s *Store) decideOn(t *testing.T, d record.Decision) string {
+// filled completes a decision the way a dispatcher does.
+func filled(d record.Decision) *record.Intent {
+	none := strings.Repeat("0", 64)
+	d.Study, d.At, d.Entry, d.ProposedBy, d.DecidedBy, d.Reason = record.Study{ID: "study", Synthetic: true}, now(), record.EntryDecision, "tester", "tester", "合成"
+	d.Seen, d.PreviewSHA256 = &record.Seen{}, &none
+	if d.Hold != nil {
+		d.Hold.Target, d.Hold.ClaimSHA256, d.Hold.ReopenCondition = record.Ref{Kind: "proposal", ID: "p", SHA256: none}, none, "合成"
+	} else {
+		d.Withdraw.Carried, d.Withdraw.NotCarried = []record.Item{}, []record.Item{}
+	}
+	in := record.NewIntent(d)
+	in.Index = &record.File{Path: record.IndexFile("decision", d.RequestID), Data: raw(map[string]any{"request_id": d.RequestID, "id": in.Decision.ID, "complete": true, "planned": []string{}, "result_sha256": sum(raw(in.Decision))})}
+	return in
+}
+func deferral(request, scope, id string) *record.Intent {
+	return filled(record.Decision{RequestID: request, Kind: record.Defer, Hold: &record.Hold{Impact: record.Impact{Scope: scope, ID: id}}})
+}
+
+// decideOn records a decision and returns its id. It does not ask anything to
+// stop.
+func (s *Store) decideOn(t *testing.T, in *record.Intent) string {
 	t.Helper()
-	d.Study, d.At, d.DecidedBy, d.Reason = record.Study{ID: "study", Synthetic: true}, now(), "tester", "合成"
-	must(t, s.Locked(func() error {
-		if e := record.Commit(s.Root, record.NewIntent(d), nil); e != nil {
-			return e
-		}
-		return record.Close(s.Root)
-	}))
-	return record.ID(d.RequestID)
+	must(t, s.Locked(func() error { return errors.Join(record.Commit(s.Root, in, nil), record.Close(s.Root)) }))
+	return in.Decision.ID
 }
 func (s *Store) hold(t *testing.T, request, scope, id string) string {
-	return s.decideOn(t, record.Decision{RequestID: request, Kind: record.Defer, Hold: &record.Hold{Impact: record.Impact{Scope: scope, ID: id}}})
+	t.Helper()
+	return s.decideOn(t, deferral(request, scope, id))
 }
 func (s *Store) reopen(t *testing.T, request, target string) {
-	s.decideOn(t, record.Decision{RequestID: request, Kind: record.Withdraw, Withdraw: &record.Withdrawal{TargetDecision: target}})
+	t.Helper()
+	s.decideOn(t, filled(record.Decision{RequestID: request, Kind: record.Withdraw, Withdraw: &record.Withdrawal{TargetDecision: target}}))
 }
 
 // Nothing in a deferred scope passes its last check, whoever asks, and the
@@ -54,6 +68,7 @@ func TestHeldScopes(t *testing.T) {
 	}{
 		{"proposal", "p", []string{"side/p", "twin/p"}},
 		{"branch", "main", []string{"next/", "side/p"}},
+		{"branch", "p", []string{"side/p", "twin/p"}}, // the branch that the proposal makes
 		{"task", "task", []string{"next/"}},
 	} {
 		id := s.hold(t, fmt.Sprint("hold-", i), c.scope, c.id)
@@ -71,6 +86,12 @@ func TestHeldScopes(t *testing.T) {
 			} else if e != nil || j.Outcome != "succeeded" {
 				t.Error(c, at, e)
 			}
+		}
+		// The same check comes before a result is used again.
+		b := turn("reuse")
+		b.TaskID, b.Proposal = "side", "p"
+		if e := s.Locked(func() error { return s.ReviewReuse(b) }); errors.Is(e, ErrHeld) != slices.Contains(c.held, "side/p") {
+			t.Error(c, "reuse", e)
 		}
 		s.reopen(t, fmt.Sprint("reopen-", i), id)
 	}
@@ -188,31 +209,270 @@ func TestHeldRunning(t *testing.T) {
 	}
 }
 
-// A decision that cannot be read may cover any work.
+// started registers external work and leaves it running.
+func (s *Store) started(t *testing.T, request string) *Job {
+	t.Helper()
+	b := turn(request)
+	b.TaskID = "task"
+	j, e := s.ExecuteExternal(b, func(j *Job) error { return s.Accept(j.ID, "p") })
+	must(t, e)
+	lease, e := s.lock(j.dir()+"run.lock", true)
+	must(t, e)
+	t.Cleanup(func() { lease.Close() })
+	return j
+}
+
+// A decision that cannot be read may cover any work, and one that does not say
+// what it covers is as good as unreadable.
 func TestDamagedHold(t *testing.T) {
-	for _, file := range []string{"decision", "marker"} {
+	rewrite := func(old, next string) func(string) string {
+		return func(text string) string {
+			if !strings.Contains(text, old) {
+				t.Fatal("nothing to change", old, text)
+			}
+			return strings.Replace(text, old, next, 1)
+		}
+	}
+	const at, intent = `"impact":{"scope":"task","id":"elsewhere"}`, "decisions/intents/hold.json"
+	id := record.ID("hold")
+	for name, c := range map[string]struct {
+		file   string
+		open   bool
+		damage func(string) string
+	}{
+		"decision":        {record.Path(id), false, func(string) string { return "{" }},
+		"marker":          {"decisions/.tmp-open", false, func(string) string { return "../x" }},
+		"no id":           {record.Path(id), false, rewrite(at, `"impact":{"scope":"task","id":""}`)},
+		"no scope":        {record.Path(id), false, rewrite(at, `"impact":{}`)},
+		"also withdraws":  {record.Path(id), false, rewrite(`"hold":`, `"withdraw":{"target_decision":"dec-x"},"hold":`)},
+		"unfinished, id":  {intent, true, rewrite(at, `"impact":{"scope":"task","id":""}`)},
+		"unfinished, two": {intent, true, rewrite(`"hold":`, `"withdraw":{"target_decision":"dec-x"},"hold":`)},
+		"other scope":     {intent, true, rewrite(at, `"impact":{"scope":"task","id":"nowhere"}`)},
+		"no index":        {intent, true, rewrite(`"index":{`, `"was":{`)},
+		"file":            {intent, true, rewrite(`"files":[]`, `"files":[{"path":"adoptions/x.json","data":{}}]`)},
+	} {
 		s := setup(t)
 		s.tasks(t, Task{ID: "task", Study: "study", Branch: "main"})
-		b := turn("first")
-		b.TaskID = "task"
-		if _, e := s.ExecuteExternal(b, func(j *Job) error { return s.Accept(j.ID, "p") }); e != nil {
-			t.Fatal(e)
+		first := s.started(t, "first")
+		errCut := errors.New("cut")
+		must(t, s.Locked(func() error {
+			e := record.Commit(s.Root, deferral("hold", "task", "elsewhere"), func(string) error {
+				if c.open {
+					return errCut
+				}
+				return nil
+			})
+			if c.open && errors.Is(e, errCut) {
+				return nil
+			}
+			return errors.Join(e, record.Close(s.Root))
+		}))
+		text, e := s.Root.ReadFile(c.file)
+		if name != "marker" {
+			must(t, e)
 		}
-		lease, e := s.lock("jobs/"+ID("first")+"/run.lock", true)
-		must(t, e)
-		defer lease.Close()
-		id := s.hold(t, "hold", "task", "elsewhere")
-		name, text := record.Path(id), "{"
-		if file == "marker" {
-			name, text = "decisions/.tmp-open", "../x"
-		}
-		must(t, s.Root.WriteFile(name, []byte(text), 0600))
+		must(t, s.Root.WriteFile(c.file, []byte(c.damage(string(text))), 0600))
 		next := turn("second")
 		next.TaskID = "task"
-		if _, e := s.ExecuteExternal(next, func(*Job) error { t.Error(file, "started"); return nil }); !errors.Is(e, ErrUnverified) {
-			t.Error(file, e)
+		if _, e := s.ExecuteExternal(next, func(*Job) error { t.Error(name, "started"); return nil }); !errors.Is(e, ErrUnverified) {
+			t.Error(name, e)
 		}
-		must(t, s.FinishExternal(ID("first"), Receipt{Outcome: "succeeded"}))
-		must(t, s.Settle(ID("first"), "p", 3))
+		if _, e := record.Load(s.Root, id); c.open && e == nil {
+			t.Error(name, "counts as decided")
+		}
+		must(t, s.Control(first.ID, "stop"))
+		must(t, s.FinishExternal(first.ID, Receipt{Outcome: "succeeded"}))
+		must(t, s.Settle(first.ID, "p", 3))
+		must(t, s.Settle(first.ID, "late", 2))
+		must(t, s.Recover())
+		if j, e := s.Get(first.ID); e != nil || !j.StopRequested || j.Cost != 5 || j.CostState != "settled" {
+			t.Error(name, j, e)
+		}
+	}
+}
+
+func (s *Store) stops(t *testing.T, id string) (n int) {
+	t.Helper()
+	es, e := s.Read(&Cursor{})
+	must(t, e)
+	for _, ev := range es {
+		if ev.JobID == id && ev.Type == "stop_requested" {
+			n++
+		}
+	}
+	return n
+}
+
+// What the researcher decides between the last check and the delivery still
+// counts, also if the process that wrote it down ended before it could ask
+// anything to stop.
+func TestDecidedBeforeDelivery(t *testing.T) {
+	errCut := errors.New("cut")
+	cut := func(at string) func(string) error {
+		return func(stage string) error {
+			if stage == at {
+				return errCut
+			}
+			return nil
+		}
+	}
+	commit := func(stage string, damage bool) func(*testing.T, *Store) error {
+		return func(t *testing.T, s *Store) error {
+			must(t, s.Locked(func() error {
+				if e := record.Commit(s.Root, deferral("hold", "task", "task"), cut(stage)); !errors.Is(e, errCut) {
+					return errors.Join(errors.New("not cut"), e)
+				}
+				return nil
+			}))
+			if damage {
+				must(t, s.Root.WriteFile("decisions/intents/hold.json", []byte("{"), 0600))
+			}
+			return nil
+		}
+	}
+	for name, c := range map[string]struct {
+		decide func(*testing.T, *Store) error
+		want   error
+		stops  int
+	}{
+		"intent":   {commit("decision-intent", false), ErrConflict, 1},
+		"recorded": {commit("decision-recorded", false), ErrConflict, 1},
+		"damaged":  {commit("decision-intent", true), ErrUnverified, 0},
+		"takeover": {func(t *testing.T, s *Store) error {
+			s.Fault = cut("taken_over")
+			if _, e := s.TakeOver("over", "task", "tester", "researcher"); !errors.Is(e, errCut) {
+				t.Fatal(e)
+			}
+			return nil
+		}, ErrTaken, 0},
+	} {
+		s := setup(t)
+		s.tasks(t, Task{ID: "task", Study: "study", Branch: "main"}, Task{ID: "other", Study: "study", Branch: "side"})
+		send := func(task string, decide func(*testing.T, *Store) error) (ran bool, e error) {
+			b := turn(task + "-call")
+			b.TaskID = task
+			s.Fault = func(at string) error {
+				if at == "external-delivery" && decide != nil {
+					return decide(t, &Store{Root: s.Root}) // another process
+				}
+				return nil
+			}
+			_, e = s.ExecuteExternal(b, func(j *Job) error {
+				ran = true
+				return errors.Join(s.Accept(j.ID, "p"), s.FinishExternal(j.ID, Receipt{Outcome: "succeeded"}), s.Settle(j.ID, "p", 0))
+			})
+			return ran, e
+		}
+		if ran, e := send("task", c.decide); ran || !errors.Is(e, ErrConflict) || !errors.Is(e, c.want) {
+			t.Error(name, ran, e)
+		}
+		id := ID("task-call")
+		if j, e := s.Get(id); e != nil || j.Outcome != "blocked" || j.CostState != "settled" || j.Executed {
+			t.Error(name, j, e)
+		}
+		for range 2 {
+			must(t, s.Recover())
+		}
+		if n := s.stops(t, id); n != c.stops {
+			t.Error(name, n, "requests to stop")
+		}
+		if ran, e := send("other", nil); name != "damaged" && (!ran || e != nil) {
+			t.Error(name, "work elsewhere", e)
+		}
+	}
+}
+
+// A program without the job store may complete the decision. It cannot stop
+// the work, so the next one that can does that first.
+func TestHoldLeftOpen(t *testing.T) {
+	s := setup(t)
+	s.tasks(t, Task{ID: "task", Study: "study", Branch: "main"})
+	j := s.started(t, "running")
+	errCut := errors.New("cut")
+	if e := record.Commit(s.Root, deferral("hold", "task", "task"), func(string) error { return errCut }); !errors.Is(e, errCut) {
+		t.Fatal(e)
+	}
+	must(t, record.Reconcile(s.Root, nil))
+	if n := s.stops(t, j.ID); n != 0 {
+		t.Fatal(n)
+	}
+	// The request to stop is cut off as well.
+	s.Fault = func(at string) error {
+		if at == "stop_requested" {
+			return errCut
+		}
+		return nil
+	}
+	if e := s.Locked(func() error { t.Error("went on"); return nil }); !errors.Is(e, errCut) {
+		t.Fatal(e)
+	}
+	s.Fault = nil
+	for range 2 {
+		must(t, s.Locked(func() error {
+			if j, e := s.Get(j.ID); e != nil || !j.StopRequested {
+				t.Error("went on before the work was asked to stop", e)
+			}
+			return nil
+		}))
+	}
+	if n := s.stops(t, j.ID); n != 1 {
+		t.Fatal(n)
+	}
+	if open, e := record.Unfinished(s.Root); e != nil || open != "" {
+		t.Fatal(open, e)
+	}
+}
+
+// A run request that lacks an approval is no job that runs, but an approval
+// would let it go on.
+func TestAwaiting(t *testing.T) {
+	s := setup(t)
+	s.tasks(t, Task{ID: "task", Study: "study", Branch: "main"}, Task{ID: "ended", Study: "study", Branch: "main"})
+	ask := func(task, id, proposal string, required ...string) *Job {
+		t.Helper()
+		b := turn(id + "-turn")
+		b.TaskID = task
+		parent, e := s.ExecuteExternal(b, func(j *Job) error {
+			return errors.Join(s.Accept(j.ID, "p"), s.FinishExternal(j.ID, Receipt{Outcome: "succeeded"}), s.Settle(j.ID, "p", 0))
+		})
+		must(t, e)
+		j, e := s.BlockRun(Binding{Kind: "tool_call", TaskID: task, Parent: parent.ID, StepKey: id, RequestID: id, OriginStep: id, Executor: "fake", CallID: id, Tool: "request_run", ArgumentsSHA256: sum(nil), Proposal: proposal}, required)
+		must(t, e)
+		return j
+	}
+	open := ask("task", "open", "p", "authorization")
+	ask("task", "elsewhere", "q", "authorization", "run_derived")
+	ask("task", "unseen", "p", "preview", "authorization")
+	ask("ended", "stopped", "p", "authorization")
+	must(t, s.Locked(func() error {
+		return s.CreateLocked("tasks/ended/stopped.json", map[string]string{"at": now()})
+	}))
+	list := func(scope, id string) (ids []string) {
+		t.Helper()
+		must(t, s.Locked(func() error {
+			out, e := s.AwaitingLocked(deferral("hold", scope, id).Decision)
+			for _, j := range out {
+				ids = append(ids, j.RequestID)
+			}
+			return e
+		}))
+		slices.Sort(ids)
+		return ids
+	}
+	if got := list("proposal", "p"); !slices.Equal(got, []string{"open"}) {
+		t.Fatal(got)
+	}
+	if got := list("task", "task"); !slices.Equal(got, []string{"elsewhere", "open"}) {
+		t.Fatal(got)
+	}
+	must(t, s.Locked(func() error {
+		j, _, e := s.Begin(Binding{Kind: "run", TaskID: "task", Parent: open.ID, StepKey: "run", Continues: open.ID, RequestID: "open-run", OriginStep: "open", Executor: "fake", Proposal: "p"}, Task{ID: "task", Study: "study", Branch: "main"}, "", 0, nil)
+		if e == nil && j == nil {
+			e = errors.New("no run")
+		}
+		return e
+	}))
+	if got := list("proposal", "p"); len(got) != 0 {
+		t.Fatal("its run exists", got)
 	}
 }

@@ -38,6 +38,10 @@ const (
 	EntryMigrated = "migrated"
 )
 
+// Unknown stands for a person or an executor that no record names. An empty name
+// says that there was none.
+const Unknown = "unknown"
+
 type Study struct {
 	ID        string `json:"id"`
 	Synthetic bool   `json:"synthetic"`
@@ -51,7 +55,8 @@ type Ref struct {
 	File    string `json:"file,omitempty"`
 	Version int    `json:"version,omitempty"`
 	SHA256  string `json:"sha256,omitempty"`
-	// State is what a job was doing at the time of the decision.
+	// State is what a job or a task was doing at the time of the decision. Its
+	// files go on changing, so they have no digest.
 	State string `json:"state,omitempty"`
 }
 
@@ -176,7 +181,7 @@ type Decision struct {
 	DecidedBy     string      `json:"decided_by"`
 	Reason        string      `json:"reason"`
 	Inputs        []Ref       `json:"inputs"`
-	Evidence      []Ref       `json:"evidence"`
+	Evidence      []Ref       `json:"evidence"` // null if nobody can tell any more
 	Seen          *Seen       `json:"seen"`
 	PreviewSHA256 *string     `json:"preview_sha256"`
 	Exception     *Exception  `json:"exception,omitempty"`
@@ -199,12 +204,6 @@ func (d Decision) Output(kind string) *Ref {
 		}
 	}
 	return nil
-}
-
-func (d Decision) valid() bool {
-	payload := map[string]bool{AdoptException: d.Exception != nil, AdoptText: d.Text != nil, Mainline: d.Mainline != nil, Defer: d.Hold != nil, Reject: d.Hold != nil, Withdraw: d.Withdraw != nil}
-	_, e := time.Parse(time.RFC3339Nano, d.At)
-	return d.Schema == "ariadne.decision/v1" && fs.ID(d.RequestID) && d.ID == ID(d.RequestID) && payload[d.Kind] && e == nil
 }
 
 // Load returns one decision.
@@ -250,6 +249,15 @@ func All(r *os.Root) (Log, error) {
 		y, _ := time.Parse(time.RFC3339Nano, b.At)
 		return cmp.Or(x.Compare(y), strings.Compare(a.ID, b.ID))
 	})
+	ended := map[string]bool{}
+	for i := range out {
+		if w := out[i].Withdraw; w != nil {
+			if ended[w.TargetDecision] || !out[i].ends(out.Find(w.TargetDecision)) {
+				return nil, ErrDamaged
+			}
+			ended[w.TargetDecision] = true
+		}
+	}
 	return out, nil
 }
 

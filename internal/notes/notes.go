@@ -103,7 +103,7 @@ func locked(workspace string, fn func(*os.Root) (*Version, error)) (*Version, er
 	}
 	defer l.Close()
 	// A decision that was cut off may already have promised the next version.
-	if e = record.Reconcile(r); e != nil {
+	if e = record.Reconcile(r, nil); e != nil {
 		return nil, e
 	}
 	return fn(r)

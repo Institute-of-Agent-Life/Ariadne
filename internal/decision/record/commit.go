@@ -39,7 +39,7 @@ const open = "decisions/.tmp-open"
 func NewIntent(d Decision) *Intent {
 	d.Schema, d.ID = "ariadne.decision/v1", ID(d.RequestID)
 	for _, list := range []*[]Ref{&d.Inputs, &d.Evidence, &d.Outputs} {
-		if *list == nil {
+		if *list == nil && (list != &d.Evidence || d.Entry != EntryMigrated) {
 			*list = []Ref{}
 		}
 	}
@@ -63,7 +63,8 @@ func Known(r *os.Root, request string) (bool, error) {
 }
 
 // Commit writes the intent, the outputs and the decision, in this order. The
-// caller holds dispatch.lock, completes the request index and then calls Close.
+// caller holds dispatch.lock, asks the work to stop that the decision covers,
+// completes the request index and then calls Close.
 func Commit(r *os.Root, in *Intent, stage func(string) error) error {
 	if stage == nil {
 		stage = func(string) error { return nil }
@@ -76,7 +77,7 @@ func Commit(r *os.Root, in *Intent, stage func(string) error) error {
 	} else if known {
 		return ErrDamaged
 	}
-	if !in.valid() {
+	if !in.valid(r) {
 		return ErrInvalid
 	}
 	if _, e := fs.Dir(r, true, "decisions", "intents"); e != nil {
@@ -92,10 +93,6 @@ func Commit(r *os.Root, in *Intent, stage func(string) error) error {
 		return e
 	}
 	return in.finish(r, stage)
-}
-
-func (in *Intent) valid() bool {
-	return in.Schema == "ariadne.decision-intent/v1" && in.RequestID == in.Decision.RequestID && in.Study == in.Decision.Study && in.Decision.valid()
 }
 
 func (in *Intent) finish(r *os.Root, stage func(string) error) error {
@@ -121,31 +118,63 @@ func Close(r *os.Root) error {
 	return nil
 }
 
-// Reconcile completes a decision that was cut off after its intent. Every holder
-// of dispatch.lock calls it before anything else.
-func Reconcile(r *os.Root) error {
+// Unfinished returns the request of the decision that is being written or was
+// cut off, or nothing.
+func Unfinished(r *os.Root) (string, error) {
 	request, e := read(r, open)
 	if errors.Is(e, os.ErrNotExist) {
-		return nil
+		return "", nil
 	}
-	if e != nil {
-		return errors.Join(ErrDamaged, e)
+	if e != nil || !fs.ID(string(request)) {
+		return "", errors.Join(ErrDamaged, e)
 	}
-	if !fs.ID(string(request)) {
-		return ErrDamaged
+	return string(request), nil
+}
+
+// Promised returns the intent of a request that led to a decision.
+func Promised(r *os.Root, request string) (*Intent, error) {
+	if !fs.ID(request) {
+		return nil, ErrInvalid
 	}
 	var in Intent
-	if e = fs.Read(r, intentFile(string(request)), &in); errors.Is(e, os.ErrNotExist) {
+	if e := fs.Read(r, intentFile(request), &in); errors.Is(e, os.ErrNotExist) {
+		return nil, e
+	} else if e != nil || in.RequestID != request || !in.valid(r) {
+		return nil, errors.Join(ErrDamaged, e)
+	}
+	return &in, nil
+}
+
+// Reconcile completes a decision that was cut off after its intent. Every holder
+// of dispatch.lock calls it before anything else. The work that a deferral or a
+// rejection covers has to be asked to stop before anybody goes on, and stop does
+// that. A caller without the job store passes nil, and the decision stays open
+// for the next one that has it.
+func Reconcile(r *os.Root, stop func(Decision) error) error {
+	request, e := Unfinished(r)
+	if e != nil || request == "" {
+		return e
+	}
+	in, e := Promised(r, request)
+	if errors.Is(e, os.ErrNotExist) {
 		return Close(r) // nothing was promised yet
 	}
-	if e != nil || in.RequestID != string(request) || !in.valid() {
-		return errors.Join(ErrDamaged, e)
+	if e != nil {
+		return e
 	}
 	if e = in.finish(r, func(string) error { return nil }); e != nil {
 		return e
 	}
 	if in.Index != nil {
 		if e = swap(r, in.Index.Path, in.Index.Data); e != nil {
+			return e
+		}
+	}
+	if in.Decision.Hold != nil {
+		if stop == nil {
+			return nil
+		}
+		if e = stop(in.Decision); e != nil {
 			return e
 		}
 	}
