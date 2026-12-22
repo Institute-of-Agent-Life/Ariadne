@@ -414,6 +414,9 @@ func (r *Runner) sweep(id string) error {
 	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return ignore(err, syscall.EWOULDBLOCK)
 	}
+	// A child that is just starting shares the open file, so closing it here may
+	// not end the lock yet.
+	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 	mark, err := r.Store.Root.ReadFile(name)
 	if err != nil {
 		return ignore(err, fs.ErrNotExist)
