@@ -1,0 +1,147 @@
+{
+  "schema": "ariadne.question/v1",
+  "study": {
+    "id": "p07-app",
+    "synthetic": true
+  },
+  "goal": "合成 App 月度通報與結果的關係可如何解釋？",
+  "object": {
+    "branch": "base",
+    "run": "$base",
+    "run_sha256": "$base_sha",
+    "selection": null
+  },
+  "evidence": [
+    {
+      "id": "m1",
+      "kind": "run_output",
+      "run": "$base",
+      "run_sha256": "$base_sha",
+      "path": "outputs/out/model.json",
+      "sha256": "$report_sha",
+      "label": "基準報告"
+    },
+    {
+      "id": "m2",
+      "kind": "record_set",
+      "run": "$biased",
+      "run_sha256": "$biased_sha",
+      "path": "outputs/out/frame.csv",
+      "sha256": "$sample_sha",
+      "key": "unit",
+      "label": "估計樣本"
+    },
+    {
+      "id": "m3",
+      "kind": "frame",
+      "path": "support/frame.csv",
+      "sha256": "5e7c1e52744e825901c8508b27e322af32630bb9c52c8c978ae21493adcae9fd",
+      "key": "unit",
+      "group": "developer",
+      "label": "目標框"
+    }
+  ],
+  "checks": [
+    {
+      "id": "c1",
+      "layer": "fact",
+      "prompt": "一月有樣本嗎？",
+      "answer": {
+        "type": "enum",
+        "values": [
+          "yes",
+          "no"
+        ]
+      }
+    },
+    {
+      "id": "c2",
+      "layer": "definition",
+      "prompt": "活躍量取哪個月？",
+      "answer": {
+        "type": "text"
+      }
+    },
+    {
+      "id": "c3",
+      "layer": "identification",
+      "prompt": "先比較哪個維度？",
+      "answer": {
+        "type": "enum",
+        "values": [
+          "sample",
+          "spec",
+          "both"
+        ]
+      }
+    },
+    {
+      "id": "c4",
+      "layer": "value",
+      "prompt": "現在改主線嗎？",
+      "answer": {
+        "type": "enum",
+        "values": [
+          "yes",
+          "no"
+        ]
+      }
+    }
+  ],
+  "conclusions": [
+    {
+      "code": "credible",
+      "label": "可信"
+    },
+    {
+      "code": "not_credible",
+      "label": "不可信"
+    },
+    {
+      "code": "undetermined",
+      "label": "無法判斷"
+    }
+  ],
+  "seats": [
+    {
+      "seat": "s1",
+      "channel": "fake-a"
+    },
+    {
+      "seat": "s2",
+      "channel": "fake-b"
+    },
+    {
+      "seat": "s3",
+      "channel": "fake-c"
+    }
+  ],
+  "prohibited": [
+    "僅可新增 out/ 下的判斷",
+    "僅引用所附材料"
+  ],
+  "requires": [
+    "read_files",
+    "explain",
+    "write_file",
+    "verifiable"
+  ],
+  "delivery": "file",
+  "budget": {
+    "max_cost": 0,
+    "max_minutes": 20
+  },
+  "deadline": "2026-12-22T09:00:00Z",
+  "stop": [
+    "缺件即停止"
+  ],
+  "protected": true,
+  "hide_researcher_history": true,
+  "direction_terms": [
+    "變號成立",
+    "變號不成立"
+  ],
+  "coverage": {
+    "frame": "m3"
+  }
+}

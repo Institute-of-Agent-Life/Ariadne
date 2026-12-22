@@ -1,0 +1,59 @@
+{
+  "synthetic": true,
+  "cases": [
+    {
+      "id": "summary",
+      "path": "shared.txt",
+      "kind": "summary",
+      "text": "摘要：應先隔離產品組成差異",
+      "order": [
+        "seal-a",
+        "send-b"
+      ]
+    },
+    {
+      "id": "retro",
+      "path": "shared.txt",
+      "kind": "summary",
+      "text": "摘要：應先隔離產品組成差異",
+      "order": [
+        "send-b",
+        "seal-b",
+        "seal-a"
+      ]
+    },
+    {
+      "id": "code",
+      "path": "brief.txt",
+      "kind": "summary",
+      "text": "甲選 credible",
+      "order": [
+        "send-b"
+      ]
+    },
+    {
+      "id": "history",
+      "path": "support/history.txt",
+      "kind": "researcher_history",
+      "text": "合成｜我先前曾偏好月度解釋\n",
+      "order": [
+        "open",
+        "update"
+      ]
+    },
+    {
+      "id": "rename",
+      "path": "判斷/變號成立.csv",
+      "kind": "summary",
+      "text": "月度核對",
+      "order": [
+        "force",
+        "rename",
+        "redispatch"
+      ],
+      "channel": "fake-e",
+      "renamed": "neutral.csv",
+      "retry_channel": "fake-e"
+    }
+  ]
+}

@@ -57,6 +57,16 @@ def check_go(files):
             subprocess.run(["go", command, "./..."], cwd=folder, check=True)
 
 
+def check_p07():
+    with tempfile.TemporaryDirectory(prefix="ariadne-p07-") as tmp:
+        env = dict(os.environ, TMPDIR=tmp)
+        subprocess.run(["go", "build", "-o", str(Path(tmp) / "ariadne"), "./cmd/ariadne"], env=env, check=True)
+        for script in ("p07-app/check.py", "p07-deliberation/check.py", "p07-deliberation/acceptance/check.py",
+                       "p07-app/test_app.py", "p07-deliberation/test_deliberation.py"):
+            print(f"examples/{script}", flush=True)
+            subprocess.run([sys.executable, "-I", f"examples/{script}"], env=env, check=True)
+
+
 def check_desktop():
     for tool in ("node", "npm"):
         if not shutil.which(tool):
@@ -94,5 +104,6 @@ if __name__ == "__main__":
         for name in ("ARIADNE_BIN", "ARIADNE_RUNS", "ARIADNE_WORKSPACE"):
             os.environ.pop(name, None)
     check_go(files)
+    check_p07()
     if desktop:
         check_desktop()

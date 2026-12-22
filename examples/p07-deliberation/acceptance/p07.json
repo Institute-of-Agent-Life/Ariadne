@@ -1,0 +1,249 @@
+{
+  "final": false,
+  "items": {
+    "R03.12": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R09.08": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R09.09": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R09.10": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R09.11": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R09.12": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "panorama-calc": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R10.07": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R10.12": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R10.13": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R13.05": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R13.06": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R13.07": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R13.08": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R13.09": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R13.10": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R13.11": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R13.12": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R13.16": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "T07": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "V257": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "V275": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "V277": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "V283": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q1072": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q1092": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q6572": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q6575": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q6576": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q6581": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q6772": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q6773": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q6775": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q6776": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q6778": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q6779": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q6781": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q6573": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "reason": "追問，不在本階段任務正文範圍",
+      "evidence": []
+    },
+    "Q6574": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "reason": "追問，不在本階段任務正文範圍",
+      "evidence": []
+    },
+    "Q6577": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "reason": "追問，不在本階段任務正文範圍",
+      "evidence": []
+    },
+    "Q6578": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "reason": "追問，不在本階段任務正文範圍",
+      "evidence": []
+    },
+    "Q6579": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "reason": "追問，不在本階段任務正文範圍",
+      "evidence": []
+    },
+    "Q6580": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "reason": "追問，不在本階段任務正文範圍",
+      "evidence": []
+    },
+    "Q6774": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "reason": "追問，不在本階段任務正文範圍",
+      "evidence": []
+    },
+    "Q6777": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "reason": "追問，不在本階段任務正文範圍",
+      "evidence": []
+    },
+    "Q6780": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "reason": "追問，不在本階段任務正文範圍",
+      "evidence": []
+    },
+    "real-three-assistants": {
+      "scope": "real_pending",
+      "synthetic": "pending",
+      "evidence": []
+    }
+  }
+}
