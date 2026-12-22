@@ -67,7 +67,7 @@ type NearMiss struct {
 func previewPath(id string, n int) string { return fmt.Sprintf("proposals/%s/previews/%d", id, n) }
 func (d *Dispatcher) Preview(id string) (*Preview, error) {
 	return transaction(d, func(d *Dispatcher, _ conflicts) (*Preview, error) {
-		p, b, e := d.checked(id)
+		p, b, e := d.ready(id)
 		if e != nil {
 			return nil, d.refuse(Request{Proposal: id}, "", e)
 		}

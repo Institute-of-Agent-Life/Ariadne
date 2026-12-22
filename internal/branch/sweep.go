@@ -100,8 +100,7 @@ func (d *Dispatcher) createSweep(id, base, lever, each string, preview func(*Swe
 	}
 	return s, d.publish("sweeps/"+s.ID, "sweep.json", s)
 }
-func (d *Dispatcher) loadSweep(id string) (*Sweep, *baseData, error) { return d.sweepOn(id, d.base) }
-func (d *Dispatcher) sweepOn(id string, load func(string) (*baseData, error)) (*Sweep, *baseData, error) {
+func (d *Dispatcher) loadSweep(id string) (*Sweep, *baseData, error) {
 	if !valid(id) {
 		return nil, nil, ErrInvalid
 	}
@@ -109,7 +108,7 @@ func (d *Dispatcher) sweepOn(id string, load func(string) (*baseData, error)) (*
 	if e != nil || s.ID != id || s.Schema != "ariadne.sweep/v1" || s.Lever != "restore" || s.digest() != s.SweepSHA256 {
 		return nil, nil, ErrStale
 	}
-	b, e := load(s.Base.Run)
+	b, e := d.pastBase(s.Base.Run)
 	if e != nil {
 		return nil, nil, e
 	}
@@ -217,6 +216,9 @@ func (d *Dispatcher) RunSweep(id, auth, request string) (*Summary, error) {
 		prior, e := readJSON[Binding](d.work, transport.registration())
 		switch {
 		case errors.Is(e, os.ErrNotExist):
+			if e = d.fit(b); e != nil {
+				return stop(e)
+			}
 			if e = d.publishFile(transport.registration(), "register", encode(transport)); e != nil {
 				return stop(e)
 			}
@@ -283,6 +285,7 @@ func (d *Dispatcher) RunSweep(id, auth, request string) (*Summary, error) {
 		if prev, err := priorSummary(); err != nil || prev != nil {
 			return prev, err
 		}
+		// dispatch returns the keys that are done and asks again for the others.
 		for _, x := range s.Entries {
 			req.Proposal = x.Proposal
 			req.RequestID = hash([]byte(request + "\n" + x.Key))[:32]

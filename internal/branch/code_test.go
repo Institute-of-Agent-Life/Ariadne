@@ -386,7 +386,9 @@ func (f *fixture) refusesBase(t *testing.T, run string) {
 	before, e := list(f.Dispatcher.work, "proposals")
 	must(t, e)
 	_, levers := f.Levers(run)
-	_, propose := f.Propose(input(run, "batch", "", Change{Lever: "dedupe", Old: "text", New: "all"}))
+	fresh := input(run, "batch", "", Change{Lever: "dedupe", Old: "text", New: "all"})
+	fresh.RequestID = "refused"
+	_, propose := f.Propose(fresh)
 	_, sweep := f.CreateSweep(run, "restore", "unit")
 	_, request := f.CreateSweepRequest("sweep-"+run, run, "restore", "unit")
 	for name, e := range map[string]error{"levers": levers, "propose": propose, "sweep": sweep, "sweep request": request} {
@@ -1270,6 +1272,23 @@ func TestCodeBase(t *testing.T) {
 	if _, e = f.Levers(run); !errors.Is(e, ErrStale) {
 		t.Fatal("unsettled base", run, e)
 	}
+	// Any trace that this workspace made the run counts, not only the approval.
+	hidden := func(names ...string) {
+		t.Helper()
+		for i, name := range names {
+			must(t, os.Rename(filepath.Join(f.work, name), filepath.Join(f.work, fmt.Sprint("hidden-", i))))
+		}
+		if _, e := f.Levers(run); !errors.Is(e, ErrStale) {
+			t.Error("unsettled base without", names, e)
+		}
+		for i, name := range names {
+			must(t, os.Rename(filepath.Join(f.work, fmt.Sprint("hidden-", i)), filepath.Join(f.work, name)))
+		}
+	}
+	approval, registration := "authorizations/"+req.Authorization, "requests/"+req.RequestID+".json"
+	hidden(approval)
+	hidden(approval, registration)
+	hidden(approval, registration, "jobs/"+jobs.ID(req.RequestID)+"/job.json")
 	must(t, f.Jobs().Recover())
 	j, e := f.Jobs().Get(jobs.ID(req.RequestID))
 	must(t, e)
@@ -1308,6 +1327,7 @@ func TestCodeBase(t *testing.T) {
 	if _, e = f.Levers(run); !errors.Is(e, ErrStale) {
 		t.Fatal(e)
 	}
+	hidden(approval)
 	must(t, os.WriteFile(receipt, raw, 0600))
 
 	// A later quarantine stops new work on the run and on its descendants.
@@ -1317,6 +1337,15 @@ func TestCodeBase(t *testing.T) {
 	f.starts(t, "preview", "run", "preview", "run")
 	f.refusesBase(t, run)
 	f.refusesBase(t, made.Run)
+	if again, e := f.Run(next); e != nil || *again != *made {
+		t.Fatal("finished request", again, e)
+	}
+	if again, e := f.Propose(in); e != nil || again.ContentSHA256 != child.ContentSHA256 {
+		t.Fatal("recorded proposal", e)
+	}
+	if _, e = f.Authorize("tester", "again", []Item{{Proposal: child.ID, Version: 1}}, 1); !errors.Is(e, ErrQuarantine) {
+		t.Fatal(e)
+	}
 	next.RequestID = "late"
 	if _, e = f.Run(next); !errors.Is(e, ErrQuarantine) {
 		t.Fatal(e)
@@ -1344,16 +1373,149 @@ func TestCodeBase(t *testing.T) {
 	}
 }
 
-// A plan made before its base was quarantined can still be shown.
+// The scripts of a job ended before its parent was quarantined. The job is
+// settled by its own archive and preview, and nothing starts again.
+func TestQuarantinedWhileRunning(t *testing.T) {
+	t.Parallel()
+	f := codeSetup(t)
+	p := f.propose(t, codeInput(f, f.change(t, map[string]string{edited: f.script(t, `key == "`+target+`"`)}), "group", target))
+	f.allowAll(t, p)
+	parent := f.execute(t, f.authorize(t, p), 613)
+	child := f.propose(t, input(parent.Run, "batch", "", Change{Lever: "dedupe", Old: "text", New: "all"}))
+	req := f.authorize(t, child)
+	opt := RunOptions{Deterministic: true, Random: "none"}
+	f.interrupt = stopAt("published")
+	if _, e := f.RunWithOptions(req, opt); !errors.Is(e, errStopped) {
+		t.Fatal(e)
+	}
+	save(t, filepath.Join(f.work, "quarantine", parent.Run+".json"), quarantine{parent.Run, parent.RunSHA256, "preview_mismatch", []string{stranger}})
+	f.reopen(t)
+	must(t, f.Jobs().Recover())
+	j, e := f.Jobs().Get(jobs.ID(req.RequestID))
+	must(t, e)
+	if j.Outcome != "succeeded" || j.Receipt == nil || j.Receipt.Run == "" {
+		t.Fatal(j.Exec, j.Outcome, j.Receipt)
+	}
+	r, e := f.RunWithOptions(req, opt)
+	must(t, e)
+	if r.Status != "succeeded" || r.Run != j.Receipt.Run {
+		t.Fatal(r)
+	}
+	f.starts(t, "preview", "run", "preview", "run")
+	if _, e = f.Levers(r.Run); !errors.Is(e, ErrQuarantine) {
+		t.Fatal(e)
+	}
+}
+
+// The base is quarantined after the job was registered, before its scripts
+// start. The process that would start them asks once more.
+func TestQuarantinedBeforeStart(t *testing.T) {
+	t.Parallel()
+	f := codeSetup(t)
+	p := f.propose(t, codeInput(f, f.change(t, map[string]string{edited: f.script(t, `key == "`+target+`"`)}), "group", target))
+	f.allowAll(t, p)
+	req := f.authorize(t, p)
+	f.interrupt = func(stage string) error {
+		if stage == "reserved-durable" {
+			save(t, filepath.Join(f.work, "quarantine", f.base+".json"), quarantine{f.base, p.Base.RunSHA256, "preview_mismatch", []string{stranger}})
+		}
+		return nil
+	}
+	r, e := f.Run(req)
+	if e == nil && r.Status == "succeeded" {
+		t.Fatal(r)
+	}
+	f.starts(t, "preview")
+}
+
+// A finished reuse is repeated as well. A new one is refused.
+func TestQuarantinedReuse(t *testing.T) {
+	t.Parallel()
+	f := smallSweep(t)
+	opt := RunOptions{Deterministic: true, Random: "none"}
+	p := f.propose(t, input(f.base, "batch", "", Change{Lever: "dedupe", Old: "text", New: "all"}))
+	v, e := f.Preview(p.ID)
+	must(t, e)
+	a, e := f.Authorize("tester", "", []Item{{Proposal: p.ID, Version: v.Version}}, 3)
+	must(t, e)
+	req := Request{Proposal: p.ID, Authorization: a.ID, RequestID: "first", RequestedBy: "tester"}
+	_, e = f.RunWithOptions(req, opt)
+	must(t, e)
+	req.RequestID, opt.ReuseFrom = "again", jobs.ID("first")
+	reused, e := f.RunWithOptions(req, opt)
+	must(t, e)
+	if reused.ReuseFrom == "" {
+		t.Fatal(reused)
+	}
+	save(t, filepath.Join(f.work, "quarantine", f.base+".json"), quarantine{f.base, p.Base.RunSHA256, "preview_mismatch", []string{focus}})
+	if r, e := f.RunWithOptions(req, opt); e != nil || *r != *reused {
+		t.Fatal(r, e)
+	}
+	req.RequestID = "other"
+	if _, e = f.RunWithOptions(req, opt); !errors.Is(e, ErrQuarantine) {
+		t.Fatal(e)
+	}
+	if _, e = f.Jobs().Get(jobs.ID("other")); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal(e)
+	}
+}
+
+// A plan made before its base was quarantined can still be shown, and what it
+// finished can be repeated. It starts nothing more.
 func TestQuarantinedSweepBase(t *testing.T) {
 	t.Parallel()
 	f := smallSweep(t)
-	s, e := f.CreateSweep(f.base, "restore", "unit")
+	s, e := f.CreateSweepRequest("plan", f.base, "restore", "unit")
 	must(t, e)
 	a, e := f.Authorize("tester", "", []Item{{Sweep: s.ID}}, 1)
 	must(t, e)
+	done, e := f.RunSweep(s.ID, a.ID, "done")
+	must(t, e)
+	half, e := f.Authorize("tester", "again", []Item{{Sweep: s.ID}}, 1)
+	must(t, e)
+	f.interrupt = stopAt("published")
+	if _, e = f.RunSweep(s.ID, half.ID, "half"); !errors.Is(e, errStopped) {
+		t.Fatal(e)
+	}
+	f.reopen(t)
 	save(t, filepath.Join(f.work, "quarantine", f.base+".json"), quarantine{f.base, s.Base.RunSHA256, "preview_mismatch", []string{focus}})
-	if _, e = f.RunSweep(s.ID, a.ID, "late"); !errors.Is(e, ErrQuarantine) {
+	started := func() int {
+		names, e := filepath.Glob(filepath.Join(f.work, "jobs", "*", "started"))
+		must(t, e)
+		return len(names)
+	}
+	before := started()
+	// A lost slot of a finished key comes back, and holds nobody up.
+	slots, e := filepath.Glob(filepath.Join(f.work, "authorizations", a.ID, "uses/0/*"))
+	must(t, e)
+	was := read(t, slots[0])
+	must(t, os.Remove(slots[0]))
+	f.reopen(t)
+	must(t, f.Jobs().Recover())
+	if _, e = f.Preview("prop-none"); errors.Is(e, ErrConflict) {
+		t.Fatal(e)
+	}
+	if now, e := os.ReadFile(slots[0]); e != nil || !bytes.Equal(now, was) {
+		t.Fatal("slot", string(now), e)
+	}
+	if same, e := f.CreateSweepRequest("plan", f.base, "restore", "unit"); e != nil || same.SweepSHA256 != s.SweepSHA256 {
+		t.Fatal(e)
+	}
+	if same, e := f.RunSweep(s.ID, a.ID, "done"); e != nil || same.SummarySHA256 != done.SummarySHA256 || same.Version != done.Version {
+		t.Fatal(same, e)
+	}
+	for _, x := range [][2]string{{a.ID, "late"}, {half.ID, "half"}} {
+		if _, e = f.RunSweep(s.ID, x[0], x[1]); !errors.Is(e, ErrQuarantine) {
+			t.Fatal(x[1], e)
+		}
+	}
+	if _, e = os.Lstat(filepath.Join(f.work, "requests/late.json")); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("registered", e)
+	}
+	if n := started(); n != before {
+		t.Fatal("started", n-before)
+	}
+	if _, e = f.CreateSweepRequest("another", f.base, "restore", "unit"); !errors.Is(e, ErrQuarantine) {
 		t.Fatal(e)
 	}
 	if _, e = f.Authorize("tester", "", []Item{{Sweep: s.ID}}, 1); !errors.Is(e, ErrQuarantine) {

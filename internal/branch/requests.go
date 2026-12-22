@@ -422,7 +422,7 @@ func (d *Dispatcher) PreviewRequest(request, id string) (*Preview, error) {
 			return nil
 		},
 		plan: func(r *httpIndex) error {
-			p, b, e := d.checked(id)
+			p, b, e := d.ready(id)
 			if e != nil {
 				return d.refuse(Request{Proposal: id, RequestID: request}, "", e)
 			}
@@ -463,7 +463,7 @@ func (d *Dispatcher) PreviewRequest(request, id string) (*Preview, error) {
 			return d.ReadPreview(id, r.Version)
 		},
 		publish: func(d *Dispatcher, r httpIndex) (*Preview, error) {
-			p, b, e := d.checked(id)
+			p, b, e := d.ready(id)
 			if e != nil {
 				return nil, e
 			}

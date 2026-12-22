@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"io"
 	"maps"
@@ -75,6 +76,8 @@ type baseData struct {
 	sets            map[string][]string
 	values          map[string]string
 	data            tables
+	status          string
+	origin          *baseline.Derivation // nil for a base that nobody derived
 }
 
 func parseCSV(b []byte, key string) (table, error) {
@@ -127,35 +130,74 @@ func sorted[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m))
 
 // base loads a run that new work may start from.
 func (d *Dispatcher) base(id string) (*baseData, error) {
-	return d.loadBase(id, d.checkBase)
-}
-
-// pastBase loads the base of work that is already recorded. That work stays
-// readable even if its base has been quarantined since.
-func (d *Dispatcher) pastBase(id string) (*baseData, error) { return d.loadBase(id, nil) }
-
-// The archive of a derived run says succeeded before the comparison with its
-// preview, and still does after a quarantine. Only the workspace knows.
-func (d *Dispatcher) checkBase(id string, v *baseline.VerifiedRun) error {
-	if e := d.CheckQuarantine(id); e != nil {
-		return e
-	}
-	x := v.Record.Derivation
-	if x == nil {
-		return nil
-	}
-	// No two workspaces share an authorization. Without it the run was made
-	// elsewhere, and nothing here can speak for or against it.
-	_, e := d.work.Lstat("authorizations/" + x.Authorization)
+	b, e := d.pastBase(id)
 	if e == nil {
-		e = d.CheckRunEvidence(id, v.RunSHA256(), v.Record.Status, x)
-	} else if errors.Is(e, os.ErrNotExist) {
-		e = nil
+		e = d.fit(b)
 	}
 	if e != nil {
-		return e
+		return nil, e
 	}
-	return d.checkAncestors(x)
+	return b, nil
+}
+
+// fit reports whether new work may start from this base. Work that is already
+// recorded or running never asks: it is read, recovered and repeated as it was
+// even if its base has been quarantined since.
+//
+// The archive of a derived run says succeeded before the comparison with its
+// preview, and still does after a quarantine. Only the workspace knows.
+func (d *Dispatcher) fit(b *baseData) error {
+	e := d.CheckQuarantine(b.Run)
+	if e == nil && b.origin != nil {
+		var ours bool
+		if ours, e = d.made(b.origin); e == nil && ours {
+			e = d.CheckRunEvidence(b.Run, b.RunSHA256, b.status, b.origin)
+		}
+		if e == nil {
+			e = d.checkAncestors(b.origin)
+		}
+	}
+	if e != nil {
+		return fmt.Errorf("%w: %w", ErrStale, e)
+	}
+	return nil
+}
+
+// made reports whether this workspace dispatched a run. Any trace that is left
+// tells, and one that cannot be read refuses. Without a trace the run was made
+// elsewhere, and nothing here can speak for or against it.
+func (d *Dispatcher) made(x *baseline.Derivation) (bool, error) {
+	if !valid(x.Authorization) || !valid(x.RequestID) {
+		return false, ErrInvalid
+	}
+	if _, e := d.work.Lstat("authorizations/" + x.Authorization); !errors.Is(e, os.ErrNotExist) {
+		return e == nil, e
+	}
+	b, e := readJSON[Binding](d.work, Binding{RequestID: x.RequestID}.registration())
+	if e == nil && b.matches(x) {
+		return true, nil
+	}
+	if e != nil && !errors.Is(e, os.ErrNotExist) {
+		return false, e
+	}
+	id := jobs.ID(x.RequestID)
+	j, e := d.store().Get(id)
+	if e == nil {
+		if j.Kind != "run" {
+			return false, nil
+		}
+		run, e := decodeRun(j)
+		return e == nil && run.matches(x), e
+	}
+	if !errors.Is(e, os.ErrNotExist) {
+		return false, e
+	}
+	// The job itself is lost. Its events outlive it.
+	events, e := d.store().Read(&jobs.Cursor{})
+	if e == nil && slices.ContainsFunc(events, func(v jobs.Event) bool { return v.JobID == id }) {
+		e = jobs.ErrUnverified
+	}
+	return false, e
 }
 
 // A run repeats the scripts and the rules of every run that it descends from.
@@ -178,7 +220,9 @@ func (d *Dispatcher) checkAncestors(x *baseline.Derivation) error {
 	}
 	return nil
 }
-func (d *Dispatcher) loadBase(id string, check func(string, *baseline.VerifiedRun) error) (*baseData, error) {
+
+// pastBase loads a base and checks its content only.
+func (d *Dispatcher) pastBase(id string) (*baseData, error) {
 	if !valid(id) {
 		return nil, ErrInvalid
 	}
@@ -188,16 +232,11 @@ func (d *Dispatcher) loadBase(id string, check func(string, *baseline.VerifiedRu
 		return nil, fmt.Errorf("%w: %v", ErrStale, e)
 	}
 	defer v.Close()
-	if check != nil {
-		if e = check(id, v); e != nil {
-			return nil, fmt.Errorf("%w: %w", ErrStale, e)
-		}
-	}
 	r := lineage.Open(dir)
 	if !r.Eligibility.OK() {
 		return nil, lineage.ErrIneligible
 	}
-	b := &baseData{Base: Base{Run: id, RunSHA256: v.RunSHA256(), ManifestSHA256: v.Record.ManifestSHA256, Branch: r.Declaration.Branch.ID}, manifest: v.Manifest, decl: *r.Declaration, files: map[string][]byte{}, data: tables{}, levers: map[string]Lever{}, values: map[string]string{}, sets: map[string][]string{}}
+	b := &baseData{Base: Base{Run: id, RunSHA256: v.RunSHA256(), ManifestSHA256: v.Record.ManifestSHA256, Branch: r.Declaration.Branch.ID}, status: v.Record.Status, origin: v.Record.Derivation, manifest: v.Manifest, decl: *r.Declaration, files: map[string][]byte{}, data: tables{}, levers: map[string]Lever{}, values: map[string]string{}, sets: map[string][]string{}}
 	if b.manifest.Spec == nil {
 		return nil, ErrInvalid
 	}

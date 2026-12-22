@@ -168,6 +168,9 @@ func (d *Dispatcher) AuthorizationItems(items []Item, limit int) ([]Item, error)
 				return nil, ErrScope
 			}
 			s, b, e := d.loadSweep(i.Sweep)
+			if e == nil {
+				e = d.fit(b)
+			}
 			if e != nil {
 				return nil, e
 			}
@@ -178,7 +181,7 @@ func (d *Dispatcher) AuthorizationItems(items []Item, limit int) ([]Item, error)
 			}
 			item = Item{Sweep: s.ID, SweepSHA256: s.SweepSHA256}
 		} else {
-			p, _, e := d.checked(i.Proposal)
+			p, _, e := d.ready(i.Proposal)
 			if e != nil {
 				return nil, e
 			}
@@ -369,6 +372,10 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 	}
 	if registered {
 		return nil, ErrConflict
+	}
+	// Everything above returns what is on record. From here on it is new work.
+	if e := d.fit(b); e != nil {
+		return nil, e
 	}
 	if c != nil && !opt.Rerun {
 		j := bind.job(nil)

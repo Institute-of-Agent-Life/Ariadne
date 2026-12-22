@@ -107,7 +107,7 @@ func (d *Dispatcher) readSweep(id string, l *ledger) (*SweepState, error) {
 	if e := parents(d.work, "sweeps/"+id+"/sweep.json", false); e != nil {
 		return nil, e
 	}
-	s, _, e := d.sweepOn(id, d.pastBase)
+	s, _, e := d.loadSweep(id)
 	if e != nil {
 		return nil, e
 	}

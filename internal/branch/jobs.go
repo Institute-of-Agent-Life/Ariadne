@@ -521,7 +521,7 @@ func (d *Dispatcher) commitJob(j *jobs.Job, r *jobs.Receipt) error {
 
 func (d *Dispatcher) execute(j *jobs.Job, g *jobs.Group) (*jobs.Receipt, error) {
 	d.group = g
-	p, b, e := d.checked(j.Proposal)
+	p, b, e := d.ready(j.Proposal)
 	if e != nil || p.ContentSHA256 != j.ContentSHA256 || p.codeID() != j.CodeChange {
 		return nil, ErrStale
 	}

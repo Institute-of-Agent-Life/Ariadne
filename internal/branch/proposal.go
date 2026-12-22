@@ -72,7 +72,13 @@ func (d *Dispatcher) Proposals() ([]Proposal, error) {
 }
 func (d *Dispatcher) Propose(in Input) (*Proposal, error) {
 	return locked(d, func() (*Proposal, error) {
-		b, e := d.base(in.Base.Run)
+		b, e := d.pastBase(in.Base.Run)
+		if e == nil {
+			// A proposal that is on record is returned as it is.
+			if _, old := d.Proposal(proposalID(b.Run, in.RequestID)); errors.Is(old, os.ErrNotExist) {
+				e = d.fit(b)
+			}
+		}
 		var p *Proposal
 		if e == nil {
 			p, e = d.propose(in, b, false)
@@ -129,16 +135,28 @@ func (d *Dispatcher) propose(in Input, b *baseData, generated bool) (*Proposal, 
 	}
 	return p, nil
 }
+
+// checked verifies what a proposal says about its base. It does not tell
+// whether new work may start from it.
 func (d *Dispatcher) checked(id string) (*Proposal, *baseData, error) {
 	p, e := d.Proposal(id)
 	if e != nil {
 		return nil, nil, e
 	}
-	b, e := d.base(p.Base.Run)
+	b, e := d.pastBase(p.Base.Run)
 	if e != nil {
 		return p, nil, e
 	}
 	return p, b, d.validate(p, b, false)
+}
+
+// ready is checked for new work.
+func (d *Dispatcher) ready(id string) (*Proposal, *baseData, error) {
+	p, b, e := d.checked(id)
+	if e == nil {
+		e = d.fit(b)
+	}
+	return p, b, e
 }
 func (d *Dispatcher) validate(p *Proposal, b *baseData, creating bool) error {
 	if p.Base != b.Base {
