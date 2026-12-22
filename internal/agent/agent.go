@@ -192,7 +192,7 @@ func load(s *jobs.Store, name string, x any) error {
 	return nil
 }
 func specFile(task string) string { return "tasks/" + task + "/agent.json" }
-func stopFile(task string) string { return "tasks/" + task + "/stopped.json" }
+func stopFile(task string) string { return jobs.TaskStopFile(task) }
 
 func (r *Runner) spec(task string) (Spec, jobs.Task, error) {
 	var spec Spec

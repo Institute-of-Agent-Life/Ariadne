@@ -41,12 +41,14 @@ var beforeStart = []string{"external-delivered", "assist-copied", "assist-ready"
 func TestWithdrawnBeforeStart(t *testing.T) {
 	var cases []string
 	for _, point := range beforeStart {
-		cases = append(cases, point+" revoke", point+" cancel", point+" takeover", point+" ending")
+		cases = append(cases, point+" revoke", point+" cancel", point+" takeover", point+" ending", point+" stop_decided-synced", point+" stop_decided", point+" unreadable", point+" other")
 	}
 	rounds(t, cases, func(f *fixture, name string) {
 		t := f.T
 		point, how, _ := strings.Cut(name, " ")
 		f.body("agent edit_pipeline")
+		before, e := budget.Status(f.s, "t01", "")
+		must(t, e)
 		ending, check := false, f.s.Check
 		f.s.Check = func(j *jobs.Job) error {
 			if ending {
@@ -64,14 +66,47 @@ func TestWithdrawnBeforeStart(t *testing.T) {
 				// On record, before anyone asked the job to stop.
 				held := jobs.Takeover{Schema: "ariadne.takeover/v1", ID: jobs.TakeoverID(f.binding.RequestID), RequestID: f.binding.RequestID, TaskID: f.binding.TaskID, Study: "t01", By: "r", Researcher: policy.Local()}
 				must(t, f.s.Locked(func() error { return f.s.CreateLocked("takeovers/"+held.ID+".json", held) }))
-			} else {
+			} else if how == "cancel" {
 				must(t, f.s.Control(jobs.ID(f.binding.RequestID), "stop"))
+			} else {
+				// Decided, and the core that took the decision died before it asked.
+				id, at, cut := jobs.ID(f.binding.RequestID), how, errors.New("cut")
+				if how == "unreadable" || how == "other" {
+					id, at = jobs.ID("other-"+f.binding.RequestID), "stop_decided"
+				}
+				other := &jobs.Store{Root: f.s.Root, Fault: func(name string) error {
+					if name == at {
+						return cut
+					}
+					return nil
+				}}
+				if e := other.Stop("enough", "task", id); !errors.Is(e, cut) {
+					t.Fatal(e)
+				}
+				if how == "unreadable" {
+					must(t, f.s.Root.Rename("tasks/task/stops/"+id+".json", "tasks/task/stops/"+jobs.ID(f.binding.RequestID)+".json"))
+				}
 			}
 		})
-		_, e := f.r.Start(f.binding)
+		_, e = f.r.Start(f.binding)
+		if how == "other" {
+			if j := f.job(); e != nil || j.Outcome != "succeeded" || len(f.lines("launches")) != 1 {
+				t.Fatal("not the same work", e, j.Exec, f.lines("launches"))
+			}
+			return
+		}
+		if how == "unreadable" {
+			j := f.job()
+			if e == nil || !j.NeverRan() || len(f.lines("launches")) != 0 || len(f.changeFiles()) != f.kept {
+				t.Fatal(e, j.Exec, f.lines("launches"))
+			}
+			// The store reads every decision again before it goes on.
+			must(t, f.s.Root.Remove("tasks/task/stops/"+j.ID+".json"))
+			return
+		}
 		if how == "takeover" {
 			j := f.job()
-			if !errors.Is(e, jobs.ErrTaken) || j.Exec != "abandoned" || len(f.lines("launches")) != 0 || len(f.changeFiles()) != 0 {
+			if !errors.Is(e, jobs.ErrTaken) || j.Exec != "abandoned" || len(f.lines("launches")) != 0 || len(f.changeFiles()) != f.kept {
 				t.Fatal(e, j.Exec, f.lines("launches"))
 			}
 			// The next round uses the same task.
@@ -83,22 +118,25 @@ func TestWithdrawnBeforeStart(t *testing.T) {
 		if how == "ending" {
 			ending = false
 			again, err := f.r.Start(f.binding)
-			if !errors.Is(e, errEnding) || err != nil || !again.NeverRan() || again.CostState != "settled" || len(f.lines("launches")) != 0 || len(f.changeFiles()) != 0 {
+			if !errors.Is(e, errEnding) || err != nil || !again.NeverRan() || again.CostState != "settled" || len(f.lines("launches")) != 0 || len(f.changeFiles()) != f.kept {
 				t.Fatal(e, err, again, f.lines("launches"))
 			}
 			return
 		}
 		st, err := budget.Status(f.s, "t01", "")
 		must(t, err)
-		if !errors.Is(e, ErrStopped) || j.Exec != "abandoned" || !j.StopRequested || j.Accepted != "" || len(f.lines("launches")) != 0 || st.Count != 0 {
+		if !errors.Is(e, ErrStopped) || j.Exec != "abandoned" || !j.StopRequested || j.Accepted != "" || len(f.lines("launches")) != 0 || st.Count != before.Count {
 			t.Fatal(e, j.Exec, j.Accepted, f.lines("launches"), st)
 		}
 		_, e = f.s.Root.Lstat(copyDir(j.ID))
 		if (point == "external-delivered") != errors.Is(e, os.ErrNotExist) {
 			t.Fatal("copy", e)
 		}
-		if len(f.changeFiles()) != 0 || !slices.Contains(f.result().codes(), "stopped") {
+		if len(f.changeFiles()) != f.kept || !slices.Contains(f.result().codes(), "stopped") {
 			t.Fatal(f.result())
+		}
+		if said, e := f.s.Stops("task", j.ID); e != nil || (len(said) == 1) != strings.HasPrefix(how, "stop_decided") {
+			t.Fatal("not kept", said, e)
 		}
 		// A new grant does not bring the old job back.
 		f.publish(true)

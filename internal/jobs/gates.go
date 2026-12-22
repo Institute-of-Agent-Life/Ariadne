@@ -129,8 +129,8 @@ func (s *Store) handoff(id string) (*Job, error) {
 		if !s.neverDelivered(j) {
 			return ErrConflict
 		}
-		if j.StopRequested {
-			return errors.Join(ErrConflict, s.cancelUnstarted(j, true))
+		if e = s.StoppedLocked(j); e != nil {
+			return errors.Join(ErrConflict, e, s.cancelUnstarted(j, true))
 		}
 		if s.Gated {
 			return nil

@@ -832,6 +832,69 @@ func TestChangedEntry(t *testing.T) {
 	}
 }
 
+// A stop counts at the last check before the submission, although the core that
+// took the decision died before it asked the job.
+func TestStoppedBeforeSubmission(t *testing.T) {
+	t.Parallel()
+	cut := errors.New("cut")
+	for _, how := range []string{"stop_decided-synced", "stop_decided", "unreadable", "other"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			l, svc := serving(t, "summary")
+			id := jobs.ID(l.request.ID)
+			l.fault = func(at string) {
+				if at != "submit" {
+					return
+				}
+				l.fault = nil
+				of, point := id, how
+				if how == "unreadable" || how == "other" {
+					of, point = jobs.ID("other"), "stop_decided"
+				}
+				s, e := openStore(l.dir)
+				must(t, e)
+				defer s.Root.Close()
+				s.Fault = func(at string) error {
+					if at == point {
+						return cut
+					}
+					return nil
+				}
+				if e = s.Stop("enough", "task", of); !errors.Is(e, cut) {
+					t.Error(e)
+				}
+				if how == "unreadable" {
+					must(t, s.Root.Rename("tasks/task/stops/"+of+".json", "tasks/task/stops/"+id+".json"))
+				}
+			}
+			j, e := l.Delegate(t.Context(), l.request)
+			if how == "other" {
+				if svc.Count("POST", "/client/v1/messages") != 1 {
+					t.Fatal("not the same work", e)
+				}
+				return
+			}
+			if e == nil || svc.Count("POST", "/client/v1/messages") != 0 {
+				t.Fatal("sent all the same", e)
+			}
+			if how == "unreadable" {
+				return
+			}
+			if j.Exec != "abandoned" || !j.StopRequested || j.CostState != "settled" || l.reasons() != "not_sent" {
+				t.Fatal(j.Exec, j.StopRequested, j.CostState, l.reasons())
+			}
+			again := l.reopen(l.channel)
+			must(t, again.Store.Recover())
+			if j, e = again.Delegate(t.Context(), l.request); e != nil || !j.NeverRan() || svc.Count("POST", "/client/v1/messages") != 0 {
+				t.Fatal("sent later", e, j.Exec)
+			}
+			if said, e := again.Store.Stops("task", id); e != nil || !slices.Equal(said, []string{"enough"}) {
+				t.Fatal(said, e)
+			}
+		})
+	}
+}
+
 func TestRevoked(t *testing.T) {
 	t.Parallel()
 	t.Run("before", func(t *testing.T) {

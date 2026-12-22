@@ -3,7 +3,9 @@ package jobs
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -255,6 +257,115 @@ func TestIntentWithoutItsMark(t *testing.T) {
 		must(t, s.Recover())
 		if j, e = s.Get(j.ID); e != nil || j.NeverRan() == gone {
 			t.Error(gone, j.Exec, e)
+		}
+	}
+}
+
+// A decision to stop counts at the last check before each start, although the
+// core that took it died before it asked the job. So does one of the whole task,
+// and a record that cannot be read may be one.
+func TestDecidedButNotAsked(t *testing.T) {
+	cut := errors.New("cut")
+	model := turn("work")
+	model.Executor = "model"
+	script := Binding{Kind: "preview", RequestID: "work", TaskID: "task", StepKey: "work", OriginStep: "work", Executor: "model"}
+	for name, c := range map[string]struct {
+		binding Binding
+		start   func(t *testing.T, s *Store, decide func()) (started bool, e error)
+	}{
+		"handed over": {local("work"), func(t *testing.T, s *Store, decide func()) (started bool, e error) {
+			s.Fault = func(at string) error {
+				if at == "external-delivery" {
+					decide()
+				}
+				return nil
+			}
+			_, e = s.ExecuteExternal(local("work"), func(*Job) error { started = true; return nil })
+			return started, e
+		}},
+		"in this program": {model, func(t *testing.T, s *Store, decide func()) (bool, error) {
+			j, e := s.Dispatch(model)
+			must(t, e)
+			decide()
+			e = s.Enter(j.ID, "ariadne")
+			return e == nil, e
+		}},
+		"a script": {script, func(t *testing.T, s *Store, decide func()) (started bool, e error) {
+			j, e := s.Dispatch(script)
+			must(t, e)
+			var g Grant
+			must(t, s.load(j.dir()+"grant.json", &g))
+			decide()
+			s.Fault = func(at string) error {
+				if at == "consumed" { // its permission is used up, and the processes come next
+					started = true
+					return cut
+				}
+				return nil
+			}
+			e = s.Supervise(j.ID, g.Nonce, func() {}, nil)
+			return started, e
+		}},
+		"its next step": {script, func(t *testing.T, s *Store, decide func()) (bool, error) {
+			j, e := s.Dispatch(script)
+			must(t, e)
+			j.Exec = "started"
+			must(t, s.save(j, "started"))
+			decide()
+			cmd := exec.Command("/usr/bin/true")
+			e = (&Group{store: s, JobID: j.ID}).Start(t.Context(), cmd)
+			if cmd.Process != nil {
+				must(t, cmd.Wait())
+			}
+			return cmd.Process != nil, e
+		}},
+	} {
+		for _, how := range []string{"stop_decided-synced", "stop_decided", "task", "unreadable", "other work", "other task"} {
+			s := setup(t)
+			s.Release = func(*Job) error { return nil }
+			s.tasks(t, Task{ID: "task", Study: "study"})
+			started, e := c.start(t, s, func() {
+				id := ID(c.binding.RequestID)
+				switch how {
+				case "task", "other task":
+					must(t, s.Locked(func() error {
+						return s.CreateLocked(TaskStopFile(map[string]string{"task": "task", "other task": "other"}[how]), "at")
+					}))
+				case "unreadable":
+					must(t, s.Root.MkdirAll("tasks/task/stops", 0700))
+					must(t, s.Root.WriteFile(stopFile("task", id), []byte("{"), 0600))
+				default:
+					at := how
+					if how == "other work" {
+						at, id = "stop_decided", ID("other")
+					}
+					other := &Store{Root: s.Root, Fault: func(name string) error {
+						if name == at {
+							return cut
+						}
+						return nil
+					}}
+					if e := other.Stop("enough", "task", id); !errors.Is(e, cut) {
+						t.Fatal(name, how, "not cut", e)
+					}
+				}
+			})
+			if goes := strings.HasPrefix(how, "other"); started != goes || !goes && e == nil {
+				t.Error(name, how, started, e)
+			}
+			if how != "stop_decided" && how != "stop_decided-synced" {
+				continue
+			}
+			s = &Store{Root: s.Root, Release: s.Release}
+			must(t, s.Recover())
+			j, e := s.Get(ID("work"))
+			must(t, e)
+			if said, e := s.Stops("task", j.ID); e != nil || len(said) != 1 || !j.StopRequested {
+				t.Error(name, how, "not kept", said, j.StopRequested, e)
+			}
+			if _, e = s.ExecuteExternal(local("work"), func(*Job) error { t.Error(name, how, "started later"); return nil }); e != nil && c.binding.Kind == "assist" {
+				t.Error(name, how, e)
+			}
 		}
 	}
 }

@@ -306,3 +306,77 @@ func TestHandoffTaken(t *testing.T) {
 		})
 	}
 }
+
+// A stop can be on record although the core that took it died before it asked
+// the work itself. No turn, call or review starts after it.
+func TestStoppedBeforeAsked(t *testing.T) {
+	t.Parallel()
+	stop := func(f *fixture, task string) {
+		must(f.t, f.s.Locked(func() error { return f.s.CreateLocked(stopFile(task), "at") }))
+	}
+	for _, how := range []string{"turn", "call"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			id := f.task("stopped", "model/normal.json")
+			held, sent := "", 0
+			f.fault = func(at string) error {
+				if held != "" || at != "external-delivered" {
+					return nil
+				}
+				list, e := f.s.Active()
+				must(t, e)
+				for _, j := range list {
+					if j.Exec == "intent" && (how == "call" && j.Tool == "propose" || how == "turn" && j.Kind == "model_turn" && f.sent() == 1) {
+						held, sent = j.ID, f.sent()
+						stop(f, id)
+					}
+				}
+				return nil
+			}
+			f.advance(id, "stopped", "")
+			f.fault = nil
+			if j := f.job(held); !j.NeverRan() || !j.StopRequested || j.CostState != "settled" || f.sent() != sent || len(f.events("proposal")) != 0 {
+				t.Fatal(f.sent(), string(encode(j)))
+			}
+			f.open()
+			must(t, f.s.Recover())
+			if f.advance(id, "stopped", ""); f.sent() != sent {
+				t.Fatal("sent later", f.sent())
+			}
+		})
+	}
+	for name, want := range map[string]int{"the task": 0, "the step": 0, "another task": 1} {
+		t.Run("review/"+name, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			q := f.request("reviewed", "model/normal.json")
+			peer := f.settings("two", "peer.json")
+			peer.Model.Vendor = "other"
+			must(t, os.WriteFile(peer.Script, []byte(`{"turns":[{"expect":{"tools":[],"contains":"propose"},"response":{"text":"agree\n范围只有本组。","tool_calls":[],"usage":{"input_tokens":1,"output_tokens":1},"request_id":"synthetic-peer-1"}}]}`), 0600))
+			f.permit("summary", append([]string{"resume_after_risk"}, actions...), q.Settings, peer)
+			f.trust(q.Settings, peer)
+			f.republish(func(p *policy.Policy) { p.Risks = []string{"propose"} })
+			id := f.start(q)
+			st := f.advance(id, "waiting", "paused")
+			before := f.sent()
+			f.at("external-delivered", 1, func() {
+				switch name {
+				case "the task":
+					stop(f, id)
+				case "the step":
+					must(t, f.s.Control(st.Job, "stop"))
+				default:
+					stop(f, "another")
+				}
+			})
+			e := f.Review(t.Context(), "ask-1", st.Job, Reviewer{Settings: peer, Base: q.Base, Fields: q.Fields})
+			if n := f.sent() - before; n != want || (e == nil) != (want == 1) {
+				t.Fatal(n, e)
+			}
+			if j := f.job(jobs.ID(asking("ask-1"))); j.NeverRan() != (want == 0) || j.CostState != "settled" {
+				t.Fatal(string(encode(j)))
+			}
+		})
+	}
+}

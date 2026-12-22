@@ -336,8 +336,11 @@ func (r *Runner) send(ctx context.Context, j *jobs.Job) (func() (receipt, error)
 		if e != nil {
 			return e
 		}
-		if now.Exec != "intent" || now.StopRequested || r.Store.CheckGrant == nil {
+		if now.Exec != "intent" || r.Store.CheckGrant == nil {
 			return policy.ErrDenied
+		}
+		if e = r.Store.StoppedLocked(now); e != nil {
+			return fmt.Errorf("%w: %v", policy.ErrDenied, e)
 		}
 		rec, e := r.Catalog.Recheck(r.Store, now.ContextID, []byte(p.Text))
 		if e != nil {

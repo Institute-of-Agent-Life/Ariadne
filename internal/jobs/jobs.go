@@ -718,8 +718,8 @@ func (s *Store) Accept(id, provider string) error {
 // or ErrConflict that the work can be given up.
 func (s *Store) Enter(id, name string) error {
 	return s.change(id, func(j *Job) error {
-		if j.StopRequested {
-			return ErrConflict
+		if e := s.StoppedLocked(j); e != nil {
+			return errors.Join(ErrConflict, e)
 		}
 		if e := s.TakenLocked(j); errors.Is(e, ErrTaken) {
 			return e

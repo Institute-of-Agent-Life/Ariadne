@@ -74,8 +74,11 @@ func (g *Group) Start(ctx context.Context, cmd *exec.Cmd) error {
 			}
 			g.mu.Lock()
 			defer g.mu.Unlock()
-			if j.Exec != "started" || j.StopRequested || g.stopping {
+			if j.Exec != "started" || g.stopping {
 				return context.Canceled
+			}
+			if e = g.store.StoppedLocked(j); e != nil {
+				return errors.Join(context.Canceled, e)
 			}
 			if e = ctx.Err(); e != nil {
 				return e
@@ -425,7 +428,10 @@ func (s *Store) Supervise(id, nonce string, ready func(), run func(*Job, *Group)
 		if !j.script() || j.Exec != "intent" || s.load(j.dir()+"grant.json", &grant) != nil || grant.Nonce != nonce || grant.State != "issued" || !grant.matches(j) {
 			return ErrConflict
 		}
-		if err = s.review(j); err == nil && s.Validate != nil {
+		if err = s.StoppedLocked(j); err == nil {
+			err = s.review(j)
+		}
+		if err == nil && s.Validate != nil {
 			err = s.Validate(j)
 		}
 		if err != nil {
