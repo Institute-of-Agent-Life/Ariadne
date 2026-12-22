@@ -157,13 +157,18 @@ func (s Site) history(id, task string) (list []*session.Version, shared bool, er
 }
 
 // passage returns the versions around number n that hold one text, and the
-// discussion that it belongs to, empty when that is not certain. Only cursor
-// updates extend a passage, since the session lets them change no text. Two
-// versions that merely read the same prove nothing.
+// discussion that it belongs to, empty when that is not certain. Only versions
+// that a cursor update made extend a passage, since the session lets those
+// change no text. A cursor that was logged later at a version which was there
+// extends nothing, and versions that merely read the same prove nothing.
 func (s Site) passage(id string, list []*session.Version, n int) (first, last int, author string) {
+	made := func(m Moment) bool {
+		v := list[m.Pos.Version-1]
+		return v.EventSHA256 != "" && v.RequestID == m.RequestID
+	}
 	moved := map[int]bool{}
 	for _, m := range s.Moments {
-		if m.Type == "cursor" && *m.Pos.Breakpoint == id {
+		if m.Type == "cursor" && *m.Pos.Breakpoint == id && m.Pos.Version <= len(list) && made(m) {
 			moved[m.Pos.Version] = true
 		}
 	}
@@ -177,7 +182,7 @@ func (s Site) passage(id string, list []*session.Version, n int) (first, last in
 			continue
 		}
 		// The event that was stored together with the text settles it.
-		if v := list[m.Pos.Version-1]; v.EventSHA256 != "" && v.RequestID == m.RequestID {
+		if made(m) {
 			return first, last, m.Pos.Discussion.TaskID
 		}
 		author = m.Pos.Discussion.TaskID

@@ -16,6 +16,7 @@ import (
 //
 //	draft, send, read  with their event and a new text
 //	clear, sendoff     a draft without text, and a message with the present one
+//	repeat             a draft of the present text with another caret
 //	cursor             with its event, the text stays
 //	write, copy        without an event, a new text or the present one
 //
@@ -24,14 +25,15 @@ import (
 //	look, say, note    a reading, a message or a draft of the present version
 //	back               a draft of the version before
 //	borrow             a draft under the request id of the first version
+//	point              a cursor at the present version, whoever wrote it
 type step struct{ kind, bp, task string }
 
 func (s step) versioned() bool {
-	return !slices.Contains([]string{"look", "say", "note", "back", "borrow"}, s.kind)
+	return !slices.Contains([]string{"look", "say", "note", "back", "borrow", "point"}, s.kind)
 }
 func (s step) sends() bool { return slices.Contains([]string{"send", "sendoff", "say"}, s.kind) }
 func (s step) writes() bool {
-	return s.sends() || slices.Contains([]string{"draft", "clear", "note", "back", "borrow"}, s.kind)
+	return s.sends() || slices.Contains([]string{"draft", "clear", "repeat", "note", "back", "borrow"}, s.kind)
 }
 
 type play struct {
@@ -49,6 +51,11 @@ func (p *play) next(i int, s step) (session.Write, bool) {
 	past := p.past[s.bp]
 	n := len(past)
 	if n == 0 && !slices.Contains([]string{"draft", "send", "read", "clear", "write"}, s.kind) || s.kind == "back" && n < 2 {
+		return session.Write{}, false
+	}
+	// The session takes a cursor only at a version that has the text and the
+	// anchors of the one before.
+	if s.kind == "point" && (n < 2 || jsonOf(past[n-1].Editor.Fields) != jsonOf(past[n-2].Editor.Fields) || jsonOf(past[n-1].Anchors) != jsonOf(past[n-2].Anchors)) {
 		return session.Write{}, false
 	}
 	id := fmt.Sprintf("r%d", i)
@@ -77,7 +84,7 @@ func (p *play) next(i int, s step) (session.Write, bool) {
 		if i%3 > 0 {
 			w.Selection = &session.Selection{Pieces: []session.Piece{{Run: "run-1", Record: id, End: 1}}}
 		}
-		if s.kind != "cursor" {
+		if s.kind != "cursor" && s.kind != "repeat" {
 			w.Anchors = []session.Anchor{{Run: "run-1", RunSHA256: strings.Repeat("1", 64), Record: id, RecordSHA256: strings.Repeat("2", 64), End: 1, Text: "甲"}}
 		}
 	}
@@ -107,7 +114,7 @@ func (p *play) next(i int, s step) (session.Write, bool) {
 		e.Type, e.Pos.Discussion.MessageID = "discuss_send", &id
 	case s.kind == "read" || s.kind == "look":
 		e.Type, e.Pos.Discussion.MessageID = "discuss_read", new("m1")
-	case s.kind == "cursor":
+	case s.kind == "cursor" || s.kind == "point":
 		e.Type = "cursor"
 	}
 	w.Event = e
@@ -209,7 +216,7 @@ func expected(p *play, steps []step) *told {
 		if s.sends() {
 			focus = s.task
 		}
-		if s.kind == "cursor" {
+		if s.kind == "cursor" || s.kind == "point" {
 			moved[s.task] = append(moved[s.task], at)
 		}
 		if s.writes() {
@@ -277,7 +284,7 @@ func TestSceneSequences(t *testing.T) {
 		}
 		return all
 	}
-	const every = "draft clear send sendoff read cursor look say note back borrow"
+	const every = "draft clear repeat send sendoff read cursor look say note back borrow point"
 	for name, x := range map[string]struct {
 		all    []step
 		length int
@@ -285,6 +292,7 @@ func TestSceneSequences(t *testing.T) {
 		"one breakpoint":  {alphabet("A", every, "write copy"), 4},
 		"two breakpoints": {alphabet("A B", every, "write copy"), 4},
 		"longer":          {alphabet("A", "draft clear cursor note", "copy"), 6},
+		"cursors":         {alphabet("A", "draft repeat cursor point", "copy"), 6},
 		"longer, two":     {alphabet("A B", "draft sendoff cursor note", "write"), 5},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -305,7 +313,7 @@ func TestSceneSequences(t *testing.T) {
 					for i, s := range steps {
 						// Whatever the model says, no version that the other
 						// discussion handed in.
-						if got != nil && s.versioned() && s.writes() && s.task != got.task && got.source == fmt.Sprintf("r%d", i) {
+						if got != nil && got.version > 0 && s.versioned() && s.writes() && s.task != got.task && p.past[got.bp][got.version-1].RequestID == fmt.Sprintf("r%d", i) {
 							t.Fatalf("%v: a version of the other discussion %+v", steps, got)
 						}
 					}
@@ -352,6 +360,9 @@ func TestSceneSequencesInSession(t *testing.T) {
 		"claimed by both":                  {"A", "", 0, []step{{"write", "A", ""}, {"note", "A", "one"}, {"note", "A", "two"}}},
 		"reading after the cursor":         {"A", "字字字r3", 8, []step{{"send", "A", "one"}, {"draft", "A", "one"}, {"cursor", "A", "one"}, {"read", "A", "one"}}},
 		"version without an event":         {"A", "字字字r3", 8, []step{{"send", "A", "one"}, {"draft", "A", "one"}, {"cursor", "A", "one"}, {"write", "A", ""}}},
+		"same text, other caret":           {"A", "字字字字r0", 5, []step{{"draft", "A", "one"}, {"repeat", "A", "two"}}},
+		"a cursor on it afterwards":        {"A", "字字字字r0", 5, []step{{"draft", "A", "one"}, {"repeat", "A", "two"}, {"point", "A", "two"}}},
+		"a cursor of the first author":     {"A", "字字字字r0", 6, []step{{"draft", "A", "one"}, {"repeat", "A", "two"}, {"point", "A", "one"}, {"back", "A", "one"}}},
 		"text of nobody at a shared place": {"A", "", 0, []step{{"draft", "A", "one"}, {"look", "A", "two"}, {"write", "A", ""}}},
 	} {
 		b, p := bench(t, "jia"), newPlay(nil)
