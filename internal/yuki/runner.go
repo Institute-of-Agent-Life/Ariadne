@@ -181,6 +181,31 @@ func (r *Runner) access(j *jobs.Job) (egress.Access, error) {
 	return rec.Access, nil
 }
 
+// Prepare checks and stores what a request would send. It sends nothing.
+func (r *Runner) Prepare(q Request) (egress.Record, error) {
+	if _, e := r.bind(q); e != nil {
+		return egress.Record{}, e
+	}
+	rec, _, e := r.stage(q)
+	return rec, e
+}
+
+func (r *Runner) stage(q Request) (egress.Record, []byte, error) {
+	rec, e := r.Catalog.Stage(r.Store, egressID(jobs.ID(q.ID)), q.Access, q.References, r.Client.token)
+	if e != nil {
+		return rec, nil, e
+	}
+	text, e := r.Store.Root.ReadFile("egress/" + rec.ID + "/content.json")
+	if e != nil {
+		return rec, nil, e
+	}
+	// A delivery from an earlier attempt was not searched for today's token.
+	if digest(text) != rec.SHA256 || r.Client.holds(string(text)) {
+		return rec, nil, egress.ErrRestricted
+	}
+	return rec, text, nil
+}
+
 // Delegate submits a request once and follows it. The same request id returns
 // the original job without sending anything.
 func (r *Runner) Delegate(ctx context.Context, q Request) (*jobs.Job, error) {
@@ -211,17 +236,9 @@ func (r *Runner) Delegate(ctx context.Context, q Request) (*jobs.Job, error) {
 		defer r.hold(b.Executor)()
 		b.Yuki.RequestPersonID, b.Yuki.Conversation = x.Me.RequestPersonID, x.Me.Conversation
 	}
-	rec, e := r.Catalog.Stage(r.Store, egressID(id), q.Access, q.References, r.Client.token)
+	rec, text, e := r.stage(q)
 	if e != nil {
 		return nil, e
-	}
-	text, e := r.Store.Root.ReadFile("egress/" + rec.ID + "/content.json")
-	if e != nil {
-		return nil, e
-	}
-	// A delivery from an earlier attempt was not searched for today's token.
-	if digest(text) != rec.SHA256 || r.Client.holds(string(text)) {
-		return nil, egress.ErrRestricted
 	}
 	b.ContextID, b.ContextSHA256 = rec.ID, rec.SHA256
 	raw, e := json.Marshal(payload{[]json.RawMessage{}, string(text)})

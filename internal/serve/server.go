@@ -68,6 +68,7 @@ func Run(ctx context.Context, runs, workspace, addr string, in io.Reader, out io
 	server := &http.Server{Handler: a, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(ln) }()
+	a.desk.reconnect()
 	eof := make(chan struct{})
 	if in != nil {
 		go func() { io.Copy(io.Discard, in); close(eof) }()

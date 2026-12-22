@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
@@ -101,6 +102,53 @@ func (r *Runner) Evidence(s model.Settings) (*Access, error) {
 		return nil, nil
 	}
 	return &a, e
+}
+
+// NewAccess describes a channel of which nothing is proven yet.
+func NewAccess(channel, study, executor string) Access {
+	none := func(step string) Item { return missing(step, "尚未核對") }
+	return Access{Schema: "ariadne.access/v1", Channel: channel, Study: study, Executor: executor,
+		Found: none(stepFound), Handshake: none(stepHandshake), Authenticated: none(stepAuthenticated), Authorized: none(stepAuthorized), SamplePassed: none(stepSample)}
+}
+
+// Keep stores what a probe of another kind of channel found. A sample that the
+// same identity passed before still counts.
+func Keep(s *jobs.Store, a Access) (Access, error) {
+	return a, s.Locked(func() error {
+		old, e := loadAccess(s, a.Channel, a.Executor)
+		if e == nil && old.Study == a.Study {
+			a.SamplePassed = old.SamplePassed
+		} else if e != nil && !errors.Is(e, os.ErrNotExist) {
+			return e
+		}
+		return saveAccess(s, a)
+	})
+}
+
+// Latest returns the newest record of a channel, or nil without one.
+func Latest(s *jobs.Store, channel string) (*Access, error) {
+	files, e := fs.ReadDir(s.Root.FS(), "channels/"+channel)
+	if errors.Is(e, os.ErrNotExist) {
+		return nil, nil
+	}
+	if e != nil {
+		return nil, e
+	}
+	var last *Access
+	for _, f := range files {
+		fp, ok := strings.CutSuffix(f.Name(), ".json")
+		if !ok || strings.HasPrefix(fp, ".") {
+			continue
+		}
+		a, e := loadAccess(s, channel, fp)
+		if e != nil {
+			return nil, e
+		}
+		if last == nil || a.Found.At > last.Found.At {
+			last = &a
+		}
+	}
+	return last, nil
 }
 
 // known refuses an identity whose provider reported another model or none.

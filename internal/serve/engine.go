@@ -8,13 +8,17 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 )
 
-// engine advances tasks in the background, each at most once at a time. After
+// engine carries tasks in the background, each at most once at a time. After
 // a restart a task goes on only when the researcher asks for it.
 type engine struct {
 	runner  *agent.Runner
 	advance func(context.Context, string) (agent.State, error)
 	ctx     context.Context
 	cancel  context.CancelFunc
+	// remote ends as soon as the core does. What was sent to a service can be
+	// asked for again later, so nothing has to be waited for.
+	remote context.Context
+	cut    context.CancelFunc
 
 	mu      sync.Mutex
 	closing bool
@@ -30,6 +34,7 @@ type progress struct {
 func newEngine(r *agent.Runner) *engine {
 	e := &engine{runner: r, advance: r.Advance, tasks: map[string]*progress{}}
 	e.ctx, e.cancel = context.WithCancel(context.Background())
+	e.remote, e.cut = context.WithCancel(e.ctx)
 	r.Halt = func() bool {
 		e.mu.Lock()
 		defer e.mu.Unlock()
@@ -40,7 +45,11 @@ func newEngine(r *agent.Runner) *engine {
 
 // drive starts a task, or has a running one look again when it is done: what
 // changed in between may be what it waits for.
-func (e *engine) drive(task string) {
+func (e *engine) drive(task string) { e.start(task, nil) }
+
+// start is drive with another first step. It reports false when the task is
+// busy or the core is ending. Then that step does not run.
+func (e *engine) start(task string, first func(context.Context) (agent.State, error)) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	p := e.tasks[task]
@@ -50,15 +59,22 @@ func (e *engine) drive(task string) {
 	}
 	if p.running {
 		p.again = true
-		return
+		return false
 	}
 	if e.closing {
-		return
+		return false
 	}
 	p.running = true
 	e.group.Go(func() {
 		for {
-			st, err := e.advance(e.ctx, task)
+			var st agent.State
+			var err error
+			if first != nil {
+				st, err = first(e.ctx)
+				first = nil
+			} else {
+				st, err = e.advance(e.ctx, task)
+			}
 			if err != nil {
 				st = agent.State{State: "error", Detail: describe(err)}
 			}
@@ -73,6 +89,7 @@ func (e *engine) drive(task string) {
 			e.mu.Unlock()
 		}
 	})
+	return true
 }
 
 // state is what the last advance of this core found. A task that this core has
@@ -95,6 +112,7 @@ func (e *engine) halt() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.closing = true
+	e.cut()
 }
 
 // close gives turns that are on their way some time. One that is cut off is

@@ -357,9 +357,19 @@ func (s *Store) Observe(id string, elapsed time.Duration) error {
 	})
 }
 
+// ErrElsewhere says that another channel has to be asked about a job. The job
+// stays as it is.
+var ErrElsewhere = errors.New("這個工作由另一個通道查詢")
+
 func (s *Store) external(j *Job, retryable bool) error {
-	if j.Kind == "yuki" && s.Query != nil {
+	if j.Kind == "yuki" && s.Query == nil {
+		return nil // only a store that can ask the service may judge it
+	}
+	if j.Kind == "yuki" {
 		state, r, e := s.Query(j)
+		if errors.Is(e, ErrElsewhere) {
+			return nil
+		}
 		if e != nil && retryable {
 			return nil
 		}

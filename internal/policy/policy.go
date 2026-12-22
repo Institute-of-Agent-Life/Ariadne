@@ -316,6 +316,18 @@ var required = map[string]int{"model_call": 1, "read_summary": 1, "read_excerpt"
 func Allows(level, action string) bool {
 	return action == "resume_after_risk" || required[action] > 0 && ranks[level] >= required[action]
 }
+
+// Given lists the grants of an executor for these actions, and for going on
+// after a pause. The final review decides whether one of them fits.
+func (p Policy) Given(fp string, actions ...string) []string {
+	ids := []string{}
+	for _, g := range p.Grants {
+		if g.Fingerprint == fp && (g.Action == "resume_after_risk" || slices.Contains(actions, g.Action)) {
+			ids = append(ids, g.ID)
+		}
+	}
+	return ids
+}
 func (p Policy) Authorize(j *jobs.Job, o Object, action string) (budget.Request, error) {
 	return p.authorize(j, o, action, time.Now())
 }
