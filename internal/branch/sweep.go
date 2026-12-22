@@ -206,7 +206,10 @@ func (d *Dispatcher) RunSweep(id, auth, request string) (*Summary, error) {
 			return stop(ErrConflict)
 		case *prior != transport:
 			// Older workspaces used the transport id for their first key.
-			if prior.Authorization != auth || prior.SweepKey != s.Expected[0] || prior.Proposal != s.Entries[0].Proposal {
+			// Per-key journals were introduced with distinct request ids.
+			// Only an absent journal permits the legacy shared-id path.
+			_, journalErr := d.work.Lstat("ledger/" + request + ".jsonl")
+			if !errors.Is(journalErr, os.ErrNotExist) || prior.Authorization != auth || prior.SweepKey != s.Expected[0] || prior.Proposal != s.Entries[0].Proposal {
 				return stop(ErrConflict)
 			}
 		}
