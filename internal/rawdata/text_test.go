@@ -122,10 +122,10 @@ func TestP11_R07_02_Issue(t *testing.T) {
 	l.read(func(r *Reader) error {
 		x, err := r.Default(said(v[0], New, 7, "客服不理"), v[1])
 		must(t, err)
-		equal(t, x, Said{Record: v[1], State: NotMentioned})
+		equal(t, x.Said, Said{Record: v[1], State: NotMentioned})
 		x, err = r.Default(said(v[0], New, 12, "广告多"), v[1])
 		must(t, err)
-		equal(t, x, said(v[1], Persisting, 7, "广告多"))
+		equal(t, x.Said, said(v[1], Persisting, 7, "广告多"))
 		_, err = r.Default(said(v[0], New, 7, "客服不理"), v[2])
 		names(t, err, "record")
 		return nil
@@ -229,4 +229,122 @@ func TestP11_R07_17_Template(t *testing.T) {
 	q.BaseVersion, q.Accounts, q.RequestID, q.Dataset = 3, 3, l.id(), l.dataset(l.pick("2025-05-31T00:00:00Z", Latest, "exclude", "plain"))
 	_, err = l.SaveTemplates(study, me, q)
 	refused(t, err, "account_column_missing:"+l.batch["plain"].ID)
+}
+
+// One issue is about one record, and where several places fit alike nobody but
+// the researcher picks one.
+func TestIssueRecord(t *testing.T) {
+	t.Parallel()
+	l, v := story(t, "abcdefghij。广告多", "abcdefghijk。xabcdefghij。广告多")
+	l.enter("three", "2025-07-01", "id,text\n1,广告多\n", "two")
+	l.read(func(r *Reader) error {
+		ref, _, err := textOf(r, "store:1", 3)
+		v = append(v, ref)
+		return err
+	})
+	quote := func(ref refs.Ref, from, to int, text string) *Quote { return &Quote{ref, library.Span{from, to}, text} }
+	save := func(list ...Said) error {
+		_, err := l.SaveIssue(study, me, IssueRequest{library.Head{RequestID: l.id()}, "闪退", list})
+		return err
+	}
+	first := Said{Record: v[0], State: New, Quote: quote(v[0], 0, 10, "abcdefghij")}
+	names(t, save(first, Said{Record: v[2], State: Resolved, Quote: quote(v[2], 0, 2, "别人")}), "states.record")
+	must(t, save(first, Said{Record: v[1], State: Resolved, Quote: quote(v[1], 0, 11, "abcdefghijk")}))
+	var unsure Said
+	l.read(func(r *Reader) error {
+		x, err := r.Default(first, v[1])
+		must(t, err)
+		equal(t, x, Suggestion{Said{Record: v[1], State: Uncertain}, []Quote{*quote(v[1], 0, 11, "abcdefghijk"), *quote(v[1], 12, 23, "xabcdefghij")}, ""})
+		unsure = x.Said
+		// A quote over two sentences has no single place either.
+		both := Said{Record: v[0], State: New, Quote: quote(v[0], 8, 13, "ij。广告")}
+		x, err = r.Default(both, v[1])
+		must(t, err)
+		equal(t, []any{x.State, x.Quote, len(x.Candidates)}, []any{Uncertain, nil, 3})
+		// Half of what was quoted is gone, so the rest is not simply the same.
+		half := Said{Record: v[1], State: New, Quote: quote(v[1], 20, 26, "hij。广告")}
+		x, err = r.Default(half, v[3])
+		must(t, err)
+		equal(t, x, Suggestion{Said{Record: v[3], State: Uncertain, Quote: quote(v[3], 0, 3, "广告多")}, []Quote{}, ""})
+		// One place is one.
+		x, err = r.Default(Said{Record: v[0], State: New, Quote: quote(v[0], 11, 14, "广告多")}, v[1])
+		equal(t, x, Suggestion{Said{Record: v[1], State: Persisting, Quote: quote(v[1], 24, 27, "广告多")}, []Quote{}, ""})
+		return err
+	})
+	refused(t, save(first, unsure), "quote_missing")
+}
+
+// A code for a missing text is no text: nobody said it, and nobody left out a
+// problem in it.
+func TestMissingText(t *testing.T) {
+	t.Parallel()
+	type answer struct {
+		Templates, Uses, Versions, Seen, Crossings int
+		Texts                                      []string
+		State                                      string
+		Missing                                    Missing
+		Changed                                    bool
+	}
+	run := func(codes map[string]Missing) (out answer) {
+		l := fresh(t)
+		r := comments("id", "text", "date", "account")
+		r.Columns["text"] = Field{Type: "text", MissingCodes: codes}
+		l.confirm("one", l.load(snapshot("2025-05-03", nil), upload("a.csv", "id,text,date,account\n1,NA,2025-05-01,a\n2,NA,2025-05-01,b\n3,NA,2025-05-01,c\n4,闪退,2025-05-01,d\n")), r)
+		l.confirm("two", l.load(snapshot("2025-06-03", new(l.batch["one"])), upload("a.csv", "id,text,date,account\n1,NA,2025-05-01,a\n2,NA,2025-05-01,b\n3,NA,2025-05-01,c\n4,NA,2025-05-01,d\n")), r)
+		const when = "2025-12-31T00:00:00Z"
+		ds := l.dataset(l.pick(when, Latest, "include", "one", "two"))
+		o, err := l.SaveTemplates(study, me, TemplatesRequest{Head: head(l.id(), "", 0), Dataset: ds})
+		must(t, err)
+		found, err := refs.Read[Templates](o)
+		must(t, err)
+		out.Templates, out.Uses = found.N, found.Uses
+		w := l.window(WindowSpec{Kind: Rolling, TZ: "UTC", LengthDays: 31, Partial: Assumption, AsOf: day("2025-06-01")})
+		var old, next refs.Ref
+		l.read(func(r *Reader) error {
+			items, err := r.Select(l.pick(when, PerVersion, "include", "one", "two"))
+			must(t, err)
+			out.Versions = len(items)
+			captures, err := r.Select(l.pick(when, PerCapture, "include", "one", "two"))
+			must(t, err)
+			equal(t, len(captures), 8) // the rows were collected all the same
+			track, err := r.Track("store:4", []refs.Ref{l.batch["one"], l.batch["two"]}, later)
+			must(t, err)
+			equal(t, []int{track.Counts.Captures, track.Counts.Versions}, []int{2, len(track.Versions)})
+			out.Seen = len(track.Versions)
+			must(t, r.Records(ds, func(x Record) error {
+				equal(t, x.TextMissing == "", x.Text != "")
+				equal(t, x.Values["text"].Raw, "NA")
+				out.Texts = append(out.Texts, x.Text)
+				return nil
+			}))
+			seen, err := r.Observe(ObserveRequest{Dataset: ds, Windows: []refs.Ref{w}})
+			must(t, err)
+			out.Crossings = len(seen.Windows[0].Crossings)
+			d, err := r.Diff(l.batch["two"])
+			must(t, err)
+			out.Changed = d.Modified[0].TextChanged
+			equal(t, len(d.Versions) > 0, out.Changed)
+			old, _, err = textOf(r, "store:4", 1)
+			must(t, err)
+			next, _, err = textOf(r, "store:4", 2)
+			must(t, err)
+			x, err := r.Default(Said{Record: old, State: New, Quote: &Quote{old, library.Span{0, 2}, "闪退"}}, next)
+			out.State, out.Missing = x.State, x.Missing
+			return err
+		})
+		said := []Said{{Record: old, State: New, Quote: &Quote{old, library.Span{0, 2}, "闪退"}}, {Record: next, State: NotMentioned}}
+		_, err = l.SaveIssue(study, me, IssueRequest{head(l.id(), "", 0), "闪退", said})
+		if out.Missing == "" {
+			must(t, err)
+		} else {
+			refused(t, err, "text_missing")
+			said = said[:1]
+			said[0].Antecedent = &Quote{next, library.Span{0, 2}, "NA"}
+			_, err = l.SaveIssue(study, me, IssueRequest{head(l.id(), "", 0), "闪退", said})
+			refused(t, err, "text_missing")
+		}
+		return out
+	}
+	equal(t, run(map[string]Missing{"NA": NotVisible}), answer{0, 0, 1, 1, 0, []string{"", "", "", ""}, Uncertain, NotVisible, false})
+	equal(t, run(nil), answer{1, 7, 5, 2, 1, []string{"NA", "NA", "NA", "NA"}, NotMentioned, "", true})
 }

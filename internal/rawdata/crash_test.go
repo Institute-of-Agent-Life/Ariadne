@@ -317,22 +317,22 @@ func TestFind(t *testing.T) {
 		})
 		return out
 	}
-	l.enter("one", "2025-05-01", "id,text\n1,只有一行\n")
+	l.enter("one", "2025-05-01", "id,text,date\n1,只有一行,2025-04-01\n")
 	// Rows of any length, with gaps where a text is not new, in two files.
-	rows, repeated := "id,text\n", "id,text\n"
+	rows, repeated := "id,text,date\n", "id,text,date\n"
 	for i := range 40 {
 		text := fmt.Sprint("评论", i)
 		if i%13 == 5 {
 			text += strings.Repeat("很长的一行", 1<<uint(i%16))
 		}
-		rows += fmt.Sprintf("%d,%s\n", i+10, text)
-		repeated += fmt.Sprintf("%d,%s\n%d,别的%d\n", i+10, text, i+10, i)
+		rows += fmt.Sprintf("%d,%s,2025-04-01\n", i+10, text)
+		repeated += fmt.Sprintf("%d,%s,2025-04-01\n%d,别的%d,2025-04-01\n", i+10, text, i+10, i)
 	}
 	q := snapshot("2025-05-02", nil)
 	q.Deletions = []Removal{{"77", nil, day("2025-05-01")}, {"78", nil, day("2025-05-01")}}
 	q.Previous = new(l.batch["one"])
-	l.confirm("many", l.load(q, upload("a.csv", rows), upload("b.csv", repeated)), comments("id", "text"))
-	l.enter("last", "2025-05-03", "id,text\n10,评论0\n", "many") // everything else is gone
+	l.confirm("many", l.load(q, upload("a.csv", rows), upload("b.csv", repeated)), comments("id", "text", "date"))
+	l.enter("last", "2025-05-03", "id,text,date\n10,评论0,2025-04-01\n", "many") // everything else is gone
 	for batch, n := range map[string]int{"one": 2, "many": 120 + 80 + 3, "last": 1 + 0 + 39} {
 		list := all(batch)
 		equal(t, len(list), n)
@@ -398,4 +398,70 @@ func TestFind(t *testing.T) {
 		}
 		must(t, writeFile(file, string(b)))
 	}
+}
+
+// A batch that lost one of its parts stops every write, before a file is
+// replaced or a version numbered.
+func TestMissingPart(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	begin(l)
+	may, reading := l.batch["may"], comments("id", "text", "date", "account")
+	x := l.load(snapshot("2025-06-03", nil), upload("june.csv", "id,text,date,account\n1,改过,2025-05-01,a\n"))
+	var old refs.Ref
+	l.read(func(r *Reader) (err error) { old, _, err = textOf(r, "store:1", 1); return err })
+	q := snapshot("2025-07-03", nil)
+	raw := "raw/p11@synthetic/"
+	parts := map[string]string{"import": raw + "imports/" + may.ID + ".json", "batch": raw + "batches/" + may.ID + ".json", "schema": raw + "schemas/" + may.ID + "/v1.json",
+		"captures": "captures/p11@synthetic/" + may.ID + ".jsonl", "texts": "records/p11@synthetic/" + may.ID + ".jsonl", "deletions": raw + "batches/" + may.ID + "/deletions_inferred.jsonl"}
+	for _, lost := range [][]string{{"import"}, {"batch"}, {"schema"}, {"captures"}, {"texts"}, {"deletions"}, {"import", "schema"}, {"import", "batch"}} {
+		away := t.TempDir() + "/"
+		for _, part := range lost {
+			must(t, os.Rename(l.dir+"/"+parts[part], away+part))
+		}
+		was := tree(t, l.dir)
+		for what, write := range map[string]func() error{
+			"confirm again": func() error {
+				_, err := l.Confirm(study, me, FieldsRequest{RequestID: l.id(), Batch: may.ID, Reading: reading})
+				return err
+			},
+			"read anew": func() error {
+				_, err := l.Confirm(study, me, FieldsRequest{RequestID: l.id(), Batch: may.ID, BaseVersion: 1, Reading: reading})
+				return err
+			},
+			"confirm another": func() error {
+				_, err := l.Confirm(study, me, FieldsRequest{RequestID: l.id(), Batch: x.Batch, Reading: reading})
+				return err
+			},
+			"import": func() error {
+				q.RequestID = l.id()
+				_, err := l.Import(study, me, q, []Upload{upload("a.csv", "id,text\n")})
+				return err
+			},
+			"window": func() error {
+				_, err := l.SaveWindow(study, me, WindowRequest{head(l.id(), "", 0), WindowSpec{Kind: CalendarMonth, TZ: "UTC", Partial: Exclude, AsOf: later}})
+				return err
+			},
+			"list": func() error {
+				return l.Read(study, func(r *Reader) error { _, err := r.Batches(); return err })
+			},
+		} {
+			if err := write(); !errors.Is(err, refs.ErrDamaged) || !strings.Contains(err.Error(), may.ID) {
+				t.Fatalf("%s without %s: %v", what, lost, err)
+			}
+		}
+		equal(t, tree(t, l.dir), was)
+		for _, part := range lost {
+			must(t, os.Rename(away+part, l.dir+"/"+parts[part]))
+		}
+	}
+	// With everything back the numbers go on.
+	l.confirm("june", x, reading)
+	_, err := l.Resolve(old)
+	must(t, err)
+	l.read(func(r *Reader) error {
+		_, text, err := textOf(r, "store:1", 2)
+		equal(t, text.Text, "改过")
+		return err
+	})
 }

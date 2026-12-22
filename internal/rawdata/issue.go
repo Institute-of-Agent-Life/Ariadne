@@ -2,6 +2,7 @@ package rawdata
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
@@ -57,8 +58,30 @@ type IssueRequest struct {
 // textOf reads the version that a reference names.
 func (r *Reader) textOf(ref refs.Ref) (Text, error) { return load[Text](r, "record", ref) }
 
+// said reads a version that somebody judges. Where the newest schema of its batch
+// reads a missing text, it says nothing, not even that a problem is gone.
+func (r *Reader) said(ref refs.Ref) (Text, Missing, error) {
+	t, err := r.textOf(ref)
+	if err != nil {
+		return t, "", err
+	}
+	batch, _, _ := strings.Cut(t.First.ID, ":")
+	_, s, err := r.latestFields(batch)
+	if err != nil || s.Roles.Text == "" {
+		return t, "", err
+	}
+	read, err := s.Columns[s.Roles.Text].reader()
+	if err != nil {
+		return t, "", err
+	}
+	return t, read(t.Text).Missing, nil
+}
+
 func (r *Reader) quoted(q Quote) error {
-	t, err := r.textOf(q.Record)
+	t, missing, err := r.said(q.Record)
+	if err == nil && missing != "" {
+		err = refuse("text_missing")
+	}
 	if err != nil {
 		return err
 	}
@@ -92,15 +115,15 @@ func (r *Reader) Excerpt(ref refs.Ref, span library.Span) (Excerpt, error) {
 		string(runes[max(0, span[0]-around):span[0]]), string(runes[span[1]:min(len(runes), span[1]+around)])}, nil
 }
 
-// SaveIssue stores the states of a problem. Whatever is said of one rests on
-// words of that version. That a sentence is gone says only that it is not
+// SaveIssue stores the states of a problem in one record. Whatever is said of one
+// rests on words of that version. That a sentence is gone says only that it is not
 // mentioned.
 func (s *Store) SaveIssue(study refs.Study, by refs.Actor, q IssueRequest) (refs.Object, error) {
 	return s.put(study, by, q.Head, "issue", q, func(r *Reader) (any, error) {
 		if blank(q.Topic) || len(q.States) == 0 {
 			return nil, invalid("topic")
 		}
-		out := Issue{Schema: "ariadne.issue/v1", Topic: q.Topic, States: []IssueState{}}
+		out, record := Issue{Schema: "ariadne.issue/v1", Topic: q.Topic, States: []IssueState{}}, ""
 		for i, x := range q.States {
 			if !one(x.State, Resolved, Persisting, New, NotMentioned, Uncertain) ||
 				slices.ContainsFunc(q.States[:i], func(y Said) bool { return y.Record == x.Record }) {
@@ -120,9 +143,18 @@ func (s *Store) SaveIssue(study refs.Study, by refs.Actor, q IssueRequest) (refs
 			if x.Quote != nil && x.Quote.Record != x.Record {
 				return nil, invalid("states.quote")
 			}
-			t, err := r.textOf(x.Record)
+			t, missing, err := r.said(x.Record)
 			if err != nil {
 				return nil, err
+			}
+			if missing != "" {
+				return nil, refuse("text_missing")
+			}
+			if record == "" {
+				record = t.Record
+			}
+			if t.Record != record {
+				return nil, invalid("states.record")
 			}
 			first, err := r.Capture(t.First)
 			if err != nil {
@@ -134,45 +166,64 @@ func (s *Store) SaveIssue(study refs.Study, by refs.Actor, q IssueRequest) (refs
 	})
 }
 
+// Suggestion is a state that the researcher has yet to confirm. Candidates are
+// the places between which nobody else can choose, and Missing says why the
+// version has no text.
+type Suggestion struct {
+	Said
+	Candidates []Quote `json:"candidates"`
+	Missing    Missing `json:"missing"`
+}
+
 // Default is what the core can say about a problem in the next version of a
 // text without reading it. It never says that something is resolved.
-func (r *Reader) Default(old Said, next refs.Ref) (Said, error) {
-	out := Said{Record: next, State: NotMentioned}
+func (r *Reader) Default(old Said, next refs.Ref) (Suggestion, error) {
+	out := Suggestion{Said{Record: next, State: NotMentioned}, []Quote{}, ""}
 	if old.Quote == nil {
 		return out, nil
 	}
-	a, err := r.textOf(old.Record)
+	a, _, err := r.said(old.Record)
 	if err != nil {
 		return out, err
 	}
-	b, err := r.textOf(next)
+	b, missing, err := r.said(next)
 	if err != nil {
 		return out, err
 	}
 	if a.Record != b.Record {
 		return out, invalid("record")
 	}
+	if missing != "" {
+		out.State, out.Missing = Uncertain, missing
+		return out, nil
+	}
 	pairs, err := Align(a.Text, b.Text)
 	if err != nil {
 		return out, err
 	}
+	sentences, places := 0, []Quote{}
+	kind := Deleted
 	for _, p := range pairs {
 		if p.Old == nil || p.Old.Span[1] <= old.Quote.Span[0] || old.Quote.Span[1] <= p.Old.Span[0] {
 			continue
 		}
-		at := p.New
-		switch p.Kind {
-		case Equal:
-			out.State = Persisting
-		case Rewritten:
-			out.State = Uncertain
-		case Unclear:
-			out.State, at = Uncertain, &p.Candidates[0]
-		default:
-			continue
+		sentences, kind = sentences+1, p.Kind
+		if p.New != nil {
+			places = append(places, Quote{next, p.New.Span, p.New.Text})
 		}
-		out.Quote = &Quote{next, at.Span, at.Text}
+		for _, c := range p.Candidates {
+			places = append(places, Quote{next, c.Span, c.Text})
+		}
+	}
+	switch {
+	case len(places) == 0:
 		return out, nil
+	case len(places) > 1:
+		out.State, out.Candidates = Uncertain, places
+		return out, nil
+	}
+	if out.State, out.Quote = Uncertain, &places[0]; sentences == 1 && kind == Equal {
+		out.State = Persisting
 	}
 	return out, nil
 }

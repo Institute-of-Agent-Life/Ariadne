@@ -1,7 +1,9 @@
 package rawdata
 
 import (
+	"errors"
 	"fmt"
+	"math/big"
 	"slices"
 	"strings"
 	"testing"
@@ -302,12 +304,200 @@ func TestThreshold(t *testing.T) {
 	}{
 		"op":          {Threshold{"=", 3, PreFilter, 0, "after"}, units, steps},
 		"count_basis": {Threshold{">=", 3, "", 0, "after"}, units, steps},
-		"precision":   {Threshold{">=", 3, PreFilter, 1, "after"}, units, steps},
-		"precision ":  {Threshold{">=", 3, PreFilter, 0, "before"}, units, steps},
+		"precision":   {Threshold{">=", 3, PreFilter, -1, "after"}, units, steps},
+		"rounding":    {Threshold{">=", 3, PreFilter, 0, "never"}, units, steps},
+		"rounding ":   {Threshold{">=", 3, PreFilter, 0, ""}, units, steps},
 		"steps":       {Threshold{">=", 3, PreFilter, 0, "after"}, units, append(slices.Clone(steps), steps[0])},
 		"units":       {Threshold{">=", 3, PreFilter, 0, "after"}, map[string][]string{"a": {"1", "1"}}, nil},
 	} {
 		_, err := c.t.Apply(c.units, c.steps)
 		names(t, err, strings.TrimSpace(field))
+	}
+}
+
+// A cell that says nothing cannot confirm that two rows are about one thing.
+func TestCarryMissing(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	reading := func(columns ...string) Reading {
+		r := comments(columns...)
+		r.Roles = Roles{}
+		r.Columns["app"] = Field{Type: "text", MissingCodes: map[string]Missing{"NA": NotVisible}}
+		r.Columns["build"] = Field{Type: "integer"}
+		return r
+	}
+	enter := func(name, on, content string) Side {
+		l.confirm(name, l.load(snapshot(on, nil), upload("a.csv", content)), reading(strings.Split(strings.SplitN(content, "\n", 2)[0], ",")...))
+		l.meaning(name)
+		return l.side(name, "key")
+	}
+	left := enter("left", "2025-05-01", "key,app,build\nboth,,1\ncode,NA,1\none,甲,1\nseen,\u200b,1\nodd,甲,x\nother,甲,1\ngood,甲,1\n")
+	right := enter("right", "2025-05-02", "key,app,build\nboth,,1\ncode,NA,1\none,,1\nseen,\u200b,1\nodd,甲,x\nother,乙,1\ngood,甲,1\n")
+	spec := JoinSpec{Left: left, Right: right, Cardinality: OneOne, Carry: []string{"app", "build"}, Unit: "app"}
+	keys := func(list []Mismatch) []string {
+		out := []string{}
+		for _, m := range list {
+			out = append(out, m.Key[0]+" "+m.Column)
+		}
+		return out
+	}
+	l.read(func(r *Reader) error {
+		got, err := r.PreviewJoin(spec)
+		must(t, err)
+		equal(t, keys(got.Unverified), []string{"both app", "code app", "one app", "seen app", "odd build"})
+		equal(t, keys(got.Mismatches), []string{"other app"})
+		// No unit is no unit with many rows. Only 甲 has two.
+		equal(t, got.Warnings, []string{"「甲」在右表有多行，未加权汇总会使多行者权重较大"})
+		return nil
+	})
+	create := func(left, right Side) error {
+		_, err := l.CreateJoin(study, me, JoinRequest{head(l.id(), "", 0), JoinSpec{Left: left, Right: right, Cardinality: OneOne, Carry: []string{"app", "build"}}})
+		return err
+	}
+	refused(t, create(left, right), "carry_mismatch", "carry_unverified")
+	for i, c := range []struct{ left, right, want string }{{"", "", "carry_unverified"}, {"NA", "NA", "carry_unverified"}, {"甲", "", "carry_unverified"}, {"NA", "甲", "carry_unverified"}, {"甲", "乙", "carry_mismatch"}, {"甲", "甲", ""}} {
+		on := func(k int) string { return fmt.Sprintf("2025-06-%02d", 2*i+k) }
+		err := create(enter(fmt.Sprint("l", i), on(1), "key,app,build\nk,"+c.left+",1\n"), enter(fmt.Sprint("r", i), on(2), "key,app,build\nk,"+c.right+",1\n"))
+		if c.want == "" {
+			must(t, err)
+			continue
+		}
+		refused(t, err, c.want)
+	}
+}
+
+// One pair is one row of a dataset, whichever of its joins brings it.
+func TestJoinOverlap(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	l.table("left", "2025-05-01", "id,app,date\n1,甲,2025-05-01\n2,乙,2025-05-02\n3,丙,2025-05-03\n")
+	l.table("right", "2025-05-02", "app,date,score\n甲,2025-05-01,1\n乙,2025-05-02,2\n丙,2025-05-03,3\n")
+	q := snapshot("2025-05-02", nil)
+	q.Corrects = new(l.batch["right"])
+	r := comments("app", "date", "score")
+	r.Roles.Text, r.Roles.ID = "", ""
+	l.confirm("fixed", l.load(q, upload("a.csv", "app,date,score\n甲,2025-05-01,9\n")), r)
+	l.meaning("fixed")
+	join := func(id string, base int, right string, from, to string) refs.Ref {
+		o, err := l.CreateJoin(study, me, JoinRequest{head(l.id(), id, base), JoinSpec{Left: l.side("left", "app"), Right: l.side(right, "app"), Cardinality: OneOne,
+			Window: &Period{day(from), day(to), "UTC"}}})
+		must(t, err)
+		return o.Ref
+	}
+	whole := join("a", 0, "right", "2025-05-01", "2025-06-01")
+	again := join("a", 1, "right", "2025-05-01", "2025-07-01")
+	part := join("b", 0, "right", "2025-05-02", "2025-05-03")
+	first := join("c", 0, "right", "2025-05-01", "2025-05-02")
+	fixed := join("d", 0, "fixed", "2025-05-01", "2025-06-01")
+	row := func(i int) string { return capture(l.batch["left"], 0, i) + "|" + capture(l.batch["right"], 0, i) }
+	try := func(joins ...refs.Ref) (refs.Object, error) {
+		return l.CreateDataset(study, me, DatasetRequest{RequestID: l.id(), Selection: l.pick("2025-12-31T00:00:00Z", Latest, "include", "left"), Joins: joins})
+	}
+	was := tree(t, l.dir)
+	for _, c := range []struct {
+		joins []refs.Ref
+		rows  []string
+	}{{[]refs.Ref{whole, again}, []string{row(2), row(3), row(4)}}, {[]refs.Ref{part, whole}, []string{row(3)}}} {
+		_, err := try(c.joins...)
+		var x *JoinOverlap
+		if is(t, err, refs.ErrConflict); !errors.As(err, &x) {
+			t.Fatal(err)
+		}
+		equal(t, x.Rows, c.rows)
+		if !strings.Contains(err.Error(), c.rows[0]) {
+			t.Fatal("the message names no pair", err)
+		}
+	}
+	// A table and its correction are two accounts of the same rows.
+	_, err := try(part, fixed)
+	refused(t, err, "batch_and_correction:"+l.batch["fixed"].ID)
+	for name := range tree(t, l.dir) {
+		if _, ok := was[name]; !ok && !strings.HasSuffix(name, "items.jsonl") {
+			t.Fatal("left over", name)
+		}
+	}
+	o, err := try(part, first)
+	must(t, err)
+	equal(t, l.rowsOf(o.Ref), []string{row(3), row(2)})
+	d, err := refs.Read[Dataset](o)
+	equal(t, d.Joined, 2)
+	must(t, err)
+}
+
+// A count is whole, so every way to round it gives the same units.
+func TestThresholdSettings(t *testing.T) {
+	t.Parallel()
+	units := map[string][]string{}
+	for name, n := range map[string]int{"x": 9, "y": 10, "z": 11} {
+		for i := range n {
+			units[name] = append(units[name], fmt.Sprint(i))
+		}
+	}
+	steps := []Step{{"合并", map[string][]string{"y": {"9"}}}}
+	for _, op := range []string{">=", ">"} {
+		for _, basis := range []string{PreFilter, PostFilter} {
+			for _, rounding := range []string{"before", "after"} {
+				for _, precision := range []int{0, 1, 6} {
+					q := Threshold{op, 10, basis, precision, rounding}
+					got, err := q.Apply(units, steps)
+					must(t, err)
+					equal(t, got.Threshold, q)
+					edge := Edge{[]string{"x"}, []string{"y"}, []string{"z"}}
+					if basis == PostFilter {
+						edge = Edge{[]string{"x", "y"}, []string{}, []string{"z"}}
+					}
+					equal(t, got.Edge, edge)
+					equal(t, []bool{got.Units[0].Eligible, got.Units[1].Eligible, got.Units[2].Eligible}, []bool{false, op == ">=" && basis == PreFilter, true})
+					equal(t, []any{got.Units[1].Pre, got.Units[1].Post, got.Units[1].Dropped, len(got.Units[1].Reasons)}, []any{10, 9, op == ">=", map[bool]int{true: 1}[op == ">="]})
+				}
+			}
+		}
+	}
+}
+
+// Whatever is known of the groups has to fit together, with one of them missing
+// too.
+func TestPeopleBounds(t *testing.T) {
+	t.Parallel()
+	const none = -1
+	groups := func(active, inactive, eligible, speaking, complains int) People {
+		c := func(n int, what string) Count {
+			if n == none {
+				return Count{Definition: what, Missing: NotCollected}
+			}
+			return Count{N: &n, Definition: what}
+		}
+		return People{c(active, "活跃"), c(inactive, "失活"), c(eligible, "可以评论"), c(speaking, "发声"), c(complains, "抱怨"), []string{"0", "1"}}
+	}
+	for name, c := range map[string][2]People{ // the first cannot be, the second can
+		"complaints above the active":         {groups(1, 1, 2, 2, 2), groups(2, 1, 2, 2, 2)},
+		"with the speakers missing":           {groups(1, 1, 2, none, 2), groups(2, 1, 2, none, 2)},
+		"complaints above the eligible":       {groups(5, 1, 1, none, 2), groups(5, 1, 2, none, 2)},
+		"speakers above the active":           {groups(1, 5, none, 2, 0), groups(2, 5, none, 2, 0)},
+		"speakers above the eligible":         {groups(5, 5, 1, 2, 0), groups(5, 5, 2, 2, 0)},
+		"complaints above the speakers":       {groups(5, 5, none, 1, 2), groups(5, 5, none, 2, 2)},
+		"eligible above all":                  {groups(2, 1, 4, 1, 1), groups(2, 1, 3, 1, 1)},
+		"more than a number can hold exactly": {groups(1<<53+1, 1, 1, 1, 1), groups(1<<53, 1, 1, 1, 1)},
+	} {
+		_, err := c[0].Observe()
+		if names(t, err, "people"); err == nil {
+			t.Fatal(name)
+		}
+		got, err := c[1].Observe()
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		equal(t, len(got.Scenarios), 2)
+		for _, s := range append([]Share{got.ActiveShare, got.VoiceRate, got.Complaints}, got.Scenarios[0].Share, got.Scenarios[1].Share) {
+			if (s.Value == "") == (s.Missing == "") {
+				t.Fatal(name, "gives neither a share nor a reason", s)
+			}
+			if rate, ok := new(big.Rat).SetString(s.Value); ok && rate.Cmp(big.NewRat(1, 1)) > 0 {
+				t.Fatal(name, s)
+			}
+		}
+		if c[1].Speaking.N == nil {
+			equal(t, []Missing{got.VoiceRate.Missing, got.Complaints.Missing}, []Missing{NotCollected, NotCollected})
+		}
 	}
 }

@@ -33,6 +33,14 @@ func (s *Store) Confirm(study refs.Study, by refs.Actor, q FieldsRequest) (Confi
 		if err != nil {
 			return err
 		}
+		_, old, unknown := r.latestFields(q.Batch)
+		if isMissing(unknown) {
+			if by, err := r.corrected(q.Batch); err != nil {
+				return err
+			} else if by != "" {
+				return refuse("corrected:" + by)
+			}
+		}
 		report, err := r.Parse(q.Batch)
 		if err != nil {
 			return err
@@ -50,9 +58,8 @@ func (s *Store) Confirm(study refs.Study, by refs.Actor, q FieldsRequest) (Confi
 			return err
 		}
 		out := Schema{Schema: "ariadne.rawschema/v1", Reading: q.Reading, Failed: q.FailedRows, Missing: map[string]map[Missing]int{}}
-		_, old, err := r.latestFields(q.Batch)
 		switch {
-		case isMissing(err):
+		case isMissing(unknown):
 			b, err := r.enter(q.Batch, x, read, &out)
 			if err != nil {
 				return err
@@ -60,8 +67,8 @@ func (s *Store) Confirm(study refs.Study, by refs.Actor, q FieldsRequest) (Confi
 			if _, err = tx.Put("batch", q.Batch, 0, b); err != nil {
 				return err
 			}
-		case err != nil:
-			return err
+		case unknown != nil:
+			return unknown
 		case old.Roles.ID != q.Roles.ID || old.Roles.Text != q.Roles.Text || !sameIDs(old.Reading, q.Reading):
 			return refuse("record_columns_fixed")
 		default:
@@ -239,16 +246,20 @@ func (r *Reader) gone(id string, x Import, seen map[string]bool) ([]string, erro
 	if err != nil {
 		return nil, err
 	}
+	proven := map[string]bool{} // for every row of a record
 	err = r.Captures(*x.Previous, func(_ refs.Ref, c Capture) error {
 		if seen[c.Record] || c.NoReliableID {
 			return nil
 		}
-		if i := targetOf(was, read, s.Roles, &c); i >= 0 && complete(was[i], now) {
-			seen[c.Record] = true
+		is := coveredTwice(was, now, belonging{read.cell(&c, s.Roles.Product), read.cell(&c, s.Roles.AppVersion), read.cell(&c, s.Roles.EventAt).At})
+		before, ok := proven[c.Record]
+		if !ok {
 			out = append(out, c.Record)
 		}
+		proven[c.Record] = is && (before || !ok)
 		return nil
 	})
+	out = slices.DeleteFunc(out, func(record string) bool { return !proven[record] })
 	return lookalikes(out, seen), err
 }
 
@@ -275,16 +286,30 @@ func foldRecord(record string) string {
 	return source + ":" + fold(key)
 }
 
-// complete says whether both collections of a target were complete, and the
-// later one looked at least where the earlier one did.
-func complete(was Coverage, now []Coverage) bool {
-	if was.Status != Complete {
-		return false
-	}
-	for _, t := range now {
-		if t.Product == was.Product && t.AppVersion == was.AppVersion && t.Window.covers(*was.Window) {
-			return t.Status == Complete
+// coveredTwice says whether a row belongs to one target of the collection before
+// and that was complete, and whether the later one looked at least there and has
+// everything that the row could belong to.
+func coveredTwice(was, now []Coverage, x belonging) bool {
+	mine := -1
+	for i, t := range was {
+		yes, known := t.holds(x)
+		if !known || yes && mine >= 0 {
+			return false
+		}
+		if yes {
+			mine = i
 		}
 	}
-	return false
+	if mine < 0 || was[mine].Status != Complete {
+		return false
+	}
+	old, again := was[mine], false
+	for _, t := range now {
+		yes, known := t.holds(x)
+		if !known || yes && t.Status != Complete {
+			return false
+		}
+		again = again || yes && t.Product == old.Product && t.AppVersion == old.AppVersion && t.Window.covers(*old.Window)
+	}
+	return again
 }

@@ -9,8 +9,8 @@ type Count struct {
 	Missing    Missing `json:"missing"`
 }
 
-// People are the groups behind the comments of a product. Only some of those who
-// use it may comment, fewer do, and those who left say nothing.
+// People are the groups behind the comments of a product. Only some of them all
+// may comment, fewer do, and those who left say nothing.
 type People struct {
 	Active    Count `json:"active"`
 	Inactive  Count `json:"inactive"`
@@ -46,7 +46,7 @@ type Observability struct {
 }
 
 func (c Count) check() error {
-	if blank(c.Definition) || (c.N == nil) == (c.Missing == "") || c.N != nil && *c.N < 0 {
+	if blank(c.Definition) || (c.N == nil) == (c.Missing == "") || c.N != nil && (*c.N < 0 || *c.N > 1<<53) { // beyond it JSON is not exact
 		return invalid("people")
 	}
 	if c.Missing != "" && !one(c.Missing, NotCollected, NotApplicable, NotVisible, Unrecognized, Lost, Unknown) {
@@ -83,17 +83,20 @@ func (p People) Observe() (Observability, error) {
 			return out, err
 		}
 	}
-	for _, pair := range [][2]Count{{p.Speaking, p.Eligible}, {p.Complains, p.Speaking}} {
-		if pair[0].N != nil && pair[1].N != nil && *pair[0].N > *pair[1].N {
-			return out, invalid("people")
-		}
-	}
 	all := Count{Definition: p.Active.Definition + "＋" + p.Inactive.Definition, Missing: p.Active.Missing}
 	if all.Missing == "" {
 		all.Missing = p.Inactive.Missing
 	}
 	if all.Missing == "" {
 		all.N = new(*p.Active.N + *p.Inactive.N)
+	}
+	// Each group is compared with all that hold it, since one between them can be
+	// unknown.
+	for _, pair := range [][2]Count{{p.Eligible, all}, {p.Speaking, p.Eligible}, {p.Speaking, p.Active},
+		{p.Complains, p.Speaking}, {p.Complains, p.Eligible}, {p.Complains, p.Active}} {
+		if pair[0].N != nil && pair[1].N != nil && *pair[0].N > *pair[1].N {
+			return out, invalid("people")
+		}
 	}
 	out.ActiveShare, out.VoiceRate, out.Complaints = share(p.Active, all), share(p.Speaking, p.Eligible), share(p.Complains, p.Speaking)
 	for _, guess := range p.Assumed {

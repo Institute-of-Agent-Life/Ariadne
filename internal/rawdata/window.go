@@ -135,11 +135,15 @@ type Observation struct {
 }
 
 // Observed puts the windows side by side. Records without a time or a unit are
-// in no window, and are listed so that nobody takes them for counted.
+// in no window, and are listed so that nobody takes them for counted. They are
+// what was known at the time of a window, like everything that is counted.
 type Observed struct {
 	Windows []Observation `json:"windows"`
 	NoEvent []string      `json:"no_event"`
 	NoUnit  []string      `json:"no_unit"`
+	// Future are later captures that no window has in its own list, because it did
+	// not know their unit or they have no time.
+	Future []string `json:"future"`
 }
 
 const dayFormat = time.DateOnly
@@ -164,22 +168,7 @@ func (r *Reader) Observe(q ObserveRequest) (*Observed, error) {
 	if err != nil {
 		return nil, err
 	}
-	units := map[string]bool{"": q.Unit == ""}
-	for u := range q.Events {
-		units[u] = true
-	}
-	side := &Observed{NoEvent: []string{}, NoUnit: []string{}}
-	for _, events := range records {
-		if last := stateAt(events, d.AsOf).last; last != nil && last.EventAt == nil {
-			side.NoEvent = append(side.NoEvent, last.Record)
-		}
-		if u, ok := unitIn(events); ok && q.Unit != "" {
-			units[u] = true
-		} else if q.Unit != "" {
-			side.NoUnit = append(side.NoUnit, events[0].Record)
-		}
-	}
-	out := []Observation{}
+	out, noEvent, noUnit, future := []Observation{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, ref := range q.Windows {
 		w, err := load[Window](r, "window", ref)
 		if err != nil {
@@ -189,9 +178,27 @@ func (r *Reader) Observe(q ObserveRequest) (*Observed, error) {
 		if d.AsOf.Before(known) {
 			known = d.AsOf
 		}
-		areas, err := r.areas(list, known)
+		areas, err := r.areas(list, known, q.Unit)
 		if err != nil {
 			return nil, err
+		}
+		units := map[string]bool{"": q.Unit == ""}
+		for u := range q.Events {
+			units[u] = true
+		}
+		views := make([]view, len(records))
+		for i, events := range records {
+			views[i] = w.see(events, d.CountBasis)
+			for _, e := range views[i].items {
+				if e.EventAt == nil {
+					noEvent[e.Record] = true
+				}
+				if q.Unit != "" && e.unit.Missing != "" {
+					noUnit[e.Record] = true
+				} else if q.Unit != "" {
+					units[e.unit.Raw] = true
+				}
+			}
 		}
 		from := len(out)
 		for _, u := range sortedTrue(units) {
@@ -199,15 +206,53 @@ func (r *Reader) Observe(q ObserveRequest) (*Observed, error) {
 			if t, ok := q.Events[u]; ok {
 				event = &t
 			}
-			out = append(out, w.observe(ref, u, w.days(event), areas))
+			out = append(out, w.observe(ref, u, w.days(event), slices.DeleteFunc(slices.Clone(areas), func(a area) bool { return u != "" && a.unit != "" && a.unit != u })))
 		}
 		w.settle(out[from:])
+		listed := map[string]bool{}
 		for i := range out[from:] {
-			out[from+i].fill(w, d, records, q.Unit)
+			o := &out[from+i]
+			o.fill(w, d, views, q.Unit)
+			for _, id := range o.Future {
+				listed[id] = true
+			}
+		}
+		days := w.days(nil)
+		for _, v := range views {
+			for _, e := range v.late {
+				counts := q.Unit == "" || e.unit.Missing == "" && units[e.unit.Raw]
+				if !e.gone && !listed[e.Item.Item] && (e.EventAt == nil || !counts && (days == nil || within(e, days[0], days[len(days)-1]))) {
+					future[e.Item.Item] = true
+				}
+			}
 		}
 	}
-	side.Windows = out
-	return side, nil
+	return &Observed{out, sortedTrue(noEvent), sortedTrue(noUnit), sortedTrue(future)}, nil
+}
+
+// view is a record as it was at the time of a window. The items are the captures
+// that stand for it then, whether or not it was deleted.
+type view struct {
+	state
+	items, late []*event
+	all         []*event
+}
+
+func (w Window) see(events []*event, basis string) view {
+	out := view{state: stateAt(events, w.AsOf), all: events}
+	there := out.state
+	there.gone = nil
+	out.items = there.items(basis, "include")
+	for _, e := range events {
+		if !e.visible(w.AsOf) {
+			out.late = append(out.late, e)
+		}
+	}
+	return out
+}
+
+func within(e *event, from, to time.Time) bool {
+	return e.EventAt != nil && !e.EventAt.Before(from) && e.EventAt.Before(to)
 }
 
 func sortedTrue(m map[string]bool) []string {
@@ -221,24 +266,32 @@ func sortedTrue(m map[string]bool) []string {
 	return out
 }
 
-// unitIn returns the unit of a record, which the last capture tells.
-func unitIn(events []*event) (string, bool) {
-	for _, e := range slices.Backward(events) {
-		if !e.gone {
-			return e.unit.Raw, e.unit.Missing == ""
-		}
-	}
-	return "", false
-}
-
-// area is what one collection covered, and until when.
+// area is what one collection covered, and until when. Unit is empty when the
+// target does not tell the units apart.
 type area struct {
 	Coverage
-	collected time.Time
+	source, unit string
+	collected    time.Time
+}
+
+func areasOf(s source, targets []Coverage, column string) []area {
+	out := []area{}
+	for _, x := range targets {
+		a := area{Coverage: x, source: s.batch.Source, collected: s.batch.CollectedAt}
+		switch roles := s.fields.Roles; {
+		case column == "":
+		case column == roles.Product:
+			a.unit = x.Product
+		case column == roles.AppVersion:
+			a.unit = x.AppVersion
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 // areas lists the targets that the study knew at t.
-func (r *Reader) areas(list []source, t time.Time) ([]area, error) {
+func (r *Reader) areas(list []source, t time.Time, column string) ([]area, error) {
 	out := []area{}
 	for _, s := range list {
 		if s.batch.ArrivedAt.After(t) || s.batch.CollectedAt.After(t) {
@@ -248,31 +301,38 @@ func (r *Reader) areas(list []source, t time.Time) ([]area, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, x := range targets {
-			out = append(out, area{x, s.batch.CollectedAt})
-		}
+		out = append(out, areasOf(s, targets, column)...)
 	}
 	return out, nil
 }
 
-// collected says whether a day of a unit was collected completely, after it was
-// over. Every product and version that belongs to the unit has to be.
-func collected(areas []area, unit string, from, to time.Time) bool {
-	whole := map[[2]string]bool{}
+// aim is what is collected again and again.
+type aim struct{ source, product, version string }
+
+func (a area) aim() aim { return aim{a.source, a.Product, a.AppVersion} }
+
+// reached finds the aims that some target had in a period, and whether one of
+// their collections has all of it. That was over by then.
+func reached(areas []area, p Period) map[aim]bool {
+	out := map[aim]bool{}
 	for _, a := range areas {
-		if unit != "" && a.Product != "" && a.Product != unit {
-			continue
+		if a.Window.Start.Before(p.End) && p.Start.Before(a.Window.End) {
+			out[a.aim()] = out[a.aim()] || a.Status == Complete && a.Window.covers(p) && !a.collected.Before(p.End)
 		}
-		key := [2]string{a.Product, a.AppVersion}
-		day := Period{Start: from, End: to}
-		whole[key] = whole[key] || a.Status == Complete && a.Window.covers(day) && !a.collected.Before(to)
 	}
-	for _, ok := range whole {
+	return out
+}
+
+// collected says whether a day has everything that anybody meant to collect. A
+// day that nobody meant to collect has not.
+func collected(areas []area, day Period) bool {
+	all := reached(areas, day)
+	for _, ok := range all {
 		if !ok {
 			return false
 		}
 	}
-	return len(whole) > 0
+	return len(all) > 0
 }
 
 func (w Window) observe(ref refs.Ref, unit string, days []time.Time, areas []area) Observation {
@@ -283,7 +343,7 @@ func (w Window) observe(ref refs.Ref, unit string, days []time.Time, areas []are
 	}
 	o.Start, o.End = days[0], days[len(days)-1]
 	for i, day := range days[1:] {
-		if name := days[i].Format(dayFormat); collected(areas, unit, days[i], day) {
+		if name := days[i].Format(dayFormat); collected(areas, Period{Start: days[i], End: day}) {
 			o.Days++
 			o.Counted = append(o.Counted, name)
 		} else {
@@ -326,48 +386,52 @@ func (w Window) settle(list []Observation) {
 	}
 }
 
+// lastText finds the last capture with a text that was known at t, or else the
+// first of all.
+func lastText(events []*event, t time.Time) (out *event) {
+	for _, e := range events {
+		if !e.gone && !e.silent && (out == nil || e.visible(t)) {
+			out = e
+		}
+	}
+	return out
+}
+
 // fill puts the records into a window.
-func (o *Observation) fill(w Window, d Dataset, records [][]*event, column string) {
+func (o *Observation) fill(w Window, d Dataset, views []view, column string) {
 	if o.Excluded == "event_missing" {
 		o.CountMissing = Unknown
 		return
 	}
 	loc, _ := zone(w.TZ)
-	inside := func(e *event) bool { return e.EventAt != nil && !e.EventAt.Before(o.Start) && e.EventAt.Before(o.End) }
+	mine := func(e *event) bool {
+		return (column == "" || e.unit.Missing == "" && e.unit.Raw == o.Unit) && within(e, o.Start, o.End)
+	}
 	counted := map[string]bool{}
 	for _, day := range o.Counted {
 		counted[day] = true
 	}
-	for _, events := range records {
-		if u, ok := unitIn(events); column != "" && (!ok || u != o.Unit) {
-			continue
-		}
-		s := stateAt(events, w.AsOf)
-		for _, e := range events {
-			if !e.visible(w.AsOf) && (e.gone && s.last != nil && inside(s.last) || !e.gone && inside(e)) {
+	for _, v := range views {
+		here := slices.ContainsFunc(v.items, mine)
+		for _, e := range v.late {
+			if here || !e.gone && mine(e) {
 				o.Future = append(o.Future, e.id+e.Item.Item)
 			}
 		}
-		if s.last == nil {
+		if !here {
 			continue
 		}
-		if s.gone != nil && inside(s.last) {
-			o.Deleted = append(o.Deleted, s.last.Record)
+		if v.gone != nil {
+			o.Deleted = append(o.Deleted, v.last.Record)
 			continue
 		}
-		for _, e := range s.items(d.CountBasis, "include") {
-			if inside(e) && counted[e.EventAt.In(loc).Format(dayFormat)] {
+		for _, e := range v.items {
+			if mine(e) && counted[e.EventAt.In(loc).Format(dayFormat)] {
 				o.Items = append(o.Items, e.Item.Item)
 			}
 		}
-		if inside(s.last) {
-			was, now := stateAt(events, o.End).last, stateAt(events, d.AsOf).last
-			if was == nil {
-				was = events[slices.IndexFunc(events, func(e *event) bool { return !e.gone })]
-			}
-			if was.Version != now.Version {
-				o.Crossings = append(o.Crossings, Crossing{now.Record, was.Version, now.Version})
-			}
+		if was, now := lastText(v.all, o.End), lastText(v.all, d.AsOf); now != nil && was.Version != now.Version {
+			o.Crossings = append(o.Crossings, Crossing{now.Record, was.Version, now.Version})
 		}
 	}
 	if len(o.Items) == 0 {
@@ -422,24 +486,27 @@ type Edge struct {
 }
 
 type ThresholdReport struct {
-	Units []Verdict `json:"units"`
-	Edge  Edge      `json:"edge"`
+	Threshold Threshold `json:"threshold"`
+	Units     []Verdict `json:"units"`
+	Edge      Edge      `json:"edge"`
 }
 
 func (t Threshold) passes(n int) bool { return n > t.Value || t.Op == ">=" && n == t.Value }
 
-// Apply counts the items of every unit. A count is a whole number, so there is
-// nothing to round.
+// Apply counts the items of every unit. A count is a whole number, so any way to
+// round it leaves it as it is. The report keeps how it was asked for.
 func (t Threshold) Apply(units map[string][]string, steps []Step) (ThresholdReport, error) {
 	switch {
 	case !one(t.Op, ">=", ">"):
 		return ThresholdReport{}, invalid("op")
 	case !one(t.CountBasis, PreFilter, PostFilter):
 		return ThresholdReport{}, invalid("count_basis")
-	case t.Precision != 0 || t.Rounding != "after":
+	case t.Precision < 0:
 		return ThresholdReport{}, invalid("precision")
+	case !one(t.Rounding, "before", "after"):
+		return ThresholdReport{}, invalid("rounding")
 	}
-	out := ThresholdReport{Units: []Verdict{}, Edge: Edge{[]string{}, []string{}, []string{}}}
+	out := ThresholdReport{Threshold: t, Units: []Verdict{}, Edge: Edge{[]string{}, []string{}, []string{}}}
 	for _, unit := range slices.Sorted(maps.Keys(units)) {
 		left := map[string]bool{}
 		for _, item := range units[unit] {

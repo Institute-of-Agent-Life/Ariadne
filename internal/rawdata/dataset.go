@@ -48,6 +48,7 @@ type event struct {
 	Item
 	batch, file, line int    // the place, with batches in the order of arrival
 	unit              Value  // of the column that a caller asked for
+	silent            bool   // a capture without a text
 	gone              bool   // a deletion
 	id                string // of the deletion
 }
@@ -107,15 +108,20 @@ func (r *Reader) sources(batches, schemas []refs.Ref) ([]source, error) {
 	if len(batches) == 0 || len(schemas) != len(batches) {
 		return nil, invalid("schemas")
 	}
+	slices.SortFunc(out, func(a, b source) int { return a.batch.order(b.batch.Import) })
+	ids := []string{}
 	for _, s := range out {
-		if c := s.batch.Corrects; c != nil && slices.ContainsFunc(out, func(x source) bool { return x.ref == *c }) {
-			return nil, refuse("batch_and_correction:" + s.ref.ID)
-		}
+		ids = append(ids, s.ref.ID)
 	}
-	slices.SortFunc(out, func(a, b source) int {
-		return cmp.Or(a.batch.ArrivedAt.Compare(b.batch.ArrivedAt), strings.Compare(a.ref.ID, b.ref.ID))
-	})
-	return out, nil
+	return out, r.apart(ids)
+}
+
+// silent says why a row has no text, if there should be one.
+func (s source) silent(c *Capture) Missing {
+	if s.fields.Roles.Text == "" {
+		return ""
+	}
+	return s.read.cell(c, s.fields.Roles.Text).Missing
 }
 
 // history collects the events until t. Unit names a column whose value every
@@ -131,7 +137,7 @@ func (r *Reader) history(list []source, t time.Time, unit string) ([][]*event, e
 	for i, s := range list {
 		err := r.Captures(s.ref, func(ref refs.Ref, c Capture) error {
 			at := s.read.cell(&c, s.fields.Roles.EventAt)
-			e := &event{batch: i, file: c.File, line: c.Line, Item: Item{Item: ref.ID, Capture: ref, Record: c.Record, Version: c.Version,
+			e := &event{batch: i, file: c.File, line: c.Line, silent: s.silent(&c) != "", Item: Item{Item: ref.ID, Capture: ref, Record: c.Record, Version: c.Version,
 				EventAt: at.At, EventMissing: at.Missing, CapturedAt: c.CapturedAt, AvailableAt: c.AvailableAt, ArrivedAt: c.ArrivedAt}}
 			if unit != "" {
 				e.unit = s.read.cell(&c, unit)
@@ -205,7 +211,7 @@ func (s state) items(basis, deleted string) []*event {
 	}
 	seen := map[int]bool{}
 	for _, x := range s.events {
-		if x.gone || basis == PerVersion && seen[x.Version] {
+		if x.gone || basis == PerVersion && (x.silent || seen[x.Version]) {
 			continue
 		}
 		seen[x.Version] = true
@@ -336,17 +342,28 @@ func (s *Store) CreateDataset(study refs.Study, by refs.Actor, q DatasetRequest)
 			return err
 		}
 		s.point("items")
+		if err = r.compatible(out.Joins); err != nil {
+			return err
+		}
 		out.JoinedSHA256, err = r.disk.create(names[1], func(w io.Writer) error {
-			lines := &log{w: w}
-			for i, ref := range out.Joins {
-				if slices.Contains(out.Joins[:i], ref) {
-					return invalid("joins")
-				}
-				if err := r.joined(ref, out, items, lines); err != nil {
+			lines, seen, twice := &log{w: w}, map[string]bool{}, &JoinOverlap{}
+			for _, ref := range out.Joins {
+				err := r.joined(ref, out, items, func(x JoinedRow) error {
+					if seen[x.Row] {
+						twice.Rows = append(twice.Rows, x.Row)
+						return nil
+					}
+					seen[x.Row] = true
+					_, err := lines.add(x)
+					return err
+				})
+				if err != nil {
 					return err
 				}
 			}
-			out.Joined = lines.n
+			if out.Joined = lines.n; len(twice.Rows) > 0 {
+				return twice
+			}
 			return nil
 		})
 		if err != nil {
@@ -376,11 +393,12 @@ func (r *Reader) Items(ref refs.Ref, each func(Item) error) error {
 }
 
 // Record is an item with its text and its cells, as the schema of the dataset
-// reads them.
+// reads them. A missing text is empty, whatever the cell says.
 type Record struct {
 	Item
-	Text   string           `json:"text"`
-	Values map[string]Value `json:"values"`
+	Text        string           `json:"text"`
+	TextMissing Missing          `json:"text_missing"`
+	Values      map[string]Value `json:"values"`
 }
 
 // Records goes through the items of a dataset with their content.
@@ -403,11 +421,13 @@ func (r *Reader) Records(ref refs.Ref, each func(Record) error) error {
 			if !ok {
 				return nil
 			}
-			text, err := s.fields.Roles.row(c.Values)
-			if err != nil {
-				return err
+			out := Record{Item: x, TextMissing: s.silent(&c), Values: map[string]Value{}}
+			if out.TextMissing == "" {
+				var err error
+				if out.Text, err = s.fields.Roles.row(c.Values); err != nil {
+					return err
+				}
 			}
-			out := Record{Item: x, Text: text, Values: map[string]Value{}}
 			for column := range s.read {
 				out.Values[column] = s.read.cell(&c, column)
 			}
@@ -479,6 +499,9 @@ func (r *Reader) Track(record string, batches []refs.Ref, t time.Time) (Track, e
 			continue
 		}
 		out.Counts.Captures++
+		if e.silent {
+			continue
+		}
 		k := slices.IndexFunc(out.Versions, func(v Seen) bool { return v.Version == e.Version })
 		if k < 0 {
 			c, err := r.Capture(e.Capture)

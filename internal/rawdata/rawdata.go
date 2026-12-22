@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -90,7 +92,43 @@ func (s *Store) write(study refs.Study, by refs.Actor, id, op string, body any, 
 		return refs.Result{}, refs.ErrIdentity
 	}
 	r := refs.Request{Study: study, ID: id, Op: op, Body: body, By: by, Locks: []refs.Lock{refs.Library}}
-	return s.Journal.Write(r, func(tx *refs.Tx) error { return plan(s.at(&tx.View), tx) })
+	return s.Journal.Write(r, func(tx *refs.Tx) error {
+		at := s.at(&tx.View)
+		if err := at.whole(); err != nil {
+			return err
+		}
+		return plan(at, tx)
+	})
+}
+
+// whole looks for batches of which a part is lost. As long as there is one, a
+// write could replace what it still has or give out its version numbers again.
+func (r *Reader) whole() error {
+	parts := map[string][]string{}
+	for _, kind := range []string{"batch", "schema", "import"} {
+		ids, err := r.IDs(kind)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			parts[id] = append(parts[id], kind)
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(parts)) {
+		if n := len(parts[id]); n == 1 && parts[id][0] == "import" { // nobody confirmed it yet
+			continue
+		} else if n < 3 {
+			return fmt.Errorf("%w：批次 %s 不完整", refs.ErrDamaged, id)
+		}
+		for _, name := range []string{r.disk.captures(id), r.disk.texts(id), r.disk.inferred(id)} {
+			if _, err := r.disk.root.Lstat(name); errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("%w：批次 %s 缺少文件", refs.ErrDamaged, id)
+			} else if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func name(h library.Head, kind string) string {

@@ -79,6 +79,7 @@ type Import struct {
 	Origin
 	Files          []File    `json:"files"`
 	ArrivedAt      time.Time `json:"arrived_at"`
+	Arrival        int       `json:"arrival"` // among the imports of the study, which can share an instant
 	CoverageSHA256 string    `json:"coverage_sha256"`
 	ParseSHA256    string    `json:"parse_sha256"`
 }
@@ -255,6 +256,10 @@ func (s *Store) Import(study refs.Study, by refs.Actor, q ImportRequest, uploads
 		if err := r.origins(x); err != nil {
 			return err
 		}
+		if err := r.imports(func(_ refs.Object, y Import) error { x.Arrival = max(x.Arrival, y.Arrival); return nil }); err != nil {
+			return err
+		}
+		x.Arrival++
 		old, err := r.before(x, targets)
 		if err != nil {
 			return err
@@ -293,13 +298,71 @@ func (r *Reader) origins(x Import) error {
 		}
 	}
 	if x.Corrects != nil {
-		if b, err := r.Batch(*x.Corrects); err != nil {
+		old, err := r.account(*x.Corrects)
+		if err != nil {
 			return err
-		} else if !b.sameCollection(x) {
+		}
+		_, err = r.Version("batch", x.Corrects.ID, 0)
+		if err != nil && !isMissing(err) {
+			return err
+		}
+		if !old.sameCollection(x) || (err == nil) != (x.Corrects.Kind == "batch") {
 			return invalid("corrects")
 		}
 	}
 	return nil
+}
+
+// account reads what a correction names: a batch, or an import that never became
+// one.
+func (r *Reader) account(ref refs.Ref) (Import, error) {
+	if ref.Kind == "batch" {
+		b, err := r.Batch(ref)
+		return b.Import, err
+	}
+	return load[Import](r, "import", ref)
+}
+
+// accounts lists an import and all that it corrects, back to the first account
+// of that act of collecting. The references have digests, so the list ends.
+func (r *Reader) accounts(id string) ([]string, error) {
+	out := []string{id}
+	x, err := r.imported(id)
+	for err == nil && x.Corrects != nil {
+		out = append(out, x.Corrects.ID)
+		x, err = r.account(*x.Corrects)
+	}
+	return out, err
+}
+
+// apart refuses batches of which two are accounts of one act of collecting.
+func (r *Reader) apart(batches []string) error {
+	first := map[string]bool{}
+	for _, id := range batches {
+		list, err := r.accounts(id)
+		if err != nil {
+			return err
+		}
+		root := list[len(list)-1]
+		if first[root] {
+			return refuse("batch_and_correction:" + id)
+		}
+		first[root] = true
+	}
+	return nil
+}
+
+// corrected finds the last correction of an import.
+func (r *Reader) corrected(id string) (by string, err error) {
+	last := 0
+	err = r.imports(func(o refs.Object, x Import) error {
+		list, err := r.accounts(o.Ref.ID)
+		if x.Arrival > last && slices.Contains(list[1:], id) {
+			by, last = o.Ref.ID, x.Arrival
+		}
+		return err
+	})
+	return by, err
 }
 
 func (x Import) sameCollection(y Import) bool {
@@ -440,7 +503,7 @@ func (r *Reader) twins(batch string) ([]Twin, error) {
 	}
 	out := []Twin{}
 	err = r.imports(func(o refs.Object, x Import) error {
-		if o.Ref.ID == batch || x.ArrivedAt.After(mine.ArrivedAt) {
+		if o.Ref.ID == batch || x.Arrival > mine.Arrival {
 			return nil
 		}
 		for _, f := range mine.Files {
@@ -574,23 +637,32 @@ func (r *Reader) Coverage(batch string) ([]Coverage, error) {
 	return out, err
 }
 
-// targetOf finds the target that a capture belongs to, or -1 when its columns
-// do not tell.
-func targetOf(list []Coverage, read readers, roles Roles, c *Capture) int {
-	if len(list) == 1 {
-		return 0
+// belonging is what the columns of a row tell of where it belongs.
+type belonging struct {
+	product, version Value
+	at               *time.Time
+}
+
+// holds says whether a target is about a row, and whether that is known at all.
+// A target that names no product or no version is about any.
+func (t Target) holds(x belonging) (yes, known bool) {
+	known = x.at != nil
+	if known && !t.Window.has(*x.at) {
+		return false, true
 	}
-	product, version := read.cell(c, roles.Product).Raw, read.cell(c, roles.AppVersion).Raw
-	found := -1
-	for i, t := range list {
-		if t.Product == product && t.AppVersion == version {
-			if found >= 0 {
-				return -1
-			}
-			found = i
+	for _, c := range []struct {
+		want string
+		has  Value
+	}{{t.Product, x.product}, {t.AppVersion, x.version}} {
+		switch {
+		case c.want == "":
+		case c.has.Missing != "":
+			known = false
+		case c.has.Raw != c.want:
+			return false, true
 		}
 	}
-	return found
+	return known, known
 }
 
 // Meaning says what one row stands for and whom the table leaves out.
@@ -658,11 +730,14 @@ func (r *Reader) Questions(batch refs.Ref) (Questions, error) {
 // Batches lists the batches that are part of the records in the order in which
 // they arrived.
 func (r *Reader) Batches() ([]refs.Object, error) {
+	if err := r.whole(); err != nil {
+		return nil, err
+	}
 	ids, err := r.IDs("batch")
 	if err != nil {
 		return nil, err
 	}
-	out, at := []refs.Object{}, map[string]time.Time{}
+	out, at := []refs.Object{}, map[string]Import{}
 	for _, id := range ids {
 		o, err := r.Version("batch", id, 0)
 		if err != nil {
@@ -672,12 +747,15 @@ func (r *Reader) Batches() ([]refs.Object, error) {
 		if err != nil {
 			return nil, err
 		}
-		out, at[id] = append(out, o), b.ArrivedAt
+		out, at[id] = append(out, o), b.Import
 	}
-	slices.SortFunc(out, func(a, b refs.Object) int {
-		return cmp.Or(at[a.Ref.ID].Compare(at[b.Ref.ID]), strings.Compare(a.Ref.ID, b.Ref.ID))
-	})
+	slices.SortFunc(out, func(a, b refs.Object) int { return at[a.Ref.ID].order(at[b.Ref.ID]) })
 	return out, nil
+}
+
+// order is that in which two imports arrived.
+func (x Import) order(y Import) int {
+	return cmp.Or(x.ArrivedAt.Compare(y.ArrivedAt), x.Arrival-y.Arrival)
 }
 
 // published reads a batch without a lock.

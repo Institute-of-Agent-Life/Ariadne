@@ -464,7 +464,7 @@ func TestP11_R06_04_Coverage(t *testing.T) {
 	equal(t, []any{got[0].MissingPages, got[0].Duplicates}, []any{[]int{2, 3}, []int{1}})
 
 	// Only two complete collections show that a record is gone.
-	const before, after = "id,text\n1,好\n002,坏\n,没有编号\n", "id,text\n1,好\n"
+	const before, after = "id,text,date\n1,好,2025-05-01\n002,坏,2025-05-01\n,没有编号,2025-05-01\n", "id,text,date\n1,好,2025-05-01\n"
 	for name, c := range map[string]struct {
 		change  func(*ImportRequest)
 		content string
@@ -479,9 +479,9 @@ func TestP11_R06_04_Coverage(t *testing.T) {
 		"narrower":      {func(q *ImportRequest) { q.Window.Start = day("2025-02-01") }, after, nil, []string{"store:002", "tmp:"}},
 		"other product": {func(q *ImportRequest) { q.Targets[0].Product = "月" }, after, nil, []string{"store:002", "tmp:"}},
 		"older":         {func(q *ImportRequest) { q.CollectedAt = day("2025-05-02") }, after, nil, []string{"store:002", "tmp:"}},
-		"no name":       {nil, after + ",谁\n", nil, []string{"store:002", "tmp:"}},
-		"other zeros":   {nil, after + "2,坏\n", nil, []string{"store:002", "tmp:"}},
-		"nobody":        {nil, "id,text\n", []string{"store:1", "store:002"}, []string{"tmp:"}},
+		"no name":       {nil, after + ",谁,2025-05-01\n", nil, []string{"store:002", "tmp:"}},
+		"other zeros":   {nil, after + "2,坏,2025-05-01\n", nil, []string{"store:002", "tmp:"}},
+		"nobody":        {nil, "id,text,date\n", []string{"store:1", "store:002"}, []string{"tmp:"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -491,7 +491,7 @@ func TestP11_R06_04_Coverage(t *testing.T) {
 			if c.change != nil {
 				c.change(&q)
 			}
-			l.confirm("june", l.load(q, upload("june.csv", c.content)), comments("id", "text"))
+			l.confirm("june", l.load(q, upload("june.csv", c.content)), comments("id", "text", "date"))
 			l.read(func(r *Reader) error {
 				d, err := r.Diff(l.batch["june"])
 				must(t, err)
@@ -527,19 +527,247 @@ func TestP11_R06_04_Coverage(t *testing.T) {
 func TestTargets(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
-	r := comments("id", "text", "product")
+	r := comments("id", "text", "date", "product")
 	r.Roles.Product = "product"
 	q := snapshot("2025-05-03", nil)
 	q.Targets = []Target{{Product: "甲", ExpectedPages: new(1), ReceivedPages: []int{1}}, {Product: "乙", ExpectedPages: new(1), ReceivedPages: []int{1}},
 		{Product: "丙", ExpectedPages: new(2), ReceivedPages: []int{1}}}
-	l.confirm("may", l.load(q, upload("a.csv", "id,text,product\n1,a,甲\n2,b,乙\n3,c,丙\n4,d,丁\n")), r)
+	l.confirm("may", l.load(q, upload("a.csv", "id,text,date,product\n1,a,2025-05-01,甲\n2,b,2025-05-01,乙\n3,c,2025-05-01,丙\n4,d,2025-05-01,丁\n")), r)
 	q.Origin = snapshot("2025-06-03", new(l.batch["may"])).Origin
 	q.Targets[1].ExpectedPages, q.Targets[2].ExpectedPages = new(2), new(1) // now 乙 is incomplete, as 丙 was before
-	l.confirm("june", l.load(q, upload("a.csv", "id,text,product\n")), r)
+	l.confirm("june", l.load(q, upload("a.csv", "id,text,date,product\n")), r)
 	l.read(func(r *Reader) error {
 		d, err := r.Diff(l.batch["june"])
 		equal(t, d.Deleted, []Gone{{"store:1", l.batch["june"].ID + ":d1", true}})
 		equal(t, d.NotSeen, []string{"store:2", "store:3", "store:4"})
 		return err
 	})
+}
+
+// Only a record that its target can be shown to cover is gone with it.
+func TestOutsideTarget(t *testing.T) {
+	t.Parallel()
+	const top = "id,text,date,product,version\n"
+	full := func(product, version, from, to string) Target {
+		x := Target{Product: product, AppVersion: version, ExpectedPages: new(1), ReceivedPages: []int{1}}
+		if from != "" {
+			x.Window = &Period{day(from), day(to), "UTC"}
+		}
+		return x
+	}
+	short := func(x Target) Target { x.ExpectedPages = new(2); return x }
+	named := func(change func(*Reading)) Reading {
+		r := comments("id", "text", "date", "product", "version")
+		r.Columns["product"] = Field{Type: "text", MissingCodes: map[string]Missing{"NA": NotVisible}}
+		r.Roles.Product, r.Roles.AppVersion = "product", "version"
+		if change != nil {
+			change(&r)
+		}
+		return r
+	}
+	same := func(list ...Target) [2][]Target { return [2][]Target{list, list} }
+	for name, c := range map[string]struct {
+		rows    string
+		targets [2][]Target // before and after
+		change  func(*Reading)
+		gone    []string
+	}{
+		"other product":        {"1,a,2025-04-15,甲,1.0\n2,b,2025-04-15,乙,1.0\n", same(full("甲", "", "", "")), nil, []string{"store:1"}},
+		"other version":        {"1,a,2025-04-15,甲,1.0\n2,b,2025-04-15,甲,1.1\n", same(full("甲", "1.0", "", "")), nil, []string{"store:1"}},
+		"other time":           {"1,a,2025-04-15,甲,1.0\n2,b,2025-03-31,甲,1.0\n3,c,2025-05-01,甲,1.0\n", same(full("甲", "", "2025-04-01", "2025-05-01")), nil, []string{"store:1"}},
+		"two windows":          {"1,a,2025-04-15,甲,1.0\n2,b,2025-03-15,甲,1.0\n", same(full("甲", "", "2025-04-01", "2025-05-01"), short(full("甲", "", "2025-03-01", "2025-04-01"))), nil, []string{"store:1"}},
+		"nothing told":         {"1,a,2025-04-15,,\n2,b,2025-04-15,乙,1.1\n", same(full("", "", "", "")), nil, []string{"store:1", "store:2"}},
+		"missing cells":        {"1,a,2025-04-15,甲,1.0\n2,b,2025-04-15,NA,1.0\n3,c,2025-04-15,,1.0\n4,d,,甲,1.0\n5,e,2025-04-15,甲,\n", same(full("甲", "1.0", "", "")), nil, []string{"store:1"}},
+		"missing code":         {"1,a,2025-04-15,NA,1.0\n", same(full("NA", "", "", "")), nil, nil},
+		"no product column":    {"1,a,2025-04-15,甲,1.0\n", same(full("甲", "", "", "")), func(r *Reading) { r.Roles.Product = "" }, nil},
+		"no version column":    {"1,a,2025-04-15,甲,1.0\n", same(full("甲", "1.0", "", "")), func(r *Reading) { r.Roles.AppVersion = "" }, nil},
+		"no time column":       {"1,a,2025-04-15,甲,1.0\n", same(full("甲", "", "", "")), func(r *Reading) { r.Roles.EventAt = "" }, nil},
+		"two targets fit":      {"1,a,2025-04-15,甲,1.0\n2,b,2025-04-15,乙,1.0\n", same(full("甲", "", "", ""), full("", "1.0", "", "")), nil, []string{"store:2"}},
+		"two rows":             {"1,a,2025-04-15,甲,1.0\n1,a,2025-04-15,乙,1.0\n2,b,2025-04-15,甲,1.0\n2,b,2025-04-15,甲,1.0\n3,c,2025-04-15,乙,1.0\n3,c,2025-04-15,甲,1.0\n", same(full("甲", "", "", "")), nil, []string{"store:2"}},
+		"part of it later":     {"1,a,2025-04-15,甲,1.0\n2,b,2025-03-15,甲,1.0\n", [2][]Target{{full("甲", "", "", "")}, {full("甲", "", "", ""), short(full("甲", "", "2025-04-01", "2025-05-01"))}}, nil, []string{"store:2"}},
+		"one product later":    {"1,a,2025-04-15,甲,1.0\n", [2][]Target{{full("", "", "", "")}, {full("甲", "", "", "")}}, nil, nil},
+		"one version later":    {"1,a,2025-04-15,甲,1.0\n", [2][]Target{{full("甲", "", "", "")}, {full("甲", "1.0", "", "")}}, nil, nil},
+		"another one is short": {"1,a,2025-04-15,甲,1.0\n", [2][]Target{{full("甲", "", "", "")}, {full("甲", "", "", ""), short(full("乙", "", "", ""))}}, nil, []string{"store:1"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := fresh(t)
+			q := snapshot("2025-05-03", nil)
+			q.Targets = c.targets[0]
+			l.confirm("may", l.load(q, upload("a.csv", top+c.rows)), named(c.change))
+			q = snapshot("2025-06-03", new(l.batch["may"]))
+			q.Targets = c.targets[1]
+			l.confirm("june", l.load(q, upload("a.csv", top)), named(c.change))
+			got := []string(nil)
+			l.read(func(r *Reader) error {
+				d, err := r.Diff(l.batch["june"])
+				for _, x := range d.Deleted {
+					got = append(got, x.Record)
+				}
+				return err
+			})
+			equal(t, got, c.gone)
+			for id, x := range l.asOf("2025-12-31T00:00:00Z", "may", "june") {
+				equal(t, x.Deleted, slices.Contains(c.gone, "store:"+id))
+			}
+		})
+	}
+}
+
+// An import that can never be confirmed can be corrected, without another time
+// of collecting and with everything that was stored still there.
+func TestCorrectImport(t *testing.T) {
+	t.Parallel()
+	const good = "id,text\n1,好\n"
+	for name, files := range map[string][]Upload{
+		"unsupported_encoding": {upload("a.csv", "id,text\n1,\xba\xc3\n")},
+		"header":               {upload("a.csv", "id,id\n1,2\n")},
+		"columns_differ":       {upload("a.csv", good), upload("b.csv", "text,id\na,1\n")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := fresh(t)
+			q := snapshot("2025-05-03", nil)
+			bad := l.load(q, files...)
+			confirm := func(batch string) error {
+				_, err := l.Confirm(study, me, FieldsRequest{RequestID: l.id(), Batch: batch, Reading: comments("id", "text")})
+				return err
+			}
+			refused(t, confirm(bad.Batch), "file:"+name)
+			was := tree(t, l.dir)
+			q.RequestID = l.id()
+			_, err := l.Import(study, me, q, []Upload{upload("a.csv", good)})
+			is(t, err, refs.ErrConflict) // it has to say that it is a correction
+			wrong := snapshot("2025-05-04", nil)
+			wrong.RequestID, wrong.Corrects = l.id(), &bad.Object.Ref
+			_, err = l.Import(study, me, wrong, []Upload{upload("a.csv", good)})
+			names(t, err, "corrects")
+
+			// The first correction is not right either.
+			q.RequestID, q.Corrects = "", &bad.Object.Ref
+			worse := l.load(q, upload("a.csv", "id,id\n3,4\n"))
+			q.Corrects = &worse.Object.Ref
+			fixed := l.load(q, upload("a.csv", good))
+			for _, x := range []Imported{bad, worse} {
+				refused(t, confirm(x.Batch), "corrected:"+fixed.Batch)
+			}
+			l.confirm("fixed", fixed, comments("id", "text"))
+			now := tree(t, l.dir)
+			for name, content := range was {
+				equal(t, now[name], content)
+			}
+			l.read(func(r *Reader) error {
+				list, err := r.Batches()
+				must(t, err)
+				equal(t, []any{len(list), list[0].Ref}, []any{1, l.batch["fixed"]})
+				p, err := r.Parse(bad.Batch)
+				equal(t, p.Files[len(files)-1].Problem, name)
+				return err
+			})
+			equal(t, sorted(l.asOf("2025-12-31T00:00:00Z", "fixed")), []string{"1"})
+
+			// What is part of the records is named as such.
+			var o refs.Object
+			l.read(func(r *Reader) (err error) { o, err = r.Version("import", fixed.Batch, 0); return err })
+			q.RequestID, q.Corrects = l.id(), &o.Ref
+			_, err = l.Import(study, me, q, []Upload{upload("a.csv", good+"2,坏\n")})
+			names(t, err, "corrects")
+			q.RequestID, q.Corrects = "", new(l.batch["fixed"])
+			l.confirm("again", l.load(q, upload("a.csv", good+"2,坏\n")), comments("id", "text"))
+		})
+	}
+	// One that could be confirmed can be corrected too, and then no longer is.
+	l := fresh(t)
+	q := snapshot("2025-05-03", nil)
+	first := l.load(q, upload("a.csv", good))
+	q.Corrects = &first.Object.Ref
+	second := l.load(q, upload("a.csv", good+"2,坏\n"))
+	_, err := l.Confirm(study, me, FieldsRequest{RequestID: l.id(), Batch: first.Batch, Reading: comments("id", "text")})
+	refused(t, err, "corrected:"+second.Batch)
+	l.confirm("second", second, comments("id", "text"))
+}
+
+// No two accounts of one act of collecting count together, however many
+// corrections lie between them.
+func TestCorrectionChain(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	const top = "id,text\n1,好\n"
+	l.enter("a", "2025-05-03", top)
+	for i, name := range []string{"b", "c"} {
+		q := snapshot("2025-05-03", nil)
+		q.Corrects = new(l.batch[[]string{"a", "b"}[i]])
+		l.confirm(name, l.load(q, upload("a.csv", top+strings.Repeat("2,坏\n", i+1))), comments("id", "text"))
+	}
+	l.enter("other", "2025-05-04", top)
+	const when = "2025-12-31T00:00:00Z"
+	made := map[string]refs.Ref{}
+	for _, name := range []string{"a", "b", "c"} {
+		made[name] = l.dataset(l.pick(when, PerCapture, "include", name, "other"))
+	}
+	was := tree(t, l.dir)
+	for _, pair := range [][]string{{"a", "b"}, {"b", "c"}, {"a", "c"}, {"c", "other", "a"}} {
+		q := l.pick(when, PerCapture, "include", pair...)
+		_, err := l.CreateDataset(study, me, DatasetRequest{RequestID: l.id(), Selection: q})
+		late := pair[1]
+		if len(pair) == 3 {
+			late = "c"
+		}
+		refused(t, err, "batch_and_correction:"+l.batch[late].ID)
+	}
+	equal(t, tree(t, l.dir), was)
+	for i, name := range []string{"a", "b", "c"} {
+		n := 0
+		l.read(func(r *Reader) error { return r.Items(made[name], func(Item) error { n++; return nil }) })
+		equal(t, n, i+2)
+	}
+}
+
+// Of what arrives at one instant, the later import is the later one, whatever
+// its digest.
+func TestOneInstant(t *testing.T) {
+	t.Parallel()
+	for _, turn := range [][]string{{"A", "B"}, {"B", "A"}} {
+		l := fresh(t)
+		same := map[string]Imported{}
+		for i, name := range turn {
+			q := snapshot("2025-06-01", nil)
+			q.Window.Start = day(map[string]string{"A": "2025-01-01", "B": "2025-02-01"}[name])
+			same[name] = l.load(q, upload("a.csv", "id,text\n1,"+name+"\n"))
+			x, err := refs.Read[Import](same[name].Object)
+			must(t, err)
+			equal(t, x.Arrival, i+1)
+		}
+		// Who is confirmed first does not matter, nor the order of a request.
+		for _, name := range []string{"A", "B"} {
+			l.confirm(name, same[name], comments("id", "text"))
+		}
+		l.read(func(r *Reader) error {
+			list, err := r.Batches()
+			equal(t, []refs.Ref{list[0].Ref, list[1].Ref}, []refs.Ref{l.batch[turn[0]], l.batch[turn[1]]})
+			return err
+		})
+		again := open(t, l.dir)
+		again.batch, again.field = l.batch, l.field
+		for _, x := range []*lab{l, again} {
+			for _, list := range [][]string{{"A", "B"}, {"B", "A"}} {
+				equal(t, x.asOf("2025-06-01T00:00:00Z", list...)["1"].Capture.ID, capture(l.batch[turn[1]], 0, 2))
+			}
+		}
+		// A deletion of that instant still comes before every capture.
+		q := snapshot("2025-06-01", nil)
+		q.Window.Start, q.Deletions = day("2025-03-01"), []Removal{{"1", nil, day("2025-06-01")}}
+		l.confirm("gone", l.load(q, upload("a.csv", "id,text\n")), comments("id", "text"))
+		equal(t, l.asOf("2025-06-01T00:00:00Z", "gone", "A", "B")["1"].Deleted, false)
+		// Only what came before is told to have the same content.
+		twin := snapshot("2025-06-01", nil)
+		twin.Window.Start = day("2025-04-01")
+		x := l.load(twin, upload("b.csv", "id,text\n1,A\n"))
+		equal(t, x.Same, []Twin{{"b.csv", l.batch["A"].ID}})
+		l.read(func(r *Reader) error {
+			list, err := r.twins(l.batch["A"].ID)
+			equal(t, len(list), 0)
+			return err
+		})
+	}
 }

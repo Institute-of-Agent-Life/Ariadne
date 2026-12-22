@@ -206,9 +206,12 @@ func (r *Reader) told(ref refs.Ref) ([]*told, error) {
 			if c.AvailableAt.After(d.AsOf) || c.ArrivedAt.After(d.AsOf) {
 				return nil
 			}
+			if s.silent(&c) != "" { // nobody wrote it, so nobody repeated it
+				return nil
+			}
 			text, account := c.Values[s.fields.Roles.Text], s.read.cell(&c, s.fields.Roles.Account)
 			x := &told{Use{Capture: at, Record: c.Record, EventAt: s.read.cell(&c, s.fields.Roles.EventAt).At, CapturedAt: c.CapturedAt}, []rune(text), sentences(text)}
-			if account.Missing == "" && !keyless(account.Raw) {
+			if account.tells() {
 				x.use.Account = account.Raw
 			}
 			out = append(out, x)

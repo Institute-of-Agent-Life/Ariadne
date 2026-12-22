@@ -38,6 +38,9 @@ type Value struct {
 	Problem string     `json:"problem"`
 }
 
+// tells says whether the cell names something.
+func (v Value) tells() bool { return v.Missing == "" && !keyless(v.Raw) }
+
 type format struct {
 	name, layout string
 	clock, zoned bool

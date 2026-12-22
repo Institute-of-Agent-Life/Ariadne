@@ -1,7 +1,9 @@
 package rawdata
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -387,8 +389,11 @@ func TestP11_R06_12_Month(t *testing.T) {
 		l.read(func(r *Reader) error {
 			got, err := r.Observe(ObserveRequest{Dataset: ds, Windows: []refs.Ref{w}, Unit: "app", Events: map[string]time.Time{"甲": may, "乙": may}})
 			must(t, err)
-			equal(t, got.NoEvent, []string{"store:3"})
-			equal(t, got.NoUnit, []string{"store:7"})
+			if asof == "2025-05-20" { // before anything arrived
+				equal(t, []int{len(got.NoEvent), len(got.NoUnit), len(got.Future)}, []int{0, 0, 2})
+			} else {
+				equal(t, [][]string{got.NoEvent, got.NoUnit, got.Future}, [][]string{{"store:3"}, {"store:7"}, {}})
+			}
 			for _, o := range got.Windows {
 				out[o.Unit] = o
 			}
@@ -476,7 +481,8 @@ func TestP11_R06_14_Arrival(t *testing.T) {
 		equal(t, d.Deleted, []Gone{{"store:4", june.ID + ":d1", true}})
 		equal(t, [][]string{d.Months, d.MonthsAdded}, [][]string{{"2025-04", "2025-05", "2025-06"}, {"2025-06"}})
 		// The old window stays: the batch arrived after its time.
-		want := []Affected{{old, []string{"2025-04", "2025-05"}, false}, {monthly, []string{"2025-04", "2025-05", "2025-06"}, true}}
+		want := []Affected{{old, []string{"2025-04", "2025-05"}, false, []string{PerCapture, PerVersion, Latest}},
+			{monthly, []string{"2025-04", "2025-05", "2025-06"}, true, []string{PerCapture, PerVersion, Latest, covering}}}
 		slices.SortFunc(want, func(a, b Affected) int { return compare(a.Window.ID, b.Window.ID) })
 		if slices.ContainsFunc(d.Windows, func(a Affected) bool { return a.Window == april }) {
 			t.Fatal("nothing changed in that week")
@@ -484,4 +490,240 @@ func TestP11_R06_14_Arrival(t *testing.T) {
 		equal(t, d.Windows, want)
 		return nil
 	})
+}
+
+// A window counts a record for the unit that it had at the time of the window.
+func TestUnitThen(t *testing.T) {
+	t.Parallel()
+	const top = "id,text,date,app\n"
+	reading := comments("id", "text", "date", "app")
+	reading.Roles.Product = "app"
+	for name, june := range map[string]string{
+		"another unit": "1,改,2025-05-10,乙\n",
+		"no unit":      "1,改,2025-05-10,\n",
+		"another day":  "1,改,2025-06-02,甲\n",
+		"another one":  "2,新,2025-05-11,丙\n",
+		"no day":       "1,改,,甲\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := fresh(t)
+			enter := func(name, on, content string) {
+				q := snapshot(on, nil)
+				q.Targets = []Target{{ExpectedPages: new(1), ReceivedPages: []int{1}}}
+				l.confirm(name, l.load(q, upload("a.csv", top+content)), reading)
+			}
+			enter("may", "2025-06-01", "1,原,2025-05-10,甲\n1,原,2025-05-12,丁\n1,二稿,2025-05-13,甲\n")
+			enter("june", "2025-07-01", june)
+			for _, basis := range []string{PerCapture, PerVersion, Latest} {
+				for _, partial := range []string{Common, Assumption} {
+					seen := []Observed{}
+					w := l.window(WindowSpec{Kind: Rolling, LengthDays: 31, TZ: "UTC", Partial: partial, AsOf: day("2025-06-01")})
+					for _, list := range [][]string{{"may"}, {"may", "june"}} {
+						ds := l.dataset(l.pick("2025-12-01T00:00:00Z", basis, "include", list...))
+						l.read(func(r *Reader) error {
+							x, err := r.Observe(ObserveRequest{Dataset: ds, Windows: []refs.Ref{w}, Unit: "app"})
+							must(t, err)
+							seen = append(seen, *x)
+							return nil
+						})
+					}
+					late := slices.Clone(seen[1].Future)
+					for i, o := range seen[1].Windows {
+						late = append(late, o.Future...)
+						if o.Unit != seen[0].Windows[min(i, len(seen[0].Windows)-1)].Unit {
+							t.Fatal("a unit that nobody knew yet", o.Unit)
+						}
+						seen[1].Windows[i].Future, seen[1].Windows[i].Crossings = []string{}, seen[0].Windows[i].Crossings
+					}
+					if seen[1].Future = []string{}; len(late) == 0 || slices.ContainsFunc(late, func(id string) bool { return id != capture(l.batch["june"], 0, 2) }) {
+						t.Fatal("what came later is not listed", late)
+					}
+					equal(t, seen[1], seen[0])
+					got := map[string][]string{}
+					for _, o := range seen[0].Windows {
+						for _, x := range o.Items {
+							got[o.Unit] = append(got[o.Unit], x[17:])
+						}
+					}
+					equal(t, got, map[string]map[string][]string{PerCapture: {"甲": {"0:2", "0:4"}, "丁": {"0:3"}}, PerVersion: {"甲": {"0:2", "0:4"}}, Latest: {"甲": {"0:4"}}}[basis])
+				}
+			}
+			// Seen from later, the change counts.
+			if name == "another unit" {
+				ds := l.dataset(l.pick("2025-12-01T00:00:00Z", Latest, "include", "may", "june"))
+				w := l.window(WindowSpec{Kind: Rolling, LengthDays: 62, TZ: "UTC", Partial: Assumption, AsOf: day("2025-07-01")})
+				l.read(func(r *Reader) error {
+					x, err := r.Observe(ObserveRequest{Dataset: ds, Windows: []refs.Ref{w}, Unit: "app"})
+					equal(t, []any{len(x.Windows), x.Windows[0].Unit, len(x.Windows[0].Items), x.Windows[0].Future}, []any{1, "乙", 1, []string{}})
+					return err
+				})
+			}
+		})
+	}
+}
+
+// A day is complete when every target that reaches it is, and it needs one.
+func TestEveryTarget(t *testing.T) {
+	t.Parallel()
+	const top = "id,text,date,app\n"
+	reading := comments("id", "text", "date", "app")
+	reading.Roles.Product = "app"
+	type part struct {
+		source string
+		Target
+	}
+	x := func(source, product, version, from, to string, pages int) part {
+		return part{source, Target{Product: product, AppVersion: version, Window: &Period{day(from), day(to), "UTC"}, ExpectedPages: &pages, ReceivedPages: []int{1}}}
+	}
+	for name, c := range map[string]struct {
+		unit    string
+		parts   []part
+		days    int
+		missing Missing
+	}{
+		"both sources":           {"", []part{x("a", "甲", "", "2025-04-01", "2025-06-01", 1), x("b", "甲", "", "2025-04-01", "2025-06-01", 1)}, 61, TrueZero},
+		"one source is short":    {"", []part{x("a", "甲", "", "2025-04-01", "2025-06-01", 1), x("b", "甲", "", "2025-04-01", "2025-06-01", 2)}, 0, NotCollected},
+		"it is short in May":     {"", []part{x("a", "甲", "", "2025-04-01", "2025-06-01", 1), x("b", "甲", "", "2025-05-01", "2025-06-01", 2)}, 30, NotCollected},
+		"a version a month":      {"", []part{x("a", "甲", "1", "2025-04-01", "2025-05-01", 1), x("a", "甲", "2", "2025-05-01", "2025-06-01", 1)}, 61, TrueZero},
+		"collected once more":    {"", []part{x("a", "甲", "", "2025-04-01", "2025-06-01", 2), x("a", "甲", "", "2025-04-01", "2025-06-01", 1)}, 61, TrueZero},
+		"and once worse":         {"", []part{x("a", "甲", "", "2025-04-01", "2025-06-01", 1), x("a", "甲", "", "2025-04-01", "2025-06-01", 2)}, 61, TrueZero},
+		"a month without any":    {"", []part{x("a", "甲", "", "2025-05-01", "2025-06-01", 1)}, 31, NotCollected},
+		"no target at all":       {"", nil, 0, NotCollected},
+		"part of a day":          {"", []part{x("a", "甲", "", "2025-04-01", "2025-06-01", 1), {"b", Target{Window: &Period{at("2025-05-01T12:00:00Z"), day("2025-06-01"), "UTC"}, ExpectedPages: new(1), ReceivedPages: []int{1}}}}, 60, NotCollected},
+		"another product":        {"app", []part{x("a", "甲", "", "2025-04-01", "2025-06-01", 1), x("b", "乙", "", "2025-04-01", "2025-06-01", 2)}, 61, TrueZero},
+		"the same one":           {"app", []part{x("a", "甲", "", "2025-04-01", "2025-06-01", 1), x("b", "甲", "", "2025-04-01", "2025-06-01", 2)}, 0, NotCollected},
+		"a unit of no target":    {"text", []part{x("a", "甲", "", "2025-04-01", "2025-06-01", 1)}, 61, TrueZero},
+		"which may be the short": {"text", []part{x("a", "甲", "", "2025-04-01", "2025-06-01", 1), x("a", "乙", "", "2025-04-01", "2025-06-01", 2)}, 0, NotCollected},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := fresh(t)
+			list := []string{}
+			for i, p := range append(c.parts, part{source: "none"}) {
+				q := snapshot("2025-06-01", nil)
+				q.Source, q.Mode, q.Targets = p.source, Incremental, []Target{p.Target}
+				q.Window.Start = day("2025-01-01").AddDate(0, 0, i)
+				if p.source == "none" {
+					q.Targets = nil
+				}
+				list = append(list, fmt.Sprint(i))
+				l.confirm(list[i], l.load(q, upload("a.csv", top)), reading)
+			}
+			ds := l.dataset(l.pick("2025-06-01T00:00:00Z", Latest, "include", list...))
+			w := l.window(WindowSpec{Kind: Rolling, LengthDays: 61, TZ: "UTC", Partial: Assumption, AsOf: day("2025-06-01")})
+			unit := map[string]string{"app": "甲", "text": "闪退"}[c.unit]
+			l.read(func(r *Reader) error {
+				got, err := r.Observe(ObserveRequest{Dataset: ds, Windows: []refs.Ref{w}, Unit: c.unit, Events: map[string]time.Time{unit: day("2025-05-01")}})
+				must(t, err)
+				equal(t, []any{got.Windows[0].Days, got.Windows[0].CountMissing}, []any{c.days, c.missing})
+				return nil
+			})
+		})
+	}
+}
+
+// What a batch does to a window is more than what became of the records.
+func TestAffectedWindows(t *testing.T) {
+	t.Parallel()
+	const top, was = "id,text,date\n", "id,text,date\n1,A,2025-05-10\n"
+	span := func(from, to string) func(*ImportRequest) {
+		return func(q *ImportRequest) { q.Window = Period{day(from), day(to), "UTC"} }
+	}
+	delete := func(id string) func(*ImportRequest) {
+		return func(q *ImportRequest) { q.Deletions = []Removal{{id, nil, day("2025-06-20")}} }
+	}
+	every := []string{PerCapture, PerVersion, Latest}
+	for name, c := range map[string]struct {
+		content  string
+		change   func(*ImportRequest) // of a complete collection of June
+		changes  []string             // in the window of May
+		modified int
+		versions []string
+	}{
+		"nothing":             {top, nil, nil, 0, nil},
+		"the same again":      {was, nil, []string{PerCapture}, 0, nil},
+		"there and back":      {top + "1,B,2025-05-10\n1,A,2025-05-10\n", nil, []string{PerCapture, PerVersion}, 0, []string{"0:2"}},
+		"another text":        {top + "1,B,2025-05-10\n", nil, every, 1, []string{"0:2"}},
+		"another day":         {top + "1,A,2025-06-10\n", nil, []string{Latest}, 1, nil},
+		"a new one":           {top + "2,B,2025-05-11\n", nil, every, 0, []string{"0:2"}},
+		"a new one in June":   {top + "2,B,2025-06-11\n", nil, nil, 0, []string{"0:2"}},
+		"deleted":             {top, delete("1"), every, 0, nil},
+		"deleted since April": {top, delete("0"), every, 0, nil},
+		"more of May":         {top, span("2025-05-20", "2025-07-01"), []string{covering}, 0, nil},
+		"April to June":       {top, span("2025-04-01", "2025-07-01"), []string{covering}, 0, nil},
+		"April alone":         {top, span("2025-04-01", "2025-05-01"), nil, 0, nil},
+		"May once more":       {top, span("2025-05-01", "2025-05-20"), nil, 0, nil},
+		"May in part": {top, func(q *ImportRequest) {
+			span("2025-05-01", "2025-05-20")(q)
+			q.Targets[0].ExpectedPages = new(2)
+		}, nil, 0, nil},
+		"May made up for": {top, func(q *ImportRequest) {
+			span("2025-05-01", "2025-05-20")(q)
+			q.Targets[0].Product = "丙"
+		}, []string{covering}, 0, nil},
+		"May elsewhere in part": {top, func(q *ImportRequest) {
+			span("2025-05-01", "2025-05-02")(q)
+			q.Targets[0].Product, q.Targets[0].ExpectedPages = "乙", new(2)
+		}, []string{covering}, 0, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := fresh(t)
+			l.enter("april", "2025-04-20", top+"0,C,2025-05-09\n")
+			enter := func(name, on, from, to, content string, previous string, change func(*ImportRequest)) {
+				q := snapshot(on, new(l.batch[previous]))
+				q.Mode, q.Window = Incremental, Period{day(from), day(to), "UTC"}
+				if change != nil {
+					change(&q)
+				}
+				l.confirm(name, l.load(q, upload("a.csv", content)), comments("id", "text", "date"))
+			}
+			enter("may", "2025-06-01", "2025-05-01", "2025-05-20", was, "april", func(q *ImportRequest) {
+				q.Targets = append(q.Targets, Target{Product: "丙", ExpectedPages: new(2), ReceivedPages: []int{1}})
+			})
+			// The researcher widened the window, and somebody still uses the first.
+			spec := WindowSpec{Kind: Rolling, LengthDays: 31, TZ: "UTC", Partial: Exclude, AsOf: day("2025-06-01")}
+			old := l.window(spec)
+			spec.LengthDays, spec.AsOf = 7, day("2025-03-01")
+			o, err := l.SaveWindow(study, me, WindowRequest{head(l.id(), old.ID, 1), spec})
+			must(t, err)
+			spec.LengthDays, spec.AsOf = 40, day("2025-08-01")
+			unused := l.window(spec) // from June 22 on
+			ds := l.dataset(l.pick("2025-06-01T00:00:00Z", PerCapture, "include", "may"))
+			before := tree(t, l.dir)
+			enter("june", "2025-07-01", "2025-06-01", "2025-07-01", c.content, "may", c.change)
+			now := tree(t, l.dir)
+			for name, content := range before {
+				equal(t, now[name], content)
+			}
+			l.read(func(r *Reader) error {
+				d, err := r.Diff(l.batch["june"])
+				must(t, err)
+				equal(t, []int{len(d.Modified), d.Captures}, []int{c.modified, strings.Count(c.content, "\n") - 1})
+				versions := []string(nil)
+				for _, x := range d.Versions {
+					versions = append(versions, x.After[17:])
+				}
+				equal(t, versions, c.versions)
+				got := []string(nil)
+				for _, x := range d.Windows {
+					switch x.Window {
+					case old:
+						got = x.Changes
+						equal(t, []any{x.Months, x.Enters}, []any{[]string{"2025-05"}, false})
+					case o.Ref:
+						t.Fatal("nothing changed in February")
+					case unused:
+						equal(t, x.Enters, true)
+					}
+				}
+				equal(t, got, c.changes)
+				n := 0
+				err = r.Items(ds, func(Item) error { n++; return nil })
+				equal(t, n, 1)
+				return err
+			})
+		})
+	}
 }
