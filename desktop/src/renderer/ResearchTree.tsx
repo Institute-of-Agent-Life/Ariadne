@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import type { Context, Tree } from '../api'
 import { Dock, type TreeActions } from './Dock'
 import { Icon } from './icons'
@@ -56,7 +56,7 @@ function Field({ tree, plans, context, highlight, camera, reread, ...actions }: 
   // Follows the size of the view until the researcher takes over.
   const frame = () => {
     if (camera.current.moved || pick || context) show()
-    else if (current) field.fit(near(nodes.filter(n => n.band === current.band).map(n => n.key)), .8, at(current.key).y)
+    else if (current) field.fit(near(nodes.filter(n => n.band === current.band).map(n => n.key)), .42, at(current.key).y)
   }
   const latest = useRef(frame)
   latest.current = frame
@@ -101,7 +101,7 @@ function Field({ tree, plans, context, highlight, camera, reread, ...actions }: 
   return <div className="field">
     <div className="view" ref={view} data-testid="tree-view" {...field.drag} onScroll={field.remember} onKeyDown={step}>
       <div style={{ width: size.x * zoom + pad.x * 2, height: size.y * zoom + pad.y * 2 }}>
-        <div className="world" style={{ width: size.x, height: size.y, transform: 'translate(' + pad.x + 'px,' + pad.y + 'px) scale(' + zoom + ')' }}>
+        <div className="world" data-far={zoom < .6} style={{ '--up': Math.min(1.7, Math.max(1, .75 / zoom)), width: size.x, height: size.y, transform: 'translate(' + pad.x + 'px,' + pad.y + 'px) scale(' + zoom + ')' } as CSSProperties}>
           <svg className="links" width={size.x} height={size.y} aria-hidden="true">
             {nodes.map(n => {
               const from = byKey.get(n.from ?? '') ?? byKey.get(n.parent ?? '')

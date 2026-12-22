@@ -4,6 +4,7 @@ import type { Cell } from './treeGraph'
 
 export const pitch = { x: 204, y: 140 }
 export const pad = { x: 340, y: 220 }
+const bar = 56 // the zoom buttons lie over the lower edge
 
 // Lives as long as the window, so that leaving the tree loses neither the
 // view nor the place of any node.
@@ -77,11 +78,11 @@ export function useField(camera: RefObject<Camera>, size: { x: number; y: number
     fit(box: Box, least: number, y = box.y + box.h / 2) {
       const area = view.current
       if (!area) return
-      const next = clamp(Math.min((area.clientWidth || 1) / (box.w + 40), (area.clientHeight || 1) / (box.h + 30)), least, 1.15)
+      const next = clamp(Math.min((area.clientWidth || 1) / (box.w + 40), ((area.clientHeight || 1) - bar) / (box.h + 10)), least, 1.15)
       camera.current.zoom = next
       // What does not fit starts at its left edge, where the study is.
       const wide = (area.clientWidth || 1) / next
-      aim.current = { x: box.w > wide ? box.x + wide / 2 : box.x + box.w / 2, y: box.h * next > area.clientHeight ? y : box.y + box.h / 2 }
+      aim.current = { x: box.w > wide ? box.x + wide / 2 : box.x + box.w / 2, y: box.h * next > area.clientHeight - bar ? y : box.y + (box.h + bar / next) / 2 }
       setZoom(next)
       if (next === zoom) settle()
     },

@@ -33,7 +33,7 @@
 .shape:hover:not(:disabled) { background: none }
 .shape:focus-visible { outline: none }
 .shape b, .shape small { max-width: 100%; text-shadow: 0 1px 6px var(--sky), 0 0 2px var(--sky) }
-.shape b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.3; margin-top: 3px; font-size: 14.5px }
+.shape b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.3; margin-top: 3px; font-size: calc(14.5px * var(--up, 1)) }
 .shape small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px }
 .gem { width: 68px; height: 68px; overflow: visible; color: var(--hue); filter: drop-shadow(0 0 9px color-mix(in srgb, var(--hue) 34%, transparent));
   transition: filter var(--ease), transform var(--ease) }
@@ -68,6 +68,11 @@
 .value[data-selected=true] { background: #10283acc }
 .value[data-highlighted=true] :is(b, span) { color: inherit; text-shadow: none }
 .problem { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 3px 0 0; font-size: 12px; line-height: 1.35; color: var(--red); text-shadow: 0 0 5px var(--sky) }
+/* Seen from far away the second lines cannot be read, so names and values use their room. */
+[data-far=true] .spot { width: 200px; margin-left: -100px }
+[data-far=true] .shape b { line-height: 1.2 }
+[data-far=true] .value b { white-space: nowrap; font-size: calc(14.5px * min(var(--up), 1.4)) }
+[data-far=true] :is(.shape small, .value span, .spot > .mark:not([data-mark=broken])) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 
 .overlay { position: relative; height: 0 }
