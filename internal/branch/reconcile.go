@@ -369,7 +369,7 @@ func (l *ledger) repair(d *Dispatcher, b Binding) error {
 	}
 	result := &Result{Status: "interrupted"}
 	if len(matches) == 1 {
-		base, e := d.base(b.BaseRun)
+		base, e := d.pastBase(b.BaseRun)
 		if e != nil || base.RunSHA256 != b.BaseRunSHA256 {
 			block()
 			return nil

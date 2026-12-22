@@ -366,7 +366,8 @@ func (b *baseData) diff(p *Proposal, v *Preview, t tables) {
 			v.Sample.Added = append(v.Sample.Added, k)
 		case t["sample"][k] == nil:
 			v.Sample.Removed = append(v.Sample.Removed, k)
-		default:
+		case p.Code == nil || reflect.DeepEqual(b.data["sample"][k], t["sample"][k]):
+			// A lever is held only to the membership of the sample.
 			continue
 		}
 		if !p.allows(b, "", k) {

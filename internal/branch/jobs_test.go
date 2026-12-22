@@ -98,6 +98,9 @@ func TestLegacyLedger(t *testing.T) {
 	if got.Run != v.Run {
 		t.Fatal(got)
 	}
+	// Such a run has no job, and is still a base.
+	_, e = f.Levers(v.Run)
+	must(t, e)
 	req.RequestID += "-new"
 	_, e = f.Run(req)
 	if e == nil || !strings.Contains(e.Error(), "额度") {

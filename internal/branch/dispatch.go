@@ -373,7 +373,7 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 	if c != nil && !opt.Rerun {
 		j := bind.job(nil)
 		j.Conditions, j.ReuseFrom = c, opt.ReuseFrom
-		store := d.store()
+		store := d.offers(d.store(), bind, p, b)
 		prior, err := store.Duplicate(j)
 		if err != nil && !errors.Is(err, jobs.ErrDuplicate) {
 			if errors.Is(err, jobs.ErrConflict) {

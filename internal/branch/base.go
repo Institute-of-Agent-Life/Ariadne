@@ -3,11 +3,13 @@ package branch
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"io"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -122,7 +124,61 @@ func unique(keys []string) bool {
 	return true
 }
 func sorted[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
+
+// base loads a run that new work may start from.
 func (d *Dispatcher) base(id string) (*baseData, error) {
+	return d.loadBase(id, d.checkBase)
+}
+
+// pastBase loads the base of work that is already recorded. That work stays
+// readable even if its base has been quarantined since.
+func (d *Dispatcher) pastBase(id string) (*baseData, error) { return d.loadBase(id, nil) }
+
+// The archive of a derived run says succeeded before the comparison with its
+// preview, and still does after a quarantine. Only the workspace knows.
+func (d *Dispatcher) checkBase(id string, v *baseline.VerifiedRun) error {
+	if e := d.CheckQuarantine(id); e != nil {
+		return e
+	}
+	x := v.Record.Derivation
+	if x == nil {
+		return nil
+	}
+	// No two workspaces share an authorization. Without it the run was made
+	// elsewhere, and nothing here can speak for or against it.
+	_, e := d.work.Lstat("authorizations/" + x.Authorization)
+	if e == nil {
+		e = d.CheckRunEvidence(id, v.RunSHA256(), v.Record.Status, x)
+	} else if errors.Is(e, os.ErrNotExist) {
+		e = nil
+	}
+	if e != nil {
+		return e
+	}
+	return d.checkAncestors(x)
+}
+
+// A run repeats the scripts and the rules of every run that it descends from.
+// An ancestor that is no longer in the archive cannot be followed further.
+func (d *Dispatcher) checkAncestors(x *baseline.Derivation) error {
+	for x != nil {
+		if e := d.CheckQuarantine(x.BaseRun); e != nil {
+			return e
+		}
+		v, e := baseline.OpenVerified(filepath.Join(d.runs.Name(), x.BaseRun))
+		if e != nil {
+			return nil
+		}
+		same := v.RunSHA256() == x.BaseRunSHA256
+		x = v.Record.Derivation
+		v.Close()
+		if !same {
+			return nil
+		}
+	}
+	return nil
+}
+func (d *Dispatcher) loadBase(id string, check func(string, *baseline.VerifiedRun) error) (*baseData, error) {
 	if !valid(id) {
 		return nil, ErrInvalid
 	}
@@ -132,6 +188,11 @@ func (d *Dispatcher) base(id string) (*baseData, error) {
 		return nil, fmt.Errorf("%w: %v", ErrStale, e)
 	}
 	defer v.Close()
+	if check != nil {
+		if e = check(id, v); e != nil {
+			return nil, fmt.Errorf("%w: %w", ErrStale, e)
+		}
+	}
 	r := lineage.Open(dir)
 	if !r.Eligibility.OK() {
 		return nil, lineage.ErrIneligible

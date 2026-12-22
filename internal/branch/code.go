@@ -30,9 +30,10 @@ type Impact struct {
 	Keys  []string `json:"keys"`
 }
 
-// scriptChange is a verified change. Data holds the bytes that were hashed,
-// so nothing reads the workspace again between the check and the use.
+// scriptChange is a verified change. Raw and Data hold the bytes that were
+// hashed, so nothing reads the workspace again between the check and the use.
 type scriptChange struct {
+	Raw   []byte
 	Files []changedFile
 	Data  map[string][]byte
 }
@@ -73,7 +74,7 @@ func (d *Dispatcher) change(ref *Code) (*scriptChange, error) {
 	if !valid(c.Job) || len(c.Files) == 0 {
 		return nil, ErrInvalid
 	}
-	x := &scriptChange{Files: c.Files, Data: map[string][]byte{}}
+	x := &scriptChange{Raw: raw, Files: c.Files, Data: map[string][]byte{}}
 	for i, f := range c.Files {
 		if i > 0 && c.Files[i-1].Path >= f.Path || !contentHash.MatchString(f.After) {
 			return nil, fmt.Errorf("%w: 代码变更 %q", ErrInvalid, f.Path)

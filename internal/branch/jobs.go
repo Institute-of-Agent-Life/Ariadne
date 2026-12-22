@@ -408,7 +408,7 @@ func (d *Dispatcher) previewJob(owner previewOwner, p *Proposal, b *baseData, n 
 }
 func (d *Dispatcher) runJob(p *Proposal, b *baseData, x Binding, name, digest string, opt RunOptions, c *jobs.Conditions) (*Result, error) {
 	binding := x.job(execution{x, name, digest})
-	s := d.registrationStore(p, b)
+	s := d.offers(d.registrationStore(p, b), x, p, b)
 	binding.Conditions = c
 	binding.Rerun = opt.Rerun
 	binding.ReuseFrom = opt.ReuseFrom
@@ -493,7 +493,7 @@ func (d *Dispatcher) commitJob(j *jobs.Job, r *jobs.Receipt) error {
 		return ErrStale
 	}
 	if v.Status == "failed" {
-		b, e := d.base(x.BaseRun)
+		b, e := d.pastBase(x.BaseRun)
 		if e != nil {
 			return e
 		}
@@ -663,6 +663,25 @@ func (d *Dispatcher) runReceipt(x Binding, id string, p *Proposal, b *baseData) 
 		}
 		return r, nil
 	}
+	keys, e := d.drift(x, v, p, b)
+	if e != nil {
+		return nil, e
+	}
+	if len(keys) > 0 {
+		r.Outcome = "failed"
+		r.Reason = "preview_mismatch"
+		r.Keys = keys
+		q := quarantine{id, r.RunSHA256, r.Reason, r.Keys}
+		if e = replace(d.work, "quarantine/"+id+".json", encode(q)); e != nil {
+			return nil, e
+		}
+	}
+	return r, nil
+}
+
+// drift lists the keys on which a run differs from the preview that x binds,
+// or leaves the scope of the proposal. It records nothing.
+func (d *Dispatcher) drift(x Binding, v *baseline.VerifiedRun, p *Proposal, b *baseData) ([]string, error) {
 	prev, e := d.ReadPreview(p.ID, x.Preview.Version)
 	if e != nil || hash(encode(prev)) != x.Preview.SHA256 {
 		return nil, ErrStale
@@ -702,16 +721,7 @@ func (d *Dispatcher) runReceipt(x Binding, id string, p *Proposal, b *baseData) 
 			diff[k] = true
 		}
 	}
-	if len(diff) > 0 {
-		r.Outcome = "failed"
-		r.Reason = "preview_mismatch"
-		r.Keys = sorted(diff)
-		q := quarantine{id, r.RunSHA256, r.Reason, r.Keys}
-		if e = replace(d.work, "quarantine/"+id+".json", encode(q)); e != nil {
-			return nil, e
-		}
-	}
-	return r, nil
+	return sorted(diff), nil
 }
 
 func RecoveryStore(work, runs string) (*jobs.Store, func(), error) {
@@ -930,7 +940,7 @@ func (d *Dispatcher) policyObject(j *jobs.Job) (policy.Object, error) {
 	return d.objectFor(j, p, b)
 }
 func (d *Dispatcher) objectFor(j *jobs.Job, p *Proposal, b *baseData) (policy.Object, error) {
-	if p.Code != nil && j.CodeChange != p.Code.ID {
+	if p.Code != nil && (j.CodeChange != p.Code.ID || p.change == nil) {
 		return policy.Object{}, ErrStale
 	}
 	o := policy.Object{Study: b.commands.Study, BaseRunSHA256: p.Base.RunSHA256, Scopes: []string{p.Scope}}
@@ -951,6 +961,9 @@ func (d *Dispatcher) objectFor(j *jobs.Job, p *Proposal, b *baseData) (policy.Ob
 			scripts[file.Path] = file.SHA256
 			o.Scripts = append(o.Scripts, file.SHA256)
 		}
+	}
+	if p.Code != nil {
+		return policy.ChangedObject(o, scripts, p.change.Raw)
 	}
 	if j.CodeChange != "" {
 		if !valid(j.CodeChange) {

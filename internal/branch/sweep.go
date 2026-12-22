@@ -100,7 +100,8 @@ func (d *Dispatcher) createSweep(id, base, lever, each string, preview func(*Swe
 	}
 	return s, d.publish("sweeps/"+s.ID, "sweep.json", s)
 }
-func (d *Dispatcher) loadSweep(id string) (*Sweep, *baseData, error) {
+func (d *Dispatcher) loadSweep(id string) (*Sweep, *baseData, error) { return d.sweepOn(id, d.base) }
+func (d *Dispatcher) sweepOn(id string, load func(string) (*baseData, error)) (*Sweep, *baseData, error) {
 	if !valid(id) {
 		return nil, nil, ErrInvalid
 	}
@@ -108,7 +109,7 @@ func (d *Dispatcher) loadSweep(id string) (*Sweep, *baseData, error) {
 	if e != nil || s.ID != id || s.Schema != "ariadne.sweep/v1" || s.Lever != "restore" || s.digest() != s.SweepSHA256 {
 		return nil, nil, ErrStale
 	}
-	b, e := d.base(s.Base.Run)
+	b, e := load(s.Base.Run)
 	if e != nil {
 		return nil, nil, e
 	}
