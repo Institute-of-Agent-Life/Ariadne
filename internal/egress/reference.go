@@ -169,7 +169,8 @@ func (c *Catalog) resolve(s *jobs.Store, ref Reference, a Access, sel selection,
 
 // Stage produces a single, ordered JSON array. The sender reads content.json
 // verbatim after a successful delivery. One reference cannot add free text.
-func (c *Catalog) Stage(s *jobs.Store, id string, a Access, refs []Reference) (Record, error) {
+// Content that holds one of the secrets is refused before it is written.
+func (c *Catalog) Stage(s *jobs.Store, id string, a Access, refs []Reference, secrets ...string) (Record, error) {
 	return c.deliver(s, id, a, "stage", refs, func(st *state, sel selection) ([]byte, []aggregate, error) {
 		if len(refs) == 0 {
 			return nil, nil, ErrRestricted
@@ -226,6 +227,11 @@ func (c *Catalog) Stage(s *jobs.Store, id string, a Access, refs []Reference) (R
 		body, e := json.Marshal(parts)
 		if e != nil {
 			return nil, nil, e
+		}
+		for _, v := range append(slices.Clone(visible), string(body)) {
+			if slices.ContainsFunc(secrets, func(secret string) bool { return secret != "" && strings.Contains(v, secret) }) {
+				return nil, nil, ErrRestricted
+			}
 		}
 		for _, v := range visible {
 			if c.inspect(sel, v, a.Level == "full") != nil {
