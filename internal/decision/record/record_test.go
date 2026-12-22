@@ -2,6 +2,7 @@ package record
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 )
@@ -163,6 +164,31 @@ func TestReferences(t *testing.T) {
 		{Kind: "note", File: "notes/../jobs/v1.json", Version: 1}, {Kind: "note", File: "jobs/v1.json", Version: 1}, {Kind: "note", File: "notes/t01/base/n/v3.json", Version: 2}, {Kind: "run", ID: "r", File: "notes/v1.json", Version: 1}} {
 		if got, e := ref.Path(); e == nil {
 			t.Error("accepted", ref, got)
+		}
+	}
+}
+
+func TestSee(t *testing.T) {
+	r := root(t)
+	if s, e := See(r, "study"); e != nil || s.Events != 0 || s.Objects == nil {
+		t.Fatal(s, e)
+	}
+	must(t, r.MkdirAll("sessions/study", 0700))
+	view := func(seq int, run string) string {
+		return fmt.Sprintf(`{"seq":%d,"type":"view","pos":{"place":{"branch":"base","run":%q,"run_sha256":"1","map":"tree","object":{"kind":"run","id":%q,"version":"1"}},"version":0}}`, seq, run, run) + "\n"
+	}
+	log := view(1, "a") + view(2, "b") + `{"seq":3,"type":"leave"}` + "\n" + view(4, "a")
+	put := func(text string) { must(t, r.WriteFile("sessions/study/activity.jsonl", []byte(text), 0600)) }
+	put(log + view(5, "c")[:20])
+	s, e := See(r, "study")
+	must(t, e)
+	if s.Events != 4 || len(s.Objects) != 2 || s.Objects[0].Run != "b" || s.Objects[0].Seq != 2 || s.Objects[1].Run != "a" || s.Objects[1].Seq != 4 || s.Objects[1].Object.Version != "1" {
+		t.Fatalf("%+v", s)
+	}
+	for _, bad := range []string{log + view(6, "c"), log + "{\n"} {
+		put(bad)
+		if _, e = See(r, "study"); !errors.Is(e, ErrDamaged) {
+			t.Fatal(e)
 		}
 	}
 }

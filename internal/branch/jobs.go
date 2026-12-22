@@ -386,10 +386,13 @@ func (d *Dispatcher) previewJob(owner previewOwner, p *Proposal, b *baseData, n 
 		return nil, e
 	}
 	j, nonce, e := s.Begin(binding, t, d.runs.Name(), n, nil)
+	if errors.Is(e, jobs.ErrHeld) {
+		return nil, fmt.Errorf("%w: %w", ErrConflict, e)
+	}
+	if errors.Is(e, jobs.ErrConflict) {
+		return nil, ErrConflict
+	}
 	if e != nil {
-		if errors.Is(e, jobs.ErrConflict) {
-			return nil, ErrConflict
-		}
 		return nil, e
 	}
 	j, e = d.deliver(s, j, nonce)
@@ -435,6 +438,9 @@ func (d *Dispatcher) runJob(p *Proposal, b *baseData, x Binding, name, digest st
 		return nil, e
 	}
 	j, nonce, e := s.Begin(binding, t, d.runs.Name(), x.Preview.Version, register)
+	if errors.Is(e, jobs.ErrHeld) {
+		return nil, fmt.Errorf("%w: %w", ErrConflict, e)
+	}
 	if errors.Is(e, jobs.ErrConflict) {
 		return nil, ErrConflict
 	}

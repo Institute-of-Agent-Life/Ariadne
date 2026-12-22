@@ -373,6 +373,9 @@ func transaction[T any](original *Dispatcher, fn func(*Dispatcher, conflicts) (*
 	if e != nil {
 		return nil, e
 	}
+	if e = d.migrate(); e != nil {
+		return nil, e
+	}
 	return fn(d, blocked)
 }
 

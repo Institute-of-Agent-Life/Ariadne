@@ -6,6 +6,8 @@ import (
 	"path"
 	"strconv"
 	"strings"
+
+	decisions "github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 )
 
 // The index is a durable promise of an identity, not a pointer to the latest
@@ -20,7 +22,12 @@ type httpIndex struct {
 	Allocated    bool   `json:"allocated,omitempty"`
 	Complete     bool   `json:"complete"`
 	ResultSHA256 string `json:"result_sha256,omitempty"`
+	// Planned names what else a decision writes: its id, or its other files.
+	Planned []string `json:"planned,omitempty"`
 }
+
+// NewRequestID names a request of a caller that has no id of its own.
+func NewRequestID() string { return "req-" + token() }
 
 type operation[T any] struct {
 	preflight func() error
@@ -29,6 +36,7 @@ type operation[T any] struct {
 	file      func(httpIndex) string
 	load      func(httpIndex) (*T, error)
 	publish   func(*Dispatcher, httpIndex) (*T, error)
+	done      func() error // after the index of a publication is complete
 }
 
 // The index is replaced at allocation and completion. Require the same
@@ -121,6 +129,7 @@ func indexed[T any](d *Dispatcher, kind, request string, input any, op operation
 			}
 		}
 		var obj *T
+		var done func() error
 		file := op.file(*r)
 		if e = parents(d.work, file, false); e == nil {
 			_, e = d.work.Lstat(file)
@@ -146,6 +155,7 @@ func indexed[T any](d *Dispatcher, kind, request string, input any, op operation
 			if e = d.httpStage("http-published"); e != nil {
 				return nil, e
 			}
+			done = op.done
 		}
 		result := hash(encode(obj))
 		if r.Complete {
@@ -158,6 +168,9 @@ func indexed[T any](d *Dispatcher, kind, request string, input any, op operation
 			if e = replace(d.work, name, encode(r)); e != nil {
 				return nil, e
 			}
+		}
+		if done != nil {
+			return obj, done()
 		}
 		return obj, nil
 	})
@@ -604,6 +617,9 @@ func (d *Dispatcher) CreateSweepRequest(request, base, lever, each string) (*Swe
 		},
 	})
 }
+
+// AdoptRequest adopts an exception without a preview. It is the way in that
+// existed before decisions did, and it records one like every other.
 func (d *Dispatcher) AdoptRequest(request, id, run, by string) (*Adoption, error) {
 	file := func(r httpIndex) string { return "adoptions/" + r.ID + ".json" }
 	return indexed(d, "adoption", request, []string{id, run, by}, operation[Adoption]{
@@ -611,23 +627,29 @@ func (d *Dispatcher) AdoptRequest(request, id, run, by string) (*Adoption, error
 			if !valid(id) || !valid(run) || strings.TrimSpace(by) == "" {
 				return ErrInvalid
 			}
-			r.ID = "adopt-" + token()
+			if known, e := decisions.Known(d.work, request); e != nil {
+				return e
+			} else if known {
+				return ErrConflict // of a decision that came in another way
+			}
+			r.ID, r.Planned = "adopt-"+token(), []string{decisions.ID(request)}
 			return nil
 		},
 		file: file,
 		load: func(r httpIndex) (*Adoption, error) {
 			a, e := readJSON[Adoption](d.work, file(r))
-			if e != nil || a.Schema != "ariadne.adoption/v1" || a.ID != r.ID || a.Proposal != id || a.Run != run || a.By != by {
+			if e != nil || a.Schema != "ariadne.adoption/v1" || a.ID != r.ID || a.Proposal != id || a.Run != run || a.By != by || a.DecisionRequestID != "" && a.DecisionRequestID != request {
 				return nil, ErrStale
 			}
 			return a, nil
 		},
 		publish: func(d *Dispatcher, r httpIndex) (*Adoption, error) {
-			a, e := d.adopt(r.ID, id, run, by)
+			a, in, e := d.PlanAdoption(r.ID, request, id, run, by)
 			if e != nil {
 				return nil, e
 			}
-			return a, replace(d.work, file(r), encode(a))
+			return a, d.commit("adoption", r, in, a)
 		},
+		done: d.closed,
 	})
 }

@@ -32,6 +32,8 @@ type Proposal struct {
 	Generated     bool   `json:"generated,omitempty"`
 	ContentSHA256 string `json:"content_sha256,omitempty"`
 	CreatedAt     string `json:"created_at,omitempty"`
+	// Prior is only part of the answer to a new proposal, never of the record.
+	Prior []PriorDecision `json:"prior_decisions,omitempty"`
 	// Set by validate. Nothing can derive changed code without it.
 	change *scriptChange
 }
@@ -39,7 +41,10 @@ type Proposal struct {
 func proposalID(base, request string) string {
 	return "prop-" + hash([]byte(base + "\n" + request))[:32]
 }
-func (p Proposal) digest() string  { p.ContentSHA256 = ""; p.CreatedAt = ""; return canonical(p) }
+func (p Proposal) digest() string {
+	p.ContentSHA256, p.CreatedAt, p.Prior = "", "", nil
+	return canonical(p)
+}
 func (p *Proposal) dir() string    { return "proposals/" + p.ID }
 func (p *Proposal) source() string { return p.dir() + "/source/" + p.ContentSHA256 }
 func (d *Dispatcher) Proposal(id string) (*Proposal, error) {
@@ -50,7 +55,7 @@ func (d *Dispatcher) Proposal(id string) (*Proposal, error) {
 	if e != nil {
 		return nil, e
 	}
-	if p.ID != id || p.Schema != "ariadne.proposal/v1" || p.ID != proposalID(p.Base.Run, p.RequestID) || p.ContentSHA256 != p.digest() {
+	if p.ID != id || p.Schema != "ariadne.proposal/v1" || p.ID != proposalID(p.Base.Run, p.RequestID) || p.ContentSHA256 != p.digest() || p.Prior != nil {
 		return nil, ErrStale
 	}
 	return p, nil
@@ -84,8 +89,9 @@ func (d *Dispatcher) Propose(in Input) (*Proposal, error) {
 			p, e = d.propose(in, b, false)
 		}
 		if e != nil {
-			e = d.refuse(Request{Proposal: proposalID(in.Base.Run, in.RequestID), RequestID: in.RequestID, RequestedBy: in.CreatedBy}, in.Scope, e)
+			return p, d.refuse(Request{Proposal: proposalID(in.Base.Run, in.RequestID), RequestID: in.RequestID, RequestedBy: in.CreatedBy}, in.Scope, e)
 		}
+		p.Prior, e = d.prior(p)
 		return p, e
 	})
 }

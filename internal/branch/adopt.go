@@ -33,34 +33,29 @@ type Adoption struct {
 	Outside        string   `json:"outside"`
 	Batch          string   `json:"batch"`
 	Conflicts      []string `json:"conflicts"`
+	// Adoptions from before decisions existed have none.
+	DecisionRequestID string `json:"decision_request_id,omitempty"`
 }
 
+// Adoptions lists those that nobody withdrew. One that conflicts with another
+// is among them, although it does not apply.
 func (d *Dispatcher) Adoptions() ([]Adoption, error) {
-	files, e := list(d.work, "adoptions")
+	all, e := d.AdoptionHistory()
 	if e != nil {
 		return nil, e
 	}
 	out := []Adoption{}
-	for _, file := range files {
-		a, e := readJSON[Adoption](d.work, "adoptions/"+file)
-		if e != nil || a.ID+".json" != file || a.Schema != "ariadne.adoption/v1" {
-			return nil, ErrStale
+	for _, a := range all {
+		if a.WithdrawnBy == "" {
+			out = append(out, a.Adoption)
 		}
-		out = append(out, *a)
 	}
 	return out, nil
 }
+
+// Adopt is AdoptRequest for a caller that will not retry.
 func (d *Dispatcher) Adopt(id, run, by string) (*Adoption, error) {
-	return locked(d, func() (*Adoption, error) {
-		a, e := d.adopt("adopt-"+token(), id, run, by)
-		if e != nil {
-			return nil, e
-		}
-		if e = write(d.work, "adoptions/"+a.ID+".json", encode(a)); e != nil {
-			return nil, e
-		}
-		return a, syncDir(d.work, "adoptions")
-	})
+	return d.AdoptRequest(NewRequestID(), id, run, by)
 }
 func (d *Dispatcher) adopt(identity, id, run, by string) (*Adoption, error) {
 	if !valid(run) || strings.TrimSpace(by) == "" {
@@ -153,12 +148,12 @@ func (d *Dispatcher) adopt(identity, id, run, by string) (*Adoption, error) {
 		}
 		a.Batch = "pass"
 	}
-	old, e := d.Adoptions()
+	old, e := d.AdoptionHistory()
 	if e != nil {
 		return nil, e
 	}
 	for _, prior := range old {
-		if prior.Study != a.Study || prior.Synthetic != a.Synthetic {
+		if !prior.Effective() || prior.Study != a.Study || prior.Synthetic != a.Synthetic {
 			continue
 		}
 		for _, first := range prior.Changes {
