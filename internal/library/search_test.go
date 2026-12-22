@@ -22,8 +22,9 @@ type book struct {
 	receipts map[string]Receipt
 	evidence map[string]LookupNotFound
 	refuse   error
-	fail     bool // the process ends before the receipt
-	guarded  int  // records of what left
+	fail     bool             // the process ends before the receipt
+	egress   map[string]Query // records of what may leave, by request
+	checked  int
 }
 
 func (b *book) Find(x Task) (string, string, error) {
@@ -88,7 +89,7 @@ func (l *lab) desk(t testing.TB) (*Search, *book, map[string]*Scripted) {
 	t.Helper()
 	s, err := script()
 	must(t, err)
-	b := &book{tasks: map[string]Task{}, states: map[string]string{}, receipts: map[string]Receipt{}, evidence: map[string]LookupNotFound{}}
+	b := &book{tasks: map[string]Task{}, states: map[string]string{}, receipts: map[string]Receipt{}, evidence: map[string]LookupNotFound{}, egress: map[string]Query{}}
 	adapters, scripts := map[string]Searcher{}, map[string]*Scripted{}
 	for id, disciplines := range s.Story.Libraries {
 		x := &Scripted{About: Describe{ID: id, Disciplines: disciplines, Lookup: id != "offline"}, Answers: map[string]Results{}, Lose: map[string]bool{"lost": true}}
@@ -106,12 +107,18 @@ func (l *lab) desk(t testing.TB) (*Search, *book, map[string]*Scripted) {
 		x.Answers["no hits"] = Results{[]Hit{}, map[string]int64{"requests": 1}, "p-0"}
 		adapters[id], scripts[id] = x, x
 	}
-	guard := func(_ refs.Study, _ refs.Actor, q Query) (string, error) {
+	guard := func(_ refs.Study, _ refs.Actor, id string, q Query) (string, error) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.checked++
 		if strings.Contains(q.Query, "受限") {
 			return "", errors.New("restricted")
 		}
-		b.guarded++
-		return "egress-1", nil
+		if old, ok := b.egress[id]; ok && !reflect.DeepEqual(old, q) {
+			return "", refs.ErrConflict
+		}
+		b.egress[id] = q
+		return "egress-" + id, nil
 	}
 	return &Search{Store: l.Store, Adapters: adapters, Ledger: b, Guard: guard, Now: func() time.Time { return noon }}, b, scripts
 }
@@ -208,10 +215,10 @@ func TestSearchOnce(t *testing.T) {
 	wait.Wait()
 	first, err := ask(bot, "one", "reply")
 	must(t, err)
-	if b.guarded != 1 {
-		t.Fatal("records of one request:", b.guarded)
+	if len(b.egress) != 1 {
+		t.Fatal("records of one request:", b.egress)
 	}
-	if first.State != Finished || scripts["fixture"].Requests() != 1 || b.tasks[first.Job].Parent != "job-1" || b.tasks[first.Job].Egress != "egress-1" {
+	if first.State != Finished || scripts["fixture"].Requests() != 1 || b.tasks[first.Job].Parent != "job-1" || b.tasks[first.Job].Egress != "egress-one" {
 		t.Fatalf("%+v %+v", first, b.tasks)
 	}
 	if rec := decode[Record](t, *first.Record); rec.Results[0].Source == nil || *rec.Results[0].Source != known.Ref || rec.Results[1].Source != nil {
@@ -313,7 +320,7 @@ func TestResend(t *testing.T) {
 	first, err := ask("reply", "psychology")
 	must(t, err)
 	delete(search.Adapters, "fixture")
-	search.Guard = func(refs.Study, refs.Actor, Query) (string, error) {
+	search.Guard = func(refs.Study, refs.Actor, string, Query) (string, error) {
 		t.Error("checked again")
 		return "", errors.New("restricted")
 	}
@@ -324,15 +331,95 @@ func TestResend(t *testing.T) {
 		_, err = ask(other[0], other[1])
 		is(t, err, refs.ErrConflict)
 	}
-	if b.guarded != 1 || scripts["fixture"].Requests() != 1 || len(b.tasks) != 1 {
-		t.Fatal("a repeat left something:", b.guarded, scripts["fixture"].Requests(), len(b.tasks))
+	if len(b.egress) != 1 || scripts["fixture"].Requests() != 1 || len(b.tasks) != 1 {
+		t.Fatal("a repeat left something:", b.egress, scripts["fixture"].Requests(), len(b.tasks))
 	}
 	// A new request still needs both.
 	_, err = search.Run(t.Context(), study, me, SearchRequest{"two", Query{"fixture", "psychology", "reply", nil}})
 	refused(t, err, "out_of_scope")
 }
 
-// A provider remembers what it took, whoever restarts in the meantime.
+// stopping ends the process at one step of the way out: before or after what
+// the ledger or the guard does.
+type stopping struct {
+	*book
+	at string
+}
+
+var errStopped = errors.New("stopped")
+
+func (s *stopping) stop(at string) error {
+	if s.at == at {
+		s.at = ""
+		return errStopped
+	}
+	return nil
+}
+func (s *stopping) Register(x Task) (string, string, error) {
+	job, state, err := s.book.Register(x)
+	return job, state, errors.Join(err, s.stop("registered"))
+}
+func (s *stopping) Send(job string) (bool, error) {
+	if err := s.stop("unsent"); err != nil {
+		return false, err
+	}
+	mine, err := s.book.Send(job)
+	return mine, errors.Join(err, s.stop("sent"))
+}
+
+// Wherever a request was interrupted, it has one record of what left, one job
+// and at most one query. What may leave is checked again before it does.
+func TestInterrupted(t *testing.T) {
+	t.Parallel()
+	for _, at := range []string{"guarded", "registered", "unsent", "sent"} {
+		t.Run(at, func(t *testing.T) {
+			t.Parallel()
+			l := fresh(t)
+			search, b, scripts := l.desk(t)
+			ledger := &stopping{b, at}
+			search.Ledger = ledger
+			guard := search.Guard
+			search.Guard = func(s refs.Study, by refs.Actor, id string, q Query) (string, error) {
+				record, err := guard(s, by, id, q)
+				return record, errors.Join(err, ledger.stop("guarded"))
+			}
+			q := Query{"fixture", "psychology", "reply", map[string]string{"year": "2026"}}
+			ask := func() (Outcome, error) { return search.Run(t.Context(), study, me, SearchRequest{"one", q}) }
+			_, err := ask()
+			is(t, err, errStopped)
+			if scripts["fixture"].Requests() != 0 {
+				t.Fatal("an interrupted request left")
+			}
+			if at == "sent" {
+				// It may have left, so nobody sends it again. The provider knows.
+				out, err := ask()
+				if err != nil || out.State != Sent || b.checked != 1 {
+					t.Fatal(out, err, b.checked)
+				}
+				out, err = search.Reconcile(t.Context(), Pending{out.Job, study, me, q})
+				if err != nil || out.State != NotRun || scripts["fixture"].Requests() != 0 || len(b.egress) != 1 || len(b.tasks) != 1 {
+					t.Fatal(out, err)
+				}
+				return
+			}
+			b.refuse = errors.New("expired")
+			if _, err = ask(); !errors.Is(err, b.refuse) || scripts["fixture"].Requests() != 0 {
+				t.Fatal("sent without a grant", err)
+			}
+			b.refuse = nil
+			out, err := ask()
+			if err != nil || out.State != Finished || b.checked != 3 {
+				t.Fatal(out, err, b.checked)
+			}
+			if len(b.egress) != 1 || len(b.tasks) != 1 || len(b.receipts) != 1 || scripts["fixture"].Requests() != 1 || b.tasks[out.Job].Egress != "egress-one" {
+				t.Fatal("more than one of something:", b.egress, b.tasks, scripts["fixture"].Requests())
+			}
+		})
+	}
+}
+
+// A provider remembers what it took and what it replied, whoever restarts in the
+// meantime and whatever it would reply now.
 func TestRestart(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
@@ -351,9 +438,18 @@ func TestRestart(t *testing.T) {
 		t.Fatal("a provider without a memory is no evidence", out, err)
 	}
 	scripts["fixture"].Taken = taken
+	want := scripts["fixture"].Answers["lost"]
+	scripts["fixture"].Answers["lost"] = Results{[]Hit{}, map[string]int64{"requests": 9}, "p-9"}
+	if _, err = scripts["fixture"].Search(t.Context(), lost.Job, q); err == nil {
+		t.Error("one request has two replies")
+	}
 	out, err = search.Reconcile(t.Context(), Pending{lost.Job, study, me, q})
 	if err != nil || out.State != Finished || len(b.evidence) != 0 {
 		t.Fatal(out, err)
+	}
+	rec := decode[Record](t, *out.Record)
+	if len(rec.Results) != len(want.Hits) || rec.ProviderRequestID != want.ProviderRequestID || !reflect.DeepEqual(rec.Usage, want.Usage) || b.receipts[lost.Job].ProviderRequestID != want.ProviderRequestID {
+		t.Fatalf("the reply was %+v, and is now %+v", want, rec)
 	}
 }
 

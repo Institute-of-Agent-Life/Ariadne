@@ -130,11 +130,12 @@ type Search struct {
 	Adapters map[string]Searcher
 	Ledger   Ledger
 	// Guard checks every word of a query, its filters too, for restricted text,
-	// records what is about to leave and returns the id of that record.
-	Guard func(study refs.Study, by refs.Actor, q Query) (string, error)
+	// records what is about to leave and returns the id of that record. A request
+	// that was interrupted before it left comes here again, maybe from several
+	// callers at once. Each time it is checked again, but it has one record: the
+	// same request id gets the same one, and with another query it is a conflict.
+	Guard func(study refs.Study, by refs.Actor, requestID string, q Query) (string, error)
 	Now   func() time.Time
-
-	mu sync.Mutex // one claim at a time, so that a repeat leaves no second record
 }
 
 type SearchRequest struct {
@@ -214,8 +215,6 @@ func (s *Search) claim(study refs.Study, by refs.Actor, q SearchRequest) (out Ou
 	parent, _ := by.Seat()
 	task := Task{RequestID: q.RequestID, Study: study, Parent: parent, Library: q.Library,
 		QuerySHA256: query, FiltersSHA256: filters, Disciplines: []string{q.Discipline}}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	out.Job, out.State, err = s.Ledger.Find(task)
 	if err != nil {
 		return out, false, err
@@ -228,7 +227,7 @@ func (s *Search) claim(study refs.Study, by refs.Actor, q SearchRequest) (out Ou
 		if blank(q.Query.Query) {
 			return out, false, invalid("query")
 		}
-		if task.Egress, err = s.Guard(study, by, q.Query); err != nil {
+		if task.Egress, err = s.Guard(study, by, q.RequestID, q.Query); err != nil {
 			return out, false, err
 		}
 		if out.Job, out.State, err = s.Ledger.Register(task); err != nil {
@@ -411,8 +410,9 @@ type Scripted struct {
 	About   Describe
 	Answers map[string]Results // by the words of the query, one without hits too
 	Lose    map[string]bool    // queries whose answer is lost on the way back
-	// Taken is a folder of its own that remembers which requests arrived, as a
-	// provider does. Without it nobody can say that one never did.
+	// Taken is a folder of its own that remembers which requests arrived and what
+	// the reply was, as a provider does. Without it nobody can say that one never
+	// did.
 	Taken *os.Root
 
 	mu       sync.Mutex
@@ -435,7 +435,7 @@ func (s *Scripted) Search(_ context.Context, clientToken string, q Query) (Resul
 		return Results{}, errUnscripted
 	}
 	if s.Taken != nil {
-		if err := fs.Publish(s.Taken, takenName(clientToken), q.Query, nil); err != nil {
+		if err := fs.Publish(s.Taken, takenName(clientToken), answer, nil); err != nil {
 			return Results{}, err
 		}
 	}
@@ -452,17 +452,11 @@ func (s *Scripted) Lookup(_ context.Context, clientToken string) (string, Result
 	case s.Taken == nil:
 		return "", Results{}, errForgotten
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var words string
-	if err := fs.Read(s.Taken, takenName(clientToken), &words); errors.Is(err, os.ErrNotExist) {
+	var answer Results
+	if err := fs.Read(s.Taken, takenName(clientToken), &answer); errors.Is(err, os.ErrNotExist) {
 		return NotAccepted, Results{}, nil
 	} else if err != nil {
 		return "", Results{}, err
-	}
-	answer, ok := s.Answers[words]
-	if !ok {
-		return "", Results{}, errUnscripted
 	}
 	return Found, answer, nil
 }
