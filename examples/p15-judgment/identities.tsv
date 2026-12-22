@@ -1,0 +1,1618 @@
+合成子項	類型	套件或檔案	測試名	斷言
+R01.81	fixture	examples/p15-judgment/test_cases.py	test_R01_81_habits_single	關閉樣本 · habits.single
+R01.81	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_R01_81_habits_single	關閉樣本 · habits.single
+R01.81	e2e	desktop/e2e/p15.spec.ts	P15 R01.81	關閉樣本 · habits.single
+R01.82	fixture	examples/p15-judgment/test_cases.py	test_R01_82_habits_followed	採用次序 · habits.followed
+R01.82	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_R01_82_habits_followed	採用次序 · habits.followed
+R01.82	e2e	desktop/e2e/p15.spec.ts	P15 R01.82	採用次序 · habits.followed
+R01.83	fixture	examples/p15-judgment/test_cases.py	test_R01_83_habits_inferred_separate	推測標籤 · habits.inferred_separate
+R01.83	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_R01_83_habits_inferred_separate	推測標籤 · habits.inferred_separate
+R01.83	e2e	desktop/e2e/p15.spec.ts	P15 R01.83	推測標籤 · habits.inferred_separate
+R01.84	fixture	examples/p15-judgment/test_cases.py	test_R01_84_habits_said	原話 · habits.said
+R01.84	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_R01_84_habits_said	原話 · habits.said
+R01.84	e2e	desktop/e2e/p15.spec.ts	P15 R01.84	原話 · habits.said
+R01.85	fixture	examples/p15-judgment/test_cases.py	test_R01_85_habits_questioned	反例 · habits.questioned
+R01.85	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_R01_85_habits_questioned	反例 · habits.questioned
+R01.85	e2e	desktop/e2e/p15.spec.ts	P15 R01.85	反例 · habits.questioned
+R01.86	fixture	examples/p15-judgment/test_cases.py	test_R01_86_habits_direct	反查 · habits.direct
+R01.86	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_R01_86_habits_direct	反查 · habits.direct
+R01.86	e2e	desktop/e2e/p15.spec.ts	P15 R01.86	反查 · habits.direct
+R01.87	fixture	examples/p15-judgment/test_cases.py	test_R01_87_habits_this_only	限本條 · habits.this_only
+R01.87	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_R01_87_habits_this_only	限本條 · habits.this_only
+R01.87	e2e	desktop/e2e/p15.spec.ts	P15 R01.87	限本條 · habits.this_only
+R01.88	fixture	examples/p15-judgment/test_cases.py	test_R01_88_habits_similar_here	同研究 · habits.similar_here
+R01.88	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_R01_88_habits_similar_here	同研究 · habits.similar_here
+R01.88	e2e	desktop/e2e/p15.spec.ts	P15 R01.88	同研究 · habits.similar_here
+R01.89	fixture	examples/p15-judgment/test_cases.py	test_R01_89_habits_similar_elsewhere	跨研究 · habits.similar_elsewhere
+R01.89	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_R01_89_habits_similar_elsewhere	跨研究 · habits.similar_elsewhere
+R01.89	e2e	desktop/e2e/p15.spec.ts	P15 R01.89	跨研究 · habits.similar_elsewhere
+R01.90	fixture	examples/p15-judgment/test_cases.py	test_R01_90_habits_difference	差異 · habits.difference
+R01.90	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_R01_90_habits_difference	差異 · habits.difference
+R01.90	e2e	desktop/e2e/p15.spec.ts	P15 R01.90	差異 · habits.difference
+R01.91	fixture	examples/p15-judgment/test_cases.py	test_R01_91_habits_same_context	同境預覽 · habits.same_context
+R01.91	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_R01_91_habits_same_context	同境預覽 · habits.same_context
+R01.91	e2e	desktop/e2e/p15.spec.ts	P15 R01.91	同境預覽 · habits.same_context
+R01.92	fixture	examples/p15-judgment/test_cases.py	test_R01_92_habits_states	逐項決定 · habits.states
+R01.92	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_R01_92_habits_states	逐項決定 · habits.states
+R01.92	e2e	desktop/e2e/p15.spec.ts	P15 R01.92	逐項決定 · habits.states
+R01.93	fixture	examples/p15-judgment/test_cases.py	test_R01_93_habits_history	各版 · habits.history
+R01.93	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_R01_93_habits_history	各版 · habits.history
+R01.93	e2e	desktop/e2e/p15.spec.ts	P15 R01.93	各版 · habits.history
+R01.94	fixture	examples/p15-judgment/test_cases.py	test_R01_94_habits_shrink	縮小 · habits.shrink
+R01.94	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_R01_94_habits_shrink	縮小 · habits.shrink
+R01.94	e2e	desktop/e2e/p15.spec.ts	P15 R01.94	縮小 · habits.shrink
+R01.95	fixture	examples/p15-judgment/test_cases.py	test_R01_95_habits_undo	撤銷 · habits.undo
+R01.95	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_R01_95_habits_undo	撤銷 · habits.undo
+R01.95	e2e	desktop/e2e/p15.spec.ts	P15 R01.95	撤銷 · habits.undo
+R17.05	fixture	examples/p15-judgment/test_cases.py	test_R17_05_rounds_receipts	分輪材料 · rounds.receipts
+R17.05	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_R17_05_rounds_receipts	分輪材料 · rounds.receipts
+R17.05	e2e	desktop/e2e/p15.spec.ts	P15 R17.05	分輪材料 · rounds.receipts
+R17.06	fixture	examples/p15-judgment/test_cases.py	test_R17_06_panel_ranking	匿名排名 · panel.ranking
+R17.06	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_R17_06_panel_ranking	匿名排名 · panel.ranking
+R17.06	e2e	desktop/e2e/p15.spec.ts	P15 R17.06	匿名排名 · panel.ranking
+R17.07	fixture	examples/p15-judgment/test_cases.py	test_R17_07_branches_trace	影響圖 · branches.trace
+R17.07	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_R17_07_branches_trace	影響圖 · branches.trace
+R17.07	e2e	desktop/e2e/p15.spec.ts	P15 R17.07	影響圖 · branches.trace
+R17.08	fixture	examples/p15-judgment/test_cases.py	test_R17_08_branches_arms	發言拆分 · branches.arms
+R17.08	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_R17_08_branches_arms	發言拆分 · branches.arms
+R17.08	e2e	desktop/e2e/p15.spec.ts	P15 R17.08	發言拆分 · branches.arms
+R17.09	fixture	examples/p15-judgment/test_cases.py	test_R17_09_panel_follow	追查 · panel.follow
+R17.09	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_R17_09_panel_follow	追查 · panel.follow
+R17.09	e2e	desktop/e2e/p15.spec.ts	P15 R17.09	追查 · panel.follow
+R17.10	fixture	examples/p15-judgment/test_cases.py	test_R17_10_twin_matched	逐題對照 · twin.matched
+R17.10	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_R17_10_twin_matched	逐題對照 · twin.matched
+R17.10	e2e	desktop/e2e/p15.spec.ts	P15 R17.10	逐題對照 · twin.matched
+R17.11	fixture	examples/p15-judgment/test_cases.py	test_R17_11_twin_indirect	補錄影響 · twin.indirect
+R17.11	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_R17_11_twin_indirect	補錄影響 · twin.indirect
+R17.11	e2e	desktop/e2e/p15.spec.ts	P15 R17.11	補錄影響 · twin.indirect
+R17.12	fixture	examples/p15-judgment/test_cases.py	test_R17_12_cross_full	模型資料 · cross.full
+R17.12	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_R17_12_cross_full	模型資料 · cross.full
+R17.12	e2e	desktop/e2e/p15.spec.ts	P15 R17.12	模型資料 · cross.full
+R17.13	fixture	examples/p15-judgment/test_cases.py	test_R17_13_twin_grid	時期 · twin.grid
+R17.13	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_R17_13_twin_grid	時期 · twin.grid
+R17.13	e2e	desktop/e2e/p15.spec.ts	P15 R17.13	時期 · twin.grid
+R17.14	fixture	examples/p15-judgment/test_cases.py	test_R17_14_action_first	各經歷首次偏離 · action.first
+R17.14	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_R17_14_action_stages	各經歷首次偏離 · action.first
+R17.14	e2e	desktop/e2e/p15.spec.ts	P15 R17.14	各經歷首次偏離 · action.first
+R17.15	fixture	examples/p15-judgment/test_cases.py	test_R17_15_panel_attributes	改判因素 · panel.attributes
+R17.15	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_R17_15_panel_attributes	改判因素 · panel.attributes
+R17.15	e2e	desktop/e2e/p15.spec.ts	P15 R17.15	改判因素 · panel.attributes
+Q11582	fixture	examples/p15-judgment/test_cases.py	test_Q11582_habits_questioned	關閉後改判 · habits.questioned
+Q11582	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_Q11582_habits_questioned	關閉後改判 · habits.questioned
+Q11582	e2e	desktop/e2e/p15.spec.ts	P15 Q11582	關閉後改判 · habits.questioned
+Q11583	fixture	examples/p15-judgment/test_cases.py	test_Q11583_habits_states	回查授權 · habits.states
+Q11583	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_Q11583_habits_states	回查授權 · habits.states
+Q11583	e2e	desktop/e2e/p15.spec.ts	P15 Q11583	回查授權 · habits.states
+V336/01	fixture	examples/p15-judgment/test_cases.py	test_V336_01_habits_said	本人說明 · habits.said
+V336/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_V336_01_habits_said	本人說明 · habits.said
+V336/01	e2e	desktop/e2e/p15.spec.ts	P15 V336/01	本人說明 · habits.said
+V336/02	fixture	examples/p15-judgment/test_cases.py	test_V336_02_habits_direct	雙引用 · habits.direct
+V336/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_V336_02_habits_direct	雙引用 · habits.direct
+V336/02	e2e	desktop/e2e/p15.spec.ts	P15 V336/02	雙引用 · habits.direct
+V336/03	fixture	examples/p15-judgment/test_cases.py	test_V336_03_habits_difference	相似差異 · habits.difference
+V336/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_V336_03_habits_difference	相似差異 · habits.difference
+V336/03	e2e	desktop/e2e/p15.spec.ts	P15 V336/03	相似差異 · habits.difference
+V336/04	fixture	examples/p15-judgment/test_cases.py	test_V336_04_habits_after	預覽排序 · habits.after
+V336/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_V336_04_habits_after	預覽排序 · habits.after
+V336/04	e2e	desktop/e2e/p15.spec.ts	P15 V336/04	預覽排序 · habits.after
+V336/05	fixture	examples/p15-judgment/test_cases.py	test_V336_05_habits_states	確認與保留 · habits.states
+V336/05	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_V336_05_habits_states	確認與保留 · habits.states
+V336/05	e2e	desktop/e2e/p15.spec.ts	P15 V336/05	確認與保留 · habits.states
+V336/06	fixture	examples/p15-judgment/test_cases.py	test_V336_06_habits_reopened	重開範圍 · habits.reopened
+V336/06	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_V336_06_habits_reopened	重開範圍 · habits.reopened
+V336/06	e2e	desktop/e2e/p15.spec.ts	P15 V336/06	重開範圍 · habits.reopened
+V336/07	fixture	examples/p15-judgment/test_cases.py	test_V336_07_habits_undo	撤銷 · habits.undo
+V336/07	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_V336_07_habits_undo	撤銷 · habits.undo
+V336/07	e2e	desktop/e2e/p15.spec.ts	P15 V336/07	撤銷 · habits.undo
+V336/08	fixture	examples/p15-judgment/test_cases.py	test_V336_08_habits_this_only	單項模式 · habits.this_only
+V336/08	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_V336_08_habits_this_only	單項模式 · habits.this_only
+V336/08	e2e	desktop/e2e/p15.spec.ts	P15 V336/08	單項模式 · habits.this_only
+V335/01	fixture	examples/p15-judgment/test_cases.py	test_V335_01_habits_no_reason	關閉留空 · habits.no_reason
+V335/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_V335_01_habits_no_reason	關閉留空 · habits.no_reason
+V335/01	e2e	desktop/e2e/p15.spec.ts	P15 V335/01	關閉留空 · habits.no_reason
+V335/02	fixture	examples/p15-judgment/test_cases.py	test_V335_02_habits_reminders	三次切表 · habits.reminders
+V335/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_V335_02_habits_reminders	三次切表 · habits.reminders
+V335/02	e2e	desktop/e2e/p15.spec.ts	P15 V335/02	三次切表 · habits.reminders
+V335/03	fixture	examples/p15-judgment/test_cases.py	test_V335_03_habits_manual	手動採用 · habits.manual
+V335/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_V335_03_habits_manual	手動採用 · habits.manual
+V335/03	e2e	desktop/e2e/p15.spec.ts	P15 V335/03	手動採用 · habits.manual
+V335/04	fixture	examples/p15-judgment/test_cases.py	test_V335_04_habits_followed	依據頁 · habits.followed
+V335/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_V335_04_habits_followed	依據頁 · habits.followed
+V335/04	e2e	desktop/e2e/p15.spec.ts	P15 V335/04	依據頁 · habits.followed
+V335/05	fixture	examples/p15-judgment/test_cases.py	test_V335_05_habits_questioned	推測失效 · habits.questioned
+V335/05	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_V335_05_habits_questioned	推測失效 · habits.questioned
+V335/05	e2e	desktop/e2e/p15.spec.ts	P15 V335/05	推測失效 · habits.questioned
+V335/06	fixture	examples/p15-judgment/test_cases.py	test_V335_06_habits_no_dnd	重開設定 · habits.no_dnd
+V335/06	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_V335_06_habits_no_dnd	重開設定 · habits.no_dnd
+V335/06	e2e	desktop/e2e/p15.spec.ts	P15 V335/06	重開設定 · habits.no_dnd
+V127/01	fixture	examples/p15-judgment/test_cases.py	test_V127_01_panel_memory_filtered	任務、助手、版本聯合篩選 · panel.memory.filtered
+V127/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V127_01_panel_memory_filtered	任務、助手、版本聯合篩選 · panel.memory.filtered
+V127/01	e2e	desktop/e2e/p15.spec.ts	P15 V127/01	任務、助手、版本聯合篩選 · panel.memory.filtered
+V127/01	fixture	examples/p15-judgment/test_cases.py	test_V127_01_filter_seat	20 → 0 · seat
+V127/01	fixture	examples/p15-judgment/test_cases.py	test_V127_01_filter_version	20 → 0 · version
+V127/02	fixture	examples/p15-judgment/test_cases.py	test_V127_02_panel_memory	單例重複 · panel.memory
+V127/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V127_02_panel_memory	單例重複 · panel.memory
+V127/02	e2e	desktop/e2e/p15.spec.ts	P15 V127/02	單例重複 · panel.memory
+V127/03	fixture	examples/p15-judgment/test_cases.py	test_V127_03_panel_memory_unknown	版本未知 · panel.memory.unknown
+V127/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V127_03_panel_memory_unknown	版本未知 · panel.memory.unknown
+V127/03	e2e	desktop/e2e/p15.spec.ts	P15 V127/03	版本未知 · panel.memory.unknown
+V127/04	fixture	examples/p15-judgment/test_cases.py	test_V127_04_panel_paused_paper	暫停分支後論文排程 · panel.paused_paper
+V127/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V127_04_panel_paused_paper	暫停分支後論文排程 · panel.paused_paper
+V127/04	e2e	desktop/e2e/p15.spec.ts	P15 V127/04	暫停分支後論文排程 · panel.paused_paper
+V131/01	fixture	examples/p15-judgment/test_cases.py	test_V131_01_panel_ranking	首輪兩榜 · panel.ranking
+V131/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V131_01_panel_ranking	首輪兩榜 · panel.ranking
+V131/01	e2e	desktop/e2e/p15.spec.ts	P15 V131/01	首輪兩榜 · panel.ranking
+V131/02	fixture	examples/p15-judgment/test_cases.py	test_V131_02_panel_hundred	自評滿分 · panel.hundred
+V131/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V131_02_panel_hundred	自評滿分 · panel.hundred
+V131/02	e2e	desktop/e2e/p15.spec.ts	P15 V131/02	自評滿分 · panel.hundred
+V131/03	fixture	examples/p15-judgment/test_cases.py	test_V131_03_panel_missing	缺評 · panel.missing
+V131/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V131_03_panel_missing	缺評 · panel.missing
+V131/03	e2e	desktop/e2e/p15.spec.ts	P15 V131/03	缺評 · panel.missing
+V131/04	fixture	examples/p15-judgment/test_cases.py	test_V131_04_panel_original	原件 · panel.original
+V131/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V131_04_panel_original	原件 · panel.original
+V131/04	e2e	desktop/e2e/p15.spec.ts	P15 V131/04	原件 · panel.original
+V121/01	fixture	examples/p15-judgment/test_cases.py	test_V121_01_rounds_receipts	三席四輪 · rounds.receipts
+V121/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V121_01_rounds_receipts	三席四輪 · rounds.receipts
+V121/01	e2e	desktop/e2e/p15.spec.ts	P15 V121/01	三席四輪 · rounds.receipts
+V121/02	fixture	examples/p15-judgment/test_cases.py	test_V121_02_rounds_extra_invalid	分輪越界 · rounds.extra_invalid
+V121/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V121_02_rounds_extra_invalid	分輪越界 · rounds.extra_invalid
+V121/02	e2e	desktop/e2e/p15.spec.ts	P15 V121/02	分輪越界 · rounds.extra_invalid
+V121/03	fixture	examples/p15-judgment/test_cases.py	test_V121_03_rounds_exposed	舊會話 · rounds.exposed
+V121/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V121_03_rounds_exposed	舊會話 · rounds.exposed
+V121/03	e2e	desktop/e2e/p15.spec.ts	P15 V121/03	舊會話 · rounds.exposed
+V121/04	fixture	examples/p15-judgment/test_cases.py	test_V121_04_rounds_unchanged	另設輪次 · rounds.unchanged
+V121/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V121_04_rounds_unchanged	另設輪次 · rounds.unchanged
+V121/04	e2e	desktop/e2e/p15.spec.ts	P15 V121/04	另設輪次 · rounds.unchanged
+V122/01	fixture	examples/p15-judgment/test_cases.py	test_V122_01_rounds_diagnosis	解除與缺口 · rounds.diagnosis
+V122/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V122_01_rounds_diagnosis	解除與缺口 · rounds.diagnosis
+V122/01	e2e	desktop/e2e/p15.spec.ts	P15 V122/01	解除與缺口 · rounds.diagnosis
+V122/02	fixture	examples/p15-judgment/test_cases.py	test_V122_02_rounds_dialogue	質疑回應 · rounds.dialogue
+V122/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V122_02_rounds_dialogue	質疑回應 · rounds.dialogue
+V122/02	e2e	desktop/e2e/p15.spec.ts	P15 V122/02	質疑回應 · rounds.dialogue
+V122/03	fixture	examples/p15-judgment/test_cases.py	test_V122_03_rounds_supplemental	補件修訂 · rounds.supplemental
+V122/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V122_03_rounds_supplemental	補件修訂 · rounds.supplemental
+V122/03	e2e	desktop/e2e/p15.spec.ts	P15 V122/03	補件修訂 · rounds.supplemental
+V122/04	fixture	examples/p15-judgment/test_cases.py	test_V122_04_rounds_formal	樣本待確認 · rounds.formal
+V122/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V122_04_rounds_formal	樣本待確認 · rounds.formal
+V122/04	e2e	desktop/e2e/p15.spec.ts	P15 V122/04	樣本待確認 · rounds.formal
+V123/01	fixture	examples/p15-judgment/test_cases.py	test_V123_01_rounds_isolated	獨立提交 · rounds.isolated
+V123/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V123_01_rounds_isolated	獨立提交 · rounds.isolated
+V123/01	e2e	desktop/e2e/p15.spec.ts	P15 V123/01	獨立提交 · rounds.isolated
+V123/02	fixture	examples/p15-judgment/test_cases.py	test_V123_02_rounds_own_only	本人舊意見 · rounds.own_only
+V123/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V123_02_rounds_own_only	本人舊意見 · rounds.own_only
+V123/02	e2e	desktop/e2e/p15.spec.ts	P15 V123/02	本人舊意見 · rounds.own_only
+V123/03	fixture	examples/p15-judgment/test_cases.py	test_V123_03_rounds_reconsider	回看改判 · rounds.reconsider
+V123/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V123_03_rounds_reconsider	回看改判 · rounds.reconsider
+V123/03	e2e	desktop/e2e/p15.spec.ts	P15 V123/03	回看改判 · rounds.reconsider
+V123/04	fixture	examples/p15-judgment/test_cases.py	test_V123_04_rounds_no_history	首輪 · rounds.no_history
+V123/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V123_04_rounds_no_history	首輪 · rounds.no_history
+V123/04	e2e	desktop/e2e/p15.spec.ts	P15 V123/04	首輪 · rounds.no_history
+V124/01	fixture	examples/p15-judgment/test_cases.py	test_V124_01_rounds_parallel	觸發條件 · rounds.parallel
+V124/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V124_01_rounds_parallel	觸發條件 · rounds.parallel
+V124/01	e2e	desktop/e2e/p15.spec.ts	P15 V124/01	觸發條件 · rounds.parallel
+V124/02	fixture	examples/p15-judgment/test_cases.py	test_V124_02_rounds_matched	隔離記憶 · rounds.matched
+V124/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V124_02_rounds_matched	隔離記憶 · rounds.matched
+V124/02	e2e	desktop/e2e/p15.spec.ts	P15 V124/02	隔離記憶 · rounds.matched
+V124/03	fixture	examples/p15-judgment/test_cases.py	test_V124_03_rounds_confounded	材料差異 · rounds.confounded
+V124/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V124_03_rounds_confounded	材料差異 · rounds.confounded
+V124/03	e2e	desktop/e2e/p15.spec.ts	P15 V124/03	材料差異 · rounds.confounded
+V124/04	fixture	examples/p15-judgment/test_cases.py	test_V124_04_stop_paused_both	暫停進度 · stop.paused_both
+V124/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V124_04_stop_paused_both	暫停進度 · stop.paused_both
+V124/04	e2e	desktop/e2e/p15.spec.ts	P15 V124/04	暫停進度 · stop.paused_both
+V124/05	fixture	examples/p15-judgment/test_cases.py	test_V124_05_rounds_causal	單次分歧 · rounds.causal
+V124/05	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V124_05_rounds_causal	單次分歧 · rounds.causal
+V124/05	e2e	desktop/e2e/p15.spec.ts	P15 V124/05	單次分歧 · rounds.causal
+V125/01	fixture	examples/p15-judgment/test_cases.py	test_V125_01_stop_volatile	波動對照 · stop.volatile
+V125/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V125_01_stop_volatile	波動對照 · stop.volatile
+V125/01	e2e	desktop/e2e/p15.spec.ts	P15 V125/01	波動對照 · stop.volatile
+V125/02	fixture	examples/p15-judgment/test_cases.py	test_V125_02_stop_counts	成功與失敗次數 · stop.counts
+V125/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V125_02_stop_continuing	成功與失敗次數 · stop.counts
+V125/02	e2e	desktop/e2e/p15.spec.ts	P15 V125/02	成功與失敗次數 · stop.counts
+V125/03	fixture	examples/p15-judgment/test_cases.py	test_V125_03_stop_resumed	次數模式 · stop.resumed
+V125/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V125_03_stop_resumed	次數模式 · stop.resumed
+V125/03	e2e	desktop/e2e/p15.spec.ts	P15 V125/03	次數模式 · stop.resumed
+V125/04	fixture	examples/p15-judgment/test_cases.py	test_V125_04_stop_budget	額度暫停 · stop.budget
+V125/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V125_04_stop_budget	額度暫停 · stop.budget
+V125/04	e2e	desktop/e2e/p15.spec.ts	P15 V125/04	額度暫停 · stop.budget
+V126/01	fixture	examples/p15-judgment/test_cases.py	test_V126_01_rounds_history_sizes	歷史拆分 · rounds.history_sizes
+V126/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V126_01_rounds_history_sizes	歷史拆分 · rounds.history_sizes
+V126/01	e2e	desktop/e2e/p15.spec.ts	P15 V126/01	歷史拆分 · rounds.history_sizes
+V126/02	fixture	examples/p15-judgment/test_cases.py	test_V126_02_rounds_direction_only	方向隔離 · rounds.direction_only
+V126/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V126_02_rounds_direction_only	方向隔離 · rounds.direction_only
+V126/02	e2e	desktop/e2e/p15.spec.ts	P15 V126/02	方向隔離 · rounds.direction_only
+V126/03	fixture	examples/p15-judgment/test_cases.py	test_V126_03_rounds_leak	理由重疊 · rounds.leak
+V126/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V126_03_rounds_leak	理由重疊 · rounds.leak
+V126/03	e2e	desktop/e2e/p15.spec.ts	P15 V126/03	理由重疊 · rounds.leak
+V126/04	fixture	examples/p15-judgment/test_cases.py	test_V126_04_rounds_export_isolated	模擬隔離 · rounds.export_isolated
+V126/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V126_04_rounds_export_isolated	模擬隔離 · rounds.export_isolated
+V126/04	e2e	desktop/e2e/p15.spec.ts	P15 V126/04	模擬隔離 · rounds.export_isolated
+V128/01	fixture	examples/p15-judgment/test_cases.py	test_V128_01_panel_ranking_counts	四方初評 · panel.ranking.counts
+V128/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V128_01_panel_ranking_counts	四方初評 · panel.ranking.counts
+V128/01	e2e	desktop/e2e/p15.spec.ts	P15 V128/01	四方初評 · panel.ranking.counts
+V128/02	fixture	examples/p15-judgment/test_cases.py	test_V128_02_panel_hidden	揭開時刻 · panel.hidden
+V128/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V128_02_panel_hidden	揭開時刻 · panel.hidden
+V128/02	e2e	desktop/e2e/p15.spec.ts	P15 V128/02	揭開時刻 · panel.hidden
+V128/03	fixture	examples/p15-judgment/test_cases.py	test_V128_03_panel_blind	已知與缺評 · panel.blind
+V128/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V128_03_panel_blind	已知與缺評 · panel.blind
+V128/03	e2e	desktop/e2e/p15.spec.ts	P15 V128/03	已知與缺評 · panel.blind
+V128/04	fixture	examples/p15-judgment/test_cases.py	test_V128_04_panel_rubric_groups	標準改版 · panel.rubric_groups
+V128/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V128_04_panel_rubric_groups	標準改版 · panel.rubric_groups
+V128/04	e2e	desktop/e2e/p15.spec.ts	P15 V128/04	標準改版 · panel.rubric_groups
+V129/01	fixture	examples/p15-judgment/test_cases.py	test_V129_01_panel_supported	三個理由 · panel.supported
+V129/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V129_01_panel_supported	三個理由 · panel.supported
+V129/01	e2e	desktop/e2e/p15.spec.ts	P15 V129/01	三個理由 · panel.supported
+V129/02	fixture	examples/p15-judgment/test_cases.py	test_V129_02_panel_agreement	選擇一致 · panel.agreement
+V129/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V129_02_panel_agreement	選擇一致 · panel.agreement
+V129/02	e2e	desktop/e2e/p15.spec.ts	P15 V129/02	選擇一致 · panel.agreement
+V129/03	fixture	examples/p15-judgment/test_cases.py	test_V129_03_panel_supported_0	混記支持 · panel.supported.0
+V129/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V129_03_panel_supported_0	混記支持 · panel.supported.0
+V129/03	e2e	desktop/e2e/p15.spec.ts	P15 V129/03	混記支持 · panel.supported.0
+V129/04	fixture	examples/p15-judgment/test_cases.py	test_V129_04_panel_details	評審別初評、證據複評、分歧及未知 · panel.details
+V129/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V129_04_panel_unknown_reason	評審別初評、證據複評、分歧及未知 · panel.details
+V129/04	e2e	desktop/e2e/p15.spec.ts	P15 V129/04	評審別初評、證據複評、分歧及未知 · panel.details
+V130/01	fixture	examples/p15-judgment/test_cases.py	test_V130_01_panel_follow_origin	未採納分支 · panel.follow_origin
+V130/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V130_01_panel_follow_origin	未採納分支 · panel.follow_origin
+V130/01	e2e	desktop/e2e/p15.spec.ts	P15 V130/01	未採納分支 · panel.follow_origin
+V130/02	fixture	examples/p15-judgment/test_cases.py	test_V130_02_panel_follow_0	缺件補件 · panel.follow.0
+V130/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V130_02_panel_follow_0	缺件補件 · panel.follow.0
+V130/02	e2e	desktop/e2e/p15.spec.ts	P15 V130/02	缺件補件 · panel.follow.0
+V130/03	fixture	examples/p15-judgment/test_cases.py	test_V130_03_panel_follow	推演區分 · panel.follow
+V130/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V130_03_panel_follow	推演區分 · panel.follow
+V130/03	e2e	desktop/e2e/p15.spec.ts	P15 V130/03	推演區分 · panel.follow
+V130/04	fixture	examples/p15-judgment/test_cases.py	test_V130_04_panel_mainline	主線隔離 · panel.mainline
+V130/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V130_04_panel_mainline	主線隔離 · panel.mainline
+V130/04	e2e	desktop/e2e/p15.spec.ts	P15 V130/04	主線隔離 · panel.mainline
+V132/01	fixture	examples/p15-judgment/test_cases.py	test_V132_01_panel_controls	風格標籤 · panel.controls
+V132/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V132_01_panel_controls	風格標籤 · panel.controls
+V132/01	e2e	desktop/e2e/p15.spec.ts	P15 V132/01	風格標籤 · panel.controls
+V132/02	fixture	examples/p15-judgment/test_cases.py	test_V132_02_panel_styles	限定詞 · panel.styles
+V132/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V132_02_panel_styles	限定詞 · panel.styles
+V132/02	e2e	desktop/e2e/p15.spec.ts	P15 V132/02	限定詞 · panel.styles
+V132/03	fixture	examples/p15-judgment/test_cases.py	test_V132_03_panel_self_unchanged	作者固定 · panel.self_unchanged
+V132/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V132_03_panel_self_unchanged	作者固定 · panel.self_unchanged
+V132/03	e2e	desktop/e2e/p15.spec.ts	P15 V132/03	作者固定 · panel.self_unchanged
+V133/01	fixture	examples/p15-judgment/test_cases.py	test_V133_01_rounds_separated	建議改變 · rounds.separated
+V133/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V133_01_rounds_separated	建議改變 · rounds.separated
+V133/01	e2e	desktop/e2e/p15.spec.ts	P15 V133/01	建議改變 · rounds.separated
+V133/02	fixture	examples/p15-judgment/test_cases.py	test_V133_02_branches_decision	最終取捨 · branches.decision
+V133/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V133_02_branches_decision	最終取捨 · branches.decision
+V133/02	e2e	desktop/e2e/p15.spec.ts	P15 V133/02	最終取捨 · branches.decision
+V133/03	fixture	examples/p15-judgment/test_cases.py	test_V133_03_panel_track_back	篩選回查及暫停隔離 · panel.track_back
+V133/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V133_03_panel_paused_paper	篩選回查及暫停隔離 · panel.track_back
+V133/03	e2e	desktop/e2e/p15.spec.ts	P15 V133/03	篩選回查及暫停隔離 · panel.track_back
+V134/01	fixture	examples/p15-judgment/test_cases.py	test_V134_01_rounds_discussions	四方式 · rounds.discussions
+V134/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V134_01_rounds_discussions	四方式 · rounds.discussions
+V134/01	e2e	desktop/e2e/p15.spec.ts	P15 V134/01	四方式 · rounds.discussions
+V134/02	fixture	examples/p15-judgment/test_cases.py	test_V134_02_rounds_default	交換立場 · rounds.default
+V134/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V134_02_rounds_default	交換立場 · rounds.default
+V134/02	e2e	desktop/e2e/p15.spec.ts	P15 V134/02	交換立場 · rounds.default
+V134/03	fixture	examples/p15-judgment/test_cases.py	test_V134_03_rounds_separated	三種立場 · rounds.separated
+V134/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V134_03_rounds_separated	三種立場 · rounds.separated
+V134/03	e2e	desktop/e2e/p15.spec.ts	P15 V134/03	三種立場 · rounds.separated
+V134/04	fixture	examples/p15-judgment/test_cases.py	test_V134_04_rounds_no_overwrite	保留初評 · rounds.no_overwrite
+V134/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V134_04_rounds_no_overwrite	保留初評 · rounds.no_overwrite
+V134/04	e2e	desktop/e2e/p15.spec.ts	P15 V134/04	保留初評 · rounds.no_overwrite
+V135/01	fixture	examples/p15-judgment/test_cases.py	test_V135_01_branches_trace	欄義歸因 · branches.trace
+V135/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V135_01_branches_trace	欄義歸因 · branches.trace
+V135/01	e2e	desktop/e2e/p15.spec.ts	P15 V135/01	欄義歸因 · branches.trace
+V135/02	fixture	examples/p15-judgment/test_cases.py	test_V135_02_branches_adjacent	相鄰發言 · branches.adjacent
+V135/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V135_02_branches_adjacent	相鄰發言 · branches.adjacent
+V135/02	e2e	desktop/e2e/p15.spec.ts	P15 V135/02	相鄰發言 · branches.adjacent
+V135/03	fixture	examples/p15-judgment/test_cases.py	test_V135_03_branches_versions	連線更正 · branches.versions
+V135/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V135_03_branches_versions	連線更正 · branches.versions
+V135/03	e2e	desktop/e2e/p15.spec.ts	P15 V135/03	連線更正 · branches.versions
+V136/01	fixture	examples/p15-judgment/test_cases.py	test_V136_01_branches_divergence	單支補件 · branches.divergence
+V136/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V136_01_branches_divergence	單支補件 · branches.divergence
+V136/01	e2e	desktop/e2e/p15.spec.ts	P15 V136/01	單支補件 · branches.divergence
+V136/02	fixture	examples/p15-judgment/test_cases.py	test_V136_02_branches_disputed_steps	支線分歧步驟 · branches.disputed_steps
+V136/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V136_02_branches_unresolved	支線分歧步驟 · branches.disputed_steps
+V136/02	e2e	desktop/e2e/p15.spec.ts	P15 V136/02	支線分歧步驟 · branches.disputed_steps
+V136/03	fixture	examples/p15-judgment/test_cases.py	test_V136_03_branches_original	原線保留 · branches.original
+V136/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V136_03_branches_original	原線保留 · branches.original
+V136/03	e2e	desktop/e2e/p15.spec.ts	P15 V136/03	原線保留 · branches.original
+V136/04	fixture	examples/p15-judgment/test_cases.py	test_V136_04_branches_without_choice	未作決定 · branches.without_choice
+V136/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V136_04_branches_without_choice	未作決定 · branches.without_choice
+V136/04	e2e	desktop/e2e/p15.spec.ts	P15 V136/04	未作決定 · branches.without_choice
+V137/01	fixture	examples/p15-judgment/test_cases.py	test_V137_01_branches_trace	原句回放 · branches.trace
+V137/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V137_01_branches_trace	原句回放 · branches.trace
+V137/01	e2e	desktop/e2e/p15.spec.ts	P15 V137/01	原句回放 · branches.trace
+V137/02	fixture	examples/p15-judgment/test_cases.py	test_V137_02_branches_matched	雙對照 · branches.matched
+V137/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V137_02_branches_matched	雙對照 · branches.matched
+V137/02	e2e	desktop/e2e/p15.spec.ts	P15 V137/02	雙對照 · branches.matched
+V137/03	fixture	examples/p15-judgment/test_cases.py	test_V137_03_branches_arms_0	整段移除 · branches.arms.0
+V137/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V137_03_branches_arms_0	整段移除 · branches.arms.0
+V137/03	e2e	desktop/e2e/p15.spec.ts	P15 V137/03	整段移除 · branches.arms.0
+V137/04	fixture	examples/p15-judgment/test_cases.py	test_V137_04_branches_tone	語氣對照 · branches.tone
+V137/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V137_04_branches_tone	語氣對照 · branches.tone
+V137/04	e2e	desktop/e2e/p15.spec.ts	P15 V137/04	語氣對照 · branches.tone
+V138/01	fixture	examples/p15-judgment/test_cases.py	test_V138_01_branches_removed	衍生閉包 · branches.removed
+V138/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V138_01_branches_removed	衍生閉包 · branches.removed
+V138/01	e2e	desktop/e2e/p15.spec.ts	P15 V138/01	衍生閉包 · branches.removed
+V138/02	fixture	examples/p15-judgment/test_cases.py	test_V138_02_branches_hidden	提前不可見 · branches.hidden
+V138/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V138_02_branches_hidden	提前不可見 · branches.hidden
+V138/02	e2e	desktop/e2e/p15.spec.ts	P15 V138/02	提前不可見 · branches.hidden
+V138/03	fixture	examples/p15-judgment/test_cases.py	test_V138_03_branches_convergence	重新一致位置 · branches.convergence
+V138/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V138_03_branches_rediscovered	重新一致位置 · branches.convergence
+V138/03	e2e	desktop/e2e/p15.spec.ts	P15 V138/03	重新一致位置 · branches.convergence
+V139/01	fixture	examples/p15-judgment/test_cases.py	test_V139_01_branches_alternatives	選擇分流 · branches.alternatives
+V139/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V139_01_branches_alternatives	選擇分流 · branches.alternatives
+V139/01	e2e	desktop/e2e/p15.spec.ts	P15 V139/01	選擇分流 · branches.alternatives
+V139/02	fixture	examples/p15-judgment/test_cases.py	test_V139_02_branches_traceable	樣本模型 · branches.traceable
+V139/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V139_02_branches_traceable	樣本模型 · branches.traceable
+V139/02	e2e	desktop/e2e/p15.spec.ts	P15 V139/02	樣本模型 · branches.traceable
+V139/03	fixture	examples/p15-judgment/test_cases.py	test_V139_03_branches_numbers	未跑空值 · branches.numbers
+V139/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V139_03_branches_numbers	未跑空值 · branches.numbers
+V139/03	e2e	desktop/e2e/p15.spec.ts	P15 V139/03	未跑空值 · branches.numbers
+V139/04	fixture	examples/p15-judgment/test_cases.py	test_V139_04_branches_edit_isolated	改稿隔離 · branches.edit_isolated
+V139/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V139_04_branches_edit_isolated	改稿隔離 · branches.edit_isolated
+V139/04	e2e	desktop/e2e/p15.spec.ts	P15 V139/04	改稿隔離 · branches.edit_isolated
+V140/01	fixture	examples/p15-judgment/test_cases.py	test_V140_01_branches_hidden	移除後入口 · branches.hidden
+V140/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V140_01_branches_hidden	移除後入口 · branches.hidden
+V140/01	e2e	desktop/e2e/p15.spec.ts	P15 V140/01	移除後入口 · branches.hidden
+V140/02	fixture	examples/p15-judgment/test_cases.py	test_V140_02_branches_waiting_2	合理選項 · branches.waiting.2
+V140/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V140_02_branches_waiting_2	合理選項 · branches.waiting.2
+V140/02	e2e	desktop/e2e/p15.spec.ts	P15 V140/02	合理選項 · branches.waiting.2
+V140/03	fixture	examples/p15-judgment/test_cases.py	test_V140_03_branches_waiting	等待固定 · branches.waiting
+V140/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V140_03_branches_waiting	等待固定 · branches.waiting
+V140/03	e2e	desktop/e2e/p15.spec.ts	P15 V140/03	等待固定 · branches.waiting
+V140/04	fixture	examples/p15-judgment/test_cases.py	test_V140_04_branches_adopted	正式隔離 · branches.adopted
+V140/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V140_04_branches_adopted	正式隔離 · branches.adopted
+V140/04	e2e	desktop/e2e/p15.spec.ts	P15 V140/04	正式隔離 · branches.adopted
+V141/01	fixture	examples/p15-judgment/test_cases.py	test_V141_01_twin_chronological	作答順序 · twin.chronological
+V141/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V141_01_twin_chronological	作答順序 · twin.chronological
+V141/01	e2e	desktop/e2e/p15.spec.ts	P15 V141/01	作答順序 · twin.chronological
+V141/02	fixture	examples/p15-judgment/test_cases.py	test_V141_02_twin_before_answer	清單、通知、分支封存 · twin.before_answer
+V141/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V141_02_twin_hidden	清單、通知、分支封存 · twin.before_answer
+V141/02	e2e	desktop/e2e/p15.spec.ts	P15 V141/02	清單、通知、分支封存 · twin.before_answer
+V141/03	fixture	examples/p15-judgment/test_cases.py	test_V141_03_twin_history	附理由 · twin.history
+V141/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V141_03_twin_history	附理由 · twin.history
+V141/03	e2e	desktop/e2e/p15.spec.ts	P15 V141/03	附理由 · twin.history
+V141/04	fixture	examples/p15-judgment/test_cases.py	test_V141_04_twin_peek	提前看 · twin.peek
+V141/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V141_04_twin_peek	提前看 · twin.peek
+V141/04	e2e	desktop/e2e/p15.spec.ts	P15 V141/04	提前看 · twin.peek
+V142/01	fixture	examples/p15-judgment/test_cases.py	test_V142_01_twin_trace_1	移除發言 · twin.trace.1
+V142/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V142_01_twin_trace_1	移除發言 · twin.trace.1
+V142/01	e2e	desktop/e2e/p15.spec.ts	P15 V142/01	移除發言 · twin.trace.1
+V142/02	fixture	examples/p15-judgment/test_cases.py	test_V142_02_twin_trace	分列追溯 · twin.trace
+V142/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V142_02_twin_trace	分列追溯 · twin.trace
+V142/02	e2e	desktop/e2e/p15.spec.ts	P15 V142/02	分列追溯 · twin.trace
+V142/03	fixture	examples/p15-judgment/test_cases.py	test_V142_03_twin_leaked	洩答摘要 · twin.leaked
+V142/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V142_03_twin_leaked	洩答摘要 · twin.leaked
+V142/03	e2e	desktop/e2e/p15.spec.ts	P15 V142/03	洩答摘要 · twin.leaked
+V142/04	fixture	examples/p15-judgment/test_cases.py	test_V142_04_twin_unanswered	無人作答 · twin.unanswered
+V142/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V142_04_twin_unanswered	無人作答 · twin.unanswered
+V142/04	e2e	desktop/e2e/p15.spec.ts	P15 V142/04	無人作答 · twin.unanswered
+V143/01	fixture	examples/p15-judgment/test_cases.py	test_V143_01_twin_matched	雙版本 · twin.matched
+V143/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V143_01_twin_matched	雙版本 · twin.matched
+V143/01	e2e	desktop/e2e/p15.spec.ts	P15 V143/01	雙版本 · twin.matched
+V143/02	fixture	examples/p15-judgment/test_cases.py	test_V143_02_twin_visible	截止時點 · twin.visible
+V143/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V143_02_twin_visible	截止時點 · twin.visible
+V143/02	e2e	desktop/e2e/p15.spec.ts	P15 V143/02	截止時點 · twin.visible
+V143/03	fixture	examples/p15-judgment/test_cases.py	test_V143_03_twin_old_intact	舊版隔離 · twin.old_intact
+V143/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V143_03_twin_old_intact	舊版隔離 · twin.old_intact
+V143/03	e2e	desktop/e2e/p15.spec.ts	P15 V143/03	舊版隔離 · twin.old_intact
+V143/04	fixture	examples/p15-judgment/test_cases.py	test_V143_04_twin_chronological	整組順序 · twin.chronological
+V143/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V143_04_twin_chronological	整組順序 · twin.chronological
+V143/04	e2e	desktop/e2e/p15.spec.ts	P15 V143/04	整組順序 · twin.chronological
+V143/05	fixture	examples/p15-judgment/test_cases.py	test_V143_05_twin_new_set	改題保留 · twin.new_set
+V143/05	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V143_05_twin_new_set	改題保留 · twin.new_set
+V143/05	e2e	desktop/e2e/p15.spec.ts	P15 V143/05	改題保留 · twin.new_set
+V144/01#1	fixture	examples/p15-judgment/test_cases.py	test_V144_01_1_twin_matched_0_0	甲選擇 · twin.matched.0.0
+V144/01#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V144_01_1_twin_matched_0_0	甲選擇 · twin.matched.0.0
+V144/01#1	e2e	desktop/e2e/p15.spec.ts	P15 V144/01	甲選擇 · twin.matched.0.0
+V144/01#2	fixture	examples/p15-judgment/test_cases.py	test_V144_01_2_twin_matched_0_1	甲理由 · twin.matched.0.1
+V144/01#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V144_01_2_twin_matched_0_1	甲理由 · twin.matched.0.1
+V144/01#2	e2e	desktop/e2e/p15.spec.ts	P15 V144/01	甲理由 · twin.matched.0.1
+V144/01#3	fixture	examples/p15-judgment/test_cases.py	test_V144_01_3_twin_matched_0_2	甲條件 · twin.matched.0.2
+V144/01#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V144_01_3_twin_matched_0_2	甲條件 · twin.matched.0.2
+V144/01#3	e2e	desktop/e2e/p15.spec.ts	P15 V144/01	甲條件 · twin.matched.0.2
+V144/01#4	fixture	examples/p15-judgment/test_cases.py	test_V144_01_4_twin_matched_1_0	乙選擇 · twin.matched.1.0
+V144/01#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V144_01_4_twin_matched_1_0	乙選擇 · twin.matched.1.0
+V144/01#4	e2e	desktop/e2e/p15.spec.ts	P15 V144/01	乙選擇 · twin.matched.1.0
+V144/01#5	fixture	examples/p15-judgment/test_cases.py	test_V144_01_5_twin_matched_1_1	乙理由 · twin.matched.1.1
+V144/01#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V144_01_5_twin_matched_1_1	乙理由 · twin.matched.1.1
+V144/01#5	e2e	desktop/e2e/p15.spec.ts	P15 V144/01	乙理由 · twin.matched.1.1
+V144/01#6	fixture	examples/p15-judgment/test_cases.py	test_V144_01_6_twin_matched_1_2	乙條件 · twin.matched.1.2
+V144/01#6	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V144_01_6_twin_matched_1_2	乙條件 · twin.matched.1.2
+V144/01#6	e2e	desktop/e2e/p15.spec.ts	P15 V144/01	乙條件 · twin.matched.1.2
+V144/01#7	fixture	examples/p15-judgment/test_cases.py	test_V144_01_7_twin_matched_2_0	丙選擇 · twin.matched.2.0
+V144/01#7	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V144_01_7_twin_matched_2_0	丙選擇 · twin.matched.2.0
+V144/01#7	e2e	desktop/e2e/p15.spec.ts	P15 V144/01	丙選擇 · twin.matched.2.0
+V144/01#8	fixture	examples/p15-judgment/test_cases.py	test_V144_01_8_twin_matched_2_1	丙理由 · twin.matched.2.1
+V144/01#8	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V144_01_8_twin_matched_2_1	丙理由 · twin.matched.2.1
+V144/01#8	e2e	desktop/e2e/p15.spec.ts	P15 V144/01	丙理由 · twin.matched.2.1
+V144/01#9	fixture	examples/p15-judgment/test_cases.py	test_V144_01_9_twin_matched_2_2	丙條件 · twin.matched.2.2
+V144/01#9	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V144_01_9_twin_matched_2_2	丙條件 · twin.matched.2.2
+V144/01#9	e2e	desktop/e2e/p15.spec.ts	P15 V144/01	丙條件 · twin.matched.2.2
+V144/01#10	fixture	examples/p15-judgment/test_cases.py	test_V144_01_10_twin_matched_3_0	丁選擇 · twin.matched.3.0
+V144/01#10	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V144_01_10_twin_matched_3_0	丁選擇 · twin.matched.3.0
+V144/01#10	e2e	desktop/e2e/p15.spec.ts	P15 V144/01	丁選擇 · twin.matched.3.0
+V144/01#11	fixture	examples/p15-judgment/test_cases.py	test_V144_01_11_twin_matched_3_1	丁理由 · twin.matched.3.1
+V144/01#11	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V144_01_11_twin_matched_3_1	丁理由 · twin.matched.3.1
+V144/01#11	e2e	desktop/e2e/p15.spec.ts	P15 V144/01	丁理由 · twin.matched.3.1
+V144/01#12	fixture	examples/p15-judgment/test_cases.py	test_V144_01_12_twin_matched_3_2	丁條件 · twin.matched.3.2
+V144/01#12	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V144_01_12_twin_matched_3_2	丁條件 · twin.matched.3.2
+V144/01#12	e2e	desktop/e2e/p15.spec.ts	P15 V144/01	丁條件 · twin.matched.3.2
+V144/01#13	fixture	examples/p15-judgment/test_cases.py	test_V144_01_13_twin_correct	早版選對 · twin.correct
+V144/01#13	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V144_01_13_twin_correct	早版選對 · twin.correct
+V144/01#13	e2e	desktop/e2e/p15.spec.ts	P15 V144/01	早版選對 · twin.correct
+V144/01#14	fixture	examples/p15-judgment/test_cases.py	test_V144_01_14_twin_different	改判差異 · twin.different
+V144/01#14	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V144_01_14_twin_different	改判差異 · twin.different
+V144/01#14	e2e	desktop/e2e/p15.spec.ts	P15 V144/01	改判差異 · twin.different
+V144/02	fixture	examples/p15-judgment/test_cases.py	test_V144_02_twin_reason_pair	甲的兩種理由 · twin.reason_pair
+V144/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V144_02_twin_reason_pair	甲的兩種理由 · twin.reason_pair
+V144/02	e2e	desktop/e2e/p15.spec.ts	P15 V144/02	甲的兩種理由 · twin.reason_pair
+V144/03	fixture	examples/p15-judgment/test_cases.py	test_V144_03_twin_blank	空理由 · twin.blank
+V144/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V144_03_twin_blank	空理由 · twin.blank
+V144/03	e2e	desktop/e2e/p15.spec.ts	P15 V144/03	空理由 · twin.blank
+V145/01	fixture	examples/p15-judgment/test_cases.py	test_V145_01_branches_comparable	跨期條件 · branches.comparable
+V145/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V145_01_branches_comparable	跨期條件 · branches.comparable
+V145/01	e2e	desktop/e2e/p15.spec.ts	P15 V145/01	跨期條件 · branches.comparable
+V145/02	fixture	examples/p15-judgment/test_cases.py	test_V145_02_branches_counter	同期反例 · branches.counter
+V145/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V145_02_branches_counter	同期反例 · branches.counter
+V145/02	e2e	desktop/e2e/p15.spec.ts	P15 V145/02	同期反例 · branches.counter
+V145/03	fixture	examples/p15-judgment/test_cases.py	test_V145_03_branches_missing	缺真實決定 · branches.missing
+V145/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V145_03_branches_missing	缺真實決定 · branches.missing
+V145/03	e2e	desktop/e2e/p15.spec.ts	P15 V145/03	缺真實決定 · branches.missing
+V145/04	fixture	examples/p15-judgment/test_cases.py	test_V145_04_branches_attribution_versions	歸因修訂 · branches.attribution_versions
+V145/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V145_04_branches_attribution_versions	歸因修訂 · branches.attribution_versions
+V145/04	e2e	desktop/e2e/p15.spec.ts	P15 V145/04	歸因修訂 · branches.attribution_versions
+V146/01	fixture	examples/p15-judgment/test_cases.py	test_V146_01_twin_late_found	同期補錄 · twin.late_found
+V146/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V146_01_twin_late_found	同期補錄 · twin.late_found
+V146/01	e2e	desktop/e2e/p15.spec.ts	P15 V146/01	同期補錄 · twin.late_found
+V146/02	fixture	examples/p15-judgment/test_cases.py	test_V146_02_twin_old_intact	當年視圖 · twin.old_intact
+V146/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V146_02_twin_old_intact	當年視圖 · twin.old_intact
+V146/02	e2e	desktop/e2e/p15.spec.ts	P15 V146/02	當年視圖 · twin.old_intact
+V146/03	fixture	examples/p15-judgment/test_cases.py	test_V146_03_twin_visible	修正版來源 · twin.visible
+V146/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V146_03_twin_visible	修正版來源 · twin.visible
+V146/03	e2e	desktop/e2e/p15.spec.ts	P15 V146/03	修正版來源 · twin.visible
+V146/04	fixture	examples/p15-judgment/test_cases.py	test_V146_04_twin_note_leak	補錄洩答 · twin.note_leak
+V146/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V146_04_twin_leaked	補錄洩答 · twin.note_leak
+V146/04	e2e	desktop/e2e/p15.spec.ts	P15 V146/04	補錄洩答 · twin.note_leak
+V147/01	fixture	examples/p15-judgment/test_cases.py	test_V147_01_twin_direct	直接引用 · twin.direct
+V147/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V147_01_twin_direct	直接引用 · twin.direct
+V147/01	e2e	desktop/e2e/p15.spec.ts	P15 V147/01	直接引用 · twin.direct
+V147/02	fixture	examples/p15-judgment/test_cases.py	test_V147_02_twin_rerun	沿直接與間接引用重跑 · twin.rerun
+V147/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V147_02_twin_indirect	沿直接與間接引用重跑 · twin.rerun
+V147/02	e2e	desktop/e2e/p15.spec.ts	P15 V147/02	沿直接與間接引用重跑 · twin.rerun
+V147/03	fixture	examples/p15-judgment/test_cases.py	test_V147_03_twin_remaining	資源等待 · twin.remaining
+V147/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V147_03_twin_remaining	資源等待 · twin.remaining
+V147/03	e2e	desktop/e2e/p15.spec.ts	P15 V147/03	資源等待 · twin.remaining
+V148/01	fixture	examples/p15-judgment/test_cases.py	test_V148_01_branches_counter	同期證據 · branches.counter
+V148/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V148_01_branches_counter	同期證據 · branches.counter
+V148/01	e2e	desktop/e2e/p15.spec.ts	P15 V148/01	同期證據 · branches.counter
+V148/02	fixture	examples/p15-judgment/test_cases.py	test_V148_02_branches_joint	共同作用 · branches.joint
+V148/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V148_02_branches_joint	共同作用 · branches.joint
+V148/02	e2e	desktop/e2e/p15.spec.ts	P15 V148/02	共同作用 · branches.joint
+V148/03	fixture	examples/p15-judgment/test_cases.py	test_V148_03_branches_comparable	可比時期 · branches.comparable
+V148/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V148_03_branches_comparable	可比時期 · branches.comparable
+V148/03	e2e	desktop/e2e/p15.spec.ts	P15 V148/03	可比時期 · branches.comparable
+V148/04	fixture	examples/p15-judgment/test_cases.py	test_V148_04_branches_unaffected	其他支 · branches.unaffected
+V148/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V148_04_branches_unaffected	其他支 · branches.unaffected
+V148/04	e2e	desktop/e2e/p15.spec.ts	P15 V148/04	其他支 · branches.unaffected
+V149/01	fixture	examples/p15-judgment/test_cases.py	test_V149_01_cross_full_common	固定因素 · cross.full.common
+V149/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V149_01_cross_full_common	固定因素 · cross.full.common
+V149/01	e2e	desktop/e2e/p15.spec.ts	P15 V149/01	固定因素 · cross.full.common
+V149/02	fixture	examples/p15-judgment/test_cases.py	test_V149_02_cross_personal	早期答卷 · cross.personal
+V149/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V149_02_cross_personal	早期答卷 · cross.personal
+V149/02	e2e	desktop/e2e/p15.spec.ts	P15 V149/02	早期答卷 · cross.personal
+V149/03	fixture	examples/p15-judgment/test_cases.py	test_V149_03_cross_history	上輪 · cross.history
+V149/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V149_03_cross_history	上輪 · cross.history
+V149/03	e2e	desktop/e2e/p15.spec.ts	P15 V149/03	上輪 · cross.history
+V150/01	fixture	examples/p15-judgment/test_cases.py	test_V150_01_cross_full_correct	二十題 · cross.full.correct
+V150/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V150_01_cross_full_correct	二十題 · cross.full.correct
+V150/01	e2e	desktop/e2e/p15.spec.ts	P15 V150/01	二十題 · cross.full.correct
+V150/02	fixture	examples/p15-judgment/test_cases.py	test_V150_02_cross_full_pp	差值交互 · cross.full.pp
+V150/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V150_02_cross_full_pp	差值交互 · cross.full.pp
+V150/02	e2e	desktop/e2e/p15.spec.ts	P15 V150/02	差值交互 · cross.full.pp
+V150/03	fixture	examples/p15-judgment/test_cases.py	test_V150_03_cross_full_common	共同答卷 · cross.full.common
+V150/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V150_03_cross_full_common	共同答卷 · cross.full.common
+V150/03	e2e	desktop/e2e/p15.spec.ts	P15 V150/03	共同答卷 · cross.full.common
+V151/01	fixture	examples/p15-judgment/test_cases.py	test_V151_01_cross_plan	模型更新 · cross.plan
+V151/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V151_01_cross_plan	模型更新 · cross.plan
+V151/01	e2e	desktop/e2e/p15.spec.ts	P15 V151/01	模型更新 · cross.plan
+V151/02	fixture	examples/p15-judgment/test_cases.py	test_V151_02_cross_usage	抽查擴大 · cross.usage
+V151/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V151_02_cross_usage	抽查擴大 · cross.usage
+V151/02	e2e	desktop/e2e/p15.spec.ts	P15 V151/02	抽查擴大 · cross.usage
+V151/03	fixture	examples/p15-judgment/test_cases.py	test_V151_03_cross_unavailable	舊版缺口 · cross.unavailable
+V151/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V151_03_cross_unavailable	舊版缺口 · cross.unavailable
+V151/03	e2e	desktop/e2e/p15.spec.ts	P15 V151/03	舊版缺口 · cross.unavailable
+V152/01	fixture	examples/p15-judgment/test_cases.py	test_V152_01_cross_full_states_0_q00	摘要洩答使該題失效 · cross.full.states.0.q00
+V152/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V152_01_cross_statuses_3	摘要洩答使該題失效 · cross.full.states.0.q00
+V152/01	e2e	desktop/e2e/p15.spec.ts	P15 V152/01	摘要洩答使該題失效 · cross.full.states.0.q00
+V152/02	fixture	examples/p15-judgment/test_cases.py	test_V152_02_cross_full_contrasts_0_n_common	排除洩答後配對 · cross.full.contrasts.0.n_common
+V152/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V152_02_cross_valid_only	排除洩答後配對 · cross.full.contrasts.0.n_common
+V152/02	e2e	desktop/e2e/p15.spec.ts	P15 V152/02	排除洩答後配對 · cross.full.contrasts.0.n_common
+V152/03	fixture	examples/p15-judgment/test_cases.py	test_V152_03_cross_history	舊題保留 · cross.history
+V152/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V152_03_cross_history	舊題保留 · cross.history
+V152/03	e2e	desktop/e2e/p15.spec.ts	P15 V152/03	舊題保留 · cross.history
+V153/01	fixture	examples/p15-judgment/test_cases.py	test_V153_01_twin_grid	時期九格 · twin.grid
+V153/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V153_01_twin_grid	時期九格 · twin.grid
+V153/01	e2e	desktop/e2e/p15.spec.ts	P15 V153/01	時期九格 · twin.grid
+V153/02	fixture	examples/p15-judgment/test_cases.py	test_V153_02_twin_grid	切換時間軸及版本 · twin.grid
+V153/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V153_02_twin_visible	切換時間軸及版本 · twin.grid
+V153/02	e2e	desktop/e2e/p15.spec.ts	P15 V153/02	切換時間軸及版本 · twin.grid
+V153/03	fixture	examples/p15-judgment/test_cases.py	test_V153_03_twin_recorded	當時與今天 · twin.recorded
+V153/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V153_03_twin_recorded	當時與今天 · twin.recorded
+V153/03	e2e	desktop/e2e/p15.spec.ts	P15 V153/03	當時與今天 · twin.recorded
+V153/04	fixture	examples/p15-judgment/test_cases.py	test_V153_04_twin_grid_n	未答不計入九格 · twin.grid_n
+V153/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V153_04_twin_unanswered	未答不計入九格 · twin.grid_n
+V153/04	e2e	desktop/e2e/p15.spec.ts	P15 V153/04	未答不計入九格 · twin.grid_n
+V154/01	fixture	examples/p15-judgment/test_cases.py	test_V154_01_twin_future	重測到期 · twin.future
+V154/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V154_01_twin_future	重測到期 · twin.future
+V154/01	e2e	desktop/e2e/p15.spec.ts	P15 V154/01	重測到期 · twin.future
+V154/02	fixture	examples/p15-judgment/test_cases.py	test_V154_02_twin_due_sealed	題頁與到期通知封存 · twin.due_sealed
+V154/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V154_02_twin_hidden	題頁與到期通知封存 · twin.due_sealed
+V154/02	e2e	desktop/e2e/p15.spec.ts	P15 V154/02	題頁與到期通知封存 · twin.due_sealed
+V154/03	fixture	examples/p15-judgment/test_cases.py	test_V154_03_twin_chronological	提交順序 · twin.chronological
+V154/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V154_03_twin_chronological	提交順序 · twin.chronological
+V154/03	e2e	desktop/e2e/p15.spec.ts	P15 V154/03	提交順序 · twin.chronological
+V154/04	fixture	examples/p15-judgment/test_cases.py	test_V154_04_twin_opened	推遲跳過 · twin.opened
+V154/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V154_04_twin_opened	推遲跳過 · twin.opened
+V154/04	e2e	desktop/e2e/p15.spec.ts	P15 V154/04	推遲跳過 · twin.opened
+V154/05	fixture	examples/p15-judgment/test_cases.py	test_V154_05_twin_new_set	舊版可查 · twin.new_set
+V154/05	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V154_05_twin_new_set	舊版可查 · twin.new_set
+V154/05	e2e	desktop/e2e/p15.spec.ts	P15 V154/05	舊版可查 · twin.new_set
+V155/01	fixture	examples/p15-judgment/test_cases.py	test_V155_01_twin_future	跨年追加 · twin.future
+V155/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V155_01_twin_future	跨年追加 · twin.future
+V155/01	e2e	desktop/e2e/p15.spec.ts	P15 V155/01	跨年追加 · twin.future
+V155/02	fixture	examples/p15-judgment/test_cases.py	test_V155_02_twin_forecast_changes	跨期分歧及修訂對照 · twin.forecast_changes
+V155/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V155_02_twin_recorded	跨期分歧及修訂對照 · twin.forecast_changes
+V155/02	e2e	desktop/e2e/p15.spec.ts	P15 V155/02	跨期分歧及修訂對照 · twin.forecast_changes
+V155/03	fixture	examples/p15-judgment/test_cases.py	test_V155_03_twin_retained_forecasts	追加預測時保留歷史 · twin.retained_forecasts
+V155/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V155_03_twin_retained	追加預測時保留歷史 · twin.retained_forecasts
+V155/03	e2e	desktop/e2e/p15.spec.ts	P15 V155/03	追加預測時保留歷史 · twin.retained_forecasts
+V156/01	fixture	examples/p15-judgment/test_cases.py	test_V156_01_branches_early	失敗前反例 · branches.early
+V156/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V156_01_branches_early	失敗前反例 · branches.early
+V156/01	e2e	desktop/e2e/p15.spec.ts	P15 V156/01	失敗前反例 · branches.early
+V156/02	fixture	examples/p15-judgment/test_cases.py	test_V156_02_branches_counter	解釋核查 · branches.counter
+V156/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V156_02_branches_counter	解釋核查 · branches.counter
+V156/02	e2e	desktop/e2e/p15.spec.ts	P15 V156/02	解釋核查 · branches.counter
+V156/03	fixture	examples/p15-judgment/test_cases.py	test_V156_03_branches_temporal	修正歸因 · branches.temporal
+V156/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V156_03_branches_temporal	修正歸因 · branches.temporal
+V156/03	e2e	desktop/e2e/p15.spec.ts	P15 V156/03	修正歸因 · branches.temporal
+V157/01	fixture	examples/p15-judgment/test_cases.py	test_V157_01_action_stages	三版預測 · action.stages
+V157/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V157_01_action_stages	三版預測 · action.stages
+V157/01	e2e	desktop/e2e/p15.spec.ts	P15 V157/01	三版預測 · action.stages
+V157/02	fixture	examples/p15-judgment/test_cases.py	test_V157_02_action_stages_1	持續判定 · action.stages.1
+V157/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V157_02_action_stages_1	持續判定 · action.stages.1
+V157/02	e2e	desktop/e2e/p15.spec.ts	P15 V157/02	持續判定 · action.stages.1
+V157/03	fixture	examples/p15-judgment/test_cases.py	test_V157_03_action_unique	同一經歷 · action.unique
+V157/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V157_03_action_unique	同一經歷 · action.unique
+V157/03	e2e	desktop/e2e/p15.spec.ts	P15 V157/03	同一經歷 · action.unique
+V158/01	fixture	examples/p15-judgment/test_cases.py	test_V158_01_action_helper	第二週後 · action.helper
+V158/01	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V158_01_action_helper	第二週後 · action.helper
+V158/01	e2e	desktop/e2e/p15.spec.ts	P15 V158/01	第二週後 · action.helper
+V158/02	fixture	examples/p15-judgment/test_cases.py	test_V158_02_action_progress	改期經歷持續狀態 · action.progress
+V158/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V158_02_action_unknown	改期經歷持續狀態 · action.progress
+V158/02	e2e	desktop/e2e/p15.spec.ts	P15 V158/02	改期經歷持續狀態 · action.progress
+V158/03	fixture	examples/p15-judgment/test_cases.py	test_V158_03_action_reassessment	線下補件 · action.reassessment
+V158/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V158_03_action_reassessment	線下補件 · action.reassessment
+V158/03	e2e	desktop/e2e/p15.spec.ts	P15 V158/03	線下補件 · action.reassessment
+V158/04	fixture	examples/p15-judgment/test_cases.py	test_V158_04_action_conflict	期限矛盾 · action.conflict
+V158/04	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_V158_04_action_conflict	期限矛盾 · action.conflict
+V158/04	e2e	desktop/e2e/p15.spec.ts	P15 V158/04	期限矛盾 · action.conflict
+V159/01#1	fixture	examples/p15-judgment/test_cases.py	test_V159_01_1_branches_factors_0	期限 · branches.factors.0
+V159/01#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V159_01_1_branches_factors_0	期限 · branches.factors.0
+V159/01#1	e2e	desktop/e2e/p15.spec.ts	P15 V159/01	期限 · branches.factors.0
+V159/01#2	fixture	examples/p15-judgment/test_cases.py	test_V159_01_2_branches_factors_1	時間 · branches.factors.1
+V159/01#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V159_01_2_branches_factors_1	時間 · branches.factors.1
+V159/01#2	e2e	desktop/e2e/p15.spec.ts	P15 V159/01	時間 · branches.factors.1
+V159/01#3	fixture	examples/p15-judgment/test_cases.py	test_V159_01_3_branches_factors_2	協助 · branches.factors.2
+V159/01#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V159_01_3_branches_factors_2	協助 · branches.factors.2
+V159/01#3	e2e	desktop/e2e/p15.spec.ts	P15 V159/01	協助 · branches.factors.2
+V159/01#4	fixture	examples/p15-judgment/test_cases.py	test_V159_01_4_branches_factors_3	組合 · branches.factors.3
+V159/01#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V159_01_4_branches_factors_3	組合 · branches.factors.3
+V159/01#4	e2e	desktop/e2e/p15.spec.ts	P15 V159/01	組合 · branches.factors.3
+V159/02	fixture	examples/p15-judgment/test_cases.py	test_V159_02_branches_same_start	共同起點 · branches.same_start
+V159/02	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V159_02_branches_same_start	共同起點 · branches.same_start
+V159/02	e2e	desktop/e2e/p15.spec.ts	P15 V159/02	共同起點 · branches.same_start
+V159/03	fixture	examples/p15-judgment/test_cases.py	test_V159_03_branches_real_cases	模擬不計 · branches.real_cases
+V159/03	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V159_03_branches_real_cases	模擬不計 · branches.real_cases
+V159/03	e2e	desktop/e2e/p15.spec.ts	P15 V159/03	模擬不計 · branches.real_cases
+V129/loser	fixture	examples/p15-judgment/test_cases.py	test_V129_loser_panel_unsupported	乙無支持 · panel.unsupported
+V129/loser	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V129_loser_panel_unsupported	乙無支持 · panel.unsupported
+V129/loser	e2e	desktop/e2e/p15.spec.ts	P15 V129/loser	乙無支持 · panel.unsupported
+V159/unchanged	fixture	examples/p15-judgment/test_cases.py	test_V159_unchanged_branches_unaffected	逐位元組隔離 · branches.unaffected
+V159/unchanged	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_V159_unchanged_branches_unaffected	逐位元組隔離 · branches.unaffected
+V159/unchanged	e2e	desktop/e2e/p15.spec.ts	P15 V159/unchanged	逐位元組隔離 · branches.unaffected
+N0/01#1	fixture	examples/p15-judgment/test_cases.py	test_N0_01_1_habits_suppression_0	手動仍抑制 · habits.suppression.0
+N0/01#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_01_1_habits_suppression_0	手動仍抑制 · habits.suppression.0
+N0/01#1	e2e	desktop/e2e/p15.spec.ts	P15 N0/01	手動仍抑制 · habits.suppression.0
+N0/01#2	fixture	examples/p15-judgment/test_cases.py	test_N0_01_2_habits_suppression_1	異境仍抑制 · habits.suppression.1
+N0/01#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_01_2_habits_suppression_1	異境仍抑制 · habits.suppression.1
+N0/01#2	e2e	desktop/e2e/p15.spec.ts	P15 N0/01	異境仍抑制 · habits.suppression.1
+N0/01#3	fixture	examples/p15-judgment/test_cases.py	test_N0_01_3_habits_suppression_2	同境解除 · habits.suppression.2
+N0/01#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_01_3_habits_suppression_2	同境解除 · habits.suppression.2
+N0/01#3	e2e	desktop/e2e/p15.spec.ts	P15 N0/01	同境解除 · habits.suppression.2
+N0/01#4	fixture	examples/p15-judgment/test_cases.py	test_N0_01_4_habits_moved	下移停止 · habits.moved
+N0/01#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_01_4_habits_moved	下移停止 · habits.moved
+N0/01#4	e2e	desktop/e2e/p15.spec.ts	P15 N0/01	下移停止 · habits.moved
+N0/01#5	fixture	examples/p15-judgment/test_cases.py	test_N0_01_5_habits_p09	本地一致 · habits.p09
+N0/01#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_01_5_habits_p09	本地一致 · habits.p09
+N0/01#5	e2e	desktop/e2e/p15.spec.ts	P15 N0/01	本地一致 · habits.p09
+N0/order-down#1	fixture	examples/p15-judgment/test_cases.py	test_N0_order_down_1_habits_ranking_0	域內降序 · habits.ranking.0
+N0/order-down#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_order_down_1_habits_ranking_0	域內降序 · habits.ranking.0
+N0/order-down#1	e2e	desktop/e2e/p15.spec.ts	P15 N0/order-down	域內降序 · habits.ranking.0
+N0/order-down#2	fixture	examples/p15-judgment/test_cases.py	test_N0_order_down_2_habits_ranking_1	域外原序 · habits.ranking.1
+N0/order-down#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_order_down_2_habits_ranking_1	域外原序 · habits.ranking.1
+N0/order-down#2	e2e	desktop/e2e/p15.spec.ts	P15 N0/order-down	域外原序 · habits.ranking.1
+N0/order-down#3	fixture	examples/p15-judgment/test_cases.py	test_N0_order_down_3_habits_ranking_2	反例復序 · habits.ranking.2
+N0/order-down#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_order_down_3_habits_ranking_2	反例復序 · habits.ranking.2
+N0/order-down#3	e2e	desktop/e2e/p15.spec.ts	P15 N0/order-down	反例復序 · habits.ranking.2
+N0/02#1	fixture	examples/p15-judgment/test_cases.py	test_N0_02_1_habits_ordered	同行序 · habits.ordered
+N0/02#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_02_1_habits_ordered	同行序 · habits.ordered
+N0/02#1	e2e	desktop/e2e/p15.spec.ts	P15 N0/02	同行序 · habits.ordered
+N0/02#2	fixture	examples/p15-judgment/test_cases.py	test_N0_02_2_habits_unknown	先後未知 · habits.unknown
+N0/02#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_02_2_habits_unknown	先後未知 · habits.unknown
+N0/02#2	e2e	desktop/e2e/p15.spec.ts	P15 N0/02	先後未知 · habits.unknown
+N0/02#3	fixture	examples/p15-judgment/test_cases.py	test_N0_02_3_habits_said	原話 · habits.said
+N0/02#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_02_3_habits_said	原話 · habits.said
+N0/02#3	e2e	desktop/e2e/p15.spec.ts	P15 N0/02	原話 · habits.said
+N0/02#4	fixture	examples/p15-judgment/test_cases.py	test_N0_02_4_habits_legacy_system	舊註記 · habits.legacy_system
+N0/02#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_02_4_habits_legacy_system	舊註記 · habits.legacy_system
+N0/02#4	e2e	desktop/e2e/p15.spec.ts	P15 N0/02	舊註記 · habits.legacy_system
+N0/02#5	fixture	examples/p15-judgment/test_cases.py	test_N0_02_5_habits_digest_reject	行摘要 · habits.digest_reject
+N0/02#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_02_5_habits_digest_reject	行摘要 · habits.digest_reject
+N0/02#5	e2e	desktop/e2e/p15.spec.ts	P15 N0/02	行摘要 · habits.digest_reject
+N0/03#1	fixture	examples/p15-judgment/test_cases.py	test_N0_03_1_habits_study_visible	研究隔離 · habits.study_visible
+N0/03#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_03_1_habits_study_visible	研究隔離 · habits.study_visible
+N0/03#1	e2e	desktop/e2e/p15.spec.ts	P15 N0/03	研究隔離 · habits.study_visible
+N0/03#2	fixture	examples/p15-judgment/test_cases.py	test_N0_03_2_habits_summary	摘要隱文 · habits.summary
+N0/03#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_03_2_habits_summary	摘要隱文 · habits.summary
+N0/03#2	e2e	desktop/e2e/p15.spec.ts	P15 N0/03	摘要隱文 · habits.summary
+N0/03#3	fixture	examples/p15-judgment/test_cases.py	test_N0_03_3_habits_admin_error	查詢失敗 · habits.admin_error
+N0/03#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_03_3_habits_admin_error	查詢失敗 · habits.admin_error
+N0/03#3	e2e	desktop/e2e/p15.spec.ts	P15 N0/03	查詢失敗 · habits.admin_error
+N0/03#4	fixture	examples/p15-judgment/test_cases.py	test_N0_03_4_habits_revoked	撤權遮蔽 · habits.revoked
+N0/03#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_03_4_habits_revoked	撤權遮蔽 · habits.revoked
+N0/03#4	e2e	desktop/e2e/p15.spec.ts	P15 N0/03	撤權遮蔽 · habits.revoked
+N0/03#5	fixture	examples/p15-judgment/test_cases.py	test_N0_03_5_habits_restricted	局部受限 · habits.restricted
+N0/03#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_03_5_habits_restricted	局部受限 · habits.restricted
+N0/03#5	e2e	desktop/e2e/p15.spec.ts	P15 N0/03	局部受限 · habits.restricted
+N0/04#1	fixture	examples/p15-judgment/test_cases.py	test_N0_04_1_habits_preview_version	糾正版本 · habits.preview.version
+N0/04#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_04_1_habits_preview	糾正版本 · habits.preview.version
+N0/04#1	e2e	desktop/e2e/p15.spec.ts	P15 N0/04	糾正版本 · habits.preview.version
+N0/04#1	fixture	examples/p15-judgment/test_cases.py	test_preview_contexts	409 preview_changed · contexts
+N0/04#1	fixture	examples/p15-judgment/test_cases.py	test_preview_corrections	409 preview_changed · corrections
+N0/04#1	fixture	examples/p15-judgment/test_cases.py	test_preview_events	409 preview_changed · events
+N0/04#1	fixture	examples/p15-judgment/test_cases.py	test_preview_habits	409 preview_changed · habits
+N0/04#1	fixture	examples/p15-judgment/test_cases.py	test_preview_input	409 preview_changed · input
+N0/04#1	fixture	examples/p15-judgment/test_cases.py	test_preview_items	409 preview_changed · items
+N0/04#1	fixture	examples/p15-judgment/test_cases.py	test_preview_output_after	409 preview_changed · output_after
+N0/04#1	fixture	examples/p15-judgment/test_cases.py	test_preview_output_before	409 preview_changed · output_before
+N0/04#1	fixture	examples/p15-judgment/test_cases.py	test_preview_researcher_setting	409 preview_changed · researcher_setting
+N0/04#1	fixture	examples/p15-judgment/test_cases.py	test_preview_settings	409 preview_changed · settings
+N0/04#1	fixture	examples/p15-judgment/test_cases.py	test_preview_judgments	409 preview_changed · judgments
+N0/04#1	fixture	examples/p15-judgment/test_cases.py	test_preview_decisions	409 preview_changed · decisions
+N0/04#1	fixture	examples/p15-judgment/test_cases.py	test_preview_scope	409 preview_changed · scope
+N0/04#2	fixture	examples/p15-judgment/test_cases.py	test_N0_04_2_habits_conflicts_0	不交疊 · habits.conflicts.0
+N0/04#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_04_2_habits_conflicts_0	不交疊 · habits.conflicts.0
+N0/04#2	e2e	desktop/e2e/p15.spec.ts	P15 N0/04	不交疊 · habits.conflicts.0
+N0/04#3	fixture	examples/p15-judgment/test_cases.py	test_N0_04_3_habits_conflicts_1	同效果 · habits.conflicts.1
+N0/04#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_04_3_habits_conflicts_1	同效果 · habits.conflicts.1
+N0/04#3	e2e	desktop/e2e/p15.spec.ts	P15 N0/04	同效果 · habits.conflicts.1
+N0/04#4	fixture	examples/p15-judgment/test_cases.py	test_N0_04_4_habits_conflicts_2	衝突 · habits.conflicts.2
+N0/04#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_04_4_habits_conflicts_2	衝突 · habits.conflicts.2
+N0/04#4	e2e	desktop/e2e/p15.spec.ts	P15 N0/04	衝突 · habits.conflicts.2
+N0/04#5	fixture	examples/p15-judgment/test_cases.py	test_N0_04_5_habits_updates_1	升版待查 · habits.updates.1
+N0/04#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_04_5_habits_updates_1	升版待查 · habits.updates.1
+N0/04#5	e2e	desktop/e2e/p15.spec.ts	P15 N0/04	升版待查 · habits.updates.1
+N0/04#6	fixture	examples/p15-judgment/test_cases.py	test_N0_04_6_habits_updates_0	無改動 · habits.updates.0
+N0/04#6	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_04_6_habits_updates_0	無改動 · habits.updates.0
+N0/04#6	e2e	desktop/e2e/p15.spec.ts	P15 N0/04	無改動 · habits.updates.0
+N0/04#7	fixture	examples/p15-judgment/test_cases.py	test_N0_04_7_habits_auto_restore	禁止自復 · habits.auto_restore
+N0/04#7	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_04_7_habits_auto_restore	禁止自復 · habits.auto_restore
+N0/04#7	e2e	desktop/e2e/p15.spec.ts	P15 N0/04	禁止自復 · habits.auto_restore
+N0/04#8	fixture	examples/p15-judgment/test_cases.py	test_N0_04_8_habits_stored	歷史快照 · habits.stored
+N0/04#8	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_04_8_habits_stored	歷史快照 · habits.stored
+N0/04#8	e2e	desktop/e2e/p15.spec.ts	P15 N0/04	歷史快照 · habits.stored
+N0/05#1	fixture	examples/p15-judgment/test_cases.py	test_N0_05_1_habits_fallback	超時回退 · habits.fallback
+N0/05#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_05_1_habits_fallback	超時回退 · habits.fallback
+N0/05#1	e2e	desktop/e2e/p15.spec.ts	P15 N0/05	超時回退 · habits.fallback
+N0/05#2	fixture	examples/p15-judgment/test_cases.py	test_N0_05_2_habits_fallback_order	本地排序 · habits.fallback_order
+N0/05#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_05_2_habits_fallback_order	本地排序 · habits.fallback_order
+N0/05#2	e2e	desktop/e2e/p15.spec.ts	P15 N0/05	本地排序 · habits.fallback_order
+N0/05#3	fixture	examples/p15-judgment/test_cases.py	test_N0_05_3_habits_unblocked	仍可提醒 · habits.unblocked
+N0/05#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_05_3_habits_unblocked	仍可提醒 · habits.unblocked
+N0/05#3	e2e	desktop/e2e/p15.spec.ts	P15 N0/05	仍可提醒 · habits.unblocked
+N0/05#4	fixture	examples/p15-judgment/test_cases.py	test_N0_05_4_habits_refresh	同摘要 · habits.refresh
+N0/05#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_05_4_habits_refresh	同摘要 · habits.refresh
+N0/05#4	e2e	desktop/e2e/p15.spec.ts	P15 N0/05	同摘要 · habits.refresh
+N0/05#5	fixture	examples/p15-judgment/test_cases.py	test_N0_05_5_habits_dedup	輪內去重 · habits.dedup
+N0/05#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_N0_05_5_habits_dedup	輪內去重 · habits.dedup
+N0/05#5	e2e	desktop/e2e/p15.spec.ts	P15 N0/05	輪內去重 · habits.dedup
+N0/06#1	fixture	examples/p15-judgment/test_cases.py	test_N0_06_1_gate_points_0	登記拒絕 · gate.points.0
+N0/06#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_N0_06_1_gate_points_0	登記拒絕 · gate.points.0
+N0/06#1	e2e	desktop/e2e/p15.spec.ts	P15 N0/06	登記拒絕 · gate.points.0
+N0/06#2	fixture	examples/p15-judgment/test_cases.py	test_N0_06_2_gate_points_1	外發拒絕 · gate.points.1
+N0/06#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_N0_06_2_gate_points_1	外發拒絕 · gate.points.1
+N0/06#2	e2e	desktop/e2e/p15.spec.ts	P15 N0/06	外發拒絕 · gate.points.1
+N0/06#3	fixture	examples/p15-judgment/test_cases.py	test_N0_06_3_gate_points_2	續跑恢復 · gate.points.2
+N0/06#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_N0_06_3_gate_points_2	續跑恢復 · gate.points.2
+N0/06#3	e2e	desktop/e2e/p15.spec.ts	P15 N0/06	續跑恢復 · gate.points.2
+N0/06#4	fixture	examples/p15-judgment/test_cases.py	test_N0_06_4_gate_points_4	收入拒絕 · gate.points.4
+N0/06#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_N0_06_4_gate_points_4	收入拒絕 · gate.points.4
+N0/06#4	e2e	desktop/e2e/p15.spec.ts	P15 N0/06	收入拒絕 · gate.points.4
+N0/06#5	fixture	examples/p15-judgment/test_cases.py	test_N0_06_5_gate_settled	停用結算 · gate.settled
+N0/06#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_N0_06_5_gate_settled	停用結算 · gate.settled
+N0/06#5	e2e	desktop/e2e/p15.spec.ts	P15 N0/06	停用結算 · gate.settled
+N0/06#6	fixture	examples/p15-judgment/test_cases.py	test_N0_06_6_gate_debits	用量冪等 · gate.debits
+N0/06#6	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_N0_06_6_gate_debits	用量冪等 · gate.debits
+N0/06#6	e2e	desktop/e2e/p15.spec.ts	P15 N0/06	用量冪等 · gate.debits
+N0/06#7	fixture	examples/p15-judgment/test_cases.py	test_N0_06_7_gate_budget_0	總額不足 · gate.budget.0
+N0/06#7	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_N0_06_7_gate_budget_0	總額不足 · gate.budget.0
+N0/06#7	e2e	desktop/e2e/p15.spec.ts	P15 N0/06	總額不足 · gate.budget.0
+N0/06#8	fixture	examples/p15-judgment/test_cases.py	test_N0_06_8_gate_budget_1	專額不足 · gate.budget.1
+N0/06#8	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_N0_06_8_gate_budget_1	專額不足 · gate.budget.1
+N0/06#8	e2e	desktop/e2e/p15.spec.ts	P15 N0/06	專額不足 · gate.budget.1
+N0/06#9	fixture	examples/p15-judgment/test_cases.py	test_N0_06_9_gate_disabled	停用拒絕 · gate.disabled
+N0/06#9	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_N0_06_9_gate_disabled	停用拒絕 · gate.disabled
+N0/06#9	e2e	desktop/e2e/p15.spec.ts	P15 N0/06	停用拒絕 · gate.disabled
+N0/07#1	fixture	examples/p15-judgment/test_cases.py	test_N0_07_1_decisions_matrix	HTTP分身 · decisions.matrix
+N0/07#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_07_1_decisions_matrix	HTTP分身 · decisions.matrix
+N0/07#1	e2e	desktop/e2e/p15.spec.ts	P15 N0/07	HTTP分身 · decisions.matrix
+N0/07#2	fixture	examples/p15-judgment/test_cases.py	test_N0_07_2_decisions_dagger	命令列分身 · decisions.dagger
+N0/07#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_07_2_decisions_dagger	命令列分身 · decisions.dagger
+N0/07#2	e2e	desktop/e2e/p15.spec.ts	P15 N0/07	命令列分身 · decisions.dagger
+N0/07#3	fixture	examples/p15-judgment/test_cases.py	test_N0_07_3_gate_tools	工具直呼 · gate.tools
+N0/07#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_07_3_gate_tools	工具直呼 · gate.tools
+N0/07#3	e2e	desktop/e2e/p15.spec.ts	P15 N0/07	工具直呼 · gate.tools
+N0/07#4	fixture	examples/p15-judgment/test_cases.py	test_N0_07_4_gate_replay	恢復身份 · gate.replay
+N0/07#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_07_4_gate_replay	恢復身份 · gate.replay
+N0/07#4	e2e	desktop/e2e/p15.spec.ts	P15 N0/07	恢復身份 · gate.replay
+N0/07#5	fixture	examples/p15-judgment/test_cases.py	test_N0_07_5_decisions_matrix	匯出拒絕 · decisions.matrix
+N0/07#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_07_5_decisions_matrix	匯出拒絕 · decisions.matrix
+N0/07#5	e2e	desktop/e2e/p15.spec.ts	P15 N0/07	匯出拒絕 · decisions.matrix
+N0/07#6	fixture	examples/p15-judgment/test_cases.py	test_N0_07_6_gate_spoof	自稱無效 · gate.spoof
+N0/07#6	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_07_6_gate_spoof	自稱無效 · gate.spoof
+N0/07#6	e2e	desktop/e2e/p15.spec.ts	P15 N0/07	自稱無效 · gate.spoof
+N0/07#7	fixture	examples/p15-judgment/test_cases.py	test_N0_07_7_gate_own	模擬輸出 · gate.own
+N0/07#7	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_07_7_gate_own	模擬輸出 · gate.own
+N0/07#7	e2e	desktop/e2e/p15.spec.ts	P15 N0/07	模擬輸出 · gate.own
+N0/08#1	fixture	examples/p15-judgment/test_cases.py	test_N0_08_1_rounds_blind_0	先交席位 · rounds.blind.0
+N0/08#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_08_1_rounds_blind_0	先交席位 · rounds.blind.0
+N0/08#1	e2e	desktop/e2e/p15.spec.ts	P15 N0/08	先交席位 · rounds.blind.0
+N0/08#2	fixture	examples/p15-judgment/test_cases.py	test_N0_08_2_rounds_blind_1	研究者盲態 · rounds.blind.1
+N0/08#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_08_2_rounds_blind_1	研究者盲態 · rounds.blind.1
+N0/08#2	e2e	desktop/e2e/p15.spec.ts	P15 N0/08	研究者盲態 · rounds.blind.1
+N0/08#3	fixture	examples/p15-judgment/test_cases.py	test_N0_08_3_rounds_no_history	跳過回看 · rounds.no_history
+N0/08#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_08_3_rounds_no_history	跳過回看 · rounds.no_history
+N0/08#3	e2e	desktop/e2e/p15.spec.ts	P15 N0/08	跳過回看 · rounds.no_history
+N0/08#4	fixture	examples/p15-judgment/test_cases.py	test_N0_08_4_rounds_valid_arms	清單外舊意見排除 · rounds.valid_arms
+N0/08#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_08_4_rounds_contaminated	清單外舊意見排除 · rounds.valid_arms
+N0/08#4	e2e	desktop/e2e/p15.spec.ts	P15 N0/08	清單外舊意見排除 · rounds.valid_arms
+N0/08#5	fixture	examples/p15-judgment/test_cases.py	test_N0_08_5_rounds_exposure	指定處置 · rounds.exposure
+N0/08#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_08_5_rounds_exposure	指定處置 · rounds.exposure
+N0/08#5	e2e	desktop/e2e/p15.spec.ts	P15 N0/08	指定處置 · rounds.exposure
+N0/08#6	fixture	examples/p15-judgment/test_cases.py	test_N0_08_6_panel_rubric_groups	標準隔離 · panel.rubric_groups
+N0/08#6	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_08_6_panel_rubric_groups	標準隔離 · panel.rubric_groups
+N0/08#6	e2e	desktop/e2e/p15.spec.ts	P15 N0/08	標準隔離 · panel.rubric_groups
+N0/08#7	fixture	examples/p15-judgment/test_cases.py	test_N0_08_7_panel_blind	六項分母 · panel.blind
+N0/08#7	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_08_7_panel_blind	六項分母 · panel.blind
+N0/08#7	e2e	desktop/e2e/p15.spec.ts	P15 N0/08	六項分母 · panel.blind
+N0/09#1	fixture	examples/p15-judgment/test_cases.py	test_N0_09_1_stop_budget_0	整批額度 · stop.budget.0
+N0/09#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_09_1_stop_budget_0	整批額度 · stop.budget.0
+N0/09#1	e2e	desktop/e2e/p15.spec.ts	P15 N0/09	整批額度 · stop.budget.0
+N0/09#2	fixture	examples/p15-judgment/test_cases.py	test_N0_09_2_stop_alternate	交替分裂 · stop.alternate
+N0/09#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_09_2_stop_alternate	交替分裂 · stop.alternate
+N0/09#2	e2e	desktop/e2e/p15.spec.ts	P15 N0/09	交替分裂 · stop.alternate
+N0/09#3	fixture	examples/p15-judgment/test_cases.py	test_N0_09_3_stop_volatile	上限 · stop.volatile
+N0/09#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_09_3_stop_volatile	上限 · stop.volatile
+N0/09#3	e2e	desktop/e2e/p15.spec.ts	P15 N0/09	上限 · stop.volatile
+N0/09#4	fixture	examples/p15-judgment/test_cases.py	test_N0_09_4_stop_failures	連敗 · stop.failures
+N0/09#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_09_4_stop_failures	連敗 · stop.failures
+N0/09#4	e2e	desktop/e2e/p15.spec.ts	P15 N0/09	連敗 · stop.failures
+N0/09#5	fixture	examples/p15-judgment/test_cases.py	test_N0_09_5_stop_resumed	自動續算 · stop.resumed
+N0/09#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_09_5_stop_resumed	自動續算 · stop.resumed
+N0/09#5	e2e	desktop/e2e/p15.spec.ts	P15 N0/09	自動續算 · stop.resumed
+N0/09#6	fixture	examples/p15-judgment/test_cases.py	test_N0_09_6_stop_pairs	共同序號 · stop.pairs
+N0/09#6	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_09_6_stop_pairs	共同序號 · stop.pairs
+N0/09#6	e2e	desktop/e2e/p15.spec.ts	P15 N0/09	共同序號 · stop.pairs
+N0/10#1	fixture	examples/p15-judgment/test_cases.py	test_N0_10_1_branches_hidden	衍生隔離 · branches.hidden
+N0/10#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_10_1_branches_hidden	衍生隔離 · branches.hidden
+N0/10#1	e2e	desktop/e2e/p15.spec.ts	P15 N0/10	衍生隔離 · branches.hidden
+N0/10#2	fixture	examples/p15-judgment/test_cases.py	test_N0_10_2_branches_rediscovered	新來源 · branches.rediscovered
+N0/10#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_10_2_branches_rediscovered	新來源 · branches.rediscovered
+N0/10#2	e2e	desktop/e2e/p15.spec.ts	P15 N0/10	新來源 · branches.rediscovered
+N0/10#3	fixture	examples/p15-judgment/test_cases.py	test_N0_10_3_branches_waiting_0	等待 · branches.waiting.0
+N0/10#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_10_3_branches_waiting_0	等待 · branches.waiting.0
+N0/10#3	e2e	desktop/e2e/p15.spec.ts	P15 N0/10	等待 · branches.waiting.0
+N0/10#4	fixture	examples/p15-judgment/test_cases.py	test_N0_10_4_branches_waiting_1	原選擇 · branches.waiting.1
+N0/10#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_10_4_branches_waiting_1	原選擇 · branches.waiting.1
+N0/10#4	e2e	desktop/e2e/p15.spec.ts	P15 N0/10	原選擇 · branches.waiting.1
+N0/10#5	fixture	examples/p15-judgment/test_cases.py	test_N0_10_5_branches_waiting_2	各開一支 · branches.waiting.2
+N0/10#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_10_5_branches_waiting_2	各開一支 · branches.waiting.2
+N0/10#5	e2e	desktop/e2e/p15.spec.ts	P15 N0/10	各開一支 · branches.waiting.2
+N0/10#6	fixture	examples/p15-judgment/test_cases.py	test_N0_10_6_branches_unaffected	單支停止 · branches.unaffected
+N0/10#6	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_10_6_branches_unaffected	單支停止 · branches.unaffected
+N0/10#6	e2e	desktop/e2e/p15.spec.ts	P15 N0/10	單支停止 · branches.unaffected
+N0/10#7	fixture	examples/p15-judgment/test_cases.py	test_N0_10_7_branches_joint	合併解釋 · branches.joint
+N0/10#7	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_10_7_branches_joint	合併解釋 · branches.joint
+N0/10#7	e2e	desktop/e2e/p15.spec.ts	P15 N0/10	合併解釋 · branches.joint
+N0/10#8	fixture	examples/p15-judgment/test_cases.py	test_N0_10_8_branches_temporal	先後待核 · branches.temporal
+N0/10#8	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_10_8_branches_temporal	先後待核 · branches.temporal
+N0/10#8	e2e	desktop/e2e/p15.spec.ts	P15 N0/10	先後待核 · branches.temporal
+N0/11#1	fixture	examples/p15-judgment/test_cases.py	test_N0_11_1_twin_ready_0	未齊 · twin.ready.0
+N0/11#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_11_1_twin_ready_0	未齊 · twin.ready.0
+N0/11#1	e2e	desktop/e2e/p15.spec.ts	P15 N0/11	未齊 · twin.ready.0
+N0/11#2	fixture	examples/p15-judgment/test_cases.py	test_N0_11_2_twin_ready_1	標缺可答 · twin.ready.1
+N0/11#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_11_2_twin_ready_1	標缺可答 · twin.ready.1
+N0/11#2	e2e	desktop/e2e/p15.spec.ts	P15 N0/11	標缺可答 · twin.ready.1
+N0/11#3	fixture	examples/p15-judgment/test_cases.py	test_N0_11_3_twin_opened	推遲封存 · twin.opened
+N0/11#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_11_3_twin_opened	推遲封存 · twin.opened
+N0/11#3	e2e	desktop/e2e/p15.spec.ts	P15 N0/11	推遲封存 · twin.opened
+N0/11#4	fixture	examples/p15-judgment/test_cases.py	test_N0_11_4_twin_orphan	無事件 · twin.orphan
+N0/11#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_11_4_twin_orphan	無事件 · twin.orphan
+N0/11#4	e2e	desktop/e2e/p15.spec.ts	P15 N0/11	無事件 · twin.orphan
+N0/11#5	fixture	examples/p15-judgment/test_cases.py	test_N0_11_5_twin_peek	共用理由 · twin.peek
+N0/11#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_11_5_twin_peek	共用理由 · twin.peek
+N0/11#5	e2e	desktop/e2e/p15.spec.ts	P15 N0/11	共用理由 · twin.peek
+N0/11#6	fixture	examples/p15-judgment/test_cases.py	test_N0_11_6_twin_readings	八種讀取 · twin.readings
+N0/11#6	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_11_6_twin_readings	八種讀取 · twin.readings
+N0/11#6	e2e	desktop/e2e/p15.spec.ts	P15 N0/11	八種讀取 · twin.readings
+N0/11#7	fixture	examples/p15-judgment/test_cases.py	test_N0_11_7_twin_classes_1	延遲同步 · twin.classes.1
+N0/11#7	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_11_7_twin_classes_1	延遲同步 · twin.classes.1
+N0/11#7	e2e	desktop/e2e/p15.spec.ts	P15 N0/11	延遲同步 · twin.classes.1
+N0/11#8	fixture	examples/p15-judgment/test_cases.py	test_N0_11_8_twin_classes_0	先後不明 · twin.classes.0
+N0/11#8	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_11_8_twin_classes_0	先後不明 · twin.classes.0
+N0/11#8	e2e	desktop/e2e/p15.spec.ts	P15 N0/11	先後不明 · twin.classes.0
+N0/11#9	fixture	examples/p15-judgment/test_cases.py	test_N0_11_9_twin_new_set	新題組 · twin.new_set
+N0/11#9	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_11_9_twin_new_set	新題組 · twin.new_set
+N0/11#9	e2e	desktop/e2e/p15.spec.ts	P15 N0/11	新題組 · twin.new_set
+N0/12#1	fixture	examples/p15-judgment/test_cases.py	test_N0_12_1_action_helper	助手證據 · action.helper
+N0/12#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_12_1_action_helper	助手證據 · action.helper
+N0/12#1	e2e	desktop/e2e/p15.spec.ts	P15 N0/12	助手證據 · action.helper
+N0/12#2	fixture	examples/p15-judgment/test_cases.py	test_N0_12_2_action_unknown	無紀錄 · action.unknown
+N0/12#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_12_2_action_unknown	無紀錄 · action.unknown
+N0/12#2	e2e	desktop/e2e/p15.spec.ts	P15 N0/12	無紀錄 · action.unknown
+N0/12#3	fixture	examples/p15-judgment/test_cases.py	test_N0_12_3_action_original	原計畫 · action.original
+N0/12#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_12_3_action_original	原計畫 · action.original
+N0/12#3	e2e	desktop/e2e/p15.spec.ts	P15 N0/12	原計畫 · action.original
+N0/12#4	fixture	examples/p15-judgment/test_cases.py	test_N0_12_4_action_conflict	時序錯誤 · action.conflict
+N0/12#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_12_4_action_conflict	時序錯誤 · action.conflict
+N0/12#4	e2e	desktop/e2e/p15.spec.ts	P15 N0/12	時序錯誤 · action.conflict
+N0/12#5	fixture	examples/p15-judgment/test_cases.py	test_N0_12_5_action_uncertain	先有未知 · action.uncertain
+N0/12#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_12_5_action_uncertain	先有未知 · action.uncertain
+N0/12#5	e2e	desktop/e2e/p15.spec.ts	P15 N0/12	先有未知 · action.uncertain
+N0/12#6	fixture	examples/p15-judgment/test_cases.py	test_N0_12_6_action_history	補件保留 · action.history
+N0/12#6	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_12_6_action_history	補件保留 · action.history
+N0/12#6	e2e	desktop/e2e/p15.spec.ts	P15 N0/12	補件保留 · action.history
+N0/12#7	fixture	examples/p15-judgment/test_cases.py	test_N0_12_7_action_unique	經歷去重 · action.unique
+N0/12#7	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_12_7_action_unique	經歷去重 · action.unique
+N0/12#7	e2e	desktop/e2e/p15.spec.ts	P15 N0/12	經歷去重 · action.unique
+N0/12#8	fixture	examples/p15-judgment/test_cases.py	test_N0_12_8_action_not_due	未到期 · action.not_due
+N0/12#8	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_12_8_action_not_due	未到期 · action.not_due
+N0/12#8	e2e	desktop/e2e/p15.spec.ts	P15 N0/12	未到期 · action.not_due
+N0/13#1	fixture	examples/p15-judgment/test_cases.py	test_N0_13_1_cross_pair	兩格交集 · cross.pair
+N0/13#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_13_1_cross_pair	兩格交集 · cross.pair
+N0/13#1	e2e	desktop/e2e/p15.spec.ts	P15 N0/13	兩格交集 · cross.pair
+N0/13#2	fixture	examples/p15-judgment/test_cases.py	test_N0_13_2_cross_interaction	四格交集 · cross.interaction
+N0/13#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_13_2_cross_interaction	四格交集 · cross.interaction
+N0/13#2	e2e	desktop/e2e/p15.spec.ts	P15 N0/13	四格交集 · cross.interaction
+N0/13#3	fixture	examples/p15-judgment/test_cases.py	test_N0_13_3_cross_empty	空交集 · cross.empty
+N0/13#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_13_3_cross_empty	空交集 · cross.empty
+N0/13#3	e2e	desktop/e2e/p15.spec.ts	P15 N0/13	空交集 · cross.empty
+N0/13#4	fixture	examples/p15-judgment/test_cases.py	test_N0_13_4_cross_unavailable	缺格 · cross.unavailable
+N0/13#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_13_4_cross_unavailable	缺格 · cross.unavailable
+N0/13#4	e2e	desktop/e2e/p15.spec.ts	P15 N0/13	缺格 · cross.unavailable
+N0/13#5	fixture	examples/p15-judgment/test_cases.py	test_N0_13_5_cross_pair_1	洩答零差 · cross.pair.1
+N0/13#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_13_5_cross_pair_1	洩答零差 · cross.pair.1
+N0/13#5	e2e	desktop/e2e/p15.spec.ts	P15 N0/13	洩答零差 · cross.pair.1
+N0/13#6	fixture	examples/p15-judgment/test_cases.py	test_N0_13_6_cross_raw_warning	原比例警示 · cross.raw_warning
+N0/13#6	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_N0_13_6_cross_raw_warning	原比例警示 · cross.raw_warning
+N0/13#6	e2e	desktop/e2e/p15.spec.ts	P15 N0/13	原比例警示 · cross.raw_warning
+N0/14#1	fixture	examples/p15-judgment/test_cases.py	test_N0_14_1_cross_redesign	版本不可變 · cross.redesign
+N0/14#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_14_1_cross_redesign	版本不可變 · cross.redesign
+N0/14#1	e2e	desktop/e2e/p15.spec.ts	P15 N0/14	版本不可變 · cross.redesign
+N0/14#2	fixture	examples/p15-judgment/test_cases.py	test_N0_14_2_twin_direct	直接影響 · twin.direct
+N0/14#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_14_2_twin_direct	直接影響 · twin.direct
+N0/14#2	e2e	desktop/e2e/p15.spec.ts	P15 N0/14	直接影響 · twin.direct
+N0/14#3	fixture	examples/p15-judgment/test_cases.py	test_N0_14_3_twin_indirect	間接影響 · twin.indirect
+N0/14#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_14_3_twin_indirect	間接影響 · twin.indirect
+N0/14#3	e2e	desktop/e2e/p15.spec.ts	P15 N0/14	間接影響 · twin.indirect
+N0/14#4	fixture	examples/p15-judgment/test_cases.py	test_N0_14_4_cross_version_missing	失效引用 · cross.version_missing
+N0/14#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_N0_14_4_cross_version_missing	失效引用 · cross.version_missing
+N0/14#4	e2e	desktop/e2e/p15.spec.ts	P15 N0/14	失效引用 · cross.version_missing
+NA/01#1	fixture	examples/p15-judgment/test_cases.py	test_NA_01_1_habits_missing	無原提醒 · habits.missing
+NA/01#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_01_1_habits_missing	無原提醒 · habits.missing
+NA/01#1	e2e	desktop/e2e/p15.spec.ts	P15 NA/01	無原提醒 · habits.missing
+NA/01#2	fixture	examples/p15-judgment/test_cases.py	test_NA_01_2_habits_old_suppression	缺環境 · habits.old_suppression
+NA/01#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_01_2_habits_old_suppression	缺環境 · habits.old_suppression
+NA/01#2	e2e	desktop/e2e/p15.spec.ts	P15 NA/01	缺環境 · habits.old_suppression
+NA/01#3	fixture	examples/p15-judgment/test_cases.py	test_NA_01_3_habits_old_node	舊節點空 · habits.old_node
+NA/01#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_01_3_habits_old_node	舊節點空 · habits.old_node
+NA/01#3	e2e	desktop/e2e/p15.spec.ts	P15 NA/01	舊節點空 · habits.old_node
+NA/02#1	fixture	examples/p15-judgment/test_cases.py	test_NA_02_1_habits_summary_effect	摘要有效 · habits.summary_effect
+NA/02#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_02_1_habits_summary_effect	摘要有效 · habits.summary_effect
+NA/02#1	e2e	desktop/e2e/p15.spec.ts	P15 NA/02	摘要有效 · habits.summary_effect
+NA/02#2	fixture	examples/p15-judgment/test_cases.py	test_NA_02_2_habits_remaining_0	不足停止 · habits.remaining.0
+NA/02#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_02_2_habits_remaining_0	不足停止 · habits.remaining.0
+NA/02#2	e2e	desktop/e2e/p15.spec.ts	P15 NA/02	不足停止 · habits.remaining.0
+NA/02#3	fixture	examples/p15-judgment/test_cases.py	test_NA_02_3_habits_remaining_1	足夠延續 · habits.remaining.1
+NA/02#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_02_3_habits_remaining_1	足夠延續 · habits.remaining.1
+NA/02#3	e2e	desktop/e2e/p15.spec.ts	P15 NA/02	足夠延續 · habits.remaining.1
+NA/02#4	fixture	examples/p15-judgment/test_cases.py	test_NA_02_4_habits_confirmed_disabled	本人保留 · habits.confirmed_disabled
+NA/02#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_02_4_habits_confirmed_disabled	本人保留 · habits.confirmed_disabled
+NA/02#4	e2e	desktop/e2e/p15.spec.ts	P15 NA/02	本人保留 · habits.confirmed_disabled
+NA/02#5	fixture	examples/p15-judgment/test_cases.py	test_NA_02_5_habits_admin_only	個人歸屬 · habits.admin_only
+NA/02#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_02_5_habits_admin_only	個人歸屬 · habits.admin_only
+NA/02#5	e2e	desktop/e2e/p15.spec.ts	P15 NA/02	個人歸屬 · habits.admin_only
+NA/03#1	fixture	examples/p15-judgment/test_cases.py	test_NA_03_1_habits_preview_feedback	新增回應 · habits.preview.feedback
+NA/03#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_03_1_habits_preview_0	新增回應 · habits.preview.feedback
+NA/03#1	e2e	desktop/e2e/p15.spec.ts	P15 NA/03	新增回應 · habits.preview.feedback
+NA/03#2	fixture	examples/p15-judgment/test_cases.py	test_NA_03_2_habits_preview_candidates	候選升版 · habits.preview.candidates
+NA/03#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_03_2_habits_preview_2	候選升版 · habits.preview.candidates
+NA/03#2	e2e	desktop/e2e/p15.spec.ts	P15 NA/03	候選升版 · habits.preview.candidates
+NA/03#3	fixture	examples/p15-judgment/test_cases.py	test_NA_03_3_habits_preview_rule_version	規則升版 · habits.preview.rule_version
+NA/03#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_03_3_habits_preview_3	規則升版 · habits.preview.rule_version
+NA/03#3	e2e	desktop/e2e/p15.spec.ts	P15 NA/03	規則升版 · habits.preview.rule_version
+NA/03#4	fixture	examples/p15-judgment/test_cases.py	test_NA_03_4_habits_recompute	重算標記 · habits.recompute
+NA/03#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_03_4_habits_recompute	重算標記 · habits.recompute
+NA/03#4	e2e	desktop/e2e/p15.spec.ts	P15 NA/03	重算標記 · habits.recompute
+NA/03#5	fixture	examples/p15-judgment/test_cases.py	test_NA_03_5_habits_recompute_2	僅歷史 · habits.recompute.2
+NA/03#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_03_5_habits_recompute_2	僅歷史 · habits.recompute.2
+NA/03#5	e2e	desktop/e2e/p15.spec.ts	P15 NA/03	僅歷史 · habits.recompute.2
+NA/04#1	fixture	examples/p15-judgment/test_cases.py	test_NA_04_1_habits_base_only_0	非生效互換 · habits.base_only.0
+NA/04#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_04_1_habits_base_only_0	非生效互換 · habits.base_only.0
+NA/04#1	e2e	desktop/e2e/p15.spec.ts	P15 NA/04	非生效互換 · habits.base_only.0
+NA/04#2	fixture	examples/p15-judgment/test_cases.py	test_NA_04_2_habits_base_only_2	須預覽 · habits.base_only.2
+NA/04#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_04_2_habits_base_only_2	須預覽 · habits.base_only.2
+NA/04#2	e2e	desktop/e2e/p15.spec.ts	P15 NA/04	須預覽 · habits.base_only.2
+NA/04#3	fixture	examples/p15-judgment/test_cases.py	test_NA_04_3_habits_partial_0	部分取代 · habits.partial.0
+NA/04#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_04_3_habits_partial_0	部分取代 · habits.partial.0
+NA/04#3	e2e	desktop/e2e/p15.spec.ts	P15 NA/04	部分取代 · habits.partial.0
+NA/04#4	fixture	examples/p15-judgment/test_cases.py	test_NA_04_4_habits_partial	多條取代 · habits.partial
+NA/04#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_04_4_habits_partial	多條取代 · habits.partial
+NA/04#4	e2e	desktop/e2e/p15.spec.ts	P15 NA/04	多條取代 · habits.partial
+NA/04#5	fixture	examples/p15-judgment/test_cases.py	test_NA_04_5_habits_revoke_0	選擇恢復 · habits.revoke.0
+NA/04#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_04_5_habits_revoke_0	選擇恢復 · habits.revoke.0
+NA/04#5	e2e	desktop/e2e/p15.spec.ts	P15 NA/04	選擇恢復 · habits.revoke.0
+NA/04#6	fixture	examples/p15-judgment/test_cases.py	test_NA_04_6_habits_revoke_1	保留空白 · habits.revoke.1
+NA/04#6	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_04_6_habits_revoke_1	保留空白 · habits.revoke.1
+NA/04#6	e2e	desktop/e2e/p15.spec.ts	P15 NA/04	保留空白 · habits.revoke.1
+NA/04#7	fixture	examples/p15-judgment/test_cases.py	test_NA_04_7_habits_new_study	未來研究 · habits.new_study
+NA/04#7	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_04_7_habits_new_study	未來研究 · habits.new_study
+NA/04#7	e2e	desktop/e2e/p15.spec.ts	P15 NA/04	未來研究 · habits.new_study
+NA/05#1	fixture	examples/p15-judgment/test_cases.py	test_NA_05_1_gate_released_0	交接前釋放 · gate.released.0
+NA/05#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NA_05_1_gate_released_0	交接前釋放 · gate.released.0
+NA/05#1	e2e	desktop/e2e/p15.spec.ts	P15 NA/05	交接前釋放 · gate.released.0
+NA/05#2	fixture	examples/p15-judgment/test_cases.py	test_NA_05_2_gate_released_1	未發送釋放 · gate.released.1
+NA/05#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NA_05_2_gate_released_1	未發送釋放 · gate.released.1
+NA/05#2	e2e	desktop/e2e/p15.spec.ts	P15 NA/05	未發送釋放 · gate.released.1
+NA/05#3	fixture	examples/p15-judgment/test_cases.py	test_NA_05_3_gate_released_2	異號保留 · gate.released.2
+NA/05#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NA_05_3_gate_released_2	異號保留 · gate.released.2
+NA/05#3	e2e	desktop/e2e/p15.spec.ts	P15 NA/05	異號保留 · gate.released.2
+NA/05#4	fixture	examples/p15-judgment/test_cases.py	test_NA_05_4_gate_interrupt	外發中斷 · gate.interrupt
+NA/05#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NA_05_4_gate_interrupt	外發中斷 · gate.interrupt
+NA/05#4	e2e	desktop/e2e/p15.spec.ts	P15 NA/05	外發中斷 · gate.interrupt
+NA/06#1	fixture	examples/p15-judgment/test_cases.py	test_NA_06_1_gate_invalidated	重開仍失效 · gate.invalidated
+NA/06#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NA_06_1_gate_invalidated	重開仍失效 · gate.invalidated
+NA/06#1	e2e	desktop/e2e/p15.spec.ts	P15 NA/06	重開仍失效 · gate.invalidated
+NA/06#2	fixture	examples/p15-judgment/test_cases.py	test_NA_06_2_gate_affected	來源局部 · gate.affected
+NA/06#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NA_06_2_gate_affected	來源局部 · gate.affected
+NA/06#2	e2e	desktop/e2e/p15.spec.ts	P15 NA/06	來源局部 · gate.affected
+NA/06#3	fixture	examples/p15-judgment/test_cases.py	test_NA_06_3_gate_recovered	半批恢復 · gate.recovered
+NA/06#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NA_06_3_gate_recovered	半批恢復 · gate.recovered
+NA/06#3	e2e	desktop/e2e/p15.spec.ts	P15 NA/06	半批恢復 · gate.recovered
+NA/06#4	fixture	examples/p15-judgment/test_cases.py	test_NA_06_4_gate_remaining	單項釋放 · gate.remaining
+NA/06#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NA_06_4_gate_remaining	單項釋放 · gate.remaining
+NA/06#4	e2e	desktop/e2e/p15.spec.ts	P15 NA/06	單項釋放 · gate.remaining
+NA/06#5	fixture	examples/p15-judgment/test_cases.py	test_NA_06_5_gate_budget_2	預留不重計 · gate.budget.2
+NA/06#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NA_06_5_gate_budget_2	預留不重計 · gate.budget.2
+NA/06#5	e2e	desktop/e2e/p15.spec.ts	P15 NA/06	預留不重計 · gate.budget.2
+NA/07#1	fixture	examples/p15-judgment/test_cases.py	test_NA_07_1_gate_missing	缺身份 · gate.missing
+NA/07#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_07_1_gate_missing	缺身份 · gate.missing
+NA/07#2	fixture	examples/p15-judgment/test_cases.py	test_NA_07_2_gate_invalid	令牌失效 · gate.invalid
+NA/07#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_07_2_gate_invalid	令牌失效 · gate.invalid
+NA/07#3	fixture	examples/p15-judgment/test_cases.py	test_NA_07_3_gate_spoof	顯示名 · gate.spoof
+NA/07#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_07_3_gate_spoof	顯示名 · gate.spoof
+NA/07#4	fixture	examples/p15-judgment/test_cases.py	test_NA_07_4_gate_replay	先驗身份 · gate.replay
+NA/07#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_07_4_gate_replay	先驗身份 · gate.replay
+NA/07#5	fixture	examples/p15-judgment/test_cases.py	test_NA_07_5_gate_inherited	子工作 · gate.inherited
+NA/07#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_07_5_gate_inherited	子工作 · gate.inherited
+NA/08#1	fixture	examples/p15-judgment/test_cases.py	test_NA_08_1_gate_sealed_0	工作遮蔽 · gate.sealed.0
+NA/08#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NA_08_1_gate_sealed_0	工作遮蔽 · gate.sealed.0
+NA/08#1	e2e	desktop/e2e/p15.spec.ts	P15 NA/08	工作遮蔽 · gate.sealed.0
+NA/08#2	fixture	examples/p15-judgment/test_cases.py	test_NA_08_2_gate_sealed_3	串流遮蔽 · gate.sealed.3
+NA/08#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NA_08_2_gate_sealed_3	串流遮蔽 · gate.sealed.3
+NA/08#2	e2e	desktop/e2e/p15.spec.ts	P15 NA/08	串流遮蔽 · gate.sealed.3
+NA/08#3	fixture	examples/p15-judgment/test_cases.py	test_NA_08_3_gate_sealed_6	費用遮蔽 · gate.sealed.6
+NA/08#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NA_08_3_gate_sealed_6	費用遮蔽 · gate.sealed.6
+NA/08#3	e2e	desktop/e2e/p15.spec.ts	P15 NA/08	費用遮蔽 · gate.sealed.6
+NA/08#4	fixture	examples/p15-judgment/test_cases.py	test_NA_08_4_gate_sealed_7	通知遮蔽 · gate.sealed.7
+NA/08#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NA_08_4_gate_sealed_7	通知遮蔽 · gate.sealed.7
+NA/08#4	e2e	desktop/e2e/p15.spec.ts	P15 NA/08	通知遮蔽 · gate.sealed.7
+NA/08#5	fixture	examples/p15-judgment/test_cases.py	test_NA_08_5_gate_sealed_10	匯出遮蔽 · gate.sealed.10
+NA/08#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NA_08_5_gate_sealed_10	匯出遮蔽 · gate.sealed.10
+NA/08#5	e2e	desktop/e2e/p15.spec.ts	P15 NA/08	匯出遮蔽 · gate.sealed.10
+NA/08#6	fixture	examples/p15-judgment/test_cases.py	test_NA_08_6_gate_internal	公開序號 · gate.internal
+NA/08#6	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NA_08_6_gate_internal	公開序號 · gate.internal
+NA/08#6	e2e	desktop/e2e/p15.spec.ts	P15 NA/08	公開序號 · gate.internal
+NA/08#7	fixture	examples/p15-judgment/test_cases.py	test_NA_08_7_gate_group	整組原因 · gate.group
+NA/08#7	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NA_08_7_gate_group	整組原因 · gate.group
+NA/08#7	e2e	desktop/e2e/p15.spec.ts	P15 NA/08	整組原因 · gate.group
+NA/09#1	fixture	examples/p15-judgment/test_cases.py	test_NA_09_1_rounds_isolated	新會話 · rounds.isolated
+NA/09#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_09_1_rounds_isolated	新會話 · rounds.isolated
+NA/09#1	e2e	desktop/e2e/p15.spec.ts	P15 NA/09	新會話 · rounds.isolated
+NA/09#2	fixture	examples/p15-judgment/test_cases.py	test_NA_09_2_rounds_valid_arms	越界材料污染 · rounds.valid_arms
+NA/09#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_09_2_rounds_contaminated	越界材料污染 · rounds.valid_arms
+NA/09#2	e2e	desktop/e2e/p15.spec.ts	P15 NA/09	越界材料污染 · rounds.valid_arms
+NA/09#3	fixture	examples/p15-judgment/test_cases.py	test_NA_09_3_rounds_exposure	清單內 · rounds.exposure
+NA/09#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_09_3_rounds_exposure	清單內 · rounds.exposure
+NA/09#3	e2e	desktop/e2e/p15.spec.ts	P15 NA/09	清單內 · rounds.exposure
+NA/09#4	fixture	examples/p15-judgment/test_cases.py	test_NA_09_4_rounds_transitions	十一轉移 · rounds.transitions
+NA/09#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_09_4_rounds_transitions	十一轉移 · rounds.transitions
+NA/09#4	e2e	desktop/e2e/p15.spec.ts	P15 NA/09	十一轉移 · rounds.transitions
+NA/09#5	fixture	examples/p15-judgment/test_cases.py	test_NA_09_5_rounds_replay_once	重送 · rounds.replay_once
+NA/09#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_09_5_rounds_replay_once	重送 · rounds.replay_once
+NA/09#5	e2e	desktop/e2e/p15.spec.ts	P15 NA/09	重送 · rounds.replay_once
+NA/09#6	fixture	examples/p15-judgment/test_cases.py	test_NA_09_6_rounds_distinct	分開保存 · rounds.distinct
+NA/09#6	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_09_6_rounds_distinct	分開保存 · rounds.distinct
+NA/09#6	e2e	desktop/e2e/p15.spec.ts	P15 NA/09	分開保存 · rounds.distinct
+NA/10#1	fixture	examples/p15-judgment/test_cases.py	test_NA_10_1_stop_pairs	有效配對 · stop.pairs
+NA/10#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_10_1_stop_pairs	有效配對 · stop.pairs
+NA/10#1	e2e	desktop/e2e/p15.spec.ts	P15 NA/10	有效配對 · stop.pairs
+NA/10#2	fixture	examples/p15-judgment/test_cases.py	test_NA_10_2_stop_unpaired	無共同 · stop.unpaired
+NA/10#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_10_2_stop_unpaired	無共同 · stop.unpaired
+NA/10#2	e2e	desktop/e2e/p15.spec.ts	P15 NA/10	無共同 · stop.unpaired
+NA/10#3	fixture	examples/p15-judgment/test_cases.py	test_NA_10_3_stop_active	活動席位 · stop.active
+NA/10#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_10_3_stop_active	活動席位 · stop.active
+NA/10#3	e2e	desktop/e2e/p15.spec.ts	P15 NA/10	活動席位 · stop.active
+NA/10#4	fixture	examples/p15-judgment/test_cases.py	test_NA_10_4_stop_priority	五級優先 · stop.priority
+NA/10#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_10_4_stop_priority	五級優先 · stop.priority
+NA/10#4	e2e	desktop/e2e/p15.spec.ts	P15 NA/10	五級優先 · stop.priority
+NA/10#5	fixture	examples/p15-judgment/test_cases.py	test_NA_10_5_stop_paused_both	整組暫停 · stop.paused_both
+NA/10#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_10_5_stop_paused_both	整組暫停 · stop.paused_both
+NA/10#5	e2e	desktop/e2e/p15.spec.ts	P15 NA/10	整組暫停 · stop.paused_both
+NA/11#1	fixture	examples/p15-judgment/test_cases.py	test_NA_11_1_branches_origins	四起點 · branches.origins
+NA/11#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_11_1_branches_origins	四起點 · branches.origins
+NA/11#1	e2e	desktop/e2e/p15.spec.ts	P15 NA/11	四起點 · branches.origins
+NA/11#2	fixture	examples/p15-judgment/test_cases.py	test_NA_11_2_branches_uncertain	待核 · branches.uncertain
+NA/11#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_11_2_branches_uncertain	待核 · branches.uncertain
+NA/11#2	e2e	desktop/e2e/p15.spec.ts	P15 NA/11	待核 · branches.uncertain
+NA/11#3	fixture	examples/p15-judgment/test_cases.py	test_NA_11_3_branches_hidden	閉包排除 · branches.hidden
+NA/11#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_11_3_branches_hidden	閉包排除 · branches.hidden
+NA/11#3	e2e	desktop/e2e/p15.spec.ts	P15 NA/11	閉包排除 · branches.hidden
+NA/11#4	fixture	examples/p15-judgment/test_cases.py	test_NA_11_4_branches_rediscovered	找回標記 · branches.rediscovered
+NA/11#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_11_4_branches_rediscovered	找回標記 · branches.rediscovered
+NA/11#4	e2e	desktop/e2e/p15.spec.ts	P15 NA/11	找回標記 · branches.rediscovered
+NA/11#5	fixture	examples/p15-judgment/test_cases.py	test_NA_11_5_branches_adopted	推演隔離 · branches.adopted
+NA/11#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_11_5_branches_adopted	推演隔離 · branches.adopted
+NA/11#5	e2e	desktop/e2e/p15.spec.ts	P15 NA/11	推演隔離 · branches.adopted
+NA/12#1	fixture	examples/p15-judgment/test_cases.py	test_NA_12_1_twin_legal	逐題轉移 · twin.legal
+NA/12#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_12_1_twin_legal	逐題轉移 · twin.legal
+NA/12#1	e2e	desktop/e2e/p15.spec.ts	P15 NA/12	逐題轉移 · twin.legal
+NA/12#2	fixture	examples/p15-judgment/test_cases.py	test_NA_12_2_twin_blocked	待答阻擋 · twin.blocked
+NA/12#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_12_2_twin_blocked	待答阻擋 · twin.blocked
+NA/12#2	e2e	desktop/e2e/p15.spec.ts	P15 NA/12	待答阻擋 · twin.blocked
+NA/12#3	fixture	examples/p15-judgment/test_cases.py	test_NA_12_3_twin_resumed_open	恢復後逐題揭開 · twin.resumed_open
+NA/12#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_12_3_twin_after_group	恢復後逐題揭開 · twin.resumed_open
+NA/12#3	e2e	desktop/e2e/p15.spec.ts	P15 NA/12	恢復後逐題揭開 · twin.resumed_open
+NA/12#4	fixture	examples/p15-judgment/test_cases.py	test_NA_12_4_twin_reset	重回預測 · twin.reset
+NA/12#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_12_4_twin_reset	重回預測 · twin.reset
+NA/12#4	e2e	desktop/e2e/p15.spec.ts	P15 NA/12	重回預測 · twin.reset
+NA/12#5	fixture	examples/p15-judgment/test_cases.py	test_NA_12_5_twin_late	逾時另存 · twin.late
+NA/12#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_12_5_twin_late	逾時另存 · twin.late
+NA/12#5	e2e	desktop/e2e/p15.spec.ts	P15 NA/12	逾時另存 · twin.late
+NA/13#1	fixture	examples/p15-judgment/test_cases.py	test_NA_13_1_twin_classes_0	未知優先 · twin.classes.0
+NA/13#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_13_1_twin_classes_0	未知優先 · twin.classes.0
+NA/13#1	e2e	desktop/e2e/p15.spec.ts	P15 NA/13	未知優先 · twin.classes.0
+NA/13#2	fixture	examples/p15-judgment/test_cases.py	test_NA_13_2_twin_classes_3	已發生 · twin.classes.3
+NA/13#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_13_2_twin_classes_3	已發生 · twin.classes.3
+NA/13#2	e2e	desktop/e2e/p15.spec.ts	P15 NA/13	已發生 · twin.classes.3
+NA/13#3	fixture	examples/p15-judgment/test_cases.py	test_NA_13_3_twin_prospective_pair	兩版事前 · twin.prospective_pair
+NA/13#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_13_3_twin_prospective_pair	兩版事前 · twin.prospective_pair
+NA/13#3	e2e	desktop/e2e/p15.spec.ts	P15 NA/13	兩版事前 · twin.prospective_pair
+NA/13#4	fixture	examples/p15-judgment/test_cases.py	test_NA_13_4_twin_late_found	形成早 · twin.late_found
+NA/13#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_13_4_twin_late_found	形成早 · twin.late_found
+NA/13#4	e2e	desktop/e2e/p15.spec.ts	P15 NA/13	形成早 · twin.late_found
+NA/13#5	fixture	examples/p15-judgment/test_cases.py	test_NA_13_5_twin_excluded_unknown	日期不明 · twin.excluded_unknown
+NA/13#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_13_5_twin_excluded_unknown	日期不明 · twin.excluded_unknown
+NA/13#5	e2e	desktop/e2e/p15.spec.ts	P15 NA/13	日期不明 · twin.excluded_unknown
+NA/13#6	fixture	examples/p15-judgment/test_cases.py	test_NA_13_6_twin_old_intact	舊版固定 · twin.old_intact
+NA/13#6	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_13_6_twin_old_intact	舊版固定 · twin.old_intact
+NA/13#6	e2e	desktop/e2e/p15.spec.ts	P15 NA/13	舊版固定 · twin.old_intact
+NA/13#7	fixture	examples/p15-judgment/test_cases.py	test_NA_13_7_twin_candidates	確認擴展 · twin.candidates
+NA/13#7	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_13_7_twin_candidates	確認擴展 · twin.candidates
+NA/13#7	e2e	desktop/e2e/p15.spec.ts	P15 NA/13	確認擴展 · twin.candidates
+NA/14#1	fixture	examples/p15-judgment/test_cases.py	test_NA_14_1_action_checks_3	十四日 · action.checks.3
+NA/14#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_14_1_action_checks_3	十四日 · action.checks.3
+NA/14#1	e2e	desktop/e2e/p15.spec.ts	P15 NA/14	十四日 · action.checks.3
+NA/14#2	fixture	examples/p15-judgment/test_cases.py	test_NA_14_2_action_checks_10	十五日 · action.checks.10
+NA/14#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_14_2_action_checks_10	十五日 · action.checks.10
+NA/14#2	e2e	desktop/e2e/p15.spec.ts	P15 NA/14	十五日 · action.checks.10
+NA/14#3	fixture	examples/p15-judgment/test_cases.py	test_NA_14_3_action_resumed	重開新段 · action.resumed
+NA/14#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_14_3_action_resumed	重開新段 · action.resumed
+NA/14#3	e2e	desktop/e2e/p15.spec.ts	P15 NA/14	重開新段 · action.resumed
+NA/14#4	fixture	examples/p15-judgment/test_cases.py	test_NA_14_4_action_checks_11	六十日 · action.checks.11
+NA/14#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_14_4_action_checks_11	六十日 · action.checks.11
+NA/14#4	e2e	desktop/e2e/p15.spec.ts	P15 NA/14	六十日 · action.checks.11
+NA/14#5	fixture	examples/p15-judgment/test_cases.py	test_NA_14_5_action_checks_5	首日不足 · action.checks.5
+NA/14#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_14_5_action_checks_5	首日不足 · action.checks.5
+NA/14#5	e2e	desktop/e2e/p15.spec.ts	P15 NA/14	首日不足 · action.checks.5
+NA/14#6	fixture	examples/p15-judgment/test_cases.py	test_NA_14_6_action_priority	五級順序 · action.priority
+NA/14#6	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_14_6_action_priority	五級順序 · action.priority
+NA/14#6	e2e	desktop/e2e/p15.spec.ts	P15 NA/14	五級順序 · action.priority
+NA/15#1	fixture	examples/p15-judgment/test_cases.py	test_NA_15_1_cross_selected	固定答卷 · cross.selected
+NA/15#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_15_1_cross_selected	固定答卷 · cross.selected
+NA/15#1	e2e	desktop/e2e/p15.spec.ts	P15 NA/15	固定答卷 · cross.selected
+NA/15#2	fixture	examples/p15-judgment/test_cases.py	test_NA_15_2_cross_redesign	另立設計 · cross.redesign
+NA/15#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_15_2_cross_redesign	另立設計 · cross.redesign
+NA/15#2	e2e	desktop/e2e/p15.spec.ts	P15 NA/15	另立設計 · cross.redesign
+NA/15#3	fixture	examples/p15-judgment/test_cases.py	test_NA_15_3_cross_same_design	設計隔離 · cross.same_design
+NA/15#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_15_3_cross_same_design	設計隔離 · cross.same_design
+NA/15#3	e2e	desktop/e2e/p15.spec.ts	P15 NA/15	設計隔離 · cross.same_design
+NA/15#4	fixture	examples/p15-judgment/test_cases.py	test_NA_15_4_cross_full_states_0_q00	格內實收材料與設計 · cross.full.states.0.q00
+NA/15#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_15_4_cross_statuses_2	格內實收材料與設計 · cross.full.states.0.q00
+NA/15#4	e2e	desktop/e2e/p15.spec.ts	P15 NA/15	格內實收材料與設計 · cross.full.states.0.q00
+NA/16#1	fixture	examples/p15-judgment/test_cases.py	test_NA_16_1_habits_manual	切表採用 · habits.manual
+NA/16#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_16_1_habits_manual	切表採用 · habits.manual
+NA/16#1	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	切表採用 · habits.manual
+NA/16#2	fixture	examples/p15-judgment/test_cases.py	test_NA_16_2_habits_moved	提醒排序 · habits.moved
+NA/16#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_16_2_habits_moved	提醒排序 · habits.moved
+NA/16#2	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	提醒排序 · habits.moved
+NA/16#3	fixture	examples/p15-judgment/test_cases.py	test_NA_16_3_habits_inferred_separate	原話隔離 · habits.inferred_separate
+NA/16#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_16_3_habits_inferred_separate	原話隔離 · habits.inferred_separate
+NA/16#3	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	原話隔離 · habits.inferred_separate
+NA/16#4	fixture	examples/p15-judgment/test_cases.py	test_NA_16_4_habits_old_node	舊欄位 · habits.old_node
+NA/16#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_16_4_habits_old_node	舊欄位 · habits.old_node
+NA/16#4	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	舊欄位 · habits.old_node
+NA/16#5	fixture	examples/p15-judgment/test_cases.py	test_NA_16_5_habits_ranking_1	範圍外 · habits.ranking.1
+NA/16#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_16_5_habits_ranking_1	範圍外 · habits.ranking.1
+NA/16#5	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	範圍外 · habits.ranking.1
+NA/16#6	fixture	examples/p15-judgment/test_cases.py	test_NA_16_6_habits_direct	回查 · habits.direct
+NA/16#6	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_16_6_habits_direct	回查 · habits.direct
+NA/16#6	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	回查 · habits.direct
+NA/16#7	fixture	examples/p15-judgment/test_cases.py	test_NA_16_7_habits_states	逐項狀態 · habits.states
+NA/16#7	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_16_7_habits_states	逐項狀態 · habits.states
+NA/16#7	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	逐項狀態 · habits.states
+NA/16#8	fixture	examples/p15-judgment/test_cases.py	test_NA_16_8_habits_partial	部分取代 · habits.partial
+NA/16#8	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_16_8_habits_partial	部分取代 · habits.partial
+NA/16#8	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	部分取代 · habits.partial
+NA/16#9	fixture	examples/p15-judgment/test_cases.py	test_NA_16_9_habits_preview_feedback	新增回應後確認 · habits.preview.feedback
+NA/16#9	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_16_9_habits_preview_0	新增回應後確認 · habits.preview.feedback
+NA/16#9	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	新增回應後確認 · habits.preview.feedback
+NA/16#10	fixture	examples/p15-judgment/test_cases.py	test_NA_16_10_habits_history	版本重現 · habits.history
+NA/16#10	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NA_16_10_habits_history	版本重現 · habits.history
+NA/16#10	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	版本重現 · habits.history
+NA/16#11	fixture	examples/p15-judgment/test_cases.py	test_NA_16_11_rounds_receipts	四輪材料 · rounds.receipts
+NA/16#11	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_11_rounds_receipts	四輪材料 · rounds.receipts
+NA/16#11	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	四輪材料 · rounds.receipts
+NA/16#12	fixture	examples/p15-judgment/test_cases.py	test_NA_16_12_rounds_exposed	提前接觸 · rounds.exposed
+NA/16#12	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_12_rounds_exposed	提前接觸 · rounds.exposed
+NA/16#12	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	提前接觸 · rounds.exposed
+NA/16#13	fixture	examples/p15-judgment/test_cases.py	test_NA_16_13_rounds_other_rounds	輪次隔離 · rounds.other_rounds
+NA/16#13	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_13_rounds_other_rounds	輪次隔離 · rounds.other_rounds
+NA/16#13	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	輪次隔離 · rounds.other_rounds
+NA/16#14	fixture	examples/p15-judgment/test_cases.py	test_NA_16_14_rounds_diagnosis	追問 · rounds.diagnosis
+NA/16#14	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_14_rounds_diagnosis	追問 · rounds.diagnosis
+NA/16#14	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	追問 · rounds.diagnosis
+NA/16#15	fixture	examples/p15-judgment/test_cases.py	test_NA_16_15_rounds_disagreement	討論後未解分歧 · rounds.disagreement
+NA/16#15	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_15_rounds_dialogue	討論後未解分歧 · rounds.disagreement
+NA/16#15	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	討論後未解分歧 · rounds.disagreement
+NA/16#16	fixture	examples/p15-judgment/test_cases.py	test_NA_16_16_rounds_supplemental	補件 · rounds.supplemental
+NA/16#16	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_16_rounds_supplemental	補件 · rounds.supplemental
+NA/16#16	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	補件 · rounds.supplemental
+NA/16#17	fixture	examples/p15-judgment/test_cases.py	test_NA_16_17_rounds_isolated	提交前遮蔽 · rounds.isolated
+NA/16#17	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_17_rounds_isolated	提交前遮蔽 · rounds.isolated
+NA/16#17	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	提交前遮蔽 · rounds.isolated
+NA/16#18	fixture	examples/p15-judgment/test_cases.py	test_NA_16_18_rounds_no_history	首輪 · rounds.no_history
+NA/16#18	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_18_rounds_no_history	首輪 · rounds.no_history
+NA/16#18	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	首輪 · rounds.no_history
+NA/16#19	fixture	examples/p15-judgment/test_cases.py	test_NA_16_19_rounds_exposure	三條件 · rounds.exposure
+NA/16#19	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_19_rounds_exposure	三條件 · rounds.exposure
+NA/16#19	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	三條件 · rounds.exposure
+NA/16#20	fixture	examples/p15-judgment/test_cases.py	test_NA_16_20_rounds_confounded	異質輸入 · rounds.confounded
+NA/16#20	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_20_rounds_confounded	異質輸入 · rounds.confounded
+NA/16#20	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	異質輸入 · rounds.confounded
+NA/16#21	fixture	examples/p15-judgment/test_cases.py	test_NA_16_21_stop_converged	波動後的穩定位置 · stop.converged
+NA/16#21	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_21_stop_volatile	波動後的穩定位置 · stop.converged
+NA/16#21	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	波動後的穩定位置 · stop.converged
+NA/16#22	fixture	examples/p15-judgment/test_cases.py	test_NA_16_22_stop_resumed	切回自動 · stop.resumed
+NA/16#22	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_22_stop_resumed	切回自動 · stop.resumed
+NA/16#22	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	切回自動 · stop.resumed
+NA/16#23	fixture	examples/p15-judgment/test_cases.py	test_NA_16_23_stop_budget	半批 · stop.budget
+NA/16#23	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_23_stop_budget	半批 · stop.budget
+NA/16#23	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	半批 · stop.budget
+NA/16#24	fixture	examples/p15-judgment/test_cases.py	test_NA_16_24_rounds_leak_valid	洩漏理由無效 · rounds.leak_valid
+NA/16#24	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_24_rounds_leak	洩漏理由無效 · rounds.leak_valid
+NA/16#24	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	洩漏理由無效 · rounds.leak_valid
+NA/16#25	fixture	examples/p15-judgment/test_cases.py	test_NA_16_25_rounds_export_isolated	歷史隔離 · rounds.export_isolated
+NA/16#25	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_25_rounds_export_isolated	歷史隔離 · rounds.export_isolated
+NA/16#25	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	歷史隔離 · rounds.export_isolated
+NA/16#26	fixture	examples/p15-judgment/test_cases.py	test_NA_16_26_panel_ranking_counts	評分總數 · panel.ranking.counts
+NA/16#26	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_26_panel_ranking_counts	評分總數 · panel.ranking.counts
+NA/16#26	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	評分總數 · panel.ranking.counts
+NA/16#27	fixture	examples/p15-judgment/test_cases.py	test_NA_16_27_panel_hundred	自評滿分 · panel.hundred
+NA/16#27	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_27_panel_hundred	自評滿分 · panel.hundred
+NA/16#27	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	自評滿分 · panel.hundred
+NA/16#28	fixture	examples/p15-judgment/test_cases.py	test_NA_16_28_panel_missing	缺評 · panel.missing
+NA/16#28	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_28_panel_missing	缺評 · panel.missing
+NA/16#28	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	缺評 · panel.missing
+NA/16#29	fixture	examples/p15-judgment/test_cases.py	test_NA_16_29_panel_blind	已知與未定 · panel.blind
+NA/16#29	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_29_panel_blind	已知與未定 · panel.blind
+NA/16#29	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	已知與未定 · panel.blind
+NA/16#30	fixture	examples/p15-judgment/test_cases.py	test_NA_16_30_panel_rubric_groups	改標準 · panel.rubric_groups
+NA/16#30	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_30_panel_rubric_groups	改標準 · panel.rubric_groups
+NA/16#30	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	改標準 · panel.rubric_groups
+NA/16#31	fixture	examples/p15-judgment/test_cases.py	test_NA_16_31_panel_styles	限定語 · panel.styles
+NA/16#31	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_31_panel_styles	限定語 · panel.styles
+NA/16#31	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	限定語 · panel.styles
+NA/16#32	fixture	examples/p15-judgment/test_cases.py	test_NA_16_32_panel_controls	三種標籤 · panel.controls
+NA/16#32	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_32_panel_controls	三種標籤 · panel.controls
+NA/16#32	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	三種標籤 · panel.controls
+NA/16#33	fixture	examples/p15-judgment/test_cases.py	test_NA_16_33_rounds_separated	排名與推薦 · rounds.separated
+NA/16#33	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_33_rounds_separated	排名與推薦 · rounds.separated
+NA/16#33	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	排名與推薦 · rounds.separated
+NA/16#34	fixture	examples/p15-judgment/test_cases.py	test_NA_16_34_rounds_discussions	討論方式 · rounds.discussions
+NA/16#34	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_34_rounds_discussions	討論方式 · rounds.discussions
+NA/16#34	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	討論方式 · rounds.discussions
+NA/16#35	fixture	examples/p15-judgment/test_cases.py	test_NA_16_35_rounds_separated	交換立場 · rounds.separated
+NA/16#35	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_35_rounds_separated	交換立場 · rounds.separated
+NA/16#35	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	交換立場 · rounds.separated
+NA/16#36	fixture	examples/p15-judgment/test_cases.py	test_NA_16_36_rounds_no_overwrite	初評保護 · rounds.no_overwrite
+NA/16#36	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_36_rounds_no_overwrite	初評保護 · rounds.no_overwrite
+NA/16#36	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	初評保護 · rounds.no_overwrite
+NA/16#37	fixture	examples/p15-judgment/test_cases.py	test_NA_16_37_branches_trace	追句 · branches.trace
+NA/16#37	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_37_branches_trace	追句 · branches.trace
+NA/16#37	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	追句 · branches.trace
+NA/16#38	fixture	examples/p15-judgment/test_cases.py	test_NA_16_38_branches_adjacent	鄰句 · branches.adjacent
+NA/16#38	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_38_branches_adjacent	鄰句 · branches.adjacent
+NA/16#38	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	鄰句 · branches.adjacent
+NA/16#39	fixture	examples/p15-judgment/test_cases.py	test_NA_16_39_branches_versions	改線 · branches.versions
+NA/16#39	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_39_branches_versions	改線 · branches.versions
+NA/16#39	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	改線 · branches.versions
+NA/16#40	fixture	examples/p15-judgment/test_cases.py	test_NA_16_40_branches_divergence	單支補件 · branches.divergence
+NA/16#40	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_40_branches_divergence	單支補件 · branches.divergence
+NA/16#40	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	單支補件 · branches.divergence
+NA/16#41	fixture	examples/p15-judgment/test_cases.py	test_NA_16_41_branches_without_choice	不代決 · branches.without_choice
+NA/16#41	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_41_branches_without_choice	不代決 · branches.without_choice
+NA/16#41	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	不代決 · branches.without_choice
+NA/16#42	fixture	examples/p15-judgment/test_cases.py	test_NA_16_42_branches_arms	四組 · branches.arms
+NA/16#42	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_42_branches_arms	四組 · branches.arms
+NA/16#42	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	四組 · branches.arms
+NA/16#43	fixture	examples/p15-judgment/test_cases.py	test_NA_16_43_branches_matched	條件配平 · branches.matched
+NA/16#43	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_43_branches_matched	條件配平 · branches.matched
+NA/16#43	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	條件配平 · branches.matched
+NA/16#44	fixture	examples/p15-judgment/test_cases.py	test_NA_16_44_branches_arms_0	雙移除 · branches.arms.0
+NA/16#44	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_44_branches_arms_0	雙移除 · branches.arms.0
+NA/16#44	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	雙移除 · branches.arms.0
+NA/16#45	fixture	examples/p15-judgment/test_cases.py	test_NA_16_45_branches_tone	換語氣 · branches.tone
+NA/16#45	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_45_branches_tone	換語氣 · branches.tone
+NA/16#45	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	換語氣 · branches.tone
+NA/16#46	fixture	examples/p15-judgment/test_cases.py	test_NA_16_46_branches_removed	閉包 · branches.removed
+NA/16#46	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_46_branches_removed	閉包 · branches.removed
+NA/16#46	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	閉包 · branches.removed
+NA/16#47	fixture	examples/p15-judgment/test_cases.py	test_NA_16_47_branches_rediscovered	獨立找回 · branches.rediscovered
+NA/16#47	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_47_branches_rediscovered	獨立找回 · branches.rediscovered
+NA/16#47	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	獨立找回 · branches.rediscovered
+NA/16#48	fixture	examples/p15-judgment/test_cases.py	test_NA_16_48_branches_numbers	無虛數 · branches.numbers
+NA/16#48	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_48_branches_numbers	無虛數 · branches.numbers
+NA/16#48	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	無虛數 · branches.numbers
+NA/16#49	fixture	examples/p15-judgment/test_cases.py	test_NA_16_49_branches_waiting	三選 · branches.waiting
+NA/16#49	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_49_branches_waiting	三選 · branches.waiting
+NA/16#49	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	三選 · branches.waiting
+NA/16#50	fixture	examples/p15-judgment/test_cases.py	test_NA_16_50_branches_counter	反例 · branches.counter
+NA/16#50	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_50_branches_counter	反例 · branches.counter
+NA/16#50	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	反例 · branches.counter
+NA/16#51	fixture	examples/p15-judgment/test_cases.py	test_NA_16_51_branches_joint	共同作用 · branches.joint
+NA/16#51	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_51_branches_joint	共同作用 · branches.joint
+NA/16#51	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	共同作用 · branches.joint
+NA/16#52	fixture	examples/p15-judgment/test_cases.py	test_NA_16_52_branches_factors	條件拆分 · branches.factors
+NA/16#52	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_52_branches_factors	條件拆分 · branches.factors
+NA/16#52	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	條件拆分 · branches.factors
+NA/16#53	fixture	examples/p15-judgment/test_cases.py	test_NA_16_53_panel_follow_origin	未採納 · panel.follow_origin
+NA/16#53	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_53_panel_follow_origin	未採納 · panel.follow_origin
+NA/16#53	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	未採納 · panel.follow_origin
+NA/16#54	fixture	examples/p15-judgment/test_cases.py	test_NA_16_54_panel_follow_1	獲准記錄 · panel.follow.1
+NA/16#54	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_54_panel_follow_1	獲准記錄 · panel.follow.1
+NA/16#54	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	獲准記錄 · panel.follow.1
+NA/16#55	fixture	examples/p15-judgment/test_cases.py	test_NA_16_55_panel_follow	分開展示 · panel.follow
+NA/16#55	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_55_panel_follow	分開展示 · panel.follow
+NA/16#55	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	分開展示 · panel.follow
+NA/16#56	fixture	examples/p15-judgment/test_cases.py	test_NA_16_56_panel_verifiable	可核驗 · panel.verifiable
+NA/16#56	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_56_panel_verifiable	可核驗 · panel.verifiable
+NA/16#56	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	可核驗 · panel.verifiable
+NA/16#57	fixture	examples/p15-judgment/test_cases.py	test_NA_16_57_panel_memory_cases	同題重複分組 · panel.memory.cases
+NA/16#57	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_57_panel_memory_groups	同題重複分組 · panel.memory.cases
+NA/16#57	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	同題重複分組 · panel.memory.cases
+NA/16#58	fixture	examples/p15-judgment/test_cases.py	test_NA_16_58_panel_from_review	復核入口 · panel.from_review
+NA/16#58	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_58_panel_from_review	復核入口 · panel.from_review
+NA/16#58	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	復核入口 · panel.from_review
+NA/16#59	fixture	examples/p15-judgment/test_cases.py	test_NA_16_59_panel_memory	單例差距 · panel.memory
+NA/16#59	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_59_panel_memory	單例差距 · panel.memory
+NA/16#59	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	單例差距 · panel.memory
+NA/16#60	fixture	examples/p15-judgment/test_cases.py	test_NA_16_60_panel_memory_unknown	未知版本 · panel.memory.unknown
+NA/16#60	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_60_panel_memory_unknown	未知版本 · panel.memory.unknown
+NA/16#60	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	未知版本 · panel.memory.unknown
+NA/16#61	fixture	examples/p15-judgment/test_cases.py	test_NA_16_61_panel_paused_paper	暫停隔離 · panel.paused_paper
+NA/16#61	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_61_panel_paused_paper	暫停隔離 · panel.paused_paper
+NA/16#61	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	暫停隔離 · panel.paused_paper
+NA/16#62	fixture	examples/p15-judgment/test_cases.py	test_NA_16_62_panel_agreement_count	選擇一致數 · panel.agreement_count
+NA/16#62	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_62_panel_agreement	選擇一致數 · panel.agreement_count
+NA/16#62	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	選擇一致數 · panel.agreement_count
+NA/16#63	fixture	examples/p15-judgment/test_cases.py	test_NA_16_63_twin_chronological	封存次序 · twin.chronological
+NA/16#63	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_63_twin_chronological	封存次序 · twin.chronological
+NA/16#63	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	封存次序 · twin.chronological
+NA/16#64	fixture	examples/p15-judgment/test_cases.py	test_NA_16_64_twin_hidden	揭曉前 · twin.hidden
+NA/16#64	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_64_twin_hidden	揭曉前 · twin.hidden
+NA/16#64	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	揭曉前 · twin.hidden
+NA/16#65	fixture	examples/p15-judgment/test_cases.py	test_NA_16_65_twin_matched	雙版本 · twin.matched
+NA/16#65	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_65_twin_matched	雙版本 · twin.matched
+NA/16#65	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	雙版本 · twin.matched
+NA/16#66	fixture	examples/p15-judgment/test_cases.py	test_NA_16_66_twin_leaked	摘要洩答 · twin.leaked
+NA/16#66	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_66_twin_leaked	摘要洩答 · twin.leaked
+NA/16#66	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	摘要洩答 · twin.leaked
+NA/16#67	fixture	examples/p15-judgment/test_cases.py	test_NA_16_67_twin_blank	理由空 · twin.blank
+NA/16#67	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_67_twin_blank	理由空 · twin.blank
+NA/16#67	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	理由空 · twin.blank
+NA/16#68	fixture	examples/p15-judgment/test_cases.py	test_NA_16_68_twin_trace	四方追溯 · twin.trace
+NA/16#68	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_68_twin_trace	四方追溯 · twin.trace
+NA/16#68	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	四方追溯 · twin.trace
+NA/16#69	fixture	examples/p15-judgment/test_cases.py	test_NA_16_69_twin_late_found	補錄 · twin.late_found
+NA/16#69	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_69_twin_late_found	補錄 · twin.late_found
+NA/16#69	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	補錄 · twin.late_found
+NA/16#70	fixture	examples/p15-judgment/test_cases.py	test_NA_16_70_twin_candidates	候選決定 · twin.candidates
+NA/16#70	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_70_twin_candidates	候選決定 · twin.candidates
+NA/16#70	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	候選決定 · twin.candidates
+NA/16#71	fixture	examples/p15-judgment/test_cases.py	test_NA_16_71_twin_indirect	引用鏈 · twin.indirect
+NA/16#71	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_71_twin_indirect	引用鏈 · twin.indirect
+NA/16#71	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	引用鏈 · twin.indirect
+NA/16#72	fixture	examples/p15-judgment/test_cases.py	test_NA_16_72_twin_remaining	待跑 · twin.remaining
+NA/16#72	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_72_twin_remaining	待跑 · twin.remaining
+NA/16#72	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	待跑 · twin.remaining
+NA/16#73	fixture	examples/p15-judgment/test_cases.py	test_NA_16_73_cross_full	四格 · cross.full
+NA/16#73	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_73_cross_full	四格 · cross.full
+NA/16#73	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	四格 · cross.full
+NA/16#74	fixture	examples/p15-judgment/test_cases.py	test_NA_16_74_cross_full_pp	單因素 · cross.full.pp
+NA/16#74	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_74_cross_full_pp	單因素 · cross.full.pp
+NA/16#74	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	單因素 · cross.full.pp
+NA/16#75	fixture	examples/p15-judgment/test_cases.py	test_NA_16_75_cross_plan	只列組合 · cross.plan
+NA/16#75	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_75_cross_plan	只列組合 · cross.plan
+NA/16#75	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	只列組合 · cross.plan
+NA/16#76	fixture	examples/p15-judgment/test_cases.py	test_NA_16_76_cross_usage_0	低額 · cross.usage.0
+NA/16#76	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_76_cross_usage_0	低額 · cross.usage.0
+NA/16#76	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	低額 · cross.usage.0
+NA/16#77	fixture	examples/p15-judgment/test_cases.py	test_NA_16_77_cross_usage_1	擴大 · cross.usage.1
+NA/16#77	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_77_cross_usage_1	擴大 · cross.usage.1
+NA/16#77	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	擴大 · cross.usage.1
+NA/16#78	fixture	examples/p15-judgment/test_cases.py	test_NA_16_78_cross_not_run	不可用 · cross.not_run
+NA/16#78	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_78_cross_not_run	不可用 · cross.not_run
+NA/16#78	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	不可用 · cross.not_run
+NA/16#79	fixture	examples/p15-judgment/test_cases.py	test_NA_16_79_cross_history	題庫版本 · cross.history
+NA/16#79	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_79_cross_history	題庫版本 · cross.history
+NA/16#79	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	題庫版本 · cross.history
+NA/16#80	fixture	examples/p15-judgment/test_cases.py	test_NA_16_80_twin_grid	九格 · twin.grid
+NA/16#80	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_80_twin_grid	九格 · twin.grid
+NA/16#80	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	九格 · twin.grid
+NA/16#81	fixture	examples/p15-judgment/test_cases.py	test_NA_16_81_twin_recorded	重建日期 · twin.recorded
+NA/16#81	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_81_twin_recorded	重建日期 · twin.recorded
+NA/16#81	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	重建日期 · twin.recorded
+NA/16#82	fixture	examples/p15-judgment/test_cases.py	test_NA_16_82_twin_opened	跳過恢復 · twin.opened
+NA/16#82	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_82_twin_opened	跳過恢復 · twin.opened
+NA/16#82	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	跳過恢復 · twin.opened
+NA/16#83	fixture	examples/p15-judgment/test_cases.py	test_NA_16_83_twin_future	三時期 · twin.future
+NA/16#83	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_83_twin_future	三時期 · twin.future
+NA/16#83	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	三時期 · twin.future
+NA/16#84	fixture	examples/p15-judgment/test_cases.py	test_NA_16_84_action_stages	三版本 · action.stages
+NA/16#84	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_84_action_stages	三版本 · action.stages
+NA/16#84	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	三版本 · action.stages
+NA/16#85	fixture	examples/p15-judgment/test_cases.py	test_NA_16_85_action_helper	助手紀錄 · action.helper
+NA/16#85	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_85_action_helper	助手紀錄 · action.helper
+NA/16#85	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	助手紀錄 · action.helper
+NA/16#86	fixture	examples/p15-judgment/test_cases.py	test_NA_16_86_action_revised	改期 · action.revised
+NA/16#86	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_86_action_revised	改期 · action.revised
+NA/16#86	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	改期 · action.revised
+NA/16#87	fixture	examples/p15-judgment/test_cases.py	test_NA_16_87_action_conflict	期限矛盾 · action.conflict
+NA/16#87	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_87_action_conflict	期限矛盾 · action.conflict
+NA/16#87	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	期限矛盾 · action.conflict
+NA/16#88	fixture	examples/p15-judgment/test_cases.py	test_NA_16_88_action_unique	經歷計次 · action.unique
+NA/16#88	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NA_16_88_action_unique	經歷計次 · action.unique
+NA/16#88	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	經歷計次 · action.unique
+NA/16#89	fixture	examples/p15-judgment/test_cases.py	test_NA_16_89_panel_attributes_1	多因素 · panel.attributes.1
+NA/16#89	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_89_panel_attributes_1	多因素 · panel.attributes.1
+NA/16#89	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	多因素 · panel.attributes.1
+NA/16#90	fixture	examples/p15-judgment/test_cases.py	test_NA_16_90_panel_attributes_0	單因素 · panel.attributes.0
+NA/16#90	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_90_panel_attributes_0	單因素 · panel.attributes.0
+NA/16#90	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	單因素 · panel.attributes.0
+NA/16#91	fixture	examples/p15-judgment/test_cases.py	test_NA_16_91_gate_protection	投影 · gate.protection
+NA/16#91	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NA_16_91_gate_protection	投影 · gate.protection
+NA/16#91	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	投影 · gate.protection
+NA/16#92	fixture	examples/p15-judgment/test_cases.py	test_NA_16_92_decisions_matrix	五途徑 · decisions.matrix
+NA/16#92	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_92_decisions_matrix	五途徑 · decisions.matrix
+NA/16#92	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	五途徑 · decisions.matrix
+NA/16#93	fixture	examples/p15-judgment/test_cases.py	test_NA_16_93_gate_invalidated	停用再開 · gate.invalidated
+NA/16#93	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NA_16_93_gate_invalidated	停用再開 · gate.invalidated
+NA/16#93	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	停用再開 · gate.invalidated
+NA/16#94	fixture	examples/p15-judgment/test_cases.py	test_NA_16_94_panel_from_review	新建 · panel.from_review
+NA/16#94	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_94_panel_from_review	新建 · panel.from_review
+NA/16#94	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	新建 · panel.from_review
+NA/16#95	fixture	examples/p15-judgment/test_cases.py	test_NA_16_95_panel_follow_checks	逐項可驗證性與獲准證據 · panel.follow_checks
+NA/16#95	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_95_panel_follow	逐項可驗證性與獲准證據 · panel.follow_checks
+NA/16#95	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	逐項可驗證性與獲准證據 · panel.follow_checks
+NA/16#96	fixture	examples/p15-judgment/test_cases.py	test_NA_16_96_cross_dispatch	確認前後派發量 · cross.dispatch
+NA/16#96	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NA_16_96_cross_plan	確認前後派發量 · cross.dispatch
+NA/16#96	e2e	desktop/e2e/p15.spec.ts	P15 NA/16	確認前後派發量 · cross.dispatch
+NB/01#1	fixture	examples/p15-judgment/test_cases.py	test_NB_01_1_habits_lock	撤權先後 · habits.lock
+NB/01#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NB_01_1_habits_lock	撤權先後 · habits.lock
+NB/01#1	e2e	desktop/e2e/p15.spec.ts	P15 NB/01	撤權先後 · habits.lock
+NB/01#2	fixture	examples/p15-judgment/test_cases.py	test_NB_01_2_habits_lock_2	提交補發 · habits.lock.2
+NB/01#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NB_01_2_habits_lock_2	提交補發 · habits.lock.2
+NB/01#2	e2e	desktop/e2e/p15.spec.ts	P15 NB/01	提交補發 · habits.lock.2
+NB/01#3	fixture	examples/p15-judgment/test_cases.py	test_NB_01_3_habits_recovered_restricted	補發受限 · habits.recovered_restricted
+NB/01#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NB_01_3_habits_recovered_restricted	補發受限 · habits.recovered_restricted
+NB/01#3	e2e	desktop/e2e/p15.spec.ts	P15 NB/01	補發受限 · habits.recovered_restricted
+NB/02#1	fixture	examples/p15-judgment/test_cases.py	test_NB_02_1_habits_mismatch	核心重讀 · habits.mismatch
+NB/02#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NB_02_1_habits_mismatch	核心重讀 · habits.mismatch
+NB/02#1	e2e	desktop/e2e/p15.spec.ts	P15 NB/02	核心重讀 · habits.mismatch
+NB/02#2	fixture	examples/p15-judgment/test_cases.py	test_NB_02_2_habits_unregistered	未知規則 · habits.unregistered
+NB/02#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NB_02_2_habits_unregistered	未知規則 · habits.unregistered
+NB/02#2	e2e	desktop/e2e/p15.spec.ts	P15 NB/02	未知規則 · habits.unregistered
+NB/02#3	fixture	examples/p15-judgment/test_cases.py	test_NB_02_3_habits_cli_block	桌面限定 · habits.cli_block
+NB/02#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NB_02_3_habits_cli_block	桌面限定 · habits.cli_block
+NB/02#3	e2e	desktop/e2e/p15.spec.ts	P15 NB/02	桌面限定 · habits.cli_block
+NB/02#4	fixture	examples/p15-judgment/test_cases.py	test_NB_02_4_habits_cli_allowed	五操作 · habits.cli_allowed
+NB/02#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NB_02_4_habits_cli_allowed	五操作 · habits.cli_allowed
+NB/02#4	e2e	desktop/e2e/p15.spec.ts	P15 NB/02	五操作 · habits.cli_allowed
+NB/02#5	fixture	examples/p15-judgment/test_cases.py	test_NB_02_5_habits_stored	原樣留存 · habits.stored
+NB/02#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NB_02_5_habits_stored	原樣留存 · habits.stored
+NB/02#5	e2e	desktop/e2e/p15.spec.ts	P15 NB/02	原樣留存 · habits.stored
+NB/03#1	fixture	examples/p15-judgment/test_cases.py	test_NB_03_1_habits_cache_0	到期 · habits.cache.0
+NB/03#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NB_03_1_habits_cache_0	到期 · habits.cache.0
+NB/03#1	e2e	desktop/e2e/p15.spec.ts	P15 NB/03	到期 · habits.cache.0
+NB/03#2	fixture	examples/p15-judgment/test_cases.py	test_NB_03_2_habits_cache_1	斷流 · habits.cache.1
+NB/03#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NB_03_2_habits_cache_1	斷流 · habits.cache.1
+NB/03#2	e2e	desktop/e2e/p15.spec.ts	P15 NB/03	斷流 · habits.cache.1
+NB/03#3	fixture	examples/p15-judgment/test_cases.py	test_NB_03_3_habits_cache_2	倒退 · habits.cache.2
+NB/03#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NB_03_3_habits_cache_2	倒退 · habits.cache.2
+NB/03#3	e2e	desktop/e2e/p15.spec.ts	P15 NB/03	倒退 · habits.cache.2
+NB/03#4	fixture	examples/p15-judgment/test_cases.py	test_NB_03_4_habits_fallback_order	讀前回退 · habits.fallback_order
+NB/03#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NB_03_4_habits_fallback_order	讀前回退 · habits.fallback_order
+NB/03#4	e2e	desktop/e2e/p15.spec.ts	P15 NB/03	讀前回退 · habits.fallback_order
+NB/03#5	fixture	examples/p15-judgment/test_cases.py	test_NB_03_5_habits_signals	七種寫入 · habits.signals
+NB/03#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/habits	TestP15_NB_03_5_habits_signals	七種寫入 · habits.signals
+NB/03#5	e2e	desktop/e2e/p15.spec.ts	P15 NB/03	七種寫入 · habits.signals
+NB/04#1	fixture	examples/p15-judgment/test_cases.py	test_NB_04_1_gate_waiting	待啟動 · gate.waiting
+NB/04#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NB_04_1_gate_waiting	待啟動 · gate.waiting
+NB/04#2	fixture	examples/p15-judgment/test_cases.py	test_NB_04_2_gate_recovered	整批恢復 · gate.recovered
+NB/04#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NB_04_2_gate_recovered	整批恢復 · gate.recovered
+NB/04#3	fixture	examples/p15-judgment/test_cases.py	test_NB_04_3_gate_idempotent	啟動冪等 · gate.idempotent
+NB/04#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NB_04_3_gate_idempotent	啟動冪等 · gate.idempotent
+NB/04#4	fixture	examples/p15-judgment/test_cases.py	test_NB_04_4_gate_remaining	撤一份 · gate.remaining
+NB/04#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NB_04_4_gate_remaining	撤一份 · gate.remaining
+NB/05#1	fixture	examples/p15-judgment/test_cases.py	test_NB_05_1_gate_lookup	查得三態 · gate.lookup
+NB/05#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NB_05_1_gate_lookup	查得三態 · gate.lookup
+NB/05#1	e2e	desktop/e2e/p15.spec.ts	P15 NB/05	查得三態 · gate.lookup
+NB/05#2	fixture	examples/p15-judgment/test_cases.py	test_NB_05_2_gate_lookup_3	保證查無 · gate.lookup.3
+NB/05#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NB_05_2_gate_lookup_3	保證查無 · gate.lookup.3
+NB/05#2	e2e	desktop/e2e/p15.spec.ts	P15 NB/05	保證查無 · gate.lookup.3
+NB/05#3	fixture	examples/p15-judgment/test_cases.py	test_NB_05_3_gate_lookup_4	無保證 · gate.lookup.4
+NB/05#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NB_05_3_gate_lookup_4	無保證 · gate.lookup.4
+NB/05#3	e2e	desktop/e2e/p15.spec.ts	P15 NB/05	無保證 · gate.lookup.4
+NB/05#4	fixture	examples/p15-judgment/test_cases.py	test_NB_05_4_gate_lookup_5	待本人 · gate.lookup.5
+NB/05#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NB_05_4_gate_lookup_5	待本人 · gate.lookup.5
+NB/05#4	e2e	desktop/e2e/p15.spec.ts	P15 NB/05	待本人 · gate.lookup.5
+NB/05#5	fixture	examples/p15-judgment/test_cases.py	test_NB_05_5_gate_unknown	未知費用 · gate.unknown
+NB/05#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NB_05_5_gate_unknown	未知費用 · gate.unknown
+NB/05#5	e2e	desktop/e2e/p15.spec.ts	P15 NB/05	未知費用 · gate.unknown
+NB/05#6	fixture	examples/p15-judgment/test_cases.py	test_NB_05_6_gate_resolve	停用整組 · gate.resolve
+NB/05#6	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NB_05_6_gate_resolve	停用整組 · gate.resolve
+NB/05#6	e2e	desktop/e2e/p15.spec.ts	P15 NB/05	停用整組 · gate.resolve
+NB/06#1	fixture	examples/p15-judgment/test_cases.py	test_NB_06_1_gate_renewed	重授權 · gate.renewed
+NB/06#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NB_06_1_gate_renewed	重授權 · gate.renewed
+NB/06#1	e2e	desktop/e2e/p15.spec.ts	P15 NB/06	重授權 · gate.renewed
+NB/06#2	fixture	examples/p15-judgment/test_cases.py	test_NB_06_2_gate_expired	無事件到期 · gate.expired
+NB/06#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NB_06_2_gate_expired	無事件到期 · gate.expired
+NB/06#2	e2e	desktop/e2e/p15.spec.ts	P15 NB/06	無事件到期 · gate.expired
+NB/06#3	fixture	examples/p15-judgment/test_cases.py	test_NB_06_3_gate_downgrade	降級 · gate.downgrade
+NB/06#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NB_06_3_gate_downgrade	降級 · gate.downgrade
+NB/06#3	e2e	desktop/e2e/p15.spec.ts	P15 NB/06	降級 · gate.downgrade
+NB/06#4	fixture	examples/p15-judgment/test_cases.py	test_NB_06_4_gate_unrelated	無關撤回 · gate.unrelated
+NB/06#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NB_06_4_gate_unrelated	無關撤回 · gate.unrelated
+NB/06#4	e2e	desktop/e2e/p15.spec.ts	P15 NB/06	無關撤回 · gate.unrelated
+NB/07#1	fixture	examples/p15-judgment/test_cases.py	test_NB_07_1_gate_missing	四處身份 · gate.missing
+NB/07#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_07_1_gate_missing	四處身份 · gate.missing
+NB/07#2	fixture	examples/p15-judgment/test_cases.py	test_NB_07_2_gate_automatic	自動轉移 · gate.automatic
+NB/07#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_07_2_gate_automatic	自動轉移 · gate.automatic
+NB/07#3	fixture	examples/p15-judgment/test_cases.py	test_NB_07_3_gate_inherited	繼承角色 · gate.inherited
+NB/07#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_07_3_gate_inherited	繼承角色 · gate.inherited
+NB/08#1	fixture	examples/p15-judgment/test_cases.py	test_NB_08_1_gate_protection_0	部分揭開 · gate.protection.0
+NB/08#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NB_08_1_gate_protection_0	部分揭開 · gate.protection.0
+NB/08#1	e2e	desktop/e2e/p15.spec.ts	P15 NB/08	部分揭開 · gate.protection.0
+NB/08#2	fixture	examples/p15-judgment/test_cases.py	test_NB_08_2_gate_protection_1	查無 · gate.protection.1
+NB/08#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NB_08_2_gate_protection_1	查無 · gate.protection.1
+NB/08#2	e2e	desktop/e2e/p15.spec.ts	P15 NB/08	查無 · gate.protection.1
+NB/08#3	fixture	examples/p15-judgment/test_cases.py	test_NB_08_3_gate_opened	未答不開 · gate.opened
+NB/08#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NB_08_3_gate_opened	未答不開 · gate.opened
+NB/08#3	e2e	desktop/e2e/p15.spec.ts	P15 NB/08	未答不開 · gate.opened
+NB/08#4	fixture	examples/p15-judgment/test_cases.py	test_NB_08_4_gate_public	三公開事件 · gate.public
+NB/08#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NB_08_4_gate_public	三公開事件 · gate.public
+NB/08#4	e2e	desktop/e2e/p15.spec.ts	P15 NB/08	三公開事件 · gate.public
+NB/09#1	fixture	examples/p15-judgment/test_cases.py	test_NB_09_1_rounds_isolated_modes	方式隔離 · rounds.isolated_modes
+NB/09#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NB_09_1_rounds_isolated_modes	方式隔離 · rounds.isolated_modes
+NB/09#1	e2e	desktop/e2e/p15.spec.ts	P15 NB/09	方式隔離 · rounds.isolated_modes
+NB/09#2	fixture	examples/p15-judgment/test_cases.py	test_NB_09_2_rounds_default	交換預設 · rounds.default
+NB/09#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NB_09_2_rounds_default	交換預設 · rounds.default
+NB/09#2	e2e	desktop/e2e/p15.spec.ts	P15 NB/09	交換預設 · rounds.default
+NB/09#3	fixture	examples/p15-judgment/test_cases.py	test_NB_09_3_rounds_discussion_hidden	未結束支線不可互見 · rounds.discussion_hidden
+NB/09#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NB_09_3_rounds_independent	未結束支線不可互見 · rounds.discussion_hidden
+NB/09#3	e2e	desktop/e2e/p15.spec.ts	P15 NB/09	未結束支線不可互見 · rounds.discussion_hidden
+NB/09#4	fixture	examples/p15-judgment/test_cases.py	test_NB_09_4_rounds_paused_others	獨立暫停 · rounds.paused_others
+NB/09#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/panel	TestP15_NB_09_4_rounds_paused_others	獨立暫停 · rounds.paused_others
+NB/09#4	e2e	desktop/e2e/p15.spec.ts	P15 NB/09	獨立暫停 · rounds.paused_others
+NB/10#1	fixture	examples/p15-judgment/test_cases.py	test_NB_10_1_gate_owner_denied	未註冊 · gate.owner_denied
+NB/10#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NB_10_1_gate_owner_denied	未註冊 · gate.owner_denied
+NB/10#1	e2e	desktop/e2e/p15.spec.ts	P15 NB/10	未註冊 · gate.owner_denied
+NB/10#2	fixture	examples/p15-judgment/test_cases.py	test_NB_10_2_gate_allowed	停用三操作 · gate.allowed
+NB/10#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NB_10_2_gate_allowed	停用三操作 · gate.allowed
+NB/10#2	e2e	desktop/e2e/p15.spec.ts	P15 NB/10	停用三操作 · gate.allowed
+NB/10#3	fixture	examples/p15-judgment/test_cases.py	test_NB_10_3_gate_absent	省略歸屬 · gate.absent
+NB/10#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NB_10_3_gate_absent	省略歸屬 · gate.absent
+NB/10#3	e2e	desktop/e2e/p15.spec.ts	P15 NB/10	省略歸屬 · gate.absent
+NB/10#4	fixture	examples/p15-judgment/test_cases.py	test_NB_10_4_gate_owner_denied	十一入口 · gate.owner_denied
+NB/10#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/longterm	TestP15_NB_10_4_gate_owner_denied	十一入口 · gate.owner_denied
+NB/10#4	e2e	desktop/e2e/p15.spec.ts	P15 NB/10	十一入口 · gate.owner_denied
+NB/11#1	fixture	examples/p15-judgment/test_cases.py	test_NB_11_1_twin_preview_versions	預覽零版 · twin.preview_versions
+NB/11#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_11_1_twin_preview_versions	預覽零版 · twin.preview_versions
+NB/11#1	e2e	desktop/e2e/p15.spec.ts	P15 NB/11	預覽零版 · twin.preview_versions
+NB/11#2	fixture	examples/p15-judgment/test_cases.py	test_NB_11_2_twin_pending	未決阻擋 · twin.pending
+NB/11#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_11_2_twin_pending	未決阻擋 · twin.pending
+NB/11#2	e2e	desktop/e2e/p15.spec.ts	P15 NB/11	未決阻擋 · twin.pending
+NB/11#3	fixture	examples/p15-judgment/test_cases.py	test_NB_11_3_twin_stale	快照變更 · twin.stale
+NB/11#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_11_3_twin_stale	快照變更 · twin.stale
+NB/11#3	e2e	desktop/e2e/p15.spec.ts	P15 NB/11	快照變更 · twin.stale
+NB/11#4	fixture	examples/p15-judgment/test_cases.py	test_NB_11_4_twin_excluded	排除傳遞 · twin.excluded
+NB/11#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_11_4_twin_excluded	排除傳遞 · twin.excluded
+NB/11#4	e2e	desktop/e2e/p15.spec.ts	P15 NB/11	排除傳遞 · twin.excluded
+NB/11#5	fixture	examples/p15-judgment/test_cases.py	test_NB_11_5_twin_rerun	續跑去重 · twin.rerun
+NB/11#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_11_5_twin_rerun	續跑去重 · twin.rerun
+NB/11#5	e2e	desktop/e2e/p15.spec.ts	P15 NB/11	續跑去重 · twin.rerun
+NB/12#1	fixture	examples/p15-judgment/test_cases.py	test_NB_12_1_action_checks_0	否定對 · action.checks.0
+NB/12#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_12_1_action_checks_0	否定對 · action.checks.0
+NB/12#1	e2e	desktop/e2e/p15.spec.ts	P15 NB/12	否定對 · action.checks.0
+NB/12#2	fixture	examples/p15-judgment/test_cases.py	test_NB_12_2_action_checks_1	否定錯 · action.checks.1
+NB/12#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_12_2_action_checks_1	否定錯 · action.checks.1
+NB/12#2	e2e	desktop/e2e/p15.spec.ts	P15 NB/12	否定錯 · action.checks.1
+NB/12#3	fixture	examples/p15-judgment/test_cases.py	test_NB_12_3_action_checks_2	否定未知 · action.checks.2
+NB/12#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_12_3_action_checks_2	否定未知 · action.checks.2
+NB/12#3	e2e	desktop/e2e/p15.spec.ts	P15 NB/12	否定未知 · action.checks.2
+NB/12#4	fixture	examples/p15-judgment/test_cases.py	test_NB_12_4_action_checks_3	持續對 · action.checks.3
+NB/12#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_12_4_action_checks_3	持續對 · action.checks.3
+NB/12#4	e2e	desktop/e2e/p15.spec.ts	P15 NB/12	持續對 · action.checks.3
+NB/12#5	fixture	examples/p15-judgment/test_cases.py	test_NB_12_5_action_checks_4	持續錯 · action.checks.4
+NB/12#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_12_5_action_checks_4	持續錯 · action.checks.4
+NB/12#5	e2e	desktop/e2e/p15.spec.ts	P15 NB/12	持續錯 · action.checks.4
+NB/12#6	fixture	examples/p15-judgment/test_cases.py	test_NB_12_6_action_checks_5	持續未知 · action.checks.5
+NB/12#6	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_12_6_action_checks_5	持續未知 · action.checks.5
+NB/12#6	e2e	desktop/e2e/p15.spec.ts	P15 NB/12	持續未知 · action.checks.5
+NB/12#7	fixture	examples/p15-judgment/test_cases.py	test_NB_12_7_action_checks_6	停止對 · action.checks.6
+NB/12#7	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_12_7_action_checks_6	停止對 · action.checks.6
+NB/12#7	e2e	desktop/e2e/p15.spec.ts	P15 NB/12	停止對 · action.checks.6
+NB/12#8	fixture	examples/p15-judgment/test_cases.py	test_NB_12_8_action_checks_7	停止錯 · action.checks.7
+NB/12#8	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_12_8_action_checks_7	停止錯 · action.checks.7
+NB/12#8	e2e	desktop/e2e/p15.spec.ts	P15 NB/12	停止錯 · action.checks.7
+NB/12#9	fixture	examples/p15-judgment/test_cases.py	test_NB_12_9_action_checks_8	停止未知 · action.checks.8
+NB/12#9	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_12_9_action_checks_8	停止未知 · action.checks.8
+NB/12#9	e2e	desktop/e2e/p15.spec.ts	P15 NB/12	停止未知 · action.checks.8
+NB/12#10	fixture	examples/p15-judgment/test_cases.py	test_NB_12_10_action_restart	停止重啟 · action.restart
+NB/12#10	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_12_10_action_restart	停止重啟 · action.restart
+NB/12#10	e2e	desktop/e2e/p15.spec.ts	P15 NB/12	停止重啟 · action.restart
+NB/13#1	fixture	examples/p15-judgment/test_cases.py	test_NB_13_1_cross_full_states_0_q00	參照缺口 · cross.full.states.0.q00
+NB/13#1	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_13_1_cross_statuses_0	參照缺口 · cross.full.states.0.q00
+NB/13#1	e2e	desktop/e2e/p15.spec.ts	P15 NB/13	參照缺口 · cross.full.states.0.q00
+NB/13#2	fixture	examples/p15-judgment/test_cases.py	test_NB_13_2_cross_not_run	未運行 · cross.not_run
+NB/13#2	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_13_2_cross_not_run	未運行 · cross.not_run
+NB/13#2	e2e	desktop/e2e/p15.spec.ts	P15 NB/13	未運行 · cross.not_run
+NB/13#3	fixture	examples/p15-judgment/test_cases.py	test_NB_13_3_cross_inputs_different	各格摘要 · cross.inputs_different
+NB/13#3	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_13_3_cross_inputs_different	各格摘要 · cross.inputs_different
+NB/13#3	e2e	desktop/e2e/p15.spec.ts	P15 NB/13	各格摘要 · cross.inputs_different
+NB/13#4	fixture	examples/p15-judgment/test_cases.py	test_NB_13_4_cross_full_states_0_q00	實際輸入摘要失配 · cross.full.states.0.q00
+NB/13#4	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_13_4_cross_statuses_2	實際輸入摘要失配 · cross.full.states.0.q00
+NB/13#4	e2e	desktop/e2e/p15.spec.ts	P15 NB/13	實際輸入摘要失配 · cross.full.states.0.q00
+NB/13#5	fixture	examples/p15-judgment/test_cases.py	test_NB_13_5_cross_full_states_0	洩答與未評分 · cross.full.states.0
+NB/13#5	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_13_5_cross_statuses	洩答與未評分 · cross.full.states.0
+NB/13#5	e2e	desktop/e2e/p15.spec.ts	P15 NB/13	洩答與未評分 · cross.full.states.0
+NB/13#6	fixture	examples/p15-judgment/test_cases.py	test_NB_13_6_cross_full_contrasts_4_n_common	完成且有效的四格交集 · cross.full.contrasts.4.n_common
+NB/13#6	core	github.com/Institute-of-Agent-Life/Ariadne/internal/twin	TestP15_NB_13_6_cross_valid_only	完成且有效的四格交集 · cross.full.contrasts.4.n_common
+NB/13#6	e2e	desktop/e2e/p15.spec.ts	P15 NB/13	完成且有效的四格交集 · cross.full.contrasts.4.n_common

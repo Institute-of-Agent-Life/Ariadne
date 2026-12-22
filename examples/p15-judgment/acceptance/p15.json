@@ -1,0 +1,1188 @@
+{
+ "final": false,
+ "items": {
+  "R01.81": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R01.82": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R01.83": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R01.84": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R01.85": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R01.86": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R01.87": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R01.88": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R01.89": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R01.90": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R01.91": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R01.92": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R01.93": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R01.94": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R01.95": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R17.05": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R17.06": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R17.07": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R17.08": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R17.09": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R17.10": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R17.11": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R17.12": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R17.13": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R17.14": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R17.15": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "Q11582": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "Q11583": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V336/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V336/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V336/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V336/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V336/05": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V336/06": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V336/07": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V336/08": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V335/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V335/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V335/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V335/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V335/05": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V335/06": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V127/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V127/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V127/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V127/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V131/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V131/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V131/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V131/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V121/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V121/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V121/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V121/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V122/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V122/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V122/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V122/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V123/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V123/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V123/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V123/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V124/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V124/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V124/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V124/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V124/05": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V125/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V125/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V125/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V125/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V126/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V126/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V126/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V126/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V128/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V128/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V128/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V128/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V129/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V129/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V129/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V129/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V130/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V130/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V130/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V130/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V132/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V132/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V132/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V133/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V133/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V133/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V134/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V134/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V134/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V134/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V135/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V135/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V135/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V136/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V136/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V136/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V136/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V137/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V137/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V137/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V137/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V138/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V138/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V138/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V139/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V139/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V139/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V139/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V140/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V140/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V140/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V140/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V141/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V141/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V141/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V141/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V142/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V142/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V142/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V142/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V143/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V143/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V143/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V143/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V143/05": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V144/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V144/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V144/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V145/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V145/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V145/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V145/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V146/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V146/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V146/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V146/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V147/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V147/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V147/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V148/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V148/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V148/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V148/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V149/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V149/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V149/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V150/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V150/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V150/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V151/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V151/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V151/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V152/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V152/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V152/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V153/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V153/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V153/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V153/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V154/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V154/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V154/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V154/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V154/05": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V155/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V155/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V155/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V156/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V156/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V156/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V157/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V157/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V157/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V158/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V158/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V158/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V158/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V159/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V159/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V159/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V129/loser": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "V159/unchanged": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "N0/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "N0/order-down": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "N0/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "N0/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "N0/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "N0/05": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "N0/06": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "N0/07": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "N0/08": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "N0/09": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "N0/10": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "N0/11": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "N0/12": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "N0/13": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "N0/14": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NA/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NA/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NA/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NA/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NA/05": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NA/06": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NA/07": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NA/08": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NA/09": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NA/10": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NA/11": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NA/12": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NA/13": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NA/14": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NA/15": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NA/16": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NB/01": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NB/02": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NB/03": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NB/04": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NB/05": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NB/06": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NB/07": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NB/08": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NB/09": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NB/10": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NB/11": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NB/12": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "NB/13": {
+   "scope": "in_round",
+   "synthetic": "pending",
+   "evidence": []
+  },
+  "R17.05/real_reviewers": {
+   "scope": "deferred",
+   "synthetic": "pending",
+   "evidence": [],
+   "reason": "需要真實評審、真實歷史或真實舊模型，本輪沒有這些前提；合成樣例的通過不能填寫本項"
+  },
+  "R17.10/real_history": {
+   "scope": "deferred",
+   "synthetic": "pending",
+   "evidence": [],
+   "reason": "需要真實評審、真實歷史或真實舊模型，本輪沒有這些前提；合成樣例的通過不能填寫本項"
+  },
+  "R17.12/real_old_model": {
+   "scope": "deferred",
+   "synthetic": "pending",
+   "evidence": [],
+   "reason": "需要真實評審、真實歷史或真實舊模型，本輪沒有這些前提；合成樣例的通過不能填寫本項"
+  }
+ }
+}

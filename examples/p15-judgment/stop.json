@@ -1,0 +1,1 @@
+{"attempts":48,"batch":[2,2],"budgets":[2,4],"cap":24,"delta":"0.125","minimum":10,"modes":["fixed","auto"],"pair":[[1,0,null],[1,null,0]],"paused":[false,true],"progress":[4,16],"series":["0101010101010101","000000001111111111111111","01011111111111111111","0-----","0101"],"synthetic":true,"window":8}
