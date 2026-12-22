@@ -1,0 +1,409 @@
+package library
+
+import (
+	"maps"
+	"os"
+	"slices"
+	"syscall"
+	"testing"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+)
+
+func TestP10_R04_09_Component(t *testing.T) {
+	t.Parallel()
+	l := fixture(t)
+	s, _ := script()
+	want := s.Expected.Literature
+	must(t, l.Read(study, func(r *Reader) error {
+		w, err := r.Works()
+		must(t, err)
+		if w.Articles != want.Articles || w.Independent != want.Independent {
+			t.Errorf("%+v", w)
+		}
+		equal(t, w.Work, want.Work)
+		for id, paragraphs := range want.Changed {
+			c, err := r.Changes(l.source[id], l.source["s2"])
+			must(t, err)
+			got := []int{}
+			for _, x := range c.Paragraphs {
+				if x.Old == nil || x.New == nil || x.Old.Text == x.New.Text {
+					t.Errorf("%s: %+v", id, x)
+					continue
+				}
+				got = append(got, x.Old.Paragraph)
+			}
+			equal(t, got, paragraphs)
+		}
+		return nil
+	}))
+	// A relation that joins two works makes them one.
+	x := decode[Source](t, l.latest(t, "source", "s8"))
+	_, err := l.AddSource(study, me, SourceRequest{l.head("s8", 1), Article{Title: "s8", Edition: "other", File: x.File, Relations: []Relation{{"shares_data", l.source["s6"]}}}})
+	must(t, err)
+	must(t, l.Read(study, func(r *Reader) error {
+		w, err := r.Works()
+		if w.Independent != want.Independent-1 || w.Work["s8"] != "s6" {
+			t.Errorf("%+v", w)
+		}
+		return err
+	}))
+	for name, r := range map[string]Relation{"kind": {"cites", l.source["s1"]}, "itself": {"corrects", l.source["s8"]}} {
+		if _, err := l.AddSource(study, me, SourceRequest{l.head("s8", 2), Article{Title: "s8", Edition: "other", File: x.File, Relations: []Relation{r}}}); err == nil {
+			t.Error("accepted", name)
+		}
+	}
+}
+
+func TestChanges(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	old := l.write(t, "a", 0, []byte("一\n二\n二\n三\n四\n"), "text", "preprint")
+	new := l.write(t, "b", 0, []byte("零\n一\n\n二\n三\n五\n"), "text", "published")
+	table := func(id, value string) refs.Ref {
+		return l.write(t, id, 0, []byte("<p>甲</p><table><tr><th>期<th>值<tr><th>短<td>"+value+"<tr><th>长<td>1</table>"), "html", "other")
+	}
+	c, d := table("c", "1"), table("d", "2")
+	scan := l.article(t, "scan", 0, "sources/s7.pdf", "pdf", "other")
+	must(t, l.Read(study, func(r *Reader) error {
+		x, err := r.Changes(old, new)
+		must(t, err)
+		text := func(a *At) string {
+			if a == nil {
+				return ""
+			}
+			return a.Text
+		}
+		var got [][2]string
+		for _, p := range x.Paragraphs {
+			got = append(got, [2]string{text(p.Old), text(p.New)})
+		}
+		equal(t, got, [][2]string{{"", "零"}, {"二", ""}, {"四", "五"}})
+		x, err = r.Changes(c, d)
+		must(t, err)
+		equal(t, x, Changes{[]Changed{}, [][3]int{{1, 1, 1}}})
+		_, err = r.Changes(old, scan)
+		refused(t, err, "page_without_text")
+		return nil
+	}))
+}
+
+// models answers from the script which objects rest on which, as the package
+// that keeps the models will.
+type models struct {
+	*lab
+	t *testing.T
+}
+
+func (m *models) ref(name string) refs.Ref {
+	kind := map[string]string{"path": "model"}[name]
+	if kind == "" {
+		kind = name
+	}
+	return refs.Ref{Study: study, Kind: kind, ID: name, Version: 1}
+}
+
+func (m *models) Uses(_ refs.Study, of []refs.Ref) ([]Use, error) {
+	for _, dir := range []string{"library/", "models/"} {
+		f, err := os.Open(m.dir + "/" + dir + study.Dir() + "/.lock")
+		must(m.t, err)
+		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+			m.t.Error("asked without the lock of", dir)
+		}
+		f.Close()
+	}
+	s, err := script()
+	must(m.t, err)
+	uses := s.Literature.Uses
+	out := []Use{}
+	for more := true; more; {
+		more = false
+		for _, user := range slices.Sorted(maps.Keys(uses)) {
+			for _, name := range uses[user] {
+				ref := m.ref(name)
+				if _, model := uses[name]; !model {
+					if ref = m.passage[name]; ref.ID == "" {
+						ref = m.claim[name]
+					}
+				}
+				use := Use{User: m.ref(user), Of: ref}
+				if slices.Contains(of, ref) && !slices.Contains(out, use) {
+					out, of, more = append(out, use), append(of, use.User), true
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+func users(list []Use) []string {
+	out := []string{}
+	for _, u := range list {
+		if !slices.Contains(out, u.User.ID) {
+			out = append(out, u.User.ID)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// correct replays a correction of the script.
+func (l *lab) correct(t *testing.T, i int) StatusLine {
+	t.Helper()
+	s, _ := script()
+	c := s.Literature.Corrections[i]
+	q := StatusRequest{RequestID: l.head("", 0).RequestID, ID: c.Source, Status: c.Status, Reason: c.Reason}
+	if q.Status == "" {
+		q.Status = Amended
+	}
+	if c.By_Diff != "" {
+		q.Affected.ByDiff = new(l.source[c.By_Diff])
+	}
+	for _, name := range c.Passages {
+		q.Affected.Passages = append(q.Affected.Passages, l.passage[name])
+	}
+	line, err := l.SetStatus(study, me, q)
+	must(t, err)
+	again, err := l.SetStatus(study, me, q)
+	must(t, err)
+	equal(t, again, line)
+	return line
+}
+
+func (l *lab) reviews(t testing.TB) (out []ReviewLine) {
+	t.Helper()
+	must(t, l.Read(study, func(r *Reader) (err error) { out, err = r.Reviews(); return err }))
+	return out
+}
+
+func (l *lab) settle(t testing.TB, target refs.Ref, state string, keep Parts, seq ...int) error {
+	t.Helper()
+	_, err := l.Settle(study, me, ReviewRequest{l.head("", 0).RequestID, target, len(l.reviews(t)), seq, state, keep, "重读原文"})
+	return err
+}
+
+func TestP10_R04_13_model_Impact(t *testing.T) {
+	t.Parallel()
+	l := fixture(t)
+	l.Impact = &models{l, t}
+	s, _ := script()
+	quotes, err := os.ReadDir(l.dir + "/library/" + study.Dir() + "/passages")
+	must(t, err)
+	for i, want := range s.Expected.Literature.Changes {
+		got := l.correct(t, i).Impact
+		equal(t, names(l.passage, got.Passages), want.Passages)
+		equal(t, users(got.Direct), want.Direct)
+		equal(t, users(got.Indirect), want.Indirect)
+		equal(t, got.Manuscripts, []refs.Ref{})
+		hints := []string{}
+		for name, state := range want.Status {
+			j := slices.IndexFunc(got.Claims, func(c ClaimState) bool { return c.Claim == l.claim[name] })
+			if j < 0 && state != Unchanged || j >= 0 && got.Claims[j].State != state {
+				t.Errorf("correction %d: %s is not %s: %+v", i, name, state, got.Claims)
+			}
+			if j >= 0 && got.Claims[j].Hint {
+				hints = append(hints, name)
+			}
+		}
+		equal(t, hints, want.Hints)
+	}
+
+	// Each correction opened its own review. The claim is usable again only
+	// after the last of them, and only in the part that was kept.
+	mixed := l.claim["mixed"]
+	other := Parts{[]int{2}, nil}
+	for i, review := range s.Literature.Reviews {
+		equal(t, l.admit(t, mixed, "support", other), []string{"review_open"})
+		seq := []int{}
+		for _, line := range l.reviews(t) {
+			if line.Kind == Opened && line.Target == mixed {
+				seq = append(seq, line.Seq)
+			}
+		}
+		if len(seq) != len(s.Literature.Reviews) {
+			t.Fatal(seq)
+		}
+		must(t, l.settle(t, mixed, Kept, other, seq[review.Settles[0]-1]))
+		equal(t, names(l.passage, []refs.Ref{decode[Claim](t, l.latest(t, "claim", "mixed")).Passages[2].Ref}), s.Expected.Literature.Changes[i].Kept)
+	}
+	equal(t, l.admit(t, mixed, "support", other), []string{})
+	equal(t, l.admit(t, mixed, "support", Parts{[]int{0, 2}, nil}), []string{"passage_affected", "not_kept"})
+	equal(t, l.admit(t, l.claim["stable"], "support", Parts{[]int{0}, nil}), []string{})
+	equal(t, l.admit(t, l.claim["effect"], "support", Parts{[]int{0}, nil}), []string{"review_open", "passage_affected"})
+
+	// The quotes and the claims are still there as they were.
+	after, err := os.ReadDir(l.dir + "/library/" + study.Dir() + "/passages")
+	must(t, err)
+	if len(after) != len(quotes) {
+		t.Fatal("passages changed")
+	}
+	for name, ref := range l.passage {
+		if o, err := l.Journal.Resolve(ref); err != nil || decode[Passage](t, o).Check != OK {
+			t.Error(name, err)
+		}
+	}
+}
+
+func TestReviews(t *testing.T) {
+	t.Parallel()
+	l := fixture(t)
+	effect, mixed := l.claim["effect"], l.claim["mixed"]
+	l.correct(t, 0)
+	all := l.reviews(t)
+	if len(all) != 2 || all[0].Target != effect || all[0].State != NeedsReview || all[1].Target != mixed || all[1].State != PartlyAffected || *all[0].Correction != l.source["s2"] {
+		t.Fatalf("%+v", all)
+	}
+	is(t, l.settle(t, mixed, Kept, Parts{[]int{2}, nil}, 1), refs.ErrInvalid) // the review of another claim
+	is(t, l.settle(t, mixed, Kept, Parts{[]int{2}, nil}), refs.ErrInvalid)
+	is(t, l.settle(t, mixed, Kept, Parts{[]int{2}, nil}, 2, 2), refs.ErrInvalid)
+	is(t, l.settle(t, mixed, Kept, Parts{[]int{2, 2}, nil}, 2), refs.ErrInvalid)
+	is(t, l.settle(t, mixed, Kept, Parts{[]int{3}, nil}, 2), refs.ErrInvalid)
+	is(t, l.settle(t, mixed, Revised, Parts{[]int{2}, nil}, 2), refs.ErrInvalid)
+	refused(t, l.settle(t, mixed, Kept, Parts{[]int{0, 2}, nil}, 2), "passage_affected")
+	refused(t, l.settle(t, mixed, Kept, Parts{}, 2), "no_support")
+	refused(t, l.settle(t, effect, Kept, Parts{[]int{0}, nil}, 1), "passage_affected")
+	_, err := l.Settle(study, me, ReviewRequest{"late", mixed, 1, []int{2}, Kept, Parts{[]int{2}, nil}, "理由"})
+	if stale, ok := err.(*refs.Stale); !ok || stale.Latest.Ref.ID != "2" {
+		t.Fatal(err)
+	}
+
+	// What a review did not keep is lost to this adoption, affected or not.
+	must(t, l.settle(t, mixed, Kept, Parts{[]int{2}, nil}, 2))
+	equal(t, l.admit(t, mixed, "support", Parts{[]int{1}, nil}), []string{"not_kept"})
+	is(t, l.settle(t, mixed, Kept, Parts{[]int{2}, nil}, 2), refs.ErrInvalid) // settled before
+	// A version that only changes the measure is still the same judgment.
+	o, err := l.SetMeasurable(study, me, MeasurableRequest{l.head("mixed", 2), new("量表"), "yes"})
+	must(t, err)
+	equal(t, l.admit(t, o.Ref, "support", Parts{[]int{1}, nil}), []string{"not_kept"})
+	equal(t, l.admit(t, o.Ref, "support", Parts{[]int{2}, nil}), []string{})
+
+	// A claim without support left has to be revised and adopted again, from the
+	// corrected article.
+	_, err = l.AdoptClaim(study, me, AdoptRequest{l.head("effect", l.draft(t, "effect", 2, statement("theoretical", l.cite("support", "other")...)).Ref.Version), "理由"})
+	refused(t, err, "source_corrected")
+	l.quote(t, "new", Excerpt{Source: l.source["s4"], Loc: Loc{Page: 1, Paragraph: 2}, Quote: "Delay coefficient 0.24.", Span: Span{0, 23}})
+	l.draft(t, "effect", 3, statement("theoretical", l.cite("support", "new")...))
+	l.adopt(t, "effect")
+	equal(t, l.admit(t, l.claim["effect"], "support", Parts{[]int{0}, nil}), []string{})
+	must(t, l.settle(t, effect, Revised, Parts{}, 1))
+	equal(t, l.admit(t, effect, "support", Parts{[]int{0}, nil}), []string{Revised, "passage_affected"})
+	var decided []refs.Decided
+	must(t, l.Read(study, func(r *Reader) (err error) { decided, err = r.Decisions("claim", "effect"); return err }))
+	if last := decided[len(decided)-1]; last.Kind != "review" || last.Target != effect {
+		t.Fatalf("%+v", last)
+	}
+}
+
+// Two corrections that each leave some support can leave none together.
+func TestSupportRunsOut(t *testing.T) {
+	t.Parallel()
+	l := fixture(t)
+	l.correct(t, 0)
+	line, err := l.SetStatus(study, me, StatusRequest{"rest", "s2", Amended, "理由", Affected{Passages: []refs.Ref{l.passage["scale"], l.passage["other"]}}})
+	must(t, err)
+	i := slices.IndexFunc(line.Impact.Claims, func(c ClaimState) bool { return c.Claim == l.claim["mixed"] })
+	if i < 0 || line.Impact.Claims[i].State != NeedsReview {
+		t.Fatalf("%+v", line.Impact.Claims)
+	}
+}
+
+// A number is lost with its own passage, even when another one still supports
+// what the claim says in words.
+func TestCorrectedNumber(t *testing.T) {
+	t.Parallel()
+	l := fixture(t)
+	coef := Statistic{Kind: "coef", Value: "0.42", Unit: "raw", Passage: l.passage["coef"], ValueSpan: Span{18, 22}}
+	l.draft(t, "number", 0, statement("association", l.cite("support", "coef", "other")...), coef)
+	c := l.adopt(t, "number")
+	if c.Statistics[0].Check != OK {
+		t.Fatal(c.Statistics)
+	}
+	number, words := Parts{[]int{1}, []int{0}}, Parts{[]int{1}, nil}
+	equal(t, l.admit(t, l.claim["number"], "support", number), []string{})
+	l.correct(t, 0)
+	all := l.reviews(t)
+	seq := all[slices.IndexFunc(all, func(r ReviewLine) bool { return r.Target == l.claim["number"] })].Seq
+	refused(t, l.settle(t, l.claim["number"], Kept, number, seq), "passage_affected")
+	must(t, l.settle(t, l.claim["number"], Kept, words, seq))
+	equal(t, l.admit(t, l.claim["number"], "support", words), []string{})
+	equal(t, l.admit(t, l.claim["number"], "support", number), []string{"passage_affected", "not_kept"})
+}
+
+func TestStatus(t *testing.T) {
+	t.Parallel()
+	l := fixture(t)
+	other, stable := l.passage["other"], l.claim["stable"]
+	set := func(id, status string, a Affected) error {
+		_, err := l.SetStatus(study, me, StatusRequest{l.head("", 0).RequestID, id, status, "理由", a})
+		return err
+	}
+	is(t, set("s2", "wrong", Affected{All: true}), refs.ErrInvalid)
+	is(t, set("s2", Amended, Affected{}), refs.ErrInvalid)
+	is(t, set("s2", Amended, Affected{All: true, Passages: []refs.Ref{other}}), refs.ErrInvalid)
+	is(t, set("s1", Amended, Affected{Passages: []refs.Ref{other}}), refs.ErrInvalid)
+	is(t, set("s9", Amended, Affected{All: true}), refs.ErrNotFound)
+	refused(t, set("s2", Amended, Affected{ByDiff: new(l.source["s2"])}), "no_difference")
+
+	states := func() map[refs.Ref]string {
+		var out map[refs.Ref]string
+		must(t, l.Read(study, func(r *Reader) (err error) {
+			out, err = r.States(study, []refs.Ref{l.source["s2"], other, stable, l.passage["scale"]})
+			return err
+		}))
+		return out
+	}
+	before := states()
+	must(t, set("s2", Retracted, Affected{All: true}))
+	equal(t, l.admit(t, other, "", Parts{}), []string{"passage_affected"})
+	withdrawn := states()
+	for ref, state := range before {
+		if withdrawn[ref] == state {
+			t.Error("the state did not change", ref.Kind, state)
+		}
+	}
+	// A passage quoted after the withdrawal is as void as the others.
+	l.quote(t, "late", Excerpt{Source: l.source["s2"], Loc: Loc{Page: 1, Paragraph: 1}, Quote: "Synthetic", Span: Span{0, 9}})
+	equal(t, l.admit(t, l.passage["late"], "", Parts{}), []string{"passage_affected"})
+
+	must(t, set("s2", Active, Affected{All: true}))
+	equal(t, l.admit(t, other, "", Parts{}), []string{})
+	equal(t, l.admit(t, stable, "support", Parts{[]int{0}, nil}), []string{"review_open"})
+
+	// The review is about the old adoption. One made after the restoration stands.
+	l.draft(t, "stable", stable.Version, statement("theoretical", l.cite("support", "other")...))
+	l.adopt(t, "stable")
+	equal(t, l.admit(t, l.claim["stable"], "support", Parts{[]int{0}, nil}), []string{})
+	equal(t, l.admit(t, stable, "support", Parts{[]int{0}, nil}), []string{"review_open"})
+
+	// A new edition under the same id replaces only the paragraphs that differ,
+	// and has no fault itself.
+	data, err := os.ReadFile(examples + "sources/s4.txt")
+	must(t, err)
+	edition := l.write(t, "s2", 1, data, "text", "correction")
+	must(t, set("s2", Amended, Affected{ByDiff: &edition}))
+	equal(t, l.admit(t, l.passage["coef"], "", Parts{}), []string{"passage_affected"})
+	equal(t, l.admit(t, other, "", Parts{}), []string{})
+	must(t, l.Read(study, func(r *Reader) error {
+		list, err := r.versions("source", "s2")
+		must(t, err)
+		for i, want := range []string{Amended, Active} {
+			if got, err := r.standing(list[i].Ref); err != nil || got != want {
+				t.Errorf("edition %d is %s", i+1, got)
+			}
+		}
+		_, err = r.States(refs.Study{ID: "x"}, nil)
+		is(t, err, refs.ErrStudy)
+		return nil
+	}))
+
+	// A cell of a table is a place of its own.
+	s, _ := script()
+	cell := s.Literature.Cell
+	long := cell.CellAt
+	long.Row, long.RowHeader = 2, "長期"
+	l.quote(t, "short", Excerpt{Source: l.source["s5"], Loc: Loc{Page: 1, Table: &cell.CellAt}, Quote: cell.Text, Span: Span{0, 5}})
+	l.quote(t, "long", Excerpt{Source: l.source["s5"], Loc: Loc{Page: 1, Table: &long}, Quote: cell.Text, Span: Span{0, 5}})
+	must(t, set("s5", Amended, Affected{Passages: []refs.Ref{l.passage["short"]}}))
+	equal(t, l.admit(t, l.passage["short"], "", Parts{}), []string{"passage_affected"})
+	equal(t, l.admit(t, l.passage["long"], "", Parts{}), []string{})
+}
