@@ -1322,3 +1322,32 @@ test('r7 原执行请求重试也须先恢复选定授权', async () => {
   expect(body()).toEqual(original)
   expect(intents()).toHaveLength(0)
 })
+
+test('为一个选区填好改动和判断后又存了新选区，建案仍用原来那一个', async () => {
+  await desk()
+  await click('proposal-scope-group')
+  await click('lever-key-' + group.changes[0].add![0])
+  await fill('proposal-judgment', '1')
+  for (const [key, value] of [['label', group.label], ['purpose', group.purpose], ['by', group.created_by], ['reason', group.reason]]) {
+    await fill('proposal-' + key, value)
+  }
+  const newer = { ...selection, id: 'sel-' + 'd'.repeat(32) }
+  await act(async () => root.render(<BranchDesk key={group.base.run} run={group.base.run} selections={[newer, selection]}
+    judgments={[judgment, { ...judgment, selection: newer.id }]} />))
+  replies.set('POST /v1/proposals', group)
+  await click('proposal-new')
+  expect(body()).toMatchObject({ selection: { id: selection.id }, judgment: { id: judgment.id, version: 1 } })
+})
+
+test('界限的计数只收能精确表示的整数', async () => {
+  await desk()
+  for (const [key, value] of [['a-positive', '0'], ['a-denominator', '5'], ['b-positive', '2'], ['b-denominator', '5']]) await fill('bounds-' + key, value)
+  await fill('case-0', 'x')
+  expect(disabled('bounds-submit')).toBe(false)
+  for (const [key, value, good] of [['a-positive', '9007199254740995', '0'], ['b-positive', '1.5', '1'], ['b-denominator', '0', '9007199254740991']]) {
+    await fill('bounds-' + key, value)
+    expect(disabled('bounds-submit'), key).toBe(true)
+    await fill('bounds-' + key, good)
+    expect(disabled('bounds-submit'), key).toBe(false)
+  }
+})

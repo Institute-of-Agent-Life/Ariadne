@@ -75,6 +75,9 @@ export function ProposalForm({ run, selections, judgments, levers, checked, desc
   const local = scope !== 'batch' && scope !== 'definition'
   const options = selections.filter(s => s.context.run === run)
   const entry = local ? options.find(s => s.id === (selected || options[0]?.id)) : undefined
+  // What is chosen for a selection stays with it, also when another becomes the
+  // first of the list.
+  const pin = () => setSelected(entry?.id ?? '')
   const versions = judgments.filter(j => j.selection === entry?.id)
   const judgment = versions.find(j => String(j.version) === version)
   const lever = scopes[scope][1]
@@ -118,7 +121,7 @@ export function ProposalForm({ run, selections, judgments, levers, checked, desc
         {!entry && <option value="">请选择</option>}
         {options.map(s => <option key={s.id} value={s.id}>{s.note} · {s.id}</option>)}
       </select></label>
-      <label>判断版本<select data-testid="proposal-judgment" value={version} onChange={e => setVersion(e.target.value)}>
+      <label>判断版本<select data-testid="proposal-judgment" value={version} onChange={e => { pin(); setVersion(e.target.value) }}>
         <option value="">不引用</option>
         {versions.map(v => <option key={v.version} value={v.version}>v{v.version} · {v.at}</option>)}
       </select></label>
@@ -128,7 +131,7 @@ export function ProposalForm({ run, selections, judgments, levers, checked, desc
       <p data-testid="lever-current">旧值 · {Array.isArray(old) ? '[' + old.join('、') + ']' : old}</p>
       {Array.isArray(old) ? keys.map(k => <label key={k}>
         <input data-testid={'lever-key-' + k} type="checkbox" checked={old.includes(k) !== delta.includes(k)}
-          onChange={() => setDelta(delta.includes(k) ? delta.filter(key => key !== k) : [...delta, k])} />
+          onChange={() => { pin(); setDelta(delta.includes(k) ? delta.filter(key => key !== k) : [...delta, k]) }} />
         {k}{old.includes(k) && '（基准已有）'}
       </label>) : <label>新值<select data-testid="lever-value" value={value || old} onChange={e => setValue(e.target.value)}>
         {Object.entries(spec.values ?? {}).map(([id, v]) =>
