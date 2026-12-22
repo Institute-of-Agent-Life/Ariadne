@@ -63,6 +63,19 @@ func choice(request string) *Intent {
 	return ready(filled(d), files...)
 }
 
+func adoption(request string) *Intent {
+	f := File{"adoptions/a.json", []byte("{}")}
+	d := Decision{RequestID: request, Kind: AdoptException, ExecutedBy: Unknown, Exception: &Exception{Proposal: "p", Run: "r"}, Outputs: []Ref{{Kind: "adoption", ID: "a", SHA256: fs.Hash(f.Data)}}}
+	return ready(filled(d), f)
+}
+
+func passage(request string) *Intent {
+	f := File{"notes/t01/main/n/v3.json", []byte("{}")}
+	d := Decision{RequestID: request, Kind: AdoptText, Outputs: []Ref{{Kind: "note", File: f.Path, Version: 3, SHA256: fs.Hash(f.Data)}},
+		Text: &Text{SourceNote: NoteKey{"side", "n"}, SourceVersion: 1, SourceEnd: 2, TargetNote: NoteKey{"main", "n"}, TargetBaseVersion: 2, TargetStart: 4, TargetEnd: 4, Op: "insert"}}
+	return ready(filled(d), f)
+}
+
 func withdrawal(request, target string) *Intent {
 	in := filled(Decision{RequestID: request, Kind: Withdraw, Withdraw: &Withdrawal{TargetDecision: target, Carried: []Item{}, NotCarried: []Item{}}})
 	in.Decision.At = "2025-01-01T00:00:00.5Z"
@@ -198,6 +211,15 @@ func TestDamagedIntent(t *testing.T) {
 		"index of two":    rewrite(`{"complete":true,"id":"dec-`, `{"complete":true,"id":"dec-0`),
 		"open index":      rewrite(`{"complete":true`, `{"complete":false`),
 		"other reason":    rewrite(`合成`, `另一`),
+		// The index knows of the file, but the decision does not.
+		"extra file": func(t *testing.T, r *os.Root) {
+			in := choice("one")
+			must(t, r.WriteFile(file, encode(ready(NewIntent(in.Decision), append(in.Files, File{"adoptions/x.json", []byte("{}")})...)), 0600))
+		},
+		"missing file": func(t *testing.T, r *os.Root) {
+			in := choice("one")
+			must(t, r.WriteFile(file, encode(ready(NewIntent(in.Decision), in.Files[0])), 0600))
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := root(t)
@@ -227,7 +249,8 @@ func TestIncomplete(t *testing.T) {
 		change func(*Decision)
 	}{
 		"nothing":         {rejection("one"), func(d *Decision) { d.Hold = nil }},
-		"two contents":    {rejection("one"), func(d *Decision) { d.Withdraw = &Withdrawal{TargetDecision: ID("zero")} }},
+		"two contents":    {rejection("one"), func(d *Decision) { d.Mainline = &Choice{Run: "r", Scope: "all"} }},
+		"also withdraws":  {rejection("one"), func(d *Decision) { d.Withdraw = &Withdrawal{TargetDecision: ID("zero")} }},
 		"other kind":      {rejection("one"), func(d *Decision) { d.Kind = Withdraw }},
 		"unknown kind":    {rejection("one"), func(d *Decision) { d.Kind = "suggest" }},
 		"no scope":        {rejection("one"), func(d *Decision) { hold(d).Impact.Scope = "" }},
@@ -257,14 +280,28 @@ func TestIncomplete(t *testing.T) {
 		"other version":   {choice("one"), line(func(c *Choice) { c.BaseVersion = 2 })},
 		"no run":          {choice("one"), line(func(c *Choice) { c.Run = "" })},
 		"no range":        {choice("one"), line(func(c *Choice) { c.Scope = "" })},
+		"no executor":     {adoption("one"), func(d *Decision) { d.ExecutedBy = "" }},
+		"no proposal":     {adoption("one"), func(d *Decision) { d.Exception.Proposal = "" }},
+		"nothing adopted": {adoption("one"), func(d *Decision) { d.Exception.Run = "" }},
+		"no adoption":     {adoption("one"), func(d *Decision) { d.Outputs = []Ref{} }},
+		"other note":      {passage("one"), func(d *Decision) { d.Text.TargetNote.Node = "other" }},
+		"no source":       {passage("one"), func(d *Decision) { d.Text.SourceVersion = 0 }},
+		"no passage":      {passage("one"), func(d *Decision) { d.Text.SourceEnd = 0 }},
+		"other place":     {passage("one"), func(d *Decision) { d.Text.TargetEnd = 5 }},
+		"other way":       {passage("one"), func(d *Decision) { d.Text.Op = "append" }},
 		"itself":          {withdrawal("one", ID("zero")), func(d *Decision) { d.Withdraw = &Withdrawal{TargetDecision: d.ID} }},
 		"nothing ended":   {withdrawal("one", ID("zero")), func(d *Decision) { d.Withdraw = &Withdrawal{} }},
 		"no such":         {withdrawal("one", ID("zero")), func(d *Decision) { d.Withdraw = &Withdrawal{TargetDecision: ID("none")} }},
+		"ends the end":    {withdrawal("one", ID("zero")), func(d *Decision) { d.Withdraw.TargetDecision = ID("back") }},
+		"no way back":     {withdrawal("one", ID("zero")), func(d *Decision) { d.Withdraw.TargetDecision = ID("line") }},
+		"of elsewhere":    {withdrawal("one", ID("zero")), func(d *Decision) { d.Study.ID = "t02" }},
 		"point":           {withdrawal("one", ID("zero")), func(d *Decision) { d.Withdraw = &Withdrawal{TargetDecision: ID("zero"), FromPoint: &Ref{Kind: "note"}} }},
 	} {
 		r := root(t)
 		if c.in.Decision.Withdraw != nil {
-			commit(t, r, rejection("zero"))
+			for _, in := range []*Intent{rejection("zero"), rejection("gone"), withdrawal("back", ID("gone")), choice("line")} {
+				commit(t, r, in)
+			}
 		}
 		if !c.in.valid(r) {
 			t.Fatal(name, "is not whole before the change")
