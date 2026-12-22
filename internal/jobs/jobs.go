@@ -3,9 +3,11 @@ package jobs
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
+	"time"
 )
 
 type Task struct {
@@ -88,8 +90,13 @@ type Job struct {
 	Note          string            `json:"note,omitempty"`
 	Receipt       *Receipt          `json:"receipt,omitempty"`
 	Resolution    *Resolution       `json:"resolution,omitempty"`
+	// Wall time is charged from these two marks. An empty end means that
+	// nothing recorded when the work stopped.
+	Began string `json:"began_at,omitempty"`
+	Ended string `json:"ended_at,omitempty"`
 }
 type Receipt struct {
+	ReplySHA256   string            `json:"reply_sha256,omitempty"`
 	JobID         string            `json:"job_id"`
 	Outcome       string            `json:"outcome"`
 	Run           string            `json:"run,omitempty"`
@@ -101,6 +108,7 @@ type Receipt struct {
 	Scripts       map[string]string `json:"scripts,omitempty"`
 	Reason        string            `json:"reason,omitempty"`
 	Keys          []string          `json:"keys,omitempty"`
+	Ended         string            `json:"ended_at,omitempty"`
 }
 type Grant struct {
 	Nonce  string `json:"nonce"`
@@ -120,12 +128,27 @@ type Resolution struct {
 	Reason            string `json:"reason"`
 }
 type Store struct {
-	Root *os.Root
+	Root                         *os.Root
+	ReplayPolicy, RepairMetering func() error
+	ValidateIdentity             func(string) error
+	ResourceObject               func(*Job) (json.RawMessage, error)
+	InitializeMetering           func() error
+	RepairCharge                 func(*Job) error
+	CheckAllocation              func(*Job, string, string, string) error
+	CheckPrice                   func(*Job) error
 	// Hooks run under dispatch.lock. Reserve and release are keyed by job;
 	// charging is keyed by (job, usage source) even across a process crash.
 	Check, Reserve, Release func(*Job) error
-	Charge                  func(*Job, string, int64) error
-	Query                   func(*Job) (string, *Receipt, error)
+	CheckStorage            func(*Job) error
+	CheckGrant              func(*Job) error
+	RequireIdentity         bool
+	// MayPause reports whether policy can park a job. Paused reports whether
+	// it already recorded a reason to park this one.
+	MayPause        func(*Job) bool
+	Paused          func(*Job) (bool, error)
+	PreviewIdentity func(Binding) bool
+	Charge          func(*Job, string, int64) error
+	Query           func(*Job) (string, *Receipt, error)
 	// P03-specific reservation and evidence operations.
 	CheckConflict, CheckDebit                          func(*Job) error
 	Restore, Debit, Validate, Started, CheckVoid, Void func(*Job) error
@@ -259,7 +282,7 @@ func (s *Store) Active() ([]*Job, error) {
 	}
 	return out, nil
 }
-func (s *Store) review(j *Job) error {
+func (s *Store) checkOrigin(j *Job) error {
 	if j.StopRequested {
 		return ErrConflict
 	}
@@ -271,6 +294,12 @@ func (s *Store) review(j *Job) error {
 		if a.ID != j.ID && a.OriginStep == j.OriginStep && (a.Exec == "intent" || a.Exec == "started" || a.Exec == "unverified" || a.StopRequested) {
 			return ErrConflict
 		}
+	}
+	return nil
+}
+func (s *Store) review(j *Job) error {
+	if e := s.checkOrigin(j); e != nil {
+		return e
 	}
 	if s.Check != nil {
 		return s.Check(j)
@@ -309,17 +338,28 @@ func (s *Store) dispatch(b Binding, run func(*Job) error) (*Job, error) {
 		if e := s.load("tasks/"+b.TaskID+"/task.json", &t); e != nil && !errors.Is(e, os.ErrNotExist) {
 			return e
 		}
+		if run != nil && s.RequireIdentity && b.Executor == "" {
+			return ErrConflict
+		}
 		j, nonce, err = s.Begin(b, t, "", 0, nil)
 		if err != nil || nonce == "" || run == nil {
 			return err
 		}
-		lease, err = s.lock(j.dir()+"run.lock", true)
-		return err
+		if lease, err = s.lock(j.dir()+"run.lock", true); err != nil {
+			return err
+		}
+		return s.write(j.handoffFile(), held, false)
 	})
-	if err != nil || lease == nil {
+	if lease == nil {
 		return j, err
 	}
 	defer lease.Close()
+	if err != nil {
+		return nil, err
+	}
+	if j, err = s.handoff(j.ID); err != nil {
+		return nil, err
+	}
 	if err = run(j); err != nil {
 		return nil, err
 	}
@@ -387,6 +427,11 @@ func (s *Store) Begin(b Binding, t Task, runs string, version int, register func
 	if err != nil {
 		return reuse, "", err
 	}
+	if s.InitializeMetering != nil {
+		if e := s.InitializeMetering(); e != nil {
+			return nil, "", e
+		}
+	}
 	if e := s.Task(t); e != nil {
 		return nil, "", e
 	}
@@ -428,7 +473,27 @@ func (s *Store) Begin(b Binding, t Task, runs string, version int, register func
 	return s.issue(j, nonce)
 }
 func (s *Store) issue(j *Job, nonce string) (*Job, string, error) {
+	// The check below can publish a risk record. Save the nonce first, so an
+	// interruption between the two leaves a registration that can be resumed.
+	if s.MayPause != nil && s.MayPause(j) {
+		if err := s.write(j.dir()+"pending-nonce.json", nonce, false); err != nil {
+			return nil, "", err
+		}
+	}
 	if e := s.review(j); e != nil {
+		if errors.Is(e, ErrRisk) {
+			if err := s.write(j.dir()+"pending-nonce.json", nonce, false); err != nil {
+				return nil, "", err
+			}
+			j.Waiting = "paused"
+			return j, "", s.save(j, "waiting")
+		}
+		// A changed price can park a registration after its first hold.
+		if j.CostState == "reserved" && s.Release != nil {
+			if err := s.Release(j); err != nil {
+				return nil, "", err
+			}
+		}
 		j.Exec = "exited"
 		j.Outcome = "blocked"
 		j.CostState = "settled"
@@ -452,6 +517,18 @@ func (s *Store) issue(j *Job, nonce string) (*Job, string, error) {
 	j.CostState = "reserved"
 	if err := s.stage("cost-reserved"); err != nil {
 		return nil, "", err
+	}
+	if !j.script() && s.CheckPrice != nil {
+		if e := s.CheckPrice(j); e != nil {
+			if !errors.Is(e, ErrBudget) {
+				return nil, "", e
+			}
+			if e = s.write(j.dir()+"pending-nonce.json", nonce, false); e != nil {
+				return nil, "", e
+			}
+			j.Waiting = "budget_confirm"
+			return j, "", s.save(j, "waiting")
+		}
 	}
 	if j.Kind == "run" && s.Debit != nil {
 		if e := s.Debit(j); e != nil {
@@ -479,6 +556,28 @@ func (s *Store) issue(j *Job, nonce string) (*Job, string, error) {
 	return j, g.Nonce, s.save(j, "intent")
 }
 func (s *Store) Continue(id string) (*Job, error) {
+	return s.continueWaiting(id, "budget_confirm", "budget_confirmed", nil, nil)
+}
+func (s *Store) ContinueExternal(id string, run func(*Job) error) (*Job, error) {
+	if run == nil {
+		return nil, ErrConflict
+	}
+	return s.continueWaiting(id, "budget_confirm", "budget_confirmed", nil, run)
+}
+func (s *Store) ContinueRiskExternal(id string, check, run func(*Job) error) (*Job, error) {
+	if check == nil || run == nil {
+		return nil, ErrConflict
+	}
+	return s.continueWaiting(id, "paused", "risk_approved", check, run)
+}
+func (s *Store) continueWaiting(id string, waiting Wait, event string, check, run func(*Job) error) (*Job, error) {
+	before, e := s.Get(id)
+	if e != nil {
+		return nil, e
+	}
+	if before.script() != (run == nil) {
+		return nil, ErrConflict
+	}
 	l, err := s.lock("dispatch.lock", false)
 	if err != nil {
 		return nil, err
@@ -491,7 +590,7 @@ func (s *Store) Continue(id string) (*Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	if j.Exec != "registered" || j.Waiting != "budget_confirm" {
+	if j.Exec != "registered" || j.Waiting != waiting {
 		return nil, ErrConflict
 	}
 	var nonce string
@@ -503,13 +602,39 @@ func (s *Store) Continue(id string) (*Job, error) {
 			return nil, err
 		}
 	}
+	if check != nil {
+		if err = s.checkOrigin(j); err != nil {
+			return nil, err
+		}
+		if err = check(j); err != nil {
+			return nil, err
+		}
+	}
 	j.Waiting = ""
-	if err = s.save(j, "budget_confirmed"); err != nil {
+	if err = s.save(j, event); err != nil {
 		return nil, err
 	}
 	j, nonce, err = s.issue(j, nonce)
-	if err != nil || !j.script() || nonce == "" {
+	if err != nil || nonce == "" {
 		return j, err
+	}
+	if !j.script() {
+		lease, err := s.lock(j.dir()+"run.lock", true)
+		if err != nil {
+			return nil, err
+		}
+		defer lease.Close()
+		if err = s.write(j.handoffFile(), held, false); err != nil {
+			return nil, err
+		}
+		l.Close()
+		if j, err = s.handoff(id); err != nil {
+			return nil, err
+		}
+		if err = run(j); err != nil {
+			return nil, err
+		}
+		return s.Get(id)
 	}
 	if err = s.Deliver(j, nonce, func() { l.Close() }); err != nil {
 		return nil, err
@@ -527,14 +652,19 @@ func (s *Store) change(id string, fn func(*Job) error) error {
 }
 func (s *Store) Accept(id, provider string) error {
 	return s.change(id, func(j *Job) error {
-		if provider == "" || j.script() || j.Exec != "intent" {
-			return ErrConflict
-		}
-		j.Accepted = provider
-		j.Exec = "started"
-		j.CostState = "committed"
-		return s.save(j, "started")
+		return s.accept(j, provider)
 	})
+}
+func (s *Store) accept(j *Job, provider string) error { return s.acceptAt(j, provider, now()) }
+func (s *Store) acceptAt(j *Job, provider, at string) error {
+	if provider == "" || j.script() || j.Exec != "intent" {
+		return ErrConflict
+	}
+	j.Accepted = provider
+	j.Began = at
+	j.Exec = "started"
+	j.CostState = "committed"
+	return s.save(j, "started")
 }
 func (s *Store) lost(j *Job) error {
 	j.Executed = j.executed()
@@ -550,6 +680,7 @@ func (s *Store) Lost(id string) error {
 		if j.script() || j.Exec != "intent" && j.Exec != "started" {
 			return ErrConflict
 		}
+		j.Ended = now()
 		return s.lost(j)
 	})
 }
@@ -559,6 +690,7 @@ func (s *Store) FinishExternal(id string, r Receipt) error {
 			return ErrConflict
 		}
 		r.JobID = id
+		j.Ended = now()
 		return s.finish(j, &r)
 	})
 }
@@ -574,6 +706,9 @@ func (s *Store) finish(j *Job, r *Receipt) error {
 	j.Exec = "exited"
 	j.Outcome = r.Outcome
 	j.Receipt = r
+	if j.Ended == "" {
+		j.Ended = r.Ended
+	}
 	j.Waiting = ""
 	if j.StopRequested && j.Outcome == "succeeded" {
 		j.Note = "停止请求早于成功退出"
@@ -607,6 +742,9 @@ func (s *Store) settle(j *Job, source string, amount int64) error {
 		return nil
 	}
 	if s.Charge != nil {
+		if e := s.fillTimes(j); e != nil {
+			return e
+		}
 		if e := s.Charge(j, source, amount); e != nil {
 			return e
 		}
@@ -624,8 +762,87 @@ func (s *Store) Settle(id, source string, amount int64) error {
 		if j.Exec != "exited" && j.Exec != "unverified" {
 			return ErrConflict
 		}
+		if e := s.checkUsage(j, source, amount); e != nil {
+			return e
+		}
 		return s.settle(j, source, amount)
 	})
+}
+
+// OneCharge reports a job whose saved reply names its only provider request. A
+// second name for the same usage would count it twice.
+func (j *Job) OneCharge() bool {
+	return j.Kind == "model_turn" && j.Accepted != "" && j.Receipt != nil && j.Receipt.ReplySHA256 != ""
+}
+
+// checkUsage compares a charge with the saved reply. A reply that cannot be
+// read now may still show another amount later, so it settles nothing.
+func (s *Store) checkUsage(j *Job, source string, amount int64) error {
+	if !j.OneCharge() {
+		return nil
+	}
+	if n, ok := j.Usage[source]; ok && n == amount {
+		return nil
+	}
+	if source != j.Accepted || len(j.Usage) > 0 {
+		return ErrConflict
+	}
+	_, t, e := s.Turn(j)
+	if e != nil {
+		return fmt.Errorf("%s 的回覆無法核對: %w", j.ID, ErrUnverified)
+	}
+	if t.Usage != nil && *t.Usage != amount {
+		return ErrConflict
+	}
+	return nil
+}
+
+// eventTime returns when the journal first recorded this kind of event.
+func (s *Store) eventTime(j *Job, kind string) (string, error) {
+	events, e := s.Read(&Cursor{})
+	if e != nil {
+		return "", e
+	}
+	for _, event := range events {
+		if event.JobID == j.ID && event.Type == kind {
+			return event.At, nil
+		}
+	}
+	return "", nil
+}
+
+// fillTimes completes the two times that jobs from an earlier version lack.
+// Without any record of the end, the reservation limits the charge.
+func (s *Store) fillTimes(j *Job) (e error) {
+	if !j.executed() {
+		return nil
+	}
+	if j.Ended == "" && j.Kind == "model_turn" {
+		if _, t, e := s.Turn(j); e == nil {
+			j.Ended = t.At.UTC().Format(time.RFC3339Nano)
+		}
+	}
+	if j.Ended == "" {
+		if j.Ended, e = s.eventTime(j, "exited"); e != nil {
+			return e
+		}
+	}
+	// Work that a later recovery accepted can have a start after its end. The
+	// grant is then the latest time known to come before the work.
+	end, bad := time.Parse(time.RFC3339Nano, j.Ended)
+	usable := func() bool {
+		start, e := time.Parse(time.RFC3339Nano, j.Began)
+		return e == nil && (bad != nil || !start.After(end))
+	}
+	for _, kind := range []string{"started", "intent"} {
+		if usable() {
+			return nil
+		}
+		if j.Began, e = s.eventTime(j, kind); e != nil {
+			return e
+		}
+	}
+	return nil
 }
 
 // A lost response may replace committed with unknown in the projection.
@@ -691,9 +908,12 @@ func (s *Store) Resolve(id string, r Resolution) error {
 					return ErrUnverified
 				}
 			}
-			// No reservation or grant was issued. Keep the original request
-			// terminal without calling either Release or Void.
+			// Ordinary price waits have no hold. A price increase detected
+			// after Reserve has an explicit commitment but no execution grant.
 			j.Resolution = &r
+			if j.CostState == "reserved" && s.Release != nil {
+				return s.abandon(j)
+			}
 			j.Exec, j.Outcome, j.Waiting, j.CostState = "abandoned", "abandoned", "", "settled"
 			return s.save(j, "abandoned")
 		}
@@ -798,7 +1018,8 @@ func (s *Store) Resolve(id string, r Resolution) error {
 		return nil
 	})
 }
-func (s *Store) abandon(j *Job) error {
+func (s *Store) abandon(j *Job) error { return s.cancelUnstarted(j, false) }
+func (s *Store) cancelUnstarted(j *Job, blocked bool) error {
 	reject := func() error {
 		if j.Resolution != nil {
 			return ErrUnverified
@@ -834,13 +1055,21 @@ func (s *Store) abandon(j *Job) error {
 			}
 		}
 	}
+	if e != nil && !errors.Is(e, os.ErrNotExist) {
+		return reject()
+	}
+	// Record the pending release only after the grant and P03 evidence
+	// have passed validation. Invalid resolutions must leave no intent.
+	if j.Resolution != nil && s.Release != nil {
+		if err := s.SaveLocked(j.dir()+"pending-release.json", j.Resolution); err != nil {
+			return err
+		}
+	}
 	if e == nil {
 		g.State = "revoked"
 		if e = s.write(j.dir()+"grant.json", g, false); e != nil {
 			return e
 		}
-	} else if !errors.Is(e, os.ErrNotExist) {
-		return reject()
 	}
 	if j.Kind == "run" && j.ReuseFrom == "" && s.Void != nil {
 		if e := s.Void(j); e != nil {
@@ -852,11 +1081,22 @@ func (s *Store) abandon(j *Job) error {
 			return e
 		}
 	}
-	j.Exec = "abandoned"
-	j.Outcome = "abandoned"
 	j.CostState = "settled"
 	j.Waiting = ""
-	return s.save(j, "abandoned")
+	if blocked {
+		j.Exec = "exited"
+		j.Outcome = "blocked"
+		return s.save(j, "blocked")
+	}
+	j.Exec = "abandoned"
+	j.Outcome = "abandoned"
+	if e = s.save(j, "abandoned"); e != nil {
+		return e
+	}
+	if j.Resolution != nil && s.Release != nil {
+		return s.RemoveLocked(j.dir() + "pending-release.json")
+	}
+	return nil
 }
 func (s *Store) pending(j *Job, requirements []string) error {
 	id := j.ID
