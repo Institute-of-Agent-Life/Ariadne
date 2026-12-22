@@ -1,0 +1,271 @@
+{
+  "synthetic": true,
+  "sources": {
+    "s1": {
+      "path": "sources/s1.pdf",
+      "sha256": "b12fbf9c625d9994046a9099c80a5003dc9aaf6111d24037168c67fa173ffddc",
+      "edition": "preprint",
+      "data_id": "d1"
+    },
+    "s2": {
+      "path": "sources/s2.txt",
+      "sha256": "6f99cad7443e8420f7a2c93a0d820e9d6cb9f66eaf953daefce1f7affc71e4be",
+      "edition": "published",
+      "data_id": "d1"
+    },
+    "s3": {
+      "path": "sources/s3.txt",
+      "sha256": "569fc89f378c9c7d213da2e0e72dc36cec4d91500aa9e179b4f1f7ce5f5c182b",
+      "edition": "published",
+      "data_id": "d1"
+    },
+    "s4": {
+      "path": "sources/s4.txt",
+      "sha256": "a8488942c75c0091474fb481877f8a1060ca496de5df8eb7cdb97a61d5098359",
+      "edition": "correction",
+      "data_id": "d1"
+    },
+    "s5": {
+      "path": "sources/s5.html",
+      "sha256": "d7d9989175842556582bfbdbcfbc92b3179393539e73f5eb26c1111d086945f0",
+      "edition": "published",
+      "data_id": "d5"
+    },
+    "s6": {
+      "path": "sources/s6.txt",
+      "sha256": "fc3db3237f7a33a5d36f956537e8f9d717373b842a7af0ca7695ee940c23c572",
+      "edition": "published",
+      "data_id": "d6"
+    },
+    "s7": {
+      "path": "sources/s7.pdf",
+      "sha256": "cbaebbf1942f1f9adef8df81437fcbc1edef044997561ad9f5e26406715d557f",
+      "edition": "published",
+      "data_id": "d7"
+    },
+    "s8": {
+      "path": "sources/s8.txt",
+      "sha256": "4d805e9ff02af47de71c160ded268a9a70297f653ed7c8156401d9d18b00e2bf",
+      "edition": "published",
+      "data_id": "d8"
+    }
+  },
+  "links": [
+    [
+      "s1",
+      "published_as",
+      "s2"
+    ],
+    [
+      "s3",
+      "shares_data",
+      "s2"
+    ],
+    [
+      "s4",
+      "corrects",
+      "s2"
+    ]
+  ],
+  "quotes": {
+    "coef": {
+      "source": "s2",
+      "page": 1,
+      "paragraph": 2,
+      "quote": "Delay coefficient 0.42.",
+      "span": [
+        0,
+        23
+      ],
+      "corrected": null
+    },
+    "scale": {
+      "source": "s2",
+      "page": 1,
+      "paragraph": 3,
+      "quote": "Response scale: expected reply.",
+      "span": [
+        0,
+        31
+      ],
+      "corrected": null
+    },
+    "other": {
+      "source": "s2",
+      "page": 1,
+      "paragraph": 4,
+      "quote": "Same population.",
+      "span": [
+        0,
+        16
+      ],
+      "corrected": null
+    },
+    "survey": {
+      "source": "s5",
+      "page": 1,
+      "paragraph": 2,
+      "quote": "β = −0.21，95% CI [−0.37, −0.05]",
+      "span": [
+        0,
+        31
+      ],
+      "corrected": null
+    },
+    "interview": {
+      "source": "s6",
+      "page": 1,
+      "paragraph": 2,
+      "quote": "我從來不在意回覆速度。",
+      "span": [
+        0,
+        11
+      ],
+      "corrected": null
+    },
+    "scan": {
+      "source": "s7",
+      "page": 1,
+      "paragraph": 1,
+      "quote": "7",
+      "span": [
+        0,
+        1
+      ],
+      "corrected": {
+        "text": "7"
+      }
+    },
+    "order": {
+      "source": "s8",
+      "page": 1,
+      "paragraph": 2,
+      "quote": "同頁同時測量，固定先問溫暖，再問能力。",
+      "span": [
+        0,
+        19
+      ],
+      "corrected": null
+    }
+  },
+  "cell": {
+    "table": 1,
+    "row": 1,
+    "col": 1,
+    "row_header": "短期",
+    "col_header": "相關",
+    "text": "−0.21"
+  },
+  "stat": {
+    "kind": "corr",
+    "value": "−0.21",
+    "unit": "raw",
+    "interval": [
+      "−0.37",
+      "−0.05"
+    ],
+    "passage": "survey",
+    "value_span": [
+      4,
+      9
+    ],
+    "interval_span": [
+      17,
+      31
+    ]
+  },
+  "claims": {
+    "effect": {
+      "support": [
+        "coef"
+      ],
+      "background": [],
+      "relation": "theoretical"
+    },
+    "mixed": {
+      "support": [
+        "coef",
+        "scale",
+        "other"
+      ],
+      "background": [],
+      "relation": "theoretical"
+    },
+    "stable": {
+      "support": [
+        "other"
+      ],
+      "background": [
+        "coef"
+      ],
+      "relation": "theoretical"
+    },
+    "survey": {
+      "support": [
+        "survey"
+      ],
+      "background": [],
+      "relation": "association"
+    }
+  },
+  "uses": {
+    "path": [
+      "effect"
+    ],
+    "construct": [
+      "mixed"
+    ],
+    "measure": [
+      "construct",
+      "scale"
+    ],
+    "fork": [
+      "coef"
+    ],
+    "experiment": [
+      "path",
+      "measure",
+      "coef"
+    ]
+  },
+  "corrections": [
+    {
+      "source": "s2",
+      "by_diff": "s4",
+      "reason": "係數誤植"
+    },
+    {
+      "source": "s2",
+      "passages": [
+        "scale"
+      ],
+      "reason": "量表說明撤回",
+      "status": "retracted",
+      "passage_sha256": "3720374b34f2f5ed72432666213abc7dfe259fbc0270515e4d2983c3c382b5b5"
+    }
+  ],
+  "reviews": [
+    {
+      "settles": [
+        1
+      ],
+      "keep": [
+        "other"
+      ]
+    },
+    {
+      "settles": [
+        2
+      ],
+      "keep": [
+        "other"
+      ]
+    }
+  ],
+  "interview": {
+    "refutes": "所有應聘者都在意回覆速度",
+    "form": "universal",
+    "inference_scope": "僅此受訪者",
+    "statistics": []
+  }
+}

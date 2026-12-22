@@ -1,0 +1,125 @@
+{
+  "analysis": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "analysis",
+    "id": "analysis",
+    "version": 1,
+    "sha256": "df335be12716a40e72687a417c999476c092baf1e9735af49c439c9e13810368"
+  },
+  "generator": {
+    "kind": "team",
+    "params": {
+      "noise": 1,
+      "team_effect": 0.5,
+      "tail": 0.05,
+      "tail_z": 2.5,
+      "teams": 25,
+      "members": 4
+    }
+  },
+  "scenarios": [
+    {
+      "id": "zero",
+      "kind": "null_effect",
+      "params": {
+        "effect": 0
+      },
+      "truth": 0,
+      "expected": {
+        "mode": "estimates",
+        "class": null,
+        "flag": null,
+        "min_share": null,
+        "sign": null
+      },
+      "gate": true
+    },
+    {
+      "id": "known",
+      "kind": "known_effect",
+      "params": {
+        "effect": 1
+      },
+      "truth": 1,
+      "expected": {
+        "mode": "estimates",
+        "class": null,
+        "flag": null,
+        "min_share": null,
+        "sign": null
+      },
+      "gate": true
+    },
+    {
+      "id": "loss",
+      "kind": "missing",
+      "params": {
+        "effect": 1,
+        "missing": 0.25
+      },
+      "truth": 1,
+      "expected": {
+        "mode": "estimates",
+        "class": null,
+        "flag": null,
+        "min_share": null,
+        "sign": null
+      },
+      "gate": true
+    },
+    {
+      "id": "bad",
+      "kind": "low_quality",
+      "params": {
+        "effect": 0,
+        "quality": 0
+      },
+      "truth": 0,
+      "expected": {
+        "mode": "fails",
+        "class": "low_quality",
+        "flag": null,
+        "min_share": 0.99,
+        "sign": null
+      },
+      "gate": true
+    },
+    {
+      "id": "unequal",
+      "kind": "imbalance",
+      "params": {
+        "effect": 1,
+        "ratio": [
+          1,
+          2
+        ]
+      },
+      "truth": 1,
+      "expected": {
+        "mode": "estimates",
+        "class": null,
+        "flag": null,
+        "min_share": null,
+        "sign": null
+      },
+      "gate": false
+    }
+  ],
+  "alpha": 0.05,
+  "ci_level": 0.95,
+  "seed": 42,
+  "caps": {
+    "reps": 5000,
+    "cost_micros": 10000,
+    "minutes": 30
+  },
+  "precision": {
+    "min_valid": 400,
+    "max_invalid_share": 0.05,
+    "mc_se_power": 0.02
+  },
+  "discriminate_min": 0.8
+}

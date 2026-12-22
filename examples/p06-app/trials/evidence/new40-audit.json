@@ -1,0 +1,16 @@
+{
+  "synthetic": true,
+  "kind": "audit",
+  "id": "new40-audit",
+  "study": {
+    "id": "t04",
+    "synthetic": true
+  },
+  "session": "new40",
+  "version": 1,
+  "at": "2025-09-03T09:10:00Z",
+  "mismatch": [
+    "a02-2025-03",
+    "a02-2025-06"
+  ]
+}

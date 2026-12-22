@@ -1,0 +1,6 @@
+unit,text,rank,target
+rank,排名,,1
+cycle,循環,,1
+stable,正常,A,1
+words,我□□□□,C,1
+missing,待查,,0

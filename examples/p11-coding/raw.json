@@ -1,0 +1,140 @@
+{
+  "synthetic": true,
+  "source": "store",
+  "batches": [
+    {
+      "id": "may",
+      "file": "may.csv",
+      "extra": [
+        "page2.csv"
+      ],
+      "mode": "full_snapshot",
+      "collected_at": "2025-05-03T00:00:00Z",
+      "arrived_at": "2025-05-03T00:00:00Z",
+      "expected_pages": 2,
+      "received_pages": [
+        1,
+        2
+      ],
+      "truncated": false,
+      "failures": []
+    },
+    {
+      "id": "june",
+      "file": "june.csv",
+      "extra": [],
+      "mode": "full_snapshot",
+      "collected_at": "2025-06-01T00:00:00Z",
+      "arrived_at": "2025-06-01T00:00:00Z",
+      "expected_pages": 2,
+      "received_pages": [
+        1
+      ],
+      "truncated": false,
+      "failures": []
+    },
+    {
+      "id": "edit",
+      "file": "edit.csv",
+      "extra": [],
+      "mode": "full_snapshot",
+      "collected_at": "2025-06-02T00:00:00Z",
+      "arrived_at": "2025-06-02T00:00:00Z",
+      "expected_pages": 2,
+      "received_pages": [
+        1,
+        2
+      ],
+      "truncated": false,
+      "failures": []
+    },
+    {
+      "id": "cut",
+      "file": "unknown1.csv",
+      "extra": [],
+      "mode": "full_snapshot",
+      "collected_at": "2025-06-03T00:00:00Z",
+      "arrived_at": "2025-06-03T00:00:00Z",
+      "expected_pages": 2,
+      "received_pages": [
+        1,
+        2
+      ],
+      "truncated": true,
+      "failures": []
+    },
+    {
+      "id": "fail",
+      "file": "unknown2.csv",
+      "extra": [],
+      "mode": "full_snapshot",
+      "collected_at": "2025-06-04T00:00:00Z",
+      "arrived_at": "2025-06-04T00:00:00Z",
+      "expected_pages": 2,
+      "received_pages": [
+        1
+      ],
+      "truncated": false,
+      "failures": [
+        2
+      ]
+    },
+    {
+      "id": "late",
+      "file": "late.csv",
+      "extra": [],
+      "mode": "incremental",
+      "collected_at": "2025-05-09T00:00:00Z",
+      "arrived_at": "2025-07-01T00:00:00Z",
+      "expected_pages": 2,
+      "received_pages": [
+        1,
+        2
+      ],
+      "truncated": false,
+      "failures": []
+    }
+  ],
+  "schemas": [
+    {
+      "id": "text",
+      "quantity": "integer",
+      "missing_codes": {
+        "-99": "unknown",
+        "NA": "not_applicable"
+      }
+    },
+    {
+      "id": "text",
+      "quantity": "integer",
+      "missing_codes": {
+        "-99": "not_visible",
+        "NA": "not_applicable"
+      }
+    }
+  ],
+  "frozen": {
+    "batches": [
+      "may"
+    ],
+    "schema": 1,
+    "as_of": "2025-05-31T00:00:00Z",
+    "files": {
+      "may.csv": "c5c8dbd505171db9c4d0dc9c48e32ce78d21b822a39353a32d13125de3e30c8e",
+      "page2.csv": "71942381de5f8d6b0e739e6ed9ba337c727d651aea35d913870822d384fabacd"
+    },
+    "schema_sha256": "a0691809cdb44957a840fefb567eea626a87acb22718b03207ba83142f238687"
+  },
+  "product": [
+    {
+      "name": "星",
+      "platform_id": "old",
+      "developer": "lab"
+    },
+    {
+      "name": "星",
+      "platform_id": "new",
+      "developer": "lab"
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "synthetic": true, "requires": "P06-L", "status": "not_attempted",
+  "base_manifest": "s001.manifest.json",
+  "changes": [{"lever":"vcov","old":"iid","new":"cluster_app"}],
+  "expected_spec": "s100", "expected_estimate": -3.900499504009901
+}

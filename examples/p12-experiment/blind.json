@@ -1,0 +1,9 @@
+{
+  "seats": [
+    "first"
+  ],
+  "study": {
+    "id": "speed",
+    "synthetic": true
+  }
+}

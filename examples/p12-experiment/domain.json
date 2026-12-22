@@ -1,0 +1,37 @@
+{
+  "id": "person",
+  "normalize": "casefold",
+  "sources": [
+    {
+      "source": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "dataset",
+        "id": "source",
+        "version": 0,
+        "sha256": "168799b9ce4970d6c556f9549acdc65a88dd5ca8ca41dc258476829b02b12ce8"
+      },
+      "columns": [
+        "observe_unit"
+      ]
+    },
+    {
+      "source": {
+        "study": {
+          "id": "speed",
+          "synthetic": true
+        },
+        "kind": "pilot",
+        "id": "pilot",
+        "version": 1,
+        "sha256": "5b2a9af73242f8808b2df2ae95413eccf96f3f93577bde0910346da87bb3dbdf"
+      },
+      "columns": [
+        "observe_unit"
+      ]
+    }
+  ],
+  "confirmed_by": "researcher"
+}

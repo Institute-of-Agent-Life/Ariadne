@@ -1,0 +1,26 @@
+{
+  "schema": "ariadne.levers/v1",
+  "study": "t04",
+  "step": "estimate",
+  "stage": 0,
+  "gap_exit": 3,
+  "preview": {
+    "append": [
+      "--preview"
+    ],
+    "outputs": [
+      "out/membership.csv",
+      "out/product_month.csv",
+      "out/sample.csv"
+    ]
+  },
+  "levers": [
+    {
+      "id": "restore_record",
+      "label": "恢复合成通报",
+      "kind": "set",
+      "domain": "record",
+      "flag": "--restore-record"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "synthetic": true,
+  "kind": "session",
+  "id": "unpaired-session",
+  "study": {
+    "id": "t04",
+    "synthetic": true
+  },
+  "session": "unpaired",
+  "version": 1,
+  "at": "2025-09-23T09:10:00Z"
+}

@@ -1,0 +1,24 @@
+{
+  "synthetic": true,
+  "schema": "ariadne.screenenv/v1",
+  "displays": [
+    {
+      "size": [
+        1512,
+        982
+      ],
+      "work_area": [
+        0,
+        25,
+        1512,
+        957
+      ],
+      "scale": 2,
+      "internal": true,
+      "origin": [
+        0,
+        0
+      ]
+    }
+  ]
+}

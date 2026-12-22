@@ -1,0 +1,285 @@
+{
+  "final": false,
+  "items": {
+    "R01.07": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R01.08": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R01.14": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R01.15": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R02.01": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R02.02": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R02.03": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R02.04": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R02.05": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R02.06": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R02.07": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R02.14": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R14.01": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R14.02": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R14.03": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R14.04": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R14.05": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R14.06": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R14.08": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R14.12": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R14.15": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R14.16": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R14.17": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "T06": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "T09": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "V166": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "V282": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "V284": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q1142": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q1162": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7272/local": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7276": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7278": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7472": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7473": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7476": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7477": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7480": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q7272/remote-time": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "evidence": [],
+      "reason": "追問，不在本階段任務正文範圍"
+    },
+    "Q7273": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "evidence": [],
+      "reason": "追問，不在本階段任務正文範圍"
+    },
+    "Q7274": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "evidence": [],
+      "reason": "追問，不在本階段任務正文範圍"
+    },
+    "Q7275": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "evidence": [],
+      "reason": "追問，不在本階段任務正文範圍"
+    },
+    "Q7277": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "evidence": [],
+      "reason": "追問，不在本階段任務正文範圍"
+    },
+    "Q7279": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "evidence": [],
+      "reason": "追問，不在本階段任務正文範圍"
+    },
+    "Q7280": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "evidence": [],
+      "reason": "追問，不在本階段任務正文範圍"
+    },
+    "Q7281": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "evidence": [],
+      "reason": "追問，不在本階段任務正文範圍"
+    },
+    "Q7474": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "evidence": [],
+      "reason": "追問，不在本階段任務正文範圍"
+    },
+    "Q7475": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "evidence": [],
+      "reason": "追問，不在本階段任務正文範圍"
+    },
+    "Q7478": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "evidence": [],
+      "reason": "追問，不在本階段任務正文範圍"
+    },
+    "Q7479": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "evidence": [],
+      "reason": "追問，不在本階段任務正文範圍"
+    },
+    "Q7481": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "evidence": [],
+      "reason": "追問，不在本階段任務正文範圍"
+    },
+    "real-night": {
+      "scope": "real_pending",
+      "synthetic": "pending",
+      "evidence": [],
+      "real": "pending"
+    },
+    "real-sleep-network-disk": {
+      "scope": "real_pending",
+      "synthetic": "pending",
+      "evidence": [],
+      "real": "pending"
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "synthetic": true,
+  "kind": "reject",
+  "id": "retell-reject",
+  "study": {
+    "id": "t04",
+    "synthetic": true
+  },
+  "session": "retell",
+  "version": 1,
+  "at": "2025-09-12T09:10:00Z",
+  "reason": "合成证据不足"
+}

@@ -1,0 +1,53 @@
+{
+  "design": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "design",
+    "id": "design",
+    "version": 1,
+    "sha256": "a547a7d06b33e0e6b310f50d4de24777b6baf4c2ea6e957f56e499b71d721fb1"
+  },
+  "materials": [
+    {
+      "study": {
+        "id": "speed",
+        "synthetic": true
+      },
+      "kind": "material",
+      "id": "material",
+      "version": 1,
+      "sha256": "449058bb8889ecf0db35978c038d1b87ee75e2d195f70618c535066bf26db0bd"
+    }
+  ],
+  "analysis": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "analysis",
+    "id": "analysis",
+    "version": 1,
+    "sha256": "df335be12716a40e72687a417c999476c092baf1e9735af49c439c9e13810368"
+  },
+  "assignment": {
+    "file": "assignment.csv",
+    "seed": [
+      17,
+      29
+    ],
+    "unit": "team"
+  },
+  "handling": "去識別後保存",
+  "review": {
+    "state": "not_needed",
+    "document_sha256": null,
+    "by": "researcher"
+  },
+  "missing": [],
+  "hashes": {
+    "units.csv": "73ae98e163eb417af836afd4b9169612fb74fa7cdef2804bd04bdad41e300575",
+    "assignment.csv": "a3f5380010ab1db7c103985a4331e92b60e30ea1f5f4a81375b4ee8d5f4eebff"
+  }
+}
