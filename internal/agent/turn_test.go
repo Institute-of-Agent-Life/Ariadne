@@ -89,6 +89,51 @@ func TestUnknownUsage(t *testing.T) {
 	}
 }
 
+// The name that a provider gives a request can contain a record key by chance.
+// The reply was paid for, so it is kept, under a name that shows no key.
+func TestKeyInRequestName(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	name := "req-0050" + record + "f0d8"
+	kept := ""
+	f.edit = func(n int, r *model.Response) { r.RequestID = fmt.Sprint(name, "-", n) }
+	id := f.task("named", "model/normal.json")
+	st := f.advance(id, "waiting", "authorization")
+	turns := f.show(id).Turns
+	seen := map[string]bool{}
+	for _, x := range turns {
+		j := f.job(x.JobID)
+		if x.Outcome != "succeeded" || x.Reply == "" || x.CostState != "settled" || !strings.HasPrefix(j.Accepted, "hidden-") || seen[j.Accepted] {
+			t.Fatal(st, string(encode(x)), j.Accepted)
+		}
+		seen[j.Accepted] = true
+		kept = j.Accepted
+	}
+	if got := f.everywhere(name); kept == "" || len(got) != 0 {
+		t.Fatal(kept, got)
+	}
+
+	// A request that the provider turned down is known to have ended as well.
+	f.Provider = func(q model.Settings) (model.Provider, error) {
+		p, e := f.provider(q)
+		return turnedDown{p, name}, e
+	}
+	q := f.request("down", "model/normal.json")
+	j := f.job(f.advance(f.start(q), "failed", "").Job)
+	if j.Exec != "exited" || j.Receipt.Reason != "provider_status_429" || !strings.HasPrefix(j.Accepted, "hidden-") || len(f.everywhere(name)) != 0 {
+		t.Fatal(string(encode(j)))
+	}
+}
+
+type turnedDown struct {
+	model.Provider
+	name string
+}
+
+func (p turnedDown) Send(context.Context, model.Request) (model.Response, error) {
+	return model.Response{}, &model.StatusError{Code: 429, RequestID: p.name}
+}
+
 // Rule 3: a missing or different model name makes the identity unknown.
 func TestReportedModel(t *testing.T) {
 	t.Parallel()

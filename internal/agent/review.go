@@ -207,11 +207,12 @@ func (r *Runner) askOnce(ctx context.Context, j *jobs.Job, q Reviewer) (*egress.
 // two loses nothing. What cannot be read as an opinion counts as unsure.
 func (r *Runner) judged(j *jobs.Job, q Reviewer, c *egress.Catalog, got model.Response, failure error) error {
 	safe := func(s string) bool { return strings.TrimSpace(s) != "" && c.Log([]byte(s)) != "" }
+	got.RequestID = billed(got.RequestID, safe)
 	var refused *model.StatusError
-	if errors.As(failure, &refused) && safe(refused.RequestID) {
-		return errors.Join(r.s.Accept(j.ID, refused.RequestID), r.s.FinishExternal(j.ID, jobs.Receipt{Outcome: "failed", Reason: "provider_status"}))
+	if errors.As(failure, &refused) && billed(refused.RequestID, safe) != "" {
+		return errors.Join(r.s.Accept(j.ID, billed(refused.RequestID, safe)), r.s.FinishExternal(j.ID, jobs.Receipt{Outcome: "failed", Reason: "provider_status"}))
 	}
-	if failure != nil || !safe(got.RequestID) {
+	if failure != nil || got.RequestID == "" {
 		return r.s.Lost(j.ID)
 	}
 	if got.Model == "" || !safe(got.Model) {

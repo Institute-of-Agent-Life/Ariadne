@@ -1059,6 +1059,8 @@ func TestOneRequestOneReview(t *testing.T) {
 		}
 		return nil
 	}
+	// The provider names its request as it likes, also with a record key in it.
+	named := func(_ int32, r *model.Response) error { r.RequestID = "req-c00650"; return nil }
 	settle := func(l *lab, review string) {
 		l.ask("jobs/"+review+"/resolve", object{"request_id": "closed", "body": object{"outcome": "failed", "accept_risk": true, "reason": "已向供應方核對"}}, nil)
 	}
@@ -1075,7 +1077,7 @@ func TestOneRequestOneReview(t *testing.T) {
 		"lost, interrupted":           {gone, "unverified", nil, "unverified", 200},
 		"lost, then closed by hand":   {gone, "unverified", settle, "exited", 409},
 		"answered, interrupted":       {nil, "review-answered", nil, "unverified", 200},
-		"answered":                    {nil, "core-answer", nil, "exited", 200},
+		"answered":                    {named, "core-answer", nil, "exited", 200},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
