@@ -185,6 +185,7 @@ func TestBindingOfAChangedSentence(t *testing.T) {
 
 // One long sentence costs no more than many short ones.
 func TestLongSentences(t *testing.T) {
+	quick(t)
 	for _, x := range []string{"0.21 ", "從 20% 升至 21%，增加 1%，", "促進", "不促進 5%", "cause "} {
 		l := newLab(t)
 		began := spent(t)

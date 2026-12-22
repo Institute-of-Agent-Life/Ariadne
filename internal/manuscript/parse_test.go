@@ -322,6 +322,7 @@ func TestUnsafeFiles(t *testing.T) {
 
 // Files that repeat what is slow to read stay within a short time.
 func TestSlowFiles(t *testing.T) {
+	quick(t)
 	const n = 400000
 	for format, parts := range map[string][]string{
 		Markdown: {"[^a]", "![a](", "<!--", "| a ", "> ", "(", "1 ", "百分之 5 ", "- a\n", "`"},

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -319,6 +320,16 @@ func report(term, estimate, se string, n int) *Result {
 
 func at(run, term, field string) ResultLoc {
 	return ResultLoc{runRef(run), Locator{Report: &ReportAt{term, field}}}
+}
+
+// quick skips a test of speed under the race detector, which slows a regular
+// expression down many times. Such a test runs in one goroutine.
+func quick(t *testing.T) {
+	t.Helper()
+	info, _ := debug.ReadBuildInfo()
+	if slices.Contains(info.Settings, debug.BuildSetting{Key: "-race", Value: "true"}) {
+		t.Skip("the race detector is on")
+	}
 }
 
 // spent is the processor time of the test program. The time on the clock says
