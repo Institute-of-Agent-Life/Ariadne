@@ -58,6 +58,8 @@ var reasons = map[string]string{
 	"denied":          "没有有效授予，或已超出额度",
 	"restricted":      "结果含受限内容，未返回",
 	"failed":          "执行失败",
+	"unverified":      "结果未核实，不能引用",
+	"step":            "能力测试的这一步不接受这个请求",
 }
 
 // valid checks a value against the subset of JSON schema used above.
@@ -160,9 +162,19 @@ func (r *Runner) record(s *jobs.Store, j *jobs.Job, reason string) error {
 	e := s.Emit("tool_blocked", j.TaskID, j.ID, map[string]string{"job_id": j.ID, "request_id": j.RequestID, "tool": j.Tool, "reason": reason})
 	return errors.Join(ErrRefused, e)
 }
+
+// result reads what a call left. The file counts only once the receipt names
+// its digest. Until then a crash can have separated the two.
 func (r *Runner) result(j *jobs.Job) (Result, error) {
 	var x Result
-	e := load(r.s, resultFile(j.TaskID, j.ID), &x)
+	raw, e := r.s.Root.ReadFile(resultFile(j.TaskID, j.ID))
+	bound := j.Receipt != nil && j.Receipt.ReplySHA256 != ""
+	if e == nil && !bound && j.Outcome != "blocked" {
+		return Result{JobID: j.ID, Tool: j.Tool, Outcome: j.Outcome, Reason: "unverified"}, nil
+	}
+	if e == nil && bound && j.Receipt.ReplySHA256 != hash(raw) {
+		return x, fmt.Errorf("%s: %w", j.ID, jobs.ErrUnverified)
+	}
 	if errors.Is(e, os.ErrNotExist) {
 		x = Result{JobID: j.ID, Tool: j.Tool, Outcome: j.Outcome}
 		if j.Outcome == "blocked" {
@@ -173,7 +185,10 @@ func (r *Runner) result(j *jobs.Job) (Result, error) {
 		}
 		return x, nil
 	}
-	return x, e
+	if e != nil {
+		return x, e
+	}
+	return x, load(r.s, resultFile(j.TaskID, j.ID), &x)
 }
 
 // plannedCall is a call after every reference in it was resolved.
@@ -279,6 +294,18 @@ func (r *Runner) authorized(p *branch.Proposal) (string, error) {
 	return "", nil
 }
 
+// runnable prepares the formal run of a proposal and reports whether a grant
+// covers exactly that run now.
+func (r *Runner) runnable(spec Spec, t jobs.Task, p *branch.Proposal) (jobs.Binding, bool, error) {
+	b := jobs.Binding{Kind: "run", TaskID: t.ID, RequestID: "run-" + p.ID, Proposal: p.ID, ContentSHA256: p.ContentSHA256, Executor: spec.Executor}
+	var e error
+	if b.GrantIDs, b.PolicyVersion, e = r.grants(t.Study, spec.Executor, "run_derived"); e != nil {
+		return b, false, e
+	}
+	ok, e := r.allowed(t.Study, b)
+	return b, ok, e
+}
+
 func (r *Runner) plan(spec Spec, t jobs.Task, c jobs.ToolCall, redacted bool) (plannedCall, error) {
 	var x plannedCall
 	refuse := func(reason string) (plannedCall, error) { x.reason = reason; return x, nil }
@@ -304,6 +331,9 @@ func (r *Runner) plan(spec Spec, t jobs.Task, c jobs.ToolCall, redacted bool) (p
 			}
 			return x, nil
 		}
+		if capability {
+			return refuse("arguments")
+		}
 		x.run = spec.Base
 		if x.Run != "" {
 			x.run = r.derived(spec, t.Study, x.Run)
@@ -320,6 +350,12 @@ func (r *Runner) plan(spec Spec, t jobs.Task, c jobs.ToolCall, redacted bool) (p
 		}
 	case "contrast":
 		x.run = r.derived(spec, t.Study, x.Against)
+		if x.run != "" {
+			// Both sides are read, so they have to share the base of the task.
+			if base, e := r.baseOf(spec, x.run); e != nil || base != spec.BaseSHA256 {
+				return refuse("arguments")
+			}
+		}
 	case "propose":
 		if (x.Scope == "group") != (len(x.Restore) > 0) || (x.Scope == "batch") != (x.Dedupe != "") {
 			return refuse("arguments")
@@ -331,8 +367,11 @@ func (r *Runner) plan(spec Spec, t jobs.Task, c jobs.ToolCall, redacted bool) (p
 		}
 		return x, nil
 	case "preview", "request_run":
-		if x.Sample != "" {
-			if !capability || x.arguments.Proposal != "" {
+		if capability != (x.Sample != "") {
+			return refuse("arguments")
+		}
+		if capability {
+			if x.arguments.Proposal != "" {
 				return refuse("arguments")
 			}
 			x.arguments.Proposal = spec.Proposal
@@ -356,8 +395,8 @@ func (r *Runner) plan(spec Spec, t jobs.Task, c jobs.ToolCall, redacted bool) (p
 		if auth == "" {
 			x.required = append(x.required, "authorization")
 		}
-		ids, _, e := r.grants(t.Study, spec.Executor, "run_derived")
-		if e == nil && len(ids) == 0 {
+		_, ok, e := r.runnable(spec, t, x.proposal)
+		if e == nil && !ok {
 			x.required = append(x.required, "run_derived")
 		}
 		return x, e
@@ -404,7 +443,7 @@ var toolName = regexp.MustCompile(`^[a-z_]{1,64}$`)
 
 // call dispatches one request of a saved turn. A call that already has a job
 // is never executed again.
-func (r *Runner) call(ctx context.Context, spec Spec, t jobs.Task, turn *jobs.Job, c jobs.ToolCall, redacted, duplicate bool) error {
+func (r *Runner) call(ctx context.Context, spec Spec, t jobs.Task, turn *jobs.Job, c jobs.ToolCall, redacted bool, refused string) error {
 	request, e := r.callName(spec, turn, c.ID)
 	if e != nil {
 		return e
@@ -417,26 +456,23 @@ func (r *Runner) call(ctx context.Context, spec Spec, t jobs.Task, turn *jobs.Jo
 	if e != nil {
 		return e
 	}
-	if duplicate {
-		x.reason = "duplicate"
+	if refused != "" {
+		x.reason = refused
 	}
 	tool := c.Name
 	if !toolName.MatchString(tool) {
 		tool = "unknown"
 	}
 	b := jobs.Binding{RequestID: request, Kind: "tool_call", TaskID: t.ID, Parent: turn.ID, StepKey: hash([]byte(c.ID)), Executor: spec.Executor, Tool: tool, ArgumentsSHA256: hash(c.Arguments), CallID: c.ID}
-	if b.GrantIDs, b.PolicyVersion, e = r.grants(t.Study, spec.Executor, policy.Action(&jobs.Job{Binding: b}, false)); e != nil {
+	wanted := []string{policy.Action(&jobs.Job{Binding: b}, false)}
+	if tool == "describe_unit" {
+		wanted = append(wanted, "read_excerpt")
+	}
+	if b.GrantIDs, b.PolicyVersion, e = r.grants(t.Study, spec.Executor, wanted...); e != nil {
 		return e
 	}
-	if tool == "describe_unit" {
-		more, _, e := r.grants(t.Study, spec.Executor, "read_excerpt")
-		if e != nil {
-			return e
-		}
-		b.GrantIDs = append(b.GrantIDs, more...)
-	}
-	if x.reason == "" && x.Scope != "" {
-		b.Args, _ = json.Marshal(toolArgs{Scope: x.Scope})
+	if x.reason == "" && (x.Scope != "" || x.run != "") {
+		b.Args, _ = json.Marshal(toolArgs{Scope: x.Scope, Run: x.run})
 	}
 	if x.reason == "" && x.proposal != nil {
 		b.Proposal, b.ContentSHA256 = x.proposal.ID, x.proposal.ContentSHA256
@@ -519,6 +555,9 @@ func (r *Runner) execute(ctx context.Context, spec Spec, t jobs.Task, j *jobs.Jo
 	if e = r.s.Locked(func() error { return r.s.CreateLocked(resultFile(t.ID, j.ID), json.RawMessage(raw)) }); e != nil {
 		return e
 	}
+	if e = r.s.Boundary("call-saved"); e != nil {
+		return e
+	}
 	if e = r.s.FinishExternal(j.ID, jobs.Receipt{Outcome: out.Outcome, ReplySHA256: hash(raw), Reason: out.Reason}); e != nil {
 		return e
 	}
@@ -531,6 +570,9 @@ func (r *Runner) publish(spec Spec, t jobs.Task, id string, report egress.Report
 	if e != nil {
 		return "", e
 	}
+	return r.publishTo(spec, a, id, report)
+}
+func (r *Runner) publishTo(spec Spec, a egress.Access, id string, report egress.Report) (string, error) {
 	c, e := r.catalog(spec)
 	if e != nil {
 		return "", e
@@ -647,7 +689,7 @@ func (r *Runner) propose(spec Spec, t jobs.Task, j *jobs.Job, x plannedCall) (*b
 // blocked request is continued, so the run names it.
 func (r *Runner) start(spec Spec, t jobs.Task, call *jobs.Job) (bool, error) {
 	if j, e := r.child(spec, call, "run"); e != nil || j != nil {
-		if j != nil && !j.Terminal() {
+		if j != nil && !j.Terminal() && j.Waiting == "" {
 			_, e = r.s.Wait(j.ID)
 		}
 		return false, e
@@ -660,8 +702,9 @@ func (r *Runner) start(spec Spec, t jobs.Task, call *jobs.Job) (bool, error) {
 	if e != nil || auth == "" {
 		return false, e
 	}
-	ids, version, e := r.grants(t.Study, spec.Executor, "run_derived")
-	if e != nil || len(ids) == 0 {
+	// A run that the policy refuses would use up the step. It is not registered.
+	b, ok, e := r.runnable(spec, t, p)
+	if e != nil || !ok {
 		return false, e
 	}
 	request, e := r.name(spec, call.RequestID+"-run")
@@ -672,7 +715,7 @@ func (r *Runner) start(spec Spec, t jobs.Task, call *jobs.Job) (bool, error) {
 	if call.Outcome == "blocked" {
 		step.Continues = call.ID
 	}
-	_, e = r.d.AgentRun(branch.Agent{Step: &step, Executor: spec.Executor, GrantIDs: ids, PolicyVersion: version}, branch.Request{Proposal: p.ID, Authorization: auth, RequestID: request, RequestedBy: spec.Executor})
+	_, e = r.d.AgentRun(branch.Agent{Step: &step, Executor: spec.Executor, GrantIDs: b.GrantIDs, PolicyVersion: b.PolicyVersion}, branch.Request{Proposal: p.ID, Authorization: auth, RequestID: request, RequestedBy: spec.Executor})
 	if j, err := r.child(spec, call, "run"); err != nil || j != nil {
 		return err == nil, err
 	}

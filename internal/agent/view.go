@@ -1,17 +1,16 @@
 package agent
 
 import (
-	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 )
 
 // Layer is one of six kinds of evidence. What a model says fills none of them.
+// Nothing records a review of the finished run yet, so that layer stays open. A
+// review that a risk asked for came before the run and says nothing about it.
 type Layer struct {
 	Name     string   `json:"name"`
 	State    string   `json:"state"`
@@ -88,13 +87,6 @@ func (r *Runner) layers(spec Spec, t jobs.Task, hist []turnState) ([]Layer, erro
 				if r.verified(child) == nil {
 					add("artifacts", child.Receipt.Run)
 				}
-				risk, e := policy.RiskState(r.s, child.ID)
-				if e != nil && !errors.Is(e, os.ErrNotExist) {
-					return nil, e
-				}
-				if e == nil && risk.Status == policy.Reviewed {
-					add("review", jobs.ID(risk.Review.RequestID))
-				}
 				for _, a := range adopted {
 					if a.Run == child.Receipt.Run && a.RunSHA256 == child.Receipt.RunSHA256 {
 						add("adoption", a.ID)
@@ -170,15 +162,8 @@ func (r *Runner) Show(task string) (View, error) {
 	if v.Evidence, e = r.layers(spec, t, hist); e != nil {
 		return v, e
 	}
-	for _, x := range hist {
-		switch {
-		case x.job.NeverRan() || x.job.Unstarted():
-		case x.job.CostState == "settled":
-			v.Usage.Settled += x.job.Cost
-		default:
-			v.Usage.Unverified++
-			v.Usage.Held += x.job.Cost
-		}
+	if v.Usage.Settled, v.Usage.Held, v.Usage.Unverified, e = r.spent(hist); e != nil {
+		return v, e
 	}
 	if t.ContinuesFrom != "" {
 		h, e := r.handoff(task)

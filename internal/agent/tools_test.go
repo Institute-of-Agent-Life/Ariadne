@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
@@ -103,19 +104,30 @@ func TestRefusedCalls(t *testing.T) {
 
 func TestDuplicateCalls(t *testing.T) {
 	t.Parallel()
-	f := setup(t)
-	f.edit = func(n int, r *model.Response) {
-		if n == 1 {
-			r.ToolCalls = append(r.ToolCalls, r.ToolCalls[0], jobs.ToolCall{ID: "other", Name: "describe_run", Arguments: json.RawMessage(`{}`)})
-			return
-		}
-		r.ToolCalls = nil
-	}
-	id := f.task("twice", "model/normal.json")
-	f.advance(id, "waiting", "researcher_input")
-	got := f.show(id).Turns[0].Calls
-	if len(got) != 2 || got[0].Reason != "duplicate" || got[1].Reason != "duplicate" || !strings.Contains(string(f.bodies[1]), reasons["duplicate"]) {
-		t.Fatal(string(encode(got)))
+	for name, twice := range map[string]string{"plain": "same", "restricted": record, "empty": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			f.edit = func(n int, r *model.Response) {
+				if r.ToolCalls = nil; n == 1 {
+					for _, id := range []string{twice, twice, "other"} {
+						r.ToolCalls = append(r.ToolCalls, jobs.ToolCall{ID: id, Name: "describe_run", Arguments: json.RawMessage(`{}`)})
+					}
+				}
+			}
+			id := f.task("twice", "model/normal.json")
+			f.advance(id, "waiting", "researcher_input")
+			for range 2 {
+				got := f.show(id).Turns[0].Calls
+				if len(got) != 2 || got[0].Reason != "duplicate" || got[1].Reason != "duplicate" || f.job(got[1].JobID).Accepted != "" || !strings.Contains(string(f.bodies[1]), reasons["duplicate"]) {
+					t.Fatal(string(encode(got)))
+				}
+				f.open()
+			}
+			if found := f.everywhere(record); twice == record && slices.ContainsFunc(found, func(p string) bool { return strings.HasPrefix(p, f.work+"/tasks/") }) {
+				t.Fatal(found)
+			}
+		})
 	}
 }
 
@@ -224,6 +236,18 @@ func TestWithdrawnLaunch(t *testing.T) {
 			})
 		},
 		"stopped": func(f *fixture, id string) { must(f.t, f.Stop(id)) },
+		// Nothing announces that a grant ran out.
+		"expired": func(f *fixture, _ string) {
+			ends := time.Now().Add(500 * time.Millisecond)
+			f.republish(func(p *policy.Policy) {
+				for i, g := range p.Grants {
+					if g.Action == "model_call" {
+						p.Grants[i].ExpiresAt = ends
+					}
+				}
+			})
+			time.Sleep(time.Until(ends))
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
@@ -145,7 +146,7 @@ func (r *Runner) turns(m *message, spec Spec, t jobs.Task, hist []turnState) err
 				return e
 			}
 			line := "工具 " + c.job.Tool + " 的状态。"
-			if c.job.Tool == "propose" && res.Outcome == "succeeded" {
+			if res.Proposal != "" && c.job.Tool == "propose" && res.Outcome == "succeeded" {
 				line += "proposal 已登记，用这一段的 job_id 引用。"
 			}
 			if reasons[res.Reason] != "" {
@@ -217,8 +218,15 @@ func (r *Runner) compose(spec Spec, t jobs.Task, request string, turn int, m mes
 	if e != nil {
 		return b, e
 	}
-	b.ContextID = fmt.Sprintf("ctx-%s-v%d", request, a.PolicyVersion)
-	record, e := c.Stage(r.s, b.ContextID, a, m.refs)
+	secret, e := spec.Settings.Secret()
+	if e != nil {
+		return b, e
+	}
+	// A crash can leave content that no job took. If something is added before
+	// the next attempt, that is another delivery and needs another name.
+	draft, _ := json.Marshal([]any{a, m.refs})
+	b.ContextID = fmt.Sprintf("ctx-%s-v%d-%s", request, a.PolicyVersion, letters(string(draft))[:16])
+	record, e := c.Stage(r.s, b.ContextID, a, m.refs, secret)
 	if e != nil {
 		return b, e
 	}
@@ -241,7 +249,7 @@ func (r *Runner) compose(spec Spec, t jobs.Task, request string, turn int, m mes
 			return b, e
 		}
 	}
-	if e = c.Check(r.s, a, checked); e != nil {
+	if e = errors.Join(withoutSecret(spec.Settings, string(body)), c.Check(r.s, a, checked)); e != nil {
 		return b, e
 	}
 	if inputs == nil {
@@ -271,7 +279,7 @@ func (r *Runner) Deliver(ctx context.Context) func(*jobs.Job) error {
 		answered, e := r.launch(ctx, j)
 		if e != nil {
 			// Nothing was sent. The next attempt composes its own content.
-			return errors.Join(e, r.s.Lost(j.ID), r.s.Resolve(j.ID, jobs.Resolution{Outcome: "abandoned", Reason: "發送前的最後復核未通過，沒有發送"}))
+			return errors.Join(e, r.abandon(j.ID, "發送前的最後復核未通過，沒有發送"))
 		}
 		got, e := answered()
 		spec, t, bad := r.spec(j.TaskID)
@@ -315,7 +323,7 @@ func (r *Runner) launch(ctx context.Context, j *jobs.Job) (func() (model.Respons
 		if e != nil {
 			return e
 		}
-		if now.Exec != "intent" || now.StopRequested || r.stopped(t.ID) || r.s.CheckGrant == nil {
+		if now.Exec != "intent" || now.StopRequested || r.stopped(t.ID) || r.s.CheckPrice == nil {
 			return policy.ErrDenied
 		}
 		if e = known(r.s, now.Executor); e != nil {
@@ -328,7 +336,10 @@ func (r *Runner) launch(ctx context.Context, j *jobs.Job) (func() (model.Respons
 		if sent.Study != t.Study || sent.Channel != t.Channel || sent.Recipient != now.Executor {
 			return egress.ErrRestricted
 		}
-		if e = r.s.CheckGrant(now); e != nil {
+		if e = r.s.CheckPrice(now); e != nil {
+			return e
+		}
+		if e = r.within(spec, now); e != nil {
 			return e
 		}
 		answered = egress.Start(ctx, func(ctx context.Context) (model.Response, error) { return p.Send(ctx, q) })
@@ -338,6 +349,51 @@ func (r *Runner) launch(ctx context.Context, j *jobs.Job) (func() (model.Respons
 		return answered, nil
 	}
 	return nil, e
+}
+
+func committed(s *jobs.Store, id string) (int64, error) {
+	var c budget.Commitment
+	e := load(s, "jobs/"+id+"/commitment.json", &c)
+	if errors.Is(e, os.ErrNotExist) {
+		e = nil
+	}
+	return c.Amount, e
+}
+
+// spent adds what the turns cost and what those without a bill still hold.
+func (r *Runner) spent(hist []turnState) (settled, held int64, open int, e error) {
+	for _, x := range hist {
+		switch {
+		case x.job.NeverRan() || x.job.Unstarted():
+		case x.job.CostState == "settled":
+			settled += x.job.Cost
+		default:
+			n, e := committed(r.s, x.job.ID)
+			if e != nil {
+				return 0, 0, 0, e
+			}
+			held += n
+			open++
+		}
+	}
+	return settled, held, open, nil
+}
+
+// within refuses a turn that could take the task over its own limit. What the
+// turn reserved is included, also when a researcher confirmed another price.
+func (r *Runner) within(spec Spec, j *jobs.Job) error {
+	if spec.Limits.Cost == 0 {
+		return nil
+	}
+	hist, e := r.history(j.TaskID)
+	if e != nil {
+		return e
+	}
+	settled, held, _, e := r.spent(hist)
+	if e == nil && settled+held > spec.Limits.Cost {
+		e = fmt.Errorf("%w：任務已用 %d，連同預留的 %d 超過上限 %d", budget.ErrLimit, settled, held, spec.Limits.Cost)
+	}
+	return e
 }
 
 // spoiled reports a call that lost a part of its arguments.
@@ -361,19 +417,24 @@ func (r *Runner) receive(spec Spec, t jobs.Task, j *jobs.Job, got model.Response
 	if errors.As(failure, &refused) && strings.TrimSpace(refused.RequestID) != "" && safe(refused.RequestID) {
 		return errors.Join(r.s.Accept(j.ID, refused.RequestID), r.s.FinishExternal(j.ID, jobs.Receipt{Outcome: "failed", Reason: fmt.Sprintf("provider_status_%d", refused.Code)}))
 	}
-	if failure != nil || strings.TrimSpace(got.RequestID) == "" || !safe(got.RequestID) {
-		if errors.Is(failure, model.ErrScript) {
-			return errors.Join(r.s.Lost(j.ID), failure)
-		}
+	if errors.Is(failure, model.ErrScript) {
+		return errors.Join(r.s.Lost(j.ID), failure)
+	}
+	if failure != nil {
 		return r.s.Lost(j.ID)
 	}
-	if e := r.s.Accept(j.ID, got.RequestID); e != nil {
-		return e
-	}
+	// Who answered is known even if the reply cannot be matched to a bill.
 	if got.Model == "" || !safe(got.Model) {
 		got.Model = "unknown"
 	}
-	if e := r.identify(spec, got.Model); e != nil {
+	taken := r.s.Lost
+	if strings.TrimSpace(got.RequestID) != "" && safe(got.RequestID) {
+		taken = func(id string) error { return r.s.Accept(id, got.RequestID) }
+	}
+	if e := errors.Join(taken(j.ID), r.identify(spec, got.Model)); e != nil {
+		return e
+	}
+	if now, e := r.s.Get(j.ID); e != nil || now.Exec != "started" {
 		return e
 	}
 	if got.Cut {
@@ -449,9 +510,11 @@ func clean(in jobs.Response, safe func(string) bool) (jobs.Response, []jobs.Reda
 	var n int
 	out.Text, n = hide(in.Text, safe)
 	count[inText] += n
-	for i, c := range in.ToolCalls {
+	for _, c := range in.ToolCalls {
 		if strings.TrimSpace(c.ID) == "" || !safe(c.ID) {
-			c.ID = fmt.Sprintf("hidden-%s", letters(fmt.Sprint(i))[:8])
+			// The same id gets the same name, so a repeated one is still found.
+			first := slices.IndexFunc(in.ToolCalls, func(o jobs.ToolCall) bool { return strings.TrimSpace(o.ID) == strings.TrimSpace(c.ID) })
+			c.ID = fmt.Sprintf("hidden-%s", letters(fmt.Sprint(first))[:8])
 			count[inCalls]++
 		}
 		if c.Name == "" || !safe(c.Name) {

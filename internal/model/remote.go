@@ -59,7 +59,7 @@ func newRemote(s Settings) (Provider, error) {
 	if e != nil {
 		return nil, e
 	}
-	secret, e := s.secret()
+	secret, e := s.Secret()
 	if e != nil {
 		return nil, e
 	}

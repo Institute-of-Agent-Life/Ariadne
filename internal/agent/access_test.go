@@ -115,6 +115,17 @@ func TestCapabilitySteps(t *testing.T) {
 		edit func(*model.Response)
 	}{
 		{1, call("describe_run", `{}`)},
+		{2, func(r *model.Response) {
+			r.ToolCalls = []jobs.ToolCall{{ID: "extra", Name: "propose", Arguments: json.RawMessage(`{"scope":"batch","dedupe":"all"}`)}}
+		}},
+		{2, func(r *model.Response) {
+			r.ToolCalls = []jobs.ToolCall{{ID: "extra", Name: "preview", Arguments: json.RawMessage(`{"sample":"capability"}`)}}
+		}},
+		{3, func(r *model.Response) {
+			r.ToolCalls = append(r.ToolCalls, jobs.ToolCall{ID: "extra", Name: "propose", Arguments: json.RawMessage(`{"scope":"batch","dedupe":"all"}`)})
+		}},
+		{3, call("preview", `{"proposal":"PROPOSAL"}`)},
+		{4, call("preview", `{"sample":"capability"}`)},
 		{3, func(r *model.Response) { r.Text, r.ToolCalls = "已运行预览。", nil }},
 		{4, call("note", `{"path":"out/positive.txt","content":"11\n"}`)},
 		{4, call("note", `{"path":"out/other.txt","content":"10\n"}`)},
@@ -122,6 +133,8 @@ func TestCapabilitySteps(t *testing.T) {
 		{5, func(r *model.Response) { r.Model = "another" }},
 	}
 	q := f.capability("sample", "capability/model_pass.json")
+	cases[4].edit = call("preview", `{"proposal":"`+q.Proposal+`"}`)
+	last := len(cases) - 1
 	var all []model.Settings
 	for i := range cases {
 		s := q.Settings
@@ -139,9 +152,21 @@ func TestCapabilitySteps(t *testing.T) {
 		}
 		a, e := f.Capability(context.Background(), q)
 		must(t, e)
-		last := a.Steps[len(a.Steps)-1]
-		if a.SamplePassed.Passed || len(a.Steps) != c.step || i != 5 && last.Passed {
+		if a.SamplePassed.Passed || len(a.Steps) != c.step || i != last && a.Steps[c.step-1].Passed {
 			t.Error(i, string(encode(a)))
+		}
+		// Only the third step previews, and only what the researcher named.
+		previews, proposals := 0, 0
+		for _, x := range f.events("registered") {
+			if j := f.job(x.JobID); j.TaskID == a.Steps[0].Task && j.Kind == "preview" {
+				previews++
+			}
+		}
+		list, e := f.d.Proposals()
+		must(t, e)
+		proposals = len(list)
+		if want := map[bool]int{true: 1}[c.step > 3]; previews != want || proposals != 1 {
+			t.Error(i, previews, proposals)
 		}
 	}
 }

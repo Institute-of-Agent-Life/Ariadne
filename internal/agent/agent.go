@@ -17,6 +17,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
@@ -27,6 +28,7 @@ import (
 var ErrInvalid = errors.New("任務請求無效")
 var ErrRefused = errors.New("工具請求被攔下")
 var errStopped = errors.New("任務已停止")
+var errMoved = errors.New("執行程式與任務登記的不同，請先為現在的程式重做能力測試，再續接任務")
 
 // Version is part of the executor identity.
 const Version = "p04-c/1"
@@ -98,6 +100,7 @@ type Runner struct {
 	d        *branch.Dispatcher
 	s        *jobs.Store
 	runs     string
+	exe      string
 	fault    func(string) error
 	mu       sync.Mutex
 	catalogs map[string]*egress.Catalog
@@ -110,11 +113,12 @@ func Open(runs, workspace string) (*Runner, error) {
 		return nil, e
 	}
 	runs, e = filepath.Abs(runs)
-	if e != nil {
+	exe, bad := os.Executable()
+	if e = errors.Join(e, bad); e != nil {
 		d.Close()
 		return nil, e
 	}
-	r := &Runner{Provider: model.Open, d: d, runs: runs, catalogs: map[string]*egress.Catalog{}, refused: map[string]string{}}
+	r := &Runner{Provider: model.Open, d: d, runs: runs, exe: exe, catalogs: map[string]*egress.Catalog{}, refused: map[string]string{}}
 	s := d.Jobs()
 	object := s.ResourceObject
 	policy.Attach(s, func(j *jobs.Job) (policy.Object, error) { return r.object(j, object) })
@@ -159,6 +163,12 @@ func (r *Runner) guard(s *jobs.Store) {
 		}
 		if _, e := s.Root.Lstat(stopFile(j.TaskID)); !errors.Is(e, os.ErrNotExist) {
 			return errors.Join(errStopped, e)
+		}
+		if j.Executor == spec.Executor {
+			// The record of an identity says nothing about who is running now.
+			if x, e := r.executor(spec.Settings); e != nil || x.Fingerprint() != spec.Executor {
+				return errors.Join(errMoved, e)
+			}
 		}
 		if j.Kind == "model_turn" && spec.Kind == "task" {
 			if e := passed(s, spec); e != nil {
@@ -234,11 +244,7 @@ func (r *Runner) name(spec Spec, base string) (string, error) {
 }
 
 func (r *Runner) executor(s model.Settings) (policy.Executor, error) {
-	exe, e := os.Executable()
-	if e != nil {
-		return policy.Executor{}, e
-	}
-	return policy.Measure(policy.Executor{Kind: "api", Tool: policy.Tool{Name: "ariadne", Version: Version, Path: exe}, Model: s.Model, Workdir: r.s.Root.Name(), Destinations: []string{s.Provider + " " + s.Destination()}}, nil)
+	return policy.Measure(policy.Executor{Kind: "api", Tool: policy.Tool{Name: "ariadne", Version: Version, Path: r.exe}, Model: s.Model, Workdir: r.s.Root.Name(), Destinations: []string{s.Provider + " " + s.Destination()}}, nil)
 }
 
 // access states what the channel may see now.
@@ -266,21 +272,76 @@ func (r *Runner) access(spec Spec, t jobs.Task) (egress.Access, error) {
 	return a, nil
 }
 
-// grants lists what the policy gives this executor for an action. The final
-// review decides whether one of them fits.
-func (r *Runner) grants(study, fp, action string) ([]string, int, error) {
+// grants lists what the policy gives this executor for the actions, and for
+// going on after a pause. The final review decides whether one of them fits.
+func (r *Runner) grants(study, fp string, actions ...string) ([]string, int, error) {
 	p, e := policy.Current(r.s, study)
 	ids := []string{}
 	for _, g := range p.Grants {
-		if g.Fingerprint == fp && g.Action == action {
+		if g.Fingerprint == fp && (g.Action == "resume_after_risk" || slices.Contains(actions, g.Action)) {
 			ids = append(ids, g.ID)
 		}
 	}
 	return ids, p.Version, e
 }
 
+// allowed asks the policy and the budget about work that nobody registered.
+func (r *Runner) allowed(study string, b jobs.Binding) (ok bool, e error) {
+	e = r.s.Locked(func() error {
+		p, e := policy.Current(r.s, study)
+		if e != nil {
+			return e
+		}
+		j := &jobs.Job{Binding: b, ID: jobs.ID(b.RequestID)}
+		var o policy.Object
+		raw, e := r.s.ResourceObject(j)
+		if e != nil || json.Unmarshal(raw, &o) != nil {
+			return nil
+		}
+		q, e := p.Authorize(j, o, policy.Action(j, o.Excerpt))
+		if e == nil {
+			_, e = budget.Check(r.s, j, q)
+		}
+		if ok = e == nil; errors.Is(e, policy.ErrDenied) || errors.Is(e, budget.ErrLimit) {
+			return nil
+		}
+		return e
+	})
+	return ok, e
+}
+
+// readable reports whether the task may read the numbers of a run.
+func (r *Runner) readable(spec Spec, t jobs.Task, run string) (bool, error) {
+	b := jobs.Binding{Kind: "tool_call", Tool: "describe_run", TaskID: t.ID, RequestID: "read-" + t.ID, Executor: spec.Executor}
+	b.Args, _ = json.Marshal(toolArgs{Run: run})
+	var e error
+	if b.GrantIDs, b.PolicyVersion, e = r.grants(t.Study, spec.Executor, "read_summary"); e != nil {
+		return false, e
+	}
+	return r.allowed(t.Study, b)
+}
+
 type toolArgs struct {
 	Scope string `json:"scope,omitempty"`
+	Run   string `json:"run,omitempty"`
+}
+
+// baseOf is the run that a grant has to name before this one can be read: the
+// base of the task for all that comes from it, else the start of its own line.
+func (r *Runner) baseOf(spec Spec, run string) (string, error) {
+	for run != spec.Base {
+		v, e := baseline.OpenVerified(filepath.Join(r.runs, run))
+		if e != nil {
+			return "", policy.ErrDenied
+		}
+		digest, from := v.RunSHA256(), v.Record.Derivation
+		v.Close()
+		if from == nil {
+			return digest, nil
+		}
+		run = from.BaseRun
+	}
+	return spec.BaseSHA256, nil
 }
 
 // object states what a job touches, from saved records only.
@@ -316,6 +377,11 @@ func (r *Runner) object(j *jobs.Job, branches func(*jobs.Job) (json.RawMessage, 
 		if a.Scope != "" {
 			o.Scopes = []string{a.Scope}
 		}
+		if a.Run != "" {
+			if o.BaseRunSHA256, e = r.baseOf(spec, a.Run); e != nil {
+				return o, e
+			}
+		}
 		if j.Tool == "describe_unit" {
 			a, e := r.access(spec, t)
 			o.Excerpt = e == nil && a.Level == "excerpt"
@@ -329,6 +395,9 @@ func (r *Runner) begin(q Request, kind, from string) (Spec, jobs.Task, error) {
 	q.Goal, q.By = strings.TrimSpace(q.Goal), strings.TrimSpace(q.By)
 	if q.RequestID == "" || len(q.RequestID) > 200 || q.Study == "" || q.Base == "" || q.Goal == "" || q.By == "" || q.Limits.Turns < 1 || q.Limits.Cost < 0 {
 		return none(ErrInvalid)
+	}
+	if e := withoutSecret(q.Settings, q.RequestID, q.Goal, q.By, q.Sample); e != nil {
+		return none(e)
 	}
 	x, e := r.executor(q.Settings)
 	if e != nil {
@@ -376,6 +445,16 @@ func (r *Runner) copy(spec Spec, t jobs.Task) (Copy, error) {
 	return Copy{ID: id, SHA256: record.SHA256, Level: record.Level}, e
 }
 
+// withoutSecret refuses text that holds the credential of the channel. Its form is not
+// known, so no general rule finds it.
+func withoutSecret(s model.Settings, texts ...string) error {
+	secret, e := s.Secret()
+	if e == nil && secret != "" && slices.ContainsFunc(texts, func(v string) bool { return strings.Contains(v, secret) }) {
+		return fmt.Errorf("%w：內容含有通道的憑據", egress.ErrRestricted)
+	}
+	return e
+}
+
 // check applies the outgoing rules to text before anything keeps it.
 func (r *Runner) check(spec Spec, t jobs.Task, text string) error {
 	a, e := r.access(spec, t)
@@ -417,8 +496,10 @@ func (r *Runner) create(q Request, spec Spec, t jobs.Task, handoff *Handoff) err
 		}
 		spec.Copy = &shown
 	}
-	if e := r.check(spec, t, t.Goal); e != nil && old.TaskID == "" {
-		return e
+	for _, text := range []string{t.Goal, q.Sample} {
+		if e := r.check(spec, t, text); e != nil && old.TaskID == "" {
+			return e
+		}
 	}
 	e := r.s.Locked(func() error {
 		if e := r.s.RepairDirtyLocked(); e != nil {
@@ -485,7 +566,7 @@ func (r *Runner) AddInput(task, request, text string) (Input, error) {
 	if request == "" || strings.TrimSpace(text) == "" || spec.Kind != "task" {
 		return Input{}, ErrInvalid
 	}
-	if e = r.check(spec, t, text); e != nil {
+	if e = errors.Join(withoutSecret(spec.Settings, request, text), r.check(spec, t, text)); e != nil {
 		return Input{}, e
 	}
 	return r.input(t, "add "+request, text)
@@ -561,8 +642,10 @@ func (r *Runner) stopped(task string) bool {
 }
 
 // lease keeps two processes from advancing one task. It only saves work: the
-// step index of the job store already prevents a second send.
-func (r *Runner) lease(task string) (*os.File, bool, error) {
+// step index of the job store already prevents a second send. The release is
+// explicit: a process that is being started can hold a copy of the file for a
+// moment, and closing ours would leave the lock with it.
+func (r *Runner) lease(task string) (func(), bool, error) {
 	f, e := r.s.Root.OpenFile("tasks/"+task+"/advance.lock", os.O_CREATE|os.O_RDWR, 0600)
 	if e != nil {
 		return nil, false, e
@@ -571,7 +654,13 @@ func (r *Runner) lease(task string) (*os.File, bool, error) {
 	if errors.Is(e, syscall.EWOULDBLOCK) {
 		return nil, false, f.Close()
 	}
-	return f, e == nil, e
+	if e != nil {
+		return nil, false, errors.Join(e, f.Close())
+	}
+	return func() {
+		syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		f.Close()
+	}, true, nil
 }
 
 func (r *Runner) Tasks() ([]string, error) {

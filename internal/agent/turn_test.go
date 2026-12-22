@@ -57,7 +57,7 @@ func TestLostReply(t *testing.T) {
 		}
 	}
 	c := f.commitment(st.Job)
-	if f.sent() != 2 || turns != 2 || c.Amount != 1000 || c.State == budget.Settled || f.job(st.Job).CostState == "settled" {
+	if f.sent() != 2 || turns != 2 || c.Amount != 1000 || c.State == budget.Settled || f.job(st.Job).CostState == "settled" || f.show(id).Usage.Held != 1000 {
 		t.Fatal(f.sent(), turns, string(encode(c)))
 	}
 }
@@ -73,7 +73,7 @@ func TestUnknownUsage(t *testing.T) {
 	id := f.start(q)
 	f.advance(id, "limit", "")
 	turn := f.show(id).Turns[0]
-	if turn.Outcome != "succeeded" || turn.CostState != "unknown" || turn.Usage != nil || turn.Reply == "" || f.commitment(turn.JobID).State == budget.Settled {
+	if turn.Outcome != "succeeded" || turn.CostState != "unknown" || turn.Usage != nil || turn.Reply == "" || f.commitment(turn.JobID).State == budget.Settled || f.show(id).Usage.Held != 1000 {
 		t.Fatal(string(encode(turn)))
 	}
 	f.open()
@@ -172,8 +172,15 @@ func TestInterruptedTurn(t *testing.T) {
 			}
 			if !want.file {
 				f.advance(id, "unverified", "")
-				if f.sent() != 1 {
-					t.Fatal(f.sent())
+				// The researcher finds the bill. The answer itself is still lost.
+				used := int64(122)
+				must(t, f.s.Resolve(turn.JobID, jobs.Resolution{Outcome: "succeeded", ProviderID: f.job(turn.JobID).Accepted, Usage: &used, ConfirmUsage: true}))
+				for range 2 {
+					f.advance(id, "unverified", "")
+					f.open()
+				}
+				if v := f.show(id); f.sent() != 1 || len(v.Turns) != 1 || v.Usage.Settled != used {
+					t.Fatal(f.sent(), string(encode(v)))
 				}
 				return
 			}

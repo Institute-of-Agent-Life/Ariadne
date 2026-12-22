@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
@@ -203,13 +204,82 @@ func TestStopAndLimits(t *testing.T) {
 	if last := v.Turns[1]; f.sent() != 2 || !v.Stopped || last.CostState != "settled" || last.Reply == "" {
 		t.Fatal(string(encode(v.Turns)))
 	}
-	q := f.request("cost", "model/normal.json")
-	q.Limits.Cost = 200
+	// Each turn reserves 1000 and costs little more than 100.
 	f.edit = nil
-	f.bodies = nil
-	id = f.start(q)
-	if st := f.advance(id, "limit", ""); f.sent() != 2 {
-		t.Fatal(st, f.sent())
+	for limit, sent := range map[int64]int{999: 0, 1100: 1, 1130: 2} {
+		q := f.request("cost", "model/normal.json")
+		q.RequestID, q.Limits.Cost = "cost-"+letters(string(rune(sent)))[:8], limit
+		f.bodies = nil
+		id = f.start(q)
+		if st := f.advance(id, "limit", ""); f.sent() != sent || len(f.show(id).Turns) != sent {
+			t.Error(limit, st, f.sent())
+		}
+	}
+}
+
+func (f *fixture) price(channel string, n int64) {
+	f.t.Helper()
+	b, e := budget.Current(f.s)
+	must(f.t, e)
+	if delete(b.Prices, channel+"/model_call"); n >= 0 {
+		b.Prices[channel+"/model_call"] = n
+	}
+	must(f.t, budget.Publish(f.s, b, true, b.Version))
+}
+
+// The price that counts is the one at the moment of sending.
+func TestPriceAtLaunch(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		limit  int64
+		before int64
+		change func(*fixture)
+		state  string
+		sent   int
+	}{
+		"kept":            {0, 1000, func(f *fixture) {}, "waiting", 5},
+		"dearer":          {0, 1000, func(f *fixture) { f.price("one", 5000) }, "blocked", 0},
+		"unknown":         {0, 1000, func(f *fixture) { f.price("one", -1) }, "blocked", 0},
+		"confirmed":       {900, -1, nil, "limit", 0},
+		"confirmed small": {900, -1, nil, "limit", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			q := f.request("price", "model/normal.json")
+			q.Limits.Cost = tc.limit
+			f.permit("summary", actions, q.Settings)
+			f.trust(q.Settings)
+			f.price("one", tc.before)
+			id := f.start(q)
+			if tc.before < 0 {
+				st := f.advance(id, "waiting", "budget_confirm")
+				must(t, budget.Confirm(f.s, st.Job, map[int]int64{0: 901, 1: 900}[tc.sent], true))
+				if tc.sent == 1 {
+					// The next turn needs a price of its own.
+					f.advance(id, "waiting", "budget_confirm")
+				} else {
+					f.advance(id, tc.state, "")
+				}
+				if f.sent() != tc.sent {
+					t.Fatal(f.sent())
+				}
+				return
+			}
+			once := false
+			f.fault = func(at string) error {
+				if at == "turn-launch" && !once {
+					once = true
+					tc.change(f)
+				}
+				return nil
+			}
+			st, e := f.Advance(t.Context(), id)
+			must(t, e)
+			if v := f.show(id); st.State != tc.state || f.sent() != tc.sent || tc.sent == 0 && (v.Turns[0].Exec != "abandoned" || v.Usage.Held != 0) {
+				t.Fatal(st, f.sent(), string(encode(v)))
+			}
+		})
 	}
 }
 

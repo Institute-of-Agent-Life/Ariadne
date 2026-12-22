@@ -19,6 +19,7 @@ type Handoff struct {
 	// Origin is the logical step that the new task takes over.
 	Origin    string   `json:"origin_step"`
 	LastStep  string   `json:"last_step,omitempty"`
+	LastTurn  string   `json:"last_turn,omitempty"`
 	Facts     []Fact   `json:"facts"`
 	Open      []string `json:"disagreements"`
 	Gaps      []string `json:"gaps"`
@@ -50,6 +51,8 @@ var forbidden = map[string]string{
 	"repeat":    "不能重发状态未核实的步骤",
 }
 
+var errBusy = fmt.Errorf("來源任務還有步驟在進行，請等它結束再交接：%w", jobs.ErrConflict)
+
 func handoffFile(task string) string { return "tasks/" + task + "/handoff.json" }
 func (r *Runner) handoff(task string) (Handoff, error) {
 	var h Handoff
@@ -61,7 +64,8 @@ func (r *Runner) handoff(task string) (Handoff, error) {
 }
 
 // Continue ends a task and starts a new one on another channel. The new task
-// starts from the handoff alone.
+// starts from the handoff alone. The old one is held still while its state is
+// read, and ends only after the new one was stored.
 func (r *Runner) Continue(from string, q Request) (string, error) {
 	old, t, e := r.spec(from)
 	if e != nil {
@@ -81,17 +85,35 @@ func (r *Runner) Continue(from string, q Request) (string, error) {
 	if e = passed(r.s, spec); e != nil {
 		return "", e
 	}
+	release, ok, e := r.lease(from)
+	if e != nil {
+		return "", e
+	}
+	if !ok {
+		return "", errBusy
+	}
+	defer release()
+	if e = r.s.Locked(r.s.RecoverLocked); e != nil {
+		return "", e
+	}
 	h, e := r.handoff(spec.TaskID)
 	if errors.Is(e, os.ErrNotExist) {
-		if e = r.Stop(from); e != nil {
-			return "", e
+		active, bad := r.s.Active()
+		if bad != nil {
+			return "", bad
+		}
+		if slices.ContainsFunc(active, func(j *jobs.Job) bool { return j.TaskID == from && (j.Exec == "intent" || j.Exec == "started") }) {
+			return "", errBusy
 		}
 		h, e = r.summarize(old, t)
 	}
 	if e != nil {
 		return "", e
 	}
-	return spec.TaskID, r.create(q, spec, next, &h)
+	if e = r.create(q, spec, next, &h); e != nil {
+		return "", e
+	}
+	return spec.TaskID, r.Stop(from)
 }
 
 // summarize reads the handoff from jobs, receipts and archives.
@@ -102,7 +124,7 @@ func (r *Runner) summarize(spec Spec, t jobs.Task) (Handoff, error) {
 		if e != nil {
 			return h, e
 		}
-		h.Facts, h.Open, h.LastStep, h.Unsettled = append(h.Facts, prior.Facts...), append(h.Open, prior.Open...), prior.LastStep, prior.Unsettled
+		h.Facts, h.Open, h.LastStep, h.LastTurn, h.Unsettled = append(h.Facts, prior.Facts...), append(h.Open, prior.Open...), prior.LastStep, prior.LastTurn, prior.Unsettled
 	}
 	hist, e := r.history(t.ID)
 	if e != nil {
@@ -112,6 +134,7 @@ func (r *Runner) summarize(spec Spec, t jobs.Task) (Handoff, error) {
 		return h, e
 	}
 	for _, x := range hist {
+		h.LastTurn = x.job.ID
 		if x.job.Exec == "unverified" {
 			h.Unsettled = append(h.Unsettled, x.job.ID)
 		}
@@ -162,6 +185,7 @@ func (r *Runner) collect(h *Handoff, spec Spec, call *jobs.Job) error {
 	}
 	if call.Outcome == "succeeded" {
 		switch {
+		case res.Reason == "unverified":
 		case call.Tool == "propose":
 			add(Fact{Job: call.ID, Kind: "plan"})
 		case call.Tool == "contrast":
@@ -208,15 +232,11 @@ func (r *Runner) handover(m *message, spec Spec, t jobs.Task) error {
 		if f.Report == nil {
 			continue
 		}
-		id, e := r.publish(spec, t, fmt.Sprintf("pub-%s-fact-%s", t.ID, letters(fmt.Sprint(i))[:8]), *f.Report)
-		if errors.Is(e, egress.ErrRestricted) || errors.Is(e, policy.ErrDenied) {
-			m.line("这项事实的数值不能提供给你。")
-			continue
-		}
-		if e != nil {
+		if ok, e := r.numbers(m, spec, t, fmt.Sprintf("fact-%s", letters(fmt.Sprint(i))[:8]), *f.Report, "上一项事实的数值，由封存运行重算。"); e != nil {
 			return e
+		} else if !ok {
+			m.line("这项事实的数值不能提供给你。")
 		}
-		m.part(egress.Reference{Kind: "published", ID: id}, "上一项事实的数值，由封存运行重算。")
 	}
 	for _, id := range h.Open {
 		m.status(id, "未决分歧，由研究者处理。")
@@ -231,14 +251,38 @@ func (r *Runner) handover(m *message, spec Spec, t jobs.Task) error {
 		m.line("不能做的事：%s。", forbidden[code])
 	}
 	if len(m.refs) == 0 {
-		// A request needs at least one part.
-		m.status(h.anchor(), "上一任务的最后状态。")
+		// A request needs at least one part. Without any step there is the base.
+		if h.LastTurn != "" {
+			m.status(h.LastTurn, "上一任务的最后状态。")
+			return nil
+		}
+		ok, e := r.numbers(m, spec, t, "base", egress.Report{Run: spec.Base}, "任务基准的统计，由封存运行重算。")
+		if e == nil && !ok {
+			e = policy.ErrDenied
+		}
+		return e
 	}
 	return nil
 }
-func (h Handoff) anchor() string {
-	if len(h.Unsettled) > 0 {
-		return h.Unsettled[0]
+
+// numbers adds a report if this channel may read the run. The originals that a
+// researcher selected are not part of a handoff.
+func (r *Runner) numbers(m *message, spec Spec, t jobs.Task, name string, report egress.Report, line string) (bool, error) {
+	ok, e := r.readable(spec, t, report.Run)
+	if e != nil || !ok {
+		return false, e
 	}
-	return h.LastStep
+	a, e := r.access(spec, t)
+	if e != nil {
+		return false, e
+	}
+	a.Level, a.Selection, a.GrantID = "summary", "", ""
+	id, e := r.publishTo(spec, a, "pub-"+t.ID+"-"+name, report)
+	if errors.Is(e, egress.ErrRestricted) || errors.Is(e, policy.ErrDenied) {
+		return false, nil
+	}
+	if e == nil {
+		m.part(egress.Reference{Kind: "published", ID: id}, "%s", line)
+	}
+	return e == nil, e
 }

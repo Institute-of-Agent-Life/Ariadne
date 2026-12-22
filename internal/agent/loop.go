@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
@@ -109,15 +110,16 @@ func (r *Runner) step(t jobs.Task, hist []turnState) (string, error) {
 	return "step-" + letters(fmt.Sprintf("%s/%d", t.ID, n)), nil
 }
 
+// pending reports a run request that only the researcher holds up.
 func pending(j *jobs.Job) bool {
-	return j != nil && j.Tool == "request_run" && j.Outcome == "blocked" && slices.Contains(j.Required, "authorization") && !slices.Contains(j.Required, "preview")
+	return j != nil && j.Tool == "request_run" && (j.Outcome == "succeeded" || j.Outcome == "blocked" && len(j.Required) > 0 && !slices.Contains(j.Required, "preview"))
 }
 
 // waitsForRun reports a request of the last turn that a researcher can still
 // authorize.
 func (r *Runner) waitsForRun(spec Spec, x turnState) (string, error) {
 	for _, c := range x.calls {
-		if !pending(c.job) && !(c.job != nil && c.job.Outcome == "blocked" && slices.Equal(c.job.Required, []string{"run_derived"})) {
+		if !pending(c.job) {
 			continue
 		}
 		child, e := r.child(spec, c.job, "run")
@@ -157,12 +159,15 @@ func (r *Runner) settle(ctx context.Context, spec Spec, t jobs.Task, hist []turn
 		if !x.answered() {
 			continue
 		}
-		calls := x.turn.Response.ToolCalls
+		calls, refused := x.turn.Response.ToolCalls, ""
+		if repeated(calls) {
+			refused = "duplicate"
+		}
 		for i, c := range calls {
 			if x.calls[i].job != nil {
 				continue
 			}
-			if e := r.call(ctx, spec, t, x.job, c, slices.ContainsFunc(x.turn.Redacted, func(v jobs.Redaction) bool { return v.Reason == inCalls }) && spoiled(c), repeated(calls)); e != nil {
+			if e := r.call(ctx, spec, t, x.job, c, slices.ContainsFunc(x.turn.Redacted, func(v jobs.Redaction) bool { return v.Reason == inCalls }) && spoiled(c), refused); e != nil {
 				return e
 			}
 		}
@@ -173,11 +178,10 @@ func (r *Runner) settle(ctx context.Context, spec Spec, t jobs.Task, hist []turn
 	}
 	for _, x := range hist {
 		for _, c := range x.calls {
-			j := c.job
-			if j == nil || j.Tool != "request_run" || j.Outcome != "succeeded" && !(j.Outcome == "blocked" && len(j.Required) > 0) {
+			if !pending(c.job) {
 				continue
 			}
-			if _, e := r.start(spec, t, j); e != nil {
+			if _, e := r.start(spec, t, c.job); e != nil {
 				return e
 			}
 		}
@@ -195,14 +199,14 @@ func (r *Runner) Advance(ctx context.Context, task string) (State, error) {
 	if spec.Kind != "task" {
 		return State{}, ErrInvalid
 	}
-	lease, ok, e := r.lease(task)
+	release, ok, e := r.lease(task)
 	if e != nil {
 		return State{}, e
 	}
 	if !ok {
 		return State{State: "running", Detail: "另一個進程正在推進這個任務"}, nil
 	}
-	defer lease.Close()
+	defer release()
 	if e = r.s.Locked(r.s.RecoverLocked); e != nil {
 		return State{}, e
 	}
@@ -280,8 +284,12 @@ func (r *Runner) refusedState(t jobs.Task, e error) (State, error) {
 		return State{}, err
 	}
 	if len(hist) > 0 {
-		if j := hist[len(hist)-1].job; j.Outcome == "blocked" {
+		j := hist[len(hist)-1].job
+		if j.Outcome == "blocked" || errors.Is(e, jobs.ErrBudget) {
 			return State{State: "blocked", Detail: e.Error(), Job: j.ID}, nil
+		}
+		if errors.Is(e, budget.ErrLimit) {
+			return State{State: "limit", Detail: e.Error(), Job: j.ID}, nil
 		}
 	}
 	if !errors.Is(e, egress.ErrRestricted) && !errors.Is(e, policy.ErrDenied) {
@@ -307,10 +315,16 @@ func (r *Runner) limited(spec Spec, hist []turnState) (State, error) {
 	if n >= spec.Limits.Turns {
 		return State{State: "limit", Detail: fmt.Sprintf("已達 %d 個回合的上限", spec.Limits.Turns)}, nil
 	}
-	if spec.Limits.Cost > 0 && cost >= spec.Limits.Cost {
-		return State{State: "limit", Detail: fmt.Sprintf("已用費用 %d，達到上限 %d", cost, spec.Limits.Cost)}, nil
+	if spec.Limits.Cost == 0 {
+		return State{}, nil
 	}
-	return State{}, nil
+	// An unknown price is judged once the researcher has confirmed an amount.
+	c, e := budget.Current(r.s)
+	next := c.Prices[spec.Settings.ID+"/model_call"]
+	if e == nil && (cost >= spec.Limits.Cost || next > spec.Limits.Cost-cost) {
+		return State{State: "limit", Detail: fmt.Sprintf("已用費用 %d，下一回合需預留 %d，上限 %d", cost, next, spec.Limits.Cost)}, nil
+	}
+	return State{}, e
 }
 
 // unfinished handles the last turn when it has no reply yet.
@@ -343,7 +357,12 @@ func (r *Runner) unfinished(ctx context.Context, spec Spec, t jobs.Task, hist []
 	case !j.Terminal():
 		return State{State: "running", Job: j.ID}, false, nil
 	}
-	if hist[len(hist)-1].answered() || retry {
+	last := hist[len(hist)-1]
+	if j.Outcome == "succeeded" && !last.answered() {
+		// It ran and was paid for. Only the researcher can want it once more.
+		return State{State: "unverified", Detail: "這個回合已確認執行過，但沒有保存回覆，不會自動重發。需要重做時請續接到新任務", Job: j.ID}, false, nil
+	}
+	if last.answered() || retry {
 		return State{}, true, nil
 	}
 	detail := j.Note
@@ -373,11 +392,84 @@ func (r *Runner) answer(ctx context.Context, spec Spec, t jobs.Task, done []turn
 	return st, false, e
 }
 
+// Approve records the researcher's decision on work that a risk holds up. The
+// policy package has the independent review and checks everything again. The
+// same job then goes on with the request that it was registered with.
+func (r *Runner) Approve(ctx context.Context, id string, c policy.Checks, approved bool, reason string) (*jobs.Job, error) {
+	j, e := r.s.Get(id)
+	if e != nil {
+		return nil, e
+	}
+	if j.Kind == "preview" || j.Kind == "run" {
+		return policy.Resume(r.s, id, c, approved, reason)
+	}
+	if j.Kind == "model_turn" {
+		return policy.ResumeExternal(r.s, id, c, approved, reason, r.Deliver(ctx))
+	}
+	return policy.ResumeExternal(r.s, id, c, approved, reason, func(j *jobs.Job) error { return r.repeat(ctx, j) })
+}
+
+// repeat carries out a call that waited, from the reply that asked for it.
+func (r *Runner) repeat(ctx context.Context, j *jobs.Job) error {
+	e := func() error {
+		spec, t, e := r.spec(j.TaskID)
+		if e != nil {
+			return e
+		}
+		asked, e := r.s.Get(j.Parent)
+		if e != nil {
+			return e
+		}
+		_, turn, e := r.s.Turn(asked)
+		if e != nil {
+			return e
+		}
+		i := slices.IndexFunc(turn.Response.ToolCalls, func(c jobs.ToolCall) bool { return c.ID == j.CallID })
+		if i < 0 || hash(turn.Response.ToolCalls[i].Arguments) != j.ArgumentsSHA256 {
+			return jobs.ErrUnverified
+		}
+		x, e := r.plan(spec, t, turn.Response.ToolCalls[i], false)
+		if e != nil {
+			return e
+		}
+		if x.reason != "" || len(x.required) > 0 || x.proposal != nil && x.proposal.ContentSHA256 != j.ContentSHA256 {
+			return policy.ErrDenied
+		}
+		return r.execute(ctx, spec, t, j, x)
+	}()
+	if now, err := r.s.Get(j.ID); e != nil && err == nil && now.Exec == "intent" {
+		return errors.Join(e, r.abandon(j.ID, "批准後的核對未通過，沒有執行"))
+	}
+	return e
+}
+
+// abandon closes work that this process knows it never started.
+func (r *Runner) abandon(id, reason string) error {
+	return errors.Join(r.s.Lost(id), r.s.Resolve(id, jobs.Resolution{Outcome: "abandoned", Reason: reason}))
+}
+
 // after decides what follows a complete reply and its tool calls.
 func (r *Runner) after(ctx context.Context, spec Spec, t jobs.Task, hist []turnState, x turnState) (State, error) {
 	for _, c := range x.calls {
-		if c.job != nil && c.job.Exec == "registered" && c.job.Waiting != "" {
-			return State{State: "waiting", Waiting: string(c.job.Waiting), Job: c.job.ID}, nil
+		if c.job == nil {
+			continue
+		}
+		work := []*jobs.Job{c.job}
+		for _, kind := range []string{"preview", "run"} {
+			child, e := r.child(spec, c.job, kind)
+			if e != nil {
+				return State{}, e
+			}
+			work = append(work, child)
+		}
+		for _, j := range work {
+			switch {
+			case j == nil:
+			case j.Exec == "unverified":
+				return State{State: "unverified", Detail: "無法確認這個步驟的結果，不會引用，也不會重跑", Job: j.ID}, nil
+			case j.Exec == "registered" && j.Waiting != "":
+				return State{State: "waiting", Waiting: string(j.Waiting), Job: j.ID}, nil
+			}
 		}
 	}
 	inputs, e := r.fresh(t.ID, hist)

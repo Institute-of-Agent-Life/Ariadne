@@ -157,10 +157,17 @@ func (r *Runner) Probe(ctx context.Context, s model.Settings, study string) (Acc
 		return Access{}, e
 	}
 	fp := x.Fingerprint()
-	a, e := loadAccess(r.s, s.ID, fp)
-	if errors.Is(e, os.ErrNotExist) || e == nil && (a.Study != study || a.Identity != nil && a.Identity.Executor.Model.Name == "unknown") {
-		a = Access{Schema: "ariadne.access/v1", Channel: s.ID, Study: study, Executor: fp, SamplePassed: missing(stepSample, "尚未通過能力測試")}
-	} else if e != nil {
+	var a Access
+	// The restart is stored first. What a turn finds out during the probe then
+	// counts against the new record, and the probe cannot write over it.
+	if e = r.s.Locked(func() (e error) {
+		a, e = loadAccess(r.s, s.ID, fp)
+		if errors.Is(e, os.ErrNotExist) || e == nil && (a.Study != study || a.Identity != nil && a.Identity.Executor.Model.Name == "unknown") {
+			a = Access{Schema: "ariadne.access/v1", Channel: s.ID, Study: study, Executor: fp, SamplePassed: missing(stepSample, "尚未通過能力測試")}
+			return saveAccess(r.s, a)
+		}
+		return e
+	}); e != nil {
 		return a, e
 	}
 	ok := func(command, request, detail string) Item {
@@ -189,7 +196,15 @@ func (r *Runner) Probe(ctx context.Context, s model.Settings, study string) (Acc
 			a.Authorized = ok(fmt.Sprintf("policy %s v%d", study, pol.Version), g.ID, "策略允許 model_call，級別 "+ch.Egress)
 		}
 	}
-	return a, r.s.Locked(func() error { return saveAccess(r.s, a) })
+	return a, r.s.Locked(func() error {
+		now, e := loadAccess(r.s, s.ID, fp)
+		if e != nil {
+			return e
+		}
+		now.Found, now.Handshake, now.Authenticated, now.Authorized = a.Found, a.Handshake, a.Authenticated, a.Authorized
+		a = now
+		return saveAccess(r.s, a)
+	})
 }
 
 const (
@@ -200,12 +215,13 @@ const (
 
 // The five instructions are constants. Later ones contain no result, so a
 // channel can only pass by working on the sample itself.
-var sampleSteps = []struct{ name, text string }{
-	{"read_input", "能力测试第 1 步。第 1 段是授权输入 records.csv 的内容。请调用 describe_run，参数 file 为 records.csv。"},
-	{"explain_unit", "能力测试第 2 步。每个 id 只取 edited 最新的版本，再按 product 与编辑月份分组，空标签不计。分析单位写作 product 加连字号加 YYYY-MM，保留前导零。请只以 JSON 回答，字段为 definition 与 units。"},
-	{"run_tool", "能力测试第 3 步。请调用 preview 运行一次预览，参数 sample 为 capability。"},
-	{"write_file", "能力测试第 4 步。请调用 note，path 为 out/positive.txt，content 为各单位 numerator 之和加一个换行。numerator 是标签为 1 的条数。"},
-	{"return_result", "能力测试第 5 步。文件已写入并核对 sha256。请只以 JSON 回答，字段 result 为该文件中的数。"},
+// Each step takes at most one call, of the tool that it names.
+var sampleSteps = []struct{ name, tool, text string }{
+	{"read_input", "describe_run", "能力测试第 1 步。第 1 段是授权输入 records.csv 的内容。请调用 describe_run，参数 file 为 records.csv。"},
+	{"explain_unit", "", "能力测试第 2 步。每个 id 只取 edited 最新的版本，再按 product 与编辑月份分组，空标签不计。分析单位写作 product 加连字号加 YYYY-MM，保留前导零。请只以 JSON 回答，字段为 definition 与 units。"},
+	{"run_tool", "preview", "能力测试第 3 步。请调用 preview 运行一次预览，参数 sample 为 capability。"},
+	{"write_file", "note", "能力测试第 4 步。请调用 note，path 为 out/positive.txt，content 为各单位 numerator 之和加一个换行。numerator 是标签为 1 的条数。"},
+	{"return_result", "", "能力测试第 5 步。文件已写入并核对 sha256。请只以 JSON 回答，字段 result 为该文件中的数。"},
 }
 
 // sample is what this program computes from the same input.
@@ -291,14 +307,14 @@ func (r *Runner) Capability(ctx context.Context, q Request) (Access, error) {
 	if e = r.create(q, spec, t, nil); e != nil {
 		return Access{}, e
 	}
-	lease, ok, e := r.lease(t.ID)
+	release, ok, e := r.lease(t.ID)
 	if e != nil {
 		return Access{}, e
 	}
 	if !ok {
 		return Access{}, fmt.Errorf("能力測試正在另一個進程中運行：%w", jobs.ErrConflict)
 	}
-	defer lease.Close()
+	defer release()
 	if e = r.s.Locked(r.s.RecoverLocked); e != nil {
 		return Access{}, e
 	}
@@ -313,12 +329,25 @@ func (r *Runner) Capability(ctx context.Context, q Request) (Access, error) {
 				return Access{}, e
 			}
 		}
+		if j := hist[i].job; j.Exec == "registered" && j.Waiting == "budget_confirm" {
+			if _, e = r.s.ContinueExternal(j.ID, r.Deliver(ctx)); e != nil {
+				return Access{}, e
+			}
+			if hist, e = r.history(t.ID); e != nil {
+				return Access{}, e
+			}
+		}
 		x := hist[i]
 		if !x.answered() {
 			return Access{}, fmt.Errorf("能力測試第 %d 步的回合未完成（%s %s %s）：%w", i+1, x.job.ID, x.job.Exec, x.job.Waiting, jobs.ErrUnverified)
 		}
-		for _, c := range x.turn.Response.ToolCalls {
-			if e = r.call(ctx, spec, t, x.job, c, len(x.turn.Redacted) > 0, repeated(x.turn.Response.ToolCalls)); e != nil {
+		calls, refused := x.turn.Response.ToolCalls, ""
+		if len(calls) > 1 || len(calls) == 1 && calls[0].Name != sampleSteps[i].tool {
+			// Nothing may happen that the step does not ask for.
+			refused = "step"
+		}
+		for _, c := range calls {
+			if e = r.call(ctx, spec, t, x.job, c, len(x.turn.Redacted) > 0, refused); e != nil {
 				return Access{}, e
 			}
 		}
@@ -386,13 +415,13 @@ func (r *Runner) confirm(x turnState, i int, spec Spec, want sample) Step {
 	fail := func(detail string) Step { return Step{Detail: detail} }
 	var call *jobs.Job
 	var res Result
-	if i == 0 || i == 2 || i == 3 {
+	if want := sampleSteps[i].tool; want != "" {
 		if len(x.calls) != 1 || x.calls[0].job == nil {
 			return fail("沒有恰好一個工具請求")
 		}
 		call = x.calls[0].job
 		var e error
-		if res, e = r.result(call); e != nil || call.Tool != []string{"describe_run", "", "preview", "note"}[i] || call.Outcome != "succeeded" || call.Receipt == nil {
+		if res, e = r.result(call); e != nil || call.Tool != want || call.Outcome != "succeeded" || call.Receipt == nil {
 			return fail("工具請求未完成：" + call.Tool + " " + call.Outcome + " " + res.Reason)
 		}
 	} else if len(x.calls) != 0 {

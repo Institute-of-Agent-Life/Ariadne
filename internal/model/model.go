@@ -142,7 +142,12 @@ func (s Settings) Destination() string {
 	return s.Endpoint
 }
 
-func (s Settings) secret() (string, error) {
+// Secret reads the credential, so that the caller can keep it out of its files.
+// A channel without one has none.
+func (s Settings) Secret() (string, error) {
+	if s.Credential == (Credential{}) {
+		return "", nil
+	}
 	var raw string
 	if s.Credential.Env != "" {
 		raw = os.Getenv(s.Credential.Env)
