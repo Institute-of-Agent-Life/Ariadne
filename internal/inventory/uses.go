@@ -27,7 +27,12 @@ var (
 	pythonCalls = regexp.MustCompile(`(^|[^\w])()(` +
 		`read_csv|read_table|read_excel|read_stata|read_parquet|read_json|read_pickle|read_feather|read_sas|read_spss|loadtxt|genfromtxt|open|` +
 		`to_csv|to_excel|to_stata|to_parquet|to_pickle|to_json|to_feather|savetxt|savefig|chdir)\s*\(`)
-	named     = regexp.MustCompile(`^\s*([A-Za-z_][\w.]*)\s*=($|[^=])`)
+	named = regexp.MustCompile(`^\s*([A-Za-z_][\w.]*)\s*=($|[^=])`)
+	// open is a function of these modules, and a method of anything else.
+	openers   = regexp.MustCompile(`(?:^|[^\w.])(?:io|gzip|bz2|lzma|codecs|tarfile)\s*\.\s*$`)
+	openedAt  = regexp.MustCompile(`(?:^|[^\w.])(?:pathlib\s*\.\s*)?Path\s*\(([^()]*)\)\s*\.\s*$`)
+	method    = regexp.MustCompile(`\.\s*$`)
+	openMode  = regexp.MustCompile(`^[rwaxbtU+]+$`) // and not the name of a member
 	defines   = regexp.MustCompile(`\bdef\s+$`)
 	pathNames = strings.Fields("file path filepath filepath_or_buffer path_or_buf excel_writer io fname con input filename")
 )
@@ -80,8 +85,17 @@ func uses(lang, text string) (out []use, moves bool) {
 		x.writes = writer(name)
 		args, ok := arguments(code, at[1])
 		value, plain := argument(code, args, strs, x.writes)
-		if name == "open" && ok && opensToWrite(code, args, strs) {
-			x.writes = true
+		if name == "open" {
+			mode, before := 1, code[max(0, at[6]-mostArguments):at[6]]
+			if method.MatchString(before) && !openers.MatchString(before) {
+				// The path is what it is called on, and the mode comes first.
+				mode, value, plain = 0, "", false
+				if m := openedAt.FindStringSubmatchIndex(before); m != nil {
+					from := at[6] - len(before)
+					value, plain = constant(code, [2]int{from + m[2], from + m[3]}, strs)
+				}
+			}
+			x.writes = ok && opensToWrite(code, args, strs, mode)
 		}
 		x.path, x.reason = local(value, ok && plain)
 		if out = append(out, x); len(out) == mostUses {
@@ -172,14 +186,14 @@ func constant(code string, a [2]int, strs []literal) (string, bool) {
 	return strs[i].value, strs[i].plain
 }
 
-func opensToWrite(code string, args [][2]int, strs []literal) bool {
+func opensToWrite(code string, args [][2]int, strs []literal, place int) bool {
 	for i, a := range args {
-		mode := i == 1
+		mode := i == place
 		if m := named.FindStringSubmatchIndex(code[a[0]:a[1]]); m != nil {
 			mode = code[a[0]+m[2]:a[0]+m[3]] == "mode"
 			a[0] += strings.IndexByte(code[a[0]:a[1]], '=') + 1
 		}
-		if value, plain := constant(code, a, strs); mode && plain && strings.ContainsAny(value, "wax") {
+		if value, plain := constant(code, a, strs); mode && plain && openMode.MatchString(value) && strings.ContainsAny(value, "wax") {
 			return true
 		}
 	}
@@ -294,92 +308,224 @@ func wordByte(b byte) bool {
 
 var (
 	stataPrefix = regexp.MustCompile(`^\s*(?:(?:qui(?:etly)?|cap(?:ture)?|noi(?:sily)?)\s*:?\s+)*`)
-	stataRead   = regexp.MustCompile(`^(use|merge|append|joinby|insheet|infile|infix|import\s+(?:delimited|excel)|do|run|include)\b(.*)$`)
-	stataWrite  = regexp.MustCompile(`^(sa(?:ve?)|export\s+(?:delimited|excel)|outsheet|graph\s+export)\b(.*)$`)
-	stataUsing  = regexp.MustCompile(`\busing\s+(.*)$`)
-	stataName   = regexp.MustCompile(`^\s*(?:"([^"]*)"|([^\s,"]+))`)
+	stataRead   = regexp.MustCompile(`^(use|merge|append|joinby|insheet|infile|infix|import\s+(?:delimited|excel)|do|run|include)\b`)
+	stataWrite  = regexp.MustCompile(`^(sa(?:ve?)|export\s+(?:delimited|excel)|outsheet|graph\s+export)\b`)
+	stataUsing  = regexp.MustCompile(`\busing(?:\s|$)`)
 	stataMoves  = regexp.MustCompile(`^(cd|chdir)\b`)
+	stataEnds   = regexp.MustCompile(`^\s*#d(?:e|el|eli|elim|elimi|elimit)?\s*(;|cr)`)
 	extension   = map[string]string{"use": ".dta", "merge": ".dta", "append": ".dta", "joinby": ".dta", "do": ".do", "run": ".do", "include": ".do", "save": ".dta", "sav": ".dta", "sa": ".dta"}
 )
 
 func stataUses(text string) (out []use, moves bool) {
-	block, joined := false, false
-	for i, line := range strings.Split(text, "\n") {
-		line, block = stataCode(strings.TrimSuffix(line, "\r"), block, joined)
-		// The rest of a command that goes on over several lines names no command.
-		skip := joined
-		joined = strings.HasSuffix(line, "///")
-		line = strings.TrimSuffix(line, "///")
-		line = line[len(stataPrefix.FindString(line)):]
-		if skip || line == "" {
-			continue
-		}
-		if stataMoves.MatchString(line) {
+	for _, c := range stataCommands(text) {
+		code := c.text[len(stataPrefix.FindString(c.text)):]
+		if stataMoves.MatchString(code) {
 			moves = true
 		}
-		m, writes := stataRead.FindStringSubmatch(line), false
+		m, writes := stataRead.FindStringSubmatch(code), false
 		if m == nil {
-			m, writes = stataWrite.FindStringSubmatch(line), true
+			m, writes = stataWrite.FindStringSubmatch(code), true
 		}
 		if m == nil {
 			continue
 		}
-		verb, rest := strings.Join(strings.Fields(m[1]), " "), m[2]
-		if u := stataUsing.FindStringSubmatch(rest); u != nil {
-			rest = u[1]
-		} else if slices.Contains([]string{"merge", "append", "joinby", "infile", "infix"}, verb) {
-			rest = ""
-		}
-		x := use{line: i + 1, writes: writes}
-		name := stataName.FindStringSubmatch(rest)
-		if verb == "save" && name == nil {
+		verb := strings.Join(strings.Fields(m[1]), " ")
+		names := stataNames(verb, code[len(m[0]):])
+		if verb == "save" && names == nil {
 			continue // saves the file in use
 		}
-		value := ""
-		if name != nil {
-			value = name[1] + name[2]
+		if names == nil {
+			names = []string{""}
 		}
-		if joined && name == nil || strings.ContainsAny(value, "`$'") {
-			value = ""
-		}
-		if value != "" && path.Ext(value) == "" {
-			value += extension[verb]
-		}
-		x.path, x.reason = local(value, value != "")
-		if out = append(out, x); len(out) == mostUses {
-			return append(out, use{line: x.line, reason: "unsupported"}), moves // the rest was not looked at
+		for _, name := range names {
+			if strings.ContainsAny(name, "`$'\"") {
+				name = ""
+			}
+			if name != "" && path.Ext(name) == "" {
+				name += extension[verb]
+			}
+			x := use{line: c.line, writes: writes}
+			x.path, x.reason = local(name, name != "")
+			if out = append(out, x); len(out) == mostUses {
+				return append(out, use{line: x.line, reason: "unsupported"}), moves // the rest was not looked at
+			}
 		}
 	}
 	return out, moves
 }
 
-// stataCode drops comments. block says whether the line starts inside /* */.
-func stataCode(line string, block, joined bool) (string, bool) {
-	if !block && !joined && strings.HasPrefix(strings.TrimSpace(line), "*") {
-		return "", false
-	}
-	var b strings.Builder
-	quoted := false
-	for i := 0; i < len(line); i++ {
-		two := line[i:min(i+2, len(line))]
-		switch {
-		case block:
-			if two == "*/" {
-				block, i = false, i+1
+// stataNames gives the files that a command names, as they are written. What
+// stands in quotes is one name, and no part of the command.
+func stataNames(verb, rest string) []string {
+	masked, depth := []byte(rest), 0
+	for i := 0; i < len(rest); {
+		end := stataQuoted(rest, i)
+		for k := i; k < end; k++ {
+			masked[k] = 'q'
+		}
+		if end > i {
+			i = end
+			continue
+		}
+		switch rest[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ',':
+			if depth <= 0 {
+				rest = rest[:i] // the options
 			}
-		case line[i] == '"':
-			quoted = !quoted
-			b.WriteByte('"')
-		case !quoted && two == "/*":
-			block, i = true, i+1
-		case !quoted && strings.HasPrefix(line[i:], "///") && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t'):
-			b.WriteString("///")
-			return b.String(), false
-		case !quoted && two == "//" && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t'):
-			return b.String(), false
-		default:
-			b.WriteByte(line[i])
+		}
+		i++
+	}
+	code := string(masked[:len(rest)])
+	if at := stataUsing.FindStringIndex(code); at != nil {
+		rest, code = rest[at[1]:], code[at[1]:]
+	} else if slices.Contains([]string{"merge", "append", "joinby", "infile", "infix"}, verb) {
+		return nil
+	}
+	var out []string
+	for i := 0; i < len(code); {
+		if code[i] == ' ' || code[i] == '\t' {
+			i++
+			continue
+		}
+		end := i
+		for end < len(code) && code[end] != ' ' && code[end] != '\t' {
+			end++
+		}
+		name := rest[i:end]
+		for _, q := range [][2]string{{"`\"", "\"'"}, {`"`, `"`}} {
+			if inner, ok := strings.CutPrefix(name, q[0]); ok && stataQuoted(name, 0) == len(name) && strings.HasSuffix(inner, q[1]) {
+				name = strings.TrimSuffix(inner, q[1])
+				break
+			}
+		}
+		if out, i = append(out, name), end; verb != "append" && verb != "merge" {
+			break
 		}
 	}
-	return b.String(), block
+	return out
+}
+
+// stataQuoted finds the end of the string that begins at i, or gives i back. The
+// compound quotes may stand around others.
+func stataQuoted(s string, i int) int {
+	if strings.HasPrefix(s[i:], "`\"") {
+		for depth, at := 0, i; at < len(s); at++ {
+			switch two := s[at:min(at+2, len(s))]; two {
+			case "`\"":
+				depth, at = depth+1, at+1
+			case "\"'":
+				if depth, at = depth-1, at+1; depth == 0 {
+					return at + 1
+				}
+			}
+		}
+		return len(s)
+	}
+	if i < len(s) && s[i] == '"' {
+		return min(until(s, i+1, '"')+1, len(s))
+	}
+	return i
+}
+
+type stataCommand struct {
+	line int // where it begins
+	text string
+}
+
+// stataCommands splits a script into commands, without comments. A command ends
+// with its line unless the line says that it goes on, or a comment runs over the
+// end, or the script has chosen the semicolon.
+func stataCommands(text string) (out []stataCommand) {
+	var b strings.Builder
+	line, start, semicolon := 1, 1, false
+	flush := func() {
+		if m := stataEnds.FindStringSubmatch(b.String()); m != nil {
+			semicolon = m[1] == ";"
+		} else if strings.TrimSpace(b.String()) != "" {
+			out = append(out, stataCommand{start, b.String()})
+		}
+		b.Reset()
+		start = line
+	}
+	empty := true // nothing but space in the command so far
+	put := func(s string) {
+		if empty && strings.TrimSpace(s) != "" {
+			empty, start = false, line
+		}
+		b.WriteString(s)
+	}
+	apart := func(i int) bool { return i == 0 || strings.IndexByte(" \t\n\r", text[i-1]) >= 0 }
+	for i := 0; i < len(text); {
+		rest := text[i:]
+		switch {
+		case strings.HasPrefix(rest, "/*"):
+			end := stataComment(text, i)
+			line += strings.Count(text[i:end], "\n")
+			put(" ")
+			i = end
+		case strings.HasPrefix(rest, "///") && apart(i):
+			i = min(until(text, i, '\n')+1, len(text))
+			line++
+			put(" ")
+		case strings.HasPrefix(rest, "//") && apart(i):
+			i = until(text, i, '\n')
+		case rest[0] == '*' && empty:
+			end := until(text, i, '\n')
+			for !semicolon && end < len(text) && strings.HasSuffix(strings.TrimRight(text[i:end], " \t\r"), "///") {
+				line++
+				end = until(text, end+1, '\n')
+			}
+			if semicolon {
+				end = until(text, i, ';')
+				line += strings.Count(text[i:end], "\n")
+			}
+			i = end
+		case rest[0] == '"' || strings.HasPrefix(rest, "`\""):
+			end := stataQuoted(text, i)
+			if stop := until(text, i, '\n'); !semicolon {
+				end = min(end, stop)
+			}
+			put(text[i:end])
+			line += strings.Count(text[i:end], "\n")
+			i = end
+		case rest[0] == '\n' && (!semicolon || stataEnds.MatchString(b.String())), rest[0] == ';' && semicolon:
+			flush()
+			empty = true
+			if rest[0] == '\n' {
+				line++
+			}
+			i++
+		case rest[0] == '\n':
+			put(" ")
+			line++
+			i++
+		case rest[0] == '\r':
+			i++
+		default:
+			put(rest[:1])
+			i++
+		}
+	}
+	flush()
+	return out
+}
+
+// stataComment finds the end of a comment, which may hold others.
+func stataComment(text string, i int) int {
+	depth := 0
+	for ; i < len(text); i++ {
+		switch text[i:min(i+2, len(text))] {
+		case "/*":
+			depth, i = depth+1, i+1
+		case "*/":
+			if depth, i = depth-1, i+1; depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return len(text)
 }

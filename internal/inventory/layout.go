@@ -13,18 +13,31 @@ type Layout struct {
 	Terms []TermAt `json:"terms"`
 	N     *Spot    `json:"n"`
 	R2    *Spot    `json:"r2"`
+
+	found bool  // by the rules, and not given by the researcher
+	aside []row // shown in the column, but no term
+}
+
+type row struct {
+	name string
+	at   Spot
 }
 
 type TermAt struct {
 	Name     string `json:"name"`
 	Estimate *Spot  `json:"estimate"`
 	SE       *Spot  `json:"se"`
+
+	guess bool // the notes do not say that the number in brackets is one
 }
 
 var (
 	estimateHead = regexp.MustCompile(`(?i)^(?:estimate|est\.?|coef(?:\.|ficient)?|beta|估计值|估计|系数)(?:[ _.(-]+(.+?)\)?)?$`)
 	errorHead    = regexp.MustCompile(`(?i)^(?:se|s\.e\.|std\.? ?err(?:or)?\.?|standard error|标准误)(?:[ _.(-]+(.+?)\)?)?$`)
 	countHead    = regexp.MustCompile(`(?i)^(?:n|obs\.?|observations|num\.? ?obs\.?|no\. of obs(?:\.|ervations)?|number of observations|样本量|样本数|观测数|观测值)(?:[ _.(-]+(.+?)\)?)?$`)
+	noteHead     = regexp.MustCompile(`(?i)^\W*(?:notes?\b|source\b|standard err|std\.? ?err|robust|clustered|significan|[tz][- ](?:stat|val)|p ?[<>=-]|[注註]|说明|說明|括号|括號|标准误|標準誤|[资資]料来源|数据来源)`)
+	statHead     = regexp.MustCompile(`(?i)^(?:(?:adj|within|overall|between|pseudo|mcfadden)[a-z.]*[ -]*r.*|f(?:[- ]?(?:stat.*|test.*))?|(?:prob|log[- ]?lik|aic|bic|rmse|root mse|mean\b|number of|no\. of|hausman|sargan|hansen|均值|组数|組數).*)$`)
+	marked       = regexp.MustCompile(`(?i)^(?:yes|no|y|n|x|✓|✔|✗|√|是|否|有|无|無)$`)
 	fitHead      = regexp.MustCompile(`(?i)^(?:r2|r\^2|r²|r-?squared|r-?sq\.?|r 2)$`)
 )
 
@@ -39,19 +52,18 @@ func (t *Table) detect(focal string) ([]Layout, error) {
 	if t.Rows*t.Cols > mostPlaces {
 		return nil, ErrLayout
 	}
-	out := t.sideBySide(focal)
+	out, err := t.sideBySide(focal)
+	if err != nil {
+		return nil, err
+	}
 	if out == nil {
 		out = t.stacked()
 	}
 	if len(out) == 0 {
 		return nil, ErrLayout
 	}
-	seen := map[string]bool{}
 	for i := range out {
-		if seen[out[i].Label] {
-			out[i].Label = fmt.Sprintf("%s #%d", out[i].Label, i+1)
-		}
-		seen[out[i].Label] = true
+		out[i].found = true
 	}
 	return out, nil
 }
@@ -90,7 +102,7 @@ func (t *Table) heads(row int, name *regexp.Regexp) (map[string]int, bool) {
 	return out, true
 }
 
-func (t *Table) sideBySide(focal string) []Layout {
+func (t *Table) sideBySide(focal string) ([]Layout, error) {
 	for row := 1; row <= t.Rows; row++ {
 		estimates, one := t.heads(row, estimateHead)
 		errors, two := t.heads(row, errorHead)
@@ -101,84 +113,114 @@ func (t *Table) sideBySide(focal string) []Layout {
 		var out []Layout
 		for col := 1; col <= t.Cols; col++ {
 			for _, name := range sorted(estimates) {
-				if estimates[name] == col {
-					out = append(out, t.below(row, name, col, errors[name], counts[name], focal))
+				if estimates[name] != col {
+					continue
+				}
+				x, err := t.below(row, name, col, errors[name], counts[name], focal)
+				if err != nil {
+					return nil, err
+				}
+				if len(x.Terms) > 0 {
+					out = append(out, x)
 				}
 			}
 		}
-		return out
+		return out, nil
 	}
-	return nil
+	return nil, nil
 }
 
-// below collects the terms under one header.
-func (t *Table) below(row int, name string, estimate, se, count int, focal string) Layout {
+// below collects the terms under one header. A row that shows numbers and has no
+// name cannot be given to a term, so the cells have to be named then.
+func (t *Table) below(row int, name string, estimate, se, count int, focal string) (Layout, error) {
 	x := Layout{Label: name}
 	if name == "" {
 		x.Label = fmt.Sprintf("%d", estimate)
 	}
 	for row++; row <= t.Rows; row++ {
-		term, at := t.text(Spot{row, 1}), Spot{row, estimate}
-		if term == "" || t.read(at, fieldEstimate) == blank {
+		term, at, by := t.text(Spot{row, 1}), Spot{row, estimate}, Spot{}
+		if se != 0 {
+			by = Spot{row, se}
+		}
+		if t.read(at, fieldEstimate) == blank && t.read(by, fieldSE) == blank {
 			continue
 		}
-		switch {
-		case countHead.MatchString(term):
-			x.N = &at
-		case fitHead.MatchString(term):
-			x.R2 = &at
-		default:
-			y := TermAt{Name: term, Estimate: &at}
-			if se != 0 {
-				y.SE = &Spot{row, se}
-			}
-			x.Terms = append(x.Terms, y)
-			if count != 0 && (term == focal || focal == "" && len(x.Terms) == 1) {
-				x.N = &Spot{row, count}
-			}
+		if term == "" {
+			return x, ErrLayout
+		}
+		if x.apart(t, term, at, by) {
+			continue
+		}
+		x.Terms = append(x.Terms, TermAt{Name: term, Estimate: t.spot(at), SE: t.spot(by)})
+		if count != 0 && (term == focal || focal == "" && len(x.Terms) == 1) {
+			x.N = t.spot(Spot{row, count})
 		}
 	}
-	return x
+	return x, nil
 }
 
+func (t *Table) spot(s Spot) *Spot {
+	if t.at(s) == nil {
+		return nil
+	}
+	return &s
+}
+
+// apart takes a row that is no term: the count, the fit, and what can be told by
+// its name or its words. All of it stays on record. by is the place of a standard
+// error, and a row with one is a term.
+func (x *Layout) apart(t *Table, name string, at, by Spot) bool {
+	first := at
+	if t.read(at, fieldEstimate) == blank {
+		first = by
+	}
+	number := t.read(at, fieldEstimate) == clear || t.read(by, fieldSE) == clear
+	switch {
+	case countHead.MatchString(name) && x.N == nil:
+		x.N = &first
+	case fitHead.MatchString(name) && x.R2 == nil:
+		x.R2 = &first
+	case countHead.MatchString(name) || fitHead.MatchString(name), !number && noteHead.MatchString(name), t.read(by, fieldSE) == blank && (statHead.MatchString(name) || marked.MatchString(t.text(at))):
+		x.aside = append(x.aside, row{name, first})
+	default:
+		return false
+	}
+	if first == at && t.read(by, fieldSE) != blank {
+		x.aside = append(x.aside, row{name, by})
+	}
+	return true
+}
+
+// stacked reads names with estimates and a row under each whose numbers stand in
+// brackets. From the first row with a decimal number on nothing that is shown is
+// dropped: up to the count and the fit a lone row is a term without a standard
+// error, and the rest is kept aside. Whole numbers above it may be years, and are
+// part of the header.
 func (t *Table) stacked() []Layout {
-	first := 0
-	var pairs []int
-	for row := 1; row < t.Rows; row++ {
-		if t.text(Spot{row, 1}) == "" || t.text(Spot{row + 1, 1}) != "" {
-			continue
+	paired, sure := map[int]bool{}, false
+	first, footer := 0, t.Rows+1
+	for row := 1; row <= t.Rows; row++ {
+		name := t.text(Spot{row, 1})
+		if paired[row] = t.pair(row); first == 0 && (paired[row] || name != "" && t.decimals(row)) {
+			first = row
 		}
-		for col := 2; col <= t.Cols; col++ {
-			if t.read(Spot{row, col}, fieldEstimate) == clear && t.bracketed(Spot{row + 1, col}) {
-				if pairs = append(pairs, row); first == 0 {
-					first = row
-				}
-				break
-			}
+		if first != 0 && footer > t.Rows && (countHead.MatchString(name) || fitHead.MatchString(name)) {
+			footer = row
 		}
+		for col := 2; col <= t.Cols && paired[row]; col++ {
+			sure = sure || t.read(Spot{row, col}, fieldEstimate) == clear && t.bracketed(Spot{row + 1, col}) && t.read(Spot{row + 1, col}, fieldSE) == clear
+		}
+	}
+	if !sure {
+		return nil
 	}
 	var out []Layout
 	for col := 2; col <= t.Cols; col++ {
 		x := Layout{Label: t.head(first, col)}
-		for _, row := range pairs {
-			at := Spot{row, col}
-			if t.read(at, fieldEstimate) == blank {
-				continue
-			}
-			y := TermAt{Name: t.text(Spot{row, 1}), Estimate: &at}
-			if t.errors {
-				y.SE = &Spot{row + 1, col}
-			}
-			x.Terms = append(x.Terms, y)
-		}
-		for row := 1; row <= t.Rows && first != 0; row++ {
-			at := Spot{row, col}
-			switch name := t.text(Spot{row, 1}); {
-			case row < first || t.read(at, fieldEstimate) == blank:
-			case countHead.MatchString(name) && x.N == nil:
-				x.N = &at
-			case fitHead.MatchString(name) && x.R2 == nil:
-				x.R2 = &at
+		for row := first; row <= t.Rows; row++ {
+			x.stack(t, row, col, paired[row], row < footer)
+			if paired[row] {
+				row++
 			}
 		}
 		if len(x.Terms) > 0 {
@@ -188,9 +230,61 @@ func (t *Table) stacked() []Layout {
 	return out
 }
 
+func (x *Layout) stack(t *Table, at, col int, pair, terms bool) {
+	name, here, by := t.text(Spot{at, 1}), Spot{at, col}, Spot{}
+	if pair {
+		by = Spot{at + 1, col}
+	}
+	if t.read(here, fieldEstimate) == blank && t.read(by, fieldSE) == blank {
+		return
+	}
+	switch {
+	case name != "" && x.apart(t, name, here, by):
+	case name != "" && (pair || terms):
+		x.Terms = append(x.Terms, TermAt{Name: name, Estimate: t.spot(here), SE: t.spot(by), guess: t.text(by) != "" && !t.explained(by)})
+	default:
+		x.aside = append(x.aside, row{name, here})
+	}
+}
+
+// pair reports a named row over one with numbers in brackets. A row that numbers
+// the columns is a header.
+func (t *Table) pair(at int) bool {
+	name := t.text(Spot{at, 1})
+	if name == "" || at == t.Rows || t.text(Spot{at + 1, 1}) != "" || countHead.MatchString(name) || fitHead.MatchString(name) {
+		return false
+	}
+	found, numbers, next := false, true, 1
+	for col := 2; col <= t.Cols; col++ {
+		by := Spot{at + 1, col}
+		text := t.text(by)
+		if text == "" {
+			continue
+		}
+		numbers = numbers && strings.Trim(text, "()[]（）［］ ") == fmt.Sprint(next)
+		next++
+		found = found || t.bracketed(by) && (t.read(Spot{at, col}, fieldEstimate) == clear || t.read(by, fieldSE) == clear)
+	}
+	return found && !numbers
+}
+
+func (t *Table) decimals(row int) bool {
+	for col := 2; col <= t.Cols; col++ {
+		if s := (Spot{row, col}); strings.Contains(t.text(s), ".") && t.read(s, fieldEstimate) == clear {
+			return true
+		}
+	}
+	return false
+}
+
 func (t *Table) bracketed(s Spot) bool {
 	text := t.text(s)
-	return text != "" && pairs[[]rune(text)[0]] != 0 && t.read(s, fieldSE) == clear
+	return text != "" && pairs[[]rune(text)[0]] != 0
+}
+
+// explained reports whether the notes say that such brackets hold standard errors.
+func (t *Table) explained(s Spot) bool {
+	return t.bracketed(s) && strings.ContainsRune(t.errors, []rune(t.text(s))[0])
 }
 
 // head joins what the rows above the first term say over a column.

@@ -4,7 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"hash"
+	"io"
 	"maps"
 	"os"
 	"path"
@@ -102,7 +106,7 @@ type Undecided struct {
 // FileChange is something that was not the same in the second pass.
 type FileChange struct {
 	Path string `json:"path"`
-	What string `json:"what"` // added, removed, changed, or reading when it changed under the hand
+	What string `json:"what"` // added, removed, changed, reading when it changed under the hand, or apple_double for their number
 }
 
 // Registration asks for a new inventory, or for a new version of one.
@@ -115,7 +119,7 @@ type Registration struct {
 // what is stored, nor of any error.
 func (s *Store) Register(ctx context.Context, study refs.Study, by refs.Actor, r Registration, dir string) (refs.Object, error) {
 	var x Inventory
-	return s.put(study, by, r.Head, "inventory", r, func() (err error) {
+	return s.put(study, by, r.Head, "inventory", r, dir, func() (err error) {
 		if err = s.allowed(study, useInventory); err == nil {
 			x, err = s.scan(ctx, r.Label, dir)
 		}
@@ -161,6 +165,11 @@ func (x Inventory) targets() []Target {
 
 // keep takes over what the researcher said about files that are still the same.
 func (x *Inventory) keep(old Inventory) {
+	// What changed between the two passes is not what the first one read.
+	moved := map[string]bool{}
+	for _, c := range x.Changes {
+		moved[c.Path] = true
+	}
 	now := map[string]*File{}
 	for i := range x.Files {
 		now[x.Files[i].Path] = &x.Files[i]
@@ -169,7 +178,7 @@ func (x *Inventory) keep(old Inventory) {
 		if f.Corrected == nil {
 			continue
 		}
-		if to := now[f.Path]; to != nil && to.SHA256 == f.SHA256 && f.SHA256 != "" {
+		if to := now[f.Path]; to != nil && to.SHA256 == f.SHA256 && f.SHA256 != "" && !moved[f.Path] {
 			to.Class, to.ClassBasis, to.Corrected = f.Class, f.ClassBasis, f.Corrected
 		} else {
 			x.Lapsed = append(x.Lapsed, f.Path)
@@ -177,7 +186,7 @@ func (x *Inventory) keep(old Inventory) {
 	}
 	for _, g := range old.SameName {
 		for i := range x.SameName {
-			if to := &x.SameName[i]; g.Designated != nil && to.Name == g.Name && slices.EqualFunc(to.Files, g.Files, func(a, b Namesake) bool { return a.Path == b.Path && a.SHA256 == b.SHA256 }) {
+			if to := &x.SameName[i]; g.Designated != nil && to.Name == g.Name && slices.EqualFunc(to.Files, g.Files, func(a, b Namesake) bool { return a.Path == b.Path && a.SHA256 == b.SHA256 && !moved[a.Path] }) {
 				to.Status, to.Designated = g.Status, g.Designated
 			}
 		}
@@ -203,14 +212,14 @@ func (s *Store) Correct(study refs.Study, by refs.Actor, r Corrections) (refs.Ob
 	if r.BaseVersion == 0 || len(r.Classes)+len(r.Designate) == 0 {
 		return refs.Object{}, invalid("base_version")
 	}
-	return s.put(study, by, r.Head, "inventory", r, func() error { return nil }, func(tx *refs.Tx) (any, error) {
+	return s.put(study, by, r.Head, "inventory", r, "", func() error { return nil }, func(tx *refs.Tx) (any, error) {
 		x, err := base[Inventory](&tx.View, "inventory", r.Head)
 		if err != nil {
 			return nil, err
 		}
 		for _, c := range r.Classes {
 			i := slices.IndexFunc(x.Files, func(f File) bool { return f.Path == c.Path })
-			if i < 0 || !c.Class.valid() || strings.TrimSpace(c.Basis) == "" {
+			if i < 0 || !c.Class.valid() || strings.TrimSpace(c.Basis) == "" || !clean(c.Basis) {
 				return nil, invalid("classes")
 			}
 			f := &x.Files[i]
@@ -240,7 +249,8 @@ type scan struct {
 	moves map[string]bool
 	*walker
 
-	base map[string][]string // files by the lower case of their name
+	base  map[string][]string // files by the lower case of their name
+	other map[string]bool     // files that were not the same when they were compared
 }
 
 func (s *Store) scan(ctx context.Context, label, dir string) (Inventory, error) {
@@ -249,7 +259,7 @@ func (s *Store) scan(ctx context.Context, label, dir string) (Inventory, error) 
 		return Inventory{}, err
 	}
 	defer p.close()
-	if p.redact(label) != label {
+	if !p.clean(label) {
 		return Inventory{}, invalid("label")
 	}
 	first, err := p.pass(ctx, true)
@@ -286,14 +296,10 @@ func (s *Store) scan(ctx context.Context, label, dir string) (Inventory, error) 
 
 // pass reads every file once. The first pass also looks at their content.
 func (p *project) pass(ctx context.Context, look bool) (*scan, error) {
-	x := &scan{project: p, files: map[string]reading{}, class: map[string]File{}, uses: map[string][]use{}, moves: map[string]bool{}}
-	var total int64
+	x := &scan{project: p, files: map[string]reading{}, class: map[string]File{}, uses: map[string][]use{}, moves: map[string]bool{}, other: map[string]bool{}}
 	var named int
 	var unreadable []string
 	w, err := p.walk(ctx, func(d *os.Root, name, rel string, info os.FileInfo) error {
-		if total += info.Size(); info.Size() > p.limits.file || total > p.limits.total {
-			return &Limit{"文件过大", rel}
-		}
 		keep, lang := headBytes, language(name)
 		if !look {
 			keep = 0
@@ -355,6 +361,7 @@ func (x *scan) look(rel, lang string, r reading) {
 
 // settle classes data by what the scripts do with it.
 func (x *scan) settle() {
+	x.follow()
 	reads, writes := map[string]string{}, map[string]string{}
 	for _, script := range slices.Sorted(maps.Keys(x.uses)) {
 		for _, u := range x.uses[script] {
@@ -375,6 +382,21 @@ func (x *scan) settle() {
 			f.Class, f.ClassBasis = Raw, "脚本 "+by+" 读取，没有找到写出它的脚本"
 		}
 		x.class[rel] = f
+	}
+}
+
+// follow marks the scripts that run where another script has moved to.
+func (x *scan) follow() {
+	for next := slices.Collect(maps.Keys(x.moves)); len(next) > 0; {
+		script := next[0]
+		if next = next[1:]; !x.moves[script] {
+			continue
+		}
+		for _, u := range x.uses[script] {
+			if at, _ := x.find(script, u); at != "" && x.class[at].Class == Script && !x.moves[at] {
+				x.moves[at], next = true, append(next, at)
+			}
+		}
 	}
 }
 
@@ -404,6 +426,9 @@ func (x *scan) find(script string, u use) (string, string) {
 		if x.moves[script] || strings.HasSuffix(strings.ToLower("/"+at), strings.ToLower("/"+u.path)) {
 			return "", "elsewhere" // another folder or another spelling
 		}
+	}
+	if x.moves[script] {
+		return "", "workdir" // the script chose a folder that is not known
 	}
 	return "", ""
 }
@@ -471,7 +496,7 @@ func (x *scan) namesakes(ctx context.Context, files []File) ([]SameName, error) 
 		g := SameName{Name: name, Status: "candidate"}
 		for _, f := range group {
 			n := Namesake{Path: f.Path, SHA256: f.SHA256, Bytes: f.Bytes}
-			if err := x.compare(ctx, &n, group[0].Path, x.files[f.Path].lines); err != nil {
+			if err := x.compare(ctx, &n, group[0].Path); err != nil {
 				return nil, err
 			}
 			g.Files = append(g.Files, n)
@@ -481,37 +506,55 @@ func (x *scan) namesakes(ctx context.Context, files []File) ([]SameName, error) 
 	return out, nil
 }
 
-// compare fills in what the lines of a file show. A file that can no longer be
-// read is left as it is, because the second pass reports it.
-func (x *scan) compare(ctx context.Context, n *Namesake, first string, lines int) error {
-	a, err := x.file(first)
+// compare fills in what the lines of a file show. All of a file is read again, so
+// that what is shown comes from the content that has the registered digest. When
+// it does not, nothing is shown and the file counts as changed.
+func (x *scan) compare(ctx context.Context, n *Namesake, first string) error {
+	b, err := x.again(ctx, n.Path)
 	if err != nil {
-		return nil
+		return x.differs(ctx, n.Path)
 	}
-	defer a.Close()
-	b, err := x.file(n.Path)
-	if err != nil {
-		return nil
-	}
-	defer b.Close()
-	left, right := bufio.NewReaderSize(a, headBytes), bufio.NewReaderSize(b, headBytes)
-	start, _ := left.Peek(headBytes)
-	here, _ := right.Peek(headBytes)
-	if bytes.IndexByte(here, 0) >= 0 {
-		return nil
-	}
-	n.Lines = &lines
+	defer b.file.Close()
+	here, _ := b.Peek(headBytes)
+	text := bytes.IndexByte(here, 0) < 0
 	top, _, _ := bytes.Cut(here, []byte{'\n'})
-	n.Header = x.excerpt(top)
-	if n.Path == first || bytes.IndexByte(start, 0) >= 0 {
-		return nil
+	head := x.excerpt(top)
+	var found *Difference
+	if text && n.Path != first {
+		a, err := x.again(ctx, first)
+		if err != nil {
+			return x.differs(ctx, first)
+		}
+		defer a.file.Close()
+		if start, _ := a.Peek(headBytes); bytes.IndexByte(start, 0) < 0 {
+			found = x.difference(a, b)
+		}
+		if !a.same(x.files[first]) {
+			return x.differs(ctx, first)
+		}
 	}
-	for line := 1; ctx.Err() == nil; {
-		p, end := left.ReadSlice('\n')
-		q, _ := right.ReadSlice('\n')
+	if !b.same(x.files[n.Path]) {
+		return x.differs(ctx, n.Path)
+	}
+	if text {
+		lines := x.files[n.Path].lines
+		n.Lines, n.Header, n.Difference = &lines, head, found
+	}
+	return nil
+}
+
+func (x *scan) differs(ctx context.Context, rel string) error {
+	x.other[rel] = true
+	return ctx.Err()
+}
+
+// difference finds the first line that is not the same.
+func (x *scan) difference(a, b *second) *Difference {
+	for line := 1; ; {
+		p, end := a.ReadSlice('\n')
+		q, _ := b.ReadSlice('\n')
 		if !bytes.Equal(p, q) {
-			n.Difference = &Difference{line, x.excerpt(p), x.excerpt(q)}
-			return nil
+			return &Difference{line, x.excerpt(p), x.excerpt(q)}
 		}
 		if end == nil {
 			line++
@@ -519,7 +562,44 @@ func (x *scan) compare(ctx context.Context, n *Namesake, first string, lines int
 			return nil
 		}
 	}
-	return ctx.Err()
+}
+
+// second reads a file once more and digests what it gives away.
+type second struct {
+	*bufio.Reader
+	ctx  context.Context
+	file *os.File
+	sum  hash.Hash
+}
+
+func (x *scan) again(ctx context.Context, rel string) (*second, error) {
+	f, err := x.file(rel)
+	if err != nil {
+		return nil, err
+	}
+	s := &second{ctx: ctx, file: f, sum: sha256.New()}
+	s.Reader = bufio.NewReaderSize(s.tee(), headBytes)
+	return s, nil
+}
+
+func (s *second) tee() io.Reader { return io.TeeReader(readUntil{s.ctx, s.file}, s.sum) }
+
+// same reads the rest and compares all with the first reading.
+func (s *second) same(r reading) bool {
+	_, err := io.Copy(io.Discard, s.tee())
+	return err == nil && r.steady && fmt.Sprintf("%x", s.sum.Sum(nil)) == r.sha256
+}
+
+type readUntil struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r readUntil) Read(b []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(b)
 }
 
 func (x *scan) changes(now *scan) []FileChange {
@@ -534,6 +614,12 @@ func (x *scan) changes(now *scan) []FileChange {
 		case !f.same(g):
 			add(rel, "changed")
 		}
+	}
+	for rel := range x.other {
+		add(rel, "reading")
+	}
+	if x.double != now.double {
+		add("", "apple_double")
 	}
 	for rel := range now.files {
 		if _, ok := x.files[rel]; !ok {

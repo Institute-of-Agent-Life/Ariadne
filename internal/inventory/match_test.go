@@ -32,7 +32,7 @@ func (c sampleColumn) request() Import {
 	case c.Values != nil:
 		r.Columns[0].Values = &Values{Terms: []TermValues{{"xw", c.Values[0], c.Values[1]}}, N: c.Values[2]}
 	case strings.HasSuffix(c.File, ".tex"): // it has no header, so the cells are named
-		r.Columns[0].Cells = &Layout{Terms: []TermAt{{"xw", &Spot{1, 2}, &Spot{1, 3}}}, N: &Spot{1, 4}}
+		r.Columns[0].Cells = &Layout{Terms: []TermAt{{Name: "xw", Estimate: &Spot{1, 2}, SE: &Spot{1, 3}}}, N: &Spot{1, 4}}
 	}
 	return r
 }
@@ -167,7 +167,7 @@ func TestStatements(t *testing.T) {
 		"other focal term":    {func(x *OldTable, c *Column) { x.Focal, c.Terms[0].Name = "x", "x" }, Contradicted, "focal"},
 		"other controls":      {func(_ *OldTable, c *Column) { c.Controls = []string{"x"} }, Contradicted, "controls"},
 		"no controls":         {func(_ *OldTable, c *Column) { c.Controls = []string{} }, Contradicted, "controls"},
-		"unknown term":        {func(_ *OldTable, c *Column) { c.Terms = append(c.Terms, Term{Name: "other", Estimate: "1"}) }, Contradicted, "controls"},
+		"unknown term":        {func(_ *OldTable, c *Column) { c.Terms = append(c.Terms, Term{Name: "other", Estimate: "1", SE: "1"}) }, Contradicted, "controls"},
 		"other fixed effects": {func(_ *OldTable, c *Column) { c.FixedEffects = []string{"app", "month"} }, Contradicted, "fixed_effects"},
 		"no fixed effects":    {func(_ *OldTable, c *Column) { c.FixedEffects = []string{} }, Contradicted, "fixed_effects"},
 		"other errors":        {func(_ *OldTable, c *Column) { c.SEType = "robust" }, Contradicted, "se_type"},
@@ -200,7 +200,7 @@ func TestStatements(t *testing.T) {
 		x, err := p.build(c.request(), file)
 		must(t, err)
 		k.edit(&x, &x.Columns[0])
-		f, _, _ := weigh(x, x.Columns[0], e, file)
+		f, _ := weigh(x, x.Columns[0], e, ScriptMap{}, file)
 		status, reasons := judge(f)
 		if status != k.status || k.reason != "" && !slices.Contains(reasons, k.reason) || k.reason == "" && len(reasons) > 0 {
 			t.Errorf("%s: %s %v", name, status, reasons)
@@ -219,6 +219,8 @@ func TestStatements(t *testing.T) {
 			d.Estimate.EstimateField, d.Estimate.SEField, d.N.Field, e.manifest.Extract = 7, 9, 7, &d
 		},
 		"only the error": func(e *evidence) { d := *e.manifest.Extract; d.Estimate.SEField = 9; e.manifest.Extract = &d },
+		// The comma between two numbers is no cell of the column.
+		"count nowhere":  func(e *evidence) { d := *e.manifest.Extract; d.N.Field = 2; e.manifest.Extract = &d },
 		"only the count": func(e *evidence) { d := *e.manifest.Extract; d.N.Field = 7; e.manifest.Extract = &d },
 		"other lines": func(e *evidence) {
 			d, n := *e.comparison, *e.comparison.NumericDetails
@@ -228,7 +230,7 @@ func TestStatements(t *testing.T) {
 	} {
 		k := *e
 		edit(&k)
-		f, _, _ := weigh(x, x.Columns[0], &k, file)
+		f, _ := weigh(x, x.Columns[0], &k, ScriptMap{}, file)
 		if len(reason) > 14 || strings.Contains(reason, " ") {
 			reason = "column"
 		}
@@ -236,22 +238,14 @@ func TestStatements(t *testing.T) {
 			t.Error(reason, status, reasons)
 		}
 	}
-	// A count that the comparison read outside the table is made up for here.
 	k := *e
-	d := *e.manifest.Extract
-	d.N.Field, k.manifest.Extract = 2, &d
-	f, _, supplement := weigh(x, x.Columns[0], &k, file)
-	if status, _ := judge(f); status != Reproduced || !slices.Equal(supplement, []string{"n"}) {
-		t.Error(status, supplement)
-	}
-	k = *e
-	k.terms = map[string]estimate{"xw": {"0.7", "0.1"}}
-	f, _, _ = weigh(x, x.Columns[0], &k, file)
+	k.fits = []fit{{n: "64", terms: map[string][]estimate{"xw": {{"0.7", "0.1"}}}}}
+	f, _ := weigh(x, x.Columns[0], &k, ScriptMap{}, file)
 	if status, _ := judge(f); status != Candidate {
 		t.Error("the two reports of the run disagree", status)
 	}
 	k.model = nil
-	f, _, _ = weigh(x, x.Columns[0], &k, file)
+	f, _ = weigh(x, x.Columns[0], &k, ScriptMap{}, file)
 	if status, reasons := judge(f); status != Candidate || !slices.Equal(reasons, []string{"model_report"}) {
 		t.Error(status, reasons)
 	}
@@ -486,7 +480,7 @@ func TestImport(t *testing.T) {
 	plain := func() Import {
 		return Import{Head: Head{RequestID: "bad"}, File: "a/old.csv", Focal: "xw", Columns: []ColumnImport{{Label: "A"}}}
 	}
-	at := func(e, s Spot) *Layout { return &Layout{Terms: []TermAt{{"xw", &e, &s}}} }
+	at := func(e, s Spot) *Layout { return &Layout{Terms: []TermAt{{Name: "xw", Estimate: &e, SE: &s}}} }
 	for name, c := range map[string]struct {
 		want error
 		edit func(*Import)

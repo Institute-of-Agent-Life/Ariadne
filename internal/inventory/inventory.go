@@ -17,7 +17,7 @@ var (
 	ErrHidden  = errors.New("不读取 secrets、.git 与以点开头的项目")
 	ErrLink    = errors.New("不跟随符号链接")
 	ErrSpecial = errors.New("只读取普通文件")
-	ErrInside  = errors.New("工作区在这个目录之内，登记会写入该目录")
+	ErrInside  = errors.New("这个目录与工作区重叠，登记会写入该目录")
 	ErrMissing = errors.New("目录中没有这个文件")
 	ErrMoving  = errors.New("读取期间文件被改动，请重试")
 	// ErrUnwired refuses to read while nobody can say whether reading is allowed.
@@ -106,20 +106,25 @@ func (h Head) name(kind string) string {
 	return kind + "-" + fs.Hash([]byte(h.RequestID))[:16]
 }
 
-// put writes one version of one object. prepare reads the disk before the lock
-// is taken, and not at all for a request that was already carried out. plan
-// makes the content from what is stored by then.
-func (s *Store) put(study refs.Study, by refs.Actor, h Head, kind string, body any, prepare func() error, plan func(*refs.Tx) (any, error)) (refs.Object, error) {
+// put writes one version of one object. dir is the directory that the request
+// reads, if any. prepare reads the disk before the lock is taken, and not at all
+// for a request that was already carried out. plan makes the content from what is
+// stored by then.
+func (s *Store) put(study refs.Study, by refs.Actor, h Head, kind string, body any, dir string, prepare func() error, plan func(*refs.Tx) (any, error)) (refs.Object, error) {
 	if !by.IsResearcher() {
 		return refs.Object{}, refs.ErrIdentity
 	}
 	if !fs.ID(h.RequestID) {
 		return refs.Object{}, invalid("request_id")
 	}
+	if err := s.apart(dir); err != nil {
+		return refs.Object{}, err
+	}
 	if _, err := s.Journal.Status(study, h.RequestID); errors.Is(err, refs.ErrNotFound) {
 		if err = prepare(); err != nil {
 			return refs.Object{}, err
 		}
+		s.at("prepared")
 	} else if err != nil {
 		return refs.Object{}, err
 	}

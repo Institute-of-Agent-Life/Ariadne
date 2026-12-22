@@ -55,11 +55,18 @@ type project struct {
 	path   string // resolved. Only to keep it out of what is stored
 	given  string // as it was asked for, for the same reason
 	limits limits
+	read   int64 // bytes of the files counted so far
 }
 
 func (s *Store) open(dir string) (*project, error) {
+	if dir == "" {
+		return nil, ErrDir
+	}
+	if err := s.apart(dir); err != nil {
+		return nil, err
+	}
 	abs, err := filepath.Abs(dir)
-	if err != nil || dir == "" {
+	if err != nil {
 		return nil, ErrDir
 	}
 	at, err := filepath.EvalSymlinks(abs)
@@ -76,26 +83,67 @@ func (s *Store) open(dir string) (*project, error) {
 	if err != nil {
 		return nil, ErrDir
 	}
-	if s.within(root) {
-		root.Close()
-		return nil, ErrInside
-	}
-	return &project{root, at, abs, s.bounds()}, nil
+	return &project{root: root, path: at, given: abs, limits: s.bounds()}, nil
 }
 
-// within reports whether the store writes somewhere below root.
-func (s *Store) within(root *os.Root) bool {
-	info, err := root.Stat(".")
+// apart refuses a directory that holds the store or lies in it. The journal makes
+// lock files even to read, so this comes before the journal is asked anything. A
+// directory that is gone is no reason to refuse: an earlier result may be asked
+// for again.
+func (s *Store) apart(dir string) error {
+	if dir == "" {
+		return nil
+	}
+	at, err := resolve(dir)
 	if err != nil {
-		return true
+		return ErrDir
 	}
-	at, err := filepath.Abs(s.Journal.Root.Name())
-	if err == nil {
-		at, err = filepath.EvalSymlinks(at)
+	store, err := resolve(s.Journal.Root.Name())
+	if err != nil {
+		return ErrDir
 	}
-	for err == nil {
-		var here os.FileInfo
-		if here, err = os.Stat(at); err == nil && os.SameFile(info, here) {
+	if within(store, at) || within(at, store) {
+		return ErrInside
+	}
+	return nil
+}
+
+// resolve follows links as far as something exists, also a link whose target
+// does not exist yet.
+func resolve(name string) (string, error) {
+	at, err := filepath.Abs(name)
+	rest := ""
+	for range 256 {
+		if err != nil {
+			return "", err
+		}
+		if real, err := filepath.EvalSymlinks(at); err == nil {
+			return filepath.Join(real, rest), nil
+		}
+		if to, bad := os.Readlink(at); bad == nil {
+			if !filepath.IsAbs(to) {
+				to = filepath.Join(filepath.Dir(at), to)
+			}
+			at = to
+			continue
+		}
+		if at == filepath.Dir(at) {
+			break
+		}
+		at, rest = filepath.Dir(at), filepath.Join(filepath.Base(at), rest)
+	}
+	return "", ErrDir
+}
+
+// within reports whether at is top or lies below it. The usual volumes know a
+// folder by several spellings, so the folders themselves are compared.
+func within(at, top string) bool {
+	info, err := os.Stat(top)
+	for {
+		if strings.EqualFold(at, top) {
+			return true
+		}
+		if here, e := os.Stat(at); e == nil && err == nil && os.SameFile(info, here) {
 			return true
 		}
 		if at == filepath.Dir(at) {
@@ -103,7 +151,14 @@ func (s *Store) within(root *os.Root) bool {
 		}
 		at = filepath.Dir(at)
 	}
-	return true
+}
+
+// count takes a file into account that is about to be read.
+func (p *project) count(rel string, size int64) error {
+	if p.read += size; size > p.limits.file || p.read > p.limits.total {
+		return &Limit{"文件过大", rel}
+	}
+	return nil
 }
 
 func (p *project) close() { p.root.Close() }
@@ -291,7 +346,7 @@ type Skipped struct {
 // walker visits the readable files of a directory once.
 type walker struct {
 	ctx     context.Context
-	limits  limits
+	from    *project
 	entries int
 	skipped []Skipped
 	closed  map[string]bool // what was skipped, by path
@@ -301,7 +356,8 @@ type walker struct {
 }
 
 func (p *project) walk(ctx context.Context, visit func(*os.Root, string, string, os.FileInfo) error) (*walker, error) {
-	w := &walker{ctx: ctx, limits: p.limits, skipped: []Skipped{}, closed: map[string]bool{}, folders: map[string]bool{".": true}, visit: visit}
+	p.read = 0
+	w := &walker{ctx: ctx, from: p, skipped: []Skipped{}, closed: map[string]bool{}, folders: map[string]bool{".": true}, visit: visit}
 	err := w.folder(p.root, ".", 0)
 	slices.SortFunc(w.skipped, func(a, b Skipped) int { return strings.Compare(a.Path, b.Path) })
 	return w, err
@@ -324,7 +380,7 @@ func (w *walker) shut(at string) bool {
 func (w *walker) folder(d *os.Root, at string, depth int) error {
 	var list []string
 	err := names(d, func(name string) error {
-		if w.entries++; w.entries > w.limits.entries {
+		if w.entries++; w.entries > w.from.limits.entries {
 			return &Limit{"文件与文件夹过多", ""}
 		}
 		list = append(list, name)
@@ -373,7 +429,7 @@ func (w *walker) entry(d *os.Root, name, rel string, depth int) error {
 	case info.Mode()&os.ModeSymlink != 0:
 		w.skip(rel, "symlink")
 	case info.IsDir():
-		if depth == w.limits.depth {
+		if depth == w.from.limits.depth {
 			return &Limit{"文件夹层数过多", rel}
 		}
 		next, err := sub(d, name, info)
@@ -385,6 +441,9 @@ func (w *walker) entry(d *os.Root, name, rel string, depth int) error {
 		w.folders[rel] = true
 		return w.folder(next, rel, depth+1)
 	case info.Mode().IsRegular():
+		if err := w.from.count(rel, info.Size()); err != nil {
+			return err
+		}
 		return w.visit(d, name, rel, info)
 	default:
 		w.skip(rel, "special")

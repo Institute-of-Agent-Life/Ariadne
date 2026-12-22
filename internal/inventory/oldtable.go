@@ -3,7 +3,7 @@ package inventory
 import (
 	"cmp"
 	"context"
-	iofs "io/fs"
+	"fmt"
 	"maps"
 	"reflect"
 	"regexp"
@@ -81,6 +81,7 @@ type Column struct {
 	R2            string    `json:"r2"`
 	R2Cell        *Spot     `json:"r2_cell"`
 	Unclear       []Unclear `json:"unclear"`
+	Aside         []Aside   `json:"aside"`
 	Transcribed   bool      `json:"transcribed"`
 	TranscribedBy string    `json:"transcribed_by,omitempty"`
 	Match         *Match    `json:"match"`
@@ -104,6 +105,14 @@ type Term struct {
 type Unclear struct {
 	Term  string `json:"term,omitempty"`
 	Field field  `json:"field"`
+	Cell  *Spot  `json:"cell"`
+	Raw   string `json:"raw"`
+}
+
+// Aside is something else that the table shows in the column, such as a statistic
+// of the fit or a yes for a fixed effect. It is kept and compared with nothing.
+type Aside struct {
+	Label string `json:"label"`
 	Cell  *Spot  `json:"cell"`
 	Raw   string `json:"raw"`
 }
@@ -156,14 +165,12 @@ var month = regexp.MustCompile(`^[0-9]{4}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]
 
 func (x Statement) check(p *project) error {
 	for name, text := range map[string]string{"script": x.Script, "source": x.Source} {
-		if text != "" && (!iofs.ValidPath(text) || text == ".") {
+		if text != "" && (!relative(text) || !p.clean(text)) {
 			return invalid(name)
 		}
 	}
-	for _, text := range slices.Concat([]string{x.Spec, x.SEType, x.Cluster}, x.Controls, x.FixedEffects) {
-		if p.redact(text) != text {
-			return invalid("columns")
-		}
+	if !p.clean(slices.Concat([]string{x.Spec, x.SEType, x.Cluster}, x.Controls, x.FixedEffects)...) {
+		return invalid("columns")
 	}
 	if s := x.SamplePeriod; s != nil && (len(s) != 2 || !month.MatchString(s[0]) || !month.MatchString(s[1]) || len(s[0]) != len(s[1]) || s[0] > s[1]) {
 		return invalid("sample_period")
@@ -193,7 +200,11 @@ func (p *project) table(ctx context.Context, rel string) (*content, error) {
 	if kind == "table" {
 		most, keep = p.limits.table, int(p.limits.table)
 	}
-	if info, err := f.Stat(); err != nil || info.Size() > most {
+	info, err := f.Stat()
+	if err != nil {
+		return nil, ErrMoving
+	}
+	if info.Size() > most {
 		return nil, &Limit{"文件过大", rel}
 	}
 	r, err := digest(ctx, f, keep)
@@ -238,8 +249,8 @@ func (s *Store) Tables(ctx context.Context, study refs.Study, dir, rel string) (
 // Import copies one table of a file.
 func (s *Store) Import(ctx context.Context, study refs.Study, by refs.Actor, r Import, dir string) (refs.Object, error) {
 	var x OldTable
-	targets := []Target{}
-	return s.put(study, by, r.Head, "oldtable", r, func() error {
+	var runs []*evidence
+	return s.put(study, by, r.Head, "oldtable", r, dir, func() error {
 		if err := s.allowed(study, useTable); err != nil {
 			return err
 		}
@@ -258,15 +269,18 @@ func (s *Store) Import(ctx context.Context, study refs.Study, by refs.Actor, r I
 		if x, err = p.build(r, c); err != nil {
 			return err
 		}
-		x.Candidates, err = s.likely(ctx, study, x)
-		targets = append(targets, Target{Path: r.File, SHA256: c.source.SHA256})
-		for _, l := range x.Candidates {
-			targets = append(targets, Target{Run: l.Run.ID, SHA256: l.Run.SHA256})
-		}
+		runs, err = s.trustedRuns(ctx, study)
 		return err
 	}, func(tx *refs.Tx) (any, error) {
 		s.at("import")
-		if err := s.allowed(study, useTable, targets...); err != nil {
+		if _, err := s.source(ctx, study, x.Source, dir); err != nil {
+			return nil, err
+		}
+		_, m, err := scriptMap(&tx.View)
+		if err != nil {
+			return nil, err
+		}
+		if err = s.candidates(ctx, study, &x, runs, m); err != nil {
 			return nil, err
 		}
 		old, err := base[OldTable](&tx.View, "oldtable", r.Head)
@@ -280,6 +294,30 @@ func (s *Store) Import(ctx context.Context, study refs.Study, by refs.Actor, r I
 		x.By, x.At = tx.By(), tx.At()
 		return x, nil
 	})
+}
+
+// candidates lists the runs that a column may come from. Each of them is still
+// what was read, or nothing is published.
+func (s *Store) candidates(ctx context.Context, study refs.Study, x *OldTable, runs []*evidence, m ScriptMap) error {
+	x.Candidates = []Likely{}
+	for _, e := range runs {
+		found := false
+		for _, c := range x.Columns {
+			if l, ok := c.likely(*x, e, m); ok {
+				x.Candidates, found = append(x.Candidates, l), true
+			}
+		}
+		if !found {
+			continue
+		}
+		if err := s.admitted(study, e); err != nil {
+			return err
+		}
+		if err := s.unchanged(ctx, e); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // keep leaves a match in place where nothing that it rests on was stated anew.
@@ -301,9 +339,12 @@ func (x *OldTable) keep(old OldTable) {
 
 func (p *project) build(r Import, c *content) (OldTable, error) {
 	x := OldTable{Source: c.source, Outcome: r.Outcome, Focal: r.Focal, Columns: []Column{}}
-	for _, text := range []string{r.Outcome, r.Focal} {
-		if p.redact(text) != text {
-			return x, invalid("outcome")
+	if !p.clean(r.Outcome, r.Focal) {
+		return x, invalid("outcome")
+	}
+	for _, label := range slices.Sorted(maps.Keys(r.Names)) {
+		if !p.clean(label, r.Names[label]) {
+			return x, invalid("names")
 		}
 	}
 	labels := map[string]bool{}
@@ -311,7 +352,7 @@ func (p *project) build(r Import, c *content) (OldTable, error) {
 		if err := in.check(p); err != nil {
 			return x, err
 		}
-		if in.Label == "" || labels[in.Label] || p.redact(in.Label) != in.Label {
+		if in.Label == "" || labels[in.Label] || !p.clean(in.Label) || clipped(in.Label) != in.Label {
 			return x, invalid("columns.label")
 		}
 		labels[in.Label] = true
@@ -338,15 +379,21 @@ func (p *project) typed(x *OldTable, r Import) error {
 	if len(r.Columns) == 0 || r.Table != 0 {
 		return invalid("columns")
 	}
+	places := 0
 	for _, in := range r.Columns {
 		if in.Values == nil || in.Cells != nil || len(in.Values.Terms) == 0 {
 			return invalid("columns.values")
 		}
-		c := Column{Label: in.Label, Statement: in.Statement, Transcribed: true, TranscribedBy: "researcher", Unclear: []Unclear{}}
+		if places += 2*len(in.Values.Terms) + 2; places > p.limits.cells {
+			return &Limit{"单元格过多", ""}
+		}
+		c := Column{Label: in.Label, Statement: in.Statement, Transcribed: true, TranscribedBy: "researcher", Unclear: []Unclear{}, Aside: []Aside{}}
+		seen := map[string]bool{}
 		for _, v := range in.Values.Terms {
-			if v.Name == "" || p.redact(v.Name) != v.Name {
+			if v.Name == "" || seen[v.Name] || !p.clean(v.Name) {
 				return invalid("columns.values")
 			}
+			seen[v.Name] = true
 			t := Term{Name: v.Name, Label: v.Name}
 			p.fill(&c, &t, Cell{Text: v.Estimate}, Cell{Text: v.SE})
 			c.Terms = append(c.Terms, t)
@@ -379,12 +426,12 @@ func (p *project) cells(x *OldTable, r Import, c *content) error {
 			layouts = append(layouts, l)
 		}
 	}
-	found := layouts == nil
-	if found {
+	if layouts == nil {
 		var err error
 		if layouts, err = t.detect(t.label(r)); err != nil {
 			return err
 		}
+		p.label(layouts)
 	} else if len(layouts) != len(r.Columns) {
 		return invalid("columns.cells")
 	}
@@ -404,10 +451,28 @@ func (p *project) cells(x *OldTable, r Import, c *content) error {
 				col.Statement = in.Statement
 			}
 		}
-		col.Label = clipped(p.redact(col.Label))
 		x.Columns = append(x.Columns, col)
 	}
 	return nil
+}
+
+// label gives every column its final name. It comes after cutting and hiding, which
+// can make two names the same. The first of them keeps the name.
+func (p *project) label(list []Layout) {
+	taken := map[string]bool{}
+	for i := range list {
+		list[i].Label = clipped(p.redact(list[i].Label))
+		taken[list[i].Label] = true
+	}
+	seen := map[string]bool{}
+	for i := range list {
+		name := []rune(list[i].Label)
+		for n := i + 1; seen[list[i].Label] || n > i+1 && taken[list[i].Label]; n++ {
+			end := fmt.Sprintf(" #%d", n)
+			list[i].Label = string(name[:min(len(name), clip-len(end))]) + end
+		}
+		seen[list[i].Label] = true
+	}
 }
 
 // label is what the table calls the focal term.
@@ -423,7 +488,7 @@ func (t *Table) label(r Import) string {
 // column reads the cells of one layout. An estimate or a standard error belongs
 // to one column. A count may be printed once for several.
 func (p *project) column(t *Table, l Layout, names map[string]string, taken map[Spot]bool) (Column, error) {
-	c := Column{Label: l.Label, Unclear: []Unclear{}, Terms: []Term{}}
+	c := Column{Label: l.Label, Unclear: []Unclear{}, Aside: []Aside{}, Terms: []Term{}}
 	seen := map[string]bool{}
 	get := func(s *Spot, own bool) (Cell, *Spot, error) {
 		if s == nil {
@@ -448,7 +513,10 @@ func (p *project) column(t *Table, l Layout, names map[string]string, taken map[
 			return c, err
 		}
 		term := Term{Name: cmp.Or(names[at.Name], at.Name), Label: clipped(p.redact(at.Name)), Cell: one, SECell: two}
-		if term.Name = clipped(p.redact(term.Name)); term.Name == "" || seen[term.Name] || one == nil {
+		if at.guess {
+			se.Unclear = true // nothing says what the number in brackets is
+		}
+		if term.Name = clipped(p.redact(term.Name)); term.Name == "" || seen[term.Name] || one == nil && !l.found {
 			return c, invalid("columns.cells")
 		}
 		seen[term.Name] = true
@@ -457,6 +525,11 @@ func (p *project) column(t *Table, l Layout, names map[string]string, taken map[
 	}
 	if len(c.Terms) == 0 {
 		return c, invalid("columns.cells")
+	}
+	for _, a := range l.aside {
+		if cell := t.at(a.at); cell != nil {
+			c.Aside = append(c.Aside, Aside{clipped(p.redact(a.name)), &a.at, clipped(p.redact(cell.Text))})
+		}
 	}
 	n, at, err := get(l.N, false)
 	if err != nil {
@@ -516,6 +589,12 @@ func (x OldTable) missing() []string {
 		add(t == nil || t.Estimate == "", at+"estimate")
 		add(t == nil || t.SE == "", at+"se")
 		add(c.N == "", at+"n")
+		for _, t := range c.Terms {
+			if t.Name != x.Focal {
+				add(t.Estimate == "", at+t.Name+".estimate")
+				add(t.SE == "", at+t.Name+".se")
+			}
+		}
 	}
 	return out
 }

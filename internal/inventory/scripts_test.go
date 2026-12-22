@@ -223,6 +223,7 @@ func TestSuccession(t *testing.T) {
 	if s := l.status(t, dir, next).script(t, "estimate.py"); s.State != "same" || s.Rerun {
 		t.Fatal(s)
 	}
+	// Without a word of the researcher a script under another name is another one.
 	link := func(id string, version int, older, newer refs.Ref) error {
 		_, err := l.MapScripts(ctx, study, me, ScriptMapping{RequestID: id, BaseVersion: version, Successions: []MappingSuccess{{"estimate.py", older, newer}}}, dir)
 		return err
@@ -276,25 +277,5 @@ func TestDerivedRun(t *testing.T) {
 	l.distrust[base.ID] = true
 	if x = l.status(t, dir, run); x.Problem != "origin_unread" || len(x.Scripts) != 0 {
 		t.Fatal(x)
-	}
-}
-
-// A table may name its script as it is called in the directory now.
-func TestMappedScriptInTable(t *testing.T) {
-	t.Parallel()
-	l := fresh(t)
-	run, _ := withRuns(t, l, false)
-	dir := l.project(t)
-	write(t, dir, map[string]string{"code/model.py": "x"})
-	r := sampleColumns(t)["confirmed"].request()
-	r.Columns[0].Script = "code/model.py"
-	o, _ := l.imported(t, r, dir)
-	if _, c := l.confirm(t, o.Ref, "A", run, dir); c.Status != Contradicted {
-		t.Fatal(c.Status)
-	}
-	_, err := l.MapScripts(context.Background(), study, me, ScriptMapping{RequestID: "map", Entries: []MappingEntry{{run, "estimate.py", "code/model.py"}}}, dir)
-	must(t, err)
-	if status, reasons := l.now(t, o.Ref.ID, dir, "A"); status != Reproduced {
-		t.Fatal(status, reasons)
 	}
 }

@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"encoding/csv"
+	iofs "io/fs"
 	"path"
 	"regexp"
 	"slices"
@@ -123,7 +124,9 @@ const clip = 200 // characters of a quoted line
 
 var (
 	quotedPath = regexp.MustCompile("([\"'`])\\s*(?:/|~|[A-Za-z]:[\\\\/]|\\\\\\\\|(?i:file:))[^\"'`]*")
-	barePath   = regexp.MustCompile(`(^|[\s=(,;:\[{>|&])((?:/[^/\s"',;)]|~/|[A-Za-z]:[\\/]|\\\\[A-Za-z0-9]|(?i:file:/))[^\s"',;)]*)`)
+	// Without a space before it, only what cannot be anything else is a place.
+	gluedPath = regexp.MustCompile(`(^|[^\w./\\:~-])((?:/(?i:Users|home|Volumes|mnt|media|tmp|var|private|opt|root|srv)/|//[\w.-]+/\w|~/|~[a-z_][\w-]*/|[A-Za-z]:[\\/]|\\{2,}[\w.-]|(?i:file:/))[^\s"',;)]*)`)
+	barePath  = regexp.MustCompile(`(^|[\s=(,;:\[{>|&])((?:/[^/\s"',;)]|~/|[A-Za-z]:[\\/]|\\{2,}[\w.-]|(?i:file:/))[^\s"',;)]*)`)
 )
 
 const cut = "<绝对路径>"
@@ -151,5 +154,26 @@ func (p *project) redact(s string) string {
 			s = strings.ReplaceAll(s, at, cut)
 		}
 	}
-	return barePath.ReplaceAllString(quotedPath.ReplaceAllString(s, "${1}"+cut), "${1}"+cut)
+	return redact(s)
+}
+
+func redact(s string) string {
+	for _, place := range []*regexp.Regexp{quotedPath, barePath, gluedPath} {
+		s = place.ReplaceAllString(s, "${1}"+cut)
+	}
+	return s
+}
+
+// clean and relative judge everything that the researcher types in: free text
+// names no place on a disk, and a path stays below its folder on every system.
+func clean(texts ...string) bool {
+	return !slices.ContainsFunc(texts, func(s string) bool { return redact(s) != s })
+}
+
+func (p *project) clean(texts ...string) bool {
+	return !slices.ContainsFunc(texts, func(s string) bool { return p.redact(s) != s })
+}
+
+func relative(name string) bool {
+	return iofs.ValidPath(name) && name != "." && !drive.MatchString(name) && !strings.Contains(name, `\`) && !strings.HasPrefix(name, "~") && clean(name)
 }

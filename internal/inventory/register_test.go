@@ -426,7 +426,12 @@ func TestUses(t *testing.T) {
 		{"python", "def read_csv(x): pass\npd.read_csv(f'a{i}.csv')\npd.read_csv('a' + x)\npd.read_csv('a\\n.csv')\nos.chdir('x')", list{{line: 2, reason: "variable"}, {line: 3, reason: "variable"}, {line: 4, reason: "variable"}}, true},
 		{"stata", "* use \"no\"\nquietly use \"a\", clear\nuse x y using b.dta // use c\nimport delimited \"d.csv\"\n/* use z\nuse z */\nsave \"e\", replace\nsave, replace",
 			list{{path: "a.dta", line: 2}, {path: "b.dta", line: 3}, {path: "d.csv", line: 4}, {path: "e.dta", line: 7, writes: true}}, false},
-		{"stata", "use \"`dir'/a.dta\"\nuse $raw/a\nmerge 1:1 id ///\n  using \"m\"\ndo \"sub/clean\"\ncd sub", list{{line: 1, reason: "variable"}, {line: 2, reason: "variable"}, {line: 3, reason: "variable"}, {path: "sub/clean.do", line: 5}}, true},
+		{"stata", "use \"`dir'/a.dta\"\nuse $raw/a\nmerge 1:1 id ///\n  using \"m\"\ndo \"sub/clean\"\ncd sub", list{{line: 1, reason: "variable"}, {line: 2, reason: "variable"}, {path: "m.dta", line: 3}, {path: "sub/clean.do", line: 5}}, true},
+		{"python", "p = Path(name); p.open(\"r\")\nPath(\"data.csv\").open(\"r\")\npathlib.Path('out.txt').open(mode='w')\nPath('b.txt').open('w')\ngzip.open('z.gz', 'rt')\nzipped.open('data.csv')\n(Path('a') / 'b').open()",
+			list{{line: 1, reason: "variable"}, {path: "data.csv", line: 2}, {path: "out.txt", line: 3, writes: true}, {path: "b.txt", line: 4, writes: true}, {path: "z.gz", line: 5}, {line: 6, reason: "variable"}, {line: 7, reason: "variable"}}, false},
+		{"stata", "use \"data using panel.dta\", clear\nuse x if inlist(a, 1, 2) ///\n using ///\n \"far.dta\" // using no\nuse `\"a \"b\" c.dta\"'\nappend using a \"b c\", force\nuse \"`dir'\"/x.dta\nmerge 1:1 id using m.dta, keep(using )\n* use no ///\nuse no\nuse a /* using b\n */ , clear\nuse \"never\nuse last",
+			list{{path: "data using panel.dta", line: 1}, {path: "far.dta", line: 2}, {line: 5, reason: "variable"}, {path: "a.dta", line: 6}, {path: "b c.dta", line: 6}, {line: 7, reason: "variable"}, {path: "m.dta", line: 8}, {path: "a.dta", line: 11}, {line: 13, reason: "variable"}, {path: "last.dta", line: 14}}, false},
+		{"stata", "#delimit ;\nuse x\n using\n \"m.dta\" ;\n* no use a ;\nuse b; #delimit cr\nuse c\nuse d", list{{path: "m.dta", line: 2}, {path: "b.dta", line: 6}, {path: "c.dta", line: 7}, {path: "d.dta", line: 8}}, false},
 	} {
 		got, moves := uses(c.lang, c.text)
 		if !slices.Equal(got, c.want) || moves != c.moves {
@@ -435,7 +440,7 @@ func TestUses(t *testing.T) {
 	}
 	// The time does not grow with the square of the length.
 	start := time.Now()
-	for _, text := range []string{strings.Repeat("read.csv(", 100_000), strings.Repeat("#'\n", 250_000), strings.Repeat("`", 700_000), strings.Repeat("r\"(", 250_000)} {
+	for _, text := range []string{strings.Repeat("read.csv(", 100_000), strings.Repeat("#'\n", 250_000), strings.Repeat("`", 700_000), strings.Repeat("r\"(", 250_000), strings.Repeat("`\"", 300_000), strings.Repeat("/*", 300_000), strings.Repeat("Path(x).open(", 50_000), strings.Repeat("\n\"", 300_000)} {
 		uses("r", text)
 		uses("python", text)
 		uses("stata", text)
@@ -450,7 +455,15 @@ func TestMissingReferences(t *testing.T) {
 	dir := write(t, t.TempDir(), map[string]string{"data/x.csv": "a\n", "code/s.R": strings.Join([]string{
 		`read.csv("data/x.csv")`, `read.csv("../data/x.csv")`, `read.csv("gone.csv")`, `read.csv("../gone.csv")`, `read.csv("../../far.csv")`,
 		`read.csv("secrets/k.csv")`, `read.csv("x.csv")`, `read.csv("Data/X.csv")`, `read.csv("gone.csv")`, `write.csv(d, "new.csv")`}, "\n"), "secrets/k.csv": "k", "m.jl": "x"})
+	write(t, dir, map[string]string{"move/a.R": "setwd(where)\nread.csv('nowhere.csv')\nsource('b.R')", "move/b.R": "read.csv('inherited.csv')", "stay/c.py": "Path(name).open('r')\nopen('real-gap.txt')"})
 	x := fresh(t).register(t, dir)
+	i := slices.IndexFunc(x.Missing, func(m Missing) bool { return m.Path == "real-gap.txt" })
+	if i < 0 {
+		t.Fatal("a file that a script names is not reported", x.Missing)
+	}
+	x.Missing = slices.Delete(x.Missing, i, i+1)
+	equal(t, x.Undecided[5:], []Undecided{{Place{"move/a.R", 2}, "workdir"}, {Place{"move/b.R", 1}, "workdir"}, {Place{"stay/c.py", 1}, "variable"}})
+	x.Undecided = x.Undecided[:5]
 	equal(t, x.Missing, []Missing{{"../gone.csv", []Place{{"code/s.R", 4}}}, {"gone.csv", []Place{{"code/s.R", 3}, {"code/s.R", 9}}}})
 	equal(t, x.Undecided, []Undecided{{Place{"code/s.R", 5}, "outside"}, {Place{"code/s.R", 6}, "skipped"}, {Place{"code/s.R", 7}, "elsewhere"}, {Place{"code/s.R", 8}, "elsewhere"}, {Place{"m.jl", 0}, "unsupported"}})
 }

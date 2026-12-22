@@ -54,9 +54,16 @@ func parseLaTeX(raw []byte, left int) ([]*Table, error) {
 		from = at[0]
 	}
 	var out []*Table
+	var places [][2]int
 	for i := 0; ; {
 		k := strings.Index(x.src[i:], `\begin{`)
 		if k < 0 {
+			if len(out) <= mostTables {
+				floats := x.floats()
+				for n, t := range out {
+					t.beside = x.around(floats, places, n, from)
+				}
+			}
 			return out, nil
 		}
 		i += k + len(`\begin{`)
@@ -71,8 +78,65 @@ func parseLaTeX(raw []byte, left int) ([]*Table, error) {
 		if i > from || rewriting.MatchString(x.src[i:end]) {
 			t.doubt()
 		}
-		out, i = append(out, t), end
+		out, places, i = append(out, t), append(places, [2]int{i, end}), end
 	}
+}
+
+const mostTables = 200 // of a file whose notes are looked for
+
+var (
+	floating = regexp.MustCompile(`\\(begin|end)\s*\{(?:(?:sideways|wrap|long)?table\*?|threeparttable|center)\}`)
+	unlikely = regexp.MustCompile(`phantom|\{white\}|\\(?:sout|st|xout|cancel|marginpar|vspace\{-|input|include)\b`)
+	markup   = regexp.MustCompile(`\\[a-zA-Z]+\*?|[{}$~]|\\[^a-zA-Z]`)
+	breaks   = regexp.MustCompile(`\\\\|\\(?:par|item)\b|\n[ \t]*\n`)
+)
+
+// around is the text of the float that holds this table and no other, or of the
+// whole file when it has only one table. Anything that may keep the text from
+// being printed makes it worthless.
+func (x tex) around(floats, places [][2]int, n, printed int) []string {
+	from, to := 0, 0
+	for _, f := range floats { // the outer ones come later
+		if f[0] < places[n][0] && f[1] > places[n][1] && !slices.ContainsFunc(places, func(p [2]int) bool { return p != places[n] && p[0] < f[1] && p[1] > f[0] }) {
+			from, to = f[0], f[1]
+		}
+	}
+	if from == to && len(places) == 1 {
+		to = min(printed, len(x.src))
+		if k := strings.Index(x.src[:to], `\begin{document}`); k >= 0 {
+			from = k
+		}
+	}
+	if from >= to || to > printed || places[n][0] < from || places[n][1] > to {
+		return nil
+	}
+	text := x.src[from:places[n][0]] + "\n\n" + x.src[places[n][1]:to]
+	if unprinted.MatchString(text) || rewriting.MatchString(text) || unlikely.MatchString(text) {
+		return nil
+	}
+	for _, m := range command.FindAllStringSubmatch(text, -1) {
+		if x.other[m[1]] {
+			return nil
+		}
+	}
+	var out []string
+	for _, part := range breaks.Split(text, -1) {
+		out = append(out, markup.ReplaceAllString(part, " "))
+	}
+	return out
+}
+
+// floats finds where tables with their notes begin and end, inner ones first.
+func (x tex) floats() (out [][2]int) {
+	var open []int
+	for _, m := range floating.FindAllStringSubmatchIndex(x.src, -1) {
+		if x.src[m[2]:m[3]] == "begin" {
+			open = append(open, m[0])
+		} else if len(open) > 0 {
+			out, open = append(out, [2]int{open[len(open)-1], m[1]}), open[:len(open)-1]
+		}
+	}
+	return out
 }
 
 // uncommented blanks comments and keeps the place of everything else.
