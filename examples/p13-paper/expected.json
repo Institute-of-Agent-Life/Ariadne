@@ -1,0 +1,1318 @@
+{
+  "old": {
+    "n": 3,
+    "mean": 0.18666666666666668
+  },
+  "new": {
+    "n": 4,
+    "mean": 0.215
+  },
+  "impact": {
+    "sentences": [
+      "conclusion",
+      "condition"
+    ],
+    "review": [
+      "conclusion",
+      "condition",
+      "element",
+      "theory"
+    ],
+    "unknown": [
+      "theory"
+    ],
+    "unaffected": [
+      "background",
+      "method",
+      "summary"
+    ],
+    "shared_basis": [
+      "abstract",
+      "discussion",
+      "figure",
+      "result",
+      "table"
+    ],
+    "paths": {
+      "condition": [
+        [
+          "hypothesis",
+          "element",
+          "condition"
+        ]
+      ],
+      "conclusion": [
+        [
+          "hypothesis",
+          "element",
+          "conclusion"
+        ]
+      ],
+      "element": [
+        [
+          "hypothesis",
+          "element"
+        ]
+      ],
+      "theory": [
+        [
+          "hypothesis",
+          "theory"
+        ]
+      ]
+    },
+    "withdraw": [
+      "abstract",
+      "background",
+      "coding",
+      "conclusion",
+      "condition",
+      "discussion",
+      "element",
+      "figure",
+      "hypothesis",
+      "measure",
+      "method",
+      "result",
+      "run",
+      "south-coding",
+      "south-measure",
+      "south-run",
+      "summary",
+      "table",
+      "talk",
+      "theory"
+    ],
+    "places": [
+      "abstract",
+      "discussion",
+      "figure",
+      "result",
+      "table",
+      "talk",
+      "theory"
+    ],
+    "producer": "maybe_stale",
+    "withdraw_paths": {
+      "table": [
+        [
+          "ruleset",
+          "coding",
+          "measure",
+          "run",
+          "table"
+        ]
+      ],
+      "figure": [
+        [
+          "ruleset",
+          "coding",
+          "measure",
+          "run",
+          "figure"
+        ]
+      ],
+      "abstract": [
+        [
+          "ruleset",
+          "coding",
+          "measure",
+          "run",
+          "figure",
+          "abstract"
+        ]
+      ],
+      "theory": [
+        [
+          "ruleset",
+          "coding",
+          "measure",
+          "run",
+          "hypothesis",
+          "theory"
+        ]
+      ],
+      "result": [
+        [
+          "ruleset",
+          "coding",
+          "measure",
+          "run",
+          "table",
+          "result"
+        ]
+      ],
+      "discussion": [
+        [
+          "ruleset",
+          "coding",
+          "measure",
+          "run",
+          "figure",
+          "discussion"
+        ]
+      ],
+      "talk": [
+        [
+          "ruleset",
+          "south-coding",
+          "south-measure",
+          "south-run",
+          "talk"
+        ]
+      ]
+    },
+    "gap": [],
+    "parts": {
+      "conclusion": [
+        "a"
+      ],
+      "condition": [
+        "a"
+      ],
+      "element": [
+        "interaction"
+      ],
+      "theory": "all"
+    },
+    "certainty": {
+      "conclusion": "certain",
+      "condition": "certain",
+      "element": "certain",
+      "theory": "certain"
+    },
+    "positions": {
+      "table": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "table"
+      },
+      "figure": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "figure"
+      },
+      "abstract": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "sentence"
+      },
+      "theory": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "sentence"
+      },
+      "result": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "sentence"
+      },
+      "discussion": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "sentence"
+      },
+      "talk": {
+        "study": {
+          "id": "south",
+          "synthetic": true
+        },
+        "kind": "sentence"
+      }
+    }
+  },
+  "T08": {
+    "forks": [
+      "north"
+    ],
+    "states": {
+      "table": "needs_review",
+      "figure": "needs_review",
+      "abstract": "conflict",
+      "theory": "needs_review",
+      "result": "accepted",
+      "discussion": "needs_review",
+      "talk": "needs_review",
+      "appendix": "accepted",
+      "background": "needs_review",
+      "conclusion": "needs_review",
+      "condition": "needs_review",
+      "method": "needs_review",
+      "summary": "needs_review"
+    },
+    "unrelated": {
+      "appendix": "accepted"
+    },
+    "returned": true,
+    "auto_apply": false
+  },
+  "races": {
+    "before": {
+      "internal": true,
+      "ready": false,
+      "refused": true,
+      "visible": false,
+      "initial": false,
+      "waited": false,
+      "recovered_rights": false,
+      "recoveries": 1,
+      "publications": 1,
+      "interrupted": false,
+      "readable_before_ready": false
+    },
+    "check_revoke": {
+      "internal": true,
+      "ready": false,
+      "refused": true,
+      "visible": false,
+      "initial": true,
+      "waited": false,
+      "recovered_rights": false,
+      "recoveries": 1,
+      "publications": 1,
+      "interrupted": false,
+      "readable_before_ready": false
+    },
+    "resume": {
+      "internal": true,
+      "ready": false,
+      "refused": true,
+      "visible": false,
+      "initial": false,
+      "waited": false,
+      "recovered_rights": false,
+      "recoveries": 1,
+      "publications": 1,
+      "interrupted": true,
+      "readable_before_ready": false
+    },
+    "repeat": {
+      "internal": true,
+      "ready": false,
+      "refused": true,
+      "visible": false,
+      "initial": false,
+      "waited": false,
+      "recovered_rights": false,
+      "recoveries": 2,
+      "publications": 1,
+      "interrupted": true,
+      "readable_before_ready": false
+    },
+    "lock": {
+      "internal": true,
+      "ready": false,
+      "refused": false,
+      "visible": false,
+      "initial": null,
+      "waited": false,
+      "recovered_rights": false,
+      "recoveries": 1,
+      "publications": 1,
+      "interrupted": false,
+      "readable_before_ready": false
+    },
+    "committed_export": {
+      "internal": true,
+      "ready": false,
+      "refused": true,
+      "visible": false,
+      "initial": true,
+      "waited": false,
+      "recovered_rights": true,
+      "recoveries": 1,
+      "publications": 1,
+      "interrupted": false,
+      "readable_before_ready": false
+    },
+    "wait": {
+      "internal": true,
+      "ready": true,
+      "refused": false,
+      "visible": false,
+      "initial": true,
+      "waited": true,
+      "recovered_rights": false,
+      "recoveries": 1,
+      "publications": 1,
+      "interrupted": false,
+      "readable_before_ready": false
+    },
+    "after": {
+      "internal": true,
+      "ready": true,
+      "refused": false,
+      "visible": false,
+      "initial": true,
+      "waited": false,
+      "recovered_rights": false,
+      "recoveries": 1,
+      "publications": 1,
+      "interrupted": false,
+      "readable_before_ready": false
+    },
+    "normal": {
+      "internal": true,
+      "ready": true,
+      "refused": false,
+      "visible": true,
+      "initial": true,
+      "waited": false,
+      "recovered_rights": false,
+      "recoveries": 1,
+      "publications": 1,
+      "interrupted": false,
+      "readable_before_ready": false
+    }
+  },
+  "rerun": {
+    "replace": [
+      "ready",
+      "pair_required",
+      "out_of_scope"
+    ],
+    "undeclared": "needs_setup",
+    "initial": {
+      "first": "A1",
+      "selected": "A1",
+      "event_seq": 2,
+      "attempts": [
+        {
+          "authorization": "another",
+          "state": "consumed",
+          "run": "A2"
+        },
+        {
+          "authorization": "own",
+          "state": "selected",
+          "run": "A1"
+        }
+      ],
+      "generations": {
+        "A": 1,
+        "B": 1,
+        "C": 1,
+        "D": 1
+      },
+      "superseded": [],
+      "states": {
+        "A": "done",
+        "B": "waiting",
+        "C": "waiting",
+        "D": "waiting"
+      },
+      "needs_authorization": []
+    },
+    "reselect": {
+      "first": "A1",
+      "selected": "A2",
+      "event_seq": 3,
+      "attempts": [
+        {
+          "authorization": "another",
+          "state": "selected",
+          "run": "A2"
+        },
+        {
+          "authorization": "own",
+          "state": "consumed",
+          "run": "A1"
+        }
+      ],
+      "generations": {
+        "A": 1,
+        "B": 2,
+        "C": 2,
+        "D": 2
+      },
+      "superseded": [
+        "B:1",
+        "C:1",
+        "D:1"
+      ],
+      "states": {
+        "A": "done",
+        "B": "waiting",
+        "C": "waiting",
+        "D": "waiting"
+      },
+      "needs_authorization": [
+        "B",
+        "C",
+        "D"
+      ]
+    },
+    "replacement": {
+      "first": "A1",
+      "selected": "A3",
+      "event_seq": 3,
+      "attempts": [
+        {
+          "authorization": "another",
+          "state": "consumed",
+          "run": "A2"
+        },
+        {
+          "authorization": "own",
+          "state": "consumed",
+          "run": "A1"
+        },
+        {
+          "authorization": "replacement",
+          "state": "selected",
+          "run": "A3"
+        }
+      ],
+      "generations": {
+        "A": 1,
+        "B": 2,
+        "C": 1,
+        "D": 2
+      },
+      "superseded": [
+        "B:1",
+        "D:1"
+      ],
+      "states": {
+        "A": "done",
+        "B": "waiting",
+        "C": "waiting",
+        "D": "waiting"
+      },
+      "needs_authorization": [
+        "B",
+        "D"
+      ]
+    },
+    "failure": [
+      "failed",
+      "blocked"
+    ],
+    "retry": {
+      "first": "A4",
+      "selected": "A4",
+      "event_seq": 3,
+      "attempts": [
+        {
+          "authorization": "own",
+          "state": "failed",
+          "run": "A1"
+        },
+        {
+          "authorization": "retry",
+          "state": "selected",
+          "run": "A4"
+        }
+      ],
+      "generations": {
+        "A": 2,
+        "B": 1,
+        "C": 1,
+        "D": 1
+      },
+      "superseded": [
+        "A:1"
+      ],
+      "states": {
+        "A": "done",
+        "B": "waiting",
+        "C": "waiting",
+        "D": "waiting"
+      },
+      "needs_authorization": []
+    },
+    "comparisons": 2,
+    "resolved": {
+      "current": [
+        {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "id": "B0",
+          "kind": "run",
+          "version": 0,
+          "sha256": "7dde56e1f991b40bab404332f64700743f3e66088b23fd057f9b656e1ee260c7"
+        }
+      ],
+      "used": [
+        "unit"
+      ],
+      "missing": "source_missing"
+    }
+  },
+  "preview": {
+    "entered": [
+      "lake"
+    ],
+    "estimate_changed": true,
+    "formal": "verified",
+    "altered": {
+      "membership": "preview_mismatch",
+      "unit": "preview_mismatch",
+      "sample": "preview_mismatch"
+    }
+  },
+  "dropped": [
+    "a"
+  ],
+  "scripts": {
+    "py_note": "cosmetic",
+    "py_literal": "value",
+    "R_note": "cosmetic",
+    "R_literal": "value",
+    "do_note": "cosmetic",
+    "do_literal": "value",
+    "indent": "value",
+    "dynamic": "undecided",
+    "encoding": "undecided",
+    "sample": "sample"
+  },
+  "figures": {
+    "title": "undecided",
+    "unit": "value",
+    "font": "cosmetic",
+    "coordinates": "value",
+    "filter": "undecided"
+  },
+  "page": "cosmetic",
+  "align": {
+    "move": [
+      {
+        "old": 0,
+        "new": 1,
+        "source": [
+          0,
+          15
+        ],
+        "target": [
+          0,
+          16
+        ],
+        "how": "edited",
+        "meaning_changed": true,
+        "decision": "needs_reconfirm"
+      },
+      {
+        "old": 1,
+        "new": 2,
+        "source": [
+          0,
+          13
+        ],
+        "target": [
+          0,
+          13
+        ],
+        "how": "same",
+        "meaning_changed": false,
+        "decision": "inherited"
+      },
+      {
+        "old": 2,
+        "new": 0,
+        "source": [
+          0,
+          14
+        ],
+        "target": [
+          0,
+          14
+        ],
+        "how": "same",
+        "meaning_changed": false,
+        "decision": "inherited"
+      }
+    ],
+    "split": [
+      {
+        "old": 0,
+        "new": 0,
+        "source": [
+          68,
+          80
+        ],
+        "target": [
+          0,
+          12
+        ],
+        "how": "split",
+        "meaning_changed": false,
+        "decision": "needs_reconfirm"
+      },
+      {
+        "old": 0,
+        "new": 2,
+        "source": [
+          0,
+          68
+        ],
+        "target": [
+          0,
+          68
+        ],
+        "how": "split",
+        "meaning_changed": false,
+        "decision": "needs_reconfirm"
+      },
+      {
+        "old": 1,
+        "new": 1,
+        "source": [
+          0,
+          15
+        ],
+        "target": [
+          0,
+          15
+        ],
+        "how": "same",
+        "meaning_changed": false,
+        "decision": "inherited"
+      }
+    ],
+    "merge": [
+      {
+        "old": 0,
+        "new": 0,
+        "source": [
+          0,
+          68
+        ],
+        "target": [
+          0,
+          68
+        ],
+        "how": "merged",
+        "meaning_changed": false,
+        "decision": "needs_reconfirm"
+      },
+      {
+        "old": 1,
+        "new": 0,
+        "source": [
+          0,
+          12
+        ],
+        "target": [
+          68,
+          80
+        ],
+        "how": "merged",
+        "meaning_changed": false,
+        "decision": "needs_reconfirm"
+      }
+    ],
+    "translation": [
+      {
+        "old": 0,
+        "new": 0,
+        "source": [
+          0,
+          14
+        ],
+        "target": [
+          0,
+          35
+        ],
+        "how": "edited",
+        "meaning_changed": false,
+        "decision": "needs_reconfirm"
+      }
+    ]
+  },
+  "decisions": [
+    {
+      "active": [
+        {
+          "item": "A",
+          "item_version": 1,
+          "candidate_sha256": "4c33002de73c52e429a639058fd5adb546ce7c138967f24c119ed608ba0a23cf",
+          "span": [
+            0,
+            3
+          ],
+          "action": "accept",
+          "text": "修訂段"
+        }
+      ],
+      "text": "修訂段仍待核對",
+      "open": [
+        "withdraw1/s/b/v1",
+        "withdraw2/s/a/v1"
+      ],
+      "recheck": false
+    },
+    {
+      "active": [
+        {
+          "item": "A",
+          "item_version": 1,
+          "candidate_sha256": "4c33002de73c52e429a639058fd5adb546ce7c138967f24c119ed608ba0a23cf",
+          "span": [
+            0,
+            3
+          ],
+          "action": "accept",
+          "text": "修訂段"
+        },
+        {
+          "item": "B",
+          "item_version": 1,
+          "candidate_sha256": "4c33002de73c52e429a639058fd5adb546ce7c138967f24c119ed608ba0a23cf",
+          "span": [
+            3,
+            7
+          ],
+          "action": "accept",
+          "text": "已核對"
+        }
+      ],
+      "text": "修訂段已核對",
+      "open": [
+        "withdraw1/s/b/v1",
+        "withdraw2/s/a/v1"
+      ],
+      "recheck": false
+    },
+    {
+      "active": [
+        {
+          "item": "B",
+          "item_version": 1,
+          "candidate_sha256": "4c33002de73c52e429a639058fd5adb546ce7c138967f24c119ed608ba0a23cf",
+          "span": [
+            3,
+            7
+          ],
+          "action": "accept",
+          "text": "已核對"
+        }
+      ],
+      "text": "結果段已核對",
+      "open": [
+        "withdraw1/s/b/v1",
+        "withdraw2/s/a/v1"
+      ],
+      "recheck": true
+    },
+    {
+      "active": [],
+      "text": "結果段仍待核對",
+      "open": [
+        "withdraw1/s/a/v1",
+        "withdraw1/s/b/v1",
+        "withdraw2/s/a/v1"
+      ],
+      "recheck": false
+    },
+    {
+      "active": [
+        {
+          "item": "A",
+          "item_version": 1,
+          "candidate_sha256": "4c33002de73c52e429a639058fd5adb546ce7c138967f24c119ed608ba0a23cf",
+          "span": [
+            0,
+            3
+          ],
+          "action": "edit",
+          "text": "手改"
+        }
+      ],
+      "text": "手改仍待核對",
+      "open": [
+        "withdraw1/s/b/v1",
+        "withdraw2/s/a/v1"
+      ],
+      "recheck": false
+    },
+    {
+      "active": [
+        {
+          "item": "A",
+          "item_version": 1,
+          "candidate_sha256": "4c33002de73c52e429a639058fd5adb546ce7c138967f24c119ed608ba0a23cf",
+          "span": [
+            0,
+            3
+          ],
+          "action": "edit",
+          "text": "再改"
+        }
+      ],
+      "text": "再改仍待核對",
+      "open": [
+        "withdraw1/s/b/v1",
+        "withdraw2/s/a/v1"
+      ],
+      "recheck": false
+    }
+  ],
+  "V287": {
+    "order": [
+      "手寫推理仍需要排除其他解釋。",
+      "合成研究的回覆速度和意願相關。",
+      "上一節列出同一群人的觀察。"
+    ],
+    "split": 3,
+    "original": {
+      "sentence_id": 1,
+      "span": [
+        0,
+        13
+      ],
+      "note_text": "合成註記只適用於原觀察。"
+    },
+    "incoming": {
+      "sentence_id": 0,
+      "span": [
+        0,
+        14
+      ],
+      "note_text": "合成註記只適用於原觀察。"
+    },
+    "detached": true,
+    "shifted": true,
+    "protected": "手寫推理仍需要排除其他解釋。",
+    "tombstone": "唯一反證是另一組的反向訪談。",
+    "frozen": [
+      0,
+      3
+    ],
+    "margin_to": 0
+  },
+  "render": {
+    "fragments": [
+      "仍需另行查證實際錄用情形",
+      "本研究比較快覆和慢覆時的錄用意願，只有核對樣本資料與原始紀錄後，才能判斷分組差異是否來自回覆速度，並且必須區分錄用意願與錄用行為的差異，"
+    ],
+    "same_text": "text_conflict",
+    "different": "text_conflict",
+    "within": "range_conflict",
+    "cross_cut": "cut_conflict",
+    "cross_chapter": true,
+    "candidate_changed": true,
+    "abandoned": "rendered",
+    "stale_base": 409,
+    "retained": "修訂段仍待核對"
+  },
+  "incoming": {
+    "conflict": true,
+    "missing": [
+      "L"
+    ],
+    "renumbered": [
+      "L"
+    ],
+    "locks": [
+      "north"
+    ],
+    "main_advanced": false,
+    "writes": [
+      {
+        "entry": "north",
+        "status": 200,
+        "version": 2,
+        "conflicts_with": null
+      },
+      {
+        "entry": "south",
+        "status": 409,
+        "version": 2,
+        "conflicts_with": "north"
+      },
+      {
+        "entry": "south",
+        "status": 200,
+        "version": 3,
+        "conflicts_with": null
+      }
+    ]
+  },
+  "card": {
+    "parts": {
+      "sample": "provided",
+      "code": "absent",
+      "data": "provided"
+    },
+    "coefficient": "unverified"
+  },
+  "Q7779": {
+    "cross_page": true,
+    "reminded": [
+      false,
+      false,
+      true,
+      true,
+      true
+    ],
+    "anchor_kept": true
+  },
+  "Q7781": {
+    "original": 2,
+    "mapped": 0
+  },
+  "formats": {
+    "paragraphs": 3,
+    "sentences": 5,
+    "notes": 1,
+    "cross_node": true
+  },
+  "narrow": {
+    "a": [
+      {
+        "assertion": 0,
+        "span": [
+          0,
+          4
+        ],
+        "remaining": [],
+        "reason": "missing"
+      }
+    ],
+    "b": [
+      {
+        "assertion": 1,
+        "span": [
+          5,
+          9
+        ],
+        "remaining": [],
+        "reason": "missing"
+      },
+      {
+        "assertion": 2,
+        "span": [
+          10,
+          13
+        ],
+        "remaining": [
+          "c"
+        ],
+        "reason": "young"
+      }
+    ],
+    "c": []
+  },
+  "states": {
+    "secondary_partial": [
+      "partial",
+      false,
+      [
+        "secondary"
+      ]
+    ],
+    "irrelevant": [
+      "missing",
+      false,
+      []
+    ],
+    "only_secondary": [
+      "pending",
+      true,
+      [
+        "secondary"
+      ]
+    ],
+    "unchecked": [
+      "pending",
+      true,
+      [
+        "unreviewed"
+      ]
+    ],
+    "supplement": [
+      "conflict",
+      true,
+      []
+    ],
+    "subgroup": [
+      "conflict",
+      true,
+      []
+    ],
+    "negative": [
+      "refuted",
+      false,
+      []
+    ],
+    "positive": [
+      "supported",
+      false,
+      []
+    ],
+    "partial": [
+      "partial",
+      false,
+      []
+    ]
+  },
+  "V288": {
+    "states": [
+      "supported",
+      "out_of_scope",
+      "missing",
+      "missing"
+    ],
+    "words": [
+      11,
+      16
+    ],
+    "three": [
+      "supported",
+      "out_of_scope",
+      "refuted"
+    ]
+  },
+  "remaining": {
+    "a": [
+      {
+        "before": "supported",
+        "after": "missing",
+        "remaining": []
+      },
+      {
+        "before": "supported",
+        "after": "supported",
+        "remaining": [
+          "b"
+        ]
+      },
+      {
+        "before": "supported",
+        "after": "supported",
+        "remaining": [
+          "b",
+          "c"
+        ]
+      },
+      {
+        "before": "supported",
+        "after": "supported",
+        "remaining": [
+          "b"
+        ]
+      }
+    ],
+    "b": [
+      {
+        "before": "supported",
+        "after": "supported",
+        "remaining": [
+          "a"
+        ]
+      },
+      {
+        "before": "supported",
+        "after": "missing",
+        "remaining": []
+      },
+      {
+        "before": "supported",
+        "after": "partial",
+        "remaining": [
+          "c"
+        ]
+      },
+      {
+        "before": "supported",
+        "after": "supported",
+        "remaining": [
+          "a"
+        ]
+      }
+    ],
+    "c": [
+      {
+        "before": "supported",
+        "after": "supported",
+        "remaining": [
+          "a"
+        ]
+      },
+      {
+        "before": "supported",
+        "after": "supported",
+        "remaining": [
+          "b"
+        ]
+      },
+      {
+        "before": "supported",
+        "after": "supported",
+        "remaining": [
+          "b"
+        ]
+      },
+      {
+        "before": "supported",
+        "after": "supported",
+        "remaining": [
+          "a",
+          "b"
+        ]
+      }
+    ]
+  },
+  "Q7874": [
+    true,
+    false
+  ],
+  "Q7573": {
+    "distinct": 2,
+    "single_sufficient": false
+  },
+  "Q7881": {
+    "flag": [
+      2,
+      4
+    ],
+    "protected": true
+  },
+  "Q7579": [
+    [
+      "intro",
+      "interaction",
+      "new",
+      "sample"
+    ],
+    [
+      "intro",
+      "interaction",
+      "new",
+      "model"
+    ]
+  ],
+  "V285": {
+    "bound": 6,
+    "unresolved": [
+      0
+    ],
+    "suspended": true,
+    "no_numbers": [
+      0,
+      1
+    ],
+    "scope": true,
+    "alias_conflict": true,
+    "unsearched": [
+      0
+    ],
+    "versions": 2,
+    "causal": [
+      1
+    ],
+    "se_only": true,
+    "chain": [
+      "intro",
+      "interaction",
+      "new",
+      "sample"
+    ]
+  },
+  "literature": {
+    "independent": 1,
+    "preprint_uses": 2,
+    "mixed": "mixed_runs",
+    "frozen": true,
+    "level": "out_of_scope",
+    "subgroup": "young",
+    "revisit": [
+      "primary",
+      "caption",
+      "export"
+    ]
+  },
+  "numbers": {
+    "points": 1,
+    "relative": 5,
+    "valid": [
+      true,
+      true,
+      false,
+      false
+    ],
+    "rounding": [
+      0,
+      1,
+      2
+    ],
+    "cell": "no_value",
+    "zero": "no_value"
+  },
+  "history": [
+    {
+      "post_hoc": false,
+      "restored": false,
+      "role": "confirmatory"
+    },
+    {
+      "post_hoc": false,
+      "restored": false,
+      "role": "confirmatory"
+    },
+    {
+      "post_hoc": true,
+      "restored": false,
+      "role": "exploratory"
+    },
+    {
+      "post_hoc": false,
+      "restored": true,
+      "role": "exploratory"
+    }
+  ],
+  "review": {
+    "options": 2,
+    "shared": false,
+    "merge_pending": true,
+    "false_claim": true,
+    "selected": null,
+    "choose": "shared_checks_pending",
+    "state": "not_run",
+    "reply": "尚未執行",
+    "free": [
+      false,
+      false,
+      true
+    ]
+  },
+  "export": {
+    "visible": [
+      true,
+      false,
+      false
+    ],
+    "reasons": [
+      "false_claim",
+      "neutral",
+      "none:south",
+      "revoked",
+      "unconfirmed"
+    ],
+    "copy": false,
+    "restricted": [
+      "依據已受限",
+      "依據已受限"
+    ],
+    "submission": [
+      "paper",
+      "figure"
+    ],
+    "review_files": 3,
+    "sent": false
+  }
+}

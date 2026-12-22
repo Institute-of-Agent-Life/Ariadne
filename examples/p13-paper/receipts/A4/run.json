@@ -1,0 +1,38 @@
+{
+  "run_id": "A4",
+  "status": "succeeded",
+  "files": [
+    {
+      "path": "input.csv",
+      "role": "input",
+      "sha256": "ff3a1e1baaa455e3852d38c0c3a316645938b780238fef7e8aca91e95aba0d81"
+    },
+    {
+      "path": "measurement.json",
+      "role": "input",
+      "sha256": "93a21fc8478b1ffe1b0234a8340cf9def98cba1c506e95b4a6cf4b6cd77c7032"
+    }
+  ],
+  "outputs": [
+    {
+      "path": "out/membership.csv",
+      "step": "estimate",
+      "sha256": "f3460ae195fbcaa14ae71df81f281e549f51fefb9d5f0ea46deb612ae0dc2c33"
+    },
+    {
+      "path": "out/unit.csv",
+      "step": "estimate",
+      "sha256": "48733d6cf3d7df8599bbc27755cb649cb34df1d9bbe7793d741d6d9e01cf7d10"
+    },
+    {
+      "path": "out/sample.csv",
+      "step": "estimate",
+      "sha256": "fbead9f4a98efed78fe7e42748564f8e647e3cd675b8b015faa9cdfb8f141844"
+    },
+    {
+      "path": "out/report.json",
+      "step": "estimate",
+      "sha256": "bc330fdd3c265ef4dbdde17271947f2199383cab8ca188adfe4a10bd01f01fdb"
+    }
+  ]
+}
