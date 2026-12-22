@@ -151,6 +151,38 @@ test('委派编程助手走委派接口；读不到外发内容就不能确认',
   expect(sent('POST /v1/delegations')[0]).not.toHaveProperty('limits')
 })
 
+test('不知道对方是否接下时进入那个任务，不留在表单上再派一次', async () => {
+  await desk()
+  await click('desk-view-new')
+  await type('task-new-channel', 'helper')
+  await type('task-new-goal', '改规则')
+  let code = 'offline'
+  replies.set('POST /v1/delegations', (body: Sent) => body.content_sha256 ? fail(code, '没有回音')
+    : { created: false, task_id: 'agent-1', content: [{ id: 'e1' }], content_sha256: 'cd' })
+  replies.set('/v1/egress/e1', { content: '将要发出的内容' })
+  await click('task-new-look')
+  await click('task-new-start')
+  expect(el('task-new').textContent).toContain('没有回音') // nothing was sent, so the form stays
+  code = 'unverified'
+  await click('task-new-start')
+  expect(find('task-new-shown')).toBeNull()
+  expect(el('task-new-goal').value).toBe('')
+  expect(find('task-agent-1')).toBeTruthy()
+  const ids = sent('POST /v1/delegations').map(b => b.request_id)
+  expect(new Set(ids).size).toBe(1)
+})
+
+test('委派送出而没有回执时说明还不知道，不请人再派', async () => {
+  const delegation = { provider: 'yuki', base_run: 'r1', work_id: '', trial: false, confirmed: true, result: null, observation: null, cancellations: [], leftover: '' }
+  const show = (accepted: string) => replies.set('/v1/tasks', { tasks: [task({ agent: null, delegation, jobs: [job({ kind: 'yuki', exec: 'started', accepted })] })] })
+  show('')
+  await desk()
+  expect(el('task-unanswered').textContent).toContain('不要另派一份')
+  show('event-1')
+  await wait(1500)
+  expect(find('task-unanswered')).toBeNull()
+})
+
 test('风险批准和费用确认要写理由和金额，并经确认通道发出', async () => {
   const risk = { reason: '', evidence: '同文过多', review_status: 'disagree', plan: '继续', alternative: '缩小', approved: false }
   replies.set('/v1/tasks', { tasks: [task({ state: { state: 'waiting' }, jobs: [

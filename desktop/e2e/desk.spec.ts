@@ -324,6 +324,7 @@ test('Yuki 接下请求后断线：恢复后读回同一请求，不重发，也
   const task = await study.start('yuki', '', '核对产品月的规则', true)
   await expect.poll(() => yuki.accepted.size).toBe(1)
   await expect(study.id('task-state-' + task)).not.toHaveText('已完成')
+  await expect(study.id('task-unanswered')).toBeVisible()
 
   // The same order over another channel would be the same work twice.
   await study.view('new')
@@ -339,6 +340,7 @@ test('Yuki 接下请求后断线：恢复后读回同一请求，不重发，也
   yuki.line('up')
   await study.id('task-open-' + task).click()
   await expect(study.id('yuki-work-w1')).toContainText('版本 1', { timeout: 60_000 })
+  await expect(study.id('task-unanswered')).toHaveCount(0)
   await expect(study.id('yuki-work-w2')).toContainText('仍在执行')
   const queries = yuki.queries()
   await expect.poll(yuki.queries, { timeout: 60_000 }).toBeGreaterThan(queries + 1)

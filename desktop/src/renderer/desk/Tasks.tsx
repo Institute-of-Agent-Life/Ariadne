@@ -261,6 +261,8 @@ function Delegated({ task, place, lead }: { task: Task; place: Place; lead: Lead
   const seen = d.observation
   return <div data-testid="task-delegation">
     <p>{d.provider === 'yuki' ? 'Yuki 委派' : '编程助手'}{d.trial && ' · 样例'}{!d.confirmed && ' · 未确认外发'}</p>
+    {d.provider === 'yuki' && d.confirmed && task.jobs.some(j => running(j) && !j.accepted) &&
+      <p className="warning" role="alert" data-testid="task-unanswered">请求已送出，还不知道对方是否接下。正在用原请求核对，请不要另派一份</p>}
     {d.leftover && task.state.state === 'completed' && <p className="warning" role="alert" data-testid="task-leftover">{d.leftover}</p>}
     {seen && <p>执行 {plain(seen.execution)} · 产物 {plain(seen.artifacts)}{seen.outcome && ' · 结论 ' + plain(seen.outcome)}
       {!!seen.reasons?.length && ' · ' + seen.reasons.map(plain).join('；')}</p>}

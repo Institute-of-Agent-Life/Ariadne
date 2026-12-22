@@ -7,7 +7,7 @@ import { useAction, useSaved } from './useDesk'
 
 // These work with their own program or service. The rest are model endpoints.
 export const outer = (c?: Channel) => c?.provider === 'yuki' || c?.provider === 'assist'
-interface Shown { sha: string; parts: { id: string; text: string | null }[] }
+interface Shown { sha: string; task?: string; parts: { id: string; text: string | null }[] }
 
 export const columns = { key: '记录键', account: '账号列', text: '原文列', label: '标签列', relations: '关系列，逗号分隔' }
 export function useFields(study: string) {
@@ -52,8 +52,8 @@ export function NewTask({ place, channels, after }: { place: Place; channels: Ch
     ({ id, text: (await api<{ content: string | null }>('egress/' + encodeURIComponent(id))).content })
   const look = () => run(async () => {
     if (outside) {
-      const r = await order<{ content: { id: string }[]; content_sha256: string }>('delegations', id, body)
-      setShown({ sha: r.content_sha256, parts: await Promise.all(r.content.map(p => sent(p.id))) })
+      const r = await order<{ task_id: string; content: { id: string }[]; content_sha256: string }>('delegations', id, body)
+      setShown({ sha: r.content_sha256, task: r.task_id, parts: await Promise.all(r.content.map(p => sent(p.id))) })
     } else {
       const { visible_copy: c } = await order<{ visible_copy: { id: string; sha256: string } }>('tasks', id, body)
       setShown({ sha: c.sha256, parts: [await sent(c.id)] })
@@ -61,7 +61,12 @@ export function NewTask({ place, channels, after }: { place: Place; channels: Ch
   })
   const start = () => run(async () => {
     const { task_id } = await order<{ task_id: string }>(outside ? 'delegations' : 'tasks', id,
-      { ...body, [outside ? 'content_sha256' : 'copy_sha256']: shown!.sha })
+      { ...body, [outside ? 'content_sha256' : 'copy_sha256']: shown!.sha }).catch(e => {
+      // The other side may have the order already. Its task tells, and the form
+      // must not invite a second one.
+      if (outside && shown!.task && e.code === 'unverified') return { task_id: shown!.task }
+      throw e
+    })
     setForm({ ...form, goal: '' })
     again()
     await after(task_id)
