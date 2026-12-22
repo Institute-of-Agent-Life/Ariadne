@@ -34,6 +34,7 @@ const request = vi.fn(async (method: string, path: string, _body?: unknown) => {
 })
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  localStorage.clear()
   window.ariadne = { request }
   request.mockClear()
   replies.clear()
@@ -805,6 +806,26 @@ test('F2 重挂载后原样重试建案与建立扫描', async () => {
     expect(JSON.stringify(body())).toEqual(JSON.stringify(original))
     expect(request.mock.calls.filter(([m,p]) => m === 'POST' && p === '/v1/' + path)).toHaveLength(2)
   }
+})
+
+test('重开窗口后没有答复的建案仍在，不自动重发，重试沿用原请求', async () => {
+  await desk()
+  await click('lever-key-08-2025-05')
+  await describeProposal()
+  request.mockRejectedValueOnce(Error('回执丢失'))
+  await click('proposal-new')
+  const original = body()
+  await act(async () => root.unmount())
+  window.ariadne = { request } // a new window has a bridge of its own
+  root = createRoot(document.body.appendChild(document.createElement('div')))
+  await desk()
+  const posts = () => request.mock.calls.filter(([m]) => m === 'POST')
+  expect(posts()).toHaveLength(1)
+  replies.set('POST /v1/proposals', group)
+  await click('retry-write')
+  expect(posts()).toHaveLength(2)
+  expect(JSON.stringify(body())).toEqual(JSON.stringify(original))
+  expect(JSON.parse(localStorage.getItem('ariadne.branch.unanswered')!)).toEqual([])
 })
 
 test.each(['提案','扫描'])('F2 %s 已用额度后仍可重取原运行回执', async kind => {

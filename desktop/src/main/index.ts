@@ -1,6 +1,6 @@
 import { app, BrowserWindow, ipcMain, nativeTheme } from 'electron'
 import { join } from 'node:path'
-import { connection, openCore, options } from './core'
+import { connection, openCore, options, storage } from './core'
 import { leaving } from './leave'
 
 app.whenReady().then(() => {
@@ -10,7 +10,8 @@ app.whenReady().then(() => {
     backgroundColor: '#0a1423',
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
-      contextIsolation: true, sandbox: true, nodeIntegration: false
+      contextIsolation: true, sandbox: true, nodeIntegration: false,
+      partition: storage(process.argv, process.env)
     }
   })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))

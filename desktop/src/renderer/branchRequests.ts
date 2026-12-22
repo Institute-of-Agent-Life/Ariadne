@@ -26,7 +26,8 @@ function request(op: Operation): [string, object] {
 }
 
 // One renderer session spans run changes and dialog/desk remounts. Keep the
-// serialized request as well as the bindings needed to display a retry.
+// serialized request as well as the bindings needed to display a retry. What
+// has no answer yet also outlives the window, and waits there for a person.
 type Receipt = { id: string; operation: Operation } & (
   { value: unknown } | { error: unknown; retry: boolean }
 )
@@ -34,10 +35,20 @@ interface Write {
   receipt?: Receipt
   path: string; body: string; run: string; id: string; operation?: Operation; sending: boolean
 }
+const box = 'ariadne.branch.unanswered'
+function stored(): Write[] {
+  try { return JSON.parse(localStorage.getItem(box) ?? '[]') } catch { return [] }
+}
+function store(writes: Write[]) {
+  const open = writes.filter(w => !w.receipt || 'error' in w.receipt && w.receipt.retry)
+  try {
+    localStorage.setItem(box, JSON.stringify(open.map(w => ({ ...w, receipt: undefined, sending: false }))))
+  } catch { /* without room it lasts as long as the window */ }
+}
 const sessions = new WeakMap<Window['ariadne'], ReturnType<typeof createSession>>()
 
 function createSession(bridge: Window['ariadne']) {
-  let writes: Write[] = []
+  let writes = stored()
   const grants = new Map<string, GrantState>()
   function setGrant(run: string, state: GrantState) {
     grants.set(run, state)
@@ -51,6 +62,7 @@ function createSession(bridge: Window['ariadne']) {
   function update(id: string, next?: Write) {
     writes = writes.filter(w => w.id !== id)
     if (next) writes.push(next)
+    store(writes)
     listeners.forEach(notify => notify())
   }
 

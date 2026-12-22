@@ -1,6 +1,8 @@
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
-import { connection, handshake, options, openCore, requestCore } from '../src/main/core'
+import { connection, handshake, options, openCore, requestCore, storage } from '../src/main/core'
 
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }))
 
@@ -13,6 +15,21 @@ test('启动参数可覆盖环境，缺项会指出变量名', () => {
     ARIADNE_BIN: '/old', ARIADNE_WORKSPACE: 'w'
   })).toEqual({ bin: '/a b', runs: 'runs', workspace: 'w' })
   expect(() => options([], {})).toThrow('ARIADNE_BIN')
+})
+
+test('每个工作区有自己的页面储存，同一工作区的不同写法是同一份', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ariadne-'))
+  mkdirSync(join(root, 'a'))
+  mkdirSync(join(root, 'b'))
+  symlinkSync(join(root, 'a'), join(root, 'link'))
+  const of = (workspace: string) => storage([], { ARIADNE_BIN: 'x', ARIADNE_RUNS: 'r', ARIADNE_WORKSPACE: workspace })
+  const a = of(join(root, 'a'))
+  expect(a).toMatch(/^persist:[a-f0-9]{32}$/)
+  expect(of(join(root, 'link'))).toBe(a)
+  expect(of(root + '/b/../a/')).toBe(a)
+  expect(of(join(root, 'b'))).not.toBe(a)
+  expect(of(join(root, 'none'))).not.toBe(a)
+  expect(storage([], {})).toBeUndefined()
 })
 
 test('只接受回环地址和完整令牌，错误不回显握手', () => {

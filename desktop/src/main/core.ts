@@ -3,6 +3,9 @@ import type { Intent } from '../branch'
 import { unfinished, type Job, type Task, type Work } from '../desk'
 import { hide, visible } from './visible'
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 
 export function options(args: string[], env: NodeJS.ProcessEnv) {
@@ -14,6 +17,15 @@ export function options(args: string[], env: NodeJS.ProcessEnv) {
     return value
   }
   return { bin: read('ARIADNE_BIN'), runs: read('ARIADNE_RUNS'), workspace: read('ARIADNE_WORKSPACE') }
+}
+
+// The page keeps drafts and requests without an answer, and sends some of them
+// again. They belong to one workspace, so each has a storage of its own.
+export function storage(args: string[], env: NodeJS.ProcessEnv) {
+  let workspace
+  try { workspace = options(args, env).workspace } catch { return undefined } // the page tells what is missing
+  try { workspace = realpathSync.native(workspace) } catch { workspace = resolve(workspace) }
+  return 'persist:' + createHash('sha256').update(workspace).digest('hex').slice(0, 32)
 }
 
 interface Address { url: string; token: string }
