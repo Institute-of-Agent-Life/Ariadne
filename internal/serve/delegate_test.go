@@ -1208,6 +1208,9 @@ func TestStopWhileItIsPrepared(t *testing.T) {
 					if said, e := l.desk.s.Stops(task, job); e != nil || !slices.Equal(said, []string{"enough"}) {
 						t.Fatal(said, e)
 					}
+					if v := l.look(task); v.State.State != "stopped" {
+						t.Error("not shown as stopped", string(encoded(v)))
+					}
 					again := l.want("early", channel, "核對產品月的規則。")
 					l.refused(409, "conflict", "delegations", again)
 					l.refused(409, "conflict", "delegations", in)
