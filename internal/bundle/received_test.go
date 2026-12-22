@@ -79,6 +79,18 @@ func damageTest(t *testing.T, f *study.Fixture, q Request) {
 		t04.Write(t, target+"/"+p, b)
 	}
 	// A second preview made after the run is not what the run came from.
+	basis := func() (n int) {
+		c, e := scan(f.Runs, w, q.Study, false)
+		t04.Must(t, e)
+		on := c.depends(f.Derived)
+		for p, f := range c.files {
+			if on[f.member(p)] {
+				n++
+			}
+		}
+		return n
+	}
+	before := basis()
 	d, e := branch.Open(f.Runs, w)
 	t04.Must(t, e)
 	late, e := d.PreviewRequest("preview-late", f.Proposal)
@@ -86,6 +98,9 @@ func damageTest(t *testing.T, f *study.Fixture, q Request) {
 	d.Close()
 	if late.Version != 2 {
 		t.Fatal("version", late.Version)
+	}
+	if after := basis(); after != before {
+		t.Fatal("a later preview changed what the run rests on", before, after)
 	}
 	file, a = emit(t, f.Runs, w, q, "whole")
 	target = t.TempDir() + "/received"
@@ -102,7 +117,10 @@ func damageTest(t *testing.T, f *study.Fixture, q Request) {
 	if proposal.Judgment.ID != "" {
 		dirs = append(dirs, "judgments/"+proposal.Judgment.ID)
 	}
-	lost, later := 0, 0
+	var made jobs.Job
+	t04.Must(t, json.Unmarshal(t04.Read(t, w+"/jobs/"+first+"/job.json"), &made))
+	dirs = append(dirs, "tasks/"+made.TaskID+"/", "http-requests/preview/")
+	lost, later, steps, indexes := 0, 0, 0, 0
 	for _, x := range a.m.Items {
 		led := false
 		for _, dir := range dirs {
@@ -111,21 +129,31 @@ func damageTest(t *testing.T, f *study.Fixture, q Request) {
 		if !led || x.Decision != Include {
 			continue
 		}
-		other := strings.Contains(x.Path, "previews/2/") || strings.HasSuffix(x.Path, "/previews/index.json")
+		b := t04.Read(t, target+"/"+x.Path)
+		other := strings.Contains(x.Path, "previews/2/") || strings.HasSuffix(x.Path, "/previews/index.json") || strings.HasSuffix(x.Path, "/preview-late.json")
+		if strings.Contains(x.Path, "/steps/") {
+			other = bytes.Contains(b, []byte(jobs.ID("preview-late")))
+			steps++
+		} else if strings.Contains(x.Path, "/http-requests/") {
+			indexes++
+		}
 		if other {
 			later++
 		} else {
 			lost++
 		}
-		b := t04.Read(t, target+"/"+x.Path)
 		t04.Must(t, os.Remove(target+"/"+x.Path))
 		rep, e = Check(target, nil)
 		t04.Must(t, e)
 		level("lost "+x.Path, rep, true, other)
+		t04.Write(t, target+"/"+x.Path, append(slices.Clone(b), ' '))
+		rep, e = Check(target, nil)
+		t04.Must(t, e)
+		level("altered "+x.Path, rep, true, other)
 		t04.Write(t, target+"/"+x.Path, b)
 	}
-	if lost < 12 || later < 2 {
-		t.Fatal("members", lost, later)
+	if lost < 15 || later < 4 || steps < 3 || indexes != 2 {
+		t.Fatal("members", lost, later, steps, indexes)
 	}
 	base := target + "/runs/" + f.IDs["A"]
 	t04.Must(t, os.Rename(base, base+"-gone"))
@@ -169,6 +197,44 @@ func leanTest(t *testing.T, f *study.Fixture, q Request) {
 			t.Fatalf("%+v", x)
 		}
 	}
+	// It can be previewed as it is and names what was left out.
+	omitted := func(p *Plan) (out []Item) {
+		for _, x := range p.Items {
+			if x.Reason == ExcludedRaw {
+				out = append(out, x)
+			}
+		}
+		return out
+	}
+	runs, work := target+"/runs", target+"/workspace"
+	source, e := Preview(f.Runs, w, q)
+	t04.Must(t, e)
+	before := tree(t, target)
+	plan, e := Preview(runs, work, q)
+	if e != nil {
+		t.Fatalf("%#v", e)
+	}
+	if want := omitted(source); len(want) == 0 || !slices.Equal(want, omitted(plan)) {
+		t.Fatal(want, omitted(plan))
+	}
+	_, e = Preview(runs, work, sharing(0))
+	refused(t, e, ExcludedRaw, omitted(plan)[0].Path)
+	_, e = Export(runs, work, ExportRequest{q, "again", plan.PreviewSHA256})
+	refused(t, e, Invalid, "storage")
+	d, e := branch.Open(runs, work)
+	t04.Must(t, e)
+	if _, e = d.PreviewRequest("preview-lean", f.Proposal); !errors.Is(e, jobs.ErrReceived) {
+		t.Fatal(e)
+	}
+	d.Close()
+	if !maps.Equal(before, tree(t, target)) {
+		t.Fatal("preview wrote to a received copy")
+	}
+	index := t04.Read(t, work+"/events-index.json")
+	t04.Write(t, work+"/events-index.json", append(bytes.Clone(index), ' '))
+	_, e = Preview(runs, work, q)
+	refused(t, e, Unavailable, journalIndex)
+	t04.Write(t, work+"/events-index.json", index)
 	dir := target + "/runs/" + f.IDs["A"]
 	raw := map[string]string{}
 	var script, input string
@@ -220,12 +286,16 @@ func leanTest(t *testing.T, f *study.Fixture, q Request) {
 	if runCheck(t, rep, f.IDs["A"]).Readable {
 		t.Fatal("altered input is readable")
 	}
+	_, e = Preview(runs, work, q)
+	refused(t, e, Invalid, "runs/"+f.IDs["A"])
 	t04.Must(t, os.Remove(dir+"/"+input))
 	b := t04.Read(t, dir+"/"+script)
 	t04.Must(t, os.Remove(dir+"/"+script))
 	if _, e := open(dir, raw); e == nil {
 		t.Fatal("accepted missing script")
 	}
+	_, e = Preview(runs, work, q)
+	refused(t, e, Invalid, "runs/"+f.IDs["A"])
 	t04.Write(t, dir+"/"+script, b)
 	if _, e := baseline.OpenVerified(dir); e == nil {
 		t.Fatal("full verification accepted a partial copy")

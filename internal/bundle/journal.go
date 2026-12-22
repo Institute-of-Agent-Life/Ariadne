@@ -38,13 +38,29 @@ var closes = map[string][]string{
 	"settled":   {"settled", "reused", "blocked", "abandoned"},
 }
 
+// leaves lists the state that the store writes with each of these events.
+// An empty value is not fixed. atOnce marks events that end the execution and
+// the costs together, so neither may have ended before.
+var leaves = map[string]struct {
+	exec, outcome, cost string
+	atOnce              bool
+}{
+	"exited":    {"exited", "", "", false},
+	"settled":   {"", "", "settled", false},
+	"reused":    {"exited", "succeeded", "settled", true},
+	"blocked":   {"exited", "blocked", "settled", true},
+	"abandoned": {"abandoned", "abandoned", "settled", true},
+}
+
 // lifecycle reports whether an event of this type can lead from old to next.
 func lifecycle(old, next jobs.Job, kind string) bool {
 	ends := func(before, after string) bool {
 		return before == after || closes[after] == nil || slices.Contains(closes[after], kind)
 	}
-	return ends(old.Exec, next.Exec) && ends(old.CostState, next.CostState) &&
-		(kind != "exited" || next.Exec == "exited") && (kind != "settled" || next.CostState == "settled")
+	is := func(got, want string) bool { return want == "" || got == want }
+	left := leaves[kind]
+	return ends(old.Exec, next.Exec) && ends(old.CostState, next.CostState) && (kind != "resolved" || next.Resolution != nil) &&
+		(!left.atOnce || old.Exec != next.Exec) && is(next.Exec, left.exec) && is(next.Outcome, left.outcome) && is(next.CostState, left.cost)
 }
 
 // history proves that the log is whole. Numbers alone do not show that its end
@@ -171,7 +187,7 @@ func Journal(runs, work string, s Study) (EventIndex, [][]byte, error) {
 	var idx EventIndex
 	var lines [][]byte
 	if e = jobs.Received(r); errors.Is(e, jobs.ErrReceived) {
-		idx, lines, e = received(work, s)
+		_, idx, lines, e = received(work, s)
 	} else if e == nil {
 		idx, lines, e = original(r, runs, work, s)
 	}
@@ -180,18 +196,18 @@ func Journal(runs, work string, s Study) (EventIndex, [][]byte, error) {
 
 // received reads the log of an opened handoff. bundle.json fixes both files, so
 // shortening them together is found as well.
-func received(work string, s Study) (EventIndex, [][]byte, error) {
+func received(work string, s Study) (*Manifest, EventIndex, [][]byte, error) {
 	r, e := os.OpenRoot(filepath.Dir(filepath.Clean(work)))
 	if e != nil {
-		return nil, nil, e
+		return nil, nil, nil, e
 	}
 	defer r.Close()
 	m, e := manifest(r)
 	if e != nil || filepath.Base(filepath.Clean(work)) != "workspace" {
-		return nil, nil, fail(Unavailable, journal)
+		return nil, nil, nil, fail(Unavailable, journal)
 	}
 	if m.Study != s {
-		return nil, nil, fail(Empty, "study")
+		return nil, nil, nil, fail(Empty, "study")
 	}
 	fixed := map[string]string{}
 	for _, it := range m.Items {
@@ -203,15 +219,15 @@ func received(work string, s Study) (EventIndex, [][]byte, error) {
 	for i, p := range []string{journal, journalIndex} {
 		b, e := storage.Read(r, p)
 		if e != nil || fixed[p] != estmodel.SHA(b) {
-			return nil, nil, fail(Unavailable, p)
+			return nil, nil, nil, fail(Unavailable, p)
 		}
 		data[i] = b
 	}
 	idx, lines, ok := sparse(data[0], data[1])
 	if !ok {
-		return nil, nil, fail(Unavailable, journalIndex)
+		return nil, nil, nil, fail(Unavailable, journalIndex)
 	}
-	return idx, lines, nil
+	return m, idx, lines, nil
 }
 
 // original reads the log of a source workspace while no writer is between an event

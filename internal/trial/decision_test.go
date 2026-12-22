@@ -349,6 +349,21 @@ func metClaims(t *testing.T, b *bench) {
 	stop.Outcome, stop.Retest = Stop, nil
 	_, e = b.Decision("stop", "stop", stop)
 	t04.Must(t, e)
+	// Stopping needs no proof, but its replay shows numbers and does.
+	whole, e := b.ReplayDecision("stop")
+	t04.Must(t, e)
+	disturb(t, b.Workspace+"/decisions/adopted-a.json", other, func() {
+		_, e := b.ReplayDecision("stop")
+		expect(t, e, WrongVersion, "per_criterion")
+		again := stop
+		_, e = b.Decision("stop-late", "stop-late", again)
+		t04.Must(t, e)
+	})
+	again, e := b.ReplayDecision("stop")
+	t04.Must(t, e)
+	if !reflect.DeepEqual(whole, again) {
+		t.Fatal(whole, again)
+	}
 	_, e = b.Decision("decide", "first", v)
 	t04.Must(t, e)
 	got, e := b.ReplayDecision("first")

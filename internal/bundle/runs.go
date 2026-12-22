@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -86,7 +87,7 @@ func identify(runs *os.Root, id string, sealed map[string][]string) (*lineage.De
 		// The archive may differ from the manifest only when the run was refused
 		// for exactly this file.
 		kept := r.Inventory[i].SHA256
-		stated := r.Refusal != nil && r.Refusal.Kind == "hash_mismatch" && slices.Contains(r.Refusal.Paths, f.Path)
+		stated := r.Status == "refused" && r.Refusal != nil && r.Refusal.Kind == "hash_mismatch" && slices.Contains(r.Refusal.Paths, f.Path)
 		if estmodel.SHA(b) != kept || f.SHA256 != kept && !stated ||
 			json.Unmarshal(b, &d) != nil || d.Schema != "ariadne.lineage/v1" || d.Synthetic != m.Synthetic || !storage.ID(d.Study.ID) {
 			return nil, damaged
@@ -125,6 +126,22 @@ func RunStudy(runs, id string) (Study, error) {
 		return Study{}, fail(Unclassified, "lineage")
 	}
 	return studyOf(d), nil
+}
+
+// verify checks a whole archive. Only the inputs that an opened handoff lists
+// as left out may be absent.
+func (c *catalog) verify(runs, id string) (*baseline.VerifiedRun, error) {
+	left := map[string]string{}
+	for p, it := range c.omitted {
+		if rel, ok := strings.CutPrefix(p, "runs/"+id+"/"); ok {
+			left[rel] = it.SHA256
+		}
+	}
+	if len(left) == 0 {
+		return estmodel.Archive(runs, id)
+	}
+	v, _, e := baseline.OpenPartial(filepath.Join(runs, id), left)
+	return v, e
 }
 
 // identities sorts all runs before any other file is read. Only runs of the
@@ -166,7 +183,7 @@ func (c *catalog) identities(root *os.Root, runs string) error {
 		if n.owner != local {
 			continue
 		}
-		v, e := estmodel.Archive(runs, id)
+		v, e := c.verify(runs, id)
 		if e != nil {
 			return fail(Invalid, "runs/"+id)
 		}

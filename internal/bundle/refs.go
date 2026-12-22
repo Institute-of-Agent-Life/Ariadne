@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
-	"io"
 	"path"
 	"regexp"
 	"strconv"
@@ -55,7 +54,7 @@ var special = map[Class]map[string]string{
 // requested are the fields of a comparison request.
 var requested = map[string]string{
 	"original_old": "run", "common_old": "run", "common_new": "run", "original_new": "run", "joint_sample": "run", "joint_spec": "run",
-	"a": "run", "b": "run", "base": "run", "against": "run", "grid": "run",
+	"a": "run", "b": "run", "base": "run", "against": "run", "ref": "run", "grid": "run",
 }
 
 // kinds are the values of a {kind, id} reference.
@@ -83,8 +82,8 @@ func text(v any) string {
 	return s
 }
 
-// references reads all JSON values in data. ok is false for text that does not
-// parse, whose references are therefore not all known.
+// references reads the one JSON value in data. ok is false for text that does
+// not parse as such, whose references are therefore not all known.
 func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 	add := func(kind string, v any) {
 		switch x := v.(type) {
@@ -140,6 +139,10 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 				kind := cmp.Or(edges[k], special[class][k])
 				if request {
 					kind = cmp.Or(kind, requested[k])
+					if pin, is := item.(string); is && k == "sweep" {
+						id, _, _ := strings.Cut(pin, ":") // the rest is a version
+						item = id
+					}
 				}
 				if kind != "" {
 					if _, path := item.(string); !path || k != "runs" {
@@ -151,16 +154,12 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 			}
 		}
 	}
-	d := json.NewDecoder(bytes.NewReader(data))
-	for {
-		var v any
-		if e := d.Decode(&v); e == io.EOF {
-			return n, true
-		} else if e != nil {
-			return n, false
-		}
-		walk(v, false, false)
+	var v any
+	if json.Unmarshal(data, &v) != nil {
+		return n, false
 	}
+	walk(v, false, false)
+	return n, true
 }
 
 // own returns what one file says by itself. Archives are described by their
@@ -176,9 +175,21 @@ func (c *catalog) own(p string, f source) node {
 	if ext != ".json" && ext != ".jsonl" {
 		return node{}
 	}
-	n, ok := c.references(f.class, f.data)
-	if !ok {
-		n.owner |= unknown
+	values := [][]byte{f.data}
+	if ext == ".jsonl" {
+		values = bytes.Split(f.data, []byte("\n"))
+	}
+	var n node
+	for _, b := range values {
+		if ext == ".jsonl" && len(bytes.TrimSpace(b)) == 0 {
+			continue
+		}
+		x, ok := c.references(f.class, b)
+		if !ok {
+			x.owner |= unknown
+		}
+		n.owner |= x.owner
+		n.refs = append(n.refs, x.refs...)
 	}
 	if f.via == "http" {
 		var x struct{ ID string }
@@ -209,10 +220,14 @@ func (f source) node() ref {
 	return r
 }
 
-// member names the part of a proposal that a file belongs to. Its previews are
-// separate, because a run rests on one of them only.
+// member names the part of a record that a file belongs to. The previews of a
+// proposal, the steps of a task and the indexes of requests are separate,
+// because a run rests on some of them only.
 func (f source) member(p string) ref {
 	r := f.node()
+	if indexes.MatchString(p) {
+		return ref{"index", p}
+	}
 	if m := previewed.FindStringSubmatch(p); r.kind == "proposal" && m != nil {
 		return ref{"preview", r.id + "/" + m[1]}
 	}
@@ -229,13 +244,23 @@ func (f source) member(p string) ref {
 var (
 	previewed = regexp.MustCompile("/(?:http-)?previews/([0-9]+)/")
 	claimed   = regexp.MustCompile("^workspace/(?:preview-claims|void)/([^/]+)\\.json$")
+	indexes   = regexp.MustCompile("^workspace/(?:tasks/[^/]+/steps/[^/]+|http-requests/(?:preview|sweep)/[^/]+\\.json)$")
 )
 
-// swept names the sweep that a job worked for.
-func swept(j jobs.Job) string {
-	var args struct{ Sweep string }
+// swept names the sweep that a job worked for, and the request that began it.
+func swept(j jobs.Job) (sweep, request string) {
+	var args struct {
+		Sweep   string
+		Request string `json:"request_id"`
+	}
 	json.Unmarshal(j.Args, &args)
-	return args.Sweep
+	return args.Sweep, args.Request
+}
+
+// step is where the store registers a job under its parent.
+func step(j jobs.Job) string {
+	key, _ := json.Marshal([]string{j.Parent, j.StepKey})
+	return "workspace/tasks/" + j.TaskID + "/steps/" + estmodel.SHA(key)
 }
 
 // depends returns the records that lead to one run: what it was derived from,
@@ -304,16 +329,23 @@ func (c *catalog) depends(id string) map[ref]bool {
 			for _, j := range previews[id] {
 				add("job", j.ID)
 				add("request", j.RequestID)
-				add("sweep", swept(j))
+				if sweep, request := swept(j); sweep != "" {
+					add("sweep", sweep)
+					add("index", "workspace/http-requests/sweep/"+request+".json")
+				} else {
+					add("index", "workspace/http-requests/preview/"+j.RequestID+".json")
+				}
 			}
 		case "job":
 			var j jobs.Job
 			if !read("jobs/"+id+"/job.json", &j) {
 				return
 			}
-			add("sweep", swept(j))
+			sweep, _ := swept(j)
+			add("sweep", sweep)
 			add("request", j.RequestID)
 			add("task", j.TaskID)
+			add("index", step(j))
 			for _, next := range []string{j.Parent, j.Continues, j.ReuseFrom} {
 				add("job", next)
 			}

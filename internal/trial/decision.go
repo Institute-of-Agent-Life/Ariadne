@@ -206,8 +206,8 @@ func (d *db) assessDecision(v *Decision, replay bool) ([]Session, error) {
 				return nil, e
 			}
 			// Broken evidence shows neither success nor failure. It leaves
-			// the researcher free only to stop.
-			if r := unusable(s); r != "" && (a.Met || v.Outcome != Stop) {
+			// the researcher free only to stop, and nothing to replay.
+			if r := unusable(s); r != "" && (replay || a.Met || v.Outcome != Stop) {
 				return nil, reject(r, "per_criterion")
 			}
 			over, e := item.exceeded(s.latest())

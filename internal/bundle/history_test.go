@@ -3,6 +3,7 @@ package bundle
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"slices"
 	"testing"
@@ -25,6 +26,9 @@ func historyTest(t *testing.T, f *study.Fixture, q Request) {
 	gap := func(name, path string) {
 		t.Helper()
 		_, e := Preview(f.Runs, w, q)
+		if e == nil {
+			t.Fatal("accepted ", name)
+		}
 		refused(t, e, Unavailable, path)
 		rows, e := Changes(f.Runs, w, q.Study, 0, 1000)
 		if refused(t, e, Unavailable, path); rows != nil {
@@ -53,6 +57,16 @@ func historyTest(t *testing.T, f *study.Fixture, q Request) {
 			mixed[i] = append(t04.JSON(t, ev), '\n')
 			t04.Write(t, w+"/events.jsonl", bytes.Join(mixed, nil))
 			gap("type", journal)
+			// These also end a job, but never in this state.
+			for _, other := range []string{"abandoned", "blocked", "reused", "resolved", "settled", "exited"} {
+				if other == kind {
+					continue
+				}
+				ev["type"] = other
+				mixed[i] = append(t04.JSON(t, ev), '\n')
+				t04.Write(t, w+"/events.jsonl", bytes.Join(mixed, nil))
+				gap(fmt.Sprint(kind, " as ", other), journal)
+			}
 			if kind != "exited" {
 				continue
 			}

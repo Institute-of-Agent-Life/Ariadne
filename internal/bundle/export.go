@@ -99,6 +99,10 @@ func capture(runs, work string, q Request, stage string) (*snapshot, error) {
 	s := &snapshot{members: map[string][]byte{}}
 	s.Index = Index{Profile: q.Profile, Study: q.Study, Settings: q.Settings, Boundary: []Boundary{}}
 	if q.Profile == Share {
+		// A share computes from the raw data. Say which of it is not here.
+		if len(c.omitted) > 0 {
+			return nil, fail(ExcludedRaw, slices.Sorted(maps.Keys(c.omitted))...)
+		}
 		models, err := c.verifiedModels(runs, work)
 		if err != nil {
 			return nil, err
@@ -127,6 +131,10 @@ func capture(runs, work string, q Request, stage string) (*snapshot, error) {
 			}
 			s.Items = append(s.Items, it)
 		}
+		for _, it := range c.omitted {
+			s.Items = append(s.Items, it)
+		}
+		slices.SortFunc(s.Items, func(a, b Item) int { return strings.Compare(a.Path, b.Path) })
 	}
 	if stage != "" {
 		for i, it := range s.Items {

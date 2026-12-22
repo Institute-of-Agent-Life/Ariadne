@@ -14,6 +14,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/testdata/study"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
@@ -231,9 +232,56 @@ func edgesTest(t *testing.T, f *study.Fixture, q Request) {
 		})
 	}
 	log := "/sessions/" + q.Study.Key() + "/activity.jsonl"
-	t04.Write(t, w+log, []byte("{\"seq\":1\n"))
-	_, e = Preview(f.Runs, w, q)
-	refused(t, e, Unclassified, "workspace"+log)
+	for _, tc := range []struct {
+		text string
+		ok   bool
+	}{
+		{"{\"seq\":1,\"at\":\"x\"}\n\n{\"seq\":2}\n", true}, {"{\"seq\":1\n", false},
+		{"{\"seq\":1,\n\"at\":\"x\"}\n{\"seq\":2}\n", false}, {"{\"seq\":1,\"at\":\"x\"} {\"seq\":2}\n", false},
+	} {
+		t04.Write(t, w+log, []byte(tc.text))
+		if _, e = Preview(f.Runs, w, q); tc.ok && e != nil {
+			t.Fatal(tc.text, e)
+		} else if !tc.ok {
+			refused(t, e, Unclassified, "workspace"+log)
+		}
+	}
+	t04.Must(t, os.Remove(w+log))
+	c := newCatalog(q.Study)
+	whole := t04.Read(t, w+table)
+	for text, bad := range map[string]bool{string(whole): false, string(whole) + "{}": true} {
+		if n := c.own("workspace"+table, classify("workspace"+table, []byte(text))); (n.owner&unknown != 0) != bad {
+			t.Fatal("second value", bad, n.owner)
+		}
+	}
+}
+
+// The request of a real comparison names its runs and pins a sweep.
+func contrastTest(t *testing.T, f *study.Fixture, q Request) {
+	w := copyWork(t, f)
+	base := f.IDs["A"]
+	const scan = "sweep-one"
+	t04.Write(t, w+"/sweeps/"+scan+"/sweep.json", t04.JSON(t, branch.Sweep{Schema: "ariadne.sweep/v1", ID: scan, Base: branch.Base{Run: base}}))
+	table, e := contrast.Generate(f.Runs, w, contrast.Request{Base: base, Against: []string{f.Derived}, Ref: base})
+	t04.Must(t, e)
+	file := w + "/comparisons/contrast.json"
+	const pin = scan + ":1"
+	for name, tc := range map[string]struct {
+		ref, sweep string
+		want       Reason
+	}{
+		"whole": {base, pin, ""}, "other ref": {f.IDs["t01"], pin, Shared}, "lost ref": {"lost", pin, Unclassified}, "lost sweep": {base, "sweep-lost:1", Unclassified},
+	} {
+		table.Request.Ref, table.Request.Sweep = tc.ref, tc.sweep
+		t04.Write(t, file, t04.JSON(t, table))
+		if _, e = Preview(f.Runs, w, q); tc.want != "" {
+			refused(t, e, tc.want, "workspace/comparisons/contrast.json")
+		} else if e != nil {
+			t.Fatalf("%s %#v", name, e)
+		} else {
+			emit(t, f.Runs, w, q, "contrast")
+		}
+	}
 }
 
 func names(t *testing.T, dir string) (out []string) {
@@ -443,6 +491,27 @@ func runsTest(t *testing.T, f *study.Fixture, q Request) {
 		refused(t, e, Invalid, "runs/"+id)
 		restore()
 	}
+	// Only a run that was refused for this file may hold it under another digest.
+	record := g.Runs + "/" + outside + "/run.json"
+	kept, ledger := t04.Read(t, record), t04.Read(t, g.Runs+"/RECEIPTS.jsonl")
+	for name, change := range map[string]func(object){
+		"kind":   func(v object) { v["refusal"].(object)["kind"] = "other" },
+		"paths":  func(v object) { v["refusal"].(object)["paths"] = []string{"base.py"} },
+		"status": func(v object) { v["status"] = "succeeded" },
+	} {
+		restore := edit(t, record, change)
+		t04.Write(t, g.Runs+"/RECEIPTS.jsonl", bytes.ReplaceAll(ledger, []byte(t04.SHA(kept)), []byte(t04.SHA(t04.Read(t, record)))))
+		_, e = Preview(g.Runs, w, q)
+		refused(t, e, Invalid, "runs/"+outside)
+		_, e = Export(g.Runs, w, ExportRequest{q, "refusal-" + name, strings.Repeat("0", 64)})
+		refused(t, e, Invalid, "runs/"+outside)
+		_, e = Changes(g.Runs, w, q.Study, 0, 1000)
+		refused(t, e, Invalid, "runs/"+outside)
+		restore()
+		t04.Write(t, g.Runs+"/RECEIPTS.jsonl", ledger)
+	}
+	_, e = Preview(g.Runs, w, q)
+	t04.Must(t, e)
 	// The manifest is archived before anything can be refused.
 	manifest := t04.Read(t, g.Runs+"/"+stopped+"/manifest.json")
 	t04.Must(t, os.Remove(g.Runs+"/"+stopped+"/manifest.json"))

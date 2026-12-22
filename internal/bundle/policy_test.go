@@ -115,7 +115,7 @@ func TestSweepPreview(t *testing.T) {
 	}
 	on := c.depends("r1")
 	request := "preview-" + t04.SHA([]byte(owner))[:32]
-	for _, r := range []ref{{"run", "r0"}, {"auth", "auth-a"}, {"job", jobs.ID("go")}, {"job", jobs.ID(request)}, {"request", request}, {"sweep", "sweep-a"}, {"judgment", "judg-a"}, {"selection", "sel-a"}, {"proposal", "prop-b"}} {
+	for _, r := range []ref{{"run", "r0"}, {"auth", "auth-a"}, {"job", jobs.ID("go")}, {"job", jobs.ID(request)}, {"request", request}, {"sweep", "sweep-a"}, {"index", "workspace/http-requests/sweep/scan.json"}, {"judgment", "judg-a"}, {"selection", "sel-a"}, {"proposal", "prop-b"}} {
 		if !on[r] {
 			t.Fatal("not followed", r, on)
 		}

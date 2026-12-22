@@ -148,7 +148,12 @@ func TestSpelling(t *testing.T) {
 		{"evidence session", "id", evidence("bind-2", "proof-2", misbound), nil},
 		{"decision", "id", decide("decide", "FIRST", stop), decide("decide", "first", stop)},
 		{"cited session", "id", decide("decide-2", "second", upper), nil},
-		{"replay", "id", func() error { _, e := s.ReplayDecision("FIRST"); return e }, func() error { _, e := s.ReplayDecision("first"); return e }},
+		{"replay", "id", func() error { _, e := s.ReplayDecision("FIRST"); return e }, func() error {
+			// The right id gets as far as the session, which never had evidence.
+			_, e := s.ReplayDecision("first")
+			expect(t, e, EvidenceMissing, "per_criterion")
+			return nil
+		}},
 		{"revision", "revision", revise("revise", "RULE", rule), revise("revise", "rule", rule)},
 		{"decision reference", "revision", revise("revise-2", "other", second), nil},
 		{"read", "path", func() error { return s.Read("decisions/FIRST.json", &Decision{}) }, func() error { return s.Read("decisions/first.json", &Decision{}) }},

@@ -99,7 +99,8 @@ type catalog struct {
 	decl            map[string]*lineage.Declaration
 	inputs, scripts map[string]bool
 	busy            []string
-	imported        bool // whether the workspace is an opened handoff
+	imported        bool            // whether the workspace is an opened handoff
+	omitted         map[string]Item // raw data that this handoff was made without
 }
 
 func newCatalog(s Study) *catalog {
@@ -232,6 +233,18 @@ func scan(runs, work string, s Study, eventsOnly bool) (*catalog, error) {
 		c.imported = errors.Is(jobs.Received(r), jobs.ErrReceived)
 		r.Close()
 	}
+	if c.imported {
+		m, _, _, e := received(work, s)
+		if e != nil {
+			return nil, e
+		}
+		c.omitted = map[string]Item{}
+		for _, it := range m.Items {
+			if it.Decision == Withhold && it.Reason == ExcludedRaw {
+				c.omitted[it.Path] = it
+			}
+		}
+	}
 	for _, x := range [][2]string{{"runs", runs}, {"workspace", work}} {
 		root, e := os.OpenRoot(x[1])
 		if e != nil {
@@ -253,11 +266,11 @@ func scan(runs, work string, s Study, eventsOnly bool) (*catalog, error) {
 	}
 	if c.imported {
 		// Both were made for the handoff. A new one gets its own.
-		if _, _, e := received(work, s); e != nil {
-			return nil, e
-		}
 		delete(c.files, journalIndex)
 		delete(c.files, "workspace/relocation.json")
+	}
+	for p := range c.files {
+		delete(c.omitted, p)
 	}
 	if e := c.link(); e != nil {
 		return nil, e
