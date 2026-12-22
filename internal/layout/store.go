@@ -64,9 +64,8 @@ type leftover struct {
 }
 
 // folder finds one directory under layouts/. A study's name contains an @,
-// which fs.Dir does not accept, so its spelling is checked here. Many disks
-// open a folder under another case as well. So a name counts only when it was
-// listed exactly, and a new one is listed again after it was made.
+// which fs.Dir does not accept, so its spelling is checked here. A folder
+// that is missing or still empty holds no study.
 func (s *Store) folder(name string, create bool) (*os.Root, error) {
 	if name == "" {
 		return nil, ErrInvalid
@@ -80,38 +79,70 @@ func (s *Store) folder(name string, create bool) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	listed := func() (bool, error) {
-		names, err := fs.Names(work, dir)
-		for _, n := range names {
-			if n != name && strings.EqualFold(n, name) {
-				return false, ErrInvalid
-			}
+	root, err := open(work, dir, name)
+	if errors.Is(err, os.ErrNotExist) {
+		if s.stage != nil {
+			s.stage("listed")
 		}
-		return slices.Contains(names, name), err
-	}
-	found, err := listed()
-	if err != nil {
+	} else if err != nil {
 		return nil, err
 	}
-	file := path.Join(dir, name)
-	if !found && s.stage != nil {
-		s.stage("listed")
+	if !create {
+		return root, err
 	}
-	if !found && create {
-		made := work.Mkdir(file, 0700)
-		if made != nil && !errors.Is(made, os.ErrExist) {
-			return nil, made
+	if err == nil {
+		if _, err = root.Lstat(lockFile); err == nil {
+			return root, nil
 		}
-		if found, err = listed(); err != nil {
-			if made == nil {
-				work.Remove(file) // Two spellings side by side would block both.
-			}
+		root.Close()
+		if !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
 	}
-	if !found {
-		return nil, os.ErrNotExist
+	if err = s.claim(work, dir, name); err != nil {
+		return nil, err
 	}
+	return open(work, dir, name)
+}
+
+// open returns a folder with records. Many disks open it under another case as
+// well, so the list tells whether the records are those of another spelling.
+// They block this one, while an empty folder does not. The list comes last,
+// since a folder keeps its name only from the time that it holds something.
+func open(work *os.Root, dir, name string) (*os.Root, error) {
+	root, err := occupied(work, path.Join(dir, name))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	names, e := fs.Names(work, dir)
+	for _, n := range names {
+		if e == nil && n != name && strings.EqualFold(n, name) {
+			e = vacant(work, path.Join(dir, n))
+		}
+	}
+	if e != nil {
+		if err == nil {
+			root.Close()
+		}
+		return nil, e
+	}
+	return root, err
+}
+
+// vacant refuses another spelling unless its folder is empty or gone.
+func vacant(work *os.Root, file string) error {
+	other, err := occupied(work, file)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err == nil {
+		other.Close()
+	}
+	return ErrInvalid
+}
+
+// occupied opens a folder that holds anything, be it only the lock.
+func occupied(work *os.Root, file string) (*os.Root, error) {
 	info, err := work.Lstat(file)
 	if err != nil {
 		return nil, err
@@ -119,14 +150,73 @@ func (s *Store) folder(name string, create bool) (*os.Root, error) {
 	if !info.IsDir() {
 		return nil, ErrDamaged
 	}
-	if _, err = work.Lstat(path.Join(file, lockFile)); create && errors.Is(err, os.ErrNotExist) {
-		// The lock is made after this. So a folder with a lock is durable,
-		// whoever made it and wherever that writer stopped.
-		if err = durable(work, s.fault, dir, "."); err != nil {
-			return nil, err
+	root, err := work.OpenRoot(file)
+	if err != nil {
+		return nil, err
+	}
+	names, err := fs.Names(root, ".")
+	if err == nil && len(names) == 0 {
+		err = os.ErrNotExist
+	}
+	if err != nil {
+		root.Close()
+		return nil, err
+	}
+	return root, nil
+}
+
+// claim gives a folder its lock file. First writers take turns, so of two
+// spellings only one gets there. A folder with a lock file is durable, and one
+// that an interrupted first writer left without it is empty.
+func (s *Store) claim(work *os.Root, dir, name string) error {
+	turn, err := work.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer turn.Close()
+	if err = flock(turn, syscall.LOCK_EX); err != nil {
+		return err
+	}
+	file := path.Join(dir, name)
+	root, err := open(work, dir, name)
+	if errors.Is(err, os.ErrNotExist) {
+		if err = work.Mkdir(file, 0700); errors.Is(err, os.ErrExist) {
+			err = respell(work, dir, name)
+		}
+		if err == nil {
+			root, err = work.OpenRoot(file)
 		}
 	}
-	return work.OpenRoot(file)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if s.stage != nil {
+		s.stage("made")
+	}
+	if err = durable(work, s.fault, dir, "."); err != nil {
+		return err
+	}
+	f, err := fs.File(root, lockFile, os.O_CREATE|os.O_RDWR)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// respell takes over the empty folder that is in the way of name. Where the
+// disk ignores case it can have the other spelling. The caller holds the turn.
+func respell(work *os.Root, dir, name string) error {
+	names, err := fs.Names(work, dir)
+	if err != nil || slices.Contains(names, name) {
+		return err
+	}
+	for _, n := range names {
+		if strings.EqualFold(n, name) {
+			return work.Rename(path.Join(dir, n), path.Join(dir, name))
+		}
+	}
+	return os.ErrExist
 }
 
 // look reads a folder and changes nothing on the disk, not even to finish an
@@ -172,16 +262,19 @@ func shared(root *os.Root) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	for {
-		if err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH); err != syscall.EINTR {
-			break
-		}
-	}
-	if err != nil {
+	if err = flock(f, syscall.LOCK_SH); err != nil {
 		f.Close()
 		return nil, err
 	}
 	return f, nil
+}
+
+func flock(f *os.File, how int) error {
+	for {
+		if err := syscall.Flock(int(f.Fd()), how); err != syscall.EINTR {
+			return err
+		}
+	}
 }
 
 // write takes the lock and finishes an interrupted write first. Then fn gets
@@ -268,13 +361,19 @@ func journal[T any](rm *room, name string) ([]T, error) {
 		rm.left.torn[name] = int64(len(raw) - len(lines[last]))
 	}
 	lines = lines[:last]
-	if rm.left.intent != nil && !rm.left.lost {
+	if rm.left.intent != nil {
 		for _, r := range rm.left.intent.Rows {
 			if r.Log != name {
 				continue
 			}
 			line := append(bytes.Clone(r.Line), '\n')
 			switch {
+			case rm.left.lost:
+				// No row is written before its version is durable. A row
+				// without it is not the trace of an interruption.
+				if r.N <= len(lines) {
+					return nil, ErrDamaged
+				}
 			case r.N == len(lines)+1:
 				lines = append(lines, line)
 				rm.left.rows = append(rm.left.rows, r)
@@ -406,8 +505,13 @@ func (rm *room) commit(p pending) error {
 
 // finish appends the rows and then gives the intent up. An interrupted writer
 // may have left a version or a row that can be read but was never synced. So
-// everything that the intent names is synced first, also what was there.
+// the intent and the version are synced first, for otherwise a power loss could
+// leave rows that speak of no version. Then every journal is synced, also one
+// that had its row already.
 func (rm *room) finish(p pending, rows []row) error {
+	if err := durable(rm.root, rm.fault, folders(p.File)...); err != nil {
+		return err
+	}
 	for _, r := range rows {
 		if err := rm.append(r); err != nil {
 			return err
@@ -420,14 +524,15 @@ func (rm *room) finish(p pending, rows []row) error {
 			names = append(names, r.Log)
 		}
 	}
-	return rm.release(append(names, folders(p.File)...))
+	return rm.release(append(names, "."))
 }
 
-// folders lists the folders that lead to a file, the deepest one first.
+// folders lists the folders that lead to a file. The first is that of the
+// intent, since a version without its intent would never get its rows.
 func folders(file string) []string {
 	out := []string{"."}
 	for dir := path.Dir(file); file != "" && dir != "."; dir = path.Dir(dir) {
-		out = slices.Insert(out, len(out)-1, dir)
+		out = slices.Insert(out, 1, dir)
 	}
 	return out
 }

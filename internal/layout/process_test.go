@@ -193,6 +193,14 @@ func TestKilledWriter(t *testing.T) {
 					if left, _ := os.ReadFile(filepath.Join(dir, pendingFile)); !errors.Is(err, broken) || !bytes.Equal(left, raw) {
 						t.Fatalf("gave the intent up without a sync of %s: %v", name, err)
 					}
+					// The rows wait until the intent and the version are durable.
+					if left := disk(t, dir); !strings.HasSuffix(name, ".jsonl") {
+						for _, log := range []string{eventLog, feedbackLog, presetLog} {
+							if left["/"+log] != was["/layouts/jia@synthetic/"+log] {
+								t.Fatalf("%s grew before the sync of %s", log, name)
+							}
+						}
+					}
 				}
 
 				// Another window writes first.
@@ -250,6 +258,121 @@ func TestKilledWriter(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The power fails after a version got its name but before its folder was
+// synced, and once more during the recovery. The disk may then have lost the
+// name. The rows must not have come first.
+func TestLostRename(t *testing.T) {
+	t.Parallel()
+	one := arranged(screens(t, "single"), "float")
+	inPreset := Layout{Schema, jia, one, "used", now(), "old", 0}
+	next := write("new", jia, 1, one)
+	for name, x := range map[string]struct {
+		op             operation
+		file           string
+		rows, versions int
+	}{
+		"layout": {operation{Write: &next}, "envs/" + one.Env + "/v2.json", 1, 2},
+		"preset": {operation{Preset: &SavePreset{"new", jia, "组会", 0, []Layout{inPreset}}}, fsName("组会"), 0, 1},
+	} {
+		s := fresh(t)
+		use(t, s, write("first", jia, 0, one))
+		dir := filepath.Join(s.Workspace, "layouts/jia@synthetic")
+		file := filepath.Join(dir, x.file)
+		killed(t, s, x.op, "published")
+		broken := errors.New("no power")
+		_, err := x.op.run(&Store{Workspace: s.Workspace, fault: func(at string) error {
+			if at == path.Dir(x.file) {
+				return broken
+			}
+			return nil
+		}})
+		if !errors.Is(err, broken) {
+			t.Fatal(name, err)
+		}
+		must(t, os.Remove(file))
+		if list := events(t, s, jia); len(list) != 1 {
+			t.Fatalf("%s: events of a lost version: %+v", name, list)
+		}
+		first, err := x.op.run(s)
+		if err != nil {
+			t.Fatal(name, "the retry failed:", err)
+		}
+		again, err := x.op.run(s)
+		must(t, err)
+		if !reflect.DeepEqual(first, again) {
+			t.Fatal(name, "two results for one request")
+		}
+		log := events(t, s, jia)
+		for i, e := range log {
+			if e.Seq != int64(i)+1 {
+				t.Fatal(name, "sequence", e)
+			}
+		}
+		if versions, _ := filepath.Glob(filepath.Join(filepath.Dir(file), "v*.json")); len(log) != 1+x.rows || len(versions) != x.versions {
+			t.Fatalf("%s: %d events, versions %v", name, len(log), versions)
+		}
+	}
+}
+
+// The next writer makes the intent durable first, then the version, then the
+// rows. Only then does it give the intent up.
+func TestRecoveryOrder(t *testing.T) {
+	t.Parallel()
+	a := arranged(screens(t, "single"), "float")
+	s := fresh(t)
+	next := write("r1", jia, 0, a)
+	killed(t, s, operation{Write: &next}, "published")
+	var order []string
+	watched := &Store{Workspace: s.Workspace, fault: func(at string) error { order = append(order, at); return nil }, stage: func(at string) { order = append(order, "-"+at) }}
+	_, err := watched.Set(set("late", &jia, 7, Settings{IdleSeconds: 9})) // Refused, so it writes nothing itself.
+	collision(t, err)
+	if want := []string{".", "envs", "envs/" + a.Env, "-row", eventLog, ".", "-synced"}; !slices.Equal(order, want) {
+		t.Fatalf("recovery in the order %v, want %v", order, want)
+	}
+}
+
+// A version that is gone while its rows are there was lost in another way than
+// by an interruption. Nobody may cover that up.
+func TestRowsWithoutTheirVersion(t *testing.T) {
+	t.Parallel()
+	one := arranged(screens(t, "single"), "float")
+	inPreset := Layout{Schema, jia, one, "used", now(), "old", 0}
+	next, preset := write("new", jia, 1, one), Write{"new", jia, 1, "preset:lab", one}
+	for name, x := range map[string]struct {
+		op    operation
+		phase string
+		file  string
+		ok    bool
+	}{
+		"no row yet":     {operation{Write: &next}, "published", "envs/" + one.Env + "/v2.json", true},
+		"its row":        {operation{Write: &next}, "row", "envs/" + one.Env + "/v2.json", false},
+		"one of two":     {operation{Write: &preset}, "row", "envs/" + one.Env + "/v2.json", false},
+		"both":           {operation{Write: &preset}, "row+", "envs/" + one.Env + "/v2.json", false},
+		"row of presets": {operation{Preset: &SavePreset{"new", jia, "组会", 0, []Layout{inPreset}}}, "row", fsName("组会"), false},
+	} {
+		s := fresh(t)
+		use(t, s, write("first", jia, 0, one))
+		save(t, s, "p", "lab", 0, inPreset)
+		killed(t, s, x.op, x.phase)
+		must(t, os.Remove(filepath.Join(s.Workspace, "layouts/jia@synthetic", x.file)))
+		before := disk(t, s.Workspace)
+		_, err := s.Events(jia, 0)
+		if x.ok != (err == nil) || !x.ok && !errors.Is(err, ErrDamaged) {
+			t.Errorf("%s: a reader got %v", name, err)
+		}
+		unchanged(t, s.Workspace, before)
+		_, err = x.op.run(s)
+		if x.ok {
+			must(t, err)
+			continue
+		}
+		if !errors.Is(err, ErrDamaged) {
+			t.Errorf("%s: a writer got %v", name, err)
+		}
+		unchanged(t, s.Workspace, before) // Also the intent.
 	}
 }
 
@@ -424,13 +547,8 @@ func TestFirstWritersOfOneName(t *testing.T) {
 				t.Fatal(id, *err)
 			}
 		}
-		// Where both names can exist, both may step back.
-		if len(won) > 1 {
-			t.Fatal("two studies share a folder")
-		}
-		if len(won) == 0 {
-			must(t, report(s, "jia", "from-jia"))
-			won = append(won, "jia")
+		if len(won) != 1 {
+			t.Fatal("first writers that succeeded:", won)
 		}
 		list := events(t, s, Study{won[0], true})
 		if len(list) != 1 || list[0].RequestID != "from-"+won[0] {
@@ -440,6 +558,135 @@ func TestFirstWritersOfOneName(t *testing.T) {
 		_, err := s.Events(Study{loser, true}, 0)
 		refused(t, err)
 	}
+}
+
+// spellings makes a report for either study and says which folders exist.
+func spellings(t *testing.T, s *Store) (report func(id, request string) (Event, error), folders func() string) {
+	t.Helper()
+	return func(id, request string) (Event, error) {
+			return s.Report(Report{request, Study{id, true}, "fit", oneScreen, json.RawMessage(`{"container":"float","activity":"type"}`)})
+		}, func() string {
+			var names []string
+			list, err := os.ReadDir(filepath.Join(s.Workspace, "layouts"))
+			must(t, err)
+			for _, d := range list {
+				if !strings.HasPrefix(d.Name(), "._") {
+					names = append(names, strings.TrimSuffix(d.Name(), "@synthetic"))
+				}
+			}
+			return strings.Join(names, " ")
+		}
+}
+
+// tellsCase reports whether the disk under dir keeps jia and JIA apart.
+func tellsCase(t *testing.T, dir string) bool {
+	t.Helper()
+	must(t, os.WriteFile(filepath.Join(dir, "case-probe"), nil, 0600))
+	defer os.Remove(filepath.Join(dir, "case-probe"))
+	_, err := os.Lstat(filepath.Join(dir, "CASE-PROBE"))
+	return errors.Is(err, os.ErrNotExist)
+}
+
+// A first writer that was killed before its folder held anything leaves an
+// empty one. That is no study, whichever spelling comes next.
+func TestEmptyFolders(t *testing.T) {
+	t.Parallel()
+	for _, x := range []struct{ left, first, second string }{{"JIA", "jia", "JIA"}, {"jia", "jia", "JIA"}} {
+		s := fresh(t)
+		apart := tellsCase(t, s.Workspace)
+		report, folders := spellings(t, s)
+		must(t, os.MkdirAll(filepath.Join(s.Workspace, "layouts", x.left+"@synthetic"), 0700))
+		before := disk(t, s.Workspace)
+		for _, id := range []string{x.first, x.second} {
+			if list, err := s.Events(Study{id, true}, 0); err != nil || len(list) != 0 {
+				t.Fatal("an empty folder is no study", x, id, err)
+			}
+		}
+		unchanged(t, s.Workspace, before)
+		for i := range 2 {
+			if e, err := report(x.first, "r"+string(rune('1'+i))); err != nil || e.Seq != int64(i)+1 {
+				t.Fatalf("%+v: write %d: %+v %v", x, i+1, e, err)
+			}
+			before = disk(t, s.Workspace)
+			_, err := report(x.second, "other")
+			refused(t, err)
+			_, err = s.Events(Study{x.second, true}, 0)
+			refused(t, err)
+			unchanged(t, s.Workspace, before)
+		}
+		// Nothing that someone else made is removed.
+		want := x.first
+		if apart && x.left != x.first {
+			want = x.left + " " + x.first
+		}
+		if got := folders(); got != want {
+			t.Fatalf("%+v: folders %q, want %q", x, got, want)
+		}
+	}
+}
+
+// The first writer is killed right after it made the folder. The other study
+// then writes, or the same one does. The other of the two is refused.
+func TestKilledFirstWriter(t *testing.T) {
+	t.Parallel()
+	for _, next := range []string{"jia", "JIA"} {
+		s := fresh(t)
+		report, folders := spellings(t, s)
+		killed(t, s, operation{Report: &Report{"cut", Study{"JIA", true}, "fit", oneScreen, json.RawMessage(`{"container":"float","activity":"type"}`)}}, "made")
+		if got := folders(); got != "JIA" {
+			t.Fatal("killed at the wrong moment:", got)
+		}
+		for i := range 2 {
+			if e, err := report(next, "r"+string(rune('1'+i))); err != nil || e.Seq != int64(i)+1 {
+				t.Fatalf("%s: write %d: %+v %v", next, i+1, e, err)
+			}
+		}
+		_, err := report(map[string]string{"jia": "JIA", "JIA": "jia"}[next], "cut")
+		refused(t, err)
+		if list := events(t, s, Study{next, true}); len(list) != 2 {
+			t.Fatal(next, list)
+		}
+	}
+}
+
+// One study is written completely while the other is about to make its folder.
+func TestLateFirstWriter(t *testing.T) {
+	t.Parallel()
+	s := fresh(t)
+	report, folders := spellings(t, s)
+	late := &Store{Workspace: s.Workspace, stage: func(at string) {
+		if at == "listed" {
+			_, err := report("jia", "r1")
+			must(t, err)
+		}
+	}}
+	_, err := late.Report(Report{"late", Study{"JIA", true}, "fit", oneScreen, json.RawMessage(`{"container":"float","activity":"type"}`)})
+	refused(t, err)
+	if e, err := report("jia", "r2"); err != nil || e.Seq != 2 || folders() != "jia" {
+		t.Fatal("the first study is blocked", e, err, folders())
+	}
+}
+
+// Two folders with records can only come from outside. Neither is right then.
+func TestTwoSpellingsWithRecords(t *testing.T) {
+	t.Parallel()
+	s := fresh(t)
+	if !tellsCase(t, s.Workspace) {
+		t.Skip("the disk of TMPDIR ignores case, so the two folders cannot exist side by side")
+	}
+	report, _ := spellings(t, s)
+	_, err := report("jia", "r1")
+	must(t, err)
+	layouts := filepath.Join(s.Workspace, "layouts")
+	must(t, os.CopyFS(filepath.Join(layouts, "JIA@synthetic"), os.DirFS(filepath.Join(layouts, "jia@synthetic"))))
+	before := disk(t, s.Workspace)
+	for _, id := range []string{"jia", "JIA"} {
+		_, err = report(id, "r2")
+		refused(t, err)
+		_, err = s.Events(Study{id, true}, 0)
+		refused(t, err)
+	}
+	unchanged(t, s.Workspace, before)
 }
 
 // The other spelling appears after a reader has looked for its own folder.
