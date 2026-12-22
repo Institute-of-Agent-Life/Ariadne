@@ -1,4 +1,5 @@
 """Repository checks run in an isolated snapshot by macos.py."""
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import inspect
 import json
@@ -309,6 +310,48 @@ def check_desktop(results):
                 normalize_vitest(results/"vitest.json", Path("desktop"))
 
 
+# Every suite builds its own binary and temporary files, so they do not depend on
+# each other. The order here is only the order of the report.
+SUITES = ["p07", "p08", "p09_layout", "p10", "p11"]
+
+
+def run_suite(name, folder):
+    check = globals()["check_" + name]
+    if name in ("p08", "p09_layout"):
+        check()
+    else:
+        check(folder)
+
+
+def check_suites(results, root):
+    """Run the suites side by side. Each writes its own reports, merged afterwards."""
+    def child(name):
+        folder = root/name
+        folder.mkdir()
+        run = subprocess.run([sys.executable, "-I", Path(__file__).resolve(), "--suite", name, folder],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        return name, folder, run
+
+    failed, rows = [], []
+    with ThreadPoolExecutor(4) as pool:
+        for name, folder, run in pool.map(child, SUITES):
+            print(f"== {name} exit {run.returncode}", flush=True)
+            sys.stdout.buffer.write(run.stdout)
+            sys.stdout.flush()
+            if run.returncode:
+                failed.append(name)
+            for path in sorted(folder.iterdir()):
+                if path.name == "python.json":
+                    rows.extend(json.loads(path.read_bytes()))
+                elif (results/path.name).exists():
+                    sys.exit(f"Two suites wrote {path.name}")
+                else:
+                    shutil.copyfile(path, results/path.name)
+    if failed:
+        sys.exit("Failed suites: " + " ".join(failed))
+    (results/"python.json").write_text(json.dumps(rows, ensure_ascii=False, indent=2))
+
+
 def check_p09_layout():
     subprocess.run(["python3", "-I", "examples/p09-layout/check.py", "--self-test"], check=True)
     subprocess.run(["python3", "-I", "examples/p09-layout/test_layout.py", "-v"], check=True)
@@ -318,6 +361,9 @@ def check_p09_layout():
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--unittest"]:
         unittest_main(Path(sys.argv[2]), Path(sys.argv[3]))
+        sys.exit(0)
+    if sys.argv[1:2] == ["--suite"]:
+        run_suite(sys.argv[2], Path(sys.argv[3]))
         sys.exit(0)
     if sys.platform != "darwin":
         sys.exit("Run the checks on macOS.")
@@ -338,11 +384,8 @@ if __name__ == "__main__":
         if any(results.iterdir()):
             sys.exit(f"CI results directory must be empty: {results}")
         check_go(files, results)
-        check_p07(results)
-        check_p08()
-        check_p09_layout()
-        check_p10(results)
-        check_p11(results)
+        with tempfile.TemporaryDirectory(prefix="ariadne-suites-") as suites:
+            check_suites(results, Path(suites))
         if desktop:
             check_desktop(results)
         acceptance(results)
