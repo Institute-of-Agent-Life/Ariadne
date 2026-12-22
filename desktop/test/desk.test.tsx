@@ -180,6 +180,24 @@ test('风险批准和费用确认要写理由和金额，并经确认通道发�
   expect(sent('CONFIRM /v1/budget/confirm')[0].body).toEqual({ job_id: 'job-c', amount: 12 })
 })
 
+test('复核本身被拦下时可直接决定；已保存的理由不能改写', async () => {
+  const risk = { reason: '', evidence: 'e', review_status: '', plan: 'p', alternative: 'a', approved: false }
+  replies.set('/v1/tasks', { tasks: [task({ state: { state: 'waiting' }, jobs: [
+    job({ job_id: 'job-v', exec: 'registered', waiting: 'paused', risk: { ...risk, review_of: 'job-r' } }),
+    job({ job_id: 'job-s', exec: 'registered', waiting: 'paused', risk: { ...risk, approval: '先前的理由' }, verdict: { conclusion: 'agree', reason: '可以' } })] })] })
+  await desk()
+  expect(document.querySelector('[data-testid=job-review-job-v]')).toBeNull()
+  expect(el('job-approve-job-v').disabled).toBe(true)
+  await type('job-reason-job-v', '可以去问')
+  replies.set('CONFIRM /v1/jobs/job-v/resume', {})
+  await click('job-approve-job-v')
+  expect(sent('CONFIRM /v1/jobs/job-v/resume')[0].body).toEqual({ reason: '可以去问', dissent_seen: false })
+  expect(document.querySelector('[data-testid=job-reason-job-s]')).toBeNull()
+  replies.set('CONFIRM /v1/jobs/job-s/resume', {})
+  await click('job-approve-job-s')
+  expect(sent('CONFIRM /v1/jobs/job-s/resume')[0].body).toEqual({ reason: '先前的理由', dissent_seen: false })
+})
+
 test('待核实的工作不提供重发，结果要写依据', async () => {
   replies.set('/v1/tasks', { tasks: [task({ state: { state: 'unverified' }, jobs: [job({ exec: 'unverified' })] })] })
   await desk()

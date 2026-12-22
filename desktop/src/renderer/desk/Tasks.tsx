@@ -21,6 +21,11 @@ export function JobCard({ job, channels, after }: { job: Job; channels: string[]
   const [peer, setPeer] = useState('')
   const at = 'jobs/' + job.job_id
   const held = job.waiting === 'paused'
+  // A review that a risk stopped is not reviewed again. A reason that was
+  // stored before the price was known is the one that counts.
+  const review = !!job.risk?.review_of
+  const why = job.risk?.approval || reason.trim()
+  const doubted = !!job.verdict && job.verdict.conclusion !== 'agree'
   return <article data-testid={'job-' + job.job_id}>
     <p><b>{job.tool ?? job.kind}</b> <Chip id={'job-state-' + job.job_id} mark={mark}>{text}</Chip></p>
     <small>{job.job_id}{job.note && ' · ' + job.note}</small>
@@ -45,20 +50,22 @@ export function JobCard({ job, channels, after }: { job: Job; channels: string[]
       {job.risk && <>
         <p>证据 · {job.risk.evidence}</p><p>原计划 · {job.risk.plan}</p><p>替代做法 · {job.risk.alternative}</p>
         <p>独立复核 · {job.risk.review_status}</p>
-        {job.verdict ? <p data-testid={'job-verdict-' + job.job_id}>{conclusions[job.verdict.conclusion]} · {job.verdict.reason}</p> : <>
+        {review ? <p>这项工作本身就是对 {job.risk.review_of} 的独立复核，由你决定是否发出。</p>
+          : job.verdict ? <p data-testid={'job-verdict-' + job.job_id}>{conclusions[job.verdict.conclusion]} · {job.verdict.reason}</p> : <>
           <p>批准前要由另一个底层模型独立复核。复核按策略和额度计费。</p>
           <Choice id={'job-peer-' + job.job_id} label="请谁复核" empty="请选择" value={peer} set={setPeer}
             options={Object.fromEntries(channels.map(id => [id, id]))} />
           <button data-testid={'job-review-' + job.job_id} disabled={busy || !peer}
             onClick={() => run(() => write(at + '/review', { channel: peer }))}>请求独立复核</button>
         </>}
-        {job.verdict && job.verdict.conclusion !== 'agree' && <label><input type="checkbox" checked={dissent} data-testid={'job-dissent-' + job.job_id}
+        {doubted && <label><input type="checkbox" checked={dissent} data-testid={'job-dissent-' + job.job_id}
           onChange={e => setDissent(e.target.checked)} />我已看过复核中的不同意见</label>}
       </>}
-      <Field id={'job-reason-' + job.job_id} label="继续的理由" area value={reason} set={setReason} />
-      <button className="primary" disabled={busy || !reason.trim() || !job.verdict || job.verdict.conclusion !== 'agree' && !dissent}
+      {job.risk?.approval ? <p data-testid={'job-approval-' + job.job_id}>已保存的批准理由 · {job.risk.approval}</p>
+        : <Field id={'job-reason-' + job.job_id} label="继续的理由" area value={reason} set={setReason} />}
+      <button className="primary" disabled={busy || !why || !review && !job.verdict || doubted && !dissent}
         data-testid={'job-approve-' + job.job_id}
-        onClick={() => run(() => decide(at + '/resume', { reason: reason.trim(), dissent_seen: dissent }))}>批准继续</button>
+        onClick={() => run(() => decide(at + '/resume', { reason: why, dissent_seen: dissent }))}>批准继续</button>
       <button disabled={busy} onClick={() => run(() => write(at + '/stop'))}>不继续</button>
     </div>}
     {job.exec === 'unverified' && <Settle job={job} after={after} />}

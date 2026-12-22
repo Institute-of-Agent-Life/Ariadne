@@ -8,7 +8,7 @@ export interface Job {
   proposal?: string; content_sha256?: string; code_change?: string; context_id?: string
   receipt?: { run?: string; run_sha256?: string; reason?: string; ended_at?: string }
   pausable: boolean; background: boolean
-  risk: { reason: string; evidence: string; review_status: string; plan: string; alternative: string; approved: boolean } | null
+  risk: { reason: string; evidence: string; review_status: string; plan: string; alternative: string; approved: boolean; review_of?: string; approval?: string } | null
   verdict?: { conclusion: 'agree' | 'disagree' | 'unsure'; reason: string } | null
 }
 export interface Layer { name: string; state: 'present' | 'missing'; evidence: string[]; missing?: string }
