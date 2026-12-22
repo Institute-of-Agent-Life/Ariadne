@@ -42,7 +42,7 @@ export function useUnanswered() {
   return useMemo(() => unanswered().map(k => ({ ...k, flying: flying.has(k.id) })), [now])
 }
 
-const deliver = <T>({ id, method, path, body, flat }: Kept) =>
+export const deliver = <T>({ id, method, path, body, flat }: Kept) =>
   window.ariadne.request(method, '/v1/' + path, flat ? { request_id: id, ...body } : { request_id: id, body }).then(unwrap<T>)
 
 // The other side may have the order already, and nothing may invite a second

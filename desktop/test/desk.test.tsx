@@ -974,33 +974,140 @@ test('合并途中写的字不丢，也不当作已经合并', async () => {
   expect(el('draft-conflict-text').textContent).toMatch(/他们.*我的，再补一句/)
 })
 
-test('两份都保留：回复丢了再试还是同一份，重开后也是', async () => {
-  await conflicted()
-  replies.set('POST /v1/drafts', () => { throw Error('连接中断') })
+// archive keeps drafts as the core does: a version is never replaced, the same
+// request gets the version that it made, and an old base is a conflict.
+function archive() {
+  type Body = { draft_id: string; task_id: string; base_version: number; by: string; content: Draft['content'] }
+  const all = new Map<string, (Draft & { request: string })[]>()
+  let lose = false
+  const list = () => replies.set('/v1/drafts', { drafts: [...all.values()].map(v => ({ ...v.at(-1)!, changed: [], invalid_jobs: [] })) })
+  const add = (request: string, b: Body) => {
+    const versions = all.get(b.draft_id) ?? []
+    const again = versions.find(v => v.request === request)
+    if (again) return again
+    if (b.base_version < versions.length) {
+      return { ...fail('draft_conflict', '有更新的版本'), start: versions[b.base_version - 1] ?? { ...versions[0], version: 0, content: null },
+        theirs: versions.at(-1), yours: { ...b, version: b.base_version + 1, at: '' }, fields: [] }
+    }
+    const made = { ...b, version: b.base_version + 1, at: '', request }
+    all.set(b.draft_id, [...versions, made])
+    list()
+    replies.set('/v1/drafts/' + b.draft_id, () => ({ latest: all.get(b.draft_id)!.at(-1), versions: all.get(b.draft_id) }))
+    return made
+  }
+  replies.set('POST /v1/drafts', (b: Sent) => {
+    const reply = add(b.request_id, b.body as Body)
+    if (lose) throw Error('连接中断')
+    return reply
+  })
+  const other = (draft_id: string, base_version: number, text: string) =>
+    add('other-' + draft_id + base_version, { draft_id, task_id: 'agent-1', base_version, by: '合作者', content: { label: '一', text } })
+  return { all, other, lost: (on: boolean) => { lose = on }, texts: (id: string) => all.get(id)!.map(v => v.content.text),
+    copy: () => [...all.keys()].find(id => id !== 'draft-1')! }
+}
+// split has a conflict on draft-1, and the answer to keeping both was lost.
+async function split() {
+  const core = archive()
+  core.other('draft-1', 0, '起点')
+  await desk()
+  await click('desk-view-drafts')
+  await click('draft-open-draft-1')
+  core.other('draft-1', 1, '他们')
+  await type('draft-field-text', '我的')
+  await wait(1200)
+  core.lost(true)
   await click('draft-both')
+  core.lost(false)
   expect(local().content.text).toBe('我的')
+  return core
+}
+async function again() {
   await reopen()
   await click('desk-view-drafts')
   await click('draft-open-draft-1')
-  // The first try had arrived after all.
-  const stored = new Map<string, Draft>()
-  replies.set('POST /v1/drafts', (b: Sent) => {
-    const { draft_id, base_version, content } = b.body as ReturnType<typeof posted>[number]
-    if (draft_id === 'draft-1') return clash(version(1, { label: '一', text: '起点' }), version(2, { label: '一', text: '他们' }), content, ['text'])
-    const now = stored.get(draft_id) ?? { ...version(1, { label: '一', text: '我的' }), draft_id }
-    if (base_version < now.version) return clash(version(0, {}), now, content, [])
-    stored.set(draft_id, { ...now, version: base_version + 1, content })
-    return stored.get(draft_id)
-  })
+}
+
+test('两份都保留：回复丢了再试还是同一个请求，重开后也是', async () => {
+  const core = await split()
+  await again()
   await click('draft-save')
   await click('draft-both')
-  const split = posted().filter(b => b.draft_id !== 'draft-1')
-  expect(split.length).toBeGreaterThan(1)
-  expect(new Set(split.map(b => b.draft_id)).size).toBe(1)
+  const made = sent('POST /v1/drafts').filter(b => b.body.draft_id !== 'draft-1')
+  expect(made).toHaveLength(2)
+  expect(made[1]).toEqual(made[0])
+  expect(core.texts(core.copy())).toEqual(['我的'])
   expect(find('draft-conflict')).toBeNull()
   expect(el('draft-state').textContent).toContain('两份都已保留')
   expect(local()).toBeNull()
   expect(el<HTMLTextAreaElement>('draft-field-text').value).toBe('他们')
+})
+
+test('两份都保留：重开后又写了几句而副本没人动过，接着写进副本', async () => {
+  const core = await split()
+  await again()
+  await type('draft-field-text', '我的，又写了')
+  await wait(1200)
+  await click('draft-both')
+  expect(core.texts(core.copy())).toEqual(['我的', '我的，又写了'])
+  expect(core.texts('draft-1')).toEqual(['起点', '他们'])
+  expect(local()).toBeNull()
+})
+
+test.each(['没有再改', '又写了几句'])('两份都保留：副本已被别人改过，重开后%s，都停下来由研究者选', async more => {
+  const core = await split()
+  const id = core.copy()
+  core.other(id, 1, '合作者改的')
+  await again()
+  const text = more === '没有再改' ? '我的' : '我的，又写了'
+  if (more === '没有再改') await click('draft-save')
+  else {
+    await type('draft-field-text', text)
+    await wait(1200)
+  }
+  await click('draft-both')
+  await wait(5000)
+  // Nothing went over the version of the other person, and nothing was lost.
+  expect(core.texts(id)).toEqual(['我的', '合作者改的'])
+  expect(core.texts('draft-1')).toEqual(['起点', '他们'])
+  expect(find('draft-draft-1')).toBeNull()
+  expect(el('draft-' + id).textContent).toMatch(/别人改过.*合作者改的/)
+  expect(el<HTMLTextAreaElement>('draft-field-text').value).toBe(text)
+  expect(JSON.parse(localStorage.getItem('ariadne.draft.' + id)!)).toMatchObject({ base: 1, content: { text } })
+  await click('draft-save')
+  if (more === '又写了几句') {
+    expect(el('draft-merge').disabled).toBe(true)
+    await click('draft-pick-text-yours')
+    await click('draft-merge')
+    expect(core.texts(id)).toEqual(['我的', '合作者改的', text])
+  }
+})
+
+test('两份都保留：读不到副本现在的样子时不说已保留，本机的文字还在', async () => {
+  const core = await split()
+  replies.delete('/v1/drafts/' + core.copy())
+  await click('draft-both')
+  expect(el('draft-state').textContent).not.toContain('已保留')
+  expect(local().content.text).toBe('我的')
+})
+
+test('本机存不下时：副本不送出；写的字照样在屏幕上，并说明关窗会丢', async () => {
+  const core = archive()
+  core.other('draft-1', 0, '起点')
+  await desk()
+  await click('desk-view-drafts')
+  await click('draft-open-draft-1')
+  core.other('draft-1', 1, '他们')
+  const room = full()
+  await type('draft-field-text', '我的')
+  expect(el('draft-draft-1').textContent).toContain('关窗会丢')
+  await wait(1200)
+  await click('draft-both')
+  expect(el('draft-draft-1').textContent).toContain('没有送出')
+  expect([...core.all.keys()]).toEqual(['draft-1'])
+  room.mockRestore()
+  await click('draft-both')
+  expect(core.texts(core.copy())).toEqual(['我的'])
+  expect(find('draft-unkept')).toBeNull()
 })
 
 test('保存的回复丢了，重开后再存一次，核心已有同样的内容就算保存过', async () => {

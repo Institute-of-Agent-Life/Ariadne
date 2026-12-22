@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api'
 import type { Description } from '../../branch'
 import { contested, differing, mergeDraft, type Content, type Draft, type DraftConflict, type DraftView, type Pick, type Task } from '../../desk'
-import { forget, keep, unsaved, unsavedDrafts } from './local'
+import { forget, keep, unsaved, unsavedDrafts, type Copy } from './local'
 import { Choice, Field, Problem } from './parts'
-import { newID, write } from './requests'
+import { deliver, newID, write } from './requests'
 import { useAction, useSaved } from './useDesk'
 
 const names: Record<string, string> = { label: '显示名', text: '正文', rule: '规则', exceptions: '例外', open: '未解决' }
@@ -19,7 +19,7 @@ export type Lead = (run: string, to?: Description | string) => void
 export function Drafts({ tasks, lead }: { tasks: Task[]; lead: Lead }) {
   const [read, setList] = useState<DraftView[]>()
   const list = read ?? []
-  const [open, setOpen] = useState<{ id: string; task: string }>()
+  const [open, setOpen] = useState<{ id: string; task: string; moved?: boolean }>()
   const [task, setTask] = useState('')
   const { busy, error, run } = useAction()
   const load = useCallback(async () => setList((await api<{ drafts: DraftView[] | null }>('drafts')).drafts ?? []), [])
@@ -40,12 +40,14 @@ export function Drafts({ tasks, lead }: { tasks: Task[]; lead: Lead }) {
     <button data-testid="draft-new" disabled={!task} onClick={() => setOpen({ id: 'draft-' + newID(), task })}>新草稿</button>
     <Problem>{error}</Problem>
     {open && <Editor key={open.id} id={open.id} task={open.task} listed={!!read} view={list.find(d => d.draft_id === open.id)}
-      run={tasks.find(t => t.task.task_id === open.task)?.agent?.spec.base_run} saved={load} lead={lead} />}
+      run={tasks.find(t => t.task.task_id === open.task)?.agent?.spec.base_run} saved={load} lead={lead}
+      moved={open.moved} move={id => setOpen({ id, task: open.task, moved: true })} />}
   </section>
 }
 
-function Editor({ id, task, listed, view, run: base, saved, lead }: {
+function Editor({ id, task, listed, view, run: base, saved, lead, moved, move }: {
   id: string; task: string; listed: boolean; view?: DraftView; run?: string; saved: () => Promise<void>; lead: Lead
+  moved?: boolean; move: (id: string) => void
 }) {
   const [start] = useState(() => {
     const mine = unsaved(id)
@@ -53,6 +55,16 @@ function Editor({ id, task, listed, view, run: base, saved, lead }: {
       content: mine?.content ?? view?.content ?? { label: '', text: '' } }
   })
   const [content, setContent] = useState<Content>(start.content)
+  const screen = useRef(content)
+  screen.current = content
+  const [unkept, setUnkept] = useState(false)
+  // Typing goes on without room on this machine, but not without a word.
+  const hold = (base: number, content: Content, copy?: Copy) => {
+    try {
+      keep(id, { base, task, content, copy })
+      setUnkept(false)
+    } catch { setUnkept(true) }
+  }
   const [version, setVersion] = useState(start.version)
   const [recovered, setRecovered] = useState(start.recovered)
   const [clash, setClash] = useState<DraftConflict>()
@@ -64,7 +76,7 @@ function Editor({ id, task, listed, view, run: base, saved, lead }: {
   function change(name: string, value: string) {
     const next = { ...content, [name]: value }
     setContent(next)
-    keep(id, { ...unsaved(id), base: version, task, content: next })
+    hold(version, next, unsaved(id)?.copy)
     // What was picked was another text.
     setPicks(({ [name]: _, ...rest }) => rest)
     setState('未保存')
@@ -78,21 +90,22 @@ function Editor({ id, task, listed, view, run: base, saved, lead }: {
   // The core now holds a version that has dealt with the text mine. What was
   // typed since then is an edit of mine, and is never dropped.
   function follow(now: Draft, mine: Content, done: string) {
-    const typed = unsaved(id)?.content ?? mine
+    const typed = screen.current
     setPicks({})
     if (!differing(typed, mine).length) {
       forget(id)
+      setUnkept(false)
       settle(now, now.content)
       return setState(done)
     }
     const three = { start: { ...now, content: mine }, theirs: now, yours: { ...now, content: typed }, fields: null }
     setState('未保存')
     if (contested(mine, now.content, typed).length) {
-      keep(id, { base: version, task, content: typed })
+      hold(version, typed)
       return setClash(three)
     }
     const next = mergeDraft(three, {})!
-    keep(id, { base: now.version, task, content: next })
+    hold(now.version, next)
     settle(now, next)
   }
   // Another version with the same text is this one, whose answer was lost.
@@ -120,18 +133,26 @@ function Editor({ id, task, listed, view, run: base, saved, lead }: {
     }
   })
   const keepBoth = (theirs: Draft) => run(async () => {
-    const copy = unsaved(id)?.copy ?? 'draft-' + newID()
-    keep(id, { base: version, task, content, copy })
-    try {
-      await put(copy, content, 0)
-    } catch (e) {
-      // An earlier try had arrived with an older text. This one follows it.
-      const older = conflictOf(e)?.theirs
-      if (!older) throw e
-      await put(copy, content, older.version)
+    const copy = unsaved(id)?.copy ?? { request: newID(),
+      body: { draft_id: 'draft-' + newID(), task_id: task, base_version: 0, by: by.trim(), content } }
+    const second = copy.body.draft_id
+    keep(id, { base: version, task, content, copy }) // without room this throws, and nothing is sent
+    setUnkept(false)
+    const { version: mine } = await deliver<Draft>({ id: copy.request, method: 'POST', path: 'drafts', body: copy.body })
+    let { latest: now } = await api<{ latest: Draft }>('drafts/' + encodeURIComponent(second))
+    if (now.version === mine && differing(now.content, content).length) {
+      now = await put(second, content, mine).catch(e => conflictOf(e)?.theirs ?? Promise.reject(e))
     }
-    follow(theirs, content, '两份都已保留')
+    if (!differing(now.content, content).length) {
+      follow(theirs, content, '两份都已保留')
+      return saved()
+    }
+    // Somebody went on with the copy. My text becomes an unsaved edit of it,
+    // and the researcher sees both.
+    keep(second, { base: mine, task, content: screen.current })
+    forget(id)
     await saved()
+    move(second)
   })
   // A pause in typing saves. A conflict or a missing name waits for a person.
   useEffect(() => {
@@ -154,6 +175,8 @@ function Editor({ id, task, listed, view, run: base, saved, lead }: {
     <Field id="draft-by" label="研究者" value={by} set={setBy} />
     {!clash && <button data-testid="draft-save" disabled={busy || !by.trim() || state !== '未保存' && !recovered}
       onClick={() => save(content, version)}>现在保存</button>}
+    {unkept && <p className="warning" role="alert" data-testid="draft-unkept">本机存不下未保存的内容，现在关窗会丢。</p>}
+    {moved && (recovered || clash) && <p className="warning">你的这一份另存后已被别人改过，没有覆盖。请对照两份再决定。</p>}
     {recovered && !clash && <div className="warning" data-testid="draft-recovered">
       {!view ? <p>{listed ? '这份草稿还没有保存过，只在本机。' : '没有读到已保存的草稿，不知道核心里是否有更新的版本。'}</p> : <>
         <p>本机有没保存的内容，基于版本 {version}。核心里现在是版本 {view.version}。</p>
