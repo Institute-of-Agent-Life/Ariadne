@@ -78,16 +78,19 @@ class Contract(Isolated,unittest.TestCase):
         self.assertFalse(grants_for(d,"乙",title,"export","title",local=True))
 
     def test_guarded_release(self):
-        from check import release, visible_at, utc, read
+        from check import release, utc, read
+        from replay import context
+        from test_census import sync
         self.assertFalse(release(["forecast","release"]))
         self.assertFalse(release(["judge","release"]))
         self.assertFalse(release(["judge","forecast","release","forecast","release"]))
         self.assertTrue(release(["judge","forecast","release","judge","receive"]))
         data=read(self.path/"retro.json")
         t=utc("2026-01-02T04:59:59Z")
-        self.assertNotIn("summary",visible_at(data["sources"],None,t))
+        self.assertNotIn("summary",context(data,t,"then"))
         data["sources"]["comment"][3]="2026-01-02T06:00:00Z"
-        self.assertNotIn("summary",visible_at(data["sources"],None,utc("2026-01-02T05:00:00Z")))
+        sync("retro",data,("sources","comment"))
+        self.assertNotIn("summary",context(data,utc("2026-01-02T05:00:00Z"),"then"))
 
     def test_invalid_borrow_and_uncredited_results(self):
         from check import local_copy, compare_results, budget

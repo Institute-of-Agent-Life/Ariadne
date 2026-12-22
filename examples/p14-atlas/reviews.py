@@ -10,6 +10,8 @@ def fold(d,log):
     opinions={}
     reply=None
     revised=False
+    trail={}
+    own=None
     latest=None
     absent=[]
     pair=resolve(d,d["pair"],"pair","structure_pair")
@@ -18,6 +20,7 @@ def fold(d,log):
         need(row["pair"]==d["pair"],"rounds.pair stale")
         need(op in ("seal","absent","open","reply","revise"),"rounds.op")
         if op=="open":
+            need(row["actor"]=="researcher","rounds.open actor")
             need(not opened and latest and latest<utc(row["at"]) and
                  len(sealed)==len(d["seats"])*len(d["structures"]),"rounds.open before complete")
             need(utc(row["at"])<=utc(pair["deadline"]),"rounds.open after deadline")
@@ -46,22 +49,35 @@ def fold(d,log):
                 proof=resolve(d,opinion["evidence"],"rounds.evidence","evidence")
                 need(proof["item"]==opinion["item"],"rounds.evidence claim")
                 need(digest(r) not in opinions,"rounds.opinions duplicate")
+                trail[digest(r)]=dict(seat=seat,original=opinion["item"],current=opinion["item"],history=["initial"])
                 papers.add(p)
                 opinions[digest(r)]=opinion
             need(papers and papers==set(d["structures"][kind]),"rounds.opinions missing paper")
         else:
             need(opened and op in ("reply","revise") and sealed.get(key),"rounds.reply absent or sealed")
-            origin=opinions.get(digest(row["on"]))
-            need(origin and origin["structure"]==ref and origin["seat"]!=seat,"rounds.on opinion")
-            need(row["evidence"]==origin["evidence"] and row["reason"] in ("narrow","retain","withdraw"),"rounds.reply evidence")
             if op=="reply":
-                need(not reply,"rounds.reply duplicate")
-                reply=origin
+                origin=opinions.get(digest(row["on"]))
+                need(origin and origin["structure"]==ref and origin["seat"]!=seat,"rounds.on opinion")
+                need(row["evidence"]==origin["evidence"],"rounds.reply evidence")
+                own=row["by_opinion"]
+                need(own in sealed[key] and not reply and row["id"],"rounds.reply by_opinion")
+                reply=row
             else:
-                need(reply==origin and not revised,"rounds.revise original reply")
+                need(reply and not revised and row["reply"]==reply["id"] and row["id"]!=row["reply"]
+                     and row["id"],"rounds.revise original reply")
+                need(row["own_opinion"]==own and own in sealed[key] and seat==reply["seat"],
+                     "rounds.revise own_opinion seat")
+                item=trail[digest(own)]
+                action=row["action"]
+                need(action in ("narrow","retain","withdraw") and row["scope"] in
+                     d["structures"][kind][opinions[digest(own)]["paper_key"]],"rounds.revise action scope")
+                item.update(current={"retain":item["original"],"withdraw":None,"narrow":row["scope"]}[action],
+                            reply=reply["id"],revision=row["id"])
+                item["history"].append(action)
                 revised=True
     need(opened and revised,"rounds.open reply revision")
-    return len(sealed)-len(absent),sum(len(v) for (_,k),v in sealed.items() if k=="split"),reply,absent
+    return (len(sealed)-len(absent),sum(len(v) for (_,k),v in sealed.items() if k=="split"),
+            origin,absent,list(trail.values()))
 
 
 def derive(d):
@@ -77,8 +93,8 @@ def derive(d):
         need(resolve(d,pair[k],"pair."+kind,"paper_structure")==d["structures"][kind],"pair."+kind+" structure")
     need(pair["goals"]==d["goals"][0] and pair["deadline"]==d["deadline"] and
          pair["shared_work"]==d["common"],"pair goals deadline shared_work")
-    reviews,split_opinions,reply,missing=fold(d,d["rounds"][0])
-    _,_,_,absent=fold(d,d["rounds"][1])
+    reviews,split_opinions,reply,missing,full=fold(d,d["rounds"][0])
+    _,_,_,absent,partial=fold(d,d["rounds"][1])
     need(not missing and absent,"rounds.absent control")
     options={}
     for o in d["destinations"]:
@@ -129,7 +145,7 @@ def derive(d):
                 distinguish=any(x!=y for x,y in d["feelings"]),retained=len(set(d["mechanisms"])),
                 destinations=[o["kind"] for o in choices],costs=[o["cost"] for o in choices],
                 waiting=not d["confirmed"],defer=deferred,reviews=reviews,split_opinions=split_opinions,
-                sealed=not missing,reply=bool(reply),absent=len(absent),unreturned=absent,unsupported=lost,
+                opinions=[full,partial],sealed=not missing,reply=bool(reply),absent=len(absent),unreturned=absent,unsupported=lost,
                 stale=reply["item"] in lost,changed=d["goals"][0]!=d["goals"][-1],
                 old=d["moved"] in merged and h["before"]==h["after"] and len(set(h["schedule"]))==1,
                 figures=[row.index("plot")+1 for row in d["figures"]],

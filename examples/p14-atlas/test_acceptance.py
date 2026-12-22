@@ -163,6 +163,28 @@ class Acceptance(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,self.key+".*test_absent"):
             self.check.validate_scope(self.scope)
 
+    def test_failed_shared_annotation_stats(self):
+        self.key="D/six-borrow-kinds"
+        cases=self.scope[self.key]["cases"]
+        self.tests=[t for c in cases for t in c["tests"]]
+        self.mark()
+        rows=list({self.check.identity(t):t for t in self.all_rows()}.values())
+        ui=next(t for t in cases[0]["tests"] if t["type"]=="e2e")
+        for failed in (True,False):
+            self.streams([dict(t,status="failed") if failed and self.check.identity(t)==self.check.identity(ui) else t for t in rows])
+            path=self.results/"playwright.json"
+            doc=self.check.load(path)
+            spec=next(s for s in doc["suites"][0]["specs"] if s["title"]==ui["name"])
+            spec["tests"][0]["annotations"]=[dict(type="case",description=c["id"])
+                                              for c in cases[int(failed):]]
+            save(path,doc)
+            if failed:
+                text=self.run_gate(cases[0]["id"])
+                for token in (ui["file"],ui["name"],"failed","annotation","stats.unexpected"):
+                    self.assertIn(token,text)
+            else:
+                self.run_gate()
+
     def test_cases(self):
         self.key = "D/six-borrow-kinds"
         cases = self.scope[self.key]["cases"]

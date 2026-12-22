@@ -4,7 +4,10 @@ from records import stream, resolve
 from check import align, utc, need
 
 
-def available(d,name,at,arm,allowed,trail=()):
+def available(d,ref,at,arm,allowed,trail=()):
+    name=ref["id"]
+    if d["materials"].get(name)!=ref or resolve(d,ref,"sources","material")!=d["sources"][name]:
+        return False
     if name in trail or name not in allowed or not d["access"].get(name):
         return False
     if d["owners"][name] not in (None,arm):
@@ -12,12 +15,12 @@ def available(d,name,at,arm,allowed,trail=()):
     log,seq,recorded,arrived,parents=d["sources"][name]
     if utc(recorded)>at or arrived and utc(arrived)>at or not (arrived or parents):
         return False
-    return all(available(d,p["id"],at,arm,allowed,trail+(name,)) for p in parents)
+    return all(available(d,p,at,arm,allowed,trail+(name,)) for p in parents)
 
 
 def context(d,at,arm,heads=None):
     allowed={k for k,(log,seq,*_) in d["sources"].items() if heads is None or seq<=heads.get(log,0)}
-    return sorted(k for k in allowed if available(d,k,at,arm,allowed))
+    return sorted(k for k in allowed if available(d,d["materials"][k],at,arm,allowed))
 
 
 def fold(d,arm):
@@ -81,7 +84,7 @@ def fold(d,arm):
                 need(names==set(context(d,at,arm))-visible,path+" available_at or foreign_arm")
             for name in sorted(names):
                 pool=visible if arm=="then" else visible|names
-                need(available(d,name,at,arm,pool|{name}),path+" sources "+name+" not_released")
+                need(available(d,d["materials"][name],at,arm,pool|{name}),path+" sources "+name+" not_released")
             if arm=="natural":
                 consumed.append(request)
             visible.update(names)
@@ -93,13 +96,19 @@ def fold(d,arm):
 
 
 def fixed(d,initial):
-    change=d["model_step"]
+    change,=stream([d["model_step"]],"model_step")
+    need(change["op"]=="model" and change["arm"]=="natural" and change["change"] in ("m","n")
+         and change["key"]=="group:model" and change["required_field"] in d["materials"],"model_step key")
+    received=[r for event in d["natural"] if event["op"]=="receive" for r in event["inputs"]]
+    start=[d["materials"][name] for name in initial]
+    need(change["inputs"][:len(start)]==start and change["inputs"][len(start):] and
+         all(r in received for r in change["inputs"][len(start):]),"model_step natural inputs")
     keys=[]
     for step in stream(d["natural_fixed"],"natural_fixed"):
         need(step["op"]=="model" and set(step)=={"op","seq","actor","inputs","change","key"},
              "natural_fixed independent "+step["op"])
         need(step["key"]==change["key"] and step["change"]==change["change"],"natural_fixed model key")
-        need([r["id"] for r in step["inputs"]]==initial,"natural_fixed inputs")
+        need(step["inputs"]==start,"natural_fixed inputs")
         keys.append(step["key"])
     need(keys==[change["key"]],"natural_fixed correspondence")
     return "matched" if change["required_field"] in initial else "needs_setup"
@@ -123,6 +132,8 @@ def merge_keys(left,right):
 
 
 def comparable(a,b,tol):
+    if not isinstance(a,dict) or not isinstance(b,dict):
+        return a==b
     for key in set(a)|set(b):
         if key in ("at","id","version","by"):
             continue
@@ -156,16 +167,19 @@ def divergence(origin,arm,doc=None,finished=True,skip=(),missing=(),tolerance="1
     for key,reordered in merge_keys(list(a),list(b)):
         x,y=a.get(key),b.get(key)
         role=(y or x)["role"]
-        if role=="human":
-            out["human_change"].append(key)
-            continue
         if (key in missing or not y and key not in skip and not finished or
             any(s and (s["status"] not in ("executed","replayed") or s["output"] is None) for s in (x,y))):
             out["unknown"].append(key)
             continue
+        if role=="human":
+            out["human_change"].append(key)
+            continue
         if reordered:
             out["reordered"].append(key)
-        if reordered or not x or not y or not comparable(value(x),value(y),Decimal(tolerance)):
+        def inputs(row):
+            return [resolve(doc,r,"paths.inputs") if doc else r for r in row.get("inputs",[])]
+        changed=role=="technical" and x and y and inputs(x)!=inputs(y)
+        if changed or reordered or not x or not y or not comparable(value(x),value(y),Decimal(tolerance)):
             category="data" if role=="technical" else role
             need(category in ("data","choice","result"),"paths role")
             out[category].append(key)
@@ -181,65 +195,103 @@ def divergence(origin,arm,doc=None,finished=True,skip=(),missing=(),tolerance="1
 def chain(d,item):
     sample=resolve(d,item["sample"],"traces.sample","sample")
     clean=resolve(d,sample["clean"],"traces.clean","cleaning")
-    units=clean["units"]
-    need(units==d["units"] and clean["rule"] in ("merge","split"),"traces.clean units")
-    n=len(set(units)) if clean["rule"]=="merge" else len(units)
-    need(n==sample["n"] and sample["eligible"] is (n>=d["threshold"]),"traces.sample eligibility")
-    run=resolve(d,item["estimate"],"traces.estimate","estimate_input")
-    need(run["sample"]==item["sample"] and set(run["values"])=={str(i) for i in range(n)},
-         "traces.estimate sample binding")
+    version=resolve(d,clean["data"],"traces.data","path_data")["value"]
+    rule=resolve(d,clean["rule"],"traces.rule","path_change")["value"]
+    need(rule in ("merge","split") and version in d["versions_data"],"traces.clean rule data")
+    counts={}
+    values={}
+    for row in d["versions_data"][version]:
+        unit=row["unit"]
+        counts[unit]=counts.get(unit,0)+1
+        if rule=="merge" and counts[unit]>1:
+            continue
+        key=unit if counts[unit]==1 else unit+"#"+str(counts[unit])
+        need(key not in values and type(row["value"]) is int and row["value"] in (0,1),
+             "traces.data member value")
+        values[key]=row["value"]
+    n=len(values)
+    path_sample=resolve(d,sample["output"],"traces.sample","path_sample")
+    need(n and list(values)==sample["members"]==path_sample["members"],"traces.sample members")
+    need(n==sample["n"] and str(n)==path_sample["value"] and sample["eligible"] is (n>=d["threshold"]),
+         "traces.sample eligibility")
+    estimate=resolve(d,item["estimate"],"traces.estimate","estimate_input")
+    need(estimate["sample"]==item["sample"] and estimate["values"]==values and
+         all(type(v) is int for v in estimate["values"].values()),"traces.estimate values sample binding")
+    run=resolve(d,item["receipt"],"traces.receipt","receipt")
+    need(run["input"]==item["estimate"] and run["n"]==n,"traces.receipt input binding")
+    result=resolve(d,run["result"],"traces.result","path_result")
+    p=Decimal(sum(values.values()))/n
+    se=(p*(1-p)/n).sqrt()
+    import re
+    numbers=[result["se"],result["value"],run["estimate"]]+result["interval"]
+    need(len(numbers)==5 and all(type(v) is str and re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?",v)
+                                 for v in numbers),"traces.result decimal")
+    need(result["n"]==n and result["term"]=="share" and result["estimand"]=="indicator"
+         and result["unit"]=="product" and result["scale"]=="fraction" and
+         result["status"]=="succeeded","traces.result specification")
+    need(all(abs(Decimal(v)-wanted)<=Decimal("1e-9") for v,wanted in zip(numbers,[se,p,p,p,p])),
+         "traces.receipt estimate result")
     sentence=resolve(d,item["sentence"],"traces.sentence","sentence")
-    need(sentence["estimate"]==item["estimate"] and
-         sentence["text"]==f"樣本 {n}，正例 {sum(run['values'].values())}","traces.sentence text")
-    return run["values"]
+    need(sentence["receipt"]==item["receipt"] and
+         sentence["text"]==f"樣本 {n}，正例 {sum(values.values())}","traces.sentence text")
+    return values
 
 
 def paths(d):
     rows=d["paths"]
-    counts=[len(set(d["units"])),len(d["units"])]
+    routes={"origin":("x","merge","m"),"then":("x","split","m"),
+            "now":("y","split","n"),"natural":("y","split","m"),
+            "v104-merge":("z","merge","m"),"v104-split":("z","split","m")}
+    need(rows.keys()==routes.keys() and len(d["traces"])==len(rows),"traces.paths coverage")
+    need(d["contrasts"]==[["origin","then"],["v104-merge","v104-split"]],"traces.contrasts")
+    need(set(d["versions_data"])==set("xyz"),"versions_data declarations")
+    for key,version in d["versions_data"].items():
+        expected=d["units"][:-1] if key=="y" else d["units"]
+        need([r["unit"] for r in version]==expected and
+             [r["value"] for r in version]==[int(key=="y" or key=="z" and i==9)
+                                              for i in range(len(expected))],"versions_data."+key+" units values")
     need(len({path[0]["key"] for path in rows.values()})==1,"paths.human change key")
-    for name,path in rows.items():
+    estimates={}
+    counts=[]
+    for name,item in zip(routes,d["traces"]):
+        run=resolve(d,item["receipt"],"traces.receipt","receipt")
+        need(run["run"]==name,"traces.receipt "+name+" binding")
+        sample=resolve(d,item["sample"],"traces.sample","sample")
+        clean=resolve(d,sample["clean"],"traces.clean","cleaning")
+        estimate=resolve(d,item["estimate"],"traces.estimate","estimate_input")
+        need(estimate["sample"]==item["sample"],"traces.estimate sample binding")
+        expected={"change:14":clean["rule"],"model":estimate["model"],"data":clean["data"],
+                  "sample":sample["output"],"result":run["result"]}
         prev=[]
-        for step in path:
-            need(step["status"] in ("executed","replayed","hypothetical","awaiting_authorization"),
-                 "paths."+name+".status")
+        keys=[]
+        for step in rows[name]:
             k=step["key"]
-            expected={"human":"change","choice":k,"data":"data","result":"result"}.get(step["role"])
-            need(expected==k.split(":")[0] and step["output"]["kind"]=="path_"+expected and
-                 (step["role"]!="choice" or k in ("model","sample")),"paths."+name+".role key")
-            need(step["inputs"]==prev,"paths."+name+" inputs")
-            obj=resolve(d,step["output"],"paths."+name)
-            if k=="model":
-                need(obj["value"] in ("m","n"),"paths.model declaration")
-            if k=="data":
-                need(obj["value"] in ("x","y"),"paths.data declaration")
-            if step["role"]=="result":
-                need(obj["n"]==int(resolve(d,path[1]["output"],"paths.sample")["value"]),
-                     "paths.result sample size")
-                import re
-                need(obj["term"]=="share" and obj["estimand"]=="indicator" and obj["unit"]=="product"
-                     and obj["scale"]=="fraction" and obj["status"]=="succeeded","paths."+name+" result specification")
-                need(len(obj["interval"])==2 and all(re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?",x)
-                     for x in [obj["value"],obj["se"]]+obj["interval"]),"paths.result decimal")
-                need(Decimal(obj["interval"][0])<=Decimal(obj["value"])<=Decimal(obj["interval"][1]),
-                     "paths.result interval")
-                p=Decimal(obj["value"])
-                need(0<=p<=1 and abs(Decimal(obj["se"])-(p*(1-p)/obj["n"]).sqrt())<=Decimal("1e-9")
-                     and all(0<=Decimal(x)<=1 for x in obj["interval"]),"paths.result binary se interval")
-            if step["key"]=="sample":
-                need(obj["value"] in list(map(str,counts)),"paths."+name+".sample n")
-            prev=[step["output"]]
+            path="paths."+name+"."+k
+            need(step["status"] in ("executed","replayed","hypothetical","awaiting_authorization"),
+                 path+".status")
+            need(isinstance(step["op"],str) and step["op"].strip(),path+".op")
+            if step["role"]=="technical":
+                need(step["inputs"] and k not in expected,path+" technical inputs")
+                for r in step["inputs"]:
+                    resolve(d,r,path+".inputs")
+                if step["output"] is not None:
+                    resolve(d,step["output"],path+".output")
+                continue
+            role={"change:14":"human","sample":"choice","model":"choice","data":"data","result":"result"}
+            need(k in role and step["op"]==k.split(":")[0] and step["role"]==role[k],path+".role key")
+            keys.append(k)
+            need(step["inputs"]==prev,path+" inputs")
+            if step["output"] is not None:
+                need(step["output"]==expected[k] and step["output"]["id"]==name+"-"+k.split(":")[0],
+                     path+" trace binding")
+            prev=[expected[k]]
+        need(keys==["change:14","sample","model","data","result"],"paths."+name+" steps order")
+        vals=chain(d,item)
+        signature=tuple(resolve(d,expected[k],"paths."+name)["value"] for k in ("data","change:14","model"))
+        need(signature==routes[name],"paths."+name+" data rule model")
+        estimates[name]=Decimal(sum(vals.values()))/len(vals)
+        if name in d["contrasts"][0]:
+            counts.append(len(vals))
     diffs=[divergence(rows["origin"],rows[k],d) for k in ("then","now","natural")]
-    outcomes=[]
-    for i,pair in enumerate(d["traces"]):
-        a,b=[chain(d,item) for item in pair]
-        for name,item in zip(("origin","then"),pair):
-            step=rows[name][1]
-            need(len(step["samples"])==len(d["traces"]) and step["samples"][i]==item["sample"] and
-                 resolve(d,item["sample"],"traces.sample")["n"]==
-                 int(resolve(d,step["output"],"paths.sample")["value"]),
-                 "traces.sample "+name+" binding")
-        outcomes.append(sum(a.values())*len(b)==sum(b.values())*len(a))
-    values=[resolve(d,rows[k][-1]["output"],"paths.result")["value"] for k in ("origin","then","now")]
-    need(outcomes==[values[0]==v for v in values[1:]],"paths.result traces")
+    outcomes=[abs(estimates[a]-estimates[b])<=Decimal("1e-9") for a,b in d["contrasts"]]
     return diffs,counts,outcomes

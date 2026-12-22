@@ -12,24 +12,46 @@ def dispatch(d, chosen, actions=None, budget=None):
     results = []
     registered = 0
     override_spent = [0,0,0]
+    completed={}
+    version=1
+    first=d["first"]
+    eligible=set(first)
+    adaptive=chosen[len(first):len(first)+d["quotas"][1]]
     for row in stream(d["actions"] if actions is None else actions,"actions"):
         op = row["op"]
+        if op=="discovery":
+            finding=d["discovery"]
+            need(version==1 and all(k in completed for k in first) and
+                 row["receipts"]==[completed[k] for k in first],"actions.discovery first results")
+            need(row["evidence"] and row["evidence"]==finding["evidence"],"actions.discovery evidence")
+            version=2
+            eligible.update(adaptive)
+            continue
         need(op in ("dispatch","stop","start","void","failed","result"),"actions.op")
         if op=="stop":
             stopped=True
             continue
-        if stopped and op=="dispatch":
-            results.append("exploration_stopped")
-            continue
+        if op=="dispatch":
+            need(integer(row["plan_version"]) in (1,2) and row["plan_version"]<=version,
+                 "actions.dispatch plan_version")
         ref = row["proposal"]
         p = resolve(d,ref,"actions.proposal","proposal_input")
         slot = integer(p["slot"])
         need(ref in d["proposals"] and slot<len(chosen) and chosen[slot]==p["combination"],
              "actions.proposal combination")
+        need(p["base"]==d["baseline"] and resolve(d,p["base"],"actions.base","baseline_input")
+             ==dict(lever="dedupe",value="text"),"actions.proposal base")
         if op=="dispatch":
+            required=2 if p["combination"] in adaptive else 1
+            need(row["plan_version"]==required and version>=required and
+                 (p["combination"] in eligible or slot>=len(first)+len(adaptive)),
+                 "actions.dispatch plan_version before discovery")
             g = row["grant"]
             grant = resolve(d,g,"actions.grant","authorization_input")
             need(grant["proposal"]==ref,"actions.grant wrong proposal")
+            if stopped:
+                results.append("exploration_stopped")
+                continue
             need(digest(g) not in seen,"actions.grant duplicate")
             seen.add(digest(g))
             charge = [1,integer(row["cost"]),integer(row["minutes"])]
@@ -63,8 +85,9 @@ def dispatch(d, chosen, actions=None, budget=None):
                     outcome = resolve(d,row["receipt"],"actions.receipt","trial_result")
                     need(outcome==dict(proposal=ref,combination=p["combination"]),"actions.result binding")
                     done[slot]=outcome["combination"]
+                    completed[p["combination"]]=row["receipt"]
                 del slots[slot]
-    return dict(available=[x-y for x,y in zip(limits,spent)],override_balance=[x-y for x,y in zip(limits,override_spent)],
+    return dict(plan_version=version,available=[x-y for x,y in zip(limits,spent)],override_balance=[x-y for x,y in zip(limits,override_spent)],
                 registrations=registered,results=results,done=done,spent=spent)
 
 
@@ -94,11 +117,19 @@ def proposal(d,c):
     if combo!=p:
         return "rejected"
     base = resolve(d,p["base"],"challenge.test.base","baseline_input")
-    if p["lever"]=="restore_record" and not p.get("selection"):
-        return "needs_setup"
-    if (base!=dict(lever=p["lever"],value=p["old"]) or p["lever"]!="dedupe" or
-            p["old"]==p["new"] or p["new"] not in ("all","text","user") or
-            p["selection"] is not None or p["parent"] is not None):
+    if (p["base"]!=d["baseline"] or p["base"]["id"]!="t01" or
+            base!=dict(lever="dedupe",value="text") or p.get("parent") is not None):
+        return "rejected"
+    if p["lever"]=="restore_record":
+        if (set(p)-{"selection"}!={"base","lever","add","parent"} or
+                p["add"]!=d["levers"]["restore_record"] or len(p["add"])!=1):
+            return "rejected"
+        if not p.get("selection"):
+            return "needs_setup"
+        return "direct" if p["selection"]==p["add"][0] else "rejected"
+    if (set(p)!={"base","lever","old","new","selection","parent"} or
+            p["lever"]!="dedupe" or p["old"]!=base["value"] or
+            p["old"]==p["new"] or p["new"] not in d["levers"]["dedupe"] or p["selection"] is not None):
         return "rejected"
     return "direct"
 
@@ -111,6 +142,8 @@ def evidence(d):
     missing=attention(people,rows[1:],c["window"],rows[1:])[0]
     seen=attention(people,rows,rows[0][2],rows)[0]
     review=d["review"]
+    need(d["levers"]==dict(dedupe=["text","all","user"],restore_record=["c00650"]),
+         "levers t01 declaration")
     valid = proposal(d,c)
     days = [(utc(t)-utc(c["release"])).days for t in c["comments"]]
     need(c["basis"]=="month" and c["why"].strip()

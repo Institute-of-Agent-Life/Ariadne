@@ -1187,20 +1187,6 @@
         "actor": "Claude Code",
         "op": "reply",
         "seat": "Claude Code",
-        "on": {
-          "study": "甲",
-          "kind": "opinion",
-          "id": "op0-2p1",
-          "version": 0,
-          "sha256": "03a5d9bc51a792c3f0140444b38726e291c2cda6cace78dc994b0ab5652dad48"
-        },
-        "evidence": {
-          "study": "甲",
-          "kind": "evidence",
-          "id": "proof0-2p1",
-          "version": 1,
-          "sha256": "f867ca415b0709d22366aedfb8e9b98f776479f0217577a6f9fbb8e5699dd2a6"
-        },
         "structure": {
           "study": "甲",
           "kind": "paper_structure",
@@ -1215,27 +1201,34 @@
           "version": 0,
           "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
         },
-        "reason": "narrow"
+        "id": "reply-0",
+        "on": {
+          "study": "甲",
+          "kind": "opinion",
+          "id": "op0-2p1",
+          "version": 0,
+          "sha256": "03a5d9bc51a792c3f0140444b38726e291c2cda6cace78dc994b0ab5652dad48"
+        },
+        "evidence": {
+          "study": "甲",
+          "kind": "evidence",
+          "id": "proof0-2p1",
+          "version": 1,
+          "sha256": "f867ca415b0709d22366aedfb8e9b98f776479f0217577a6f9fbb8e5699dd2a6"
+        },
+        "by_opinion": {
+          "study": "甲",
+          "kind": "opinion",
+          "id": "op0-0p1",
+          "version": 0,
+          "sha256": "dd14d01f75582c4e942423ef7ce45e43efb06d34cf91547582bac9fcc2faddbc"
+        }
       },
       {
         "seq": 9,
         "actor": "Claude Code",
         "op": "revise",
         "seat": "Claude Code",
-        "on": {
-          "study": "甲",
-          "kind": "opinion",
-          "id": "op0-2p1",
-          "version": 0,
-          "sha256": "03a5d9bc51a792c3f0140444b38726e291c2cda6cace78dc994b0ab5652dad48"
-        },
-        "evidence": {
-          "study": "甲",
-          "kind": "evidence",
-          "id": "proof0-2p1",
-          "version": 1,
-          "sha256": "f867ca415b0709d22366aedfb8e9b98f776479f0217577a6f9fbb8e5699dd2a6"
-        },
         "structure": {
           "study": "甲",
           "kind": "paper_structure",
@@ -1250,7 +1243,17 @@
           "version": 0,
           "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
         },
-        "reason": "narrow"
+        "id": "revision-0",
+        "reply": "reply-0",
+        "own_opinion": {
+          "study": "甲",
+          "kind": "opinion",
+          "id": "op0-0p1",
+          "version": 0,
+          "sha256": "dd14d01f75582c4e942423ef7ce45e43efb06d34cf91547582bac9fcc2faddbc"
+        },
+        "action": "narrow",
+        "scope": "draft"
       }
     ],
     [
@@ -1458,20 +1461,6 @@
         "actor": "Claude Code",
         "op": "reply",
         "seat": "Claude Code",
-        "on": {
-          "study": "甲",
-          "kind": "opinion",
-          "id": "op1-2p1",
-          "version": 0,
-          "sha256": "5abe20536edb0887ebb079a3d015c5d2c1907db36ea98a0fc8ae662bf0d39bdc"
-        },
-        "evidence": {
-          "study": "甲",
-          "kind": "evidence",
-          "id": "proof1-2p1",
-          "version": 1,
-          "sha256": "f867ca415b0709d22366aedfb8e9b98f776479f0217577a6f9fbb8e5699dd2a6"
-        },
         "structure": {
           "study": "甲",
           "kind": "paper_structure",
@@ -1486,27 +1475,34 @@
           "version": 0,
           "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
         },
-        "reason": "narrow"
+        "id": "reply-1",
+        "on": {
+          "study": "甲",
+          "kind": "opinion",
+          "id": "op1-2p1",
+          "version": 0,
+          "sha256": "5abe20536edb0887ebb079a3d015c5d2c1907db36ea98a0fc8ae662bf0d39bdc"
+        },
+        "evidence": {
+          "study": "甲",
+          "kind": "evidence",
+          "id": "proof1-2p1",
+          "version": 1,
+          "sha256": "f867ca415b0709d22366aedfb8e9b98f776479f0217577a6f9fbb8e5699dd2a6"
+        },
+        "by_opinion": {
+          "study": "甲",
+          "kind": "opinion",
+          "id": "op1-0p1",
+          "version": 0,
+          "sha256": "089aca7cd7ab2675c24f85446c1de6666db6d012924d1e976f756b6ccac8c50a"
+        }
       },
       {
         "seq": 9,
         "actor": "Claude Code",
         "op": "revise",
         "seat": "Claude Code",
-        "on": {
-          "study": "甲",
-          "kind": "opinion",
-          "id": "op1-2p1",
-          "version": 0,
-          "sha256": "5abe20536edb0887ebb079a3d015c5d2c1907db36ea98a0fc8ae662bf0d39bdc"
-        },
-        "evidence": {
-          "study": "甲",
-          "kind": "evidence",
-          "id": "proof1-2p1",
-          "version": 1,
-          "sha256": "f867ca415b0709d22366aedfb8e9b98f776479f0217577a6f9fbb8e5699dd2a6"
-        },
         "structure": {
           "study": "甲",
           "kind": "paper_structure",
@@ -1521,7 +1517,17 @@
           "version": 0,
           "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
         },
-        "reason": "narrow"
+        "id": "revision-1",
+        "reply": "reply-1",
+        "own_opinion": {
+          "study": "甲",
+          "kind": "opinion",
+          "id": "op1-0p1",
+          "version": 0,
+          "sha256": "089aca7cd7ab2675c24f85446c1de6666db6d012924d1e976f756b6ccac8c50a"
+        },
+        "action": "narrow",
+        "scope": "draft"
       }
     ]
   ],

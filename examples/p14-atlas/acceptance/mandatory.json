@@ -1978,5 +1978,955 @@
     "file": "examples/p14-atlas/test_regressions.py",
     "name": "test_missing_cell_16",
     "class": "Schema"
+  },
+  {
+    "file": "examples/p14-atlas/test_acceptance.py",
+    "name": "test_failed_shared_annotation_stats",
+    "class": "Acceptance"
+  },
+  {
+    "file": "examples/p14-atlas/test_cases.py",
+    "name": "test_V97_06_actor",
+    "class": "Cases"
+  },
+  {
+    "file": "examples/p14-atlas/test_census.py",
+    "name": "test_required_fields",
+    "class": "Census"
+  },
+  {
+    "file": "examples/p14-atlas/test_fixture.py",
+    "name": "test_generated_target_without_receipt",
+    "class": "Fixture"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_old_pair",
+    "class": "Opinions"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_other_opinion",
+    "class": "Opinions"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_seat_opens_round",
+    "class": "Opinions"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_third_seat",
+    "class": "Opinions"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_retain",
+    "class": "Opinions"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_withdraw",
+    "class": "Opinions"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_equal_technical_op",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_equal_time",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_fixed_new_base",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_late_parent",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_member",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_one_value",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_positive_pair",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_same_study_receipts",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_missing_model_step",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_null_change",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_null_output",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_technical_inputs",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_technical_output",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_two_receipts",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_early_ae",
+    "class": "Plans"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_early_af",
+    "class": "Plans"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_no_evidence",
+    "class": "Plans"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_proposal_base",
+    "class": "Plans"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_bad_parent",
+    "class": "Plans"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_removed_selection",
+    "class": "Plans"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_restore_selection",
+    "class": "Plans"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_stop_before_discovery",
+    "class": "Plans"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_unknown_base",
+    "class": "Plans"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_unrelated",
+    "class": "Plans"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_user_base",
+    "class": "Plans"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_cross_list",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_empty_GET_v1_explorations",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_empty_GET_v1_explorations_suggestions",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_empty_GET_v1_maps",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_empty_GET_v1_maps_id_cells",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_empty_GET_v1_maps_id_changes",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_empty_GET_v1_maps_id_versions",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_empty_GET_v1_maps_snapshots",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_empty_GET_v1_papers_id_structures",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_empty_GET_v1_retro",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_empty_GET_v1_retro_cuts",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_empty_GET_v1_retro_id_arms_natural_needs",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_empty_GET_v1_retro_mechanisms",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_empty_GET_v1_share_borrows",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_empty_GET_v1_share_grants",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_empty_GET_v1_share_incoming",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_empty_GET_v1_share_links",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_empty_GET_v1_share_propagations",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_empty_ariadne_explore_list",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_empty_ariadne_explore_suggestions",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_empty_ariadne_map_list",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_hidden_GET_v1_explorations",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_hidden_GET_v1_explorations_suggestions",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_hidden_GET_v1_maps",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_hidden_GET_v1_maps_id_cells",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_hidden_GET_v1_maps_id_changes",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_hidden_GET_v1_maps_id_versions",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_hidden_GET_v1_maps_snapshots",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_hidden_GET_v1_papers_id_structures",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_hidden_GET_v1_retro",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_hidden_GET_v1_retro_cuts",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_hidden_GET_v1_retro_id_arms_natural_needs",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_hidden_GET_v1_retro_mechanisms",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_hidden_GET_v1_share_borrows",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_hidden_GET_v1_share_grants",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_hidden_GET_v1_share_incoming",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_hidden_GET_v1_share_links",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_hidden_GET_v1_share_propagations",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_hidden_ariadne_explore_list",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_hidden_ariadne_explore_suggestions",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_hidden_ariadne_map_list",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_missing_GET_v1_explorations",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_missing_GET_v1_explorations_suggestions",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_missing_GET_v1_maps",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_missing_GET_v1_maps_id_cells",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_missing_GET_v1_maps_id_changes",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_missing_GET_v1_maps_id_versions",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_missing_GET_v1_maps_snapshots",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_missing_GET_v1_papers_id_structures",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_missing_GET_v1_retro",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_missing_GET_v1_retro_cuts",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_missing_GET_v1_retro_id_arms_natural_needs",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_missing_GET_v1_retro_mechanisms",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_missing_GET_v1_share_borrows",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_missing_GET_v1_share_grants",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_missing_GET_v1_share_incoming",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_missing_GET_v1_share_links",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_missing_GET_v1_share_propagations",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_missing_ariadne_explore_list",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_missing_ariadne_explore_suggestions",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_missing_ariadne_map_list",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_other_subject",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_scalar_GET_v1_explorations",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_scalar_GET_v1_explorations_suggestions",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_scalar_GET_v1_maps",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_scalar_GET_v1_maps_id_cells",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_scalar_GET_v1_maps_id_changes",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_scalar_GET_v1_maps_id_versions",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_scalar_GET_v1_maps_snapshots",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_scalar_GET_v1_papers_id_structures",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_scalar_GET_v1_retro",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_scalar_GET_v1_retro_cuts",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_scalar_GET_v1_retro_id_arms_natural_needs",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_scalar_GET_v1_retro_mechanisms",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_scalar_GET_v1_share_borrows",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_scalar_GET_v1_share_grants",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_scalar_GET_v1_share_incoming",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_scalar_GET_v1_share_links",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_scalar_GET_v1_share_propagations",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_scalar_ariadne_explore_list",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_scalar_ariadne_explore_suggestions",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_scalar_ariadne_map_list",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_shared_bad_payload",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_sibling_leak_validator",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_type_GET_v1_explorations",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_type_GET_v1_explorations_suggestions",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_type_GET_v1_maps",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_type_GET_v1_maps_id_cells",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_type_GET_v1_maps_id_changes",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_type_GET_v1_maps_id_versions",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_type_GET_v1_maps_snapshots",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_type_GET_v1_papers_id_structures",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_type_GET_v1_retro",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_type_GET_v1_retro_cuts",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_type_GET_v1_retro_id_arms_natural_needs",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_type_GET_v1_retro_mechanisms",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_type_GET_v1_share_borrows",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_type_GET_v1_share_grants",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_type_GET_v1_share_incoming",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_type_GET_v1_share_links",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_type_GET_v1_share_propagations",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_type_ariadne_explore_list",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_type_ariadne_explore_suggestions",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_type_ariadne_map_list",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_wrong_request",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_borrow",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_cite",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_compare",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_export",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_grants_GET_v1_share_propagations_id_compare",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_grants_POST_v1_share_borrows",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_grants_POST_v1_share_borrows_id_check",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_grants_POST_v1_share_borrows_id_fork",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_grants_POST_v1_share_incoming_target_id_accept",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_grants_POST_v1_share_incoming_target_id_preview",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_grants_POST_v1_share_incoming_target_id_rerun",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_grants_POST_v1_share_links",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_grants_POST_v1_share_links_id_decide",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_grants_ariadne_share_borrow",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_grants_ariadne_share_check",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_grants_ariadne_share_compare",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_grants_ariadne_share_link",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_run",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_search",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_see",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_sibling_sources",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_similar",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_grant",
+    "class": "Required"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_on",
+    "class": "Required"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_receipt",
+    "class": "Required"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_sentence",
+    "class": "Required"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_equal_published_commit",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_equal_published_recover",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_equal_reordered",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_equal_unpublished_recover",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_batch_sibling",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_before_binding",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_claim",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_definition",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_judgment",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_keep_borrow",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_keep_export",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_measure",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_refusal_swap",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_repeat_may",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_repeat_merge",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_ruleset",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_script",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_source",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_swap_runs",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_sweep_swap",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_wrong_bytes",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_wrong_run",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_block",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_void",
+    "class": "Rights"
   }
 ]

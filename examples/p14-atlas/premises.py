@@ -45,10 +45,10 @@ FIXED = {
                  restored="version A")
 }
 
-RELATIONS = dict(share="objects grants adoptions borrows revisions probe version_events copies purpose batch phases targets refusal sweep",
+RELATIONS = dict(share="indexes objects grants adoptions borrows revisions probe version_events copies purpose batch phases targets refusal sweep",
                  atlas="session setting cells history targets combinations batches saved",
-                 explore="resources objects proposals actions caps_actions review readable record_seq challenge attention candidates",
-                 retro="objects materials owners access model_step natural_fixed retained traces now natural sources then paths versions papers units",
+                 explore="baseline levers resources objects proposals actions caps_actions review readable record_seq challenge attention candidates",
+                 retro="versions_data contrasts objects materials owners access model_step natural_fixed retained traces now natural sources then paths versions papers units",
                  paper="objects pair decisions rounds history arms structures destinations lost")
 
 
@@ -132,7 +132,7 @@ def retro(d):
     compare([["甲",1,"2025-12-01T00:00:00Z",False],["乙",1,"2026-07-02T01:00:00Z",False],
              ["丙",1,"2025-12-02T00:00:00Z",True],["丙",2,"2026-08-01T00:00:00Z",False],
              ["未知",1,None,False]],d["papers"],"papers V107")
-    need(type(d["paths"]) is dict and set(d["paths"])=={"origin","then","now","natural"},"paths")
+    need(type(d["paths"]) is dict and set(d["paths"])=={"origin","then","now","natural","v104-merge","v104-split"},"paths")
     for arm in d["paths"]:
         compare(["change:14","sample","model","data","result"],[s["key"] for s in d["paths"][arm]],"paths."+arm)
 

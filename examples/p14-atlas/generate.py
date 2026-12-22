@@ -123,7 +123,7 @@ def make_retro():
                 revision=["old","split","split-again"], exposure=["now"], engine="assistant",
                 paths={"origin":[["change","merge"],["sample","9"],["model","m"],["data","x"],["result","0"]],
                        "then":[["change","split"],["sample","10"],["model","m"],["data","x"],["result","0"]],
-                       "now":[["change","split"],["sample","9"],["model","n"],["data","x"],["result","1"]],
+                       "now":[["change","split"],["sample","9"],["model","n"],["data","y"],["result","1"]],
                        "natural":[["change","split"],["sample","9"],["model","m"],["data","y"],["result","1"]]},
                 sample_keys=[["one","two"],["one","insert","two"]], logs=[[1,2,3],[1,3]],
                 versions=[["estimate",ts("01:00")],["estimate",ts("05:00")]],
@@ -183,7 +183,7 @@ def generate():
     for name,data in encoded.items():
         (ROOT/(name+".json")).write_text(data,encoding="utf8")
 
-SOURCE = {'share': 'ef1dac227d1f4870b6ff22771b2ce072392e9c1835ce8dee483b74edf188867c', 'atlas': '9a4d607718c6ca0c817dfc1e58075e1cf592f2100609f690bc29a2834f1d71c9', 'explore': 'a5b59dab5a85fefdffb89f9542ee8b379766c888def67a17261741bb276ecd25', 'retro': 'a58e089a5ecd422022ddc848c8cfb9b3b195faf671a99dddcb0b1d4cfecca913', 'paper': 'd025f5cbae0ac55aa449e9d689d5c4574089f0d577a71ec77f4e9df7977a3262'}
+SOURCE = {'share': '518332d101a9dcdf74a772b5aaa598bd59500aa589a0427ba7c8598741f58bf5', 'atlas': '9a4d607718c6ca0c817dfc1e58075e1cf592f2100609f690bc29a2834f1d71c9', 'explore': '82c1b1cac6742a1d1d6c3a2ad2406e79a1559be2ac6a445721fc30199ecea5ed', 'retro': 'efbf97f92106394b59acf8b1e612233205e50b78aec9d2fafce865724123a084', 'paper': '16e6d1e562703547e9d11b4ef00e425816eaa23f57625f2e2bae437aedc877b0'}
 
 def answers(sources):
     a=sources["atlas"]
@@ -199,6 +199,20 @@ def answers(sources):
             if "samples" in entry else "not_run" if entry["approved"] else "restricted"
             for k,entry in sources["share"]["adoptions"].items()}
 
+    def target_result(row):
+        events={e["op"]:e for e in row["events"]}
+        if "result" not in events:
+            return "not_run"
+        def content(ref):
+            obj=sources["share"]["objects"][ref["study"]+ref["id"]+str(ref["version"])]
+            return obj["content"]
+        receipt=content(events["result"]["receipt"])
+        run=content(receipt["rerun"])
+        if (receipt["target_id"]!=sha(row["target"])[:40] or run["target_id"]!=receipt["target_id"]
+                or receipt["rerun"]!=events["rerun"]["run"]):
+            raise ValueError("share.json targets result binding")
+        return "changed" if mean_difference(run["samples"]) else "unchanged"
+
     # Synthetic worked solutions. Arithmetic in counts, discrete units and exact fractions.
     borrow = {}
     for kind, local, edit, stop in [
@@ -211,11 +225,11 @@ def answers(sources):
         borrow[kind] = dict(copy=[local,True],edit=edit,stop=[stop,True])
     share = dict(retained_permissions=2,inadequate=1,probe_size=3,access_counts=dict(see=3,search=3,similar=4,borrow=16,run=6,export=0,cite=0,compare=3),
                  excerpt=True,checked=2,changed_labels=True,batch="ok", publications=[[0,None],[1,"撤回前已提交"],[0,"撤回前已提交"],[1,None]],
-                 target_results=[status["乙"] for _ in sources["share"]["targets"]],borrow=borrow,requests=2, owner=["甲","乙"],nested=False, visible=["乙"],
+                 target_results=[target_result(row) for row in sources["share"]["targets"]],borrow=borrow,requests=2, owner=["甲","乙"],nested=False, visible=["乙"],
                  denied=[False]*3,similar=[True,False],after=["title"], fields=[2,1],
                  propagation=status,
                  stages={"己":"待授權"},summary="not_run", old_only=False,
-                 effects=["void","published","blocked","published"], independent=True,
+                 effects=["void","published","committed","published"],dispatch=["blocked","blocked","blocked","allowed"], independent=True,
                  inherited=[True,False],targets=4,other_label="unknown", new_only=True,
                  private_equal=True, direct_equal=True, detail=["fields","ref"], hidden_count=False,
                  locks=["coding","share","access"], announcement=False)
@@ -227,7 +241,7 @@ def answers(sources):
                  intervals=["reached"]*4+["below"]+[None]*6+["unregistered","contains_zero","reached"],states="not_comparable conflicting supported not_supported unresolved running awaiting failed cancelled insufficient_data untried unresolved not_supported supported".split(),
                  partial=[1,2],
                  coverage=[8,16],progress=None, repeat=[len(a["seeds"]),1,len(set(a["seeds"][15:]))],overlap="1/2",threshold_round=8,
-                 mapped=1,moderator="none",disputed=True,previous=True,raw="r10",presets=3,
+                 mapped=1,moderator="none",disputed=True,previous=True,judgments=["duplicate","different"],raw="r10",presets=3,
                  saved=["cleaning","platform","edge","state","information"],included=1,snapshot="restricted",
                  dynamic=["included","pending"],layers=["trial","pending","unknown","branch","unverified"],
                  isolated=True, hidden=True, entries=True,takeover=True,unchanged=True,
@@ -245,7 +259,7 @@ def answers(sources):
                    challenge_state="direct",challenge_next=None,remaining_days=6,challenge=True,untestable=False,attention=["confirmed","cannot_verify","already_seen"],
                    scope="cannot_verify",monthly=True,days=[0,1],authorized=[True,False],
                    back=True,modified=True,draft=True,report=True)
-    retro = dict(cut_pending=3,budget_left=90,missing_seq=[[],[2]],compared_until=[3,3],unread=1,versions_count=3,price_ok=True,scored=[False],fixed="matched",categories=["choice","choice","data"],exposed_now=True,start=["base"], at_one=["base"], late=[False,True],
+    retro = dict(unknown_steps={k:[] for k in r["paths"]},cut_pending=3,budget_left=90,missing_seq=[[],[2]],compared_until=[3,3],unread=1,versions_count=3,price_ok=True,scored=[False],fixed="matched",categories=["choice","choice","data"],exposed_now=True,start=["base"], at_one=["base"], late=[False,True],
                  then=[["comment","slow"],["summary"]],now=["base","comment","late","slow","summary"],
                  natural=[[],["comment"]],opening=False,foreign=False,expensive="awaiting_authorization",
                  saved=True,same_change=True,first=["sample","model","data"],counts=[len(r["units"])-1,len(r["units"])],
@@ -262,6 +276,15 @@ def answers(sources):
                  figures=[2,1],units=["min","min"],leak=False,minutes=[sum(work["split"])+t for t in (0,sources["paper"]["change"])],
                  decide_by=["2026-08-01T10:10:00Z","2026-08-01T09:40:00Z"],
                  reuse=False,reopen=True,placeholder=True)
+    paper["opinions"]=[]
+    for i,n in enumerate((9,7)):
+        entries=[]
+        for j,claim in enumerate((["total","draft","check"]*3)[:n]):
+            seat=["Claude Code","Codex","agy"][j//3]
+            entries.append(dict(seat=seat,original=claim,history=["initial"],current=claim))
+        entries[0].update(current="draft",history=["initial","narrow"],
+                          reply="reply-"+str(i),revision="revision-"+str(i))
+        paper["opinions"].append(entries)
     return dict(share=share,atlas=atlas,explore=explore,retro=retro,paper=paper)
 
 

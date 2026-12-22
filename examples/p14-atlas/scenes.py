@@ -28,8 +28,16 @@ def sharing(d):
             after = dict(data,**revision)
         d["copies"][kind]=add(d,"borrow","copy-"+kind,dict(source=src,before=data,after=after))
     d["purpose"]="合成複核"
-    d["refusal"], d["sweep"] = [dict(study=s, request_id=q) for s,q in d["requests"]], [
-        dict(study=s, request_id=q) for s,q in d["requests"]]
+    # Interrupted pre-publication indexes, separate from the first study binding.
+    d["indexes"] = {}
+    for kind in ("refusal","sweep"):
+        d[kind]=[]
+        for study,q in d["requests"]:
+            original=dict(base=reference(d["objects"][study+("A1" if study=="甲" else "B1")]),
+                          request_id=q,kind=kind)
+            record_id=digest(original)[:40]
+            d["indexes"][record_id]=dict(record=original,checksum=digest(original))
+            d[kind].append(dict(study=study,request_id=q,record_id=record_id))
     d["batch"] = [{"items":[{"ref":reference(d["objects"][k])} for k in ("甲A1","乙B1")]}]
     d["targets"] = []
     for study, adoption in d["adoptions"].items():
@@ -43,13 +51,21 @@ def sharing(d):
             # Each fork can be used on both datasets.
             adoption = add(d,"borrow",dataset+str(i),dict(local=local,source=reference(d["objects"]["甲R1"])),study="乙")
             target = dict(adoption=adoption, local=local, dataset=data, scope={"window":dataset})
-            plan = ["preview","check","approve","commit","rerun","result"]
+            plan = ["preview","check","approve","prepare","commit","publish","dispatch","rerun","result"]
             tid = digest(target)[:40]
             log = events(*[(op,dict(request_id=f"p:{tid}:{op}:v2")) for op in plan])
+            run=add(d,"rerun","rerun-"+dataset+str(i),
+                    dict(target_id=tid,samples=deepcopy(d["adoptions"]["乙"]["samples"])),0,"乙")
+            log[-2]["run"]=run
             log[-1]["receipt"] = add(d,"target_result","outcome-"+dataset+str(i),
-                                       dict(target_id=tid,rerun=d["adoptions"]["乙"]["run"]),0,"乙")
+                                       dict(target_id=tid,rerun=run),0,"乙")
             d["targets"].append(dict(target=target, events=log))
-    d["phases"] = [events(*[(op,dict(study="乙",target=d["targets"][i]["target"],
+    controls=[]
+    for i,row in enumerate(d["targets"]):
+        t=row["target"]
+        body=d["objects"]["乙"+t["adoption"]["id"]+"1"]["content"]
+        controls.append(dict(t,adoption=add(d,"borrow","control-"+str(i),body,study="乙")))
+    d["phases"] = [events(*[(op,dict(study="乙",target=controls[i],
                                      locks=["coding","share","access"] if op=="commit" else []))
                            for op in phase]) for i,phase in enumerate(d["phases"])]
     return d
@@ -74,14 +90,19 @@ def exploration(d):
     d["actions"] = []
     d["proposals"] = []
     base = add(d,"baseline_input","t01",dict(lever="dedupe",value="text"))
+    d["baseline"]=base
+    d["levers"]=dict(dedupe=["text","all","user"],restore_record=["c00650"])
     for slot, name in enumerate(["ab","ac","ad","af","ae","df","B"]):
+        if slot==3:
+            d["actions"].append(("discovery",dict(receipts=[info["receipt"] for op,info in d["actions"]
+                                                              if op=="result"],evidence=d["discovery"]["evidence"])))
         prop = add(d,"proposal_input","proposal-"+name,dict(slot=slot,combination=name,base=base))
         d["proposals"].append(prop)
         grant = add(d,"authorization_input","grant-"+name,dict(proposal=prop))
-        d["actions"].append(("dispatch",dict(proposal=prop,grant=grant,cost=6,minutes=2)))
+        d["actions"].append(("dispatch",dict(proposal=prop,grant=grant,plan_version=2 if slot in (3,4) else 1,cost=6,minutes=2)))
         if not slot:
             other = add(d,"authorization_input","alternate",dict(proposal=prop))
-            d["actions"].append(("dispatch",dict(proposal=prop,grant=other,cost=6,minutes=2)))
+            d["actions"].append(("dispatch",dict(proposal=prop,grant=other,plan_version=1,cost=6,minutes=2)))
         d["actions"] += [("start",dict(proposal=prop)),("result",dict(proposal=prop,
                          receipt=add(d,"trial_result","trial-"+name,dict(proposal=prop,combination=name))))]
     d["actions"] += [("stop",{}),("dispatch",dict(d["actions"][0][1]))]
@@ -136,36 +157,49 @@ def replay(d):
     d["natural"] = log("natural",[(op,t,["comment"]) for op,t in zip(d["natural"],["01:01","02:10","03:00","04:00"])])
     d.pop("need")
     d["natural_fixed"] = events(("model",dict(key="group:model",change="n",inputs=[refs["base"]])))
-    d["model_step"] = dict(key="group:model",change="n",required_field="base")
+    d["model_step"] = dict(seq=1,actor="researcher",arm="natural",op="model",key="group:model",
+                           change="n",required_field="base",inputs=[refs["base"],refs["comment"]])
     d["expensive"].append("hypothetical")
-    for arm, steps in d["paths"].items():
-        chain = []
-        for (k,v),role in zip(steps,["human","choice","choice","data","result"]):
-            content = {"value":v}
-            if k=="result":
-                content.update(term="share",se="0",interval=[v,v],n=int(steps[1][1]),
-                               estimand="indicator",unit="product",scale="fraction",status="succeeded")
-            ref = add(d,"path_"+k,arm+"-"+k,content)
-            chain.append(dict(key="change:14" if k=="change" else k,role=role,status="replayed",
-                              inputs=[chain[-1]["output"]] if chain else [],output=ref))
-        d["paths"][arm] = chain
-    d["traces"] = []
-    for changed in (False,True):
-        pair = []
-        for rule in ("merge","split"):
-            n = 9 if rule=="merge" else 10
-            name = str(int(changed))+rule
-            clean = add(d,"cleaning",name+"-rule",dict(rule=rule,units=d["units"]))
-            sample = add(d,"sample",name+"-sample",dict(clean=clean,n=n,eligible=n>=10))
-            values = {str(i):int(changed and i==9) for i in range(n)}
-            estimate = add(d,"estimate_input",name+"-estimate",dict(sample=sample,values=values))
-            sentence = add(d,"sentence",name+"-sentence",dict(estimate=estimate,text=f"樣本 {n}，正例 {sum(values.values())}"))
-            pair.append(dict(sample=sample,estimate=estimate,sentence=sentence))
-        d["traces"].append(pair)
-    # Both V104 contrasts trace back to the very same sample choices.
-    for index,arm in enumerate(("origin","then")):
-        step=d["paths"][arm][1]
-        step["samples"]=[pair[index]["sample"] for pair in d["traces"]]
+    d["versions_data"]={
+        key:[dict(unit=u,value=int(key=="y" or key=="z" and i==9)) for i,u in enumerate(d["units"][:n])]
+        for key,n in (("x",10),("y",9),("z",10))}
+    d["contrasts"]=[["origin","then"],["v104-merge","v104-split"]]
+    d["traces"]=[]
+    for rule,n,rate in (("merge","9","0"),("split","10","0.1")):
+        d["paths"]["v104-"+rule]=[["change",rule],["sample",n],["model","m"],["data","z"],["result",rate]]
+    for arm,steps in d["paths"].items():
+        declared=dict(steps)
+        name=declared["data"]
+        rule=declared["change"]
+        n=int(declared["sample"])
+        rate=declared["result"]
+        members=list(d["units"][:n])
+        if n==10:
+            members[-1]="near#2"
+        values={k:v["value"] for k,v in zip(members,d["versions_data"][name])}
+        refs={}
+        for key,value in steps:
+            body=dict(value=value)
+            if key=="sample":
+                body.update(members=members)
+            if key=="result":
+                body.update(term="share",se="0.09486832980505138" if rate=="0.1" else "0",
+                            interval=[rate,rate],n=n,estimand="indicator",unit="product",
+                            scale="fraction",status="succeeded")
+            refs[key]=add(d,"path_"+key,arm+"-"+key,body)
+        chain=[]
+        for (k,_),role in zip(steps,["human","choice","choice","data","result"]):
+            chain.append(dict(key="change:14" if k=="change" else k,role=role,status="replayed",op=k,
+                              inputs=[chain[-1]["output"]] if chain else [],output=refs[k]))
+        d["paths"][arm]=chain
+        clean=add(d,"cleaning",arm+"-clean",dict(data=refs["data"],rule=refs["change"]))
+        sample=add(d,"sample",arm+"-members",dict(clean=clean,output=refs["sample"],
+                   members=members,n=n,eligible=n>=d["threshold"]))
+        estimate=add(d,"estimate_input",arm+"-estimate",dict(sample=sample,model=refs["model"],values=values))
+        receipt=add(d,"receipt",arm+"-receipt",dict(run=arm,estimate=rate,n=n,input=estimate,
+                    result=refs["result"]),0)
+        sentence=add(d,"sentence",arm+"-sentence",dict(receipt=receipt,text=f"樣本 {n}，正例 {sum(values.values())}"))
+        d["traces"].append(dict(sample=sample,estimate=estimate,receipt=receipt,sentence=sentence))
     d["retained"] = dict(before=[1,1,1],after=[1,1,1],forecast=deepcopy(d["forecasts"]),main=[1,1],
                          take="researcher",branch="mechanism",origin="merge")
     return d
@@ -194,9 +228,12 @@ def writing(d):
         rows.append(("open",dict(at=opened,pair=pair)))
         opinion = rows[2][1]["opinions"][0]
         evidence = d["objects"]["甲"+opinion["id"]+"0"]["content"]["evidence"]
-        for op in ("reply","revise"):
-            rows.append((op,dict(seat="Claude Code",on=opinion,evidence=evidence,structure=refs["merged"],
-                                 pair=pair,reason="narrow")))
+        own=rows[0][1]["opinions"][0]
+        suffix=str(len(d["rounds"]))
+        shared=dict(seat="Claude Code",structure=refs["merged"],pair=pair)
+        rows.append(("reply",dict(shared,id="reply-"+suffix,on=opinion,evidence=evidence,by_opinion=own)))
+        rows.append(("revise",dict(shared,id="revision-"+suffix,reply="reply-"+suffix,
+                                   own_opinion=own,action="narrow",scope="draft")))
         log = events(*rows)
         for event in log:
             if "seat" in event:

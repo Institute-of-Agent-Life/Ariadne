@@ -160,16 +160,16 @@ class Sharing(unittest.TestCase):
 
     def test_recommit_after_revoke(self):
         self.assertEqual(sharing.recovery(["prepare","commit","publish","revoke","commit","recover"]),
-                         ("published",1,"撤回前已提交"))
+                         ("published",1,"撤回前已提交","blocked"))
 
     def test_recovery_after_revoke(self):
         self.assertEqual(sharing.recovery(["prepare","commit","revoke","recover","recover"]),
-                         ("published",1,"撤回前已提交"))
+                         ("published",1,"撤回前已提交","blocked"))
 
     def test_unwritable(self):
         ops=["prepare","commit","io_error"]
         self.assertEqual(check.recover(ops),"pending")
-        self.assertEqual(sharing.recovery(ops+["recover","recover"]),("published",1,None))
+        self.assertEqual(sharing.recovery(ops+["recover","recover"]),("published",1,None,"allowed"))
 
     def test_recheck_before_commit(self):
         self.assertEqual(check.recover(["prepare","revoke","commit"]),"void")
@@ -190,7 +190,7 @@ class Sharing(unittest.TestCase):
         rows=self.d["targets"]
         statuses=check.share(self.d)["propagation"]
         expected=sharing.targets(self.d,statuses)
-        rows[index]["events"].append(dict(rows[index]["events"][-1],seq=7))
+        rows[index]["events"].append(dict(rows[index]["events"][-1],seq=len(rows[index]["events"])+1))
         self.assertEqual(sharing.targets(self.d,statuses),expected)
         self.assertEqual(len(expected),4)
 
@@ -300,8 +300,12 @@ class Explore(unittest.TestCase):
     def restore_without_selection(self):
         t=self.d["challenge"]["test"]
         p=resolve(self.d,t["proposal"],"proposal")
-        p["lever"]="restore_record"
+        p.clear()
+        p.update(lever="restore_record",base=self.d["baseline"],selection="c00650",add=["c00650"],parent=None)
         t["combination"]=p
+        sync("explore",self.d,("objects","甲all1","content"))
+        self.assertEqual(exploration.proposal(self.d,self.d["challenge"]),"direct")
+        p["selection"]=None
         sync("explore",self.d,("objects","甲all1","content"))
         self.assertEqual(exploration.proposal(self.d,self.d["challenge"]),"needs_setup")
         out=check.explore(self.d)
@@ -470,12 +474,12 @@ class Replay(unittest.TestCase):
 
     def test_other_trace(self):
         d=check.read(ROOT/"retro.json")
-        d["traces"][0][0],d["traces"][1][0]=d["traces"][1][0],d["traces"][0][0]
+        d["traces"][0],d["traces"][4]=d["traces"][4],d["traces"][0]
         with self.assertRaisesRegex(ValueError,"retro.json traces.*binding"):
             check.derive("retro",d)
 
     def test_wrong_estimate(self):
-        self.d["traces"][0][0]["estimate"]=self.d["traces"][1][0]["estimate"]
+        self.d["traces"][0]["estimate"]=self.d["traces"][4]["estimate"]
         with self.assertRaisesRegex(ValueError,"traces.estimate"):
             check.retro(self.d)
 

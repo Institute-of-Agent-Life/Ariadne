@@ -591,6 +591,25 @@
         }
       }
     },
+    "乙rerun-may00": {
+      "study": "乙",
+      "kind": "rerun",
+      "id": "rerun-may0",
+      "version": 0,
+      "content": {
+        "target_id": "c3abd37619de06bcf8b865a7401ac05bd0a725cb",
+        "samples": [
+          [
+            1,
+            0
+          ],
+          [
+            1,
+            1
+          ]
+        ]
+      }
+    },
     "乙outcome-may00": {
       "study": "乙",
       "kind": "target_result",
@@ -601,9 +620,9 @@
         "rerun": {
           "study": "乙",
           "kind": "rerun",
-          "id": "estimate",
-          "version": 1,
-          "sha256": "5be60c29c384f9c84b704ff437fa8d78283823dc0cfcea7c475932d2daa545a5"
+          "id": "rerun-may0",
+          "version": 0,
+          "sha256": "451bf909f1e6c7bfd6016f085eaf7a17422c833f3c893428e16631da55bc0a26"
         }
       }
     },
@@ -629,6 +648,25 @@
         }
       }
     },
+    "乙rerun-may10": {
+      "study": "乙",
+      "kind": "rerun",
+      "id": "rerun-may1",
+      "version": 0,
+      "content": {
+        "target_id": "79aa9648ebdf3094fdf570a65b4ee60e820a96d3",
+        "samples": [
+          [
+            1,
+            0
+          ],
+          [
+            1,
+            1
+          ]
+        ]
+      }
+    },
     "乙outcome-may10": {
       "study": "乙",
       "kind": "target_result",
@@ -639,9 +677,9 @@
         "rerun": {
           "study": "乙",
           "kind": "rerun",
-          "id": "estimate",
-          "version": 1,
-          "sha256": "5be60c29c384f9c84b704ff437fa8d78283823dc0cfcea7c475932d2daa545a5"
+          "id": "rerun-may1",
+          "version": 0,
+          "sha256": "2ea48cac1bd55711f4a62ee752e96290463fd1846670e8bc7b41e2a9301b0334"
         }
       }
     },
@@ -676,6 +714,25 @@
         }
       }
     },
+    "乙rerun-june00": {
+      "study": "乙",
+      "kind": "rerun",
+      "id": "rerun-june0",
+      "version": 0,
+      "content": {
+        "target_id": "cfcb106bb7839dda10d92e5d7933c1e9f01d5660",
+        "samples": [
+          [
+            1,
+            0
+          ],
+          [
+            1,
+            1
+          ]
+        ]
+      }
+    },
     "乙outcome-june00": {
       "study": "乙",
       "kind": "target_result",
@@ -686,9 +743,9 @@
         "rerun": {
           "study": "乙",
           "kind": "rerun",
-          "id": "estimate",
-          "version": 1,
-          "sha256": "5be60c29c384f9c84b704ff437fa8d78283823dc0cfcea7c475932d2daa545a5"
+          "id": "rerun-june0",
+          "version": 0,
+          "sha256": "9d21da9431df02de58728ef50638552c1848880af86ad7d30439c2f8cb6df344"
         }
       }
     },
@@ -714,6 +771,25 @@
         }
       }
     },
+    "乙rerun-june10": {
+      "study": "乙",
+      "kind": "rerun",
+      "id": "rerun-june1",
+      "version": 0,
+      "content": {
+        "target_id": "81fe932e951c808e64e17792d295e521214ba30a",
+        "samples": [
+          [
+            1,
+            0
+          ],
+          [
+            1,
+            1
+          ]
+        ]
+      }
+    },
     "乙outcome-june10": {
       "study": "乙",
       "kind": "target_result",
@@ -724,9 +800,97 @@
         "rerun": {
           "study": "乙",
           "kind": "rerun",
-          "id": "estimate",
+          "id": "rerun-june1",
+          "version": 0,
+          "sha256": "0bb3ccebecd72e2ad605c6e9d10f23f65eb5bdf468a7ec8f45287c745e426132"
+        }
+      }
+    },
+    "乙control-01": {
+      "study": "乙",
+      "kind": "borrow",
+      "id": "control-0",
+      "version": 1,
+      "content": {
+        "local": {
+          "study": "乙",
+          "kind": "ruleset",
+          "id": "fork0",
           "version": 1,
-          "sha256": "5be60c29c384f9c84b704ff437fa8d78283823dc0cfcea7c475932d2daa545a5"
+          "sha256": "ce183dedb36f5eb87224bc7db23118ef6dd1918c505b7f2ab9656bdad5ec75d0"
+        },
+        "source": {
+          "study": "甲",
+          "kind": "ruleset",
+          "id": "R",
+          "version": 1,
+          "sha256": "3dda55c08caad2d2748140b75bf7a513cd21cb3fdffff63921469ec803b5a1c3"
+        }
+      }
+    },
+    "乙control-11": {
+      "study": "乙",
+      "kind": "borrow",
+      "id": "control-1",
+      "version": 1,
+      "content": {
+        "local": {
+          "study": "乙",
+          "kind": "ruleset",
+          "id": "fork1",
+          "version": 1,
+          "sha256": "5f29dd5bd68a5a1b2bfd0a00b979a128d72f65f9cc6048928720ee0dec3fd019"
+        },
+        "source": {
+          "study": "甲",
+          "kind": "ruleset",
+          "id": "R",
+          "version": 1,
+          "sha256": "3dda55c08caad2d2748140b75bf7a513cd21cb3fdffff63921469ec803b5a1c3"
+        }
+      }
+    },
+    "乙control-21": {
+      "study": "乙",
+      "kind": "borrow",
+      "id": "control-2",
+      "version": 1,
+      "content": {
+        "local": {
+          "study": "乙",
+          "kind": "ruleset",
+          "id": "fork0",
+          "version": 1,
+          "sha256": "ce183dedb36f5eb87224bc7db23118ef6dd1918c505b7f2ab9656bdad5ec75d0"
+        },
+        "source": {
+          "study": "甲",
+          "kind": "ruleset",
+          "id": "R",
+          "version": 1,
+          "sha256": "3dda55c08caad2d2748140b75bf7a513cd21cb3fdffff63921469ec803b5a1c3"
+        }
+      }
+    },
+    "乙control-31": {
+      "study": "乙",
+      "kind": "borrow",
+      "id": "control-3",
+      "version": 1,
+      "content": {
+        "local": {
+          "study": "乙",
+          "kind": "ruleset",
+          "id": "fork1",
+          "version": 1,
+          "sha256": "5f29dd5bd68a5a1b2bfd0a00b979a128d72f65f9cc6048928720ee0dec3fd019"
+        },
+        "source": {
+          "study": "甲",
+          "kind": "ruleset",
+          "id": "R",
+          "version": 1,
+          "sha256": "3dda55c08caad2d2748140b75bf7a513cd21cb3fdffff63921469ec803b5a1c3"
         }
       }
     }
@@ -1253,7 +1417,7 @@
           "adoption": {
             "study": "乙",
             "kind": "borrow",
-            "id": "may0",
+            "id": "control-0",
             "version": 1,
             "sha256": "394b43295fd03d5e5e39ccd9d620ec592080ef9c74e620d7cd78b5e979e72a76"
           },
@@ -1286,7 +1450,7 @@
           "adoption": {
             "study": "乙",
             "kind": "borrow",
-            "id": "may0",
+            "id": "control-0",
             "version": 1,
             "sha256": "394b43295fd03d5e5e39ccd9d620ec592080ef9c74e620d7cd78b5e979e72a76"
           },
@@ -1319,7 +1483,7 @@
           "adoption": {
             "study": "乙",
             "kind": "borrow",
-            "id": "may0",
+            "id": "control-0",
             "version": 1,
             "sha256": "394b43295fd03d5e5e39ccd9d620ec592080ef9c74e620d7cd78b5e979e72a76"
           },
@@ -1358,7 +1522,7 @@
           "adoption": {
             "study": "乙",
             "kind": "borrow",
-            "id": "may1",
+            "id": "control-1",
             "version": 1,
             "sha256": "fa47ad53be107e7d4e234d3d79efcb6951566cd8cba182f4c890e586296310c5"
           },
@@ -1391,7 +1555,7 @@
           "adoption": {
             "study": "乙",
             "kind": "borrow",
-            "id": "may1",
+            "id": "control-1",
             "version": 1,
             "sha256": "fa47ad53be107e7d4e234d3d79efcb6951566cd8cba182f4c890e586296310c5"
           },
@@ -1428,7 +1592,7 @@
           "adoption": {
             "study": "乙",
             "kind": "borrow",
-            "id": "may1",
+            "id": "control-1",
             "version": 1,
             "sha256": "fa47ad53be107e7d4e234d3d79efcb6951566cd8cba182f4c890e586296310c5"
           },
@@ -1461,7 +1625,7 @@
           "adoption": {
             "study": "乙",
             "kind": "borrow",
-            "id": "may1",
+            "id": "control-1",
             "version": 1,
             "sha256": "fa47ad53be107e7d4e234d3d79efcb6951566cd8cba182f4c890e586296310c5"
           },
@@ -1496,7 +1660,7 @@
           "adoption": {
             "study": "乙",
             "kind": "borrow",
-            "id": "june0",
+            "id": "control-2",
             "version": 1,
             "sha256": "394b43295fd03d5e5e39ccd9d620ec592080ef9c74e620d7cd78b5e979e72a76"
           },
@@ -1529,7 +1693,7 @@
           "adoption": {
             "study": "乙",
             "kind": "borrow",
-            "id": "june0",
+            "id": "control-2",
             "version": 1,
             "sha256": "394b43295fd03d5e5e39ccd9d620ec592080ef9c74e620d7cd78b5e979e72a76"
           },
@@ -1566,7 +1730,7 @@
           "adoption": {
             "study": "乙",
             "kind": "borrow",
-            "id": "june0",
+            "id": "control-2",
             "version": 1,
             "sha256": "394b43295fd03d5e5e39ccd9d620ec592080ef9c74e620d7cd78b5e979e72a76"
           },
@@ -1599,7 +1763,7 @@
           "adoption": {
             "study": "乙",
             "kind": "borrow",
-            "id": "june0",
+            "id": "control-2",
             "version": 1,
             "sha256": "394b43295fd03d5e5e39ccd9d620ec592080ef9c74e620d7cd78b5e979e72a76"
           },
@@ -1634,7 +1798,7 @@
           "adoption": {
             "study": "乙",
             "kind": "borrow",
-            "id": "june1",
+            "id": "control-3",
             "version": 1,
             "sha256": "fa47ad53be107e7d4e234d3d79efcb6951566cd8cba182f4c890e586296310c5"
           },
@@ -1667,7 +1831,7 @@
           "adoption": {
             "study": "乙",
             "kind": "borrow",
-            "id": "june1",
+            "id": "control-3",
             "version": 1,
             "sha256": "fa47ad53be107e7d4e234d3d79efcb6951566cd8cba182f4c890e586296310c5"
           },
@@ -1704,7 +1868,7 @@
           "adoption": {
             "study": "乙",
             "kind": "borrow",
-            "id": "june1",
+            "id": "control-3",
             "version": 1,
             "sha256": "fa47ad53be107e7d4e234d3d79efcb6951566cd8cba182f4c890e586296310c5"
           },
@@ -1737,7 +1901,7 @@
           "adoption": {
             "study": "乙",
             "kind": "borrow",
-            "id": "june1",
+            "id": "control-3",
             "version": 1,
             "sha256": "fa47ad53be107e7d4e234d3d79efcb6951566cd8cba182f4c890e586296310c5"
           },
@@ -1993,24 +2157,86 @@
     }
   },
   "purpose": "合成複核",
+  "indexes": {
+    "6e3d2efff85f037725f6c15a219ed109484ea23c": {
+      "record": {
+        "base": {
+          "study": "甲",
+          "kind": "claim",
+          "id": "A",
+          "version": 1,
+          "sha256": "90143d2587faa3483e6549309a8ff9cf900546042814b5dfe85bff2dc4f55e2c"
+        },
+        "request_id": "req",
+        "kind": "refusal"
+      },
+      "checksum": "6e3d2efff85f037725f6c15a219ed109484ea23c81b7e51923a22b892919a938"
+    },
+    "b2704b992314646553a5087f18608e08533abec3": {
+      "record": {
+        "base": {
+          "study": "乙",
+          "kind": "claim",
+          "id": "B",
+          "version": 1,
+          "sha256": "fc4cba9c91ba870c6a58938718cd95eb9a70f0476edc1972463fe11ab8067363"
+        },
+        "request_id": "req",
+        "kind": "refusal"
+      },
+      "checksum": "b2704b992314646553a5087f18608e08533abec39e445a79c9ce7c47ea9cc99b"
+    },
+    "e96ffbeea5d4c9bc5b69c0f04f8f4a2eb8ee1606": {
+      "record": {
+        "base": {
+          "study": "甲",
+          "kind": "claim",
+          "id": "A",
+          "version": 1,
+          "sha256": "90143d2587faa3483e6549309a8ff9cf900546042814b5dfe85bff2dc4f55e2c"
+        },
+        "request_id": "req",
+        "kind": "sweep"
+      },
+      "checksum": "e96ffbeea5d4c9bc5b69c0f04f8f4a2eb8ee1606146a42121ee4e6c4500b6cc5"
+    },
+    "1aa4ed5fc1dd104b1157b8852f3e2419cb27f640": {
+      "record": {
+        "base": {
+          "study": "乙",
+          "kind": "claim",
+          "id": "B",
+          "version": 1,
+          "sha256": "fc4cba9c91ba870c6a58938718cd95eb9a70f0476edc1972463fe11ab8067363"
+        },
+        "request_id": "req",
+        "kind": "sweep"
+      },
+      "checksum": "1aa4ed5fc1dd104b1157b8852f3e2419cb27f6404ff771d5460d2e80ebfd3b02"
+    }
+  },
   "refusal": [
     {
       "study": "甲",
-      "request_id": "req"
+      "request_id": "req",
+      "record_id": "6e3d2efff85f037725f6c15a219ed109484ea23c"
     },
     {
       "study": "乙",
-      "request_id": "req"
+      "request_id": "req",
+      "record_id": "b2704b992314646553a5087f18608e08533abec3"
     }
   ],
   "sweep": [
     {
       "study": "甲",
-      "request_id": "req"
+      "request_id": "req",
+      "record_id": "e96ffbeea5d4c9bc5b69c0f04f8f4a2eb8ee1606"
     },
     {
       "study": "乙",
-      "request_id": "req"
+      "request_id": "req",
+      "record_id": "1aa4ed5fc1dd104b1157b8852f3e2419cb27f640"
     }
   ],
   "batch": [
@@ -2087,17 +2313,42 @@
         {
           "seq": 4,
           "actor": "researcher",
-          "op": "commit",
-          "request_id": "p:c3abd37619de06bcf8b865a7401ac05bd0a725cb:commit:v2"
+          "op": "prepare",
+          "request_id": "p:c3abd37619de06bcf8b865a7401ac05bd0a725cb:prepare:v2"
         },
         {
           "seq": 5,
           "actor": "researcher",
-          "op": "rerun",
-          "request_id": "p:c3abd37619de06bcf8b865a7401ac05bd0a725cb:rerun:v2"
+          "op": "commit",
+          "request_id": "p:c3abd37619de06bcf8b865a7401ac05bd0a725cb:commit:v2"
         },
         {
           "seq": 6,
+          "actor": "researcher",
+          "op": "publish",
+          "request_id": "p:c3abd37619de06bcf8b865a7401ac05bd0a725cb:publish:v2"
+        },
+        {
+          "seq": 7,
+          "actor": "researcher",
+          "op": "dispatch",
+          "request_id": "p:c3abd37619de06bcf8b865a7401ac05bd0a725cb:dispatch:v2"
+        },
+        {
+          "seq": 8,
+          "actor": "researcher",
+          "op": "rerun",
+          "request_id": "p:c3abd37619de06bcf8b865a7401ac05bd0a725cb:rerun:v2",
+          "run": {
+            "study": "乙",
+            "kind": "rerun",
+            "id": "rerun-may0",
+            "version": 0,
+            "sha256": "451bf909f1e6c7bfd6016f085eaf7a17422c833f3c893428e16631da55bc0a26"
+          }
+        },
+        {
+          "seq": 9,
           "actor": "researcher",
           "op": "result",
           "request_id": "p:c3abd37619de06bcf8b865a7401ac05bd0a725cb:result:v2",
@@ -2106,7 +2357,7 @@
             "kind": "target_result",
             "id": "outcome-may0",
             "version": 0,
-            "sha256": "ddd246098717ef4dc62091483e7b076c38211d3f07d638297b4011f04c947eb5"
+            "sha256": "66efb6876854f0f8d98cb539beb9247b8ed3956d0398e1850c303c1ab6bc5b32"
           }
         }
       ]
@@ -2160,17 +2411,42 @@
         {
           "seq": 4,
           "actor": "researcher",
-          "op": "commit",
-          "request_id": "p:79aa9648ebdf3094fdf570a65b4ee60e820a96d3:commit:v2"
+          "op": "prepare",
+          "request_id": "p:79aa9648ebdf3094fdf570a65b4ee60e820a96d3:prepare:v2"
         },
         {
           "seq": 5,
           "actor": "researcher",
-          "op": "rerun",
-          "request_id": "p:79aa9648ebdf3094fdf570a65b4ee60e820a96d3:rerun:v2"
+          "op": "commit",
+          "request_id": "p:79aa9648ebdf3094fdf570a65b4ee60e820a96d3:commit:v2"
         },
         {
           "seq": 6,
+          "actor": "researcher",
+          "op": "publish",
+          "request_id": "p:79aa9648ebdf3094fdf570a65b4ee60e820a96d3:publish:v2"
+        },
+        {
+          "seq": 7,
+          "actor": "researcher",
+          "op": "dispatch",
+          "request_id": "p:79aa9648ebdf3094fdf570a65b4ee60e820a96d3:dispatch:v2"
+        },
+        {
+          "seq": 8,
+          "actor": "researcher",
+          "op": "rerun",
+          "request_id": "p:79aa9648ebdf3094fdf570a65b4ee60e820a96d3:rerun:v2",
+          "run": {
+            "study": "乙",
+            "kind": "rerun",
+            "id": "rerun-may1",
+            "version": 0,
+            "sha256": "2ea48cac1bd55711f4a62ee752e96290463fd1846670e8bc7b41e2a9301b0334"
+          }
+        },
+        {
+          "seq": 9,
           "actor": "researcher",
           "op": "result",
           "request_id": "p:79aa9648ebdf3094fdf570a65b4ee60e820a96d3:result:v2",
@@ -2179,7 +2455,7 @@
             "kind": "target_result",
             "id": "outcome-may1",
             "version": 0,
-            "sha256": "7ee0bab541e13007ae5f15249ad4dcee87fd301cfc27f43aab39d467c43287ca"
+            "sha256": "600dc0fa5c6a2360fcd1242e6e5bba37b64d39b17b5ff175504858f1b9deceb1"
           }
         }
       ]
@@ -2233,17 +2509,42 @@
         {
           "seq": 4,
           "actor": "researcher",
-          "op": "commit",
-          "request_id": "p:cfcb106bb7839dda10d92e5d7933c1e9f01d5660:commit:v2"
+          "op": "prepare",
+          "request_id": "p:cfcb106bb7839dda10d92e5d7933c1e9f01d5660:prepare:v2"
         },
         {
           "seq": 5,
           "actor": "researcher",
-          "op": "rerun",
-          "request_id": "p:cfcb106bb7839dda10d92e5d7933c1e9f01d5660:rerun:v2"
+          "op": "commit",
+          "request_id": "p:cfcb106bb7839dda10d92e5d7933c1e9f01d5660:commit:v2"
         },
         {
           "seq": 6,
+          "actor": "researcher",
+          "op": "publish",
+          "request_id": "p:cfcb106bb7839dda10d92e5d7933c1e9f01d5660:publish:v2"
+        },
+        {
+          "seq": 7,
+          "actor": "researcher",
+          "op": "dispatch",
+          "request_id": "p:cfcb106bb7839dda10d92e5d7933c1e9f01d5660:dispatch:v2"
+        },
+        {
+          "seq": 8,
+          "actor": "researcher",
+          "op": "rerun",
+          "request_id": "p:cfcb106bb7839dda10d92e5d7933c1e9f01d5660:rerun:v2",
+          "run": {
+            "study": "乙",
+            "kind": "rerun",
+            "id": "rerun-june0",
+            "version": 0,
+            "sha256": "9d21da9431df02de58728ef50638552c1848880af86ad7d30439c2f8cb6df344"
+          }
+        },
+        {
+          "seq": 9,
           "actor": "researcher",
           "op": "result",
           "request_id": "p:cfcb106bb7839dda10d92e5d7933c1e9f01d5660:result:v2",
@@ -2252,7 +2553,7 @@
             "kind": "target_result",
             "id": "outcome-june0",
             "version": 0,
-            "sha256": "649f264c9e2fc0ff97c91fc6d184b4437788c99b89fab2169da78f276647f570"
+            "sha256": "7691cb81e92db6329d0891bc472adf5438afdee43059678ecd821475e772d2cc"
           }
         }
       ]
@@ -2306,17 +2607,42 @@
         {
           "seq": 4,
           "actor": "researcher",
-          "op": "commit",
-          "request_id": "p:81fe932e951c808e64e17792d295e521214ba30a:commit:v2"
+          "op": "prepare",
+          "request_id": "p:81fe932e951c808e64e17792d295e521214ba30a:prepare:v2"
         },
         {
           "seq": 5,
           "actor": "researcher",
-          "op": "rerun",
-          "request_id": "p:81fe932e951c808e64e17792d295e521214ba30a:rerun:v2"
+          "op": "commit",
+          "request_id": "p:81fe932e951c808e64e17792d295e521214ba30a:commit:v2"
         },
         {
           "seq": 6,
+          "actor": "researcher",
+          "op": "publish",
+          "request_id": "p:81fe932e951c808e64e17792d295e521214ba30a:publish:v2"
+        },
+        {
+          "seq": 7,
+          "actor": "researcher",
+          "op": "dispatch",
+          "request_id": "p:81fe932e951c808e64e17792d295e521214ba30a:dispatch:v2"
+        },
+        {
+          "seq": 8,
+          "actor": "researcher",
+          "op": "rerun",
+          "request_id": "p:81fe932e951c808e64e17792d295e521214ba30a:rerun:v2",
+          "run": {
+            "study": "乙",
+            "kind": "rerun",
+            "id": "rerun-june1",
+            "version": 0,
+            "sha256": "0bb3ccebecd72e2ad605c6e9d10f23f65eb5bdf468a7ec8f45287c745e426132"
+          }
+        },
+        {
+          "seq": 9,
           "actor": "researcher",
           "op": "result",
           "request_id": "p:81fe932e951c808e64e17792d295e521214ba30a:result:v2",
@@ -2325,7 +2651,7 @@
             "kind": "target_result",
             "id": "outcome-june1",
             "version": 0,
-            "sha256": "f62b349e9b8edf5cc88ce0541ee80c015dd3d87e4468c58d4580f073b5924f43"
+            "sha256": "50e797310ce83e3717c7499b20b640da3117d487ad8ddce739ed67c82a01991a"
           }
         }
       ]

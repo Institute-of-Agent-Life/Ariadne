@@ -168,7 +168,18 @@ def required():
                    request=fields,scope=scope,confirm=confirmation=="+",response=response,shape=shape)
         local = {k:TYPES[k] for k in response}
         if method=="GET" and shape=="list":
-            local.update({"items/*/"+k:v for k,v in ELEMENTS.get(path,{}).items()})
+            if path in ELEMENTS:
+                element = ELEMENTS[path]
+                row["element_basis"] = "plan"
+            else:
+                element = dict(ref="Ref",state="state?")
+                element.update({"share/grants":{"from":"id","to":"id"},
+                                "share/links":dict(a="Ref",b="Ref"),
+                                "maps/{id}/versions":dict(version="int")}.get(path,{}))
+                if path=="share/incoming":
+                    element=dict(target_id="id",state="state?")
+                row["element_basis"] = "minimum"
+            local.update({"items/*/"+k:v for k,v in element.items()})
         row["responses"]=dict(study=local if view!="admin" else {},
                               admin=local if view=="admin" else {},
                               cross={k:CROSS_TYPES[k] for k in row["cross"]})

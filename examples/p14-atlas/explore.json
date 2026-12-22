@@ -113,6 +113,7 @@
         "version": 1,
         "sha256": "f98d19fa08b5ae70de4d7d5c450f5a5f486349894c64515d193c05d1bfdb99cb"
       },
+      "plan_version": 1,
       "cost": 6,
       "minutes": 2
     },
@@ -134,6 +135,7 @@
         "version": 1,
         "sha256": "f98d19fa08b5ae70de4d7d5c450f5a5f486349894c64515d193c05d1bfdb99cb"
       },
+      "plan_version": 1,
       "cost": 6,
       "minutes": 2
     },
@@ -186,6 +188,7 @@
         "version": 1,
         "sha256": "b11d1dc85dfd1b53a4a9dd9cd8201b68639d1bf7e1b74cbf743da726f6fdc766"
       },
+      "plan_version": 1,
       "cost": 6,
       "minutes": 2
     },
@@ -238,6 +241,7 @@
         "version": 1,
         "sha256": "2e18250456f90f7a6d5fe255c015ca8c37c2cc02cf3f80578f4f4a2d7cb67bed"
       },
+      "plan_version": 1,
       "cost": 6,
       "minutes": 2
     },
@@ -275,6 +279,35 @@
     {
       "seq": 11,
       "actor": "researcher",
+      "op": "discovery",
+      "receipts": [
+        {
+          "study": "甲",
+          "kind": "trial_result",
+          "id": "trial-ab",
+          "version": 1,
+          "sha256": "bcc12c618c16162b6334becd15d08bd0e8fcbd6c2468855f57b52f5940f820be"
+        },
+        {
+          "study": "甲",
+          "kind": "trial_result",
+          "id": "trial-ac",
+          "version": 1,
+          "sha256": "ea203b61ccebac669438c92633b8820f53569244f41ac2b1c87aab514c83f8a3"
+        },
+        {
+          "study": "甲",
+          "kind": "trial_result",
+          "id": "trial-ad",
+          "version": 1,
+          "sha256": "5e51f1dedc794ecd9cff75e492ffecb36775182033dc4f66a16b0c9cbae29b56"
+        }
+      ],
+      "evidence": "edge"
+    },
+    {
+      "seq": 12,
+      "actor": "researcher",
       "op": "dispatch",
       "proposal": {
         "study": "甲",
@@ -290,11 +323,12 @@
         "version": 1,
         "sha256": "c1aa8fc8de0ca400bdba22b3cfbd7198a912dbef17152f863e35daa3095c4251"
       },
+      "plan_version": 2,
       "cost": 6,
       "minutes": 2
     },
     {
-      "seq": 12,
+      "seq": 13,
       "actor": "researcher",
       "op": "start",
       "proposal": {
@@ -306,7 +340,7 @@
       }
     },
     {
-      "seq": 13,
+      "seq": 14,
       "actor": "researcher",
       "op": "result",
       "proposal": {
@@ -325,7 +359,7 @@
       }
     },
     {
-      "seq": 14,
+      "seq": 15,
       "actor": "researcher",
       "op": "dispatch",
       "proposal": {
@@ -342,11 +376,12 @@
         "version": 1,
         "sha256": "e0de4eb9c17c2dc2e569e20345530ba38594349a7c65ef561eb7e770de79725d"
       },
+      "plan_version": 2,
       "cost": 6,
       "minutes": 2
     },
     {
-      "seq": 15,
+      "seq": 16,
       "actor": "researcher",
       "op": "start",
       "proposal": {
@@ -358,7 +393,7 @@
       }
     },
     {
-      "seq": 16,
+      "seq": 17,
       "actor": "researcher",
       "op": "result",
       "proposal": {
@@ -377,7 +412,7 @@
       }
     },
     {
-      "seq": 17,
+      "seq": 18,
       "actor": "researcher",
       "op": "dispatch",
       "proposal": {
@@ -394,11 +429,12 @@
         "version": 1,
         "sha256": "918025a0d4865770720feb820bd73f41ca0b52e1fe40a9177b2883cc92d07899"
       },
+      "plan_version": 1,
       "cost": 6,
       "minutes": 2
     },
     {
-      "seq": 18,
+      "seq": 19,
       "actor": "researcher",
       "op": "start",
       "proposal": {
@@ -410,7 +446,7 @@
       }
     },
     {
-      "seq": 19,
+      "seq": 20,
       "actor": "researcher",
       "op": "result",
       "proposal": {
@@ -429,7 +465,7 @@
       }
     },
     {
-      "seq": 20,
+      "seq": 21,
       "actor": "researcher",
       "op": "dispatch",
       "proposal": {
@@ -446,11 +482,12 @@
         "version": 1,
         "sha256": "b1d09c9b4f6b9430111b246c072b8098972d5cd6c316a715c6f11beca2b5c618"
       },
+      "plan_version": 1,
       "cost": 6,
       "minutes": 2
     },
     {
-      "seq": 21,
+      "seq": 22,
       "actor": "researcher",
       "op": "start",
       "proposal": {
@@ -462,7 +499,7 @@
       }
     },
     {
-      "seq": 22,
+      "seq": 23,
       "actor": "researcher",
       "op": "result",
       "proposal": {
@@ -481,12 +518,12 @@
       }
     },
     {
-      "seq": 23,
+      "seq": 24,
       "actor": "researcher",
       "op": "stop"
     },
     {
-      "seq": 24,
+      "seq": 25,
       "actor": "researcher",
       "op": "dispatch",
       "proposal": {
@@ -503,6 +540,7 @@
         "version": 1,
         "sha256": "f98d19fa08b5ae70de4d7d5c450f5a5f486349894c64515d193c05d1bfdb99cb"
       },
+      "plan_version": 1,
       "cost": 6,
       "minutes": 2
     }
@@ -1049,6 +1087,23 @@
       }
     }
   },
+  "baseline": {
+    "study": "甲",
+    "kind": "baseline_input",
+    "id": "t01",
+    "version": 1,
+    "sha256": "580d6f89dec55f23880c983faff6056dc046b31e259b9e2f0cf1ba5980b5af80"
+  },
+  "levers": {
+    "dedupe": [
+      "text",
+      "all",
+      "user"
+    ],
+    "restore_record": [
+      "c00650"
+    ]
+  },
   "caps_actions": [
     {
       "seq": 1,
@@ -1068,6 +1123,7 @@
         "version": 1,
         "sha256": "f98d19fa08b5ae70de4d7d5c450f5a5f486349894c64515d193c05d1bfdb99cb"
       },
+      "plan_version": 1,
       "cost": 6,
       "minutes": 2
     },
@@ -1089,6 +1145,7 @@
         "version": 1,
         "sha256": "b11d1dc85dfd1b53a4a9dd9cd8201b68639d1bf7e1b74cbf743da726f6fdc766"
       },
+      "plan_version": 1,
       "cost": 6,
       "minutes": 2
     }

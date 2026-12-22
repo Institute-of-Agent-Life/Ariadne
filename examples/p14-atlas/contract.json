@@ -243,11 +243,16 @@
         "study": {},
         "admin": {
           "items": "array",
-          "next": "cursor?"
+          "next": "cursor?",
+          "items/*/ref": "Ref",
+          "items/*/state": "state?",
+          "items/*/from": "id",
+          "items/*/to": "id"
         },
         "cross": {}
       },
-      "reason": "no object selector"
+      "reason": "no object selector",
+      "element_basis": "minimum"
     },
     "GET /v1/share/grants/{id}": {
       "view": "admin",
@@ -883,7 +888,11 @@
       "responses": {
         "study": {
           "items": "array",
-          "next": "cursor?"
+          "next": "cursor?",
+          "items/*/ref": "Ref",
+          "items/*/state": "state?",
+          "items/*/a": "Ref",
+          "items/*/b": "Ref"
         },
         "admin": {},
         "cross": {
@@ -892,7 +901,8 @@
           "conclusion_status": "state"
         }
       },
-      "reason": "no object selector"
+      "reason": "no object selector",
+      "element_basis": "minimum"
     },
     "POST /v1/share/links": {
       "view": "study",
@@ -1203,7 +1213,9 @@
       "responses": {
         "study": {
           "items": "array",
-          "next": "cursor?"
+          "next": "cursor?",
+          "items/*/ref": "Ref",
+          "items/*/state": "state?"
         },
         "admin": {},
         "cross": {
@@ -1212,7 +1224,8 @@
           "conclusion_status": "state"
         }
       },
-      "reason": "no object selector"
+      "reason": "no object selector",
+      "element_basis": "minimum"
     },
     "GET /v1/share/borrows/{id}": {
       "view": "study",
@@ -1711,11 +1724,14 @@
         "study": {},
         "admin": {
           "items": "array",
-          "next": "cursor?"
+          "next": "cursor?",
+          "items/*/ref": "Ref",
+          "items/*/state": "state?"
         },
         "cross": {}
       },
-      "reason": "no object selector"
+      "reason": "no object selector",
+      "element_basis": "minimum"
     },
     "GET /v1/share/propagations/{id}": {
       "view": "admin",
@@ -2168,7 +2184,9 @@
       "responses": {
         "study": {
           "items": "array",
-          "next": "cursor?"
+          "next": "cursor?",
+          "items/*/target_id": "id",
+          "items/*/state": "state?"
         },
         "admin": {},
         "cross": {
@@ -2177,7 +2195,8 @@
           "conclusion_status": "state"
         }
       },
-      "reason": "no object selector"
+      "reason": "no object selector",
+      "element_basis": "minimum"
     },
     "GET /v1/share/incoming/{target_id}": {
       "view": "target",
@@ -2507,7 +2526,9 @@
       "responses": {
         "study": {
           "items": "array",
-          "next": "cursor?"
+          "next": "cursor?",
+          "items/*/ref": "Ref",
+          "items/*/state": "state?"
         },
         "admin": {},
         "cross": {
@@ -2516,7 +2537,8 @@
           "conclusion_status": "state"
         }
       },
-      "reason": "no object selector"
+      "reason": "no object selector",
+      "element_basis": "minimum"
     },
     "ariadne map list": {
       "view": "study",
@@ -2549,7 +2571,9 @@
       "responses": {
         "study": {
           "items": "array",
-          "next": "cursor?"
+          "next": "cursor?",
+          "items/*/ref": "Ref",
+          "items/*/state": "state?"
         },
         "admin": {},
         "cross": {
@@ -2559,7 +2583,8 @@
         }
       },
       "reason": "no object selector",
-      "operation": "GET /v1/maps"
+      "operation": "GET /v1/maps",
+      "element_basis": "minimum"
     },
     "GET /v1/maps/{id}": {
       "view": "study",
@@ -2706,7 +2731,10 @@
       "responses": {
         "study": {
           "items": "array",
-          "next": "cursor?"
+          "next": "cursor?",
+          "items/*/ref": "Ref",
+          "items/*/state": "state?",
+          "items/*/version": "int"
         },
         "admin": {},
         "cross": {
@@ -2714,7 +2742,8 @@
           "construct": "text",
           "conclusion_status": "state"
         }
-      }
+      },
+      "element_basis": "minimum"
     },
     "GET /v1/maps/snapshots": {
       "view": "study",
@@ -2747,7 +2776,9 @@
       "responses": {
         "study": {
           "items": "array",
-          "next": "cursor?"
+          "next": "cursor?",
+          "items/*/ref": "Ref",
+          "items/*/state": "state?"
         },
         "admin": {},
         "cross": {
@@ -2756,7 +2787,8 @@
           "conclusion_status": "state"
         }
       },
-      "reason": "no object selector"
+      "reason": "no object selector",
+      "element_basis": "minimum"
     },
     "GET /v1/maps/{id}/cells": {
       "view": "study",
@@ -2812,7 +2844,8 @@
           "construct": "text",
           "conclusion_status": "state"
         }
-      }
+      },
+      "element_basis": "plan"
     },
     "GET /v1/maps/{id}/cell": {
       "view": "study",
@@ -3031,7 +3064,8 @@
           "construct": "text",
           "conclusion_status": "state"
         }
-      }
+      },
+      "element_basis": "plan"
     },
     "POST /v1/maps": {
       "view": "study",
@@ -3560,7 +3594,9 @@
       "responses": {
         "study": {
           "items": "array",
-          "next": "cursor?"
+          "next": "cursor?",
+          "items/*/ref": "Ref",
+          "items/*/state": "state?"
         },
         "admin": {},
         "cross": {
@@ -3569,7 +3605,8 @@
           "conclusion_status": "state"
         }
       },
-      "reason": "no object selector"
+      "reason": "no object selector",
+      "element_basis": "minimum"
     },
     "ariadne explore list": {
       "view": "study",
@@ -3602,7 +3639,9 @@
       "responses": {
         "study": {
           "items": "array",
-          "next": "cursor?"
+          "next": "cursor?",
+          "items/*/ref": "Ref",
+          "items/*/state": "state?"
         },
         "admin": {},
         "cross": {
@@ -3612,7 +3651,8 @@
         }
       },
       "reason": "no object selector",
-      "operation": "GET /v1/explorations"
+      "operation": "GET /v1/explorations",
+      "element_basis": "minimum"
     },
     "GET /v1/explorations/{id}": {
       "view": "study",
@@ -3788,7 +3828,9 @@
       "responses": {
         "study": {
           "items": "array",
-          "next": "cursor?"
+          "next": "cursor?",
+          "items/*/ref": "Ref",
+          "items/*/state": "state?"
         },
         "admin": {},
         "cross": {
@@ -3797,7 +3839,8 @@
           "conclusion_status": "state"
         }
       },
-      "reason": "no object selector"
+      "reason": "no object selector",
+      "element_basis": "minimum"
     },
     "ariadne explore suggestions": {
       "view": "study",
@@ -3830,7 +3873,9 @@
       "responses": {
         "study": {
           "items": "array",
-          "next": "cursor?"
+          "next": "cursor?",
+          "items/*/ref": "Ref",
+          "items/*/state": "state?"
         },
         "admin": {},
         "cross": {
@@ -3840,7 +3885,8 @@
         }
       },
       "reason": "no object selector",
-      "operation": "GET /v1/explorations/suggestions"
+      "operation": "GET /v1/explorations/suggestions",
+      "element_basis": "minimum"
     },
     "POST /v1/explorations": {
       "view": "study",
@@ -5064,7 +5110,9 @@
       "responses": {
         "study": {
           "items": "array",
-          "next": "cursor?"
+          "next": "cursor?",
+          "items/*/ref": "Ref",
+          "items/*/state": "state?"
         },
         "admin": {},
         "cross": {
@@ -5073,7 +5121,8 @@
           "conclusion_status": "state"
         }
       },
-      "reason": "no object selector"
+      "reason": "no object selector",
+      "element_basis": "minimum"
     },
     "GET /v1/retro/{id}": {
       "view": "study",
@@ -5364,7 +5413,9 @@
       "responses": {
         "study": {
           "items": "array",
-          "next": "cursor?"
+          "next": "cursor?",
+          "items/*/ref": "Ref",
+          "items/*/state": "state?"
         },
         "admin": {},
         "cross": {
@@ -5372,7 +5423,8 @@
           "construct": "text",
           "conclusion_status": "state"
         }
-      }
+      },
+      "element_basis": "minimum"
     },
     "GET /v1/retro/mechanisms": {
       "view": "study",
@@ -5405,7 +5457,9 @@
       "responses": {
         "study": {
           "items": "array",
-          "next": "cursor?"
+          "next": "cursor?",
+          "items/*/ref": "Ref",
+          "items/*/state": "state?"
         },
         "admin": {},
         "cross": {
@@ -5414,7 +5468,8 @@
           "conclusion_status": "state"
         }
       },
-      "reason": "no object selector"
+      "reason": "no object selector",
+      "element_basis": "minimum"
     },
     "POST /v1/retro": {
       "view": "study",
@@ -8073,7 +8128,8 @@
           "construct": "text",
           "conclusion_status": "state"
         }
-      }
+      },
+      "element_basis": "plan"
     },
     "POST /v1/retro/{id}/arms/natural/needs": {
       "view": "study",
@@ -8460,7 +8516,9 @@
       "responses": {
         "study": {
           "items": "array",
-          "next": "cursor?"
+          "next": "cursor?",
+          "items/*/ref": "Ref",
+          "items/*/state": "state?"
         },
         "admin": {},
         "cross": {
@@ -8468,7 +8526,8 @@
           "construct": "text",
           "conclusion_status": "state"
         }
-      }
+      },
+      "element_basis": "minimum"
     },
     "GET /v1/papers/{id}/structures/{sid}": {
       "view": "study",

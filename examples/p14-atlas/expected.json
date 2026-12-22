@@ -148,8 +148,14 @@
     "effects": [
       "void",
       "published",
-      "blocked",
+      "committed",
       "published"
+    ],
+    "dispatch": [
+      "blocked",
+      "blocked",
+      "blocked",
+      "allowed"
     ],
     "independent": true,
     "inherited": [
@@ -292,6 +298,10 @@
     "moderator": "none",
     "disputed": true,
     "previous": true,
+    "judgments": [
+      "duplicate",
+      "different"
+    ],
     "raw": "r10",
     "presets": 3,
     "saved": [
@@ -513,6 +523,14 @@
     "report": true
   },
   "retro": {
+    "unknown_steps": {
+      "origin": [],
+      "then": [],
+      "now": [],
+      "natural": [],
+      "v104-merge": [],
+      "v104-split": []
+    },
     "cut_pending": 3,
     "budget_left": 90,
     "missing_seq": [
@@ -699,6 +717,146 @@
     ],
     "reuse": false,
     "reopen": true,
-    "placeholder": true
+    "placeholder": true,
+    "opinions": [
+      [
+        {
+          "seat": "Claude Code",
+          "original": "total",
+          "history": [
+            "initial",
+            "narrow"
+          ],
+          "current": "draft",
+          "reply": "reply-0",
+          "revision": "revision-0"
+        },
+        {
+          "seat": "Claude Code",
+          "original": "draft",
+          "history": [
+            "initial"
+          ],
+          "current": "draft"
+        },
+        {
+          "seat": "Claude Code",
+          "original": "check",
+          "history": [
+            "initial"
+          ],
+          "current": "check"
+        },
+        {
+          "seat": "Codex",
+          "original": "total",
+          "history": [
+            "initial"
+          ],
+          "current": "total"
+        },
+        {
+          "seat": "Codex",
+          "original": "draft",
+          "history": [
+            "initial"
+          ],
+          "current": "draft"
+        },
+        {
+          "seat": "Codex",
+          "original": "check",
+          "history": [
+            "initial"
+          ],
+          "current": "check"
+        },
+        {
+          "seat": "agy",
+          "original": "total",
+          "history": [
+            "initial"
+          ],
+          "current": "total"
+        },
+        {
+          "seat": "agy",
+          "original": "draft",
+          "history": [
+            "initial"
+          ],
+          "current": "draft"
+        },
+        {
+          "seat": "agy",
+          "original": "check",
+          "history": [
+            "initial"
+          ],
+          "current": "check"
+        }
+      ],
+      [
+        {
+          "seat": "Claude Code",
+          "original": "total",
+          "history": [
+            "initial",
+            "narrow"
+          ],
+          "current": "draft",
+          "reply": "reply-1",
+          "revision": "revision-1"
+        },
+        {
+          "seat": "Claude Code",
+          "original": "draft",
+          "history": [
+            "initial"
+          ],
+          "current": "draft"
+        },
+        {
+          "seat": "Claude Code",
+          "original": "check",
+          "history": [
+            "initial"
+          ],
+          "current": "check"
+        },
+        {
+          "seat": "Codex",
+          "original": "total",
+          "history": [
+            "initial"
+          ],
+          "current": "total"
+        },
+        {
+          "seat": "Codex",
+          "original": "draft",
+          "history": [
+            "initial"
+          ],
+          "current": "draft"
+        },
+        {
+          "seat": "Codex",
+          "original": "check",
+          "history": [
+            "initial"
+          ],
+          "current": "check"
+        },
+        {
+          "seat": "agy",
+          "original": "total",
+          "history": [
+            "initial"
+          ],
+          "current": "total"
+        }
+      ]
+    ]
   }
 }

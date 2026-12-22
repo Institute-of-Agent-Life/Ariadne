@@ -301,7 +301,8 @@ def atlas(d):
                 overlap="%d/%d"%(len(a&b),len(a)),threshold_round=crossings[0][0] if crossings else None,
                 mapped=len({k for k,vs in d["mapping"].items() for v in vs}),
                 moderator=d["moderator"] or "none",disputed=bool(d["dispute"]),
-                previous=d["review"][0]!=d["review"][-1],raw=crossings[0][1] if crossings else None,presets=len(d["presets"]),
+                previous=d["review"][0].split(":")[1]!=d["review"][-1].split(":")[1],
+                judgments=[v.split(":")[1] for v in d["review"]],raw=crossings[0][1] if crossings else None,presets=len(d["presets"]),
                 saved=[d["presets"][0][0],opened["y"],opened["group"],opened["color"],opened["size"]],
                 included=d["incoming"].count(opened["group"]),snapshot="visible" if all(d["snapshot"]) else "restricted",
                 dynamic=["included" if mode=="include" else "pending" for mode in d["policies"]],
@@ -379,6 +380,7 @@ def explore(d):
         w = rows[0]["weights"]
         need(min(w)>0 and sum(w)<2**53,"weights")
         return [100*x//sum(w) for x in w]
+    same_pool=weighted[0]["candidates"]==uniform[0]["candidates"]
     old = weighted[0]["combination"]
     replacement = d["override"]
     need(replacement!=old and replacement in candidates,"override")
@@ -389,24 +391,25 @@ def explore(d):
     need(len(set(chosen))==len(chosen) and not set(chosen)&set(d["locked"]+d["dropped"]),"locked dropped")
     need(d["discovery"]["evidence"] in ("edge","high",""),"discovery evidence")
     need(all(re.fullmatch("[a-z]{2}",k) for k in d["locked"]+d["dropped"]),"locked dropped key")
-    need(len(d["why"])==len(first) and all(row and set(row)<={"literature","offset","weak"}
+    need(len(d["why"])==len(first) and all(row and len(set(row))==len(row) and set(row)<={"literature","offset","weak"}
          for row in d["why"]),"first.why")
+    need(set().union(*d["why"])=={"literature","offset","weak"},"first.why missing reason")
     need(d["resources"]["runs"]==d["budget"],"resources.runs")
     ledger=dispatch(d,chosen+[replacement])
     actual=ledger["done"].pop(len(chosen),None)
     done=set(ledger["done"].values())
     completed=[x for x in first if x in done]
     need(not done or discovery["after"] in done,"discovery.after completed")
-    history=[d["review"]["plan"],adaptive]
+    history=[d["review"]["plan"],adaptive if ledger["plan_version"]==2 else d["review"]["plan"]]
     caplog=dispatch(d,chosen,d["caps_actions"],
                     dict(d["resources"],cost=cap))
     need([c1,c2]==[r["cost"] for r in d["caps_actions"]],"caps reservation")
-    return dict(multiple_reasons=sum(len(row)>1 for row in d["why"]),
+    out=dict(multiple_reasons=sum(len(row)>1 for row in d["why"]),
                 withheld=len(frame-eligible),n=len(pool),allocation=quotas,first=completed,changed=history[0]!=history[1],
                 adaptive=[x for x in adaptive if x in done],freedom=picked[0] if picked[0] in done else None,counts=[len(done),len(set(pool)-done)],
                 branch=bool(discovery["evidence"] and picked[0] in done),retained=history[0]==d["planned"] and history[0]!=history[1],
                 weights=weighted[0]["weights"],percent=pct(weighted),uniform=pct(uniform),
-                pool=weighted[0]["candidates"]==uniform[0]["candidates"],
+                pool=same_pool,
                 draws=sequence(weighted),equal=sequence(uniform),override=[old,replacement,actual],
                 ten=100//(len(pool)-len(first)-len(adaptive)),reads=blind.reads,
                 excess=max(0,sum(d["excess"])-d["budget"]), required=max(0,d["required"]-d["budget"]),
@@ -419,6 +422,8 @@ def explore(d):
                 stopped=ledger["results"][-1] if ledger["results"] else None,
                 attempts=occupancy(d["retry"],d["budget"]),report=all(d["report"]) and len(d["report"])==2,
                 **evidence(d))
+    need(out["pool"],"V95 pool identity")
+    return out
 
 
 def grants_for(*args,**kwargs):
@@ -470,7 +475,8 @@ def local_copy(kind,edit,revoke,source=None,revision=None,probe=None):
 
 def recover(events):
     from sharing import recovery
-    return recovery(events)[0]
+    state,_,_,dispatch=recovery(events)
+    return dispatch if "dispatch" in events else state
 
 
 def share(d):
@@ -490,25 +496,6 @@ def align(a,b):
 def divergence(*args,**kwargs):
     from replay import divergence as compare_paths
     return compare_paths(*args,**kwargs)
-
-
-def visible_at(sources,heads,at):
-    def available(name,stack):
-        need(name in sources and name not in stack,"sources dependency "+name)
-        log,seq,recorded,arrived,parents = sources[name]
-        if heads is not None and seq>heads.get(log,0):
-            return False
-        if not recorded or (not arrived and not parents) or utc(recorded)>at:
-            return False
-        if arrived and utc(arrived)>at:
-            return False
-        for p in parents:
-            if isinstance(p,dict):
-                p=p["id"]
-            if not available(p,stack+[name]):
-                return False
-        return True
-    return sorted(name for name in sources if available(name,[]))
 
 
 def release(events):
@@ -532,6 +519,7 @@ def retro(d):
     for log in d["heads"]:
         seq=sorted(r[1] for r in d["sources"].values() if r[0]==log)
         need(seq==list(range(1,len(seq)+1)),"sources."+log+" sequence")
+    need(d["sources"]["summary"][4]==[d["materials"]["comment"]],"sources.summary comment dependency")
     need(all(row[0] in d["heads"] for row in d["sources"].values()),"sources log")
     need(all(len(row)==3 for row in d["forecasts"]),"forecasts row")
     need(len(d["expensive"])==4 and all(integer(v)>0 for v in d["expensive"][:2]),"expensive budget")
@@ -561,7 +549,9 @@ def retro(d):
     need(d["expensive"][2] or d["expensive"][3]=="hypothetical","expensive authorization")
     diffs,counts,endings=paths(d)
     retained=d["retained"]
-    choices={name:resolve(d,row[0]["output"],"paths."+name)["value"] for name,row in d["paths"].items()}
+    choices={name:resolve(d,row[0]["output"],"paths."+name)["value"]
+             if row[0]["output"] and row[0]["status"] in ("executed","replayed") else None
+             for name,row in d["paths"].items()}
     logs = ["absent" if log==list(range(1,max(log)+1)) else "missing" for log in d["logs"]]
     before,after = d["models"]
     methods = [len(set(d["users"]))>1 and flag for text,flag in d["methods"]]
@@ -577,24 +567,26 @@ def retro(d):
     forecasts = ["unanswered" if x is None else "supported" if x>=cut else "refuted"
                  for k,cut,x in d["forecasts"]]
     origins = Counter(k for k,v in d["findings"])
-    return dict(cut_pending=sum(1 for log,seq,*_ in d["sources"].values() if seq>d["heads"][log]),
+    unknown_steps={arm:[step["key"] for step in path if step["status"] not in ("replayed","executed")
+                        or step["output"] is None] for arm,path in d["paths"].items()}
+    return dict(unknown_steps=unknown_steps,cut_pending=sum(1 for log,seq,*_ in d["sources"].values() if seq>d["heads"][log]),
                 budget_left=d["expensive"][0]-d["expensive"][1],
                 missing_seq=[sorted(set(range(1,max(row)+1))-set(row)) for row in d["logs"]],
                 compared_until=[max(row) for row in d["logs"]],
                 unread=sum(not read for k,v,t,read in papers if t<=start),
                 versions_count=len(set(d["revision"])),price_ok=d["expensive"][1]<=d["expensive"][0],
                 start=initial,at_one=context(d,start,"then"),late=["late" in context(d,t,"then") for t in (start,now)],
-                then=then,now=current[0],natural=[[],natural[0]],scored=scored,fixed=fixed_state,
+                then=then,now=current[0],natural=[[]]+natural,scored=scored,fixed=fixed_state,
                 opening=release([e["op"] for e in d["now"][1:]]),
-                foreign=any(d["owners"][k] not in (None,"natural") for k in natural[0]),
+                foreign=any(d["owners"][k] not in (None,"natural") for group in natural for k in group),
                 expensive="executed" if d["expensive"][2] else "awaiting_authorization",
                 saved=all(e.get("judgment") for arm in ("then","now","natural") for e in d[arm]
                           if e["op"] in ("execute","release","receive")),
-                same_change=len({choices[a] for a in ("then","now","natural")})==1,
+                same_change=choices["then"] is not None and len({choices[a] for a in ("then","now","natural")})==1,
                 first=[x.get("first") for x in diffs],categories=[x.get("category") for x in diffs],
                 counts=counts,eligibility=[n>=d["threshold"] for n in counts],
                 trace=[diffs[0].get("first"),"method",d["paths"]["origin"][-1]["key"]],endings=endings,
-                original=choices["origin"]==retained["origin"]!=choices["then"],
+                original=choices["then"] is not None and choices["origin"]==retained["origin"]!=choices["then"],
                 revision=len(set(d["revision"]))==len(d["revision"]) and retained["before"]==retained["after"],
                 exposed_now="now" in d["exposure"],
                 takeover=bool(d["exposure"]) and retained["take"]=="researcher",
@@ -610,7 +602,7 @@ def retro(d):
                 prediction_first=utc(d["sealed"])<min(t for k,v,t,r in papers if t>start),
                 branch=retained["branch"] in [r[0] for r in d["forecasts"] if r[2] is None],
                 remaining=retained["forecast"]==d["forecasts"] and len(set(retained["main"]))==1,
-                protected=all(d["owners"][k]!="now" for k in natural[0]))
+                protected=all(d["owners"][k]!="now" for group in natural for k in group))
 
 
 def paper(d):
@@ -620,6 +612,8 @@ def paper(d):
 
 def derive(name,data):
     try:
+        from structure import required
+        required(name,data)
         need(data.get("synthetic") is True,"synthetic flag")
         answer=SOLVERS[name](data)
         check_refs(data)
@@ -634,6 +628,8 @@ SOLVERS = dict(share=share,atlas=atlas,explore=explore,retro=retro,paper=paper)
 def solve(name,data):
     from premises import validate
     try:
+        from structure import required
+        required(name,data)
         validate(name,data)
     except ValueError as exc:
         raise ValueError(name+".json "+str(exc)) from exc

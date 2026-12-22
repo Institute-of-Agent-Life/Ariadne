@@ -42,6 +42,15 @@ class Fixture(Isolated,unittest.TestCase):
         import twins
         twins.verify(ROOT)
 
+    def test_generated_target_without_receipt(self):
+        import generate
+        docs=generate.sources_for_examples()
+        expected=["changed"]*4
+        self.assertEqual(generate.answers(docs)["share"]["target_results"],expected)
+        docs["share"]["targets"][0]["events"].pop()
+        expected[0]="not_run"
+        self.assertEqual(generate.answers(docs)["share"]["target_results"],expected)
+
     def test_zero_write_and_regenerate(self):
         import check
         folder = self.path/"generation"
@@ -68,10 +77,10 @@ class Fixture(Isolated,unittest.TestCase):
             path = Path(folder)/"pcg.go"
             path.write_text('''package main
 import("fmt";"math/rand/v2")
-func main(){ for j:=uint64(0);j<4;j++ {for k:=uint64(1);k<=15;k++{for _,n:=range []uint64{k,k<<30}{fmt.Println(j,n,rand.New(rand.NewPCG(14,j)).Uint64N(n))}}}}''')
+func main(){ for _,seed:=range []uint64{14,18}{for j:=uint64(0);j<4;j++ {for k:=uint64(1);k<=15;k++{for _,n:=range []uint64{k,k<<30}{fmt.Println(seed,j,n,rand.New(rand.NewPCG(seed,j)).Uint64N(n))}}}}}''')
             for line in subprocess.check_output(["go","run",path], text=True).splitlines():
-                j, n, want = map(int, line.split())
-                self.assertEqual(check.pcg(14,j,n), want)
+                seed, j, n, want = map(int, line.split())
+                self.assertEqual(check.pcg(seed,j,n), want)
 
     def test_other_inputs(self):
         import check

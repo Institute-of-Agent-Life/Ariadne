@@ -8,8 +8,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[2]
-PIN = "937efcb365cdbd5f2095db93a33fd3117ac57f6bf89391d3c70d334292de9de5"
-MANDATORY = "d30f5743c983c7f8a0386e183dcde690c6212e132f2a81a3551eef2ec296e7b1"
+PIN = "372aab63e7622af357e35f9ae787db896b7cae5a21224dc6e3f8e76abcfcf538"
+MANDATORY = "232040c5ee6447fa80cc81d0e64ef7f83e565da0b6188c9ddf88f9456de7749d"
 REQUIRED = set("""R04.14 R06.15 R07.15 R08.14 R15.01 R15.02 R15.03 R15.04 R15.05 R15.06 R15.07 R15.08 R15.09
 R15.10 R15.11 R15.12 R15.13 R15.14 R17.01 R17.02 R17.03 R17.04 V93/01 V93/02 V93/03 V93/04
 V93/05 V93/06 V93/07 V95/01 V95/02 V95/03 V95/04 V95/05 V97/01 V97/02 V97/03 V97/04 V97/05
@@ -71,6 +71,7 @@ def playwright(suites):
 
 
 def go_events(path, registered=()):
+    terminals = []
     packages, finished, started, running, ended = set(), set(), set(), set(), set()
     with path.open() as f:
         for n, line in enumerate(f, 1):
@@ -80,7 +81,9 @@ def go_events(path, registered=()):
             name = event.get("Test", "")
             key = ("go", package or "?", "", name)
             location = " ".join(key)+f" line {n} {action}"
-            need(action != "build-fail" and (action != "fail" or name), location)
+            if action == "build-fail":
+                terminals.append(location)
+                continue
             if action == "build-output":
                 continue
             need(package and package not in finished, location+" after terminal or missing package")
@@ -91,7 +94,8 @@ def go_events(path, registered=()):
                 running.add(key)
             elif action in ("pass", "skip", "fail"):
                 if not name:
-                    need(package not in registered or action=="pass",location+" package terminal")
+                    if action=="fail" or package in registered and action!="pass":
+                        terminals.append(location+" package terminal")
                     finished.add(package)
                     continue
                 need(key not in ended, location+" duplicate result")
@@ -99,6 +103,7 @@ def go_events(path, registered=()):
                 ended.add(key)
                 running.discard(key)
                 yield key, "passed" if action=="pass" else action
+    need(not terminals,"\n".join(terminals))
     need(not running, "go unfinished tests "+str(sorted(running)))
     need(packages==finished, "go unfinished packages "+str(sorted(packages-finished)))
 
@@ -239,7 +244,7 @@ def verify_results(folder,wanted):
         except (KeyError,ValueError,TypeError,OSError) as exc:
             affected = [case+" "+t["name"] for case,t in wanted if t["name"] in str(exc)
                         or t.get("package","?") in str(exc)]
-            raise ValueError(kind+".json "+" ".join(affected)+" "+str(exc)) from exc
+            errors.append(kind+".json "+" ".join(affected)+" "+str(exc))
     for key,tag in annotations(load(folder/"playwright.json")["suites"]):
         tags[tag].append(key)
     for case,t in wanted:
@@ -247,7 +252,8 @@ def verify_results(folder,wanted):
         if rows[key]!=["passed"]:
             errors.append(case+" "+" ".join(key)+" "+str(rows[key] or "missing"))
         if "annotation" in t:
-            need(tags[case]==[key],case+" annotation "+str(key))
+            if tags[case]!=[key]:
+                errors.append(case+" annotation "+str(key)+" count "+str(len(tags[case])))
     report=load(folder/"playwright.json")
     if report.get("errors"):
         errors.append("playwright errors "+str(report["errors"]))

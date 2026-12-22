@@ -517,9 +517,9 @@
     ],
     "input": "explore.json · candidates.A.0",
     "fault": {
-      "test_R15_07_reads": "candidates.A.0 → 2"
+      "test_R15_07_reads": "candidates.A.0 → 2，等權讀值即失敗"
     },
-    "expectation": "等權不讀計數（explore.percent）",
+    "expectation": "等權抽選不讀計數，加權隨計數改變（explore.percent、draw.weights）",
     "tests": [
       {
         "kind": "python",
@@ -528,7 +528,7 @@
         "name": "test_R15_07_reads",
         "type": "fixture",
         "id": "R15.07:fixture",
-        "assertion": "等權不讀計數（explore.percent）"
+        "assertion": "等權抽選不讀計數，加權隨計數改變（explore.percent、draw.weights）"
       },
       {
         "kind": "go",
@@ -536,7 +536,7 @@
         "name": "TestP14_R15_07_reads",
         "type": "core",
         "id": "R15.07:core",
-        "assertion": "等權不讀計數（explore.percent）"
+        "assertion": "等權抽選不讀計數，加權隨計數改變（explore.percent、draw.weights）"
       },
       {
         "kind": "playwright",
@@ -544,7 +544,7 @@
         "name": "P14 R15.07 等權不讀計數",
         "type": "e2e",
         "id": "R15.07:e2e",
-        "assertion": "等權不讀計數（explore.percent）"
+        "assertion": "等權抽選不讀計數，加權隨計數改變（explore.percent、draw.weights）"
       }
     ],
     "responsibility": {
@@ -674,7 +674,7 @@
     "fault": {
       "test_R15_10_first": "objects.甲now-model1.content.value → 'm'"
     },
-    "expectation": "三支各自首個差異（retro.first.1）",
+    "expectation": "三支各自首個差異（拒絕 paths.now）",
     "tests": [
       {
         "kind": "python",
@@ -683,7 +683,7 @@
         "name": "test_R15_10_first",
         "type": "fixture",
         "id": "R15.10:fixture",
-        "assertion": "三支各自首個差異（retro.first.1）"
+        "assertion": "三支各自首個差異（拒絕 paths.now）"
       },
       {
         "kind": "go",
@@ -691,7 +691,7 @@
         "name": "TestP14_R15_10_first",
         "type": "core",
         "id": "R15.10:core",
-        "assertion": "三支各自首個差異（retro.first.1）"
+        "assertion": "三支各自首個差異（拒絕 paths.now）"
       },
       {
         "kind": "playwright",
@@ -699,7 +699,7 @@
         "name": "P14 R15.10 三支各自首個差異",
         "type": "e2e",
         "id": "R15.10:e2e",
-        "assertion": "三支各自首個差異（retro.first.1）"
+        "assertion": "三支各自首個差異（拒絕 paths.now）"
       }
     ],
     "responsibility": {
@@ -1222,9 +1222,9 @@
     ],
     "input": "explore.json · seed",
     "fault": {
-      "test_V93_04_freedom": "seed → 15"
+      "test_V93_04_freedom": "seed → 18，提案與回執同步"
     },
-    "expectation": "自由抽中一組（拒絕 override）",
+    "expectation": "自由名額按種子抽選一組（explore.freedom 由 df 變為 bd）",
     "tests": [
       {
         "kind": "python",
@@ -1233,7 +1233,7 @@
         "name": "test_V93_04_freedom",
         "type": "fixture",
         "id": "V93/04:fixture",
-        "assertion": "自由抽中一組（拒絕 override）"
+        "assertion": "自由名額按種子抽選一組（explore.freedom 由 df 變為 bd）"
       },
       {
         "kind": "go",
@@ -1241,7 +1241,7 @@
         "name": "TestP14_V93_04_freedom",
         "type": "core",
         "id": "V93/04:core",
-        "assertion": "自由抽中一組（拒絕 override）"
+        "assertion": "自由名額按種子抽選一組（explore.freedom 由 df 變為 bd）"
       },
       {
         "kind": "playwright",
@@ -1249,7 +1249,7 @@
         "name": "P14 V93/04 自由抽中一組",
         "type": "e2e",
         "id": "V93/04:e2e",
-        "assertion": "自由抽中一組（拒絕 override）"
+        "assertion": "自由名額按種子抽選一組（explore.freedom 由 df 變為 bd）"
       }
     ],
     "responsibility": {
@@ -1265,9 +1265,9 @@
       "core",
       "e2e"
     ],
-    "input": "explore.json · actions.18.op",
+    "input": "explore.json · actions.19.op",
     "fault": {
-      "test_V93_05_counts": "actions.18.op → 'failed'"
+      "test_V93_05_counts": "actions.19.op → 'failed'"
     },
     "expectation": "完成六組剩九組（explore.counts）",
     "tests": [
@@ -1314,7 +1314,7 @@
     "fault": {
       "test_V93_06_branch": "discovery.evidence → ''"
     },
-    "expectation": "意外可開支（explore.branch）",
+    "expectation": "意外可開支（拒絕 discovery evidence）",
     "tests": [
       {
         "kind": "python",
@@ -1323,7 +1323,7 @@
         "name": "test_V93_06_branch",
         "type": "fixture",
         "id": "V93/06:fixture",
-        "assertion": "意外可開支（explore.branch）"
+        "assertion": "意外可開支（拒絕 discovery evidence）"
       },
       {
         "kind": "go",
@@ -1331,7 +1331,7 @@
         "name": "TestP14_V93_06_branch",
         "type": "core",
         "id": "V93/06:core",
-        "assertion": "意外可開支（explore.branch）"
+        "assertion": "意外可開支（拒絕 discovery evidence）"
       },
       {
         "kind": "playwright",
@@ -1339,7 +1339,7 @@
         "name": "P14 V93/06 意外可開支",
         "type": "e2e",
         "id": "V93/06:e2e",
-        "assertion": "意外可開支（explore.branch）"
+        "assertion": "意外可開支（拒絕 discovery evidence）"
       }
     ],
     "responsibility": {
@@ -1490,11 +1490,11 @@
       "core",
       "e2e"
     ],
-    "input": "explore.json · candidates.D",
+    "input": "explore.json · candidates",
     "fault": {
-      "test_V95_03_pool": "candidates.D → []"
+      "test_V95_03_pool": "等權候選由 ABCD 換為 ABCE"
     },
-    "expectation": "切換後名單一致（拒絕 dimensions）",
+    "expectation": "等權與加權逐項核對候選身份（拒絕 V95 pool identity）",
     "tests": [
       {
         "kind": "python",
@@ -1503,7 +1503,7 @@
         "name": "test_V95_03_pool",
         "type": "fixture",
         "id": "V95/03:fixture",
-        "assertion": "切換後名單一致（拒絕 dimensions）"
+        "assertion": "等權與加權逐項核對候選身份（拒絕 V95 pool identity）"
       },
       {
         "kind": "go",
@@ -1511,7 +1511,7 @@
         "name": "TestP14_V95_03_pool",
         "type": "core",
         "id": "V95/03:core",
-        "assertion": "切換後名單一致（拒絕 dimensions）"
+        "assertion": "等權與加權逐項核對候選身份（拒絕 V95 pool identity）"
       },
       {
         "kind": "playwright",
@@ -1519,7 +1519,7 @@
         "name": "P14 V95/03 切換後名單一致",
         "type": "e2e",
         "id": "V95/03:e2e",
-        "assertion": "切換後名單一致（拒絕 dimensions）"
+        "assertion": "等權與加權逐項核對候選身份（拒絕 V95 pool identity）"
       }
     ],
     "responsibility": {
@@ -1580,9 +1580,9 @@
       "core",
       "e2e"
     ],
-    "input": "explore.json · actions.21.op",
+    "input": "explore.json · actions.22.op",
     "fault": {
-      "test_V95_05_override": "actions.21.op → 'failed'"
+      "test_V95_05_override": "actions.22.op → 'failed'"
     },
     "expectation": "保留原抽中改選與執行（explore.override.2）",
     "tests": [
@@ -1852,9 +1852,10 @@
     ],
     "input": "atlas.json · review.1",
     "fault": {
-      "test_V97_06_previous": "review.1 → 'assistant:correct'"
+      "test_V97_06_previous": "review.1 → researcher:duplicate",
+      "test_V97_06_actor": "review.1 → assistant:different"
     },
-    "expectation": "修訂後保留原判斷（拒絕 review）",
+    "expectation": "研究者改判後可查原意見，分開核對操作者（atlas.previous、judgments 保留原判斷）",
     "tests": [
       {
         "kind": "python",
@@ -1863,7 +1864,16 @@
         "name": "test_V97_06_previous",
         "type": "fixture",
         "id": "V97/06:fixture",
-        "assertion": "修訂後保留原判斷（拒絕 review）"
+        "assertion": "研究者改判後可查原意見，分開核對操作者（atlas.previous、judgments 保留原判斷）"
+      },
+      {
+        "kind": "python",
+        "file": "examples/p14-atlas/test_cases.py",
+        "class": "Cases",
+        "name": "test_V97_06_actor",
+        "type": "fixture",
+        "id": "V97/06:fixture:actor",
+        "assertion": "判斷不變，只更換操作者（拒絕 review actor）"
       },
       {
         "kind": "go",
@@ -1871,7 +1881,7 @@
         "name": "TestP14_V97_06_previous",
         "type": "core",
         "id": "V97/06:core",
-        "assertion": "修訂後保留原判斷（拒絕 review）"
+        "assertion": "研究者改判後可查原意見，分開核對操作者（atlas.previous、judgments 保留原判斷）"
       },
       {
         "kind": "playwright",
@@ -1879,7 +1889,7 @@
         "name": "P14 V97/06 修訂後保留原判斷",
         "type": "e2e",
         "id": "V97/06:e2e",
-        "assertion": "修訂後保留原判斷（拒絕 review）"
+        "assertion": "研究者改判後可查原意見，分開核對操作者（atlas.previous、judgments 保留原判斷）"
       }
     ],
     "responsibility": {
@@ -2929,7 +2939,7 @@
     "fault": {
       "test_V103_01_same_change": "objects.甲then-change1.content.value → 'merge'"
     },
-    "expectation": "改選一致（retro.same_change）",
+    "expectation": "改選一致（拒絕 sample members）",
     "tests": [
       {
         "kind": "python",
@@ -2938,7 +2948,7 @@
         "name": "test_V103_01_same_change",
         "type": "fixture",
         "id": "V103/01:fixture",
-        "assertion": "改選一致（retro.same_change）"
+        "assertion": "改選一致（拒絕 sample members）"
       },
       {
         "kind": "go",
@@ -2946,7 +2956,7 @@
         "name": "TestP14_V103_01_same_change",
         "type": "core",
         "id": "V103/01:core",
-        "assertion": "改選一致（retro.same_change）"
+        "assertion": "改選一致（拒絕 sample members）"
       },
       {
         "kind": "playwright",
@@ -2954,7 +2964,7 @@
         "name": "P14 V103/01 改選一致",
         "type": "e2e",
         "id": "V103/01:e2e",
-        "assertion": "改選一致（retro.same_change）"
+        "assertion": "改選一致（拒絕 sample members）"
       }
     ],
     "responsibility": {
@@ -3220,13 +3230,13 @@
       "core",
       "e2e"
     ],
-    "input": "retro.json · objects.甲0merge-sentence1.content.text、retro.json · traces",
+    "input": "retro.json · objects.甲origin-sentence1.content.text",
     "fault": {
-      "test_V104_02_trace": "objects.甲0merge-sentence1.content.text → ''",
+      "test_V104_02_trace": "objects.甲origin-sentence1.content.text → ''",
       "test_wrong_estimate": "wrong estimate",
       "test_other_trace": "other trace"
     },
-    "expectation": "入樣追到方法與結果（拒絕 sentence）；wrong estimate；other trace",
+    "expectation": "入樣追到方法與結果（拒絕 sentence）",
     "tests": [
       {
         "kind": "python",
@@ -3261,7 +3271,7 @@
         "name": "TestP14_V104_02_trace",
         "type": "core",
         "id": "V104/02:core",
-        "assertion": "入樣追到方法與結果（拒絕 sentence）；wrong estimate；other trace"
+        "assertion": "入樣追到方法與結果（拒絕 sentence）"
       },
       {
         "kind": "playwright",
@@ -3269,7 +3279,7 @@
         "name": "P14 V104/02 入樣追到方法與結果",
         "type": "e2e",
         "id": "V104/02:e2e",
-        "assertion": "入樣追到方法與結果（拒絕 sentence）；wrong estimate；other trace"
+        "assertion": "入樣追到方法與結果（拒絕 sentence）"
       }
     ],
     "responsibility": {
@@ -3285,11 +3295,11 @@
       "core",
       "e2e"
     ],
-    "input": "retro.json · objects.甲1split-estimate1.content.values.9",
+    "input": "retro.json · objects.甲v104-split-estimate1.content.values.near#2",
     "fault": {
-      "test_V104_03_endings": "objects.甲1split-estimate1.content.values.9 → 0"
+      "test_V104_03_endings": "objects.甲v104-split-estimate1.content.values.near#2 → 0"
     },
-    "expectation": "同結論與改稿分開（拒絕 sentence）",
+    "expectation": "同結論與改稿分開（拒絕 estimate）",
     "tests": [
       {
         "kind": "python",
@@ -3298,7 +3308,7 @@
         "name": "test_V104_03_endings",
         "type": "fixture",
         "id": "V104/03:fixture",
-        "assertion": "同結論與改稿分開（拒絕 sentence）"
+        "assertion": "同結論與改稿分開（拒絕 estimate）"
       },
       {
         "kind": "go",
@@ -3306,7 +3316,7 @@
         "name": "TestP14_V104_03_endings",
         "type": "core",
         "id": "V104/03:core",
-        "assertion": "同結論與改稿分開（拒絕 sentence）"
+        "assertion": "同結論與改稿分開（拒絕 estimate）"
       },
       {
         "kind": "playwright",
@@ -3314,7 +3324,7 @@
         "name": "P14 V104/03 同結論與改稿分開",
         "type": "e2e",
         "id": "V104/03:e2e",
-        "assertion": "同結論與改稿分開（拒絕 sentence）"
+        "assertion": "同結論與改稿分開（拒絕 estimate）"
       }
     ],
     "responsibility": {
@@ -7275,9 +7285,9 @@
       "core",
       "e2e"
     ],
-    "input": "share.json · grants.8.to、share.json · projections",
+    "input": "share.json · projections.events",
     "fault": {
-      "test_D_ding_extra_event_private_equal": "grants.8.to → '丁'",
+      "test_D_ding_extra_event_private_equal": "events 加入丁的 task",
       "test_subject": "subject",
       "test_dispatch": "dispatch",
       "test_rerun": "rerun",
@@ -7287,7 +7297,7 @@
       "test_hidden_error": "hidden error",
       "test_hidden_vs_missing": "hidden vs missing"
     },
-    "expectation": "雙生目錄在丁多一筆工作時逐操作同值（share.visible）；subject；dispatch；rerun；hidden field；hidden header；hidden count；hidden error；hidden vs missing",
+    "expectation": "丁多一筆工作後甲的游標與逐操作投影不變（view_cursor 仍為 1-1，投影位元組相同）",
     "tests": [
       {
         "kind": "python",
@@ -7296,7 +7306,7 @@
         "name": "test_D_ding_extra_event_private_equal",
         "type": "fixture",
         "id": "D/ding-extra-event:fixture",
-        "assertion": "雙生目錄在丁多一筆工作時逐操作同值（share.visible）"
+        "assertion": "丁多一筆工作後甲的游標與逐操作投影不變（view_cursor 仍為 1-1，投影位元組相同）"
       },
       {
         "kind": "python",
@@ -7376,7 +7386,7 @@
         "name": "TestP14_D_ding_extra_event_private_equal",
         "type": "core",
         "id": "D/ding-extra-event:core",
-        "assertion": "雙生目錄在丁多一筆工作時逐操作同值（share.visible）；subject；dispatch；rerun；hidden field；hidden header；hidden count；hidden error；hidden vs missing"
+        "assertion": "丁多一筆工作後甲的游標與逐操作投影不變（view_cursor 仍為 1-1，投影位元組相同）"
       },
       {
         "kind": "playwright",
@@ -7384,7 +7394,7 @@
         "name": "P14 D/ding-extra-event 增添丁的事件不改研究視圖",
         "type": "e2e",
         "id": "D/ding-extra-event:e2e",
-        "assertion": "雙生目錄在丁多一筆工作時逐操作同值（share.visible）；subject；dispatch；rerun；hidden field；hidden header；hidden count；hidden error；hidden vs missing"
+        "assertion": "丁多一筆工作後甲的游標與逐操作投影不變（view_cursor 仍為 1-1，投影位元組相同）"
       }
     ],
     "responsibility": {
@@ -7404,7 +7414,7 @@
     "fault": {
       "test_D_share_revoked_after_approval_effects": "phases.2.2.op → 'recover'"
     },
-    "expectation": "提交與撤回順序（share.effects.2）",
+    "expectation": "提交與撤回順序（share.dispatch.2）",
     "tests": [
       {
         "kind": "python",
@@ -7413,7 +7423,7 @@
         "name": "test_D_share_revoked_after_approval_effects",
         "type": "fixture",
         "id": "D/share-revoked-after-approval:fixture",
-        "assertion": "提交與撤回順序（share.effects.2）"
+        "assertion": "提交與撤回順序（share.dispatch.2）"
       },
       {
         "kind": "go",
@@ -7421,7 +7431,7 @@
         "name": "TestP14_D_share_revoked_after_approval_effects",
         "type": "core",
         "id": "D/share-revoked-after-approval:core",
-        "assertion": "提交與撤回順序（share.effects.2）"
+        "assertion": "提交與撤回順序（share.dispatch.2）"
       },
       {
         "kind": "playwright",
@@ -7429,7 +7439,7 @@
         "name": "P14 D/share-revoked-after-approval 提交與撤回順序",
         "type": "e2e",
         "id": "D/share-revoked-after-approval:e2e",
-        "assertion": "提交與撤回順序（share.effects.2）"
+        "assertion": "提交與撤回順序（share.dispatch.2）"
       }
     ],
     "responsibility": {
@@ -8692,13 +8702,13 @@
       "core",
       "e2e"
     ],
-    "input": "explore.json · setup.selection、explore.json · setup、explore.json · challenge",
+    "input": "explore.json · challenge.test.combination.selection",
     "fault": {
-      "test_D_restore_record_without_selection_setup": "setup.selection → 'record'",
+      "test_D_restore_record_without_selection_setup": "challenge.test.combination.selection → 刪除 c00650 選區",
       "test_restore_without_selection": "restore without selection",
       "test_selection_reason_independent": "selection reason independent"
     },
-    "expectation": "無選區待準備（explore.setup）；restore without selection；selection reason independent",
+    "expectation": "同一合法提案僅移除選區（direct 變為 needs_setup，先選一條記錄）",
     "tests": [
       {
         "kind": "python",
@@ -8707,7 +8717,7 @@
         "name": "test_D_restore_record_without_selection_setup",
         "type": "fixture",
         "id": "D/restore-record-without-selection:fixture",
-        "assertion": "無選區待準備（explore.setup）"
+        "assertion": "同一合法提案僅移除選區（direct 變為 needs_setup，先選一條記錄）"
       },
       {
         "kind": "python",
@@ -8733,7 +8743,7 @@
         "name": "TestP14_D_restore_record_without_selection_setup",
         "type": "core",
         "id": "D/restore-record-without-selection:core",
-        "assertion": "無選區待準備（explore.setup）；restore without selection；selection reason independent"
+        "assertion": "同一合法提案僅移除選區（direct 變為 needs_setup，先選一條記錄）"
       },
       {
         "kind": "playwright",
@@ -8741,7 +8751,7 @@
         "name": "P14 D/restore-record-without-selection 無選區待準備",
         "type": "e2e",
         "id": "D/restore-record-without-selection:e2e",
-        "assertion": "無選區待準備（explore.setup）；restore without selection；selection reason independent"
+        "assertion": "同一合法提案僅移除選區（direct 變為 needs_setup，先選一條記錄）"
       }
     ],
     "responsibility": {

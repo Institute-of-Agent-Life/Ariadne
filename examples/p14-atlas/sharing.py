@@ -55,6 +55,8 @@ def borrow(d,kind,revoked=False):
     if grant not in decide(d,b["viewer"],ref,"borrow","text",revoked):
         return dict(copy=None,edit=None,stop=["disabled",b["history"]])
     copy=resolve(d,d["copies"][kind],"copies."+kind,"borrow")
+    need(d["copies"][kind]["study"]==b["viewer"]==grant["to"] and
+         b["grant"]["study"]==ref["study"]==grant["from"],"copies."+kind+" study grant binding")
     revision=d["revisions"][kind]
     need(copy["before"]==source and copy["source"]==ref,"copies."+kind+" source binding")
     changed=(dict(body=source,annotation=revision) if kind in ("judgment_event","claim")
@@ -69,9 +71,12 @@ def borrow(d,kind,revoked=False):
 
 def recovery(events):
     state,rights,writes,prior = None,True,0,False
+    dispatch="allowed"
     for op in events:
         if op=="revoke":
             rights=False
+            if dispatch!="running":
+                dispatch="blocked"
             prior = state in ("committed","pending","published")
         elif op=="prepare":
             if state is None:
@@ -93,10 +98,10 @@ def recovery(events):
                 need(state in ("published","void"),"phases.recover state")
         elif op=="dispatch":
             need(state in ("committed","published"),"phases.dispatch commit")
-            state="running" if rights else "blocked"
+            dispatch="running" if rights else "blocked"
         else:
             raise ValueError("phases.op "+str(op))
-    return state,writes,"撤回前已提交" if prior else None
+    return state,writes,"撤回前已提交" if prior else None,dispatch
 
 
 def interrupted(d,kind):
@@ -105,14 +110,25 @@ def interrupted(d,kind):
     for row in records:
         s,q = row.get("study"),row["request_id"]
         need(s in d["studies"] and [s,q] in d["requests"],kind+".study first write")
+        rid=row["record_id"]
+        entry=d["indexes"].get(rid)
+        need(entry and digest(entry["record"])==entry["checksum"] and rid==entry["checksum"][:40],
+             kind+".record_id checksum")
+        record=entry["record"]
+        resolve(d,record["base"],kind+".base")
+        need(record["kind"]==kind and record["request_id"]==q and record["base"]["study"]==s,
+             kind+".study original request binding")
         key = "s"+sha256((s+"\0"+q).encode()).hexdigest()[:40]
         need(key not in owners,kind+".study duplicate")
         owners[key]=s
     need(len(owners)==len(d["requests"]),kind+".study missing")
-    return owners
+    return dict(sorted(owners.items(),key=lambda p:d["studies"].index(p[1])))
 
 
 def targets(d,results):
+    from itertools import product
+    required=set(product(d["datasets"],map(tuple,d["forks"])))
+    need(len(required)==len(d["targets"]),"targets dataset fork product")
     seen = {}
     for row in d["targets"]:
         t = row["target"]
@@ -121,12 +137,17 @@ def targets(d,results):
         adoption = resolve(d,t["adoption"],"targets.adoption","borrow")
         dataset = resolve(d,t["dataset"],"targets.dataset","dataset")
         local = resolve(d,t["local"],"targets.local","ruleset")
-        need(tid not in seen and adoption["local"]==t["local"] and
+        need(tid not in seen and adoption.get("local")==t["local"] and
              adoption["source"]==reference(d["objects"]["甲R1"]) and t["scope"]==dataset and
              dataset["window"] in d["datasets"] and local["steps"] in d["forks"] and
              t["dataset"]["study"]==t["adoption"]["study"]==study,"targets identity scope")
+        combination=(dataset["window"],tuple(local["steps"]))
+        need(combination in required,"targets dataset fork product duplicate")
+        required.remove(combination)
         done = {}
-        order = ["preview","check","approve","commit","rerun","result"]
+        order = ["preview","check","approve","prepare","commit","publish","dispatch","rerun","result"]
+        ops=[]
+        index=0
         for event in stream(row["events"],"targets.events"):
             op = event["op"]
             request = event["request_id"]
@@ -136,17 +157,30 @@ def targets(d,results):
             if op in done:
                 need(content==done[op],"targets.request_id conflict")
                 continue
-            need(len(done)<len(order) and op==order[len(done)],"targets.events order "+op)
+            if op in ("revoke","recover","io_error"):
+                need(index>=4,"targets.events order "+op)
+            else:
+                need(index<len(order) and op==order[index],"targets.events order "+op)
+                index+=1
+            if op in ("prepare","commit","publish","dispatch","revoke","recover","io_error"):
+                ops.append(op)
+                publication,_,_,dispatch=recovery(ops)
+            if op=="rerun":
+                need(publication=="published" and dispatch=="running","targets.rerun blocked")
+                run=resolve(d,event["run"],"targets.rerun","rerun")
+                need(run.get("target_id")==tid and event["run"]["study"]==study and
+                     run["samples"]==d["adoptions"][study]["samples"],"targets.rerun samples binding")
             if op=="result":
                 receipt=resolve(d,event["receipt"],"targets.receipt","target_result")
-                need(receipt["target_id"]==tid and receipt["rerun"]==d["adoptions"][study].get("run"),
-                     "targets.receipt identity")
+                need(receipt["target_id"]==tid and receipt["rerun"]==done["rerun"]["run"] and
+                     event["receipt"]["study"]==study,"targets.receipt rerun identity")
             done[op]=content
         if "result" not in done or results[study] in ("restricted","not_run"):
             seen[tid]=results[study] if results[study]=="restricted" else "not_run"
         else:
             samples=resolve(d,receipt["rerun"],"targets.rerun","rerun")["samples"]
             seen[tid]=compare_results([tuple(Decimal(sum(r))/len(r) for r in samples)],"1e-9")
+    need(not required,"targets incomplete product")
     return seen
 
 
@@ -177,6 +211,8 @@ def derive(d):
     need(set(d["objects"]["甲R2"]["content"]["steps"])-set(d["objects"]["甲R1"]["content"]["steps"]),
          "objects replacement steps")
     need(len(d["batch"]) and all(r["items"] for r in d["batch"]),"batch items")
+    need(all(len({digest(i["ref"]) for i in r["items"]})==len(r["items"]) for r in d["batch"]),
+         "batch duplicate object")
     results,stages = {},{}
     for s,a in d["adoptions"].items():
         need(can(s,"甲R1","borrow"),"adoptions old version")
@@ -201,8 +237,13 @@ def derive(d):
     locks = []
     for i,phase in enumerate(d["phases"]):
         ops=[]
+        control=phase[0]["target"]
+        bound=resolve(d,control["adoption"],"phases.target","borrow")
+        need(bound.get("source")==refs["甲R1"] and bound.get("local")==control["local"] and control["scope"]==resolve(d,control["dataset"],"phases.dataset")
+             and control not in [r["target"] for r in d["targets"]]
+             and control not in [p[0]["target"] for p in d["phases"][:i]],"phases.target independent")
         for event in stream(phase,"phases"):
-            need(event["target"]==d["targets"][i]["target"] and
+            need(event["target"]==control and
                  event["study"]==event["target"]["dataset"]["study"],"phases.target study")
             if event["op"]=="commit":
                 need(event["locks"]==["coding","share","access"],"phases.locks order")
@@ -210,13 +251,16 @@ def derive(d):
             else:
                 need(not event["locks"],"phases.locks unexpected")
             ops.append(event["op"])
+        need(ops[-1] in ("dispatch","recover","commit","publish"),"phases incomplete resolution")
         rights.append(recovery(ops))
+    need(any(any(e["op"]=="io_error" for e in phase) for phase in d["phases"]),
+         "phases output interruption missing")
     owners = interrupted(d,"refusal")
     need(owners==interrupted(d,"sweep"),"sweep.study inconsistent")
     from twins import catalog_for, project
     # The extra catalog is used for the byte comparison. The exhaustive per-route
     # projection over the full P04 logs is also checked in twins.verify.
-    twin,base = projections(d,True),projections(d,False)
+    twin,base = (projections(d,i,catalog=catalog_for(d,i,False)) for i in (True,False))
     fields = d["fragments"]
     withdrawn = set(d["objects"]["甲R1"]["content"]["steps"])
     need(all(d["objects"][k]["content"].get("title") for k in ("甲A1","乙B1")),"objects title")
@@ -242,7 +286,7 @@ def derive(d):
                 fields=[len(decide(d,"乙",refs["甲A1"],"see",f)) for f in fields],
                 propagation=results,stages=stages,summary="not_run" if stages else "complete",
                 old_only=can("丙","甲R2","borrow"),effects=[v[0] for v in rights],
-                publications=[list(v[1:]) for v in rights],independent="丁" not in results,
+                dispatch=[v[3] for v in rights],publications=[list(v[1:3]) for v in rights],independent="丁" not in results,
                 inherited=[bool(withdrawn.intersection(f)) for f in d["forks"]],
                 targets=len(by_target), target_results=list(by_target.values()),
                 other_label=d["labels"]["乙"][-1],new_only="version" in d["version_events"] and "revoke" not in d["version_events"],

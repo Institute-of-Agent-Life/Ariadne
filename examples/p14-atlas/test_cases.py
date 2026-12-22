@@ -123,6 +123,10 @@ class Cases(unittest.TestCase):
         self.change('explore', 'quotas.0', 4, '!quotas')
 
     def test_R15_07_reads(self):
+        class Blind(dict):
+            def __getitem__(self,key):
+                raise AssertionError("uniform read counts")
+        self.assertEqual(check.draw(Blind(A=[1],B=[3]),14,True)[0]["weights"],[1,1])
         self.change('explore', 'candidates.A.0', 2, 'percent', [28, 35, 23, 11])
 
     def test_R15_08_untestable(self):
@@ -132,7 +136,7 @@ class Cases(unittest.TestCase):
         self.change('retro', 'sources.late.2', '2026-01-02T00:30:00Z', '!then')
 
     def test_R15_10_first(self):
-        self.change('retro', 'objects.甲now-model1.content.value', 'm', 'first.1', 'result')
+        self.change('retro', 'objects.甲now-model1.content.value', 'm', '!paths.now')
 
     def test_R15_11_natural(self):
         self.change('retro', 'natural.2.op', 'receive', '!need')
@@ -168,13 +172,23 @@ class Cases(unittest.TestCase):
         self.change('explore', 'discovery.priority', 'ae', '!combination')
 
     def test_V93_04_freedom(self):
-        self.change('explore', 'seed', 15, '!override')
+        d=deepcopy(self.docs["explore"])
+        self.assertEqual(check.explore(d)["freedom"],"df")
+        d["seed"]=18
+        for key in ("甲proposal-df1","甲trial-df1"):
+            d["objects"][key]["content"]["combination"]="bd"
+            sync("explore",d,("objects",key,"content"))
+        try:
+            result=check.explore(d)
+        except ValueError as exc:
+            self.fail("V93 seed 18 must permit bd: "+str(exc))
+        self.assertEqual(result["freedom"],"bd")
 
     def test_V93_05_counts(self):
-        self.change('explore', 'actions.18.op', 'failed', 'counts', [5, 10])
+        self.change('explore', 'actions.19.op', 'failed', 'counts', [5, 10])
 
     def test_V93_06_branch(self):
-        self.change('explore', 'discovery.evidence', '', 'branch', False)
+        self.change('explore', 'discovery.evidence', '', '!discovery evidence')
 
     def test_V93_07_retained(self):
         self.change('explore', 'review.plan.0', 'bc', 'retained', False)
@@ -186,13 +200,26 @@ class Cases(unittest.TestCase):
         self.change('explore', 'candidates.E', [0, 0, 0], 'uniform', [20, 20, 20, 20, 20])
 
     def test_V95_03_pool(self):
-        self.change('explore', 'candidates.D', [], '!dimensions')
+        from unittest.mock import patch
+        d=self.docs["explore"]
+        self.assertTrue(check.explore(d)["pool"])
+        real=check.draw
+        def swapped(*args,**kwargs):
+            if len(args)>2 and args[2] and kwargs.get("coordinates"):
+                other=dict.fromkeys("ABCE")
+                coords=dict(kwargs["coordinates"])
+                coords["E"]={key:"E"+key for key in coords["D"]}
+                return real(other,args[1],True,coordinates=coords)
+            return real(*args,**kwargs)
+        with patch.object(check,"draw",swapped):
+            with self.assertRaisesRegex(ValueError,"V95.*pool"):
+                check.explore(d)
 
     def test_V95_04_draws(self):
         self.change('explore', 'candidates.D.2', 0, 'draws', [[10324320947, 5696495146, 4834681464, 4147880349], 'DBCA'])
 
     def test_V95_05_override(self):
-        self.change('explore', 'actions.21.op', 'failed', 'override.2', None)
+        self.change('explore', 'actions.22.op', 'failed', 'override.2', None)
 
     def test_V97_01_repeat(self):
         self.change('atlas', 'seeds.0', 6, 'repeat', [20, 1, 6])
@@ -210,7 +237,12 @@ class Cases(unittest.TestCase):
         self.change('atlas', 'dispute', [], 'disputed', False)
 
     def test_V97_06_previous(self):
-        self.change('atlas', 'review.1', 'assistant:correct', '!review')
+        self.change("atlas","review.1","researcher:duplicate","previous",False)
+        result=check.atlas(self.docs["atlas"])
+        self.assertEqual(result["judgments"],["duplicate","different"])
+
+    def test_V97_06_actor(self):
+        self.change("atlas","review.1","assistant:different","!review actor")
 
     def test_V98_01_entries(self):
         self.change('atlas', 'map_entries.0.0', 'assistant', 'entries', False)
@@ -267,7 +299,7 @@ class Cases(unittest.TestCase):
         self.change('atlas', 'session.resumed', 'other', 'resume', False)
 
     def test_V103_01_same_change(self):
-        self.change('retro', 'objects.甲then-change1.content.value', 'merge', 'same_change', False)
+        self.change('retro', 'objects.甲then-change1.content.value', 'merge', '!sample members')
 
     def test_V103_02_then(self):
         self.change('retro', 'then.2.at', '2026-01-02T03:59:00Z', '!available_at')
@@ -282,10 +314,10 @@ class Cases(unittest.TestCase):
         self.change('retro', 'objects.甲then-sample1.content.value', 999, '!sample')
 
     def test_V104_02_trace(self):
-        self.change('retro', 'objects.甲0merge-sentence1.content.text', '', '!sentence')
+        self.change('retro', 'objects.甲origin-sentence1.content.text', '', '!sentence')
 
     def test_V104_03_endings(self):
-        self.change('retro', 'objects.甲1split-estimate1.content.values.9', 0, '!sentence')
+        self.change('retro', 'objects.甲v104-split-estimate1.content.values.near#2', 0, '!estimate')
 
     def test_V104_04_gaps(self):
         self.change('retro', 'logs.1', [1, 2, 3], 'gaps.1', 'absent')
@@ -480,10 +512,17 @@ class Cases(unittest.TestCase):
         self.change('share', 'grants.10.items.0.level', 'summary', 'excerpt', False)
 
     def test_D_ding_extra_event_private_equal(self):
-        self.change('share', 'grants.8.to', '丁', 'visible', [])
+        from twins import projections
+        events=[dict(type="task",task_id="a",data=dict(study="甲"))]
+        d=self.docs["share"]
+        base=projections(d,False,events)
+        events.append(dict(type="task",task_id="d",data=dict(study="丁")))
+        other=projections(d,True,events)
+        self.assertEqual(base["decision"]["view_cursor"],"1-1")
+        self.assertEqual(check.canonical(base),check.canonical(other))
 
     def test_D_share_revoked_after_approval_effects(self):
-        self.change('share', 'phases.2.2.op', 'recover', 'effects.2', 'running')
+        self.change('share', 'phases.2.2.op', 'recover', 'dispatch.2', 'running')
 
     def test_D_rule_on_two_datasets_and_two_forks_targets(self):
         self.change('share', 'targets.1.events.2.request_id', 'other', '!request_id')
@@ -498,7 +537,22 @@ class Cases(unittest.TestCase):
         self.change('explore', 'actions.1.grant', lambda d:d["actions"][0]["grant"], '!duplicate')
 
     def test_D_restore_record_without_selection_setup(self):
-        self.change('explore', 'setup.selection', 'record', 'setup', 'validate')
+        import exploration
+        from records import resolve
+        d=deepcopy(self.docs["explore"])
+        test=d["challenge"]["test"]
+        proposal=resolve(d,test["proposal"],"challenge.test.proposal")
+        proposal.clear()
+        proposal.update(base=d["baseline"],lever="restore_record",add=["c00650"],
+                        selection="c00650",parent=None)
+        for status in ("direct","needs_setup"):
+            test["combination"]=deepcopy(proposal)
+            sync("explore",d,("objects","甲all1","content"))
+            result=exploration.evidence(d)
+            self.assertEqual(result["challenge_state"],status)
+            if status=="direct":
+                del proposal["selection"]
+        self.assertEqual(result["challenge_next"],"先選一條記錄")
 
     def test_D_original_decision_not_deletion_human(self):
         self.change('retro', 'paths.origin.0.role', 'choice', '!role')
