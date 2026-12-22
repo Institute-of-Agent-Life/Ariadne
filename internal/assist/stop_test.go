@@ -146,16 +146,7 @@ func TestStopRunning(t *testing.T) {
 func TestReservedTime(t *testing.T) {
 	t.Parallel()
 	f := setup(t, "sleep 30")
-	resolve := f.s.ResourceObject
-	f.s.ResourceObject = func(j *jobs.Job) (json.RawMessage, error) {
-		raw, e := resolve(j)
-		var o policy.Object
-		if e = errors.Join(e, json.Unmarshal(raw, &o)); e != nil {
-			return nil, e
-		}
-		o.WallSeconds = 4
-		return json.Marshal(o)
-	}
+	f.seconds(func() int64 { return 4 })
 	var began time.Time
 	// The time is already over when the watch begins.
 	f.at("assist-started", func() { time.Sleep(4100 * time.Millisecond); began = time.Now() })
@@ -169,6 +160,104 @@ func TestReservedTime(t *testing.T) {
 		if got := x.limit(); got != want {
 			t.Error(limit, got)
 		}
+	}
+}
+
+// seconds changes the time that the job asks for.
+func (f *fixture) seconds(n func() int64) {
+	policy.Attach(f.s, func(*jobs.Job) (policy.Object, error) {
+		o := object()
+		o.WallSeconds = n()
+		return o, nil
+	})
+}
+
+// The time that was set aside does not change with what the job is read as later.
+func TestReservedTimeChanges(t *testing.T) {
+	t.Parallel()
+	f := setup(t, "agent edit_pipeline")
+	seconds := int64(1)
+	f.seconds(func() int64 { return seconds })
+	f.at("external-delivered", func() { seconds = 60 })
+	if j, e := f.r.Start(f.binding); !errors.Is(e, ErrSetting) || len(f.lines("launches")) != 0 {
+		t.Fatal(e, j)
+	}
+}
+
+// Slow records after the start neither give more time nor take any away.
+func TestEndDecides(t *testing.T) {
+	t.Parallel()
+	x := &work{Runner: &Runner{Store: attached(nil)}, job: &jobs.Job{}, wall: time.Minute}
+	for name, c := range map[string]struct {
+		early time.Duration // the start, moved so that the limit passes around the end
+		state string
+	}{
+		"in time": {time.Minute - 50*time.Millisecond, "exited"},
+		"late":    {time.Minute + 50*time.Millisecond, "timeout"},
+	} {
+		for range 40 { // both signals are ready, and select takes either
+			p := newProcess([]string{"/usr/bin/true"}, "/", nil, "")
+			must(t, p.cmd.Start())
+			go func() { p.leaderExit(); p.ended = time.Now(); close(p.exited) }()
+			<-p.exited
+			p.began = p.ended.Add(-c.early)
+			time.Sleep(60 * time.Millisecond)
+			if got := x.watch(p); got.State != c.state {
+				t.Fatal(name, got)
+			}
+		}
+	}
+	f := setup(t, `sleep 2; agent edit_pipeline`)
+	f.r.Channel.Limit = time.Second
+	f.at("assist-started", func() { time.Sleep(3 * time.Second) })
+	j, r := f.start()
+	if r.Exit.State != "timeout" || j.Outcome != "failed" || r.CodeChange != "" || len(f.changeFiles()) != 0 {
+		t.Fatal(r.Exit, j.Outcome)
+	}
+}
+
+// A core that lost sight of its assistant cannot say that its process is gone.
+// Its bill may arrive all the same.
+func TestLostSlot(t *testing.T) {
+	t.Parallel()
+	f := setup(t, "agent edit_pipeline")
+	p, e := policy.Current(f.s, "t01")
+	must(t, e)
+	p.Grants[0].Limits.Processes = 1
+	must(t, policy.Publish(f.s, p, true, p.Version))
+	second := f.stage("second")
+	second.OriginStep = "other"
+	f.s.Fault = func(name string) error {
+		if name == "assist-started" {
+			return jobs.ErrUnverified
+		}
+		return nil
+	}
+	if _, e = f.r.Start(f.binding); !errors.Is(e, jobs.ErrUnverified) {
+		t.Fatal(e)
+	}
+	f.s.Fault = nil
+	j := f.job()
+	if j.Exec != "unverified" {
+		t.Fatal(j.Exec)
+	}
+	must(t, f.s.Settle(j.ID, "late", 3))
+	if st, e := budget.Status(f.s, "t01", ""); e != nil || st.Processes != 1 || st.Consumed != 3 || st.Committed != 0 {
+		t.Fatal(e, st)
+	}
+	// The first one may have been stopped before it could leave a line.
+	launches := len(f.lines("launches"))
+	if j, e := f.r.Start(second); !errors.Is(e, budget.ErrLimit) || len(f.lines("launches")) != launches {
+		t.Fatal(e, j)
+	}
+	must(t, f.s.Resolve(j.ID, jobs.Resolution{Outcome: "failed", Reason: "已確認結束"}))
+	if st, e := budget.Status(f.s, "t01", ""); e != nil || st.Processes != 0 {
+		t.Fatal(e, st)
+	}
+	third := f.stage("third")
+	third.OriginStep = "last"
+	if j, e := f.r.Start(third); e != nil || j.Exec != "exited" || len(f.lines("launches")) != launches+1 {
+		t.Fatal(e, j)
 	}
 }
 
@@ -357,6 +446,9 @@ with open(sys.argv[1], "w") as f:
 mode = sys.argv[2]
 end = time.time() + 60
 stream = open("scripts/clean.py", "a") if mode == "open" else None
+if mode == "reading":
+    stream = open("scripts/clean.py")
+    os.chdir("/")
 if mode == "elsewhere":
     for fd in range(3):
         os.close(fd)
@@ -646,6 +738,89 @@ func TestSweep(t *testing.T) {
 	}
 	f.noSecret()
 	must(t, f.r.Sweep())
+}
+
+// Nothing in a copy changes while anyone has a part of it open, or when that is
+// not known. The mark brings the next attempt back.
+func TestCleaningWaits(t *testing.T) {
+	rounds(t, []string{"idle", "open", "reading", "unknown"}, func(f *fixture, mode string) {
+		t, how := f.T, mode
+		if mode == "unknown" {
+			how = "reading"
+			f.r.holders = func(string) (int, int, error) { return 0, 0, errors.New("no list") }
+		}
+		os.Remove(f.tools + "/child")
+		must(t, os.WriteFile(f.tools+"/session.py", []byte(session), 0600))
+		f.body(`echo "$` + secretName + `" >scripts/kept.py
+echo "$` + secretName + `" >scripts/closed.py; chmod 000 scripts/closed.py
+/usr/bin/python3 -I "$T/session.py" "$T/child" ` + how + `
+while [ ! -s "$T/child" ]; do sleep 0.02; done
+agent edit_pipeline`)
+		stopped := false
+		stop := func() {
+			if stopped {
+				return
+			}
+			stopped = true
+			f.sweep("child")
+			for _, pid := range f.lines("child") {
+				for end := time.Now().Add(3 * time.Second); exec.Command("ps", "-p", pid).Run() == nil; time.Sleep(20 * time.Millisecond) {
+					if time.Now().After(end) {
+						t.Fatal("child still running", pid)
+					}
+				}
+			}
+		}
+		defer stop()
+		j, r := f.start()
+		f.refused(j, r, "credential")
+		if mode == "unknown" && !slices.Contains(r.codes(), "process_check_failed") || (mode == "idle" || mode == "open") != slices.Contains(r.codes(), "process_in_copy") {
+			t.Error(r.codes())
+		}
+		dir, mark := f.ws+"/"+copyDir(j.ID)+"/scripts/", f.ws+"/"+folder(j.ID)+"/"+credentialFile
+		untouched := func(when string) {
+			t.Helper()
+			raw, e := os.ReadFile(dir + "kept.py")
+			st, e2 := os.Lstat(dir + "closed.py")
+			_, e3 := os.Lstat(mark)
+			if e = errors.Join(e, e2, e3); e != nil || !strings.Contains(string(raw), secretValue) || st.Mode().Perm() != 0 {
+				t.Fatal(when, e)
+			}
+		}
+		untouched("at the end")
+		// Other rounds in this workspace keep no mark, so the answer is about this one.
+		if e := f.r.Sweep(); !errors.Is(e, jobs.ErrUnverified) {
+			t.Error("swept while in use", e)
+		}
+		untouched("after a sweep")
+		stop()
+		f.r.holders = nil
+		done := make(chan error, 2)
+		for range 2 {
+			go func() { done <- f.r.Sweep() }()
+		}
+		must(t, errors.Join(<-done, <-done))
+		must(t, f.r.Sweep())
+		for _, name := range []string{dir + "kept.py", dir + "closed.py", mark} {
+			if _, e := os.Lstat(name); !errors.Is(e, os.ErrNotExist) {
+				t.Error("left behind", name, e)
+			}
+		}
+		f.noSecret()
+	})
+}
+
+// A new script can repeat a record key in its name and in its text.
+func TestKeyInBoth(t *testing.T) {
+	t.Parallel()
+	f := setup(t, `echo "KEEP = 'c00650'" >scripts/c00650.py; agent edit_pipeline`)
+	j, r := f.start()
+	f.refused(j, r, "name_withheld")
+	raw, e := f.s.Root.ReadFile(resultFile(j.ID))
+	must(t, e)
+	if strings.Contains(digests.ReplaceAllString(string(raw), "-"), "c00650") || !slices.Contains(r.Reasons, Reason{Code: "restricted_text", Path: "(withheld)"}) {
+		t.Fatal(string(raw))
+	}
 }
 
 // A key such as c00650 can turn up in a digest by chance.

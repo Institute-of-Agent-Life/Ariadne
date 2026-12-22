@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 )
 
 func keys[V any](m map[string]V) iter.Seq[string] { return maps.Keys(m) }
@@ -166,6 +168,45 @@ func TestAuthor(t *testing.T) {
 			f.Fatal(a.Fingerprint, r.codes())
 		}
 	})
+}
+
+// An identity that does not name the model shows no link between the model of
+// the call and the one that was allowed.
+func TestUnknownModel(t *testing.T) {
+	cases := map[string]policy.Model{
+		"not reported": {Vendor: "unknown", Name: "unknown", Version: "unknown"},
+		"another":      {Vendor: "synthetic", Name: "other", Version: "1"},
+		"changed":      {Vendor: "synthetic", Name: "synthetic", Version: "1"},
+	}
+	for name, actual := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t, "agent edit_pipeline")
+			if name == "changed" {
+				f.r.Channel.Model = "another"
+			} else {
+				asked := policy.Model{Vendor: "synthetic", Name: "synthetic", Version: "1"}
+				who, e := f.r.Identify(policy.Tool{Name: "fake", Version: "1", Path: f.tools + "/tool"}, asked, actual)
+				must(t, e)
+				if who.Requested != asked || who.Reported != actual || who.Executor.Model.Name != "unknown" {
+					t.Fatalf("%+v", who)
+				}
+				must(t, policy.ConfirmExecutor(f.s, who.Executor, true))
+				f.fp = who.Fingerprint
+				f.publish(true)
+				f.access.Recipient, f.access.PolicyVersion = f.fp, 2
+				f.binding = f.stage("other-identity")
+				f.binding.PolicyVersion = 2
+			}
+			j, e := f.r.Start(f.binding)
+			if !errors.Is(e, ErrSetting) || len(f.lines("launches")) != 0 || len(f.changeFiles()) != 0 {
+				t.Fatal(e, j, f.lines("launches"))
+			}
+			if j = f.job(); j.Exec != "abandoned" || j.CostState != "settled" || j.Cost != 0 || !slices.Contains(f.result().codes(), "invalid_setting") {
+				t.Fatal(j.Exec, j.CostState, f.result().codes())
+			}
+		})
+	}
 }
 
 func TestLongOutput(t *testing.T) {

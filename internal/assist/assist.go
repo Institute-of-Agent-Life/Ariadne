@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
@@ -54,6 +55,7 @@ type Runner struct {
 
 	launcher string // replaced only by tests of a broken sandbox
 	uuid     func(string) (string, error)
+	holders  func(string) (writers, users int, err error)
 }
 
 type Exit struct {
@@ -185,7 +187,11 @@ func (x *work) permitted() error {
 	return x.allowed()
 }
 
+// reason keeps no name that repeats a restricted text or the credential.
 func (x *work) reason(code, path, detail string) {
+	if path != "" && x.withheld(path) {
+		path = "(withheld)"
+	}
 	x.result.Reasons = append(x.result.Reasons, Reason{code, path, detail})
 }
 
@@ -216,9 +222,14 @@ func (x *work) save() error {
 // follow owns the assistant from its first moment to the final record.
 func (x *work) follow(p *process) error {
 	s, id := x.Store, x.job.ID
+	// The time runs from the start. Slow records below do not extend it.
+	watched := make(chan Exit, 1)
+	go func() { watched <- x.watch(p) }()
+	exit := sync.OnceValue(func() Exit { return <-watched })
+	abort := sync.OnceFunc(func() { close(p.abort) })
 	fail := func(err error) error {
-		p.stop(x.grace())
-		p.finish()
+		abort()
+		exit()
 		return errors.Join(err, s.Lost(id))
 	}
 	if err := s.Accept(id, p.name()); err != nil {
@@ -227,7 +238,7 @@ func (x *work) follow(p *process) error {
 	if err := s.Boundary("assist-started"); err != nil {
 		return fail(err)
 	}
-	x.result.Exit = x.watch(p)
+	x.result.Exit = exit()
 	if x.result.Exit.State == "unverified" {
 		x.reason("group_alive", "", "")
 		return errors.Join(jobs.ErrUnverified, x.save(), s.Lost(id))

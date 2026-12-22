@@ -186,13 +186,18 @@ func TestReservedNames(t *testing.T) {
 	dir := t.TempDir()
 	must(t, os.CopyFS(dir+"/src", os.DirFS(filepath.Dir(study.source))))
 	helper := []byte("print('support')\n")
-	must(t, os.WriteFile(dir+"/src/t01/scripts/Helpers.py", helper, 0600))
+	kept := []string{"scripts/Helpers.py", "scripts/\u03a3.py", "scripts/\u0130.py"}
+	for _, name := range kept {
+		must(t, os.WriteFile(dir+"/src/t01/"+name, helper, 0600))
+	}
 	file := dir + "/src/t01/base.manifest.json"
 	raw, e := os.ReadFile(file)
 	must(t, e)
 	var m map[string]any
 	must(t, json.Unmarshal(raw, &m))
-	m["files"] = append(m["files"].([]any), map[string]any{"path": "scripts/Helpers.py", "role": "support", "sha256": digest(helper)})
+	for _, name := range kept {
+		m["files"] = append(m["files"].([]any), map[string]any{"path": name, "role": "support", "sha256": digest(helper)})
+	}
 	must(t, os.WriteFile(file, []byte(encode(m)), 0600))
 	m["confirmation"].(map[string]any)["digest"], e = baseline.Digest(file)
 	must(t, e)
@@ -208,19 +213,41 @@ func TestReservedNames(t *testing.T) {
 	v.Close()
 	x := &work{Runner: &Runner{Runs: dir + "/runs", Run: run}}
 	must(t, x.load("t01", sha))
-	if x.base.roles["scripts/Helpers.py"] != "" {
-		t.Fatal("the copy would hold a supporting file")
+	for _, name := range kept {
+		if x.base.roles[name] != "" {
+			t.Fatal("the copy would hold a supporting file")
+		}
 	}
 	var old []Item
 	for name, sha := range x.base.scripts {
 		old = append(old, Item{Path: name, Type: "file", SHA256: sha})
 	}
-	for name, want := range map[string]bool{"scripts/Helpers.py": true, "scripts/helpers.py": true, "scripts/helpers.py/a.py": true, "scripts/HELPERS.py/deep/a.py": true, "scripts/helper.py": false, "scripts/new/a.py": false} {
+	for name, want := range map[string]bool{"scripts/Helpers.py": true, "scripts/helpers.py": true, "scripts/helpers.py/a.py": true, "scripts/HELPERS.py/deep/a.py": true, "scripts/helper.py": false, "scripts/new/a.py": false,
+		"scripts/\u03c2.py": true, "scripts/\u03c3.py/a.py": true, "scripts/i.py": false} {
 		now := slices.Clone(old)
 		now[0].SHA256 = digest([]byte("edited")) // an ordinary edit next to it
 		_, reasons := x.base.compare(old, append(now, Item{Path: name, Type: "file", SHA256: digest(nil)}))
 		if got := slices.Contains(reasons, Reason{Code: "reserved_name", Path: name}); got != want || !want && len(reasons) != 0 {
 			t.Error(name, reasons)
+		}
+		// The manifest of a later baseline has to agree.
+		var next map[string]any
+		must(t, json.Unmarshal(raw, &next))
+		for _, name := range append(slices.Clone(kept), name) {
+			next["files"] = append(next["files"].([]any), map[string]any{"path": name, "role": "support", "sha256": digest(helper)})
+		}
+		candidate := dir + "/src/t01/next.manifest.json"
+		must(t, os.WriteFile(candidate, []byte(encode(next)), 0600))
+		if _, e := baseline.Digest(candidate); (e != nil) != want {
+			t.Error("the baseline disagrees", name, e)
+		}
+	}
+	// Outputs and captured streams are taken as well, in every spelling.
+	b := base{taken: map[string]bool{}}
+	b.reserve("out/\u03a3.csv", "logs/\u0130.txt")
+	for name, want := range map[string]bool{"out/\u03c2.csv": true, "OUT": true, "out/\u03c3.csv/a.py": true, "logs/i.txt": false, "LOGS/\u0130.TXT": true} {
+		if b.reserved(name) != want {
+			t.Error(name)
 		}
 	}
 }

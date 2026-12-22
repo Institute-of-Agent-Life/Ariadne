@@ -145,7 +145,8 @@ func (x *work) command() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if known := who.Model.Name; !within(parent, who.Workdir) || known != "unknown" && known != x.Channel.Model {
+	// An identity whose model is unknown does not say which model was allowed.
+	if !within(parent, who.Workdir) || who.Model.Name != x.Channel.Model {
 		return nil, ErrSetting
 	}
 	tool, err := filepath.EvalSymlinks(who.Tool.Path)

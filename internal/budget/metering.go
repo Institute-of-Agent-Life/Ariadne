@@ -62,6 +62,15 @@ func persist(s *jobs.Store, v Commitment) error {
 	return project(s, v)
 }
 
+// Held returns what was set aside for a job, whatever its object says now.
+func Held(s *jobs.Store, id string) (Request, error) {
+	v, e := lookup(s, id)
+	if e == nil && v.State == Released {
+		e = jobs.ErrConflict
+	}
+	return v.Request, e
+}
+
 func lookup(s *jobs.Store, id string) (Commitment, error) {
 	var c Commitment
 	b, e := s.Root.ReadFile(authority(id))

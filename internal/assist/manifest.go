@@ -179,7 +179,7 @@ func (b base) compare(before, after []Item) ([]Change, []Reason) {
 	}
 	for _, i := range after {
 		now[i.Path] = i
-		folded[strings.ToLower(i.Path)]++
+		folded[fold(i.Path)]++
 		names = append(names, i.Path)
 	}
 	slices.Sort(names)
@@ -216,7 +216,7 @@ func (b base) compare(before, after []Item) ([]Change, []Reason) {
 			if is.Type == "file" && isScript(name) && !strings.HasPrefix(path.Base(name), "._") && b.beside(name) {
 				c.Kind = "code"
 			}
-			if folded[strings.ToLower(name)] > 1 {
+			if folded[fold(name)] > 1 {
 				refuse(name, "name_collision")
 			} else if b.reserved(name) {
 				refuse(name, "reserved_name")
@@ -265,11 +265,13 @@ func (x *work) collect(p *process) (bool, error) {
 	}
 	// A process that left the group cannot be identified with certainty, so it
 	// gets no signal. The change is refused instead.
-	if busy, err := holders(x.dir); err != nil {
+	writers, users, err := x.inUse(x.dir)
+	if err != nil {
 		reasons = append(reasons, Reason{Code: "process_check_failed"})
-	} else if busy > 0 {
-		reasons = append(reasons, Reason{Code: "process_in_copy", Detail: fmt.Sprint(busy)})
+	} else if writers > 0 {
+		reasons = append(reasons, Reason{Code: "process_in_copy", Detail: fmt.Sprint(writers)})
 	}
+	free := err == nil && users == 0
 	second, err := x.list()
 	if !p.gone() {
 		return false, jobs.ErrUnverified
@@ -277,7 +279,7 @@ func (x *work) collect(p *process) (bool, error) {
 	if err != nil || !slices.Equal(first, second) {
 		reasons = append(reasons, Reason{Code: "still_changing"})
 	}
-	found, err := x.scrub(x.job.ID, x.secret)
+	found, err := x.clean(x.job.ID, x.secret, free)
 	if err != nil {
 		return false, err
 	}
@@ -296,10 +298,7 @@ func (x *work) collect(p *process) (bool, error) {
 		}
 	}
 	for _, r := range reasons {
-		if x.withheld(r.Path) {
-			r.Path = "(withheld)"
-		}
-		x.result.Reasons = append(x.result.Reasons, r)
+		x.reason(r.Code, r.Path, r.Detail)
 	}
 	x.result.Changes = changes
 	return len(reasons) == 0, nil
@@ -310,9 +309,19 @@ const credentialFile = "credential"
 // marked names the variable, and tells whether it still has the same value.
 func marked(id, name, secret string) string { return name + " " + digest([]byte(id+"\n"+secret)) }
 
-// scrub removes every entry of a copy that holds the credential, whatever its
-// type, and every file that cannot be searched. It returns their names.
-func (r *Runner) scrub(id, secret string) ([]string, error) {
+// inUse is the condition for changing anything in a copy: no users at all.
+func (r *Runner) inUse(dir string) (writers, users int, err error) {
+	if r.holders != nil {
+		return r.holders(dir)
+	}
+	return holders(dir)
+}
+
+// clean lists every entry of a copy that holds the credential, whatever its
+// type, and every one that cannot be searched. If nobody uses the copy, it also
+// removes them and then the mark. Otherwise it changes nothing, and a later
+// Sweep does the rest.
+func (r *Runner) clean(id, secret string, free bool) ([]string, error) {
 	if secret == "" {
 		return nil, nil
 	}
@@ -322,48 +331,55 @@ func (r *Runner) scrub(id, secret string) ([]string, error) {
 	}
 	defer root.Close()
 	var found []string
-	remove := func(name string) error {
+	remove := func(name string, dir bool) error {
 		found = append(found, name)
-		return root.RemoveAll(name)
+		if free {
+			if err := root.RemoveAll(name); err != nil {
+				return err
+			}
+		}
+		if dir {
+			return fs.SkipDir
+		}
+		return nil
 	}
 	err = fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
-		if err != nil || name == "." {
+		if name == "." {
 			return err
+		}
+		if err != nil { // a folder that cannot be listed
+			return remove(name, true)
 		}
 		st, err := root.Lstat(name)
 		if err != nil {
 			return err
 		}
 		if strings.Contains(path.Base(name), secret) {
-			err = remove(name)
-			if st.IsDir() && err == nil {
-				err = fs.SkipDir
-			}
-			return err
+			return remove(name, st.IsDir())
 		}
 		switch {
 		case st.IsDir():
-			if st.Mode().Perm()&0700 != 0700 {
+			if free && st.Mode().Perm()&0700 != 0700 {
 				return root.Chmod(name, 0700)
 			}
 		case st.Mode()&fs.ModeSymlink != 0:
 			if to, err := root.Readlink(name); err != nil || strings.Contains(to, secret) {
-				return remove(name)
+				return remove(name, false)
 			}
 		case st.Mode().IsRegular():
-			if st.Mode().Perm()&0400 == 0 {
+			if free && st.Mode().Perm()&0400 == 0 {
 				if err = root.Chmod(name, 0600); err != nil {
 					return err
 				}
 			}
 			value := finder{value: []byte(secret)}
 			if _, err = read(root, name, &value); err != nil || value.hit {
-				return remove(name)
+				return remove(name, false)
 			}
 		}
 		return nil
 	})
-	if err != nil {
+	if err != nil || !free {
 		return found, err
 	}
 	if err = r.Store.Root.Remove(folder(id) + "/" + credentialFile); errors.Is(err, fs.ErrNotExist) {
@@ -380,34 +396,55 @@ func (r *Runner) Sweep() error {
 		return nil
 	}
 	for _, d := range dirs {
-		mark, e := r.Store.Root.ReadFile(folder(d.Name()) + "/" + credentialFile)
-		if e != nil {
-			continue // nothing was handed over, or it is clean
+		if _, e := r.Store.Root.Lstat(folder(d.Name()) + "/" + credentialFile); e == nil {
+			err = errors.Join(err, r.sweep(d.Name()))
 		}
-		j, e := r.Store.Get(d.Name())
-		if e != nil || !j.Terminal() {
-			err = errors.Join(err, e)
-			continue
-		}
-		dir, e := canonical(r.Store.Root.Name() + "/" + copyDir(j.ID))
-		if e == nil {
-			var busy int
-			if busy, e = holders(dir); e == nil && busy > 0 {
-				e = jobs.ErrUnverified
-			}
-		}
-		if e == nil {
-			// A replaced value can no longer be searched for. The mark stays.
-			name, _, _ := strings.Cut(string(mark), " ")
-			var secret string
-			if secret, e = (Channel{Credential: name}).secret(); e == nil && marked(j.ID, name, secret) != string(mark) {
-				e = ErrSetting
-			}
-			if e == nil {
-				_, e = r.scrub(j.ID, secret)
-			}
-		}
-		err = errors.Join(err, e)
+	}
+	return err
+}
+
+// sweep holds the mark of one copy, so that two cores never clean it together.
+func (r *Runner) sweep(id string) error {
+	name := folder(id) + "/" + credentialFile
+	f, err := r.Store.Root.OpenFile(name, os.O_RDWR, 0)
+	if err != nil {
+		return ignore(err, fs.ErrNotExist) // someone else has finished
+	}
+	defer f.Close()
+	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return ignore(err, syscall.EWOULDBLOCK)
+	}
+	mark, err := r.Store.Root.ReadFile(name)
+	if err != nil {
+		return ignore(err, fs.ErrNotExist)
+	}
+	j, err := r.Store.Get(id)
+	if err != nil || !j.Terminal() {
+		return err
+	}
+	dir, err := canonical(r.Store.Root.Name() + "/" + copyDir(id))
+	if err != nil {
+		return err
+	}
+	if _, users, err := r.inUse(dir); err != nil || users > 0 {
+		return errors.Join(err, jobs.ErrUnverified)
+	}
+	// A replaced value can no longer be searched for. The mark stays.
+	variable, _, _ := strings.Cut(string(mark), " ")
+	secret, err := Channel{Credential: variable}.secret()
+	if err != nil {
+		return err
+	}
+	if marked(id, variable, secret) != string(mark) {
+		return ErrSetting
+	}
+	_, err = r.clean(id, secret, true)
+	return err
+}
+
+func ignore(err, expected error) error {
+	if errors.Is(err, expected) {
+		return nil
 	}
 	return err
 }

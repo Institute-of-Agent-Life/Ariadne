@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
@@ -126,16 +127,19 @@ func (b *base) read(v *baseline.VerifiedRun) error {
 	return nil
 }
 
+// fold compares names as the manifest of a baseline does.
+func fold(name string) string { return strings.ToUpper(name) }
+
 func (b *base) reserve(names ...string) {
 	for _, name := range names {
-		b.taken[strings.ToLower(path.Clean(name))] = true
+		b.taken[fold(path.Clean(name))] = true
 	}
 }
 
 // reserved reports a new name that the run already uses for something else,
 // also as a folder of it or below it.
 func (b base) reserved(name string) bool {
-	name = strings.ToLower(name)
+	name = fold(name)
 	for old := range b.taken {
 		if old == name || strings.HasPrefix(old, name+"/") || strings.HasPrefix(name, old+"/") {
 			return true
@@ -199,7 +203,14 @@ func (x *work) prepare() (*process, error) {
 	if err != nil {
 		return nil, err
 	}
-	x.wall = time.Duration(max(1, object.WallSeconds)) * time.Second // what the budget reserved
+	held, err := budget.Held(x.Store, x.job.ID)
+	if err != nil {
+		return nil, err
+	}
+	if held.Seconds != max(1, object.WallSeconds) {
+		return nil, ErrSetting
+	}
+	x.wall = time.Duration(held.Seconds) * time.Second
 	raw, err := x.delivery(copyID(x.job.RequestID), x.job.CopySHA256)
 	if err != nil {
 		return nil, err

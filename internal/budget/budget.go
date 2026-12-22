@@ -244,10 +244,11 @@ func (a *Summary) include(v reservation, unknown, ended bool) error {
 	if add(&a.Seconds, v.Seconds) != nil {
 		return ErrLimit
 	}
+	// A late usage does not show that the process is gone, only its end does.
+	if v.Local && !ended {
+		a.Processes++
+	}
 	if len(v.Usage) == 0 {
-		if v.Local && !ended {
-			a.Processes++
-		}
 		if unknown && add(&a.Unknown, v.Amount) != nil {
 			return ErrLimit
 		}
@@ -285,10 +286,14 @@ func totals(s *jobs.Store, r Request, except string, display bool) ([3]Summary, 
 		if v.Study != r.Study {
 			return nil
 		}
+		ended := len(v.Usage) > 0
+		if j != nil {
+			ended = j.Exec == "exited" || j.Exec == "abandoned"
+		}
 		unknown := display && j != nil && (j.CostState == "unknown" || j.Exec == "unverified")
 		for i, ok := range []bool{true, v.Channel == r.Channel, v.Grant == r.Grant} {
 			if ok {
-				if err := out[i].include(v, unknown, j != nil && j.Exec == "exited"); err != nil {
+				if err := out[i].include(v, unknown, ended); err != nil {
 					return err
 				}
 			}

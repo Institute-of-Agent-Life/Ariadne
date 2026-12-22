@@ -41,12 +41,14 @@ type process struct {
 	cmd      *exec.Cmd
 	out, err buffer
 	began    time.Time
+	ended    time.Time     // set before exited is closed
 	exited   chan struct{} // closed when the leader ended, before it is reaped
+	abort    chan struct{} // closed when the core gives the assistant up
 	reaped   bool
 }
 
 func newProcess(argv []string, dir string, env []string, input string) *process {
-	p := &process{cmd: exec.Command(argv[0], argv[1:]...), out: buffer{limit: maxOutput}, err: buffer{limit: maxOutput}, exited: make(chan struct{})}
+	p := &process{cmd: exec.Command(argv[0], argv[1:]...), out: buffer{limit: maxOutput}, err: buffer{limit: maxOutput}, exited: make(chan struct{}), abort: make(chan struct{})}
 	p.cmd.Dir, p.cmd.Env = dir, env
 	p.cmd.Stdin = strings.NewReader(input)
 	p.cmd.Stdout, p.cmd.Stderr = &p.out, &p.err
@@ -71,7 +73,7 @@ func (x *work) launch(p *process) error {
 			return errors.Join(ErrSandbox, err)
 		}
 		p.began = time.Now()
-		go func() { p.leaderExit(); close(p.exited) }()
+		go func() { p.leaderExit(); p.ended = time.Now(); close(p.exited) }()
 		return nil
 	})
 }
@@ -149,7 +151,8 @@ func (x *work) limit() time.Duration {
 // watch waits for the assistant, its time limit or a stop request.
 func (x *work) watch(p *process) Exit {
 	state := "exited"
-	timer := time.NewTimer(time.Until(p.began.Add(x.limit())))
+	deadline := p.began.Add(x.limit())
+	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
@@ -158,6 +161,8 @@ func (x *work) watch(p *process) Exit {
 		case <-p.exited:
 		case <-timer.C:
 			state = "timeout"
+		case <-p.abort:
+			state = "stopped"
 		case <-tick.C:
 			if j, err := x.Store.Get(x.job.ID); err == nil && j.StopRequested {
 				state = "stopped"
@@ -165,6 +170,16 @@ func (x *work) watch(p *process) Exit {
 			continue
 		}
 		break
+	}
+	if state != "stopped" {
+		// Several of these can be ready at once. The end itself decides.
+		select {
+		case <-p.exited:
+			if state = "exited"; p.ended.After(deadline) {
+				state = "timeout"
+			}
+		default:
+		}
 	}
 	p.stop(x.grace())
 	if !p.finish() {
@@ -180,16 +195,17 @@ func (x *work) watch(p *process) Exit {
 	return out
 }
 
-// holders counts processes that work in the copy or can still write to it.
-func holders(dir string) (int, error) {
+// holders counts the processes that work in the copy or can still write to it,
+// and all that have anything of it open.
+func holders(dir string) (writers, users int, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "/usr/sbin/lsof", "-w", "-n", "-P", "-F", "pfa", "+D", dir).Output()
 	var exit *exec.ExitError
 	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
-		return 0, err // status 1 only means that some name had no user
+		return 0, 0, err // status 1 only means that some name had no user
 	}
-	users := map[string]bool{}
+	writing, using := map[string]bool{}, map[string]bool{}
 	var pid, fd string
 	for line := range strings.Lines(string(out)) {
 		line = strings.TrimRight(line, "\n")
@@ -201,14 +217,15 @@ func holders(dir string) (int, error) {
 			pid = line[1:]
 		case 'f':
 			fd = line[1:]
+			using[pid] = true
 			if fd == "cwd" {
-				users[pid] = true
+				writing[pid] = true
 			}
 		case 'a':
 			if strings.ContainsAny(line[1:], "wu") {
-				users[pid] = true
+				writing[pid] = true
 			}
 		}
 	}
-	return len(users), nil
+	return len(writing), len(using), nil
 }
