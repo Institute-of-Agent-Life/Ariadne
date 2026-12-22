@@ -525,35 +525,13 @@ func (t *Tx) Put(kind, id string, base int, content any) (Object, error) {
 }
 
 func (t *Tx) Add(o Output) (Object, error) {
-	p, ok := kinds[o.Kind]
-	if !ok || p.shape == lines {
-		return Object{}, ErrKind
-	}
-	if !objectID.MatchString(o.ID) || p.sole && o.ID != Sole {
-		return Object{}, ErrInvalid
-	}
-	if slices.ContainsFunc(t.planned, func(s Stored) bool { return s.Kind == o.Kind && s.ID == o.ID }) {
-		return Object{}, ErrInvalid
-	}
-	old, err := t.Latest(o.Kind, o.ID)
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		return Object{}, err
-	}
-	if err == nil && (p.shape == single || old.Ref.Version != o.BaseVersion) {
-		return Object{}, &Stale{old}
-	}
-	if err != nil && o.BaseVersion != 0 {
-		return Object{}, ErrNotFound
-	}
-	r, err := o.Ref(t.Study)
+	s, err := t.plan(o)
 	if err != nil {
 		return Object{}, err
 	}
-	content, err := json.Marshal(o.Content)
-	if err != nil {
-		return Object{}, ErrInvalid
-	}
-	return t.add(&t.it.Outputs, p, o.Kind, o.ID, r.Version, content), nil
+	t.it.Outputs = append(t.it.Outputs, s)
+	t.planned = append(t.planned, s)
+	return s.object(t.Study), nil
 }
 
 // Append plans the next line of a log. The line receives its number.

@@ -244,6 +244,37 @@ func TestDecisions(t *testing.T) {
 	}))
 }
 
+// A view can show outputs before anything is written, for a preview.
+func TestWith(t *testing.T) {
+	t.Parallel()
+	j := fresh(t)
+	_, err := put(j, "r1", "claim", "c", 0, text{"甲"})
+	must(t, err)
+	must(t, j.Read(study, []Lock{Library}, func(v *View) error {
+		next := Output{"claim", "c", 1, json.RawMessage(`{"text":"乙"}`)}
+		seen, err := v.With(next)
+		must(t, err)
+		ref, err := next.Ref(study)
+		must(t, err)
+		if o, err := seen.Resolve(ref); err != nil || string(o.Content) != string(next.Content) {
+			t.Error(o, err)
+		}
+		if o, err := v.Latest("claim", "c"); err != nil || o.Ref.Version != 1 {
+			t.Error("the first view changed", o.Ref, err)
+		}
+		_, err = v.With(next, next)
+		is(t, err, ErrInvalid)
+		var stale *Stale
+		if _, err = v.With(Output{"claim", "c", 0, next.Content}); !errors.As(err, &stale) {
+			t.Error(err)
+		}
+		return nil
+	}))
+	if o, err := put(j, "r2", "claim", "c", 1, text{"丙"}); err != nil || o.Ref.Version != 2 {
+		t.Fatal("the preview was written", o.Ref, err)
+	}
+}
+
 func TestKeep(t *testing.T) {
 	t.Parallel()
 	j := fresh(t)

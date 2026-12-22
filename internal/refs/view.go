@@ -182,6 +182,54 @@ func (v *View) Lines(kind, id string) ([]json.RawMessage, error) {
 	return out, nil
 }
 
+// plan checks an output against what is stored and gives it its place.
+func (v *View) plan(o Output) (Stored, error) {
+	p, ok := kinds[o.Kind]
+	if !ok || p.shape == lines {
+		return Stored{}, ErrKind
+	}
+	if !objectID.MatchString(o.ID) || p.sole && o.ID != Sole {
+		return Stored{}, ErrInvalid
+	}
+	if slices.ContainsFunc(v.planned, func(s Stored) bool { return s.Kind == o.Kind && s.ID == o.ID }) {
+		return Stored{}, ErrInvalid
+	}
+	old, err := v.Latest(o.Kind, o.ID)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return Stored{}, err
+	}
+	if err == nil && (p.shape == single || old.Ref.Version != o.BaseVersion) {
+		return Stored{}, &Stale{old}
+	}
+	if err != nil && o.BaseVersion != 0 {
+		return Stored{}, ErrNotFound
+	}
+	r, err := o.Ref(v.Study)
+	if err != nil {
+		return Stored{}, err
+	}
+	content, err := json.Marshal(o.Content)
+	if err != nil {
+		return Stored{}, ErrInvalid
+	}
+	return Stored{p.file(v.Study, o.ID, r.Version), o.Kind, o.ID, r.Version, content, r.SHA256}, nil
+}
+
+// With is the view as it would be with more outputs. Nothing is written, so a
+// preview can check an output that refers to another one.
+func (v *View) With(list ...Output) (*View, error) {
+	next := *v
+	next.planned = slices.Clone(v.planned)
+	for _, o := range list {
+		s, err := next.plan(o)
+		if err != nil {
+			return nil, err
+		}
+		next.planned = append(next.planned, s)
+	}
+	return &next, nil
+}
+
 // Decision records what the researcher decided about an object. It never
 // changes: a withdrawal or a new judgment is another decision that supersedes it.
 type Decision struct {
