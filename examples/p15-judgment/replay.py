@@ -59,7 +59,10 @@ def amend(d):
     aligned(d,"subjects","events","prediction_ids","decision_ids","choices")
     need(set(d["decision_ids"])==set(d["prediction_ids"]),"decision_ids","one per prediction")
     note=d["note"]
-    eligible=note["formed_at"] is not None and utc(note["formed_at"])<=utc(d["cutoffs"][0])
+    formed=utc(note["formed_at"]) if note["formed_at"] is not None else None
+    ingested=utc(note["ingested_at"])
+    need(formed is None or ingested>=formed,"note.ingested_at","before formation")
+    eligible=formed is not None and formed<=utc(d["cutoffs"][0])<ingested
     graph=d["graph"]
     need(all(set(v)<=set(graph)|set(d["anchors"]) for v in graph.values()),"graph","missing source")
     need(d["base"] in d["anchors"],"base","unknown original judgment")
@@ -100,7 +103,15 @@ def amend(d):
             if k not in attempts:
                 attempts[k]=1
         counts.append(len(attempts))
-    return dict(rerun=counts,attempts=attempts,direct=direct,indirect=affected[len(direct):],
+    excluded=[key for key in candidates if by_ref.get(key)=="exclude"]
+    for source in excluded:
+        excluded.extend(k for k,v in graph.items() if source in v and k not in candidates
+                        and k not in affected and k not in excluded)
+    states={k:("excluded" if k in excluded else "done" if k in attempts else
+               "waiting_resources" if k in affected else "undecided" if k in candidates else "unaffected")
+            for k in graph}
+    return dict(found=eligible,excluded=bool(excluded) and not set(excluded).intersection(attempts),
+                states=states,rerun=counts,attempts=attempts,direct=direct,indirect=affected[len(direct):],
                 remaining=len(affected)-counts[0],pending=pending,candidates=selected)
 
 
@@ -162,14 +173,16 @@ def score_cells(d,store,design_ref,materials):
     design=store.get(design_ref,"cross_design")
     cells=[]
     statuses=[]
-    bank=d["questions"]
+    bank=[row["question"]["id"] for row in design["items"]]
+    need(bank==d["questions"],"questions","fixed design")
     need(bank and len(set(bank))==len(bank)==len(d["references"]),"questions","coverage")
     need(len(d["cells"])==len(d["models"])*len(d["sources"]),"cells","design coverage")
     for n,record in enumerate(d["cells"]):
         col={}
         status={}
         requirement=design["cells"][n]
-        model=d["models"][n//len(d["sources"])]
+        model=requirement["model"]
+        need(model==d["models"][n//len(d["sources"])],"cells.model","fixed design")
         need(record["model"]==model,"cells.model","different probed version")
         need(len(record["output"])==len(bank),"cells.output","question coverage")
         for i,q in enumerate(bank):
@@ -274,13 +287,13 @@ def experiments(d):
 
 
 def trial_stages(data):
-    actual=data["episodes"][3]
+    actual=next(r for r in data["episodes"] if r["id"]==data["reassess"]["experience"])
     plan=data["plan"]
     # Compare two evidence cuts, without transferring helper activity to the person.
     observed=actual["work"]
     amended=sorted(observed+data["offline"])
     cutoff=plan[1]
-    personal=[any(day>cutoff for day in trace) for trace in (observed,amended)]
+    personal=[any(cutoff<day<=data["observed"] for day in trace) for trace in (observed,amended)]
     return personal
 
 
@@ -311,7 +324,7 @@ def run_batch(costs,registered,waiting):
     return [count,0],len(receipts)==count
 
 
-def question_set(participation,marked,states,cut,versions,*,detail=False):
+def question_set(participation,marked,states,cut,versions,*,detail=False,complete=True):
     need(participation and all(len(r)==len(versions) for r in participation),"participation","versions")
     need(len(states)==len(cut)==len(participation) and marked,"states","one cut per question")
     registry=Versions()
@@ -332,16 +345,16 @@ def question_set(participation,marked,states,cut,versions,*,detail=False):
     prefix=len(log)
     for mark in marked:
         del log[prefix:]
-        need(type(mark) in (list,bool),"marked","missing decisions")
+        need(type(mark) is list,"marked","missing decisions")
         if type(mark) is list:
             need(all(type(x) is list and len(x)==2 and all(type(n) is int for n in x)
                      for x in mark),"marked","version/question pair")
             need(len(set(map(tuple,mark)))==len(mark),"marked","duplicate decision")
-        covered=missing if mark is True else set() if mark is False else {tuple(x) for x in mark}
+        covered={tuple(x) for x in mark}
         need(covered<=missing,"marked","missing requires unsealed pair")
         for i,j in sorted(covered):
             append("missing",question=questions[i],twin_version=twins[j])
-        ready.append(fold_questions(log,registry,questions,twins)["ready"])
+        ready.append(complete and fold_questions(log,registry,questions,twins)["ready"])
     if not ready[-1]:
         return (ready,[],[]) if detail else (ready,[])
     append("start")
@@ -391,14 +404,14 @@ def close_sequence(events):
     return conclusion
 
 
-def correction_log(scopes,layouts,target,decision,node=None):
+def correction_log(scopes,layouts,target,decision,node=None,layout=True):
     need(scopes and layouts and target in layouts,"edits","nonempty correction")
     versions=Versions()
     saved=[]
     old=set()
     for i,scope in enumerate(scopes,1):
         active=scope if decision=="confirmed" else []
-        moves=[target]+[x for x in layouts if x!=target] if active and (node is None or node in active) else layouts
+        moves=[target]+[x for x in layouts if x!=target] if layout and active and (node is None or node in active) else layouts
         row=dict(active=active,removed=sorted(old-set(active)),output=moves,
                  parent=saved[-1] if saved else None)
         saved.append(versions.put("_person","correction","layout",i,row))
@@ -430,19 +443,34 @@ def authorized(phase,enabled,pinned,events,now,expiry):
                    for source,version,event in events)
 
 
-def fork(changes,outcomes,stop,evidence,week):
-    need(changes and len(changes)==len(outcomes) and 0<=stop<len(changes),"changes","complete branches")
-    real=dict(origin=week,evidence=evidence)
-    original=encode(real)
-    branches=[dict(origin=week,conditions=row,choice=outcomes[i],state="running",simulated=True)
+def fork(changes,outcomes,stop,evidence,week,trace=None,edit=None):
+    need(sorted(changes)==[[0,0,1],[0,1,0],[1,0,0],[1,1,1]] and len(changes)==len(outcomes),
+         "changes","single factors and combination")
+    need(type(stop) is int and 0<=stop<len(changes),"stop","unknown arm")
+    original=[dict(start=week,conditions=row,choice=outcomes[i],state="running")
               for i,row in enumerate(changes)]
-    before=list(map(encode,branches))
-    branches[stop]=dict(branches[stop],state="stopped")
-    after=list(map(encode,branches))
-    return dict(unchanged=original==encode(real) and before[:stop]+before[stop+1:]==after[:stop]+after[stop+1:],
-                stopped=[i for i,row in enumerate(branches) if row["state"]=="stopped"],
-                simulations=sum(x["simulated"] for x in branches),
-                real=sum(not x.get("simulated",False) for x in [real]+branches))
+    def compare(before,after,n,key,value,path):
+        need(len(before)==len(after),path,"incomplete arms")
+        for i,row in enumerate(before):
+            want=dict(row,**{key:value}) if i==n else row
+            need(encode(want)==encode(after[i]),path+"."+str(i),"other branch changed or wrong operation")
+        return True
+    if trace is None:
+        # Single stop control with no edit.
+        before=edited=original
+        stopped=[dict(row,state="stopped") if i==stop else row for i,row in enumerate(original)]
+        edit_ok=False
+    else:
+        need(type(edit) is int and 0<=edit<len(original) and edit!=stop,"edit","target must be distinct")
+        before,edited,stopped=(trace[k] for k in ("before","after_edit","after_stop"))
+        need(encode(before)==encode(original),"trace.before","start, condition and choice")
+        need(outcomes[edit] in ("續","停"),"edit","unknown choice")
+        edit_ok=compare(before,edited,edit,"choice","停" if outcomes[edit]=="續" else "續","trace.after_edit")
+    records=[dict(simulated=False,evidence=evidence)]+[dict(simulated=True,arm=row) for row in stopped]
+    return dict(unchanged=compare(edited,stopped,stop,"state","stopped","trace.after_stop"),
+                same_start=all(r["start"]==week for r in before),edited=edit_ok,
+                stopped=[i for i,row in enumerate(stopped) if row["state"]=="stopped"],
+                simulations=len(before),real=sum(not item["simulated"] for item in records))
 
 
 def binding_trace(d,registry,design_ref):
@@ -461,7 +489,11 @@ def binding_trace(d,registry,design_ref):
 
 
 def confirm(binding,current):
-    code=check_bound(binding,current)
+    from policy import preview_inputs
+    need("preview" in current,"confirm","current records required")
+    rebuilt=preview_inputs(current,verify=False)
+    submitted=dict(rebuilt,**{k:current["preview"][k] for k in ("output_before","output_after","habits")})
+    code=max(check_bound(binding,rebuilt),check_bound(binding,submitted))
     return code,"preview_changed" if code==409 else "ok"
 
 

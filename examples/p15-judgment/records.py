@@ -93,7 +93,7 @@ def fold_questions(log, registry, questions, versions):
     need(all_pairs, "sets", "no participants")
     states = {encode(q):"pending" for q in questions}
     covered, opened, late = set(), set(), []
-    started = submitted = False
+    started = submitted = revealed = False
     after = {}
     edges = {("pending","answer"):"answered",("pending","postpone"):"postponed",
              ("pending","skip"):"skipped",("postponed","resume"):"pending",
@@ -127,16 +127,17 @@ def fold_questions(log, registry, questions, versions):
             submitted = True
         elif op=="reveal":
             need(submitted,"states.reveal","not submitted")
+            revealed=True
             opened.update(q for q in states if states[q]=="answered")
         else:
             q = encode(e["question"])
             need(started and q in states and (states[q],op) in edges,"states."+op,"illegal transition")
-            if opened and op=="answer":
+            if revealed and op=="answer":
                 after[q] = opened.copy()
             states[q] = edges[states[q],op]
             submitted = False
     return dict(ready=covered==all_pairs,submitted=submitted,opened=opened,after=after,late=late,
-                public=["group_started"]+["item_opened"]*len(opened)+
+                public=(["group_started"] if started else [])+["item_opened"]*len(opened)+
                        (["group_opened"] if len(opened)==len(states) else []))
 
 

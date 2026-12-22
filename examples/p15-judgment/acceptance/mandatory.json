@@ -77,6 +77,11 @@
  {
   "file": "examples/p15-judgment/test_acceptance.py",
   "class": "Ledger",
+  "name": "test_combined_stream_errors"
+ },
+ {
+  "file": "examples/p15-judgment/test_acceptance.py",
+  "class": "Ledger",
   "name": "test_deferred"
  },
  {
@@ -2147,6 +2152,16 @@
  {
   "file": "examples/p15-judgment/test_cases.py",
   "class": "Scenarios",
+  "name": "test_V127_01_filter_seat"
+ },
+ {
+  "file": "examples/p15-judgment/test_cases.py",
+  "class": "Scenarios",
+  "name": "test_V127_01_filter_version"
+ },
+ {
+  "file": "examples/p15-judgment/test_cases.py",
+  "class": "Scenarios",
   "name": "test_V127_01_panel_memory_filtered"
  },
  {
@@ -2917,6 +2932,11 @@
  {
   "file": "examples/p15-judgment/test_cases.py",
   "class": "Scenarios",
+  "name": "test_preview_decisions"
+ },
+ {
+  "file": "examples/p15-judgment/test_cases.py",
+  "class": "Scenarios",
   "name": "test_preview_events"
  },
  {
@@ -2937,6 +2957,11 @@
  {
   "file": "examples/p15-judgment/test_cases.py",
   "class": "Scenarios",
+  "name": "test_preview_judgments"
+ },
+ {
+  "file": "examples/p15-judgment/test_cases.py",
+  "class": "Scenarios",
   "name": "test_preview_output_after"
  },
  {
@@ -2948,6 +2973,11 @@
   "file": "examples/p15-judgment/test_cases.py",
   "class": "Scenarios",
   "name": "test_preview_researcher_setting"
+ },
+ {
+  "file": "examples/p15-judgment/test_cases.py",
+  "class": "Scenarios",
+  "name": "test_preview_scope"
  },
  {
   "file": "examples/p15-judgment/test_cases.py",
@@ -5038,6 +5068,661 @@
   "file": "examples/p15-judgment/test_fixture.py",
   "class": "Fixture",
   "name": "test_regenerate"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_actor_null"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_actor_person"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_actor_simulation"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_actor_system"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_actor_twin"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_actor_unknown"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_adoption_person"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_adoption_simulation"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_adoption_system"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_adoption_twin"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_amend_binding_control"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_amend_reordered"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_bad_after"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_bad_before"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_budget_exclusion"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_cell_validity"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_current_close"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_daily_boolean"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_daily_duplicate"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_daily_empty"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_daily_empty_event"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_daily_event"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_daily_fields"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_daily_internal"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_daily_job"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_daily_negative"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_daily_seat"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_daily_valid_event"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_daily_valid_new"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_direct_accept"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_empty_public"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_fixed_models"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_habit_missing_version"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_impossible_ingestion"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_interleaved_history"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_invalid_transition"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_isolation_edit"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_isolation_empty"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_isolation_factor"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_isolation_overlap"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_isolation_spill"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_isolation_supply"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_isolation_unknown"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_late_offline"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_layout_sort"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_live_preview_decision"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_live_preview_effect"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_live_preview_scope"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_live_preview_unbound"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_live_preview_version"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_lookback_only"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_losses_are_paired"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_mark_boolean"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_marked_choice"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_marked_reason"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_missing_forecast"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_mixed_items"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_new_study"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_no_role_adoption"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_no_seal_no_scores"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_only_diagnosis_polluted"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_only_event"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_only_participation"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_open_by_system"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_owner_record"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_polluted_downstream"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_question_fold"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_quiet_override"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_quiet_person"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_quiet_study"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_recipe_daily_boolean"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_recipe_daily_duplicate"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_recipe_daily_empty"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_recipe_daily_empty_event"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_recipe_daily_event"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_recipe_daily_fields"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_recipe_daily_internal"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_recipe_daily_job"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_recipe_daily_negative"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_recipe_daily_seat"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_recipe_early_stop"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_recipe_extra"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_recipe_reference"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_recipe_snapshot"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_redesigned_model"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_registered_item"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_repeat_material"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_repeat_version"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_resolution"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_restarts_per_experience"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_resume_all"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_rights_boundary"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_rights_downgrade"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_rights_early"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_rights_expired"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_rights_new"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_rights_none"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_rights_other"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_rights_withdraw"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_round_absent"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_round_after"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_round_conflict"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_round_deadline"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_round_double_seal"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_round_duplicate"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_round_early_person"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_round_foreign"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_round_new_seat"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_round_no_at"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_round_no_deadline"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_round_replay"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_round_too_soon"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_sealed_choice"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_sealed_reason"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_shift_supply"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_single_forecast"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_skip_all"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_stop_before_start"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_stopped_remains_inactive"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_style_author"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_style_equivalent"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_style_exclusion"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_style_object"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_timing_only"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_trace_reference"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_unknown_formed"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_unknown_item"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_verdict_priority"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_width_contract"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_zero_budget"
+ },
+ {
+  "file": "examples/p15-judgment/test_revision.py",
+  "class": "Audit",
+  "name": "test_zero_weight"
  },
  {
   "file": "examples/p15-judgment/test_revision.py",

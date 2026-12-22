@@ -12,10 +12,13 @@ ROOT=Path(__file__).resolve().parent
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(ROOT))
 import check
+import policy
+import records
+import replay
 from common import Invalid,read,encode,digest
 
 
-CENSUS="b097ec2728e2f6a85d54350c5633a32b9284813318f1434d1e140dc8a57b8906"
+CENSUS="43e4b25a271346d64504ab8b187ed24a4a2871082181c63bbb4c459ff91ac92b"
 
 
 def category_of(key,path):
@@ -23,6 +26,10 @@ def category_of(key,path):
     # derived from the parent declaration. Other paths are scenario controls.
     if path==("synthetic",):
         return 2
+    if key=="cross" and path[0]=="design_ref":
+        return 3
+    if key=="habits" and path[:2]==("preview","habits") and len(path)==3:
+        return 3
     if key=="rounds" and "identity" in path:
         # Initial attempts have a single condition, repetition, attempt and
         # discussion value. The other three fields reference the row or study.
@@ -34,7 +41,17 @@ def variants(group,path,old,default):
     """Choose a boundary or another legal enum before comparing decisions."""
     first=path[0]
     if group=="habits" and first=="preview" and type(old) is int:
-        return -1
+        return 2 if old==1 else 1
+    if group=="cross" and first=="design_ref" and path[-1]=="version":
+        return 2
+    if group=="branches" and first=="supply" and old:
+        return "2025-01-03T00:00:00Z"
+    if group=="branches" and first=="people":
+        return "simulation" if old=="researcher" else "system"
+    if group=="rounds" and path[-1] in ("at","absent_after") and first in ("log","log_round"):
+        return "2025-01-04T23:59:59Z"
+    if group=="gate" and first=="checkpoints" and path[-1]=="at":
+        return "2025-01-07T00:00:00Z"
     if group=="action" and first=="offline" and type(old) is int:
         return 101
     if group=="gate" and first=="handoff" and len(path)==3 and path[-1]==1:
@@ -235,12 +252,6 @@ allow("stop","paused.0","同組第二支仍暫停")
 allow("habits","cache.now.1 cache.stream.0 cache.stream.2","同時有到期、斷線或倒退的其他重讀條件")
 allow("habits","conflict.0.2 conflict.0.3","範圍互斥，效果不引發衝突")
 allow("habits","conflict.1.0 conflict.1.1","效果相同，交集不引發衝突")
-allow("habits","events.1.at","先後已由兩本日誌行序確定")
-allow("habits","feedback.0.reason feedback.2.reason feedback.4.reason","提醒提示語不作為本人理由")
-allow("habits","feedback.2.round_id.decision_seq feedback.4.round_id.decision_seq","非當前節點，改輪次不參與當輪去重")
-allow("habits","feedback.4.round_id.study","更名後仍屬另一研究")
-allow("habits","history.3 history.4","移除孤立的關閉或忽略仍沒有拒絕")
-allow("habits","judgments.1.statement judgments.2.statement","未決或保留的說明不改變已確認項")
 allow("habits","legacy.clocks.0 legacy.clocks.1","同刻舊行無法建立先後")
 allow("habits","legacy.env","舊提醒抑制不依賴環境")
 allow("habits","locks.1","確認後才撤權，已發布的決定仍保留")
@@ -248,7 +259,6 @@ allow("habits","reason.0.text","明示為系統的註記永不進原話")
 allow("habits","transitions.2.0 transitions.2.1","這個替換仍非 kept 與 undecided 互換")
 allow("gate","budgets.0.1 budgets.1.0","另一層預算已不足")
 allow("gate","claimed","自稱不能取代登記身份")
-allow("gate","grants.1.1","換成另一新版本不使舊工作復效")
 allow("gate","grants.2.0 grants.2.1 source.1","與固定來源仍不同")
 allow("gate","guaranteed.0 guaranteed.1 guaranteed.2 guaranteed.5","只在 not_found 時使用保證")
 allow("gate","handoff.0.1","交接前未發執行權")
@@ -257,7 +267,6 @@ allow("gate","internal","減少內部事件仍不分配公開序號")
 allow("gate","modes","餘下原因仍只屬整組")
 allow("gate","opened","另有推遲題，整組仍封存")
 allow("gate","protects.0.0 protects.1.0 protects.2","一項仍未開或餘項已開，全開條件不變")
-allow("gate","states","刪除重新啟用仍不能收入")
 allow("gate","usage","同號回執重送冪等")
 for phase in ("before","after"):
     for field in ("charges","charges.0","events","events.0","job","seat"):
@@ -267,7 +276,6 @@ allow("twin","classification.0.1","先後不明優先")
 allow("twin","classification.1.0 classification.3.1","已發生或洩答任一成立即回測")
 allow("twin","costs","兩個工作單價相同")
 allow("twin","graph.另案","排除的候選不沿來源展開")
-allow("twin","participation.1.1","缺封存事件時單獨補檔無效")
 for group in ("action","cross","twin"):
     allow(group,"study","同一研究所有內部引用同步更名，無跨研究比較")
 allow("action","checks.0.2 checks.2.2","前三階段否定不參照持續停止日")
@@ -277,7 +285,7 @@ allow("action","checks.3.3 checks.4.3 checks.5.3 checks.6.3 checks.7.3 checks.8.
 allow("action","checks.4.1 checks.6.1 checks.11.1 checks.11.1.0","明確停止已足以判定")
 allow("action","checks.5.1 checks.5.1.0 checks.8.1 checks.10.1","未建立連續覆蓋且無明確停止")
 allow("action","episodes.0.helper episodes.1.helper episodes.1.helper.0 episodes.2.helper","助手證據不影響個人階段評判")
-allow("action","episodes.0.work episodes.0.work.0 episodes.0.work.1","已有期限內的本人停止決定")
+allow("action","episodes.0.work episodes.0.work.0","已有期限內的本人停止決定")
 allow("action","episodes.1.work episodes.1.work.0 episodes.2.work","單日證據不足以確定持續投入或停止")
 allow("action","episodes.3.work episodes.3.work.0","原切點仍未超過兩週，補錄後仍有本人進展")
 allow("action","offline offline.0 offline.1","餘下另一筆補錄已證明期限後仍有本人行動")
@@ -293,6 +301,23 @@ allow("branches","planned.0.model planned.1.model","未運行方案換名仍無�
 
 
 
+
+
+allow("panel","series.2.study series.3.study","未知版本按席位另列，不參與跨研究配對")
+for i in range(11):
+    allow("rounds",f"log.{i}.request_id","換用未占用的請求號，重送仍指向同一筆")
+allow("rounds","log.1.execution.panel_study","更名時同步更新該研究的全部執行引用")
+allow("rounds","log.1.execution.attempt log.1.execution.rep","單席唯一提交，更換嘗試與重複編號未產生第二筆")
+allow("rounds","log.2.at log_round.absent_after","研究者登記缺席不受系統到期門檻限制")
+allow("gate","checkpoints.1.rights checkpoints.1.states checkpoints.2.rights checkpoints.2.states",
+      "授權在該時點已到期，提前讀取撤權或設定仍無權")
+allow("twin","recent.1 reasons.1.1","此版本此題已標缺且沒有封存，選擇及理由均不參與比較")
+allow("action","plan_versions.1","預測停止沿用兩週期限，換長期計畫不改變期限")
+allow("action","plan_versions.2","只預測意願，兩版本的意願期限相同")
+allow("cross","design_ref.id design_ref.study","設計與全部引用同步改名，逐題集合及得分不變")
+allow("cross","versions.0 design_ref.version","登記新版本並重建引用，參照與作答內容相同")
+allow("branches","people.我","未確認時沒有正式決定，另測確認後改變身份")
+allow("branches","supply.1","允許時間內移動補件，首次材料差異仍在同一步")
 
 
 def edits(x,path=()):
@@ -320,10 +345,35 @@ def change(d,path,new):
 
 
 def linked(key,doc,path,value):
+    if key=="cross":
+        if path[0]=="design_ref":
+            attr=path[1]
+            if attr in ("version","id","study"):
+                path={"version":("versions",0),"id":("bank",),"study":("study",)}[attr]
+            else:
+                path,value=("references",0,0),0
+        d=change(doc,path,value)
+        if path[0]=="versions" and path[-1]==0:
+            d["versions"]=[2,3]
+        if path[0] in ("study","bank","common","models","sources","period","questions",
+                       "references","rubric","versions","selected"):
+            if (len(d["questions"])!=len(d["references"]) or not d["versions"] or
+                    any(not row or d["selected"]>=len(row) for row in d["references"])):
+                return d
+            d["design_ref"]=records.bind_design(d)[1]
+        return d
+    if key=="habits":
+        d=change(doc,path,value)
+        if path[:2]==("preview","habits") and len(path)==3:
+            d["judgments"][path[2]]["version"]=value
+        if path[0]=="judgments" and path[-1]=="version":
+            d["preview"]["habits"][path[1]]=value
+        return d
     if key!="rounds":
         return change(doc,path,value)
     if path==("study",) or path[-1]=="panel_study":
         d=change(doc,("study",),value)
+        d["log"][1]["execution"]["panel_study"]=value
         for row in d["attempts"]:
             row["identity"]["panel_study"]=value
         return d
@@ -338,11 +388,16 @@ def linked(key,doc,path,value):
     return change(doc,path,value)
 
 
+BASE_BINDING=policy.preview_inputs(read(ROOT/"habits.json"))
+
+
 def classify(key,source,base):
     try:
         if source["synthetic"] is not True:
             raise Invalid(key+".json synthetic marker")
         result=check.FUNCTIONS[key](source)
+        if key=="habits" and replay.confirm(BASE_BINDING,source)==(409,"preview_changed"):
+            return 2
     except Invalid as e:
         if len(str(e).split())<2:
             raise

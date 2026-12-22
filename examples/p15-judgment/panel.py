@@ -4,7 +4,7 @@ from itertools import combinations
 from collections import Counter
 from fractions import Fraction
 import replay
-from records import aligned, unique, width, exact, execution, events, Versions
+from records import aligned, unique, width, exact, execution, events, Versions, decide
 from common import digest
 from common import need, encode, utc
 import re
@@ -48,11 +48,12 @@ def rank(authors, invites, ratings, known=(), invalid=()):
 
 
 def material_terms(text):
-    tokens=re.findall(r"不|非|無|未|僅限|只限|限於|[+-]?[0-9]+(?:\.[0-9]+)?%?|\[[^]]+\]|【[^】]+】|@\w+",text)
-    return ["限" if k in ("只限","僅限","限於") else k for k in tokens]
+    normalized=re.sub("僅限|限於","只限",text)
+    return re.findall(r"只限[^，。！？；、：,.;!?（）()\s]+|[（(][^（）()，,]+[，,]\s*\d{4}[）)]|"
+                      r"不|非|無|未|[+-]?[0-9]+(?:\.[0-9]+)?%?|\[[^]]+\]|【[^】]+】|@\w+",normalized)
 
 
-def paired(records,people,query):
+def paired(records,people,query,trace=None):
     groups=set()
     submitted=set()
     valid={True:{},False:{}}
@@ -69,9 +70,9 @@ def paired(records,people,query):
         need(row["answers"],"series.answers","empty")
         for n,answer in enumerate(row["answers"],1):
             attempt=answer if isinstance(answer,dict) else dict(rep=n,attempt=1,value=answer)
-            ident=execution(row["task"],"initial","with" if condition else "without",
+            ident=execution(row["study"],"initial","with" if condition else "without",
                             attempt["rep"],seat,attempt["attempt"])
-            unique=(case,version,encode(ident))
+            unique=encode(ident)
             need(unique not in submitted,"series","duplicate execution")
             submitted.add(unique)
             value=attempt["value"]
@@ -82,12 +83,14 @@ def paired(records,people,query):
                 unknown+=1
                 seats.add(seat)
                 continue
-            key=(row["task"],case,version,seat,ident["rep"])
+            key=(row["study"],case,version,seat,ident["rep"])
             groups.add(case)
             need(key not in valid[condition],"series.answers","duplicate valid repeat")
             valid[condition][key]=value
             if all(row[k]==v for k,v in query.items()):
                 filtered.add((condition,key))
+    if trace is not None:
+        trace.extend(map(list,sorted({key[1] for _,key in filtered})))
     left,right=valid.values()
     common=left.keys() & right.keys()
     delta=Fraction(100*sum(left[k]-right[k] for k in common),len(common)) if common else None
@@ -103,6 +106,8 @@ def rating_records(d):
     """Expand a score sheet into immutable rating inputs, one per participant."""
     store=Versions()
     study=d.get("study",d["review"])
+    for proposal,author in d["authors"].items():
+        store.put(study,"panel_material",proposal,1,dict(author=author))
     dimension=d["rubrics"][0]
     rubric=store.put(study,"rubric",dimension,1,dict(dimension=dimension))
     panel_ref=store.put(study,"panel_study",d["review"],1,
@@ -138,6 +143,10 @@ def read_ratings(store,rows,d):
              and d["people"].get(who) in ("researcher","seat"),path+".rater","ineligible")
         need(isinstance(key,str) and key in ratings,path+".proposal","unknown proposal")
         need(type(row["item_version"]) is int and row["item_version"]>0,path+".item_version","positive version")
+        ref=dict(study=row["panel"]["study"],kind="panel_material",id=key,
+                 version=row["item_version"],sha256=digest(dict(author=d["authors"][key])))
+        need(store.key(ref) in store.objects,path+".item_version","unregistered proposal")
+        store.get(ref,"panel_material")
         execution(row["panel"]["id"],row["round"],row["condition"],row["rep"],who)
         group=[row[k] for k in ("panel","rubric","round","condition","rep","item_version")]
         if cohort is None:
@@ -183,7 +192,8 @@ def panel(d):
     blind.pop(flags["absent"])
     blind[flags["cannot"]]="cannot_judge"
     counts=rank({other:authors[other]},people,{other:blind},[flags["known"]])[1]
-    memory=paired(d["series"],d["people"],dict(d["filter"],task=d["task"]))
+    trace=[]
+    memory=paired(d["series"],d["people"],dict(d["filter"],task=d["task"]),trace)
     agree=[k for k,v in zip(proposals,d["opinions"]) if v==d["decision"]]
     supported=[k for k,v in zip(proposals,d["reasons"]) if v==d["finding"]]
     follow=[d["finding"] if permitted else "缺口" for permitted in d["permissions"]]
@@ -205,7 +215,7 @@ def panel(d):
         factors=[key for key in material if material[key]!=altered[key]]
         return factors[0] if len(factors)==1 else "無法歸於單一因素"
     return dict(ranking=first,denominator=denominator,details=details,
-                track_back=bool(memory["origins"]) and d["control"]=="pause" and unchanged,
+                track_back=trace,
                 follow_checks=[permitted and v for v in verifiable for permitted in d["permissions"]],
                 agreement_count=len(agree),hundred=rank(authors,people,altered,known,invalid)[0],
                 missing=rank(authors,people,absent,known,invalid)[0],blind=counts,
@@ -228,6 +238,46 @@ RULES = dict(rounds="round",submit="initial",absent="absent",seal="sealed",lookb
              recommend="recommendation",open="revealed")
 
 
+def write_round(writes,event,study,config):
+    ident=event.get("request_id")
+    need(isinstance(ident,str) and ident,"log.request_id","nonempty")
+    if ident in writes:
+        need(encode(writes[ident])==encode(event),"log.request_id","different retry")
+        return writes[ident]
+    op=event["op"]
+    roles=dict.fromkeys(RULES,("researcher","seat"))
+    roles.update(dict.fromkeys(("rounds","materials","discussions","open"),("researcher",)))
+    roles.update(seal=("system",),absent=("researcher","system"))
+    need(op in roles and event["actor"] in roles[op],"log."+str(op)+".actor","operation role")
+    prior=[r["op"] for r in writes.values()]
+    need(type(event["seq"]) is int and event["seq"]==len(prior)+1,"log.seq","append order")
+    order=list(RULES)
+    need((not prior and op=="rounds") or (prior and prior[-1]=="absent" and op=="submit") or
+         (prior and order.index(op)>=order.index(prior[-1]) and
+          (op not in prior or op in ("submit","absent")) and
+          (op in ("submit","absent","seal") or "seal" in prior)),
+         "log."+op,"invalid transition")
+    seats=config["seats"]
+    completed={r["execution"]["seat"] if r["op"]=="submit" else r["seat"]
+               for r in writes.values() if r["op"] in ("submit","absent")}
+    if op=="seal":
+        need(completed==set(seats),"log.seal","incomplete participants")
+    if op in ("submit","absent"):
+        if op=="submit":
+            row=event.get("execution",{})
+            seat=row.get("seat")
+            need(seat in seats and row==execution(study,config["round"],config["condition"],
+                 row.get("rep"),seat,row.get("attempt")),"log.submit.execution","foreign identity")
+        else:
+            seat=event.get("seat")
+            if event["actor"]=="system":
+                need(event.get("at") and config.get("absent_after") and utc(event["at"])>=utc(config["absent_after"]),
+                     "log.absent.at","deadline evidence required")
+        need(seat in seats and seat not in completed,"log."+op,"absent, duplicate or unknown seat")
+    writes[ident]=event.copy()
+    return writes[ident]
+
+
 def rounds(d):
     aligned(d,"rounds","extras")
     aligned(d,"modes","discussion_reads")
@@ -245,8 +295,16 @@ def rounds(d):
     need(d["challenge"][:2]==d["response"][:2][::-1] and d["challenge"][2] in d["issues"],
          "challenge","question and response")
     need(all(set(c)<=set(d["history_parts"]) for c in d["conditions"]),"conditions","unknown material")
-    log=list(events(d["log"],{op:("researcher","system") for op in RULES},"log"))
-    need([r["op"] for r in log]==d["transitions"],"log","transition order")
+    unique(d["log_round"]["seats"],"log_round.seats")
+    writes={}
+    for row in d["log"]:
+        write_round(writes,row,d["study"],d["log_round"])
+    log=[r["op"] for r in writes.values()]
+    need(log and list(dict.fromkeys(log))==d["transitions"],"log","declared transitions")
+    saved=encode(writes)
+    for row in d["log"]:
+        write_round(writes,row,d["study"],d["log_round"])
+    replay_once=saved==encode(writes)
     additions={"open":[],"anonymous_options":["匿名方案"],"sources_revealed":["來源"],"outcome":["結果"]}
     seen=set()
     sizes=[]
@@ -273,14 +331,16 @@ def rounds(d):
             need(encode(row["identity"])==encode(ident),"attempts.identity","execution mismatch")
             need(row["revisit"]==history.get(seat),"attempts.revisit","own prior only")
             need(row["basis"] in d["evidence"],"attempts.basis","missing evidence")
+            history[seat]=row["initial"]
+            prior.append(seat)
+            if row["session"] in contaminated:
+                continue
             if row["basis"] in d["supplement"] and row["initial"]=="解除":
                 diagnosis.append(seat)
             if row["initial"]=="推廣" and "可比性" not in allowed:
                 gaps.append(seat)
             if row["initial"]!=row["revised"]:
                 reconsider.append([row["revisit"],row["initial"],row["revised"]])
-            history[seat]=row["initial"]
-            prior.append(seat)
         need(prior==d["seats"],stage,"complete seats")
         extra.append(d["extras"][i] not in allowed)
         sizes.append(len(allowed))
@@ -303,15 +363,13 @@ def rounds(d):
     pre=[replay.visibility("initial",1,actor,d["shared"],d["seats"][:1],d["seats"])
          for actor in [d["seats"][0],"我"]]
     isolated=not contaminated
-    writes={}
-    for rid,action in list(enumerate(d["transitions"]))*2:
-        writes.setdefault(rid,RULES[action])
+    valid=[r for r in d["attempts"] if r["session"] not in contaminated]
     leak=any(v[1] in d["leaked"] for v in (left,right))
     need(all(not r["read"] or r["closed"] for r in d["discussion_reads"]),
          "discussion_reads","visibility before close")
     return dict(clean=len(seen)-len(contaminated),contamination=contaminated,
                 leak_valid=not leak,discussion_hidden=not any(r["read"] for r in d["discussion_reads"] if not r["closed"]),
-                disagreement=len({r["revised"] for r in d["attempts"] if r["round"]==d["rounds"][-1]}),
+                disagreement=len({r["revised"] for r in valid if r["round"]==d["rounds"][-1]}),
                 valid_arms=sum(x!="contaminated" for x in exposure),receipts=[len(r["received"]) for r in d["attempts"]],extra_invalid=extra,
                 exposed=bool(set(d["old"])-set(d["shared"])),other_rounds=len(d["other"]),
                 unchanged=d["rounds"][:len(d["other"])]==d["other"],diagnosis=diagnosis,gap=gaps,
@@ -323,13 +381,13 @@ def rounds(d):
                 parallel=[s in {"核心","異常"} for s in d["triggers"]],
                 matched=all(set(v)-{"舊意見","反向"}==base for v in fields.values()),exposure=exposure,
                 contaminated=exposure_for("without",fields["without"]+["舊意見"])=="contaminated",
-                confounded=sorted((base|{d["extra"]})-base),causal=len([r for r in d["attempts"] if r["initial"]!=r["revised"]])>1 and len(set(exposure))==1,
+                confounded=sorted((base|{d["extra"]})-base),causal=len([r for r in valid if r["initial"]!=r["revised"]])>1 and len(set(exposure))==1,
                 history_sizes=list(map(len,d["conditions"])),direction_only=left[0]==right[0] and left[1]!=right[1],
                 leak=any(v[1] in d["leaked"] for v in (left,right)),
                 export_isolated=left[0]=="模擬" and right[0] not in d["history"],
                 blind=[x==d["shared"] and isolated for x in pre],
-                transitions=list(writes.values()),replay_once=len(writes)==len(RULES),
-                distinct=len(set(writes.values()))==len(writes),**replay.experiments(d))
+                transitions=[RULES[op] for op in log],replay_once=replay_once,
+                distinct=len(set(map(encode,writes.values())))==len(writes),**replay.experiments(d))
 
 
 def ratio(text):
@@ -380,6 +438,9 @@ def stop(d):
             n=event["seq"]
             need(n<=i,"series","execution after stop")
             need(event["answer"]==s[n-1],"series","execution mismatch")
+        if idx==0:
+            active=[bool(replay.active_units({"seat":[judge("".join(r["answer"] for r in recorded[:n]))]}))
+                    for n in d["progress"]]
         clean=s[:i].replace("-","")
         counts.append([len(clean),i-len(clean)])
         stats.append([state,i,state=="stable_share" and max(Counter(clean).values())*4<3*len(clean)])
@@ -390,7 +451,7 @@ def stop(d):
         cases=(a,b)
         s=d["series"][0]
         if 3 in cases:
-            s=s.ljust(d["cap"],"1")
+            s=(s*d["cap"])[:d["cap"]]
         if 2 in cases:
             s+="-----"
         priority.append(judge(s,manual=0 in cases,budget=1 not in cases))
@@ -398,7 +459,7 @@ def stop(d):
                 continuing=stats[-1][0],resumed=stats[0][1] if d["modes"][-1]=="auto" else d["progress"][0],
                 budget=[judge("",budget=v>=sum(d["batch"])) for v in d["budgets"]],
                 pairs=list(pairs),unpaired=empty[1],
-                active=[bool(replay.active_units({"seat":[judge(d["series"][0][:i])]})) for i in d["progress"]],
+                active=active,
                 paused_both=any(d["paused"]),priority=priority)
 
 
@@ -446,7 +507,13 @@ def branches(d):
     removed=closure(graph,[origin])
     visible=set(graph)-removed
     recovery=d["rediscovery"]
-    need(len(d["supply"])==len(d["paths"]) and all(t is None or utc(t)<=utc(recovery["at"]) for t in d["supply"]),
+    source=recovery["source"]
+    need(type(source) is str and source and source in d["materials"] and source not in graph,
+         "rediscovery.source","unknown or dependent")
+    material=d["materials"][source]
+    need(material["evidence"]==recovery["evidence"] and utc(material["available_at"])<=utc(recovery["at"]),
+         "rediscovery.at","independent evidence unavailable")
+    need(len(d["supply"])==len(d["paths"]) and all(t is None or utc(d["step_at"])<=utc(t)<=utc(recovery["at"]) for t in d["supply"]),
          "supply","material after rediscovery.at")
     need(d["actors"][0:3]==[d["actors"][0]]*3,"actors","role and independent review")
     need(d["positions"][0]!=d["positions"][1] and d["positions"][1]!=d["positions"][2],
@@ -487,9 +554,11 @@ def branches(d):
          "intervention","factorial sources")
     evidence,interpretation=map(set,arms[1:3])
     need(evidence and interpretation and evidence.isdisjoint(interpretation),"intervention","distinct factors")
-    trial_result=replay.fork(trial,d["outcomes"],d["stop"],d["evidence"],d["start_week"])
-    need(d["after"]==[dict(choice=x,state="stopped" if i==d["stop"] else "running")
-                       for i,x in enumerate(d["outcomes"])],"after","other branch changed")
+    need(all(d["people"].get(a)=="seat" for a in d["actors"][:-1]),"actors","unregistered speaker")
+    need(all(x in d["people"] for x in d["actors"]),"actors","unregistered")
+    authorized=decide(d["people"][d["actors"][-1]],"adopt")=="ok"
+    adopted=authorized and d["confirmed"] and bool(d["choices"])
+    trial_result=replay.fork(trial,d["outcomes"],d["stop"],d["evidence"],d["start_week"],d["trace"],d["edit"])
     need(any(a!=b for a,b in zip(*paths)) and any(a==b for a,b in zip(*paths)),"paths","comparison")
     return dict(disputed_steps=[i for i,(a,b) in enumerate(zip(*paths),1) if a!=b],
                 duration_claim=d["months"]>0 and bool(d["reason"]),joint_causes=sorted(e["cause"] for e in d["explanations"]),
@@ -498,7 +567,7 @@ def branches(d):
                 versions=len(d["links"]),decision=actual,
                 divergence=next(i+1 for i,(a,b) in enumerate(zip(*paths)) if a!=b),
                 original=d["supply"][0] is None,unresolved=paths[0]!=paths[1],
-                without_choice=actual if d["confirmed"] else None,
+                without_choice=actual if adopted else None,
                 arms=[[bool(evidence.intersection(arm)),bool(interpretation.intersection(arm))] for arm in arms],
                 matched=arms[1]+arms[2]==arms[3],tone=[("限" in t)!=("限" in d["tone"][0]) for t in d["tone"][1:]],
                 removed=sorted(removed),
@@ -507,14 +576,14 @@ def branches(d):
                 alternatives=[p["sample"] for p in d["planned"] if p["model"] and not p["executed"]],
                 traceable=sum(p["sample"] in options and p["evidence"] in graph[origin] for p in d["planned"]),
                 numbers=[p["value"] for p in d["planned"] if p["value"] is not None],
-                edit_isolated=d["edit"]!=0 and not d["confirmed"],waiting=[choices[c] for c in d["choices"]],
-                adopted=d["confirmed"] and bool(d["choices"]),origins=len(set(d["origin_types"])),
+                edit_isolated=trial_result["edited"],waiting=[choices[c] for c in d["choices"]],
+                adopted=adopted,origins=len(set(d["origin_types"])),
                 uncertain=len(set(d["clocks"]))==1,joint=2**len(d["explanations"])-1,
                 counter=sum(bool(e["against"] and e["supports"]) for e in d["explanations"]),
                 early=utc(d["opposite"])<utc(d["failure"]),temporal="待核實" if "temporal" in d["links"] else "有證",
                 comparable=d["evidence"][0][1]==d["evidence"][-1][1],
                 missing="證據缺口" if not d["confirmed"] else "已核",attribution_versions=len(d["links"]),
                 factors=[[axis for axis,used in zip(axes,row) if used] for row in trial],
-                same_start=trial_result["simulations"]==len(trial),
+                same_start=trial_result["same_start"],
                 outcome_split=[d["outcomes"].count(k) for k in ["續","停"]],unaffected=trial_result["unchanged"],
                 real_cases=trial_result["real"])

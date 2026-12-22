@@ -62,53 +62,86 @@ def publish(steps):
     return state,revoked and state=="published"
 
 
-def preview_inputs(d):
+def preview_inputs(d,verify=True):
     p=deepcopy(d["preview"])
-    # Add a pending suggestion in this independent preview, before the response.
-    log=deepcopy(d["feedback"])
-    shown=next(r for r in log if r["type"]=="shown")
-    at=max([r["at"] for r in log+d["events"]])
-    log.append(dict(shown,node=shown["round_id"]["node"],env=shown.get("env"),seq=len(log)+1,events_head=len(d["events"]),at=at,
-                    suggestion_id=digest(log)))
-    p["feedback"]=log
-    p["events"]=deepcopy(d["events"])
-    p["input"]=dict(settings=d["settings"],contexts=p["contexts"],models=d["models"],
-                    candidates=p["candidates"],history=d["history"],
-                    judgments=[j["id"] for j in d["judgments"]])
-    return p
+    store=Versions()
+    refs=[]
+    for j in d["judgments"]:
+        need(type(j["version"]) is int and j["version"]>0,"judgments.version","positive integer")
+        refs.append(store.put("_person","habit",j["id"],j["version"],j))
+    lookup={ref["id"]:store.get(ref,"habit") for ref in refs}
+    need(p["items"] and all(i in lookup for i in p["items"]),"preview.items","unknown judgment")
+    selected=lookup[p["items"][0]]
+    cite=selected["cites"][0]
+    base=next((r for r in d["feedback"] if r["type"]=="shown" and r["suggestion_id"]==cite),None)
+    need(base,"judgments.cites","missing shown")
+    scope=d["edits"][0]
+    active=(selected["about"]=="layout" and d["decisions"].get(selected["id"])=="confirmed"
+            and base["round_id"]["node"] in scope)
+    before=rank_layouts(d["layouts"],{})
+    after=rank_layouts(before,{base["layout_id"]:"up"} if active else {})
+    for key,value in (("habits",[ref["version"] for ref in refs]),
+                      ("output_before",before),("output_after",after)):
+        need(not verify or encode(p[key])==encode(value),"preview."+key,"registered versions and recomputed snapshot")
+        p[key]=value
+    p.update(scope=scope,judgments=refs,decisions=d["decisions"],feedback=d["feedback"],events=d["events"],
+             input=dict(settings=d["settings"],contexts=p["contexts"],models=d["models"],
+                        decision_seq=d["decision_seq"],history=d["history"],candidates=p["candidates"]))
+    return deepcopy(p)
 
 
-def revisions(binding):
-    changes=deepcopy(binding)
-    shown=changes["feedback"][-1]
-    response={k:shown[k] for k in ("suggestion_id","at","node","events_head","env")}
-    changes["feedback"].append(dict(response,seq=shown["seq"]+1,type="response",response="accepted"))
-    changes["events"].append(dict(seq=len(changes["events"])+1,at=shown["at"],type="applied",
-                                  study=shown["round_id"]["study"],node=shown["node"],
-                                  layout_id=shown["layout_id"],via="manual"))
-    changes["candidates"][0]["version"]+=1
-    changes["settings"][0]+=1
-    changes["habits"][0]+=1
-    changes["corrections"][0]+=1
-    items=changes["items"]
-    pending=[j for j in binding["input"]["judgments"] if j not in items]
-    if pending:
-        items.append(pending[0])
-    else:
-        items.pop()
-    contexts=changes["contexts"]
-    other=[r["round_id"]["node"] for r in changes["feedback"]
-           if r["type"]=="shown" and r["round_id"]["node"] not in contexts]
-    if other:
-        contexts.append(other[0])
-    else:
-        contexts.pop()
-    changes["input"]=dict(binding["input"],preview=True)
-    for key in ("rule_version","version","researcher_setting"):
-        changes[key]+=1
-    for key in ("output_before","output_after"):
-        changes[key]=changes[key][::-1]
-    return {k:dict(binding,**{k:v}) for k,v in changes.items()}
+def revisions(d):
+    """One change to the current records per stale preview."""
+    changes={}
+    for key in (*d["preview"],"scope","decisions","judgments","events","feedback","input"):
+        row=changes[key]=dict(d,preview=deepcopy(d["preview"]))
+        p=row["preview"]
+        if key in ("settings","corrections"):
+            p[key][0]+=1
+        elif key=="candidates":
+            p[key][0]["version"]+=1
+        elif key=="habits":
+            row["judgments"]=[dict(j,version=j["version"]+1) for j in d["judgments"]]
+            p[key]=[j["version"] for j in row["judgments"]]
+        elif key=="items":
+            other=[j["id"] for j in d["judgments"] if j["id"] not in p[key]]
+            if other:
+                p[key].append(other[0])
+            else:
+                p[key].pop()
+        elif key=="contexts":
+            choices=[r["round_id"]["node"] for r in d["feedback"] if r["type"]=="shown"
+                     and r["round_id"]["node"] not in p[key]]
+            if choices:
+                p[key].append(choices[0])
+            else:
+                p[key].pop()
+        elif key=="input":
+            row["settings"]=dict(d["settings"],dnd=not d["settings"].get("dnd"))
+        elif key=="decisions":
+            ident=p["items"][0]
+            row[key]=dict(d[key],**{ident:"kept" if d[key][ident]!="kept" else "confirmed"})
+        elif key=="scope":
+            row["edits"]=[d["edits"][0][1:]]+d["edits"][1:]
+        elif key=="judgments":
+            row[key]=[dict(j,confirmed=not j["confirmed"]) for j in d[key]]
+        elif key in ("events","feedback"):
+            src=next(r for r in d["feedback"] if r["type"]=="shown")
+            at=max(r["at"] for r in d["feedback"]+d["events"])
+            n=len(d["events"])
+            node=src["round_id"]["node"]
+            if key=="events":
+                row[key]=d[key]+[dict(seq=n+1,at=at,type="applied",study=src["round_id"]["study"],
+                                       node=node,layout_id=src["layout_id"],via="manual")]
+            else:
+                seq=len(d[key])+1
+                fields=dict(node=node,env=src.get("env"),events_head=n,at=at,suggestion_id=digest(d[key]))
+                row[key]=d[key]+[dict(src,seq=seq,**fields),dict(fields,seq=seq+1,type="response",response="accepted")]
+        elif not key.startswith("output_"):
+            p[key]+=1
+        else:
+            p[key].reverse()
+    return changes
 
 
 def habits(d):
@@ -194,7 +227,7 @@ def habits(d):
         need(j["cites"] and set(j["cites"])<=shown.keys(),"judgments.cites","missing behaviour")
     cited=[j["id"] for j in d["judgments"] if first in j["cites"]]
     questioned=[j["id"] for j in d["judgments"] if j["about"]=="layout" and
-                j["effect"]=="down" and any(later.get(k) for k in j["cites"])]
+                j["effect"]=="down" and any(later.get(k) or terminal.get(k,{}).get("response")=="accepted" for k in j["cites"])]
     similar=[k for k in closed if k!=first and shown[k]["layout_id"]==base["layout_id"]]
     here=[k for k in similar if shown[k]["round_id"]["study"]==base["round_id"]["study"]]
     elsewhere=[k for k in similar if k not in here]
@@ -206,7 +239,7 @@ def habits(d):
     edits=d["edits"]
     target=base["layout_id"]
     def advised(scope):
-        moves={target:"up"} if selected["id"] in states[0] and base["node"] in scope else {}
+        moves={target:"up"} if selected["about"]=="layout" and selected["id"] in states[0] and base["node"] in scope else {}
         return rank_layouts(layouts,moves)
     original=advised([])
     suppression,moved=map(list,zip(*(preference(h) for h in d["history"])))
@@ -231,7 +264,7 @@ def habits(d):
     need(all(k in ("confirmed","kept","undecided") for pair in d["transitions"] for k in pair),
          "transitions","correction decision")
     def verify(p):
-        return replay.check_bound(preview,p)
+        return replay.confirm(preview,p)[0]
     # Show the current study first, then other affected corrections.
     active={k:d["effective"][k] for k in sorted(d["effective"],key=lambda key:(base["round_id"]["study"] not in d["effective"][key],key))}
     partial,revoked=partition(active,d["supersedes"],d["restore"])
@@ -242,7 +275,8 @@ def habits(d):
     lock=[x for x,_ in locks]
     helper=selected
     def scoped(inside,adopt):
-        active=helper["confirmed"] and inside and not adopt
+        active=(helper["about"]=="layout" and helper["confirmed"] and inside and not adopt
+                and terminal[first]["response"]!="accepted")
         return rank_layouts(layouts,{target:helper["effect"]} if active else {})
     def visibility(level):
         return level=="full",level in ("summary","full")
@@ -255,7 +289,7 @@ def habits(d):
     reorder=records if legacy else sorted(records,key=lambda x:(x["events_head"],x["seq"]))
     keys=[r.get("seq",n) for n,r in enumerate(reorder,1)]
     need(keys==list(range(1,len(records)+1)) and reorder==records,"feedback.seq","order")
-    changed=revisions(preview)
+    changed=revisions(d)
     need(d["switches"]==list(range(1,len(d["models"])+1)),"switches","table progression")
     need(set(d["signals"])==set("response manual settings correction habit share revoke".split()),
          "signals","habits_changed writers")
@@ -269,7 +303,13 @@ def habits(d):
     task,trigger=base["scenario"].split("/")
     context=dict(task=task,trigger=trigger,visible=False,failures=2,preview=True)
     versioned=replay.correction_versions(edits,d["decisions"],d["modes"],selected["id"])
-    audit=replay.correction_log(edits,layouts,target,d["decisions"][selected["id"]],base["node"])
+    decision=d["decisions"][selected["id"]]
+    audit=replay.correction_log(edits,layouts,target,decision,base["node"],selected["about"]=="layout")
+    current=dict(base["round_id"],decision_seq=d["decision_seq"])
+    dedup=any(shown[tag]["round_id"]==current and shown[tag]["layout_id"]==target
+              and r["response"] in ("closed","ignored","rejected") for tag,r in terminal.items())
+    suppress=(selected["about"]=="timing" and selected["effect"]=="suppress"
+              and decision=="confirmed" and base["node"] in edits[0])
     need(audit["sizes"]==versioned["history"] and audit["replayed"]==[advised(e) for e in edits],
          "edits","snapshot and current scope disagree")
     return dict(layout_scenarios=len({row["scenario"] for row in shown.values()}),
@@ -278,10 +318,10 @@ def habits(d):
                 same_node=sum(any(e.get("node")==shown[k]["node"] for e in later[k]) for k in closed),
                 potential=[j["id"] for j in d["judgments"] if j["confirmed"] and j["id"] not in questioned],
                 single=int(replay.close_sequence(d.get("initial_feedback",response[:1])) is not None),
-                reminders=[replay.remind(context,d["settings"],response,first in closed and base["round_id"]["decision_seq"]==d["decision_seq"]) for _ in d["switches"]],rejected=response.count("rejected"),
+                reminders=[replay.remind(context,d["settings"],response,dedup or suppress) for _ in d["switches"]],rejected=response.count("rejected"),
                 manual=any(e.get("via")=="manual" and utc(e["at"])>utc(d["finished"]) for e in later[first]),followed=sum(bool(x) for x in later.values()),
                 said=heard,inferred_separate=helper["statement"] not in heard,no_reason=first in closed and "reason" not in terminal[first],
-                no_dnd=not d["settings"]["dnd"],questioned=questioned,direct=cited,similar_here=here,
+                no_dnd=not d["settings"].get("dnd"),questioned=questioned,direct=cited,similar_here=here,
                 similar_elsewhere=elsewhere,difference=diff,before=original,after=advised(edits[0]),states=states,
                 **versioned,undo=advised(edits[-1])==original,
                 same_context=before==encode([d["settings"],d.get("preview_models",d["models"])]),suppression=suppression,moved=moved,
@@ -312,7 +352,7 @@ def habits(d):
                 fallback=["習慣暫不可用" for delay in [None,2] if delay is None or delay>=cache["timeout"]],
                 fallback_order=rank_layouts(layouts,{}),unblocked=not p09(response),
                 refresh=[d["settings"]["scenario"]!="write_draft/difficulty",digest(original)!=digest(layouts)],
-                dedup=first in closed and base["round_id"]["decision_seq"]==d["decision_seq"])
+                dedup=dedup)
 
 
 def gate(d):
@@ -343,7 +383,7 @@ def gate(d):
     need(first[0]==new[0] and first[1]<new[1],"grants","renewal version")
     need(d["owner"] in ("longterm",None),"owner","scope")
     role=d["role"]
-    actor="simulation" if role=="twin" else "researcher"
+    actor="simulation" if role=="twin" else role
     open_flags=[bool(group) and all(v is True for v in group) for group in d["protects"]]
     opened=[i for i,x in enumerate(d["opened"]) if x=="answered"]
     public=["group_started"]+["item_opened"]*len(opened)
@@ -355,9 +395,22 @@ def gate(d):
     waiting=[s for s in d["batch"] if s=="waiting"]
     recovered,idempotent=replay.run_batch(d["costs"],d["registered"],d["batch"])
     pinned=[tuple(first)]
-    banned=[(*first,"withdraw"),(*new,"grant")]
-    checks=[replay.authorized(phase,not invalid,pinned,[],0,None)
-            for phase in d["points"]]
+    aligned(d,"checkpoints","points")
+    for i,event in enumerate(d["rights_log"],1):
+        need(event["seq"]==i and event["op"] in ("withdraw","grant","downgrade")
+             and [event["source"],event["version"]] in d["grants"],"rights_log","order or grant version")
+    banned=[(e["source"],e["version"],e["op"]) for e in d["rights_log"]]
+    expiry=utc(d["expires"]) if d["expires"] is not None else None
+    checks=[]
+    previous=(None,0,1)
+    for phase,c in zip(d["points"],d["checkpoints"]):
+        now,r,s=utc(c["at"]),c["rights"],c["states"]
+        need(c["point"]==phase and (previous[0] is None or now>=previous[0])
+             and type(r) is int and previous[1]<=r<=len(banned)
+             and type(s) is int and previous[2]<=s<=len(d["states"]),"checkpoints","point or log cursor")
+        previous=now,r,s
+        checks.append(replay.authorized(phase,"disabled" not in d["states"][:s],
+                                        pinned,banned[:r],now,expiry))
     return dict(unregistered=sum(not x for x in d["registered"]),
                 points=checks,settled=[sum(usage.values()),not invalid],
                 debits=len(usage),budget=[bool(replay.reserve(d["costs"],*b)[0]) for b in d["budgets"]],
@@ -368,9 +421,9 @@ def gate(d):
                 remaining=replay.reserve(d["costs"],total,total,d["cancel"])[1],
                 lookup=lookup,unknown=[total,d["resolver"]!="accept_unknown"],resolve="resolve" in allowed and "resolve" in d["operations"],
                 renewed=replay.authorized("collect",True,pinned,banned,0,None),
-                expired=not replay.authorized("start",True,pinned,[],utc(d["now"]),utc(d["expires"])),
-                downgrade=not replay.authorized("start",True,pinned,[(*first,"downgrade")],0,None),
-                unrelated=replay.authorized("start",True,pinned,[(*other,"withdraw")],0,None),
+                expired=not replay.authorized("start",True,pinned,[],utc(d["now"]),expiry),
+                downgrade=not replay.authorized("start",True,pinned,[(s,v,"downgrade" if op=="withdraw" else op) for s,v,op in banned],0,None),
+                unrelated=replay.authorized("start",True,pinned,[(*other,op) for _,_,op in banned],0,None),
                 missing=[decide(None,op) for op in d["guard"]],
                 invalid=replay.permission(actor,role,"cli",d["token_valid"]),
                 spoof=replay.permission(actor,role,"http",True,d["claimed"]),
@@ -411,12 +464,35 @@ def daily(d):
         logs=files["daily/ledger.json"]
         external=workspace["extra"]["longterm/ledger"]
         for log,owner in [(logs,"daily"),(external,"longterm")]:
-            need(log and all(r["owner"]==owner for r in log),"ledger.owner","daily isolation")
+            path=phase+"."+owner+"/ledger"
+            fields={"job","owner","charges","events"}|({"seat"} if owner=="longterm" else set())
+            need(type(log) is list and log,path,"empty ledger")
+            for i,r in enumerate(log):
+                loc=f"{path}.{i}"
+                need(type(r) is dict and set(r)==fields and r["owner"]==owner,loc,"fields and owner")
+                for k in fields&{"job","seat"}:
+                    need(type(r[k]) is str and r[k],loc+"."+k,"nonempty")
+                need(type(r["charges"]) is list and all(type(v) is int and v>=0 for v in r["charges"]),
+                     loc+".charges","nonnegative integer")
+                need(type(r["events"]) is list and all(type(v) is str and v for v in r["events"]),
+                     loc+".events","event name")
+            unique([r["job"] for r in log],path+".job")
+        blocked={v:key for r in external for key in ("seat","job","events")
+                 for v in (r[key] if key=="events" else [r[key]])}
+        def inspect(value,path):
+            if type(value) is str:
+                need(value not in blocked,path,"longterm "+blocked.get(value,""))
+            elif isinstance(value,(list,dict)):
+                for key,child in (value.items() if isinstance(value,dict) else enumerate(value)):
+                    inspect(child,path+"."+str(key))
+        for name,raw in files.items():
+            need(name.startswith("daily/"),name,"daily source")
+            inspect(raw,"GET /v1/"+name[6:-5]+" "+name)
         jobs=[r["job"] for r in logs]
         charges=[c for r in logs for c in r["charges"]]
         public=[e for r in logs for e in r["events"]]
         need(not set(jobs)&{r["job"] for r in external},"GET /v1/jobs jobs","longterm")
-        checks={"jobs":{"jobs":jobs},"events":{"public":public},"budget":{"charges":charges}}
+        checks={"overview":{"items":jobs},"jobs":{"jobs":jobs},"events":{"public":public},"budget":{"charges":charges}}
         for row in workspace["responses"]:
             route=row["route"]
             name=route[8:]
@@ -427,13 +503,9 @@ def daily(d):
             source=files[row["reads"][0]]
             if name in checks:
                 for k,v in checks[name].items():
-                    need(source=={k:v},route+" "+k,"ledger ownership")
-            if name=="overview":
-                seats={r["seat"] for r in external if r.get("seat")}
-                need(all(type(item) is str and item not in seats for item in source.get("items",[])),
-                     route+" items.seat","longterm")
-                need(set(source)=={"items"} and not any(r.get("seat") for r in logs),
-                     route+" seat","longterm")
+                    need(encode(source)==encode({k:v}),route+" "+k,"ledger ownership")
+                source=checks[name]
+            inspect(row["body"],route+" body")
             if route=="GET /v1/events":
                 body=dict(seq=list(range(1,len(source["public"])+1)))
             elif route=="GET /v1/budget":

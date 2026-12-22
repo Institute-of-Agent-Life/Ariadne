@@ -43,8 +43,8 @@ def forecast_history(d):
         history.append(ref)
     changes=[registry.get(a,"prediction")["choice"]!=registry.get(b,"prediction")["choice"]
              for a,b in zip(history,history[1:])]
-    return changes,(len(history)>len(versions) and set(versions)==set(d["forecast"]) and
-            all(registry.get(ref,"prediction")["choice"]==e["choice"] for ref,e in zip(history,d["forecast_log"])))
+    return changes,[dict(period=r["id"],version=r["version"],choice=registry.get(r,"prediction")["choice"])
+                    for r in history]
 
 
 def twin(d):
@@ -70,16 +70,18 @@ def twin(d):
     need(all(type(pair) is list and len(pair)==2 and all(type(x) is int for x in pair)
              and 0<=pair[0]<len(d["questions"]) and 0<=pair[1]<len(d["versions"])
              for pair in d["sealed_events"]),"sealed_events","unknown participant")
-    unique(d["sealed_events"],"sealed_events")
+    if d["sealed_events"]:
+        unique(d["sealed_events"],"sealed_events")
+    complete=True
     seals=[list(row) for row in d["participation"]]
     for i,row in enumerate(seals):
         for j,present in enumerate(row):
+            need(type(present) is bool,"participation","boolean")
+            complete &= present==([i,j] in d["sealed_events"])
             row[j]=present and [i,j] in d["sealed_events"]
-    ready,published,resumed=replay.question_set(seals,d["marked"],d["states"],d["action_at_reveal"],d["versions"],detail=True)
+    ready,published,resumed=replay.question_set(seals,d["marked"],d["states"],d["action_at_reveal"],d["versions"],detail=True,complete=complete)
     pending=sum(not x for row in seals for x in row)
-    states=[fold(row[:n]) for row,n in zip(d["states"],d["action_at_reveal"])]
-    opened=[i for i,s in enumerate(states) if s=="answered"]
-    answered=[fold(row) for row in d["states"]]
+    valid=[{i for i in published+resumed if seals[i][v]} for v in range(len(d["versions"]))]
     try:
         fold(["answer","skip"])
     except ValueError:
@@ -89,18 +91,23 @@ def twin(d):
     reasons=d["reasons"]
     pairs=[]
     for i,truth in enumerate(d["person"]):
-        choices=[d[k][i]==truth for k in ("early","recent")]
-        why=[r[i]==reasons[-1][i] for r in reasons[:2]]
-        factors=[]
-        for key in ("early","recent","person"):
-            factors.append({axis for j,c in enumerate(d["contexts"]) for axis in (0,1)
-                            if d["contexts"][i][axis]!=c[axis] and d["contexts"][i][1-axis]==c[1-axis]
-                            and d[key][i]!=d[key][j]})
-        pairs.append([choices,why,[x==factors[-1] for x in factors[:2]]])
+        choices,why,factors=[],[],[]
+        for v,key in enumerate(("early","recent")):
+            if i not in valid[v]:
+                choices.append(None)
+                why.append(None)
+                factors.append(None)
+                continue
+            choices.append(d[key][i]==truth)
+            why.append(reasons[v][i]==reasons[-1][i])
+            neighbors=[j for j in valid[v] if sum(x!=y for x,y in zip(d["contexts"][i],d["contexts"][j]))==1]
+            factors.append(all((d[key][i]!=d[key][j])==(truth!=d["person"][j]) for j in neighbors)
+                           if neighbors else None)
+        pairs.append([choices,why,factors])
     note=d["note"]
     cut=utc(d["cutoffs"][0])
-    found=note["formed_at"] is not None and utc(note["formed_at"])<=cut<utc(note["ingested_at"])
     amendment=replay.amend(d)
+    found=amendment["found"]
     candidates=amendment["candidates"]
     graph=d["graph"]
     affected=amendment["attempts"]
@@ -133,7 +140,7 @@ def twin(d):
     revisions,retained=forecast_history(d)
     return dict(grid=grid,forecast_changes=revisions,recorded=[utc(t).day if t else None for t in d["grid"][0][::2]],
                 grid_n=sum(x is not None for r in grid for x in r),
-                independent_items=[i for i in published if shared[i]!=shared[d["peek"]]],
+                independent_items=[i for i in published if any(i in v for v in valid) and shared[i]!=shared[d["peek"]]],
                 note_leak=leak,note_class=classify(found if found else None,leak),
                 backtest_hit=prior if d["today"] not in d["summary"] else None,
                 retained_forecasts=retained,before_answer=before_answer,due_sealed=due_sealed,
@@ -149,14 +156,14 @@ def twin(d):
                 resumed_open=resumed,after_group=published if resumed else [],reset="predicting" if d["before_start_edit"] else "ready",
                 late=times[-1]>times[2],matched=pairs,
                 correct=[q for q,r in zip(d["questions"],pairs) if r[0][0]],
-                different=[q for q,r in zip(d["questions"],pairs) if not r[0][0] and not r[2][0]],
+                different=[q for q,r in zip(d["questions"],pairs) if r[0][0] is False and r[2][0] is False],
                 reason_pair=[r[0] for r in reasons[:2]],blank="待核實" if not blank[d["blank"]] else None,
-                prospective_pair=sum(classify(times[1]<times[-1],False)=="prospective" for _ in d["versions"]),
+                prospective_pair=sum(bool(v) and times[1]<times[2] for v in valid),
                 old_intact=utc(note["ingested_at"])>cut,late_found=found,excluded_unknown=d["unknown"] is None,
                 candidates=amendment['candidates'],direct=amendment['direct'],indirect=amendment['indirect'],
                 unrelated=not any(k in affected for k,v in graph.items() if not v),preview_versions=0,
                 pending=amendment["pending"],stale=replay.amend_binding(d["binding"],note,d["base"],candidates,graph),
-                excluded=d["decision_ids"][1] not in affected,rerun=amendment['rerun'],remaining=amendment['remaining'],
+                excluded=amendment["excluded"],amend_states=amendment["states"],rerun=amendment['rerun'],remaining=amendment['remaining'],
                 retained=runs[-1]>=runs[0],future=len(set(d["forecast"])))
 
 
@@ -203,9 +210,12 @@ def evaluate(kind,work,stops,negative,limit,observed,gap=14):
 def action(d):
     width(d["checks"],4,"checks")
     width([d["plan"]],3,"plan")
-    need(len(d["episodes"])>d["reassess"],"episodes","missing reassessment")
+    index=d["reassess"]["forecast"]
+    need(type(index) is int and 0<=index<len(d["forecasts"]),"reassess.forecast","unknown prediction")
     for row in d["episodes"]:
         need(set(row)=={"want","decide","start","work","id","helper","stop"},"episodes","stage fields")
+        need(not row["stop"] or row["start"] is not None and min(row["stop"])>=row["start"],
+             "episodes.stop","stop before start")
         need(row["helper"]==sorted(set(row["helper"])),"episodes.helper","chronological evidence")
     unique([r["id"] for r in d["episodes"]],"episodes.id")
     start,short,long=d["plan"]
@@ -241,26 +251,38 @@ def action(d):
     need(ids and len(ids)==len(versions)==len(d["forecasts"]) and all(i in by_id for i in ids),
          "forecasts","experience and sealed plan")
     stages=[assess(by_id[key],p,v) for key,p,v in zip(ids,d["forecasts"],versions)]
-    original=[assess(row,d["forecasts"][0]) for row in rows[:d["reassess"]]]
-    active=rows[d["reassess"]]
-    updated=dict(active,work=sorted(set(active["work"]+d["offline"])))
+    name=d["reassess"]["experience"]
+    need(name in by_id,"reassess.experience","unknown experience")
+    original=[assess(row,d["forecasts"][0],versions[0]) for row in rows if row["id"]!=name]
+    active=by_id[name]
+    additions=[t for t in d["offline"] if t<=d["observed"]]
+    updated=dict(active,work=sorted(set(active["work"]+additions)))
+    restarts={}
+    for row in rows:
+        obs=observations(row,d["observed"])
+        dates=set()
+        for day in obs["stop"]:
+            following=[t for t in obs["work"] if t>day]
+            if following:
+                dates.add(min(following))
+        restarts[row["id"]]=sorted(dates)
     checks=[evaluate(*args,short if args[0]!="yes" else short+1,d["observed"],d["max_gap"])
             for args in d["checks"]]
     resumed=[x for _,work,stops,_ in d["checks"] if stops for x in work if stops[0]<x<=d["observed"]]
-    changes=[assess(row,d["forecasts"][1]) for row in (active,updated)]
+    changes=[assess(row,d["forecasts"][index],versions[index]) for row in (active,updated)]
     preference=[]
     for pair in combinations(range(5),2):
         preference.append(verdict(0 not in pair,1 in pair,2 not in pair,3 in pair))
-    pending_history=stages[0]
-    first_error=pending_history.index("錯") if "錯" in pending_history else 0
+    uncertain=["首次可證實的偏離，之前有未知階段" if "錯" in row and "未知" in row[:row.index("錯")] else None
+               for row in stages]
     return dict(observations=original,stages=stages,reassessment=list(map(first,changes)),restart=[checks[9],resumed],first=list(map(first,original)),unique=len(set(ids)),
                 unknown=original[-1][-1],progress=changes[0][-1],
                 helper="只有助手紀錄" if any(short<x<=d["observed"] for x in active["helper"])
                 and not any(short<x<=d["observed"] for x in active["work"]) else None,
                 revised=replay.trial_stages(d)==[False,True] and d["plans"][0]!=d["plans"][-1],original=d["plans"][d["sealed_plan"]],
                 conflict=d["deadline"]>d["reschedule"],
-                uncertain="首次可證實的偏離，之前有未知階段" if "未知" in pending_history[:first_error] else None,
-                history=1+int(bool(d["offline"])),not_due=evaluate("yes",[],[],None,long,short),checks=checks,
+                uncertain=uncertain,first_by_forecast=list(map(first,stages)),restarts=restarts,
+                history=1+int(bool(additions)),not_due=evaluate("yes",[],[],None,long,short),checks=checks,
                 resumed=resumed,priority=preference)
 
 
@@ -288,7 +310,7 @@ def validity(state,reference,actual,expected,leak,score):
     return "valid" if score is not None else "unscored"
 
 
-def cross(d):
+def cross(d,alternatives=None):
     need(len(d["joint"])==2,"joint","pair")
     aligned(d,"models","available")
     aligned(d,"confirmed","importance","budgets")
@@ -300,6 +322,7 @@ def cross(d):
     unique(d["questions"],"questions")
     aligned(d,"questions","references")
     store,design_ref,materials=bind_design(d)
+    need(encode(d["design_ref"])==encode(design_ref),"cross.json design_ref","declaration mismatch")
     refs,hashes,missing=replay.binding_trace(d,store,design_ref)
     cells,states=replay.score_cells(d,store,design_ref,materials)
     common,interaction=contrast(*cells)
@@ -328,20 +351,21 @@ def cross(d):
     design=[refs,d["rubric"],d["common"]]
     def revised(i):
         other=list(design)
-        other[i]=None
+        other[i]=alternatives[i] if alternatives is not None else None
         return digest(other)!=digest(design)
     contrasts=[]
     for group in [(0,1),(2,3),(0,2),(1,3),tuple(range(len(cells)))]:
         keys,value=contrast(*(cells[i] for i in group))
         contrasts.append(dict(questions=keys,n_common=len(keys),pp=exact(value)))
+    dispatch=[len(cells) if b and sample[0] else 0 for b,sample in zip(d["confirmed"],usage)]
     return dict(full=dict(correct=[sum(c.values()) for c in cells],n=list(map(len,cells)),pp=list(map(exact,pp)),contrasts=contrasts,states=states,
-                          gain=sum(cells[3][q]>cells[2][q] for q in common),
-                          loss=sum(cells[3][q]<cells[2][q] for q in common),common=common),
+                          gain=sum(cells[3][q]>cells[2][q] for q in contrasts[1]["questions"]),
+                          loss=sum(cells[3][q]<cells[2][q] for q in contrasts[1]["questions"]),common=common),
                 pair=[len(subset),exact(delta)],interaction=len(contrast(*joint,*cells[2:])[0]),
                 empty=exact(contrast({questions[i]:v for i,v in enumerate(d["sparse"]) if v is not None},cells[0])[1]),unavailable=exact(contrast(cells[0] if d["available"][0] else {},cells[1])[1]),
-                raw_warning=set(joint[0])!=set(joint[1]),plan=[len(cells),len(cells)*d["confirmed"][0]],usage=usage,
+                raw_warning=set(joint[0])!=set(joint[1]),plan=[len(cells),dispatch[0]],usage=usage,
                 not_run=[gap.get(k) for k in ("run","output","score","reason")],
-                dispatch=[len(cells) if b else 0 for b in d["confirmed"]],history=bool(cells[0]) and len(d["versions"])>1,personal="缺少依據" if d["early_answer"] is None else "可比較",
+                dispatch=dispatch,history=bool(cells[0]) and len(d["versions"])>1,personal="缺少依據" if d["early_answer"] is None else "可比較",
                 statuses=statuses,inputs_different=hashes[0]!=hashes[1] and all(v!="invalid_inputs" for v in states[1].values()),selected=len(refs)==len(questions),
                 redesign=list(map(revised,range(3))),version_missing=missing,
                 same_design=all(set(column)==set(questions) for column in states),unscored=None if "unscored" in statuses else 0,

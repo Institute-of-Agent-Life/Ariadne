@@ -9,8 +9,8 @@ import unicodedata
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[2]
-PIN="d6b6e6827f4c17f205f5b2aabfa14ad6e8b5507d73911860a5083a69ff8cb3c3"
-MANDATORY="e0af8a93df7944e6b9d8e742b4b80b8ab292fe3ecea844241c02ad9502eae88f"
+PIN="15d8f14d222b285f8dc6051184bda6b420562cbe5fe88f0eead1337e979875df"
+MANDATORY="2e4926b81b8ef25559cf7ce8f81cef712294375d0059124919404b45851c73aa"
 PRIOR={"p07","p08","p10","p11","s01","p12","p13","p14"}
 DEFERRED={"R17.05/real_reviewers","R17.10/real_history","R17.12/real_old_model"}
 REASON="需要真實評審、真實歷史或真實舊模型，本輪沒有這些前提；合成樣例的通過不能填寫本項"
@@ -74,7 +74,12 @@ def registered(scope):
     return {identity(t) for row in scope.values() for t in row["tests"]}
 
 
-def go_events(path,required=()):
+def go_events(path,required=(),errors=None):
+    def record(condition,why):
+        if not condition:
+            if errors is None:
+                raise ValueError(why)
+            errors.append(why)
     packages, finished, started, running, ended = set(), set(), set(), set(), set()
     with path.open() as f:
         for n, line in enumerate(f, 1):
@@ -84,54 +89,59 @@ def go_events(path,required=()):
             name = event.get("Test", "")
             key = ("go", package or "?", "", name)
             location = " ".join(key)+f" line {n} {action}"
-            need(action not in ("fail", "build-fail"), location)
+            record(action not in ("fail", "build-fail"), location)
             if action == "build-output":
                 continue
-            need(package and package not in finished, location+" after terminal or missing package")
+            record(package and package not in finished, location+" after terminal or missing package")
             packages.add(package)
             if action == "run":
-                need(name and key not in started and key not in ended, location+" duplicate run")
+                record(name and key not in started and key not in ended, location+" duplicate run")
                 started.add(key)
                 running.add(key)
-            elif action in ("pass", "skip"):
+            elif action in ("pass", "skip", "fail"):
                 if not name:
-                    need(package not in required or action=="pass",location+" package must pass")
+                    record(package not in required or action=="pass",location+" package must pass")
                     finished.add(package)
                     continue
-                need(key in started and key not in ended, location+" duplicate or missing run")
+                record(key in started and key not in ended, location+" duplicate or missing run")
                 ended.add(key)
                 running.discard(key)
-                yield key, "passed" if action=="pass" else "skip"
-    need(not running, "go unfinished tests "+str(sorted(running)))
-    need(packages==finished, "go unfinished packages "+str(sorted(packages-finished)))
+                yield key, "passed" if action=="pass" else action
+    record(not running, "go unfinished tests "+str(sorted(running)))
+    record(packages==finished, "go unfinished packages "+str(sorted(packages-finished)))
 
 
-def stream(folder, kind, required=()):
+def stream(folder, kind, required=(), errors=None):
+    def record(condition,why):
+        if not condition:
+            if errors is None:
+                raise ValueError(why)
+            errors.append(why)
     path = folder/(kind+".json")
     if kind=="go":
-        yield from go_events(path,required)
+        yield from go_events(path,required,errors)
         return
     report = load(path)
     if kind=="vitest":
         for test in report["testResults"]:
             file = test["name"]
-            need(test.get("status")=="passed", "vitest "+file+" status "+str(test.get("status")))
+            record(test.get("status")=="passed", "vitest "+file+" status "+str(test.get("status")))
             for case in test["assertionResults"]:
                 key = ("vitest", file, "", case["fullName"])
                 status = case.get("status")
-                need(status in ("passed","skipped","todo"), " ".join(key)+" "+str(status))
+                record(status in ("passed","skipped","todo"), " ".join(key)+" "+str(status))
                 yield key, status
-        need(report.get("success") is True, "vitest success")
+        record(report.get("success") is True, "vitest success")
         for counter in ("numFailedTests","numFailedTestSuites"):
-            need(report.get(counter,0)==0, "vitest "+counter)
+            record(report.get(counter,0)==0, "vitest "+counter)
     elif kind=="playwright":
-        need(not report.get("errors"), "playwright errors "+str(report.get("errors")))
+        record(not report.get("errors"), "playwright errors "+str(report.get("errors")))
         yield from playwright(report["suites"])
     else:
         for t in report:
             key = ("python", t["file"], t["class"], t["name"])
             status = t.get("status")
-            need(status in ("passed","skipped"), " ".join(key)+" "+str(status))
+            record(status in ("passed","skipped"), " ".join(key)+" "+str(status))
             yield key, status
 
 
@@ -225,21 +235,32 @@ def annotations(suites):
 
 
 def verify(folder,tests):
-    mandatory(load(folder/"python.json"))
+    errors=[]
+    try:
+        mandatory(load(folder/"python.json"))
+    except (OSError,ValueError,KeyError,TypeError) as exc:
+        errors.append("python "+str(exc))
     index=defaultdict(list)
     for t in tests:
         index[identity(t)].append(t.get("id","probe"))
     statuses=defaultdict(list)
+    notes=[]
+    report={}
     for kind in PROBES:
+        failures=[]
         try:
-            for key,status in stream(folder,kind,{t["package"] for t in tests if t["kind"]=="go"}):
+            for key,status in stream(folder,kind,{t["package"] for t in tests if t["kind"]=="go"},failures):
                 statuses[key].append(status)
-        except ValueError as exc:
-            names=[item for ident,items in index.items() if ident[3] in str(exc) for item in items]
-            raise ValueError(" ".join(names)+" "+str(exc)) from exc
-    report=load(folder/"playwright.json")
-    notes=list(annotations(report["suites"]))
-    errors=[]
+        except (ValueError,OSError,KeyError,TypeError) as exc:
+            failures.append(kind+" "+str(exc))
+        for failure in failures:
+            names=[item for ident,items in index.items() if ident[3] in failure for item in items]
+            errors.append(" ".join(names)+" "+failure)
+    try:
+        report=load(folder/"playwright.json")
+        notes=list(annotations(report["suites"]))
+    except (ValueError,OSError,KeyError,TypeError) as exc:
+        errors.append("playwright "+str(exc))
     for test in tests:
         ident=identity(test)
         label=test.get("id","probe")+" "+" ".join(ident)
@@ -253,8 +274,8 @@ def verify(folder,tests):
         if ident[0]=="playwright" and results!=["passed"]:
             errors.append(" ".join(ident)+" unexpected")
     if report.get("stats",{}).get("unexpected",0)!=0:
-        errors.append("playwright stats.unexpected")
-    need(not errors,"\\n".join(errors))
+        errors.append("playwright stats.unexpected "+str(report["stats"]["unexpected"]))
+    need(not errors,"\n".join(errors))
 
 
 def check(args):

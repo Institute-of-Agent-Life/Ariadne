@@ -181,6 +181,23 @@ class Ledger(unittest.TestCase):
         for word in (self.tests[2]["file"],self.tests[2]["name"],self.key,"stats.unexpected"):
             self.assertIn(word,str(caught.exception))
 
+    def test_combined_stream_errors(self):
+        self.run_gate()
+        self.go[1]["status"]="fail"
+        self.streams()
+        path=self.results/"playwright.json"
+        data=json.loads(path.read_bytes())
+        specs=data["suites"][0]["specs"]
+        specs[1]["tests"][0]["results"][0]["status"]="failed"
+        data.update(errors=["report failed"],stats=self.stats(specs))
+        save(path,data)
+        p=subprocess.run([sys.executable,"-I",self.acc/"check.py","--results",self.results],
+                         capture_output=True,text=True)
+        self.assertNotEqual(p.returncode,0)
+        for text in (self.go[1]["name"],self.go[1]["package"],self.tests[2]["file"],
+                     self.tests[2]["name"],self.detail,"report failed","stats.unexpected"):
+            self.assertIn(text,p.stderr)
+
     def test_deferred(self):
         for key,item in self.doc["items"].items():
             if item["scope"]=="deferred":

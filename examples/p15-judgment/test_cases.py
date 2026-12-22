@@ -9,6 +9,10 @@ ROOT = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT))
 import check
+import panel
+import twin
+import records
+from unittest.mock import patch
 import policy
 import replay
 from common import Invalid, read, select, encode
@@ -240,7 +244,7 @@ PAIRS.update({
     "NA/08#5":("receipts",{"export":{"answer":"先核查"}},"receipts.export"),
     "cross.full.common":("references.0.0",None),
     "branches.waiting.1":("choices.1","wait_me"),
-    "branches.waiting.2":("choices.2","wait_me"),
+    "branches.waiting.2":("choices.2","fix_original"),
     "rounds.contaminated":("arms.without",["問題","舊意見"]),
     "rounds.receipts":("attempts.0.received",["問題","證據","結果"]),
 })
@@ -309,51 +313,456 @@ def replace(d, path, value):
 DOCS={k+".json":read(ROOT/(k+".json")) for k in check.FUNCTIONS}
 
 
+
+# Explicit legal controls. A broken contract remains a separate negative case.
+REFUSALS={k:v for k,v in PAIRS.items() if v and len(v)==3}
+PAIRS.update({
+    "action.unknown":("episodes.2.work",list(range(1,92,10))),
+    "branches.rediscovered":("rediscovery.at","2025-01-04T00:00:00Z"),
+
+    "branches.numbers":("planned.1",dict(model="估計",sample="僅新",evidence="欄義",executed=True,value=2)),
+    "cross.history":("versions",[1]),
+    "gate.absent":("original_owner","甲"),
+    "gate.downgrade":("rights_log.0.source","乙"),
+    "gate.renewed":("rights_log.0.version",2),
+    "gate.unrelated":("grants.2",["甲",1]),
+    "gate.owner_denied":("owner",None),
+    "gate.recovered":("batch",["waiting"]),
+    "habits.fallback_order":("layouts",["bottom","inline","side"]),
+    "habits.lock.2":("locks.2",["revoke","confirm"]),
+    "habits.unblocked":("feedback",["rejected","rejected"]),
+    "panel.track_back":("series",["追查","版本"]),
+    "panel.rubric_groups":("rubrics",["準確"]),
+    "rounds.discussions":("modes",["free","limited","swap"]),
+    "rounds.transitions":("log","skip materials"),
+    "rounds.own_only":("rounds","omit outcome"),
+    "rounds.no_history":("rounds","omit outcome"),
+    "twin.retained_forecasts":("forecast_log","omit last"),
+    "twin.prospective_pair":("states","skip all"),
+    "twin.future":("forecast",["研一"]),
+    "twin.blocked":("states","skip reveal"),
+    "twin.matched.1.2":("early.1",0),
+    "N0/14#1":("rubric","準確"),
+    "NA/15#2":("selected",1),
+})
+for i in range(4):
+    PAIRS["branches.factors."+str(i)]=("changes",[i,(i+1)%4])
+PAIRS["branches.factors"]=("changes",[0,1])
+for i in (0,1,2,4):
+    PAIRS["gate.points."+str(i)]=("checkpoints",i)
+for i in (0,3,6,7,10):
+    PAIRS["NA/08#"+str([0,3,6,7,10].index(i)+1)]=("protects.0.1",True)
+
+# Invariants have no contrary valid value. Exercise a defect at its producer
+# with the same valid input, retaining any separate malformed-input test.
+INVARIANTS={
+    "action.priority":("verdict","precedence"),
+    "stop.priority":("stopping","precedence"),
+    "branches.hidden":("branches",'removed.isdisjoint(names)','removed.isdisjoint(names+[origin])'),
+    "branches.matched":("branches","arms[1]+arms[2]==arms[3]","arms[2]+arms[1]==arms[3]"),
+    "branches.edit_isolated":("fork",'return True','return before==after'),
+    "branches.unaffected":("fork",'return True','return before==after'),
+    "branches.real_cases":("fork",'dict(simulated=True,arm=row)','dict(simulated=False,arm=row)'),
+    "branches.same_start":("fork",'r["start"]==week','r["start"]==week+1'),
+    "branches.unresolved":("branches","paths[0]!=paths[1]","paths[0][-1]!=paths[1][-1]"),
+    "cross.same_design":("cross","set(column)==set(questions)","set(column)==set(questions[1:])"),
+    "cross.selected":("cross","len(refs)==len(questions)","len(refs[1:])==len(questions)"),
+    "cross.version_missing":("binding_trace",'version=max(d["versions"])+1','version=min(d["versions"])'),
+    "decisions.dagger":("decisions",'decide("simulation","habit edit")','decide("researcher","habit edit")'),
+    "decisions.matrix":("decisions","if exists else","if exists and via!=CHANNEL else"),
+    "gate.automatic":("gate",'decide("system")','decide("researcher")'),
+    "gate.missing":("gate","decide(None,op)","decide('system',op)"),
+    "habits.cli_allowed":("habits",'len(set(d["cli"]))','len(set(d["cli"])-{"attach"})'),
+    "habits.cli_block":("habits",'decide("researcher","habit edit")','decide("researcher","habit list")'),
+    "habits.digest_reject":("habits","!=digest(terminal[first])","!=digest(shown[first])"),
+    "habits.ordered":("habits","records==reorder","records==reorder[::-1]"),
+    "habits.p09":("p09","rejects+=1","rejects+=0"),
+    "habits.signals":("habits",'len(set(d["signals"]))','len(set(d["signals"])-{"revoke"})'),
+    "habits.stored":("habits",'encode(original)==encode(preview["output_before"])',
+                     'encode(advised(edits[0]))==encode(preview["output_before"])'),
+    "panel.hidden":("panel",'hidden=[utc(t)<utc(d["reveal"])','hidden=[utc(t)<utc(d["submit"][-1])'),
+    "panel.mainline":("panel",'unchanged=original==encode([scores,d["decision"]])',
+                      'unchanged=original==encode([scores,d["opinions"][-1]])'),
+    "panel.original":("panel","unchanged=original==encode([scores","unchanged=original==encode([altered"),
+    "panel.self_unchanged":("panel",'authors[target]!=d["labels"][-1]','authors[target]!=d["labels"][1]'),
+    "rounds.causal":("rounds",'causal=len([r for r in valid if r["initial"]!=r["revised"]])>1 and len(set(exposure))==1',
+                     'causal=bool(reconsider)'),
+    "rounds.discussion_hidden":("rounds",'any(r["read"] for r in d["discussion_reads"]','any(not r["read"] for r in d["discussion_reads"]'),
+    "rounds.distinct":("rounds","set(map(encode,writes.values()))","set(r['actor'] for r in writes.values())"),
+    "rounds.isolated_modes":("experiments","not set(first)&set(second)","not set(first)&set(first)"),
+    "rounds.no_history":("visibility",'if round_index and stage=="lookback"','if stage=="lookback"'),
+    "rounds.replay_once":("write_round","retry"),
+    "twin.before_answer":("twin",'before_answer=protected("before_routes",{"list","notice","branch"})',
+                         'before_answer=protected("before_routes",{"list","notice","branch"}) and "choice" in channels["branch"]'),
+    "twin.due_sealed":("twin",'due_sealed=protected("due_routes",{"question","notice","preview"})',
+                      'due_sealed=protected("due_routes",{"question","notice","preview"}) and "choice" in channels["preview"]'),
+    "twin.blank":("twin",'blank[d["blank"]]=None','blank[d["blank"]]=reasons[0][d["blank"]]'),
+    "twin.chronological":("twin","times==sorted(times)","times[::-1]==sorted(times)"),
+    "twin.hidden":("twin","hidden=times[2]<reveal","hidden=times[2]<times[1]"),
+    "twin.history":("twin","history=times[-1]>reveal","history=times[1]>reveal"),
+    "twin.late":("twin","late=times[-1]>times[2]","late=times[1]>times[2]"),
+    "twin.new_set":("twin",'len(set(d["versions"]))>1','len(set(d["versions"][:1]))>1'),
+    "twin.preview_versions":("twin","preview_versions=0","preview_versions=len(candidates)"),
+    "twin.readings":("twin"," for row in sealed)"," for row in sealed[1:])"),
+    "twin.stale":("amend_binding","dict(was,**{k:None})","was if k=='graph' else dict(was,**{k:None})"),
+}
+
+# Complete changed cells (remaining cells are checked against the control).
+EFFECTS.update({
+    "action.uncertain":["首次可證實的偏離，之前有未知階段",None,None],
+    "action.conflict":False,"action.first":["continue",None,None],"action.history":1,
+    "action.not_due":"未知","action.original":110,"action.resumed":[],"action.revised":False,
+    "action.stages":[["對","對","對","錯"],["對","對","對","錯"],["對","未預測","未預測","未預測"]],
+    "action.stages.1":["對","對","對","錯"],"action.unknown":"對",
+    "branches.alternatives":["僅新"],"branches.arms":[[False,True],[True,False],[False,True],[True,True]],
+    "branches.arms.0":[False,True],"branches.attribution_versions":1,"branches.comparable":False,
+    "branches.counter":1,"branches.decision":"甲","branches.early":False,
+    "branches.factors":[["時間"],["期限"],["協助"],["期限","時間","協助"]],
+    "branches.joint":0,"branches.missing":"已核","branches.original":False,"branches.origins":3,
+    "branches.removed":["摘要","改判","發言"],"branches.temporal":"有證","branches.tone":[True,True],
+    "branches.trace":["日誌","發言","改判"],"branches.traceable":1,"branches.uncertain":False,
+    "branches.versions":1,"branches.waiting":[2,"丙",2],"branches.waiting.0":2,
+    "branches.waiting.1":"waiting_choice","branches.waiting.2":"丙",
+    "branches.numbers":[2],"branches.rediscovered":["獨立核查",4],"branches.real_cases":5,
+    "cross.history":False,"cross.full.common":["q%02d"%i for i in range(1,20)],
+    "cross.inputs_different":False,"cross.interaction":2,"cross.not_run":[None,1,1,None],
+    "cross.pair.1":-100,"cross.personal":"可比較","cross.raw_warning":False,
+    "cross.unavailable":10,"cross.usage":[[2,8],[4,16]],"NA/15#2":[False,True,True],
+    "N0/14#1":[True,False,True],
+    "NB/13#5":{"q%02d"%i:("leaked" if not i else "unscored" if i==1 else "valid") for i in range(20)},
+    "decisions.dagger":["preview_requires_desktop","preview_requires_desktop","ok"],
+    "gate.affected":[False,True],"gate.allowed":["export","delete"],"gate.debits":2,
+    "gate.disabled":[],"gate.inherited":"researcher","gate.internal":1,"gate.interrupt":"ready",
+    "gate.invalid":"simulation_cannot_decide","gate.lookup":["released","running","finished","released","reserved","await"],
+    "gate.lookup.3":"reserved","gate.lookup.4":"released","gate.lookup.5":"finished","gate.opened":[0,1],
+    "gate.own":[True,False],"gate.protection":[True,False,True],"gate.public":["group_started","item_opened","item_opened"],
+    "gate.released.0":0,"gate.released.1":0,"gate.released.2":5,"gate.remaining":2,
+    "gate.replay":"cached","gate.settled":[2,True],"gate.spoof":"ok","gate.unknown":[5,True],
+    "gate.waiting":1,"gate.owner_denied":0,"gate.recovered":[1,0],"gate.missing":["researcher_required"]*4,
+    "habits.admin_error":None,"habits.after":["inline","side","bottom"],"habits.difference":["節點"],
+    "habits.fallback":["習慣暫不可用"],"habits.lock":["published"]*3,"habits.lock.2":"restricted",
+    "habits.missing":None,"habits.moved":[True,False,False,False,False],"habits.old_node":"討論",
+    "habits.partial.0":["甲"],"habits.questioned":[],"habits.ranking.0":["inline","side","bottom"],
+    "habits.recompute":["僅快照","僅快照","相同"],"habits.recompute.2":"相同",
+    "habits.refresh":[False,False],"habits.restricted":[],"habits.revoked":None,"habits.similar_elsewhere":[],
+    "habits.similar_here":[],"habits.study_visible":[],"habits.this_only":["h1","h2","h3"],
+    "habits.unknown":[False,True],"habits.updates.0":"needs_review","habits.updates.1":"active",
+    "habits.fallback_order":["bottom","inline","side"],"habits.cli_allowed":4,"habits.cli_block":"ok",
+    "habits.signals":6,"panel.track_back":[["追查","版本"]],"panel.agreement_count":1,
+    "panel.attributes":["署名","署名"],"panel.controls":3,"panel.follow":["混記","混記","推演"],
+    "panel.follow.0":"混記","panel.follow.1":"缺口","panel.follow_origin":"甲","panel.supported.0":"乙",
+    "panel.blind":dict(absent=1,cannot_judge=0,invalid=0,invited=4,known_result=1,valid=2),
+    "panel.rubric_groups":1,"panel.hidden":[True,True,True,False],
+    "rounds.confounded":[],"rounds.diagnosis":[],"rounds.extra_invalid":[False,True,True,True],
+    "rounds.history_sizes":[1,1,1,1,2,4],"rounds.other_rounds":1,"rounds.parallel":[False,True,False],
+    "rounds.paused_others":4,"rounds.receipts":[3,3,4,5]+[2,3,4,5]*2,"rounds.reconsider":None,
+    "rounds.discussions":3,"rounds.own_only":6,"rounds.no_history":0,
+    "rounds.transitions":"round initial absent sealed own anonymous revised discussion recommendation revealed".split(),
+    "stop.active":[True,True],"stop.budget":["continue","continue"],
+    "stop.counts":[[16,0],[24,0],[17,0],[1,4],[4,0]],"stop.unpaired":1,
+    "twin.candidates":[0],"twin.classes.0":"prospective","twin.classes.1":"prospective","twin.classes.3":"prospective",
+    "twin.legal":7,"twin.peek":[0],"twin.reason_pair":["測量","測量"],"twin.recorded":[2,19],
+    "twin.remaining":0,"twin.reset":"ready","twin.trace":[False,True,True,2],"twin.unanswered":False,
+    "twin.visible":[0,0,2],"twin.future":1,"twin.prospective_pair":0,"twin.blank":None,
+    "twin.preview_versions":2,"twin.readings":7,"twin.stale":[409,409,409,200],
+    "twin.retained_forecasts":[dict(period="研一",version=1,choice=0),dict(period="研二",version=1,choice=1)],
+})
+for i,v in enumerate(["未知","對","對","未知","未知","錯","錯","未知","對",None,"對","對"]):
+    EFFECTS["action.checks."+str(i)]=v
+for i,v in enumerate([["時間"],["協助"],["期限","時間","協助"],["期限"]]):
+    EFFECTS["branches.factors."+str(i)]=v
+for part,v in enumerate([[True,None],[True,None],[True,None]]):
+    EFFECTS["twin.matched.1."+str(part)]=v
+
+REFUSALS["habits.stored"]=("preview.output_before",["side","inline","bottom"],"preview.output_before")
+# Boolean domains have exactly one other value. Spell out which direction
+# applies, independent of the implementation.
+for prefix,names in {
+    "habits":"admin_only base_only.0 cache.0 cache.1 cache.2 confirmed_disabled dedup digest_reject inferred_separate legacy_system no_dnd old_suppression ordered p09 remaining.1 stored summary_effect suppression.0 suppression.1 unregistered unblocked",
+    "rounds":"blind.0 blind.1 dialogue direction_only export_isolated leak matched no_overwrite supplemental unchanged discussion_hidden distinct isolated_modes replay_once",
+    "panel":"from_review mainline original self_unchanged",
+    "branches":"hidden matched edit_isolated same_start unaffected unresolved",
+    "twin":"blocked chronological due_sealed excluded_unknown hidden history late late_found leaked new_set old_intact before_answer",
+    "cross":"same_design selected version_missing",
+    "gate":"absent automatic budget.2 downgrade expired group idempotent invalidated resolve sealed.0 sealed.3 sealed.6 sealed.7 sealed.10 unrelated",
+    "stop":"paused_both",
+}.items():
+    for path in names.split():
+        EFFECTS[prefix+"."+path]=False
+for prefix,names in {
+    "habits":"auto_restore base_only.2 new_study remaining.0 summary suppression.2",
+    "rounds":"causal formal",
+    "twin":"orphan trace.1",
+    "gate":"budget.0 budget.1 points.0 points.1 points.2 points.4 protection.0 protection.1 renewed tools",
+}.items():
+    for path in names.split():
+        EFFECTS[prefix+"."+path]=True
+
+
+def wanted(item):
+    key=item["input"]
+    ident=item["id"]
+    if ident in EFFECTS:
+        return EFFECTS[ident]
+    if key in EFFECTS:
+        return EFFECTS[key]
+    want=copy.deepcopy(item["expect"])
+    if key=="panel.memory":
+        want.update(cases=2,n_paired=0,pp=None,gap="沒有共同有效的重複")
+    elif key=="panel.details":
+        want["Codex"].update(reviewed=True,initial="混記")
+    elif key in ("panel.hundred","panel.ranking","panel.missing"):
+        if key=="panel.ranking":
+            want["means"]["甲"]=[3,4,"54.33","64.50","10.17"]
+            order=list("乙丙甲")
+        elif key=="panel.hundred":
+            want["means"]["甲"]=[3,4,"82.67","85.75","3.08"]
+            order=list("乙甲丙")
+        else:
+            want["means"]["甲"]=[2,3,"81.50","86.00","4.50"]
+            order=list("乙甲丙")
+        for name in ("inclusive","primary"):
+            want[name]=order
+            want["ranks"][name]={k:n for n,k in enumerate(order,1)}
+    elif key=="twin.grid":
+        want[0][1]=None
+    elif key=="twin.matched":
+        want[0][0][0]=False
+        want[0][2][0]=True
+    elif key=="cross.full":
+        want["correct"][0]=10
+        want["pp"]=[15,15,25,25,0]
+        for row,value in zip(want["contrasts"],want["pp"]):
+            row["pp"]=value
+    elif key=="decisions.matrix":
+        for row in want.values():
+            row[channel(item)]="no_entry"
+    elif key=="habits.mismatch":
+        return False
+    elif key.startswith("habits.preview."):
+        return 200
+    elif key in ("action.priority","stop.priority"):
+        want[0]=want[4]
+    else:
+        raise ValueError("missing outcome "+key)
+    return want
+
+
+def channel(item):
+    return {"N0/07#1":0,"N0/07#5":4,"NA/16#92":2}[item["id"]]
+
+
+def varied(data,item):
+    key=item["input"]
+    path,value,*error=pair_for(item)
+    if key.startswith("branches.factors"):
+        a,b=value
+        data["changes"][a],data["changes"][b]=data["changes"][b],data["changes"][a]
+        for rows in data["trace"].values():
+            for r,c in zip(rows,data["changes"]):
+                r["conditions"]=c
+    elif key.startswith("gate.points."):
+        data["rights_log"]=[]
+        data["states"]=["enabled"]
+        for n,c in enumerate(data["checkpoints"]):
+            c.update(rights=0,states=1)
+            if n<=value:
+                c["at"]="2025-01-07T00:00:00Z"
+    elif key=="gate.recovered":
+        for col in ("batch","registered","costs"):
+            data[col].pop()
+    elif key=="panel.track_back":
+        for r in data["series"][:2]:
+            r["question"],r["material"]=value
+    elif key=="habits.unblocked":
+        from test_revision import response
+        for act in value:
+            response(data,act,len(data["feedback"])+1)
+    elif key=="habits.fallback_order":
+        data["layouts"]=value
+        data["preview"].update(candidates=[dict(id=v,version=1) for v in value],
+                               output_before=value,output_after=["side","bottom","inline"])
+    elif key=="twin.blocked":
+        data.update(states=[["answer","retake"]]*4,action_at_reveal=[1]*4)
+    elif key=="twin.future":
+        data.update(forecast=value,forecast_log=data["forecast_log"][:1])
+    elif key=="twin.prospective_pair":
+        data.update(states=[["skip"]]*4,action_at_reveal=[1]*4)
+    elif key=="twin.retained_forecasts":
+        data["forecast_log"].pop()
+    elif key=="rounds.own_only":
+        data["rounds"].pop()
+        data["extras"].pop()
+        data["attempts"]=[a for a in data["attempts"] if a["round"] in data["rounds"]]
+    elif key=="rounds.discussions":
+        data["discussion_reads"].pop()
+        data["modes"]=value
+    elif key=="rounds.transitions":
+        data["transitions"].remove("materials")
+        data["log"]=[r for r in data["log"] if r["op"]!="materials"]
+        for i,r in enumerate(data["log"],1):
+            r["seq"]=i
+    else:
+        if error:
+            raise ValueError("missing legal control "+key)
+        replace(data,path,value)
+        if key.startswith("cross.") and path.startswith("references."):
+            data["design_ref"]=records.bind_design(data)[1]
+        if key in ("habits.after","habits.reopened"):
+            data["preview"]["output_after"]=data["layouts"][:]
+
+
+def alternate_impl(item):
+    import inspect
+    name,old,new=INVARIANTS[item["input"]]
+    module=replay if hasattr(replay,name) else inspect.getmodule(check.FUNCTIONS[item["input"].split(".")[0]])
+    fn=getattr(module,name)
+    src=inspect.getsource(fn)
+    if src.count(old)!=1:
+        raise ValueError("ambiguous invariant injection "+old)
+    if "CHANNEL" in new:
+        new=new.replace("CHANNEL",repr(["http","cli","tool","recovery","export"][channel(item)]))
+    namespace=vars(module).copy()
+    exec(compile(src.replace(old,new),fn.__code__.co_filename,"exec"),namespace)
+    return module,name,namespace[name]
+
+
+def priority_fault(key,i):
+    if key=="action":
+        labels=["未預測","錯","未到期","對","未知"]
+        def swapped(predicted,wrong,due,correct):
+            flags=[not predicted,wrong,not due,correct,True]
+            order=list(range(5))
+            order[i],order[i+1]=order[i+1],order[i]
+            return next(labels[n] for n in order if flags[n])
+        return labels,patch.object(twin,"verdict",swapped)
+    labels=["paused_manual","paused_budget","paused_failures","unstable","stable_share"]
+    original=panel.stopping
+    def swapped(seq,w,minimum,delta,cap,attempts,manual=False,budget=True):
+        flags=[manual,not budget,seq.endswith("-----"),len(seq.replace("-",""))>=cap or len(seq)>=attempts,
+               original(seq,w,minimum,delta,cap+len(seq)+1,attempts+len(seq)+1)=="stable_share"]
+        if flags[i] and flags[i+1] and not any(flags[:i]):
+            return labels[i+1]
+        return original(seq,w,minimum,delta,cap,attempts,manual,budget)
+    return labels,patch.object(panel,"stopping",swapped)
+
+
+def output(run,data,**kwargs):
+    return run(data,**kwargs)
+
+
 class Scenarios(unittest.TestCase):
     def verify(self,item):
         field=item["input"]
         key,tail=field.split(".",1)
         data=copy.deepcopy(DOCS[item["source"]])
         run=check.FUNCTIONS[key]
-        original=run(data)
+        original=output(run,data)
         self.assertEqual(encode(select(original,tail)),encode(item["expect"]),field+" control")
+        def verify_change(target=run,want=None,**kwargs):
+            result=output(target,data,**kwargs)
+            value=select(result,tail)
+            self.assertNotEqual(encode(value),encode(item["expect"]),field+" unchanged")
+            self.assertEqual(encode(value),encode(wanted(item) if want is None else want),field+" wrong cell")
+            return result
         if tail.startswith("preview.") or tail=="mismatch":
             name=tail.split(".")[-1] if tail!="mismatch" else "input"
             self.bound(data,name)
+            revisions=policy.revisions(data)
+            revisions[name]=data
+            with patch.object(policy,"revisions",return_value=revisions):
+                verify_change()
             return
-        path,value,*error=pair_for(item)
-        if "." in path or path in data:
-            self.assertNotEqual(select(data,path),value,path+" stimulus")
-        replace(data,path,value)
-        if error:
-            with self.assertRaisesRegex(Invalid,error[0],msg=field+" not rejected"):
-                run(data)
+        fault=REFUSALS.get(item["id"],REFUSALS.get(field,REFUSALS.get(".".join(field.split(".")[:2]))))
+        if fault is not None:
+            path,value,reason=fault
+            broken=copy.deepcopy(data)
+            if path.startswith("after."):
+                path="trace.after_stop"+path[5:]
+                if path.endswith(".choice"):
+                    value="續"
+            replace(broken,path,value)
+            if field=="habits.fallback_order":
+                broken["preview"].update(output_before=broken["layouts"],output_after=["side","top","bottom"])
+            with self.assertRaisesRegex(Invalid,reason,msg=field+" not rejected"):
+                run(broken)
+        if field in INVARIANTS:
+            if tail=="replay_once":
+                write=panel.write_round
+                for mode in ("append","rewrite"):
+                    def retry(writes,event,*args):
+                        ident=event["request_id"]
+                        exists=ident in writes
+                        saved=write(writes,event,*args)
+                        if exists and mode=="append":
+                            writes[ident+"-copy"]=saved
+                        elif exists:
+                            writes[ident]=dict(saved,actor="simulation")
+                        return saved
+                    with patch.object(panel,"write_round",retry):
+                        verify_change()
+            elif tail=="priority":
+                for i,n in enumerate([0,4,7,9]):
+                    labels,context=priority_fault(key,i)
+                    self.assertEqual(item["expect"][n],labels[i])
+                    with context:
+                        want=item["expect"][:]
+                        want[n]=labels[i+1]
+                        verify_change(want=want)
+            else:
+                module,name,other=alternate_impl(item)
+                if run.__name__==name:
+                    verify_change(other)
+                else:
+                    with patch.object(module,name,other):
+                        verify_change()
+        elif tail=="redesign":
+            # Compare the original design with a newly registered version;
+            # compare the new version to itself as the equality control.
+            bank,ref,_=records.bind_design(data)
+            answers=replay.binding_trace(data,bank,ref)[0]
+            other=copy.deepcopy(data)
+            path,value=pair_for(item)
+            replace(other,path,value)
+            bank,ref,_=records.bind_design(other)
+            other["design_ref"]=ref
+            prior=[answers,None,None] if path=="selected" else [None,data["rubric"],None]
+            self.assertEqual(output(run,other,alternatives=prior)[tail],[True]*3)
+            data=other
+            prior[0 if path=="selected" else 1]=replay.binding_trace(data,bank,ref)[0] if path=="selected" else other["rubric"]
+            verify_change(alternatives=prior)
         else:
-            result=run(data)
-            changed=select(result,tail)
-            self.assertNotEqual(encode(changed),encode(item["expect"]),field+" unchanged")
-            if item["id"] in EFFECTS or field in EFFECTS:
-                self.assertEqual(encode(changed),encode(EFFECTS.get(item["id"],EFFECTS.get(field))),field)
-            if field=="panel.memory":
-                self.assertEqual((changed["cases"],changed["n_paired"],changed["pp"]),(2,0,None))
-            if field=="panel.hundred":
-                self.assertEqual(changed["inclusive"],["乙","甲","丙"])
-            if field=="panel.details":
-                self.assertTrue(changed["Codex"]["reviewed"])
-            if item["id"]=="NB/13#5":
-                self.assertEqual([changed["q00"],changed["q01"]],["leaked","unscored"])
+            varied(data,item)
+            result=verify_change()
+            if field=="habits.unblocked":
+                from test_revision import response
+                response(data,"accepted",len(data["feedback"])+1)
+                self.assertTrue(output(run,data)["unblocked"])
+            if field=="panel.track_back":
+                self.assertEqual(result["original"],True)
+                self.assertTrue(result["paused_paper"])
+                self.assertEqual(data["paper"],DOCS[item["source"]]["paper"])
 
     def bound(self,data,name):
         before=policy.preview_inputs(data)
-        after=policy.revisions(before)[name]
-        self.assertEqual([k for k in before if before[k]!=after[k]],[name])
+        after=policy.revisions(data)[name]
+        current=policy.preview_inputs(after,verify=False)
+        if name.startswith("output_"):
+            current[name]=after["preview"][name]
+        self.assertNotEqual(before[name],current[name])
         self.assertEqual(replay.check_bound(before,before),200)
         self.assertEqual(replay.confirm(before,after),(409,"preview_changed"),name)
 
 
 def method(item,test):
     def scenario(self):
-        if ":fixture:" in test["id"]:
+        if test["id"] in ("V127/01:fixture:seat","V127/01:fixture:version"):
+            d=copy.deepcopy(DOCS[item["source"]])
+            field=test["id"].split(":")[-1]
+            self.assertEqual(output(panel.panel,d)["memory"]["filtered"],20)
+            d["filter"][field]="Codex" if field=="seat" else "v2"
+            self.assertEqual(output(panel.panel,d)["memory"]["filtered"],0)
+        elif ":fixture:" in test["id"]:
             self.bound(read(ROOT/item["source"]),test["id"].split(":")[-1])
         else:
             self.verify(item)

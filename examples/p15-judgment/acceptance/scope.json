@@ -1029,15 +1029,15 @@
    [
     [
      false,
-     true
+     null
     ],
     [
      false,
-     true
+     null
     ],
     [
      false,
-     true
+     null
     ]
    ],
    [
@@ -2401,6 +2401,24 @@
     "name": "P15 V127/01",
     "assertion": "任務、助手、版本聯合篩選 · panel.memory.filtered",
     "file": "desktop/e2e/p15.spec.ts"
+   },
+   {
+    "id": "V127/01:fixture:seat",
+    "type": "fixture",
+    "kind": "python",
+    "name": "test_V127_01_filter_seat",
+    "assertion": "20 → 0 · seat",
+    "file": "examples/p15-judgment/test_cases.py",
+    "class": "Scenarios"
+   },
+   {
+    "id": "V127/01:fixture:version",
+    "type": "fixture",
+    "kind": "python",
+    "name": "test_V127_01_filter_version",
+    "assertion": "20 → 0 · version",
+    "file": "examples/p15-judgment/test_cases.py",
+    "class": "Scenarios"
    }
   ],
   "stimulus": [
@@ -2860,7 +2878,7 @@
   ],
   "source": "panel.json",
   "input": "panel.original",
-  "fault": "scores.甲.1 → 101 拒絕 scores",
+  "fault": "保持不變 · panel / panel.original",
   "expect": true,
   "owner": "P",
   "entry": "GET /v1/panel/rank",
@@ -2892,7 +2910,7 @@
    }
   ],
   "stimulus": [
-   "scores.甲.1"
+   "panel"
   ]
  },
  "V121/01": {
@@ -3320,7 +3338,7 @@
   ],
   "source": "rounds.json",
   "input": "rounds.own_only",
-  "fault": "attempts.1.revisit → \"他人的判斷\" 拒絕 revisit",
+  "fault": "rounds → \"omit outcome\" 對照",
   "expect": 9,
   "owner": "P",
   "entry": "POST /v1/panel/studies/{id}/rounds",
@@ -3352,7 +3370,7 @@
    }
   ],
   "stimulus": [
-   "attempts.1.revisit"
+   "rounds"
   ]
  },
  "V123/03": {
@@ -3412,7 +3430,7 @@
   ],
   "source": "rounds.json",
   "input": "rounds.no_history",
-  "fault": "attempts.1.revisit → \"他人的判斷\" 拒絕 revisit",
+  "fault": "保持不變 · visibility / rounds.no_history",
   "expect": 3,
   "owner": "P",
   "entry": "POST /v1/panel/studies/{id}/rounds",
@@ -3444,7 +3462,7 @@
    }
   ],
   "stimulus": [
-   "attempts.1.revisit"
+   "visibility"
   ]
  },
  "V124/01": {
@@ -3638,7 +3656,7 @@
   ],
   "source": "rounds.json",
   "input": "rounds.causal",
-  "fault": "attempts.1.session → \"S00\" 拒絕 session",
+  "fault": "保持不變 · rounds / rounds.causal",
   "expect": false,
   "owner": "P",
   "entry": "POST /v1/panel/studies/{id}/rounds",
@@ -3670,7 +3688,7 @@
    }
   ],
   "stimulus": [
-   "attempts.1.session"
+   "rounds"
   ]
  },
  "V125/01": {
@@ -4116,7 +4134,7 @@
   ],
   "source": "panel.json",
   "input": "panel.hidden",
-  "fault": "reveal → \"2025-01-02T00:00:00Z\" 拒絕 submit",
+  "fault": "保持不變 · panel / panel.hidden",
   "expect": [
    true,
    true,
@@ -4153,7 +4171,7 @@
    }
   ],
   "stimulus": [
-   "reveal"
+   "panel"
   ]
  },
  "V128/03": {
@@ -4216,7 +4234,7 @@
   ],
   "source": "panel.json",
   "input": "panel.rubric_groups",
-  "fault": "rubrics.1 → \"準確\" 拒絕 rubrics",
+  "fault": "rubrics → [\"準確\"] 對照",
   "expect": 2,
   "owner": "P",
   "entry": "GET /v1/panel/rank",
@@ -4248,7 +4266,7 @@
    }
   ],
   "stimulus": [
-   "rubrics.1"
+   "rubrics"
   ]
  },
  "V129/01": {
@@ -4600,7 +4618,7 @@
   ],
   "source": "panel.json",
   "input": "panel.mainline",
-  "fault": "opinions → [] 拒絕 opinions|reasons",
+  "fault": "保持不變 · panel / panel.mainline",
   "expect": true,
   "owner": "P",
   "entry": "GET /v1/panel/rank",
@@ -4632,7 +4650,7 @@
    }
   ],
   "stimulus": [
-   "opinions"
+   "panel"
   ]
  },
  "V132/01": {
@@ -4736,7 +4754,7 @@
   ],
   "source": "panel.json",
   "input": "panel.self_unchanged",
-  "fault": "labels.2 → \"Claude Code\" 拒絕 labels",
+  "fault": "保持不變 · panel / panel.self_unchanged",
   "expect": true,
   "owner": "P",
   "entry": "GET /v1/panel/rank",
@@ -4768,7 +4786,7 @@
    }
   ],
   "stimulus": [
-   "labels.2"
+   "panel"
   ]
  },
  "V133/01": {
@@ -4872,8 +4890,13 @@
   ],
   "source": "panel.json",
   "input": "panel.track_back",
-  "fault": "filter.version → \"v2\" 對照",
-  "expect": true,
+  "fault": "series → [\"追查\",\"版本\"] 對照",
+  "expect": [
+   [
+    "核查",
+    "欄義"
+   ]
+  ],
   "owner": "P",
   "entry": "GET /v1/panel/tracking → POST /v1/panel/studies/{id}/control",
   "tests": [
@@ -4904,7 +4927,7 @@
    }
   ],
   "stimulus": [
-   "filter.version"
+   "series"
   ]
  },
  "V134/01": {
@@ -4916,7 +4939,7 @@
   ],
   "source": "rounds.json",
   "input": "rounds.discussions",
-  "fault": "modes.1 → \"free\" 拒絕 modes",
+  "fault": "modes → [\"free\",\"limited\",\"swap\"] 對照",
   "expect": 4,
   "owner": "P",
   "entry": "POST /v1/panel/studies/{id}/discussions",
@@ -4948,7 +4971,7 @@
    }
   ],
   "stimulus": [
-   "modes.1"
+   "modes"
   ]
  },
  "V134/02": {
@@ -5460,7 +5483,7 @@
   ],
   "source": "branches.json",
   "input": "branches.matched",
-  "fault": "intervention.3 → [\"先查\"] 拒絕 intervention",
+  "fault": "保持不變 · branches / branches.matched",
   "expect": true,
   "owner": "P",
   "entry": "GET /v1/panel/branches/{id}/compare",
@@ -5492,7 +5515,7 @@
    }
   ],
   "stimulus": [
-   "intervention.3"
+   "branches"
   ]
  },
  "V137/03": {
@@ -5647,7 +5670,7 @@
   ],
   "source": "branches.json",
   "input": "branches.hidden",
-  "fault": "reads.copy → [\"論文\"] 拒絕 reads.copy",
+  "fault": "保持不變 · branches / branches.hidden",
   "expect": true,
   "owner": "P",
   "entry": "GET /v1/panel/branches/{id}/compare",
@@ -5679,7 +5702,7 @@
    }
   ],
   "stimulus": [
-   "reads.copy"
+   "branches"
   ]
  },
  "V138/03": {
@@ -5826,7 +5849,7 @@
   ],
   "source": "branches.json",
   "input": "branches.numbers",
-  "fault": "planned.1.value → 2 拒絕 planned.value",
+  "fault": "planned.1 → {\"evidence\":\"欄義\",\"executed\":true,\"model\":\"估計\",\"sample\":\"僅新\",\"value\":2} 對照",
   "expect": [],
   "owner": "P",
   "entry": "GET /v1/panel/branches/{id}/compare",
@@ -5858,7 +5881,7 @@
    }
   ],
   "stimulus": [
-   "planned.1.value"
+   "planned.1"
   ]
  },
  "V139/04": {
@@ -5870,7 +5893,7 @@
   ],
   "source": "branches.json",
   "input": "branches.edit_isolated",
-  "fault": "edit → 0 對照",
+  "fault": "保持不變 · fork / branches.edit_isolated",
   "expect": true,
   "owner": "P",
   "entry": "GET /v1/panel/branches/{id}/compare",
@@ -5902,7 +5925,7 @@
    }
   ],
   "stimulus": [
-   "edit"
+   "fork"
   ]
  },
  "V140/01": {
@@ -5914,7 +5937,7 @@
   ],
   "source": "branches.json",
   "input": "branches.hidden",
-  "fault": "reads.copy → [\"論文\"] 拒絕 reads.copy",
+  "fault": "保持不變 · branches / branches.hidden",
   "expect": true,
   "owner": "P",
   "entry": "GET /v1/panel/branches/{id}/compare",
@@ -5946,7 +5969,7 @@
    }
   ],
   "stimulus": [
-   "reads.copy"
+   "branches"
   ]
  },
  "V140/02": {
@@ -6094,7 +6117,7 @@
   ],
   "source": "twin.json",
   "input": "twin.chronological",
-  "fault": "schedule.3 → \"2025-01-01T00:00:00Z\" 拒絕 schedule",
+  "fault": "保持不變 · twin / twin.chronological",
   "expect": true,
   "owner": "T",
   "entry": "POST /v1/twin/predictions → POST /v1/twin/answers → POST /v1/twin/reveal",
@@ -6126,7 +6149,7 @@
    }
   ],
   "stimulus": [
-   "schedule.3"
+   "twin"
   ]
  },
  "V141/02": {
@@ -6138,7 +6161,7 @@
   ],
   "source": "twin.json",
   "input": "twin.before_answer",
-  "fault": "receipts → {\"branch\":{\"choice\":\"先核查\"}} 拒絕 receipts.branch",
+  "fault": "保持不變 · twin / twin.before_answer",
   "expect": true,
   "owner": "T",
   "entry": "GET /v1/twin/sets/{id} · list/notice/branch",
@@ -6170,7 +6193,7 @@
    }
   ],
   "stimulus": [
-   "receipts"
+   "twin"
   ]
  },
  "V141/03": {
@@ -6182,7 +6205,7 @@
   ],
   "source": "twin.json",
   "input": "twin.history",
-  "fault": "schedule.5 → \"2025-01-01T00:00:00Z\" 拒絕 schedule",
+  "fault": "保持不變 · twin / twin.history",
   "expect": true,
   "owner": "T",
   "entry": "POST /v1/twin/predictions",
@@ -6214,7 +6237,7 @@
    }
   ],
   "stimulus": [
-   "schedule.5"
+   "twin"
   ]
  },
  "V141/04": {
@@ -6473,15 +6496,15 @@
    [
     [
      false,
-     true
+     null
     ],
     [
      false,
-     true
+     null
     ],
     [
      false,
-     true
+     null
     ]
    ],
    [
@@ -6647,7 +6670,7 @@
   ],
   "source": "twin.json",
   "input": "twin.chronological",
-  "fault": "schedule.3 → \"2025-01-01T00:00:00Z\" 拒絕 schedule",
+  "fault": "保持不變 · twin / twin.chronological",
   "expect": true,
   "owner": "T",
   "entry": "POST /v1/twin/answers → POST /v1/twin/reveal",
@@ -6679,7 +6702,7 @@
    }
   ],
   "stimulus": [
-   "schedule.3"
+   "twin"
   ]
  },
  "V143/05": {
@@ -6691,7 +6714,7 @@
   ],
   "source": "twin.json",
   "input": "twin.new_set",
-  "fault": "versions.1 → 1 拒絕 version",
+  "fault": "保持不變 · twin / twin.new_set",
   "expect": true,
   "owner": "T",
   "entry": "GET /v1/twin/compare",
@@ -6723,7 +6746,7 @@
    }
   ],
   "stimulus": [
-   "versions.1"
+   "twin"
   ]
  },
  "V144/01": {
@@ -6870,7 +6893,7 @@
     "fault": "early.1 → 0 對照",
     "expect": [
      false,
-     true
+     null
     ],
     "owner": "T",
     "entry": "GET /v1/twin/compare",
@@ -6913,7 +6936,7 @@
     "fault": "reasons.0.1 → \"測量\" 對照",
     "expect": [
      false,
-     true
+     null
     ],
     "owner": "T",
     "entry": "GET /v1/twin/compare",
@@ -6953,10 +6976,10 @@
     "id": "V144/01#6",
     "source": "twin.json",
     "input": "twin.matched.1.2",
-    "fault": "recent.1 → 1 對照",
+    "fault": "early.1 → 0 對照",
     "expect": [
      false,
-     true
+     null
     ],
     "owner": "T",
     "entry": "GET /v1/twin/compare",
@@ -6989,7 +7012,7 @@
      }
     ],
     "stimulus": [
-     "recent.1"
+     "early.1"
     ]
    },
    {
@@ -7766,7 +7789,7 @@
   ],
   "source": "twin.json",
   "input": "twin.blank",
-  "fault": "blank → 5 拒絕 blank",
+  "fault": "保持不變 · twin / twin.blank",
   "expect": "待核實",
   "owner": "T",
   "entry": "GET /v1/twin/compare",
@@ -7798,7 +7821,7 @@
    }
   ],
   "stimulus": [
-   "blank"
+   "twin"
   ]
  },
  "V145/01": {
@@ -8435,7 +8458,7 @@
   ],
   "source": "branches.json",
   "input": "branches.unaffected",
-  "fault": "after.0.state → \"stopped\" 拒絕 after",
+  "fault": "保持不變 · fork / branches.unaffected",
   "expect": true,
   "owner": "P",
   "entry": "POST /v1/panel/explanations",
@@ -8467,7 +8490,7 @@
    }
   ],
   "stimulus": [
-   "after.0.state"
+   "fork"
   ]
  },
  "V149/01": {
@@ -8588,7 +8611,7 @@
   ],
   "source": "cross.json",
   "input": "cross.history",
-  "fault": "versions.1 → 1 拒絕 versions",
+  "fault": "versions → [1] 對照",
   "expect": true,
   "owner": "T",
   "entry": "GET /v1/benchmarks/{id}/cross",
@@ -8620,7 +8643,7 @@
    }
   ],
   "stimulus": [
-   "versions.1"
+   "versions"
   ]
  },
  "V150/01": {
@@ -9028,7 +9051,7 @@
   ],
   "source": "cross.json",
   "input": "cross.history",
-  "fault": "versions.1 → 1 拒絕 versions",
+  "fault": "versions → [1] 對照",
   "expect": true,
   "owner": "T",
   "entry": "GET /v1/benchmarks/{id}/cross",
@@ -9060,7 +9083,7 @@
    }
   ],
   "stimulus": [
-   "versions.1"
+   "versions"
   ]
  },
  "V153/01": {
@@ -9283,7 +9306,7 @@
   ],
   "source": "twin.json",
   "input": "twin.future",
-  "fault": "forecast.1 → \"研一\" 拒絕 forecast_log.period",
+  "fault": "forecast → [\"研一\"] 對照",
   "expect": 2,
   "owner": "T",
   "entry": "GET /v1/twin/compare",
@@ -9315,7 +9338,7 @@
    }
   ],
   "stimulus": [
-   "forecast.1"
+   "forecast"
   ]
  },
  "V154/02": {
@@ -9327,7 +9350,7 @@
   ],
   "source": "twin.json",
   "input": "twin.due_sealed",
-  "fault": "receipts → {\"preview\":{\"choice\":\"先核查\"}} 拒絕 receipts.preview",
+  "fault": "保持不變 · twin / twin.due_sealed",
   "expect": true,
   "owner": "T",
   "entry": "GET /v1/twin/sets/{id} · question/notice/preview",
@@ -9359,7 +9382,7 @@
    }
   ],
   "stimulus": [
-   "receipts"
+   "twin"
   ]
  },
  "V154/03": {
@@ -9371,7 +9394,7 @@
   ],
   "source": "twin.json",
   "input": "twin.chronological",
-  "fault": "schedule.3 → \"2025-01-01T00:00:00Z\" 拒絕 schedule",
+  "fault": "保持不變 · twin / twin.chronological",
   "expect": true,
   "owner": "T",
   "entry": "POST /v1/twin/answers → POST /v1/twin/reveal",
@@ -9403,7 +9426,7 @@
    }
   ],
   "stimulus": [
-   "schedule.3"
+   "twin"
   ]
  },
  "V154/04": {
@@ -9462,7 +9485,7 @@
   ],
   "source": "twin.json",
   "input": "twin.new_set",
-  "fault": "versions.1 → 1 拒絕 version",
+  "fault": "保持不變 · twin / twin.new_set",
   "expect": true,
   "owner": "T",
   "entry": "GET /v1/twin/compare",
@@ -9494,7 +9517,7 @@
    }
   ],
   "stimulus": [
-   "versions.1"
+   "twin"
   ]
  },
  "V155/01": {
@@ -9506,7 +9529,7 @@
   ],
   "source": "twin.json",
   "input": "twin.future",
-  "fault": "forecast.1 → \"研一\" 拒絕 forecast_log.period",
+  "fault": "forecast → [\"研一\"] 對照",
   "expect": 2,
   "owner": "T",
   "entry": "POST /v1/twin/predictions",
@@ -9538,7 +9561,7 @@
    }
   ],
   "stimulus": [
-   "forecast.1"
+   "forecast"
   ]
  },
  "V155/02": {
@@ -9597,8 +9620,24 @@
   ],
   "source": "twin.json",
   "input": "twin.retained_forecasts",
-  "fault": "forecast_log.2.version → 1 拒絕 forecast_log.version",
-  "expect": true,
+  "fault": "forecast_log → \"omit last\" 對照",
+  "expect": [
+   {
+    "choice": 0,
+    "period": "研一",
+    "version": 1
+   },
+   {
+    "choice": 1,
+    "period": "研二",
+    "version": 1
+   },
+   {
+    "choice": 0,
+    "period": "研二",
+    "version": 2
+   }
+  ],
   "owner": "T",
   "entry": "POST /v1/twin/predictions",
   "tests": [
@@ -9629,7 +9668,7 @@
    }
   ],
   "stimulus": [
-   "forecast_log.2.version"
+   "forecast_log"
   ]
  },
  "V156/01": {
@@ -10111,7 +10150,7 @@
     "id": "V159/01#1",
     "source": "branches.json",
     "input": "branches.factors.0",
-    "fault": "changes.0.0 → 0 對照",
+    "fault": "changes → [0,1] 對照",
     "expect": [
      "期限"
     ],
@@ -10146,14 +10185,14 @@
      }
     ],
     "stimulus": [
-     "changes.0.0"
+     "changes"
     ]
    },
    {
     "id": "V159/01#2",
     "source": "branches.json",
     "input": "branches.factors.1",
-    "fault": "changes.1.1 → 0 對照",
+    "fault": "changes → [1,2] 對照",
     "expect": [
      "時間"
     ],
@@ -10188,14 +10227,14 @@
      }
     ],
     "stimulus": [
-     "changes.1.1"
+     "changes"
     ]
    },
    {
     "id": "V159/01#3",
     "source": "branches.json",
     "input": "branches.factors.2",
-    "fault": "changes.2.2 → 0 對照",
+    "fault": "changes → [2,3] 對照",
     "expect": [
      "協助"
     ],
@@ -10230,14 +10269,14 @@
      }
     ],
     "stimulus": [
-     "changes.2.2"
+     "changes"
     ]
    },
    {
     "id": "V159/01#4",
     "source": "branches.json",
     "input": "branches.factors.3",
-    "fault": "changes.3.0 → 0 對照",
+    "fault": "changes → [3,0] 對照",
     "expect": [
      "期限",
      "時間",
@@ -10274,7 +10313,7 @@
      }
     ],
     "stimulus": [
-     "changes.3.0"
+     "changes"
     ]
    }
   ],
@@ -10400,7 +10439,7 @@
   ],
   "source": "branches.json",
   "input": "branches.same_start",
-  "fault": "starts.2 → 1 拒絕 starts",
+  "fault": "保持不變 · fork / branches.same_start",
   "expect": true,
   "owner": "P",
   "entry": "GET /v1/panel/branches/{id}/compare",
@@ -10432,7 +10471,7 @@
    }
   ],
   "stimulus": [
-   "starts.2"
+   "fork"
   ]
  },
  "V159/03": {
@@ -10444,7 +10483,7 @@
   ],
   "source": "branches.json",
   "input": "branches.real_cases",
-  "fault": "after.1.choice → \"停\" 拒絕 after",
+  "fault": "保持不變 · fork / branches.real_cases",
   "expect": 1,
   "owner": "P",
   "entry": "POST /v1/panel/branches/{id}/stop",
@@ -10476,7 +10515,7 @@
    }
   ],
   "stimulus": [
-   "after.1.choice"
+   "fork"
   ]
  },
  "V129/loser": {
@@ -10534,7 +10573,7 @@
   ],
   "source": "branches.json",
   "input": "branches.unaffected",
-  "fault": "after.0.state → \"stopped\" 拒絕 after",
+  "fault": "保持不變 · fork / branches.unaffected",
   "expect": true,
   "owner": "P",
   "entry": "POST /v1/panel/branches/{id}/stop",
@@ -10566,7 +10605,7 @@
    }
   ],
   "stimulus": [
-   "after.0.state"
+   "fork"
   ]
  },
  "N0/01": {
@@ -10747,7 +10786,7 @@
     "id": "N0/01#5",
     "source": "habits.json",
     "input": "habits.p09",
-    "fault": "history.0.2 → \"invalid\" 拒絕 history",
+    "fault": "保持不變 · p09 / habits.p09",
     "expect": true,
     "owner": "H",
     "entry": "GET /v1/habits/effective",
@@ -10780,7 +10819,7 @@
      }
     ],
     "stimulus": [
-     "history.0.2"
+     "p09"
     ]
    }
   ],
@@ -11163,7 +11202,7 @@
     "id": "N0/02#1",
     "source": "habits.json",
     "input": "habits.ordered",
-    "fault": "feedback.1.seq → 1 拒絕 feedback.seq",
+    "fault": "保持不變 · habits / habits.ordered",
     "expect": true,
     "owner": "H",
     "entry": "GET /v1/habits",
@@ -11196,7 +11235,7 @@
      }
     ],
     "stimulus": [
-     "feedback.1.seq"
+     "habits"
     ]
    },
    {
@@ -11328,7 +11367,7 @@
     "id": "N0/02#5",
     "source": "habits.json",
     "input": "habits.digest_reject",
-    "fault": "line_refs → {\"s0\":\"feedback.jsonl#1@0000000000000000000000000000000000000000000000000000000000000000\"} 拒絕 feedback.s0 line sha256",
+    "fault": "保持不變 · habits / habits.digest_reject",
     "expect": true,
     "owner": "H",
     "entry": "GET /v1/habits",
@@ -11361,7 +11400,7 @@
      }
     ],
     "stimulus": [
-     "line_refs"
+     "habits"
     ]
    }
   ],
@@ -11988,6 +12027,33 @@
       "assertion": "409 preview_changed · settings",
       "file": "examples/p15-judgment/test_cases.py",
       "class": "Scenarios"
+     },
+     {
+      "id": "N0/04#1:fixture:judgments",
+      "type": "fixture",
+      "kind": "python",
+      "name": "test_preview_judgments",
+      "assertion": "409 preview_changed · judgments",
+      "file": "examples/p15-judgment/test_cases.py",
+      "class": "Scenarios"
+     },
+     {
+      "id": "N0/04#1:fixture:decisions",
+      "type": "fixture",
+      "kind": "python",
+      "name": "test_preview_decisions",
+      "assertion": "409 preview_changed · decisions",
+      "file": "examples/p15-judgment/test_cases.py",
+      "class": "Scenarios"
+     },
+     {
+      "id": "N0/04#1:fixture:scope",
+      "type": "fixture",
+      "kind": "python",
+      "name": "test_preview_scope",
+      "assertion": "409 preview_changed · scope",
+      "file": "examples/p15-judgment/test_cases.py",
+      "class": "Scenarios"
      }
     ],
     "stimulus": [
@@ -12238,7 +12304,7 @@
     "id": "N0/04#8",
     "source": "habits.json",
     "input": "habits.stored",
-    "fault": "preview.output_before → [\"side\",\"inline\",\"bottom\"] 對照",
+    "fault": "保持不變 · habits / habits.stored",
     "expect": true,
     "owner": "H",
     "entry": "GET /v1/habits/corrections/{id}?version=",
@@ -12271,7 +12337,7 @@
      }
     ],
     "stimulus": [
-     "preview.output_before"
+     "habits"
     ]
    }
   ],
@@ -12397,6 +12463,33 @@
     "kind": "python",
     "name": "test_preview_settings",
     "assertion": "409 preview_changed · settings",
+    "file": "examples/p15-judgment/test_cases.py",
+    "class": "Scenarios"
+   },
+   {
+    "id": "N0/04#1:fixture:judgments",
+    "type": "fixture",
+    "kind": "python",
+    "name": "test_preview_judgments",
+    "assertion": "409 preview_changed · judgments",
+    "file": "examples/p15-judgment/test_cases.py",
+    "class": "Scenarios"
+   },
+   {
+    "id": "N0/04#1:fixture:decisions",
+    "type": "fixture",
+    "kind": "python",
+    "name": "test_preview_decisions",
+    "assertion": "409 preview_changed · decisions",
+    "file": "examples/p15-judgment/test_cases.py",
+    "class": "Scenarios"
+   },
+   {
+    "id": "N0/04#1:fixture:scope",
+    "type": "fixture",
+    "kind": "python",
+    "name": "test_preview_scope",
+    "assertion": "409 preview_changed · scope",
     "file": "examples/p15-judgment/test_cases.py",
     "class": "Scenarios"
    },
@@ -12639,7 +12732,7 @@
     "id": "N0/05#2",
     "source": "habits.json",
     "input": "habits.fallback_order",
-    "fault": "layouts.0 → \"top\" 拒絕 preview.candidates",
+    "fault": "layouts → [\"bottom\",\"inline\",\"side\"] 對照",
     "expect": [
      "inline",
      "side",
@@ -12676,14 +12769,14 @@
      }
     ],
     "stimulus": [
-     "layouts.0"
+     "layouts"
     ]
    },
    {
     "id": "N0/05#3",
     "source": "habits.json",
     "input": "habits.unblocked",
-    "fault": "history.0.0 → \"invalid\" 拒絕 history",
+    "fault": "feedback → [\"rejected\",\"rejected\"] 對照",
     "expect": true,
     "owner": "H、C、D",
     "entry": "GET /v1/habits/effective",
@@ -12716,7 +12809,7 @@
      }
     ],
     "stimulus": [
-     "history.0.0"
+     "feedback"
     ]
    },
    {
@@ -12954,7 +13047,7 @@
     "id": "N0/06#1",
     "source": "gate.json",
     "input": "gate.points.0",
-    "fault": "states.1 → \"enabled\" 對照",
+    "fault": "checkpoints → 0 對照",
     "expect": false,
     "owner": "P",
     "entry": "POST /v1/longterm/settings",
@@ -12987,14 +13080,14 @@
      }
     ],
     "stimulus": [
-     "states.1"
+     "checkpoints"
     ]
    },
    {
     "id": "N0/06#2",
     "source": "gate.json",
     "input": "gate.points.1",
-    "fault": "states.1 → \"enabled\" 對照",
+    "fault": "checkpoints → 1 對照",
     "expect": false,
     "owner": "P",
     "entry": "POST /v1/longterm/settings",
@@ -13027,14 +13120,14 @@
      }
     ],
     "stimulus": [
-     "states.1"
+     "checkpoints"
     ]
    },
    {
     "id": "N0/06#3",
     "source": "gate.json",
     "input": "gate.points.2",
-    "fault": "states.1 → \"enabled\" 對照",
+    "fault": "checkpoints → 2 對照",
     "expect": false,
     "owner": "P",
     "entry": "POST /v1/longterm/settings",
@@ -13067,14 +13160,14 @@
      }
     ],
     "stimulus": [
-     "states.1"
+     "checkpoints"
     ]
    },
    {
     "id": "N0/06#4",
     "source": "gate.json",
     "input": "gate.points.4",
-    "fault": "states.1 → \"enabled\" 對照",
+    "fault": "checkpoints → 4 對照",
     "expect": false,
     "owner": "P",
     "entry": "POST /v1/longterm/settings",
@@ -13107,7 +13200,7 @@
      }
     ],
     "stimulus": [
-     "states.1"
+     "checkpoints"
     ]
    },
    {
@@ -13571,7 +13664,7 @@
     "id": "N0/07#1",
     "source": "decisions.json",
     "input": "decisions.matrix",
-    "fault": "actors.http → \"researcher\" 拒絕 simulation_cannot_decide",
+    "fault": "保持不變 · decisions / decisions.matrix",
     "expect": {
      "POST /v1/adoptions": [
       "reject",
@@ -14151,14 +14244,14 @@
      }
     ],
     "stimulus": [
-     "actors.http"
+     "decisions"
     ]
    },
    {
     "id": "N0/07#2",
     "source": "decisions.json",
     "input": "decisions.dagger",
-    "fault": "actors.cli → \"researcher\" 拒絕 simulation_cannot_decide",
+    "fault": "保持不變 · decisions / decisions.dagger",
     "expect": [
      "simulation_cannot_decide",
      "preview_requires_desktop",
@@ -14195,7 +14288,7 @@
      }
     ],
     "stimulus": [
-     "actors.cli"
+     "decisions"
     ]
    },
    {
@@ -14282,7 +14375,7 @@
     "id": "N0/07#5",
     "source": "decisions.json",
     "input": "decisions.matrix",
-    "fault": "actors.export → \"researcher\" 拒絕 simulation_cannot_decide",
+    "fault": "保持不變 · decisions / decisions.matrix",
     "expect": {
      "POST /v1/adoptions": [
       "reject",
@@ -14862,7 +14955,7 @@
      }
     ],
     "stimulus": [
-     "actors.export"
+     "decisions"
     ]
    },
    {
@@ -15233,7 +15326,7 @@
     "id": "N0/08#3",
     "source": "rounds.json",
     "input": "rounds.no_history",
-    "fault": "attempts.1.revisit → \"他人的判斷\" 拒絕 revisit",
+    "fault": "保持不變 · visibility / rounds.no_history",
     "expect": 3,
     "owner": "P",
     "entry": "POST /v1/panel/studies/{id}/rounds",
@@ -15266,7 +15359,7 @@
      }
     ],
     "stimulus": [
-     "attempts.1.revisit"
+     "visibility"
     ]
    },
    {
@@ -15357,7 +15450,7 @@
     "id": "N0/08#6",
     "source": "panel.json",
     "input": "panel.rubric_groups",
-    "fault": "rubrics.1 → \"準確\" 拒絕 rubrics",
+    "fault": "rubrics → [\"準確\"] 對照",
     "expect": 2,
     "owner": "P",
     "entry": "GET /v1/panel/rank",
@@ -15390,7 +15483,7 @@
      }
     ],
     "stimulus": [
-     "rubrics.1"
+     "rubrics"
     ]
    },
    {
@@ -16073,7 +16166,7 @@
     "id": "N0/10#1",
     "source": "branches.json",
     "input": "branches.hidden",
-    "fault": "reads.copy → [\"論文\"] 拒絕 reads.copy",
+    "fault": "保持不變 · branches / branches.hidden",
     "expect": true,
     "owner": "P",
     "entry": "GET /v1/panel/branches/{id}/compare",
@@ -16106,14 +16199,14 @@
      }
     ],
     "stimulus": [
-     "reads.copy"
+     "branches"
     ]
    },
    {
     "id": "N0/10#2",
     "source": "branches.json",
     "input": "branches.rediscovered",
-    "fault": "rediscovery.at → \"2024-12-03T00:00:00Z\" 拒絕 rediscovery.at",
+    "fault": "rediscovery.at → \"2025-01-04T00:00:00Z\" 對照",
     "expect": [
      "獨立核查",
      3
@@ -16276,7 +16369,7 @@
     "id": "N0/10#6",
     "source": "branches.json",
     "input": "branches.unaffected",
-    "fault": "after.0.state → \"stopped\" 拒絕 after",
+    "fault": "保持不變 · fork / branches.unaffected",
     "expect": true,
     "owner": "P",
     "entry": "POST /v1/panel/branches/{id}/stop",
@@ -16309,7 +16402,7 @@
      }
     ],
     "stimulus": [
-     "after.0.state"
+     "fork"
     ]
    },
    {
@@ -16829,7 +16922,7 @@
     "id": "N0/11#6",
     "source": "twin.json",
     "input": "twin.readings",
-    "fault": "projections.2 → \"leak\" 拒絕 projections",
+    "fault": "保持不變 · twin / twin.readings",
     "expect": 8,
     "owner": "T",
     "entry": "GET /v1/twin/sets/{id} · list/detail/notice/search/compare/timeline/stream/export",
@@ -16862,7 +16955,7 @@
      }
     ],
     "stimulus": [
-     "projections.2"
+     "twin"
     ]
    },
    {
@@ -16949,7 +17042,7 @@
     "id": "N0/11#9",
     "source": "twin.json",
     "input": "twin.new_set",
-    "fault": "versions.1 → 1 拒絕 version",
+    "fault": "保持不變 · twin / twin.new_set",
     "expect": true,
     "owner": "T",
     "entry": "GET /v1/twin/compare",
@@ -16982,7 +17075,7 @@
      }
     ],
     "stimulus": [
-     "versions.1"
+     "twin"
     ]
    }
   ],
@@ -17284,7 +17377,7 @@
     "id": "N0/12#2",
     "source": "action.json",
     "input": "action.unknown",
-    "fault": "episodes.2.stop → [8] 對照",
+    "fault": "episodes.2.work → [1,11,21,31,41,51,61,71,81,91] 對照",
     "expect": "未知",
     "owner": "T",
     "entry": "POST /v1/twin/experiences",
@@ -17317,7 +17410,7 @@
      }
     ],
     "stimulus": [
-     "episodes.2.stop"
+     "episodes.2.work"
     ]
    },
    {
@@ -17405,7 +17498,11 @@
     "source": "action.json",
     "input": "action.uncertain",
     "fault": "episodes.0.want → null 對照",
-    "expect": null,
+    "expect": [
+     null,
+     null,
+     null
+    ],
     "owner": "T",
     "entry": "POST /v1/twin/experiences",
     "tests": [
@@ -18207,7 +18304,7 @@
     "id": "N0/14#1",
     "source": "cross.json",
     "input": "cross.redesign",
-    "fault": "versions.1 → 1 拒絕 versions",
+    "fault": "rubric → \"準確\" 對照",
     "expect": [
      true,
      true,
@@ -18244,7 +18341,7 @@
      }
     ],
     "stimulus": [
-     "versions.1"
+     "rubric"
     ]
    },
    {
@@ -18335,7 +18432,7 @@
     "id": "N0/14#4",
     "source": "cross.json",
     "input": "cross.version_missing",
-    "fault": "versions.1 → 1 拒絕 versions",
+    "fault": "保持不變 · binding_trace / cross.version_missing",
     "expect": true,
     "owner": "P、T",
     "entry": "GET /v1/benchmarks/{id}/cross",
@@ -18368,7 +18465,7 @@
      }
     ],
     "stimulus": [
-     "versions.1"
+     "binding_trace"
     ]
    }
   ],
@@ -20278,7 +20375,7 @@
     "id": "NA/06#3",
     "source": "gate.json",
     "input": "gate.recovered",
-    "fault": "registered → [] 拒絕 registered",
+    "fault": "batch → [\"waiting\"] 對照",
     "expect": [
      2,
      0
@@ -20314,7 +20411,7 @@
      }
     ],
     "stimulus": [
-     "registered"
+     "batch"
     ]
    },
    {
@@ -20552,7 +20649,7 @@
     "id": "NA/07#1",
     "source": "gate.json",
     "input": "gate.missing",
-    "fault": "guard.2 → \"approve\" 拒絕 guard",
+    "fault": "保持不變 · gate / gate.missing",
     "expect": [
      "actor_missing",
      "actor_missing",
@@ -20581,7 +20678,7 @@
      }
     ],
     "stimulus": [
-     "guard.2"
+     "gate"
     ]
    },
    {
@@ -21419,7 +21516,7 @@
     "id": "NA/09#4",
     "source": "rounds.json",
     "input": "rounds.transitions",
-    "fault": "log.1.op → \"seal\" 拒絕 log",
+    "fault": "log → \"skip materials\" 對照",
     "expect": [
      "round",
      "initial",
@@ -21464,14 +21561,14 @@
      }
     ],
     "stimulus": [
-     "log.1.op"
+     "log"
     ]
    },
    {
     "id": "NA/09#5",
     "source": "rounds.json",
     "input": "rounds.replay_once",
-    "fault": "log.1.op → \"seal\" 拒絕 log",
+    "fault": "保持不變 · write_round / rounds.replay_once",
     "expect": true,
     "owner": "P",
     "entry": "POST /v1/panel/studies/{id}/rounds",
@@ -21504,14 +21601,14 @@
      }
     ],
     "stimulus": [
-     "log.1.op"
+     "write_round"
     ]
    },
    {
     "id": "NA/09#6",
     "source": "rounds.json",
     "input": "rounds.distinct",
-    "fault": "log.1.op → \"seal\" 拒絕 log",
+    "fault": "保持不變 · rounds / rounds.distinct",
     "expect": true,
     "owner": "P",
     "entry": "POST /v1/panel/studies/{id}/rounds",
@@ -21544,7 +21641,7 @@
      }
     ],
     "stimulus": [
-     "log.1.op"
+     "rounds"
     ]
    }
   ],
@@ -21851,7 +21948,7 @@
     "id": "NA/10#4",
     "source": "stop.json",
     "input": "stop.priority",
-    "fault": "window → 0 拒絕 window",
+    "fault": "保持不變 · stopping / stop.priority",
     "expect": [
      "paused_manual",
      "paused_manual",
@@ -21895,7 +21992,7 @@
      }
     ],
     "stimulus": [
-     "window"
+     "stopping"
     ]
    },
    {
@@ -22170,7 +22267,7 @@
     "id": "NA/11#3",
     "source": "branches.json",
     "input": "branches.hidden",
-    "fault": "reads.copy → [\"論文\"] 拒絕 reads.copy",
+    "fault": "保持不變 · branches / branches.hidden",
     "expect": true,
     "owner": "P",
     "entry": "GET /v1/panel/branches/{id}/compare",
@@ -22203,14 +22300,14 @@
      }
     ],
     "stimulus": [
-     "reads.copy"
+     "branches"
     ]
    },
    {
     "id": "NA/11#4",
     "source": "branches.json",
     "input": "branches.rediscovered",
-    "fault": "rediscovery.at → \"2024-12-03T00:00:00Z\" 拒絕 rediscovery.at",
+    "fault": "rediscovery.at → \"2025-01-04T00:00:00Z\" 對照",
     "expect": [
      "獨立核查",
      3
@@ -22481,7 +22578,7 @@
     "id": "NA/12#2",
     "source": "twin.json",
     "input": "twin.blocked",
-    "fault": "states.0 → [\"answer\",\"skip\"] 拒絕 states",
+    "fault": "states → \"skip reveal\" 對照",
     "expect": true,
     "owner": "T",
     "entry": "POST /v1/twin/answers/start",
@@ -22514,7 +22611,7 @@
      }
     ],
     "stimulus": [
-     "states.0"
+     "states"
     ]
    },
    {
@@ -22604,7 +22701,7 @@
     "id": "NA/12#5",
     "source": "twin.json",
     "input": "twin.late",
-    "fault": "schedule.3 → \"2025-01-01T00:00:00Z\" 拒絕 schedule",
+    "fault": "保持不變 · twin / twin.late",
     "expect": true,
     "owner": "T",
     "entry": "GET /v1/twin/compare",
@@ -22637,7 +22734,7 @@
      }
     ],
     "stimulus": [
-     "schedule.3"
+     "twin"
     ]
    }
   ],
@@ -22874,7 +22971,7 @@
     "id": "NA/13#3",
     "source": "twin.json",
     "input": "twin.prospective_pair",
-    "fault": "schedule.1 → \"2025-01-09T00:00:00Z\" 拒絕 schedule",
+    "fault": "states → \"skip all\" 對照",
     "expect": 2,
     "owner": "T",
     "entry": "GET /v1/twin/compare",
@@ -22907,7 +23004,7 @@
      }
     ],
     "stimulus": [
-     "schedule.1"
+     "states"
     ]
    },
    {
@@ -23480,7 +23577,7 @@
     "id": "NA/14#6",
     "source": "action.json",
     "input": "action.priority",
-    "fault": "forecasts.0.0 → \"other\" 拒絕 forecasts",
+    "fault": "保持不變 · verdict / action.priority",
     "expect": [
      "未預測",
      "未預測",
@@ -23524,7 +23621,7 @@
      }
     ],
     "stimulus": [
-     "forecasts.0.0"
+     "verdict"
     ]
    }
   ],
@@ -23705,7 +23802,7 @@
     "id": "NA/15#1",
     "source": "cross.json",
     "input": "cross.selected",
-    "fault": "selected → 4 拒絕 selected",
+    "fault": "保持不變 · cross / cross.selected",
     "expect": true,
     "owner": "T",
     "entry": "GET /v1/benchmarks/{id}/cross",
@@ -23738,14 +23835,14 @@
      }
     ],
     "stimulus": [
-     "selected"
+     "cross"
     ]
    },
    {
     "id": "NA/15#2",
     "source": "cross.json",
     "input": "cross.redesign",
-    "fault": "versions.1 → 1 拒絕 versions",
+    "fault": "selected → 1 對照",
     "expect": [
      true,
      true,
@@ -23782,14 +23879,14 @@
      }
     ],
     "stimulus": [
-     "versions.1"
+     "selected"
     ]
    },
    {
     "id": "NA/15#3",
     "source": "cross.json",
     "input": "cross.same_design",
-    "fault": "cells.1.output → [] 拒絕 output",
+    "fault": "保持不變 · cross / cross.same_design",
     "expect": true,
     "owner": "T",
     "entry": "GET /v1/benchmarks/{id}/cross",
@@ -23822,7 +23919,7 @@
      }
     ],
     "stimulus": [
-     "cells.1.output"
+     "cross"
     ]
    },
    {
@@ -24720,7 +24817,7 @@
     "id": "NA/16#18",
     "source": "rounds.json",
     "input": "rounds.no_history",
-    "fault": "attempts.1.revisit → \"他人的判斷\" 拒絕 revisit",
+    "fault": "保持不變 · visibility / rounds.no_history",
     "expect": 3,
     "owner": "P",
     "entry": "POST /v1/panel/studies/{id}/rounds",
@@ -24753,7 +24850,7 @@
      }
     ],
     "stimulus": [
-     "attempts.1.revisit"
+     "visibility"
     ]
    },
    {
@@ -25325,7 +25422,7 @@
     "id": "NA/16#30",
     "source": "panel.json",
     "input": "panel.rubric_groups",
-    "fault": "rubrics.1 → \"準確\" 拒絕 rubrics",
+    "fault": "rubrics → [\"準確\"] 對照",
     "expect": 2,
     "owner": "P",
     "entry": "GET /v1/panel/rank",
@@ -25358,7 +25455,7 @@
      }
     ],
     "stimulus": [
-     "rubrics.1"
+     "rubrics"
     ]
    },
    {
@@ -25493,7 +25590,7 @@
     "id": "NA/16#34",
     "source": "rounds.json",
     "input": "rounds.discussions",
-    "fault": "modes.1 → \"free\" 拒絕 modes",
+    "fault": "modes → [\"free\",\"limited\",\"swap\"] 對照",
     "expect": 4,
     "owner": "P",
     "entry": "POST /v1/panel/studies/{id}/discussions",
@@ -25526,7 +25623,7 @@
      }
     ],
     "stimulus": [
-     "modes.1"
+     "modes"
     ]
    },
    {
@@ -25878,7 +25975,7 @@
     "id": "NA/16#43",
     "source": "branches.json",
     "input": "branches.matched",
-    "fault": "intervention.3 → [\"先查\"] 拒絕 intervention",
+    "fault": "保持不變 · branches / branches.matched",
     "expect": true,
     "owner": "P",
     "entry": "GET /v1/panel/branches/{id}/compare",
@@ -25911,7 +26008,7 @@
      }
     ],
     "stimulus": [
-     "intervention.3"
+     "branches"
     ]
    },
    {
@@ -26049,7 +26146,7 @@
     "id": "NA/16#47",
     "source": "branches.json",
     "input": "branches.rediscovered",
-    "fault": "rediscovery.at → \"2024-12-03T00:00:00Z\" 拒絕 rediscovery.at",
+    "fault": "rediscovery.at → \"2025-01-04T00:00:00Z\" 對照",
     "expect": [
      "獨立核查",
      3
@@ -26092,7 +26189,7 @@
     "id": "NA/16#48",
     "source": "branches.json",
     "input": "branches.numbers",
-    "fault": "planned.1.value → 2 拒絕 planned.value",
+    "fault": "planned.1 → {\"evidence\":\"欄義\",\"executed\":true,\"model\":\"估計\",\"sample\":\"僅新\",\"value\":2} 對照",
     "expect": [],
     "owner": "P",
     "entry": "GET /v1/panel/branches/{id}/compare",
@@ -26125,7 +26222,7 @@
      }
     ],
     "stimulus": [
-     "planned.1.value"
+     "planned.1"
     ]
    },
    {
@@ -26256,7 +26353,7 @@
     "id": "NA/16#52",
     "source": "branches.json",
     "input": "branches.factors",
-    "fault": "changes.0.0 → 0 對照",
+    "fault": "changes → [0,1] 對照",
     "expect": [
      [
       "期限"
@@ -26304,7 +26401,7 @@
      }
     ],
     "stimulus": [
-     "changes.0.0"
+     "changes"
     ]
    },
    {
@@ -26745,7 +26842,7 @@
     "id": "NA/16#63",
     "source": "twin.json",
     "input": "twin.chronological",
-    "fault": "schedule.3 → \"2025-01-01T00:00:00Z\" 拒絕 schedule",
+    "fault": "保持不變 · twin / twin.chronological",
     "expect": true,
     "owner": "T",
     "entry": "GET /v1/twin/compare",
@@ -26778,14 +26875,14 @@
      }
     ],
     "stimulus": [
-     "schedule.3"
+     "twin"
     ]
    },
    {
     "id": "NA/16#64",
     "source": "twin.json",
     "input": "twin.hidden",
-    "fault": "receipts → {\"list\":{\"choice\":\"先核查\"}} 拒絕 receipts.list",
+    "fault": "保持不變 · twin / twin.hidden",
     "expect": true,
     "owner": "T",
     "entry": "GET /v1/twin/sets/{id} · list/detail/notice/search/compare/timeline/stream/export",
@@ -26818,7 +26915,7 @@
      }
     ],
     "stimulus": [
-     "receipts"
+     "twin"
     ]
    },
    {
@@ -26844,15 +26941,15 @@
      [
       [
        false,
-       true
+       null
       ],
       [
        false,
-       true
+       null
       ],
       [
        false,
-       true
+       null
       ]
      ],
      [
@@ -26962,7 +27059,7 @@
     "id": "NA/16#67",
     "source": "twin.json",
     "input": "twin.blank",
-    "fault": "blank → 5 拒絕 blank",
+    "fault": "保持不變 · twin / twin.blank",
     "expect": "待核實",
     "owner": "T",
     "entry": "GET /v1/twin/compare",
@@ -26995,7 +27092,7 @@
      }
     ],
     "stimulus": [
-     "blank"
+     "twin"
     ]
    },
    {
@@ -27738,7 +27835,7 @@
     "id": "NA/16#79",
     "source": "cross.json",
     "input": "cross.history",
-    "fault": "versions.1 → 1 拒絕 versions",
+    "fault": "versions → [1] 對照",
     "expect": true,
     "owner": "T",
     "entry": "GET /v1/benchmarks/{id}/cross",
@@ -27771,7 +27868,7 @@
      }
     ],
     "stimulus": [
-     "versions.1"
+     "versions"
     ]
    },
    {
@@ -27920,7 +28017,7 @@
     "id": "NA/16#83",
     "source": "twin.json",
     "input": "twin.future",
-    "fault": "forecast.1 → \"研一\" 拒絕 forecast_log.period",
+    "fault": "forecast → [\"研一\"] 對照",
     "expect": 2,
     "owner": "T",
     "entry": "GET /v1/twin/compare",
@@ -27953,7 +28050,7 @@
      }
     ],
     "stimulus": [
-     "forecast.1"
+     "forecast"
     ]
    },
    {
@@ -28303,7 +28400,7 @@
     "id": "NA/16#92",
     "source": "decisions.json",
     "input": "decisions.matrix",
-    "fault": "actors.tool → \"researcher\" 拒絕 simulation_cannot_decide",
+    "fault": "保持不變 · decisions / decisions.matrix",
     "expect": {
      "POST /v1/adoptions": [
       "reject",
@@ -28883,7 +28980,7 @@
      }
     ],
     "stimulus": [
-     "actors.tool"
+     "decisions"
     ]
    },
    {
@@ -31645,7 +31742,7 @@
     "id": "NB/01#2",
     "source": "habits.json",
     "input": "habits.lock.2",
-    "fault": "locks.2 → [\"commit\",\"revoke\",\"recover\"] 拒絕 locks.revoke",
+    "fault": "locks.2 → [\"revoke\",\"confirm\"] 對照",
     "expect": "published",
     "owner": "H",
     "entry": "POST /v1/habits/corrections/{id}/decide",
@@ -31902,7 +31999,7 @@
     "id": "NB/02#3",
     "source": "habits.json",
     "input": "habits.cli_block",
-    "fault": "cli.1 → \"revoke\" 拒絕 cli",
+    "fault": "保持不變 · habits / habits.cli_block",
     "expect": "preview_requires_desktop",
     "owner": "H、C、D",
     "entry": "POST /v1/habits/corrections/{id}/decide",
@@ -31935,14 +32032,14 @@
      }
     ],
     "stimulus": [
-     "cli.1"
+     "habits"
     ]
    },
    {
     "id": "NB/02#4",
     "source": "habits.json",
     "input": "habits.cli_allowed",
-    "fault": "cli.0 → \"edit\" 拒絕 cli",
+    "fault": "保持不變 · habits / habits.cli_allowed",
     "expect": 5,
     "owner": "H、C、D",
     "entry": "GET /v1/habits",
@@ -31975,14 +32072,14 @@
      }
     ],
     "stimulus": [
-     "cli.0"
+     "habits"
     ]
    },
    {
     "id": "NB/02#5",
     "source": "habits.json",
     "input": "habits.stored",
-    "fault": "preview.output_before → [\"side\",\"inline\",\"bottom\"] 對照",
+    "fault": "保持不變 · habits / habits.stored",
     "expect": true,
     "owner": "H、C、D",
     "entry": "POST /v1/habits/preview",
@@ -32015,7 +32112,7 @@
      }
     ],
     "stimulus": [
-     "preview.output_before"
+     "habits"
     ]
    }
   ],
@@ -32292,7 +32389,7 @@
     "id": "NB/03#4",
     "source": "habits.json",
     "input": "habits.fallback_order",
-    "fault": "layouts.0 → \"top\" 拒絕 preview.candidates",
+    "fault": "layouts → [\"bottom\",\"inline\",\"side\"] 對照",
     "expect": [
      "inline",
      "side",
@@ -32329,14 +32426,14 @@
      }
     ],
     "stimulus": [
-     "layouts.0"
+     "layouts"
     ]
    },
    {
     "id": "NB/03#5",
     "source": "habits.json",
     "input": "habits.signals",
-    "fault": "signals.0 → \"unknown\" 拒絕 signals",
+    "fault": "保持不變 · habits / habits.signals",
     "expect": 7,
     "owner": "H、D",
     "entry": "GET /v1/habits/effective",
@@ -32369,7 +32466,7 @@
      }
     ],
     "stimulus": [
-     "signals.0"
+     "habits"
     ]
    }
   ],
@@ -32558,7 +32655,7 @@
     "id": "NB/04#2",
     "source": "gate.json",
     "input": "gate.recovered",
-    "fault": "registered → [] 拒絕 registered",
+    "fault": "batch → [\"waiting\"] 對照",
     "expect": [
      2,
      0
@@ -32585,7 +32682,7 @@
      }
     ],
     "stimulus": [
-     "registered"
+     "batch"
     ]
    },
    {
@@ -33164,7 +33261,7 @@
     "id": "NB/06#1",
     "source": "gate.json",
     "input": "gate.renewed",
-    "fault": "grants.1.1 → 1 拒絕 grants",
+    "fault": "rights_log.0.version → 2 對照",
     "expect": false,
     "owner": "P",
     "entry": "POST /v1/longterm/settings",
@@ -33197,7 +33294,7 @@
      }
     ],
     "stimulus": [
-     "grants.1.1"
+     "rights_log.0.version"
     ]
    },
    {
@@ -33244,7 +33341,7 @@
     "id": "NB/06#3",
     "source": "gate.json",
     "input": "gate.downgrade",
-    "fault": "grants.0.1 → 2 拒絕 grants",
+    "fault": "rights_log.0.source → \"乙\" 對照",
     "expect": true,
     "owner": "P",
     "entry": "POST /v1/longterm/settings",
@@ -33277,7 +33374,7 @@
      }
     ],
     "stimulus": [
-     "grants.0.1"
+     "rights_log.0.source"
     ]
    },
    {
@@ -33449,7 +33546,7 @@
     "id": "NB/07#1",
     "source": "gate.json",
     "input": "gate.missing",
-    "fault": "guard.2 → \"approve\" 拒絕 guard",
+    "fault": "保持不變 · gate / gate.missing",
     "expect": [
      "actor_missing",
      "actor_missing",
@@ -33478,14 +33575,14 @@
      }
     ],
     "stimulus": [
-     "guard.2"
+     "gate"
     ]
    },
    {
     "id": "NB/07#2",
     "source": "gate.json",
     "input": "gate.automatic",
-    "fault": "identities.3 → \"researcher\" 拒絕 identities",
+    "fault": "保持不變 · gate / gate.automatic",
     "expect": true,
     "owner": "T",
     "entry": "refs.RequireResearcher",
@@ -33509,7 +33606,7 @@
      }
     ],
     "stimulus": [
-     "identities.3"
+     "gate"
     ]
    },
    {
@@ -33903,7 +34000,7 @@
     "id": "NB/09#1",
     "source": "rounds.json",
     "input": "rounds.isolated_modes",
-    "fault": "modes.1 → \"free\" 拒絕 modes",
+    "fault": "保持不變 · experiments / rounds.isolated_modes",
     "expect": true,
     "owner": "P",
     "entry": "POST /v1/panel/studies/{id}/discussions",
@@ -33936,7 +34033,7 @@
      }
     ],
     "stimulus": [
-     "modes.1"
+     "experiments"
     ]
    },
    {
@@ -33985,7 +34082,7 @@
     "id": "NB/09#3",
     "source": "rounds.json",
     "input": "rounds.discussion_hidden",
-    "fault": "discussion_reads.1.read → true 拒絕 discussion_reads",
+    "fault": "保持不變 · rounds / rounds.discussion_hidden",
     "expect": true,
     "owner": "P",
     "entry": "POST /v1/panel/studies/{id}/discussions",
@@ -34018,7 +34115,7 @@
      }
     ],
     "stimulus": [
-     "discussion_reads.1.read"
+     "rounds"
     ]
    },
    {
@@ -34187,7 +34284,7 @@
     "id": "NB/10#1",
     "source": "gate.json",
     "input": "gate.owner_denied",
-    "fault": "access.0 → \"grant\" 拒絕 access",
+    "fault": "owner → null 對照",
     "expect": 11,
     "owner": "P",
     "entry": "POST /v1/longterm/settings",
@@ -34220,7 +34317,7 @@
      }
     ],
     "stimulus": [
-     "access.0"
+     "owner"
     ]
    },
    {
@@ -34271,7 +34368,7 @@
     "id": "NB/10#3",
     "source": "gate.json",
     "input": "gate.absent",
-    "fault": "owner → \"invalid\" 拒絕 owner",
+    "fault": "original_owner → \"甲\" 對照",
     "expect": true,
     "owner": "P",
     "entry": "POST /v1/longterm/settings",
@@ -34304,14 +34401,14 @@
      }
     ],
     "stimulus": [
-     "owner"
+     "original_owner"
     ]
    },
    {
     "id": "NB/10#4",
     "source": "gate.json",
     "input": "gate.owner_denied",
-    "fault": "access.0 → \"grant\" 拒絕 access",
+    "fault": "owner → null 對照",
     "expect": 11,
     "owner": "P",
     "entry": "POST /v1/longterm/settings",
@@ -34344,7 +34441,7 @@
      }
     ],
     "stimulus": [
-     "access.0"
+     "owner"
     ]
    }
   ],
@@ -34473,7 +34570,7 @@
     "id": "NB/11#1",
     "source": "twin.json",
     "input": "twin.preview_versions",
-    "fault": "binding.0 → \"other\" 拒絕 binding",
+    "fault": "保持不變 · twin / twin.preview_versions",
     "expect": 0,
     "owner": "T",
     "entry": "POST /v1/twin/versions/{v}/amend",
@@ -34506,7 +34603,7 @@
      }
     ],
     "stimulus": [
-     "binding.0"
+     "twin"
     ]
    },
    {
@@ -34553,7 +34650,7 @@
     "id": "NB/11#3",
     "source": "twin.json",
     "input": "twin.stale",
-    "fault": "binding.1 → \"other\" 拒絕 binding",
+    "fault": "保持不變 · amend_binding / twin.stale",
     "expect": [
      409,
      409,
@@ -34591,7 +34688,7 @@
      }
     ],
     "stimulus": [
-     "binding.1"
+     "amend_binding"
     ]
    },
    {

@@ -37,6 +37,8 @@ class Faults(unittest.TestCase):
             for p in d["planned"]:
                 p["evidence"]=alias[p["evidence"]]
             d["origin"]=alias[d["origin"]]
+            for r in d["materials"].values():
+                r["evidence"]=alias[r["evidence"]]
             d["rediscovery"]["evidence"]=alias[d["rediscovery"]["evidence"]]
             for name,material in d["reads"].items():
                 d["reads"][name]=[alias[x] for x in material]
@@ -95,7 +97,7 @@ class Faults(unittest.TestCase):
         data["decisions"]["renamed"]=data["decisions"].pop(row["id"])
         row["id"]="renamed"
         p=policy.preview_inputs(data)
-        change=policy.revisions(p)["items"]
+        change=policy.revisions(data)["items"]["preview"]
         self.assertEqual(change["items"],p["items"]+["renamed"])
 
     def test_alternate_correction_ids(self):
@@ -142,10 +144,10 @@ class Faults(unittest.TestCase):
 
     def test_new_terminal_binding(self):
         before=policy.preview_inputs(DATA["habits"])
-        after=policy.revisions(before)["feedback"]
+        after=policy.revisions(DATA["habits"])["feedback"]
         rows=after["feedback"]
         self.assertIsInstance(rows,list)
-        self.assertEqual(rows[:-1],before["feedback"])
+        self.assertEqual(rows[:-2],before["feedback"])
         self.assertEqual([r["type"] for r in rows[-2:]],["shown","response"])
         self.assertEqual(rows[-1]["suggestion_id"],rows[-2]["suggestion_id"])
         self.assertEqual(rows[-1]["seq"],len(rows))
@@ -278,7 +280,7 @@ class Faults(unittest.TestCase):
 
     def test_undecided_unchanged(self):
         self.assertEqual(run("habits")["states"][2],["h2"])
-        self.assertEqual(run("habits",lambda d:d["decisions"].update(h1="kept"))["states"][2],["h2"])
+        self.assertEqual(run("habits",lambda d:(d["decisions"].update(h1="kept"),d["preview"].update(output_after=d["layouts"])))["states"][2],["h2"])
 
     def test_other_study_unchanged(self):
         self.assertEqual(run("habits")["states"][1],["h3"])
@@ -356,6 +358,7 @@ class Faults(unittest.TestCase):
     def test_mixed_grid(self):
         def edit(d):
             d["references"][0]=None
+            d["design_ref"]=records.bind_design(d)[1]
             for n,row in enumerate([dict(state="not_run",reason="budget"),
                     dict(state="failed",reason="error"),dict(state="done",output=1,leaked=True),
                     dict(state="done",output=0,visible=[]),dict(state="done",output=1,graded=False)],1):
@@ -421,7 +424,7 @@ class Faults(unittest.TestCase):
 
     def test_once(self):
         self.assertEqual(run("action")["unique"],1)
-        self.assertEqual(run("action",lambda d:d["forecasts"].pop())["unique"],1)
+        self.assertEqual(run("action",lambda d:[d[k].pop() for k in ("forecasts","plan_versions","forecast_experiences")])["unique"],1)
 
     def test_sealed_plan(self):
         self.assertEqual(run("action")["original"],90)

@@ -1,11 +1,13 @@
 """Synthetic P15. Hand-worked outcomes plus an independent arithmetic oracle."""
 import argparse
+from copy import deepcopy
 from decimal import Decimal as D
 from pathlib import Path
 import sys
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT))
+from records import bind_design
 from common import encode, digest, need, read, utc
 
 
@@ -25,7 +27,7 @@ def panel():
                 opinions=["僅新版","僅新版","先查"], reasons=["混記","顯著","混記"],
                 decision="僅新版", finding="混記", permissions=[False,True],
                 predictions=["可讀取混記","免返工"], review="review-7", task="測量",
-                series=[dict(version=v,question="核查",material="欄義",seat="agy",prior=h,
+                series=[dict(study='review-7' if v else 'review-6',version=v,question="核查",material="欄義",seat="agy",prior=h,
                              answers=list(map(int,s))) for v,h,s in
                         [("v1",True,"1111111100"),("v1",False,"1111100000"),
                          (None,True,"1"),(None,False,"0")]],
@@ -60,7 +62,7 @@ def panel():
                   memory=dict(cases=1,valid=20,pp=(8-5)*10,by_condition=[[8,10],[5,10]],
                               unknown=2,filtered=20,groups=1,n_paired=10,rates=["4/5","1/2"],
                               warning="不能直接相減",gap=None,origins=["核查"]),
-                  track_back=True,follow_checks=[False,True,False,False],agreement_count=2,
+                  track_back=[["核查","欄義"]],follow_checks=[False,True,False,False],agreement_count=2,
                   denominator=dict(invited=12,absent=0,invalid=0,cannot_judge=0,known_result=0,valid=12),
                   details={name:dict(agreement=i!=2,initial="顯著" if i==1 else "混記",reviewed=i!=1,
                            dispute=i==2,unknown=True) for i,name in enumerate(people[1:])},
@@ -106,6 +108,13 @@ def rounds():
     for r in attempts:
         r["identity"]=dict(panel_study="panel",round=r["round"],condition="independent",
                            rep=1,seat=r["seat"],attempt=1,discussion=None)
+    data["log_round"]=dict(round="transition",condition="independent",
+                           seats=["Claude Code","agy"],absent_after=at(5))
+    for row in data["log"]:
+        row["request_id"]="r"+str(row["seq"])
+    data["log"][1]["execution"]=dict(panel_study=data["study"],round="transition",condition="independent",
+                                     rep=1,seat="Claude Code",attempt=1,discussion=None)
+    data["log"][2].update(seat="agy",at=at(6))
     answer=dict(clean=12,contamination=[],leak_valid=False,discussion_hidden=True,disagreement=2,valid_arms=3,receipts=[2,3,4,5]*3,extra_invalid=[True]*4,exposed=True,other_rounds=2,
                 unchanged=True,diagnosis=["Codex"],gap=["agy"],dialogue=True,
                 revisions=1,isolated=True,own_only=9,no_history=3,reconsider=["限新","推廣","限新"],
@@ -173,6 +182,8 @@ def habits():
                            stream=[True,False,True,True],timeout=2),
                 signals="response manual settings correction habit share revoke".split(),
                 locks=[["revoke","confirm"],["confirm","revoke"],["commit","crash","revoke","recover"]])
+    for judgment in data["judgments"]:
+        judgment["version"]=1
     answer=dict(layout_scenarios=1,full_text=True,cross_node=2,same_node=2,potential=["h3"],single=0,reminders=[False]*3,rejected=0,manual=True,followed=2,said=["当时我在写理论解释"],
                 inferred_separate=True,no_reason=True,no_dnd=True,questioned=["h1"],direct=["h1","h2"],
                 similar_here=["s1"],similar_elsewhere=["s2"],difference=["節點","屏幕","後續"],
@@ -185,7 +196,7 @@ def habits():
                 missing="缺原始提醒",old_suppression=True,old_node=None,study_visible=["甲"],summary=False,
                 admin_error="未能查",revoked="已撤權",restricted=["h3"],summary_effect=True,
                 remaining=[False,True],admin_only=True,confirmed_disabled=True,
-                preview={k:409 for k in (*data["preview"],"feedback","events","input")},
+                preview={k:409 for k in (*data["preview"],"feedback","events","input","scope","decisions","judgments")},
                 single_down=False,timing=False,active_round=True,
                 snapshots=[["side","inline","bottom"]]*2+[["inline","side","bottom"]],conflicts=["ok","ok","correction_conflict"],updates=["active","needs_review"],
                 stored=True,recompute=["相同","不同","僅快照"],partial=[["乙"],["丁"]],
@@ -216,7 +227,15 @@ def branches():
               changes=[[1,0,0],[0,1,0],[0,0,1],[1,1,1]],start_week=2,
               outcomes=["續","續","停","續"],stop=2)
     data.update(sources=["欄義","舊例","同期反例","截稿"],horizon=3,starts=[2]*4,step_at=at(2),reads={k:["欄義"] for k in ("copy","search","paragraph","summary")},
-                after=[dict(choice=x,state="stopped" if i==2 else "running") for i,x in enumerate(data["outcomes"])])
+                people={"Codex":"seat","我":"researcher"},
+                materials={"獨立核查":dict(evidence="日誌",available_at=at(3))})
+    initial=[dict(start=data["start_week"],conditions=row,choice=choice,state="running")
+             for row,choice in zip(data["changes"],data["outcomes"])]
+    edited=deepcopy(initial)
+    edited[data["edit"]]["choice"]="停"
+    stopped=deepcopy(edited)
+    stopped[data["stop"]]["state"]="stopped"
+    data["trace"]=dict(before=initial,after_edit=edited,after_stop=stopped)
     return data,dict(joint_causes=sorted(["測量","期限"]),duration_match=True,duration_claim=True,disputed_steps=[2],trace=["欄義","發言","改判"],adjacent="temporal",versions=2,decision="丙",
                      divergence=2,original=True,unresolved=True,without_choice=None,
                      arms=[[False,False],[True,False],[False,True],[True,True]],
@@ -264,18 +283,20 @@ def twin():
                      readings=8,classes=["unverified","retrospective","prospective","retrospective"],
                      new_set=True,legal=9,illegal=True,blocked=True,after_group=[0,3],resumed_open=[1,2],
                      reset="predicting",late=True,matched=[[[True,True],[False,True],[False,True]],
-                        [[False,True],[False,True],[False,True]],[[False,True],[False,True],[False,True]],
+                        [[False,None],[False,None],[False,None]],[[False,True],[False,True],[False,True]],
                         [[True,True],[False,True],[False,True]]],
                      correct=["甲","丁"],different=["乙","丙"],reason_pair=["期限","測量"],blank="待核實",
                      prospective_pair=2,old_intact=True,late_found=True,excluded_unknown=True,
                      candidates=[0,1],direct=["預測"],indirect=["比較"],unrelated=True,
                      preview_versions=0,pending=False,grid_n=9,independent_items=[3],
-                     note_leak=True,note_class="retrospective",backtest_hit=None,retained_forecasts=True,forecast_changes=[True,True],before_answer=True,due_sealed=True,stale=[409]*4,excluded=True,rerun=[1,2],
+                     note_leak=True,note_class="retrospective",backtest_hit=None,amend_states={"預測":"done","比較":"done","另案":"excluded","無關":"unaffected"},
+                     retained_forecasts=[dict(period=p,version=v,choice=c) for p,v,c in
+                                         [("研一",1,0),("研二",1,1),("研二",2,0)]],forecast_changes=[True,True],before_answer=True,due_sealed=True,stale=[409]*4,excluded=True,rerun=[1,2],
                      remaining=1,retained=True,future=2)
 
 
 def action():
-    data=dict(study="甲",sealed_plan=0,reassess=3,plan=[7,14,90],episodes=[
+    data=dict(study="甲",sealed_plan=0,reassess=dict(experience="改期",forecast=1),forecast_experiences=["預試"]*3,plan_versions=[1]*3,plan=[7,14,90],episodes=[
         # per stage: first person evidence, then helper activity and explicit stops
         dict(id="預試",want=1,decide=2,start=5,work=[5,12],helper=[],stop=[14]),
         dict(id="補記",want=1,decide=2,start=8,work=[8],helper=[21],stop=[]),
@@ -290,7 +311,8 @@ def action():
     return data,dict(observations=[["對","對","對","錯"],["對","對","錯","未知"],["未知"]*4],
                      stages=[["對","對","對","錯"],["對"]*4,["對"]+["未預測"]*3],
                      first=["continue","start",None],unique=1,unknown="未知",helper="只有助手紀錄",
-                     revised=True,original=90,conflict=True,uncertain=None,progress="未知",
+                     revised=True,original=90,conflict=True,uncertain=[None]*3,first_by_forecast=["continue",None,None],
+                     restarts={x:[] for x in ("預試","補記","缺漏","改期")},progress="未知",
                      history=2,not_due="未到期",checks=["對","錯","未知"]*3+["對","未知","錯"],
                      reassessment=[None,"continue"],restart=["對",[20]],resumed=[20],priority=["未預測"]*4+["錯"]*3+["未到期"]*2+["對"])
 
@@ -312,6 +334,7 @@ def cross():
         counts.append(sum(choices))
     a,b,c,d = counts
     data.update(bank="log",study="甲",period="研一",sparse=[None,None],early_answer=None)
+    data["design_ref"]=bind_design(data)[1]
     return data,dict(full=dict(correct=counts,n=[20]*4,pp=[(b-a)*5,(d-c)*5,(c-a)*5,(d-b)*5,(a+d-b-c)*5],
                                gain=4,loss=1,common=ids,
                                contrasts=[dict(questions=ids,n_common=20,pp=p) for p in (10,15,20,25,5)],
@@ -340,6 +363,10 @@ def gate():
               internal=["lookup","debit"],opened=["answered","postponed","skipped"],
               owner="longterm",access="read start forecast judge release need edit score finish tool recover".split(),
               modes=["budget","disabled","failed_limit"])
+    data["rights_log"]=[dict(seq=1,op="withdraw",source="甲",version=1),
+                        dict(seq=2,op="grant",source="甲",version=2)]
+    data["checkpoints"]=[dict(point=p,at=data["now"],rights=r,states=s)
+                         for p,(r,s) in zip(data["points"],[(0,1),(0,1),(1,2),(2,3),(2,3)])]
     return data,dict(unregistered=1,points=[False]*5,settled=[2,False],debits=1,budget=[False,False,True],
                      disabled=["start"],invalidated=True,affected=[True,False],released=[5,5,0,0],
                      interrupt="unverified",recovered=[2,0],waiting=2,idempotent=True,remaining=3,
@@ -417,6 +444,7 @@ def daily():
     routes="tree selections selections/{id} jobs jobs/{id} events budget session/{study} decisions mainline layouts layouts/feedback layouts/settings overview scene habits/effective".split()
     routes+=["runs/{id}/"+x for x in "levers maps coefficient units/{u} records/{r} trace".split()]
     files={"daily/"+r+".json":dict(items=[r]) for r in routes}
+    files["daily/overview.json"]=dict(items=["日常"])
     files["daily/jobs.json"]={"jobs":["日常"]}
     files["daily/budget.json"]={"charges":[3,2]}
     files["daily/events.json"]={"public":["建立","完成"]}
@@ -425,11 +453,11 @@ def daily():
     responses=[]
     for r in routes:
         key="daily/"+r+".json"
-        body={"jobs":["日常"]} if r=="jobs" else {"items":[r]}
+        body=deepcopy(files[key])
         body={"events":{"seq":[1,2]},"budget":{"used":5},"habits/effective":{"suppress":True}}.get(r,body)
         responses.append(dict(route="GET /v1/"+r,reads=[key]+(["daily/ledger.json"] if r in ("jobs","events","budget","overview") else []),body=body))
-    return {phase:dict(files=files,extra={"longterm/settings":enabled,
-                  "longterm/ledger":[dict(owner="longterm",job="長期",charges=[7],events=["內部"],seat="agy")]},responses=responses)
+    return {phase:dict(files=deepcopy(files),extra={"longterm/settings":enabled,
+                  "longterm/ledger":[dict(owner="longterm",job="長期",charges=[7],events=["內部"],seat="agy")]},responses=deepcopy(responses))
             for phase,enabled in [("before",True),("after",False)]},dict(equal=22,isolated=True)
 
 
@@ -444,9 +472,81 @@ def build():
     return docs,answer
 
 
+# Source contracts are maintained separately from the construction routines.
+FIELDS={
+    "panel":"authors blind change control decision exposures factors filter finding invited labels missing opinions paper participating people permissions predictions reasons reveal review rubrics schedule scores series submit task texts unknown",
+    "rounds":"arms attempts author challenge conditions confirmed discussion_reads evidence extra extras history history_parts issues leaked log log_round modes old opposite order other paused preference requested response roles rounds seats shared study supplement transitions triggers whitelist",
+    "stop":"attempts batch budgets cap delta minimum modes pair paused progress series window",
+    "habits":"cache cli conflict counts decision_seq decisions edits effective events feedback finished history include_new judgments layouts legacy locks models modes preview reason restore rules settings signals supersedes switches transitions versions views",
+    "branches":"actors changes choices chronological clocks confirmed edit evidence explanations failure graph horizon intervention links materials months opposite options origin origin_types outcomes paths people planned positions reads reason rediscovery sources start_week starts step_at stop supply tone trace",
+    "twin":"action_at_reveal actual anchors base before_routes before_start_edit binding blank budgets choices classification contexts costs cutoffs decision_ids due_routes early events forecast forecast_log graph grid independent marked note orphan_event participation paths peek periods person prediction prediction_ids projections questions reasons reasons_shared recent schedule sealed_events states study subjects summary today unanswered unknown versions",
+    "action":"checks deadline episodes forecast_experiences forecasts max_gap observed offline plan plan_versions plans reassess reschedule sealed_plan study",
+    "cross":"available bank budgets cells common confirmed cost design_ref early_answer exceptions importance joint models period questions references rubric selected sources sparse study versions",
+    "gate":"access batch budgets cancel checkpoints claimed costs execution expires grants guaranteed guard handoff identities internal lookup modes now opened operations outputs owner points protects registered resolver revoke rights_log role source states token_valid usage views",
+    "decisions":"actors operations",
+    "daily":"after before"
+}
+
+
+def inspect_daily(workspace):
+    files=workspace["files"]
+    jobs,fees,events=[],[],[]
+    reserved=set()
+    for owner,rows in [("longterm",workspace["extra"]["longterm/ledger"]),("daily",files["daily/ledger.json"])]:
+        names=set()
+        path="daily.json "+owner+"/ledger"
+        need(isinstance(rows,list) and rows,path,"ledger missing")
+        for r in rows:
+            need(set(r)==set("job owner charges events".split())|({"seat"} if owner=="longterm" else set())
+                 and r["owner"]==owner,path,"ledger fields")
+            name=r["job"]
+            need(type(name) is str and name and name not in names,path+".job","unique id")
+            names.add(name)
+            need(isinstance(r["charges"],list) and all(type(x) is int and x>=0 for x in r["charges"]),
+                 path+".charges","nonnegative integer")
+            need(isinstance(r["events"],list) and all(type(x) is str and x for x in r["events"]),
+                 path+".events","nonempty string")
+            if owner=="daily":
+                jobs.append(name)
+                fees.extend(r["charges"])
+                events.extend(r["events"])
+            else:
+                need(type(r["seat"]) is str and r["seat"],path+".seat","identity")
+                reserved.update([name,r["seat"],*r["events"]])
+    def scan(obj,path):
+        if isinstance(obj,str):
+            need(obj not in reserved,path,"longterm value")
+        if isinstance(obj,dict):
+            for key,value in obj.items():
+                scan(value,path+"."+key)
+        if isinstance(obj,list):
+            for i,value in enumerate(obj):
+                scan(value,path+"."+str(i))
+    scan(files,"daily.json files")
+    sources=dict(overview=dict(items=jobs),jobs=dict(jobs=jobs),events=dict(public=events),budget=dict(charges=fees))
+    routes=set()
+    for response in workspace["responses"]:
+        route=response["route"]
+        name=route[8:]
+        path="daily/"+name+".json"
+        need(route not in routes and route.startswith("GET /v1/") and path in files and
+             response["reads"]==[path]+(["daily/ledger.json"] if name in sources else []),route,"reads")
+        routes.add(route)
+        raw=files[path]
+        need(encode(raw)==encode(sources.get(name,raw)),path,"ledger projection")
+        body=dict(events=dict(seq=list(range(1,len(events)+1))),budget=dict(used=sum(fees)),
+                  **{"habits/effective":dict(suppress=files["daily/habits/effective.json"]["rejected"]>=2)})
+        scan(response["body"],route+".body")
+        need(encode(response["body"])==encode(body.get(name,raw)),route,"body")
+    need(len(routes)==22 and len(files)==23,"daily.json","route coverage")
+
+
 def preflight(docs,answer):
     """Check the recipe itself, even when constructing an empty destination."""
+    need(set(docs)=={k+".json" for k in FIELDS},"sources","file set")
     for path,doc in docs.items():
+        fields=set(FIELDS[path[:-5]].split())|{"synthetic"}
+        need(set(doc)==fields,path,"fields "+str(set(doc)^fields))
         need(doc.get("synthetic") is True and answer.get(path[:-5]),path,"unmarked or unanswered")
         encode(doc)
     panel_data=docs["panel.json"]
@@ -507,17 +607,97 @@ def preflight(docs,answer):
     for row in rounds_data["attempts"]:
         need(row["received"]==["問題","證據","匿名方案","來源","結果"][:2+rounds_data["rounds"].index(row["round"])],
              "rounds.json attempts.received","stage whitelist")
-    import panel as judges
-    import twin as forecasts
-    import policy
-    for reducer in (judges.panel,judges.rounds,judges.stop,judges.branches,forecasts.twin,forecasts.action,
-                    forecasts.cross,policy.habits,policy.decisions,policy.daily,policy.gate):
-        k=reducer.__name__
-        try:
-            got=reducer(docs[k+".json"])
-        except ValueError as exc:
-            raise ValueError(k+".json "+str(exc)) from exc
-        need(encode(got)==encode(answer[k]),k+".json","independent oracle mismatch")
+    for phase in ("before","after"):
+        inspect_daily(day[phase])
+    identities=set()
+    for r in panel_data["series"]:
+        need(panel_data["people"].get(r["seat"])=="seat","panel.json seat","eligibility")
+        for n,value in enumerate(r["answers"],1):
+            ident=(r["study"],r["seat"],r["prior"],n)
+            need(ident not in identities,"panel.json series","duplicate execution")
+            identities.add(ident)
+            need(type(value) is int and value in (0,1),"panel.json series.answers","binary")
+    config=rounds_data["log_round"]
+    completed=set()
+    requests=set()
+    need([e["op"] for e in rounds_data["log"]]==rounds_data["transitions"],"rounds.json log","order")
+    for i,event in enumerate(rounds_data["log"],1):
+        op=event["op"]
+        need(event["seq"]==i and event["request_id"] not in requests and
+             event["actor"]==("system" if op=="seal" else "researcher"),"rounds.json log","id and actor")
+        requests.add(event["request_id"])
+        if op=="submit":
+            ident=event["execution"]
+            need(ident["round"]==config["round"] and ident["panel_study"]==rounds_data["study"]
+                 and ident["condition"]==config["condition"] and ident["discussion"] is None,
+                 "rounds.json log.execution","binding")
+            completed.add(ident["seat"])
+        if op=="absent":
+            completed.add(event["seat"])
+        if op=="seal":
+            need(completed==set(config["seats"]),"rounds.json log.seal","coverage")
+    need(all(set(row)<=set("01-") for row in stop_data["series"]),"stop.json series","binary")
+    preview=h["preview"]
+    versions=[j["version"] for j in h["judgments"]]
+    need(all(type(v) is int and v>0 for v in versions) and encode(versions)==encode(preview["habits"]),
+         "habits.json preview.habits","unknown version")
+    lookup={j["id"]:j for j in h["judgments"]}
+    need(set(lookup)==set(h["decisions"]) and set(preview["items"])<=set(lookup)
+         and preview["rule_version"] in h["rules"],"habits.json preview.items","reference")
+    selected=lookup[preview["items"][0]]
+    shown={r["suggestion_id"]:r for r in h["feedback"] if r["type"]=="shown"}
+    base=shown[selected["cites"][0]]
+    post=h["layouts"][:]
+    if (selected["about"]=="layout" and h["decisions"][selected["id"]]=="confirmed"
+            and base["round_id"]["node"] in h["edits"][0]):
+        post.remove(base["layout_id"])
+        post.insert(0,base["layout_id"])
+    need(preview["output_before"]==h["layouts"],"habits.json preview.output_before","snapshot")
+    need(preview["output_after"]==post,"habits.json preview.output_after","snapshot")
+    b=branches_data
+    need(all(a in b["people"] for a in b["actors"]),"branches.json actors","unregistered")
+    recovery=b["rediscovery"]
+    item=b["materials"].get(recovery["source"])
+    need(item and item["evidence"]==recovery["evidence"] and
+         utc(recovery["at"])>=max(utc(item["available_at"]),utc(b["step_at"])) and
+         all(t is None or utc(b["step_at"])<=utc(t)<=utc(recovery["at"]) for t in b["supply"]),
+         "branches.json rediscovery","availability")
+    before=[dict(start=b["start_week"],conditions=x,choice=y,state="running") for x,y in zip(b["changes"],b["outcomes"])]
+    for name in ("before","after_edit","after_stop"):
+        if name=="after_edit":
+            before[b["edit"]]["choice"]="停"
+        if name=="after_stop":
+            before[b["stop"]]["state"]="stopped"
+        need(before==b["trace"][name],"branches.json trace."+name,"unexpected sibling edit")
+    allowed={"pending":{"answer":"answered","skip":"skipped","postpone":"postponed"},
+             "answered":{"retake":"answered"},"skipped":{"resume":"pending"},"postponed":{"resume":"pending"}}
+    for seq in twin_data["states"]:
+        state="pending"
+        for op in seq:
+            need(op in allowed[state],"twin.json states","invalid transition")
+            state=allowed[state][op]
+    need(all(type(mark) is list for mark in twin_data["marked"]),"twin.json marked","pair list")
+    need(twin_data["sealed_events"]==[[i,j] for i,row in enumerate(twin_data["participation"])
+                                      for j,flag in enumerate(row) if flag],"twin.json sealed_events","pair coverage")
+    note=twin_data["note"]
+    need(not note["formed_at"] or utc(note["formed_at"])<=utc(note["ingested_at"]),"twin.json note","formation")
+    a=docs["action.json"]
+    for row in a["episodes"]:
+        need(not row["stop"] or row["start"] is not None and min(row["stop"])>=row["start"],
+             "action.json stop","before start")
+    need(set(a["forecast_experiences"])<={r["id"] for r in a["episodes"]} and
+         all(0<v<=len(a["plans"]) for v in a["plan_versions"]) and
+         0<=a["reassess"]["forecast"]<len(a["forecasts"]),"action.json forecasts","reference")
+    need(grid["design_ref"]==bind_design(grid)[1],"cross.json design_ref","unregistered")
+    for i,row in enumerate(grid["cells"]):
+        need(row["model"]==grid["models"][i//len(grid["sources"])] and
+             all(type(v) is int and v in (0,1) for v in row["output"]),"cross.json cells.output","binary")
+    need(all(type(x) is int and x>=0 for x in gate_data["costs"]),"gate.json costs","nonnegative")
+    prior=(0,1)
+    for point,c in zip(gate_data["points"],gate_data["checkpoints"]):
+        need(point==c["point"] and prior[0]<=c["rights"]<=len(gate_data["rights_log"])
+             and prior[1]<=c["states"]<=len(gate_data["states"]),"gate.json checkpoints","cursor")
+        prior=c["rights"],c["states"]
     encode(answer)
 
 

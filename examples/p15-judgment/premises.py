@@ -166,11 +166,26 @@ FIXED["panel"].update(participating=["我"]+SEATS,exposures=[],filter=dict(seat=
                       schedule=["稿一","校對"],unknown="新版漏記")
 FIXED["rounds"].update(study="panel",evidence=["診斷","欄義"],issues=["可比性"],history_parts=["證據","理由","結論","討論"],
     whitelist=FIXED["rounds"]["arms"],discussion_reads=[{"closed":False,"read":False}]*4,
-    log=[dict(seq=i,op=op,actor="system" if op=="seal" else "researcher")
+    log=[dict(seq=i,request_id=f"r{i}",op=op,actor="system" if op=="seal" else "researcher")
          for i,op in enumerate(FIXED["rounds"]["transitions"],1)])
-FIXED["action"].update(study="甲",sealed_plan=0,reassess=3)
+FIXED["rounds"]["log_round"]=dict(round="transition",condition="independent",
+    seats=["Claude Code","agy"],absent_after=at(5))
+FIXED["rounds"]["log"][1]["execution"]=dict(panel_study="panel",round="transition",
+    condition="independent",rep=1,seat="Claude Code",attempt=1,discussion=None)
+FIXED["rounds"]["log"][2].update(seat="agy",at=at(6))
+FIXED["gate"]["rights_log"]=[dict(seq=i,op=op,source="甲",version=i)
+                             for i,op in enumerate(["withdraw","grant"],1)]
+FIXED["gate"]["checkpoints"]=[dict(point=p,at=at(8),rights=i,states=i+1)
+                              for i,p in zip([0,0,1,2,2],FIXED["gate"]["points"])]
+FIXED["action"].update(study="甲",sealed_plan=0,reassess={"experience":"改期","forecast":1},
+                       plan_versions=[1,1,1],forecast_experiences=["預試"]*3)
 FIXED["branches"].update(sources=["欄義","舊例","同期反例","截稿"],horizon=3,starts=[2]*4,step_at=at(2),reads=dict.fromkeys(["copy","search","paragraph","summary"],["欄義"]),
-                         after=[dict(choice=x,state="stopped" if i==2 else "running") for i,x in enumerate("續續停續")])
+                         people={"Codex":"seat","我":"researcher"},
+                         materials={"獨立核查":{"evidence":"日誌","available_at":at(3)}})
+FIXED["branches"]["trace"]={phase:[dict(start=2,conditions=c,choice=v,
+    state="stopped" if phase=="after_stop" and n==2 else "running")
+    for n,(c,v) in enumerate(zip(FIXED["branches"]["changes"],choices))]
+    for phase,choices in [("before","續續停續"),("after_edit","續停停續"),("after_stop","續停停續")]}
 FIXED["twin"].update(study="甲",prediction_ids=["預測","另案","無關"],decision_ids=["預測","另案","無關"],
     participation=[[True,True],[True,False],[True,True],[True,True]],marked=[[],[[1,1]]],
     sealed_events=[[i,j] for i in range(4) for j in range(2) if (i,j)!=(1,1)])
@@ -178,7 +193,7 @@ FIXED["decisions"]["actors"]=dict.fromkeys(["http","cli","tool","recovery","expo
 
 FIXED["twin"].update(before_routes=["list","notice","branch"],due_routes=["question","notice","preview"])
 ADDITIONAL={"twin":"forecast_log","habits":"feedback events reason judgments preview","panel":"series","rounds":"attempts",
-            "branches":"planned","action":"episodes","stop":"series","cross":"cells exceptions","daily":"before after"}
+            "branches":"planned","action":"episodes","stop":"series","cross":"cells exceptions design_ref","daily":"before after"}
 
 
 def structure(key,d):
@@ -186,7 +201,7 @@ def structure(key,d):
     need(type(d) is dict and set(d)==expected,key+".json","fields "+str(expected.symmetric_difference(d) if type(d) is dict else "object"))
     for name,v in d.items():
         typ=type(FIXED[key][name]) if name in FIXED[key] else (
-            bool if name=="synthetic" else dict if name in ("preview","before","after") else list)
+            bool if name=="synthetic" else dict if name in ("preview","before","after","design_ref") else list)
         need(type(v) is typ and (typ not in (list,dict) or v or name=="exposures"),key+".json "+name,"type/empty")
 
 
@@ -200,7 +215,7 @@ def condition(key,d):
         fixed("series",len(d["series"]),4)
         for i,r in enumerate(d["series"]):
             fixed("series."+str(i),{k:t for k,t in r.items() if k!="answers"},
-                  dict(task="測量",version="v1" if i<2 else None,question="核查",material="欄義",seat="agy",prior=i%2==0))
+                  dict(study="review-7" if i<2 else "review-6",task="測量",version="v1" if i<2 else None,question="核查",material="欄義",seat="agy",prior=i%2==0))
             need(type(r.get("answers")) is list and len(r["answers"])==(10 if i<2 else 1) and
                  all(type(a) is int and a in (0,1) for a in r["answers"]),"panel.json series.answers","binary repeats")
             if i>=2:
@@ -220,7 +235,7 @@ def condition(key,d):
                                    for i,n in enumerate(["比較","討論"])])
         fixed("reason",d["reason"],[dict(suggestion_id="s0",origin=o,text=t) for o,t in
                     [("system","未說明"),("researcher","当时我在写理论解释")]])
-        fixed("judgments",d["judgments"],[dict(id=f"h{i+1}",about="timing" if i==1 else "layout",
+        fixed("judgments",d["judgments"],[dict(id=f"h{i+1}",version=1,about="timing" if i==1 else "layout",
               confirmed=i!=1,source="helper",effect="suppress" if i==1 else "down",
               cites=["s2" if i==2 else "s0"],statement=t) for i,t in enumerate(["我不喜欢并排布局","勿擾","缺列"])])
         fixed("preview",d["preview"],dict(version=1,researcher_setting=1,output_before=d["layouts"],
