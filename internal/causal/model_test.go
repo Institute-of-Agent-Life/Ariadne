@@ -91,8 +91,8 @@ func TestP10_R05_10_Layout(t *testing.T) {
 func TestDanglingParts(t *testing.T) {
 	for name, edit := range map[string]func(*Model){
 		"moderator": func(m *Model) { m.Moderations = []Moderation{{ID: "w", Moderator: "nobody"}} },
-		"control":   func(m *Model) { m.Controls = []Control{{Node: "nobody"}} },
-		"itself":    func(m *Model) { m.Controls = []Control{{Node: "x", Outcomes: []string{"x"}}} },
+		"control":   func(m *Model) { m.Controls = []Control{{ID: "c", Node: "nobody"}} },
+		"itself":    func(m *Model) { m.Controls = []Control{{ID: "c", Node: "x", Outcomes: []string{"x"}}} },
 	} {
 		m := Model{Nodes: []Node{{ID: "x"}}}
 		must(t, m.check())

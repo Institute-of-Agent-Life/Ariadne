@@ -311,6 +311,8 @@ func TestP10_R05_05_Hit(t *testing.T) {
 	denied(t, m, "moderation_missing", "retarget", object{"moderation": "w-nobody", "edge": "resp-intent"})
 	denied(t, m, "edge_missing", "retarget", object{"moderation": "w-trust", "edge": "nothing"})
 	denied(t, m, "moderation_exists", "retarget", object{"moderation": "w-trust", "edge": "speed-resp"})
+	touching := l.apply(t, m, "add_edge", object{"edge": Edge{ID: "trust-intent", From: "trust", To: "intent"}})[0]
+	denied(t, touching, "node_is_endpoint", "retarget", object{"moderation": "w-trust", "edge": "trust-intent"})
 
 	cut := l.apply(t, m, "remove_edge", object{"edge": "speed-resp"})[0]
 	again := l.apply(t, cut, "retarget", object{"moderation": "w-trust", "edge": "resp-intent"})[0]
@@ -464,6 +466,7 @@ func TestP10_R05_08_Fork(t *testing.T) {
 	}
 	busy := l.apply(t, hung, "add_edge", object{"edge": Edge{ID: "speed-warmth", From: "speed", To: "warmth"}})[0]
 	denied(t, busy, "mediator_on_another_path", "fork_order", object{"edge": "resp-intent", "mediators": []string{"warmth", "ability"}, "keep_direct": false})
+	denied(t, m, "node_is_endpoint", "fork_order", object{"edge": "resp-intent", "mediators": []any{"intent", l.node("ability")}, "keep_direct": false})
 	denied(t, m, "edge_missing", "fork_order", object{"edge": "nothing", "mediators": x["mediators"], "keep_direct": false})
 	denied(t, m, "", "fork_order", object{"edge": "resp-intent", "mediators": []any{l.node("warmth")}, "keep_direct": false})
 	denied(t, m, "", "fork_order", object{"edge": "resp-intent", "mediators": []any{l.node("warmth"), l.node("warmth")}, "keep_direct": false})

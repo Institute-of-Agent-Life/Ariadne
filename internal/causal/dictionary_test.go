@@ -179,3 +179,13 @@ func TestFewSharedUnits(t *testing.T) {
 	got := compare(map[string]string{"a": "1", "b": "2", "c": ""}, map[string]string{"a": "5", "b": "3", "d": "1"})
 	equal(t, got, Independence{Unknown, "few_units", 2})
 }
+
+func TestNotATable(t *testing.T) {
+	fixture(t)
+	run, err := stocked.kept.Open(stocked.run["full"])
+	must(t, err)
+	for _, file := range []string{"data/nowhere.csv", "outputs/out/model.json"} {
+		_, err := run.table(file)
+		is(t, err, refs.ErrInvalid)
+	}
+}
