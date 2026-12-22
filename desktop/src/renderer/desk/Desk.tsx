@@ -50,6 +50,8 @@ export function Desk({ place, hidden, lead, onMade }: {
   // Runs and previews that a helper finished belong on the map as well.
   const made = desk.jobs.filter(j => j.exec === 'exited' && ['run', 'preview'].includes(j.kind)).length
   useEffect(() => { if (desk.ready) onMade?.(made) }, [desk.ready, made])
+  // What is open stays open when a newer task arrives.
+  useEffect(() => { if (desk.ready && !picked && task) setPicked(task.task.task_id) }, [desk.ready, picked, task])
   const enter = async (id: string) => { await desk.refresh(); setPicked(id); setView('work') }
   const known = new Set(desk.tasks.map(t => t.task.task_id))
   const loose = desk.jobs.filter(j => !known.has(j.task_id))
@@ -81,7 +83,7 @@ export function Desk({ place, hidden, lead, onMade }: {
       </>}
       {view === 'drafts' && <>
         <Drafts tasks={desk.tasks} lead={lead} />
-        <Ideas tick={tick} tasks={desk.tasks} lead={lead} open={enter} />
+        <Ideas studyOf={place.studyOf} tick={tick} tasks={desk.tasks} lead={lead} open={enter} />
       </>}
     </div>
     <aside>

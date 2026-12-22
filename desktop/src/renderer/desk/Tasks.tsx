@@ -276,7 +276,7 @@ function Delegated({ task, place, lead }: { task: Task; place: Place; lead: Lead
       <p>代码变更 · {d.result.code_change || '未接收'}</p>
       {d.result.changes?.map(c => <p key={c.path}>{c.op} {c.path} · {c.kind}</p>)}
       {d.result.reasons?.map((r, i) => <p key={i} title={r.code} className="warning">{[plain(r.code), r.path, r.detail].filter(Boolean).join(' · ')}</p>)}
-      {d.result.code_change && <Changed id={d.result.code_change} task={task} place={place} lead={lead} />}
+      {d.result.code_change && <Changed key={d.result.code_change} id={d.result.code_change} task={task} place={place} lead={lead} />}
     </>}
   </div>
 }

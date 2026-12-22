@@ -304,6 +304,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
   }
 
   const study = tree?.studies?.find(s => s.id === ctx?.study) ?? (tree?.studies?.length === 1 ? tree.studies[0] : undefined)
+  const studyOf = (run: string) => tree?.studies?.find(s => s.branches.some(b => b.runs.some(r => r.run_id === run)))?.id
   const planned = plans?.states.find(s => s.proposal.id === ctx?.branch)?.proposal.label
   function turn(name: MapName) {
     if (desk === 'open') leaveDesk()
@@ -351,7 +352,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
         <span data-testid="ctx-time">时间 <b>{ctx?.time ? ctx.time.from + ' 至 ' + ctx.time.to : '—'}</b></span>
       </div>
     </header>
-    {desk !== 'never' && <Desk hidden={desk !== 'open'} lead={lead} onMade={n => { made.current.now = n }} place={{ study: ctx?.study ?? tree?.studies[0]?.id ?? '',
+    {desk !== 'never' && <Desk hidden={desk !== 'open'} lead={lead} onMade={n => { made.current.now = n }} place={{ study: ctx?.study ?? tree?.studies[0]?.id ?? '', studyOf,
       run: ctx?.run ?? '', selections: [...cards.values()].flatMap(c => c.phase === 'verified' && c.entry.context.run === ctx?.run
         ? [{ id: c.entry.id, note: c.entry.note, units: [...new Set(c.entry.items.map(i => i.unit))] }] : []) }} />}
     <main hidden={desk === 'open'}>

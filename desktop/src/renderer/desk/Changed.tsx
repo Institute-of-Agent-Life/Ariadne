@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from '../../api'
 import type { ProposalState } from '../../branch'
 import type { CodeChange, Grant, Place, Policy, Task } from '../../desk'
@@ -22,6 +22,10 @@ export function Changed({ id, task, place, lead }: { id: string; task: Task; pla
   // The core takes the unit of a selection, so a group needs one.
   const groups = place.run === base ? place.selections.filter(s => s.units.length === 1) : []
   const group = groups.find(s => s.id === form.impact)
+  // A group that cannot be seen any more is not chosen any more, and it never
+  // turns into the whole batch.
+  const chosen = form.impact === 'all' || !!group
+  useEffect(() => { if (!chosen) setForm(old => ({ ...old, impact: '' })) }, [chosen])
 
   const read = () => run(async () => {
     const [change, { proposals }] = await Promise.all([api<CodeChange>('code-changes/' + id),
@@ -58,7 +62,7 @@ export function Changed({ id, task, place, lead }: { id: string; task: Task; pla
       <small>预览超出这个范围时不能授权。</small>
       <Field id="code-reason" label="理由" area value={form.reason} set={v => setForm({ ...form, reason: v })} />
       <Field id="code-by" label="研究者" value={by} set={setBy} />
-      <button className="primary" data-testid="code-propose" disabled={busy || !form.impact || !form.reason.trim() || !by.trim()}
+      <button className="primary" data-testid="code-propose" disabled={busy || !chosen || !form.reason.trim() || !by.trim()}
         onClick={ask}>据此提出方案</button>
     </> : <>
       <p data-testid="code-proposal">方案 · {made}</p>

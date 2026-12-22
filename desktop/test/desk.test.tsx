@@ -2,7 +2,7 @@
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { Channel, Draft, Item, Policy, Task } from '../src/desk'
+import type { Channel, Draft, Grant, Item, Place, Policy, Task } from '../src/desk'
 import { App } from '../src/renderer/App'
 import { CloseDialog } from '../src/renderer/desk/CloseDialog'
 import { Desk } from '../src/renderer/desk/Desk'
@@ -29,7 +29,7 @@ const errand = (over: Partial<NonNullable<Task['delegation']>> = {}): Task['dele
 const policy: Policy = { schema: 'ariadne.policy/v1', study: 't01', version: 1, grants: null, channels: null, always_ask: ['扩大外发'] }
 const budget = { config: { schema: 's', version: 4, studies: { other: { cost: 9 } }, channels: null, prices: null },
   status: { Consumed: 3, Committed: 2, Queued: 0, Unknown: 1, Seconds: 0, Processes: 0, Count: 0, Limits: {} } }
-const place = { study: 't01', run: 'r1', selections: [{ id: 'sel-1', note: '同文', units: ['08-2025-05'] }] }
+const place: Place = { study: 't01', run: 'r1', selections: [{ id: 'sel-1', note: '同文', units: ['08-2025-05'] }] }
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -452,6 +452,152 @@ test('第一份策略写明研究，并可以指定先停下复核的动作', as
   replies.set('CONFIRM /v1/policy/t01', (b: Sent) => ({ ...b.body.policy as Policy, version: 1 }))
   await click('policy-publish')
   expect(sent('CONFIRM /v1/policy/t01')[0].body).toMatchObject({ base_version: 0, policy: { study: 't01', risks: ['run_derived'] } })
+})
+
+const rules = (at = place) => show(<Desk place={at} hidden={false} lead={vi.fn()} />)
+const grant = (id: string, action: string): Grant => ({ id, executor_fingerprint: 'fp-local', action, limits: {}, expires_at: '2099-01-01T00:00:00Z',
+  object: { study: 't01', base_run_sha256: 'f'.repeat(64), selection: '', selection_version: 0, scopes: ['group'], scripts: [] } })
+
+test('换到另一个研究后，读不到它的策略和额度就没有可发布的草稿，晚到的回复也不算', async () => {
+  replies.set('/v1/budget?study=t01', { ...budget, config: { ...budget.config, studies: { t01: { cost: 90 } } } })
+  await desk()
+  await click('desk-view-rules')
+  await type('policy-autonomy-local', 'trial')
+  expect(find('policy-publish')).toBeTruthy()
+  expect(el<HTMLInputElement>('budget-cost').value).toBe('90')
+  // The other study cannot be read.
+  await rules({ ...place, study: 't02', run: 'r9', selections: [] })
+  for (const id of ['policy-publish', 'budget-publish']) expect(find(id), id).toBeNull()
+  // Its answer comes after the researcher went back.
+  const late = later()
+  replies.set('/v1/budget?study=t02', () => late.reply)
+  replies.set('/v1/policy/t02', { ...policy, study: 't02', version: 7 })
+  await act(async () => [...document.querySelectorAll('button')].find(b => b.textContent === '读取额度')!.click())
+  await rules()
+  await late.give({ ...budget, config: { ...budget.config, studies: { t02: { cost: 2 } } } })
+  expect(el<HTMLInputElement>('budget-cost').value).toBe('90')
+  expect(el('policy').textContent).toContain('版本 1')
+  // An answer about another study is not taken for this one.
+  replies.set('/v1/policy/t01', { ...policy, study: 't02' })
+  await click('policy-reload')
+  expect(find('policy')).toBeNull()
+})
+
+test('重新读取失败后，旧的策略和额度不能再发布', async () => {
+  await desk()
+  await click('desk-view-rules')
+  await type('policy-autonomy-local', 'trial')
+  await type('budget-cost', '5')
+  replies.delete('/v1/policy/t01')
+  replies.delete('/v1/budget?study=t01')
+  await click('policy-reload')
+  await act(async () => [...el('budget').querySelectorAll('button')].find(b => b.textContent === '重新读取')!.click())
+  for (const id of ['policy-publish', 'budget-publish']) expect(find(id), id).toBeNull()
+})
+
+test('等授予对象时撤销的、发布途中撤销的，都不会被晚到的回复加回来', async () => {
+  replies.set('/v1/policy/t01', { ...policy, grants: [grant('g-background', 'background'), grant('g-preview', 'preview')] })
+  await desk()
+  await click('desk-view-rules')
+  const object = later()
+  replies.set('/v1/grant-objects/r1?study=t01', () => object.reply)
+  const revoke = (id: string) => act(async () => el('policy-grant-' + id).querySelector('button')!.click())
+  await click('grant-model_call')
+  await click('grant-add')
+  await revoke('g-background')
+  await object.give(grant('', '').object)
+  const publish = later()
+  replies.set('CONFIRM /v1/policy/t01', () => publish.reply)
+  await click('policy-publish')
+  const body = () => sent('CONFIRM /v1/policy/t01').at(-1)!.body as { base_version: number; policy: Policy }
+  expect(body().policy.grants!.map(g => g.action)).toEqual(['preview', 'model_call'])
+  await revoke('g-preview')
+  await publish.give({ ...body().policy, version: 2 })
+  expect(find('policy-grant-g-preview')).toBeNull()
+  await click('policy-publish')
+  expect(body()).toMatchObject({ base_version: 2, policy: { grants: [{ action: 'model_call' }] } })
+})
+
+test('等授予对象时换了基准运行，晚到的对象不进草稿', async () => {
+  await desk()
+  await click('desk-view-rules')
+  const object = later()
+  replies.set('/v1/grant-objects/r1?study=t01', () => object.reply)
+  await click('grant-model_call')
+  await click('grant-add')
+  await rules({ ...place, run: 'r2', selections: [] })
+  await object.give(grant('', '').object)
+  expect(find('policy-changed')).toBeNull()
+  expect(el<HTMLInputElement>('grant-model_call').checked).toBe(false)
+})
+
+const changedCode = () => {
+  const result = { code_change: 'code-1', changes: [], reasons: null, exit: { code: 0 } }
+  replies.set('/v1/tasks', { tasks: [task({ agent: null, delegation: errand({ provider: 'assist', result }), state: { state: 'completed' }, jobs: [] })] })
+  replies.set('/v1/code-changes/code-1', { id: 'code-1', sha256: 'c0de', change: { files: [], diff: '+x' } })
+  replies.set('/v1/proposals', { proposals: [] })
+  replies.set('POST /v1/proposals', { id: 'prop-1' })
+}
+test('只影响一组的改动：换了运行或选区没了就清掉选择，不会变成整批', async () => {
+  changedCode()
+  await desk()
+  await click('code-look')
+  await type('code-reason', '核对')
+  await type('code-impact', 'sel-1')
+  expect(el('code-propose').disabled).toBe(false)
+  for (const at of [{ ...place, run: 'r2' }, { ...place, selections: [] }]) {
+    await rules(at)
+    expect(el('code-propose').disabled).toBe(true)
+    await rules()
+    expect(el('code-impact').value).toBe('')
+    expect(el('code-propose').disabled).toBe(true)
+    await type('code-impact', 'sel-1')
+  }
+  await click('code-propose')
+  expect(sent('POST /v1/proposals')).toMatchObject([{ base: { run: 'r1' }, selection: { id: 'sel-1' }, code: { impact: { scope: 'group', keys: ['08-2025-05'] } } }])
+})
+
+test('明确选了全部，才提出整批方案', async () => {
+  changedCode()
+  await desk()
+  await click('code-look')
+  await type('code-reason', '核对')
+  await type('code-impact', 'all')
+  await rules({ ...place, run: 'r2', selections: [] })
+  await click('code-propose')
+  expect(sent('POST /v1/proposals')[0]).toMatchObject({ base: { run: 'r1' }, code: { impact: { scope: 'batch', keys: [] } } })
+  expect(sent('POST /v1/proposals')[0]).not.toHaveProperty('selection')
+})
+
+test('等你决定的方案只列本研究的；读不到时不说没有', async () => {
+  const plan = (id: string, run: string) => ({ proposal: { id, label: '方案' + id, base: { run } }, previews: [1], authorizations: [] })
+  replies.set('/v1/ideas', { drafts: null, queries: [{ id: 'q1', study: 't01', received_at: '' }, { id: 'q2', study: 't02', received_at: '' }] })
+  replies.set('/v1/tasks', { tasks: [] })
+  replies.set('/v1/jobs', { jobs: [] })
+  await show(<Desk place={{ ...place, studyOf: run => ({ r1: 't01', r9: 't02' })[run] }} hidden={false} lead={vi.fn()} />)
+  await click('desk-view-drafts') // the proposals cannot be read
+  expect(el('pending-t01').textContent).not.toContain('现在没有')
+  await click('desk-view-work')
+  replies.set('/v1/proposals', { proposals: [plan('a', 'r1'), plan('b', 'r9'), plan('c', 'gone')] })
+  await click('desk-view-drafts')
+  const listed = (study: string) => [...el('pending-' + study).querySelectorAll<HTMLElement>('[data-testid^=pending-proposal-]')].map(b => b.dataset.testid)
+  expect(listed('t01')).toEqual(['pending-proposal-a'])
+  expect(listed('t02')).toEqual(['pending-proposal-b'])
+  expect(el('pending-t01').textContent).toContain('1 个方案')
+})
+
+test('换了基准运行，供预览的提案要重新选', async () => {
+  const plan = (id: string, run: string) => ({ proposal: { id, label: id, base: { run } }, previews: [], authorizations: [] })
+  replies.set('/v1/proposals', { proposals: [plan('prop-1', 'r1'), plan('prop-2', 'r2')] })
+  await desk()
+  await click('desk-view-rules')
+  await act(async () => { el<HTMLDetailsElement>('channel-sample-local').open = true })
+  await wait()
+  await type('channel-sample-proposal', 'prop-1')
+  expect(el('channel-sample-run').disabled).toBe(false)
+  await rules({ ...place, run: 'r2', selections: [] })
+  expect(el('channel-sample-run').disabled).toBe(true)
+  expect([...el('channel-sample-proposal').querySelectorAll('option')].map(o => o.value)).toEqual(['', 'prop-2'])
 })
 
 test('样例沿用提案的选区并显示每一步，填过的数据列在新任务里也有', async () => {

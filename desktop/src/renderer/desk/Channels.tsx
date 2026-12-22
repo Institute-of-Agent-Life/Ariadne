@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import records from '../../../../examples/p04-agents/capability/records.csv?raw'
 import { api } from '../../api'
 import type { ProposalState } from '../../branch'
@@ -42,12 +42,14 @@ function Sample({ channel, place, after }: { channel: Channel; place: Place; aft
   const { busy, error, run } = useAction(after)
   const [by, setBy] = useSaved('by', '')
   const [form, setForm] = useState({ sample: records, proposal: '' })
-  const [proposals, setProposals] = useState<ProposalState['proposal'][]>()
+  const [all, setProposals] = useState<ProposalState['proposal'][]>()
+  const proposals = all?.filter(p => p.base.run === place.run)
   const { fields, form: columnsForm, missing } = useFields(place.study)
-  const load = () => proposals ?? run(async () => {
-    const { proposals } = await api<{ proposals: ProposalState[] }>('proposals')
-    setProposals(proposals.map(p => p.proposal).filter(p => p.base.run === place.run))
+  const load = () => all ?? run(async () => {
+    setProposals((await api<{ proposals: ProposalState[] }>('proposals')).proposals.map(p => p.proposal))
   })
+  // A proposal belongs to one run. The next run needs one of its own.
+  useEffect(() => setForm(old => ({ ...old, proposal: '' })), [place.run])
   // A permission counts for one selection. The sample has that of its proposal.
   const selection = proposals?.find(p => p.id === form.proposal)?.selection?.id ?? ''
   return <details data-testid={'channel-sample-' + channel.id} onToggle={e => e.currentTarget.open && load()}>
