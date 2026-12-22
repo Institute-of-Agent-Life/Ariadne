@@ -1177,10 +1177,11 @@ func (c *visit) channels() (any, error) {
 		if !ok {
 			continue
 		}
-		v := channelView{ID: id}
+		v, action := channelView{ID: id}, "model_call"
 		t, e := c.tool(id)
 		if e == nil {
 			v.Provider, v.Endpoint, v.Model = t.Provider, t.Endpoint, t.Model
+			action = t.action()
 			v.Access, e = c.evidence(t)
 		} else if errors.Is(e, errNoTool) {
 			var s model.Settings
@@ -1188,6 +1189,11 @@ func (c *visit) channels() (any, error) {
 				v.Provider, v.Endpoint, v.Model = s.Provider, s.Endpoint, s.Model
 				v.Access, e = c.Evidence(s)
 			}
+		}
+		// The other steps are kept from the last probe. The policy may have
+		// changed since then.
+		if e == nil && v.Access != nil && v.Access.Study != "" {
+			v.Access.Authorized, e = agent.Granted(c.s, v.Access.Study, id, v.Access.Executor, action)
 		}
 		if e != nil {
 			v.Problem = describe(e)
