@@ -1,0 +1,42 @@
+{
+  "schema": "ariadne.levers/v1",
+  "study": "p10-literature",
+  "step": "estimate",
+  "stage": 0,
+  "gap_exit": 3,
+  "preview": {
+    "append": [
+      "--preview"
+    ],
+    "outputs": [
+      "out/membership.csv",
+      "out/units.csv",
+      "out/sample.csv"
+    ]
+  },
+  "levers": [
+    {
+      "id": "spec",
+      "kind": "model",
+      "flag": "--spec",
+      "default": "full",
+      "values": {
+        "full": {
+          "argv": [
+            "full"
+          ]
+        },
+        "reduced": {
+          "argv": [
+            "reduced"
+          ]
+        },
+        "missing": {
+          "argv": [
+            "missing"
+          ]
+        }
+      }
+    }
+  ]
+}

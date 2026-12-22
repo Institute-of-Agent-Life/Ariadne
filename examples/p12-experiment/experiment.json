@@ -1,0 +1,117 @@
+{
+  "launch": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "launch",
+    "id": "launch",
+    "version": 1,
+    "sha256": "6dcae4c0e75955e73fe59cdbc7df9fef5928a62a9dfea2695eb6b77dbcc0e93c"
+  },
+  "received": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "received",
+    "id": "received",
+    "version": 1,
+    "sha256": "53debe2a94fb48d11c31201f99fcdf2bfe92d9f8cc9d5a233e925f0606b5b307"
+  },
+  "alignment": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "alignment_map",
+    "id": "alignment",
+    "version": 1,
+    "sha256": "b7397f922fd13f47ef1f58d8f0708e5fac6bb98f215fa681d83c6b32744a409a"
+  },
+  "domain": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "unit_domain",
+    "id": "domain",
+    "version": 1,
+    "sha256": "a34ff7f096a7072ac8a50a9fbd34382e7484dbd7e1e969af42a3c0def72ee4bc"
+  },
+  "confirmation": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "research_decision",
+    "id": "domain_confirmed",
+    "version": 0,
+    "sha256": "1e81f3b8afe72a545f55924d6238012877884caa91f2197814d9765094829fb0"
+  },
+  "decisions": [
+    {
+      "study": {
+        "id": "speed",
+        "synthetic": true
+      },
+      "kind": "research_decision",
+      "id": "recruit",
+      "version": 0,
+      "sha256": "ad0dbb3d3a86337282b5abe571ab8d31fee354dbad44147b62c639f30bf85e18"
+    },
+    {
+      "study": {
+        "id": "speed",
+        "synthetic": true
+      },
+      "kind": "research_decision",
+      "id": "pay",
+      "version": 0,
+      "sha256": "5c174906ff02f847697ee5146838ffcb318ef7114e2c4e5a6cb7375f5e12c533"
+    }
+  ],
+  "notice": "系統不會執行",
+  "swap": [
+    "T03",
+    "T07"
+  ],
+  "submitted_exclusion": "T03",
+  "imputation": {
+    "seed": 23,
+    "draws": 2
+  },
+  "explore": [
+    "T03-1"
+  ],
+  "pilot": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "pilot",
+    "id": "pilot",
+    "version": 1,
+    "sha256": "5b2a9af73242f8808b2df2ae95413eccf96f3f93577bde0910346da87bb3dbdf"
+  },
+  "source": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "dataset",
+    "id": "source",
+    "version": 0,
+    "sha256": "168799b9ce4970d6c556f9549acdc65a88dd5ca8ca41dc258476829b02b12ce8"
+  },
+  "decision": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "research_decision",
+    "id": "overlap",
+    "version": 0,
+    "sha256": "e463558df08d45c3aebda56b42b3938f671ce13e2dbd5c748e1be3e444624d70"
+  }
+}

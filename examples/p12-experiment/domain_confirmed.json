@@ -1,0 +1,30 @@
+{
+  "kind": "unit_domain_confirmed",
+  "target": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "unit_domain",
+    "id": "domain",
+    "version": 1,
+    "sha256": "a34ff7f096a7072ac8a50a9fbd34382e7484dbd7e1e969af42a3c0def72ee4bc"
+  },
+  "value": true,
+  "basis": [
+    {
+      "study": {
+        "id": "speed",
+        "synthetic": true
+      },
+      "kind": "dataset",
+      "id": "source",
+      "version": 0,
+      "sha256": "168799b9ce4970d6c556f9549acdc65a88dd5ca8ca41dc258476829b02b12ce8"
+    }
+  ],
+  "reason": "合成知情確認",
+  "supersedes": null,
+  "by": "researcher",
+  "at": "2026-01-01T14:00:00Z"
+}

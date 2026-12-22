@@ -1,0 +1,36 @@
+{
+  "synthetic": true,
+  "draws": [
+    {
+      "seed": 17385413033416863581,
+      "salt": "c7e32bbfd209a893c40960e5d451a0c3fed98adeb61dbc3b6ac6a0c5923db51b",
+      "items": [
+        "held-1-b",
+        "held-1-c",
+        "held-1-e",
+        "held-1-g",
+        "held-1-h"
+      ],
+      "excluded": [
+        "i",
+        "j"
+      ]
+    },
+    {
+      "seed": 13890152899772250341,
+      "salt": "586f710ab73c14875096b3eb26bb69f84e5b022807ee92aed8638450fe198187",
+      "items": [
+        "held-2-a",
+        "held-2-c",
+        "held-2-d",
+        "held-2-e",
+        "held-2-g",
+        "held-2-h"
+      ],
+      "excluded": [
+        "i",
+        "j"
+      ]
+    }
+  ]
+}

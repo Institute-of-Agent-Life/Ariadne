@@ -1,0 +1,153 @@
+{
+  "synthetic": true,
+  "turns": [
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report",
+          "preview",
+          "propose"
+        ],
+        "contains": "i1"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-changed-i1-0",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-changed-i1-0"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report",
+          "preview",
+          "propose"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-changed-i1-1",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$other",
+                "run_sha256": "$other_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-changed-i1-1"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report",
+          "preview",
+          "propose"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-changed-i1-2",
+            "name": "propose",
+            "arguments": {
+              "scope": "batch",
+              "dedupe": "all",
+              "as": "proposal"
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-changed-i1-2"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report",
+          "preview",
+          "propose"
+        ],
+        "contains": "proposal"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-changed-i1-3",
+            "name": "report",
+            "arguments": {
+              "verdict": "evidence",
+              "claims": [
+                {
+                  "check": "c1",
+                  "unit": {
+                    "kind": "run",
+                    "run": "$other",
+                    "run_sha256": "$other_sha",
+                    "selection": null
+                  }
+                }
+              ],
+              "speculation": []
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-changed-i1-3"
+      }
+    }
+  ]
+}

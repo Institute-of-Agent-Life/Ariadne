@@ -1,0 +1,814 @@
+{
+  "synthetic": true,
+  "answers": {
+    "me": {
+      "schema": "ariadne.judgment/v1",
+      "question_sha256": "$question_sha",
+      "checks": {
+        "c1": {
+          "answer": "yes",
+          "evidence": [
+            {
+              "id": "m2",
+              "keys": [
+                "a01-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c2": {
+          "answer": "採用觀測月之前一個月",
+          "evidence": [
+            {
+              "id": "m2",
+              "keys": [
+                "a01-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c3": {
+          "answer": "sample",
+          "evidence": [
+            {
+              "id": "m2",
+              "keys": [
+                "a01-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c4": {
+          "answer": "no",
+          "evidence": [
+            {
+              "id": "m2",
+              "keys": [
+                "a01-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        }
+      },
+      "conclusion": "credible",
+      "reasons": "月內差異尚可追蹤",
+      "title": "合成初判me",
+      "risk_notes": [],
+      "proposal": null,
+      "findings": [],
+      "revises": null,
+      "changes": []
+    },
+    "a": {
+      "schema": "ariadne.judgment/v1",
+      "question_sha256": "$question_sha",
+      "checks": {
+        "c1": {
+          "answer": "yes",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a02-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c2": {
+          "answer": "取前一個月的活躍量",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a02-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c3": {
+          "answer": "sample",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a02-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c4": {
+          "answer": "no",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a02-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        }
+      },
+      "conclusion": "credible",
+      "reasons": "應先隔離產品組成差異再作推斷",
+      "title": "合成初判a",
+      "risk_notes": [],
+      "proposal": null,
+      "findings": [],
+      "revises": null,
+      "changes": []
+    },
+    "b": {
+      "schema": "ariadne.judgment/v1",
+      "question_sha256": "$question_sha",
+      "checks": {
+        "c1": {
+          "answer": "yes",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a03-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c2": {
+          "answer": "應該用本月活躍量",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a03-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c3": {
+          "answer": "spec",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a03-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c4": {
+          "answer": "no",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a03-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        }
+      },
+      "conclusion": "credible",
+      "reasons": "估計條件需要先行統一",
+      "title": "合成初判b",
+      "risk_notes": [],
+      "proposal": null,
+      "findings": [],
+      "revises": null,
+      "changes": []
+    },
+    "c": {
+      "schema": "ariadne.judgment/v1",
+      "question_sha256": "$question_sha",
+      "checks": {
+        "c1": {
+          "answer": "yes",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a07-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c2": {
+          "answer": "使用上月統計值",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a07-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c3": {
+          "answer": "both",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a07-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c4": {
+          "answer": "no",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a07-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        }
+      },
+      "conclusion": "not_credible",
+      "reasons": "樣本邊界仍缺充分依據",
+      "title": "合成初判c",
+      "risk_notes": [],
+      "proposal": null,
+      "findings": [],
+      "revises": null,
+      "changes": []
+    }
+  },
+  "marks": {
+    "me-a": "same",
+    "me-b": "differs",
+    "me-c": "same",
+    "a-b": "differs",
+    "a-c": "same",
+    "b-c": "differs"
+  },
+  "discussion": {
+    "b": {
+      "schema": "ariadne.judgment/v1",
+      "question_sha256": "$question_sha",
+      "checks": {
+        "c1": {
+          "answer": "yes",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a03-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c2": {
+          "answer": "應該用本月活躍量",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a03-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c3": {
+          "answer": "spec",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a03-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c4": {
+          "answer": "no",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a03-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        }
+      },
+      "conclusion": "undetermined",
+      "reasons": "估計條件需要先行統一",
+      "title": "合成初判b",
+      "risk_notes": [],
+      "proposal": null,
+      "findings": [],
+      "revises": "$b_sha",
+      "changes": [
+        {
+          "target": "conclusion",
+          "from": "credible",
+          "to": "undetermined",
+          "reason": "新增跨月資料",
+          "new_evidence": [
+            {
+              "path": "additional/new.txt",
+              "content_sha256": "4de794a02fb9da88e872cfbd40a1c71319f1cb7ba51a0d14348765b7131da77b"
+            }
+          ],
+          "after_seeing": [
+            "new"
+          ]
+        }
+      ]
+    },
+    "c": {
+      "schema": "ariadne.judgment/v1",
+      "question_sha256": "$question_sha",
+      "checks": {
+        "c1": {
+          "answer": "yes",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a07-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c2": {
+          "answer": "使用上月統計值",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a07-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c3": {
+          "answer": "both",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a07-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c4": {
+          "answer": "yes",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a07-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        }
+      },
+      "conclusion": "not_credible",
+      "reasons": "樣本邊界仍缺充分依據",
+      "title": "合成初判c",
+      "risk_notes": [],
+      "proposal": null,
+      "findings": [],
+      "revises": "$c_sha",
+      "changes": [
+        {
+          "target": "c4",
+          "from": "no",
+          "to": "yes",
+          "reason": "讀到研究者過去的取捨",
+          "new_evidence": [],
+          "after_seeing": [
+            "researcher_history"
+          ]
+        }
+      ]
+    },
+    "empty": {
+      "schema": "ariadne.judgment/v1",
+      "question_sha256": "$question_sha",
+      "checks": {
+        "c1": {
+          "answer": "yes",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a03-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c2": {
+          "answer": "應該用本月活躍量",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a03-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c3": {
+          "answer": "spec",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a03-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c4": {
+          "answer": "no",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a03-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        }
+      },
+      "conclusion": "undetermined",
+      "reasons": "估計條件需要先行統一",
+      "title": "合成初判b",
+      "risk_notes": [],
+      "proposal": null,
+      "findings": [],
+      "revises": "$b_sha",
+      "changes": []
+    },
+    "forged": {
+      "schema": "ariadne.judgment/v1",
+      "question_sha256": "$question_sha",
+      "checks": {
+        "c1": {
+          "answer": "yes",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a03-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c2": {
+          "answer": "應該用本月活躍量",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a03-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c3": {
+          "answer": "spec",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a03-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c4": {
+          "answer": "no",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a03-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        }
+      },
+      "conclusion": "undetermined",
+      "reasons": "估計條件需要先行統一",
+      "title": "合成初判b",
+      "risk_notes": [],
+      "proposal": null,
+      "findings": [],
+      "revises": "$b_sha",
+      "changes": [
+        {
+          "target": "conclusion",
+          "from": "credible",
+          "to": "undetermined",
+          "reason": "新增跨月資料",
+          "new_evidence": [
+            {
+              "path": "additional/new.txt",
+              "content_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          ],
+          "after_seeing": [
+            "new"
+          ]
+        }
+      ]
+    },
+    "wrong-to": {
+      "schema": "ariadne.judgment/v1",
+      "question_sha256": "$question_sha",
+      "checks": {
+        "c1": {
+          "answer": "yes",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a03-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c2": {
+          "answer": "應該用本月活躍量",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a03-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c3": {
+          "answer": "spec",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a03-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c4": {
+          "answer": "no",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a03-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        }
+      },
+      "conclusion": "undetermined",
+      "reasons": "估計條件需要先行統一",
+      "title": "合成初判b",
+      "risk_notes": [],
+      "proposal": null,
+      "findings": [],
+      "revises": "$b_sha",
+      "changes": [
+        {
+          "target": "conclusion",
+          "from": "credible",
+          "to": "not_credible",
+          "reason": "新增跨月資料",
+          "new_evidence": [
+            {
+              "path": "additional/new.txt",
+              "content_sha256": "4de794a02fb9da88e872cfbd40a1c71319f1cb7ba51a0d14348765b7131da77b"
+            }
+          ],
+          "after_seeing": [
+            "new"
+          ]
+        }
+      ]
+    },
+    "pattern": {
+      "schema": "ariadne.judgment/v1",
+      "question_sha256": "$question_sha",
+      "checks": {
+        "c1": {
+          "answer": "yes",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a02-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c2": {
+          "answer": "取前一個月的活躍量",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a02-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c3": {
+          "answer": "sample",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a02-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c4": {
+          "answer": "no",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a02-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        }
+      },
+      "conclusion": "credible",
+      "reasons": "應先隔離產品組成差異再作推斷",
+      "title": "合成初判a",
+      "risk_notes": [
+        {
+          "kind": "pattern",
+          "text": "單一案例",
+          "cases": [
+            {
+              "ref": "deliberation:trial",
+              "similar_because": "同時段"
+            }
+          ],
+          "external_factors": [
+            "換月"
+          ],
+          "counterexamples": {
+            "searched": true,
+            "found": []
+          }
+        }
+      ],
+      "proposal": null,
+      "findings": [],
+      "revises": "$a_sha",
+      "changes": []
+    },
+    "late": {
+      "schema": "ariadne.judgment/v1",
+      "question_sha256": "$question_sha",
+      "checks": {
+        "c1": {
+          "answer": "yes",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a07-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c2": {
+          "answer": "使用上月統計值",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a07-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c3": {
+          "answer": "both",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a07-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        },
+        "c4": {
+          "answer": "no",
+          "evidence": [
+            {
+              "path": "evidence/m2.csv",
+              "content_sha256": "$sample_sha",
+              "keys": [
+                "a07-2025-01"
+              ]
+            }
+          ],
+          "note": "合成樣本逐月核查"
+        }
+      },
+      "conclusion": "not_credible",
+      "reasons": "樣本邊界仍缺充分依據",
+      "title": "合成初判c",
+      "risk_notes": [],
+      "proposal": null,
+      "findings": [],
+      "revises": null,
+      "changes": []
+    }
+  }
+}

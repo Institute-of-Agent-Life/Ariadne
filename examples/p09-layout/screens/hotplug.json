@@ -1,0 +1,9 @@
+{
+  "synthetic": true,
+  "sequence": [
+    "dual.json",
+    "single.json",
+    "dual.json",
+    "single.json"
+  ]
+}

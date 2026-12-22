@@ -1,0 +1,77 @@
+{
+  "synthetic": true,
+  "samples": [
+    {
+      "wall": "2026-12-22T06:20:00Z",
+      "mono_ms": 30060000,
+      "boot_session": "a",
+      "network": true,
+      "idle_seconds": 500,
+      "sleep_wake": null,
+      "volumes": {
+        "/external": "data-vol"
+      },
+      "workspace": {
+        "path": "/work",
+        "volume_uuid": "work-vol",
+        "workspace_id": "synthetic-a",
+        "generation": 1
+      }
+    },
+    {
+      "wall": "2026-12-22T06:30:00Z",
+      "mono_ms": 30660000,
+      "boot_session": "a",
+      "network": true,
+      "idle_seconds": 0,
+      "sleep_wake": null,
+      "volumes": {
+        "/external": "data-vol"
+      },
+      "workspace": {
+        "path": "/work",
+        "volume_uuid": "work-vol",
+        "workspace_id": "synthetic-a",
+        "generation": 1
+      }
+    },
+    {
+      "wall": "2026-12-22T06:35:00Z",
+      "mono_ms": 30960000,
+      "boot_session": "a",
+      "network": true,
+      "idle_seconds": 300,
+      "sleep_wake": null,
+      "volumes": {
+        "/external": "data-vol"
+      },
+      "workspace": {
+        "path": "/work",
+        "volume_uuid": "work-vol",
+        "workspace_id": "synthetic-a",
+        "generation": 1
+      }
+    },
+    {
+      "wall": "2026-12-22T06:36:00Z",
+      "mono_ms": 31020000,
+      "boot_session": "a",
+      "network": true,
+      "idle_seconds": 301,
+      "sleep_wake": null,
+      "volumes": {
+        "/external": "data-vol"
+      },
+      "workspace": {
+        "path": "/work",
+        "volume_uuid": "work-vol",
+        "workspace_id": "synthetic-a",
+        "generation": 1
+      }
+    }
+  ],
+  "concurrency": {
+    "max": 3,
+    "when_active": 1
+  }
+}
