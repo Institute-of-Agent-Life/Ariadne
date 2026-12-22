@@ -872,6 +872,39 @@ class Evidence(Timed):
             lines(path, data)
             self.check(root)
 
+    def test_job_times(self):
+        def last(data, stage):
+            return next(r for r in reversed(data) if r["type"] == stage and "ended_at" in r["data"])
+        late = "2099-01-01T00:00:00Z"
+        for change, field in (("early", "began_at"), ("future", "ended_at"), ("reversed", "ended_at"),
+                              ("moved", "began_at"), ("dropped", "ended_at"), ("start", "ended_at"),
+                              ("legacy", None)):
+            with self.subTest(change=change):
+                root = self.fixture("V332")
+                path = root/"events.jsonl"
+                data = rows(path)
+                settled = last(data, "settled")
+                own = [r for r in data if r["job_id"] == settled["job_id"]]
+                by = {r["type"]: r["data"] for r in own}
+                if change == "early":
+                    by["intent"]["began_at"] = by["started"]["began_at"]
+                elif change == "future":
+                    by["exited"]["ended_at"] = by["settled"]["ended_at"] = late
+                elif change == "reversed":
+                    by["exited"]["ended_at"] = by["settled"]["ended_at"] = "2000-01-01T00:00:00Z"
+                elif change == "moved":
+                    by["settled"]["began_at"] = "2000-01-01T00:00:00Z"
+                elif change == "dropped":
+                    del by["settled"]["ended_at"]
+                elif change == "start":
+                    by["started"]["ended_at"] = by["started"]["began_at"]
+                else:
+                    for item in by.values():
+                        item.pop("began_at", None)
+                        item.pop("ended_at", None)
+                lines(path, data)
+                self.check(root, *(("start", field, "job-") if field else ()))
+
     def test_saved_version_activity(self):
         for change, field in (("missing", "version"), ("read", "version"), ("shared", "version"),
                               ("cursor", "cursor"), ("send", "request")):
