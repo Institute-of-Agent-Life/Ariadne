@@ -742,6 +742,143 @@ test('草稿冲突三方并列，选完才合并到对方的版本上', async ()
   expect(find('draft-conflict')).toBeNull()
 })
 
+const version = (n: number, content: object) => saved(n, content) as unknown as Draft
+const clash = (start: Draft, theirs: Draft, yours: object, fields: string[]) =>
+  ({ ...fail('draft_conflict', '有更新的版本'), start, theirs, yours: version(theirs.version, yours), fields })
+const posted = () => sent('POST /v1/drafts').map(b => b.body as { draft_id: string; base_version: number; content: Record<string, string> })
+const local = () => JSON.parse(localStorage.getItem('ariadne.draft.draft-1') ?? 'null')
+async function conflicted() {
+  replies.set('/v1/drafts', { drafts: [saved(1, { label: '一', text: '起点' })] })
+  await desk()
+  await click('desk-view-drafts')
+  await click('draft-open-draft-1')
+  replies.set('POST /v1/drafts', clash(version(1, { label: '一', text: '起点' }), version(2, { label: '一', text: '他们' }), { label: '一', text: '我的' }, ['text']))
+  await type('draft-field-text', '我的')
+  await wait(1200)
+}
+
+test('冲突后继续写，合并用的是最新文字；改过的地方要重新选', async () => {
+  await conflicted()
+  await click('draft-pick-text-yours')
+  await type('draft-field-text', '我的，又改了')
+  expect(el('draft-conflict-text').textContent).toContain('我的，又改了')
+  expect(el('draft-merge').disabled).toBe(true)
+  await type('draft-field-label', '我的名字') // only this side changed it
+  await click('draft-pick-text-yours')
+  replies.set('POST /v1/drafts', (b: Sent) => saved(3, b.body.content as object))
+  await click('draft-merge')
+  expect(posted().at(-1)).toMatchObject({ base_version: 2, content: { label: '我的名字', text: '我的，又改了' } })
+  expect(find('draft-conflict')).toBeNull()
+  expect(local()).toBeNull()
+})
+
+test('合并时又有新版本，上一轮的选择不算数，自己的文字还在', async () => {
+  await conflicted()
+  await click('draft-pick-text-theirs')
+  replies.set('POST /v1/drafts', clash(version(2, { label: '一', text: '他们' }), version(3, { label: '一', text: '第三版' }), { label: '一', text: '他们' }, []))
+  await click('draft-merge')
+  expect(el('draft-conflict-text').textContent).toMatch(/第三版.*我的/)
+  expect(el<HTMLInputElement>('draft-pick-text-theirs').checked).toBe(false)
+  expect(el('draft-merge').disabled).toBe(true)
+  expect(local().content.text).toBe('我的')
+  await click('draft-pick-text-yours')
+  replies.set('POST /v1/drafts', (b: Sent) => saved(4, b.body.content as object))
+  await click('draft-merge')
+  expect(posted().at(-1)).toMatchObject({ base_version: 3, content: { text: '我的' } })
+})
+
+test('合并途中写的字不丢，也不当作已经合并', async () => {
+  await conflicted()
+  await click('draft-pick-text-theirs')
+  const merge = later()
+  replies.set('POST /v1/drafts', () => merge.reply)
+  await click('draft-merge')
+  await type('draft-field-text', '我的，再补一句')
+  await merge.give(saved(3, { label: '一', text: '他们' }))
+  expect(local()).toMatchObject({ content: { text: '我的，再补一句' } })
+  expect(el('draft-conflict-text').textContent).toMatch(/他们.*我的，再补一句/)
+})
+
+test('两份都保留：回复丢了再试还是同一份，重开后也是', async () => {
+  await conflicted()
+  replies.set('POST /v1/drafts', () => { throw Error('连接中断') })
+  await click('draft-both')
+  expect(local().content.text).toBe('我的')
+  await reopen()
+  await click('desk-view-drafts')
+  await click('draft-open-draft-1')
+  // The first try had arrived after all.
+  const stored = new Map<string, Draft>()
+  replies.set('POST /v1/drafts', (b: Sent) => {
+    const { draft_id, base_version, content } = b.body as ReturnType<typeof posted>[number]
+    if (draft_id === 'draft-1') return clash(version(1, { label: '一', text: '起点' }), version(2, { label: '一', text: '他们' }), content, ['text'])
+    const now = stored.get(draft_id) ?? { ...version(1, { label: '一', text: '我的' }), draft_id }
+    if (base_version < now.version) return clash(version(0, {}), now, content, [])
+    stored.set(draft_id, { ...now, version: base_version + 1, content })
+    return stored.get(draft_id)
+  })
+  await click('draft-save')
+  await click('draft-both')
+  const split = posted().filter(b => b.draft_id !== 'draft-1')
+  expect(split.length).toBeGreaterThan(1)
+  expect(new Set(split.map(b => b.draft_id)).size).toBe(1)
+  expect(find('draft-conflict')).toBeNull()
+  expect(el('draft-state').textContent).toContain('两份都已保留')
+  expect(local()).toBeNull()
+  expect(el<HTMLTextAreaElement>('draft-field-text').value).toBe('他们')
+})
+
+test('保存的回复丢了，重开后再存一次，核心已有同样的内容就算保存过', async () => {
+  replies.set('/v1/drafts', { drafts: [saved(1, { label: '一', text: '旧' })] })
+  await desk()
+  await click('desk-view-drafts')
+  await click('draft-open-draft-1')
+  replies.set('POST /v1/drafts', () => { throw Error('连接中断') })
+  await type('draft-field-text', '新')
+  await wait(1200)
+  await reopen()
+  replies.set('/v1/drafts', { drafts: [saved(2, { text: '新', label: '一' })] })
+  await click('desk-view-drafts')
+  await click('draft-open-draft-1')
+  replies.set('POST /v1/drafts', clash(version(1, { label: '一', text: '旧' }), version(2, { text: '新', label: '一' }), { label: '一', text: '新' }, []))
+  await click('draft-save')
+  expect(find('draft-conflict')).toBeNull()
+  expect(el('draft-state').textContent).toBe('已保存版本 2')
+  expect(local()).toBeNull()
+})
+
+test('恢复时并列已保存和本机两个版本，由研究者选用哪一个', async () => {
+  localStorage.setItem('ariadne.draft.draft-1', JSON.stringify({ base: 1, task: 'agent-1', content: { label: '一', text: '本机的' } }))
+  replies.set('/v1/drafts', { drafts: [saved(2, { label: '一', text: '核心里的' })] })
+  await desk()
+  await click('desk-view-drafts')
+  await click('draft-open-draft-1')
+  expect(el('draft-recovered').textContent).toMatch(/版本 2.*核心里的.*本机的/)
+  expect(el('draft-recovered').textContent).not.toContain('显示名')
+  expect(el<HTMLTextAreaElement>('draft-field-text').value).toBe('本机的')
+  expect(sent('POST /v1/drafts')).toHaveLength(0)
+  await click('draft-use-saved')
+  expect(el<HTMLTextAreaElement>('draft-field-text').value).toBe('核心里的')
+  expect(find('draft-recovered')).toBeNull()
+  expect(local()).toBeNull()
+})
+
+test('没读到草稿列表时，不说本机草稿从未保存过', async () => {
+  localStorage.setItem('ariadne.draft.draft-1', JSON.stringify({ base: 1, task: 'agent-1', content: { label: '一', text: '本机的' } }))
+  replies.delete('/v1/drafts')
+  await desk()
+  await click('desk-view-drafts')
+  await click('draft-recover-draft-1')
+  expect(el('draft-recovered').textContent).toContain('没有读到')
+  await act(async () => root.unmount())
+  root = createRoot(document.body.appendChild(document.createElement('div')))
+  replies.set('/v1/drafts', { drafts: [] })
+  await desk()
+  await click('desk-view-drafts')
+  await click('draft-recover-draft-1')
+  expect(el('draft-recovered').textContent).toContain('还没有保存过')
+})
+
 test('想法只展示，没有执行入口；未通过披露检查的不显示原文', async () => {
   const source = { origin: 'o', conversation_id: 'c', event_id: 'e' }
   const target = { study: 't01', branch: 'base', node: 'x', version: 'r1' }

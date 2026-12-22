@@ -217,6 +217,13 @@ export function unfinished(tasks: Task[], jobs: Job[]): Work[] {
 export const undecided = (list: Work[]) => list.filter(w => !w.background && !w.settled)
 
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+export const differing = (a: Content, b: Content) =>
+  [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(name => !equal(a[name], b[name]))
+// Fields that both sides changed since the start, and to different values.
+export function contested(start: Content, theirs: Content, yours: Content) {
+  const mine = differing(start, yours)
+  return differing(start, theirs).filter(name => mine.includes(name) && !equal(theirs[name], yours[name]))
+}
 export type Pick = 'yours' | 'theirs'
 // What one side changed alone stands. For the rest the researcher picks.
 export function mergeDraft({ start, theirs, yours, fields }: DraftConflict, picks: Record<string, Pick>): Content | undefined {
