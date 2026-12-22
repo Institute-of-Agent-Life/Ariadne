@@ -306,6 +306,9 @@ func (s *Store) review(j *Job) error {
 	if e := s.checkOrigin(j); e != nil {
 		return e
 	}
+	if e := s.TakenLocked(j); e != nil {
+		return e
+	}
 	if s.Check != nil {
 		return s.Check(j)
 	}
