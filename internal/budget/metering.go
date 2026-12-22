@@ -166,6 +166,12 @@ func expected(j *jobs.Job) bool {
 	return j.CostState == "reserved" || j.Exec == "reserved" || j.Exec == "intent" || j.Exec == "started" || j.Exec == "unverified" || j.Exec == "exited" && j.Receipt != nil
 }
 
+// ungranted reports a turn without an identity or a study. Nothing ever
+// reserved money for it.
+func ungranted(j *jobs.Job, t jobs.Task) bool {
+	return j.Executor == "" && t.ID == j.TaskID && t.Study == "" && j.Kind == "model_turn"
+}
+
 func scan(s *jobs.Store, study, except string, visit func(Commitment, *jobs.Job) error) error {
 	m, e := meter(s, except)
 	if e != nil {
@@ -262,9 +268,14 @@ func readEntry(s *jobs.Store, study string, m Metering, id string) (Commitment, 
 				return Commitment{}, nil, err
 			}
 			if c.JobID == "" {
+				// Local work needed no reservation before metering. Any other
+				// work that ran had one, so its amount is now unknown.
+				if expected(job) && (len(j.GrantIDs) > 0 || j.Kind != "run" && j.Kind != "preview") && !ungranted(&j, t) {
+					return Commitment{}, nil, fmt.Errorf("%s missing: %w", authority(id), jobs.ErrUnverified)
+				}
 				return Commitment{}, nil, nil
 			}
-		} else if !expected(job) || j.Executor == "" && t.ID == j.TaskID && t.Study == "" && j.Kind == "model_turn" || unreservedRegistration(s, &j) {
+		} else if !expected(job) || ungranted(&j, t) || unreservedRegistration(s, &j) {
 			if _, e := s.Root.Stat(file(id)); errors.Is(e, os.ErrNotExist) {
 				return Commitment{}, nil, nil
 			}

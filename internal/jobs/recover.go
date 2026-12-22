@@ -241,6 +241,9 @@ func (s *Store) recoverOne(j *Job) error {
 				return s.save(j, "waiting")
 			}
 		}
+		if s.Release == nil && s.voidable(j) != nil {
+			return nil
+		}
 		return s.abandon(j)
 	case "exited":
 		if j.Kind == "model_turn" && j.Outcome == "succeeded" && j.CostState != "settled" && j.Receipt != nil && j.Receipt.ReplySHA256 != "" {
@@ -279,6 +282,12 @@ func (s *Store) recoverOne(j *Job) error {
 		defer l.Close()
 	}
 	if !j.script() {
+		if s.neverDelivered(j) {
+			if s.voidable(j) != nil {
+				return nil
+			}
+			return s.abandon(j)
+		}
 		if j.Kind == "model_turn" {
 			return s.recoverTurn(j)
 		}

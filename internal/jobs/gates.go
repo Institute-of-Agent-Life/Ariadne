@@ -65,9 +65,18 @@ func (s *Store) GroupGone(j *Job) bool {
 // SaveLocked publishes a policy or budget snapshot under dispatch.lock.
 func (s *Store) SaveLocked(name string, v any) error { return s.write(name, v, false) }
 
-// A formal run also holds a slot in the branch ledger. Only a store that can
-// verify and void that slot may cancel the run before it starts.
+// Work that has not started can hold money, and a formal run also holds a slot
+// in the branch ledger. Only a store that can return both may cancel it.
 func (s *Store) voidable(j *Job) error {
+	if s.Release == nil {
+		_, e := s.Root.Lstat(j.dir() + "commitment.json")
+		if e == nil || j.CostState == "reserved" {
+			return fmt.Errorf("%s 需由能釋放額度的程序恢復: %w", j.ID, ErrUnverified)
+		}
+		if !errors.Is(e, os.ErrNotExist) {
+			return e
+		}
+	}
 	if j.Kind == "run" && j.ReuseFrom == "" && j.Runs != "" && (s.CheckVoid == nil || s.Void == nil) {
 		return fmt.Errorf("%s 需由分支派發程序恢復: %w", j.ID, ErrUnverified)
 	}
@@ -91,6 +100,43 @@ func (s *Store) WithdrawLocked(j *Job, reason string) error {
 		return nil
 	}
 	return s.cancelUnstarted(j, false)
+}
+
+// The handoff file separates issued external work from work whose callback may
+// have begun. Jobs without it come from an earlier version, or stopped before
+// it was written, and count as possibly started.
+const held, delivered = "held", "delivered"
+
+func (j *Job) handoffFile() string { return j.dir() + "handoff.json" }
+
+func (s *Store) neverDelivered(j *Job) bool {
+	var state string
+	return !j.script() && j.Exec == "intent" && s.load(j.handoffFile(), &state) == nil && state == held
+}
+
+// handoff decides between the callback and a withdrawal that arrived after the
+// grant was issued. Whichever takes dispatch.lock first wins.
+func (s *Store) handoff(id string) (*Job, error) {
+	if e := s.stage("external-delivery"); e != nil {
+		return nil, e
+	}
+	var j *Job
+	e := s.Locked(func() (e error) {
+		if j, e = s.Get(id); e != nil {
+			return e
+		}
+		if !s.neverDelivered(j) {
+			return ErrConflict
+		}
+		if j.StopRequested {
+			return errors.Join(ErrConflict, s.cancelUnstarted(j, true))
+		}
+		return s.write(j.handoffFile(), delivered, false)
+	})
+	if e != nil {
+		return nil, e
+	}
+	return j, s.stage("external-delivered")
 }
 
 // Unstarted reports whether a job has no execution to wait for.

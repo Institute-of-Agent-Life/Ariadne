@@ -3,9 +3,11 @@ package jobs
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
+	"time"
 )
 
 type Task struct {
@@ -343,13 +345,21 @@ func (s *Store) dispatch(b Binding, run func(*Job) error) (*Job, error) {
 		if err != nil || nonce == "" || run == nil {
 			return err
 		}
-		lease, err = s.lock(j.dir()+"run.lock", true)
-		return err
+		if lease, err = s.lock(j.dir()+"run.lock", true); err != nil {
+			return err
+		}
+		return s.write(j.handoffFile(), held, false)
 	})
-	if err != nil || lease == nil {
+	if lease == nil {
 		return j, err
 	}
 	defer lease.Close()
+	if err != nil {
+		return nil, err
+	}
+	if j, err = s.handoff(j.ID); err != nil {
+		return nil, err
+	}
 	if err = run(j); err != nil {
 		return nil, err
 	}
@@ -614,8 +624,11 @@ func (s *Store) continueWaiting(id string, waiting Wait, event string, check, ru
 			return nil, err
 		}
 		defer lease.Close()
+		if err = s.write(j.handoffFile(), held, false); err != nil {
+			return nil, err
+		}
 		l.Close()
-		if err = s.stage("external-delivery"); err != nil {
+		if j, err = s.handoff(id); err != nil {
 			return nil, err
 		}
 		if err = run(j); err != nil {
@@ -642,12 +655,13 @@ func (s *Store) Accept(id, provider string) error {
 		return s.accept(j, provider)
 	})
 }
-func (s *Store) accept(j *Job, provider string) error {
+func (s *Store) accept(j *Job, provider string) error { return s.acceptAt(j, provider, now()) }
+func (s *Store) acceptAt(j *Job, provider, at string) error {
 	if provider == "" || j.script() || j.Exec != "intent" {
 		return ErrConflict
 	}
 	j.Accepted = provider
-	j.Began = now()
+	j.Began = at
 	j.Exec = "started"
 	j.CostState = "committed"
 	return s.save(j, "started")
@@ -728,6 +742,9 @@ func (s *Store) settle(j *Job, source string, amount int64) error {
 		return nil
 	}
 	if s.Charge != nil {
+		if e := s.fillTimes(j); e != nil {
+			return e
+		}
 		if e := s.Charge(j, source, amount); e != nil {
 			return e
 		}
@@ -752,17 +769,78 @@ func (s *Store) Settle(id, source string, amount int64) error {
 	})
 }
 
-// Recovery settles a saved reply under the accepted request id. A second name
-// for the same usage would count it twice, depending on which call came first.
+// OneCharge reports a job whose saved reply names its only provider request. A
+// second name for the same usage would count it twice.
+func (j *Job) OneCharge() bool {
+	return j.Kind == "model_turn" && j.Accepted != "" && j.Receipt != nil && j.Receipt.ReplySHA256 != ""
+}
+
+// checkUsage compares a charge with the saved reply. A reply that cannot be
+// read now may still show another amount later, so it settles nothing.
 func (s *Store) checkUsage(j *Job, source string, amount int64) error {
-	if j.Kind != "model_turn" || j.Accepted == "" || j.Receipt == nil || j.Receipt.ReplySHA256 == "" {
+	if !j.OneCharge() {
 		return nil
 	}
-	if source != j.Accepted {
+	if n, ok := j.Usage[source]; ok && n == amount {
+		return nil
+	}
+	if source != j.Accepted || len(j.Usage) > 0 {
 		return ErrConflict
 	}
-	if _, t, e := s.Turn(j); e == nil && t.Usage != nil && *t.Usage != amount {
+	_, t, e := s.Turn(j)
+	if e != nil {
+		return fmt.Errorf("%s 的回覆無法核對: %w", j.ID, ErrUnverified)
+	}
+	if t.Usage != nil && *t.Usage != amount {
 		return ErrConflict
+	}
+	return nil
+}
+
+// eventTime returns when the journal first recorded this kind of event.
+func (s *Store) eventTime(j *Job, kind string) (string, error) {
+	events, e := s.Read(&Cursor{})
+	if e != nil {
+		return "", e
+	}
+	for _, event := range events {
+		if event.JobID == j.ID && event.Type == kind {
+			return event.At, nil
+		}
+	}
+	return "", nil
+}
+
+// fillTimes completes the two times that jobs from an earlier version lack.
+// Without any record of the end, the reservation limits the charge.
+func (s *Store) fillTimes(j *Job) (e error) {
+	if !j.executed() {
+		return nil
+	}
+	if j.Ended == "" && j.Kind == "model_turn" {
+		if _, t, e := s.Turn(j); e == nil {
+			j.Ended = t.At.UTC().Format(time.RFC3339Nano)
+		}
+	}
+	if j.Ended == "" {
+		if j.Ended, e = s.eventTime(j, "exited"); e != nil {
+			return e
+		}
+	}
+	// Work that a later recovery accepted can have a start after its end. The
+	// grant is then the latest time known to come before the work.
+	end, bad := time.Parse(time.RFC3339Nano, j.Ended)
+	usable := func() bool {
+		start, e := time.Parse(time.RFC3339Nano, j.Began)
+		return e == nil && (bad != nil || !start.After(end))
+	}
+	for _, kind := range []string{"started", "intent"} {
+		if usable() {
+			return nil
+		}
+		if j.Began, e = s.eventTime(j, kind); e != nil {
+			return e
+		}
 	}
 	return nil
 }

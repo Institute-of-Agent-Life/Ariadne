@@ -55,6 +55,8 @@ type ReviewResult struct {
 }
 type Waiting struct {
 	Upstream []string `json:"upstream"`
+	// Cleared is set when the job passed the gate after all.
+	Cleared bool `json:"cleared,omitempty"`
 }
 type Risk struct {
 	ReviewOf     string       `json:"review_of,omitempty"`
@@ -154,11 +156,17 @@ func paused(s *jobs.Store, j *jobs.Job) (bool, error) {
 	if !errors.Is(e, os.ErrNotExist) {
 		return false, e
 	}
-	_, e = s.Root.Stat(waitFile(j.ID))
+	return undecided(s, j.ID)
+}
+
+// undecided reports a job that waited for others and was never judged itself.
+func undecided(s *jobs.Store, id string) (bool, error) {
+	var w Waiting
+	e := load(s, waitFile(id), &w)
 	if errors.Is(e, os.ErrNotExist) {
 		return false, nil
 	}
-	return e == nil, e
+	return e == nil && !w.Cleared, e
 }
 
 // checkpoint identifies the immutable request that a review covers.
@@ -214,7 +222,14 @@ func gate(s *jobs.Store, j *jobs.Job, p Policy, o Object, approving bool) error 
 			}
 			// A parked ancestor has not been judged on its own yet. It may
 			// still need a review, whatever its upstream risks now say.
-			if prior.Exec == "registered" && prior.Waiting == "paused" && !slices.Contains(unfinished, id) {
+			// Ending it early does not make that judgment.
+			open := prior.Exec == "registered" && prior.Waiting == "paused"
+			if prior.NeverRan() && !slices.ContainsFunc(list, func(r Risk) bool { return r.Job == id }) {
+				if open, e = undecided(s, id); e != nil {
+					return e
+				}
+			}
+			if open && !slices.Contains(unfinished, id) {
 				unfinished = append(unfinished, id)
 			}
 			if e = walk(prior); e != nil {
@@ -261,7 +276,17 @@ func gate(s *jobs.Store, j *jobs.Job, p Policy, o Object, approving bool) error 
 	}
 	action := Action(j, o.Excerpt)
 	if !slices.Contains(p.Risks, action) {
-		return nil
+		// Recovery must not park this job again for a wait that is over.
+		var w Waiting
+		e = load(s, waitFile(j.ID), &w)
+		if errors.Is(e, os.ErrNotExist) || e == nil && w.Cleared {
+			return nil
+		}
+		if e != nil {
+			return e
+		}
+		w.Cleared = true
+		return s.SaveLocked(waitFile(j.ID), w)
 	}
 	r := Risk{Status: NotRequested, ReviewOf: of, Job: j.ID, Author: j.Executor, Origin: j.OriginStep, Object: o, Action: action, Plan: action, Alternative: "停止该步骤，改由研究者核验", Evidence: "策略标记不可逆风险", Checkpoint: checkpoint(j), Inputs: o.BaseRunSHA256}
 	j.Note = "风险暂停 " + r.Job

@@ -158,7 +158,12 @@ func (s *Store) recoverTurn(j *Job) error {
 		return s.lost(j)
 	}
 	if j.Exec == "intent" {
-		if e = s.accept(j, t.Provider); e != nil {
+		// The work began after its grant, not at this later recovery.
+		at, e := s.eventTime(j, "intent")
+		if e != nil {
+			return e
+		}
+		if e = s.acceptAt(j, t.Provider, at); e != nil {
 			return e
 		}
 	}
@@ -170,6 +175,9 @@ func (s *Store) recoverTurn(j *Job) error {
 	}
 	if t.Usage == nil {
 		return nil
+	}
+	if e = s.checkUsage(j, t.Provider, *t.Usage); e != nil {
+		return e
 	}
 	return s.settle(j, t.Provider, *t.Usage)
 }

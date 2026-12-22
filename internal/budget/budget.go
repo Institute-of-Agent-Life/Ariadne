@@ -482,6 +482,9 @@ func Charge(s *jobs.Store, j *jobs.Job, key string, n int64) error {
 		}
 		return project(s, v)
 	}
+	if v.State == Settled && j.OneCharge() {
+		return jobs.ErrConflict
+	}
 	if v.State == Reserved {
 		v.State = Settled
 		v.Settled.Usage = map[string]int64{}

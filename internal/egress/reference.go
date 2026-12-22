@@ -176,6 +176,7 @@ func (c *Catalog) Stage(s *jobs.Store, id string, a Access, refs []Reference) (R
 		}
 		var parts []any
 		var visible, sequence []string
+		var pieces []piece
 		for _, ref := range refs {
 			part, e := c.resolve(s, ref, a, sel, st)
 			if e != nil {
@@ -186,10 +187,12 @@ func (c *Catalog) Stage(s *jobs.Store, id string, a Access, refs []Reference) (R
 			case string:
 				visible = append(visible, v)
 				sequence = append(sequence, v)
+				pieces = append(pieces, piece{v, []string{v}, true})
 			case map[string]string:
 				for _, name := range slices.Sorted(maps.Keys(v)) {
 					visible = append(visible, name, v[name])
 					sequence = append(sequence, v[name])
+					pieces = append(pieces, piece{all: v[name], each: []string{v[name]}})
 				}
 			case json.RawMessage:
 				// Published numbers were checked against the ledger. Only strings
@@ -197,6 +200,8 @@ func (c *Catalog) Stage(s *jobs.Store, id string, a Access, refs []Reference) (R
 				fields, values, _ := inspectJSON(v)
 				visible = append(visible, fields...)
 				sequence = append(sequence, values...)
+				joined := strings.Join(values, "")
+				pieces = append(pieces, piece{all: joined, each: []string{joined}})
 			default:
 				raw, e := json.Marshal(v)
 				if e != nil {
@@ -207,12 +212,14 @@ func (c *Catalog) Stage(s *jobs.Store, id string, a Access, refs []Reference) (R
 					// Names and keys around an argument must not hide that its
 					// text continues the previous reference.
 					sequence = append(sequence, reply.Text)
+					pieces = append(pieces, spoken(reply)...)
 					for _, call := range reply.ToolCalls {
 						_, values, _ := inspectJSON(call.Arguments)
 						sequence = append(sequence, values...)
 					}
 				} else {
 					sequence = append(sequence, string(raw))
+					pieces = append(pieces, piece{all: string(raw), each: []string{string(raw)}})
 				}
 			}
 		}
@@ -228,6 +235,70 @@ func (c *Catalog) Stage(s *jobs.Store, id string, a Access, refs []Reference) (R
 		if e = c.text(sel, strings.Join(sequence, ""), a.Level == "full"); e != nil {
 			return body, nil, e
 		}
-		return body, nil, nil
+		return body, nil, c.across(sel, pieces, a.Level == "full")
 	})
+}
+
+// piece is one part of a delivery as its recipient can read it: everything in
+// order, and each value alone. Prose is free text whose numbers were not
+// checked against published results.
+type piece struct {
+	all   string
+	each  []string
+	prose bool
+}
+
+// spoken lists the text of a reply, then its calls with every name and value.
+func spoken(r response) []piece {
+	out := []piece{{r.Text, []string{r.Text}, true}}
+	var calls piece
+	for _, call := range r.ToolCalls {
+		fields, _, _ := inspectJSON(call.Arguments)
+		calls.each = append(append(calls.each, call.ID, call.Name), fields...)
+	}
+	if len(calls.each) > 0 {
+		calls.all = strings.Join(calls.each, "")
+		out = append(out, calls)
+	}
+	return out
+}
+
+// across finds originals and rows divided between neighbouring parts. Empty
+// parts do not separate their neighbours.
+func (c *Catalog) across(sel selection, list []piece, full bool) error {
+	list = slices.DeleteFunc(list, func(p piece) bool { return p.all == "" })
+	var all strings.Builder
+	for i, p := range list {
+		all.WriteString(p.all)
+		if i == 0 {
+			continue
+		}
+		before := list[i-1]
+		for _, a := range before.each {
+			for _, b := range p.each {
+				if e := c.text(sel, a+b, full); e != nil {
+					return e
+				}
+			}
+		}
+	}
+	if e := c.text(sel, all.String(), full); e != nil {
+		return e
+	}
+	for start := 0; start < len(list); start++ {
+		end := start
+		var run []string
+		for ; end < len(list) && list[end].prose; end++ {
+			run = append(run, list[end].all)
+		}
+		if len(run) > 1 {
+			for _, gap := range []string{"", " "} {
+				if e := c.inspect(sel, strings.Join(run, gap), full); e != nil {
+					return e
+				}
+			}
+		}
+		start = end
+	}
+	return nil
 }
