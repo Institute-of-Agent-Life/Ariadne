@@ -348,6 +348,78 @@ func TestSharedLog(t *testing.T) {
 	}))
 }
 
+// A line that carries a number carries its own. The logs that others refer to by
+// that number have to carry it.
+func TestNumbers(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	j := open(t, dir)
+	both := []Lock{Library, Models}
+	writes := 0
+	write := func(kind, object string, contents ...string) error {
+		writes++
+		_, err := j.Write(Request{Study: study, ID: fmt.Sprint("w", writes), By: Researcher(), Locks: both}, func(tx *Tx) error {
+			for _, c := range contents {
+				if _, err := tx.Append(kind, object, func(int) any { return json.RawMessage(c) }); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		return err
+	}
+	lines := func(j *Journal, kind, object string) (n int, err error) {
+		err = j.Read(study, both, func(v *View) error {
+			all, err := v.Lines(kind, object)
+			n = len(all)
+			return err
+		})
+		return n, err
+	}
+	for _, c := range []struct {
+		name     string
+		contents []string
+		logs     []string // the kinds that refuse it
+	}{
+		{"repeated", []string{`{"seq":1}`, `{"seq":1}`}, []string{"review", "status", "link"}},
+		{"moved", []string{`{"seq":2}`}, []string{"review", "status", "link"}},
+		{"swapped", []string{`{"seq":2}`, `{"seq":1}`}, []string{"review", "status", "link"}},
+		{"text", []string{`{"seq":"1"}`}, []string{"review", "status", "link"}},
+		{"missing", []string{`{"seq":1}`, `{"kind":"opened"}`}, []string{"review", "status"}},
+		{"other case", []string{`{"Seq":1}`}, []string{"review", "status"}},
+		{"inside", []string{`{"of":{"seq":1}}`}, []string{"review", "status"}},
+	} {
+		for _, kind := range []string{"review", "status", "link"} {
+			object := map[string]string{"review": Sole}[kind]
+			if object == "" {
+				object = "x"
+			}
+			err := write(kind, object, c.contents...)
+			if !slices.Contains(c.logs, kind) {
+				must(t, err)
+				continue
+			}
+			is(t, err, ErrDamaged)
+			if n, err := lines(j, kind, object); err != nil || kind != "link" && n != 0 {
+				t.Errorf("%s: %d lines of %s, %v", c.name, n, kind, err)
+			}
+		}
+	}
+	must(t, write("review", Sole, `{"seq":1}`, `{"seq":2}`))
+	must(t, write("review", Sole, `{"seq":3}`))
+	if n, err := lines(j, "review", Sole); err != nil || n != 3 {
+		t.Fatal(n, err)
+	}
+	// What another program wrote is not read with wrong numbers either.
+	file := dir + "/library/" + study.Dir() + "/reviews.jsonl"
+	for second, want := range map[string]error{`{"seq":1}`: ErrDamaged, `{}`: ErrDamaged, `{"seq":2}`: nil} {
+		must(t, os.WriteFile(file, []byte(`{"seq":1}`+"\n"+second+"\n"), 0600))
+		_, err := lines(open(t, dir), "review", Sole)
+		is(t, err, want)
+		is(t, write("review", Sole, `{"seq":3}`), want)
+	}
+}
+
 // Two changes never share a proposal, whatever their requests have in common.
 func TestChildren(t *testing.T) {
 	t.Parallel()

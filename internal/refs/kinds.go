@@ -1,6 +1,7 @@
 package refs
 
 import (
+	"encoding/json"
 	"fmt"
 	"path"
 	"slices"
@@ -31,18 +32,19 @@ type place struct {
 	tail  string // after the object
 	shape shape
 	sole  bool // one object a study, not named in the path
+	seq   bool // others refer to its lines by their seq, so each has to carry it
 }
 
 // Every kind of the shared layout is listed here, whichever package writes it.
 var kinds = map[string]place{
 	"source":     {lock: Library, top: "library", group: "sources"},
-	"status":     {lock: Library, top: "library", group: "sources", tail: "status.jsonl", shape: lines},
+	"status":     {lock: Library, top: "library", group: "sources", tail: "status.jsonl", shape: lines, seq: true},
 	"passage":    {lock: Library, top: "library", group: "passages"},
 	"claim":      {lock: Library, top: "library", group: "claims"},
 	"alignment":  {lock: Library, top: "library", group: "alignments"},
 	"search":     {lock: Library, top: "library", group: "searches", shape: single},
 	"screening":  {lock: Library, top: "library", group: "searches", tail: "screening"},
-	"review":     {lock: Library, top: "library", tail: "reviews.jsonl", shape: lines, sole: true},
+	"review":     {lock: Library, top: "library", tail: "reviews.jsonl", shape: lines, sole: true, seq: true},
 	"start":      {lock: Library, top: "starts", sole: true},
 	"idea":       {lock: Library, top: "ideas"},
 	"direction":  {lock: Library, top: "directions"},
@@ -97,6 +99,17 @@ func ordered(list []Lock) ([]Lock, bool) {
 		}
 	}
 	return out, len(out) > 0 && !slices.ContainsFunc(list, func(l Lock) bool { return !slices.Contains(out, l) })
+}
+
+// numbered reports whether a line may stand at a place of its log. The number in
+// it is what others go by, so it has to be the number of the place.
+func (p place) numbered(line []byte, n int) bool {
+	var x map[string]json.RawMessage
+	if json.Unmarshal(line, &x) != nil {
+		return false
+	}
+	seq, ok := x["seq"]
+	return !ok && !p.seq || string(seq) == strconv.Itoa(n)
 }
 
 // Sole is the id of the one object of a kind such as "start".

@@ -194,7 +194,8 @@ func (v *View) IDs(kind string) ([]string, error) {
 	return out, nil
 }
 
-// Lines reads the log of an object. The number of a line is its place.
+// Lines reads the log of an object. The number of a line is its place, and a line
+// that says otherwise is damage.
 func (v *View) Lines(kind, id string) ([]json.RawMessage, error) {
 	p, err := v.readable(kind, id)
 	if err != nil {
@@ -217,6 +218,11 @@ func (v *View) Lines(kind, id string) ([]json.RawMessage, error) {
 	for _, s := range v.planned {
 		if s.Kind == kind && s.ID == id {
 			out = append(out, s.Content)
+		}
+	}
+	for i, line := range out {
+		if !p.numbered(line, i+1) {
+			return nil, ErrDamaged
 		}
 	}
 	return out, nil

@@ -337,8 +337,8 @@ func (j *Journal) alone(s Study, fn func() error) error {
 }
 
 // check reads the intent back and confirms that every place is still free, and
-// that each line follows the one before it. Once a change is committed it has to
-// succeed, or nobody could get past it.
+// that each line follows the one before it and carries that number. Once a change
+// is committed it has to succeed, or nobody could get past it.
 func (j *Journal) check(name string) error {
 	it, err := j.load(name)
 	if err != nil {
@@ -353,7 +353,7 @@ func (j *Journal) check(name string) error {
 			if err != nil {
 				return err
 			}
-			free = s.Version == len(old)+planned[s.Path]+1
+			free = s.Version == len(old)+planned[s.Path]+1 && kinds[s.Kind].numbered(s.Content, s.Version)
 		}
 		if !free {
 			return ErrDamaged
