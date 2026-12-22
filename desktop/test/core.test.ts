@@ -250,6 +250,8 @@ test('窗口只收到面板要用的栏位：没有凭据来源、运行目录�
   // An answer without the usual fields and a refusal arrive as they are.
   reply = { error: { code: 'conflict', message: '冲突', run: null } }
   expect(await core.request('GET', '/v1/tasks')).toEqual(reply)
+  reply = { error: { code: 'internal', message: 'open ' + secret + '/a.json: permission denied', run: null } }
+  expect(await core.request('GET', '/v1/tasks')).toEqual({ error: { code: 'internal', message: 'open [运行目录]/a.json: permission denied', run: null } })
 })
 
 test('启动失败的说明遮掉本机路径，保留原因', async () => {

@@ -162,7 +162,11 @@ export function openCore(where: ReturnType<typeof options>) {
     }
   }
   return {
-    request: async (method: string, path: string, body?: unknown) => visible(path, await ask(method, path, body)),
+    async request(method: string, path: string, body?: unknown) {
+      const reply = visible(path, await ask(method, path, body)) as { error?: { message?: unknown } } | null
+      const text = reply?.error?.message
+      return typeof text === 'string' ? { ...reply, error: { ...reply!.error, message: hide(text, where) } } : reply
+    },
     async work(): Promise<Work[]> {
       const [tasks, jobs] = await Promise.all([look('/v1/tasks'), look('/v1/jobs')])
       return unfinished(unwrap<{ tasks: Task[] }>(tasks).tasks, unwrap<{ jobs: Job[] }>(jobs).jobs)

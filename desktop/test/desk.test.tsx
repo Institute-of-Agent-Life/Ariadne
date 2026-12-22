@@ -262,10 +262,14 @@ test('只有会新建或花钱的请求留在本机，明确拒绝后不再追�
   await type('task-input', '再看账号')
   await click('task-input-send')
   expect(el('unanswered').textContent).toContain('再看账号')
+  // The same words typed again after a restart are still that request.
+  await reopen()
+  await type('task-input', '再看账号')
+  await click('task-input-send')
   replies.set('POST /v1/tasks/agent-1/inputs', fail('taken_over', '已接管'))
   await reopen()
-  const [a, b] = sent('POST /v1/tasks/agent-1/inputs')
-  expect(b).toEqual(a)
+  const [a, ...others] = sent('POST /v1/tasks/agent-1/inputs')
+  expect(others).toEqual([a, a, a])
   expect(el('unanswered').textContent).toContain('已接管')
   expect(find('unanswered-retry')).toBeNull()
   expect(JSON.parse(localStorage.getItem('ariadne.unanswered')!)).toEqual([])
@@ -273,7 +277,7 @@ test('只有会新建或花钱的请求留在本机，明确拒绝后不再追�
   replies.set('POST /v1/tasks/agent-1/inputs', {})
   await type('task-input', '再看账号')
   await click('task-input-send')
-  expect(sent('POST /v1/tasks/agent-1/inputs')[2].request_id).not.toBe(a.request_id)
+  expect(sent('POST /v1/tasks/agent-1/inputs').at(-1)!.request_id).not.toBe(a.request_id)
 })
 
 test('原来选的选区不在当前运行里时，要重新选过才能看外发内容', async () => {
