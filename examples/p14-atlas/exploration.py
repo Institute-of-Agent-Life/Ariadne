@@ -12,7 +12,9 @@ def dispatch(d, chosen, actions=None, budget=None):
     results = []
     registered = 0
     override_spent = [0,0,0]
+    # Dictionaries keep the order of the results. The plan order stays in first and adaptive.
     completed={}
+    sent=[]
     version=1
     first=d["first"]
     eligible=set(first)
@@ -21,8 +23,10 @@ def dispatch(d, chosen, actions=None, budget=None):
         op = row["op"]
         if op=="discovery":
             finding=d["discovery"]
-            need(version==1 and all(k in completed for k in first) and
-                 row["receipts"]==[completed[k] for k in first],"actions.discovery first results")
+            basis=[k for k in completed if k in first]
+            need(version==1 and set(basis)==set(first) and row["receipts"]==[completed[k] for k in basis],
+                 "actions.discovery first results in completion order")
+            need(finding["after"]==basis[-1],"actions.discovery after last first result")
             need(row["evidence"] and row["evidence"]==finding["evidence"],"actions.discovery evidence")
             version=2
             eligible.update(adaptive)
@@ -68,6 +72,8 @@ def dispatch(d, chosen, actions=None, budget=None):
             slots[slot]=(ref,charge,"reserved")
             results.append("registered")
             registered+=1
+            if ledger is spent:
+                sent.append(p["combination"])
         else:
             need(slot in slots and slots[slot][0]==ref,"actions."+op+" without reservation")
             _,charge,state=slots[slot]
@@ -88,7 +94,7 @@ def dispatch(d, chosen, actions=None, budget=None):
                     completed[p["combination"]]=row["receipt"]
                 del slots[slot]
     return dict(plan_version=version,available=[x-y for x,y in zip(limits,spent)],override_balance=[x-y for x,y in zip(limits,override_spent)],
-                registrations=registered,results=results,done=done,spent=spent)
+                registrations=registered,results=results,done=done,spent=spent,sent=sent)
 
 
 def attention(people,records,window,listed,seq=None,readable=True):

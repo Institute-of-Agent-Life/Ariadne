@@ -60,6 +60,11 @@ def sharing(d):
             log[-1]["receipt"] = add(d,"target_result","outcome-"+dataset+str(i),
                                        dict(target_id=tid,rerun=run),0,"乙")
             d["targets"].append(dict(target=target, events=log))
+    # The source study compares a rerun with the first decision only through an explicit grant.
+    first=d["targets"][0]
+    d["grants"].append(dict(d["grants"][8],items=[
+        dict(select=dict(ref=ref),uses=["compare"],level="full")
+        for ref in (first["target"]["adoption"],d["adoptions"]["乙"]["run"],first["events"][-1]["receipt"])]))
     controls=[]
     for i,row in enumerate(d["targets"]):
         t=row["target"]
@@ -156,9 +161,9 @@ def replay(d):
     d["now"] = log("now",[(op,"08:00",list(refs)) for op in d["now"]])
     d["natural"] = log("natural",[(op,t,["comment"]) for op,t in zip(d["natural"],["01:01","02:10","03:00","04:00"])])
     d.pop("need")
-    d["natural_fixed"] = events(("model",dict(key="group:model",change="n",inputs=[refs["base"]])))
+    d["natural_fixed"] = events(("model",dict(key="group:model",change="m",inputs=[refs["base"]])))
     d["model_step"] = dict(seq=1,actor="researcher",arm="natural",op="model",key="group:model",
-                           change="n",required_field="base",inputs=[refs["base"],refs["comment"]])
+                           change="m",required_field="base",inputs=[refs["base"],refs["comment"]])
     d["expensive"].append("hypothetical")
     d["versions_data"]={
         key:[dict(unit=u,value=int(key=="y" or key=="z" and i==9)) for i,u in enumerate(d["units"][:n])]
@@ -231,8 +236,9 @@ def writing(d):
         own=rows[0][1]["opinions"][0]
         suffix=str(len(d["rounds"]))
         shared=dict(seat="Claude Code",structure=refs["merged"],pair=pair)
-        rows.append(("reply",dict(shared,id="reply-"+suffix,on=opinion,evidence=evidence,by_opinion=own)))
-        rows.append(("revise",dict(shared,id="revision-"+suffix,reply="reply-"+suffix,
+        reply="reply-"+digest([own,opinion,evidence,pair,refs["merged"]])[:40]
+        rows.append(("reply",dict(shared,id=reply,on=opinion,evidence=evidence,by_opinion=own)))
+        rows.append(("revise",dict(shared,id="revision-"+suffix,reply=reply,
                                    own_opinion=own,action="narrow",scope="draft")))
         log = events(*rows)
         for event in log:

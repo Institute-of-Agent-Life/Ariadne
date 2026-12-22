@@ -4,6 +4,11 @@ from check import need, digest, utc
 from records import resolve, stream
 
 
+def reply_id(row):
+    """A reply is named by what it answers. Pointing it elsewhere makes another reply."""
+    return "reply-"+digest([row[k] for k in ("by_opinion","on","evidence","pair","structure")])[:40]
+
+
 def fold(d,log):
     sealed={}
     opened=False
@@ -49,7 +54,7 @@ def fold(d,log):
                 proof=resolve(d,opinion["evidence"],"rounds.evidence","evidence")
                 need(proof["item"]==opinion["item"],"rounds.evidence claim")
                 need(digest(r) not in opinions,"rounds.opinions duplicate")
-                trail[digest(r)]=dict(seat=seat,original=opinion["item"],current=opinion["item"],history=["initial"])
+                trail[digest(r)]=dict(opinion=r,seat=seat,original=opinion["item"],current=opinion["item"],history=["initial"])
                 papers.add(p)
                 opinions[digest(r)]=opinion
             need(papers and papers==set(d["structures"][kind]),"rounds.opinions missing paper")
@@ -60,7 +65,8 @@ def fold(d,log):
                 need(origin and origin["structure"]==ref and origin["seat"]!=seat,"rounds.on opinion")
                 need(row["evidence"]==origin["evidence"],"rounds.reply evidence")
                 own=row["by_opinion"]
-                need(own in sealed[key] and not reply and row["id"],"rounds.reply by_opinion")
+                need(own in sealed[key] and not reply,"rounds.reply by_opinion")
+                need(row["id"]==reply_id(row),"rounds.reply identity differs from its opinion, evidence, pair or structure")
                 reply=row
             else:
                 need(reply and not revised and row["reply"]==reply["id"] and row["id"]!=row["reply"]
@@ -72,7 +78,7 @@ def fold(d,log):
                 need(action in ("narrow","retain","withdraw") and row["scope"] in
                      d["structures"][kind][opinions[digest(own)]["paper_key"]],"rounds.revise action scope")
                 item.update(current={"retain":item["original"],"withdraw":None,"narrow":row["scope"]}[action],
-                            reply=reply["id"],revision=row["id"])
+                            reply={k:reply[k] for k in ("id","on","evidence","pair","structure")},revision=row["id"])
                 item["history"].append(action)
                 revised=True
     need(opened and revised,"rounds.open reply revision")

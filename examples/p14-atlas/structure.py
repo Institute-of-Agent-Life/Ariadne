@@ -67,6 +67,12 @@ EVENTS={
 }
 
 
+def field_names(value):
+    """A derived node names its fields in a list. A mapping would carry unchecked values."""
+    return (type(value) is list and bool(value) and all(type(f) is str for f in value)
+            and len(set(value))==len(value))
+
+
 def required(name,doc):
     fields=FIELDS[name]
     def keys_of(parent,keys,path):
@@ -91,6 +97,8 @@ def required(name,doc):
             if key not in doc["objects"]:
                 raise ValueError("objects."+key+" required by "+path+" not_found")
             return
+        if "ref" in node and "fields" in node and not field_names(node["fields"]):
+            raise ValueError(path+".fields must list distinct field names")
         require_keys(extra)
         if pattern=="challenge.test.combination" and node.get("lever")=="restore_record":
             require_keys("base lever add parent")

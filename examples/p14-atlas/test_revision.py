@@ -14,6 +14,7 @@ import contract
 import exploration
 import live
 import replay
+import reviews
 import sharing
 import twins
 from records import add, reference, resolve
@@ -125,6 +126,160 @@ class Projection(unittest.TestCase):
         next(x for x in v["borrow"] if x["ref"]["id"]=="A")["fields"]["paragraph"]=main["paragraph"]
         with self.assertRaisesRegex(ValueError,"borrow"):
             twins.validate_view(self.d,"乙",v,twins.catalog_for(self.d,True))
+
+    def reply(self,key,study="乙",subject=None,extra=True,catalog=None):
+        """Status and body of an operation that passed the independent audit."""
+        row=contract.RULES["operations"][key]
+        view=twins.projections(self.d,extra,viewer=study,catalog=catalog)
+        actual=twins.response(key,row,view,study,subject)
+        twins.validate(key,row,view,study,actual,subject)
+        return actual["status"],actual["json"]
+
+    def incoming(self):
+        return {key.split("}")[-1]:self.reply(key)[0] for key in contract.RULES["operations"]
+                if "/v1/share/incoming/" in key}
+
+    def withdraw(self,use,name="R",version=2,to="乙"):
+        """Take one use of one version away and leave every other grant alone."""
+        for grant in self.d["grants"]:
+            for item in grant["items"]:
+                ref=item["select"]["ref"]
+                if grant["to"]==to and (ref["id"],ref["version"])==(name,version) and use in item["uses"]:
+                    item["uses"].remove(use)
+
+    def test_equal_target_identities(self):
+        status,body=self.reply("GET /v1/share/incoming")
+        wanted={check.digest(t["target"])[:40]:t for t in self.d["targets"]}
+        self.assertEqual((status,{i["target_id"] for i in body["items"]}),(200,set(wanted)))
+        for tid,row in wanted.items():
+            detail=self.reply("GET /v1/share/incoming/{target_id}",subject=tid)[1]
+            self.assertEqual({k:detail["body"][k] for k in row["target"]},row["target"])
+            for name in ("accept","keep"):
+                self.assertEqual(self.reply("POST /v1/share/incoming/{target_id}/"+name,subject=tid)[1]["ref"],
+                                 detail["ref"])
+            self.assertEqual(self.reply("POST /v1/share/incoming/{target_id}/preview",subject=tid)[0],200)
+            run=self.reply("POST /v1/share/incoming/{target_id}/rerun",subject=tid)[1]["run"]
+            self.assertEqual(run,next(e["run"]["id"] for e in row["events"] if e["op"]=="rerun"))
+
+    def test_vary_incoming_no_grants(self):
+        self.assertEqual(set(self.incoming().values()),{200})
+        self.d["grants"].clear()
+        self.assertEqual(self.reply("GET /v1/share/incoming"),(200,{"items":[]}))
+        self.assertEqual(set(self.incoming().values()),{404})
+
+    def test_vary_incoming_no_borrow(self):
+        self.withdraw("borrow")
+        self.assertEqual(check.share(self.d)["target_results"],["restricted"]*4)
+        self.assertEqual(len(self.reply("GET /v1/share/incoming")[1]["items"]),4)
+        self.assertEqual(self.incoming(),{"":200,"/keep":200,"/preview":404,"/accept":404,"/rerun":404})
+
+    def test_vary_incoming_no_run(self):
+        self.withdraw("run")
+        self.assertEqual(check.share(self.d)["target_results"],["restricted"]*4)
+        self.assertEqual(self.incoming(),{"":200,"/keep":200,"/preview":200,"/accept":200,"/rerun":404})
+
+    def test_vary_incoming_unauthorized(self):
+        self.d["adoptions"]["乙"]["authorized"]=False
+        self.assertEqual(self.incoming()["/rerun"],404)
+
+    def test_reject_unregistered_target(self):
+        # The same wrong identity sits in both directories, so comparing them finds nothing.
+        for extra in (False,True):
+            catalog=twins.catalog_for(self.d,extra)
+            key=min(k for k,o in catalog.items() if o["kind"]=="target")
+            planted=dict(catalog.pop(key),id="0"*40)
+            catalog["乙"+"0"*40+"1"]=planted
+            for name in ("GET /v1/share/incoming","GET /v1/share/incoming/{target_id}",
+                         "POST /v1/share/incoming/{target_id}/accept","POST /v1/share/incoming/{target_id}/keep"):
+                with self.assertRaisesRegex(ValueError,re.escape(name)):
+                    self.reply(name,extra=extra,catalog=catalog)
+
+    def test_vary_absent_target(self):
+        for key in contract.RULES["operations"]:
+            if "/v1/share/incoming/" in key:
+                self.assertEqual(self.reply(key,subject="0"*40)[0],404)
+
+    def test_reject_ignored_grants(self):
+        real=twins.addressed
+        full=deepcopy(self.d)
+        self.d["grants"].clear()
+        def ungated(view,route,row,study):
+            view=twins.projections(full,True,viewer=study)
+            return real(view,route,row,study)
+        with patch.object(twins,"addressed",ungated):
+            for key in ("GET /v1/share/incoming","GET /v1/share/incoming/{target_id}",
+                        "POST /v1/share/incoming/{target_id}/keep","POST /v1/share/incoming/{target_id}/rerun"):
+                with self.assertRaisesRegex(ValueError,re.escape(key)):
+                    self.reply(key)
+
+    COMPARE="GET /v1/share/propagations/{id}/compare"
+
+    def test_reject_compare_roles(self):
+        status,body=self.reply(self.COMPARE,"甲")
+        self.assertEqual((status,[r["kind"] for r in body.values()]),(200,["borrow","rerun","target_result"]))
+        for a,b in (("original_decision","original_result"),("original_result","corrected_result"),
+                    ("original_decision","corrected_result")):
+            swapped=dict(body)
+            swapped[a],swapped[b]=body[b],body[a]
+            with patch.object(twins,"compared",return_value=swapped):
+                with self.assertRaisesRegex(ValueError,re.escape(self.COMPARE)+" "+a+" role"):
+                    self.reply(self.COMPARE,"甲")
+
+    def test_vary_compare_each_grant(self):
+        items=self.d["grants"][-1]["items"]
+        self.assertEqual(check.derive("share",self.d)["comparison"],[True]*3)
+        for i in range(3):
+            held=items.pop(i)
+            self.assertEqual(check.derive("share",self.d)["comparison"],[k!=i for k in range(3)])
+            self.assertEqual(self.reply(self.COMPARE,"甲")[0],404)
+            items.insert(i,held)
+        self.assertEqual(self.reply(self.COMPARE,"甲")[0],200)
+
+    def test_vary_borrow_source(self):
+        def kinds():
+            return {i["ref"]["id"] for i in self.reply("GET /v1/share/borrows","甲")[1]["items"]}
+        self.assertEqual(kinds(),{r["id"] for r in self.d["copies"].values()})
+        self.withdraw("borrow","definition",1,"甲")
+        self.assertEqual(kinds(),{r["id"] for k,r in self.d["copies"].items() if k!="definition"})
+        self.assertEqual(self.reply("GET /v1/share/borrows/{id}","甲","copy-definition")[0],404)
+        self.assertEqual(self.reply("GET /v1/share/borrows/{id}","甲","copy-claim")[0],200)
+
+    def paragraph(self,**change):
+        """Only this node differs. The legal node beside it lists R1.steps and stays readable."""
+        main=self.d["objects"]["甲A1"]["content"]
+        legal=dict(ref=reference(self.d["objects"]["甲R1"]),fields=["steps"],text="derived")
+        for node,shown in ((legal,True),(dict(legal,**change),False)):
+            main["paragraph"]=node
+            sync("share",self.d,("objects","甲A1","content"))
+            catalog=twins.catalog_for(self.d,True)
+            view=twins.projections(self.d,True,viewer="乙",catalog=catalog)
+            twins.validate_view(self.d,"乙",view,catalog)
+            self.assertEqual("derived" in str(view["borrow"]),shown)
+            self.assertNotIn("'丙'",str(view["borrow"]))
+        # A producer that returned the node anyway is refused by the audit.
+        next(x for x in view["borrow"] if x["ref"]["id"]=="A")["fields"]["paragraph"]=node
+        with self.assertRaisesRegex(ValueError,"borrow"):
+            twins.validate_view(self.d,"乙",view,catalog)
+
+    def malformed(self,fields):
+        self.paragraph(fields=fields)
+        with self.assertRaisesRegex(ValueError,"objects.甲A1.content.paragraph.fields must list"):
+            check.derive("share",self.d)
+
+    def test_reject_fields_mapping(self):
+        self.malformed({"steps":[self.d["objects"]["甲A1"]["content"]["nested"]]})
+
+    def test_reject_fields_nested(self):
+        self.malformed(["steps",[self.d["objects"]["甲A1"]["content"]["nested"]]])
+
+    def test_reject_fields_text(self):
+        self.malformed("steps")
+
+    def test_vary_fields_sources(self):
+        self.paragraph(sources=[self.d["objects"]["甲A1"]["content"]["nested"]])
+
+    def test_vary_nested_sources(self):
+        self.paragraph(note=[[dict(sources=[self.d["objects"]["甲A1"]["content"]["nested"]])]])
 
     def denied(self, key, study="乙"):
         row = contract.RULES["operations"][key]
@@ -311,6 +466,45 @@ class Rights(unittest.TestCase):
                             request_id=f"p:{check.digest(row['target'])[:40]}:{op}:v2"))
         self.assertEqual(check.share(self.d)["target_results"],["not_run"]+["changed"]*3)
 
+    def history(self,ops):
+        """Rebuild the first target's log from operation names, keeping its receipts and request keys."""
+        row=self.d["targets"][0]
+        known={e["op"]:e for e in row["events"]}
+        tid=check.digest(row["target"])[:40]
+        row["events"]=[dict(known.get(op) or dict(op=op,actor="researcher",request_id=f"p:{tid}:{op}:v2"),seq=i)
+                       for i,op in enumerate(ops.split(),1)]
+        results=check.derive("share",self.d)["target_results"]
+        effects=[op for op in ops.split() if op not in "preview check approve rerun result".split()]
+        return sharing.recovery(effects)[:2],results
+
+    PLAN="preview check approve prepare commit "
+
+    def test_equal_recovered_target(self):
+        straight=self.history(self.PLAN+"publish dispatch rerun result")
+        self.assertEqual(straight,(("published",1),["changed"]*4))
+        self.assertEqual(self.history(self.PLAN+"io_error recover dispatch rerun result"),straight)
+
+    def test_equal_recovered_resend(self):
+        self.assertEqual(self.history(self.PLAN+"io_error recover recover dispatch dispatch rerun result"),
+                         (("published",1),["changed"]*4))
+
+    def test_vary_recovered_revoked(self):
+        self.assertEqual(self.history(self.PLAN+"io_error recover revoke dispatch"),
+                         (("published",1),["not_run"]+["changed"]*3))
+
+    def test_reject_recovered_revoked_rerun(self):
+        with self.assertRaisesRegex(ValueError,"targets.rerun blocked"):
+            self.history(self.PLAN+"io_error recover revoke dispatch rerun result")
+
+    def test_reject_unpublished_dispatch(self):
+        for ops in ("dispatch rerun result","io_error dispatch rerun result"):
+            with self.assertRaisesRegex(ValueError,"targets.events order dispatch before publish"):
+                self.history(self.PLAN+ops)
+
+    def test_reject_skipped_plan_step(self):
+        with self.assertRaisesRegex(ValueError,"targets.events order approve"):
+            self.history("preview approve prepare commit publish dispatch rerun result")
+
     def test_vary_void(self):
         self.interrupt(["recover"])
 
@@ -344,6 +538,50 @@ class Plans(unittest.TestCase):
             e["seq"]=i
         with self.assertRaisesRegex(ValueError,"actions.*plan_version"):
             check.explore(self.d)
+
+    def exchange(self,a,b):
+        """Exchange the whole event groups of two proposals and renumber the log."""
+        rows=self.d["actions"]
+        def group(name):
+            return [e for e in rows[:-1] if e.get("proposal",{}).get("id")=="proposal-"+name]
+        left,right=group(a),group(b)
+        at=rows.index(left[0])
+        rest=[e for e in rows if e not in left+right]
+        rows[:]=[dict(e,seq=i) for i,e in enumerate(rest[:at]+right+left+rest[at:],1)]
+        return next(e for e in rows if e["op"]=="discovery")
+
+    def test_equal_original_order(self):
+        out=check.derive("explore",self.d)
+        self.assertEqual((out["first"],out["adaptive"],out["freedom"],out["counts"]),
+                         (["ab","ac","ad"],["af","ae"],"df",[6,9]))
+        self.assertEqual(out["order"],dict.fromkeys(("planned","dispatched","completed"),
+                                                    ["ab","ac","ad","af","ae","df"]))
+
+    def test_reject_stale_discovery_order(self):
+        self.exchange("ac","ad")
+        with self.assertRaisesRegex(ValueError,"actions.discovery first results in completion order"):
+            check.derive("explore",self.d)
+
+    def test_reject_stale_discovery_after(self):
+        found=self.exchange("ac","ad")
+        found["receipts"]=[found["receipts"][i] for i in (0,2,1)]
+        with self.assertRaisesRegex(ValueError,"actions.discovery after last first result"):
+            check.derive("explore",self.d)
+
+    def test_vary_first_order(self):
+        found=self.exchange("ac","ad")
+        found["receipts"]=[found["receipts"][i] for i in (0,2,1)]
+        self.d["discovery"]["after"]="ac"
+        out=check.derive("explore",self.d)
+        self.assertEqual((out["first"],out["counts"]),(["ab","ad","ac"],[6,9]))
+        self.assertEqual(out["order"]["planned"][:3],["ab","ac","ad"])
+        self.assertEqual(out["order"]["completed"][:3],["ab","ad","ac"])
+
+    def test_vary_adaptive_order(self):
+        self.exchange("af","ae")
+        out=check.derive("explore",self.d)
+        self.assertEqual(out["adaptive"],["ae","af"])
+        self.assertEqual((out["order"]["planned"][3:5],out["order"]["dispatched"][3:5]),(["af","ae"],["ae","af"]))
 
     def test_vary_stop_before_discovery(self):
         self.d["actions"]=[dict(e,seq=i) for i,e in enumerate(self.d["actions"][-2:],1)]
@@ -462,6 +700,88 @@ class Paths(unittest.TestCase):
             self.d["paths"][arm].insert(1,dict(step,**(change if arm=="then" else {})))
         return replay.paths(self.d)[0][0]
 
+    def test_reject_fixed_model_pair(self):
+        self.assertEqual(check.retro(self.d)["fixed"],"matched")
+        self.d["model_step"]["change"]=self.d["natural_fixed"][0]["change"]="n"
+        with self.assertRaisesRegex(ValueError,"natural_fixed model binding.*paths.natural.model"):
+            check.retro(self.d)
+
+    def unfinished(self,key):
+        step=next(s for s in self.d["paths"]["natural"] if s["key"]==key)
+        step.update(status="awaiting_authorization",output=None)
+        out=check.retro(self.d)
+        self.assertEqual((out["fixed"],out["unknown_steps"]["natural"]),("unknown",[key]))
+
+    def test_vary_fixed_model_awaiting(self):
+        self.unfinished("model")
+
+    def test_vary_fixed_sample_missing(self):
+        self.unfinished("sample")
+
+    def test_equal_fixed_later_step(self):
+        self.d["paths"]["natural"][4].update(status="awaiting_authorization",output=None)
+        self.assertEqual(check.retro(self.d)["fixed"],"matched")
+
+    def test_reject_fixed_required_field(self):
+        self.d["model_step"]["required_field"]="late"
+        with self.assertRaisesRegex(ValueError,"model_step required_field"):
+            check.retro(self.d)
+
+    def versioned(self,name,**content):
+        """Give only the later path a second version of one technical input."""
+        obj=self.d["objects"]["甲"+name+"1"]
+        other=add(self.d,obj["kind"],obj["id"],dict(deepcopy(obj["content"]),**content),2)
+        step=dict(key="tech",role="technical",status="executed",op="replace",output=reference(obj))
+        for arm,path in self.d["paths"].items():
+            path.insert(1,dict(step,inputs=[other if arm=="then" else reference(obj)]))
+        diff=replay.paths(self.d)[0][0]
+        return diff["first"],diff["first_data_divergence"]
+
+    def test_equal_technical_input_time(self):
+        self.assertEqual(self.versioned("origin-result",at=self.d["end"]),("sample",None))
+
+    def test_equal_technical_nested_time(self):
+        result=self.d["objects"]["甲origin-result1"]["content"]
+        later=add(self.d,"path_result","origin-result",dict(result,at=self.d["end"]),2)
+        receipt=self.d["objects"]["甲origin-receipt0"]
+        self.d["objects"]["甲origin-receipt1"]=dict(receipt,version=1)
+        self.assertEqual(self.versioned("origin-receipt",result=later),("sample",None))
+
+    def test_vary_technical_input_value(self):
+        self.assertEqual(self.versioned("origin-result",value="1"),("tech","tech"))
+
+    def test_vary_technical_input_estimand(self):
+        self.assertEqual(self.versioned("origin-result",estimand="count"),("tech","tech"))
+
+    def test_vary_technical_input_members(self):
+        members=self.d["objects"]["甲origin-sample1"]["content"]["members"]
+        self.assertEqual(self.versioned("origin-sample",members=["other"]+members[1:]),("tech","tech"))
+
+    def relabel(self,path,role,**change):
+        """Move one member to another identity. Its content and every outer digest stay valid."""
+        item=self.d["traces"][list(self.d["paths"]).index(path)]
+        ref=dict(item[role] if role in item else resolve(self.d,item["estimate"],"estimate")[role])
+        obj=self.d["objects"].pop(ref["study"]+ref["id"]+str(ref["version"]))
+        moved=dict(obj,**change)
+        self.d["objects"][moved["study"]+moved["id"]+str(moved["version"])]=moved
+        def replace(node):
+            if isinstance(node,list):
+                return any([replace(v) for v in node])
+            if isinstance(node,dict):
+                if node==ref:
+                    node.update(reference(moved))
+                    return True
+                return any([replace(v) for v in node.values()])
+            return False
+        for key,holder in list(self.d["objects"].items()):
+            if replace(holder["content"]):
+                sync("retro",self.d,("objects",key,"content"))
+        replace([self.d["traces"],self.d["paths"]])
+        check.check_refs(self.d)
+        with self.assertRaisesRegex(ValueError,r"retro.json traces."+role+" paths."+path+" "+
+                                    {"study":"study","kind":"kind","id":"binding"}[next(iter(change))]):
+            check.derive("retro",self.d)
+
     def test_vary_technical_inputs(self):
         diff=self.technical(inputs=[self.d["materials"]["comment"]])
         self.assertEqual((diff["first"],diff["first_data_divergence"]),("tech","tech"))
@@ -487,7 +807,7 @@ class Paths(unittest.TestCase):
         self.assertIn("未知",diff["note"])
 
     def test_vary_missing_model_step(self):
-        self.d["model_step"]["change"]="m"
+        self.d["model_step"]["change"]="n"
         with self.assertRaisesRegex(ValueError,"natural_fixed model"):
             check.retro(self.d)
 
@@ -532,6 +852,23 @@ class Paths(unittest.TestCase):
         self.assertEqual(check.retro(self.d),before)
 
 
+def register_chains():
+    names=list(data("retro")["paths"])
+    for i,name in enumerate(names):
+        suffix=name.replace("-","_")
+        other=names[(i+1)%len(names)]
+        for case,role,change in (("receipt_study","receipt",dict(study="丙")),
+                                 ("model_kind","model",dict(kind="path_data")),
+                                 ("model_path","model",dict(id=other+"-model",version=2)),
+                                 ("estimate_path","estimate",dict(id=other+"-estimate",version=2))):
+            def misplaced(self,name=name,role=role,change=change):
+                self.relabel(name,role,**change)
+            setattr(Paths,"test_reject_"+case+"_"+suffix,misplaced)
+
+
+register_chains()
+
+
 class Opinions(unittest.TestCase):
     def setUp(self):
         self.d=data("paper")
@@ -551,6 +888,33 @@ class Opinions(unittest.TestCase):
         self.log[8]["own_opinion"]=self.log[4]["opinions"][0]
         with self.assertRaisesRegex(ValueError,"rounds.*own_opinion"):
             check.paper(self.d)
+
+    def answer_agy(self):
+        """Codex and agy sealed the same item. Only the identity of the opinion separates them."""
+        codex,agy=self.log[2]["opinions"][0],self.log[4]["opinions"][0]
+        self.assertEqual(*[resolve(self.d,r,"opinion")["item"] for r in (codex,agy)])
+        self.log[7].update(on=agy,evidence=resolve(self.d,agy,"opinion")["evidence"])
+        return codex,agy
+
+    def test_reject_repointed_reply(self):
+        self.answer_agy()
+        with self.assertRaisesRegex(ValueError,"rounds.reply identity"):
+            check.derive("paper",self.d)
+
+    def test_vary_new_reply(self):
+        before=check.derive("paper",self.d)["opinions"][0]
+        codex,agy=self.answer_agy()
+        row=self.log[7]
+        self.log[8]["reply"]=row["id"]=reviews.reply_id(row)
+        after=check.derive("paper",self.d)["opinions"][0]
+        self.assertEqual((before[0]["reply"]["on"],after[0]["reply"]["on"]),(codex,agy))
+        self.assertNotEqual(before[0]["reply"]["id"],after[0]["reply"]["id"])
+        self.assertEqual(after[0]["reply"],dict(id=row["id"],on=agy,evidence=row["evidence"],
+                                                pair=self.d["pair"],structure=row["structure"]))
+        for out in (before,after):
+            self.assertEqual((out[0]["opinion"],out[0]["original"],out[0]["current"]),
+                             (self.log[0]["opinions"][0],"total","draft"))
+        self.assertEqual(before[1:],after[1:])
 
     def test_reject_old_pair(self):
         self.log[8]["pair"]=add(self.d,"structure_pair","previous",resolve(self.d,self.d["pair"],"pair"),0)

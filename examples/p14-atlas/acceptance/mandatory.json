@@ -2928,5 +2928,320 @@
     "file": "examples/p14-atlas/test_revision.py",
     "name": "test_vary_void",
     "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_equal_target_identities",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_compare_roles",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_fields_mapping",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_fields_nested",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_fields_text",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_ignored_grants",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_unregistered_target",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_absent_target",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_borrow_source",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_compare_each_grant",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_fields_sources",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_incoming_no_borrow",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_incoming_no_grants",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_incoming_no_run",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_incoming_unauthorized",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_nested_sources",
+    "class": "Projection"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_equal_recovered_resend",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_equal_recovered_target",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_recovered_revoked_rerun",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_skipped_plan_step",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_unpublished_dispatch",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_recovered_revoked",
+    "class": "Rights"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_equal_original_order",
+    "class": "Plans"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_stale_discovery_after",
+    "class": "Plans"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_stale_discovery_order",
+    "class": "Plans"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_adaptive_order",
+    "class": "Plans"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_first_order",
+    "class": "Plans"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_equal_fixed_later_step",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_equal_technical_input_time",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_equal_technical_nested_time",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_estimate_path_natural",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_estimate_path_now",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_estimate_path_origin",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_estimate_path_then",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_estimate_path_v104_merge",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_estimate_path_v104_split",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_fixed_model_pair",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_fixed_required_field",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_model_kind_natural",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_model_kind_now",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_model_kind_origin",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_model_kind_then",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_model_kind_v104_merge",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_model_kind_v104_split",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_model_path_natural",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_model_path_now",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_model_path_origin",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_model_path_then",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_model_path_v104_merge",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_model_path_v104_split",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_receipt_study_natural",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_receipt_study_now",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_receipt_study_origin",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_receipt_study_then",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_receipt_study_v104_merge",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_receipt_study_v104_split",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_fixed_model_awaiting",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_fixed_sample_missing",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_technical_input_estimand",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_technical_input_members",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_technical_input_value",
+    "class": "Paths"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_reject_repointed_reply",
+    "class": "Opinions"
+  },
+  {
+    "file": "examples/p14-atlas/test_revision.py",
+    "name": "test_vary_new_reply",
+    "class": "Opinions"
   }
 ]

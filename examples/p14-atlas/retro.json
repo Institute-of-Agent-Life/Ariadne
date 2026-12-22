@@ -2589,7 +2589,7 @@
       "actor": "researcher",
       "op": "model",
       "key": "group:model",
-      "change": "n",
+      "change": "m",
       "inputs": [
         {
           "study": "甲",
@@ -2607,7 +2607,7 @@
     "arm": "natural",
     "op": "model",
     "key": "group:model",
-    "change": "n",
+    "change": "m",
     "required_field": "base",
     "inputs": [
       {

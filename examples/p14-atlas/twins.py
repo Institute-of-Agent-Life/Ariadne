@@ -7,6 +7,36 @@ import tempfile
 from check import canonical, digest, need, read
 from records import reference, resolve
 from sharing import decide, SUMMARY
+from structure import field_names
+
+
+# These operations address records registered in the scenario, never a stand-in made for the route.
+SHARED = ("share/links","share/borrows","share/incoming","share/propagations")
+
+
+def registered(d,objects):
+    """Directory entries for the declared targets, their propagations and the linked claims."""
+    def entry(study,kind,identifier,content):
+        return dict(study=study,kind=kind,id=identifier,version=1,content=content)
+    spread = {}
+    for row in d["targets"]:
+        t = row["target"]
+        study,tid = t["local"]["study"],digest(t)[:40]
+        done = {e["op"]:e for e in row["events"]}
+        source = resolve(d,t["adoption"],"targets.adoption","borrow")["source"]
+        spread.setdefault(digest(source),(source,[]))[1].append((tid,"result" in done))
+        yield entry(study,"target",tid,dict(t,state=row["events"][-1]["op"],
+                    original=d["adoptions"].get(study,{}).get("run"),
+                    run=done.get("rerun",{}).get("run"),result=done.get("result",{}).get("receipt")))
+    for source,members in spread.values():
+        newest = max((o for o in objects.values() if all(o[k]==source[k] for k in ("study","kind","id"))),
+                     key=lambda o:o["version"])
+        yield entry(source["study"],"propagation",digest(source)[:40],
+                    dict(source=source,replacement=reference(newest),targets=[tid for tid,_ in members],
+                         state="complete" if all(ok for _,ok in members) else "open"))
+    ends = dict(a=reference(objects["甲A1"]),b=reference(objects["乙B1"]))
+    for ref in ends.values():
+        yield entry(ref["study"],"link",digest(ends)[:40],dict(ends,state="active"))
 
 
 def catalog_for(d,extra,routes=True):
@@ -19,19 +49,16 @@ def catalog_for(d,extra,routes=True):
             catalog["丁"+key[1:]]=dict(catalog[key],study="丁")
     if routes:
         from contract import RULES
+        catalog.update({o["study"]+o["id"]+"1":o for o in registered(d,d["objects"])})
         for study in "甲乙丙戊己":
             for route,row in RULES["operations"].items():
-                if "operation" in row:
-                    continue
                 path,kind=resource(route,row)
+                if "operation" in row or path.startswith(SHARED):
+                    continue
                 identifier=subject_id(route,kind)
                 body={"title":kind,"state":"active"}
                 if path=="share/grants":
                     body.update({"from":"甲","to":"乙"})
-                if path=="share/links":
-                    body.update(a=reference(catalog["甲A1"]),b=reference(catalog["乙B1"]))
-                if path=="share/incoming":
-                    body["target_id"]=digest([study,identifier])[:40]
                 if path.endswith("/changes"):
                     body=dict(at=d["at"],seq=1,cell="near",**{"from":"untried","to":"running"})
                 if path.endswith("/cells"):
@@ -59,9 +86,11 @@ def project(d,viewer,obj,use):
             return digest(node) not in stack and permitted(node,"text") and authorized(
                 content,stack+[digest(node)])
         if "ref" in node and "fields" in node:
+            if not field_names(node["fields"]):
+                return False
             body = resolve(d,node["ref"],"sources")
             link=digest(node["ref"])
-            return (link not in stack and node["fields"] and all(f in body and permitted(node["ref"],f)
+            return (link not in stack and all(f in body and permitted(node["ref"],f)
                     and authorized(body[f],stack+[link]) for f in node["fields"])
                     and authorized(body.get("sources",[]),stack+[link])
                     and all(authorized(v,stack) for k,v in node.items() if k not in ("fields","ref")))
@@ -117,9 +146,7 @@ def projections(d,extra,events=None,viewer="甲",catalog=None):
         if owners.get(e["task_id"])==viewer:
             stream.append(dict(id="1-"+str(len(stream)+1),at=d["at"],event=e["type"]))
     cut = dict(cut_id="cut-14",at=d["at"],view_cursor="1-"+str(len(stream)))
-    authorized = d["adoptions"].get(viewer,{}).get("authorized")
-    runnable=bool(authorized and decide(d,viewer,reference(catalog["甲R2"]),"run","text"))
-    return View(d,catalog,viewer,runnable=runnable,direct=detail("丁R1"),missing=detail("absent"),detail=detail("乙B1" if viewer=="甲" else "甲A1"),
+    return View(d,catalog,viewer,direct=detail("丁R1"),missing=detail("absent"),detail=detail("乙B1" if viewer=="甲" else "甲A1"),
                 outbound=project(d,"乙",catalog["甲A1"],"see") or {"fields":{}},
                 list=dict(items=public),similar=listing("similar"),count=len(public),decision=cut,retro=dict(cut=cut),
                 snapshot=dict(items=public,cut=cut),export=listing("export"),events=stream,
@@ -143,46 +170,88 @@ def subject_id(operation,kind):
     return kind+"-"+digest(operation)[:16]
 
 
-def dependency(path,study,use):
-    if path.startswith("share/incoming/") and use in ("borrow","run"):
-        return "甲R2",use
-    if path.startswith("share/propagations") and use=="compare":
-        return "乙B1",use
-    if path.startswith(("share/links","share/borrows")):
-        return ("乙B1" if study=="甲" else "甲A1"),use
-    return None
+def compared(doc,body):
+    """The adoption, first estimate and rerun receipt of the first target with a recorded result."""
+    for tid in body["targets"]:
+        for obj in doc["objects"].values():
+            if obj["kind"]=="target" and obj["id"]==tid and obj["content"]["original"] and obj["content"]["result"]:
+                t=obj["content"]
+                return dict(original_decision=t["adoption"],original_result=t["original"],
+                            corrected_result=t["result"])
+    return {}
 
 
-def payload(route,row,v,study):
+def replacement(doc,source):
+    return next(o["content"]["replacement"] for o in doc["objects"].values()
+                if o["kind"]=="propagation" and o["content"].get("source")==source)
+
+
+def addressed(v,route,row,study):
+    """Records an operation may address, after every grant its use needs."""
     path,kind = resource(route,row)
-    operation=row.get("operation",route)
-    ref=v.subjects.get(operation)
-    body=resolve(v.doc,ref,route,kind)
-    need(ref["study"]==study and ref["id"]==subject_id(operation,kind)
-         and body.get("operation")==operation,route+" request object")
-    if row["view"]=="source" and study!="甲" or row["view"]=="target" and study not in v.doc["adoptions"]:
+    if not path.startswith(SHARED):
+        operation=row.get("operation",route)
+        ref=v.subjects.get(operation)
+        body=resolve(v.doc,ref,route,kind)
+        need(ref["study"]==study and ref["id"]==subject_id(operation,kind)
+             and body.get("operation")==operation,route+" request object")
+        return [ref]
+    doc,use = v.doc,row["use"]
+    adoption = doc["adoptions"].get(study,{})
+    found = []
+    for obj in doc["objects"].values():
+        if obj["study"]!=study or obj["kind"]!=kind:
+            continue
+        body,ready=obj["content"],True
+        if kind=="link":
+            grants=[(body["a"],use),(body["b"],use)]
+        elif kind=="borrow":
+            grants=[(body["source"],"borrow")]
+        elif kind=="target":
+            source=resolve(doc,body["adoption"],route,"borrow")["source"]
+            grants=[(source,"borrow")]
+            if use in ("borrow","run"):
+                grants.append((replacement(doc,source),"borrow"))
+            if use=="run":
+                grants.append((replacement(doc,source),"run"))
+                ready=adoption.get("approved") and adoption.get("authorized") and body["run"]
+        else:
+            roles=compared(doc,body) if use=="compare" else {}
+            grants=[(ref,use) for ref in roles.values()]
+            ready=use!="compare" or roles
+        if ready and all(decide(doc,study,ref,u,"title") for ref,u in grants):
+            found.append(reference(obj))
+    return sorted(found,key=lambda ref:ref["id"])
+
+
+def payload(route,row,v,study,subject=None):
+    path,kind = resource(route,row)
+    if row["view"]=="target" and study not in v.doc["adoptions"]:
         return v["missing"]
-    dep=dependency(path,study,row["use"])
-    if dep:
-        key,use=dep
-        other=reference(v.doc["objects"][key])
-        if not decide(v.doc,study,other,use,"title"):
-            return {"items":[]} if row["shape"]=="list" else v["missing"]
+    refs=addressed(v,route,row,study)
     shape=row["shape"]
-    if row["use"]=="run":
-        return dict(run=ref["id"]) if "incoming" not in path or v["runnable"] else v["missing"]
-    if shape=="detail":
-        return dict(ref=ref,version=ref["version"],latest=ref["version"],body=body,state=body["state"],basis=[])
     if shape=="list":
         fields=row["responses"]["admin" if row["view"]=="admin" else "study"]
-        values=dict(body,ref=ref,version=ref["version"],cause=ref,basis=[ref])
-        item={k[8:]:values[k[8:]] for k in fields if k.startswith("items/*/")}
-        return dict(items=[item])
+        items=[]
+        for ref in refs:
+            values=dict(dict(state="active"),**resolve(v.doc,ref,route,kind))
+            values.update(ref=ref,version=ref["version"],cause=ref,basis=[ref],target_id=ref["id"])
+            items.append({k[8:]:values[k[8:]] for k in fields if k.startswith("items/*/")})
+        return dict(items=items)
+    ref=next((r for r in refs if subject in (None,r["id"])),None)
+    if not ref:
+        return v["missing"]
+    body=resolve(v.doc,ref,route,kind)
+    if row["use"]=="run":
+        return dict(run=body["run"]["id"] if kind=="target" else ref["id"])
+    if shape=="detail":
+        return dict(ref=ref,version=ref["version"],latest=ref["version"],body=body,
+                    state=body.get("state","active"),basis=[])
     if shape=="replay":
         return v["decision"]
     if shape=="comparison":
-        if path.startswith("share"):
-            return {key:ref for key in row["response"]}
+        if kind=="propagation":
+            return compared(v.doc,body)
         return dict(human_change="change:14",first_data_divergence=None,first_choice_divergence="sample",
                     first_result_divergence=None,first_divergence="sample",category="choice")
     if shape=="report":
@@ -190,7 +259,8 @@ def payload(route,row,v,study):
     if shape=="reopen":
         return dict(reason="missing",decision=ref,data=[],needs_review=[])
     if shape=="preview":
-        return dict(preview_sha256=digest(ref))
+        source=resolve(v.doc,body["adoption"],route,"borrow")["source"]
+        return dict(preview_sha256=digest([ref,replacement(v.doc,source)]))
     return dict(ref=ref)
 
 
@@ -247,45 +317,87 @@ def validate_fields(route,row,body,study):
                 need(typed(body[key],t),route+" "+key+" "+t)
 
 
-def response(route,row,view,study):
+def response(route,row,view,study,subject=None):
     from copy import deepcopy
-    body=deepcopy(payload(route,row,view,study))
+    body=deepcopy(payload(route,row,view,study,subject))
     error=body==view["missing"]
     if route.startswith("ariadne "):
         return dict(exit=2 if error else 0,stdout=None if error else body,stderr=body if error else "")
     return dict(status=404 if error else 200,headers={"Content-Type":"application/json"},json=body)
 
 
-def validate(route,row,view,study,actual):
+def declared(doc,path,study,use):
+    """Independent audit list from the scenario bindings. The catalog supplies no identity here.
+
+    Each row has the expected Ref, state, returned roles and the foreign Refs its grants opened."""
+    def can(ref,u):
+        return bool(decide(doc,study,ref,u,"title"))
+    def row(kind,identifier,content,opened,**more):
+        return dict(ref=dict(study=study,kind=kind,id=identifier,version=1,sha256=digest(content)),
+                    state=content["state"],opened=opened,**more)
+    plans = []
+    for item in doc["targets"]:
+        t,log = item["target"],item["events"]
+        source = resolve(doc,t["adoption"],"targets.adoption","borrow")["source"]
+        # Every step of a target names the replacement version it applies.
+        version = log[0]["request_id"].rsplit(":v",1)[1]
+        newer = reference(doc["objects"][source["study"]+source["id"]+version])
+        own = doc["adoptions"].get(t["adoption"]["study"],{})
+        run = [e["run"] for e in log if e["op"]=="rerun"][:1]
+        receipt = [e["receipt"] for e in log if e["op"]=="result"][:1]
+        plans.append((t,log[-1]["op"],source,newer,own,run,receipt))
+    if path.startswith("share/links"):
+        a,b = (reference(doc["objects"][key]) for key in ("甲A1","乙B1"))
+        if study in (a["study"],b["study"]) and can(a,use) and can(b,use):
+            yield row("link",digest(dict(a=a,b=b))[:40],dict(a=a,b=b,state="active"),[a,b])
+    elif path.startswith("share/borrows"):
+        held = [(ref,doc["borrows"][kind]["source"]) for kind,ref in doc["copies"].items()]
+        for t in [p[0] for p in plans]+[phase[0]["target"] for phase in doc["phases"]]:
+            held.append((t["adoption"],resolve(doc,t["adoption"],"borrows.source","borrow")["source"]))
+        for ref,source in held:
+            if ref["study"]==study and can(source,"borrow"):
+                yield dict(ref=ref,state="active",opened=[source])
+    elif path.startswith("share/incoming"):
+        for t,state,source,newer,own,run,receipt in plans:
+            allowed = can(source,"borrow")
+            if use in ("borrow","run"):
+                allowed = allowed and can(newer,"borrow")
+            if use=="run":
+                allowed = allowed and can(newer,"run") and own.get("approved") and own.get("authorized") and run
+            if t["dataset"]["study"]==study and allowed:
+                body = dict(adoption=t["adoption"],local=t["local"],dataset=t["dataset"],scope=t["scope"],
+                            state=state,original=own.get("run"),run=run[0] if run else None,
+                            result=receipt[0] if receipt else None)
+                yield row("target",digest(t)[:40],body,[source],run=run[0]["id"] if run else None,newer=newer)
+    else:
+        for source in [p[2] for i,p in enumerate(plans) if p[2] not in [q[2] for q in plans[:i]]]:
+            members = [p for p in plans if p[2]==source]
+            roles = next((dict(original_decision=t["adoption"],original_result=own["run"],corrected_result=receipt[0])
+                          for t,_,_,_,own,_,receipt in members if receipt and own.get("run")),{})
+            if source["study"]!=study or use=="compare" and not (roles and all(can(r,use) for r in roles.values())):
+                continue
+            body = dict(source=source,replacement=members[0][3],targets=[digest(p[0])[:40] for p in members],
+                        state="complete" if all(p[6] for p in members) else "open")
+            yield row("propagation",digest(source)[:40],body,[],roles=roles)
+
+
+def validate(route,row,view,study,actual,subject=None):
     operation=row.get("operation",route)
     path=operation.split("/v1/")[1]
     _,kind=resource(route,row)
     doc=view.doc
-    obj=doc["objects"][study+subject_id(operation,kind)+"1"]
-    ref=reference(obj)
-    need(ref==view.subjects.get(operation) and obj["content"]["operation"]==operation,
-         route+" request object")
-    local=obj["content"]
-    denied=(row["view"]=="source" and study!="甲" or
-            row["view"]=="target" and study not in doc["adoptions"])
-    subject=None
-    if path.startswith(("share/borrows","share/links")):
-        subject="甲A1" if study!="甲" else "乙B1"
-    elif path.endswith("/compare") and path.startswith("share/"):
-        subject="乙B1"
-    elif path.startswith("share/incoming/") and path.endswith(("/preview","/accept","/rerun")):
-        subject="甲R2"
-    filtered=False
-    if subject:
-        other=reference(doc["objects"][subject])
-        use=row["use"]
-        if not decide(doc,study,other,use,"title"):
-            if row["shape"]=="list":
-                filtered=True
-            else:
-                denied=True
-        if path.endswith("/rerun") and not doc["adoptions"].get(study,{}).get("authorized"):
-            denied=True
+    if path.startswith(SHARED):
+        records=sorted(declared(doc,path,study,row["use"]),key=lambda r:r["ref"]["id"])
+    else:
+        obj=doc["objects"][study+subject_id(operation,kind)+"1"]
+        ref=reference(obj)
+        need(ref==view.subjects.get(operation) and obj["content"]["operation"]==operation,
+             route+" request object")
+        records=[dict(ref=ref,state=obj["content"].get("state"),opened=[])]
+    listed=row["shape"]=="list"
+    if not listed and subject is not None:
+        records=[r for r in records if r["ref"]["id"]==subject]
+    denied=row["view"]=="target" and study not in doc["adoptions"] or not listed and not records
     if route.startswith("ariadne "):
         need(set(actual)=={"exit","stdout","stderr"} and actual["exit"]==(2 if denied else 0) and
              actual["stderr"]==(view["missing"] if denied else ""),route+" CLI response")
@@ -301,6 +413,7 @@ def validate(route,row,view,study,actual):
             need(body==view["missing"],route+" not_found")
             return
     validate_fields(route,row,body,study)
+    opened=[ref for r in records for ref in r["opened"]]
     def inspect(node):
         if isinstance(node,list):
             for item in node:
@@ -308,17 +421,22 @@ def validate(route,row,view,study,actual):
         elif isinstance(node,dict):
             if "sha256" in node:
                 resolve(doc,node,route)
-                need(decide(doc,study,node,row["use"],"title"),route+" unauthorized Ref")
+                need(node in opened or decide(doc,study,node,row["use"],"title"),route+" unauthorized Ref")
             else:
                 for v in node.values():
                     inspect(v)
     inspect(body)
     shape=row["shape"]
-    if row["use"]=="run":
-        need(body=={"run":ref["id"]},route+" run")
-    elif shape=="list":
-        need("next" not in body and len(body["items"])==int(not filtered),route+" list count")
+    if listed:
+        need("next" not in body and len(body["items"])==len(records),route+" list count")
+        waiting={r["ref"]["id"]:r for r in records}
         for item in body["items"]:
+            named=[r["id"] for r in [item.get("ref"),item.get("cause")]+item.get("basis",[]) if r]
+            identifier=item.get("target_id") or (named or list(waiting))[0]
+            record=waiting.pop(identifier,None)
+            need(record,route+" items/*/target_id or ref not registered "+identifier)
+            ref=record["ref"]
+            local=resolve(doc,ref,route)
             for f,value in item.items():
                 if f in ("ref","cause"):
                     need(value==ref,route+" "+f)
@@ -326,16 +444,25 @@ def validate(route,row,view,study,actual):
                     need(value==[ref],route+" basis")
                 elif f=="version":
                     need(value==ref["version"],route+" version")
-                else:
+                elif f=="state":
+                    need(value==record["state"],route+" list state")
+                elif f!="target_id":
                     need(local.get(f)==value,route+" list "+f)
+        return
+    record=records[0]
+    ref=record["ref"]
+    if row["use"]=="run":
+        need(body=={"run":record.get("run",ref["id"])},route+" run")
     elif shape=="detail":
         need(body["ref"]==ref and body["version"]==body["latest"]==ref["version"] and
-             body["state"]==local["state"] and body["body"]==local and not body["basis"],route+" detail")
+             body["state"]==record["state"] and body["body"]==resolve(doc,ref,route) and not body["basis"],
+             route+" detail")
     elif shape=="replay":
         need(body==view["decision"],route+" cursor")
     elif shape=="comparison":
         if path.startswith("share/"):
-            need(all(v==ref for v in body.values()),route+" comparison Ref")
+            for role,wanted in record["roles"].items():
+                need(body[role]==wanted,route+" "+role+" role")
         else:
             need(body["first_divergence"]==body["first_choice_divergence"]=="sample" and
                  body["category"]=="choice" and body["human_change"]=="change:14" and
@@ -347,7 +474,7 @@ def validate(route,row,view,study,actual):
         need(body["decision"]==ref and body["reason"]=="missing" and not body["data"]
              and not body["needs_review"],route+" reopen")
     elif shape=="preview":
-        need(body["preview_sha256"]==digest(ref),route+" preview")
+        need(body["preview_sha256"]==digest([ref,record["newer"]]),route+" preview")
     else:
         need(body==dict(ref=ref),route+" request object")
 
@@ -364,7 +491,10 @@ def readable(d,study,use,value,visited=()):
     elif "ref" in value and "fields" in value:
         r=value["ref"]
         selected=value["fields"]
-        if not selected or not all(readable(d,study,use,x,visited)
+        if (not isinstance(selected,list) or not selected or [f for f in selected if not isinstance(f,str)]
+                or len(selected)!=len(set(selected)) or "sha256" not in r):
+            return False
+        if not all(readable(d,study,use,x,visited)
                                    for k,x in value.items() if k not in ("ref","fields")):
             return False
     else:
@@ -450,6 +580,11 @@ def verify(root):
                         continue
                     responses[route]=response(route,row,view,study)
                     validate(route,row,view,study,responses[route])
+                    if "{target_id}" in route:
+                        held=response("GET /v1/share/incoming",contract["operations"]["GET /v1/share/incoming"],
+                                      view,study)["json"].get("items",[])
+                        for tid in [item["target_id"] for item in held]+["0"*40]:
+                            validate(route,row,view,study,response(route,row,view,study,tid),tid)
                 (out/(study+"routes")).write_bytes(canonical(responses))
             outputs.append({p.name:p.read_bytes() for p in out.iterdir()})
         need(outputs[0] and outputs[0].keys()==outputs[1].keys(),"丁 non-admin inventory")

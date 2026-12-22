@@ -1341,6 +1341,60 @@
       "after_revoke": "stop",
       "expires_at": "2027-01-01T00:00:00Z",
       "from": "乙"
+    },
+    {
+      "items": [
+        {
+          "select": {
+            "ref": {
+              "study": "乙",
+              "kind": "borrow",
+              "id": "may0",
+              "version": 1,
+              "sha256": "394b43295fd03d5e5e39ccd9d620ec592080ef9c74e620d7cd78b5e979e72a76"
+            }
+          },
+          "uses": [
+            "compare"
+          ],
+          "level": "full"
+        },
+        {
+          "select": {
+            "ref": {
+              "study": "乙",
+              "kind": "rerun",
+              "id": "estimate",
+              "version": 1,
+              "sha256": "5be60c29c384f9c84b704ff437fa8d78283823dc0cfcea7c475932d2daa545a5"
+            }
+          },
+          "uses": [
+            "compare"
+          ],
+          "level": "full"
+        },
+        {
+          "select": {
+            "ref": {
+              "study": "乙",
+              "kind": "target_result",
+              "id": "outcome-may0",
+              "version": 0,
+              "sha256": "66efb6876854f0f8d98cb539beb9247b8ed3956d0398e1850c303c1ab6bc5b32"
+            }
+          },
+          "uses": [
+            "compare"
+          ],
+          "level": "full"
+        }
+      ],
+      "to": "甲",
+      "purposes": "合成複核",
+      "after_revoke": "stop",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "from": "乙"
     }
   ],
   "adoptions": {

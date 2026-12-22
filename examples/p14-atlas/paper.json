@@ -1201,7 +1201,7 @@
           "version": 0,
           "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
         },
-        "id": "reply-0",
+        "id": "reply-0281e1a7f7585bb76b686c98510e7e8d5b869b49",
         "on": {
           "study": "甲",
           "kind": "opinion",
@@ -1244,7 +1244,7 @@
           "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
         },
         "id": "revision-0",
-        "reply": "reply-0",
+        "reply": "reply-0281e1a7f7585bb76b686c98510e7e8d5b869b49",
         "own_opinion": {
           "study": "甲",
           "kind": "opinion",
@@ -1475,7 +1475,7 @@
           "version": 0,
           "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
         },
-        "id": "reply-1",
+        "id": "reply-c810660942e358b9a47132eafa4498a180d1daea",
         "on": {
           "study": "甲",
           "kind": "opinion",
@@ -1518,7 +1518,7 @@
           "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
         },
         "id": "revision-1",
-        "reply": "reply-1",
+        "reply": "reply-c810660942e358b9a47132eafa4498a180d1daea",
         "own_opinion": {
           "study": "甲",
           "kind": "opinion",

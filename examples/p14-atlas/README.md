@@ -11,7 +11,7 @@ python3 -I examples/p14-atlas/acceptance/check.py
 ```
 
 - **現在可執行**。重建時執行 `python3 -I examples/p14-atlas/generate.py`。程式先驗證腳本、記憶體內五份來源與序列化，再寫出五份 JSON 和 `expected.json`。CI 在暫存副本驗證重建與零寫入，正式資料只比對。兩個 Python 入口皆用標準庫，P01 固定以 `/usr/bin/python3` 執行原始分析。需要本機 Go、Python、P02 對照使用的 Rscript。
-- **由核對器固定預期**。五份劇本由 `check.py` 分別計算，經 `premises.py` 限定實驗條件。手寫前提含固定值、列舉、已宣告引用及關係。通用計算不查前提表。劇本描述操作數與模擬條件，不可直接匯入正式工作區。五份答案沒有本機路徑、隨機運行 ID 或檔案雜湊。保留的原始鍵只用於判定名單、先後、首次差異、引用去向、保留版本與觸發門檻的記錄。
+- **由核對器固定預期**。五份劇本由 `check.py` 分別計算，經 `premises.py` 限定實驗條件。手寫前提含固定值、列舉、已宣告引用及關係。通用計算不查前提表。劇本描述操作數與模擬條件，不可直接匯入正式工作區。五份答案沒有本機路徑、隨機運行 ID 或檔案雜湊。paper.opinions 的 Ref 帶合成物件的內容摘要。保留的原始鍵只用於判定名單、先後、首次差異、引用去向、保留版本與觸發門檻的記錄。
 - **驗收清單**。見 [逐項身份表](MATRIX.md)。表中每個 fixture 列給出資料檔、核對器結果路徑、斷言和獨立反例名。每個 core 與 e2e 列為待整合身份。正式清單共 146 項，143 項 pending，3 項 deferred。合成結果測試不填入正式清單。單獨核對沒有四份結果，會印出「未驗證執行結果」。
 
 ## 資料字典
@@ -27,9 +27,9 @@ python3 -I examples/p14-atlas/acceptance/check.py
 |explore.json|dimensions 為六個決策鍵，budget 是名額，quotas 與 excess 依文獻、適應、自由排列。first、why、planned、discovery 指首批、理由、次批原案、發現的 after、priority、evidence。locked、dropped 為額外對照，required 為超量必做數。caps 為總額與兩筆預留。actions 是名額、授權或停止，retry 為同名額嘗試。|
 |explore.json|candidates 每鍵有三個維度的實質檢驗數。seed 和 override 指種子與改選。people 登記研究者及三席，attention 列參與者、紀錄類型、時間窗。challenge 含 window、falsifier、test、comments、release、edit。permissions 與 setup 為核權對照及槓桿、選區條件，report 列排除解釋與重開條件。|
 |retro.json|cut、end 是歷史與現在，heads 是內部各來源序號上限。sources 各列依序為日誌、序號、寫入、資料到達或判斷自稱時間、依據鍵。then 是動作與封存時間，now、natural 為操作序列，need 引用需求來源與核准物件，owners 指支線。expensive 為預算、費用、確認。units、threshold、users 表示評論鍵、門檻與核實身份。|
-|retro.json|paths 各步有 key、role、status、inputs、output、op。技術步驟比較輸入和產物，只有 op 改變時不計分歧，空輸出列為 unknown。traces 以固定引用連接清洗、樣本、估計輸入及句子，natural_fixed 只有起點資料和同步模型鍵。retained 對照原預測、主線與改版，sample_keys 為插入對照，logs 為序號對照，versions 比較文字與時間。revision、exposure、engine 表示修改、接管及重建者。methods 為文字與身份可核實性，models 為兩組估計，findings 按來源及有無證據區分。papers 各列為研究、版本、公開時間、是否讀過。forecasts 為預測、界值、觀測值，null 表示未測。sessions、sealed 為啟動組合與封存時間。|
+|retro.json|paths 各步有 key、role、status、inputs、output、op。技術步驟按同一內容規則比較輸入和產物。只有 op 或時間改變時不計分歧。空輸出列為 unknown。traces 以固定引用連接清洗、樣本、估計輸入及句子，natural_fixed 只有起點資料和同步模型鍵。retained 對照原預測、主線與改版，sample_keys 為插入對照，logs 為序號對照，versions 比較文字與時間。revision、exposure、engine 表示修改、接管及重建者。methods 為文字與身份可核實性，models 為兩組估計，findings 按來源及有無證據區分。papers 各列為研究、版本、公開時間、是否讀過。forecasts 為預測、界值、觀測值，null 表示未測。sessions、sealed 為啟動組合與封存時間。|
 |paper.json|arms 為兩因素四組，feelings 為感受配對。mechanisms、follow、destinations、decisions、confirmed 為解釋、下一檢驗、去向、決定序列、確認狀態。destinations 每項有 id、kind、core_question、overlap、missing、cost、due。|
-|paper.json|seats 登記席位，rounds 分開記錄六份交回與一份缺席。每輪依封存、展開、回應、改判摺疊，pair 引用受評配對。structures 分 merged 與 split，needs 為主張所需實驗，moved、synthesis 指移動項與綜合主張。figures 是各篇圖序，unit 為舊新單位。work、common、deadline、change、goals 是選擇後分鐘、共用分鐘、期限、工期增量及目標。reply 的 id、by_opinion、on、evidence 綁定回應者、對方初評和依據。revise 的 id、reply、own_opinion、action、scope 對應原評、回應與改判範圍。action 取 narrow、retain 或 withdraw。reopen 列擱置與恢復時點及兩版定義。restored、lost、placeholder 為補版內容、原摘要及佔位句。|
+|paper.json|seats 登記席位，rounds 分開記錄六份交回與一份缺席。每輪依封存、展開、回應、改判摺疊，pair 引用受評配對。structures 分 merged 與 split，needs 為主張所需實驗，moved、synthesis 指移動項與綜合主張。figures 是各篇圖序，unit 為舊新單位。work、common、deadline、change、goals 是選擇後分鐘、共用分鐘、期限、工期增量及目標。reply 的 id 由 by_opinion、on、evidence、pair、structure 的摘要得出，換對象即為另一份回應。revise 的 id、reply、own_opinion、action、scope 對應原評、回應與改判範圍。action 取 narrow、retain 或 withdraw。reopen 列擱置與恢復時點及兩版定義。restored、lost、placeholder 為補版內容、原摘要及佔位句。|
 |expected.json|五個同名區段，只由生成器發布。例 atlas.coverage 是分子和分母，retro.first 依 then、now、natural 排列，share.propagation 按研究可查。欄位與對應測試逐項見身份表。|
 |contract.json|operations 以 HTTP 方法加完整路徑或命令列名為鍵。view、use、level、cross、confirm、request、scope、response、shape 指視圖、用途、最低等級、跨研究欄位、確認、輸入、核權位置與輸出。request 以 at 和 pointer 定位，type 為 id、Ref、int、utc 等，nullable 只用於可空引用。scope 陣列每項含 at、pointer、kind、use。CLI 以 operation 指對應 HTTP。policy、paging、errors 固定用途表、分頁與錯誤。|
 |acceptance/scope.json|每鍵有 scope、required_kinds、tests。在輪各項有 input、fault、expectation、responsibility、earliest。測試身份含 kind、type、package 或 file、name、assertion。Python 另有 class。六類借用的 tests 在各自 cases 內，Playwright 共用測試逐項要求 annotation。|
@@ -46,13 +46,13 @@ python3 -I examples/p14-atlas/acceptance/check.py
 
 ## 合成紀錄與運行的對應
 
-- 雙生目錄各有物件表。每個操作先用研究與操作名取得固定 Ref，再查用途。驗證端獨立檢查對象、型別、來源與欄位。清單的 element_basis 為 plan（cells、changes、needs）或 minimum。後者包含 ref 和可空的 state，incoming 改用 target_id。grants 加 from、to，links 加 a、b，versions 加 version。跨研究只保留 ref 與獲准欄位。
+- 雙生目錄各有物件表。links、borrows、incoming、propagations 只解析劇本登記的目標、副本、主張與傳播。其餘操作用研究與操作名取得固定 Ref。incoming 的清單、詳情與 keep 需要舊版借用權。preview、accept 另需新版借用權。rerun 再加新版執行權與本研究的執行批准。compare 依次返回首個完成目標的採用、原估計與重跑回執。三者都要有 compare 授權。驗證端從 targets、copies、phases 與 grants 重算身份和許可，不讀目錄。派生段落的 fields 只能是欄位名清單。清單的 element_basis 為 plan（cells、changes、needs）或 minimum。後者包含 ref 和可空的 state，incoming 改用 target_id。grants 加 from、to，links 加 a、b，versions 加 version。跨研究只保留 ref 與獲准欄位。
 - 借用腳本的許可先綁定運行回執和本目錄 estimate.py 的摘要，再讀取封存。refusal 與 sweep 各有兩筆同號、不同基準的紀錄，indexes 以內容摘要前 40 字元為 record_id。真實紀錄由兩個運行分別產生，首次 study 綁定是合成補充。
-- targets 取 may、june 與 merge、split 的四種配對。每份合成重跑與結果各自綁定 target_id。phases 的四份中斷對照各有獨立目標。publication 保留發布進度與次數，dispatch 只記執行許可。乙與戊的真實重估另按研究核對。
-- actions 的 dispatch 帶 plan_version。首批三份結果齊備後，discovery 引用它們才開放第二版的兩個名額。baseline 固定 t01，levers 記錄取值。restore_record 的 c00650 選區由 P02 產生，再以 P03 檢查有無選區的提案。
-- materials 將來源綁到完整版本。natural 按需求單列出每批與 scored。natural_fixed 的鍵與模型由 model_step 核對，資料限起點版本。
+- targets 取 may、june 與 merge、split 的四種配對。每份合成重跑與結果各自綁定 target_id。phases 的四份中斷對照各有獨立目標。publication 保留發布進度與次數，dispatch 只記執行許可。目標事件依這兩個狀態決定下一步。寫入中斷後由 recover 補發布即可派發。乙與戊的真實重估另按研究核對。
+- actions 的 dispatch 帶 plan_version。首批三份結果齊備且由 discovery 按實際完成次序引用後，才開放第二版的兩個名額。order 分列計畫、派發與完成次序。baseline 固定 t01，levers 記錄取值。restore_record 的 c00650 選區由 P02 產生，再以 P03 檢查有無選區的提案。
+- materials 將來源綁到完整版本。natural 按需求單列出每批與 scored。model_step 與 natural_fixed 的模型都須等於 natural 路徑實際執行的模型。該步或其前置步驟未完成時為 unknown。資料限起點版本。
 
-versions_data 的 x 是 0 到 7 和兩列 near，取值皆為 0。y 只保留一列 near，取值皆為 1。z 只將 x 的第二列 near 改為 1。merge 取同鍵第一列，split 依出現次序區分。每份 traces 都串接清洗、成員、估計、回執和句子。contrasts 依次對照前兩列和最後兩列。
+versions_data 的 x 是 0 到 7 和兩列 near，取值皆為 0。y 只保留一列 near，取值皆為 1。z 只將 x 的第二列 near 改為 1。merge 取同鍵第一列，split 依出現次序區分。每份 traces 都串接清洗、成員、估計、回執和句子。每個物件須屬本研究、本路徑和應有種類。contrasts 依次對照前兩列和最後兩列。
 
 |路徑|資料|規則|模型|樣本數|估計|回執|
 |---|---|---|---|---|---|---|

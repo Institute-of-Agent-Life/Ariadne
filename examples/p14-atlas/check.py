@@ -356,7 +356,7 @@ def explore(d):
     first = d["first"]
     need(len(first)==quotas[0] and set(first)<=eligible,"first eligible")
     discovery = d["discovery"]
-    need(discovery["after"]==first[-1],"discovery after first batch")
+    need(discovery["after"] in first,"discovery after first batch")
     free = draw(dict.fromkeys(eligible-set(first)),d["seed"],True,limit=quotas[-1])
     picked = [r["combination"] for r in free]
     next_pool = eligible-set(first+picked)
@@ -397,16 +397,17 @@ def explore(d):
     need(d["resources"]["runs"]==d["budget"],"resources.runs")
     ledger=dispatch(d,chosen+[replacement])
     actual=ledger["done"].pop(len(chosen),None)
-    done=set(ledger["done"].values())
-    completed=[x for x in first if x in done]
+    finished=list(ledger["done"].values())
+    done=set(finished)
     need(not done or discovery["after"] in done,"discovery.after completed")
     history=[d["review"]["plan"],adaptive if ledger["plan_version"]==2 else d["review"]["plan"]]
     caplog=dispatch(d,chosen,d["caps_actions"],
                     dict(d["resources"],cost=cap))
     need([c1,c2]==[r["cost"] for r in d["caps_actions"]],"caps reservation")
     out=dict(multiple_reasons=sum(len(row)>1 for row in d["why"]),
-                withheld=len(frame-eligible),n=len(pool),allocation=quotas,first=completed,changed=history[0]!=history[1],
-                adaptive=[x for x in adaptive if x in done],freedom=picked[0] if picked[0] in done else None,counts=[len(done),len(set(pool)-done)],
+                withheld=len(frame-eligible),n=len(pool),allocation=quotas,first=[x for x in finished if x in first],changed=history[0]!=history[1],
+                adaptive=[x for x in finished if x in adaptive],
+                order=dict(planned=chosen,dispatched=ledger["sent"],completed=finished),freedom=picked[0] if picked[0] in done else None,counts=[len(done),len(set(pool)-done)],
                 branch=bool(discovery["evidence"] and picked[0] in done),retained=history[0]==d["planned"] and history[0]!=history[1],
                 weights=weighted[0]["weights"],percent=pct(weighted),uniform=pct(uniform),
                 pool=same_pool,

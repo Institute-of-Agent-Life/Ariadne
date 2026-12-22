@@ -132,6 +132,15 @@ def sync(name,doc,path):
             row["checksum"]=check.digest(row["record"])
             binding["record_id"]=row["checksum"][:40]
             doc["indexes"][binding["record_id"]]=row
+    if name=="paper":
+        from reviews import reply_id
+        for log in doc["rounds"]:
+            for row in log:
+                if row["op"]=="reply":
+                    old,row["id"]=row["id"],reply_id(row)
+                    for later in log:
+                        if later.get("reply")==old:
+                            later["reply"]=row["id"]
     if name=="share" and path[1].startswith(("乙fork","乙may","乙june","甲R")):
         for i,row in enumerate(doc["targets"]):
             tid=check.digest(row["target"])[:40]
@@ -144,6 +153,7 @@ def sync(name,doc,path):
             obj = doc["objects"]["乙"+receipt["id"]+"0"]
             obj["content"]["target_id"]=tid
             receipt["sha256"]=reference(obj)["sha256"]
+            fix(doc["grants"],obj,receipt["sha256"])
             for e in row["events"]:
                 e["request_id"]=f"p:{tid}:{e['op']}:v2"
 

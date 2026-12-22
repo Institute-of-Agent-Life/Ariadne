@@ -1,6 +1,6 @@
 """Synthetic release and alignment. No premise table or answer access."""
-from decimal import Decimal
-from records import stream, resolve
+from decimal import Decimal, InvalidOperation
+from records import KEY, stream, resolve
 from check import align, utc, need
 
 
@@ -96,21 +96,30 @@ def fold(d,arm):
 
 
 def fixed(d,initial):
+    """Hold the model that the natural path ran and replay it on the material frozen at the cut."""
     change,=stream([d["model_step"]],"model_step")
-    need(change["op"]=="model" and change["arm"]=="natural" and change["change"] in ("m","n")
-         and change["key"]=="group:model" and change["required_field"] in d["materials"],"model_step key")
+    need(change["op"]=="model" and change["arm"]=="natural","model_step arm")
+    path=d["paths"][change["arm"]]
+    found=[i for i,step in enumerate(path) if step["op"]=="model"]
+    need(len(found)==1 and change["key"]=="group:"+path[found[0]]["key"],"model_step key")
+    at=found[0]
     received=[r for event in d["natural"] if event["op"]=="receive" for r in event["inputs"]]
     start=[d["materials"][name] for name in initial]
     need(change["inputs"][:len(start)]==start and change["inputs"][len(start):] and
          all(r in received for r in change["inputs"][len(start):]),"model_step natural inputs")
-    keys=[]
-    for step in stream(d["natural_fixed"],"natural_fixed"):
-        need(step["op"]=="model" and set(step)=={"op","seq","actor","inputs","change","key"},
-             "natural_fixed independent "+step["op"])
-        need(step["key"]==change["key"] and step["change"]==change["change"],"natural_fixed model key")
-        need(step["inputs"]==start,"natural_fixed inputs")
-        keys.append(step["key"])
-    need(keys==[change["key"]],"natural_fixed correspondence")
+    need(change["required_field"] in [r["id"] for r in change["inputs"]],"model_step required_field")
+    steps=list(stream(d["natural_fixed"],"natural_fixed"))
+    need(len(steps)==1,"natural_fixed correspondence")
+    step=steps[0]
+    need(step["op"]=="model" and set(step)=={"op","seq","actor","inputs","change","key"},
+         "natural_fixed independent "+step["op"])
+    need(step["key"]==change["key"],"natural_fixed model key")
+    need(step["inputs"]==start,"natural_fixed inputs")
+    if any(s["status"] not in ("executed","replayed") or s["output"] is None for s in path[:at+1]):
+        return "unknown"
+    ran=member(d,change["arm"],"model",path[at]["output"])["value"]
+    for field,declared in (("model_step",change),("natural_fixed",step)):
+        need(declared["change"]==ran,"natural_fixed model binding "+field+".change differs from paths.natural.model")
     return "matched" if change["required_field"] in initial else "needs_setup"
 
 
@@ -131,9 +140,15 @@ def merge_keys(left,right):
             j+=1
 
 
-def comparable(a,b,tol):
+def comparable(a,b,tol,doc=None):
+    """Same content under the registered tolerance. Times, authorship and version labels do not count."""
+    if isinstance(a,list) and isinstance(b,list):
+        return len(a)==len(b) and all(comparable(x,y,tol,doc) for x,y in zip(a,b))
     if not isinstance(a,dict) or not isinstance(b,dict):
         return a==b
+    if doc and "sha256" in a and "sha256" in b:
+        return a==b or all(a[k]==b[k] for k in ("study","kind")) and comparable(
+            resolve(doc,a,"paths.content"),resolve(doc,b,"paths.content"),tol,doc)
     for key in set(a)|set(b):
         if key in ("at","id","version","by"):
             continue
@@ -141,9 +156,12 @@ def comparable(a,b,tol):
             return False
         if key in ("value","se","interval") and "term" in a:
             x,y=([a[key]],[b[key]]) if key!="interval" else (a[key],b[key])
-            if len(x)!=len(y) or any(abs(Decimal(i)-Decimal(j))>tol for i,j in zip(x,y)):
-                return False
-        elif a[key]!=b[key]:
+            try:
+                if len(x)!=len(y) or any(abs(Decimal(i)-Decimal(j))>tol for i,j in zip(x,y)):
+                    return False
+            except (InvalidOperation,TypeError) as exc:
+                raise ValueError("paths."+key+" decimal") from exc
+        elif not comparable(a[key],b[key],tol,doc):
             return False
     return True
 
@@ -160,8 +178,10 @@ def divergence(origin,arm,doc=None,finished=True,skip=(),missing=(),tolerance="1
             need(k not in rows,"paths duplicate key "+k)
             rows[k]=s
         return rows
-    def value(row):
-        return resolve(doc,row["output"],"paths.output") if doc else row["output"]
+    tol=Decimal(tolerance)
+    def same(x,y,field):
+        return comparable(x,y,tol) if not doc else comparable(*(
+            [resolve(doc,r,"paths."+field) for r in v] for v in (x,y)),tol,doc)
     a,b=index(origin),index(arm)
     out={k:[] for k in ("human_change","data","choice","result","unknown","reordered")}
     for key,reordered in merge_keys(list(a),list(b)):
@@ -176,10 +196,8 @@ def divergence(origin,arm,doc=None,finished=True,skip=(),missing=(),tolerance="1
             continue
         if reordered:
             out["reordered"].append(key)
-        def inputs(row):
-            return [resolve(doc,r,"paths.inputs") if doc else r for r in row.get("inputs",[])]
-        changed=role=="technical" and x and y and inputs(x)!=inputs(y)
-        if changed or reordered or not x or not y or not comparable(value(x),value(y),Decimal(tolerance)):
+        if (reordered or not x or not y or not same([x["output"]],[y["output"]],"output") or
+                role=="technical" and not same(x.get("inputs",[]),y.get("inputs",[]),"inputs")):
             category="data" if role=="technical" else role
             need(category in ("data","choice","result"),"paths role")
             out[category].append(key)
@@ -192,11 +210,31 @@ def divergence(origin,arm,doc=None,finished=True,skip=(),missing=(),tolerance="1
     return out
 
 
-def chain(d,item):
-    sample=resolve(d,item["sample"],"traces.sample","sample")
-    clean=resolve(d,sample["clean"],"traces.clean","cleaning")
-    version=resolve(d,clean["data"],"traces.data","path_data")["value"]
-    rule=resolve(d,clean["rule"],"traces.rule","path_change")["value"]
+# Every member of a path: its kind and the suffix of its own identity.
+MEMBERS = dict(rule=("path_change","change"),data=("path_data","data"),model=("path_model","model"),
+               outcome=("path_sample","sample"),result=("path_result","result"),
+               clean=("cleaning","clean"),sample=("sample","members"),
+               estimate=("estimate_input","estimate"),receipt=("receipt","receipt"),
+               sentence=("sentence","sentence"))
+
+
+def member(d,name,role,ref):
+    """Resolve one member after checking that it belongs to this study, kind and path."""
+    field="traces."+role+" paths."+name
+    home={r["study"] for r in d["materials"].values()}
+    kind,suffix=MEMBERS[role]
+    body=resolve(d,ref,field)
+    need({ref["study"]}==home,field+" study")
+    need(ref["kind"]==kind,field+" kind "+kind)
+    need(ref["id"]==name+"-"+suffix,field+" binding")
+    return body
+
+
+def chain(d,item,name):
+    sample=member(d,name,"sample",item["sample"])
+    clean=member(d,name,"clean",sample["clean"])
+    version=member(d,name,"data",clean["data"])["value"]
+    rule=member(d,name,"rule",clean["rule"])["value"]
     need(rule in ("merge","split") and version in d["versions_data"],"traces.clean rule data")
     counts={}
     values={}
@@ -210,16 +248,17 @@ def chain(d,item):
              "traces.data member value")
         values[key]=row["value"]
     n=len(values)
-    path_sample=resolve(d,sample["output"],"traces.sample","path_sample")
+    path_sample=member(d,name,"outcome",sample["output"])
     need(n and list(values)==sample["members"]==path_sample["members"],"traces.sample members")
     need(n==sample["n"] and str(n)==path_sample["value"] and sample["eligible"] is (n>=d["threshold"]),
          "traces.sample eligibility")
-    estimate=resolve(d,item["estimate"],"traces.estimate","estimate_input")
+    estimate=member(d,name,"estimate",item["estimate"])
+    member(d,name,"model",estimate["model"])
     need(estimate["sample"]==item["sample"] and estimate["values"]==values and
          all(type(v) is int for v in estimate["values"].values()),"traces.estimate values sample binding")
-    run=resolve(d,item["receipt"],"traces.receipt","receipt")
-    need(run["input"]==item["estimate"] and run["n"]==n,"traces.receipt input binding")
-    result=resolve(d,run["result"],"traces.result","path_result")
+    run=member(d,name,"receipt",item["receipt"])
+    need(run["run"]==name and run["input"]==item["estimate"] and run["n"]==n,"traces.receipt input binding")
+    result=member(d,name,"result",run["result"])
     p=Decimal(sum(values.values()))/n
     se=(p*(1-p)/n).sqrt()
     import re
@@ -231,7 +270,7 @@ def chain(d,item):
          result["status"]=="succeeded","traces.result specification")
     need(all(abs(Decimal(v)-wanted)<=Decimal("1e-9") for v,wanted in zip(numbers,[se,p,p,p,p])),
          "traces.receipt estimate result")
-    sentence=resolve(d,item["sentence"],"traces.sentence","sentence")
+    sentence=member(d,name,"sentence",item["sentence"])
     need(sentence["receipt"]==item["receipt"] and
          sentence["text"]==f"樣本 {n}，正例 {sum(values.values())}","traces.sentence text")
     return values
@@ -254,12 +293,11 @@ def paths(d):
     estimates={}
     counts=[]
     for name,item in zip(routes,d["traces"]):
-        run=resolve(d,item["receipt"],"traces.receipt","receipt")
-        need(run["run"]==name,"traces.receipt "+name+" binding")
-        sample=resolve(d,item["sample"],"traces.sample","sample")
-        clean=resolve(d,sample["clean"],"traces.clean","cleaning")
-        estimate=resolve(d,item["estimate"],"traces.estimate","estimate_input")
-        need(estimate["sample"]==item["sample"],"traces.estimate sample binding")
+        vals=chain(d,item,name)
+        run=resolve(d,item["receipt"],"traces.receipt")
+        sample=resolve(d,item["sample"],"traces.sample")
+        clean=resolve(d,sample["clean"],"traces.clean")
+        estimate=resolve(d,item["estimate"],"traces.estimate")
         expected={"change:14":clean["rule"],"model":estimate["model"],"data":clean["data"],
                   "sample":sample["output"],"result":run["result"]}
         prev=[]
@@ -282,11 +320,9 @@ def paths(d):
             keys.append(k)
             need(step["inputs"]==prev,path+" inputs")
             if step["output"] is not None:
-                need(step["output"]==expected[k] and step["output"]["id"]==name+"-"+k.split(":")[0],
-                     path+" trace binding")
+                need(step["output"]==expected[k],path+" trace binding")
             prev=[expected[k]]
         need(keys==["change:14","sample","model","data","result"],"paths."+name+" steps order")
-        vals=chain(d,item)
         signature=tuple(resolve(d,expected[k],"paths."+name)["value"] for k in ("data","change:14","model"))
         need(signature==routes[name],"paths."+name+" data rule model")
         estimates[name]=Decimal(sum(vals.values()))/len(vals)

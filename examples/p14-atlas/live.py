@@ -175,7 +175,7 @@ def verify(root):
             arm=receipt["run"]
             if arm not in ("v104-merge","v104-split"):
                 continue
-            values=chain(retro,row)
+            values=chain(retro,row,arm)
             binding,point,_,_=run(cli,runs,root,"甲",values,0)
             archive=runs/binding["id"]
             metrics=read(archive/"outputs/out/metrics.json")

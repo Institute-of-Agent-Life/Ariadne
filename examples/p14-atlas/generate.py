@@ -183,7 +183,7 @@ def generate():
     for name,data in encoded.items():
         (ROOT/(name+".json")).write_text(data,encoding="utf8")
 
-SOURCE = {'share': '518332d101a9dcdf74a772b5aaa598bd59500aa589a0427ba7c8598741f58bf5', 'atlas': '9a4d607718c6ca0c817dfc1e58075e1cf592f2100609f690bc29a2834f1d71c9', 'explore': '82c1b1cac6742a1d1d6c3a2ad2406e79a1559be2ac6a445721fc30199ecea5ed', 'retro': 'efbf97f92106394b59acf8b1e612233205e50b78aec9d2fafce865724123a084', 'paper': '16e6d1e562703547e9d11b4ef00e425816eaa23f57625f2e2bae437aedc877b0'}
+SOURCE = {'share': 'f08184fd1b1ae1b0a28252e9160b6b252828ef1aa44ffd1767bec346dccf4c5f', 'atlas': '9a4d607718c6ca0c817dfc1e58075e1cf592f2100609f690bc29a2834f1d71c9', 'explore': '82c1b1cac6742a1d1d6c3a2ad2406e79a1559be2ac6a445721fc30199ecea5ed', 'retro': '0a7aab192bb0fccf9a5106f04499c19ab51fb571ba9b322c45ef584ecda8e4d4', 'paper': '4e45e4219bfd902f2613adb0d583f62ac8cf9abfcc79f1b6a8c4fd628c7255af'}
 
 def answers(sources):
     a=sources["atlas"]
@@ -223,7 +223,7 @@ def answers(sources):
             ("script","script_copy","preview","no_proposal"),
             ("claim","borrowed_claim","annotate","restricted")]:
         borrow[kind] = dict(copy=[local,True],edit=edit,stop=[stop,True])
-    share = dict(retained_permissions=2,inadequate=1,probe_size=3,access_counts=dict(see=3,search=3,similar=4,borrow=16,run=6,export=0,cite=0,compare=3),
+    share = dict(retained_permissions=2,inadequate=1,probe_size=3,comparison=[True]*3,access_counts=dict(see=3,search=3,similar=4,borrow=16,run=6,export=0,cite=0,compare=6),
                  excerpt=True,checked=2,changed_labels=True,batch="ok", publications=[[0,None],[1,"撤回前已提交"],[0,"撤回前已提交"],[1,None]],
                  target_results=[target_result(row) for row in sources["share"]["targets"]],borrow=borrow,requests=2, owner=["甲","乙"],nested=False, visible=["乙"],
                  denied=[False]*3,similar=[True,False],after=["title"], fields=[2,1],
@@ -249,7 +249,8 @@ def answers(sources):
     atlas["combination_states"] = atlas["states"]+["mixed","not_applicable","not_applicable","protected"]
     atlas["cell"] = atlas["states"][:12]+["mixed","not_applicable","not_applicable","protected","mixed"]
     explore = dict(multiple_reasons=1,withheld=2,n=len(pool),allocation=[3,2,1],first=["ab","ac","ad"],changed=True,
-                   adaptive=["af","ae"],freedom="df",counts=[6,9],branch=True, retained=True,
+                   adaptive=["af","ae"],order={k:["ab","ac","ad","af","ae","df"]
+                                               for k in ("planned","dispatched","completed")},freedom="df",counts=[6,9],branch=True, retained=True,
                    weights=weights,percent=[w*100//sum(weights) for w in weights],uniform=[25]*4,
                    pool=True,draws=[[9832686616,5696495146,4834681464,4147880349],"DBCA"],
                    equal=[[3,1,0,0],"DBAC"],override=["D","B","B"],ten=10,reads=0,
@@ -277,13 +278,18 @@ def answers(sources):
                  decide_by=["2026-08-01T10:10:00Z","2026-08-01T09:40:00Z"],
                  reuse=False,reopen=True,placeholder=True)
     paper["opinions"]=[]
-    for i,n in enumerate((9,7)):
+    for i,log in enumerate(sources["paper"]["rounds"]):
         entries=[]
-        for j,claim in enumerate((["total","draft","check"]*3)[:n]):
-            seat=["Claude Code","Codex","agy"][j//3]
-            entries.append(dict(seat=seat,original=claim,history=["initial"],current=claim))
-        entries[0].update(current="draft",history=["initial","narrow"],
-                          reply="reply-"+str(i),revision="revision-"+str(i))
+        opinions=[(row["seat"],ref) for row in log if row["op"]=="seal" for ref in row["opinions"]]
+        for (seat,ref),claim in zip(opinions,["total","draft","check"]*3):
+            entries.append(dict(opinion=ref,seat=seat,original=claim,history=["initial"],current=claim))
+        # Claude Code answers the first opinion of Codex, the second seat.
+        answer,=[row for row in log if row["op"]=="reply"]
+        codex=next(ref for seat,ref in opinions if seat=="Codex")
+        proof=sources["paper"]["objects"][codex["study"]+codex["id"]+str(codex["version"])]["content"]["evidence"]
+        entries[0].update(current="draft",history=["initial","narrow"],revision="revision-"+str(i),
+                          reply=dict(id=answer["id"],on=codex,evidence=proof,pair=sources["paper"]["pair"],
+                                     structure=answer["structure"]))
         paper["opinions"].append(entries)
     return dict(share=share,atlas=atlas,explore=explore,retro=retro,paper=paper)
 

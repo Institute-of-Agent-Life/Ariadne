@@ -145,9 +145,11 @@ def targets(d,results):
         need(combination in required,"targets dataset fork product duplicate")
         required.remove(combination)
         done = {}
-        order = ["preview","check","approve","prepare","commit","publish","dispatch","rerun","result"]
+        # Planning and execution each follow one predecessor. The rest depends on the publication state.
+        after = dict(preview=None,check="preview",approve="check",prepare="approve",commit="prepare",
+                     revoke="prepare",recover="prepare",io_error="commit",publish="commit",
+                     dispatch="commit",rerun="dispatch",result="rerun")
         ops=[]
-        index=0
         for event in stream(row["events"],"targets.events"):
             op = event["op"]
             request = event["request_id"]
@@ -157,11 +159,9 @@ def targets(d,results):
             if op in done:
                 need(content==done[op],"targets.request_id conflict")
                 continue
-            if op in ("revoke","recover","io_error"):
-                need(index>=4,"targets.events order "+op)
-            else:
-                need(index<len(order) and op==order[index],"targets.events order "+op)
-                index+=1
+            need(op in after and (after[op] is None or after[op] in done),"targets.events order "+op)
+            if op=="dispatch":
+                need(publication=="published" or dispatch=="blocked","targets.events order dispatch before publish")
             if op in ("prepare","commit","publish","dispatch","revoke","recover","io_error"):
                 ops.append(op)
                 publication,_,_,dispatch=recovery(ops)
@@ -182,6 +182,18 @@ def targets(d,results):
             seen[tid]=compare_results([tuple(Decimal(sum(r))/len(r) for r in samples)],"1e-9")
     need(not required,"targets incomplete product")
     return seen
+
+
+def comparison(d):
+    """May the source study compare the decision, estimate and receipt of the first completed target?"""
+    for row in d["targets"]:
+        receipt=next((e["receipt"] for e in row["events"] if e["op"]=="result"),None)
+        if receipt:
+            adoption=row["target"]["adoption"]
+            source=resolve(d,adoption,"targets.adoption","borrow")["source"]
+            return [bool(ref and decide(d,source["study"],ref,"compare","title"))
+                    for ref in (adoption,d["adoptions"][adoption["study"]].get("run"),receipt)]
+    return []
 
 
 def derive(d):
@@ -272,7 +284,7 @@ def derive(d):
     return dict(retained_permissions=retained,inadequate=sum(it["level"]!="full" and "compare" in it["uses"] and
                                  utc(g["expires_at"])>utc(d["at"]) and g["to"]=="甲"
                                  for g in d["grants"] for it in g["items"]),
-                probe_size=len(d["probe"]),access_counts={u:sum(bool(decide(d,g["to"],it["select"]["ref"],u,"title"))
+                probe_size=len(d["probe"]),comparison=comparison(d),access_counts={u:sum(bool(decide(d,g["to"],it["select"]["ref"],u,"title"))
                                     for g in d["grants"] for it in g["items"]) for u in sorted(USES)},
                 excerpt="excerpt" in project(d,"戊",d["objects"]["乙B1"],"similar").get("fields",{}),
                 checked=sum(len(row["items"]) for row in d["batch"]),
