@@ -19,6 +19,9 @@ type Task struct {
 	Channel       string `json:"channel"`
 	By            string `json:"by"`
 	ContinuesFrom string `json:"continues_from,omitempty"`
+	// Request names the only job of a task that has one, from the first moment.
+	// So the job can be stopped before anything else about it is on record.
+	Request string `json:"request_id,omitempty"`
 }
 
 type Wait string
@@ -154,6 +157,9 @@ type Store struct {
 	Query           func(*Job) (string, *Receipt, error)
 	// Provider names a remote request as the other side knows it.
 	Provider func(*Job) string
+	// Gated promises that external work of this store waits at a gate of its
+	// own, which opens only after AcceptLocked recorded the start.
+	Gated bool
 	// P03-specific reservation and evidence operations.
 	CheckConflict, CheckDebit                          func(*Job) error
 	Restore, Debit, Validate, Started, CheckVoid, Void func(*Job) error
