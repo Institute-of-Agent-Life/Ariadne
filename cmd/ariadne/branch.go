@@ -11,11 +11,17 @@ import (
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 )
 
 func branchCommand(args []string, out, stderr io.Writer) int {
 	value, e := branchAction(args, stderr)
 	if e != nil {
+		var stale *decision.Stale
+		if errors.As(e, &stale) {
+			json.NewEncoder(out).Encode(stale.Preview)
+		}
 		fmt.Fprintln(stderr, e)
 		return 2
 	}
@@ -45,7 +51,7 @@ func branchAction(args []string, prompt io.Writer) (any, error) {
 	flags.SetOutput(prompt)
 	runs := flags.String("runs", "", "published runs directory")
 	workspace := flags.String("workspace", "", "workspace directory")
-	var file, proposal, auth, request, by, note, base, lever, each, sweep, run string
+	var file, proposal, auth, request, by, note, base, lever, each, sweep, run, preview string
 	var version, limit int
 	switch action {
 	case "propose", "judge":
@@ -66,11 +72,12 @@ func branchAction(args []string, prompt io.Writer) (any, error) {
 		}
 		if action == "adopt" {
 			flags.StringVar(&run, "run", "", "derived run id")
+			flags.StringVar(&preview, "preview", "", "digest of the decision preview to confirm; if it does not match, the current preview is printed and nothing is adopted")
 		}
 		if action == "run" || action == "sweep run" || action == "sweep summary" {
 			flags.StringVar(&auth, "authorization", "", "authorization id")
 		}
-		if action == "run" || action == "sweep run" {
+		if action == "run" || action == "sweep run" || action == "adopt" {
 			flags.StringVar(&request, "request-id", "", "stable execution request id")
 		}
 		if action == "authorize" {
@@ -148,9 +155,30 @@ func branchAction(args []string, prompt io.Writer) (any, error) {
 	case "sweep summary":
 		return d.Summary(sweep, auth)
 	case "adopt":
-		return d.Adopt(proposal, run, by)
+		if request == "" {
+			request = branch.NewRequestID()
+			// An adoption that is cut off is finished by sending it again.
+			fmt.Fprintln(prompt, "-request-id", request)
+		}
+		if preview == "" {
+			return d.AdoptRequest(request, proposal, run, by)
+		}
+		return confirmAdoption(d, request, proposal, run, by, preview)
 	}
 	return nil, usage
+}
+
+func confirmAdoption(d *branch.Dispatcher, request, proposal, run, by, preview string) (*record.Decision, error) {
+	p, e := d.Proposal(proposal)
+	if e != nil {
+		return nil, e
+	}
+	f, e := d.Facts(run)
+	if e != nil {
+		return nil, e
+	}
+	return decision.Decide(d, decision.Request{RequestID: request, Study: f.Study, Kind: record.AdoptException, By: by, Reason: p.Reason, PreviewSHA256: preview,
+		Exception: &record.Exception{Proposal: proposal, Run: run}, Entry: record.EntryCLI})
 }
 
 func branchInput(file string, dst any) error {
