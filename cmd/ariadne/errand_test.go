@@ -409,7 +409,11 @@ func TestErrandRemote(t *testing.T) {
 			Background bool `json:"background"`
 		}
 		f.api.ask(t, 200, "jobs/"+jobs.ID("trial"), nil, &v)
-		return v.Background
+		job := v.Background
+		if f.api.ask(t, 200, "tasks/"+shown.Task, nil, &v); v.Background != job {
+			t.Fatal("the task and its job disagree")
+		}
+		return job
 	}
 	if alone(0) || !alone(time.Hour) || alone(0) {
 		t.Fatal("the background permission does not follow the policy")

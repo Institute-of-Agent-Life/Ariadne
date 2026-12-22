@@ -421,6 +421,8 @@ type taskView struct {
 	Paused   bool           `json:"paused"`
 	Takeover *jobs.Takeover `json:"takeover"`
 	Jobs     []jobView      `json:"jobs"`
+	// Background says that the policy lets the task go on without a window.
+	Background bool `json:"background"`
 }
 
 func (c *visit) task(id string) (*taskView, error) {
@@ -438,10 +440,14 @@ func (c *visit) task(id string) (*taskView, error) {
 			return nil, e
 		}
 		v.Agent, v.State, v.Paused = &x, c.engine.state(id), c.Paused(id)
+		v.Background = c.unattended(v.Task, x.Spec.Executor)
 	}
 	if delegated(id) {
 		if v.Errand, v.State, e = c.errandView(id); e != nil {
 			return nil, e
+		}
+		if v.Errand != nil {
+			v.Background = c.unattended(v.Task, v.Errand.Access.Recipient)
 		}
 	}
 	if v.Takeover, e = c.held(id); e != nil {
@@ -737,16 +743,20 @@ func (c *visit) view(j *jobs.Job) jobView {
 	return v
 }
 
-// background asks the latest policy. Work whose permission cannot be read has
-// none.
+// unattended asks the latest policy whether work may go on without a window.
+func (c *visit) unattended(t jobs.Task, executor string) bool {
+	x, e := agent.Granted(c.s, t.Study, t.Channel, executor, "background")
+	return e == nil && x.Passed
+}
+
+// background is false for work whose permission cannot be read.
 func (c *visit) background(j *jobs.Job) bool {
 	var t jobs.Task
 	data, e := c.work.ReadFile("tasks/" + j.TaskID + "/task.json")
 	if j.Terminal() || e != nil || json.Unmarshal(data, &t) != nil {
 		return false
 	}
-	x, e := agent.Granted(c.s, t.Study, t.Channel, j.Executor, "background")
-	return e == nil && x.Passed
+	return c.unattended(t, j.Executor)
 }
 
 func (c *visit) jobs() (any, error) {
