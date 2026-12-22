@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"slices"
@@ -102,27 +103,94 @@ func (s *Store) TakeOver(request, task, by, researcher string) (Takeover, error)
 			t.Step = events[len(events)-1].Seq
 		}
 		t.At = time.Now().UTC().Format(time.RFC3339Nano)
-		if e = s.CreateLocked(takeovers+t.ID+".json", t); e != nil {
-			return e
-		}
-		return s.Emit("taken_over", task, "", map[string]string{"takeover_id": t.ID, "by": by})
+		return s.decide(tookOver, task, takeovers+t.ID+".json", t)
 	})
-	if e != nil {
-		return t, e
+	if e == nil {
+		e = s.Locked(s.stopTaken)
 	}
-	if back, e := s.HandedBack(t.ID); e != nil || back != nil {
-		return t, e
-	}
-	for _, id := range t.Jobs {
-		if e := s.Control(id, "stop"); e != nil && !errors.Is(e, ErrConflict) {
-			return t, e
-		}
-	}
-	return t, nil
+	return t, e
 }
 
-// HandBack ends a takeover. Work that was stopped stays stopped.
-func (s *Store) HandBack(b Handback) (Handback, error) {
+// Decisions of the researcher follow the order of a job: the log first, and
+// then the file that is read. A replay restores a file from the log.
+const tookOver, gaveBack, draftSaved = "taken_over", "handed_back", "draft_saved"
+
+func (s *Store) decide(kind, task, file string, v any) error {
+	if e := s.Root.MkdirAll("jobs", 0700); e != nil {
+		return e
+	}
+	if e := s.Root.WriteFile("jobs/.dirty", []byte(task), 0600); e != nil {
+		return e
+	}
+	if e := s.Emit(kind, task, "", v); e != nil {
+		return e
+	}
+	if e := s.stage(kind + "-synced"); e != nil {
+		return e
+	}
+	if e := s.project(file, v); e != nil {
+		return e
+	}
+	if e := s.Root.Remove("jobs/.dirty"); e != nil {
+		return e
+	}
+	return s.stage(kind)
+}
+
+// decided returns the file of a logged decision, or no name for other events.
+func decided(ev Event) (string, error) {
+	var name string
+	var e error
+	switch ev.Type {
+	case tookOver:
+		var t Takeover
+		if e = json.Unmarshal(ev.Data, &t); e == nil && t.TaskID == ev.TaskID && t.ID == TakeoverID(t.RequestID) {
+			name = takeovers + t.ID + ".json"
+		}
+	case gaveBack:
+		var b Handback
+		if e = json.Unmarshal(ev.Data, &b); e == nil && safe.MatchString(b.TakeoverID) {
+			name = handbackFile(b.TakeoverID)
+		}
+	case draftSaved:
+		var d Draft
+		if e = json.Unmarshal(ev.Data, &d); e == nil && d.TaskID == ev.TaskID && safe.MatchString(d.ID) && d.Version > 0 {
+			name = draftFile(d.ID, d.Version)
+		}
+	default:
+		return "", nil
+	}
+	if e != nil || name == "" {
+		return "", ErrUnverified
+	}
+	return name, nil
+}
+
+// stopTaken asks what a takeover found running to stop. It also finishes a
+// takeover that was cut off before it could ask.
+func (s *Store) stopTaken() error {
+	list, e := s.Takeovers()
+	if e != nil {
+		return e
+	}
+	for _, t := range list {
+		for _, id := range t.Jobs {
+			j, e := s.Get(id)
+			if e != nil {
+				return e
+			}
+			if !j.Terminal() {
+				if e = s.stopLocked(j); e != nil {
+					return e
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// HandBack ends the takeover of a task. Work that was stopped stays stopped.
+func (s *Store) HandBack(task string, b Handback) (Handback, error) {
 	b.Schema, b.At = "ariadne.handback/v1", ""
 	for _, list := range []*[]string{&b.Changes, &b.Exceptions, &b.Open, &b.Next} {
 		if *list == nil {
@@ -140,6 +208,9 @@ func (s *Store) HandBack(b Handback) (Handback, error) {
 		if e := s.load(takeovers+b.TakeoverID+".json", &t); e != nil {
 			return e
 		}
+		if t.TaskID != task {
+			return ErrConflict
+		}
 		old, e := s.HandedBack(t.ID)
 		if e != nil {
 			return e
@@ -154,10 +225,7 @@ func (s *Store) HandBack(b Handback) (Handback, error) {
 			return nil
 		}
 		b.At = time.Now().UTC().Format(time.RFC3339Nano)
-		if e = s.CreateLocked(handbackFile(t.ID), b); e != nil {
-			return e
-		}
-		return s.Emit("handed_back", t.TaskID, "", map[string]string{"takeover_id": t.ID, "by": b.By})
+		return s.decide(gaveBack, t.TaskID, handbackFile(t.ID), b)
 	})
 	return b, e
 }
@@ -179,6 +247,25 @@ func (s *Store) HandedBack(id string) (*Handback, error) {
 	return &b, nil
 }
 
+// Returned lists the takeovers of a task that ended, oldest first.
+func (s *Store) Returned(task string) ([]string, error) {
+	events, e := s.Read(&Cursor{})
+	if e != nil {
+		return nil, e
+	}
+	var out []string
+	for _, ev := range events {
+		var b Handback
+		if ev.Type == gaveBack && ev.TaskID == task {
+			if json.Unmarshal(ev.Data, &b) != nil || !safe.MatchString(b.TakeoverID) {
+				return nil, ErrUnverified
+			}
+			out = append(out, b.TakeoverID)
+		}
+	}
+	return out, nil
+}
+
 // Takeovers lists those that last. A damaged one is an error: it must not
 // open its scope again.
 func (s *Store) Takeovers() ([]Takeover, error) {
@@ -197,6 +284,11 @@ func (s *Store) Takeovers() ([]Takeover, error) {
 			return nil, e
 		}
 		if t.Schema != "ariadne.takeover/v1" || t.ID != id || TakeoverID(t.RequestID) != id || t.TaskID == "" || t.Researcher == "" {
+			return nil, ErrUnverified
+		}
+		// A scope that does not match its task would let work through.
+		var of Task
+		if e = s.load("tasks/"+t.TaskID+"/task.json", &of); e != nil || of.ID != t.TaskID || of.Study != t.Study || of.Branch != t.Branch || of.Selection != t.Selection {
 			return nil, ErrUnverified
 		}
 		back, e := s.HandedBack(id)
@@ -227,6 +319,9 @@ func (s *Store) names(dir string) ([]string, error) {
 // TakenLocked refuses work of anyone but the researcher inside a takeover.
 // Every last check before a start calls it. The caller holds dispatch.lock.
 func (s *Store) TakenLocked(j *Job) error {
+	if e := s.repairDirty(); e != nil {
+		return e
+	}
 	list, e := s.Takeovers()
 	if e != nil {
 		return e
@@ -254,10 +349,8 @@ func (s *Store) within(t Takeover, j *Job) (bool, error) {
 		}
 		seen[id] = true
 		var of Task
-		if e := s.load("tasks/"+id+"/task.json", &of); errors.Is(e, os.ErrNotExist) {
-			return false, nil
-		} else if e != nil {
-			return false, e
+		if e := s.load("tasks/"+id+"/task.json", &of); e != nil || of.ID != id {
+			return false, ErrUnverified // whose work this is cannot be told
 		}
 		if len(seen) == 1 && of.Study == t.Study && of.Branch == t.Branch && of.Selection == t.Selection {
 			return true, nil

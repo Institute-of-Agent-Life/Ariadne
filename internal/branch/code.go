@@ -47,6 +47,22 @@ type changedFile struct {
 
 var contentHash = regexp.MustCompile("^[0-9a-f]{64}$")
 
+// ReadChange returns a recorded script change after the checks that a run makes.
+func ReadChange(work *os.Root, id string) (json.RawMessage, error) {
+	if !valid(id) {
+		return nil, ErrInvalid
+	}
+	raw, e := readFile(work, "code_changes/"+id+".json")
+	if e != nil {
+		return nil, e
+	}
+	x, e := (&Dispatcher{work: work}).change(&Code{ID: id, SHA256: hash(raw)})
+	if e != nil {
+		return nil, e
+	}
+	return x.Raw, nil
+}
+
 func (d *Dispatcher) change(ref *Code) (*scriptChange, error) {
 	if !valid(ref.ID) {
 		return nil, ErrInvalid

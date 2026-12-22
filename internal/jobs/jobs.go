@@ -694,6 +694,20 @@ func (s *Store) Accept(id, provider string) error {
 		return s.accept(j, provider)
 	})
 }
+
+// Enter lets work inside this program start, unless it was stopped or taken
+// over since it was handed out. An error means that nothing ran.
+func (s *Store) Enter(id, name string) error {
+	return s.change(id, func(j *Job) error {
+		if j.StopRequested {
+			return ErrConflict
+		}
+		if e := s.TakenLocked(j); e != nil {
+			return e
+		}
+		return s.accept(j, name)
+	})
+}
 func (s *Store) accept(j *Job, provider string) error { return s.acceptAt(j, provider, now()) }
 func (s *Store) acceptAt(j *Job, provider, at string) error {
 	if provider == "" || j.script() || j.Exec != "intent" {
@@ -966,7 +980,7 @@ func (s *Store) Resolve(id string, r Resolution) error {
 		}
 		if j.Exec == "exited" && j.CostState == "unknown" && !j.script() {
 			// The job has ended and only its cost is open.
-			if r.Usage == nil || r.ProviderID == "" || r.ProviderID != j.Accepted || !r.ConfirmUsage || strings.TrimSpace(r.Reason) == "" {
+			if r.Usage == nil || *r.Usage < 0 || r.ProviderID == "" || r.ProviderID != j.Accepted || !r.ConfirmUsage || strings.TrimSpace(r.Reason) == "" {
 				return ErrUnverified
 			}
 			if r != (Resolution{ConfirmUsage: true, Outcome: j.Outcome, ProviderID: r.ProviderID, Usage: r.Usage, Reason: r.Reason}) {
@@ -975,7 +989,12 @@ func (s *Store) Resolve(id string, r Resolution) error {
 			if e := s.checkUsage(j, r.ProviderID, *r.Usage); e != nil {
 				return e
 			}
+			// The decision is kept before the charge. A charge that is found later
+			// then still says why.
 			j.Resolution = &r
+			if e := s.save(j, "resolved"); e != nil {
+				return e
+			}
 			return s.settle(j, r.ProviderID, *r.Usage)
 		}
 		if j.Exec != "unverified" || !slices.Contains([]string{"abandoned", "succeeded", "stopped", "failed"}, r.Outcome) {

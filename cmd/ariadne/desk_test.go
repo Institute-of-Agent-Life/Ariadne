@@ -2,8 +2,10 @@ package main
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -142,6 +144,12 @@ func TestDesk(t *testing.T) {
 		})
 	}
 	group.Wait()
+	// The copy that was shown belongs to the request.
+	create["copy_sha256"] = strings.Repeat("0", 64)
+	if code, e := api.call("tasks", create, nil); e != nil || code != 409 {
+		t.Fatal("answered for another copy", code, e)
+	}
+	create["copy_sha256"] = shown.Copy.SHA256
 	v := f.settled(t, id)
 	if v.State.State != "waiting" || v.State.Waiting != "authorization" {
 		t.Fatal(v.State)
@@ -201,6 +209,10 @@ func TestDesk(t *testing.T) {
 		t.Fatalf("%+v", drafts)
 	}
 
+	api.refused(t, 409, "conflict", "tasks/agent-none/handback", obj{"request_id": "wrong", "body": obj{"takeover_id": held.Takeover.ID, "by": "tester"}})
+	if v = f.settled(t, id); v.Takeover == nil {
+		t.Fatal("another task ended the takeover")
+	}
 	back := obj{"request_id": "back", "body": obj{"takeover_id": held.Takeover.ID, "by": "tester", "exceptions": []string{"c00650"}}}
 	for range 2 {
 		api.ask(t, 200, "tasks/"+id+"/handback", back, nil)
@@ -221,6 +233,12 @@ func TestDesk(t *testing.T) {
 		t.Fatal(string(encodeTest(v)))
 	}
 	api.refused(t, 409, "conflict", "tasks/"+id+"/pause", obj{"request_id": "go"})
+	// The answer to the creation does not depend on settings that are gone.
+	require(t, os.Remove(filepath.Join(f.work, "channel-settings", "local.json")))
+	var made taskCreated
+	if api.ask(t, 200, "tasks", create, &made); made.TaskID != id || len(f.settled(t, id).Agent.Turns) != 8 {
+		t.Fatal(made)
+	}
 
 	var list struct {
 		Events []jobs.Event `json:"events"`
@@ -291,8 +309,62 @@ func TestDeskDecisions(t *testing.T) {
 		t.Fatal(all)
 	}
 	require(t, os.MkdirAll(filepath.Join(f.work, "acceptance"), 0700))
-	require(t, os.WriteFile(filepath.Join(f.work, "acceptance", "direct.json"), []byte(`{"schema":"ariadne.acceptance/v1","path":"direct","synthetic":{"status":"pass","evidence":[]},"real":{"status":"pending"}}`), 0600))
-	api.refused(t, 409, "unverified", "acceptance", nil)
+	proof, blank := []string{"V337"}, []string{" "}
+	open := obj{"status": "pending", "missing": []string{"模型帳號"}}
+	for name, c := range map[string]struct {
+		synthetic, real obj
+		ok              bool
+	}{
+		"pass":           {obj{"status": "pass", "evidence": proof}, open, true},
+		"fail":           {obj{"status": "fail", "evidence": proof}, open, true},
+		"both":           {obj{"status": "pass", "evidence": proof}, obj{"status": "pass", "evidence": proof}, true},
+		"no evidence":    {obj{"status": "pass", "evidence": []string{}}, open, false},
+		"blank evidence": {obj{"status": "pass", "evidence": blank}, open, false},
+		"unproven fail":  {obj{"status": "fail"}, open, false},
+		"no result":      {obj{"status": "pending", "missing": proof}, open, false},
+		"unknown":        {obj{"status": "done", "evidence": proof}, open, false},
+		"needs nothing":  {obj{"status": "pass", "evidence": proof}, obj{"status": "pending"}, false},
+		"blank need":     {obj{"status": "pass", "evidence": proof}, obj{"status": "pending", "missing": blank}, false},
+		"real, unproven": {obj{"status": "pass", "evidence": proof}, obj{"status": "pass"}, false},
+		"real, blank":    {obj{"status": "pass", "evidence": proof}, obj{"status": "fail", "evidence": blank}, false},
+	} {
+		require(t, os.WriteFile(filepath.Join(f.work, "acceptance", "direct.json"), encodeTest(obj{"schema": "ariadne.acceptance/v1", "path": "direct", "synthetic": c.synthetic, "real": c.real}), 0600))
+		if !c.ok {
+			if code, e := api.call("acceptance", nil, nil); e != nil || code != 409 {
+				t.Error(name, code, e)
+			}
+			continue
+		}
+		api.ask(t, 200, "acceptance", nil, &all)
+		if i := slices.IndexFunc(all.Acceptance, func(x struct {
+			Path            string
+			Synthetic, Real struct{ Status string }
+		}) bool {
+			return x.Path == "direct"
+		}); i < 0 || all.Acceptance[i].Synthetic.Status != c.synthetic["status"] || all.Acceptance[i].Real.Status != c.real["status"] {
+			t.Error(name, all)
+		}
+	}
+
+	// A script change is shown as it was recorded, or not at all.
+	hash := func(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
+	script := []byte("print(1)\n")
+	files := []obj{{"path": "a.py", "op": "add", "before_sha256": "", "after_sha256": hash(script), "kind": "code"}}
+	changeID := "cc-" + hash(encodeTest(obj{"job": "job-fake", "files": files}))[:32]
+	record := encodeTest(obj{"job": "job-fake", "files": files, "diff": "synthetic"})
+	at := filepath.Join(f.work, "code_changes", changeID)
+	require(t, os.MkdirAll(at+".files", 0700))
+	require(t, os.WriteFile(filepath.Join(at+".files", hash(script)), script, 0600))
+	require(t, os.WriteFile(at+".json", record, 0600))
+	var got json.RawMessage
+	api.ask(t, 200, "code-changes/"+changeID, nil, &got)
+	var said struct{ Job, Diff string }
+	require(t, json.Unmarshal(got, &said))
+	if said.Job != "job-fake" || said.Diff != "synthetic" {
+		t.Fatal(string(got))
+	}
+	require(t, os.WriteFile(filepath.Join(at+".files", hash(script)), []byte("print(2)\n"), 0600))
+	api.refused(t, 409, "stale", "code-changes/"+changeID, nil)
 
 	for _, route := range []string{"jobs/none", "tasks/agent-none", "code-changes/none", "egress/none", "drafts/none"} {
 		if code, e := api.call(route, nil, nil); e != nil || code != 404 {

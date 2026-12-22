@@ -7,7 +7,11 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
 )
 
@@ -20,7 +24,7 @@ func TestCoreEnds(t *testing.T) {
 		slow    int
 		exec    string
 		resumed string
-	}{"finishes": {2500, "exited", ""}, "cut": {60000, "unverified", "unverified"}} {
+	}{"finishes": {2500, "exited", ""}, "past the grace": {8000, "unverified", "unverified"}, "cut": {60000, "unverified", "unverified"}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := taskSetup(t)
@@ -66,5 +70,78 @@ func TestCoreEnds(t *testing.T) {
 				t.Fatal(string(encodeTest(v)))
 			}
 		})
+	}
+}
+
+// A local run that is held does not keep the core. It stays as it is under its
+// own supervisor, and the next core finds it and can let it go on.
+func TestCoreLeavesRun(t *testing.T) {
+	t.Parallel()
+	f := taskSetup(t)
+	f.share(t)
+	f.qualify(t)
+	id := f.create(t, f.input("normal", "核对产品月 08-2025-05 的规则。"))
+	r, e := agent.Open(f.runs, f.work)
+	require(t, e)
+	defer r.Close()
+	name := func(turn int) string {
+		job, e := r.CallJob(id, turn, "call-normal-"+string(rune('0'+turn)))
+		require(t, e)
+		return `"` + job + `"`
+	}
+	f.play(t, "model/normal.json", `"$base"`, `"`+f.base+`"`, `"$group"`, name(3), `"$group_run"`, name(5), `"$global"`, name(7))
+	f.api.ask(t, 200, "tasks/"+id+"/resume", obj{"request_id": "go"}, nil)
+	v := f.settled(t, id)
+	if v.State.Waiting != "authorization" {
+		t.Fatal(string(encodeTest(v)))
+	}
+	call, e := f.Jobs().Get(v.State.Job)
+	require(t, e)
+	status, e := f.ProposalStatus(call.Proposal)
+	require(t, e)
+	_, e = f.Authorize("tester", "", []branch.Item{{Proposal: call.Proposal, Version: status.Previews[len(status.Previews)-1]}}, 1)
+	require(t, e)
+	f.api.ask(t, 200, "tasks/"+id+"/resume", obj{"request_id": "run"}, nil)
+	var run *jobs.Job
+	for end := time.Now().Add(25 * time.Second); run == nil && time.Now().Before(end); time.Sleep(time.Millisecond) {
+		list, e := f.Jobs().Jobs(id)
+		require(t, e)
+		for _, j := range list {
+			if j.Kind == "run" && j.Exec == "started" && f.Jobs().Control(j.ID, "pause") == nil {
+				run = j
+			}
+		}
+	}
+	if run == nil {
+		t.Fatal("the run was never held")
+	}
+	t.Cleanup(func() { f.Jobs().Control(run.ID, "resume") })
+
+	var core serve.Core
+	f.api.ask(t, 200, "core", nil, &core)
+	start := time.Now()
+	require(t, syscall.Kill(core.PID, syscall.SIGTERM))
+	ended(t, f.api)
+	f.api = detached{f.bin, f.runs, f.work}.attach(t)
+	if took := time.Since(start); took > 12*time.Second {
+		t.Fatal("the held run kept the core", took)
+	}
+	next := detached{f.bin, f.runs, f.work}.record(t)
+	t.Cleanup(func() { syscall.Kill(next.PID, syscall.SIGTERM); ended(t, f.api) })
+	if now, e := f.Jobs().Get(run.ID); e != nil || now.Exec != "started" || now.Waiting != "paused" {
+		t.Fatal(now, e)
+	}
+	f.api.ask(t, 200, "jobs/"+run.ID+"/resume", obj{"request_id": "on"}, nil)
+	until(t, "the run", func() bool { now, e := f.Jobs().Get(run.ID); return e == nil && now.Terminal() })
+	f.api.ask(t, 200, "tasks/"+id+"/resume", obj{"request_id": "again"}, nil)
+	v = f.settled(t, id)
+	runs := 0
+	for _, j := range v.Jobs {
+		if j.Kind == "run" {
+			runs++
+		}
+	}
+	if v.State.State != "completed" || runs != 1 {
+		t.Fatal(runs, string(encodeTest(v)))
 	}
 }

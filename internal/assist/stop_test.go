@@ -61,7 +61,7 @@ func TestWithdrawnBeforeStart(t *testing.T) {
 				t.Fatal(e, j.Exec, f.lines("launches"))
 			}
 			// The next round uses the same task.
-			_, e = f.s.HandBack(jobs.Handback{TakeoverID: jobs.TakeoverID(f.binding.RequestID), RequestID: "back", By: "r"})
+			_, e = f.s.HandBack("task", jobs.Handback{TakeoverID: jobs.TakeoverID(f.binding.RequestID), RequestID: "back", By: "r"})
 			must(t, e)
 			return
 		}
