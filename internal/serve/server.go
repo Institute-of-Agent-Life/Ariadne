@@ -23,8 +23,11 @@ type api struct {
 	runs        *os.Root
 	store       *store
 	reader      func(*lineage.Run) evidence
+	core        Core
 }
 
+// Run serves until ctx ends or in closes. A nil in is a resident core, which
+// outlives the window that asked for it.
 func Run(ctx context.Context, runs, workspace, addr string, in io.Reader, out io.Writer) error {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil || host != "127.0.0.1" && host != "::1" {
@@ -42,6 +45,16 @@ func Run(ctx context.Context, runs, workspace, addr string, in io.Reader, out io
 		return err
 	}
 	defer a.close()
+	lock, err := hold(ctx, a.store.work)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	withdraw(a.store.work)
+	defer withdraw(a.store.work)
+	if err = a.announce(); err != nil {
+		return err
+	}
 	if err = json.NewEncoder(out).Encode(map[string]string{"url": "http://" + a.host, "token": a.token}); err != nil {
 		return err
 	}
@@ -49,7 +62,9 @@ func Run(ctx context.Context, runs, workspace, addr string, in io.Reader, out io
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(ln) }()
 	eof := make(chan struct{})
-	go func() { io.Copy(io.Discard, in); close(eof) }()
+	if in != nil {
+		go func() { io.Copy(io.Discard, in); close(eof) }()
+	}
 	select {
 	case <-ctx.Done():
 	case <-eof:
