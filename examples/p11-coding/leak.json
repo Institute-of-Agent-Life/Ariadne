@@ -1,0 +1,157 @@
+{
+  "synthetic": true,
+  "history": {
+    "rank": [
+      {
+        "value": null,
+        "event_at": "2025-05-01T00:00:00Z",
+        "available_at": "2025-05-01T00:00:00Z",
+        "arrived_at": "2025-05-01T00:00:00Z"
+      },
+      {
+        "value": "A",
+        "event_at": "2025-05-01T00:00:00Z",
+        "available_at": "2025-05-01T00:00:00Z",
+        "arrived_at": "2025-05-08T00:00:00Z"
+      }
+    ],
+    "cycle": [
+      {
+        "value": "A",
+        "event_at": "2025-05-01T00:00:00Z",
+        "available_at": "2025-05-01T00:00:00Z",
+        "arrived_at": "2025-05-01T00:00:00Z"
+      },
+      {
+        "value": "B",
+        "event_at": "2025-05-01T00:00:00Z",
+        "available_at": "2025-05-02T00:00:00Z",
+        "arrived_at": "2025-05-02T00:00:00Z"
+      },
+      {
+        "value": "A",
+        "event_at": "2025-05-01T00:00:00Z",
+        "available_at": "2025-05-07T00:00:00Z",
+        "arrived_at": "2025-05-07T00:00:00Z"
+      }
+    ],
+    "stable": [
+      {
+        "value": "B",
+        "event_at": "2025-05-01T00:00:00Z",
+        "available_at": "2025-05-01T00:00:00Z",
+        "arrived_at": "2025-05-01T00:00:00Z"
+      },
+      {
+        "value": "A",
+        "event_at": "2025-05-01T00:00:00Z",
+        "available_at": "2025-05-02T00:00:00Z",
+        "arrived_at": "2025-05-02T00:00:00Z"
+      },
+      {
+        "value": "A",
+        "event_at": "2025-05-01T00:00:00Z",
+        "available_at": "2025-05-08T00:00:00Z",
+        "arrived_at": "2025-05-08T00:00:00Z"
+      }
+    ],
+    "words": [
+      {
+        "value": "C",
+        "event_at": "2025-05-01T00:00:00Z",
+        "available_at": "2025-05-01T00:00:00Z",
+        "arrived_at": "2025-05-01T00:00:00Z"
+      }
+    ],
+    "past": [
+      {
+        "value": "C",
+        "event_at": "2025-05-01T00:00:00Z",
+        "available_at": "2025-05-01T00:00:00Z",
+        "arrived_at": "2025-05-01T00:00:00Z"
+      }
+    ],
+    "near": [
+      {
+        "value": "A",
+        "event_at": "2025-05-01T00:00:00Z",
+        "available_at": "2025-05-01T00:00:00Z",
+        "arrived_at": "2025-05-01T00:00:00Z"
+      }
+    ],
+    "missing": [
+      {
+        "value": "C",
+        "event_at": "2025-05-01T00:00:00Z",
+        "available_at": null,
+        "arrived_at": "2025-05-01T00:00:00Z"
+      }
+    ]
+  },
+  "units": [
+    {
+      "unit": "rank",
+      "text": "排名",
+      "prediction_at": "2025-05-05T00:00:00Z",
+      "target_at": "2025-05-07T00:00:00Z",
+      "target": 1
+    },
+    {
+      "unit": "cycle",
+      "text": "循環",
+      "prediction_at": "2025-05-05T00:00:00Z",
+      "target_at": "2025-05-07T00:00:00Z",
+      "target": 1
+    },
+    {
+      "unit": "stable",
+      "text": "正常",
+      "prediction_at": "2025-05-05T00:00:00Z",
+      "target_at": "2025-05-07T00:00:00Z",
+      "target": 1
+    },
+    {
+      "unit": "words",
+      "text": "我只给一星",
+      "prediction_at": "2025-05-05T00:00:00Z",
+      "target_at": "2025-05-07T00:00:00Z",
+      "target": 1
+    },
+    {
+      "unit": "past",
+      "text": "已知",
+      "prediction_at": "2025-05-05T00:00:00Z",
+      "target_at": "2025-05-03T00:00:00Z",
+      "target": 1
+    },
+    {
+      "unit": "near",
+      "text": "相同訓練樣本原句",
+      "prediction_at": "2025-05-05T00:00:00Z",
+      "target_at": "2025-05-07T00:00:00Z",
+      "target": 1
+    },
+    {
+      "unit": "missing",
+      "text": "待查",
+      "prediction_at": "2025-05-05T00:00:00Z",
+      "target_at": "2025-05-07T00:00:00Z",
+      "target": 0
+    }
+  ],
+  "used": {
+    "rank": 1,
+    "cycle": 2,
+    "stable": 2,
+    "words": 0,
+    "past": 0,
+    "near": 0,
+    "missing": 0
+  },
+  "train": [
+    "相同訓練樣本原句"
+  ],
+  "patterns": [
+    "只给一星"
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "synthetic": true,
+  "schema": "ariadne.trial-adoption/v1",
+  "demo_feedback": {
+    "observed": true,
+    "at": "2025-09-24T09:00:00Z",
+    "evidence": [
+      "synthetic-interview"
+    ],
+    "payer": "student"
+  },
+  "real_question": {
+    "observed": true,
+    "at": "2025-09-24T09:00:00Z",
+    "evidence": [
+      "synthetic-interview"
+    ],
+    "payer": "student"
+  },
+  "independent_reuse": {
+    "observed": false,
+    "at": "2025-09-24T09:00:00Z",
+    "evidence": [
+      "synthetic-interview"
+    ],
+    "payer": "student"
+  },
+  "procurement_proposal": {
+    "observed": null,
+    "at": null,
+    "evidence": [],
+    "payer": null
+  },
+  "budget": {
+    "observed": null,
+    "at": null,
+    "evidence": [],
+    "payer": null
+  },
+  "payment": {
+    "observed": null,
+    "at": null,
+    "evidence": [],
+    "payer": null
+  }
+}

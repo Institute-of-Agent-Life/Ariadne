@@ -1,0 +1,1119 @@
+{
+  "R01.02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R01.02-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/library",
+        "name": "TestP10_R01_02_Start",
+        "assertion": "一句話重開仍見根節點"
+      },
+      {
+        "id": "R01.02-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R01.02 Start",
+        "assertion": "一句話重開仍見根節點"
+      }
+    ]
+  },
+  "R03.04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R03.04-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/library",
+        "name": "TestP10_R03_04_Idea",
+        "assertion": "原話掛在舊版且不改圖"
+      },
+      {
+        "id": "R03.04-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R03.04 Idea",
+        "assertion": "原話掛在舊版且不改圖"
+      }
+    ]
+  },
+  "R03.06": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R03.06-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/library",
+        "name": "TestP10_R03_06_Direction",
+        "assertion": "未運行只列預測與停止條件"
+      },
+      {
+        "id": "R03.06-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R03.06 Direction",
+        "assertion": "未運行只列預測與停止條件"
+      }
+    ]
+  },
+  "R04.01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R04.01-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/library",
+        "name": "TestP10_R04_01_Question",
+        "assertion": "五欄可空且保留原話"
+      },
+      {
+        "id": "R04.01-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R04.01 Question",
+        "assertion": "五欄可空且保留原話"
+      }
+    ]
+  },
+  "R04.02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R04.02-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/library",
+        "name": "TestP10_R04_02_Observation",
+        "assertion": "補反證條件後才可建方向"
+      },
+      {
+        "id": "R04.02-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R04.02 Observation",
+        "assertion": "補反證條件後才可建方向"
+      }
+    ]
+  },
+  "R04.04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R04.04-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/library",
+        "name": "TestP10_R04_04_Measurement",
+        "assertion": "補資料時保留引文與反例"
+      },
+      {
+        "id": "R04.04-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R04.04 Measurement",
+        "assertion": "補資料時保留引文與反例"
+      }
+    ]
+  },
+  "R04.06/page-image": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R04.06/page-image-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/library",
+        "name": "TestP10_R04_06_page_image_Scan",
+        "assertion": "無文字層時由頁圖修訂"
+      },
+      {
+        "id": "R04.06/page-image-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R04.06/page-image Scan",
+        "assertion": "無文字層時由頁圖修訂"
+      }
+    ]
+  },
+  "R04.07": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R04.07-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/library",
+        "name": "TestP10_R04_07_Association",
+        "assertion": "相關邊標待驗且拒絕錯號"
+      },
+      {
+        "id": "R04.07-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R04.07 Association",
+        "assertion": "相關邊標待驗且拒絕錯號"
+      },
+      {
+        "id": "R04.07-sign",
+        "type": "fixture",
+        "kind": "python",
+        "file": "examples/p10-literature/test_numbers.py",
+        "class": "Numbers",
+        "name": "test_sign",
+        "assertion": "逐字檢查負號與區間"
+      }
+    ]
+  },
+  "R04.08/fixture": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R04.08/fixture-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/library",
+        "name": "TestP10_R04_08_fixture_Search",
+        "assertion": "失聯查回且摘要不當全文"
+      },
+      {
+        "id": "R04.08/fixture-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R04.08/fixture Search",
+        "assertion": "失聯查回且摘要不當全文"
+      }
+    ]
+  },
+  "R04.09": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R04.09-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/library",
+        "name": "TestP10_R04_09_Component",
+        "assertion": "八篇合為五份來源"
+      },
+      {
+        "id": "R04.09-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R04.09 Component",
+        "assertion": "八篇合為五份來源"
+      }
+    ]
+  },
+  "R04.10": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R04.10-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/suggest",
+        "name": "TestP10_R04_10_Recommendation",
+        "assertion": "僅相關的推薦留在線索區"
+      },
+      {
+        "id": "R04.10-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R04.10 Recommendation",
+        "assertion": "僅相關的推薦留在線索區"
+      }
+    ]
+  },
+  "R04.11": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R04.11-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/library",
+        "name": "TestP10_R04_11_Alignment",
+        "assertion": "對齊時點定義後保留衝突"
+      },
+      {
+        "id": "R04.11-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R04.11 Alignment",
+        "assertion": "對齊時點定義後保留衝突"
+      }
+    ]
+  },
+  "R04.12": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R04.12-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/library",
+        "name": "TestP10_R04_12_Prediction",
+        "assertion": "相反預測無證據時並列"
+      },
+      {
+        "id": "R04.12-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R04.12 Prediction",
+        "assertion": "相反預測無證據時並列"
+      }
+    ]
+  },
+  "R04.13/model": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R04.13/model-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/library",
+        "name": "TestP10_R04_13_model_Impact",
+        "assertion": "改一段反查到受影響實驗"
+      },
+      {
+        "id": "R04.13/model-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R04.13/model Impact",
+        "assertion": "改一段反查到受影響實驗"
+      }
+    ]
+  },
+  "R04.15": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R04.15-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/library",
+        "name": "TestP10_R04_15_Interview",
+        "assertion": "反例不能估占比"
+      },
+      {
+        "id": "R04.15-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R04.15 Interview",
+        "assertion": "反例不能估占比"
+      }
+    ]
+  },
+  "R05.01": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R05.01-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_R05_01_Temporary",
+        "assertion": "空白構念列缺口"
+      },
+      {
+        "id": "R05.01-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R05.01 Temporary",
+        "assertion": "空白構念列缺口"
+      }
+    ]
+  },
+  "R05.02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R05.02-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_R05_02_Column",
+        "assertion": "按單位鍵列取值與缺失"
+      },
+      {
+        "id": "R05.02-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R05.02 Column",
+        "assertion": "按單位鍵列取值與缺失"
+      }
+    ]
+  },
+  "R05.03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R05.03-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_R05_03_Edge",
+        "assertion": "兩條同端點邊跨研究獨立"
+      },
+      {
+        "id": "R05.03-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R05.03 Edge",
+        "assertion": "兩條同端點邊跨研究獨立"
+      }
+    ]
+  },
+  "R05.04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R05.04-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_R05_04_Insert",
+        "assertion": "插入中介可保留直接邊"
+      },
+      {
+        "id": "R05.04-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R05.04 Insert",
+        "assertion": "插入中介可保留直接邊"
+      }
+    ]
+  },
+  "R05.05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R05.05-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_R05_05_Hit",
+        "assertion": "兩邊相近先選目標"
+      },
+      {
+        "id": "R05.05-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R05.05 Hit",
+        "assertion": "兩邊相近先選目標"
+      }
+    ]
+  },
+  "R05.06": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R05.06-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_R05_06_Joint",
+        "assertion": "雙調節不自動加三重項"
+      },
+      {
+        "id": "R05.06-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R05.06 Joint",
+        "assertion": "雙調節不自動加三重項"
+      }
+    ]
+  },
+  "R05.07": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R05.07-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_R05_07_Convert",
+        "assertion": "解除交互並新增兩段"
+      },
+      {
+        "id": "R05.07-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R05.07 Convert",
+        "assertion": "解除交互並新增兩段"
+      }
+    ]
+  },
+  "R05.08": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R05.08-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_R05_08_Fork",
+        "assertion": "三支保留且按鍵識別複製題"
+      },
+      {
+        "id": "R05.08-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R05.08 Fork",
+        "assertion": "三支保留且按鍵識別複製題"
+      }
+    ]
+  },
+  "R05.09": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R05.09-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_R05_09_Readmit",
+        "assertion": "刪除控制重新納入缺值者"
+      },
+      {
+        "id": "R05.09-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R05.09 Readmit",
+        "assertion": "刪除控制重新納入缺值者"
+      }
+    ]
+  },
+  "R05.10": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R05.10-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_R05_10_Layout",
+        "assertion": "座標撤銷不觸發運行"
+      },
+      {
+        "id": "R05.10-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R05.10 Layout",
+        "assertion": "座標撤銷不觸發運行"
+      }
+    ]
+  },
+  "R05.11": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R05.11-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_R05_11_Preview",
+        "assertion": "新引用使預覽過期"
+      },
+      {
+        "id": "R05.11-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R05.11 Preview",
+        "assertion": "新引用使預覽過期"
+      }
+    ]
+  },
+  "R05.12": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R05.12-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_R05_12_Cycle",
+        "assertion": "回路與逆時阻斷估計"
+      },
+      {
+        "id": "R05.12-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R05.12 Cycle",
+        "assertion": "回路與逆時阻斷估計"
+      }
+    ]
+  },
+  "R05.13": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R05.13-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/suggest",
+        "name": "TestP10_R05_13_Group",
+        "assertion": "別名歸組反向分開"
+      },
+      {
+        "id": "R05.13-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R05.13 Group",
+        "assertion": "別名歸組反向分開"
+      }
+    ]
+  },
+  "R05.14": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R05.14-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_R05_14_Experiment",
+        "assertion": "凍結量表且缺組列對照"
+      },
+      {
+        "id": "R05.14-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R05.14 Experiment",
+        "assertion": "凍結量表且缺組列對照"
+      }
+    ]
+  },
+  "R05.15": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R05.15-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_R05_15_Match",
+        "assertion": "缺主項只部分相符"
+      },
+      {
+        "id": "R05.15-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R05.15 Match",
+        "assertion": "缺主項只部分相符"
+      }
+    ]
+  },
+  "T05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "T05-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_T05_Factorial",
+        "assertion": "測得改操縱後四組且招募數空白"
+      },
+      {
+        "id": "T05-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 T05 Factorial",
+        "assertion": "測得改操縱後四組且招募數空白"
+      }
+    ]
+  },
+  "V190": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "V190-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_V190_Role",
+        "assertion": "信任角色雙向切換與撤銷"
+      },
+      {
+        "id": "V190-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 V190 Role",
+        "assertion": "信任角色雙向切換與撤銷"
+      }
+    ]
+  },
+  "V267": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "V267-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_V267_Order",
+        "assertion": "換序後仍存三支"
+      },
+      {
+        "id": "V267-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 V267 Order",
+        "assertion": "換序後仍存三支"
+      }
+    ]
+  },
+  "R18.02": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R18.02-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/library",
+        "name": "TestP10_R18_02_Empty",
+        "assertion": "無運行可列競爭路徑"
+      },
+      {
+        "id": "R18.02-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 R18.02 Empty",
+        "assertion": "無運行可列競爭路徑"
+      }
+    ]
+  },
+  "Q222": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q222-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_Q222_Import",
+        "assertion": "拖入定義測量不加邊"
+      },
+      {
+        "id": "Q222-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 Q222 Import",
+        "assertion": "拖入定義測量不加邊"
+      }
+    ]
+  },
+  "Q992": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "Q992-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_Q992_Earlier",
+        "assertion": "未覆核時序先待定"
+      },
+      {
+        "id": "Q992-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/p10.spec.ts",
+        "name": "P10 Q992 Earlier",
+        "assertion": "未覆核時序先待定"
+      }
+    ]
+  },
+  "Q5772": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "Q5772-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_Q5772_Retime",
+        "assertion": "固定題序重定下游測點"
+      }
+    ]
+  },
+  "Q5777": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "Q5777-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/serve",
+        "name": "TestP10_Q5777_Seen",
+        "assertion": "科技樹先展示結果判事後"
+      }
+    ]
+  },
+  "Q5778": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "Q5778-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_Q5778_Early",
+        "assertion": "能力先測只列假設"
+      }
+    ]
+  },
+  "Q5780": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "Q5780-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/suggest",
+        "name": "TestP10_Q5780_Masking",
+        "assertion": "掩蓋與提升兩支分列"
+      }
+    ]
+  },
+  "Q5781": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "Q5781-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_Q5781_Indirect",
+        "assertion": "共同樣本只支持整體間接關聯"
+      }
+    ]
+  },
+  "R04.06/ocr": {
+    "scope": "deferred",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "R04.06/ocr-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/library",
+        "name": "TestP10_R04_06_ocr_OCR",
+        "assertion": "掃描文字辨識"
+      }
+    ]
+  },
+  "R04.13/manuscript": {
+    "scope": "deferred",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "R04.13/manuscript-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/library",
+        "name": "TestP10_R04_13_manuscript_Manuscript",
+        "assertion": "更正反查稿件"
+      }
+    ]
+  },
+  "Q5773": {
+    "scope": "deferred",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "Q5773-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_Q5773_Contrast",
+        "assertion": "高暖低能對照"
+      }
+    ]
+  },
+  "Q5774": {
+    "scope": "deferred",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "Q5774-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_Q5774_Weaken",
+        "assertion": "換序後兩解釋同受挑戰"
+      }
+    ]
+  },
+  "Q5775": {
+    "scope": "deferred",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "Q5775-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_Q5775_Material",
+        "assertion": "核對所見材料"
+      }
+    ]
+  },
+  "Q5776": {
+    "scope": "deferred",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "Q5776-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_Q5776_Judge",
+        "assertion": "分評者復述"
+      }
+    ]
+  },
+  "Q5779": {
+    "scope": "deferred",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "Q5779-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/causal",
+        "name": "TestP10_Q5779_Spillover",
+        "assertion": "連評溢出限制"
+      }
+    ]
+  },
+  "R04.08/real": {
+    "scope": "real_pending",
+    "required_kinds": [
+      "core"
+    ],
+    "tests": [
+      {
+        "id": "R04.08/real-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/library",
+        "name": "TestP10_R04_08_real_Live",
+        "assertion": "真實資料庫回執"
+      }
+    ]
+  }
+}

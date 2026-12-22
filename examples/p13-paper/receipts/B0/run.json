@@ -1,0 +1,12 @@
+{
+  "run_id": "B0",
+  "status": "succeeded",
+  "files": [
+    {
+      "path": "upstream.csv",
+      "role": "input",
+      "sha256": "6b7fdc2a2d55dbb4d10306fcafc5ac5c3f22a8ec232b5ccc30ba9ba5a7f89c5e"
+    }
+  ],
+  "outputs": []
+}

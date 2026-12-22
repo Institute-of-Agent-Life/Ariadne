@@ -1,0 +1,28 @@
+{
+  "study": {
+    "id": "s01",
+    "synthetic": true
+  },
+  "batch": "night",
+  "item": "timing",
+  "reason": "conflict",
+  "id": "62432c4b1cf2006316eb20dbfc07fe2168c52045929dbe58967c2daebb847684",
+  "kind": "decision",
+  "status": "pending",
+  "request_id": "notice-conflict",
+  "refers_to": {
+    "obligation": "conflict",
+    "object": {
+      "kind": "plan",
+      "id": "night",
+      "study": {
+        "id": "s01",
+        "synthetic": true
+      },
+      "version": 1,
+      "sha256": "cfa64758034f45da362210dcb8c5a53fb086758f04bf8738d6830487428a35d6"
+    },
+    "origin_step": "",
+    "binding_sha256": "cfa64758034f45da362210dcb8c5a53fb086758f04bf8738d6830487428a35d6"
+  }
+}

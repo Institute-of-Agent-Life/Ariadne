@@ -1,0 +1,35 @@
+{
+  "snapshot": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "snapshot",
+    "id": "snapshot",
+    "version": 0,
+    "sha256": "10c12186bb991a8048aba4866c33422798cf46da21e286434215ab6246002704"
+  },
+  "sets": [
+    {
+      "set": "judgments",
+      "owner": "P07",
+      "items": [
+        "T01-1"
+      ]
+    },
+    {
+      "set": "labels",
+      "owner": "P11",
+      "items": [
+        "T04-2"
+      ]
+    },
+    {
+      "set": "elsewhere",
+      "owner": "P07",
+      "items": [
+        "T99-1"
+      ]
+    }
+  ]
+}

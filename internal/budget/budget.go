@@ -235,15 +235,20 @@ func add(total *int64, n int64) error {
 	return nil
 }
 
-func (a *Summary) include(v reservation, unknown bool) error {
+// LocalProcess reports kinds of work that run a process on this machine.
+func LocalProcess(kind string) bool { return kind == "preview" || kind == "run" || kind == "assist" }
+
+// An ended job holds its amount until its usage is known, but no process.
+func (a *Summary) include(v reservation, unknown, ended bool) error {
 	a.Count++
 	if add(&a.Seconds, v.Seconds) != nil {
 		return ErrLimit
 	}
+	// A late usage does not show that the process is gone, only its end does.
+	if v.Local && !ended {
+		a.Processes++
+	}
 	if len(v.Usage) == 0 {
-		if v.Local {
-			a.Processes++
-		}
 		if unknown && add(&a.Unknown, v.Amount) != nil {
 			return ErrLimit
 		}
@@ -281,10 +286,14 @@ func totals(s *jobs.Store, r Request, except string, display bool) ([3]Summary, 
 		if v.Study != r.Study {
 			return nil
 		}
+		ended := len(v.Usage) > 0
+		if j != nil {
+			ended = j.Exec == "exited" || j.Exec == "abandoned"
+		}
 		unknown := display && j != nil && (j.CostState == "unknown" || j.Exec == "unverified")
 		for i, ok := range []bool{true, v.Channel == r.Channel, v.Grant == r.Grant} {
 			if ok {
-				if err := out[i].include(v, unknown); err != nil {
+				if err := out[i].include(v, unknown, ended); err != nil {
 					return err
 				}
 			}
@@ -377,7 +386,7 @@ func fits(s *jobs.Store, c Config, id string, r Request, cost int64) error {
 		return e
 	}
 	for i, l := range []Limits{c.Studies[r.Study], c.Channels[r.Study+"/"+r.Channel], r.Limits} {
-		if err := a[i].include(reservation{Request: r, Amount: cost}, false); err != nil {
+		if err := a[i].include(reservation{Request: r, Amount: cost}, false, false); err != nil {
 			return err
 		}
 		if what := a[i].exceeded(l); what != "" {

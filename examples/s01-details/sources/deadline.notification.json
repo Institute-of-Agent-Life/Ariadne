@@ -1,0 +1,28 @@
+{
+  "study": {
+    "id": "s01",
+    "synthetic": true
+  },
+  "batch": "night",
+  "item": "timing",
+  "reason": "deadline",
+  "id": "b68b5f9208ab0b6973625e88dee3396e6379fce9c81b487fab18dda0de258eb9",
+  "kind": "decision",
+  "status": "pending",
+  "request_id": "notice-deadline",
+  "refers_to": {
+    "obligation": "deadline",
+    "object": {
+      "kind": "plan",
+      "id": "night",
+      "study": {
+        "id": "s01",
+        "synthetic": true
+      },
+      "version": 1,
+      "sha256": "cfa64758034f45da362210dcb8c5a53fb086758f04bf8738d6830487428a35d6"
+    },
+    "origin_step": "",
+    "binding_sha256": "cfa64758034f45da362210dcb8c5a53fb086758f04bf8738d6830487428a35d6"
+  }
+}

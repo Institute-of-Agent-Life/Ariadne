@@ -1,0 +1,1307 @@
+[
+  {
+    "file": "examples/s01-details/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_object_evidence"
+  },
+  {
+    "file": "examples/s01-details/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_nonstring_evidence"
+  },
+  {
+    "file": "examples/s01-details/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_duplicate_evidence"
+  },
+  {
+    "file": "examples/s01-details/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_playwright_failure"
+  },
+  {
+    "file": "examples/s01-details/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_deleted"
+  },
+  {
+    "file": "examples/s01-details/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_renamed"
+  },
+  {
+    "file": "examples/s01-details/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_skipped"
+  },
+  {
+    "file": "examples/s01-details/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_duplicate"
+  },
+  {
+    "file": "examples/s01-details/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_extra"
+  },
+  {
+    "file": "examples/s01-details/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_failed"
+  },
+  {
+    "file": "examples/s01-details/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_no_fixture"
+  },
+  {
+    "file": "examples/s01-details/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_empty_fixtures"
+  },
+  {
+    "file": "examples/s01-details/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_unknown_fixture"
+  },
+  {
+    "file": "examples/s01-details/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_complete"
+  },
+  {
+    "file": "examples/s01-details/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_results"
+  },
+  {
+    "file": "examples/s01-details/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_scope"
+  },
+  {
+    "file": "examples/s01-details/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_final_and_evidence"
+  },
+  {
+    "file": "examples/s01-details/test_census.py",
+    "class": "Census",
+    "name": "test_semantic_census"
+  },
+  {
+    "file": "examples/s01-details/test_census.py",
+    "class": "Census",
+    "name": "test_ledgers"
+  },
+  {
+    "file": "examples/s01-details/test_census.py",
+    "class": "Census",
+    "name": "test_without_premises"
+  },
+  {
+    "file": "examples/s01-details/test_details.py",
+    "class": "Details",
+    "name": "test_regeneration"
+  },
+  {
+    "file": "examples/s01-details/test_details.py",
+    "class": "Details",
+    "name": "test_zero_writes"
+  },
+  {
+    "file": "examples/s01-details/test_details.py",
+    "class": "Details",
+    "name": "test_live"
+  },
+  {
+    "file": "examples/s01-details/test_details.py",
+    "class": "Details",
+    "name": "test_counterexamples"
+  },
+  {
+    "file": "examples/s01-details/test_details.py",
+    "class": "Details",
+    "name": "test_false_conclusions"
+  },
+  {
+    "file": "examples/s01-details/test_details.py",
+    "class": "Details",
+    "name": "test_secrets"
+  },
+  {
+    "file": "examples/s01-details/test_details.py",
+    "class": "Details",
+    "name": "test_malformed"
+  },
+  {
+    "file": "examples/s01-details/test_details.py",
+    "class": "Details",
+    "name": "test_square_support"
+  },
+  {
+    "file": "examples/s01-details/test_details.py",
+    "class": "Details",
+    "name": "test_other_inputs"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Models",
+    "name": "test_simple_target"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Models",
+    "name": "test_simple_fit"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Models",
+    "name": "test_simple_script"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Models",
+    "name": "test_intercept"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Models",
+    "name": "test_correction"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Models",
+    "name": "test_formula"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Models",
+    "name": "test_symmetric"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Models",
+    "name": "test_reverse_candidates"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Models",
+    "name": "test_one_row"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Models",
+    "name": "test_absorbed"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Models",
+    "name": "test_variation"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Models",
+    "name": "test_overlap"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Models",
+    "name": "test_deletion"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Models",
+    "name": "test_support"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Project",
+    "name": "test_separator"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Project",
+    "name": "test_target_line"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Project",
+    "name": "test_block"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Project",
+    "name": "test_reference"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Project",
+    "name": "test_no_comparison"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Project",
+    "name": "test_failed_compare"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Project",
+    "name": "test_columns"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Project",
+    "name": "test_inventory"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Project",
+    "name": "test_script_changed"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Project",
+    "name": "test_same_name"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Project",
+    "name": "test_confirmed_rename"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Project",
+    "name": "test_rename_then_edit"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Project",
+    "name": "test_missing_script"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Project",
+    "name": "test_archive_path"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Project",
+    "name": "test_archive_hash"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Coverage",
+    "name": "test_coverage"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Coverage",
+    "name": "test_zero_base"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Coverage",
+    "name": "test_changes"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Coverage",
+    "name": "test_sample_rule"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Coverage",
+    "name": "test_script"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Coverage",
+    "name": "test_input"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Coverage",
+    "name": "test_dependency"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Coverage",
+    "name": "test_model"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Coverage",
+    "name": "test_settings"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Coverage",
+    "name": "test_term"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Coverage",
+    "name": "test_command"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Coverage",
+    "name": "test_base_binding"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Coverage",
+    "name": "test_terms"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Access",
+    "name": "test_no_terminal"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Access",
+    "name": "test_only_lease"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Access",
+    "name": "test_no_release"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Access",
+    "name": "test_late_terminal"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Access",
+    "name": "test_other_job"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Access",
+    "name": "test_other_lease"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Access",
+    "name": "test_no_stop"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Access",
+    "name": "test_resume"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Access",
+    "name": "test_wrong_run"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Access",
+    "name": "test_wrong_request"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Access",
+    "name": "test_wrong_digest"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Access",
+    "name": "test_wrong_base"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Access",
+    "name": "test_wrong_authorization"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Access",
+    "name": "test_wrong_deletion"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Access",
+    "name": "test_retained"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Access",
+    "name": "test_citation"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Access",
+    "name": "test_collection"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Tree",
+    "name": "test_run_instead_of_proposal"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Tree",
+    "name": "test_wrong_proposal"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Tree",
+    "name": "test_wrong_pending"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Tree",
+    "name": "test_duplicate_alias"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Tree",
+    "name": "test_dispute_object"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Tree",
+    "name": "test_input_object"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Tree",
+    "name": "test_deadline_object"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Tree",
+    "name": "test_conflict_object"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Tree",
+    "name": "test_object_version"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Tree",
+    "name": "test_origin"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Tree",
+    "name": "test_binding"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Tree",
+    "name": "test_notice"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Tree",
+    "name": "test_pending_details"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Tree",
+    "name": "test_invented_reason"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Tree",
+    "name": "test_invented_deadline"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Tree",
+    "name": "test_heartbeat"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Tree",
+    "name": "test_groups"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Tree",
+    "name": "test_away"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Validation",
+    "name": "test_manifest_path"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Validation",
+    "name": "test_access_path"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Validation",
+    "name": "test_extra_source"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Validation",
+    "name": "test_missing_source"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Tree",
+    "name": "test_pending_version"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Tree",
+    "name": "test_binding_separates"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Access",
+    "name": "test_wrong_item"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Access",
+    "name": "test_wrong_preview"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Coverage",
+    "name": "test_combined_fault"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Project",
+    "name": "test_other_manifest"
+  },
+  {
+    "file": "examples/s01-details/test_revision.py",
+    "class": "Project",
+    "name": "test_reading"
+  },
+  {
+    "file": "examples/s01-details/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_reject_pending_playwright"
+  },
+  {
+    "file": "examples/s01-details/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_reject_false_zero"
+  },
+  {
+    "file": "examples/s01-details/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_reject_package_skip"
+  },
+  {
+    "file": "examples/s01-details/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_reject_python_name_type"
+  },
+  {
+    "file": "examples/s01-details/test_census.py",
+    "class": "Census",
+    "name": "test_type_census"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_base_in_flight"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_child_in_flight"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_string_quarantine"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_lease_kind"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_extra_step_key"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_step_id"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_log_subject"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_no_quarantine"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_other_outcome"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_missing_request_id"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_missing_authorization"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_missing_item"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_missing_proposal"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_missing_content_sha256"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_missing_base_run"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_missing_base_run_sha256"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_missing_preview"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_extra_request_key"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_missing_result"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_missing_status"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_item_index"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_preview_version"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_new_proposal_aliases"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_renamed_run"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_renamed_run_and_digest"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_alternative"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_child_bytes"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_child_erasable"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_limit"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_impact"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_consumption"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_confirmed"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_erase"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_barrier"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_reject_missing_round"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_reject_duplicate_round"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_reject_swapped_round"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_reject_unknown_sealed"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_reject_unknown_argument"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_reject_unknown_decided"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_reject_ruling_version"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_reject_borrowed_event"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_change_source_items"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_change_pending"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_change_two_disputes"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_reject_merge_cell"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_reject_alternate_child"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_reject_proposal_base"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_change_progress_after"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_change_progress_before"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_same_other_cursor"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_change_empty_progress"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_change_all_cursors"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_reject_mapping_xw"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_reject_script_xw"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_reject_mapping_x"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_reject_script_x"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_reject_mapping_y"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_reject_script_y"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_change_distribution"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_change_build"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_change_variation"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_change_contrast"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_change_critical"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_change_bitmap"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_change_control_target"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_reject_missing_target"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_change_negative_anchor"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_reject_legacy_type"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Blocks",
+    "name": "test_change_b_separator"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Blocks",
+    "name": "test_change_full_b_separator"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Blocks",
+    "name": "test_same_end_separator"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Blocks",
+    "name": "test_change_locate"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Publication",
+    "name": "test_reject_extra_directory"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Publication",
+    "name": "test_reject_answer_symlink"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Publication",
+    "name": "test_reject_answer_hardlink"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Publication",
+    "name": "test_reject_source_hardlink"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_missing_use_request_id"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_missing_use_authorization"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_missing_use_item"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_missing_use_proposal"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_missing_use_content_sha256"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_missing_use_base_run"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_missing_use_base_run_sha256"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_missing_use_preview"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_missing_receipt_request_id"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_missing_receipt_run"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_missing_receipt_run_sha256"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Publication",
+    "name": "test_reject_parent_symlink"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Publication",
+    "name": "test_reject_program_hardlink"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_terminal_before"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_terminal_after"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_same_repeated_terminal"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_empty_running"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_unregistered_run"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_unregistered_run_alone"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_renamed_child"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_archive_derivation"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_archive_status"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_second_derivation"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_child_content"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_registered_base"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_same_registered_child"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_same_alternative_plan"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_freed_file"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_freed_replacement"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_unlisted_copy"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_intact_base"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_intact_base_spent"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_replaced_base"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_replaced_missing_base"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_unlisted_base_missing"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_change_unlisted_base_replaced"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Removal",
+    "name": "test_reject_base_content"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_same_forged_notice"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_change_matching_notice"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_change_unmatched_notice"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_reject_duplicate_notice"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_reject_foreign_round"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_reject_foreign_notice"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_reject_foreign_plan"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_reject_second_ruling"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_same_single_ruling"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_reject_merge_self_parent"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_reject_merge_base_parent"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_reject_branch_product"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_reject_branch_base"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_reject_unlisted_product"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_change_two_products"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Evidence",
+    "name": "test_same_product_order"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_reject_source_xw"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_reject_script_source_xw"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_reject_source_x"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_reject_script_source_x"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_reject_source_y"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_reject_script_source_y"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_reject_other_table"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_reject_duplicate_source"
+  },
+  {
+    "file": "examples/s01-details/test_replay.py",
+    "class": "Estimation",
+    "name": "test_same_renamed_source"
+  }
+]

@@ -1,0 +1,14 @@
+{
+  "synthetic": true,
+  "kind": "withdraw",
+  "id": "next-wrong-withdraw",
+  "study": {
+    "id": "t04",
+    "synthetic": true
+  },
+  "session": "next-wrong",
+  "version": 1,
+  "at": "2025-09-10T09:10:00Z",
+  "from_version": 1,
+  "decided_at": "2025-09-09T17:00:00Z"
+}

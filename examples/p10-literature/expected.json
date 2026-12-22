@@ -1,0 +1,1306 @@
+{
+  "synthetic": true,
+  "literature": {
+    "articles": 8,
+    "independent": 5,
+    "work": {
+      "s1": "s1",
+      "s2": "s1",
+      "s3": "s1",
+      "s4": "s1",
+      "s5": "s5",
+      "s6": "s6",
+      "s7": "s7",
+      "s8": "s8"
+    },
+    "changed": {
+      "s1": [
+        2,
+        3
+      ],
+      "s4": [
+        2
+      ]
+    },
+    "quotes": {
+      "coef": "ok",
+      "scale": "ok",
+      "other": "ok",
+      "survey": "ok",
+      "interview": "ok",
+      "scan": "ok",
+      "order": "ok"
+    },
+    "scan": "none",
+    "statistic": "ok",
+    "cell_verified": true,
+    "causal": "待檢驗",
+    "prevalence": false,
+    "changes": [
+      {
+        "passages": [
+          "coef"
+        ],
+        "status": {
+          "effect": "needs_review",
+          "mixed": "partly_affected",
+          "stable": "unchanged",
+          "survey": "unchanged"
+        },
+        "hints": [
+          "stable"
+        ],
+        "direct": [
+          "experiment",
+          "fork"
+        ],
+        "indirect": [
+          "construct",
+          "measure",
+          "path"
+        ],
+        "impact": [
+          "coef",
+          "construct",
+          "effect",
+          "experiment",
+          "fork",
+          "measure",
+          "mixed",
+          "path"
+        ],
+        "unsettled": 1,
+        "kept": [
+          "other"
+        ]
+      },
+      {
+        "passages": [
+          "scale"
+        ],
+        "status": {
+          "effect": "unchanged",
+          "mixed": "partly_affected",
+          "stable": "unchanged",
+          "survey": "unchanged"
+        },
+        "hints": [],
+        "direct": [
+          "measure"
+        ],
+        "indirect": [
+          "construct",
+          "experiment"
+        ],
+        "impact": [
+          "construct",
+          "experiment",
+          "measure",
+          "mixed",
+          "scale"
+        ],
+        "unsettled": 0,
+        "kept": [
+          "other"
+        ]
+      }
+    ],
+    "manuscripts": []
+  },
+  "story": {
+    "initial_timing": {
+      "tree": "after",
+      "coefficient": "after",
+      "before": "before",
+      "late": "unknown",
+      "gap": "unknown"
+    },
+    "timing": {
+      "tree": "after",
+      "coefficient": "after",
+      "before": "before",
+      "late": "after",
+      "gap": "unknown"
+    },
+    "starts": {
+      "question": true,
+      "phenomenon": true,
+      "literature": true,
+      "empty": false
+    },
+    "autonomy": "pending",
+    "direction": {
+      "distinguishes": true,
+      "supported": [],
+      "both": true
+    },
+    "search": [
+      [
+        "全文",
+        "僅摘要",
+        "未取得"
+      ],
+      "denied",
+      "recovered",
+      "unverified",
+      "not_found",
+      "denied"
+    ],
+    "candidates": [
+      [
+        0,
+        2
+      ],
+      [
+        3
+      ]
+    ],
+    "clues": {
+      "1": "association_only",
+      "4": "missing_fields"
+    },
+    "drafts": [
+      {
+        "groups": [
+          "slow",
+          "fast"
+        ],
+        "missing": [],
+        "incomplete_factorial": false
+      },
+      {
+        "groups": [
+          "slow-low",
+          "slow-high",
+          "fast-low",
+          "fast-high"
+        ],
+        "missing": [],
+        "incomplete_factorial": false
+      },
+      {
+        "groups": [
+          "slow-low",
+          "slow-high",
+          "fast-low"
+        ],
+        "missing": [
+          "high",
+          "interaction"
+        ],
+        "incomplete_factorial": true
+      }
+    ],
+    "rejections": [
+      "sample.n",
+      "discriminant",
+      "order_evidence",
+      "basis"
+    ],
+    "order": "undetermined",
+    "preview": "preview_stale"
+  },
+  "layout": {
+    "current": {
+      "node": "trust",
+      "x": 10,
+      "y": 30
+    },
+    "runs": []
+  },
+  "models": {
+    "base": {
+      "gap": null,
+      "added": [
+        "resp-intent",
+        "speed-resp"
+      ],
+      "removed": [],
+      "pending": [],
+      "unresolved": {},
+      "equations": {
+        "intent": [
+          "resp"
+        ],
+        "resp": [
+          "speed"
+        ]
+      },
+      "roles": {
+        "mediator": [
+          "resp"
+        ],
+        "moderator": [],
+        "control": []
+      },
+      "blocked": [],
+      "retime": [],
+      "proposal": "target_removed",
+      "options": [],
+      "before": 34,
+      "after": 34,
+      "excluded": [],
+      "readmitted": []
+    },
+    "parallel": {
+      "gap": null,
+      "added": [
+        "ability-intent",
+        "resp-ability",
+        "resp-warmth",
+        "warmth-intent"
+      ],
+      "removed": [
+        "resp-intent"
+      ],
+      "pending": [],
+      "unresolved": {},
+      "equations": {
+        "intent": [
+          "ability",
+          "warmth"
+        ],
+        "ability": [
+          "resp"
+        ],
+        "warmth": [
+          "resp"
+        ],
+        "resp": [
+          "speed"
+        ]
+      },
+      "roles": {
+        "mediator": [
+          "ability",
+          "resp",
+          "warmth"
+        ],
+        "moderator": [],
+        "control": []
+      },
+      "blocked": [],
+      "retime": [],
+      "proposal": "target_removed",
+      "options": [],
+      "before": 34,
+      "after": 34,
+      "excluded": [],
+      "readmitted": []
+    },
+    "serial_a": {
+      "gap": null,
+      "added": [
+        "ability-intent",
+        "resp-warmth",
+        "warmth-ability"
+      ],
+      "removed": [
+        "resp-intent"
+      ],
+      "pending": [],
+      "unresolved": {},
+      "equations": {
+        "intent": [
+          "ability"
+        ],
+        "warmth": [
+          "resp"
+        ],
+        "resp": [
+          "speed"
+        ],
+        "ability": [
+          "warmth"
+        ]
+      },
+      "roles": {
+        "mediator": [
+          "ability",
+          "resp",
+          "warmth"
+        ],
+        "moderator": [],
+        "control": []
+      },
+      "blocked": [],
+      "retime": [
+        "ability"
+      ],
+      "proposal": "target_removed",
+      "options": [],
+      "before": 34,
+      "after": 34,
+      "excluded": [],
+      "readmitted": []
+    },
+    "serial_b": {
+      "gap": null,
+      "added": [
+        "ability-warmth",
+        "resp-ability",
+        "warmth-intent"
+      ],
+      "removed": [
+        "resp-intent"
+      ],
+      "pending": [],
+      "unresolved": {},
+      "equations": {
+        "warmth": [
+          "ability"
+        ],
+        "ability": [
+          "resp"
+        ],
+        "resp": [
+          "speed"
+        ],
+        "intent": [
+          "warmth"
+        ]
+      },
+      "roles": {
+        "mediator": [
+          "ability",
+          "resp",
+          "warmth"
+        ],
+        "moderator": [],
+        "control": []
+      },
+      "blocked": [],
+      "retime": [
+        "warmth"
+      ],
+      "proposal": "target_removed",
+      "options": [],
+      "before": 34,
+      "after": 34,
+      "excluded": [],
+      "readmitted": []
+    },
+    "keep": {
+      "gap": null,
+      "added": [
+        "resp-warmth",
+        "warmth-intent"
+      ],
+      "removed": [],
+      "pending": [],
+      "unresolved": {},
+      "equations": {
+        "intent": [
+          "resp",
+          "warmth"
+        ],
+        "warmth": [
+          "resp"
+        ],
+        "resp": [
+          "speed"
+        ]
+      },
+      "roles": {
+        "mediator": [
+          "resp",
+          "warmth"
+        ],
+        "moderator": [],
+        "control": []
+      },
+      "blocked": [],
+      "retime": [],
+      "proposal": "target_removed",
+      "options": [],
+      "before": 34,
+      "after": 34,
+      "excluded": [],
+      "readmitted": []
+    },
+    "one": {
+      "gap": null,
+      "added": [
+        "w-urgency"
+      ],
+      "removed": [],
+      "pending": [],
+      "unresolved": {},
+      "equations": {
+        "intent": [
+          "ability",
+          "warmth"
+        ],
+        "ability": [
+          "resp"
+        ],
+        "warmth": [
+          "resp"
+        ],
+        "resp": [
+          "speed",
+          "speed:urgency",
+          "urgency"
+        ]
+      },
+      "roles": {
+        "mediator": [
+          "ability",
+          "resp",
+          "warmth"
+        ],
+        "moderator": [
+          "urgency"
+        ],
+        "control": []
+      },
+      "blocked": [],
+      "retime": [],
+      "proposal": "ready",
+      "options": [
+        "reduced"
+      ],
+      "before": 34,
+      "after": 34,
+      "excluded": [],
+      "readmitted": []
+    },
+    "full": {
+      "gap": null,
+      "added": [
+        "w-trust"
+      ],
+      "removed": [],
+      "pending": [],
+      "unresolved": {},
+      "equations": {
+        "intent": [
+          "ability",
+          "warmth"
+        ],
+        "ability": [
+          "resp"
+        ],
+        "warmth": [
+          "resp"
+        ],
+        "resp": [
+          "speed",
+          "speed:trust",
+          "speed:urgency",
+          "trust",
+          "urgency"
+        ]
+      },
+      "roles": {
+        "mediator": [
+          "ability",
+          "resp",
+          "warmth"
+        ],
+        "moderator": [
+          "trust",
+          "urgency"
+        ],
+        "control": []
+      },
+      "blocked": [],
+      "retime": [],
+      "proposal": "no_change",
+      "options": [],
+      "before": 34,
+      "after": 34,
+      "excluded": [],
+      "readmitted": []
+    },
+    "drop_other": {
+      "gap": null,
+      "added": [],
+      "removed": [
+        "w-trust"
+      ],
+      "pending": [],
+      "unresolved": {},
+      "equations": {
+        "intent": [
+          "ability",
+          "warmth"
+        ],
+        "ability": [
+          "resp"
+        ],
+        "warmth": [
+          "resp"
+        ],
+        "resp": [
+          "speed",
+          "speed:urgency",
+          "urgency"
+        ]
+      },
+      "roles": {
+        "mediator": [
+          "ability",
+          "resp",
+          "warmth"
+        ],
+        "moderator": [
+          "urgency"
+        ],
+        "control": []
+      },
+      "blocked": [],
+      "retime": [],
+      "proposal": "ready",
+      "options": [
+        "reduced"
+      ],
+      "before": 34,
+      "after": 34,
+      "excluded": [],
+      "readmitted": []
+    },
+    "drop_target": {
+      "gap": null,
+      "added": [],
+      "removed": [
+        "w-urgency"
+      ],
+      "pending": [],
+      "unresolved": {},
+      "equations": {
+        "intent": [
+          "ability",
+          "warmth"
+        ],
+        "ability": [
+          "resp"
+        ],
+        "warmth": [
+          "resp"
+        ],
+        "resp": [
+          "speed",
+          "speed:trust",
+          "trust"
+        ]
+      },
+      "roles": {
+        "mediator": [
+          "ability",
+          "resp",
+          "warmth"
+        ],
+        "moderator": [
+          "trust"
+        ],
+        "control": []
+      },
+      "blocked": [],
+      "retime": [],
+      "proposal": "target_removed",
+      "options": [],
+      "before": 34,
+      "after": 34,
+      "excluded": [],
+      "readmitted": []
+    },
+    "joint": {
+      "gap": {
+        "missing_terms": [
+          "speed:trust:urgency",
+          "trust:urgency"
+        ],
+        "extra_terms": []
+      },
+      "added": [
+        "joint"
+      ],
+      "removed": [],
+      "pending": [],
+      "unresolved": {},
+      "equations": {
+        "intent": [
+          "ability",
+          "warmth"
+        ],
+        "ability": [
+          "resp"
+        ],
+        "warmth": [
+          "resp"
+        ],
+        "resp": [
+          "speed",
+          "speed:trust",
+          "speed:trust:urgency",
+          "speed:urgency",
+          "trust",
+          "trust:urgency",
+          "urgency"
+        ]
+      },
+      "roles": {
+        "mediator": [
+          "ability",
+          "resp",
+          "warmth"
+        ],
+        "moderator": [
+          "trust",
+          "urgency"
+        ],
+        "control": []
+      },
+      "blocked": [],
+      "retime": [],
+      "proposal": "spec_gap",
+      "options": [],
+      "before": 34,
+      "after": 34,
+      "excluded": [],
+      "readmitted": []
+    },
+    "converted": {
+      "gap": {
+        "missing_terms": [],
+        "extra_terms": [
+          "speed:trust"
+        ]
+      },
+      "added": [
+        "speed-trust",
+        "trust-resp"
+      ],
+      "removed": [
+        "w-trust"
+      ],
+      "pending": [],
+      "unresolved": {},
+      "equations": {
+        "intent": [
+          "ability",
+          "warmth"
+        ],
+        "ability": [
+          "resp"
+        ],
+        "warmth": [
+          "resp"
+        ],
+        "resp": [
+          "speed",
+          "speed:urgency",
+          "trust",
+          "urgency"
+        ],
+        "trust": [
+          "speed"
+        ]
+      },
+      "roles": {
+        "mediator": [
+          "ability",
+          "resp",
+          "trust",
+          "warmth"
+        ],
+        "moderator": [
+          "urgency"
+        ],
+        "control": []
+      },
+      "blocked": [],
+      "retime": [
+        "trust"
+      ],
+      "proposal": "spec_gap",
+      "options": [],
+      "before": 34,
+      "after": 34,
+      "excluded": [],
+      "readmitted": []
+    },
+    "restored": {
+      "gap": null,
+      "added": [
+        "w-trust"
+      ],
+      "removed": [
+        "speed-trust",
+        "trust-resp"
+      ],
+      "pending": [],
+      "unresolved": {},
+      "equations": {
+        "intent": [
+          "ability",
+          "warmth"
+        ],
+        "ability": [
+          "resp"
+        ],
+        "warmth": [
+          "resp"
+        ],
+        "resp": [
+          "speed",
+          "speed:trust",
+          "speed:urgency",
+          "trust",
+          "urgency"
+        ]
+      },
+      "roles": {
+        "mediator": [
+          "ability",
+          "resp",
+          "warmth"
+        ],
+        "moderator": [
+          "trust",
+          "urgency"
+        ],
+        "control": []
+      },
+      "blocked": [],
+      "retime": [],
+      "proposal": "no_change",
+      "options": [],
+      "before": 34,
+      "after": 34,
+      "excluded": [],
+      "readmitted": []
+    },
+    "reverse": {
+      "gap": null,
+      "added": [
+        "resp-speed"
+      ],
+      "removed": [
+        "speed-resp"
+      ],
+      "pending": [
+        {
+          "id": "w-trust",
+          "moderator": "trust",
+          "target": null,
+          "was": "speed-resp",
+          "status": "pending"
+        },
+        {
+          "id": "w-urgency",
+          "moderator": "urgency",
+          "target": null,
+          "was": "speed-resp",
+          "status": "pending"
+        }
+      ],
+      "unresolved": {
+        "w-trust": "pending",
+        "w-urgency": "pending"
+      },
+      "equations": {
+        "intent": [
+          "ability",
+          "warmth"
+        ],
+        "ability": [
+          "resp"
+        ],
+        "speed": [
+          "resp"
+        ],
+        "warmth": [
+          "resp"
+        ]
+      },
+      "roles": {
+        "mediator": [
+          "ability",
+          "warmth"
+        ],
+        "moderator": [],
+        "control": []
+      },
+      "blocked": [
+        "time_reversed"
+      ],
+      "retime": [],
+      "proposal": "not_executable",
+      "options": [],
+      "before": 34,
+      "after": 0,
+      "excluded": [
+        "p00-01",
+        "p01-01",
+        "p02-01",
+        "p03-01",
+        "p04-01",
+        "p05-01",
+        "p06-01",
+        "p07-01",
+        "p08-01",
+        "p09-01",
+        "p10-01",
+        "p11-01",
+        "p12-01",
+        "p13-01",
+        "p14-01",
+        "p15-01",
+        "p16-01",
+        "p17-01",
+        "p18-01",
+        "p19-01",
+        "p20-01",
+        "p21-01",
+        "p22-01",
+        "p23-01",
+        "p24-01",
+        "p25-01",
+        "p26-01",
+        "p27-01",
+        "p28-01",
+        "p29-01",
+        "p30-01",
+        "p31-01",
+        "p32-01",
+        "p33-01"
+      ],
+      "readmitted": []
+    },
+    "cycle": {
+      "gap": null,
+      "added": [
+        "intent-resp"
+      ],
+      "removed": [],
+      "pending": [],
+      "unresolved": {},
+      "equations": {
+        "intent": [
+          "ability",
+          "warmth"
+        ],
+        "resp": [
+          "intent",
+          "speed",
+          "speed:trust",
+          "speed:urgency",
+          "trust",
+          "urgency"
+        ],
+        "ability": [
+          "resp"
+        ],
+        "warmth": [
+          "resp"
+        ]
+      },
+      "roles": {
+        "mediator": [
+          "ability",
+          "intent",
+          "resp",
+          "warmth"
+        ],
+        "moderator": [
+          "trust",
+          "urgency"
+        ],
+        "control": []
+      },
+      "blocked": [
+        "cycle",
+        "time_reversed"
+      ],
+      "retime": [],
+      "proposal": "not_executable",
+      "options": [],
+      "before": 34,
+      "after": 34,
+      "excluded": [],
+      "readmitted": []
+    },
+    "early": {
+      "gap": null,
+      "added": [],
+      "removed": [],
+      "pending": [],
+      "unresolved": {},
+      "equations": {
+        "intent": [
+          "ability"
+        ],
+        "warmth": [
+          "resp"
+        ],
+        "resp": [
+          "speed"
+        ],
+        "ability": [
+          "warmth"
+        ]
+      },
+      "roles": {
+        "mediator": [
+          "ability",
+          "resp",
+          "warmth"
+        ],
+        "moderator": [],
+        "control": []
+      },
+      "blocked": [
+        "time_reversed"
+      ],
+      "retime": [],
+      "proposal": "not_executable",
+      "options": [],
+      "before": 34,
+      "after": 34,
+      "excluded": [],
+      "readmitted": []
+    },
+    "linear": {
+      "gap": null,
+      "added": [],
+      "removed": [],
+      "pending": [],
+      "unresolved": {},
+      "equations": {
+        "intent": [
+          "linear",
+          "warmth"
+        ],
+        "ability": [
+          "resp"
+        ],
+        "warmth": [
+          "resp"
+        ],
+        "resp": [
+          "speed",
+          "speed:trust",
+          "speed:urgency",
+          "trust",
+          "urgency"
+        ]
+      },
+      "roles": {
+        "mediator": [
+          "ability",
+          "resp",
+          "warmth"
+        ],
+        "moderator": [
+          "trust",
+          "urgency"
+        ],
+        "control": []
+      },
+      "blocked": [
+        "collinear"
+      ],
+      "retime": [],
+      "proposal": "not_executable",
+      "options": [],
+      "before": 34,
+      "after": 34,
+      "excluded": [],
+      "readmitted": []
+    },
+    "inside": {
+      "gap": {
+        "missing_terms": [
+          "inside"
+        ],
+        "extra_terms": []
+      },
+      "added": [
+        "ctl-inside"
+      ],
+      "removed": [],
+      "pending": [],
+      "unresolved": {},
+      "equations": {
+        "intent": [
+          "ability",
+          "warmth"
+        ],
+        "ability": [
+          "resp"
+        ],
+        "warmth": [
+          "resp"
+        ],
+        "resp": [
+          "inside",
+          "speed",
+          "speed:trust",
+          "speed:urgency",
+          "trust",
+          "urgency"
+        ]
+      },
+      "roles": {
+        "mediator": [
+          "ability",
+          "resp",
+          "warmth"
+        ],
+        "moderator": [
+          "trust",
+          "urgency"
+        ],
+        "control": [
+          "inside"
+        ]
+      },
+      "blocked": [],
+      "retime": [],
+      "proposal": "spec_gap",
+      "options": [],
+      "before": 34,
+      "after": 33,
+      "excluded": [
+        "p04-01"
+      ],
+      "readmitted": []
+    },
+    "outside": {
+      "gap": {
+        "missing_terms": [
+          "outside"
+        ],
+        "extra_terms": []
+      },
+      "added": [
+        "ctl-outside"
+      ],
+      "removed": [],
+      "pending": [],
+      "unresolved": {},
+      "equations": {
+        "intent": [
+          "ability",
+          "warmth"
+        ],
+        "ability": [
+          "resp"
+        ],
+        "warmth": [
+          "resp"
+        ],
+        "resp": [
+          "outside",
+          "speed",
+          "speed:trust",
+          "speed:urgency",
+          "trust",
+          "urgency"
+        ]
+      },
+      "roles": {
+        "mediator": [
+          "ability",
+          "resp",
+          "warmth"
+        ],
+        "moderator": [
+          "trust",
+          "urgency"
+        ],
+        "control": [
+          "outside"
+        ]
+      },
+      "blocked": [],
+      "retime": [],
+      "proposal": "spec_gap",
+      "options": [],
+      "before": 34,
+      "after": 34,
+      "excluded": [],
+      "readmitted": []
+    },
+    "uncontrol": {
+      "gap": null,
+      "added": [],
+      "removed": [
+        "ctl-inside"
+      ],
+      "pending": [],
+      "unresolved": {},
+      "equations": {
+        "intent": [
+          "ability",
+          "warmth"
+        ],
+        "ability": [
+          "resp"
+        ],
+        "warmth": [
+          "resp"
+        ],
+        "resp": [
+          "speed",
+          "speed:trust",
+          "speed:urgency",
+          "trust",
+          "urgency"
+        ]
+      },
+      "roles": {
+        "mediator": [
+          "ability",
+          "resp",
+          "warmth"
+        ],
+        "moderator": [
+          "trust",
+          "urgency"
+        ],
+        "control": []
+      },
+      "blocked": [],
+      "retime": [],
+      "proposal": "no_change",
+      "options": [],
+      "before": 33,
+      "after": 34,
+      "excluded": [],
+      "readmitted": [
+        "p04-01"
+      ]
+    },
+    "blank": {
+      "gap": null,
+      "added": [
+        "blank-intent"
+      ],
+      "removed": [],
+      "pending": [],
+      "unresolved": {},
+      "equations": {
+        "intent": [
+          "ability",
+          "blank",
+          "warmth"
+        ],
+        "ability": [
+          "resp"
+        ],
+        "warmth": [
+          "resp"
+        ],
+        "resp": [
+          "speed",
+          "speed:trust",
+          "speed:urgency",
+          "trust",
+          "urgency"
+        ]
+      },
+      "roles": {
+        "mediator": [
+          "ability",
+          "resp",
+          "warmth"
+        ],
+        "moderator": [
+          "trust",
+          "urgency"
+        ],
+        "control": []
+      },
+      "blocked": [
+        "no_definition",
+        "no_measure"
+      ],
+      "retime": [],
+      "proposal": "not_executable",
+      "options": [],
+      "before": 34,
+      "after": 34,
+      "excluded": [],
+      "readmitted": []
+    },
+    "scale": {
+      "gap": null,
+      "added": [
+        "scale-intent"
+      ],
+      "removed": [],
+      "pending": [],
+      "unresolved": {},
+      "equations": {
+        "intent": [
+          "ability",
+          "scale",
+          "warmth"
+        ],
+        "ability": [
+          "resp"
+        ],
+        "warmth": [
+          "resp"
+        ],
+        "resp": [
+          "speed",
+          "speed:trust",
+          "speed:urgency",
+          "trust",
+          "urgency"
+        ]
+      },
+      "roles": {
+        "mediator": [
+          "ability",
+          "resp",
+          "warmth"
+        ],
+        "moderator": [
+          "trust",
+          "urgency"
+        ],
+        "control": []
+      },
+      "blocked": [
+        "not_a_column"
+      ],
+      "retime": [],
+      "proposal": "not_executable",
+      "options": [],
+      "before": 34,
+      "after": 34,
+      "excluded": [],
+      "readmitted": []
+    }
+  },
+  "match": {
+    "full": {
+      "state": "match",
+      "missing": [],
+      "extra": []
+    },
+    "reduced": {
+      "state": "match",
+      "missing": [],
+      "extra": []
+    },
+    "missing": {
+      "state": "partial",
+      "missing": [
+        "trust"
+      ],
+      "extra": []
+    }
+  },
+  "independent": {
+    "ability": "yes",
+    "copy": "no",
+    "shuffled": "no",
+    "linear": "no"
+  }
+}

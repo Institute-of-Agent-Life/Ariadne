@@ -1,0 +1,132 @@
+{
+  "schema": "ariadne.lineage/v1",
+  "synthetic": true,
+  "study": {
+    "id": "s01",
+    "question": "合成產品使用量有何變化？"
+  },
+  "branch": {
+    "id": "base",
+    "label": "合成 S01",
+    "parent": null,
+    "purpose": "合成模型"
+  },
+  "coefficient": {
+    "term": "w",
+    "label": "合成 w"
+  },
+  "rules": {
+    "exclude": {
+      "label": "exclude",
+      "dedupe": "exclude",
+      "weights": "unit",
+      "missing": "complete",
+      "threshold": "none",
+      "restore": "none"
+    }
+  },
+  "levels": {
+    "sample": {
+      "file": "outputs/out/sample.csv",
+      "key": "unit"
+    },
+    "unit": {
+      "file": "outputs/out/units.csv",
+      "key": "unit",
+      "columns": {
+        "product": "app",
+        "time": "month",
+        "value": "rate",
+        "numerator": "numerator",
+        "denominator": "denominator",
+        "status": "status",
+        "in_sample": "in_sample"
+      }
+    },
+    "membership": {
+      "file": "outputs/out/membership.csv",
+      "key": "record",
+      "unit": "unit",
+      "columns": {
+        "kept": "kept",
+        "reason_code": "reason_code",
+        "reason": "reason",
+        "weight": "weight",
+        "in_numerator": "in_numerator",
+        "group": "group",
+        "representative": "representative",
+        "rule": "rule",
+        "rule_version": "rule_version",
+        "label_version": "label_version"
+      }
+    },
+    "record": {
+      "file": "evidence/files/records.csv",
+      "key": "record",
+      "unit": "unit",
+      "columns": {
+        "text": "text",
+        "account": "account",
+        "order": "seq"
+      }
+    }
+  },
+  "theory": {
+    "nodes": [
+      {
+        "id": "w",
+        "label": "w",
+        "kind": "construct"
+      },
+      {
+        "id": "y",
+        "label": "y",
+        "kind": "construct"
+      }
+    ],
+    "edges": [
+      {
+        "id": "effect",
+        "from": "w",
+        "to": "y",
+        "kind": "effect",
+        "term": "w"
+      }
+    ]
+  },
+  "flow": {
+    "nodes": [
+      {
+        "id": "panel",
+        "kind": "input",
+        "label": "合成",
+        "file": "evidence/files/panel.csv",
+        "key": "unit"
+      },
+      {
+        "id": "fit",
+        "kind": "estimate",
+        "label": "OLS",
+        "terms": [
+          "x",
+          "w",
+          "xw"
+        ]
+      }
+    ],
+    "edges": [
+      {
+        "id": "source",
+        "from": "panel",
+        "to": "fit"
+      }
+    ]
+  },
+  "binds": [
+    {
+      "theory": "effect",
+      "flow": "fit",
+      "relation": "estimated_by"
+    }
+  ]
+}

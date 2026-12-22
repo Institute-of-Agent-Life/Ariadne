@@ -1,0 +1,11 @@
+{
+  "batches": [],
+  "schemas": [],
+  "products": [],
+  "joins": [],
+  "as_of": "2026-01-01T13:00:00Z",
+  "count_basis": "captures",
+  "deleted": "exclude",
+  "items_sha256": "d0aeae526fba5eab792f8d82b1a81d5dd3d28c1ec7b8dc5d0fec01551d32f7ec",
+  "n": 24
+}

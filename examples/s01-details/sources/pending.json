@@ -1,0 +1,68 @@
+{
+  "bases": {
+    "base": {
+      "dedupe": {
+        "old": "exclude",
+        "values": [
+          "exclude",
+          "text"
+        ]
+      },
+      "definition": {
+        "old": "standard",
+        "values": [
+          "review",
+          "standard"
+        ]
+      }
+    }
+  },
+  "origin_step": "tool",
+  "previews": [
+    1,
+    2
+  ],
+  "proposal": "n1",
+  "requests": {
+    "n1": {
+      "base": "base",
+      "changes": [
+        {
+          "lever": "dedupe",
+          "new": "text",
+          "old": "exclude"
+        }
+      ]
+    },
+    "n2": {
+      "base": "base",
+      "changes": [
+        {
+          "lever": "definition",
+          "new": "review",
+          "old": "standard"
+        }
+      ]
+    },
+    "n3": {
+      "base": "base",
+      "changes": [
+        {
+          "lever": "dedupe",
+          "new": "text",
+          "old": "exclude"
+        },
+        {
+          "lever": "definition",
+          "new": "review",
+          "old": "standard"
+        }
+      ]
+    }
+  },
+  "required": [
+    "run_authorization",
+    "tool_grant"
+  ],
+  "synthetic": true
+}

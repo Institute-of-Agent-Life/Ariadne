@@ -1,0 +1,151 @@
+{
+  "pairs": {
+    "Q9072": {
+      "channel": "color",
+      "inputs": [
+        {
+          "direction": -1,
+          "slot": "main-1"
+        },
+        {
+          "direction": 1,
+          "slot": "main-1"
+        }
+      ]
+    },
+    "Q9073": {
+      "channel": "size",
+      "inputs": [
+        {
+          "direction": -1,
+          "slot": "main-1"
+        },
+        {
+          "direction": 1,
+          "slot": "main-1"
+        }
+      ]
+    },
+    "Q9074": {
+      "channel": "order",
+      "inputs": [
+        {
+          "direction": -1,
+          "slot": "main-1"
+        },
+        {
+          "direction": 1,
+          "slot": "main-1"
+        }
+      ]
+    },
+    "Q9075": {
+      "channel": "notification",
+      "inputs": [
+        {
+          "direction": -1,
+          "slot": "main-1"
+        },
+        {
+          "direction": 1,
+          "slot": "main-1"
+        }
+      ]
+    },
+    "Q9076": {
+      "channel": "note",
+      "inputs": [
+        {
+          "direction": -1,
+          "slot": "main-1"
+        },
+        {
+          "direction": 1,
+          "slot": "main-1"
+        }
+      ]
+    },
+    "Q9077": {
+      "channel": "arrow",
+      "inputs": [
+        {
+          "direction": -1,
+          "slot": "main-1"
+        },
+        {
+          "direction": 1,
+          "slot": "main-1"
+        }
+      ]
+    },
+    "Q9078": {
+      "channel": "count",
+      "inputs": [
+        {
+          "direction": -1,
+          "slot": "main-1"
+        },
+        {
+          "direction": 1,
+          "slot": "main-1"
+        }
+      ]
+    },
+    "Q9079": {
+      "channel": "judgment",
+      "inputs": [
+        {
+          "direction": -1,
+          "slot": "main-1"
+        },
+        {
+          "direction": 1,
+          "slot": "main-1"
+        }
+      ]
+    },
+    "Q9080": {
+      "channel": "role",
+      "inputs": [
+        {
+          "direction": -1,
+          "slot": "main-1"
+        },
+        {
+          "direction": 1,
+          "slot": "main-1"
+        }
+      ]
+    },
+    "Q9081": {
+      "channel": "log",
+      "inputs": [
+        {
+          "direction": -1,
+          "slot": "main-1"
+        },
+        {
+          "direction": 1,
+          "slot": "main-1"
+        }
+      ]
+    }
+  },
+  "elapsed": [
+    599,
+    601
+  ],
+  "ordinary_at": 600,
+  "publish_minutes": 11,
+  "statuses": [
+    "succeeded",
+    "failed"
+  ],
+  "published_n": 24,
+  "protected": [
+    "sealed_set",
+    "protocol",
+    "validation"
+  ],
+  "token": "slot-token-17"
+}

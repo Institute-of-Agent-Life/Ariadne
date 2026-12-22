@@ -1,0 +1,25 @@
+{
+  "synthetic": true,
+  "runs": [
+    {
+      "run": "base",
+      "run_sha256": "base/run.json",
+      "status": "succeeded",
+      "content_sha256": "dcdb1b8dc0f4ddd3c0b47c98daf53a10dcbb036bd396fdd34218a7f12e7e51bd",
+      "derivation": null
+    },
+    {
+      "run": "child",
+      "run_sha256": "child/run.json",
+      "status": "succeeded",
+      "content_sha256": "4082ef1a3f26b07b2666dc0fa33a9d8eb9cb8f5b874a676124bace29fb79b191",
+      "derivation": {
+        "authorization": "authorization/n3",
+        "item": 0,
+        "request_id": "s01-run",
+        "base_run": "base",
+        "base_run_sha256": "base/run.json"
+      }
+    }
+  ]
+}

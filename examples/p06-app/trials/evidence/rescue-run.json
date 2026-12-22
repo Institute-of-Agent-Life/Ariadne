@@ -1,0 +1,14 @@
+{
+  "synthetic": true,
+  "kind": "run",
+  "id": "rescue-run",
+  "study": {
+    "id": "t04",
+    "synthetic": true
+  },
+  "session": "rescue",
+  "version": 1,
+  "at": "2025-09-07T09:10:00Z",
+  "record": "n0008",
+  "kept": 1
+}

@@ -1,0 +1,143 @@
+{
+  "schema": "ariadne.baseline/v1",
+  "study": "合成研究 jia 好评占比与得分",
+  "synthetic": true,
+  "confirmation": {
+    "by": "synthetic-fixture",
+    "digest": "a08611ba58d52b3096ab10f382a0d42df15d7a74c3d4bb5f30e94401e0d4f045"
+  },
+  "target": {
+    "term": "x",
+    "label": "合成好评占比（%）与得分"
+  },
+  "spec": {
+    "sample": "五个合成单位",
+    "model": "y ~ x",
+    "parameters": "text"
+  },
+  "files": [
+    {
+      "path": "jia.csv",
+      "role": "input",
+      "sha256": "e05ef89006342343432bb300cad77a4250f1d6b96373599344ff41ede0d78e36",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "estimate.py",
+      "role": "script",
+      "sha256": "67a80a599d67608860612fd303000a9cdf1f940bcbc3b233a16fa319988fc350"
+    },
+    {
+      "path": "jia-b.lineage.json",
+      "role": "support",
+      "sha256": "4a65d7d6ba2f6a2627f15bf3a73caf65a2462882f238fa304dbd7760f4798682"
+    }
+  ],
+  "env_probes": [
+    {
+      "name": "python",
+      "argv": [
+        "/usr/bin/python3",
+        "-V"
+      ],
+      "timeout_seconds": 10
+    }
+  ],
+  "steps": [
+    {
+      "name": "estimate",
+      "role": "original",
+      "stdout": "out/estimate.txt",
+      "timeout_seconds": 30,
+      "outputs": [
+        "out/sample.csv",
+        "out/units.csv",
+        "out/membership.csv",
+        "out/tables.csv"
+      ],
+      "workdir": ".",
+      "pipeline": [
+        [
+          "/usr/bin/python3",
+          "-I",
+          "estimate.py",
+          "jia.csv",
+          "text"
+        ]
+      ]
+    }
+  ],
+  "extract": {
+    "block": {
+      "file": "out/estimate.txt",
+      "start": "^N= ",
+      "start_occurrence": 1,
+      "end": "^END MODEL$",
+      "require": [
+        "^term estimate se$",
+        "^x\\s"
+      ]
+    },
+    "estimate": {
+      "occurrence": 1,
+      "term_field": 1,
+      "estimate_field": 2,
+      "se_field": 3
+    },
+    "n": {
+      "line": "^N= ",
+      "occurrence": 1,
+      "field": 2
+    },
+    "fit": [],
+    "sample": {
+      "file": "out/sample.csv",
+      "key_cols": [
+        "unit"
+      ]
+    }
+  },
+  "tolerance": {
+    "estimate_abs": "1e-9",
+    "se_abs": "1e-9",
+    "block_abs": "1e-9"
+  },
+  "reference": {
+    "kind": "output",
+    "files": {
+      "out/estimate.txt": "text.txt"
+    },
+    "sample_file": "jia-sample.csv",
+    "spec": {
+      "sample": "五个合成单位",
+      "model": "y ~ x",
+      "parameters": "text"
+    },
+    "commands": {
+      "estimate": {
+        "workdir": ".",
+        "pipeline": [
+          [
+            "/usr/bin/python3",
+            "-I",
+            "estimate.py",
+            "jia.csv",
+            "text"
+          ]
+        ]
+      }
+    },
+    "file_sha256": {
+      "jia.csv": "e05ef89006342343432bb300cad77a4250f1d6b96373599344ff41ede0d78e36",
+      "estimate.py": "67a80a599d67608860612fd303000a9cdf1f940bcbc3b233a16fa319988fc350",
+      "jia-b.lineage.json": "4a65d7d6ba2f6a2627f15bf3a73caf65a2462882f238fa304dbd7760f4798682"
+    },
+    "env": {
+      "python": "Python 3.9.6"
+    },
+    "values": null,
+    "image": null
+  }
+}

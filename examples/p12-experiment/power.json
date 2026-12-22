@@ -1,0 +1,98 @@
+{
+  "ratio": {
+    "r": [
+      1,
+      2
+    ],
+    "m": 5,
+    "rho": 0.2,
+    "variance": 1,
+    "alpha": 0.05,
+    "power": 0.8,
+    "delta": 0.4,
+    "min_units": 10,
+    "max_units": 150,
+    "team_loss": 0,
+    "person_loss": 0,
+    "fixed": 50,
+    "team": 10,
+    "person": 2
+  },
+  "loss": {
+    "r": [
+      2,
+      3
+    ],
+    "m": 5,
+    "rho": 0.2,
+    "variance": 1,
+    "alpha": 0.05,
+    "power": 0.8,
+    "delta": 0.4,
+    "min_units": 10,
+    "max_units": 150,
+    "team_loss": 0.15,
+    "person_loss": 0.2,
+    "fixed": 50,
+    "team": 10,
+    "person": 2
+  },
+  "free": {
+    "r": [
+      1,
+      2
+    ],
+    "m": 5,
+    "rho": 0.2,
+    "variance": 1,
+    "alpha": 0.05,
+    "power": 0.8,
+    "delta": 0.4,
+    "min_units": 10,
+    "max_units": 150,
+    "team_loss": 0,
+    "person_loss": 0,
+    "fixed": 50,
+    "team": 0,
+    "person": 0
+  },
+  "small": {
+    "r": [
+      1,
+      2
+    ],
+    "m": 5,
+    "rho": 0.2,
+    "variance": 1,
+    "alpha": 0.05,
+    "power": 0.8,
+    "delta": 2,
+    "min_units": 10,
+    "max_units": 150,
+    "team_loss": 0,
+    "person_loss": 0,
+    "fixed": 50,
+    "team": 10,
+    "person": 2
+  },
+  "tight": {
+    "r": [
+      1,
+      2
+    ],
+    "m": 5,
+    "rho": 0.2,
+    "variance": 1,
+    "alpha": 0.05,
+    "power": 0.8,
+    "delta": 0.4,
+    "min_units": 10,
+    "max_units": 150,
+    "team_loss": 0,
+    "person_loss": 0,
+    "fixed": 50,
+    "team": 10,
+    "person": 2,
+    "budget": 10
+  }
+}
