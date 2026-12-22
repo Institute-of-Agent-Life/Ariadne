@@ -48,10 +48,7 @@ func TestServeRefuses(t *testing.T) {
 }
 
 func TestServeProcess(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "ariadne")
-	if b, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, b)
-	}
+	bin := executable(t)
 	for _, mode := range []string{"stdin", "SIGTERM", "SIGINT"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)

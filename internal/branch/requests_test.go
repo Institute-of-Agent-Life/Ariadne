@@ -18,6 +18,7 @@ import (
 )
 
 func TestHTTPRequestRecovery(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"judgment", "preview", "authorization", "sweep", "adoption"} {
 		for _, stage := range []string{"http-indexed", "http-published"} {
 			t.Run(kind+"/"+stage, func(t *testing.T) {
@@ -99,6 +100,9 @@ func TestHTTPRequestRecovery(t *testing.T) {
 					t.Helper()
 					files, e := filepath.Glob(filepath.Join(f.work, pattern))
 					must(t, e)
+					if kind == "adoption" {
+						files = slices.DeleteFunc(files, func(name string) bool { return strings.HasPrefix(filepath.Base(name), "._") })
+					}
 					if len(files) != want {
 						t.Fatalf("expected %d published objects, got %v", want, files)
 					}
@@ -161,6 +165,7 @@ func TestHTTPRequestRecovery(t *testing.T) {
 // Reproduce a stop between Mkdir and recording Allocated. The directory
 // reserves n for HTTP even if the CLI completes another version first.
 func TestPreviewAllocationRecovery(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "t01", "base", nil)
 	p := f.propose(t, input(f.base, "batch", "", Change{Lever: "dedupe", Old: "text", New: "all"}))
 	f.interrupt = stopAt("http-preview-created")
@@ -183,6 +188,23 @@ func TestPreviewAllocationRecovery(t *testing.T) {
 	must(t, err)
 	if v.Version != 1 || other.Version != 2 || fmt.Sprint(versions) != "[1 2]" {
 		t.Fatal(v.Version, other.Version, versions)
+	}
+	assertJob(t, f, "pending", "exited", 1)
+	f.interrupt = stopAt("intent")
+	_, err = f.PreviewRequest("abandon", p.ID)
+	if !errors.Is(err, errStopped) {
+		t.Fatal(err)
+	}
+	f.reopen(t)
+	_, err = f.PreviewRequest("abandon", p.ID)
+	if !errors.Is(err, ErrStale) {
+		t.Fatal(err)
+	}
+	assertJob(t, f, "abandon", "abandoned", 0)
+	fresh, err := f.PreviewRequest("redo", p.ID)
+	must(t, err)
+	if fresh.Version != 4 {
+		t.Fatal(fresh.Version)
 	}
 }
 
@@ -234,6 +256,7 @@ func previewPair(t *testing.T, f *fixture) (string, string) {
 	return a.ID, f.propose(t, in).ID
 }
 func TestHTTPPreviewOwnership(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "t01", "base", nil)
 	for i, stage := range []string{"http-index-synced", "http-recovery-reset", "http-manifest", "http-preview-json", "http-marker-ready", "http-marker-renamed", "empty", "short"} {
 		t.Run(stage, func(t *testing.T) {
@@ -289,6 +312,26 @@ func TestHTTPPreviewOwnership(t *testing.T) {
 			cliDir := filepath.Join(f.work, previewPath(p.ID, cli.Version))
 			before := requestSnapshot(t, cliDir)
 			v, e := f.PreviewRequest(req, p.ID)
+			if stage != "http-marker-renamed" && stage != "http-index-synced" {
+				if !errors.Is(e, ErrStale) || v != nil {
+					t.Fatal("expected no retry", e)
+				}
+				starts := 1
+				if stage == "http-recovery-reset" || stage == "http-manifest" {
+					starts = 0
+				}
+				assertJob(t, f, req, "unverified", starts)
+				if _, e = f.PreviewRequest(req, p.ID); !errors.Is(e, ErrStale) {
+					t.Fatal(e)
+				}
+				versions, err := f.PreviewVersions(p.ID)
+				must(t, err)
+				if cli.Version != 2 || !slices.Equal(versions, []int{2}) || !reflect.DeepEqual(before, requestSnapshot(t, cliDir)) {
+					t.Fatal(versions)
+				}
+				return
+			}
+			assertJob(t, f, req, "exited", 1)
 			if e != nil {
 				t.Fatalf("promised=1 CLI=%d retry=%v", cli.Version, e)
 			}
@@ -315,6 +358,7 @@ func TestHTTPPreviewOwnership(t *testing.T) {
 }
 
 func TestHTTPSweepResume(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []string{"http-sweep-proposal", "http-sweep-first", "http-sweep-last"} {
 		t.Run(stage, func(t *testing.T) {
 			f := smallSweep(t)
@@ -384,6 +428,7 @@ func TestHTTPSweepResume(t *testing.T) {
 }
 
 func TestHTTPConflictReadOnly(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []string{"http-indexed", "reserved"} {
 		t.Run(stage, func(t *testing.T) {
 			f := setup(t, "t01", "base", nil)
@@ -419,6 +464,7 @@ func TestHTTPConflictReadOnly(t *testing.T) {
 	}
 }
 func TestHTTPConflictRace(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "t01", "base", nil)
 	a, b := previewPair(t, f)
 	second, e := Open(f.runs, f.work)
@@ -516,6 +562,7 @@ func productFixture(t *testing.T, output string) *fixture {
 }
 
 func TestHTTPPreviewProducts(t *testing.T) {
+	t.Parallel()
 	for _, dir := range []string{".tmp-results", ".attempt-results", ".http-owner.json", ".HTTP-OWNER.JSON"} {
 		t.Run(dir, func(t *testing.T) {
 			file := dir + "/check.csv"
@@ -563,6 +610,41 @@ func TestHTTPPreviewProducts(t *testing.T) {
 							f.reopen(t)
 						}
 						v, e := send()
+						if stage != "first" {
+							if !errors.Is(e, ErrStale) || v != nil {
+								t.Fatal(e)
+							}
+							if kind == "sweep" {
+								idx, err := readJSON[httpIndex](f.Dispatcher.work, "http-requests/sweep/"+req+".json")
+								must(t, err)
+								names, err := list(f.Dispatcher.work, "proposals")
+								must(t, err)
+								for _, name := range names {
+									owner, err := readJSON[previewOwner](f.Dispatcher.work, httpPreviewPath(name, 1)+"/owner.json")
+									if err == nil && owner.Sweep == idx.ID {
+										id = name
+										break
+									}
+								}
+							}
+							owner, err := readJSON[previewOwner](f.Dispatcher.work, httpPreviewPath(id, 1)+"/owner.json")
+							must(t, err)
+							assertJob(t, f, owner.jobRequest(), "unverified", 1)
+							cli, err := f.Preview(id)
+							must(t, err)
+							verify(t, cli)
+							dir := filepath.Join(f.work, previewPath(id, cli.Version))
+							before := requestSnapshot(t, dir)
+							if _, err = send(); !errors.Is(err, ErrStale) || cli.Version != 2 || !reflect.DeepEqual(before, requestSnapshot(t, dir)) {
+								t.Fatal(err)
+							}
+							versions, err := f.PreviewVersions(id)
+							must(t, err)
+							if !slices.Equal(versions, []int{2}) {
+								t.Fatal(versions)
+							}
+							return
+						}
 						must(t, e)
 						if v.Version != 1 {
 							t.Fatal("lost version", v.Version)
@@ -592,6 +674,7 @@ func TestHTTPPreviewProducts(t *testing.T) {
 }
 
 func TestHTTPOutputVerification(t *testing.T) {
+	t.Parallel()
 	for _, fault := range []string{"remove", "rewrite"} {
 		t.Run(fault, func(t *testing.T) {
 			f := setup(t, "t01", "base", nil)
@@ -622,8 +705,13 @@ func TestHTTPOutputVerification(t *testing.T) {
 			}
 			f.reopen(t)
 			v, e = f.PreviewRequest("verify", p.ID)
+			if !errors.Is(e, ErrStale) || v != nil {
+				t.Fatal(e)
+			}
+			assertJob(t, f, "verify", "unverified", 1)
+			v, e = f.PreviewRequest("fresh", p.ID)
 			must(t, e)
-			got, e := f.ReadPreview(p.ID, 1)
+			got, e := f.ReadPreview(p.ID, 2)
 			must(t, e)
 			if v.Status != "succeeded" || !reflect.DeepEqual(got, v) {
 				t.Fatal("recovery failed")
@@ -636,6 +724,7 @@ func TestHTTPOutputVerification(t *testing.T) {
 // Let the first dispatcher replace the index twice while the second is
 // reading it. Neither the returned error nor the file identity is mocked.
 func TestHTTPIndexReplacements(t *testing.T) {
+	t.Parallel()
 	for _, different := range []bool{true, false} {
 		t.Run(fmt.Sprint("different=", different), func(t *testing.T) {
 			f := setup(t, "t01", "base", nil)
@@ -745,6 +834,7 @@ func TestHTTPIndexReplacements(t *testing.T) {
 }
 
 func TestHTTPDamagedIndex(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "t01", "base", nil)
 	a, _ := previewPair(t, f)
 	_, e := f.PreviewRequest("damaged", a)

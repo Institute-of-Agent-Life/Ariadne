@@ -199,6 +199,7 @@ func treeDigest(t *testing.T, roots ...string) map[string]string {
 }
 
 func TestCLIAndServe(t *testing.T) {
+	t.Parallel()
 	// Use two remaining keys for the independent CLI read-back fixture.
 	f := newExperiment(t, func(src string) {
 		path := filepath.Join(src, "base.manifest.json")

@@ -58,7 +58,7 @@ func (b *baseData) expected() []string {
 	return slices.DeleteFunc(sorted(b.data["sample"]), func(k string) bool { return slices.Contains(b.sets["restore"], k) })
 }
 func (d *Dispatcher) CreateSweep(base, lever, each string) (*Sweep, error) {
-	return locked(d, func() (*Sweep, error) {
+	return transaction(d, func(d *Dispatcher, _ conflicts) (*Sweep, error) {
 		return d.createSweep("sweep-"+token(), base, lever, each, func(_ *Sweep, _ string, p *Proposal, b *baseData) (*Preview, error) {
 			return d.preview(p, b)
 		})
@@ -89,6 +89,15 @@ func (d *Dispatcher) createSweep(id, base, lever, each string, preview func(*Swe
 		s.Entries = append(s.Entries, SweepEntry{k, Item{Proposal: p.ID, ContentSHA256: p.ContentSHA256, BaseRunSHA256: b.RunSHA256, Version: v.Version, PreviewSHA256: hash(encode(v))}})
 	}
 	s.SweepSHA256 = s.digest()
+	// A concurrent retry can finish publication while a per-key job runs.
+	if prior, err := readJSON[Sweep](d.work, "sweeps/"+s.ID+"/sweep.json"); err == nil {
+		if prior.digest() != s.SweepSHA256 || prior.SweepSHA256 != s.SweepSHA256 {
+			return nil, ErrConflict
+		}
+		return prior, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
 	return s, d.publish("sweeps/"+s.ID, "sweep.json", s)
 }
 func (d *Dispatcher) loadSweep(id string) (*Sweep, *baseData, error) {
@@ -181,11 +190,14 @@ func (d *Dispatcher) rememberSweep(b Binding) error {
 }
 
 func (d *Dispatcher) RunSweep(id, auth, request string) (*Summary, error) {
-	return withLedger(d, func(blocked conflicts) (*Summary, error) {
+	return transaction(d, func(d *Dispatcher, blocked conflicts) (*Summary, error) {
 		req := Request{RequestID: request, Authorization: auth, Proposal: id}
 		stop := func(e error) (*Summary, error) { return nil, d.refuse(req, "sweep", e) }
 		if !valid(request) {
 			return stop(ErrInvalid)
+		}
+		if e := d.store().CheckPreviewClaim(request, "", ""); e != nil {
+			return stop(ErrConflict)
 		}
 		s, b, e := d.loadSweep(id)
 		if e != nil {
@@ -221,8 +233,7 @@ func (d *Dispatcher) RunSweep(id, auth, request string) (*Summary, error) {
 		if e = d.rememberSweep(transport); e != nil {
 			return stop(e)
 		}
-		// Under the same flock the fixed set only needs one scan. Each new key
-		// still requires an exclusive reservation before starting its process.
+		// Check the fixed set up front. Each key has its own exclusive slot.
 		uses, e := list(d.work, Binding{Authorization: auth}.uses())
 		if e != nil {
 			return stop(e)
@@ -233,11 +244,11 @@ func (d *Dispatcher) RunSweep(id, auth, request string) (*Summary, error) {
 				return stop(ErrConflict)
 			}
 			u, e := readJSON[Reservation](d.work, Binding{Authorization: auth, SweepKey: key}.use())
-			if e != nil || u.Result == nil || u.Result.Status == "conflict" || u.SweepKey != key || u.Authorization != auth {
+			if e != nil || u.Result != nil && u.Result.Status == "conflict" || u.SweepKey != key || u.Authorization != auth {
 				return stop(ErrConflict)
 			}
 		}
-		{
+		priorSummary := func() (*Summary, error) {
 			names, e := list(d.work, "sweeps/"+id)
 			if e != nil {
 				return stop(e)
@@ -266,6 +277,10 @@ func (d *Dispatcher) RunSweep(id, auth, request string) (*Summary, error) {
 					return checked, nil
 				}
 			}
+			return nil, nil
+		}
+		if prev, err := priorSummary(); err != nil || prev != nil {
+			return prev, err
 		}
 		for _, x := range s.Entries {
 			req.Proposal = x.Proposal
@@ -276,19 +291,31 @@ func (d *Dispatcher) RunSweep(id, auth, request string) (*Summary, error) {
 			}
 			// A resumed sweep may have a fresh transport request. Reuse the
 			// original per-key registration, never consume a second slot.
-			file := Binding{Authorization: a.ID, SweepKey: x.Key}.use()
+			slot := Binding{Authorization: a.ID, SweepKey: x.Key}
+			held, err := d.registrationConflicts(nil)
+			if err != nil {
+				return stop(err)
+			}
+			if _, blocked := held[slot.use()]; blocked {
+				continue
+			}
+			file := slot.use()
 			previous, e := readJSON[Reservation](d.work, file)
 			if e == nil {
-				if previous.Proposal != p.ID || previous.Result == nil || previous.Result.Status == "conflict" {
+				if previous.Proposal != p.ID || previous.Result != nil && previous.Result.Status == "conflict" {
 					return stop(ErrConflict)
 				}
 				req.RequestID = previous.RequestID
 			} else if !errors.Is(e, os.ErrNotExist) {
 				return stop(e)
 			}
-			if _, e = d.dispatch(req, p, b, s, &x, blocked); e != nil {
+			if _, e = d.dispatch(req, p, b, s, &x, blocked, RunOptions{}, nil); e != nil {
 				return stop(e)
 			}
+		}
+		// Delivery releases dispatch.lock. Recheck before allocating a version.
+		if prev, err := priorSummary(); err != nil || prev != nil {
+			return prev, err
 		}
 		return d.summary(s, b, auth, request, nil)
 	})
@@ -389,7 +416,12 @@ func (d *Dispatcher) summary(s *Sweep, b *baseData, auth, request string, prior 
 			run, e := baseline.OpenVerified(dir)
 			if e == nil {
 				data, err := run.Evidence(unitFile)
-				if prior != nil && (run.RunSHA256() != row.RunSHA256 || !use.matches(run.Record.Derivation) || run.Record.Status != row.Status) {
+				statusOK := run.Record.Status == row.Status
+				if row.Reason == "preview_mismatch" {
+					result, err := d.result(row.Run, use.Binding, b.commands.GapExit)
+					statusOK = err == nil && *result == row.Result && row.Status == "failed" && run.Record.Status == "succeeded"
+				}
+				if d.verifyJob(use.Binding, row.Run, run.RunSHA256(), run.Record.Status, false) != nil || prior != nil && (run.RunSHA256() != row.RunSHA256 || !use.matches(run.Record.Derivation) || !statusOK) {
 					run.Close()
 					return nil, ErrConflict
 				}

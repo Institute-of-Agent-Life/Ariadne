@@ -125,8 +125,40 @@ func manifestBytes(m baseline.Manifest) []byte {
 	return encode(data)
 }
 func (d *Dispatcher) ensure(p string, b []byte) error {
-	if e := write(d.work, p, b); e != nil && !errors.Is(e, os.ErrExist) {
-		return e
+	if _, err := d.work.Lstat(p); errors.Is(err, os.ErrNotExist) {
+		stage := "source"
+		if path.Base(p) == "manifest.json" {
+			stage = "source-manifest"
+		}
+		tmp := path.Join(path.Dir(p), ".tmp-"+token())
+		if err = parents(d.work, tmp, true); err != nil {
+			return err
+		}
+		f, err := d.work.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return err
+		}
+		err = d.httpStage(stage + "-created")
+		if err == nil {
+			_, err = f.Write(b[:len(b)/2])
+		}
+		if err == nil {
+			err = d.httpStage(stage + "-writing")
+		}
+		if err == nil {
+			_, err = f.Write(b[len(b)/2:])
+		}
+		if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+			return err
+		}
+		if err = d.work.Rename(tmp, p); err != nil {
+			return err
+		}
+		if err = syncDir(d.work, path.Dir(p)); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
 	}
 	got, e := readFile(d.work, p)
 	if e != nil || !bytes.Equal(got, b) {

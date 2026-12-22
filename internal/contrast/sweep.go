@@ -196,6 +196,9 @@ func (src reader) checkSweep(d *branch.Dispatcher, runs, workspace, pin string, 
 				out.issue(prior+"、"+key, "重複運行 "+row.Run)
 			}
 			seen[row.Run] = key
+			if e := d.CheckQuarantine(row.Run); e != nil {
+				return nil, e
+			}
 			r, e := src.readRun(runs, row.Run, "")
 			if e != nil || r.RunSHA256 != row.RunSHA256 || !reflect.DeepEqual(r.Eligibility, row.Eligibility) || r.RunStatus != row.Status || !child(base, r) || r.Run == base.Run || len(incompatible(base, base, r)) > 0 {
 				out.issue(key, "運行封存、資格或可比性不符")
@@ -212,6 +215,9 @@ func (src reader) checkSweep(d *branch.Dispatcher, runs, workspace, pin string, 
 			if x == nil || x.Mode != "run" || x.SweepKey != key || x.Proposal != entry.Proposal || r.Branch != entry.Proposal || x.ContentSHA256 != entry.ContentSHA256 || x.Preview.Version != entry.Version || x.Preview.SHA256 != entry.PreviewSHA256 || x.Authorization != m.Authorization || x.Item != 0 || !reflect.DeepEqual(x.Changes, p.Changes) {
 				out.issue(key, "運行派生綁定不符")
 				continue
+			}
+			if err := d.CheckRunEvidence(row.Run, row.RunSHA256, r.RunStatus, x); err != nil {
+				return nil, err
 			}
 			if i == 1 && r.RunStatus != "succeeded" {
 				continue

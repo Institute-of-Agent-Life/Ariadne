@@ -51,6 +51,7 @@ func unchangedRead(t *testing.T, f *fixture, fn func()) {
 	}
 }
 func TestReadOnlyBranch(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "t01", "restore-one", nil)
 	unchangedRead(t, f, func() {
 		v, e := f.Levers(f.base)
@@ -126,6 +127,7 @@ func TestReadOnlyBranch(t *testing.T) {
 	})
 }
 func TestReadOnlyInterrupted(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "v86", "merge", nil)
 	for _, stage := range []string{"registered", "reserved-durable", "reserved", "published"} {
 		t.Run(stage, func(t *testing.T) {

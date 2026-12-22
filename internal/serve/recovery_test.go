@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"io"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -21,6 +23,7 @@ import (
 )
 
 func TestDispatchErrors(t *testing.T) {
+	t.Parallel()
 	f := newExperiment(t, func(src string) {
 		name := filepath.Join(src, "base.manifest.json")
 		m := unpack[object](t, contents(t, name))
@@ -96,6 +99,7 @@ func waitForScript(t *testing.T, ok func() bool) {
 // Keep the first real script alive across SIGKILL. It deliberately rewrites
 // its outputs only after the next process has committed the same version.
 func TestPreviewAttemptIsolation(t *testing.T) {
+	t.Parallel()
 	gate := t.TempDir()
 	f := newExperiment(t, func(src string) {
 		script := filepath.Join(src, "scripts/pipeline.py")
@@ -103,6 +107,8 @@ func TestPreviewAttemptIsolation(t *testing.T) {
     gate = pathlib.Path(%q)
     first = False
     if args.preview:
+        with (gate / "starts").open("a") as starts:
+            starts.write("1")
         try:
             (gate / "first").mkdir()
         except FileExistsError:
@@ -118,8 +124,7 @@ func TestPreviewAttemptIsolation(t *testing.T) {
                 time.sleep(.02)
     clean.clean(args)
     if first:
-        with open("out/membership.csv","ab") as out:
-            out.write(b"late-writer")`, gate)
+        (gate / "finished").touch()`, gate)
 		updated := bytes.Replace(contents(t, script), []byte("    clean.clean(args)"), []byte(code), 1)
 		must(t, os.WriteFile(script, updated, 0600))
 		name := filepath.Join(src, "base.manifest.json")
@@ -180,25 +185,52 @@ func TestPreviewAttemptIsolation(t *testing.T) {
 	if !reflect.DeepEqual(before, treeDigest(t, f.work, f.runs)) {
 		t.Error("409 wrote workspace")
 	}
-	v := unpack[branch.Preview](t, s.check(t, route, data, 200))
+	results := make(chan []byte, 2)
+	for range 2 {
+		go func() {
+			r, err := s.send(route, data, false)
+			if err != nil {
+				results <- nil
+				return
+			}
+			defer r.Body.Close()
+			b, err := io.ReadAll(r.Body)
+			if err != nil || r.StatusCode != 200 {
+				results <- nil
+				return
+			}
+			results <- b
+		}()
+	}
+	select {
+	case <-results:
+		t.Fatal("retry did not join")
+	case <-time.After(300 * time.Millisecond):
+	}
+	if gone() {
+		t.Fatal("lost supervisor")
+	}
+	release()
+	v := unpack[branch.Preview](t, <-results)
+	if !reflect.DeepEqual(v, unpack[branch.Preview](t, <-results)) || string(contents(t, filepath.Join(gate, "starts"))) != "1" {
+		t.Fatal("duplicate execution")
+	}
 	if v.Version != 1 || v.Status != "succeeded" || len(v.Outputs) != 3 {
 		t.Fatal(v.Status, v.Error)
 	}
 	dir := filepath.Join(f.work, route, "1")
 	published := treeDigest(t, filepath.Join(dir, "out"), filepath.Join(dir, "preview.json"), filepath.Join(dir, "complete"))
-	if gone() {
-		t.Fatal("first script exited before publication")
-	}
-	release()
 	waitForScript(t, gone)
+	// A late writer in the execution tree cannot change the published files.
+	file, err := os.OpenFile(filepath.Join(cwd, "out/membership.csv"), os.O_APPEND|os.O_WRONLY, 0600)
+	must(t, err)
+	_, err = file.WriteString("late-writer")
+	must(t, err)
+	must(t, file.Close())
 	if !reflect.DeepEqual(published, treeDigest(t, filepath.Join(dir, "out"), filepath.Join(dir, "preview.json"), filepath.Join(dir, "complete"))) {
 		t.Error("late writer modified published data")
 	}
-	attempts, e := filepath.EvalSymlinks(filepath.Join(f.work, "proposals", p.ID, "http-previews", "1", "attempts"))
-	must(t, e)
-	if filepath.Dir(cwd) != attempts {
-		t.Errorf("script outside reserved attempts directory: %s", cwd)
-	}
+	t.Logf("job_id=%s request_id=retry version=%d complete=true exited starts=1", jobs.ID("retry"), v.Version)
 	for path, want := range v.Outputs {
 		data := contents(t, filepath.Join(cwd, path))
 		if path == "out/membership.csv" {
@@ -264,6 +296,7 @@ func previewExperiment(t *testing.T, output string) *experiment {
 }
 
 func TestPreviewNamesHTTP(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{".tmp-results", ".attempt-results", ".http-owner.json", ".HTTP-OWNER.JSON", "complete", "COMPLETE", "Preview.JSON", "interrupted", "MANIFEST.json"} {
 		t.Run(name, func(t *testing.T) {
 			file := name + "/check.csv"

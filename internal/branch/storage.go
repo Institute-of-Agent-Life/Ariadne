@@ -19,6 +19,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
 
 var (
@@ -53,6 +55,11 @@ func canonical(v any) string {
 func token() string { return strings.ToLower(rand.Text()) }
 
 type Dispatcher struct {
+	verifiedProbe *reuseProbe
+	held          *os.File
+	group         *jobs.Group
+	Configure     func(*jobs.Store)
+
 	work *os.Root
 	runs *os.Root
 	// Fault points are scoped to one dispatcher, never shared across clients.
@@ -138,7 +145,8 @@ func parents(r *os.Root, p string, makeDirs bool) error {
 	}
 	return nil
 }
-func readFile(r *os.Root, p string) ([]byte, error) {
+func readFile(r *os.Root, p string) ([]byte, error) { return readWithHook(r, p, nil) }
+func readWithHook(r *os.Root, p string, beforeOpen func() error) ([]byte, error) {
 	if e := parents(r, p, false); e != nil {
 		return nil, e
 	}
@@ -148,6 +156,11 @@ func readFile(r *os.Root, p string) ([]byte, error) {
 	}
 	if !i.Mode().IsRegular() {
 		return nil, ErrInvalid
+	}
+	if beforeOpen != nil {
+		if e = beforeOpen(); e != nil {
+			return nil, e
+		}
 	}
 	f, e := r.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if e != nil {
@@ -161,13 +174,19 @@ func readFile(r *os.Root, p string) ([]byte, error) {
 	return io.ReadAll(f)
 }
 func readJSON[T any](r *os.Root, p string) (*T, error) {
-	b, e := readFile(r, p)
+	return readJSONHook[T](r, p, nil)
+}
+func readJSONHook[T any](r *os.Root, p string, hook func() error) (*T, error) {
+	b, e := readWithHook(r, p, hook)
 	if e != nil {
 		return nil, e
 	}
 	var x T
 	if e = json.Unmarshal(b, &x); e != nil {
 		return nil, e
+	}
+	if reg, ok := any(x).(Binding); ok && bytes.Equal(reg.record(), b) {
+		return &x, nil
 	}
 	if !bytes.Equal(encode(x), b) {
 		return nil, fmt.Errorf("%w: %s", ErrStale, p)
@@ -259,6 +278,11 @@ func (d *Dispatcher) lock() (*os.File, error) {
 		return nil, e
 	}
 	f, e := d.work.OpenFile(p, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	// Concurrent first opens on Darwin can lose the O_CREAT lookup.
+	// Only join the winner's permanent lock file.
+	if errors.Is(e, os.ErrNotExist) {
+		f, e = d.work.OpenFile(p, os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	}
 	if e != nil {
 		return nil, e
 	}
@@ -300,16 +324,45 @@ func locked[T any](d *Dispatcher, fn func() (*T, error)) (*T, error) {
 }
 
 func withLedger[T any](d *Dispatcher, fn func(conflicts) (*T, error)) (*T, error) {
+	return transaction(d, func(_ *Dispatcher, c conflicts) (*T, error) { return fn(c) })
+}
+func (d *Dispatcher) unlock() {
+	if d.held != nil {
+		d.held.Close()
+		d.held = nil
+	}
+}
+func (d *Dispatcher) relock() error {
+	if d.held != nil {
+		return nil
+	}
+	l, e := d.lock()
+	d.held = l
+	if e != nil {
+		return e
+	}
+	return d.store().RepairDirtyLocked()
+}
+
+// A transaction owns its own descriptor, including while a sweep drops
+// and reacquires the lock between independent deliveries.
+func transaction[T any](original *Dispatcher, fn func(*Dispatcher, conflicts) (*T, error)) (*T, error) {
+	copy := *original
+	d := &copy
 	l, e := d.lock()
 	if e != nil {
 		return nil, e
 	}
-	defer l.Close()
+	d.held = l
+	defer d.unlock()
+	if e = d.store().RecoverLocked(); e != nil {
+		return nil, e
+	}
 	blocked, e := d.reconcile()
 	if e != nil {
 		return nil, e
 	}
-	return fn(blocked)
+	return fn(d, blocked)
 }
 
 type Refusal struct {

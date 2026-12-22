@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
 
 // Paths in this set are blocked only for this locked operation. Evidence
@@ -18,6 +19,11 @@ import (
 type conflicts map[string]bool
 
 type ledger struct {
+	held          heldSlots
+	retired       map[string]bool
+	reuses        map[string][]Result
+	live          map[string]bool
+	uncertain     map[string]bool
 	blocked       conflicts
 	claims        map[string]Binding
 	slots         map[string]Binding
@@ -30,6 +36,10 @@ type ledger struct {
 
 func (l *ledger) claim(b Binding) {
 	reg := b.registration()
+	if l.retired[reg] {
+		l.blocked[reg] = true
+		return
+	}
 	if old, ok := l.claims[reg]; ok && old != b {
 		l.blocked[reg] = true
 		l.blocked[old.uses()] = true
@@ -121,6 +131,9 @@ func (d *Dispatcher) reconcile() (conflicts, error) {
 		blocked: conflicts{}, claims: map[string]Binding{}, slots: map[string]Binding{},
 		registrations: map[string]bool{}, uses: map[string]*Reservation{}, runs: map[string][]string{},
 	}
+	if e = l.jobStates(d); e != nil {
+		return nil, e
+	}
 	interrupted := map[string]bool{}
 	files, e := list(d.work, "requests")
 	if e != nil {
@@ -133,6 +146,9 @@ func (d *Dispatcher) reconcile() (conflicts, error) {
 		}
 		reg := "requests/" + file
 		b, err := readJSON[Binding](d.work, reg)
+		if err != nil && l.otherRequest(d, reg) {
+			continue
+		}
 		if err != nil || !b.valid() || b.registration() != reg {
 			// An undecodable final file from an older version is local to this id.
 			// Only an unambiguous reservation or verified run may repair it.
@@ -253,6 +269,15 @@ func (d *Dispatcher) reconcile() (conflicts, error) {
 			}
 			continue
 		}
+		if l.uncertain[reg] && len(l.runs[reg]) == 1 {
+			if l.uses[b.use()] == nil {
+				l.blocked[b.uses()] = true
+			}
+			continue
+		}
+		if l.live[reg] {
+			continue
+		}
 		if e := l.repair(d, b); e != nil {
 			return nil, e
 		}
@@ -266,7 +291,7 @@ func (l *ledger) consumed(b Binding) bool {
 	_, reservation := l.uses[b.use()]
 	_, summarized := l.charged[b.use()]
 	reg := b.registration()
-	return reservation || summarized || l.blocked[reg] || len(l.runs[reg]) != 0 || l.stages[reg] != "registered"
+	return l.uncertain[reg] || reservation || summarized || l.blocked[reg] || len(l.runs[reg]) != 0 || l.stages[reg] != "registered"
 }
 
 // Index run headers once. A header locates candidates; only OpenVerified
@@ -322,7 +347,7 @@ func (l *ledger) repair(d *Dispatcher, b Binding) error {
 	block := func() { l.blocked[reg] = true; l.blocked[b.uses()] = true }
 	if len(matches) > 1 {
 		block()
-		if exists && (u == nil || u.Result == nil) {
+		if exists && (u == nil || u.Result == nil || u.Result.Status == "interrupted") {
 			return replace(d.work, slot, encode(Reservation{b, &Result{Status: "conflict"}}))
 		}
 		return nil
@@ -344,8 +369,8 @@ func (l *ledger) repair(d *Dispatcher, b Binding) error {
 			block()
 			return nil
 		}
-		result, e = d.result(matches[0], b, base.commands.GapExit)
-		if e != nil {
+		result, e = d.archiveResult(matches[0], b, base.commands.GapExit)
+		if e != nil || d.verifyJob(b, matches[0], result.RunSHA256, result.Status, !l.registrations[reg]) != nil {
 			block()
 			return nil
 		}
@@ -378,7 +403,7 @@ func (d *Dispatcher) restoreRegistration(b Binding) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return d.publishFile(reg, "register", encode(b))
+	return d.publishFile(reg, "register", b.record())
 }
 
 func (d *Dispatcher) authorizedBinding(b Binding) bool {
@@ -494,6 +519,90 @@ func (l *ledger) indexSummaries(d *Dispatcher) error {
 				continue
 			}
 			l.claim(s.binding(v.Authorization, v.RequestID))
+		}
+	}
+	return nil
+}
+
+func (l *ledger) otherRequest(d *Dispatcher, reg string) bool {
+	var header struct {
+		Kind      string `json:"kind"`
+		ReuseFrom string `json:"reuse_from"`
+	}
+	raw, e := readFile(d.work, reg)
+	if e != nil || json.Unmarshal(raw, &header) != nil || header.Kind == "" {
+		return false
+	}
+	if header.Kind != "run" {
+		return true
+	}
+	if header.ReuseFrom == "" {
+		return false
+	}
+	// A reuse has no slot of its own. Validate its source without claiming
+	// the source run for a second request.
+	var binding jobs.Binding
+	if json.Unmarshal(raw, &binding) != nil || !valid(binding.RequestID) || reg != "requests/"+binding.RequestID+".json" {
+		l.blocked[reg] = true
+		return true
+	}
+	j, err := d.store().Get(jobs.ID(binding.RequestID))
+	if err != nil || j.ReuseFrom != header.ReuseFrom || j.Outcome != "succeeded" || j.Receipt == nil {
+		l.blocked[reg] = true
+		return true
+	}
+	x, err := decodeRun(j)
+	if err != nil {
+		l.blocked[reg] = true
+		return true
+	}
+	if l.reuses == nil {
+		l.reuses = map[string][]Result{}
+	}
+	l.reuses[x.uses()] = append(l.reuses[x.uses()], Result{JobID: j.ID, RandomBasis: j.Conditions.RandomBasis, ReuseFrom: j.ReuseFrom, Run: j.Receipt.Run, RunSHA256: j.Receipt.RunSHA256, Status: j.Outcome})
+	return true
+}
+func (l *ledger) jobStates(d *Dispatcher) error {
+	l.retired = map[string]bool{}
+	var err error
+	l.held, err = d.registrationConflicts(l.retired)
+	if err != nil {
+		return err
+	}
+	for reg := range l.retired {
+		l.blocked[reg] = true
+	}
+	l.live = map[string]bool{}
+	l.uncertain = map[string]bool{}
+	names, e := list(d.work, "void")
+	if e != nil {
+		return e
+	}
+	for _, name := range names {
+		u, e := readJSON[Reservation](d.work, "void/"+name)
+		if e != nil || u.Result == nil || u.Result.Status != "void" || name != u.RequestID+".json" {
+			return ErrConflict
+		}
+		l.retired[u.registration()] = true
+	}
+	active, e := d.store().Active()
+	if e != nil {
+		return e
+	}
+	for _, j := range active {
+		if j.Kind == "run" && j.Exec == "registered" && j.Waiting != "" {
+			l.retired["requests/"+j.RequestID+".json"] = true
+		}
+		if j.Kind == "run" && j.Exec == "unverified" {
+			x, err := decodeRun(j)
+			if err != nil {
+				return err
+			}
+			l.claim(x.Binding)
+			l.uncertain[x.registration()] = true
+		}
+		if j.Kind == "run" && (j.Exec == "intent" || j.Exec == "started") {
+			l.live["requests/"+j.RequestID+".json"] = true
 		}
 	}
 	return nil

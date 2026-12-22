@@ -66,6 +66,9 @@ func (d *Dispatcher) adopt(identity, id, run, by string) (*Adoption, error) {
 	if !valid(run) || strings.TrimSpace(by) == "" {
 		return nil, ErrInvalid
 	}
+	if e := d.CheckQuarantine(run); e != nil {
+		return nil, e
+	}
 	p, b, e := d.checked(id)
 	if e != nil {
 		return nil, e
@@ -82,6 +85,9 @@ func (d *Dispatcher) adopt(identity, id, run, by string) (*Adoption, error) {
 	x := v.Record.Derivation
 	if x == nil || x.Proposal != id || x.ContentSHA256 != p.ContentSHA256 || x.BaseRun != b.Run || x.BaseRunSHA256 != b.RunSHA256 || !reflect.DeepEqual(x.Changes, p.Changes) || !valid(x.RequestID) || v.Record.Status != "succeeded" {
 		return nil, ErrStale
+	}
+	if e = d.CheckRunEvidence(run, v.RunSHA256(), v.Record.Status, x); e != nil {
+		return nil, e
 	}
 	auth, e := d.Authorization(x.Authorization)
 	if e != nil || x.Item < 0 || x.Item >= len(auth.Items) {

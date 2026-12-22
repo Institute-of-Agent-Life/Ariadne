@@ -14,6 +14,7 @@ import (
 
 // Hooks are scoped to a single invocation; the CLI always uses a zero runner.
 type runner struct {
+	control        *Control
 	reserve        func(*Derivation, string) error
 	beforeCreate   func(*os.Root, string)
 	beforeOriginal func(*os.Root)
@@ -37,11 +38,15 @@ func Run(manifest, runs string) (string, int, error) { return (runner{}).run(man
 
 // RunDerived binds the exact bytes about to run to a durable dispatcher
 // reservation. No run directory or ledger is opened before this check.
-func RunDerived(manifest, runs string, reserve func(*Derivation, string) error) (string, int, error) {
+func RunDerived(manifest, runs string, reserve func(*Derivation, string) error, control ...*Control) (string, int, error) {
 	if reserve == nil {
 		return "", 2, errDerived
 	}
-	return (runner{reserve: reserve}).run(manifest, runs)
+	r := runner{reserve: reserve}
+	if len(control) > 0 {
+		r.control = control[0]
+	}
+	return r.run(manifest, runs)
 }
 
 var errDerived = errors.New("派生运行只能通过 ariadne branch 执行，不能使用 baseline run、compare 或 accept")
@@ -153,7 +158,7 @@ func (r runner) run(filename, runs string) (string, int, error) {
 	if err = s.archive.write("run.json", data); err != nil {
 		return "", 2, err
 	}
-	receipt := runReceipt{"run", id, hashBytes(data), rec.ManifestSHA256, rec.Status, rec.EndedAt}
+	receipt := runReceipt{scriptHashes(rec), "run", id, hashBytes(data), rec.ManifestSHA256, rec.Status, rec.EndedAt}
 	if err = r.appendReceipt(parent, ledger, receipt); err != nil {
 		return "", 2, fmt.Errorf("receipt: %w", err)
 	}

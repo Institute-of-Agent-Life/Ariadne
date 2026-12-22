@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
 
 type Item struct {
@@ -49,10 +50,15 @@ type Binding struct {
 	SweepKey      string                  `json:"sweep_key"`
 }
 type Result struct {
-	Run       string `json:"run"`
-	RunSHA256 string `json:"run_sha256"`
-	Status    string `json:"status"`
-	Gap       string `json:"gap,omitempty"`
+	JobID       string `json:"job_id,omitempty"`
+	RandomBasis string `json:"random_basis,omitempty"`
+	ReuseFrom   string `json:"reuse_from,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	Differences string `json:"differences,omitempty"`
+	Run         string `json:"run"`
+	RunSHA256   string `json:"run_sha256"`
+	Status      string `json:"status"`
+	Gap         string `json:"gap,omitempty"`
 }
 type Reservation struct {
 	Binding
@@ -176,28 +182,49 @@ func (b Binding) matches(x *baseline.Derivation) bool {
 	return b.Sweep == "" && x != nil && x.Mode == "run" && x.Authorization == b.Authorization && x.Item == b.Item && x.RequestID == b.RequestID && x.SweepKey == b.SweepKey && x.Proposal == b.Proposal && x.ContentSHA256 == b.ContentSHA256 && x.BaseRun == b.BaseRun && x.BaseRunSHA256 == b.BaseRunSHA256 && x.Preview == b.Preview
 }
 func (d *Dispatcher) Run(req Request) (*Result, error) {
-	return withLedger(d, func(blocked conflicts) (*Result, error) {
-		p, b, e := d.checked(req.Proposal)
-		scope := ""
-		if p != nil {
-			scope = p.Scope
-		}
-		if e == nil && p.Generated {
-			e = ErrScope
-		}
-		if e == nil {
-			var res *Result
-			res, e = d.dispatch(req, p, b, nil, nil, blocked)
-			if e == nil {
-				return res, nil
-			}
-		}
-		return nil, d.refuse(req, scope, e)
-	})
+	return d.RunWithOptions(req, RunOptions{})
 }
-func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, entry *SweepEntry, blocked conflicts) (*Result, error) {
+func (d *Dispatcher) RunWithOptions(req Request, opt RunOptions) (*Result, error) {
+	var probe reuseProbe
+	var verified *reuseProbe
+	attempt := func() (*Result, error) {
+		return transaction(d, func(d *Dispatcher, blocked conflicts) (*Result, error) {
+			p, b, e := d.checked(req.Proposal)
+			scope := ""
+			if p != nil {
+				scope = p.Scope
+			}
+			if e == nil && p.Generated {
+				e = ErrScope
+			}
+			if e == nil {
+				var res *Result
+				d.verifiedProbe = verified
+				res, e = d.dispatch(req, p, b, nil, nil, blocked, opt, &probe)
+				if e == errProbeRequired || e == nil || errors.Is(e, jobs.ErrDuplicate) {
+					return res, e
+				}
+			}
+			return nil, d.refuse(req, scope, e)
+		})
+	}
+	result, err := attempt()
+	if err != errProbeRequired {
+		return result, err
+	}
+	// No lock or execution reservation while the research probes run.
+	if err := probe.verify(d, opt.Random); err != nil {
+		return nil, ErrConflict
+	}
+	verified = &probe
+	return attempt()
+}
+func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, entry *SweepEntry, blocked conflicts, opt RunOptions, probe *reuseProbe) (*Result, error) {
 	if !valid(req.RequestID) {
 		return nil, ErrInvalid
+	}
+	if e := d.store().CheckPreviewClaim(req.RequestID, "", ""); e != nil {
+		return nil, ErrConflict
 	}
 	a, e := d.Authorization(req.Authorization)
 	if e != nil {
@@ -227,7 +254,17 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 		return nil, ErrStale
 	}
 	bind := Binding{RequestID: req.RequestID, Authorization: a.ID, Item: index, Proposal: p.ID, ContentSHA256: p.ContentSHA256, BaseRun: b.Run, BaseRunSHA256: b.RunSHA256, Preview: baseline.PreviewBinding{Version: item.Version, SHA256: item.PreviewSHA256}, SweepKey: key}
+	c, e := d.conditions(p, b, opt)
+	if e != nil {
+		return nil, e
+	}
+	if r, err := d.priorRun(bind, opt, c); err != nil || r != nil {
+		return r, err
+	}
 	if err := blocked.check(bind); err != nil {
+		if r := d.inactiveResult(bind); r != nil {
+			return r, nil
+		}
 		return nil, err
 	}
 	old, e := readJSON[Binding](d.work, bind.registration())
@@ -250,12 +287,15 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 	var retry *Result
 	for _, file := range uses {
 		use, e := readJSON[Reservation](d.work, bind.uses()+"/"+file)
-		if e != nil || use.Result == nil || use.Result.Status == "conflict" {
+		if e != nil || use.Result != nil && use.Result.Status == "conflict" {
 			return nil, ErrConflict
 		}
 		if file == path.Base(bind.use()) {
 			if !registered || use.Binding != bind {
 				return nil, ErrConflict
+			}
+			if use.Result == nil {
+				return d.joinRun(bind, b)
 			}
 			retry = use.Result
 		}
@@ -273,8 +313,44 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 	if registered {
 		return nil, ErrConflict
 	}
-	if key == "" && len(uses) >= a.Limit {
-		return nil, ErrUnauthorized
+	if c != nil && !opt.Rerun {
+		j := jobBinding(bind.RequestID, "run", p.ID, p.ContentSHA256, nil)
+		j.Conditions, j.ReuseFrom = c, opt.ReuseFrom
+		store := d.store()
+		prior, err := store.Duplicate(j)
+		if err != nil && !errors.Is(err, jobs.ErrDuplicate) {
+			if errors.Is(err, jobs.ErrConflict) {
+				return nil, ErrConflict
+			}
+			return nil, err
+		}
+		if prior != nil {
+			if e := store.ReviewReuse(j); e != nil {
+				return nil, e
+			}
+			want := reuseProbe{bind, *c, prior.ID, prior.Receipt.Run, prior.Receipt.RunSHA256}
+			if probe.run == "" {
+				*probe = want
+				return nil, errProbeRequired
+			}
+			if *probe != want {
+				return nil, ErrConflict
+			}
+			if err != nil {
+				return &Result{RandomBasis: c.RandomBasis, JobID: prior.ID, Run: prior.Receipt.Run, RunSHA256: prior.Receipt.RunSHA256, Status: "duplicate"}, err
+			}
+		} else if probe.run != "" {
+			return nil, ErrConflict
+		}
+	}
+	if key == "" && opt.ReuseFrom == "" {
+		held, err := d.registrationConflicts(nil)
+		if err != nil {
+			return nil, err
+		}
+		if len(uses)+held.count(bind, uses) >= a.Limit {
+			return nil, ErrUnauthorized
+		}
 	}
 	if s != nil {
 		// A long sweep must not dispatch further keys after archival changes.
@@ -292,79 +368,19 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 	if e != nil {
 		return nil, e
 	}
-	if e = d.appendStage(bind, "registered"); e != nil {
-		return nil, e
-	}
-	if e = d.publishFile(bind.registration(), "register", encode(bind)); e != nil {
-		return nil, e
-	}
-	if d.interrupt != nil {
-		if e = d.interrupt("registered"); e != nil {
-			return nil, e
-		}
-	}
-	if e = d.appendStage(bind, "reserved"); e != nil {
-		return nil, e
-	}
-	if d.interrupt != nil {
-		if e = d.interrupt("reserved-durable"); e != nil {
-			return nil, e
-		}
-	}
-	use := Reservation{Binding: bind}
-	if e = write(d.work, bind.use(), encode(use)); e != nil {
-		return nil, e
-	}
-	if e = syncDir(d.work, bind.uses()); e != nil {
-		return nil, e
-	}
-	if d.interrupt != nil {
-		if e = d.interrupt("reserved"); e != nil {
-			return nil, e
-		}
-	}
-	if e = d.appendStage(bind, "started"); e != nil {
-		return nil, e
-	}
-	line, _, e := baseline.RunDerived(name, d.runs.Name(), func(x *baseline.Derivation, actual string) error {
-		if !bind.matches(x) || digest != actual || !reflect.DeepEqual(x.Changes, p.Changes) {
-			return ErrStale
-		}
-		if err := d.checkRoots(); err != nil {
-			return err
-		}
-		registered, e := readJSON[Binding](d.work, bind.registration())
-		if e != nil || *registered != bind {
-			return ErrConflict
-		}
-		reserved, e := readJSON[Reservation](d.work, bind.use())
-		if e != nil || *reserved != use {
-			return ErrConflict
-		}
-		return nil
-	})
-	if e != nil {
-		return nil, e
-	}
-	if e = d.appendStage(bind, "published"); e != nil {
-		return nil, e
-	}
-	if d.interrupt != nil {
-		if e = d.interrupt("published"); e != nil {
-			return nil, e
-		}
-	}
-	id := strings.Fields(line)[1]
-	use.Result, e = d.result(id, bind, b.commands.GapExit)
-	if e != nil {
-		return nil, e
-	}
-	if e = replace(d.work, bind.use(), encode(use)); e != nil {
-		return nil, e
-	}
-	return use.Result, nil
+	return d.runJob(p, b, bind, name, digest, opt, c)
 }
 func (d *Dispatcher) result(run string, bind Binding, gapExit int) (*Result, error) {
+	v, e := d.archiveResult(run, bind, gapExit)
+	if e != nil {
+		return nil, e
+	}
+	if e = d.verifyJob(bind, run, v.RunSHA256, v.Status, false); e != nil {
+		return nil, e
+	}
+	return v, nil
+}
+func (d *Dispatcher) archiveResult(run string, bind Binding, gapExit int) (*Result, error) {
 	if !valid(run) {
 		return nil, ErrStale
 	}
@@ -388,6 +404,17 @@ func (d *Dispatcher) result(run string, bind Binding, gapExit int) (*Result, err
 				res.Gap, _, _ = strings.Cut(string(data), "\n")
 			}
 		}
+	}
+	if e := d.CheckQuarantine(run); errors.Is(e, ErrQuarantine) {
+		q, e := readJSON[quarantine](d.work, "quarantine/"+run+".json")
+		if e != nil || q.Run != run || q.SHA256 != v.RunSHA256() {
+			return nil, ErrStale
+		}
+		res.Status = "failed"
+		res.Reason = "preview_mismatch"
+		res.Differences = strings.Join(q.Keys, ",")
+	} else if e != nil {
+		return nil, e
 	}
 	return res, nil
 }

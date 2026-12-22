@@ -64,6 +64,9 @@ type Change struct {
 }
 
 type StageRecord struct {
+	PID        int      `json:"pid,omitempty"`
+	PGID       int      `json:"pgid,omitempty"`
+	StartedAt  string   `json:"started_at,omitempty"`
 	Argv       []string `json:"argv"`
 	Program    string   `json:"program"`
 	ExitCode   *int     `json:"exit_code"`
@@ -100,11 +103,28 @@ type Output struct {
 	Error string `json:"error,omitempty"`
 }
 
+func scriptHashes(r *Record) map[string]string {
+	if r.Derivation == nil {
+		return nil
+	}
+	var out map[string]string
+	for _, f := range r.Files {
+		if f.Role == "script" {
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[f.Path] = f.SHA256
+		}
+	}
+	return out
+}
+
 type runReceipt struct {
-	Type           string `json:"type"`
-	RunID          string `json:"run_id"`
-	RunJSONSHA256  string `json:"run_json_sha256"`
-	ManifestSHA256 string `json:"manifest_sha256"`
-	Status         string `json:"status"`
-	EndedAt        string `json:"ended_at"`
+	Scripts        map[string]string `json:"scripts,omitempty"`
+	Type           string            `json:"type"`
+	RunID          string            `json:"run_id"`
+	RunJSONSHA256  string            `json:"run_json_sha256"`
+	ManifestSHA256 string            `json:"manifest_sha256"`
+	Status         string            `json:"status"`
+	EndedAt        string            `json:"ended_at"`
 }

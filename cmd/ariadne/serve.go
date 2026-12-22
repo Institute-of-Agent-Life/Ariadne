@@ -9,6 +9,8 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
 )
 
@@ -23,6 +25,10 @@ func serveCommand(args []string, out, stderr io.Writer) int {
 	}
 	if *runs == "" || *workspace == "" || flags.NArg() != 0 {
 		flags.Usage()
+		return 2
+	}
+	if err := jobs.Recover(*workspace, *runs, branch.RecoveryStore); err != nil {
+		fmt.Fprintln(stderr, err)
 		return 2
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

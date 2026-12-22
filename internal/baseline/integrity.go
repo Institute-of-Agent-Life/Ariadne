@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 )
 
@@ -207,8 +208,19 @@ func (a *archive) readLedger(diagnostics io.Writer) error {
 	if err != nil {
 		return err
 	}
-	expected := runReceipt{"run", id, a.runHash, r.ManifestSHA256, r.Status, r.EndedAt}
-	if a.receipts.run != expected {
+	expected := runReceipt{scriptHashes(r), "run", id, a.runHash, r.ManifestSHA256, r.Status, r.EndedAt}
+	// P01/P03 receipts predate script hashes and supervised stage identities.
+	if a.receipts.run.Scripts == nil && r.Derivation != nil && r.Derivation.CodeChange == nil {
+		for _, step := range r.Steps {
+			for _, stage := range step.Stages {
+				if stage.PID != 0 {
+					return errors.New("監管運行回執缺少腳本摘要")
+				}
+			}
+		}
+		expected.Scripts = nil
+	}
+	if !reflect.DeepEqual(a.receipts.run, expected) {
 		return errors.New("運行記錄與回執不符")
 	}
 

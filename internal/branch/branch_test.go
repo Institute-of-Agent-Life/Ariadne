@@ -12,7 +12,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
@@ -40,6 +42,16 @@ type fixture struct {
 	runs, work, base string
 }
 
+// Share only the pristine P01 archive. Each test gets an independent
+// writable copy and workspace, including for the corruption cases.
+var originals sync.Map
+
+type original struct {
+	sync.Mutex
+	id    string
+	files fstest.MapFS
+}
+
 func setup(t *testing.T, study, name string, edit func(string)) *fixture {
 	t.Helper()
 	for _, bin := range []string{"/usr/bin/python3", "Rscript"} {
@@ -48,12 +60,52 @@ func setup(t *testing.T, study, name string, edit func(string)) *fixture {
 		}
 	}
 	tmp := t.TempDir()
+	f := &fixture{runs: filepath.Join(tmp, "runs"), work: filepath.Join(tmp, "work")}
+	var err error
+	if edit == nil {
+		value, _ := originals.LoadOrStore(study+"/"+name, new(original))
+		o := value.(*original)
+		o.Lock()
+		defer o.Unlock()
+		if o.files == nil {
+			f.generate(t, tmp, study, name, nil)
+			files := fstest.MapFS{}
+			must(t, filepath.WalkDir(f.runs, func(p string, de os.DirEntry, e error) error {
+				if e != nil || p == f.runs {
+					return e
+				}
+				rel, err := filepath.Rel(f.runs, p)
+				if err != nil {
+					return err
+				}
+				item := &fstest.MapFile{Mode: de.Type() | 0600}
+				if !de.IsDir() {
+					item.Data = read(t, p)
+				}
+				files[rel] = item
+				return nil
+			}))
+			o.files, o.id = files, f.base
+		} else {
+			must(t, os.CopyFS(f.runs, o.files))
+			f.base = o.id
+		}
+	} else {
+		f.generate(t, tmp, study, name, edit)
+	}
+	must(t, os.Mkdir(f.work, 0700))
+	f.Dispatcher, err = Open(f.runs, f.work)
+	must(t, err)
+	t.Cleanup(f.Close)
+	return f
+}
+func (f *fixture) generate(t *testing.T, tmp, study, name string, edit func(string)) {
+	t.Helper()
 	src := filepath.Join(tmp, "src")
 	must(t, os.CopyFS(src, os.DirFS("../../examples/p02-three-maps")))
 	if edit != nil {
 		edit(src)
 	}
-	f := &fixture{runs: filepath.Join(tmp, "runs"), work: filepath.Join(tmp, "work")}
 	line, code, err := baseline.Run(filepath.Join(src, study, name+".manifest.json"), f.runs)
 	must(t, err)
 	if code != 0 {
@@ -61,11 +113,6 @@ func setup(t *testing.T, study, name string, edit func(string)) *fixture {
 	}
 	f.base = strings.Fields(line)[1]
 	must(t, os.RemoveAll(src))
-	must(t, os.Mkdir(f.work, 0700))
-	f.Dispatcher, err = Open(f.runs, f.work)
-	must(t, err)
-	t.Cleanup(func() { f.Close() })
-	return f
 }
 func (f *fixture) selection(t *testing.T, keys ...string) string {
 	r := lineage.Open(filepath.Join(f.runs, f.base))
@@ -114,6 +161,9 @@ func (f *fixture) execute(t *testing.T, req Request, count int) *Result {
 	if res.Status != "succeeded" {
 		t.Fatalf("derived: %+v", res)
 	}
+	return checkCount(t, f, res, count)
+}
+func checkCount(t *testing.T, f *fixture, res *Result, count int) *Result {
 	dir := filepath.Join(f.runs, res.Run)
 	r := lineage.Open(dir)
 	c, e := r.Coefficient()
@@ -136,6 +186,7 @@ func denied(t *testing.T, err error) {
 	}
 }
 func TestScopeAndIdentity(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "t01", "base", nil)
 	sel := f.selection(t, "c00650", "c00638")
 	group := Change{Lever: "restore", Add: []string{focus}}
@@ -198,6 +249,7 @@ func TestScopeAndIdentity(t *testing.T) {
 	}
 }
 func TestRestoreAndGates(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "t01", "base", nil)
 	sel := f.selection(t, "c00650")
 	p := f.propose(t, input(f.base, "record", sel, Change{Lever: "restore_record", Add: []string{"c00650"}}))
@@ -258,6 +310,7 @@ func TestRestoreAndGates(t *testing.T) {
 	}
 }
 func TestExistingRestore(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "t01", "restore-one", nil)
 	r := lineage.Open(filepath.Join(f.runs, f.base))
 	u, e := r.Unit("01-2025-05")
@@ -269,6 +322,7 @@ func TestExistingRestore(t *testing.T) {
 	f.execute(t, f.authorize(t, f.propose(t, in)), 613)
 }
 func TestDefinitionAndGap(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "v86", "merge", nil)
 	a := f.propose(t, input(f.base, "batch", "", Change{Lever: "dedupe", Old: "merge", New: "keep"}))
 	b := f.propose(t, input(f.base, "definition", "", Change{Lever: "definition", Old: "a", New: "b"}))
@@ -392,6 +446,7 @@ func TestLockProcess(t *testing.T) {
 	}
 }
 func TestConcurrentCLI(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "v86", "merge", nil)
 	req := f.authorize(t, f.propose(t, input(f.base, "batch", "", Change{Lever: "dedupe", Old: "merge", New: "keep"})))
 	// Keep only the executable and Go build temporaries beside the test
@@ -431,6 +486,7 @@ func TestConcurrentCLI(t *testing.T) {
 	}
 }
 func TestFullSweep(t *testing.T) {
+	t.Parallel()
 	f := setup(t, "t01", "base", nil)
 	s, e := f.CreateSweep(f.base, "restore", "unit")
 	must(t, e)

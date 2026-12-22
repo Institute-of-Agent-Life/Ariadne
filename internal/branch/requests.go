@@ -23,11 +23,12 @@ type httpIndex struct {
 }
 
 type operation[T any] struct {
-	plan    func(*httpIndex) error
-	check   func(string, *httpIndex) error
-	file    func(httpIndex) string
-	load    func(httpIndex) (*T, error)
-	publish func(httpIndex) (*T, error)
+	preflight func() error
+	plan      func(*httpIndex) error
+	check     func(string, *httpIndex) error
+	file      func(httpIndex) string
+	load      func(httpIndex) (*T, error)
+	publish   func(*Dispatcher, httpIndex) (*T, error)
 }
 
 // The index is replaced at allocation and completion. Require the same
@@ -46,7 +47,7 @@ func (d *Dispatcher) precheckIndex(name string) (*httpIndex, error) {
 		if e = d.httpStage("http-index-stat"); e != nil {
 			return nil, e
 		}
-		idx, e := readJSON[httpIndex](d.work, name)
+		idx, e := readJSONHook[httpIndex](d.work, name, func() error { return d.httpStage("http-index-before-open") })
 		if e == ErrStale {
 			continue
 		}
@@ -76,6 +77,11 @@ func indexed[T any](d *Dispatcher, kind, request string, input any, op operation
 	if err == nil && (old.Digest != digest || old.RequestID != request) {
 		return nil, ErrConflict
 	}
+	if op.preflight != nil {
+		if err := op.preflight(); err != nil {
+			return nil, err
+		}
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		if e := d.httpStage("http-prechecked"); e != nil {
 			return nil, e
@@ -83,7 +89,12 @@ func indexed[T any](d *Dispatcher, kind, request string, input any, op operation
 	} else if err != nil {
 		return nil, err
 	}
-	return locked(d, func() (*T, error) {
+	return transaction(d, func(d *Dispatcher, _ conflicts) (*T, error) {
+		if op.preflight != nil {
+			if err := op.preflight(); err != nil {
+				return nil, err
+			}
+		}
 		r, e := readJSON[httpIndex](d.work, name)
 		if errors.Is(e, os.ErrNotExist) {
 			r = &httpIndex{RequestID: request, Digest: digest, At: now()}
@@ -128,7 +139,7 @@ func indexed[T any](d *Dispatcher, kind, request string, input any, op operation
 			if e = d.httpStage("http-indexed"); e != nil {
 				return nil, e
 			}
-			obj, e = op.publish(*r)
+			obj, e = op.publish(d, *r)
 			if e != nil {
 				return nil, e
 			}
@@ -173,27 +184,27 @@ func httpPreviewPath(id string, n int) string {
 }
 
 func (d *Dispatcher) reservePreview(owner previewOwner) (int, error) {
-	parent := "proposals/" + owner.Proposal + "/previews"
-	names, e := list(d.work, parent)
+	claim, e := d.store().PreviewClaim(owner.jobRequest())
 	if e != nil {
-		return 0, e
+		return 0, ErrConflict
 	}
-	for _, name := range names {
-		n, e := strconv.Atoi(name)
-		if e != nil || n < 1 {
-			continue
+	if claim != nil {
+		p, err := d.Proposal(owner.Proposal)
+		if err != nil || p.ContentSHA256 != claim.Content || claim.Proposal != p.ID || string(claim.Owner) != string(encode(owner)) {
+			return 0, ErrConflict
 		}
-		existing, e := readJSON[previewOwner](d.work, httpPreviewPath(owner.Proposal, n)+"/owner.json")
-		if errors.Is(e, os.ErrNotExist) {
-			continue
+		dir := httpPreviewPath(owner.Proposal, claim.Version)
+		existing, err := readJSON[previewOwner](d.work, dir+"/owner.json")
+		if errors.Is(err, os.ErrNotExist) {
+			if e = d.publish(dir, "owner.json", owner); e != nil {
+				return 0, e
+			}
+		} else if err != nil || *existing != owner {
+			return 0, ErrConflict
 		}
-		if e != nil {
-			return 0, e
-		}
-		if *existing == owner {
-			return n, nil
-		}
+		return claim.Version, d.store().ClaimPreview(claim.Request, claim.Proposal, claim.Content, claim.Owner, claim.Version)
 	}
+	parent := "proposals/" + owner.Proposal + "/previews"
 	n, e := d.indexPreviews(owner.Proposal)
 	if e != nil {
 		return 0, e
@@ -208,7 +219,17 @@ func (d *Dispatcher) reservePreview(owner previewOwner) (int, error) {
 	if e = syncDir(d.work, parent); e != nil {
 		return 0, e
 	}
+	p, e := d.Proposal(owner.Proposal)
+	if e != nil {
+		return 0, e
+	}
+	if e = d.store().ClaimPreview(owner.jobRequest(), owner.Proposal, p.ContentSHA256, encode(owner), n); e != nil {
+		return 0, ErrConflict
+	}
 	if e = d.publish(httpPreviewPath(owner.Proposal, n), "owner.json", owner); e != nil {
+		return 0, e
+	}
+	if e = d.httpStage("owner-published"); e != nil {
 		return 0, e
 	}
 	return n, syncDir(d.work, path.Dir(parent))
@@ -253,21 +274,7 @@ func (d *Dispatcher) previewNames(dir string) ([]string, error) {
 
 func (d *Dispatcher) publishPreview(p *Proposal, b *baseData, n int) (*Preview, error) {
 	dir := previewPath(p.ID, n)
-	// The owner was verified under dispatch.lock. Never touch an old
-	// attempt: its child may still be writing after a server restart.
-	names, e := d.previewNames(dir)
-	if e != nil {
-		return nil, e
-	}
-	for _, name := range names {
-		if strings.EqualFold(name, "complete") {
-			return nil, ErrConflict
-		}
-		if e = d.work.RemoveAll(dir + "/" + name); e != nil {
-			return nil, e
-		}
-	}
-	if e = d.httpStage("http-recovery-reset"); e != nil {
+	if e := d.httpStage("http-recovery-reset"); e != nil {
 		return nil, e
 	}
 	// The preview command itself writes manifest.json before it can
@@ -288,38 +295,60 @@ func (d *Dispatcher) publishPreview(p *Proposal, b *baseData, n int) (*Preview, 
 			}
 		}
 	}
-	attempt := httpPreviewPath(p.ID, n) + "/attempts/" + token()
-	if e = parents(d.work, attempt, true); e != nil {
+	attempt := dir + "/source"
+	if e := parents(d.work, attempt, true); e != nil {
 		return nil, e
 	}
-	if e = d.work.Mkdir(attempt, 0700); e != nil {
+	if e := d.work.Mkdir(attempt, 0700); e != nil {
 		return nil, e
 	}
-	v, e := d.computePreview(p, b, n, attempt, func() error { return d.httpStage("http-manifest") })
+	var manifest string
+	v, e := d.computePreview(p, b, n, attempt, func() error {
+		data, err := readFile(d.work, attempt+"/manifest.json")
+		if err != nil {
+			return err
+		}
+		manifest = hash(data)
+		return d.httpStage("http-manifest")
+	})
 	if e != nil {
 		return nil, e
 	}
 	// Check the entire namespace before moving even the first product.
-	names, e = d.previewNames(attempt)
+	if manifest != "" {
+		data, err := readFile(d.work, attempt+"/manifest.json")
+		if err != nil || hash(data) != manifest {
+			return nil, ErrPreviewName
+		}
+	}
+	names, e := d.previewNames(attempt)
 	if e != nil {
 		return nil, e
 	}
 	for _, name := range names {
-		if strings.EqualFold(name, "complete") || strings.EqualFold(name, "preview.json") || strings.EqualFold(name, "interrupted") ||
+		if strings.EqualFold(name, "source") || strings.EqualFold(name, "complete") || strings.EqualFold(name, "preview.json") || strings.EqualFold(name, "interrupted") ||
 			name != "manifest.json" && usesManifest(name) {
 			return nil, ErrPreviewName
 		}
 	}
-	for _, name := range names {
-		if e = d.work.Rename(attempt+"/"+name, dir+"/"+name); e != nil {
-			// On exFAT, macOS can move AppleDouble metadata with its
-			// companion. Accept that move only if the destination exists.
-			if errors.Is(e, os.ErrNotExist) && strings.HasPrefix(name, "._") {
-				if _, err := d.work.Lstat(dir + "/" + name); err == nil {
-					continue
-				}
-			}
-			return nil, e
+	// Publish independent copies. The execution tree remains private to this
+	// version even if a descendant still has an output open.
+	for file := range v.Outputs {
+		data, err := readFile(d.work, attempt+"/"+file)
+		if err != nil {
+			return nil, err
+		}
+		if err = write(d.work, dir+"/"+file, data); err != nil {
+			return nil, err
+		}
+	}
+	if manifest != "" {
+		data, err := readFile(d.work, attempt+"/manifest.json")
+		if err != nil || hash(data) != manifest {
+			return nil, ErrPreviewName
+		}
+		if err = write(d.work, dir+"/manifest.json", data); err != nil {
+			return nil, err
 		}
 	}
 	raw := encode(v)
@@ -342,6 +371,14 @@ func (d *Dispatcher) publishPreview(p *Proposal, b *baseData, n int) (*Preview, 
 	if e = d.verifyOutputs(dir, v); e != nil {
 		return nil, e
 	}
+	lock, err := d.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
+	if e = d.work.Remove(dir + "/interrupted"); e != nil && !errors.Is(e, os.ErrNotExist) {
+		return nil, e
+	}
 	if e = d.work.Rename(tmp, dir+"/complete"); e != nil {
 		return nil, e
 	}
@@ -358,6 +395,16 @@ func (d *Dispatcher) publishPreview(p *Proposal, b *baseData, n int) (*Preview, 
 func (d *Dispatcher) PreviewRequest(request, id string) (*Preview, error) {
 	owner := previewOwner{Request: request, Proposal: id}
 	return indexed(d, "preview", request, id, operation[Preview]{
+		preflight: func() error {
+			p, e := d.Proposal(id)
+			if e != nil {
+				return nil
+			} // The plan records invalid proposals as refusals.
+			if e = d.store().CheckPreviewClaim(request, id, p.ContentSHA256); e != nil {
+				return ErrConflict
+			}
+			return nil
+		},
 		plan: func(r *httpIndex) error {
 			if _, _, e := d.checked(id); e != nil {
 				return d.refuse(Request{Proposal: id, RequestID: request}, "", e)
@@ -392,12 +439,12 @@ func (d *Dispatcher) PreviewRequest(request, id string) (*Preview, error) {
 		load: func(r httpIndex) (*Preview, error) {
 			return d.ReadPreview(id, r.Version)
 		},
-		publish: func(r httpIndex) (*Preview, error) {
+		publish: func(d *Dispatcher, r httpIndex) (*Preview, error) {
 			p, b, e := d.checked(id)
 			if e != nil {
 				return nil, e
 			}
-			return d.publishPreview(p, b, r.Version)
+			return d.previewJob(owner, p, b, r.Version)
 		},
 	})
 }
@@ -419,7 +466,7 @@ func (d *Dispatcher) sweepPreview(request string, s *Sweep, key string, p *Propo
 	if published {
 		v, e = d.ReadPreview(p.ID, n)
 	} else {
-		v, e = d.publishPreview(p, b, n)
+		v, e = d.previewJob(owner, p, b, n)
 	}
 	if e != nil {
 		return nil, e
@@ -460,7 +507,7 @@ func (d *Dispatcher) JudgeRequest(request string, in JudgmentInput) (*Judgment, 
 			}
 			return j, nil
 		},
-		publish: func(r httpIndex) (*Judgment, error) {
+		publish: func(d *Dispatcher, r httpIndex) (*Judgment, error) {
 			if planned == nil {
 				j, e := d.judge(in, r.Version, r.At)
 				if e != nil {
@@ -494,7 +541,7 @@ func (d *Dispatcher) AuthorizeRequest(request, by, note string, items []Item, li
 		},
 		file: func(r httpIndex) string { return "authorizations/" + r.ID + "/authorization.json" },
 		load: func(r httpIndex) (*Authorization, error) { return d.Authorization(r.ID) },
-		publish: func(r httpIndex) (*Authorization, error) {
+		publish: func(d *Dispatcher, r httpIndex) (*Authorization, error) {
 			if planned == nil {
 				a, e := d.prepareAuthorization(by, note, items, limit, r.At)
 				if e != nil {
@@ -523,7 +570,7 @@ func (d *Dispatcher) CreateSweepRequest(request, base, lever, each string) (*Swe
 			}
 			return s, nil
 		},
-		publish: func(r httpIndex) (*Sweep, error) {
+		publish: func(d *Dispatcher, r httpIndex) (*Sweep, error) {
 			return d.createSweep(r.ID, base, lever, each, func(s *Sweep, k string, p *Proposal, b *baseData) (*Preview, error) {
 				return d.sweepPreview(request, s, k, p, b)
 			})
@@ -548,7 +595,7 @@ func (d *Dispatcher) AdoptRequest(request, id, run, by string) (*Adoption, error
 			}
 			return a, nil
 		},
-		publish: func(r httpIndex) (*Adoption, error) {
+		publish: func(d *Dispatcher, r httpIndex) (*Adoption, error) {
 			a, e := d.adopt(r.ID, id, run, by)
 			if e != nil {
 				return nil, e

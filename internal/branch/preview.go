@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
 
 type Preview struct {
@@ -65,7 +66,7 @@ type NearMiss struct {
 
 func previewPath(id string, n int) string { return fmt.Sprintf("proposals/%s/previews/%d", id, n) }
 func (d *Dispatcher) Preview(id string) (*Preview, error) {
-	return locked(d, func() (*Preview, error) {
+	return transaction(d, func(d *Dispatcher, _ conflicts) (*Preview, error) {
 		p, b, e := d.checked(id)
 		if e != nil {
 			return nil, d.refuse(Request{Proposal: id}, "", e)
@@ -131,16 +132,23 @@ func (d *Dispatcher) indexPreviews(id string) (int, error) {
 		}
 		last = max(last, n)
 		base := parent + "/" + dir
-		if _, e = d.work.Lstat(base + "/complete"); e == nil {
-			done = append(done, n)
-		} else if errors.Is(e, os.ErrNotExist) {
+		if mark, err := readFile(d.work, base+"/complete"); err == nil {
+			if len(mark) == 64 {
+				done = append(done, n)
+			}
+		} else if errors.Is(err, os.ErrNotExist) {
+			if owner, err := readJSON[previewOwner](d.work, httpPreviewPath(id, n)+"/owner.json"); err == nil {
+				if _, err = d.work.Stat("active/" + jobs.ID(owner.jobRequest())); err == nil {
+					continue
+				}
+			}
 			if _, e = d.work.Lstat(base + "/interrupted"); errors.Is(e, os.ErrNotExist) {
 				if e = write(d.work, base+"/interrupted", []byte("interrupted")); e != nil {
 					return 0, e
 				}
 			}
 		} else {
-			return 0, e
+			return 0, err
 		}
 	}
 	slices.Sort(done)
@@ -155,40 +163,19 @@ func (d *Dispatcher) indexPreviews(id string) (int, error) {
 	return last + 1, nil
 }
 func (d *Dispatcher) preview(p *Proposal, b *baseData) (*Preview, error) {
-	n, e := d.indexPreviews(p.ID)
+	owner := previewOwner{Request: "preview-" + token(), Proposal: p.ID}
+	n, e := d.reservePreview(owner)
 	if e != nil {
 		return nil, e
 	}
-	dir := previewPath(p.ID, n)
-	if e = parents(d.work, dir, true); e != nil {
-		return nil, e
-	}
-	if e = d.work.Mkdir(dir, 0700); e != nil {
-		return nil, e
-	}
-	v, e := d.computePreview(p, b, n, dir, nil)
-	if e != nil {
-		return nil, e
-	}
-	raw := encode(v)
-	if e = write(d.work, dir+"/preview.json", raw); e != nil {
-		return nil, e
-	}
-	if e = write(d.work, dir+"/complete", []byte(hash(raw))); e != nil {
-		return nil, e
-	}
-	if e = syncDir(d.work, dir); e != nil {
-		return nil, e
-	}
-	_, e = d.indexPreviews(p.ID)
-	return v, e
+	return d.previewJob(owner, p, b, n)
 }
 func (d *Dispatcher) computePreview(p *Proposal, b *baseData, n int, dir string, afterSetup func() error) (*Preview, error) {
 	v := &Preview{Schema: "ariadne.preview/v1", Proposal: p.ID, ContentSHA256: p.ContentSHA256, Version: n, Status: "failed", ExitCode: -1, Outputs: map[string]string{}, Outside: []string{}, Records: []RecordDiff{}, Units: []UnitDiff{}, Counts: map[string]int{"entered": 0, "left": 0, "relabeled": 0, "reweighted": 0}, Sample: SampleDiff{[]string{}, []string{}}, NearMisses: []NearMiss{}, Downstream: []Downstream{}}
 	if b.commands.Preview == nil {
 		v.Error = "研究没有声明预览"
 	} else {
-		m, files, e := d.source(p, b)
+		m, files, e := b.derive(p)
 		if e != nil {
 			return nil, e
 		}
@@ -265,7 +252,20 @@ func (d *Dispatcher) executePreview(dir string, b *baseData, step baseline.Step,
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	var diag bytes.Buffer
 	cmd.Stderr = &diag
-	e := cmd.Run()
+	var e error
+	if d.group == nil {
+		e = cmd.Run()
+	} else {
+		cmd.Env = d.group.Env()
+		cmd.SysProcAttr.Pgid = d.group.PGID
+		cmd.Cancel = func() error { d.group.Stop(); return nil }
+		if e = d.group.Start(ctx, cmd); e == nil {
+			if e = d.group.Record(cmd.Process.Pid, "preview"); e != nil {
+				d.group.Stop()
+			}
+			e = errors.Join(e, cmd.Wait())
+		}
+	}
 	if cmd.ProcessState != nil {
 		v.ExitCode = cmd.ProcessState.ExitCode()
 	}

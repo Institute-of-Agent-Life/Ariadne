@@ -23,6 +23,7 @@ func (f *fixture) scan(base, req string) *branch.Summary {
 	return m
 }
 func TestPinnedSweep(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	base := f.base("t01", "base")
 	all := f.derive(base, "batch", "", global)

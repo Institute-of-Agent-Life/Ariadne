@@ -252,6 +252,12 @@ func validate(m *Manifest, root *os.Root) *Refusal {
 
 func (d *declarations) reference(m *Manifest, probes map[string]bool) *Refusal {
 	r := &m.Reference
+	if m.Derivation != nil && m.Derivation.CodeChange != nil {
+		c := m.Derivation.CodeChange
+		if !namePattern.MatchString(c.ID) || !hashPattern.MatchString(c.SHA256) {
+			return invalid("derivation.code_change")
+		}
+	}
 	if m.Derivation != nil && r.Kind != "none" {
 		return invalid("derivation requires reference.kind none")
 	}
