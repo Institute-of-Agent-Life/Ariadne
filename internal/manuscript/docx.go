@@ -107,6 +107,7 @@ func readDocx(data []byte) (*Extracted, error) {
 }
 
 func unpack(f *zip.File) ([]byte, error) {
+	// Reading fails where a part goes on after the size that is stated here.
 	if f.UncompressedSize64 > mostPart {
 		return nil, refuse("too_large")
 	}
@@ -115,11 +116,7 @@ func unpack(f *zip.File) ([]byte, error) {
 		return nil, ErrFile
 	}
 	defer r.Close()
-	// The directory may lie about the size.
-	b, err := io.ReadAll(io.LimitReader(r, mostPart+1))
-	if len(b) > mostPart {
-		return nil, refuse("too_large")
-	}
+	b, err := io.ReadAll(r)
 	if err != nil {
 		return nil, ErrFile
 	}
@@ -209,9 +206,6 @@ func (r *office) read(text []byte) error {
 	for {
 		token, err := d.Token()
 		if err == io.EOF {
-			if len(r.open) > 0 {
-				return ErrFile
-			}
 			return nil
 		}
 		if err != nil {

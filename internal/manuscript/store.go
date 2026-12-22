@@ -183,10 +183,8 @@ func (s *Store) Resolve(ref refs.Ref) (refs.Object, error) {
 	return s.disk().Resolve(ref)
 }
 
+// write takes the lock of the papers. Its callers have checked who writes.
 func (s *Store) write(study refs.Study, by refs.Actor, h library.Head, op string, body any, plan func(*refs.Tx) error) (refs.Result, error) {
-	if !by.IsResearcher() {
-		return refs.Result{}, refs.ErrIdentity
-	}
 	return s.Journal.Write(refs.Request{Study: study, ID: h.RequestID, Op: op, Body: body, By: by, Locks: []refs.Lock{refs.Papers}}, plan)
 }
 

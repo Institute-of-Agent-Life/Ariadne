@@ -288,6 +288,7 @@ func TestUnsafeFiles(t *testing.T) {
 		"deep":            {Docx, docx(t, strings.Repeat("<w:sdt>", mostDepth)+paragraphXML("甲")+strings.Repeat("</w:sdt>", mostDepth), ""), "too_deep"},
 		"deep in a skip":  {Docx, docx(t, paragraphXML("甲")+strings.Repeat("<w:del>", mostDepth)+strings.Repeat("</w:del>", mostDepth), ""), "too_deep"},
 		"long tag":        {Docx, docx(t, "<w:p "+strings.Repeat(`a=">" `, 20000)+"></w:p>", ""), "too_large"},
+		"many pictures":   {Docx, docx(t, paragraphXML("甲")+strings.Repeat("<w:drawing/>", mostParagraphs+1), ""), "too_large"},
 		"many nodes":      {Docx, docx(t, "<w:p><w:r>"+strings.Repeat("<w:t/>", mostNodes+1)+"</w:r></w:p>", ""), "too_large"},
 	} {
 		began := spent(t)
@@ -310,9 +311,13 @@ func TestUnsafeFiles(t *testing.T) {
 	lying := zipped(t, [2]string{"word/document.xml", bomb})
 	at := bytes.LastIndex(lying, []byte("PK\x01\x02")) + 24
 	copy(lying[at:], []byte{10, 0, 0, 0})
-	if _, err = parse(Docx, lying); err == nil {
-		t.Fatal("the part was unpacked")
-	}
+	_, err = parse(Docx, lying)
+	is(t, err, ErrFile)
+	// And this one states a gigabyte.
+	vast := zipped(t, [2]string{"word/document.xml", doc(paragraphXML("甲"))}, [2]string{"word/media/a.png", "a"})
+	copy(vast[bytes.LastIndex(vast, []byte("PK\x01\x02"))+24:], []byte{0, 0, 0, 64})
+	_, err = parse(Docx, vast)
+	refused(t, err, "too_large")
 }
 
 // Files that repeat what is slow to read stay within a short time.
