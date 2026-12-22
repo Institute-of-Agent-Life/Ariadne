@@ -21,42 +21,50 @@ def keyed(path, key):
     return result
 
 
-def differences(answer, out):
+def only(values):
+    return values[0] if len(values) == 1 else None
+
+
+def produced(out):
+    """Read a run into the shape of the oracle's answer. Numbers stay as written."""
     if (out / "outputs/out").is_dir():
         out = out / "outputs/out"
     members = keyed(out / "membership.csv", "comment_id")
-    units = keyed(out / "product_month.csv", "unit")
-    sample = keyed(out / "sample.csv", "unit")
-    expected = set(answer["members"])
-    actual = set()
     for key, row in members.items():
-        if row["kept"] == "1":
-            actual.add(key)
-        elif row["kept"] != "0":
-            yield f"member {key}: invalid kept"
-    for key in sorted(expected ^ actual):
+        if row["kept"] not in ("0", "1"):
+            raise ValueError(f"member {key}: invalid kept")
+    units = keyed(out / "product_month.csv", "unit")
+    lines = [line.split() for line in (out / "estimate.txt").read_text().splitlines() if line.strip()]
+    found = lambda name: only([line[1] for line in lines if line[0] == name and len(line) >= 2])
+    return dict(members=sorted(k for k, row in members.items() if row["kept"] == "1"),
+                units={k: {name: row[name] for name in ("numerator", "denominator", "in_sample")}
+                       for k, row in units.items()},
+                sample=sorted(keyed(out / "sample.csv", "unit")),
+                N=found("N="), coef={name: found(name) for name in ("(Intercept)", "x", "a")})
+
+
+def differences(answer, run):
+    expected = set(answer["members"])
+    for key in sorted(expected ^ set(run["members"])):
         yield f"member {key}: {'missing' if key in expected else 'extra'}"
-    for key in sorted(set(units) | set(answer["units"])):
-        if key not in units or key not in answer["units"]:
-            yield f"unit {key}: {'missing' if key not in units else 'extra'}"
+    for key in sorted(set(run["units"]) | set(answer["units"])):
+        if key not in run["units"] or key not in answer["units"]:
+            yield f"unit {key}: {'missing' if key not in run['units'] else 'extra'}"
             continue
         for name in ("numerator", "denominator", "in_sample"):
-            want, got = answer["units"][key][name], units[key][name]
+            want, got = answer["units"][key][name], run["units"][key][name]
             if Decimal(got) != want:
                 yield f"unit {key} {name}: expected={want} actual={got}"
     wanted_sample = {k for k, v in answer["units"].items() if v["in_sample"]}
-    for key in sorted(wanted_sample ^ set(sample)):
+    for key in sorted(wanted_sample ^ set(run["sample"])):
         yield f"sample {key}: {'missing' if key in wanted_sample else 'extra'}"
-    lines = [line.split() for line in (out / "estimate.txt").read_text().splitlines() if line.strip()]
-    ns = [line[1] for line in lines if line[0] == "N=" and len(line) >= 2]
-    if ns != [str(answer["N"])]:
-        yield f"N expected={answer['N']} actual={ns}"
-    for name in ("x", "a"):
-        matches = [line[1] for line in lines if line[0] == name and len(line) >= 2]
-        if len(matches) != 1 or answer["coef"][name] is None:
+    if run["N"] != str(answer["N"]):
+        yield f"N expected={answer['N']} actual={run['N']}"
+    for name in ("(Intercept)", "x", "a"):
+        if run["coef"][name] is None or answer["coef"][name] is None:
             yield f"coef {name}: missing or ambiguous"
             continue
-        delta = Decimal(matches[0]) - answer["coef"][name]
+        delta = Decimal(run["coef"][name]) - answer["coef"][name]
         if not delta.is_finite() or abs(delta) > Decimal("1e-9"):
             yield f"coef {name} delta={delta}"
 
@@ -65,9 +73,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--oracle", type=Path, required=True)
     parser.add_argument("--run", type=Path, required=True)
+    parser.add_argument("--save", type=Path, help="keep what was read from the run")
     args = parser.parse_args()
     try:
-        problems = list(differences(json.loads(args.oracle.read_bytes(), parse_float=Decimal), args.run))
+        run = produced(args.run)
+        if args.save:
+            args.save.write_text(json.dumps(run, sort_keys=True) + "\n", encoding="utf-8")
+        problems = list(differences(json.loads(args.oracle.read_bytes(), parse_float=Decimal), run))
     except (OSError, ValueError, InvalidOperation, KeyError, TypeError) as exc:
         problems = [f"invalid comparison input: {exc}"]
     print("\n".join(problems) if problems else "PASS")

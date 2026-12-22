@@ -31,7 +31,7 @@ python3 -I "$f/oracle.py" --data "$t/data" --rule text --restore 08-2025-05 01-2
 python3 -I "$f/compare.py" --oracle "$TMPDIR/answer.json" --run "$run_dir"
 ```
 
-`--run` 接受 P01 运行目录或直接包含产物的目录。读取 `membership.csv` 的 comment_id、kept，`product_month.csv` 的 unit、numerator、denominator、in_sample，`sample.csv` 的 unit 和 `estimate.txt` 的 N、x、a。键唯一，保留集合、单位分子分母、入样和 N 须一致。x、a 的绝对误差上限为 1e-9。通过打印 PASS，退出 0。差异或输入无效退出 1，例如 `member c00002: missing`。系数差 delta 为管线减核对器。批次预览无估计，不送入此命令。
+`--run` 接受 P01 运行目录或直接包含产物的目录。读取 `membership.csv` 的 comment_id、kept，`product_month.csv` 的 unit、numerator、denominator、in_sample，`sample.csv` 的 unit 和 `estimate.txt` 的 N、(Intercept)、x、a。键唯一，保留集合、单位分子分母、入样和 N 须一致。三个系数的绝对误差上限都是 1e-9。可选 `--save FILE` 把从运行读到的内容按核对结果的结构写成 JSON，供留存。通过打印 PASS，退出 0。差异或输入无效退出 1，例如 `member c00002: missing`。系数差 delta 为管线减核对器。批次预览无估计，不送入此命令。
 
 ## mutants/*.patch
 
