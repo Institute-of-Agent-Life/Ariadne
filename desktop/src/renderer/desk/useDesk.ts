@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { api } from '../../api'
 import { running, type Job, type Task } from '../../desk'
+import type { ProposalState } from '../../branch'
 
 export interface DeskState { tasks: Task[]; jobs: Job[]; error: string; ready: boolean }
 
@@ -48,6 +49,22 @@ export function useDesk(pause = 1500) {
     return () => { live = false; clearTimeout(timer) }
   }, [refresh, pause])
   return { ...state, refresh }
+}
+
+// Names that the researcher gave to proposals. One that cannot be read is left
+// out, and its number stands for it.
+export function useNames(proposals: (string | undefined)[]) {
+  const [names, setNames] = useState<Record<string, string>>({})
+  const missing = [...new Set(proposals.filter(id => id && !(id in names)))].sort().join(' ')
+  useEffect(() => {
+    if (!missing) return
+    let live = true
+    api<{ proposals: ProposalState[] }>('proposals').then(({ proposals }) => {
+      if (live) setNames(Object.fromEntries(proposals.map(({ proposal: p }) => [p.id, p.label])))
+    }).catch(() => undefined)
+    return () => { live = false }
+  }, [missing])
+  return names
 }
 
 // Runs one action at a time and keeps its error next to the button.

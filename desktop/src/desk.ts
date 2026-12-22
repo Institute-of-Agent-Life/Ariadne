@@ -195,6 +195,8 @@ export function taskMark(t: Task): [Mark, string] {
 // Work is what goes on, or would go on, after the window is gone.
 export interface Work {
   id: string; path: string; label: string; background: boolean
+  // A run or preview belongs to a proposal, whose name says more than its number.
+  kind?: string; proposal?: string
   // Nothing new follows: it is held, or a stop was requested.
   settled: boolean
   stopping: boolean
@@ -239,7 +241,7 @@ export function unfinished(tasks: Task[], jobs: Job[]): Work[] {
   for (const j of left.values()) {
     if (!running(j) && !unstopped(j)) continue
     out.push({
-      id: j.job_id, path: 'jobs/' + j.job_id, label: j.kind + ' · ' + (j.proposal ?? j.job_id), background: j.background,
+      id: j.job_id, path: 'jobs/' + j.job_id, label: j.kind + ' · ' + (j.proposal ?? j.job_id), kind: j.kind, proposal: j.proposal, background: j.background,
       settled: j.stop_requested || j.waiting === 'paused', stopping: j.stop_requested,
       noPause: j.pausable ? '' : '这项工作不支持暂停', detail: ''
     })

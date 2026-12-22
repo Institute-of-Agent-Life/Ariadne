@@ -1148,6 +1148,23 @@ test('关窗时本机脚本逐项暂停或停止，只碰选中的那一项', as
   expect(sent('LEAVE ')).toHaveLength(1)
 })
 
+test('关窗框写方案的名称，读不到时写编号，都不挡关窗', async () => {
+  const jobs = [job({ job_id: 'job-a', task_id: 'task-1', kind: 'run', pausable: true, proposal: 'prop-a' }),
+    job({ job_id: 'job-b', task_id: 'task-2', kind: 'run', pausable: true, proposal: 'prop-b' })]
+  const [one, two] = jobs.map(j => task({ task: { ...task().task, task_id: j.task_id, goal: '' }, agent: null, state: { state: '' }, jobs: [j] }))
+  replies.set('/v1/tasks', { tasks: [one, two] })
+  replies.set('/v1/jobs', { jobs })
+  replies.set('/v1/proposals', { proposals: [{ proposal: { id: 'prop-a', label: '先放一放' } }] })
+  const ask = closing()
+  await show(<CloseDialog />)
+  await ask(false)
+  expect(el('close-dialog-job-a').textContent).toContain('派生运行 · 先放一放')
+  expect(el('close-dialog-job-b').textContent).toContain('run · prop-b')
+  await click('close-dialog-pause-job-a')
+  await click('close-dialog-stop-job-b')
+  expect(el('close-dialog-leave').disabled).toBe(false)
+})
+
 test('从草稿另开修正分支：回到任务基准的派生表单，理由已填好', async () => {
   replies.set('/v1/tree', { ...tree, unassigned: [{ run_id: 'r3', eligibility: bad }] })
   replies.set('/v1/selections', { selections: [], damaged: [] })

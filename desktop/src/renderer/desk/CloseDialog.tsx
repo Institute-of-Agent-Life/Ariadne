@@ -3,7 +3,8 @@ import { unwrap } from '../../api'
 import { undecided, unfinished, type Work } from '../../desk'
 import { Problem } from './parts'
 import { write } from './requests'
-import { readWork, useAction } from './useDesk'
+import { readWork, useAction, useNames } from './useDesk'
+import { plain } from './words'
 
 const again = (ms: number) => new Promise(next => setTimeout(next, ms))
 type Way = 'pause' | 'stop'
@@ -14,6 +15,7 @@ export function CloseDialog() {
   const [work, setWork] = useState<Work[]>()
   const [ways, setWays] = useState<Record<string, Way>>({})
   const box = useRef<HTMLDialogElement>(null)
+  const names = useNames((work ?? []).map(w => w.proposal))
   const { busy, error, run } = useAction()
   const read = async () => {
     setWork(undefined) // what cannot be read again is no longer known
@@ -48,7 +50,7 @@ export function CloseDialog() {
     <h2>{ask.quit ? '退出前' : '关窗前'}{error && !work ? '读不到还有哪些工作' : '还有工作'}</h2>
     {!work && !error && <p role="status">正在读取…</p>}
     {work?.map(w => <article key={w.id} data-testid={'close-dialog-' + w.id}>
-      <b>{w.label}</b>
+      <b title={w.label}>{names[w.proposal ?? ''] ? plain(w.kind) + ' · ' + names[w.proposal!] : w.label}</b>
       {w.stopping && <p className="warning">停止请求已发出，还没有确认</p>}
       {w.settled ? !w.stopping && <p>已暂停，不会再推进</p>
         : w.background ? <p>策略允许，离开后继续</p> : <>

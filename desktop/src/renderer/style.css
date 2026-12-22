@@ -43,7 +43,7 @@ button.primary { background: var(--mint); border-color: var(--mint); color: var(
 button.primary:hover:not(:disabled) { background: #a4fbe6 }
 button.primary:disabled { background: var(--mint-deep); border-color: #2b6463; color: #a9cfca }
 :focus-visible { outline: 2px solid #99e6fb; outline-offset: 2px }
-input:not([type=checkbox]), select, textarea {
+input:not([type=checkbox], [type=radio]), select, textarea {
   display: block;
   width: 100%;
   margin: 5px 0 10px;
@@ -52,10 +52,10 @@ input:not([type=checkbox]), select, textarea {
   border: 1px solid var(--edge);
   border-radius: var(--r1);
 }
-input:not([type=checkbox]):hover, select:hover, textarea:hover { border-color: #6b87ab }
+input:not([type=checkbox], [type=radio]):hover, select:hover, textarea:hover { border-color: #6b87ab }
 textarea { min-height: 64px; cursor: text; resize: vertical }
 ::placeholder { color: var(--faint) }
-input[type=checkbox] { accent-color: var(--mint); margin: 0 6px 0 0; vertical-align: -1px }
+input:is([type=checkbox], [type=radio]) { accent-color: var(--mint); margin: 0 6px 0 0; vertical-align: -1px }
 :is(input, select, textarea):disabled { color: var(--faint); border-style: dashed }
 label { display: block; color: var(--soft) }
 fieldset { min-width: 0; padding: 0; margin: 8px 0; border: 0 }

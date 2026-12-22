@@ -430,6 +430,8 @@ test('V338-5 两个本机运行还没结束就关窗：暂停一个，停止另�
   await study.closing()
   const dialog = study.id('close-dialog')
   await expect(dialog.locator('article')).toHaveCount(2)
+  await expect(study.id('close-dialog-' + a.job_id)).toContainText('派生运行 · 先放一放')
+  await expect(study.id('close-dialog-' + b.job_id)).toContainText('派生运行 · 不再需要')
   await study.id('close-dialog-pause-' + a.job_id).check()
   await expect(study.id('close-dialog-leave')).toBeDisabled() // the other is still open
   await study.id('close-dialog-stop-' + b.job_id).check()
