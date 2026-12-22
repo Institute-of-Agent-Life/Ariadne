@@ -346,7 +346,7 @@ func TestStoppedBeforeAsked(t *testing.T) {
 			}
 		})
 	}
-	for name, want := range map[string]int{"the task": 0, "the step": 0, "another task": 1} {
+	for name, want := range map[string]int{"the task": 0, "the step": 0, "the review": 0, "another task": 1} {
 		t.Run("review/"+name, func(t *testing.T) {
 			t.Parallel()
 			f := setup(t)
@@ -366,6 +366,8 @@ func TestStoppedBeforeAsked(t *testing.T) {
 					stop(f, id)
 				case "the step":
 					must(t, f.s.Control(st.Job, "stop"))
+				case "the review":
+					stop(f, asking("ask-1"))
 				default:
 					stop(f, "another")
 				}
