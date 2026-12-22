@@ -642,7 +642,7 @@ func (d *Dispatcher) AdoptRequest(request, id, run, by string) (*Adoption, error
 			if a.DecisionRequestID == "" {
 				return a, nil // from before decisions existed
 			}
-			x, e := d.promised("adoption", r)
+			x, e := d.promised(r)
 			if e != nil {
 				return nil, e
 			}

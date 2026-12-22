@@ -110,6 +110,11 @@ func TestOneRequest(t *testing.T) {
 			must(t, f.enter(first, request, res.Run, "tester", p))
 		}
 		refused("decided", i+1)
+		// The decision keeps its request, whatever became of the index.
+		mine = read(t, index(first))
+		must(t, os.Remove(index(first)))
+		refused("without its index", i+1)
+		must(t, os.WriteFile(index(first), mine, 0600))
 		log, e := decisions.All(f.Workspace())
 		must(t, e)
 		x := log.Find(decisions.ID(request))

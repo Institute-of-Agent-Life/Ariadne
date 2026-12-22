@@ -40,7 +40,7 @@ func (d *Dispatcher) Decide(request string, input any, plan func(*Dispatcher) (*
 			return nil
 		},
 		file: func(r httpIndex) string { return decisions.Path(r.ID) },
-		load: func(r httpIndex) (*decisions.Decision, error) { return d.promised("decision", r) },
+		load: func(r httpIndex) (*decisions.Decision, error) { return d.promised(r) },
 		publish: func(d *Dispatcher, r httpIndex) (*decisions.Decision, error) {
 			if planned == nil {
 				in, e := plan(d)
@@ -83,9 +83,10 @@ func (d *Dispatcher) unclaimed(kind, request string) error {
 	return e
 }
 
-// promised returns the decision that a request led to, if it is the one that the
-// index of this entry promised.
-func (d *Dispatcher) promised(kind string, r httpIndex) (*decisions.Decision, error) {
+// promised returns the decision that a request led to, if it is the one that this
+// index promised. The indexes of two entries never agree, as they name different
+// outputs.
+func (d *Dispatcher) promised(r httpIndex) (*decisions.Decision, error) {
 	in, e := decisions.Promised(d.work, r.RequestID)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil, ErrConflict
@@ -98,7 +99,7 @@ func (d *Dispatcher) promised(kind string, r httpIndex) (*decisions.Decision, er
 		return nil, e
 	}
 	var done httpIndex
-	if in.Index == nil || in.Index.Path != decisions.IndexFile(kind, r.RequestID) || json.Unmarshal(in.Index.Data, &done) != nil {
+	if in.Index == nil || json.Unmarshal(in.Index.Data, &done) != nil {
 		return nil, ErrConflict
 	}
 	r.Complete, r.ResultSHA256 = done.Complete, done.ResultSHA256
@@ -206,9 +207,8 @@ func (d *Dispatcher) Executor(run string) (string, error) {
 	}
 	j, e := d.store().Get(jobs.ID(x.RequestID))
 	if e == nil {
-		by, e := decodeRun(j)
-		if r := j.Receipt; e == nil && j.Kind == "run" && by.matches(x) && r != nil && r.Run == run && r.RunSHA256 == digest {
-			return j.Executor, nil
+		if r := j.Receipt; j.Kind == "run" && r != nil && r.Run == run && r.RunSHA256 == digest {
+			return cmp.Or(j.Executor, decisions.Unknown), nil
 		}
 		return decisions.Unknown, nil
 	}
