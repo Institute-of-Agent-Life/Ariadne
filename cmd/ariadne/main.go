@@ -21,6 +21,9 @@ func run(args []string, out, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "branch" {
 		return branchCommand(args[1:], out, stderr)
 	}
+	if len(args) > 0 && args[0] == "task" {
+		return taskCommand(args[1:], out, stderr)
+	}
 	if len(args) > 0 && args[0] == "serve" {
 		return serveCommand(args[1:], out, stderr)
 	}
