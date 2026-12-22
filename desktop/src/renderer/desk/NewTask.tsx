@@ -90,7 +90,7 @@ export function NewTask({ place, channels, after }: { place: Place; channels: Ch
     <button data-testid="task-new-look" disabled={busy || !ready} onClick={look}>查看将要外发的内容</button>
     {shown && <div data-testid="task-new-shown">
       <h3>将要外发的内容</h3>
-      {shown.parts.map(p => <blockquote key={p.id}>{p.text ?? '内容读不到，不能确认'}</blockquote>)}
+      {shown.parts.map(p => <blockquote key={p.id} className="sent">{p.text ?? '内容读不到，不能确认'}</blockquote>)}
       <small>摘要 · {shown.sha}</small>
       <button className="primary" data-testid="task-new-start" onClick={start}
         disabled={busy || shown.parts.some(p => p.text === null)}>确认外发并开始</button>

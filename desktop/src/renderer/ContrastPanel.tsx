@@ -38,7 +38,7 @@ function Comparison({ row: r, reference, select }: { row: Row; reference: string
     {r.focus && <p>焦点单位 {r.focus.numerator}/{r.focus.denominator} · {r.focus.value == null ? '不可计算' : r.focus.value + '%'}</p>}
     <p className="value-line">估计 <b>{r.estimate ?? '—'}</b> · 标准误 {r.se ?? '—'}</p>
     <p>95% 区间 {r.interval ? '[' + r.interval.low + ', ' + r.interval.high + ']' : '—'}</p>
-    <p>差值 {r.delta ?? '—'} {r.direction} · {list(r.status.map(word))}</p>
+    <p>差值 {r.delta ?? '—'} {word(r.direction)} · {list(r.status.map(word))}</p>
     {r.gap && <p>退出码 {r.exit_code} · {r.gap}</p>}
     {!!r.reasons?.length && <p className="warning">{list(r.reasons)}</p>}
     {r.attribution && <p>{r.attribution}</p>}

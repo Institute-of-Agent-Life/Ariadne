@@ -6,6 +6,7 @@ import { decide, move, write } from './requests'
 import { Changed } from './Changed'
 import type { Lead } from './Drafts'
 import { useAction, useSaved } from './useDesk'
+import { Raw, short } from '../words'
 import { plain } from './words'
 
 const layers: Record<string, [name: string, missing: string]> = {
@@ -121,7 +122,7 @@ function Sent({ id }: { id: string }) {
     <button data-testid={'egress-open-' + id} disabled={busy} onClick={() => text === undefined ? run(async () => {
       setText((await api<{ content: string | null }>('egress/' + encodeURIComponent(id))).content)
     }) : setText(undefined)}>{text === undefined ? '查看外发内容' : '收起外发内容'}</button>
-    {text !== undefined && <blockquote data-testid={'egress-' + id}>{text ?? '内容已不在本机'}</blockquote>}
+    {text !== undefined && <blockquote className="sent" data-testid={'egress-' + id}>{text ?? '内容已不在本机'}</blockquote>}
     <Problem>{error}</Problem>
   </>
 }
@@ -209,7 +210,7 @@ export function TaskCard({ task, place, channels, after, lead, enter }: {
           : <button data-testid="task-pause" disabled={busy} onClick={() => act('/pause')}>暂停</button>)}
         <button data-testid="task-stop" disabled={busy} onClick={() => act('/stop')}>停止</button>
       </>}
-      {!task.takeover && <button className="primary" data-testid="task-takeover" disabled={busy || !by.trim()}
+      {!task.takeover && <button className={over ? undefined : 'primary'} data-testid="task-takeover" disabled={busy || !by.trim()}
         onClick={() => act('/takeover', { by: by.trim() })}>接管</button>}
     </div>
     <Field id="task-by" label="研究者" value={by} set={setBy} />
@@ -228,7 +229,9 @@ export function TaskCard({ task, place, channels, after, lead, enter }: {
     {agent && <>
       <h3>证据</h3>
       {agent.evidence.map(l => <p key={l.name} data-testid={'task-layer-' + l.name} data-state={l.state}>
-        {layers[l.name]?.[0] ?? l.name} · {l.state === 'present' ? l.evidence.join('、') || '有' : layers[l.name]?.[1] ?? l.missing}</p>)}
+        {layers[l.name]?.[0] ?? l.name} · {l.state === 'present' ? l.evidence.length ? l.evidence.map(e => <span key={e} className="chip" title={e}>{short(e.split(' ')[0])}</span>) : '有'
+          : layers[l.name]?.[1] ?? l.missing}</p>)}
+      <Raw lines={agent.evidence.flatMap(l => l.evidence)} />
       <h3>回合</h3>
       {agent.turns.map(t => <details key={t.job_id} data-testid={'task-turn-' + t.n} open={t === agent.turns.findLast(x => x.text) || undefined}>
         <summary>第 {t.n} 回合 · {t.outcome ? outcomes[t.outcome] ?? t.outcome : t.exec === 'unverified' ? '待核实' : t.exec === 'registered' ? '还没有送出' : '进行中'}{t.model_reported && ' · ' + t.model_reported}</summary>

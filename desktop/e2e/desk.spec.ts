@@ -52,7 +52,7 @@ test('让一个模型动手：看过外发内容才开始，授权后才运行�
   expect(dirs(study.runs)).toHaveLength(runs + 1)
   const layer = study.id('task-layer-artifacts')
   await expect(layer).toHaveAttribute('data-state', 'present')
-  const made = /\d{8}T\S+/.exec(await layer.innerText())![0]
+  const made = (await layer.locator('[title]').first().getAttribute('title'))!.split(' ')[0]
   for (const sent of study.service.requests) expect(sent).not.toContain(text)
   await study.shot('desk-done', study.id('task-usage'))
 

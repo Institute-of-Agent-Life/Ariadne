@@ -61,6 +61,7 @@ label { display: block; color: var(--soft) }
 fieldset { min-width: 0; padding: 0; margin: 8px 0; border: 0 }
 summary { cursor: pointer; color: var(--mint); padding: 4px 0 }
 blockquote, .note { white-space: pre-wrap }
+.sent { max-height: 340px; overflow: auto; font-size: 13px }
 blockquote { background: #0b1928; margin: 8px 0; padding: 12px 14px; border-left: 3px solid #4b9e90;
   border-radius: 0 var(--r1) var(--r1) 0; user-select: text }
 ::selection { background: #75efd640 }

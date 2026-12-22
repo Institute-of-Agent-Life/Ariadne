@@ -63,9 +63,11 @@ export function AcceptancePanel({ tick }: { tick: number }) {
   useEffect(() => {
     void run(async () => setList((await api<{ acceptance: Acceptance[] }>('acceptance')).acceptance))
   }, [tick])
+  const passed = (k: 'synthetic' | 'real') => list.filter(a => a[k].status === 'pass').length
   return <section data-testid="acceptance">
-    <h2>验收</h2>
-    <p>合成检查通过，不代表真实通道已经验证。</p>
+    <details>
+      <summary>验收 · 合成 {passed('synthetic')} / {list.length} · 真实 {passed('real')} / {list.length}</summary>
+      <p>合成检查通过，不代表真实通道已经验证。</p>
     {list.map(a => <article key={a.path} data-testid={'acceptance-' + a.path}>
       <h3>{paths[a.path] ?? a.path}</h3>
       {(['synthetic', 'real'] as const).map(k => <p key={k} data-testid={'acceptance-' + a.path + '-' + k} data-status={a[k].status}>
@@ -73,6 +75,7 @@ export function AcceptancePanel({ tick }: { tick: number }) {
           {{ pass: '通过', fail: '未通过', pending: '待补' }[a[k].status]}</Chip>
         <small> {[...a[k].evidence ?? [], ...(a[k].missing ?? []).map(m => '缺 ' + m)].join('；')}</small></p>)}
     </article>)}
+    </details>
     <Problem>{error}</Problem>
   </section>
 }

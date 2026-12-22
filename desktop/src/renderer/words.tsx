@@ -6,7 +6,7 @@ const words: Record<string, string> = {
   succeeded: '成功', failed: '失败', interrupted: '中断', not_run: '未运行', gap: '缺依据', run_failed: '运行失败',
   refused: '没有启动', missing_program: '找不到程序', hash_mismatch: '文件与登记的不符', source_unreadable: '来源文件读不到',
   invalid_manifest: '清单不合规', path_conflict: '路径冲突', preview_mismatch: '与预览不一致', complete: '完整', partial: '未完成', pass: '通过', adopted: '已采纳',
-  valid: '有效', reversed: '变号', imprecise: '精度不足', ineligible: '不能比较',
+  '不變': '不变', valid: '有效', reversed: '变号', imprecise: '精度不足', ineligible: '不能比较',
   same_value: '没有变化', changed: '有变化', blocked: '路径受阻', not_rerun: '没有重算', not_applicable: '不适用',
   entered: '进入', left: '退出', reweighted: '权重改变', relabeled: '标签改变',
   determined: '已定', undetermined: '未定', kept: '按规则计入', duplicate_text: '同文只计首条',
