@@ -1,0 +1,76 @@
+{
+  "synthetic": true,
+  "goal_set_at": "2025-09-12T09:00:00Z",
+  "adopted_at": "2025-09-12T09:25:00Z",
+  "adopted_confirmed_by": "synthetic-observer",
+  "ended_at": "2025-09-12T09:26:00Z",
+  "segments": [
+    {
+      "kind": "hands_on",
+      "minutes": 20
+    },
+    {
+      "kind": "checking",
+      "minutes": 5
+    }
+  ],
+  "errors_found": 1,
+  "help_requests": 0,
+  "external_reminders": 0,
+  "answers": {},
+  "retell": {
+    "number_source": "合成通报",
+    "change": "恢复一条转发",
+    "unknown": "无法识别因果效应",
+    "question": "通报与结果如何关联",
+    "basis": "月度样本",
+    "next_step": "核对来源",
+    "misunderstood_step": null
+  },
+  "checks": {
+    "question": {
+      "passed": true,
+      "evidence": [
+        {
+          "kind": "session",
+          "id": "retell-session",
+          "sha256": "5158900ca065ebc5824a0d993b9ccfbbaa69da513cb73345438318aa82e0766d"
+        }
+      ],
+      "confirmed_by": "synthetic-observer"
+    },
+    "basis": {
+      "passed": true,
+      "evidence": [
+        {
+          "kind": "session",
+          "id": "retell-session",
+          "sha256": "5158900ca065ebc5824a0d993b9ccfbbaa69da513cb73345438318aa82e0766d"
+        }
+      ],
+      "confirmed_by": "synthetic-observer"
+    },
+    "next_step": {
+      "passed": true,
+      "evidence": [
+        {
+          "kind": "session",
+          "id": "retell-session",
+          "sha256": "5158900ca065ebc5824a0d993b9ccfbbaa69da513cb73345438318aa82e0766d"
+        }
+      ],
+      "confirmed_by": "synthetic-observer"
+    },
+    "refusal": {
+      "passed": true,
+      "evidence": [
+        {
+          "kind": "reject",
+          "id": "retell-reject",
+          "sha256": "62246574c47aa51e8e9e3287612a8594781dd12a2353bfa63e557caed0a794f8"
+        }
+      ],
+      "confirmed_by": "synthetic-observer"
+    }
+  }
+}

@@ -1,0 +1,347 @@
+{
+  "from_unit": "sun",
+  "to_unit": "moon",
+  "forms": [
+    {
+      "text": "增加 1 個百分點",
+      "span": [
+        0,
+        9
+      ],
+      "result": {
+        "ref": {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "measurement",
+          "id": "reply",
+          "version": 2,
+          "sha256": "d15e0da343a2b054032daa9f66d1bcb8e000d4d9e6a659cefa28a73b40572db1"
+        },
+        "locator": {
+          "measurement": {
+            "row": "moon",
+            "column": "score"
+          }
+        }
+      },
+      "document": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "document",
+        "id": "paper/numbers",
+        "version": 1,
+        "sha256": "711e47140fde0d8e7d337541583022ece2eb5dd45e3fba31665fe52229f6f080"
+      },
+      "sentence": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "sentence",
+        "id": "paper/numbers#0",
+        "version": 1,
+        "sha256": "201c7da4c338d041a402da022fbf71d991361e980e2e7a34b04df42df19144a3"
+      }
+    },
+    {
+      "text": "相對增加 5%",
+      "span": [
+        0,
+        7
+      ],
+      "result": {
+        "ref": {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "measurement",
+          "id": "reply",
+          "version": 2,
+          "sha256": "d15e0da343a2b054032daa9f66d1bcb8e000d4d9e6a659cefa28a73b40572db1"
+        },
+        "locator": {
+          "measurement": {
+            "row": "moon",
+            "column": "score"
+          }
+        }
+      },
+      "document": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "document",
+        "id": "paper/numbers",
+        "version": 1,
+        "sha256": "711e47140fde0d8e7d337541583022ece2eb5dd45e3fba31665fe52229f6f080"
+      },
+      "sentence": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "sentence",
+        "id": "paper/numbers#1",
+        "version": 1,
+        "sha256": "7c2e3f1a2e24c0aa175cdf57e8ef175c28d7648319cc0e738e9e359ccc6eae2b"
+      }
+    },
+    {
+      "text": "增加 1%",
+      "span": [
+        0,
+        5
+      ],
+      "result": {
+        "ref": {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "measurement",
+          "id": "reply",
+          "version": 2,
+          "sha256": "d15e0da343a2b054032daa9f66d1bcb8e000d4d9e6a659cefa28a73b40572db1"
+        },
+        "locator": {
+          "measurement": {
+            "row": "moon",
+            "column": "score"
+          }
+        }
+      },
+      "document": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "document",
+        "id": "paper/numbers",
+        "version": 1,
+        "sha256": "711e47140fde0d8e7d337541583022ece2eb5dd45e3fba31665fe52229f6f080"
+      },
+      "sentence": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "sentence",
+        "id": "paper/numbers#2",
+        "version": 1,
+        "sha256": "91278cd5a6b06c0a44d64971cfb41ea6717515a0e44cc60bca1cc17beca00784"
+      }
+    },
+    {
+      "text": "相對增加 1%",
+      "span": [
+        0,
+        7
+      ],
+      "result": {
+        "ref": {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "measurement",
+          "id": "reply",
+          "version": 2,
+          "sha256": "d15e0da343a2b054032daa9f66d1bcb8e000d4d9e6a659cefa28a73b40572db1"
+        },
+        "locator": {
+          "measurement": {
+            "row": "moon",
+            "column": "score"
+          }
+        }
+      },
+      "document": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "document",
+        "id": "paper/numbers",
+        "version": 1,
+        "sha256": "711e47140fde0d8e7d337541583022ece2eb5dd45e3fba31665fe52229f6f080"
+      },
+      "sentence": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "sentence",
+        "id": "paper/numbers#3",
+        "version": 1,
+        "sha256": "298a309b0fd2937649e85fa3b74daccb1ccb3f672fdc844a2946556c74ffe384"
+      }
+    }
+  ],
+  "rounding": [
+    {
+      "text": "0.21",
+      "span": [
+        0,
+        4
+      ],
+      "result": {
+        "ref": {
+          "kind": "comparison",
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "id": "74be4dfc4ed4943b3f6bf8a2db916aab14e95e2d537dee46014f694aa18c12a9",
+          "version": 0,
+          "sha256": "74be4dfc4ed4943b3f6bf8a2db916aab14e95e2d537dee46014f694aa18c12a9"
+        },
+        "locator": {
+          "comparison": {
+            "table": "cells",
+            "key": "A",
+            "field": "estimate"
+          }
+        }
+      },
+      "document": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "document",
+        "id": "paper/numbers",
+        "version": 1,
+        "sha256": "711e47140fde0d8e7d337541583022ece2eb5dd45e3fba31665fe52229f6f080"
+      },
+      "sentence": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "sentence",
+        "id": "paper/numbers#4",
+        "version": 1,
+        "sha256": "207e96f0842d64f3794482df77b130336a46bc7d923fa84ce4236d4dec94ad5e"
+      }
+    },
+    {
+      "text": "0.215",
+      "span": [
+        0,
+        5
+      ],
+      "result": {
+        "ref": {
+          "kind": "comparison",
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "id": "74be4dfc4ed4943b3f6bf8a2db916aab14e95e2d537dee46014f694aa18c12a9",
+          "version": 0,
+          "sha256": "74be4dfc4ed4943b3f6bf8a2db916aab14e95e2d537dee46014f694aa18c12a9"
+        },
+        "locator": {
+          "comparison": {
+            "table": "cells",
+            "key": "A",
+            "field": "estimate"
+          }
+        }
+      },
+      "document": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "document",
+        "id": "paper/numbers",
+        "version": 1,
+        "sha256": "711e47140fde0d8e7d337541583022ece2eb5dd45e3fba31665fe52229f6f080"
+      },
+      "sentence": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "sentence",
+        "id": "paper/numbers#5",
+        "version": 1,
+        "sha256": "09284d168e7f5c97d68eef1483d7fec686004ea98ba1064446b9444cd7dd8089"
+      }
+    },
+    {
+      "text": "0.23",
+      "span": [
+        0,
+        4
+      ],
+      "result": {
+        "ref": {
+          "kind": "comparison",
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "id": "74be4dfc4ed4943b3f6bf8a2db916aab14e95e2d537dee46014f694aa18c12a9",
+          "version": 0,
+          "sha256": "74be4dfc4ed4943b3f6bf8a2db916aab14e95e2d537dee46014f694aa18c12a9"
+        },
+        "locator": {
+          "comparison": {
+            "table": "cells",
+            "key": "A",
+            "field": "estimate"
+          }
+        }
+      },
+      "document": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "document",
+        "id": "paper/numbers",
+        "version": 1,
+        "sha256": "711e47140fde0d8e7d337541583022ece2eb5dd45e3fba31665fe52229f6f080"
+      },
+      "sentence": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "sentence",
+        "id": "paper/numbers#6",
+        "version": 1,
+        "sha256": "b4de7e78a1c13479c90dc7ee5ba08b6ed95fee0fb46ff18aa1d4ba3e22a20631"
+      }
+    }
+  ],
+  "digits": 2,
+  "cell": {
+    "ref": {
+      "kind": "comparison",
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "id": "74be4dfc4ed4943b3f6bf8a2db916aab14e95e2d537dee46014f694aa18c12a9",
+      "version": 0,
+      "sha256": "74be4dfc4ed4943b3f6bf8a2db916aab14e95e2d537dee46014f694aa18c12a9"
+    },
+    "locator": {
+      "comparison": {
+        "table": "cells",
+        "key": "D",
+        "field": "estimate"
+      }
+    }
+  },
+  "denominator": 0
+}

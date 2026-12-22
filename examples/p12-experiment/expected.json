@@ -1,0 +1,888 @@
+{
+  "synthetic": true,
+  "design": {
+    "measured": {
+      "groups": 2,
+      "cost": 300,
+      "complete": true,
+      "planned_n": null,
+      "lost": []
+    },
+    "cross": {
+      "groups": 4,
+      "cost": 500,
+      "complete": true,
+      "planned_n": null,
+      "lost": []
+    },
+    "deleted": {
+      "groups": 3,
+      "cost": 400,
+      "complete": false,
+      "planned_n": null,
+      "lost": [
+        "speed",
+        "urgency",
+        "interaction"
+      ]
+    },
+    "split": {
+      "slow": [
+        "slow-low",
+        "slow-high"
+      ],
+      "fast": [
+        "fast-low",
+        "fast-high"
+      ]
+    },
+    "copy": {
+      "distinguishable": false,
+      "kind": "combined"
+    },
+    "correlation": {
+      "distinguishable": false
+    },
+    "unique": {
+      "kind": "differs",
+      "results": {
+        "+": "distinguishes",
+        "-": "distinguishes",
+        "0": "supports_neither"
+      },
+      "distinguishable": true
+    },
+    "second": {
+      "kind": "differs",
+      "results": {
+        "+": "distinguishes",
+        "-": "distinguishes",
+        "0": "supports_neither"
+      }
+    },
+    "shared": {
+      "kind": "shared",
+      "results": {
+        "+": "compatible_with_both",
+        "-": "supports_neither",
+        "0": "supports_neither"
+      },
+      "distinguishable": false
+    },
+    "unknown": {
+      "kind": "undetermined",
+      "results": {
+        "+": "undetermined",
+        "-": "undetermined",
+        "0": "undetermined"
+      }
+    },
+    "speed": {
+      "unintended": false,
+      "diff": [
+        [
+          "5",
+          "1"
+        ]
+      ],
+      "counts": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "tone": {
+      "unintended": true,
+      "diff": [
+        [
+          "您好。",
+          "快點！"
+        ],
+        [
+          "5",
+          "1"
+        ]
+      ],
+      "counts": [
+        0,
+        0,
+        0,
+        -1,
+        0
+      ]
+    },
+    "recall": true,
+    "prompt": true
+  },
+  "power": {
+    "variance": 0.036,
+    "ratio": {
+      "forward": {
+        "feasible": true,
+        "q": 27,
+        "recruit": [
+          27,
+          54
+        ],
+        "cost": 1670,
+        "method": "normal",
+        "detectable": 0.39620398115993455
+      },
+      "minimum": {
+        "feasible": true,
+        "q": 10,
+        "recruit": [
+          10,
+          20
+        ],
+        "cost": 650,
+        "method": "normal",
+        "detectable": 0.6510295735639441
+      },
+      "formula": 27,
+      "limited": true,
+      "choices": [],
+      "reverse": {
+        "feasible": true,
+        "q": 27,
+        "recruit": [
+          27,
+          54
+        ],
+        "cost": 1670,
+        "method": "normal",
+        "detectable": 0.39620398115993455
+      }
+    },
+    "loss": {
+      "forward": {
+        "feasible": true,
+        "q": 17,
+        "recruit": [
+          40,
+          60
+        ],
+        "cost": 2050,
+        "method": "normal",
+        "detectable": 0.39230039846308573
+      },
+      "minimum": {
+        "feasible": true,
+        "q": 5,
+        "recruit": [
+          12,
+          18
+        ],
+        "cost": 650,
+        "method": "normal",
+        "detectable": 0.7233661928488266
+      },
+      "formula": 17,
+      "limited": true,
+      "choices": [],
+      "reverse": {
+        "feasible": true,
+        "q": 17,
+        "recruit": [
+          40,
+          60
+        ],
+        "cost": 2050,
+        "method": "normal",
+        "detectable": 0.39230039846308573
+      }
+    },
+    "free": {
+      "forward": {
+        "feasible": true,
+        "q": 27,
+        "recruit": [
+          27,
+          54
+        ],
+        "cost": 50,
+        "method": "normal",
+        "detectable": 0.39620398115993455
+      },
+      "minimum": {
+        "feasible": true,
+        "q": 10,
+        "recruit": [
+          10,
+          20
+        ],
+        "cost": 50,
+        "method": "normal",
+        "detectable": 0.6510295735639441
+      },
+      "formula": 27,
+      "limited": false,
+      "choices": [],
+      "reverse": {
+        "feasible": true,
+        "q": 50,
+        "recruit": [
+          50,
+          100
+        ],
+        "cost": 50,
+        "method": "normal",
+        "detectable": 0.2911492763703358
+      }
+    },
+    "small": {
+      "forward": {
+        "feasible": true,
+        "q": 10,
+        "recruit": [
+          10,
+          20
+        ],
+        "cost": 650,
+        "method": "normal",
+        "detectable": 0.6510295735639441
+      },
+      "minimum": {
+        "feasible": true,
+        "q": 10,
+        "recruit": [
+          10,
+          20
+        ],
+        "cost": 650,
+        "method": "normal",
+        "detectable": 0.6510295735639441
+      },
+      "formula": 2,
+      "limited": true,
+      "choices": [
+        "minimum",
+        "simulation"
+      ],
+      "reverse": {
+        "feasible": true,
+        "q": 10,
+        "recruit": [
+          10,
+          20
+        ],
+        "cost": 650,
+        "method": "normal",
+        "detectable": 0.6510295735639441
+      }
+    },
+    "tight": {
+      "forward": {
+        "feasible": true,
+        "q": 27,
+        "recruit": [
+          27,
+          54
+        ],
+        "cost": 1670,
+        "method": "normal",
+        "detectable": 0.39620398115993455
+      },
+      "minimum": {
+        "feasible": true,
+        "q": 10,
+        "recruit": [
+          10,
+          20
+        ],
+        "cost": 650,
+        "method": "normal",
+        "detectable": 0.6510295735639441
+      },
+      "formula": 27,
+      "limited": true,
+      "choices": [],
+      "reverse": {
+        "feasible": false,
+        "q": null,
+        "recruit": [],
+        "cost": null,
+        "method": "infeasible",
+        "minimum_cost": 650
+      }
+    }
+  },
+  "population": {
+    "main_analysis": {
+      "missing": "complete_case",
+      "included": 23,
+      "imputed": []
+    },
+    "estimates": {
+      "formal": 2.0,
+      "simulation": 0.0
+    },
+    "authorized_overlap": "overlap",
+    "unaligned": "unverified",
+    "n_assign": 8,
+    "n_observe": 24,
+    "itt": [
+      "T01-1",
+      "T01-2",
+      "T01-3",
+      "T02-1",
+      "T02-2",
+      "T02-3",
+      "T03-1",
+      "T03-2",
+      "T03-3",
+      "T04-1",
+      "T04-2",
+      "T04-3",
+      "T05-1",
+      "T05-2",
+      "T05-3",
+      "T06-1",
+      "T06-2",
+      "T06-3",
+      "T07-1",
+      "T07-2",
+      "T07-3",
+      "T08-1",
+      "T08-2",
+      "T08-3"
+    ],
+    "per_protocol": [
+      "T01-1",
+      "T01-2",
+      "T01-3",
+      "T02-1",
+      "T02-2",
+      "T02-3",
+      "T04-1",
+      "T04-2",
+      "T04-3",
+      "T05-1",
+      "T05-2",
+      "T05-3",
+      "T06-1",
+      "T06-2",
+      "T06-3",
+      "T07-1",
+      "T07-2",
+      "T07-3",
+      "T08-1",
+      "T08-2",
+      "T08-3"
+    ],
+    "complete": [
+      "T01-1",
+      "T01-2",
+      "T01-3",
+      "T02-1",
+      "T02-3",
+      "T03-1",
+      "T03-2",
+      "T03-3",
+      "T04-1",
+      "T04-2",
+      "T04-3",
+      "T05-1",
+      "T05-2",
+      "T05-3",
+      "T06-1",
+      "T06-2",
+      "T06-3",
+      "T07-1",
+      "T07-2",
+      "T07-3",
+      "T08-1",
+      "T08-2",
+      "T08-3"
+    ],
+    "imputed": [
+      "T02-2"
+    ],
+    "draws": [
+      {
+        "observe_unit": "T02-2",
+        "draw": 1,
+        "value": 7
+      },
+      {
+        "observe_unit": "T02-2",
+        "draw": 2,
+        "value": 7
+      }
+    ],
+    "ignored": [
+      "T03"
+    ],
+    "deviations": [
+      "T03"
+    ],
+    "primary_received": false,
+    "swapped": false,
+    "contradiction": false,
+    "comparable": false,
+    "differences": [
+      "measure",
+      "estimand",
+      "outcome_kind"
+    ],
+    "pilot": "redo_material",
+    "notice": "一項是行為，一項是意願，不構成直接矛盾",
+    "exploration": "overlap",
+    "automatic": [],
+    "assistant": [],
+    "single": [
+      "recruit"
+    ],
+    "both": [
+      "recruit",
+      "pay"
+    ]
+  },
+  "simulation": {
+    "cells": [
+      {
+        "condition": "base",
+        "mechanism": "warm",
+        "valid": 400,
+        "right": 360,
+        "wrong": 20,
+        "undecided": 20,
+        "rate": 0.9,
+        "ci": [
+          0.855215556898969,
+          0.9349209138707977
+        ],
+        "threshold": "above"
+      },
+      {
+        "condition": "base",
+        "mechanism": "skill",
+        "valid": 400,
+        "right": 360,
+        "wrong": 20,
+        "undecided": 20,
+        "rate": 0.9,
+        "ci": [
+          0.855215556898969,
+          0.9349209138707977
+        ],
+        "threshold": "above"
+      },
+      {
+        "condition": "noise",
+        "mechanism": "warm",
+        "valid": 400,
+        "right": 200,
+        "wrong": 20,
+        "undecided": 180,
+        "rate": 0.5,
+        "ci": [
+          0.43467514752993,
+          0.56532485247007
+        ],
+        "threshold": "below"
+      },
+      {
+        "condition": "noise",
+        "mechanism": "skill",
+        "valid": 400,
+        "right": 200,
+        "wrong": 20,
+        "undecided": 180,
+        "rate": 0.5,
+        "ci": [
+          0.43467514752993,
+          0.56532485247007
+        ],
+        "threshold": "below"
+      },
+      {
+        "condition": "boundary",
+        "mechanism": "warm",
+        "valid": 400,
+        "right": 320,
+        "wrong": 20,
+        "undecided": 60,
+        "rate": 0.8,
+        "ci": [
+          0.7437608981906862,
+          0.8489129098392993
+        ],
+        "threshold": "undecided"
+      },
+      {
+        "condition": "boundary",
+        "mechanism": "skill",
+        "valid": 400,
+        "right": 320,
+        "wrong": 20,
+        "undecided": 60,
+        "rate": 0.8,
+        "ci": [
+          0.7437608981906862,
+          0.8489129098392993
+        ],
+        "threshold": "undecided"
+      }
+    ],
+    "seeds": [
+      [
+        18227952306418189918,
+        5672602123879965608
+      ],
+      [
+        3554849375290304412,
+        4128359793818638299
+      ],
+      [
+        6371273306667810522,
+        9086223900882877572
+      ]
+    ],
+    "results": {
+      "zero": {
+        "valid": 400,
+        "invalid": 0,
+        "executed": 400,
+        "rate": 0.05,
+        "mc_se": 0.010897247358851683,
+        "bias": 0,
+        "bias_se": 0.011250174044880382,
+        "coverage": 0.95,
+        "ci": [
+          0.026168673351889993,
+          0.08508116039760694
+        ],
+        "stop": "precision",
+        "verdict": "pass"
+      },
+      "known": {
+        "valid": 400,
+        "invalid": 0,
+        "executed": 400,
+        "rate": 1.0,
+        "mc_se": 0.0,
+        "bias": 0,
+        "bias_se": 0.011250174044880382,
+        "coverage": 0.95,
+        "ci": [
+          0.9149188396023931,
+          0.97383132664811
+        ],
+        "stop": "precision",
+        "verdict": "pass"
+      },
+      "loss": {
+        "valid": 400,
+        "invalid": 0,
+        "executed": 400,
+        "rate": 1.0,
+        "mc_se": 0.0,
+        "bias": 0,
+        "bias_se": 0.012151576799471346,
+        "coverage": 0.95,
+        "ci": [
+          0.9149188396023931,
+          0.97383132664811
+        ],
+        "stop": "precision",
+        "verdict": "pass"
+      },
+      "bad": {
+        "valid": 0,
+        "invalid": 600,
+        "share": 1,
+        "ci": [
+          0.9912083456645462,
+          1
+        ],
+        "verdict": "pass",
+        "stop": "fixed",
+        "executed": 600
+      },
+      "unequal": {
+        "valid": 400,
+        "invalid": 0,
+        "executed": 400,
+        "rate": 1.0,
+        "mc_se": 0.0,
+        "bias": 0,
+        "bias_se": 0.009742936519862746,
+        "coverage": 0.95,
+        "ci": [
+          0.9149188396023931,
+          0.97383132664811
+        ],
+        "stop": "precision",
+        "verdict": "report_only"
+      }
+    },
+    "total": "pass",
+    "mixed": "fail",
+    "all_fails": "invalid",
+    "short": "inconclusive",
+    "short_reps": 200,
+    "equivalence_rates": [
+      0.025,
+      0.025,
+      1.0
+    ],
+    "uncovered": "inconclusive",
+    "low400": {
+      "verdict": "inconclusive",
+      "lower": 0.986841546053103
+    },
+    "low600": {
+      "verdict": "pass",
+      "lower": 0.9912083456645296
+    },
+    "negative": true,
+    "equivalence": "0",
+    "resumed": true,
+    "added": 397,
+    "no_valid": {
+      "verdict": "fail",
+      "executed": 1000
+    },
+    "overestimate": {
+      "valid": 400,
+      "invalid": 0,
+      "executed": 400,
+      "rate": 1.0,
+      "mc_se": 0.0,
+      "bias": 2,
+      "bias_se": 0.011250174044880382,
+      "coverage": 0,
+      "ci": [
+        0,
+        0.013158453946886084
+      ],
+      "stop": "precision",
+      "verdict": "fail"
+    },
+    "vector": {
+      "valid": 400,
+      "right": 360,
+      "wrong": 20,
+      "undecided": 20,
+      "rate": 0.9,
+      "ci": [
+        0.855215556898969,
+        0.9349209138707977
+      ],
+      "threshold": "above"
+    }
+  },
+  "visibility": {
+    "Q9072": {
+      "raw_different": true,
+      "neutral_equal": true
+    },
+    "Q9073": {
+      "raw_different": true,
+      "neutral_equal": true
+    },
+    "Q9074": {
+      "raw_different": true,
+      "neutral_equal": true
+    },
+    "Q9075": {
+      "raw_different": true,
+      "neutral_equal": true
+    },
+    "Q9076": {
+      "raw_different": true,
+      "neutral_equal": true
+    },
+    "Q9077": {
+      "raw_different": true,
+      "neutral_equal": true
+    },
+    "Q9078": {
+      "raw_different": true,
+      "neutral_equal": true
+    },
+    "Q9079": {
+      "raw_different": true,
+      "neutral_equal": true
+    },
+    "Q9080": {
+      "raw_different": true,
+      "neutral_equal": true
+    },
+    "Q9081": {
+      "raw_different": true,
+      "neutral_equal": true
+    },
+    "duration": true,
+    "success_failure": true,
+    "status": "status_protected",
+    "sealed": "sealed_set",
+    "public": [
+      [
+        1,
+        "dispatch",
+        0
+      ],
+      [
+        2,
+        "ordinary",
+        600
+      ],
+      [
+        3,
+        "slot_ended",
+        660
+      ]
+    ],
+    "backfill": [
+      [
+        4,
+        "finished",
+        599,
+        true
+      ],
+      [
+        4,
+        "finished",
+        601,
+        true
+      ]
+    ]
+  },
+  "protocol": {
+    "lock_allowed": true,
+    "unconfirmed": {
+      "allowed": false,
+      "reasons": [
+        "pilot_overlap decision"
+      ],
+      "independence": "overlap"
+    },
+    "hand_simulated": false,
+    "preserved": true,
+    "sealed_reveal": false,
+    "active_held": true,
+    "forged_simulation": false,
+    "manual_order": "after",
+    "clock_revision": "order_unverified",
+    "cost_retry": {
+      "allowed": false,
+      "reasons": [
+        "attempts_exhausted"
+      ]
+    },
+    "analysis_swap": false,
+    "override": false,
+    "lock_edit": false,
+    "data": false,
+    "code": false,
+    "caps": false,
+    "status_peek": {
+      "retry": "check_remaining",
+      "exposure": "execution_status",
+      "estimate_visible": false
+    },
+    "wrong_version": "overlap",
+    "same_size": {
+      "started": false,
+      "reason": "snapshot_changed",
+      "preflight": true
+    },
+    "copy_revoke": {
+      "started": false,
+      "reason": "revoked",
+      "preflight": true
+    },
+    "double": 1,
+    "hand_confirm": false,
+    "abandon": {
+      "phase": "completed",
+      "attempts": 1
+    },
+    "retry": {
+      "phase": "completed",
+      "attempts": 2
+    },
+    "stagger": {
+      "phase": "completed",
+      "attempts": 2
+    },
+    "unrelated": false,
+    "mechanical": {
+      "main": true,
+      "alt": false
+    },
+    "completed": {
+      "rerun": false,
+      "reveal": false,
+      "acknowledged": true
+    },
+    "B": "ready",
+    "C": "new",
+    "manual": "overlap",
+    "delayed": "after",
+    "unknown": "unverified",
+    "new_analysis": "after",
+    "changed": "criteria_added",
+    "original": "criteria_met",
+    "both": "both",
+    "peek": "overlap",
+    "rename": "overlap",
+    "window": "overlap",
+    "reset": "overlap",
+    "recovery": {
+      "reserve": {
+        "state": "released",
+        "charged": 0,
+        "reason": "not_started",
+        "cost": 0,
+        "copied": false
+      },
+      "consume": {
+        "state": "released",
+        "charged": 0,
+        "reason": "not_started",
+        "cost": 0,
+        "copied": false
+      },
+      "copy": {
+        "state": "released",
+        "charged": 0,
+        "reason": "not_started",
+        "cost": 0,
+        "copied": true
+      },
+      "receipt": {
+        "state": "settled",
+        "charged": 1,
+        "reason": "receipt",
+        "cost": 100,
+        "copied": true
+      },
+      "live": {
+        "state": "consumed",
+        "charged": 1,
+        "reason": "running",
+        "cost": 100,
+        "copied": true
+      },
+      "dead": {
+        "state": "settled",
+        "charged": 1,
+        "reason": "interrupted",
+        "cost": 100,
+        "copied": true
+      },
+      "unreadable": {
+        "state": "unknown",
+        "charged": 1,
+        "reason": "unreadable",
+        "cost": 100,
+        "copied": true
+      }
+    }
+  }
+}

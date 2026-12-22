@@ -1,0 +1,236 @@
+{
+  "hypothesis": "H1",
+  "versions": [
+    [
+      "回覆",
+      "正",
+      "全部",
+      "急迫"
+    ],
+    [
+      "回覆",
+      "正",
+      "部分",
+      "信任"
+    ],
+    [
+      "回覆",
+      "正",
+      "全部",
+      "信任"
+    ],
+    [
+      "回覆",
+      "正",
+      "全部",
+      "急迫"
+    ]
+  ],
+  "dates": [
+    "2026-01-01T00:00:00Z",
+    "2026-01-02T00:00:00Z",
+    "2026-01-03T00:00:00Z",
+    "2026-01-04T00:00:00Z"
+  ],
+  "available": "2026-01-03T00:00:00Z",
+  "locked": [],
+  "reviewers": [
+    {
+      "option": "加入控制",
+      "estimand": "conditional",
+      "check": "left"
+    },
+    {
+      "option": "避免過度控制",
+      "estimand": "total",
+      "check": "right"
+    }
+  ],
+  "declared": "done",
+  "trusted": [],
+  "rights": {
+    "home": [
+      "north",
+      "south"
+    ],
+    "levels": {
+      "north": "full",
+      "south": "none"
+    },
+    "sources": {
+      "draft": [
+        "comparison"
+      ],
+      "comparison": [
+        "north",
+        "south"
+      ]
+    },
+    "states": [
+      "full",
+      "neutral",
+      "revoked"
+    ],
+    "content": "係數為正 0.21，屬相關",
+    "uses": [
+      {
+        "ref": {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "claim",
+          "id": "source-0",
+          "version": 1,
+          "sha256": "d4e127b57f03cec2c5223e7826c1f1ebf6b2f9ceb38701dc9d30ee4186ac3fa2"
+        },
+        "use": "derived"
+      },
+      {
+        "ref": {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "claim",
+          "id": "source-1",
+          "version": 1,
+          "sha256": "ff8af93293b5ba55a57120df7c19439279c730d11b4e7e631ea14cdaf3e4ce34"
+        },
+        "use": "derived"
+      },
+      {
+        "ref": {
+          "study": {
+            "id": "south",
+            "synthetic": true
+          },
+          "kind": "claim",
+          "id": "source-2",
+          "version": 1,
+          "sha256": "61bfdde00921dc0080e822392fdab25bb5ae08784f3b7c5a30886db9c36b66fd"
+        },
+        "use": "copy"
+      }
+    ],
+    "registry": [
+      {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "claim",
+        "id": "source-0",
+        "version": 1,
+        "sha256": "d4e127b57f03cec2c5223e7826c1f1ebf6b2f9ceb38701dc9d30ee4186ac3fa2"
+      },
+      {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "claim",
+        "id": "source-1",
+        "version": 1,
+        "sha256": "ff8af93293b5ba55a57120df7c19439279c730d11b4e7e631ea14cdaf3e4ce34"
+      },
+      {
+        "study": {
+          "id": "south",
+          "synthetic": true
+        },
+        "kind": "claim",
+        "id": "source-2",
+        "version": 1,
+        "sha256": "61bfdde00921dc0080e822392fdab25bb5ae08784f3b7c5a30886db9c36b66fd"
+      }
+    ]
+  },
+  "free": [
+    "已完成穩健檢驗",
+    "估計為 0.21",
+    "謝謝提問"
+  ],
+  "confirmed": [
+    "9de9b6673a5c795b1fd0eabf7b483f06329ab63a053461f473dfd6b1944d3d98"
+  ],
+  "export": [
+    "paper",
+    "figure",
+    "dependencies"
+  ],
+  "redact": [
+    "account",
+    "quote",
+    "path",
+    "person"
+  ],
+  "planned_checks": [
+    {
+      "id": "left",
+      "expects": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "proposal",
+        "id": "measurement-upgrade",
+        "version": 0,
+        "sha256": "a09418ae7b3649a8d5f4846d45c4172ae6a8e1581e781f1de0b36289528b8eac"
+      }
+    },
+    {
+      "id": "right",
+      "expects": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "rerun",
+        "id": "upgrade",
+        "version": 1,
+        "sha256": "ead1b0877cab2e77780b2c886ce18583f3417cd940fe83c2348bbfe144d6d40f"
+      }
+    }
+  ],
+  "binding": {
+    "step": "A",
+    "gen": 1,
+    "proposal": {
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "proposal",
+      "id": "measurement-upgrade",
+      "version": 0,
+      "sha256": "a09418ae7b3649a8d5f4846d45c4172ae6a8e1581e781f1de0b36289528b8eac"
+    },
+    "stream": "events",
+    "event_seq": 3
+  },
+  "rerun": {
+    "study": {
+      "id": "north",
+      "synthetic": true
+    },
+    "kind": "rerun",
+    "id": "upgrade",
+    "version": 1,
+    "sha256": "ead1b0877cab2e77780b2c886ce18583f3417cd940fe83c2348bbfe144d6d40f"
+  },
+  "events": [
+    {
+      "seq": 1,
+      "op": "choose",
+      "by": "researcher",
+      "option": "conditional"
+    }
+  ],
+  "fields": [
+    "account",
+    "quote",
+    "path",
+    "person"
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "synthetic": true,
+  "at": "2025-09-26T09:00:00Z",
+  "reason": "合成计时漏计复核",
+  "segments": [
+    {
+      "kind": "hands_on",
+      "minutes": 20
+    },
+    {
+      "kind": "checking",
+      "minutes": 10
+    }
+  ]
+}

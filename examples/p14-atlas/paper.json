@@ -1,0 +1,1570 @@
+{
+  "arms": [
+    [
+      0,
+      0
+    ],
+    [
+      0,
+      1
+    ],
+    [
+      1,
+      0
+    ],
+    [
+      1,
+      1
+    ]
+  ],
+  "feelings": [
+    [
+      0,
+      0
+    ],
+    [
+      1,
+      1
+    ]
+  ],
+  "mechanisms": [
+    "effort",
+    "accuracy",
+    "confidence"
+  ],
+  "follow": "independent burden",
+  "destinations": [
+    {
+      "id": "ext",
+      "kind": "extension",
+      "core_question": "time",
+      "overlap": [
+        {
+          "study": "甲",
+          "kind": "experiment",
+          "id": "draft",
+          "version": 1,
+          "sha256": "f6cadede89559ea85fa25966f6bdd0fb8116b3c02d304cf0509cf5f439b41455"
+        }
+      ],
+      "missing": "check",
+      "cost": 8,
+      "due": "2026-07-01T00:00:00Z"
+    },
+    {
+      "id": "sep",
+      "kind": "separate_study",
+      "core_question": "motivation",
+      "overlap": [
+        {
+          "study": "甲",
+          "kind": "experiment",
+          "id": "check",
+          "version": 1,
+          "sha256": "51d6491792f2d90afd0289301ff19e1aae23fda014d1be400731a6e5b2c7e103"
+        }
+      ],
+      "missing": "sample",
+      "cost": 13,
+      "due": "2026-08-01T00:00:00Z"
+    }
+  ],
+  "decisions": [
+    {
+      "seq": 1,
+      "actor": "researcher",
+      "op": "adopt",
+      "destination": "ext",
+      "option": {
+        "study": "甲",
+        "kind": "mechanism_option",
+        "id": "option",
+        "version": 1,
+        "sha256": "fc611fb92ae9656bee3ac087318b29260e396a7adee0da21ba5a4571541750e1"
+      }
+    },
+    {
+      "seq": 2,
+      "actor": "researcher",
+      "op": "adopt",
+      "destination": "sep",
+      "option": {
+        "study": "甲",
+        "kind": "mechanism_option",
+        "id": "option",
+        "version": 1,
+        "sha256": "fc611fb92ae9656bee3ac087318b29260e396a7adee0da21ba5a4571541750e1"
+      }
+    },
+    {
+      "seq": 3,
+      "actor": "researcher",
+      "op": "defer",
+      "pair": {
+        "study": "甲",
+        "kind": "structure_pair",
+        "id": "pair",
+        "version": 0,
+        "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+      },
+      "reason": "independent burden"
+    }
+  ],
+  "confirmed": false,
+  "seats": [
+    "Claude Code",
+    "Codex",
+    "agy"
+  ],
+  "structures": {
+    "merged": {
+      "p1": [
+        "draft",
+        "check",
+        "total"
+      ]
+    },
+    "split": {
+      "p1": [
+        "draft"
+      ],
+      "p2": [
+        "check"
+      ]
+    }
+  },
+  "needs": {
+    "total": [
+      "draft",
+      "check"
+    ]
+  },
+  "moved": "check",
+  "synthesis": [
+    "total"
+  ],
+  "figures": [
+    [
+      "other",
+      "plot"
+    ],
+    [
+      "plot"
+    ]
+  ],
+  "unit": [
+    "s",
+    "min"
+  ],
+  "work": {
+    "joint": [
+      30,
+      60
+    ],
+    "split": [
+      50,
+      60
+    ]
+  },
+  "common": 60,
+  "deadline": "2026-08-01T12:00:00Z",
+  "change": 30,
+  "goals": [
+    "speed",
+    "independence"
+  ],
+  "reopen": [
+    "2026-01-01T00:00:00Z",
+    "2026-07-01T00:00:00Z",
+    "old",
+    "current"
+  ],
+  "restored": "version A",
+  "lost": "7e2d46d6f5bd5455e653bb327c7629f160e1dc434ca832c4b8b74879b54fcd9d",
+  "placeholder": "[待補]",
+  "objects": {
+    "甲merged1": {
+      "study": "甲",
+      "kind": "paper_structure",
+      "id": "merged",
+      "version": 1,
+      "content": {
+        "p1": [
+          "draft",
+          "check",
+          "total"
+        ]
+      }
+    },
+    "甲split1": {
+      "study": "甲",
+      "kind": "paper_structure",
+      "id": "split",
+      "version": 1,
+      "content": {
+        "p1": [
+          "draft"
+        ],
+        "p2": [
+          "check"
+        ]
+      }
+    },
+    "甲pair0": {
+      "study": "甲",
+      "kind": "structure_pair",
+      "id": "pair",
+      "version": 0,
+      "content": {
+        "joint": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "merged",
+          "version": 1,
+          "sha256": "760d84a738082e3856db65a34f594b493e0bd40a41190b01e073554a1eacb078"
+        },
+        "split": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "split",
+          "version": 1,
+          "sha256": "09b4dd8c2f4313096bd4bfde6f54320fbaca8783849ee17e38a738a55e8e1e9d"
+        },
+        "shared_work": 60,
+        "goals": "speed",
+        "deadline": "2026-08-01T12:00:00Z"
+      }
+    },
+    "甲proof0-0p11": {
+      "study": "甲",
+      "kind": "evidence",
+      "id": "proof0-0p1",
+      "version": 1,
+      "content": {
+        "item": "total"
+      }
+    },
+    "甲op0-0p10": {
+      "study": "甲",
+      "kind": "opinion",
+      "id": "op0-0p1",
+      "version": 0,
+      "content": {
+        "seat": "Claude Code",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "merged",
+          "version": 1,
+          "sha256": "760d84a738082e3856db65a34f594b493e0bd40a41190b01e073554a1eacb078"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "paper_key": "p1",
+        "item": "total",
+        "evidence": {
+          "study": "甲",
+          "kind": "evidence",
+          "id": "proof0-0p1",
+          "version": 1,
+          "sha256": "f867ca415b0709d22366aedfb8e9b98f776479f0217577a6f9fbb8e5699dd2a6"
+        }
+      }
+    },
+    "甲proof0-1p11": {
+      "study": "甲",
+      "kind": "evidence",
+      "id": "proof0-1p1",
+      "version": 1,
+      "content": {
+        "item": "draft"
+      }
+    },
+    "甲op0-1p10": {
+      "study": "甲",
+      "kind": "opinion",
+      "id": "op0-1p1",
+      "version": 0,
+      "content": {
+        "seat": "Claude Code",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "split",
+          "version": 1,
+          "sha256": "09b4dd8c2f4313096bd4bfde6f54320fbaca8783849ee17e38a738a55e8e1e9d"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "paper_key": "p1",
+        "item": "draft",
+        "evidence": {
+          "study": "甲",
+          "kind": "evidence",
+          "id": "proof0-1p1",
+          "version": 1,
+          "sha256": "740c8a22d0f990a52f00d66cfd422aaf3d6c825a2b6e27bd74106da4baea56f4"
+        }
+      }
+    },
+    "甲proof0-1p21": {
+      "study": "甲",
+      "kind": "evidence",
+      "id": "proof0-1p2",
+      "version": 1,
+      "content": {
+        "item": "check"
+      }
+    },
+    "甲op0-1p20": {
+      "study": "甲",
+      "kind": "opinion",
+      "id": "op0-1p2",
+      "version": 0,
+      "content": {
+        "seat": "Claude Code",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "split",
+          "version": 1,
+          "sha256": "09b4dd8c2f4313096bd4bfde6f54320fbaca8783849ee17e38a738a55e8e1e9d"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "paper_key": "p2",
+        "item": "check",
+        "evidence": {
+          "study": "甲",
+          "kind": "evidence",
+          "id": "proof0-1p2",
+          "version": 1,
+          "sha256": "85602556249c61ea2d200ff4a470299619e94ca2f2e5560bb6bae42db6d399b0"
+        }
+      }
+    },
+    "甲proof0-2p11": {
+      "study": "甲",
+      "kind": "evidence",
+      "id": "proof0-2p1",
+      "version": 1,
+      "content": {
+        "item": "total"
+      }
+    },
+    "甲op0-2p10": {
+      "study": "甲",
+      "kind": "opinion",
+      "id": "op0-2p1",
+      "version": 0,
+      "content": {
+        "seat": "Codex",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "merged",
+          "version": 1,
+          "sha256": "760d84a738082e3856db65a34f594b493e0bd40a41190b01e073554a1eacb078"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "paper_key": "p1",
+        "item": "total",
+        "evidence": {
+          "study": "甲",
+          "kind": "evidence",
+          "id": "proof0-2p1",
+          "version": 1,
+          "sha256": "f867ca415b0709d22366aedfb8e9b98f776479f0217577a6f9fbb8e5699dd2a6"
+        }
+      }
+    },
+    "甲proof0-3p11": {
+      "study": "甲",
+      "kind": "evidence",
+      "id": "proof0-3p1",
+      "version": 1,
+      "content": {
+        "item": "draft"
+      }
+    },
+    "甲op0-3p10": {
+      "study": "甲",
+      "kind": "opinion",
+      "id": "op0-3p1",
+      "version": 0,
+      "content": {
+        "seat": "Codex",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "split",
+          "version": 1,
+          "sha256": "09b4dd8c2f4313096bd4bfde6f54320fbaca8783849ee17e38a738a55e8e1e9d"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "paper_key": "p1",
+        "item": "draft",
+        "evidence": {
+          "study": "甲",
+          "kind": "evidence",
+          "id": "proof0-3p1",
+          "version": 1,
+          "sha256": "740c8a22d0f990a52f00d66cfd422aaf3d6c825a2b6e27bd74106da4baea56f4"
+        }
+      }
+    },
+    "甲proof0-3p21": {
+      "study": "甲",
+      "kind": "evidence",
+      "id": "proof0-3p2",
+      "version": 1,
+      "content": {
+        "item": "check"
+      }
+    },
+    "甲op0-3p20": {
+      "study": "甲",
+      "kind": "opinion",
+      "id": "op0-3p2",
+      "version": 0,
+      "content": {
+        "seat": "Codex",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "split",
+          "version": 1,
+          "sha256": "09b4dd8c2f4313096bd4bfde6f54320fbaca8783849ee17e38a738a55e8e1e9d"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "paper_key": "p2",
+        "item": "check",
+        "evidence": {
+          "study": "甲",
+          "kind": "evidence",
+          "id": "proof0-3p2",
+          "version": 1,
+          "sha256": "85602556249c61ea2d200ff4a470299619e94ca2f2e5560bb6bae42db6d399b0"
+        }
+      }
+    },
+    "甲proof0-4p11": {
+      "study": "甲",
+      "kind": "evidence",
+      "id": "proof0-4p1",
+      "version": 1,
+      "content": {
+        "item": "total"
+      }
+    },
+    "甲op0-4p10": {
+      "study": "甲",
+      "kind": "opinion",
+      "id": "op0-4p1",
+      "version": 0,
+      "content": {
+        "seat": "agy",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "merged",
+          "version": 1,
+          "sha256": "760d84a738082e3856db65a34f594b493e0bd40a41190b01e073554a1eacb078"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "paper_key": "p1",
+        "item": "total",
+        "evidence": {
+          "study": "甲",
+          "kind": "evidence",
+          "id": "proof0-4p1",
+          "version": 1,
+          "sha256": "f867ca415b0709d22366aedfb8e9b98f776479f0217577a6f9fbb8e5699dd2a6"
+        }
+      }
+    },
+    "甲proof0-5p11": {
+      "study": "甲",
+      "kind": "evidence",
+      "id": "proof0-5p1",
+      "version": 1,
+      "content": {
+        "item": "draft"
+      }
+    },
+    "甲op0-5p10": {
+      "study": "甲",
+      "kind": "opinion",
+      "id": "op0-5p1",
+      "version": 0,
+      "content": {
+        "seat": "agy",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "split",
+          "version": 1,
+          "sha256": "09b4dd8c2f4313096bd4bfde6f54320fbaca8783849ee17e38a738a55e8e1e9d"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "paper_key": "p1",
+        "item": "draft",
+        "evidence": {
+          "study": "甲",
+          "kind": "evidence",
+          "id": "proof0-5p1",
+          "version": 1,
+          "sha256": "740c8a22d0f990a52f00d66cfd422aaf3d6c825a2b6e27bd74106da4baea56f4"
+        }
+      }
+    },
+    "甲proof0-5p21": {
+      "study": "甲",
+      "kind": "evidence",
+      "id": "proof0-5p2",
+      "version": 1,
+      "content": {
+        "item": "check"
+      }
+    },
+    "甲op0-5p20": {
+      "study": "甲",
+      "kind": "opinion",
+      "id": "op0-5p2",
+      "version": 0,
+      "content": {
+        "seat": "agy",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "split",
+          "version": 1,
+          "sha256": "09b4dd8c2f4313096bd4bfde6f54320fbaca8783849ee17e38a738a55e8e1e9d"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "paper_key": "p2",
+        "item": "check",
+        "evidence": {
+          "study": "甲",
+          "kind": "evidence",
+          "id": "proof0-5p2",
+          "version": 1,
+          "sha256": "85602556249c61ea2d200ff4a470299619e94ca2f2e5560bb6bae42db6d399b0"
+        }
+      }
+    },
+    "甲proof1-0p11": {
+      "study": "甲",
+      "kind": "evidence",
+      "id": "proof1-0p1",
+      "version": 1,
+      "content": {
+        "item": "total"
+      }
+    },
+    "甲op1-0p10": {
+      "study": "甲",
+      "kind": "opinion",
+      "id": "op1-0p1",
+      "version": 0,
+      "content": {
+        "seat": "Claude Code",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "merged",
+          "version": 1,
+          "sha256": "760d84a738082e3856db65a34f594b493e0bd40a41190b01e073554a1eacb078"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "paper_key": "p1",
+        "item": "total",
+        "evidence": {
+          "study": "甲",
+          "kind": "evidence",
+          "id": "proof1-0p1",
+          "version": 1,
+          "sha256": "f867ca415b0709d22366aedfb8e9b98f776479f0217577a6f9fbb8e5699dd2a6"
+        }
+      }
+    },
+    "甲proof1-1p11": {
+      "study": "甲",
+      "kind": "evidence",
+      "id": "proof1-1p1",
+      "version": 1,
+      "content": {
+        "item": "draft"
+      }
+    },
+    "甲op1-1p10": {
+      "study": "甲",
+      "kind": "opinion",
+      "id": "op1-1p1",
+      "version": 0,
+      "content": {
+        "seat": "Claude Code",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "split",
+          "version": 1,
+          "sha256": "09b4dd8c2f4313096bd4bfde6f54320fbaca8783849ee17e38a738a55e8e1e9d"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "paper_key": "p1",
+        "item": "draft",
+        "evidence": {
+          "study": "甲",
+          "kind": "evidence",
+          "id": "proof1-1p1",
+          "version": 1,
+          "sha256": "740c8a22d0f990a52f00d66cfd422aaf3d6c825a2b6e27bd74106da4baea56f4"
+        }
+      }
+    },
+    "甲proof1-1p21": {
+      "study": "甲",
+      "kind": "evidence",
+      "id": "proof1-1p2",
+      "version": 1,
+      "content": {
+        "item": "check"
+      }
+    },
+    "甲op1-1p20": {
+      "study": "甲",
+      "kind": "opinion",
+      "id": "op1-1p2",
+      "version": 0,
+      "content": {
+        "seat": "Claude Code",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "split",
+          "version": 1,
+          "sha256": "09b4dd8c2f4313096bd4bfde6f54320fbaca8783849ee17e38a738a55e8e1e9d"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "paper_key": "p2",
+        "item": "check",
+        "evidence": {
+          "study": "甲",
+          "kind": "evidence",
+          "id": "proof1-1p2",
+          "version": 1,
+          "sha256": "85602556249c61ea2d200ff4a470299619e94ca2f2e5560bb6bae42db6d399b0"
+        }
+      }
+    },
+    "甲proof1-2p11": {
+      "study": "甲",
+      "kind": "evidence",
+      "id": "proof1-2p1",
+      "version": 1,
+      "content": {
+        "item": "total"
+      }
+    },
+    "甲op1-2p10": {
+      "study": "甲",
+      "kind": "opinion",
+      "id": "op1-2p1",
+      "version": 0,
+      "content": {
+        "seat": "Codex",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "merged",
+          "version": 1,
+          "sha256": "760d84a738082e3856db65a34f594b493e0bd40a41190b01e073554a1eacb078"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "paper_key": "p1",
+        "item": "total",
+        "evidence": {
+          "study": "甲",
+          "kind": "evidence",
+          "id": "proof1-2p1",
+          "version": 1,
+          "sha256": "f867ca415b0709d22366aedfb8e9b98f776479f0217577a6f9fbb8e5699dd2a6"
+        }
+      }
+    },
+    "甲proof1-3p11": {
+      "study": "甲",
+      "kind": "evidence",
+      "id": "proof1-3p1",
+      "version": 1,
+      "content": {
+        "item": "draft"
+      }
+    },
+    "甲op1-3p10": {
+      "study": "甲",
+      "kind": "opinion",
+      "id": "op1-3p1",
+      "version": 0,
+      "content": {
+        "seat": "Codex",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "split",
+          "version": 1,
+          "sha256": "09b4dd8c2f4313096bd4bfde6f54320fbaca8783849ee17e38a738a55e8e1e9d"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "paper_key": "p1",
+        "item": "draft",
+        "evidence": {
+          "study": "甲",
+          "kind": "evidence",
+          "id": "proof1-3p1",
+          "version": 1,
+          "sha256": "740c8a22d0f990a52f00d66cfd422aaf3d6c825a2b6e27bd74106da4baea56f4"
+        }
+      }
+    },
+    "甲proof1-3p21": {
+      "study": "甲",
+      "kind": "evidence",
+      "id": "proof1-3p2",
+      "version": 1,
+      "content": {
+        "item": "check"
+      }
+    },
+    "甲op1-3p20": {
+      "study": "甲",
+      "kind": "opinion",
+      "id": "op1-3p2",
+      "version": 0,
+      "content": {
+        "seat": "Codex",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "split",
+          "version": 1,
+          "sha256": "09b4dd8c2f4313096bd4bfde6f54320fbaca8783849ee17e38a738a55e8e1e9d"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "paper_key": "p2",
+        "item": "check",
+        "evidence": {
+          "study": "甲",
+          "kind": "evidence",
+          "id": "proof1-3p2",
+          "version": 1,
+          "sha256": "85602556249c61ea2d200ff4a470299619e94ca2f2e5560bb6bae42db6d399b0"
+        }
+      }
+    },
+    "甲proof1-4p11": {
+      "study": "甲",
+      "kind": "evidence",
+      "id": "proof1-4p1",
+      "version": 1,
+      "content": {
+        "item": "total"
+      }
+    },
+    "甲op1-4p10": {
+      "study": "甲",
+      "kind": "opinion",
+      "id": "op1-4p1",
+      "version": 0,
+      "content": {
+        "seat": "agy",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "merged",
+          "version": 1,
+          "sha256": "760d84a738082e3856db65a34f594b493e0bd40a41190b01e073554a1eacb078"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "paper_key": "p1",
+        "item": "total",
+        "evidence": {
+          "study": "甲",
+          "kind": "evidence",
+          "id": "proof1-4p1",
+          "version": 1,
+          "sha256": "f867ca415b0709d22366aedfb8e9b98f776479f0217577a6f9fbb8e5699dd2a6"
+        }
+      }
+    },
+    "甲draft1": {
+      "study": "甲",
+      "kind": "experiment",
+      "id": "draft",
+      "version": 1,
+      "content": {
+        "name": "draft"
+      }
+    },
+    "甲check1": {
+      "study": "甲",
+      "kind": "experiment",
+      "id": "check",
+      "version": 1,
+      "content": {
+        "name": "check"
+      }
+    },
+    "甲option1": {
+      "study": "甲",
+      "kind": "mechanism_option",
+      "id": "option",
+      "version": 1,
+      "content": {
+        "destinations": [
+          {
+            "id": "ext",
+            "kind": "extension",
+            "core_question": "time",
+            "overlap": [
+              {
+                "study": "甲",
+                "kind": "experiment",
+                "id": "draft",
+                "version": 1,
+                "sha256": "f6cadede89559ea85fa25966f6bdd0fb8116b3c02d304cf0509cf5f439b41455"
+              }
+            ],
+            "missing": "check",
+            "cost": 8,
+            "due": "2026-07-01T00:00:00Z"
+          },
+          {
+            "id": "sep",
+            "kind": "separate_study",
+            "core_question": "motivation",
+            "overlap": [
+              {
+                "study": "甲",
+                "kind": "experiment",
+                "id": "check",
+                "version": 1,
+                "sha256": "51d6491792f2d90afd0289301ff19e1aae23fda014d1be400731a6e5b2c7e103"
+              }
+            ],
+            "missing": "sample",
+            "cost": 13,
+            "due": "2026-08-01T00:00:00Z"
+          }
+        ],
+        "mechanisms": [
+          "effort",
+          "accuracy",
+          "confidence"
+        ]
+      }
+    }
+  },
+  "pair": {
+    "study": "甲",
+    "kind": "structure_pair",
+    "id": "pair",
+    "version": 0,
+    "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+  },
+  "rounds": [
+    [
+      {
+        "seq": 1,
+        "actor": "Claude Code",
+        "op": "seal",
+        "at": "2026-06-01T01:00:00Z",
+        "seat": "Claude Code",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "merged",
+          "version": 1,
+          "sha256": "760d84a738082e3856db65a34f594b493e0bd40a41190b01e073554a1eacb078"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "opinions": [
+          {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op0-0p1",
+            "version": 0,
+            "sha256": "dd14d01f75582c4e942423ef7ce45e43efb06d34cf91547582bac9fcc2faddbc"
+          }
+        ]
+      },
+      {
+        "seq": 2,
+        "actor": "Claude Code",
+        "op": "seal",
+        "at": "2026-06-01T02:00:00Z",
+        "seat": "Claude Code",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "split",
+          "version": 1,
+          "sha256": "09b4dd8c2f4313096bd4bfde6f54320fbaca8783849ee17e38a738a55e8e1e9d"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "opinions": [
+          {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op0-1p1",
+            "version": 0,
+            "sha256": "cf03c7d637749743ea2fade6e99a50d77bee9c3abb4571b47e55f44c7fdf9c5e"
+          },
+          {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op0-1p2",
+            "version": 0,
+            "sha256": "0f75b69c9fc15766495b67ec3dfa17b099c6d022f14c872542c42a0bcb0219c8"
+          }
+        ]
+      },
+      {
+        "seq": 3,
+        "actor": "Codex",
+        "op": "seal",
+        "at": "2026-06-01T03:00:00Z",
+        "seat": "Codex",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "merged",
+          "version": 1,
+          "sha256": "760d84a738082e3856db65a34f594b493e0bd40a41190b01e073554a1eacb078"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "opinions": [
+          {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op0-2p1",
+            "version": 0,
+            "sha256": "03a5d9bc51a792c3f0140444b38726e291c2cda6cace78dc994b0ab5652dad48"
+          }
+        ]
+      },
+      {
+        "seq": 4,
+        "actor": "Codex",
+        "op": "seal",
+        "at": "2026-06-01T04:00:00Z",
+        "seat": "Codex",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "split",
+          "version": 1,
+          "sha256": "09b4dd8c2f4313096bd4bfde6f54320fbaca8783849ee17e38a738a55e8e1e9d"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "opinions": [
+          {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op0-3p1",
+            "version": 0,
+            "sha256": "016d4b601571cd0e628ac25657af694f82197834f368c03b702e87242be5b062"
+          },
+          {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op0-3p2",
+            "version": 0,
+            "sha256": "32c4619f1bbcfce958cafdcd0eccfedeace7d759b446d810eb1d51de2d67c31b"
+          }
+        ]
+      },
+      {
+        "seq": 5,
+        "actor": "agy",
+        "op": "seal",
+        "at": "2026-06-01T05:00:00Z",
+        "seat": "agy",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "merged",
+          "version": 1,
+          "sha256": "760d84a738082e3856db65a34f594b493e0bd40a41190b01e073554a1eacb078"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "opinions": [
+          {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op0-4p1",
+            "version": 0,
+            "sha256": "1af77826956f6924aa9efb4489502dbd08c2c9c586b81964961cbecdf94f7e21"
+          }
+        ]
+      },
+      {
+        "seq": 6,
+        "actor": "agy",
+        "op": "seal",
+        "at": "2026-06-01T06:00:00Z",
+        "seat": "agy",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "split",
+          "version": 1,
+          "sha256": "09b4dd8c2f4313096bd4bfde6f54320fbaca8783849ee17e38a738a55e8e1e9d"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "opinions": [
+          {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op0-5p1",
+            "version": 0,
+            "sha256": "102e3a5144ceb587c4b1c3e489e514945a60960d25b8fbccf619af9d5f8ffd69"
+          },
+          {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op0-5p2",
+            "version": 0,
+            "sha256": "25b140e9b31dc54a703e0ee147b74cd3aedfddbcccc9aea169f2a90fee392ede"
+          }
+        ]
+      },
+      {
+        "seq": 7,
+        "actor": "researcher",
+        "op": "open",
+        "at": "2026-06-01T08:00:00Z",
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        }
+      },
+      {
+        "seq": 8,
+        "actor": "Claude Code",
+        "op": "reply",
+        "seat": "Claude Code",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "merged",
+          "version": 1,
+          "sha256": "760d84a738082e3856db65a34f594b493e0bd40a41190b01e073554a1eacb078"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "id": "reply-0281e1a7f7585bb76b686c98510e7e8d5b869b49",
+        "on": {
+          "study": "甲",
+          "kind": "opinion",
+          "id": "op0-2p1",
+          "version": 0,
+          "sha256": "03a5d9bc51a792c3f0140444b38726e291c2cda6cace78dc994b0ab5652dad48"
+        },
+        "evidence": {
+          "study": "甲",
+          "kind": "evidence",
+          "id": "proof0-2p1",
+          "version": 1,
+          "sha256": "f867ca415b0709d22366aedfb8e9b98f776479f0217577a6f9fbb8e5699dd2a6"
+        },
+        "by_opinion": {
+          "study": "甲",
+          "kind": "opinion",
+          "id": "op0-0p1",
+          "version": 0,
+          "sha256": "dd14d01f75582c4e942423ef7ce45e43efb06d34cf91547582bac9fcc2faddbc"
+        }
+      },
+      {
+        "seq": 9,
+        "actor": "Claude Code",
+        "op": "revise",
+        "seat": "Claude Code",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "merged",
+          "version": 1,
+          "sha256": "760d84a738082e3856db65a34f594b493e0bd40a41190b01e073554a1eacb078"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "id": "revision-0",
+        "reply": "reply-0281e1a7f7585bb76b686c98510e7e8d5b869b49",
+        "own_opinion": {
+          "study": "甲",
+          "kind": "opinion",
+          "id": "op0-0p1",
+          "version": 0,
+          "sha256": "dd14d01f75582c4e942423ef7ce45e43efb06d34cf91547582bac9fcc2faddbc"
+        },
+        "action": "narrow",
+        "scope": "draft"
+      }
+    ],
+    [
+      {
+        "seq": 1,
+        "actor": "Claude Code",
+        "op": "seal",
+        "at": "2026-06-01T01:00:00Z",
+        "seat": "Claude Code",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "merged",
+          "version": 1,
+          "sha256": "760d84a738082e3856db65a34f594b493e0bd40a41190b01e073554a1eacb078"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "opinions": [
+          {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op1-0p1",
+            "version": 0,
+            "sha256": "089aca7cd7ab2675c24f85446c1de6666db6d012924d1e976f756b6ccac8c50a"
+          }
+        ]
+      },
+      {
+        "seq": 2,
+        "actor": "Claude Code",
+        "op": "seal",
+        "at": "2026-06-01T02:00:00Z",
+        "seat": "Claude Code",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "split",
+          "version": 1,
+          "sha256": "09b4dd8c2f4313096bd4bfde6f54320fbaca8783849ee17e38a738a55e8e1e9d"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "opinions": [
+          {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op1-1p1",
+            "version": 0,
+            "sha256": "c0cbeeb730945cea75c93aaf999a9cc42e04049e27c894d615b7fdb3fd7ef065"
+          },
+          {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op1-1p2",
+            "version": 0,
+            "sha256": "60491f8731df13a4ed367728dade31eee953bcc68aaf15e37dfacd81a5f3cedd"
+          }
+        ]
+      },
+      {
+        "seq": 3,
+        "actor": "Codex",
+        "op": "seal",
+        "at": "2026-06-01T03:00:00Z",
+        "seat": "Codex",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "merged",
+          "version": 1,
+          "sha256": "760d84a738082e3856db65a34f594b493e0bd40a41190b01e073554a1eacb078"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "opinions": [
+          {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op1-2p1",
+            "version": 0,
+            "sha256": "5abe20536edb0887ebb079a3d015c5d2c1907db36ea98a0fc8ae662bf0d39bdc"
+          }
+        ]
+      },
+      {
+        "seq": 4,
+        "actor": "Codex",
+        "op": "seal",
+        "at": "2026-06-01T04:00:00Z",
+        "seat": "Codex",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "split",
+          "version": 1,
+          "sha256": "09b4dd8c2f4313096bd4bfde6f54320fbaca8783849ee17e38a738a55e8e1e9d"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "opinions": [
+          {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op1-3p1",
+            "version": 0,
+            "sha256": "ca0f30253640c9f0c33a73b94b48809dd9df1cf645ac40c44a60faa24f6e5186"
+          },
+          {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op1-3p2",
+            "version": 0,
+            "sha256": "314ddd970173c4649cda2ccb6bd5892550302007129f72460a90b2381f5386bd"
+          }
+        ]
+      },
+      {
+        "seq": 5,
+        "actor": "agy",
+        "op": "seal",
+        "at": "2026-06-01T05:00:00Z",
+        "seat": "agy",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "merged",
+          "version": 1,
+          "sha256": "760d84a738082e3856db65a34f594b493e0bd40a41190b01e073554a1eacb078"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "opinions": [
+          {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op1-4p1",
+            "version": 0,
+            "sha256": "8a1c85745dab5961ea0bd01676324cd0b24cdf1384eeb63f227c36c55a548613"
+          }
+        ]
+      },
+      {
+        "seq": 6,
+        "actor": "agy",
+        "op": "absent",
+        "at": "2026-06-01T06:00:00Z",
+        "seat": "agy",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "split",
+          "version": 1,
+          "sha256": "09b4dd8c2f4313096bd4bfde6f54320fbaca8783849ee17e38a738a55e8e1e9d"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "opinions": []
+      },
+      {
+        "seq": 7,
+        "actor": "researcher",
+        "op": "open",
+        "at": "2026-06-01T08:00:00Z",
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        }
+      },
+      {
+        "seq": 8,
+        "actor": "Claude Code",
+        "op": "reply",
+        "seat": "Claude Code",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "merged",
+          "version": 1,
+          "sha256": "760d84a738082e3856db65a34f594b493e0bd40a41190b01e073554a1eacb078"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "id": "reply-c810660942e358b9a47132eafa4498a180d1daea",
+        "on": {
+          "study": "甲",
+          "kind": "opinion",
+          "id": "op1-2p1",
+          "version": 0,
+          "sha256": "5abe20536edb0887ebb079a3d015c5d2c1907db36ea98a0fc8ae662bf0d39bdc"
+        },
+        "evidence": {
+          "study": "甲",
+          "kind": "evidence",
+          "id": "proof1-2p1",
+          "version": 1,
+          "sha256": "f867ca415b0709d22366aedfb8e9b98f776479f0217577a6f9fbb8e5699dd2a6"
+        },
+        "by_opinion": {
+          "study": "甲",
+          "kind": "opinion",
+          "id": "op1-0p1",
+          "version": 0,
+          "sha256": "089aca7cd7ab2675c24f85446c1de6666db6d012924d1e976f756b6ccac8c50a"
+        }
+      },
+      {
+        "seq": 9,
+        "actor": "Claude Code",
+        "op": "revise",
+        "seat": "Claude Code",
+        "structure": {
+          "study": "甲",
+          "kind": "paper_structure",
+          "id": "merged",
+          "version": 1,
+          "sha256": "760d84a738082e3856db65a34f594b493e0bd40a41190b01e073554a1eacb078"
+        },
+        "pair": {
+          "study": "甲",
+          "kind": "structure_pair",
+          "id": "pair",
+          "version": 0,
+          "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+        },
+        "id": "revision-1",
+        "reply": "reply-c810660942e358b9a47132eafa4498a180d1daea",
+        "own_opinion": {
+          "study": "甲",
+          "kind": "opinion",
+          "id": "op1-0p1",
+          "version": 0,
+          "sha256": "089aca7cd7ab2675c24f85446c1de6666db6d012924d1e976f756b6ccac8c50a"
+        },
+        "action": "narrow",
+        "scope": "draft"
+      }
+    ]
+  ],
+  "history": {
+    "before": [
+      1,
+      1,
+      1
+    ],
+    "after": [
+      1,
+      1,
+      1
+    ],
+    "schedule": [
+      1,
+      1
+    ],
+    "review_pair": {
+      "study": "甲",
+      "kind": "structure_pair",
+      "id": "pair",
+      "version": 0,
+      "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+    },
+    "constraints": [
+      "short",
+      "long"
+    ],
+    "reason": "缺版本",
+    "last": "defer",
+    "review": "total",
+    "draft": "[待補]",
+    "added": "version A",
+    "original": "old",
+    "latest": "current",
+    "confirmed": false
+  },
+  "synthetic": true
+}

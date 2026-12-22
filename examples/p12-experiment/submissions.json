@@ -1,0 +1,410 @@
+{
+  "complete_case": {
+    "population": {
+      "T01-1": {
+        "observe_unit": "T01-1",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T01-2": {
+        "observe_unit": "T01-2",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T01-3": {
+        "observe_unit": "T01-3",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T02-1": {
+        "observe_unit": "T02-1",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T02-2": {
+        "observe_unit": "T02-2",
+        "group": "fast",
+        "included": "0",
+        "excluded_by": "missing",
+        "outcome_missing": "1",
+        "imputed": "0"
+      },
+      "T02-3": {
+        "observe_unit": "T02-3",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T03-1": {
+        "observe_unit": "T03-1",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T03-2": {
+        "observe_unit": "T03-2",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T03-3": {
+        "observe_unit": "T03-3",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T04-1": {
+        "observe_unit": "T04-1",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T04-2": {
+        "observe_unit": "T04-2",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T04-3": {
+        "observe_unit": "T04-3",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T05-1": {
+        "observe_unit": "T05-1",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T05-2": {
+        "observe_unit": "T05-2",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T05-3": {
+        "observe_unit": "T05-3",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T06-1": {
+        "observe_unit": "T06-1",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T06-2": {
+        "observe_unit": "T06-2",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T06-3": {
+        "observe_unit": "T06-3",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T07-1": {
+        "observe_unit": "T07-1",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T07-2": {
+        "observe_unit": "T07-2",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T07-3": {
+        "observe_unit": "T07-3",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T08-1": {
+        "observe_unit": "T08-1",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T08-2": {
+        "observe_unit": "T08-2",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T08-3": {
+        "observe_unit": "T08-3",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      }
+    }
+  },
+  "impute": {
+    "population": {
+      "T01-1": {
+        "observe_unit": "T01-1",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T01-2": {
+        "observe_unit": "T01-2",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T01-3": {
+        "observe_unit": "T01-3",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T02-1": {
+        "observe_unit": "T02-1",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T02-2": {
+        "observe_unit": "T02-2",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "1",
+        "imputed": "1"
+      },
+      "T02-3": {
+        "observe_unit": "T02-3",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T03-1": {
+        "observe_unit": "T03-1",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T03-2": {
+        "observe_unit": "T03-2",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T03-3": {
+        "observe_unit": "T03-3",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T04-1": {
+        "observe_unit": "T04-1",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T04-2": {
+        "observe_unit": "T04-2",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T04-3": {
+        "observe_unit": "T04-3",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T05-1": {
+        "observe_unit": "T05-1",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T05-2": {
+        "observe_unit": "T05-2",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T05-3": {
+        "observe_unit": "T05-3",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T06-1": {
+        "observe_unit": "T06-1",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T06-2": {
+        "observe_unit": "T06-2",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T06-3": {
+        "observe_unit": "T06-3",
+        "group": "fast",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T07-1": {
+        "observe_unit": "T07-1",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T07-2": {
+        "observe_unit": "T07-2",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T07-3": {
+        "observe_unit": "T07-3",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T08-1": {
+        "observe_unit": "T08-1",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T08-2": {
+        "observe_unit": "T08-2",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      },
+      "T08-3": {
+        "observe_unit": "T08-3",
+        "group": "slow",
+        "included": "1",
+        "excluded_by": "",
+        "outcome_missing": "0",
+        "imputed": "0"
+      }
+    },
+    "config": {
+      "seed": 23,
+      "draws": 2
+    },
+    "imputations": [
+      {
+        "observe_unit": "T02-2",
+        "draw": 1,
+        "value": 7
+      },
+      {
+        "observe_unit": "T02-2",
+        "draw": 2,
+        "value": 7
+      }
+    ]
+  }
+}

@@ -1,0 +1,196 @@
+{
+  "schema": "ariadne.baseline/v1",
+  "study": "合成產品使用量有何變化？",
+  "synthetic": true,
+  "confirmation": {
+    "by": "synthetic-fixture",
+    "digest": "79a28e7702a62a044ce0caffa4ede7ab4e18ee616c5ca977ab462b096ec2dc8b"
+  },
+  "target": {
+    "term": "rare",
+    "label": "合成 rare"
+  },
+  "spec": {
+    "sample": "original",
+    "model": "y ~ x + w + xw + rare | app",
+    "parameters": "synthetic cluster app"
+  },
+  "files": [
+    {
+      "path": "products.csv",
+      "sha256": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+      "role": "input",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "panel.csv",
+      "sha256": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+      "role": "input",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "records.csv",
+      "sha256": "8545d5082629654ca3a6cecbcc9a5def65f16c66f608d698493b675c44812ee1",
+      "role": "input",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "estimate.py",
+      "sha256": "a978de1e0436a60c51cc1c6d727c02cdff559bda3a864dc79c005c00d8e75a86",
+      "role": "script"
+    },
+    {
+      "path": "model.json",
+      "sha256": "546a46203e793229b8b8f5d1f14628f45b82564dbfb1a646724771f4ee98ebd2",
+      "role": "support"
+    },
+    {
+      "path": "audit.json",
+      "sha256": "fd98242f6a3a22081608dda45ab84e5c7c15713e47250174d66085f03cecb523",
+      "role": "support"
+    },
+    {
+      "path": "study.lineage.json",
+      "sha256": "7e5ee605508221a20faf24adce2506b16ea635c28571e0a0636b0f02d87bf036",
+      "role": "support"
+    },
+    {
+      "path": "levers.json",
+      "sha256": "f3fedb8c7fd403023500d978bf62d1d59d4a8b4bac50342ef4092e8b605db79f",
+      "role": "support"
+    }
+  ],
+  "env_probes": [
+    {
+      "name": "python_version",
+      "argv": [
+        "/usr/bin/python3",
+        "-c",
+        "import sys; print(sys.version.split()[0])"
+      ],
+      "timeout_seconds": 30
+    }
+  ],
+  "steps": [
+    {
+      "name": "estimate",
+      "role": "original",
+      "workdir": ".",
+      "pipeline": [
+        [
+          "/usr/bin/python3",
+          "estimate.py",
+          "exclude",
+          "rank_drop",
+          "--spec",
+          "main"
+        ]
+      ],
+      "stdout": "out/estimate.txt",
+      "timeout_seconds": 60,
+      "outputs": [
+        "out/dedupe-hits.csv",
+        "out/dedupe-in.csv",
+        "out/dedupe-out.csv",
+        "out/eligible-hits.csv",
+        "out/eligible-in.csv",
+        "out/eligible-out.csv",
+        "out/fit.json",
+        "out/flow.json",
+        "out/frame.csv",
+        "out/membership.csv",
+        "out/model.json",
+        "out/panel-hits.csv",
+        "out/panel-in.csv",
+        "out/panel-out.csv",
+        "out/record_map.csv",
+        "out/sample.csv",
+        "out/sample_map.csv",
+        "out/units.csv",
+        "out/weights.csv"
+      ]
+    }
+  ],
+  "extract": {
+    "block": {
+      "file": "out/estimate.txt",
+      "start": "^term ",
+      "start_occurrence": 1,
+      "end": "^END ",
+      "require": [
+        "^N "
+      ]
+    },
+    "estimate": {
+      "occurrence": 1,
+      "term_field": 1,
+      "estimate_field": 3,
+      "se_field": 5
+    },
+    "n": {
+      "line": "^N ",
+      "occurrence": 1,
+      "field": 3
+    },
+    "fit": [],
+    "sample": {
+      "file": "out/sample.csv",
+      "key_cols": [
+        "unit"
+      ]
+    }
+  },
+  "tolerance": {
+    "estimate_abs": "1e-9",
+    "se_abs": "1e-9",
+    "block_abs": "1e-9"
+  },
+  "reference": {
+    "kind": "output",
+    "files": {
+      "out/estimate.txt": "old.csv"
+    },
+    "sample_file": "keys.csv",
+    "spec": {
+      "sample": "original",
+      "model": "y ~ x + w + xw + rare | app",
+      "parameters": "synthetic cluster app"
+    },
+    "commands": {
+      "estimate": {
+        "workdir": ".",
+        "pipeline": [
+          [
+            "/usr/bin/python3",
+            "estimate.py",
+            "exclude",
+            "rank_drop",
+            "--spec",
+            "main"
+          ]
+        ]
+      }
+    },
+    "file_sha256": {
+      "products.csv": "1602d6e1c55d53fbb568f81194c3869fee54db71845ef6db3b5d9a5f96dc371b",
+      "panel.csv": "8c663fad1b650043a52c4edb5df1441e2e27a4801a32520c810822b143399e69",
+      "records.csv": "8545d5082629654ca3a6cecbcc9a5def65f16c66f608d698493b675c44812ee1",
+      "estimate.py": "a978de1e0436a60c51cc1c6d727c02cdff559bda3a864dc79c005c00d8e75a86",
+      "model.json": "546a46203e793229b8b8f5d1f14628f45b82564dbfb1a646724771f4ee98ebd2",
+      "audit.json": "fd98242f6a3a22081608dda45ab84e5c7c15713e47250174d66085f03cecb523",
+      "study.lineage.json": "7e5ee605508221a20faf24adce2506b16ea635c28571e0a0636b0f02d87bf036",
+      "levers.json": "f3fedb8c7fd403023500d978bf62d1d59d4a8b4bac50342ef4092e8b605db79f"
+    },
+    "env": {
+      "python_version": "3.9.6"
+    },
+    "values": null,
+    "image": null
+  }
+}

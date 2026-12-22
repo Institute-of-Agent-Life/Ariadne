@@ -1,0 +1,24 @@
+{
+  "fixed": [
+    "a01",
+    "a07",
+    "a08",
+    "a09"
+  ],
+  "dynamic": {
+    "all": [
+      {
+        "field": "products.score",
+        "op": ">=",
+        "value": 80
+      },
+      {
+        "field": "leave_one_out.diff",
+        "op": "<",
+        "value": 10
+      }
+    ],
+    "rule_version": 1
+  },
+  "exceptions": []
+}

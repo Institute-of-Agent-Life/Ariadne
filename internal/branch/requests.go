@@ -422,10 +422,14 @@ func (d *Dispatcher) PreviewRequest(request, id string) (*Preview, error) {
 			return nil
 		},
 		plan: func(r *httpIndex) error {
-			if _, _, e := d.checked(id); e != nil {
+			p, b, e := d.ready(id)
+			if e != nil {
 				return d.refuse(Request{Proposal: id, RequestID: request}, "", e)
 			}
 			if e := d.agentReady(request, id); e != nil {
+				return e
+			}
+			if _, _, e = d.previewGrant(owner, p, b); e != nil {
 				return e
 			}
 			r.ID = id
@@ -459,7 +463,7 @@ func (d *Dispatcher) PreviewRequest(request, id string) (*Preview, error) {
 			return d.ReadPreview(id, r.Version)
 		},
 		publish: func(d *Dispatcher, r httpIndex) (*Preview, error) {
-			p, b, e := d.checked(id)
+			p, b, e := d.ready(id)
 			if e != nil {
 				return nil, e
 			}

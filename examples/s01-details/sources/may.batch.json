@@ -1,0 +1,29 @@
+{
+  "schema": "ariadne.rawbatch/v1",
+  "source": "feed",
+  "files": [
+    {
+      "name": "feed.csv",
+      "bytes": 39,
+      "rows": 1,
+      "sha256": "8e75ec7ca58553c7c170d17d15841c923877f6c8dacf75b4465408ec7d0ad12c"
+    }
+  ],
+  "collected_at": "2025-05-01T00:00:00Z",
+  "window": {
+    "start": "2025-04-01T00:00:00Z",
+    "end": "2025-05-01T00:00:00Z",
+    "tz": "UTC"
+  },
+  "mode": "partial",
+  "deletions": [],
+  "allowed_uses": [
+    "original",
+    "derived"
+  ],
+  "arrived_at": "2025-05-01T00:00:00Z",
+  "previous": null,
+  "corrects": null,
+  "coverage_sha256": "68eba7d23d9263ef289655b2963f690aeee264d951652ab4dce9d298a756aad8",
+  "captures_sha256": "7c63142b42b25dab6d266342df4392c5cadb50ca166d0249176eb368181d346b"
+}

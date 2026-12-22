@@ -1,0 +1,684 @@
+package bundle
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/audit"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/storage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/specdiff"
+)
+
+type object = map[string]any
+type restrictions struct {
+	long, short map[string]bool
+	suppress    bool
+}
+
+func newRestrictions() *restrictions {
+	return &restrictions{long: map[string]bool{}, short: map[string]bool{}}
+}
+
+func (r *restrictions) add(s string) {
+	if s == "" {
+		return
+	}
+	if _, e := strconv.ParseFloat(s, 64); e == nil || utf8.RuneCountInString(s) <= 3 {
+		r.short[s] = true
+	} else {
+		r.long[s] = true
+	}
+}
+
+func (r *restrictions) leak(field, v string) bool {
+	for token := range r.long {
+		if strings.Contains(v, token) {
+			return true
+		}
+	}
+	switch field {
+	case "script":
+		for _, token := range strings.FieldsFunc(v, func(c rune) bool { return strings.ContainsRune(" \t=,:;()[]{}\"'#/", c) }) {
+			if r.short[token] {
+				return true
+			}
+		}
+	case "question", "key", "keys", "file", "name", "product", "text", "reason", "error", "sample_keys":
+		return r.short[v]
+	}
+	return false
+}
+
+func (r *restrictions) inspect(b []byte) error {
+	var v any
+	if json.Unmarshal(b, &v) != nil {
+		return fail(Invalid, "document")
+	}
+	var walk func(string, any) error
+	walk = func(field string, v any) error {
+		switch x := v.(type) {
+		case string:
+			if r.leak(field, x) {
+				return fail(Restricted, "text")
+			}
+		case []any:
+			for _, item := range x {
+				if e := walk(field, item); e != nil {
+					return e
+				}
+			}
+		case object:
+			for k, item := range x {
+				if r.leak("", k) {
+					return fail(Restricted, "field")
+				}
+				if r.suppress {
+					switch k {
+					case "groups", "count", "counts", "n", "keys", "length", "names", "products", "months", "exits", "entered", "exited", "a_list", "b_list", "total_count", "sample_keys_list", "mismatches", "audit":
+						return fail(SmallCell, "counts")
+					case "total":
+						if _, ok := item.(object); ok {
+							return fail(SmallCell, "counts")
+						}
+					case "sample_keys":
+						if _, ok := item.(bool); !ok {
+							return fail(SmallCell, "keys")
+						}
+					}
+				}
+				if e := walk(k, item); e != nil {
+					return e
+				}
+			}
+		}
+		return nil
+	}
+	return walk("", v)
+}
+
+func (r *restrictions) check(a *archive) error {
+	if e := r.inspect(storage.JSON(a.m)); e != nil {
+		return e
+	}
+	for _, b := range a.members {
+		if e := r.inspect(b); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+// column returns the values of one column of an archived CSV file. A path is
+// relative to the run, as in the lineage declaration.
+func (c *catalog) column(id, file, name string) ([]string, error) {
+	rows, e := baseline.NewCSVReader(c.files["runs/"+id+"/"+file].data).ReadAll()
+	if e != nil || len(rows) == 0 {
+		return nil, fail(Invalid, "records")
+	}
+	i := slices.Index(rows[0], name)
+	if i < 0 {
+		return nil, fail(Invalid, "columns")
+	}
+	var out []string
+	for _, row := range rows[1:] {
+		if len(row) <= i {
+			return nil, fail(Invalid, "columns")
+		}
+		out = append(out, row[i])
+	}
+	return out, nil
+}
+
+// collect restricts values that the archived files hold, whether or not they
+// reached the sample. Record keys and texts are never released. Unit keys and
+// product names follow the settings, unless small cells are suppressed. Then a
+// key that is absent would give the cell away. Call it once that is known.
+func (r *restrictions) collect(c *catalog, x checked, s Settings) error {
+	id, decl := x.model.Run, c.decl[x.model.Run]
+	units, products := !s.SampleKeys || !s.ProductNames || r.suppress, !s.ProductNames || r.suppress
+	add := func(restricted bool, file, name string) error {
+		if !restricted || file == "" || name == "" {
+			return nil
+		}
+		values, e := c.column(id, file, name)
+		for _, v := range values {
+			r.add(v)
+		}
+		return e
+	}
+	var audited struct {
+		Candidates struct{ Table, Key, Entity string }
+	}
+	const files = "evidence/files/"
+	if json.Unmarshal(c.files["runs/"+id+"/"+files+"audit.json"].data, &audited) != nil {
+		return fail(Invalid, "audit.json")
+	}
+	candidates, listed := audited.Candidates, x.model.Declaration.Products
+	e := errors.Join(
+		add(units, files+candidates.Table, candidates.Key),
+		add(products, files+candidates.Table, candidates.Entity),
+		add(products, files+listed.Table, listed.Key))
+	for name, level := range decl.Levels {
+		unit := name == "unit" || name == "sample"
+		e = errors.Join(e, add(units || !unit, level.File, level.Key), add(units, level.File, level.Unit),
+			add(products, level.File, level.Columns["product"]), add(true, level.File, level.Columns["text"]))
+	}
+	if e != nil {
+		return e
+	}
+	for _, gone := range x.a.Excluded {
+		if units {
+			r.add(gone.Key)
+		}
+		if products {
+			r.add(gone.Product)
+		}
+	}
+	if !s.FileNames {
+		for _, f := range c.runs[id].ReferenceFiles {
+			r.add(f.Path)
+			r.add(path.Base(f.Path))
+		}
+		for _, f := range c.runs[id].Files {
+			r.add(f.Path)
+			r.add(path.Base(f.Path))
+		}
+	}
+	return nil
+}
+
+func small(data []byte, k int) bool {
+	var x any
+	json.Unmarshal(data, &x)
+	var visit func(any) bool
+	visit = func(v any) bool {
+		switch w := v.(type) {
+		case object:
+			for key, elem := range w {
+				if key == "count" {
+					if n, ok := elem.(float64); ok && n < float64(k) {
+						return true
+					}
+				}
+				if visit(elem) {
+					return true
+				}
+			}
+		case []any:
+			for _, elem := range w {
+				if visit(elem) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return visit(x)
+}
+
+// Project verified tables by explicit field allowlists; never copy nested
+// objects (they may contain requests, diagnostics, or membership lists).
+func projectTable(b []byte, suppress bool) object {
+	var x object
+	json.Unmarshal(b, &x)
+	project := func(x object, names ...string) object {
+		out := object{}
+		for _, k := range names {
+			if v, ok := x[k]; ok {
+				switch v.(type) {
+				case float64, string:
+					out[k] = v
+				case []any:
+					if k == "ci" || k == "estimates" {
+						out[k] = v
+					}
+				}
+			}
+		}
+		return out
+	}
+	out := project(x, "schema", "first_divergence", "status", "total", "estimates")
+	for _, key := range []string{"cells", "steps", "rows", "results", "checks"} {
+		list, ok := x[key].([]any)
+		if !ok {
+			continue
+		}
+		rows := []object{}
+		for _, elem := range list {
+			row, ok := elem.(object)
+			if !ok {
+				continue
+			}
+			y := project(row, "cell", "status", "kind", "from", "to", "estimate", "se", "ci", "delta", "width_change", "id")
+			if nested, ok := row["inference"].(object); ok {
+				maps.Copy(y, project(nested, "estimate", "se", "ci"))
+			}
+			if nested, ok := row["interval"].(object); ok {
+				y["interval"] = project(nested, "status", "ci")
+			}
+			if !suppress {
+				maps.Copy(y, project(row, "n"))
+			}
+			rows = append(rows, y)
+		}
+		out[key] = rows
+	}
+	if alt, ok := x["alternative"].(object); ok {
+		out["alternative"] = projectTable(storage.JSON(alt), suppress)
+	}
+	if suppress {
+		out["reason_code"] = SmallCell
+	}
+	return out
+}
+
+// holes finds a product or month that lacks only a few entries of an otherwise
+// full table. The published keys, or their number, would give them away.
+func holes(keys []string, labels func(string) (string, string), k int) bool {
+	products, months := map[string]int{}, map[string]int{}
+	for _, key := range keys {
+		p, m := labels(key)
+		products[p]++
+		months[m]++
+	}
+	few := func(counts map[string]int, full int) bool {
+		for _, n := range counts {
+			if n < full && full-n < k {
+				return true
+			}
+		}
+		return false
+	}
+	return few(products, len(months)) || few(months, len(products))
+}
+
+// totals returns the counts of an audit check that a share may publish.
+func totals(ch audit.Check) map[string]int {
+	out := map[string]int{}
+	for _, name := range []string{"candidates", "included", "excluded", "expected", "actual", "rows"} {
+		if n, ok := ch.Counts[name]; ok {
+			out[name] = n
+		}
+	}
+	return out
+}
+
+// specification names a model so that two different ones never look the same. It
+// holds declared settings only, and nothing that was counted.
+func specification(s estmodel.Settings) string {
+	out := s.Engine + ": " + s.Outcome + " ~ " + strings.Join(s.Terms, " + ") + " | " + strings.Join(s.FixedEffects, " + ") + " | " + s.Inference.SEType
+	if s.Inference.Cluster != nil {
+		out += "(" + *s.Inference.Cluster + ")"
+	}
+	if s.Weights != nil {
+		out += " | weights " + string(storage.JSON(s.Weights))
+	}
+	if s.Products != "" {
+		out += " | " + s.Products
+	}
+	return out
+}
+
+type checked struct {
+	model *estmodel.Model
+	a     *audit.Result
+}
+
+func (c *catalog) verifiedModels(runs, work string) ([]checked, error) {
+	for _, f := range c.files {
+		if f.class == Comparison && f.via == "table" && VerifyTable(runs, work, f.data) != nil {
+			return nil, fail(Invalid, "comparison")
+		}
+	}
+	var models []checked
+	for _, id := range slices.Sorted(maps.Keys(c.runs)) {
+		if specdiff.VerifyDerived(runs, work, id) != nil {
+			return nil, fail(Unverified, "run")
+		}
+		m, e := estmodel.Open(runs, id)
+		if e != nil {
+			return nil, fail(Invalid, "model")
+		}
+		a, e := audit.Run(runs, id)
+		if e != nil {
+			return nil, fail(Invalid, "audit")
+		}
+		models = append(models, checked{m, a})
+	}
+	return models, nil
+}
+
+// Read diagnostics from source records, including embedded messages and
+// JSONL. Published projections never supply the list of restricted values.
+func (r *restrictions) messages(data []byte) {
+	var visit func(any)
+	visit = func(v any) {
+		switch x := v.(type) {
+		case object:
+			for field, item := range x {
+				switch field {
+				case "reason", "error", "message":
+					if text, ok := item.(string); ok {
+						r.add(text)
+					}
+				}
+				visit(item)
+			}
+		case []any:
+			for _, item := range x {
+				visit(item)
+			}
+		}
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	for {
+		var v any
+		if dec.Decode(&v) != nil {
+			return
+		}
+		visit(v)
+	}
+}
+
+// The verified models and comparison bytes are immutable. Computing
+// disclosure policy below requires no file access or execution.
+func (s *snapshot) share(c *catalog, models []checked, q Request) error {
+	r := newRestrictions()
+	s.restrictions = r
+	settings := q.Settings
+	var tables [][]byte
+	pending := map[string]int{}
+	var decisions []object
+	for _, p := range slices.Sorted(maps.Keys(c.files)) {
+		f := c.files[p]
+		if !settings.FileNames && f.via != "generated" {
+			r.add(path.Base(p))
+		}
+		switch f.class {
+		case Proposal, PreviewFile:
+			// Source and preview copies include declarations with column
+			// maps. Only parse the proposal and preview records as messages.
+			if f.schema != "" {
+				r.messages(f.data)
+			}
+		case Note, Refusal, Job, Unknown, DecisionFile, Session, Discussion, Adoption, Judgment, Event:
+			r.messages(f.data)
+		}
+		switch f.class {
+		case Comparison:
+			if f.via != "table" {
+				continue
+			}
+			var h struct{ Schema string }
+			json.Unmarshal(f.data, &h)
+			if h.Schema == "ariadne.contrast/v1" || h.Schema == "ariadne.audit-result/v1" {
+				continue
+			}
+			if small(f.data, settings.SmallCellK) {
+				r.suppress = true
+			}
+			tables = append(tables, f.data)
+		case DecisionFile:
+			if f.schema == "" {
+				continue
+			}
+			var v struct{ Kind, At, Reason string }
+			if json.Unmarshal(f.data, &v) != nil || !slices.Contains([]string{"adopt_exception", "adopt_text", "mainline", "defer", "reject", "withdraw"}, v.Kind) {
+				return fail(Invalid, "decision")
+			}
+			if _, e := time.Parse(time.RFC3339Nano, v.At); e != nil {
+				return fail(Invalid, "decision.at")
+			}
+			r.add(v.Reason)
+			decisions = append(decisions, object{"kind": v.Kind, "at": v.At})
+		case Pending:
+			pending["authorization"]++
+		}
+	}
+	// Compare the whole release, including when no sequence table was saved.
+	union := map[string]bool{}
+	for _, x := range models {
+		m, a := x.model, x.a
+		for _, key := range m.Keys {
+			union[key] = true
+		}
+		if holes(m.Keys, a.Labels, settings.SmallCellK) {
+			r.suppress = true
+		}
+		for _, ch := range a.Checks {
+			for _, n := range append(slices.Collect(maps.Values(totals(ch))), len(ch.Items)) {
+				if n > 0 && n < settings.SmallCellK {
+					r.suppress = true
+				}
+			}
+		}
+		if m.Report.N < settings.SmallCellK || m.Report.Inference.Groups != nil && *m.Report.Inference.Groups < settings.SmallCellK {
+			r.suppress = true
+		}
+	}
+	if holes(slices.Collect(maps.Keys(union)), func(key string) (string, string) {
+		for _, x := range models {
+			if p, m := x.a.Labels(key); p != "" {
+				return p, m
+			}
+		}
+		return "", ""
+	}, settings.SmallCellK) {
+		r.suppress = true
+	}
+	for _, from := range models {
+		for _, to := range models {
+			keep := map[string]bool{}
+			for _, k := range to.model.Keys {
+				keep[k] = true
+			}
+			groups := map[string]int{}
+			for _, k := range from.model.Keys {
+				if !keep[k] {
+					p, m := from.a.Labels(k)
+					groups["p/"+p]++
+					groups["m/"+m]++
+				}
+			}
+			for _, n := range groups {
+				if n < settings.SmallCellK {
+					r.suppress = true
+				}
+			}
+		}
+	}
+	for _, x := range models {
+		if e := r.collect(c, x, settings); e != nil {
+			return e
+		}
+	}
+	s.Documents = map[string]json.RawMessage{}
+	add := func(p string, v any, cl Class) {
+		b := storage.JSON(v)
+		s.Documents[p] = b
+		s.members[p] = b
+		s.Items = append(s.Items, Item{p, cl, estmodel.SHA(b), Include, Selected})
+	}
+	names := map[string]int{}
+	for i, x := range models {
+		names[x.model.Run] = i
+	}
+	// boundary states what the named runs cover, and which classes of evidence
+	// behind them the reader does not get. Published classes are not missing.
+	boundary := func(name string, runs []string, published ...Class) {
+		b := Boundary{Conclusion: name, Study: q.Study, Runs: []Scope{}, Omitted: []Omission{}}
+		on := map[ref]bool{}
+		for _, id := range runs {
+			i, ok := names[id]
+			if !ok {
+				continue
+			}
+			m := models[i].model
+			b.Runs = append(b.Runs, Scope{fmt.Sprintf("run-%d", i+1), c.decl[id].Branch.ID, m.Expected.Sample, specification(m.Expected)})
+			maps.Copy(on, c.depends(id))
+		}
+		same := func(field func(Scope) string) string {
+			for _, x := range b.Runs {
+				if field(x) != field(b.Runs[0]) {
+					return ""
+				}
+			}
+			if len(b.Runs) == 0 {
+				return ""
+			}
+			return field(b.Runs[0])
+		}
+		b.Branch = same(func(x Scope) string { return x.Branch })
+		b.Sample = same(func(x Scope) string { return x.Sample })
+		b.Model = same(func(x Scope) string { return x.Model })
+		counts := map[Class]int{}
+		for p, f := range c.files {
+			if (on[f.member(p)] || p == "runs/RECEIPTS.jsonl") && !slices.Contains(published, f.class) {
+				counts[f.class]++
+			}
+		}
+		for _, class := range slices.Sorted(maps.Keys(counts)) {
+			o := Omission{Class: class}
+			if n := counts[class]; !r.suppress {
+				o.Count = &n
+			}
+			b.Omitted = append(b.Omitted, o)
+		}
+		if r.suppress {
+			b.Reason = SmallCell
+		}
+		s.Boundary = append(s.Boundary, b)
+	}
+	released := []Class{}
+	if settings.Scripts {
+		released = append(released, Script)
+	}
+	doc := object{"question": q.Question, "decisions": decisions}
+	if !r.suppress {
+		doc["pending"] = pending
+	}
+	add("workspace/study.json", doc, Projection)
+	scripts := map[string]bool{}
+	labels := map[string]string{}
+	for i, x := range models {
+		m, a := x.model, x.a
+		v := m.Report
+		st := v.Inference
+		name := fmt.Sprintf("run-%d", i+1)
+		o := object{"estimate": st.Estimate, "se": st.SE, "ci": st.CI, "level": st.Level}
+		if r.suppress {
+			o["reason_code"] = SmallCell
+		} else {
+			o["n"] = v.N
+			o["groups"] = st.Groups
+			o["formula"] = v.Formula
+			o["inference"] = m.Expected.Inference
+			o["engine"] = object{"name": v.Engine.Name, "version": v.Engine.Version}
+			var checks []object
+			for _, ch := range a.Checks {
+				checks = append(checks, object{"kind": ch.Kind, "status": ch.Status, "total": totals(ch), "mismatches": len(ch.Items)})
+			}
+			o["audit"] = checks
+			var keys []string
+			for _, key := range m.Keys {
+				if labels[key] == "" {
+					labels[key] = fmt.Sprintf("unit-%d", len(labels)+1)
+				}
+				if settings.SampleKeys && settings.ProductNames {
+					keys = append(keys, key)
+				} else {
+					keys = append(keys, labels[key])
+				}
+			}
+			o["keys"] = keys
+		}
+		for _, k := range m.Keys {
+			if !settings.SampleKeys || r.suppress || !settings.ProductNames {
+				r.add(k)
+			}
+		}
+		add("runs/"+name+".json", o, Projection)
+		boundary(name, []string{m.Run}, released...)
+		if !settings.Scripts {
+			continue
+		}
+		for _, f := range c.runs[m.Run].Files {
+			if f.Role != "script" || scripts[f.SHA256] {
+				continue
+			}
+			scripts[f.SHA256] = true
+			label := fmt.Sprintf("file-%d", len(scripts))
+			script := c.files["runs/"+m.Run+"/evidence/files/"+f.Path].data
+			if !utf8.Valid(script) || c.inputs[f.SHA256] {
+				return fail(Restricted, label)
+			}
+			if settings.FileNames {
+				label = path.Base(f.Path)
+			}
+			add(fmt.Sprintf("workspace/scripts/%d.json", len(scripts)), object{"file": label, "script": string(script)}, Script)
+		}
+	}
+	for i, b := range tables {
+		name := fmt.Sprintf("comparison-%d", i+1)
+		v := projectTable(b, r.suppress)
+		add("workspace/"+name+".json", v, Projection)
+		boundary(name, tableRuns(b), append(released, Comparison)...)
+	}
+	for _, it := range s.Items {
+		if it.Class == Script {
+			var script struct{ Script string }
+			json.Unmarshal(s.members[it.Path], &script)
+			for i, line := range strings.Split(script.Script, "\n") {
+				if r.leak("script", line) {
+					return &Error{Restricted, []string{it.Path}, i + 1}
+				}
+			}
+		}
+	}
+	return r.check(&archive{m: Manifest{Index: s.Index}, members: s.members})
+}
+
+// OpenShare reads a share without opening or creating a workspace. Documents
+// contains only published projections. Missing keys are restricted.
+func OpenShare(file string) (*Plan, error) {
+	b, e := os.ReadFile(file)
+	if e != nil {
+		return nil, fail(Invalid, "zip")
+	}
+	a, e := unpack(b)
+	if e != nil {
+		return nil, clean(e)
+	}
+	if a.m.Profile != Share || len(a.gaps) != 0 || a.m.Settings.SmallCellK < 5 {
+		return nil, fail(Invalid, "share")
+	}
+	r := newRestrictions()
+	for _, x := range a.m.Boundary {
+		if x.Reason == SmallCell {
+			r.suppress = true
+		}
+	}
+	if e = r.check(a); e != nil {
+		return nil, e
+	}
+	p := &Plan{Index: a.m.Index, PreviewSHA256: a.m.PreviewSHA256, Documents: map[string]json.RawMessage{}}
+	for _, it := range a.m.Items {
+		if it.Class != Projection && !(it.Class == Script && a.m.Settings.Scripts) {
+			return nil, fail(Restricted, "class")
+		}
+		p.Documents[it.Path] = a.members[it.Path]
+	}
+	return p, nil
+}

@@ -1,0 +1,31 @@
+{
+  "schema": "ariadne.audit/v1",
+  "time": {
+    "column": "month",
+    "format": "YYYY-MM",
+    "range": [
+      "2025-01",
+      "2025-08"
+    ]
+  },
+  "candidates": {
+    "table": "panel.csv",
+    "key": "unit",
+    "entity": "app",
+    "time": "month"
+  },
+  "sources": [
+    {
+      "id": "panel",
+      "table": "panel.csv",
+      "key": [
+        "app",
+        "month"
+      ]
+    }
+  ],
+  "frame": {
+    "file": "out/frame.csv",
+    "key": "unit"
+  }
+}

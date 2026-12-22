@@ -1,0 +1,780 @@
+{
+  "current": {
+    "cells": {
+      "a01-2025-01": [
+        "treated",
+        "ambiguous"
+      ],
+      "a01-2025-02": [
+        "post",
+        "ambiguous"
+      ],
+      "a01-2025-03": [
+        "pre",
+        "post",
+        "cross_exposed"
+      ],
+      "a01-2025-04": [
+        "pre"
+      ],
+      "a01-2025-05": [
+        "treated"
+      ],
+      "a01-2025-06": [
+        "post"
+      ],
+      "a01-2025-07": [
+        "post"
+      ],
+      "a01-2025-08": [],
+      "a02-2025-01": [
+        "pre"
+      ],
+      "a02-2025-02": [
+        "pre"
+      ],
+      "a02-2025-03": [
+        "treated"
+      ],
+      "a02-2025-04": [
+        "post"
+      ],
+      "a02-2025-05": [
+        "post"
+      ],
+      "a02-2025-06": [],
+      "a02-2025-07": [],
+      "a02-2025-08": [],
+      "a03-2025-01": [],
+      "a03-2025-02": [],
+      "a03-2025-03": [],
+      "a03-2025-04": [
+        "pre"
+      ],
+      "a03-2025-05": [
+        "pre"
+      ],
+      "a03-2025-06": [
+        "treated"
+      ],
+      "a03-2025-07": [
+        "post"
+      ],
+      "a03-2025-08": [
+        "post"
+      ],
+      "a04-2025-01": [],
+      "a04-2025-02": [
+        "pre"
+      ],
+      "a04-2025-03": [
+        "pre"
+      ],
+      "a04-2025-04": [
+        "treated"
+      ],
+      "a04-2025-05": [
+        "post"
+      ],
+      "a04-2025-06": [
+        "post"
+      ],
+      "a04-2025-07": [],
+      "a04-2025-08": [],
+      "a05-2025-01": [],
+      "a05-2025-02": [],
+      "a05-2025-03": [],
+      "a05-2025-04": [],
+      "a05-2025-05": [],
+      "a05-2025-06": [
+        "pre"
+      ],
+      "a05-2025-07": [
+        "pre"
+      ],
+      "a05-2025-08": [
+        "treated"
+      ],
+      "a06-2025-01": [],
+      "a06-2025-02": [],
+      "a06-2025-03": [],
+      "a06-2025-04": [],
+      "a06-2025-05": [],
+      "a06-2025-06": [],
+      "a06-2025-07": [],
+      "a06-2025-08": [],
+      "a07-2025-01": [
+        "treated",
+        "pre",
+        "cross_exposed"
+      ],
+      "a07-2025-02": [
+        "pre",
+        "post",
+        "cross_exposed"
+      ],
+      "a07-2025-03": [
+        "treated",
+        "post",
+        "cross_exposed"
+      ],
+      "a07-2025-04": [
+        "pre",
+        "post",
+        "cross_exposed"
+      ],
+      "a07-2025-05": [
+        "pre",
+        "post",
+        "cross_exposed"
+      ],
+      "a07-2025-06": [
+        "treated",
+        "pre",
+        "cross_exposed"
+      ],
+      "a07-2025-07": [
+        "pre",
+        "post",
+        "cross_exposed"
+      ],
+      "a07-2025-08": [
+        "treated",
+        "post",
+        "cross_exposed"
+      ],
+      "a08-2025-01": [
+        "pre"
+      ],
+      "a08-2025-02": [
+        "treated",
+        "pre",
+        "cross_exposed"
+      ],
+      "a08-2025-03": [
+        "pre",
+        "post",
+        "cross_exposed"
+      ],
+      "a08-2025-04": [
+        "treated",
+        "post",
+        "cross_exposed"
+      ],
+      "a08-2025-05": [
+        "pre",
+        "post",
+        "cross_exposed"
+      ],
+      "a08-2025-06": [
+        "pre",
+        "post",
+        "cross_exposed"
+      ],
+      "a08-2025-07": [
+        "treated"
+      ],
+      "a08-2025-08": [
+        "post"
+      ],
+      "a09-2025-01": [
+        "treated"
+      ],
+      "a09-2025-02": [
+        "post"
+      ],
+      "a09-2025-03": [
+        "pre",
+        "post",
+        "cross_exposed"
+      ],
+      "a09-2025-04": [
+        "pre"
+      ],
+      "a09-2025-05": [
+        "treated",
+        "pre",
+        "cross_exposed"
+      ],
+      "a09-2025-06": [
+        "pre",
+        "post",
+        "cross_exposed"
+      ],
+      "a09-2025-07": [
+        "treated",
+        "post",
+        "cross_exposed"
+      ],
+      "a09-2025-08": [
+        "post"
+      ],
+      "a10-2025-01": [
+        "pre"
+      ],
+      "a10-2025-02": [
+        "treated"
+      ],
+      "a10-2025-03": [
+        "post"
+      ],
+      "a10-2025-04": [
+        "post"
+      ],
+      "a10-2025-05": [],
+      "a10-2025-06": [],
+      "a10-2025-07": [],
+      "a10-2025-08": [],
+      "a11-2025-01": [],
+      "a11-2025-02": [],
+      "a11-2025-03": [],
+      "a11-2025-04": [],
+      "a11-2025-05": [
+        "pre"
+      ],
+      "a11-2025-06": [
+        "pre"
+      ],
+      "a11-2025-07": [
+        "treated"
+      ],
+      "a11-2025-08": [
+        "post"
+      ],
+      "a12-2025-01": [],
+      "a12-2025-02": [],
+      "a12-2025-03": [],
+      "a12-2025-04": [],
+      "a12-2025-05": [],
+      "a12-2025-06": [],
+      "a12-2025-07": [],
+      "a12-2025-08": [
+        "missing"
+      ]
+    },
+    "events": {
+      "a01-2025-01": {
+        "count": 2,
+        "observations": 3,
+        "controls": [],
+        "status": "no_support"
+      },
+      "a01-2025-05": {
+        "count": 2,
+        "observations": 5,
+        "controls": [
+          "a06",
+          "a12"
+        ],
+        "status": "supported"
+      },
+      "a02-2025-03": {
+        "count": 1,
+        "observations": 5,
+        "controls": [
+          "a05",
+          "a06",
+          "a12"
+        ],
+        "status": "supported"
+      },
+      "a03-2025-06": {
+        "count": 2,
+        "observations": 5,
+        "controls": [
+          "a06"
+        ],
+        "status": "supported"
+      },
+      "a04-2025-04": {
+        "count": 1,
+        "observations": 5,
+        "controls": [
+          "a06",
+          "a12"
+        ],
+        "status": "supported"
+      },
+      "a05-2025-08": {
+        "count": 2,
+        "observations": 3,
+        "controls": [],
+        "status": "no_support"
+      },
+      "a07-2025-01": {
+        "count": 7,
+        "observations": 3,
+        "controls": [],
+        "status": "no_support"
+      },
+      "a07-2025-03": {
+        "count": 7,
+        "observations": 5,
+        "controls": [
+          "a05",
+          "a06",
+          "a12"
+        ],
+        "status": "supported"
+      },
+      "a07-2025-06": {
+        "count": 7,
+        "observations": 5,
+        "controls": [
+          "a06"
+        ],
+        "status": "supported"
+      },
+      "a07-2025-08": {
+        "count": 7,
+        "observations": 3,
+        "controls": [],
+        "status": "no_support"
+      },
+      "a08-2025-02": {
+        "count": 6,
+        "observations": 4,
+        "controls": [],
+        "status": "no_support"
+      },
+      "a08-2025-04": {
+        "count": 6,
+        "observations": 5,
+        "controls": [
+          "a06",
+          "a12"
+        ],
+        "status": "supported"
+      },
+      "a08-2025-07": {
+        "count": 6,
+        "observations": 4,
+        "controls": [],
+        "status": "no_support"
+      },
+      "a09-2025-01": {
+        "count": 7,
+        "observations": 3,
+        "controls": [],
+        "status": "no_support"
+      },
+      "a09-2025-05": {
+        "count": 7,
+        "observations": 5,
+        "controls": [
+          "a06",
+          "a12"
+        ],
+        "status": "supported"
+      },
+      "a09-2025-07": {
+        "count": 7,
+        "observations": 4,
+        "controls": [],
+        "status": "no_support"
+      },
+      "a10-2025-02": {
+        "count": 1,
+        "observations": 4,
+        "controls": [],
+        "status": "no_support"
+      },
+      "a11-2025-07": {
+        "count": 2,
+        "observations": 4,
+        "controls": [],
+        "status": "no_support"
+      }
+    }
+  },
+  "next": {
+    "cells": {
+      "a01-2025-01": [
+        "pre",
+        "ambiguous"
+      ],
+      "a01-2025-02": [
+        "treated",
+        "ambiguous"
+      ],
+      "a01-2025-03": [
+        "pre",
+        "post",
+        "cross_exposed"
+      ],
+      "a01-2025-04": [
+        "pre",
+        "post",
+        "cross_exposed"
+      ],
+      "a01-2025-05": [
+        "treated"
+      ],
+      "a01-2025-06": [
+        "post"
+      ],
+      "a01-2025-07": [
+        "post"
+      ],
+      "a01-2025-08": [],
+      "a02-2025-01": [
+        "pre"
+      ],
+      "a02-2025-02": [
+        "pre"
+      ],
+      "a02-2025-03": [
+        "treated"
+      ],
+      "a02-2025-04": [
+        "post"
+      ],
+      "a02-2025-05": [
+        "post"
+      ],
+      "a02-2025-06": [],
+      "a02-2025-07": [],
+      "a02-2025-08": [],
+      "a03-2025-01": [],
+      "a03-2025-02": [],
+      "a03-2025-03": [],
+      "a03-2025-04": [
+        "pre"
+      ],
+      "a03-2025-05": [
+        "pre"
+      ],
+      "a03-2025-06": [
+        "treated"
+      ],
+      "a03-2025-07": [
+        "post"
+      ],
+      "a03-2025-08": [
+        "post"
+      ],
+      "a04-2025-01": [],
+      "a04-2025-02": [
+        "pre"
+      ],
+      "a04-2025-03": [
+        "pre"
+      ],
+      "a04-2025-04": [
+        "treated"
+      ],
+      "a04-2025-05": [
+        "post"
+      ],
+      "a04-2025-06": [
+        "post"
+      ],
+      "a04-2025-07": [],
+      "a04-2025-08": [],
+      "a05-2025-01": [],
+      "a05-2025-02": [],
+      "a05-2025-03": [],
+      "a05-2025-04": [],
+      "a05-2025-05": [],
+      "a05-2025-06": [
+        "pre"
+      ],
+      "a05-2025-07": [
+        "pre"
+      ],
+      "a05-2025-08": [
+        "treated"
+      ],
+      "a06-2025-01": [],
+      "a06-2025-02": [],
+      "a06-2025-03": [],
+      "a06-2025-04": [],
+      "a06-2025-05": [],
+      "a06-2025-06": [],
+      "a06-2025-07": [],
+      "a06-2025-08": [],
+      "a07-2025-01": [
+        "treated",
+        "pre",
+        "cross_exposed"
+      ],
+      "a07-2025-02": [
+        "pre",
+        "post",
+        "cross_exposed"
+      ],
+      "a07-2025-03": [
+        "treated",
+        "post",
+        "cross_exposed"
+      ],
+      "a07-2025-04": [
+        "pre",
+        "post",
+        "cross_exposed"
+      ],
+      "a07-2025-05": [
+        "pre",
+        "post",
+        "cross_exposed"
+      ],
+      "a07-2025-06": [
+        "treated",
+        "pre",
+        "cross_exposed"
+      ],
+      "a07-2025-07": [
+        "pre",
+        "post",
+        "cross_exposed"
+      ],
+      "a07-2025-08": [
+        "treated",
+        "post",
+        "cross_exposed"
+      ],
+      "a08-2025-01": [
+        "pre"
+      ],
+      "a08-2025-02": [
+        "treated",
+        "pre",
+        "cross_exposed"
+      ],
+      "a08-2025-03": [
+        "pre",
+        "post",
+        "cross_exposed"
+      ],
+      "a08-2025-04": [
+        "treated",
+        "post",
+        "cross_exposed"
+      ],
+      "a08-2025-05": [
+        "pre",
+        "post",
+        "cross_exposed"
+      ],
+      "a08-2025-06": [
+        "pre",
+        "post",
+        "cross_exposed"
+      ],
+      "a08-2025-07": [
+        "treated"
+      ],
+      "a08-2025-08": [
+        "post"
+      ],
+      "a09-2025-01": [
+        "treated"
+      ],
+      "a09-2025-02": [
+        "post"
+      ],
+      "a09-2025-03": [
+        "pre",
+        "post",
+        "cross_exposed"
+      ],
+      "a09-2025-04": [
+        "pre"
+      ],
+      "a09-2025-05": [
+        "treated",
+        "pre",
+        "cross_exposed"
+      ],
+      "a09-2025-06": [
+        "pre",
+        "post",
+        "cross_exposed"
+      ],
+      "a09-2025-07": [
+        "treated",
+        "post",
+        "cross_exposed"
+      ],
+      "a09-2025-08": [
+        "post"
+      ],
+      "a10-2025-01": [
+        "pre"
+      ],
+      "a10-2025-02": [
+        "treated"
+      ],
+      "a10-2025-03": [
+        "post"
+      ],
+      "a10-2025-04": [
+        "post"
+      ],
+      "a10-2025-05": [],
+      "a10-2025-06": [],
+      "a10-2025-07": [],
+      "a10-2025-08": [],
+      "a11-2025-01": [],
+      "a11-2025-02": [],
+      "a11-2025-03": [],
+      "a11-2025-04": [],
+      "a11-2025-05": [
+        "pre"
+      ],
+      "a11-2025-06": [
+        "pre"
+      ],
+      "a11-2025-07": [
+        "treated"
+      ],
+      "a11-2025-08": [
+        "post"
+      ],
+      "a12-2025-01": [],
+      "a12-2025-02": [],
+      "a12-2025-03": [],
+      "a12-2025-04": [],
+      "a12-2025-05": [],
+      "a12-2025-06": [],
+      "a12-2025-07": [],
+      "a12-2025-08": [
+        "missing"
+      ]
+    },
+    "events": {
+      "a01-2025-02": {
+        "count": 2,
+        "observations": 4,
+        "controls": [],
+        "status": "no_support"
+      },
+      "a01-2025-05": {
+        "count": 2,
+        "observations": 5,
+        "controls": [
+          "a06",
+          "a12"
+        ],
+        "status": "supported"
+      },
+      "a02-2025-03": {
+        "count": 1,
+        "observations": 5,
+        "controls": [
+          "a05",
+          "a06",
+          "a12"
+        ],
+        "status": "supported"
+      },
+      "a03-2025-06": {
+        "count": 2,
+        "observations": 5,
+        "controls": [
+          "a06"
+        ],
+        "status": "supported"
+      },
+      "a04-2025-04": {
+        "count": 1,
+        "observations": 5,
+        "controls": [
+          "a06",
+          "a12"
+        ],
+        "status": "supported"
+      },
+      "a05-2025-08": {
+        "count": 2,
+        "observations": 3,
+        "controls": [],
+        "status": "no_support"
+      },
+      "a07-2025-01": {
+        "count": 7,
+        "observations": 3,
+        "controls": [],
+        "status": "no_support"
+      },
+      "a07-2025-03": {
+        "count": 7,
+        "observations": 5,
+        "controls": [
+          "a05",
+          "a06",
+          "a12"
+        ],
+        "status": "supported"
+      },
+      "a07-2025-06": {
+        "count": 7,
+        "observations": 5,
+        "controls": [
+          "a06"
+        ],
+        "status": "supported"
+      },
+      "a07-2025-08": {
+        "count": 7,
+        "observations": 3,
+        "controls": [],
+        "status": "no_support"
+      },
+      "a08-2025-02": {
+        "count": 6,
+        "observations": 4,
+        "controls": [],
+        "status": "no_support"
+      },
+      "a08-2025-04": {
+        "count": 6,
+        "observations": 5,
+        "controls": [
+          "a06",
+          "a12"
+        ],
+        "status": "supported"
+      },
+      "a08-2025-07": {
+        "count": 6,
+        "observations": 4,
+        "controls": [],
+        "status": "no_support"
+      },
+      "a09-2025-01": {
+        "count": 7,
+        "observations": 3,
+        "controls": [],
+        "status": "no_support"
+      },
+      "a09-2025-05": {
+        "count": 7,
+        "observations": 5,
+        "controls": [
+          "a06",
+          "a12"
+        ],
+        "status": "supported"
+      },
+      "a09-2025-07": {
+        "count": 7,
+        "observations": 4,
+        "controls": [],
+        "status": "no_support"
+      },
+      "a10-2025-02": {
+        "count": 1,
+        "observations": 4,
+        "controls": [],
+        "status": "no_support"
+      },
+      "a11-2025-07": {
+        "count": 2,
+        "observations": 4,
+        "controls": [],
+        "status": "no_support"
+      }
+    }
+  }
+}

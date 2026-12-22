@@ -69,7 +69,7 @@ func (d *Dispatcher) adopt(identity, id, run, by string) (*Adoption, error) {
 	if e := d.CheckQuarantine(run); e != nil {
 		return nil, e
 	}
-	p, b, e := d.checked(id)
+	p, b, e := d.ready(id)
 	if e != nil {
 		return nil, e
 	}

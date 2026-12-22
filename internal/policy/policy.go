@@ -326,7 +326,7 @@ func (p Policy) authorize(j *jobs.Job, o Object, action string, now time.Time) (
 	}
 	local := j.Kind == "preview" || j.Kind == "run"
 	r.Study = o.Study
-	r.Local = local
+	r.Local = budget.LocalProcess(j.Kind)
 	if j.Executor == Local() && local {
 		r.Channel = "local"
 	} else {

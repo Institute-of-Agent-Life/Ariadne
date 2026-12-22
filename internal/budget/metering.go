@@ -62,6 +62,15 @@ func persist(s *jobs.Store, v Commitment) error {
 	return project(s, v)
 }
 
+// Held returns what was set aside for a job, whatever its object says now.
+func Held(s *jobs.Store, id string) (Request, error) {
+	v, e := lookup(s, id)
+	if e == nil && v.State == Released {
+		e = jobs.ErrConflict
+	}
+	return v.Request, e
+}
+
 func lookup(s *jobs.Store, id string) (Commitment, error) {
 	var c Commitment
 	b, e := s.Root.ReadFile(authority(id))
@@ -301,7 +310,7 @@ func validate(s *jobs.Store, c Commitment, j *jobs.Job, t jobs.Task) error {
 		return invalid()
 	}
 	if j.Executor != "" {
-		if c.Grant != "" && !slices.Contains(j.GrantIDs, c.Grant) || c.Grant == "" && len(j.GrantIDs) > 0 || c.Local != (j.Kind == "preview" || j.Kind == "run") {
+		if c.Grant != "" && !slices.Contains(j.GrantIDs, c.Grant) || c.Grant == "" && len(j.GrantIDs) > 0 || c.Local != LocalProcess(j.Kind) {
 			return invalid()
 		}
 		if s.CheckAllocation != nil && s.CheckAllocation(j, c.Study, c.Channel, c.Grant) != nil {
