@@ -296,6 +296,24 @@ func TestUnfold(t *testing.T) {
 			t.Errorf("%q left files", name)
 		}
 	}
+	// The names are compared as in the manifest of a baseline.
+	two := func(a, b string) (map[string]string, base) {
+		return map[string]string{a: "1", b: "2"}, base{roles: map[string]string{a: "script", b: "script"}}
+	}
+	files, both := two("scripts/\u0130.py", "scripts/i.py")
+	must(t, unfold(root, "apart/copy", files, both))
+	for name, text := range files {
+		if raw, e := root.ReadFile("apart/copy/" + name); e != nil || string(raw) != text {
+			t.Errorf("%q: %q %v", name, raw, e)
+		}
+	}
+	files, both = two("scripts/\u03a3.py", "scripts/\u03c2.py")
+	if e = unfold(root, "bad/copy", files, both); !errors.Is(e, ErrCopy) {
+		t.Error("one name twice", e)
+	}
+	if _, e = root.Lstat("bad"); !errors.Is(e, os.ErrNotExist) {
+		t.Error("left files")
+	}
 	if e = unfold(root, "bad/copy", map[string]string{"scripts/a.py": "1"}, b); !errors.Is(e, ErrCopy) {
 		t.Fatal("incomplete copy", e)
 	}

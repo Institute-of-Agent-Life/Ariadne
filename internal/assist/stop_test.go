@@ -174,14 +174,27 @@ func (f *fixture) seconds(n func() int64) {
 
 // The time that was set aside does not change with what the job is read as later.
 func TestReservedTimeChanges(t *testing.T) {
-	t.Parallel()
-	f := setup(t, "agent edit_pipeline")
-	seconds := int64(1)
-	f.seconds(func() int64 { return seconds })
-	f.at("external-delivered", func() { seconds = 60 })
-	if j, e := f.r.Start(f.binding); !errors.Is(e, ErrSetting) || len(f.lines("launches")) != 0 {
-		t.Fatal(e, j)
+	var names []string
+	for _, at := range []string{"external-delivered", "assist-copied", "assist-ready"} {
+		names = append(names, at+" longer", at+" shorter")
 	}
+	rounds(t, names, func(f *fixture, name string) {
+		at, how, _ := strings.Cut(name, " ")
+		seconds, later := int64(30), int64(60)
+		if how == "shorter" {
+			later = 1
+		}
+		f.seconds(func() int64 { return seconds })
+		f.at(at, func() { seconds = later })
+		n := len(f.lines("launches"))
+		if _, e := f.r.Start(f.binding); !errors.Is(e, ErrSetting) || len(f.lines("launches")) != n {
+			f.Fatal(e)
+		}
+		j := f.job()
+		if _, e := budget.Held(f.s, j.ID); j.Exec != "abandoned" || !errors.Is(e, jobs.ErrConflict) {
+			f.Fatal("still reserved", j.Exec, e)
+		}
+	})
 }
 
 // Slow records after the start neither give more time nor take any away.
@@ -448,6 +461,9 @@ end = time.time() + 60
 stream = open("scripts/clean.py", "a") if mode == "open" else None
 if mode == "reading":
     stream = open("scripts/clean.py")
+    os.chdir("/")
+if mode == "hidden":
+    stream = open("scripts/shut/a.py")
     os.chdir("/")
 if mode == "elsewhere":
     for fd in range(3):
@@ -743,7 +759,7 @@ func TestSweep(t *testing.T) {
 // Nothing in a copy changes while anyone has a part of it open, or when that is
 // not known. The mark brings the next attempt back.
 func TestCleaningWaits(t *testing.T) {
-	rounds(t, []string{"idle", "open", "reading", "unknown"}, func(f *fixture, mode string) {
+	rounds(t, []string{"idle", "open", "reading", "hidden", "unknown"}, func(f *fixture, mode string) {
 		t, how := f.T, mode
 		if mode == "unknown" {
 			how = "reading"
@@ -753,8 +769,10 @@ func TestCleaningWaits(t *testing.T) {
 		must(t, os.WriteFile(f.tools+"/session.py", []byte(session), 0600))
 		f.body(`echo "$` + secretName + `" >scripts/kept.py
 echo "$` + secretName + `" >scripts/closed.py; chmod 000 scripts/closed.py
+mkdir scripts/shut; echo "$` + secretName + `" >scripts/shut/a.py
 /usr/bin/python3 -I "$T/session.py" "$T/child" ` + how + `
 while [ ! -s "$T/child" ]; do sleep 0.02; done
+sleep 0.2; chmod 000 scripts/shut
 agent edit_pipeline`)
 		stopped := false
 		stop := func() {
@@ -788,7 +806,8 @@ agent edit_pipeline`)
 			raw, e := os.ReadFile(dir + "kept.py")
 			st, e2 := os.Lstat(dir + "closed.py")
 			_, e3 := os.Lstat(mark)
-			if e = errors.Join(e, e2, e3); e != nil || !strings.Contains(string(raw), secretValue) || st.Mode().Perm() != closed {
+			shut, e4 := os.Lstat(dir + "shut")
+			if e = errors.Join(e, e2, e3, e4); e != nil || !strings.Contains(string(raw), secretValue) || st.Mode().Perm() != closed || shut.Mode().Perm() != closed {
 				t.Fatal(when, e)
 			}
 		}
@@ -806,7 +825,7 @@ agent edit_pipeline`)
 		}
 		must(t, errors.Join(<-done, <-done))
 		must(t, f.r.Sweep())
-		for _, name := range []string{dir + "kept.py", dir + "closed.py", mark} {
+		for _, name := range []string{dir + "kept.py", dir + "closed.py", dir + "shut/a.py", mark} {
 			if _, e := os.Lstat(name); !errors.Is(e, os.ErrNotExist) {
 				t.Error("left behind", name, e)
 			}
@@ -904,4 +923,38 @@ func keepsModes(t *testing.T, dir string) bool {
 	st, e := os.Lstat(name)
 	must(t, e)
 	return st.Mode().Perm() == 0
+}
+
+// What lsof leaves out is not taken for a copy without users.
+func TestHolders(t *testing.T) {
+	t.Parallel()
+	dir, e := canonical(t.TempDir())
+	must(t, e)
+	if _, _, e = holders(dir + "/missing"); e == nil {
+		t.Error("no such folder, but a list")
+	}
+	copied := dir + "/\u526f\u672c x"
+	must(t, os.MkdirAll(copied+"/sub", 0700))
+	must(t, os.MkdirAll(copied+"-other", 0700))
+	want := func(when string, writers, users int) {
+		t.Helper()
+		if w, u, e := holders(copied); e != nil || w != writers || u != users {
+			t.Fatal(when, w, u, e)
+		}
+	}
+	must(t, os.WriteFile(copied+"/sub/f", nil, 0600))
+	must(t, os.WriteFile(copied+"-other/f", nil, 0600))
+	near, e := os.Open(copied + "-other/f")
+	must(t, e)
+	defer near.Close()
+	want("nobody", 0, 0)
+	f, e := os.Open(copied + "/sub/f")
+	must(t, e)
+	defer f.Close()
+	want("reader", 0, 1)
+	must(t, os.Chmod(copied+"/sub", 0))
+	defer os.Chmod(copied+"/sub", 0700)
+	want("reader in a closed folder", 0, 1)
+	must(t, f.Close())
+	want("closed folder", 0, 0)
 }

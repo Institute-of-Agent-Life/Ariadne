@@ -5,11 +5,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 	"unsafe"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
 
 const maxOutput = 1 << 20
@@ -198,34 +203,76 @@ func (x *work) watch(p *process) Exit {
 // holders counts the processes that work in the copy or can still write to it,
 // and all that have anything of it open.
 func holders(dir string) (writers, users int, err error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "/usr/sbin/lsof", "-w", "-n", "-P", "-F", "pfa", "+D", dir).Output()
+	// The first list goes by file, so it knows other names of a file too. It
+	// leaves out folders that it cannot open and says so only in a warning.
+	// The second goes by path and needs no access to the copy.
+	list, _, err := handles("/", "+D", dir)
 	var exit *exec.ExitError
 	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
 		return 0, 0, err // status 1 only means that some name had no user
 	}
+	all, self, err := handles(dir, "-u", strconv.Itoa(os.Getuid()))
+	if err != nil {
+		return 0, 0, err
+	}
+	// lsof itself works in the copy. Its own entry proves that the list covers
+	// the copy, and shows how lsof writes the path.
+	i := slices.IndexFunc(all, func(h handle) bool { return h.pid == self && h.fd == "cwd" && h.name != "" })
+	if i < 0 {
+		return 0, 0, jobs.ErrUnverified
+	}
+	own := all[i].name
+	for _, h := range all {
+		if h.pid != self && h.parent != self && (h.name == own || strings.HasPrefix(h.name, own+"/")) {
+			list = append(list, h)
+		}
+	}
 	writing, using := map[string]bool{}, map[string]bool{}
-	var pid, fd string
+	for _, h := range list {
+		using[h.pid] = true
+		if h.fd == "cwd" || strings.ContainsAny(h.access, "wu") {
+			writing[h.pid] = true
+		}
+	}
+	return len(writing), len(using), nil
+}
+
+type handle struct{ pid, parent, fd, access, name string }
+
+// handles runs lsof in a folder and returns its list and its process id.
+func handles(dir string, args ...string) ([]handle, string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/usr/sbin/lsof", append([]string{"-w", "-n", "-P", "-F", "pRfan"}, args...)...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if cmd.Process == nil {
+		return nil, "", err
+	}
+	var list []handle
+	var h handle
 	for line := range strings.Lines(string(out)) {
 		line = strings.TrimRight(line, "\n")
 		if line == "" {
 			continue
 		}
+		value := line[1:]
 		switch line[0] {
 		case 'p':
-			pid = line[1:]
+			h = handle{pid: value}
+		case 'R':
+			h.parent = value
 		case 'f':
-			fd = line[1:]
-			using[pid] = true
-			if fd == "cwd" {
-				writing[pid] = true
-			}
+			list = append(list, handle{pid: h.pid, parent: h.parent, fd: value})
 		case 'a':
-			if strings.ContainsAny(line[1:], "wu") {
-				writing[pid] = true
+			if len(list) > 0 {
+				list[len(list)-1].access = value
+			}
+		case 'n':
+			if len(list) > 0 {
+				list[len(list)-1].name = value
 			}
 		}
 	}
-	return len(writing), len(using), nil
+	return list, strconv.Itoa(cmd.Process.Pid), err
 }

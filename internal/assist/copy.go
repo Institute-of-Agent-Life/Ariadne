@@ -50,6 +50,10 @@ func (x *work) allowed() error {
 	if e != nil {
 		return e
 	}
+	// Once the limit is set, the time that the object asks for is fixed too.
+	if x.wall != 0 && x.wall != time.Duration(q.Seconds)*time.Second {
+		return ErrSetting
+	}
 	if x.Catalog.Base() != o.BaseRunSHA256 {
 		return ErrCopy
 	}
@@ -158,11 +162,11 @@ func plain(name string) bool {
 func unfold(root *os.Root, dir string, files map[string]string, b base) error {
 	folded := map[string]bool{}
 	for name := range files {
-		low := strings.ToLower(name)
-		if !plain(name) || folded[low] || b.roles[name] == "" {
+		same := fold(name)
+		if !plain(name) || folded[same] || b.roles[name] == "" {
 			return ErrCopy
 		}
-		folded[low] = true
+		folded[same] = true
 	}
 	if len(files) != len(b.roles) {
 		return ErrCopy
