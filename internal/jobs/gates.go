@@ -103,9 +103,9 @@ func (s *Store) WithdrawLocked(j *Job, reason string) error {
 }
 
 // The handoff file separates issued external work from work whose callback may
-// have begun. Jobs without it come from an earlier version, or stopped before
-// it was written, and count as possibly started. Gated work stays held until its
-// start is on record.
+// have begun. It is written before the intent, so a job without it comes from
+// an earlier version and counts as possibly started. Gated work stays held until
+// its start is on record.
 const held, delivered = "held", "delivered"
 
 func (j *Job) handoffFile() string { return j.dir() + "handoff.json" }
@@ -129,8 +129,8 @@ func (s *Store) handoff(id string) (*Job, error) {
 		if !s.neverDelivered(j) {
 			return ErrConflict
 		}
-		if j.StopRequested {
-			return errors.Join(ErrConflict, s.cancelUnstarted(j, true))
+		if e = s.StoppedLocked(j); e != nil {
+			return errors.Join(ErrConflict, e, s.cancelUnstarted(j, true))
 		}
 		if s.Gated {
 			return nil
@@ -141,6 +141,15 @@ func (s *Store) handoff(id string) (*Job, error) {
 		return nil, e
 	}
 	return j, s.stage("external-delivered")
+}
+
+// Registered returns what a request was registered as, whatever its job says now.
+func (s *Store) Registered(request string) (b Binding, e error) {
+	if !safe.MatchString(request) {
+		return b, ErrConflict
+	}
+	e = s.load((&Job{Binding: Binding{RequestID: request}}).requestFile(), &b)
+	return b, e
 }
 
 // AcceptLocked records the start of work inside the step that made the last

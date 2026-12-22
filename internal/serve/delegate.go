@@ -313,6 +313,7 @@ func (d *desk) worker(x errand, task jobs.Task) (*worker, error) {
 	if e != nil {
 		return nil, e
 	}
+	c.Ready = func() error { return d.still(w) }
 	w.yuki = yuki.New(w.s, c, w.catalog)
 	ask := w.s.Query
 	w.s.Query = func(j *jobs.Job) (string, *jobs.Receipt, error) {
@@ -325,19 +326,29 @@ func (d *desk) worker(x errand, task jobs.Task) (*worker, error) {
 }
 
 // limit adds to the final review, under the lock that starts work, that nothing
-// starts while the core ends, and that no other channel has the same step. One
-// that still waits for the researcher has it as well.
+// starts while the core ends, that the job is still what was confirmed, and that
+// no other channel has the same step. One that still waits for the researcher
+// has it as well.
 func (d *desk) limit(w *worker) {
 	check, grant := w.s.Check, w.s.CheckGrant
-	w.s.CheckGrant = func(j *jobs.Job) error {
+	confirmed := func(j *jobs.Job) error {
 		if d.engine.remote.Err() != nil {
 			return errClosing
+		}
+		if j.TaskID != w.Task {
+			return nil
+		}
+		return w.intact(j)
+	}
+	w.s.CheckGrant = func(j *jobs.Job) error {
+		if e := confirmed(j); e != nil {
+			return e
 		}
 		return grant(j)
 	}
 	w.s.Check = func(j *jobs.Job) error {
-		if d.engine.remote.Err() != nil {
-			return errClosing
+		if e := confirmed(j); e != nil {
+			return e
 		}
 		list, e := w.s.Active()
 		if e != nil {
@@ -394,13 +405,94 @@ func (w *worker) stage() ([]part, error) {
 	return []part{{copied, files}, {said, text}}, e
 }
 
-// bound lists the content that a job on record would send or has sent.
-func (w *worker) bound(j *jobs.Job) []part {
+// binding derives all that the job of this errand is registered as, once its
+// content is staged. The first registration and every later look at the job go
+// by it. at is where the service attached the entry.
+func (w *worker) binding(grants []string, at yuki.Me) (jobs.Binding, error) {
+	q := w.request()
+	q.GrantIDs = grants
 	if w.yuki != nil {
-		return []part{{j.ContextID, j.ContextSHA256}}
+		return w.yuki.Binding(q, at)
+	}
+	copied, said := assist.Deliveries(q.ID)
+	files, e := w.staged(copied)
+	text, bad := w.staged(said)
+	return jobs.Binding{Kind: "assist", RequestID: q.ID, TaskID: q.TaskID, StepKey: q.StepKey, OriginStep: q.OriginStep, Executor: w.Access.Recipient,
+		GrantIDs: q.GrantIDs, PolicyVersion: w.Access.PolicyVersion, CopySHA256: files, InstructionSHA256: text}, errors.Join(e, bad)
+}
+
+// staged returns the digest of content on record.
+func (w *worker) staged(id string) (string, error) {
+	var r egress.Record
+	raw, e := w.s.Root.ReadFile("egress/" + id + ".json")
+	if e == nil && (json.Unmarshal(raw, &r) != nil || r.ID != id) {
+		e = jobs.ErrUnverified
+	}
+	return r.SHA256, e
+}
+
+// bound lists the content that a binding stands for.
+func (w *worker) bound(b jobs.Binding) []part {
+	if w.yuki != nil {
+		return []part{{b.ContextID, b.ContextSHA256}}
 	}
 	copied, said := assist.Deliveries(w.RequestID)
-	return []part{{copied, j.CopySHA256}, {said, j.InstructionSHA256}}
+	return []part{{copied, b.CopySHA256}, {said, b.InstructionSHA256}}
+}
+
+// intact refuses a job that is not the delegation that the researcher
+// confirmed. The grants, the nonce and the place at the service were fixed when
+// it was registered. Everything else follows from the delegation.
+func (w *worker) intact(j *jobs.Job) error {
+	was, e := w.s.Registered(w.RequestID)
+	if e != nil {
+		return e
+	}
+	var at yuki.Me
+	if was.Yuki != nil {
+		at.RequestPersonID, at.Conversation = was.Yuki.RequestPersonID, was.Yuki.Conversation
+	}
+	b, e := w.binding(was.GrantIDs, at)
+	if e != nil {
+		return e
+	}
+	if b.GrantNonceSHA256 = was.GrantNonceSHA256; !same(b, j.Binding) {
+		return errChanged
+	}
+	return w.agreed(w.bound(b))
+}
+
+// still refuses every contact with a service unless the settings are the ones
+// that this worker goes by, and those and the job on record are what the
+// researcher confirmed. Nothing here speaks for the service, so whatever cannot
+// be read counts as a change.
+func (d *desk) still(w *worker) error {
+	now, e := d.tool(w.Channel)
+	if e == nil && !same(now.fixed(), w.tool.fixed()) {
+		return errChanged
+	}
+	if e == nil {
+		var j *jobs.Job
+		if j, e = d.jobOf(w.errand); e == nil {
+			e = w.intact(j)
+		} else if errors.Is(e, os.ErrNotExist) {
+			var b jobs.Binding
+			if b, e = w.binding(nil, yuki.Me{}); e == nil {
+				e = w.agreed(w.bound(b))
+			}
+		}
+	}
+	if e != nil && !errors.Is(e, errChanged) {
+		e = fmt.Errorf("%w（%v）", errChanged, e)
+	}
+	return e
+}
+
+// fixed leaves out what is no part of a delegation: how long to wait for an
+// answer and where ideas are read.
+func (t tool) fixed() tool {
+	t.Timeout, t.Conversation = 0, ""
+	return t
 }
 
 // seal is the one digest under which a delegation is shown, confirmed, sent and
@@ -410,9 +502,6 @@ func (w *worker) seal(content []part) (string, error) {
 	if !w.known(w.Access.Recipient) {
 		return "", errChanged
 	}
-	channel := w.tool
-	// How long to wait for an answer and where ideas are read is no part of it.
-	channel.Timeout, channel.Conversation = 0, ""
 	raw, e := json.Marshal(struct {
 		Errand  errand    `json:"delegation"`
 		Task    jobs.Task `json:"task"`
@@ -420,7 +509,7 @@ func (w *worker) seal(content []part) (string, error) {
 		Origin  string    `json:"origin_step"`
 		Channel tool      `json:"channel"`
 		Content []part    `json:"content"`
-	}{w.errand, w.task, w.tool.action(), w.origin(w.task.Goal), channel, content})
+	}{w.errand, w.task, w.tool.action(), w.origin(w.task.Goal), w.tool.fixed(), content})
 	return digest(string(raw)), e
 }
 
@@ -453,13 +542,17 @@ func (w *worker) send(ctx context.Context) (*jobs.Job, error) {
 	if e != nil {
 		return nil, e
 	}
-	q := w.request()
-	q.GrantIDs = p.Given(w.Access.Recipient, w.tool.action())
+	grants := p.Given(w.Access.Recipient, w.tool.action())
 	if w.yuki != nil {
+		q := w.request()
+		q.GrantIDs = grants
 		return w.yuki.Delegate(ctx, q)
 	}
-	return w.assist.Start(jobs.Binding{Kind: "assist", RequestID: q.ID, TaskID: q.TaskID, StepKey: q.StepKey, OriginStep: q.OriginStep, Executor: w.Access.Recipient,
-		GrantIDs: q.GrantIDs, PolicyVersion: w.Access.PolicyVersion, CopySHA256: content[0].SHA256, InstructionSHA256: content[1].SHA256})
+	b, e := w.binding(grants, yuki.Me{})
+	if e != nil {
+		return nil, e
+	}
+	return w.assist.Start(b)
 }
 
 // proceed sends a job that waited for the researcher.
@@ -630,7 +723,7 @@ func (d *desk) follow(task string) (agent.State, error) {
 		return standing(j), d.credit(w, j)
 	}
 	if j != nil {
-		if e = w.agreed(w.bound(j)); e != nil {
+		if e = w.intact(j); e != nil {
 			return agent.State{}, e
 		}
 	}
@@ -968,12 +1061,11 @@ func (c *visit) halt(request, task, id string) error {
 		return e
 	}
 	c.engine.drive(j.TaskID, "")
-	w, e := c.workerFor(j.TaskID)
-	if e != nil || !w.known(w.Access.Recipient) {
-		return nil // the request to stop stays, and the task shows the reason
+	// The request to stop stays, and the task shows why it does not get further.
+	// Otherwise the follower sends it if this try does not get so far.
+	if w, e := c.workerFor(j.TaskID); e == nil {
+		w.yuki.Cancel(c.engine.remote, j.ID, request)
 	}
-	// The follower sends it if this try does not get so far.
-	w.yuki.Cancel(c.engine.remote, j.ID, request)
 	return nil
 }
 
@@ -981,7 +1073,7 @@ func (c *visit) halt(request, task, id string) error {
 func (c *visit) approve(j *jobs.Job, checks policy.Checks, reason string) error {
 	w, e := c.workerFor(j.TaskID)
 	if e == nil {
-		e = w.agreed(w.bound(j))
+		e = w.intact(j)
 	}
 	if e != nil {
 		return e
@@ -1003,6 +1095,9 @@ func (c *visit) settle(j *jobs.Job, in jobs.Resolution) error {
 		return c.s.Resolve(j.ID, in)
 	}
 	w, e := c.workerFor(j.TaskID)
+	if e == nil && w.yuki != nil {
+		e = c.still(w)
+	}
 	if e != nil {
 		return e
 	}

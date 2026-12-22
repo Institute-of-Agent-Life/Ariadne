@@ -351,8 +351,11 @@ func (r *Runner) launch(ctx context.Context, j *jobs.Job) (func() (model.Respons
 		if e != nil {
 			return e
 		}
-		if now.Exec != "intent" || now.StopRequested || r.stopped(t.ID) || r.s.CheckPrice == nil {
+		if now.Exec != "intent" || r.s.CheckPrice == nil {
 			return policy.ErrDenied
+		}
+		if e = r.s.StoppedLocked(now); e != nil {
+			return fmt.Errorf("%w: %v", policy.ErrDenied, e)
 		}
 		if e = errors.Join(r.s.TakenLocked(now), r.waits(spec), known(r.s, now.Executor)); e != nil {
 			return e

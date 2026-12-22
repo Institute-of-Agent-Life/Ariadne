@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -41,12 +42,14 @@ var beforeStart = []string{"external-delivered", "assist-copied", "assist-ready"
 func TestWithdrawnBeforeStart(t *testing.T) {
 	var cases []string
 	for _, point := range beforeStart {
-		cases = append(cases, point+" revoke", point+" cancel", point+" takeover", point+" ending")
+		cases = append(cases, point+" revoke", point+" cancel", point+" takeover", point+" ending", point+" stop_decided-synced", point+" stop_decided", point+" unreadable", point+" other")
 	}
 	rounds(t, cases, func(f *fixture, name string) {
 		t := f.T
 		point, how, _ := strings.Cut(name, " ")
 		f.body("agent edit_pipeline")
+		before, e := budget.Status(f.s, "t01", "")
+		must(t, e)
 		ending, check := false, f.s.Check
 		f.s.Check = func(j *jobs.Job) error {
 			if ending {
@@ -64,14 +67,47 @@ func TestWithdrawnBeforeStart(t *testing.T) {
 				// On record, before anyone asked the job to stop.
 				held := jobs.Takeover{Schema: "ariadne.takeover/v1", ID: jobs.TakeoverID(f.binding.RequestID), RequestID: f.binding.RequestID, TaskID: f.binding.TaskID, Study: "t01", By: "r", Researcher: policy.Local()}
 				must(t, f.s.Locked(func() error { return f.s.CreateLocked("takeovers/"+held.ID+".json", held) }))
-			} else {
+			} else if how == "cancel" {
 				must(t, f.s.Control(jobs.ID(f.binding.RequestID), "stop"))
+			} else {
+				// Decided, and the core that took the decision died before it asked.
+				id, at, cut := jobs.ID(f.binding.RequestID), how, errors.New("cut")
+				if how == "unreadable" || how == "other" {
+					id, at = jobs.ID("other-"+f.binding.RequestID), "stop_decided"
+				}
+				other := &jobs.Store{Root: f.s.Root, Fault: func(name string) error {
+					if name == at {
+						return cut
+					}
+					return nil
+				}}
+				if e := other.Stop("enough", "task", id); !errors.Is(e, cut) {
+					t.Fatal(e)
+				}
+				if how == "unreadable" {
+					must(t, f.s.Root.Rename("tasks/task/stops/"+id+".json", "tasks/task/stops/"+jobs.ID(f.binding.RequestID)+".json"))
+				}
 			}
 		})
-		_, e := f.r.Start(f.binding)
+		_, e = f.r.Start(f.binding)
+		if how == "other" {
+			if j := f.job(); e != nil || j.Outcome != "succeeded" || len(f.lines("launches")) != 1 {
+				t.Fatal("not the same work", e, j.Exec, f.lines("launches"))
+			}
+			return
+		}
+		if how == "unreadable" {
+			j := f.job()
+			if e == nil || !j.NeverRan() || len(f.lines("launches")) != 0 || len(f.changeFiles()) != f.kept {
+				t.Fatal(e, j.Exec, f.lines("launches"))
+			}
+			// The store reads every decision again before it goes on.
+			must(t, f.s.Root.Remove("tasks/task/stops/"+j.ID+".json"))
+			return
+		}
 		if how == "takeover" {
 			j := f.job()
-			if !errors.Is(e, jobs.ErrTaken) || j.Exec != "abandoned" || len(f.lines("launches")) != 0 || len(f.changeFiles()) != 0 {
+			if !errors.Is(e, jobs.ErrTaken) || j.Exec != "abandoned" || len(f.lines("launches")) != 0 || len(f.changeFiles()) != f.kept {
 				t.Fatal(e, j.Exec, f.lines("launches"))
 			}
 			// The next round uses the same task.
@@ -83,22 +119,25 @@ func TestWithdrawnBeforeStart(t *testing.T) {
 		if how == "ending" {
 			ending = false
 			again, err := f.r.Start(f.binding)
-			if !errors.Is(e, errEnding) || err != nil || !again.NeverRan() || again.CostState != "settled" || len(f.lines("launches")) != 0 || len(f.changeFiles()) != 0 {
+			if !errors.Is(e, errEnding) || err != nil || !again.NeverRan() || again.CostState != "settled" || len(f.lines("launches")) != 0 || len(f.changeFiles()) != f.kept {
 				t.Fatal(e, err, again, f.lines("launches"))
 			}
 			return
 		}
 		st, err := budget.Status(f.s, "t01", "")
 		must(t, err)
-		if !errors.Is(e, ErrStopped) || j.Exec != "abandoned" || !j.StopRequested || j.Accepted != "" || len(f.lines("launches")) != 0 || st.Count != 0 {
+		if !errors.Is(e, ErrStopped) || j.Exec != "abandoned" || !j.StopRequested || j.Accepted != "" || len(f.lines("launches")) != 0 || st.Count != before.Count {
 			t.Fatal(e, j.Exec, j.Accepted, f.lines("launches"), st)
 		}
 		_, e = f.s.Root.Lstat(copyDir(j.ID))
 		if (point == "external-delivered") != errors.Is(e, os.ErrNotExist) {
 			t.Fatal("copy", e)
 		}
-		if len(f.changeFiles()) != 0 || !slices.Contains(f.result().codes(), "stopped") {
+		if len(f.changeFiles()) != f.kept || !slices.Contains(f.result().codes(), "stopped") {
 			t.Fatal(f.result())
+		}
+		if said, e := f.s.Stops("task", j.ID); e != nil || (len(said) == 1) != strings.HasPrefix(how, "stop_decided") {
+			t.Fatal("not kept", said, e)
 		}
 		// A new grant does not bring the old job back.
 		f.publish(true)
@@ -587,8 +626,9 @@ func TestWaitingForPrice(t *testing.T) {
 	}
 }
 
-// crashPoints says how often the assistant runs before the core dies there.
-var crashPoints = map[string]int{"external-delivered": 0, "assist-copied": 0, "assist-ready": 0, "assist-forked": 0, "assist-started": 1, "assist-exited": 1, "assist-content": 1, "assist-change": 1}
+// crashPoints says how often the assistant runs before the core dies there. The
+// work starts at once, or after its cost was confirmed or its risk accepted.
+var crashPoints = map[string]int{"intent-synced": 0, "intent": 0, "intent cost": 0, "intent risk": 0, "external-delivered": 0, "assist-copied": 0, "assist-ready": 0, "assist-forked": 0, "assist-started": 1, "assist-exited": 1, "assist-content": 1, "assist-change": 1}
 
 // crashChild is the core in another process. It dies at one boundary.
 func crashChild() {
@@ -612,17 +652,39 @@ func crashChild() {
 		}
 		return nil
 	}
-	_, e = newRunner(s).Start(b)
+	id, r := jobs.ID(b.RequestID), newRunner(s)
+	switch os.Getenv("ASSIST_WAY") {
+	case "cost":
+		_, e = s.ContinueExternal(id, r.Execute)
+	case "risk":
+		_, e = s.ContinueRiskExternal(id, func(*jobs.Job) error { return nil }, r.Execute)
+	default:
+		_, e = r.Start(b)
+	}
 	fail(e)
 	fail(errors.New("not interrupted"))
 }
 
 func TestCoreDies(t *testing.T) {
-	rounds(t, slices.Collect(keys(crashPoints)), func(f *fixture, point string) {
-		t, launches := f.T, crashPoints[point]
+	rounds(t, slices.Collect(keys(crashPoints)), func(f *fixture, name string) {
+		t, launches := f.T, crashPoints[name]
+		point, way, _ := strings.Cut(name, " ")
 		f.body("agent edit_pipeline")
+		if way != "" {
+			check, reserve := f.s.Check, f.s.Reserve
+			if way == "cost" {
+				f.s.Reserve = func(*jobs.Job) error { return jobs.ErrBudget }
+			} else {
+				f.s.Check = func(*jobs.Job) error { return jobs.ErrRisk }
+			}
+			j, e := f.r.Start(f.binding)
+			f.s.Check, f.s.Reserve = check, reserve
+			if e != nil || j.Waiting == "" {
+				t.Fatal(e, j)
+			}
+		}
 		c := exec.Command(os.Args[0])
-		c.Env = append(os.Environ(), "ASSIST_CRASH="+point, "ASSIST_WORK="+f.ws, "ASSIST_SOURCE="+study.source, "ASSIST_RUNS="+study.runs, "ASSIST_RUN="+study.run, "ASSIST_BINDING="+encode(f.binding))
+		c.Env = append(os.Environ(), "ASSIST_WAY="+way, "ASSIST_CRASH="+point, "ASSIST_WORK="+f.ws, "ASSIST_SOURCE="+study.source, "ASSIST_RUNS="+study.runs, "ASSIST_RUN="+study.run, "ASSIST_BINDING="+encode(f.binding))
 		out, _ := c.CombinedOutput()
 		if ws, ok := c.ProcessState.Sys().(syscall.WaitStatus); !ok || ws.Signal() != syscall.SIGKILL {
 			t.Fatal(c.ProcessState, string(out))
@@ -811,6 +873,42 @@ func TestSweep(t *testing.T) {
 	}
 	f.noSecret()
 	must(t, f.r.Sweep())
+}
+
+// A program that starts elsewhere in the core shares every open file for a
+// moment. That must not look like another core that cleans the same copy.
+func TestSweepWhileStarting(t *testing.T) {
+	t.Parallel()
+	f := setup(t, `echo "$`+secretName+`" >scripts/kept.py; agent edit_pipeline`)
+	j, _ := f.start()
+	mark := f.ws + "/" + folder(j.ID) + "/" + credentialFile
+	must(t, os.WriteFile(mark, []byte(marked(j.ID, secretName, "replaced")), 0600))
+	done := make(chan struct{})
+	var group sync.WaitGroup
+	for range 4 {
+		group.Go(func() {
+			for {
+				select {
+				case <-done:
+					return
+				default:
+					exec.Command("/usr/bin/true").Run()
+				}
+			}
+		})
+	}
+	quiet := 0
+	for range 100 {
+		if e := f.r.Sweep(); !errors.Is(e, ErrSetting) {
+			quiet++
+		}
+	}
+	close(done)
+	group.Wait()
+	if quiet > 0 {
+		t.Fatal("sweeps that did nothing and said nothing:", quiet)
+	}
+	must(t, os.Remove(mark))
 }
 
 // Nothing in a copy changes while anyone has a part of it open, or when that is

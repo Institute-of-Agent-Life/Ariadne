@@ -24,6 +24,9 @@ type Stop struct {
 
 const stopDecided = "stop_decided"
 
+// TaskStopFile marks a task that the researcher stopped as a whole.
+func TaskStopFile(task string) string { return "tasks/" + task + "/stopped.json" }
+
 func stopFile(task, id string) string { return "tasks/" + task + "/stops/" + id + ".json" }
 
 // Stops lists the requests of the researcher to stop a job, oldest first.
@@ -79,6 +82,25 @@ func (s *Store) decideStop(request, task, id string) error {
 		return ErrConflict
 	}
 	return s.decide(stopDecided, task, stopFile(task, id), Stop{"ariadne.stop/v1", task, id, append(said, request)})
+}
+
+// StoppedLocked is the last question before each start. Whoever finds a decision
+// also carries it out, because the core that took it may have died before it
+// asked the job. A record that cannot be read may be such a decision.
+func (s *Store) StoppedLocked(j *Job) error {
+	if j.Terminal() {
+		return ErrConflict
+	}
+	if _, e := s.Root.Lstat(TaskStopFile(j.TaskID)); !errors.Is(e, os.ErrNotExist) {
+		return errors.Join(ErrStopped, e, s.stopLocked(j))
+	}
+	if e := s.finishStop(j); e != nil {
+		return e
+	}
+	if j.StopRequested {
+		return ErrStopped
+	}
+	return nil
 }
 
 // finishStop asks a job whose stop was decided right before the core died.

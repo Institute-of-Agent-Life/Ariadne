@@ -30,7 +30,8 @@ type Observation struct {
 	Reasons     []string `json:"reasons,omitempty"`
 }
 
-// Cancellation is one cancel command. State "sent" has no recorded answer.
+// Cancellation is one cancel command. State "sent" has no recorded answer, and
+// "held" means that it never left.
 // Decision is the request of the researcher that it carries out.
 type Cancellation struct {
 	JobID     string    `json:"job_id"`
@@ -173,6 +174,9 @@ func (r *Runner) assess(ctx context.Context, j *jobs.Job) answer {
 	y, c := j.Yuki, r.Client
 	if y == nil {
 		return answer{err: jobs.ErrConflict}
+	}
+	if e := c.ready(); e != nil {
+		return answer{err: e} // before the job is judged by settings that do not count
 	}
 	seen := r.blank(j)
 	reject := func(reason string) answer {
@@ -397,13 +401,13 @@ func (r *Runner) Hints(ctx context.Context, id string) ([]Work, error) {
 	if e != nil {
 		return nil, e
 	}
-	a, e := r.access(j)
+	rec, e := r.record(j.ContextID)
 	if e != nil {
 		return nil, e
 	}
 	var page func() ([]Work, error)
 	if e = r.Store.Locked(func() error {
-		if e := r.authorized(j.Binding, a); e != nil {
+		if e := r.authorized(j.Binding, rec.Access); e != nil {
 			return e
 		}
 		page = egress.Start(ctx, func(ctx context.Context) ([]Work, error) { return r.Client.workEvents(ctx, j.Yuki.Conversation) })

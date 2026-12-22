@@ -25,6 +25,10 @@ import (
 var ErrChannel = errors.New("Yuki 通道設定無效")
 var ErrOffline = errors.New("Yuki 服務無法連接")
 
+// ErrHeld means that this program did not contact the service. It says nothing
+// about the work there.
+var ErrHeld = errors.New("沒有聯絡 Yuki 服務")
+
 const responseLimit = 4 << 20
 
 var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$`)
@@ -50,9 +54,23 @@ func (c Channel) Confirmed(x policy.Executor) bool {
 }
 
 type Client struct {
+	// Ready is asked before every contact with the service, so that nothing is
+	// read or sent there under settings that do not count any more. Nil allows
+	// all. Its error is passed on with ErrHeld.
+	Ready func() error
+
 	origin, entry, device, instance, token string
 	http                                   *http.Client
 	timeout                                time.Duration
+}
+
+func (c *Client) ready() error {
+	if c.Ready != nil {
+		if e := c.Ready(); e != nil {
+			return fmt.Errorf("%w: %w", ErrHeld, e)
+		}
+	}
+	return nil
 }
 
 // Refusal is an answer other than success. Code is empty unless the service
@@ -178,6 +196,9 @@ func (c *Client) holds(v any) bool {
 
 // exchange returns ErrOffline when no complete answer arrived.
 func (c *Client) exchange(ctx context.Context, method, path string, body any) (int, []byte, error) {
+	if e := c.ready(); e != nil {
+		return 0, nil, e
+	}
 	var in io.Reader
 	if body != nil {
 		b, e := json.Marshal(body)

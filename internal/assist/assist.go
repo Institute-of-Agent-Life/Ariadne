@@ -185,8 +185,13 @@ func (x *work) permitted() error {
 	if err != nil {
 		return err
 	}
-	if j.StopRequested || j.Exec != "intent" {
+	if j.Exec != "intent" {
 		return ErrStopped
+	}
+	if err = x.Store.StoppedLocked(j); errors.Is(err, jobs.ErrStopped) {
+		return ErrStopped
+	} else if err != nil {
+		return err
 	}
 	if err = x.Store.TakenLocked(j); err != nil {
 		return err

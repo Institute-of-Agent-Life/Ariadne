@@ -3,13 +3,20 @@ package jobs
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"slices"
+	"strings"
 	"testing"
 )
 
 func remote(request string) Binding {
 	return Binding{RequestID: request, Kind: "yuki", TaskID: "task", StepKey: request, OriginStep: request, Executor: "service",
 		Yuki: &YukiBinding{Origin: "https://service.invalid", Operation: "message", PayloadHash: "x"}}
+}
+func local(request string) Binding {
+	b := remote(request)
+	b.Kind, b.Yuki, b.CopySHA256, b.InstructionSHA256 = "assist", nil, "x", "y"
+	return b
 }
 
 // A stop counts from the moment it is on record: before there is a job, and in
@@ -107,8 +114,7 @@ func TestStopDecision(t *testing.T) {
 // Other work may have been sent as soon as it was handed over.
 func TestHeldUntilItsStart(t *testing.T) {
 	cut := errors.New("cut")
-	b := remote("work")
-	b.Kind, b.Yuki, b.CopySHA256, b.InstructionSHA256 = "assist", nil, "x", "y"
+	b := local("work")
 	start := func(s *Store, id string) error {
 		return s.Locked(func() error { return s.AcceptLocked(id, "p") })
 	}
@@ -158,6 +164,207 @@ func TestHeldUntilItsStart(t *testing.T) {
 				if j, e := s.Get(ID("work")); e != nil || j.NeverRan() == c.ran || c.ran != (j.Exec == "unverified") {
 					t.Error(name, gives, j.Exec, e)
 				}
+			}
+		}
+	}
+}
+
+// Every way to a start says that the work is held before the job can be found
+// on its way. A core that ends in between leaves work that never ran.
+func TestHeldFromItsFirstIntent(t *testing.T) {
+	cut := errors.New("cut")
+	work := func(request string) Binding {
+		b := local(request)
+		b.OriginStep = "step"
+		return b
+	}
+	for _, way := range []string{"at once", "cost confirmed", "risk resumed"} {
+		for point, ran := range map[string]bool{"reserved": false, "intent-synced": false, "intent": false, "external-delivery": false, "external-delivered": true} {
+			for _, gated := range []bool{true, false} {
+				name := way + " " + point + " " + map[bool]string{true: "gated", false: "not gated"}[gated]
+				started, released := 0, 0
+				run := func(j *Job) error { started++; return nil }
+				s := setup(t)
+				open := func() {
+					s = &Store{Root: s.Root, Gated: gated, Release: func(*Job) error { released++; return nil }}
+				}
+				open()
+				s.tasks(t, Task{ID: "task", Study: "study"})
+				start := func() error { _, e := s.ExecuteExternal(work("one"), run); return e }
+				if way != "at once" {
+					s.Reserve = func(*Job) error { return ErrBudget }
+					next := func() error { _, e := s.ContinueExternal(ID("one"), run); return e }
+					if way == "risk resumed" {
+						s.Reserve, s.Check = nil, func(*Job) error { return ErrRisk }
+						next = func() error {
+							_, e := s.ContinueRiskExternal(ID("one"), func(*Job) error { return nil }, run)
+							return e
+						}
+					}
+					must(t, start())
+					s.Reserve, s.Check, start = nil, nil, next
+				}
+				s.Fault = func(at string) error {
+					if at == point {
+						return cut
+					}
+					return nil
+				}
+				if e := start(); !errors.Is(e, cut) || started != 0 {
+					t.Fatal(name, "not cut", e, started)
+				}
+				ran := ran && !gated // what is gated says itself that it started
+				for range 2 {
+					open()
+					must(t, s.Recover())
+					j, e := s.Get(ID("one"))
+					must(t, e)
+					if j.NeverRan() == ran || ran != (j.Exec == "unverified") || (released == 1) == ran || (j.CostState == "settled") == ran {
+						t.Error(name, j.Exec, j.CostState, released)
+					}
+				}
+				_, e := s.ExecuteExternal(work("two"), run)
+				if ran != errors.Is(e, ErrConflict) || !ran && e != nil || started != map[bool]int{false: 1}[ran] {
+					t.Error(name, "the same step again", e, started)
+				}
+			}
+		}
+	}
+}
+
+// A job of an earlier version says nothing about its start.
+func TestIntentWithoutItsMark(t *testing.T) {
+	cut := errors.New("cut")
+	for _, gone := range []bool{true, false} {
+		s := setup(t)
+		s.Gated, s.Release = true, func(*Job) error { return nil }
+		s.tasks(t, Task{ID: "task", Study: "study"})
+		s.Fault = func(at string) error {
+			if at == "external-delivery" {
+				return cut
+			}
+			return nil
+		}
+		if _, e := s.ExecuteExternal(local("work"), func(*Job) error { return nil }); !errors.Is(e, cut) {
+			t.Fatal(e)
+		}
+		s.Fault = nil
+		j, e := s.Get(ID("work"))
+		must(t, e)
+		if gone {
+			must(t, s.Root.Remove(j.handoffFile()))
+		}
+		must(t, s.Recover())
+		if j, e = s.Get(j.ID); e != nil || j.NeverRan() == gone {
+			t.Error(gone, j.Exec, e)
+		}
+	}
+}
+
+// A decision to stop counts at the last check before each start, although the
+// core that took it died before it asked the job. So does one of the whole task,
+// and a record that cannot be read may be one.
+func TestDecidedButNotAsked(t *testing.T) {
+	cut := errors.New("cut")
+	model := turn("work")
+	model.Executor = "model"
+	script := Binding{Kind: "preview", RequestID: "work", TaskID: "task", StepKey: "work", OriginStep: "work", Executor: "model"}
+	for name, c := range map[string]struct {
+		binding Binding
+		start   func(t *testing.T, s *Store, decide func()) (started bool, e error)
+	}{
+		"handed over": {local("work"), func(t *testing.T, s *Store, decide func()) (started bool, e error) {
+			s.Fault = func(at string) error {
+				if at == "external-delivery" {
+					decide()
+				}
+				return nil
+			}
+			_, e = s.ExecuteExternal(local("work"), func(*Job) error { started = true; return nil })
+			return started, e
+		}},
+		"in this program": {model, func(t *testing.T, s *Store, decide func()) (bool, error) {
+			j, e := s.Dispatch(model)
+			must(t, e)
+			decide()
+			e = s.Enter(j.ID, "ariadne")
+			return e == nil, e
+		}},
+		"a script": {script, func(t *testing.T, s *Store, decide func()) (started bool, e error) {
+			j, e := s.Dispatch(script)
+			must(t, e)
+			var g Grant
+			must(t, s.load(j.dir()+"grant.json", &g))
+			decide()
+			s.Fault = func(at string) error {
+				if at == "consumed" { // its permission is used up, and the processes come next
+					started = true
+					return cut
+				}
+				return nil
+			}
+			e = s.Supervise(j.ID, g.Nonce, func() {}, nil)
+			return started, e
+		}},
+		"its next step": {script, func(t *testing.T, s *Store, decide func()) (bool, error) {
+			j, e := s.Dispatch(script)
+			must(t, e)
+			j.Exec = "started"
+			must(t, s.save(j, "started"))
+			decide()
+			cmd := exec.Command("/usr/bin/true")
+			e = (&Group{store: s, JobID: j.ID}).Start(t.Context(), cmd)
+			if cmd.Process != nil {
+				must(t, cmd.Wait())
+			}
+			return cmd.Process != nil, e
+		}},
+	} {
+		for _, how := range []string{"stop_decided-synced", "stop_decided", "task", "unreadable", "other work", "other task"} {
+			s := setup(t)
+			s.Release = func(*Job) error { return nil }
+			s.tasks(t, Task{ID: "task", Study: "study"})
+			started, e := c.start(t, s, func() {
+				id := ID(c.binding.RequestID)
+				switch how {
+				case "task", "other task":
+					must(t, s.Locked(func() error {
+						return s.CreateLocked(TaskStopFile(map[string]string{"task": "task", "other task": "other"}[how]), "at")
+					}))
+				case "unreadable":
+					must(t, s.Root.MkdirAll("tasks/task/stops", 0700))
+					must(t, s.Root.WriteFile(stopFile("task", id), []byte("{"), 0600))
+				default:
+					at := how
+					if how == "other work" {
+						at, id = "stop_decided", ID("other")
+					}
+					other := &Store{Root: s.Root, Fault: func(name string) error {
+						if name == at {
+							return cut
+						}
+						return nil
+					}}
+					if e := other.Stop("enough", "task", id); !errors.Is(e, cut) {
+						t.Fatal(name, how, "not cut", e)
+					}
+				}
+			})
+			if goes := strings.HasPrefix(how, "other"); started != goes || !goes && e == nil {
+				t.Error(name, how, started, e)
+			}
+			if how != "stop_decided" && how != "stop_decided-synced" {
+				continue
+			}
+			s = &Store{Root: s.Root, Release: s.Release}
+			must(t, s.Recover())
+			j, e := s.Get(ID("work"))
+			must(t, e)
+			if said, e := s.Stops("task", j.ID); e != nil || len(said) != 1 || !j.StopRequested {
+				t.Error(name, how, "not kept", said, j.StopRequested, e)
+			}
+			if _, e = s.ExecuteExternal(local("work"), func(*Job) error { t.Error(name, how, "started later"); return nil }); e != nil && c.binding.Kind == "assist" {
+				t.Error(name, how, e)
 			}
 		}
 	}

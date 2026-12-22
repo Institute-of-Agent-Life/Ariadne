@@ -28,12 +28,12 @@ var moments = map[string]struct {
 	"helper": {
 		[]string{"delegation-prepared", "delegation-confirmed", "external-delivery", "external-delivered", "assist-copied", "assist-ready", "assist-forked"},
 		[]string{"assist-started", "assist-exited", "assist-content", "assist-change"},
-		[]string{"registered", "issued", "started-synced", "started", "exited"},
+		[]string{"registered", "issued", "intent-synced", "intent", "started-synced", "started", "exited"},
 	},
 	"yuki": {
 		[]string{"delegation-prepared", "delegation-confirmed", "external-delivery", "external-delivered"},
 		[]string{"posted"},
-		[]string{"registered", "issued", "started-synced", "started", "exited"},
+		[]string{"registered", "issued", "intent-synced", "intent", "started-synced", "started", "exited"},
 	},
 }
 
@@ -118,7 +118,7 @@ func (m *moment) begin() {
 	go func() { defer close(done); m.confirm() }()
 	select {
 	case <-done:
-	case <-time.After(30 * time.Second):
+	case <-time.After(patience):
 		m.Fatal("no answer")
 	}
 }
@@ -196,7 +196,7 @@ func (m *moment) killed() {
 	go m.confirm()
 	select {
 	case <-gone:
-	case <-time.After(30 * time.Second):
+	case <-time.After(patience):
 		m.Fatal("the errand never came here")
 	}
 	m.desk.engine.close(soon(m.T, 0))
@@ -238,7 +238,16 @@ func (m *moment) verify(event string, early bool) {
 		want, states = 0, map[string][]string{"stop": {"stopped"}, "takeover": {"stopped", "blocked"}, "revoke": {"stopped", "blocked", "error"}}[event]
 	case held && event == "settings" && m.point == "delegation-prepared":
 		want, states = 0, []string{"idle"}
-	case held && (event == "end" || event == "kill") && recorded, event == "kill" && (m.point == "registered" || m.point == "issued"):
+	case event == "settings" && m.channel == "yuki":
+		// Nobody talks to a service under other settings than the confirmed ones.
+		// Work that was not sent by then ends unsent.
+		if want, states = m.count(), []string{"error"}; early && recorded {
+			states = []string{"blocked"}
+		}
+		if (want == 0) != early {
+			m.Error("it was sent", want, "times")
+		}
+	case held && (event == "end" || event == "kill") && recorded, event == "kill" && slices.Contains([]string{"registered", "issued", "intent-synced", "intent"}, m.point):
 		want, states = 0, []string{"blocked", "stopped"}
 	case event == "kill" && m.channel == "helper" && (m.point == "started" || m.point == "started-synced"):
 		want, states = 0, []string{"unverified"} // it was let go, and nobody saw whether it went
@@ -255,7 +264,9 @@ func (m *moment) verify(event string, early bool) {
 	}
 	if event == "settings" {
 		m.settings(m.channel, m.first)
-		want, states = 1, []string{"completed"}
+		if m.channel != "yuki" || !early || !recorded {
+			want, states = 1, []string{"completed"}
+		}
 	}
 	if event == "revoke" {
 		m.publish(nil)

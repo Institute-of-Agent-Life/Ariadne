@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -182,8 +183,16 @@ func (r *Runner) askOnce(ctx context.Context, j *jobs.Job, q Reviewer) (*egress.
 		if e != nil {
 			return e
 		}
-		if now.Exec != "intent" || now.StopRequested || r.s.CheckPrice == nil || r.Halt != nil && r.Halt() {
+		if now.Exec != "intent" || r.s.CheckPrice == nil || r.Halt != nil && r.Halt() {
 			return policy.ErrDenied
+		}
+		of, e := r.s.Get(now.ContextID)
+		if e != nil {
+			return e
+		}
+		// Nobody needs an opinion on a step that was stopped meanwhile.
+		if e = errors.Join(r.s.StoppedLocked(now), r.s.StoppedLocked(of)); e != nil {
+			return fmt.Errorf("%w: %v", policy.ErrDenied, e)
 		}
 		if e = errors.Join(r.s.TakenLocked(now), known(r.s, now.Executor)); e != nil {
 			return e
