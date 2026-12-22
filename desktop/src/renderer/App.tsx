@@ -1,4 +1,4 @@
-import type { Description, Judgment } from '../branch'
+import type { Adoption, Description, Judgment, ProposalState } from '../branch'
 import { BranchDesk } from './BranchDesk'
 import { useEffect, useRef, useState, type Ref } from 'react'
 import { api, type CommentRecord, type Context, type Distribution,
@@ -6,9 +6,12 @@ import { api, type CommentRecord, type Context, type Distribution,
 import { Desk } from './desk/Desk'
 import { DistributionPanel, RecordPanel, UnitPanel } from './Evidence'
 import { Icon, Logo } from './icons'
-import { Diagram, ResearchTree } from './Maps'
+import { Diagram } from './Maps'
+import { Outline, ResearchTree } from './ResearchTree'
 import { Card, useDraft } from './Selections'
 import { runFailure, runUnavailable, useSelectionState, verified } from './selectionState'
+import type { Plans } from './treeGraph'
+import { newCamera } from './useField'
 import { short } from './words'
 
 const names = { tree: '科技树', theory: '理论图', flow: '流程图' }
@@ -52,6 +55,10 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
   const [loading, setLoading] = useState(false)
   const [desk, setDesk] = useState<'never' | 'open' | 'hidden'>('never')
   const [seed, setSeed] = useState<{ run: string; description: Description }>()
+  const [plans, setPlans] = useState<Plans>()
+  const [side, setSide] = useState<'shut' | 'side' | 'wide'>('side')
+  const [aim, setAim] = useState('')
+  const camera = useRef(newCamera())
   const sidebar = useRef<HTMLElement>(null)
   const latest = useRef(0)
   const { context: ctx, location, maps, unit, record, distribution } = view
@@ -136,9 +143,36 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     }
   }
 
+  function learn(states: ProposalState[], adoptions: Adoption[], problem?: string) {
+    // Neither archive forgets an entry, so what one reader found is added to
+    // what is already known.
+    setPlans(old => ({
+      states: [...new Map([...old?.states ?? [], ...states].map(s => [s.proposal.id, s])).values()],
+      adoptions: [...new Map([...old?.adoptions ?? [], ...adoptions].map(a => [a.id, a])).values()],
+      error: problem ?? old?.error
+    }))
+  }
+  async function readPlans() {
+    const [list, kept] = await Promise.allSettled([
+      api<{ proposals: ProposalState[] }>('proposals'), api<{ adoptions: Adoption[] }>('adoptions')])
+    learn(list.status === 'fulfilled' ? list.value.proposals ?? [] : [], kept.status === 'fulfilled' ? kept.value.adoptions ?? [] : [],
+      [list, kept].some(r => r.status === 'rejected') ? '提案或采纳记录没有读到，图上可能缺少它们' : '')
+  }
+  // Reads the tree again without leaving what is open.
+  async function regrow() {
+    try {
+      await refresh().then(readPlans)
+    } catch (error) {
+      learn([], [], '科技树没有更新 · ' + (error as Error).message)
+    }
+  }
+
   function start() {
     navigate(async () => {
-      await refresh()
+      const grown = refresh()
+      if (!plans) void readPlans()
+      await grown
+      if (plans) void readPlans()
       return { history }
     }, ctx?.run, history.length ? 'back' : 'open')
   }
@@ -167,11 +201,11 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     return base
   }
 
-  function locate(to: MapName, entry?: Selection) {
+  function locate(to: MapName, entry?: Selection, from = ctx) {
     if (entry && cards.get(entry.id)?.phase !== 'verified') return
     navigate(async () => {
       const id = latest.current
-      let context = ctx
+      let context = from
       if (entry) {
         const fresh = await read(entry.id)
         if (!fresh || id !== latest.current) return {}
@@ -188,10 +222,10 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
         (context.object.kind === 'selection' && (result.context.object.kind === 'run' || result.missing.length > 0))
       if (blocked) void recheck(context.run, '')
       const next = await load(result.context, result)
-      if (!entry && ctx && ctx.map !== to) next.history = [...history, { context: ctx, location }]
+      if (!entry && from && from.map !== to) next.history = [...history, { context: from, location: from === ctx ? location : undefined }]
       if (entry && !blocked && result.context.object.kind === 'coefficient') next.returned = entry.id
       return next
-    }, entry?.context.run ?? ctx?.run, entry ? 'selection' : 'open')
+    }, entry?.context.run ?? from?.run, entry ? 'selection' : 'open')
   }
 
   function back() {
@@ -202,6 +236,25 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
       }), frame.context.run, 'back')
     } else if (direct) locate('tree')
   }
+
+  function open(context: Context) {
+    setSide(old => old === 'shut' ? 'side' : old)
+    setAim('')
+    navigate(() => load(context), context.run)
+  }
+  // The panel at the side works on the open run, so open it before pointing there.
+  function point(context: Context, target: string) {
+    if (ctx?.run === context.run) setSide(old => old === 'shut' ? 'side' : old)
+    else open(context)
+    if (target.includes('fieldset')) setSide('wide')
+    setAim(target)
+  }
+  useEffect(() => {
+    const target = aim && sidebar.current?.querySelector(aim)
+    if (!target) return
+    target.scrollIntoView?.({ block: 'start' })
+    setAim('')
+  })
 
   function drill(kind: 'record' | 'unit', id: string) {
     if (ctx) navigate(() => load({ ...ctx, object: { kind, id } }))
@@ -236,6 +289,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
   }
 
   const study = tree?.studies?.find(s => s.id === ctx?.study) ?? (tree?.studies?.length === 1 ? tree.studies[0] : undefined)
+  const planned = plans?.states.find(s => s.proposal.id === ctx?.branch)?.proposal.label
   function turn(name: MapName) {
     setDesk(old => old === 'open' ? 'hidden' : old)
     if (name !== map || desk !== 'open') locate(name)
@@ -245,6 +299,8 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     if (sidebar.current) sidebar.current.scrollTop = 0
   }, [record, unit, distribution, view.returned])
 
+  // Nothing to show at the side until a run is open or something was kept.
+  const bare = !ctx && !cards.size && draft.idle
   const renderCard = (id: string) => <Card key={id} card={cards.get(id)!}
     onJudgments={versions => setJudgments(old => ({ ...old, [id]: versions }))}
     returned={id === view.returned} open={entry => locate('tree', entry)} />
@@ -271,7 +327,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
       <div className="place">
         <button data-testid="ctx-back" onClick={back} disabled={!history.length && !direct}><Icon name="undo" />返回</button>
         <span data-testid="ctx-study">研究 <b>{ctx?.study || '—'}</b></span>
-        <span data-testid="ctx-branch" title={ctx?.branch}>分支 <b>{ctx?.branch || '—'}</b></span>
+        <span data-testid="ctx-branch" title={ctx?.branch}>分支 <b>{(planned ?? ctx?.branch) || '—'}</b></span>
         <span data-testid="ctx-run" title={ctx?.run}>运行 <b>{ctx ? short(ctx.run) : '—'}</b></span>
         <span data-testid="ctx-object" data-selected={!!ctx} title={ctx?.object.id}>
           {ctx ? objects[ctx.object.kind] + ' · ' + (ctx.object.kind === 'run' ? short(ctx.object.id) : ctx.object.id) : '未选择对象'}
@@ -284,9 +340,10 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
       run: ctx?.run ?? '', selections: [...cards.values()].flatMap(c => c.phase === 'verified' && c.entry.context.run === ctx?.run
         ? [{ id: c.entry.id, note: c.entry.note }] : []) }} />}
     <main hidden={desk === 'open'}>
-      <div className="canvas">
-        {loading && <p role="status" className="busy">正在读取…</p>}
-        {error && <div className="warning" role="alert">
+      <div className="canvas stage">
+        {loading && !tree && <Outline />}
+        {loading && <p role="status" className="busy" data-first={!tree}>正在读取…</p>}
+        {error && <div className="warning" role="alert" data-first={!tree}>
           {tree ? '读取失败' : '无法读取核心数据'} · {error}
           <button onClick={start}>重新连接</button>
         </div>}
@@ -300,12 +357,17 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
           {location.candidates.map(item => <button key={item.id} data-testid={'candidate-' + item.id}
             onClick={() => accept(item.id)}>{item.label} · {item.relation}</button>)}
         </section>}
-        {tree && map === 'tree' && <ResearchTree tree={tree} context={ctx} highlight={highlight}
-          open={context => navigate(() => load(context), context.run)} />}
+        {tree && map === 'tree' && <ResearchTree tree={tree} plans={plans} context={ctx} highlight={highlight} camera={camera}
+          reread={() => void regrow()} open={open} go={(to, from) => locate(to, undefined, from)} aside={point} desk={() => setDesk('open')} />}
         {ctx && maps && <Diagram maps={maps} context={ctx} highlight={highlight}
           select={(object, term) => choose(object, term ? { term } : null)} />}
       </div>
-      {tree && <aside ref={sidebar}>
+      {tree && !bare && side === 'shut' && <button className="unfold" onClick={() => setSide('side')}><Icon name="side" />证据与派生</button>}
+      {tree && <aside ref={sidebar} hidden={bare || side === 'shut'} data-wide={side === 'wide'}>
+        <div className="tools">
+          <button aria-pressed={side === 'wide'} onClick={() => setSide(side === 'wide' ? 'side' : 'wide')}><Icon name="wide" />加宽</button>
+          <button onClick={() => setSide('shut')}><Icon name="close" />收起</button>
+        </div>
         {view.returned && cards.has(view.returned) && renderCard(view.returned)}
         {distribution && <DistributionPanel data={distribution} open={id => drill('unit', id)} />}
         {record && <RecordPanel data={record} object={ctx?.object} highlight={highlight}
@@ -317,7 +379,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
         {ctx && eligible.has(ctx.run) && <BranchDesk key={ctx.run + (seed?.run === ctx.run ? JSON.stringify(seed.description) : '')}
           run={ctx.run} seed={seed?.run === ctx.run ? seed.description : undefined}
           selections={[...cards.values()].flatMap(c => c.phase === 'verified' ? [c.entry] : [])}
-          judgments={Object.values(judgments).flat()} />}
+          judgments={Object.values(judgments).flat()} grown={learn} ran={() => void regrow()} />}
       </aside>}
     </main>
   </>

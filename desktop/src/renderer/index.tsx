@@ -5,6 +5,7 @@ import 'meniscus-glass/glass.css'
 import 'meniscus-glass/controls.css'
 import './theme.css'
 import './style.css'
+import './tree.css'
 import { App } from './App'
 import { CloseDialog } from './desk/CloseDialog'
 
