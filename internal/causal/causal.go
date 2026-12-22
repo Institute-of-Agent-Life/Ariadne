@@ -21,6 +21,9 @@ type Store struct {
 	Journal *refs.Journal
 	Library *library.Store
 	Runs    Runs
+	// Activity tells which results were already shown. Without it nobody can
+	// say that a rule was written before the results were seen.
+	Activity Activity
 	// Usage estimates the cost of repeating a run, or gives nil.
 	Usage func(run refs.Ref) (*Usage, error)
 }

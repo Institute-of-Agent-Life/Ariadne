@@ -392,18 +392,27 @@ func (r *reader) validate(m, old Model) error {
 			return err
 		}
 	}
-	return r.admit(m.evidence(), old.evidence())
+	// Evidence for one arrow is new when it is put behind another.
+	was := old.evidence()
+	for id, list := range m.evidence() {
+		if err := r.admit(list, was[id]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func (m Model) evidence() (out []Evidence) {
+// evidence lists what each element rests on.
+func (m Model) evidence() map[string][]Evidence {
+	out := map[string][]Evidence{}
 	for _, x := range m.Edges {
-		out = append(out, x.Evidence...)
+		out[x.ID] = x.Evidence
 	}
 	for _, x := range m.Moderations {
-		out = append(out, x.Evidence...)
+		out[x.ID] = x.Evidence
 	}
 	for _, x := range m.Joints {
-		out = append(out, x.Evidence...)
+		out[x.ID] = x.Evidence
 	}
 	return out
 }

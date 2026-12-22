@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/audit"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
@@ -55,7 +55,8 @@ type Run struct {
 	tables  map[string]*table
 	key     string // the name of the trusted unit key
 	units   map[string]pair
-	audit   *audit.Result
+	audit   auditing
+	rules   *rules
 }
 
 // Estimate is the model that a run declares and reports.
@@ -158,13 +159,13 @@ func (r *Run) index(l lineage.Level) error {
 	if err != nil {
 		return err
 	}
-	key, product, time := slices.Index(t.header, l.Key), slices.Index(t.header, l.Columns["product"]), slices.Index(t.header, l.Columns["time"])
-	if key < 0 || product < 0 || time < 0 {
+	key, product, month := slices.Index(t.header, l.Key), slices.Index(t.header, l.Columns["product"]), slices.Index(t.header, l.Columns["time"])
+	if key < 0 || product < 0 || month < 0 {
 		return nil
 	}
 	r.key = l.Key
 	for _, row := range t.rows {
-		r.units[row[key]] = pair{row[product], row[time]}
+		r.units[row[key]] = pair{row[product], row[month]}
 	}
 	return nil
 }
@@ -184,13 +185,8 @@ func (r *Run) estimate() error {
 		return refs.ErrDamaged
 	}
 	e.argv = steps[d.Stage.Step].Pipeline[d.Stage.Stage]
-	e.Settings = d.Base
-	for flag, values := range d.Flags {
-		if patch, ok := values[option(e.argv, flag)]; ok {
-			if e.Settings, err = patched(e.Settings, patch); err != nil {
-				return err
-			}
-		}
+	if e.Settings, err = e.settings(e.argv); err != nil {
+		return err
 	}
 	report, err := estmodel.File(r.archive, "output", d.Output)
 	if err != nil {
@@ -219,7 +215,7 @@ func (r *Run) estimate() error {
 		e.LeversSHA256, e.levers = fs.Hash(raw), l.Levers
 	}
 	r.Estimate = e
-	return r.inspect()
+	return r.readRules()
 }
 
 func (r *Run) support(file string) ([]byte, error) {
@@ -259,46 +255,6 @@ func patched(s estmodel.Settings, p estmodel.Patch) (out estmodel.Settings, err 
 		err = json.Unmarshal(b, &out)
 	}
 	return out, err
-}
-
-// inspect prepares the audited sample rules. They count only if they give back
-// the sample that the run used.
-func (r *Run) inspect() error {
-	raw, err := r.support("audit.json")
-	if raw == nil || err != nil {
-		return err
-	}
-	var d struct {
-		Sources []struct {
-			ID    string `json:"id"`
-			Table string `json:"table"`
-		} `json:"sources"`
-	}
-	if json.Unmarshal(raw, &d) != nil {
-		return refs.ErrDamaged
-	}
-	e := r.Estimate
-	for _, s := range d.Sources {
-		e.sources[s.ID] = s.Table
-	}
-	a := audit.Inspect(r.archive, &estmodel.Model{Run: r.Ref.ID, RunSHA256: r.Ref.SHA256, Expected: e.Settings, Declaration: e.Declaration, Keys: r.Keys}, r.Lineage)
-	if a.Checks[0].Status != audit.OK {
-		return nil
-	}
-	r.audit = a
-	keys, _, err := r.eligible(factors(append([]string{e.Settings.Outcome}, e.Settings.Terms...)))
-	if err != nil || !slices.Equal(keys, r.Keys) {
-		r.audit = nil
-	}
-	return nil
-}
-
-// eligible applies the audited list and sample rules to a set of declared
-// variables, which the audit wants one by one and not as products.
-func (r *Run) eligible(names []string) ([]string, []audit.Exclusion, error) {
-	s := r.Estimate.Settings
-	s.Outcome, s.Terms = names[0], names[1:]
-	return r.audit.Rebuild(s)
 }
 
 // canonical orders the factors of a product, which mean the same in any order.
@@ -397,16 +353,16 @@ func (r *Run) keys(t *table) ([]string, error) {
 	at := func(row []string) string { return "" }
 	if i := slices.Index(t.header, r.key); i >= 0 {
 		at = func(row []string) string { return row[i] }
-	} else if d := r.pairColumns(); d != nil {
-		product, time := slices.Index(t.header, d[0]), slices.Index(t.header, d[1])
-		if product < 0 || time < 0 {
+	} else {
+		product, month := r.pairColumns(t)
+		if product < 0 {
 			return nil, errNoKey
 		}
 		of := map[pair]string{}
 		for k, p := range r.units {
 			of[p] = k
 		}
-		at = func(row []string) string { return of[pair{row[product], row[time]}] }
+		at = func(row []string) string { return of[pair{row[product], row[month]}] }
 	}
 	seen, out := map[string]bool{"": true}, []string{}
 	for _, row := range t.rows {
@@ -423,21 +379,6 @@ func (r *Run) keys(t *table) ([]string, error) {
 		return nil, errNoKey
 	}
 	return out, nil
-}
-
-// pairColumns are the product and the time column of the audited candidates.
-func (r *Run) pairColumns() []string {
-	raw, err := r.support("audit.json")
-	var d struct {
-		Candidates struct {
-			Entity string `json:"entity"`
-			Time   string `json:"time"`
-		} `json:"candidates"`
-	}
-	if raw == nil || err != nil || json.Unmarshal(raw, &d) != nil || d.Candidates.Entity == "" {
-		return nil
-	}
-	return []string{d.Candidates.Entity, d.Candidates.Time}
 }
 
 func (r *Run) window(keys []string) *Window {
@@ -533,7 +474,7 @@ func (r *Run) values(c *ColumnAt) (map[string]string, error) {
 		}
 		return all, err
 	case "lag":
-		return r.frame(r.nameOf(*c))
+		return r.earlier(c.File, c.Column, c.Source.Step)
 	}
 	return nil, nil
 }
@@ -557,28 +498,46 @@ func (r *Run) keyed(file, column string) (map[string]string, error) {
 	return out, err
 }
 
-// frame reads a column of the frame that the model was fitted on.
-func (r *Run) frame(column string) (map[string]string, error) {
-	raw, err := r.support("audit.json")
-	var d struct {
-		Frame struct {
-			File string `json:"file"`
-		} `json:"frame"`
-	}
-	if raw == nil || err != nil || json.Unmarshal(raw, &d) != nil || d.Frame.File == "" {
+// earlier reads a column some months before each unit.
+func (r *Run) earlier(file, column string, step int) (map[string]string, error) {
+	t, err := r.table(file)
+	if err != nil {
 		return nil, err
 	}
-	return r.keyed("outputs/"+d.Frame.File, column)
+	i := slices.Index(t.header, column)
+	product, month := r.pairColumns(t)
+	if i < 0 || product < 0 {
+		return nil, nil
+	}
+	at := map[pair]string{}
+	for _, row := range t.rows {
+		at[pair{row[product], row[month]}] = row[i]
+	}
+	out := map[string]string{}
+	for k, u := range r.units {
+		date, err := time.Parse("2006-01", u.time)
+		if err != nil {
+			return nil, nil
+		}
+		out[k] = at[pair{u.product, date.AddDate(0, -step, 0).Format("2006-01")}]
+	}
+	return out, nil
 }
 
 // groups reads the levels of a fixed effect.
 func (r *Run) groups(name string) (map[string]string, error) {
-	if d := r.pairColumns(); d != nil && slices.Contains(d, name) {
+	c := r.audit.Candidates
+	if name != "" && one(name, c.Entity, c.Time) {
 		out := map[string]string{}
-		for k, p := range r.units {
-			out[k] = map[bool]string{true: p.product, false: p.time}[name == d[0]]
+		for k, u := range r.units {
+			if out[k] = u.product; name == c.Time {
+				out[k] = u.time
+			}
 		}
 		return out, nil
 	}
-	return r.frame(name)
+	if s, file, ok := r.variable(name); ok {
+		return r.values(&ColumnAt{File: file, Column: s.Column, SHA256: r.sha256(file), Source: s})
+	}
+	return nil, nil
 }

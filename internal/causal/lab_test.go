@@ -64,7 +64,9 @@ func decode[T any](t testing.TB, o refs.Object) T {
 	must(t, err)
 	return x
 }
-func sorted(list []string) []string { return slices.Sorted(slices.Values(list)) }
+func sorted(list []string) []string {
+	return slices.AppendSeq([]string{}, slices.Values(slices.Sorted(slices.Values(list))))
+}
 
 // scripts of the synthetic study.
 type scripts struct {
