@@ -126,6 +126,7 @@ def obligation(kind,obj,step,raw):
 
 
 def pending(items,notifications):
+    """Key obligations by identity and unknown notices by ("unknown",id), so neither replaces the other."""
     merged = {}
     for obj in items:
         identity = canonical(obj)
@@ -137,7 +138,7 @@ def pending(items,notifications):
         if ref in merged:
             merged[ref]["also_from"].append(n["id"])
         else:
-            merged[n["id"]] = dict(unknown=True,also_from=[])
+            merged["unknown",n["id"]] = dict(unknown=True,also_from=[])
     return merged
 
 
@@ -154,15 +155,30 @@ def rounds(data):
 
 
 class Obligations(list):
-    """Keep the source state of settled rounds too, even when no item is due."""
+    """Keep the source state of settled rounds too, even when no item is due.
+
+    notice_ids holds every source notification. notices holds only those that
+    create no obligation and still have to be matched by identity.
+    """
     def __init__(self):
         super().__init__()
         self.rounds = {}
+        self.notices = []
+        self.notice_ids = []
+
+
+SOURCES = {"question.json","plan.json","pending.json","source.json","feed.csv","log.jsonl",
+           "authorization.json","authorization-use.json","archives.json"}
+KEYED_SOURCES = {"round.json","round_events.jsonl","ruling.json","notification.json","batch.json",
+                 "captures.jsonl","coverage.json"}
 
 
 def source_items(raw):
     """Resolve synthetic P07 rounds and P08 plan records at their actual versions."""
     c.shape(raw,c.mapping(bytes),"sources")
+    for path in raw:
+        key,_,suffix = path.partition(".")
+        require(path in SOURCES or (key and suffix in KEYED_SOURCES),"sources/"+path,"unexpected file name")
     def get(name):
         require(name in raw,"sources/"+name,"missing record")
         value = parse(raw[name],"sources/"+name)
@@ -175,7 +191,10 @@ def source_items(raw):
     def ref(kind,name,path,version):
         data = get(path)
         return dict(study=data["study"],kind=kind,id=name,version=version,sha256=digest(raw[path]))
-    question = ref("question",get("question.json")["request_id"],"question.json",1)
+    issue = get("question.json")
+    question = ref("question",issue["request_id"],"question.json",1)
+    def same_study(record,path):
+        equal(record["study"],issue["study"],"sources/"+path+".study","study of the question")
     items = Obligations()
     for path in raw:
         if path.endswith((".round_events.jsonl",".ruling.json")):
@@ -185,6 +204,7 @@ def source_items(raw):
             continue
         key = path.split(".")[0]
         row = get(path)
+        same_study(row,path)
         equal(row["question"],question,"sources/"+path+".question","question ref")
         c.alias(row["request_id"],"round-"+key,"sources/"+path+".request_id")
         events,ruling = key+".round_events.jsonl",key+".ruling.json"
@@ -209,14 +229,21 @@ def source_items(raw):
             require(ruling not in raw,"sources/"+ruling,"expand before ruling")
             if row["closed"] and row["protected"]:
                 items.append(obligation("researcher_input",ref("round",key,path,0),"",raw[path]))
-    plan = ref("plan",get("plan.json")["request_id"],"plan.json",1)
+    schedule = get("plan.json")
+    same_study(schedule,"plan.json")
+    plan = ref("plan",schedule["request_id"],"plan.json",1)
     for path in sorted(raw):
         if path.endswith(".notification.json"):
             note = get(path)
+            same_study(note,path)
+            items.notice_ids.append(note["id"])
             if note["kind"]=="decision" and note["status"]=="pending":
-                expected = obligation(note["reason"],plan,"",raw["plan.json"])
-                equal(note["refers_to"],expected,"sources/"+path+".refers_to","plan binding")
-                items.append(note["refers_to"])
+                if note["reason"] in ("deadline","conflict"):
+                    expected = obligation(note["reason"],plan,"",raw["plan.json"])
+                    equal(note["refers_to"],expected,"sources/"+path+".refers_to","plan binding")
+                    items.append(note["refers_to"])
+                else:
+                    items.notices.append(dict(id=note["id"],refers_to=note["refers_to"]))
     return items
 
 
@@ -237,6 +264,8 @@ def details(data,items,dispatch):
     req,source = dispatch["request"],dispatch["pending"]
     require(all(type(v) is str for v in req["granted"]+req["needs"]) and set(req["granted"])<=set(req["needs"]),"dispatch.json.request.granted","unknown grant")
     require(len(data["notifications"])==len(dispatch["notices"]),"story.json.notifications","notice keys")
+    notice_ids = data["notifications"]+items.notice_ids
+    require(len(set(notice_ids))==len(notice_ids),"story.json.notifications","unique among all notices")
     key = req["proposal"]
     require(key==source["proposal"] and key in [n["id"] for n in requests],
             "dispatch.json.request.proposal","pending.json proposal alias")
@@ -267,6 +296,7 @@ def details(data,items,dispatch):
             step = source["origin_step"] if n["same_step"] else "heartbeat"
             note["refers_to"]=identity(n["requirement"],step,n["attempt"])
         notes.append(note)
+    notes.extend(dict(n,kind="decision") for n in items.notices)
     merged = pending(obligations,notes)
     fields = ("question","options","reason","decide_by","evidence")
     rows = [dict(row,obligation=row["identity"]["obligation"],**dict.fromkeys(fields))
@@ -295,15 +325,22 @@ def tree(data,items,dispatch):
     require(set(data["signals"])<={"heartbeat","receipt","decision","edit","preview"},"story.json.signals","events")
     unique([n["id"] for n in nodes],"story.json.nodes")
     graph = {n["id"]:[n["parent"]] if n["parent"] else [] for n in nodes}
+    kinds = {n["id"]:n["kind"] for n in nodes}
     merge = data["merge"]
-    unique(merge["produced"],"story.json.merge.produced")
-    require({merge["cell"],merge["common_base"],*merge["produced"]}<=graph.keys(),"story.json.merge","reference")
-    graph[merge["cell"]] = unique(merge["parents"],"story.json.merge.parents")
-    require(merge["common_base"] not in merge["parents"],"story.json.merge","common base")
-    for parent in merge["parents"]:
-        require(graph.get(parent)==[merge["common_base"]],"story.json.merge.parents","shared base")
-    for node in merge["produced"]:
-        require(graph[node]==[merge["cell"]],"story.json.merge.produced","proposal to run")
+    cell,common = merge["cell"],merge["common_base"]
+    parents = unique(merge["parents"],"story.json.merge.parents")
+    produced = unique(merge["produced"],"story.json.merge.produced")
+    require({cell,common,*parents,*produced}<=graph.keys(),"story.json.merge","reference")
+    require(kinds[cell]=="proposal","story.json.merge.cell","proposal")
+    require(kinds[common]=="run","story.json.merge.common_base","run")
+    require(len(parents)==2 and all(kinds[p]=="proposal" for p in parents),
+            "story.json.merge.parents","two proposals")
+    require(not graph[cell],f"story.json.nodes.{list(graph).index(cell)}.parent","only merge.parents may name parents")
+    for parent in parents:
+        require(graph[parent]==[common],"story.json.merge.parents","shared base")
+    require(set(produced)=={n["id"] for n in nodes if n["kind"]=="run" and n["parent"]==cell},
+            "story.json.merge.produced","every run of the merge cell")
+    graph[cell] = list(parents)
     conflicts = []
     alt = data["alternate"]
     require(set(alt.values())<=graph.keys(),"story.json.alternate","node reference")
@@ -334,8 +371,8 @@ def tree(data,items,dispatch):
         if event["seq"]>progress.get(event["source"],0):
             unseen.append(node)
     detail,unknown = details(data,items,dispatch)
-    paths = sorted(ancestors(graph,merge["produced"][0])[0])
-    return dict(ancestor_paths=paths,parents=graph[merge["cell"]],cycles=sorted(cycles),conflicts=conflicts,
+    paths = sorted(path for node in produced for path in ancestors(graph,node)[0])
+    return dict(ancestor_paths=paths,parents=graph[cell],cycles=sorted(cycles),conflicts=conflicts,
                 rejected=sorted(k for k,reason in data["rejections"].items() if reason and k in graph),
                 archived=sorted(set(data["archive"]) & graph.keys()),unseen=sorted(unseen),
                 heartbeat=next((k for k in reversed(data["signals"]) if k in ("receipt","decision","edit","preview")),None),
@@ -436,10 +473,11 @@ def consumption(records):
     return len(seen)
 
 
-def resolve_account(record,grant,files):
-    """Resolve the independent grant and archive inventory before any erasure."""
+def resolve_account(record,grant,files,archives):
+    """Resolve the grant, then every run from the archive registry, before any erasure."""
     c.shape(record,c.USAGE,"sources/authorization-use.json")
     c.shape(grant,c.AUTH,"sources/authorization.json")
+    c.shape(archives,c.ARCHIVES,"sources/archives.json")
     path = "sources/authorization-use.json."
     req,use,receipt = record["request"],record["use"],record["receipt"]
     require(record["synthetic"],path+"synthetic","synthetic projection")
@@ -465,17 +503,37 @@ def resolve_account(record,grant,files):
     base=bound["base_run"]
     c.alias(bound["base_run_sha256"],base+"/run.json",path+"request.base_run_sha256")
     c.alias(receipt["run_sha256"],receipt["run"]+"/run.json",path+"receipt.run_sha256")
-    by_id={f["path"]:i for i,f in enumerate(files)}
-    require(base in by_id and files[by_id[base]]["kind"]=="original",path+"base.run","original archive")
     child=receipt["run"]
-    require(child in by_id,path+"receipt.run","missing derived file")
-    i=by_id[child]
-    require(files[i]["kind"]=="derived" and files[i]["via"]==[base],f"access.json.files.{i}.via","direct base only")
-    return {k:dict(run=k,run_sha256=k+"/run.json",status="succeeded") for k in (base,child)}
+    require(child!=base,path+"receipt.run","new run")
+    require(archives["synthetic"],"sources/archives.json.synthetic","synthetic projection")
+    unique([r["run"] for r in archives["runs"]],"sources/archives.json.runs.run")
+    frozen={r["run"]:r for r in archives["runs"]}
+    for name,ref,where in ((base,record["base"],path+"base"),(child,receipt,path+"receipt")):
+        require(name in frozen,where+".run","not in the archive registry")
+        for key in ("run_sha256","status"):
+            equal(frozen[name][key],ref[key],"sources/archives.json."+name+"."+key,"registered run")
+    index={f["path"]:i for i,f in enumerate(files)}
+    for i,run in enumerate(archives["runs"]):
+        where=f"sources/archives.json.runs.{i}"
+        # Only the run this receipt names may claim a derivation, and it must be this request.
+        equal(run["derivation"],{k:req[k] for k in c.DERIVATION} if run["run"]==child else None,
+              where+".derivation","request binding")
+        require(run["run"] in index,where+".run","missing archived file")
+        file=files[index[run["run"]]]
+        where=f"access.json.files.{index[run['run']]}"
+        require(file["kind"]==("derived" if run["derivation"] else "original"),where+".kind","archived run")
+        if run["derivation"]:
+            equal(file["via"],[run["derivation"]["base_run"]],where+".via","direct base only")
+        equal(digest(file["content"].encode()),run["content_sha256"],where+".content","registered content")
+    return frozen
 
 
-def account(record,deleted,frozen,limit):
+def account(record,deleted,frozen,limit,state):
+    """A rerun needs the base archive in state, still holding its registered bytes."""
     req,receipt=record["request"],record["receipt"]
+    base=req["base_run"]
+    intact=(base in frozen and base in state and
+            digest(state[base].encode())==frozen[base]["content_sha256"])
     c.shape(deleted,[dict(c.RUN,seq="positive",state=c.enum("deleted"))],"access.json.deletions")
     erased = set()
     for i,entry in enumerate(deleted):
@@ -489,11 +547,18 @@ def account(record,deleted,frozen,limit):
             equal(entry.get(key),matches[0][key],where+"."+key,"pre-deletion binding")
         erased.add(entry["run"])
     return [dict(run=receipt["run"],erased=receipt["run"] in erased,
-                 rerun_allowed=receipt["run"] not in erased and req["base_run"] not in erased and
+                 rerun_allowed=intact and not erased.intersection((receipt["run"],base)) and
                                consumption([record])<limit)]
 
 
 def barrier(doc,subjects):
+    terminals = {}
+    for i,step in enumerate(doc["steps"]):
+        if step["action"]=="delete":
+            break
+        if step["action"]=="terminal":
+            state = step["outcome"],step["quarantined"]
+            require(terminals.setdefault(step["id"],state)==state,f"access.json.steps.{i}","contradictory terminal")
     leases = {r["id"]:r for r in doc["running"] if r["input"] in subjects}
     stopped = set()
     initial = sorted(leases)
@@ -522,11 +587,17 @@ def barrier(doc,subjects):
     return initial,refused,dict(status="in_flight" if leases else "ready",running=sorted(leases),events=[])
 
 
+def alternative_plan(erase,files,verdicts,freed):
+    """Keep the chosen order, then add only files that disabling retention newly frees."""
+    return erase+[f["path"] for f in files
+                  if verdicts.get(f["path"])=="retained" and freed.get(f["path"])=="erasable"]
+
+
 def access(doc):
-    from contracts import shape,ACCESS
-    shape(doc,dict(ACCESS,usage=dict,grant=dict),"access.json")
+    from contracts import shape,ACCESS,RUN
+    shape(doc,dict(ACCESS,usage=dict,grant=dict,archives=dict),"access.json")
     record,grant=doc["usage"],doc["grant"]
-    frozen=resolve_account(record,grant,doc["files"])
+    frozen=resolve_account(record,grant,doc["files"],doc["archives"])
     equal(grant["limit"],doc["authorization"]["limit"],"access.json.authorization.limit","grant")
     require(doc["synthetic"] is True,"access.json.synthetic","simulation only")
     require(len(doc["clock"])>=4,"access.json.clock","expiry, rollback and renewal observations")
@@ -540,7 +611,8 @@ def access(doc):
         require(set(unique(f["via"],path+".via"))<=allowed,path+".via","input reference")
     for i,e in enumerate(doc["log"]):
         require("subject" not in e or e["subject"] in allowed,f"access.json.log.{i}.subject","policy ref")
-    unique([r["id"] for r in doc["running"]],"access.json.running.id")
+    if doc["running"]:
+        unique([r["id"] for r in doc["running"]],"access.json.running.id")
     for i,r in enumerate(doc["running"]):
         require(r["id"] not in files and r["id"] not in frozen,f"access.json.running.{i}.id","already archived")
         require(r["input"] in batches and r["kind"] in ("job","export"),"access.json.running","lease input")
@@ -585,10 +657,10 @@ def access(doc):
         frontier = {k for k,v in files.items() if frontier.intersection(v["via"])}-desc
         desc.update(frontier)
     def deletion_log(log):
-        return [dict(frozen[e["path"]],seq=e["seq"],state=e["state"]) for e in log
+        return [dict({k:frozen[e["path"]][k] for k in RUN},seq=e["seq"],state=e["state"]) for e in log
                 if e["state"]=="deleted" and e["path"] in frozen]
     after["runs"]=deletion_log(events)
-    saved = account(record,after["runs"],frozen,grant["limit"])
+    saved = account(record,after["runs"],frozen,grant["limit"],current)
     used = {r["run"] for r in saved}
     require(record["limit"]==doc["authorization"]["limit"],"sources/authorization-use.json.limit","authorization")
     require(used<=desc and len(used)<=doc["authorization"]["limit"],"access.json.authorization","usage")
@@ -596,14 +668,14 @@ def access(doc):
         return sorted(k for k,v in verdicts.items() if v==state)
     # A separate erasure replay uses the same authorization with retention disabled.
     alternative = impact(doc["files"],[dict(e,keep_derived=False) for e in blocks[-1]])
-    candidates=doc["erase"]+sorted(k for k in desc if k not in doc["erase"] and alternative.get(k)=="erasable")
+    candidates=alternative_plan(doc["erase"],doc["files"],verdicts,alternative)
     journal=[]
     erase(candidates,files,archive,journal,doc["interrupt"])
     erase(candidates,files,archive,journal)
     lost = used-archive.keys()
     require(not confirmed(files,lost,journal),"access.json.authorization","erasure evidence")
     after["alternative_runs"]=deletion_log(journal)
-    receipts = account(record,after["alternative_runs"],frozen,grant["limit"])
+    receipts = account(record,after["alternative_runs"],frozen,grant["limit"],archive)
     changed=list(dict.fromkeys(e["path"] for e in events+journal if e["state"]=="changed"))
     during_expiry = impact(doc["files"],blocks[1])
     citations = sorted({e["subject"] for group in blocks for e in group if e.get("keep_citation")})

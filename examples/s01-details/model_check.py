@@ -11,8 +11,6 @@ from numeric import ols, critical, variation, contrast, linear
 
 def build(docs,argv):
     model = docs["model.json"]
-    for name,variable in model["variables"].items():
-        require(variable.get("column")==name,f"model.json.variables.{name}.column","same-name column required")
     setting = dict(model["base"])
     c.shape(argv,[str,6],"manifest.json.argv")
     require(len(argv) in (6,8),"manifest.json.argv","six or eight arguments")
@@ -52,6 +50,14 @@ def build(docs,argv):
             "model.json.products","product references")
     require(candidates==dict(table="panel.csv",key="unit",entity="app",time="month"),
             "audit.json.candidates","panel references")
+    columns = docs[candidates["table"]][0].keys()
+    sources = docs["audit.json"]["sources"]
+    unique([s["id"] for s in sources],"audit.json.sources.id")
+    for name,variable in model["variables"].items():
+        where = "model.json.variables."+name
+        require(variable.get("column")==name and name in columns,where+".column","same-name column required")
+        require([s["table"] for s in sources if s["id"]==variable.get("source")]==[candidates["table"]],
+                where+".source","registered source of the analysis table")
     listed = {r[products["key"]] for r in docs[products["table"]]
               if r[products["lists"][setting["products"]]["column"]]=="1"}
     frame,units,excluded = [],[],[]
@@ -70,7 +76,6 @@ def build(docs,argv):
     formula = setting["outcome"]+" ~ "+" + ".join(terms)+" | "+" + ".join(setting["fixed_effects"])
     require(manifest["spec"]["model"]==formula,"manifest.json.spec.model","command formula")
     require(setting["outcome"]=="y","model.json.base.outcome","unsupported response")
-    columns=docs["panel.csv"][0].keys()
     for name in [setting["outcome"],*terms]:
         require(name in model["variables"] and name in columns,"model.json.variables."+name,"panel variable")
     for term,fs in design.items():

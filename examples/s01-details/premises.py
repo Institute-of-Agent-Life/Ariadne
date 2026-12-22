@@ -366,6 +366,12 @@ def source_rules(raw,story,policies):
     receipt = dict(child,request_id=request["request_id"])
     verify("authorization-use.json",dict(synthetic=True,limit=1,request=request,use=dict(request,result=child),
            receipt=receipt,receipt_sha256=canonical(receipt),base=dict(run="base",run_sha256="base/run.json",status="succeeded")))
+    # The registry binds the bytes on its own. It never reads the file list it is compared with.
+    verify("archives.json",dict(synthetic=True,runs=[
+        dict(run="base",run_sha256="base/run.json",status="succeeded",content_sha256=digest("合成base".encode()),
+             derivation=None),
+        dict(child,content_sha256=digest("合成child".encode()),
+             derivation={k:request[k] for k in ("authorization","item","request_id","base_run","base_run_sha256")})]))
     require(seen==raw.keys(),"sources","unexpected records "+str(sorted(raw.keys()-seen)))
     return events
 

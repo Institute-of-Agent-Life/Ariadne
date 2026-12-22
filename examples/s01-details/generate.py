@@ -655,6 +655,18 @@ def sources(folder,plot,policies):
                                              request_id="notice-"+reason,refers_to=refers))
 
 
+# Digests of the archived bytes, written down here. Never compute them from access.json.
+ARCHIVED = dict(base="dcdb1b8dc0f4ddd3c0b47c98daf53a10dcbb036bd396fdd34218a7f12e7e51bd",
+                child="4082ef1a3f26b07b2666dc0fa33a9d8eb9cb8f5b874a676124bace29fb79b191")
+
+
+def registry():
+    origin = dict(authorization="authorization/n3",item=0,request_id="s01-run",
+                  base_run="base",base_run_sha256="base/run.json")
+    return dict(synthetic=True,runs=[dict(run=k,run_sha256=k+"/run.json",status="succeeded",content_sha256=v,
+                                          derivation=origin if k=="child" else None) for k,v in ARCHIVED.items()])
+
+
 def assemble(dest,cli):
     dispatch = dict(synthetic=True,request=dict(proposal="n1",preview_attempts=[1,2],
                     needs=["run_authorization","tool_grant"],granted=[],amount=1,available=0),
@@ -665,6 +677,7 @@ def assemble(dest,cli):
     plot,tree = story(dispatch)
     policies,impact = access(json.loads((ROOT/"sources/authorization-use.json").read_bytes()))
     sources(dest/'sources',plot,policies)
+    (dest/"sources/archives.json").write_bytes(dump(registry()))
     for frozen in FROZEN:
         shutil.copyfile(ROOT/"sources"/frozen,dest/"sources"/frozen)
     tree["details"]=waiting(dest/"sources",dispatch)
@@ -713,7 +726,7 @@ FROZEN = {'authorization.json': '183fc9ed0e4e8971e96daeba56dd1ca51cbea9c18bd15cb
 
 def preflight():
     # The only non-generated inputs here are projections of live evidence.
-    names = {*FROZEN,"question.json","plan.json","log.jsonl",
+    names = {*FROZEN,"archives.json","question.json","plan.json","log.jsonl",
              "source.json","feed.csv","decided.ruling.json"}
     names.update(k+".round.json" for k in ("decided","argument","sealed"))
     names.update(k+".round_events.jsonl" for k in ("decided","argument"))

@@ -87,9 +87,18 @@ def main():
     args = parser.parse_args()
     Path("out").mkdir(exist_ok=True)
     model = json.loads(Path("model.json").read_bytes())
+    audit = json.loads(Path("audit.json").read_bytes())
+    if audit["candidates"]["table"]!="panel.csv":
+        sys.exit("audit.json.candidates.table: unsupported")
+    tables = {s["id"]:s["table"] for s in audit["sources"]}
+    if len(tables)!=len(audit["sources"]):
+        sys.exit("audit.json.sources.id: duplicate")
+    raw, panel = rows("records.csv"), rows("panel.csv")
     for name,variable in model["variables"].items():
-        if variable.get("column")!=name:
+        if variable.get("column")!=name or name not in panel[0]:
             sys.exit(f"model.json.variables.{name}.column: same-name column required")
+        if tables.get(variable.get("source"))!="panel.csv":
+            sys.exit(f"model.json.variables.{name}.source: not a registered source of panel.csv")
     target = json.loads(Path("study.lineage.json").read_bytes())["coefficient"]["term"]
     config = dict(model["base"],**model["flags"]["--spec"][args.spec])
     design = model["design"]
@@ -104,7 +113,6 @@ def main():
     if len(terms)!=len(design["terms"]) or len(set(selected))!=len(selected) or set(selected)-terms.keys():
         sys.exit("model.json.design.terms: duplicate or missing")
     design = dict(design,terms=[terms[name] for name in selected])
-    raw, panel = rows("records.csv"), rows("panel.csv")
     eligible = {r["app"] for r in rows("products.csv") if r["included"]=="1"}
     counts = Counter((r["unit"],r["text"]) for r in raw)
     groups, totals = {}, defaultdict(list)

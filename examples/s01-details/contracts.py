@@ -175,6 +175,8 @@ REQUEST=dict(ITEM,request_id=str,authorization=str,item="index")
 RUN=dict(run=str,run_sha256=str,status=enum("succeeded","failed"))
 USAGE=dict(synthetic=bool,limit="positive",request=REQUEST,use=dict(REQUEST,result=RUN),
            receipt=dict(RUN,request_id=str),receipt_sha256=str,base=RUN)
+DERIVATION=dict(authorization=str,item="index",request_id=str,base_run=str,base_run_sha256=str)
+ARCHIVES=dict(synthetic=bool,runs=[dict(RUN,content_sha256=str,derivation=("nullable",DERIVATION)),1])
 _POLICY=dict(seq="positive",at="utc",by=str)
 _KEEP=dict(_POLICY,subject=str,keep_original=bool,keep_derived=bool,keep_citation=bool)
 EVENT=("tag","kind",dict(restore=dict(_POLICY,settles="positive"),revoke=dict(_KEEP,reason=str),

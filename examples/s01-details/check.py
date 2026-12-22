@@ -102,6 +102,7 @@ def compute(data,skipped):
     dispatch["pending"]=parse(raw["pending.json"],"sources/pending.json")
     access["usage"]=parse(raw[access["authorization"]["source"]],"sources/authorization-use.json")
     access["grant"]=parse(raw["authorization.json"],"sources/authorization.json")
+    access["archives"]=parse(raw["archives.json"],"sources/archives.json")
     access["log"] = events
     operations = docs["operations.json"]
     equal(operations,{k:premises.intervention(k) for k in premises.CASES},"operations.json","isolated intervention")

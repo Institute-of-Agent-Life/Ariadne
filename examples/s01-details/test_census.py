@@ -48,7 +48,6 @@ unchanged("dispatch","增加用量後仍超額。","request.amount")
 unchanged("dispatch","改成異步驟後仍引用舊預覽。","notices.2.same_step")
 unchanged("story","這些識別沒有下游引用，改名不改群組、循環或合併路徑。",
           "nodes.9.id nodes.10.id nodes.19.id nodes.29.id nodes.39.id")
-unchanged("story","合併節點由雙親邊取代單親邊。","nodes.3.parent")
 unchanged("story","新增跨組單親邊不在合併節點的祖先路徑上，也未形成環。",
           "nodes.10.parent nodes.20.parent nodes.30.parent")
 unchanged("story","否決理由改字後仍非空。","rejections.n2")
@@ -71,7 +70,7 @@ unchanged("access","這一筆已由 restore 結清。","log.1.keep_original log.
 unchanged("access","改為結清另一筆同批次同政策的撤權，仍餘一筆。","log.3.settles")
 unchanged("access","續期權限在觀測截止時仍有效。","log.4.keep_original log.4.keep_derived log.4.keep_citation log.4.expires_at")
 unchanged("access","未刪路徑改字後仍無新增的同內容檔案。",
-          "files.1.content files.7.content files.8.content files.9.content files.10.content")
+          "files.1.content files.8.content files.9.content files.10.content")
 unchanged("access","只有單一來源，無混合來源的分類。",
           "files.2.mixed files.3.mixed files.4.mixed files.5.mixed files.6.mixed "
           "files.7.mixed files.8.mixed files.10.mixed files.11.mixed")
@@ -405,7 +404,8 @@ class Census(unittest.TestCase):
         import inventory
         from test_revision import model
         raw,skipped = check.documents(ROOT)
-        scripts = {n:parse(raw[n],n) for n in raw if "/" not in n and n.endswith(".json")}
+        registry = "sources/archives.json"
+        scripts = {n:parse(raw[n],n) for n in raw if ("/" not in n or n==registry) and n.endswith(".json")}
         src = {k[8:]:v for k,v in raw.items() if k.startswith("sources/")}
         obligations = scenarios.source_items(src)
         pending_record = parse(src["pending.json"],"pending.json")
@@ -420,11 +420,13 @@ class Census(unittest.TestCase):
                 story = scripts["story.json"]
                 tree = scenarios.tree(story,obligations,dict(scripts["dispatch.json"],pending=pending_record))
                 return tree,{k:scenarios.distribution(v) for k,v in story["support"].items()}
-            if name=="access.json":
+            if name in ("access.json",registry):
+                doc = scripts["access.json"]
                 source = doc["authorization"]["source"]
                 if source not in src:
                     raise Invalid("access.json.authorization.source: reference")
-                return scenarios.access(dict(doc,usage=parse(src[source],source),grant=parse(src["authorization.json"],"authorization.json")))
+                return scenarios.access(dict(doc,usage=parse(src[source],source),grant=parse(src["authorization.json"],"authorization.json"),
+                                             archives=scripts[registry]))
             if name=="tables.json":
                 inventory.verify_scripts(doc["scripts"],{k[7:]:v for k,v in raw.items()
                                                         if k.startswith("legacy/") and k.endswith(".R")})

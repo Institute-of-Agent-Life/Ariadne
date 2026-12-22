@@ -323,6 +323,7 @@ class Access(unittest.TestCase):
         self.doc = read("access.json")
         self.doc["grant"]=read("sources/authorization.json")
         self.doc["usage"]=read("sources/authorization-use.json")
+        self.doc["archives"]=read("sources/archives.json")
 
     def blocked(self,action,replace=None):
         steps = self.doc.get("steps",[])
@@ -401,8 +402,10 @@ class Access(unittest.TestCase):
         self.misuse("use.authorization","other")
 
     def account(self,deleted):
-        frozen=scenarios.resolve_account(self.doc["usage"],self.doc["grant"],self.doc["files"])
-        return scenarios.account(self.doc["usage"],deleted,frozen,self.doc["grant"]["limit"])
+        files=self.doc["files"]
+        frozen=scenarios.resolve_account(self.doc["usage"],self.doc["grant"],files,self.doc["archives"])
+        return scenarios.account(self.doc["usage"],deleted,frozen,self.doc["grant"]["limit"],
+                                 {f["path"]:f["content"] for f in files})
 
     def test_wrong_deletion(self):
         entry = dict(self.doc["usage"]["base"],state="deleted",seq=2,run_sha256=digest(b"wrong"))
