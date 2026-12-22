@@ -168,7 +168,7 @@ function BudgetOf({ place, channels }: { place: Place; channels: Channel[] }) {
   const bad = wrong(study, 1) || wrong(prices, 0)
   return <section className="derive" data-testid="budget">
     <h2>额度 <small>版本 {now.config.version}</small></h2>
-    <p data-testid="budget-status">已用 {s.Consumed} · 预留 {s.Committed} · 排队 {s.Queued} · 未知 {s.Unknown}</p>
+    <p data-testid="budget-status">已用 {s.Consumed} · 预留 {s.Committed}{s.Unknown > 0 && `（其中费用未知 ${s.Unknown}）`} · 排队 {s.Queued}</p>
     <p>机器秒数 {s.Seconds} · 进程 {s.Processes} · 次数 {s.Count}</p>
     <h3>本研究上限</h3>
     {(Object.keys(names) as (keyof Limits)[]).map(k => <Field key={k} id={'budget-' + k} label={names[k] + '，留空为不设'}

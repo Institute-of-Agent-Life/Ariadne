@@ -20,7 +20,7 @@ export async function yuki() {
   const strange: string[] = []
   const works = new Map<string, Work>([['w1', { state: 'succeeded', revision: 2, active: false }]])
   let events: object[] = []
-  let line: 'up' | 'down' | 'drops' = 'up'
+  let line: 'up' | 'down' | 'drops' | 'strays' = 'up'
   const content = (id: string) => 'synthetic result of ' + id + '\n'
   const server = createServer(async (request, response: ServerResponse) => {
     let body = ''
@@ -46,7 +46,8 @@ export async function yuki() {
       const replay = accepted.has(sent.request_id)
       if (!replay) accepted.set(sent.request_id, sent)
       if (line === 'drops') { line = 'down'; return void request.socket.destroy() }
-      return reply({ event_id: 'event-1', conversation_id: 'chat-1', replay })
+      const conversation_id = line === 'strays' ? 'chat-2' : 'chat-1'
+      return reply({ event_id: 'event-1', conversation_id, replay })
     }
     if (request.method === 'GET' && path.startsWith('/client/v1/requests/')) {
       const sent = accepted.get(path.slice('/client/v1/requests/'.length))
@@ -76,7 +77,8 @@ export async function yuki() {
     accepted, bodies, strange, works, url: 'http://127.0.0.1:' + (server.address() as AddressInfo).port,
     posts: () => seen.filter(s => s.startsWith('POST ')).length,
     queries: () => seen.filter(s => s.startsWith('GET /client/v1/requests/')).length,
-    // drops takes the next message and is gone before it answers.
+    // drops takes the next message and is gone before it answers. strays names
+    // another conversation in its receipts.
     line(state: typeof line) { line = state },
     // What the researcher wrote into the conversation, in order.
     wrote(...texts: [id: string, text: string][]) {

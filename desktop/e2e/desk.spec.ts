@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { dirs, focus, json, text } from './branches'
-import type { Channel, Draft } from '../src/desk'
+import { dirs, focus, json, months, text } from './branches'
+import type { Channel, Draft, Job } from '../src/desk'
 import { paths, type Entry } from './acceptance'
 import { broken, script, test, toolCall, words } from './desk'
 
@@ -408,6 +408,59 @@ test('V338-4 关窗时还有不能暂停的工作：暂停不可选，由研究�
   await study.accept()
 })
 
+test('V338-5 两个本机运行还没结束就关窗：暂停一个，停止另一个，重开后只有暂停的那个继续', async ({ study }) => {
+  await study.select(study.ids.base)
+  const kept = await study.propose('group', '先放一放', [focus])
+  const dropped = await study.propose('class', '不再需要', months)
+  const authorization = await study.authorize([kept, dropped])
+  const release = study.hold()
+  await study.id('run-' + kept).click()
+  await expect.poll(() => study.estimates(), { timeout: 30_000 }).toBe(1)
+  // The form starts one run at a time. This one is ordered beside it, and no
+  // answer comes before the run ends.
+  await study.page.evaluate(([id, authorization]) => {
+    void window.ariadne.request('POST', '/v1/proposals/' + id + '/runs', { request_id: 'd'.repeat(32), authorization })
+  }, [dropped, authorization])
+  await expect.poll(() => study.estimates(), { timeout: 30_000 }).toBe(2)
+  const job = async (proposal: string) =>
+    (await study.request<{ jobs: Job[] }>('jobs')).jobs.find(j => j.kind === 'run' && j.proposal === proposal)!
+  const [a, b] = [await job(kept), await job(dropped)]
+  const core = await study.core()
+
+  await study.closing()
+  const dialog = study.id('close-dialog')
+  await expect(dialog.locator('article')).toHaveCount(2)
+  await study.id('close-dialog-pause-' + a.job_id).check()
+  await expect(study.id('close-dialog-leave')).toBeDisabled() // the other is still open
+  await study.id('close-dialog-stop-' + b.job_id).check()
+  await study.shot('desk-close-each', dialog.locator('h2'))
+  study.record.did('逐项列出')
+  const gone = study.app!.waitForEvent('close')
+  await study.id('close-dialog-leave').click()
+  await gone
+
+  await study.launch()
+  expect(await study.core()).toBe(core)
+  await expect.poll(async () => (await job(dropped)).outcome, { timeout: 30_000 }).toBe('stopped')
+  expect(await job(kept)).toMatchObject({ exec: 'started', waiting: 'paused' })
+  study.record.did('停止只影响选中的那个')
+  release() // a held program does not notice
+  await study.id('desk-switch').click()
+  await study.id('task-open-' + a.task_id).click()
+  await expect(study.id('job-state-' + a.job_id)).toHaveText('已暂停')
+  await study.page.waitForTimeout(2000)
+  expect(await job(kept)).toMatchObject({ exec: 'started', waiting: 'paused' })
+  study.record.did('重开后仍是暂停')
+  await study.id('job-hold-' + a.job_id).click()
+  await expect.poll(async () => (await job(kept)).outcome, { timeout: 60_000 }).toBe('succeeded')
+  const run = (await job(kept)).receipt!.run!
+  expect(study.estimates()).toBe(2)
+  study.record.did('继续后完成且不重跑')
+  expect(study.recheck('继续后的运行 ' + run, join(study.runs, run), [focus])).toEqual(same)
+  study.record.did('独立核对')
+  await study.accept([run])
+})
+
 test('V339-1 编程助手只交代码：看过改动，研究者授权后才在本机重跑', async ({ study }) => {
   study.helper('helper')
   study.helper('absent', { found: false })
@@ -610,6 +663,73 @@ test('V340 Yuki 接下请求后断线：恢复后读回同一请求，不重发�
   expect([yuki.posts(), yuki.accepted.size]).toEqual([1, 1])
   expect(study.launches('helper')).toBe(0)
   study.record.did('只派发一次')
+  await study.accept()
+})
+
+test('V340-2 对不上的回执由研究者核实：对方仍有工作时不能放弃，实际费用只结算一次', async ({ study }) => {
+  const yuki = study.yuki
+  study.paired()
+  await study.open(study.ids.base)
+  await study.id('desk-switch').click()
+  await study.allow('yuki', [''], ['yuki_delegate'], 'explore')
+  await study.view('new')
+  await study.columns('task-new')
+  const settle = study.page.locator('.canvas [data-testid^="job-settle-job-"]')
+  const send = settle.getByTestId('job-settle-send')
+  const spent = async () => {
+    await study.view('rules')
+    const line = await study.id('budget-status').innerText()
+    await study.view('work')
+    return line
+  }
+
+  // Its receipt belongs to another conversation, so nobody knows what it took.
+  yuki.works.clear()
+  yuki.works.set('w1', { state: 'running', revision: 1, active: true })
+  yuki.line('strays')
+  const lost = await study.start('yuki', '', '核对产品月的规则', true)
+  await expect(study.id('task-state-' + lost)).toHaveText('待核实', { timeout: 30_000 })
+  study.record.did('回执对不上即待核实')
+  await settle.locator('summary').click()
+  await settle.getByTestId('job-settle-outcome').selectOption('not_found')
+  await settle.getByTestId('job-settle-reason').fill('对方说没有这项工作')
+  await send.click()
+  await expect(settle.getByRole('alert')).toBeVisible()
+  await expect(study.id('task-state-' + lost)).toHaveText('待核实')
+  study.record.did('仍有工作时拒绝放弃')
+  yuki.accepted.clear() // now it knows nothing of the request
+  await send.click()
+  await expect(settle).toHaveCount(0)
+  await expect(study.id('task-' + lost)).toContainText('对方说没有这项工作')
+  await expect(study.id('task-state-' + lost)).not.toHaveText(/待核实|已完成/)
+  study.record.did('确实查无才放弃')
+
+  // Work that ended without a price is charged by the bill, and once.
+  yuki.line('up')
+  yuki.works.set('w1', { state: 'succeeded', revision: 2, active: false })
+  const task = await study.start('yuki', '', '核对定义的写法', true)
+  await expect(study.id('task-state-' + task)).toHaveText('已完成', { timeout: 60_000 })
+  expect(await spent()).toBe('已用 0 · 预留 1000（其中费用未知 1000） · 排队 0')
+  const [bill] = yuki.accepted.keys()
+  await settle.locator('summary').click()
+  await settle.getByTestId('job-settle-provider_id').fill('another bill')
+  await settle.getByTestId('job-settle-usage').fill('3')
+  await settle.getByTestId('job-settle-reason').fill('按对方账单')
+  await expect(send).toBeDisabled()
+  await settle.getByTestId('job-settle-provider_id').fill(bill)
+  await study.shot('desk-settle', settle)
+  await send.click()
+  await expect(settle).toHaveCount(0)
+  await expect(study.id('task-' + task)).not.toContainText('费用未知')
+  expect(await spent()).toBe('已用 3 · 预留 0 · 排队 0')
+  const [{ job_id }] = (await study.request<{ jobs: Job[] }>('jobs?task=' + task)).jobs
+  await study.page.evaluate(([id, bill]) => window.ariadne.request('POST', '/v1/jobs/' + id + '/resolve', {
+    request_id: 'f'.repeat(32), confirm_usage: true, outcome: 'succeeded', provider_id: bill, usage: 3, reason: '按对方账单',
+    not_found: false, exit_evidence: '', artifact: '', accept_risk: false }), [job_id, bill])
+  expect(await spent()).toBe('已用 3 · 预留 0 · 排队 0')
+  study.record.did('费用只结算一次')
+  expect(yuki.posts()).toBe(2)
+  study.record.did('没有重发')
   await study.accept()
 })
 
