@@ -1,0 +1,346 @@
+package manuscript
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/specdiff"
+)
+
+// Store keeps the papers. A paper belongs to one study and may cite others,
+// which it only reads. Only the researcher writes here.
+type Store struct {
+	Journal *refs.Journal
+	Library *library.Store
+	Runs    Runs
+	// Access and Visibility are asked about every source before anything that
+	// was read from it is shown. Without them nothing is shown.
+	Access     Access
+	Visibility Visibility
+
+	Measurements Measurements
+	Hypotheses   Hypotheses
+	Compare      func(specdiff.SequenceRequest) (any, error)
+}
+
+var (
+	ErrNotWired = errors.New("尚未接入所需的来源")
+	// ErrRevoked is what Access answers for a source whose permission ended.
+	ErrRevoked = errors.New("依据已受限")
+)
+
+// How something that is shown was made from a source.
+const (
+	Derived  = "derived"
+	Fragment = "fragment"
+	Citation = "citation"
+	Copy     = "copy"
+)
+
+type Access interface {
+	Check(ref refs.Ref, use string) error
+}
+
+// Visibility tells the results of a plan that is still blinded from others.
+type Visibility interface {
+	Visible(ref refs.Ref) (bool, error)
+}
+
+// Runs reads the runs that may serve as evidence. One that may not is an error.
+type Runs interface {
+	Result(run refs.Ref) (*Result, error)
+	Output(run refs.Ref, path, sha256 string) ([]byte, error)
+}
+
+// Result is what a run reports. Report is nil when it declares no model.
+type Result struct {
+	Report      *estmodel.Report
+	ModelSHA256 string
+	EndedAt     time.Time
+	Files       []string // the digests of its inputs, scripts and outputs
+}
+
+// Measurements reads one cell of a stored measurement. The number is empty for
+// a cell without a value, and the second answer then says why.
+type Measurements interface {
+	Cell(ref refs.Ref, row, column string) (value, reason string, err error)
+}
+
+// disk reads published versions without a lock. A version never changes, so a
+// writer that holds the lock of a paper can look at other studies this way.
+type disk struct{ root *os.Root }
+
+func (d disk) dir(study refs.Study, kind, id string) string {
+	switch kind {
+	case "source", "passage", "claim":
+		return path.Join("library", study.Dir(), kind+"s", id)
+	case "construct", "measure":
+		return path.Join("dictionary", study.Dir(), kind+"s", id)
+	case "model":
+		return path.Join("models", study.Dir(), id)
+	case "paper":
+		return path.Join("papers", study.Dir(), id)
+	case "comparison", "figure_card":
+		return path.Join("papers", study.Dir(), strings.Replace(kind, "_", "-", 1)+"s", id)
+	}
+	group := map[string]string{"document": "documents", "annotation": "annotations", "paper_claim": "claims", "mention": "mentions", "paper_file": "files"}[kind]
+	owner, name, _ := strings.Cut(id, "/")
+	return path.Join("papers", study.Dir(), owner, group, strings.Replace(name, "@", "/incoming/", 1))
+}
+
+var (
+	stored  = []string{"source", "passage", "claim", "construct", "measure", "model", "paper", "document", "annotation", "paper_claim", "mention", "comparison", "figure_card", "paper_file"}
+	plainID = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,199}(?:/[a-z0-9][a-z0-9._-]{0,199}(?:@[a-z0-9][a-z0-9._-]{0,199})?)?$`)
+)
+
+// Resolve finds a stored version, or a sentence of a stored document.
+func (d disk) Resolve(ref refs.Ref) (refs.Object, error) {
+	if ref.Kind == "sentence" {
+		return d.sentence(ref)
+	}
+	if !slices.Contains(stored, ref.Kind) {
+		return refs.Object{}, refs.ErrKind
+	}
+	if !plainID.MatchString(ref.ID) || !fs.ID(ref.Study.ID) || ref.Version < 0 {
+		return refs.Object{}, refs.ErrNotFound
+	}
+	name := path.Join(d.dir(ref.Study, ref.Kind, ref.ID), "v"+strconv.Itoa(ref.Version)+".json")
+	if ref.Kind == "comparison" || ref.Kind == "paper_file" {
+		if name = d.dir(ref.Study, ref.Kind, ref.ID) + ".json"; ref.Version != 0 {
+			return refs.Object{}, refs.ErrNotFound
+		}
+	}
+	b, err := d.root.ReadFile(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return refs.Object{}, refs.ErrNotFound
+	}
+	if err == nil && fs.Hash(b) != ref.SHA256 {
+		err = refs.ErrDigest
+	}
+	return refs.Object{Ref: ref, Content: b}, err
+}
+
+func (d disk) sentence(ref refs.Ref) (refs.Object, error) {
+	owner, id, ok := strings.Cut(ref.ID, "#")
+	if !ok || !plainID.MatchString(owner) || !strings.Contains(owner, "/") || !fs.ID(ref.Study.ID) || ref.Version < 1 {
+		return refs.Object{}, refs.ErrNotFound
+	}
+	b, err := d.root.ReadFile(path.Join(d.dir(ref.Study, "document", owner), "v"+strconv.Itoa(ref.Version)+".json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return refs.Object{}, refs.ErrNotFound
+	}
+	if err != nil {
+		return refs.Object{}, err
+	}
+	doc, err := refs.Read[Document](refs.Object{Content: b})
+	if err != nil {
+		return refs.Object{}, err
+	}
+	for _, x := range doc.spots() {
+		if s := doc.at(x); s.ID == id {
+			if s.SHA256 != ref.SHA256 {
+				return refs.Object{}, refs.ErrDigest
+			}
+			text, err := json.Marshal(x.text)
+			return refs.Object{Ref: ref, Content: text}, err
+		}
+	}
+	return refs.Object{}, refs.ErrNotFound
+}
+
+func load[T any](r refs.Resolver, kind string, ref refs.Ref) (T, error) {
+	var none T
+	if ref.Kind != kind {
+		return none, refs.ErrKind
+	}
+	o, err := r.Resolve(ref)
+	if err != nil {
+		return none, err
+	}
+	return refs.Read[T](o)
+}
+
+func (s *Store) disk() disk { return disk{s.Journal.Root} }
+
+// Resolve serves the kind "sentence", which is a part of a document and has no
+// file of its own.
+func (s *Store) Resolve(ref refs.Ref) (refs.Object, error) {
+	if ref.Kind != "sentence" {
+		return refs.Object{}, refs.ErrKind
+	}
+	return s.disk().Resolve(ref)
+}
+
+func (s *Store) write(study refs.Study, by refs.Actor, h library.Head, op string, body any, plan func(*refs.Tx) error) (refs.Result, error) {
+	if !by.IsResearcher() {
+		return refs.Result{}, refs.ErrIdentity
+	}
+	return s.Journal.Write(refs.Request{Study: study, ID: h.RequestID, Op: op, Body: body, By: by, Locks: []refs.Lock{refs.Papers}}, plan)
+}
+
+// put writes one version. The content is made under the lock of the papers.
+func (s *Store) put(study refs.Study, by refs.Actor, h library.Head, kind, id string, body any, content func(*refs.Tx) (any, error)) (refs.Object, error) {
+	r, err := s.write(study, by, h, kind, body, func(tx *refs.Tx) error {
+		if err := follows(tx, kind, id, h.BaseVersion); err != nil {
+			return err
+		}
+		x, err := content(tx)
+		if err == nil {
+			_, err = tx.Put(kind, id, h.BaseVersion, x)
+		}
+		return err
+	})
+	if err != nil {
+		return refs.Object{}, err
+	}
+	return r.Outputs[0], nil
+}
+
+// follows refuses a write that did not see the last version, before anything is
+// compared with that version.
+func follows(tx *refs.Tx, kind, id string, base int) error {
+	last, err := tx.Latest(kind, id)
+	if errors.Is(err, refs.ErrNotFound) && base == 0 {
+		return nil
+	}
+	if err == nil && last.Ref.Version != base {
+		return &refs.Stale{Latest: last}
+	}
+	return err
+}
+
+// name makes the id of a new object from the request, so that a repeated one gets
+// the same.
+func name(h library.Head, letter string) string {
+	if h.ID != "" || h.BaseVersion != 0 {
+		return h.ID
+	}
+	return letter + "-" + fs.Hash([]byte(h.RequestID))[:16]
+}
+
+func blank(s string) bool { return strings.TrimSpace(s) == "" }
+
+func one[T comparable](x T, of ...T) bool { return slices.Contains(of, x) }
+
+// What may be shown of something that was read from sources.
+const (
+	open      = ""
+	Protected = "protected" // part of a plan that is still blinded
+	Revoked   = "revoked"
+)
+
+const (
+	protectedText = "有一项受保护的依据"
+	revokedText   = "依据已受限"
+)
+
+func hidden(state string) string {
+	return map[string]string{Protected: protectedText, Revoked: revokedText}[state]
+}
+
+// gate asks for every source, down to the ones that no other stands behind. It
+// comes before a place in a source is looked up, so that the answer for a hidden
+// one never depends on what is in it.
+func (s *Store) gate(use string, list ...refs.Ref) (string, error) {
+	if s.Access == nil || s.Visibility == nil {
+		return "", ErrNotWired
+	}
+	out := open
+	seen := map[refs.Ref]bool{}
+	for len(list) > 0 {
+		ref := list[0]
+		if list = list[1:]; seen[ref] {
+			continue
+		}
+		seen[ref] = true
+		if err := s.Access.Check(ref, use); errors.Is(err, ErrRevoked) {
+			return Revoked, nil
+		} else if err != nil {
+			return "", err
+		}
+		visible, err := s.Visibility.Visible(ref)
+		if err != nil {
+			return "", err
+		}
+		if !visible {
+			out = Protected
+			continue
+		}
+		more, err := s.behind(ref)
+		if err != nil {
+			return "", err
+		}
+		list = append(list, more...)
+	}
+	return out, nil
+}
+
+// behind lists what an object was made from.
+func (s *Store) behind(ref refs.Ref) ([]refs.Ref, error) {
+	switch ref.Kind {
+	case "comparison":
+		x, err := load[Comparison](s.disk(), "comparison", ref)
+		return x.Request.runs(), missing(err)
+	case "claim":
+		x, err := load[library.Claim](s.disk(), "claim", ref)
+		out := []refs.Ref{}
+		for _, p := range x.Passages {
+			out = append(out, p.Ref)
+		}
+		return out, missing(err)
+	case "passage":
+		x, err := load[library.Passage](s.disk(), "passage", ref)
+		if err != nil {
+			return nil, missing(err)
+		}
+		return []refs.Ref{x.Source}, nil
+	}
+	return nil, nil
+}
+
+// missing passes over an object that is not there. Whoever uses the object finds
+// that out later, after the gate.
+func missing(err error) error {
+	if errors.Is(err, refs.ErrNotFound) || errors.Is(err, refs.ErrDigest) {
+		return nil
+	}
+	return err
+}
+
+// cited checks a reference that a request wants to store. Studies that are made
+// up and real ones never meet in a paper.
+func (s *Store) cited(home refs.Study, field string, list ...refs.Ref) error {
+	for _, ref := range list {
+		if ref.Study.Synthetic != home.Synthetic {
+			return refuse("synthetic_mixed")
+		}
+		if ref.Kind == "run" || ref.Kind == "measurement" || ref.Kind == "hypothesis" {
+			continue // looked up behind the gate
+		}
+		if _, err := s.disk().Resolve(ref); err != nil {
+			return fmt.Errorf("%s：%w", field, err)
+		}
+	}
+	return nil
+}
+
+// permitted refuses sources that may not be used now, all in the same words.
+func (s *Store) permitted(use string, list ...refs.Ref) error {
+	state, err := s.gate(use, list...)
+	if err == nil && state != open {
+		err = refuse(state)
+	}
+	return err
+}

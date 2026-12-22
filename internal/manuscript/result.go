@@ -1,0 +1,568 @@
+package manuscript
+
+import (
+	"encoding/csv"
+	"encoding/json"
+	"errors"
+	"io"
+	iofs "io/fs"
+	"math/big"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/specdiff"
+)
+
+// ResultLoc is one place in a result. Exactly one member of the locator is set.
+type ResultLoc struct {
+	Ref     refs.Ref `json:"ref"`
+	Locator Locator  `json:"locator"`
+}
+
+type Locator struct {
+	Report      *ReportAt     `json:"report,omitempty"`
+	Measurement *MeasuredAt   `json:"measurement,omitempty"`
+	Comparison  *ComparisonAt `json:"comparison,omitempty"`
+	Output      *OutputAt     `json:"output,omitempty"`
+}
+
+// ReportAt is a field of the report of the model that a run declares.
+type ReportAt struct {
+	Term  string `json:"term"`
+	Field string `json:"field"`
+}
+
+type MeasuredAt struct {
+	Row    string `json:"row"`
+	Column string `json:"column"`
+}
+
+// ComparisonAt names a cell, or a step as "from>to:kind". The total has no key.
+type ComparisonAt struct {
+	Table string `json:"table"`
+	Key   string `json:"key"`
+	Field string `json:"field"`
+}
+
+// OutputAt is a file that a run wrote. Without a column it stands for the file,
+// which can be evidence but has no number.
+type OutputAt struct {
+	Path   string            `json:"path"`
+	SHA256 string            `json:"sha256"`
+	Key    map[string]string `json:"key,omitempty"`
+	Column string            `json:"column,omitempty"`
+}
+
+var (
+	cellFields = []string{"estimate", "se", "ci.lo", "ci.hi", "n", "groups"}
+	stepFields = []string{"delta", "interval.lo", "interval.hi"}
+)
+
+func (l ResultLoc) check() error {
+	at, n := l.Locator, 0
+	fits := func(kind string, ok bool) { n++; n += map[bool]int{false: 9}[ok && l.Ref.Kind == kind] }
+	if x := at.Report; x != nil {
+		fits("run", !blank(x.Term) && one(x.Field, cellFields...))
+	}
+	if x := at.Measurement; x != nil {
+		fits("measurement", !blank(x.Row) && !blank(x.Column))
+	}
+	if x := at.Comparison; x != nil {
+		fits("comparison", x.Table == "cells" && !blank(x.Key) && one(x.Field, cellFields...) ||
+			x.Table == "steps" && !blank(x.Key) && one(x.Field, stepFields...) || x.Table == "total" && x.Key == "" && one(x.Field, stepFields...))
+	}
+	if x := at.Output; x != nil {
+		fits("run", iofs.ValidPath(x.Path) && len(x.SHA256) == 64 && (x.Column == "") == (len(x.Key) == 0))
+	}
+	if n != 1 {
+		return invalid("locator")
+	}
+	return nil
+}
+
+// field is the name of the quantity, whichever kind of result holds it.
+func (l ResultLoc) field() string {
+	switch {
+	case l.Locator.Report != nil:
+		return l.Locator.Report.Field
+	case l.Locator.Comparison != nil:
+		return l.Locator.Comparison.Field
+	}
+	return ""
+}
+
+func (l ResultLoc) same(m ResultLoc) bool { return Formula{Loc: &l}.same(Formula{Loc: &m}) }
+
+// Quantity is a number from a result, or the reason why there is none.
+type Quantity struct {
+	Number string `json:"number,omitempty"`
+	Reason string `json:"reason,omitempty"`
+
+	rat *big.Rat
+}
+
+func quantity(s, reason string) Quantity {
+	if s == "" {
+		return Quantity{Reason: reason}
+	}
+	x := decimal(s)
+	if x == nil {
+		return Quantity{Reason: "not_finite"}
+	}
+	return Quantity{Number: s, rat: x}
+}
+
+// value looks a place up. The caller has asked the gate about l.Ref.
+func (s *Store) value(l ResultLoc) (Quantity, error) {
+	if err := l.check(); err != nil {
+		return Quantity{}, err
+	}
+	switch at := l.Locator; {
+	case at.Report != nil:
+		r, err := s.result(l.Ref)
+		if err != nil {
+			return Quantity{}, err
+		}
+		if r.Report == nil || r.Report.Term != at.Report.Term {
+			return Quantity{Reason: "missing"}, nil
+		}
+		i := r.Report.Inference
+		return numbered(at.Report.Field, i.Estimate, i.SE, i.CI, &r.Report.N, i.Groups), nil
+	case at.Measurement != nil:
+		if s.Measurements == nil {
+			return Quantity{}, ErrNotWired
+		}
+		v, reason, err := s.Measurements.Cell(l.Ref, at.Measurement.Row, at.Measurement.Column)
+		if v == "" && reason == "" {
+			reason = "missing"
+		}
+		return quantity(v, reason), err
+	case at.Comparison != nil:
+		x, err := load[Comparison](s.disk(), "comparison", l.Ref)
+		if err != nil {
+			return Quantity{}, err
+		}
+		return x.value(*at.Comparison)
+	}
+	at := l.Locator.Output
+	if s.Runs == nil {
+		return Quantity{}, ErrNotWired
+	}
+	b, err := s.Runs.Output(l.Ref, at.Path, at.SHA256)
+	if err != nil || at.Column == "" {
+		return Quantity{Reason: "not_a_number"}, err
+	}
+	return csvCell(b, *at), nil
+}
+
+func (s *Store) result(run refs.Ref) (*Result, error) {
+	if s.Runs == nil {
+		return nil, ErrNotWired
+	}
+	if run.Kind != "run" {
+		return nil, refs.ErrKind
+	}
+	return s.Runs.Result(run)
+}
+
+func numbered(field string, estimate, se json.Number, ci []json.Number, n, groups *int) Quantity {
+	count := func(x *int) string {
+		if x == nil {
+			return ""
+		}
+		return strconv.Itoa(*x)
+	}
+	v := map[string]string{"estimate": estimate.String(), "se": se.String(), "n": count(n), "groups": count(groups)}
+	if len(ci) == 2 {
+		v["ci.lo"], v["ci.hi"] = ci[0].String(), ci[1].String()
+	}
+	return quantity(v[field], "missing")
+}
+
+// csvCell reads the one row that the key fits.
+func csvCell(b []byte, at OutputAt) Quantity {
+	r := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(b), "\ufeff")))
+	header, err := r.Read()
+	if err != nil {
+		return Quantity{Reason: "not_a_table"}
+	}
+	index := func(name string) int {
+		i := slices.Index(header, name)
+		if i >= 0 && slices.Contains(header[i+1:], name) {
+			return -1
+		}
+		return i
+	}
+	column, found, rows := index(at.Column), "", 0
+	for name := range at.Key {
+		if index(name) < 0 {
+			column = -1
+		}
+	}
+	if column < 0 {
+		return Quantity{Reason: "missing"}
+	}
+	for {
+		row, err := r.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return Quantity{Reason: "not_a_table"}
+		}
+		fits := true
+		for name, value := range at.Key {
+			fits = fits && row[index(name)] == value
+		}
+		if fits {
+			found, rows = row[column], rows+1
+		}
+	}
+	if rows > 1 {
+		return Quantity{Reason: "ambiguous"}
+	}
+	return quantity(found, "missing")
+}
+
+// ComparisonRequest is a comparison of runs with all its settings. Another
+// tolerance makes another object.
+type ComparisonRequest struct {
+	OriginalOld refs.Ref            `json:"original_old"`
+	CommonOld   refs.Ref            `json:"common_old"`
+	CommonNew   refs.Ref            `json:"common_new"`
+	OriginalNew *refs.Ref           `json:"original_new,omitempty"`
+	JointSample *refs.Ref           `json:"joint_sample,omitempty"`
+	JointSpec   *refs.Ref           `json:"joint_spec,omitempty"`
+	Tolerance   *specdiff.Tolerance `json:"tolerance,omitempty"`
+}
+
+func (q ComparisonRequest) runs() []refs.Ref {
+	out := []refs.Ref{}
+	for _, r := range []*refs.Ref{&q.OriginalOld, &q.CommonOld, &q.CommonNew, q.OriginalNew, q.JointSample, q.JointSpec} {
+		if r != nil && r.Kind != "" && !slices.Contains(out, *r) {
+			out = append(out, *r)
+		}
+	}
+	return out
+}
+
+// Comparison keeps a comparison that a paper cites, with what it was made from.
+type Comparison struct {
+	Schema  string            `json:"schema"`
+	Request ComparisonRequest `json:"request"`
+	Output  json.RawMessage   `json:"output"`
+}
+
+type SaveComparisonRequest struct {
+	RequestID string `json:"request_id"`
+	Paper     string `json:"paper"`
+	ComparisonRequest
+}
+
+// SaveComparison computes a comparison and keeps it. The same request gives the
+// same object, whoever stored it first.
+func (s *Store) SaveComparison(study refs.Study, by refs.Actor, q SaveComparisonRequest) (refs.Object, error) {
+	if !by.IsResearcher() {
+		return refs.Object{}, refs.ErrIdentity
+	}
+	if s.Compare == nil {
+		return refs.Object{}, ErrNotWired
+	}
+	runs := q.runs()
+	if len(runs) < 2 || slices.ContainsFunc(runs, func(r refs.Ref) bool { return r.Kind != "run" }) {
+		return refs.Object{}, invalid("runs")
+	}
+	if err := errors.Join(s.cited(study, "runs", runs...), s.permitted(Derived, runs...)); err != nil {
+		return refs.Object{}, err
+	}
+	id := func(r *refs.Ref) string {
+		if r == nil {
+			return ""
+		}
+		return r.ID
+	}
+	out, err := s.Compare(specdiff.SequenceRequest{OriginalOld: q.OriginalOld.ID, CommonOld: q.CommonOld.ID, CommonNew: q.CommonNew.ID,
+		OriginalNew: id(q.OriginalNew), JointSample: id(q.JointSample), JointSpec: id(q.JointSpec), Tolerance: q.Tolerance})
+	if err != nil {
+		return refs.Object{}, err
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return refs.Object{}, invalid("output")
+	}
+	x := Comparison{"ariadne.comparison/v1", q.ComparisonRequest, raw}
+	table, err := x.table()
+	if err != nil {
+		return refs.Object{}, err
+	}
+	for _, c := range table.Cells {
+		if c.Run != "" && !slices.ContainsFunc(runs, func(r refs.Ref) bool { return r.ID == c.Run && r.SHA256 == c.RunSHA256 }) {
+			return refs.Object{}, refs.ErrDigest
+		}
+	}
+	content, err := json.Marshal(x)
+	if err != nil {
+		return refs.Object{}, invalid("output")
+	}
+	ref := refs.Ref{Study: study, Kind: "comparison", ID: fs.Hash(content), SHA256: fs.Hash(content)}
+	if o, err := s.disk().Resolve(ref); err == nil {
+		return o, nil
+	}
+	r, err := s.write(study, by, library.Head{RequestID: q.RequestID}, "comparison", q, func(tx *refs.Tx) error {
+		if _, err := tx.Latest("paper", q.Paper); err != nil {
+			return err
+		}
+		_, err := tx.Add(refs.Output{Kind: "comparison", ID: ref.ID, Content: content})
+		return err
+	})
+	if err != nil {
+		// Two requests can have made the same comparison at the same time.
+		if stale := (*refs.Stale)(nil); errors.As(err, &stale) && stale.Latest.Ref == ref {
+			return stale.Latest, nil
+		}
+		return refs.Object{}, err
+	}
+	return r.Outputs[0], nil
+}
+
+// comparedTable is what a stored table is read for. The rest of it stays as it is.
+type comparedTable struct {
+	Schema string `json:"schema"`
+	Cells  []struct {
+		Cell      string        `json:"cell"`
+		Run       string        `json:"run"`
+		RunSHA256 string        `json:"run_sha256"`
+		Status    string        `json:"status"`
+		Estimate  json.Number   `json:"estimate"`
+		SE        json.Number   `json:"se"`
+		CI        []json.Number `json:"ci"`
+		N         *int          `json:"n"`
+		Groups    *int          `json:"groups"`
+	} `json:"cells"`
+	Steps []struct {
+		From     string      `json:"from"`
+		To       string      `json:"to"`
+		Kind     string      `json:"kind"`
+		Delta    json.Number `json:"delta"`
+		Interval struct {
+			Status string        `json:"status"`
+			CI     []json.Number `json:"ci"`
+		} `json:"interval"`
+	} `json:"steps"`
+	Total json.RawMessage `json:"total"`
+}
+
+func (x Comparison) table() (comparedTable, error) {
+	var t comparedTable
+	if json.Unmarshal(x.Output, &t) != nil || t.Schema != specdiff.SequenceSchema {
+		return t, refs.ErrDamaged
+	}
+	return t, nil
+}
+
+func (x Comparison) value(at ComparisonAt) (Quantity, error) {
+	t, err := x.table()
+	if err != nil {
+		return Quantity{}, err
+	}
+	interval := func(delta json.Number, status string, ci []json.Number) Quantity {
+		v := map[string]string{"delta": delta.String()}
+		if at.Field != "delta" && status != "estimated" {
+			return Quantity{Reason: status}
+		}
+		if len(ci) == 2 {
+			v["interval.lo"], v["interval.hi"] = ci[0].String(), ci[1].String()
+		}
+		return quantity(v[at.Field], "missing")
+	}
+	found := []Quantity{}
+	switch at.Table {
+	case "cells":
+		for _, c := range t.Cells {
+			if c.Cell != at.Key {
+				continue
+			}
+			if c.Status != "ok" {
+				found = append(found, Quantity{Reason: c.Status})
+			} else {
+				found = append(found, numbered(at.Field, c.Estimate, c.SE, c.CI, c.N, c.Groups))
+			}
+		}
+	case "steps":
+		for _, c := range t.Steps {
+			if c.From+">"+c.To+":"+c.Kind == at.Key {
+				found = append(found, interval(c.Delta, c.Interval.Status, c.Interval.CI))
+			}
+		}
+	case "total":
+		// The table states the total as a number, or as a step without a name.
+		var number json.Number
+		var step struct {
+			Delta json.Number `json:"delta"`
+		}
+		if json.Unmarshal(t.Total, &number) != nil && json.Unmarshal(t.Total, &step) == nil {
+			number = step.Delta
+		}
+		found = append(found, interval(number, "not_estimated", nil))
+	}
+	if len(found) != 1 {
+		return Quantity{Reason: "missing"}, nil
+	}
+	return found[0], nil
+}
+
+// Formula computes a number from places in results. A percent is the change
+// from the first to the second, relative to the first.
+type Formula struct {
+	Loc  *ResultLoc  `json:"loc,omitempty"`
+	Op   string      `json:"op,omitempty"`
+	Args []ResultLoc `json:"args,omitempty"`
+}
+
+func (f Formula) places() []ResultLoc {
+	if f.Loc != nil {
+		return []ResultLoc{*f.Loc}
+	}
+	return f.Args
+}
+
+func (f Formula) same(g Formula) bool {
+	a, _ := json.Marshal(f)
+	b, _ := json.Marshal(g)
+	return string(a) == string(b)
+}
+
+func (f Formula) refs() []refs.Ref {
+	out := []refs.Ref{}
+	for _, l := range f.places() {
+		out = append(out, l.Ref)
+	}
+	return out
+}
+
+func (f Formula) check() error {
+	if (f.Loc == nil) == (f.Op == "") || f.Loc != nil && f.Args != nil || f.Op != "" && (!one(f.Op, "diff", "ratio", "percent") || len(f.Args) != 2) {
+		return invalid("value")
+	}
+	for _, l := range f.places() {
+		if err := l.check(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// compute works on the exact decimals of the results. Two results in different
+// units give no number, and neither does a division by zero.
+func (s *Store) compute(f Formula) (Quantity, error) {
+	args := []Quantity{}
+	for _, l := range f.places() {
+		q, err := s.value(l)
+		if err != nil || q.rat == nil {
+			return q, err
+		}
+		args = append(args, q)
+	}
+	if f.Loc != nil {
+		return args[0], nil
+	}
+	if f.Args[0].field() != f.Args[1].field() {
+		return Quantity{Reason: "unit_mismatch"}, nil
+	}
+	a, b, out := args[0].rat, args[1].rat, new(big.Rat)
+	if f.Op != "diff" && a.Sign() == 0 {
+		return Quantity{Reason: "zero_denominator"}, nil
+	}
+	if out.Sub(b, a); f.Op == "percent" {
+		out.Quo(out, a)
+	} else if f.Op == "ratio" {
+		out.Quo(b, a)
+	}
+	return Quantity{rat: out, Number: short(out)}, nil
+}
+
+// short writes a number for people. Comparisons use the exact one.
+func short(x *big.Rat) string {
+	digits, exact := x.FloatPrec()
+	if !exact {
+		digits = 12
+	}
+	return x.FloatString(min(digits, 12))
+}
+
+// Archive reads runs from the archive. Its Trust decides which of them may be
+// evidence.
+type Archive struct{ refs.Archive }
+
+func (a Archive) open(run refs.Ref) (*baseline.VerifiedRun, error) {
+	if a.Trust == nil || run.Kind != "run" {
+		return nil, refs.ErrKind
+	}
+	if !fs.ID(run.ID) || run.Version != 0 {
+		return nil, refs.ErrNotFound
+	}
+	v, err := baseline.OpenVerified(filepath.Join(a.Runs, run.ID))
+	if err != nil {
+		return nil, errors.Join(refs.ErrDamaged, err)
+	}
+	if err = a.Trust(run.Study, run.ID, v.RunSHA256()); err == nil && v.RunSHA256() != run.SHA256 {
+		err = refs.ErrDigest
+	}
+	if err != nil {
+		v.Close()
+		return nil, err
+	}
+	return v, nil
+}
+
+func (a Archive) Result(run refs.Ref) (*Result, error) {
+	v, err := a.open(run)
+	if err != nil {
+		return nil, err
+	}
+	defer v.Close()
+	out := &Result{}
+	if out.EndedAt, err = time.Parse(time.RFC3339, v.Record.EndedAt); err != nil {
+		return nil, errors.Join(refs.ErrDamaged, err)
+	}
+	declares := false
+	for _, f := range v.Manifest.Files {
+		out.Files = append(out.Files, f.SHA256)
+		declares = declares || f.Path == "model.json" && f.Role == "support"
+	}
+	for _, o := range v.Record.Outputs {
+		if o.Error == "" {
+			out.Files = append(out.Files, o.SHA256)
+		}
+	}
+	if !declares {
+		return out, nil
+	}
+	m, err := estmodel.Check(v)
+	if err != nil {
+		return nil, err
+	}
+	out.Report, out.ModelSHA256 = &m.Report, m.ModelSHA256
+	return out, nil
+}
+
+func (a Archive) Output(run refs.Ref, path, sha256 string) ([]byte, error) {
+	v, err := a.open(run)
+	if err != nil {
+		return nil, err
+	}
+	defer v.Close()
+	b, err := estmodel.File(v, "output", path)
+	if err == nil && fs.Hash(b) != sha256 {
+		err = refs.ErrDigest
+	}
+	return b, err
+}
