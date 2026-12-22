@@ -370,20 +370,152 @@ test('复核本身被拦下时可直接决定；已保存的理由不能改写',
   expect(sent('CONFIRM /v1/jobs/job-s/resume')[0].body).toEqual({ reason: '先前的理由', dissent_seen: false })
 })
 
-test('待核实的工作不提供重发，结果要写依据', async () => {
-  replies.set('/v1/tasks', { tasks: [task({ state: { state: 'unverified' }, jobs: [job({ exec: 'unverified' })] })] })
+const choices = () => [...el('job-settle-outcome').querySelectorAll('option')].map(o => o.value).filter(Boolean)
+const resolved = () => sent('POST /v1/jobs/job-1/resolve').at(-1)!.body
+async function unverified(over: Parameters<typeof job>[0], more: Partial<Task> = {}) {
+  replies.set('/v1/tasks', { tasks: [task({ state: { state: 'unverified' }, jobs: [job({ exec: 'unverified', ...over })], ...more })] })
+  replies.set('POST /v1/jobs/job-1/resolve', {})
   await desk()
+}
+
+test('待核实的 Yuki 工作：查无此工作按放弃送出，由核心查证', async () => {
+  await unverified({ kind: 'yuki' }, { agent: null, delegation: errand() })
   expect(el('task-state-agent-1').textContent).toBe('待核实')
   expect(find('job-stop-job-1')).toBeNull()
   await type('job-settle-outcome', 'not_found')
   expect(el('job-settle-send').disabled).toBe(true)
   await type('job-settle-reason', '查过执行方')
-  await click('job-settle-risk')
   await click('job-settle-unknown')
-  replies.set('POST /v1/jobs/job-1/resolve', {})
   await click('job-settle-send')
-  expect(sent('POST /v1/jobs/job-1/resolve')[0].body).toEqual({ outcome: 'failed', not_found: true, exit_evidence: '', artifact: '',
-    provider_id: '', usage: null, accept_unknown_cost: true, accept_risk: true, reason: '查过执行方' })
+  expect(resolved()).toEqual({ outcome: 'abandoned', not_found: true, exit_evidence: '', artifact: '', provider_id: '', usage: null,
+    accept_unknown_cost: true, accept_risk: false, reason: '查过执行方' })
+})
+
+test('每种待核实的工作只显示它能用的选项', async () => {
+  await unverified({ kind: 'model_turn', accepted: 'req-1' })
+  expect(choices()).toEqual(['succeeded', 'failed', 'stopped', 'abandoned'])
+  await type('job-settle-outcome', 'succeeded')
+  await type('job-settle-reason', '看过账单')
+  for (const id of ['artifact', 'exit_evidence']) expect(find('job-settle-' + id), id).toBeNull()
+  // Success needs the cost under the number of the provider, or a stated risk.
+  expect(el('job-settle-send').disabled).toBe(true)
+  await type('job-settle-usage', '7')
+  await type('job-settle-provider_id', 'req-2')
+  expect(el('job-settle-send').disabled).toBe(true)
+  await type('job-settle-provider_id', 'req-1')
+  expect(find('job-settle-risk')).toBeNull()
+  await click('job-settle-send')
+  expect(resolved()).toEqual({ outcome: 'succeeded', not_found: false, exit_evidence: '', artifact: '', provider_id: 'req-1', usage: 7,
+    confirm_usage: true, accept_risk: false, reason: '看过账单' })
+  await type('job-settle-outcome', 'abandoned')
+  for (const id of ['usage', 'provider_id', 'risk']) expect(find('job-settle-' + id), id).toBeNull()
+  await click('job-settle-send')
+  expect(resolved()).toMatchObject({ outcome: 'abandoned', provider_id: '', usage: null, not_found: false })
+})
+
+test('待核实的本机运行只能凭收据和产物核对，不问费用', async () => {
+  await unverified({ kind: 'run' })
+  expect(choices()).not.toContain('not_found')
+  await type('job-settle-outcome', 'succeeded')
+  await type('job-settle-reason', '看过收据')
+  for (const id of ['usage', 'provider_id', 'unknown']) expect(find('job-settle-' + id), id).toBeNull()
+  expect(el('job-settle-send').disabled).toBe(true)
+  await click('job-settle-exit_evidence')
+  await type('job-settle-artifact', 'run-9')
+  await click('job-settle-send')
+  expect(resolved()).toEqual({ outcome: 'succeeded', not_found: false, exit_evidence: 'jobs/job-1/receipt.json', artifact: 'run-9',
+    provider_id: '', usage: null, accept_risk: false, reason: '看过收据' })
+})
+
+test('已结束但费用未知的工作可以核实费用；没有执行方编号的说明不能核实', async () => {
+  const ended = { exec: 'exited', outcome: 'failed', cost_state: 'unknown' } as const
+  await unverified({ ...ended, accepted: 'req-1' }, { state: { state: 'failed' } })
+  expect(find('job-settle-outcome')).toBeNull()
+  await type('job-settle-usage', '12')
+  await type('job-settle-reason', '账单第 3 行')
+  await type('job-settle-provider_id', 'other')
+  expect(el('job-settle-send').disabled).toBe(true)
+  await type('job-settle-provider_id', 'req-1')
+  await click('job-settle-send')
+  expect(resolved()).toEqual({ confirm_usage: true, outcome: 'failed', provider_id: 'req-1', usage: 12, reason: '账单第 3 行',
+    not_found: false, exit_evidence: '', artifact: '', accept_risk: false })
+  await act(async () => root.unmount())
+  root = createRoot(document.body.appendChild(document.createElement('div')))
+  await unverified(ended, { state: { state: 'failed' } })
+  expect(find('job-settle-send')).toBeNull()
+  expect(el('job-job-1').textContent).toContain('没有执行方的编号')
+})
+
+test('完成的说法不超过证据：缺产物、没有回执、人工核实都照实写', async () => {
+  const one = async (over: Partial<Task>) => {
+    replies.set('/v1/tasks', { tasks: [task({ state: { state: 'completed' }, ...over })] })
+    await act(async () => root.unmount())
+    root = createRoot(document.body.appendChild(document.createElement('div')))
+    await desk()
+    return el('task-agent-1').textContent!
+  }
+  const done = job({ exec: 'exited', outcome: 'succeeded', receipt: {} })
+  const layers = (artifacts: 'present' | 'missing', adoption: 'present' | 'missing' = 'missing') => ({ ...task().agent!,
+    evidence: [{ name: 'artifacts', state: artifacts, evidence: [] }, { name: 'adoption', state: adoption, evidence: [] }] })
+  let text = await one({ agent: layers('missing'), jobs: [done] })
+  expect(text).not.toContain('有一个通过核验的运行')
+  expect(el('task-state-agent-1').textContent).toBe('缺少运行产物的证据')
+  expect(await one({ agent: layers('present'), jobs: [done] })).toContain('有一个通过核验的运行，等你决定是否采纳')
+  expect(await one({ agent: layers('present', 'present'), jobs: [done] })).toContain('已由你采纳')
+
+  const seen = (artifacts: string) => errand({ observation: { execution: 'present', artifacts, works: [] } })
+  const yuki = { ...done, kind: 'yuki' }
+  expect(await one({ agent: null, delegation: seen('present'), jobs: [yuki] })).toContain('执行回执和产物已核对')
+  expect(await one({ agent: null, delegation: seen('missing'), jobs: [yuki] })).not.toContain('已核对')
+  const hand = { ...yuki, receipt: undefined, resolution: { outcome: 'succeeded', reason: '电话问过' } }
+  text = await one({ agent: null, delegation: errand(), jobs: [hand] })
+  expect(text).not.toContain('已核对')
+  expect(el('task-state-agent-1').textContent).toBe('人工核实 · 已完成')
+  expect(el('job-state-job-1').textContent).toBe('人工核实 · 已完成')
+  expect(text).toContain('电话问过')
+  expect(await one({ agent: null, delegation: errand({ provider: 'assist' }), jobs: [{ ...done, kind: 'assist' }] })).not.toContain('助手已交回')
+})
+
+test('接管显示范围、费用和没有保存的草稿；交还后显示清单和剩余额度', async () => {
+  const held = task({ takeover: { takeover_id: 'take-1', by: '研究者', at: '今天', jobs: ['job-1'], branch: 'base', selection: 'sel-1' },
+    jobs: [job({ exec: 'exited', outcome: 'succeeded', cost: 4, cost_state: 'settled' }), job({ job_id: 'job-2', exec: 'exited', cost_state: 'unknown' })] })
+  replies.set('/v1/tasks', { tasks: [held] })
+  replies.set('/v1/drafts?task=agent-1', { drafts: [saved(2, { label: '规则稿' })] })
+  localStorage.setItem('ariadne.draft.draft-1', JSON.stringify({ base: 2, task: 'agent-1', content: { label: '规则稿' } }))
+  localStorage.setItem('ariadne.draft.draft-x', JSON.stringify({ base: 0, task: 'agent-1', content: { label: '只在本机' } }))
+  localStorage.setItem('ariadne.draft.draft-y', JSON.stringify({ base: 0, task: 'agent-9', content: { label: '别的任务' } }))
+  await desk()
+  const text = el('task-takeover-state').textContent!
+  for (const part of ['研究 t01', '分支 base', '选区 sel-1', '已知费用 4', '1 项费用未知', '规则稿 · 版本 2 · 本机有未保存的修改', '只在本机 · 还没有保存过']) expect(text).toContain(part)
+  expect(text).not.toContain('别的任务')
+
+  replies.set('POST /v1/tasks/agent-1/handback', () => {
+    replies.set('/v1/tasks', { tasks: [task({ jobs: [] })] })
+    return { handback: { changes: ['采纳本组'], exceptions: ['保留 c1'], open: [], next: ['说明范围'] },
+      budget: { Consumed: 10, Committed: 5, Queued: 2, Unknown: 5, Seconds: 30, Processes: 0, Count: 3, Limits: { cost: 100, count: 8 } } }
+  })
+  await type('task-handback-changes', '采纳本组')
+  await click('task-handback-send')
+  expect(find('task-takeover-state')).toBeNull()
+  // What is unknown is part of what is held already.
+  for (const part of ['采纳本组', '保留 c1', '说明范围', '费用 83', '次数 5', '其中 5 的费用未知']) expect(el('task-handed').textContent).toContain(part)
+})
+
+test('读不到草稿时，接管不说没有草稿', async () => {
+  replies.set('/v1/tasks', { tasks: [task({ takeover: { takeover_id: 'take-1', by: '研究者', at: '', jobs: [], branch: 'base', selection: '' } })] })
+  await desk()
+  expect(el('task-takeover-state').textContent).not.toContain('没有草稿')
+  expect(el('task-takeover-state').textContent).toContain('没有读到已保存的草稿')
+})
+
+test('本机脚本的任务不给任务级的暂停和停止，逐项操作仍在', async () => {
+  replies.set('/v1/tasks', { tasks: [task({ agent: null, state: { state: '' }, jobs: [job({ kind: 'preview', pausable: true })] })] })
+  await desk()
+  expect(find('task-stop')).toBeNull()
+  expect(find('task-pause')).toBeNull()
+  replies.set('POST /v1/jobs/job-1/pause', {})
+  await click('job-hold-job-1')
+  expect(sent('POST /v1/jobs/job-1/pause')).toHaveLength(1)
 })
 
 test('接管后不能再补充说明，交还逐行带上决定', async () => {
@@ -394,7 +526,7 @@ test('接管后不能再补充说明，交还逐行带上决定', async () => {
   await type('task-input', '再看一次')
   expect(el('task-input-send').disabled).toBe(true)
   await type('task-handback-exceptions', '保留 c1\n\n 保留 c2 ')
-  replies.set('POST /v1/tasks/agent-1/handback', {})
+  replies.set('POST /v1/tasks/agent-1/handback', fail('conflict', '已有变化'))
   await click('task-handback-send')
   expect(sent('POST /v1/tasks/agent-1/handback')[0].body).toEqual({ takeover_id: 'take-1', by: '研究者', changes: [],
     exceptions: ['保留 c1', '保留 c2'], open: [], next: [] })
@@ -667,6 +799,7 @@ test('做完的任务和样例不再要求决定去留，也不叫未在推进',
   other.task = { ...other.task, task_id: 'agent-2' }
   other.agent!.spec = { ...other.agent!.spec, kind: 'capability' }
   const ended = task({ state: { state: 'completed', detail: 'x' }, jobs: [done] })
+  ended.agent!.evidence = [{ name: 'artifacts', state: 'present', evidence: ['run-1'] }]
   ended.agent!.turns = [{ n: 1, job_id: 'job-1', exec: 'exited', outcome: 'succeeded', cost_state: '', cost: 0, egress_id: '', text: '只恢复本组', calls: [] },
     { n: 2, job_id: 'job-2', exec: 'registered', outcome: '', cost_state: '', cost: 0, egress_id: '', calls: [] }]
   replies.set('/v1/tasks', { tasks: [other, ended] })

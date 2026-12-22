@@ -1,10 +1,12 @@
 import { useState } from 'react'
 import { api } from '../../api'
-import { jobMark, outcomes, running, taskMark, unfinished, type Job, type Place, type Task } from '../../desk'
-import { Chip, Choice, Field, lines, Problem } from './parts'
+import { byHand, ending, jobMark, outcomes, running, taskMark, unfinished, type Job, type Place, type Task } from '../../desk'
+import { Chip, Choice, Field, Problem } from './parts'
 import { decide, move, write } from './requests'
 import { Changed } from './Changed'
 import type { Lead } from './Drafts'
+import { Settle, SettleCost } from './Settle'
+import { HandedBack, TakenOver, type Handed } from './Takeover'
 import { useAction, useSaved } from './useDesk'
 import { Raw, short } from '../words'
 import { plain } from './words'
@@ -36,6 +38,7 @@ export function JobCard({ job, channels, after }: { job: Job; channels: string[]
     <p><b title={job.tool ?? job.kind}>{plain(job.tool ?? job.kind)}</b> <Chip id={'job-state-' + job.job_id} mark={mark}>{text}</Chip></p>
     <small>{job.job_id}{job.note && ' · ' + job.note}</small>
     {job.receipt?.run && <p>运行 · {job.receipt.run}</p>}
+    {byHand(job) && <p>人工核实，没有回执 · {job.resolution!.reason}</p>}
     {job.cost_state === 'unknown' && <p className="warning">费用未知，额度仍被占用</p>}
     {!!job.cost && <p>费用 · {job.cost}</p>}
     {running(job) && <div>
@@ -75,43 +78,9 @@ export function JobCard({ job, channels, after }: { job: Job; channels: string[]
       <button disabled={busy} onClick={() => run(() => write(at + '/stop'))}>不继续</button>
     </div>}
     {job.exec === 'unverified' && <Settle job={job} after={after} />}
+    {job.exec === 'exited' && job.cost_state === 'unknown' && job.kind !== 'run' && job.kind !== 'preview' && <SettleCost job={job} after={after} />}
     <Problem>{error}</Problem>
   </article>
-}
-
-// Nobody knows what became of this work, so the core will not send it again.
-function Settle({ job, after }: { job: Job; after: After }) {
-  const { busy, error, run } = useAction(after)
-  const [outcome, setOutcome] = useState('')
-  const [proof, setProof] = useState({ provider_id: '', artifact: '', exit_evidence: '', usage: '', reason: '' })
-  const [unknown, setUnknown] = useState(false)
-  const [risk, setRisk] = useState(false)
-  const field = (key: keyof typeof proof, label: string, type?: string) =>
-    <Field id={'job-settle-' + key} label={label} type={type} value={proof[key]} set={v => setProof({ ...proof, [key]: v })} />
-  const usage = proof.usage.trim() ? Number(proof.usage) : null
-  return <details data-testid={'job-settle-' + job.job_id}>
-    <summary>核对后写明结果</summary>
-    <p>核心不会自动重发这项工作。先到执行方核对，再写结果。</p>
-    <Choice id="job-settle-outcome" label="核对结果" empty="请选择" value={outcome} set={setOutcome}
-      options={{ succeeded: '已完成', failed: '失败', stopped: '已停止', not_found: '执行方查无此工作' }} />
-    {field('provider_id', '执行方的编号')}
-    {field('artifact', '产物')}
-    {field('exit_evidence', '结束的证据')}
-    {field('usage', '实际费用，未知则留空', 'number')}
-    {usage === null && <label><input type="checkbox" checked={unknown} data-testid="job-settle-unknown"
-      onChange={e => setUnknown(e.target.checked)} />接受费用未知，按预留额度计</label>}
-    <label><input type="checkbox" checked={risk} data-testid="job-settle-risk"
-      onChange={e => setRisk(e.target.checked)} />我知道它可能仍有效果，接受这个风险</label>
-    {field('reason', '依据')}
-    <button className="primary" disabled={busy || !outcome || !proof.reason.trim()} data-testid="job-settle-send"
-      onClick={() => run(() => write('jobs/' + job.job_id + '/resolve', {
-        outcome: outcome === 'not_found' ? 'failed' : outcome, not_found: outcome === 'not_found',
-        exit_evidence: proof.exit_evidence, artifact: proof.artifact, provider_id: proof.provider_id,
-        usage, ...usage !== null && { confirm_usage: true }, ...usage === null && unknown && { accept_unknown_cost: true },
-        accept_risk: risk, reason: proof.reason.trim()
-      }))}>写入结果</button>
-    <Problem>{error}</Problem>
-  </details>
 }
 
 // What left the machine, word for word.
@@ -125,26 +94,6 @@ function Sent({ id }: { id: string }) {
     {text !== undefined && <blockquote className="sent" data-testid={'egress-' + id}>{text ?? '内容已不在本机'}</blockquote>}
     <Problem>{error}</Problem>
   </>
-}
-
-function HandBack({ task, by, after }: { task: Task; by: string; after: After }) {
-  const { busy, error, run } = useAction(after)
-  const [form, setForm] = useState({ changes: '', exceptions: '', open: '', next: '' })
-  const names = { changes: '我改了什么', exceptions: '要保留的例外', open: '没解决的问题', next: '接下来可以做的' }
-  return <details data-testid="task-handback">
-    <summary>交还任务</summary>
-    <p>每行一条。换通道继续时，新任务只收到交接内容和这几条。</p>
-    <small>写了单条评论的编号或原句，只准看汇总的通道就收不到这些决定。请用产品月和运行编号来说明。</small>
-    {(Object.keys(names) as (keyof typeof names)[]).map(key =>
-      <Field key={key} id={'task-handback-' + key} label={names[key]} area value={form[key]}
-        set={v => setForm({ ...form, [key]: v })} />)}
-    <button className="primary" disabled={busy || !by.trim()} data-testid="task-handback-send"
-      onClick={() => run(() => write('tasks/' + task.task.task_id + '/handback', {
-        takeover_id: task.takeover!.takeover_id, by: by.trim(),
-        changes: lines(form.changes), exceptions: lines(form.exceptions), open: lines(form.open), next: lines(form.next)
-      }))}>交还并解除接管</button>
-    <Problem>{error}</Problem>
-  </details>
 }
 
 function MoveOn({ task, channels, by, enter }: { task: Task; channels: string[]; by: string; enter: (task: string) => Promise<unknown> }) {
@@ -177,14 +126,12 @@ export function TaskCard({ task, place, channels, after, lead, enter }: {
   const [by, setBy] = useSaved('by', '')
   const [say, setSay] = useState('')
   const [note, setNote] = useState<string[]>([])
+  const [handed, setHanded] = useState<Handed>()
   const agent = task.agent
   const at = 'tasks/' + id
   const asked = agent && task.state.waiting === 'authorization'
     ? task.jobs.find(j => j.job_id === task.state.job_id)?.proposal : undefined
   const sample = agent?.spec.kind === 'capability'
-  // Only a task of a model ends with a run. The others hand something over.
-  const done = agent ? '有一个通过核验的运行，等你决定是否采纳'
-    : task.delegation?.provider === 'yuki' ? '对方的执行回执和产物已核对，本机没有产生运行' : '助手已交回，本机还没有运行过'
   const over = !!agent?.stopped || ['completed', 'limit'].includes(task.state.state) || sample && !task.jobs.some(running)
   const act = (path: string, body?: object) => run(async () => {
     const reply = await write<{ running?: { job_id: string; reason: string }[] }>(at + path, body)
@@ -192,7 +139,7 @@ export function TaskCard({ task, place, channels, after, lead, enter }: {
   })
   return <section className="derive" data-testid={'task-' + id}>
     <h2>{task.task.goal || id}</h2>
-    <p><Chip id={'task-state-' + id} mark={mark}>{text}</Chip>{task.state.state === 'completed' ? ' ' + done : task.state.detail && ' ' + task.state.detail}</p>
+    <p><Chip id={'task-state-' + id} mark={mark}>{text}</Chip>{task.state.state === 'completed' ? ' ' + ending(task) : task.state.detail && ' ' + task.state.detail}</p>
     <small>{task.task.channel} · 研究 {task.task.study} · 发起 {task.task.by}
       {task.task.continues_from && ' · 接续 ' + task.task.continues_from} · {id}</small>
     {agent && <p data-testid="task-usage">已用费用 {agent.usage.settled} · 预留 {agent.usage.held} · 未结清 {agent.usage.unverified}
@@ -204,7 +151,7 @@ export function TaskCard({ task, place, channels, after, lead, enter }: {
       <button className="primary" data-testid="task-go-on" disabled={busy} onClick={() => act('/resume')}>已授权，继续</button>
     </div>}
     <div>
-      {!task.takeover && !over && <>
+      {!task.takeover && !over && (agent || task.delegation) && <>
         {agent && (task.paused || task.state.state === 'halted' || task.state.state === 'error'
           ? <button data-testid="task-resume" disabled={busy} onClick={() => act('/resume')}>恢复</button>
           : <button data-testid="task-pause" disabled={busy} onClick={() => act('/pause')}>暂停</button>)}
@@ -216,11 +163,7 @@ export function TaskCard({ task, place, channels, after, lead, enter }: {
     <Field id="task-by" label="研究者" value={by} set={setBy} />
     {note.map(n => <p key={n} className="warning">{n}</p>)}
     <Problem>{error}</Problem>
-    {task.takeover && <div data-testid="task-takeover-state">
-      <p>{task.takeover.by} 于 {task.takeover.at} 接管。范围内不再派出新工作，其他分支照常。</p>
-      {task.takeover.jobs.length > 0 && <p>接管时已向 {task.takeover.jobs.length} 项工作发出停止，结果以各自回执为准。</p>}
-      <HandBack task={task} by={by} after={after} />
-    </div>}
+    {task.takeover ? <TakenOver task={task} by={by} after={after} handed={setHanded} /> : handed && <HandedBack {...handed} />}
     {agent && !over && <div>
       <Field id="task-input" label="补充说明" area value={say} set={setSay} />
       <button data-testid="task-input-send" disabled={busy || !say.trim() || !!task.takeover}

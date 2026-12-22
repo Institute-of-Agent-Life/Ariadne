@@ -89,9 +89,17 @@ export interface Policy {
 export interface Budget {
   config: { schema: string; version: number; studies: Record<string, Limits> | null; channels: Record<string, Limits> | null
     prices: Record<string, number> | null }
-  status: { Consumed: number; Committed: number; Queued: number; Unknown: number; Seconds: number; Processes: number
-    Count: number; Limits: Limits }
+  status: Status
 }
+// Unknown is a part of Committed.
+export interface Status {
+  Consumed: number; Committed: number; Queued: number; Unknown: number; Seconds: number; Processes: number; Count: number; Limits: Limits
+}
+// What new work may still use, as the core counts it.
+export const left = ({ Limits: l, ...s }: Status): Limits => ({
+  ...l.cost && { cost: l.cost - s.Consumed - s.Committed - s.Queued }, ...l.seconds && { seconds: l.seconds - s.Seconds },
+  ...l.processes && { processes: l.processes - s.Processes }, ...l.count && { count: l.count - s.Count }
+})
 export type Content = Record<string, unknown>
 export interface Draft {
   draft_id: string; version: number; base_version: number; task_id: string; takeover_id?: string; by: string; at: string
@@ -119,6 +127,9 @@ export const waits: Record<string, string> = {
   budget_confirm: '待确认费用', paused: '已暂停', authorization: '待授权运行', researcher_input: '等你补充'
 }
 
+// The researcher said how it ended. There is no receipt that would show it.
+export const byHand = (j: Job) => !!j.resolution && !j.receipt
+
 export type Mark = 'running' | 'stopping' | 'unverified' | 'blocked' | 'waiting' | 'paused' | 'taken' | 'done' | 'ended'
 export const outcomes: Record<string, string> = {
   succeeded: '已完成', failed: '失败', stopped: '已停止', abandoned: '未执行，已放弃', blocked: '已拦截'
@@ -133,7 +144,7 @@ export function jobMark(j: Job): [Mark, string] {
   if (j.exec === 'registered') {
     return j.waiting === 'paused' ? ['waiting', '风险暂停，待复核'] : ['waiting', waits[j.waiting ?? ''] ?? '排队中']
   }
-  return [j.outcome === 'succeeded' ? 'done' : 'ended', outcomes[j.outcome] ?? j.outcome]
+  return [j.outcome === 'succeeded' ? 'done' : 'ended', (byHand(j) ? '人工核实 · ' : '') + (outcomes[j.outcome] ?? j.outcome)]
 }
 
 const states: Record<string, [Mark, string]> = {
@@ -141,6 +152,19 @@ const states: Record<string, [Mark, string]> = {
   taken_over: ['taken', '已接管'], paused: ['paused', '已暂停'], halted: ['paused', '核心结束时停下，可以恢复'],
   completed: ['done', '已完成'], failed: ['ended', '失败'], limit: ['ended', '已到上限'], stopped: ['ended', '已停止'], error: ['ended', '出错'],
   idle: ['ended', '未在推进']
+}
+const proven = (agent: Task['agent'], name: string) => !!agent?.evidence.some(l => l.name === name && l.state === 'present')
+// What the evidence of a completed task lets anybody say.
+export function ending({ agent, delegation, jobs }: Task) {
+  if (agent) {
+    if (!proven(agent, 'artifacts')) return '没有读到通过核验的运行产物，不能当作已经有结果'
+    return '有一个通过核验的运行，' + (proven(agent, 'adoption') ? '已由你采纳' : '等你决定是否采纳')
+  }
+  if (jobs.some(byHand)) return '结果由你核实后写入，没有执行回执'
+  if (delegation?.provider !== 'yuki') return delegation?.result ? '助手已交回，本机还没有运行过' : '没有读到助手交回的结果'
+  const seen = delegation.observation
+  return seen?.execution === 'present' && seen.artifacts === 'present' ? '对方的执行回执和产物已核对，本机没有产生运行'
+    : '对方报告已完成，执行回执或产物还缺证据'
 }
 // One line for a task. What may still have an effect comes before its plan.
 export function taskMark(t: Task): [Mark, string] {
@@ -156,6 +180,9 @@ export function taskMark(t: Task): [Mark, string] {
   if (!t.agent && !t.state.state || t.agent?.spec.kind === 'capability' && t.state.state === 'idle') {
     return t.jobs.length ? jobMark(t.jobs.find(j => j.outcome !== 'succeeded') ?? t.jobs[0]) : ['ended', '没有工作']
   }
+  if (t.agent && t.state.state === 'completed' && !proven(t.agent, 'artifacts')) return ['unverified', '缺少运行产物的证据']
+  // Work that was handed out is one job, and may have ended only by hand.
+  if (!t.agent && t.jobs.some(byHand)) return jobMark(t.jobs.find(byHand)!)
   return states[t.state.state] ?? ['ended', t.state.state]
 }
 
