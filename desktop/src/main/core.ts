@@ -178,3 +178,30 @@ export function openCore(where: ReturnType<typeof options>) {
     }
   }
 }
+
+// The next reading of the tree after a failed one looks for the core again. The
+// one that answered last may still be at work, whatever becomes of that, so it
+// is the one to be asked before the window goes.
+export function connection<T extends { request(method: string, path: string, body?: unknown): Promise<unknown> }>(open: () => T) {
+  let core: T | undefined
+  let answered: T | undefined
+  let lost = false
+  return {
+    last: () => answered ?? core,
+    async request(method: string, path: string, body?: unknown) {
+      if (!core || lost && path === '/v1/tree') {
+        core = open()
+        lost = false
+      }
+      const mine = core
+      try {
+        const reply = await mine.request(method, path, body)
+        if (mine === core) answered = mine
+        return reply
+      } catch (error) {
+        if (path === '/v1/tree') lost = true
+        throw error
+      }
+    }
+  }
+}

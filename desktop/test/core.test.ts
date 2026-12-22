@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, expect, test, vi } from 'vitest'
-import { handshake, options, openCore, requestCore } from '../src/main/core'
+import { connection, handshake, options, openCore, requestCore } from '../src/main/core'
 
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }))
 
@@ -300,4 +300,23 @@ test('只有连线被拒或启动失败才算核心不在', async () => {
   const unclear = openCore({ bin: 'ariadne', runs: 'r', workspace: 'w' })
   odd.proc.stdout.write('bad\n')
   await expect(unclear.work()).rejects.not.toHaveProperty('gone')
+})
+
+test('读科技树逾时后重接失败，关窗时问的仍是上次答复过的核心', async () => {
+  const made = [{ request: vi.fn() }, { request: vi.fn() }, { request: vi.fn() }]
+  let n = 0
+  const core = connection(() => made[n++])
+  expect(core.last()).toBeUndefined()
+  made[0].request.mockResolvedValueOnce('tree').mockRejectedValue(Error('timeout'))
+  await core.request('GET', '/v1/tree')
+  await expect(core.request('GET', '/v1/tree')).rejects.toThrow('timeout')
+  expect(core.last()).toBe(made[0])
+  made[1].request.mockRejectedValue(Object.assign(Error('启动失败'), { gone: true }))
+  await expect(core.request('GET', '/v1/tree')).rejects.toThrow('启动失败')
+  expect(n).toBe(2)
+  expect(core.last()).toBe(made[0])
+  // A core that answers takes its place.
+  made[2].request.mockResolvedValue('tree')
+  await core.request('GET', '/v1/tree')
+  expect(core.last()).toBe(made[2])
 })
