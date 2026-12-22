@@ -1,0 +1,47 @@
+{
+  "synthetic": true,
+  "samples": [
+    {
+      "wall": "2026-12-21T22:00:00Z",
+      "mono_ms": 60000,
+      "boot_session": "a",
+      "network": true,
+      "idle_seconds": 500,
+      "sleep_wake": null,
+      "volumes": {
+        "/external": "data-vol"
+      },
+      "workspace": {
+        "path": "/work",
+        "volume_uuid": "work-vol",
+        "workspace_id": "synthetic-a",
+        "generation": 1
+      }
+    },
+    {
+      "wall": "2026-12-22T07:00:00Z",
+      "mono_ms": 32460000,
+      "boot_session": "a",
+      "network": true,
+      "idle_seconds": 500,
+      "sleep_wake": {
+        "sleep": "2026-12-21T22:00:00Z",
+        "wake": "2026-12-22T07:00:00Z",
+        "sleep_ms": 32400000
+      },
+      "volumes": {
+        "/external": "data-vol"
+      },
+      "workspace": {
+        "path": "/work",
+        "volume_uuid": "work-vol",
+        "workspace_id": "synthetic-a",
+        "generation": 1
+      }
+    }
+  ],
+  "window": {
+    "start": "2026-12-21T22:00:00Z",
+    "end": "2026-12-22T07:00:00Z"
+  }
+}

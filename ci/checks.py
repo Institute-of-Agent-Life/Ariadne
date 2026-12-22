@@ -67,6 +67,12 @@ def check_p07():
             subprocess.run([sys.executable, "-I", f"examples/{script}"], env=env, check=True)
 
 
+def check_p08():
+    for script in ("check.py", "acceptance/check.py", "test_night.py"):
+        print(f"examples/p08-night/{script}", flush=True)
+        subprocess.run([sys.executable, "-I", f"examples/p08-night/{script}"], check=True)
+
+
 def check_desktop():
     for tool in ("node", "npm"):
         if not shutil.which(tool):
@@ -105,5 +111,6 @@ if __name__ == "__main__":
             os.environ.pop(name, None)
     check_go(files)
     check_p07()
+    check_p08()
     if desktop:
         check_desktop()

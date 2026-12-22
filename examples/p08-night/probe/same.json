@@ -1,0 +1,59 @@
+{
+  "synthetic": true,
+  "samples": [
+    {
+      "wall": "2026-12-21T22:00:00Z",
+      "mono_ms": 60000,
+      "boot_session": "a",
+      "network": true,
+      "idle_seconds": 500,
+      "sleep_wake": null,
+      "volumes": {
+        "/external": "data-vol"
+      },
+      "workspace": {
+        "path": "/work",
+        "volume_uuid": "work-vol",
+        "workspace_id": "synthetic-a",
+        "generation": 1
+      }
+    },
+    {
+      "wall": "2026-12-21T22:10:00Z",
+      "mono_ms": 660000,
+      "boot_session": "a",
+      "network": true,
+      "idle_seconds": 500,
+      "sleep_wake": null,
+      "volumes": {
+        "/external": "data-vol"
+      },
+      "workspace": null
+    },
+    {
+      "wall": "2026-12-21T22:20:00Z",
+      "mono_ms": 1260000,
+      "boot_session": "a",
+      "network": true,
+      "idle_seconds": 500,
+      "sleep_wake": null,
+      "volumes": {
+        "/external": "data-vol"
+      },
+      "workspace": {
+        "path": "/work",
+        "volume_uuid": "work-vol",
+        "workspace_id": "synthetic-a",
+        "generation": 1
+      }
+    }
+  ],
+  "writer": {
+    "workspace_id": "synthetic-a",
+    "generation": 1
+  },
+  "buffered": [
+    "43b104ac-ae28-41c7-a2a4-0d409469f871",
+    "43b104ac-ae28-41c7-a2a4-0d409469f871"
+  ]
+}
