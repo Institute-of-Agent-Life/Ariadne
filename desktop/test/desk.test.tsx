@@ -1185,3 +1185,129 @@ test('从草稿另开修正分支：回到任务基准的派生表单，理由�
   expect(el<HTMLTextAreaElement>('proposal-reason').value).toBe('不同账号')
   expect(el<HTMLInputElement>('proposal-label').value).toBe('恢复本组')
 })
+
+test('等授予对象时这次授予的各项都锁住，草稿写出范围和全部上限', async () => {
+  replies.set('/v1/policy/t01', { ...policy, grants: [grant('g-background', 'background')] })
+  await desk()
+  await click('desk-view-rules')
+  await click('grant-run_derived')
+  await type('grant-selection', 'sel-1')
+  await type('grant-scope', 'both')
+  for (const [name, value] of [['cost', '7'], ['count', '3'], ['seconds', '60']]) await type('grant-' + name, value)
+  const object = later()
+  replies.set('/v1/grant-objects/r1?study=t01&selection=sel-1', () => object.reply)
+  const parts = ['run_derived', 'preview', 'selection', 'scope', 'hours', 'cost', 'count', 'seconds'].map(x => 'grant-' + x)
+  const locked = () => parts.filter(id => el(id).matches(':disabled'))
+  expect(locked()).toEqual([])
+  await click('grant-add')
+  expect(locked()).toEqual(parts)
+  await act(async () => el('policy-grant-g-background').querySelector('button')!.click()) // revoking still counts
+  await object.give({ ...grant('', '').object, selection: 'sel-1' })
+  expect(locked()).toEqual([])
+  const text = el('policy-channel-local').querySelector('[data-testid^=policy-grant-]')!.textContent!
+  for (const part of ['派生运行', '本组和整批', '选区 sel-1', '费用上限 7', '次数上限 3', '机器秒数上限 60']) expect(text).toContain(part)
+  replies.set('CONFIRM /v1/policy/t01', (b: Sent) => ({ ...b.body.policy as Policy, version: 2 }))
+  await click('policy-publish')
+  expect((sent('CONFIRM /v1/policy/t01')[0].body.policy as Policy).grants).toMatchObject([
+    { action: 'run_derived', limits: { cost: 7, count: 3, seconds: 60 }, object: { selection: 'sel-1', scopes: ['group', 'batch'] } }])
+})
+
+test('看过之后选区没了、通道没了或执行身份换了，都要重新看过才能开始', async () => {
+  const at = (executor: string) => replies.set('/v1/channels', { channels: executor
+    ? [{ ...channel('local'), access: { ...channel('local').access!, executor } }] : [channel('yuki', 'yuki')] })
+  const work = (exec: 'started' | 'exited') => replies.set('/v1/jobs', { jobs: [job({ exec, outcome: exec === 'exited' ? 'succeeded' : '' })] })
+  // The channels are read again when some work has ended.
+  const reread = async () => { work('exited'); await wait(1500); work('started'); await wait(1500) }
+  await desk()
+  await fill('核对')
+  await type('task-new-selection', 'sel-1')
+  replies.set('POST /v1/tasks', (b: Sent) => b.copy_sha256 ? { task_id: 'agent-1' } : copy('c1'))
+  replies.set('/v1/egress/c1', { content: '内容' })
+  const start = () => find('task-new-start') as HTMLButtonElement | null
+  await click('task-new-look')
+  await reread()
+  expect(start()!.disabled).toBe(false) // nothing changed
+
+  await rules({ ...place, selections: [] })
+  expect(start()).toBeNull()
+  await rules()
+  expect(start()).toBeNull()
+  await click('task-new-look')
+  at('fp-other')
+  await reread()
+  expect(start()).toBeNull()
+  await click('task-new-look')
+  expect(start()!.disabled).toBe(false)
+  at('')
+  await reread()
+  expect(start()).toBeNull()
+  expect(el('task-new-look').disabled).toBe(true)
+  at('fp-other')
+  await reread()
+
+  // The same while the answer to the look is still under way.
+  const look = later()
+  replies.set('POST /v1/tasks', () => look.reply)
+  await click('task-new-look')
+  at('fp-third')
+  await reread()
+  await look.give(copy('c1'))
+  expect(start()).toBeNull()
+  expect(sent('POST /v1/tasks').filter(b => b.copy_sha256)).toEqual([])
+  replies.set('POST /v1/tasks', (b: Sent) => b.copy_sha256 ? { task_id: 'agent-1' } : copy('c1'))
+  await click('task-new-look')
+  await click('task-new-start')
+  const orders = sent('POST /v1/tasks')
+  expect(orders.at(-1)).toEqual({ ...orders.at(-2), copy_sha256: 'sha-c1' })
+})
+
+const wrong = ['0', '-1', '1.5', '1e3', ' ', '9007199254740992', '9007199254740995', '五']
+test('费用上限只有留空才是不设；填错时看过的内容作废，也不能再看', async () => {
+  await desk()
+  await fill('核对')
+  replies.set('POST /v1/tasks', copy('c1'))
+  replies.set('/v1/egress/c1', { content: '内容' })
+  for (const value of wrong.filter(v => v.trim())) {
+    await type('task-new-cost', '')
+    await click('task-new-look')
+    expect(find('task-new-start')).toBeTruthy()
+    await type('task-new-cost', value)
+    expect(el<HTMLInputElement>('task-new-cost').value).toBe(value) // a field that drops it would show none
+    expect(find('task-new-start'), value).toBeNull()
+    expect(el('task-new-look').disabled, value).toBe(true)
+  }
+  expect(sent('POST /v1/tasks').every(b => (b.limits as { cost?: number }).cost === undefined)).toBe(true)
+  await type('task-new-cost', '9007199254740991')
+  await type('task-new-turns', '3')
+  await click('task-new-look')
+  expect(sent('POST /v1/tasks').at(-1)!.limits).toEqual({ turns: 3, cost: 9007199254740991 })
+})
+
+test('每一处金额、次数和回合都只收能精确表示的正整数', async () => {
+  replies.set('/v1/tasks', { tasks: [task({ jobs: [job({ exec: 'registered', waiting: 'budget_confirm' })] })] })
+  await desk()
+  replies.set('/v1/grant-objects/r1?study=t01', grant('', '').object)
+  await type('task-move-channel', 'yuki')
+  await type('task-new-channel', 'local')
+  await type('task-new-goal', '核对')
+  const check = async (field: string, button: string, blank: boolean) => {
+    for (const value of ['', ...wrong]) {
+      await type(field, value)
+      expect(el(button).disabled, field + ' ' + value).toBe(!(blank && !value.trim()))
+    }
+    await type(field, '12')
+    expect(el(button).disabled, field).toBe(false)
+  }
+  await check('job-amount-job-1', 'job-accept-job-1', false)
+  await check('task-move-turns', 'task-move-send', false)
+  await check('task-new-turns', 'task-new-look', false)
+  await click('desk-view-rules')
+  await click('grant-model_call')
+  await check('grant-hours', 'grant-add', false)
+  for (const id of ['cost', 'count', 'seconds']) await check('grant-' + id, 'grant-add', true)
+  for (const id of ['cost', 'seconds', 'processes', 'count']) await check('budget-' + id, 'budget-publish', true)
+  await type('price-local/model_call', '0') // a channel may be free
+  expect(el('budget-publish').disabled).toBe(false)
+  await type('price-local/model_call', '1.5')
+  expect(el('budget-publish').disabled).toBe(true)
+})

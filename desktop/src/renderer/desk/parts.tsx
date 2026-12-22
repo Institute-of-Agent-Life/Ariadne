@@ -8,12 +8,15 @@ export function Problem({ children }: { children?: ReactNode }) {
   return children ? <p role="alert" className="warning">{children}</p> : null
 }
 export function Field({ id, label, value, set, area, ...rest }: {
-  id: string; label: string; value: string; set: (v: string) => void; area?: boolean; type?: string; min?: number
+  id: string; label: string; value: string; set: (v: string) => void; area?: boolean; inputMode?: 'numeric'
   placeholder?: string; disabled?: boolean
 }) {
   const props = { ...rest, 'data-testid': id, value, onChange: (e: { target: { value: string } }) => set(e.target.value) }
   return <label>{label}{area ? <textarea {...props} /> : <input {...props} />}</label>
 }
+// A number field would hand over nothing for what it cannot read, and nothing
+// means no limit. So this one keeps what was typed.
+export const Amount = (props: Parameters<typeof Field>[0]) => <Field {...props} inputMode="numeric" />
 export function Choice({ id, label, value, set, options, empty }: {
   id: string; label: string; value: string; set: (v: string) => void; options: Record<string, string>; empty?: string
 }) {

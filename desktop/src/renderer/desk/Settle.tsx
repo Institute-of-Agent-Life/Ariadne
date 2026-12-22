@@ -1,11 +1,10 @@
 import { useState } from 'react'
-import type { Job } from '../../desk'
-import { Choice, Field, Problem } from './parts'
+import { whole, type Job } from '../../desk'
+import { Amount, Choice, Field, Problem } from './parts'
 import { write } from './requests'
 import { useAction } from './useDesk'
 
 type Props = { job: Job; after: () => Promise<unknown> }
-const count = (text: string) => /^\d+$/.test(text.trim()) && Number.isSafeInteger(Number(text)) ? Number(text) : undefined
 
 // Nobody knows what became of this work, so the core will not send it again.
 // Each kind of work shows only what the core takes as a proof for it.
@@ -16,8 +15,8 @@ export function Settle({ job, after }: Props) {
   const [receipt, setReceipt] = useState(false)
   const [unknown, setUnknown] = useState(false)
   const [risk, setRisk] = useState(false)
-  const field = (key: keyof typeof form, label: string, type?: string) =>
-    <Field id={'job-settle-' + key} label={label} type={type} value={form[key]} set={v => setForm({ ...form, [key]: v })} />
+  const field = (key: keyof typeof form, label: string, Kind = Field) =>
+    <Kind id={'job-settle-' + key} label={label} value={form[key]} set={v => setForm({ ...form, [key]: v })} />
   const script = job.kind === 'run' || job.kind === 'preview'
   const undone = outcome === 'abandoned' || outcome === 'not_found'
   const ended = !!outcome && !undone
@@ -25,7 +24,7 @@ export function Settle({ job, after }: Props) {
   const paid = ended && !script && !!job.accepted
   const artifact = local && job.kind === 'run' ? form.artifact.trim() : ''
   const usage = paid && (form.usage.trim() || form.provider_id.trim()) ? form : undefined
-  const billed = usage && count(usage.usage) !== undefined && usage.provider_id.trim() === job.accepted
+  const billed = usage && whole(usage.usage, 0)! >= 0 && usage.provider_id.trim() === job.accepted
   // The core takes a failure or a stop elsewhere at the word of the researcher.
   const daring = ended && (script ? !receipt && !artifact : outcome === 'succeeded' && !usage)
   return <details data-testid={'job-settle-' + job.job_id}>
@@ -42,7 +41,7 @@ export function Settle({ job, after }: Props) {
     </>}
     {paid && <>
       {field('provider_id', '执行方账单上的编号')}
-      {field('usage', '实际费用，未知则留空', 'number')}
+      {field('usage', '实际费用，未知则留空', Amount)}
       {usage && !billed && <p className="warning">编号要和核心记下的 {job.accepted} 一致，费用要是整数。</p>}
     </>}
     {undone && <label><input type="checkbox" checked={unknown} data-testid="job-settle-unknown"
@@ -54,7 +53,7 @@ export function Settle({ job, after }: Props) {
       data-testid="job-settle-send" onClick={() => run(() => write('jobs/' + job.job_id + '/resolve', {
         outcome: undone ? 'abandoned' : outcome, not_found: outcome === 'not_found',
         exit_evidence: local && receipt ? 'jobs/' + job.job_id + '/receipt.json' : '', artifact,
-        provider_id: usage ? usage.provider_id.trim() : '', usage: usage ? count(usage.usage) : null,
+        provider_id: usage ? usage.provider_id.trim() : '', usage: usage ? whole(usage.usage, 0) : null,
         ...usage && { confirm_usage: true }, ...undone && unknown && { accept_unknown_cost: true },
         accept_risk: daring && risk, reason: form.reason.trim()
       }))}>写入结果</button>
@@ -71,17 +70,17 @@ export function SettleCost({ job, after }: Props) {
     return { provider_id: old?.provider_id ?? '', usage: old ? String(old.usage) : '', reason: old?.reason ?? '' }
   })
   if (!job.accepted) return <p>核心没有执行方的编号，无法核实这笔费用。额度继续按预留占用。</p>
-  const field = (key: keyof typeof form, label: string, type?: string) =>
-    <Field id={'job-settle-' + key} label={label} type={type} value={form[key]} set={v => setForm({ ...form, [key]: v })} />
+  const field = (key: keyof typeof form, label: string, Kind = Field) =>
+    <Kind id={'job-settle-' + key} label={label} value={form[key]} set={v => setForm({ ...form, [key]: v })} />
   const id = form.provider_id.trim()
-  const usage = count(form.usage)
+  const usage = whole(form.usage, 0)
   return <details data-testid={'job-settle-' + job.job_id}>
     <summary>核实实际费用</summary>
     {field('provider_id', '执行方账单上的编号')}
     {id && id !== job.accepted && <p className="warning">核心记下的编号是 {job.accepted}，和账单上的不是同一笔。</p>}
-    {field('usage', '实际费用', 'number')}
+    {field('usage', '实际费用', Amount)}
     {field('reason', '依据')}
-    <button className="primary" disabled={busy || id !== job.accepted || usage === undefined || !form.reason.trim()}
+    <button className="primary" disabled={busy || id !== job.accepted || !(usage! >= 0) || !form.reason.trim()}
       data-testid="job-settle-send" onClick={() => run(() => write('jobs/' + job.job_id + '/resolve', {
         confirm_usage: true, outcome: job.outcome, provider_id: id, usage, reason: form.reason.trim(),
         not_found: false, exit_evidence: '', artifact: '', accept_risk: false

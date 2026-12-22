@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api'
-import { actions, levels, reads, tooLow, type Budget, type Channel, type Grant, type Limits, type Place, type Policy } from '../../desk'
-import { Choice, Field, lost, Picked, Problem, Study } from './parts'
+import { actions, levels, reads, tooLow, whole, type Budget, type Channel, type Grant, type Limits, type Place, type Policy } from '../../desk'
+import { Amount, Choice, lost, Picked, Problem, Study } from './parts'
 import { decide, newID } from './requests'
 import { useAction } from './useDesk'
 
 type GrantObject = Grant['object']
-const day = 24 * 3600 * 1000
+const hour = 3600 * 1000
+const scopeNames: Record<string, string> = { group: '本组', batch: '整批' }
 const risky = ['model_call', 'propose', 'preview', 'run_derived', 'assist_code', 'yuki_delegate'] as const
 
 // What is read and edited here belongs to one study. Another study starts anew,
@@ -45,7 +46,8 @@ function PolicyOf({ place, channels, after }: PolicyProps) {
       {tooLow(g.action, level) && <span className="warning"> 现在不生效，自主级别至少要“{tooLow(g.action, level)}”</span>}
       <small> · 基准 {g.object.base_run_sha256.slice(0, 8)}{g.object.selection && ' · 选区 ' + g.object.selection}
         {g.object.code_change_sha256 && ' · 改过的代码 ' + g.object.code_change_sha256.slice(0, 8)}
-        {g.limits.cost ? ' · 费用上限 ' + g.limits.cost : ''}{g.limits.count ? ' · 次数上限 ' + g.limits.count : ''}</small>
+        {' · 范围 ' + ((g.object.scopes ?? []).map(s => scopeNames[s] ?? s).join('和') || '没有写明')}
+        {(Object.keys(names) as (keyof Limits)[]).map(k => g.limits[k] ? ' · ' + names[k] + '上限 ' + g.limits[k] : '')}</small>
       <button onClick={() => change(({ grants }) => ({ grants: grants!.filter(x => x.id !== g.id) }))}>撤销</button></p>)
   const others = list(g => !known.some(c => c.access!.executor === g.executor_fingerprint), 'explore')
   return <section className="derive" data-testid="policy">
@@ -106,16 +108,16 @@ function NewGrant({ place, executor, add }: { place: Place; executor: string; ad
   const here = useRef(true)
   useEffect(() => { here.current = true; return () => { here.current = false } }, [])
   const flip = (a: string) => setPicked(picked.includes(a) ? picked.filter(x => x !== a) : [...picked, a])
-  const bad = [form.cost, form.count, form.seconds].some(v => v.trim() !== '' && !(Number.isSafeInteger(Number(v)) && Number(v) > 0))
+  const hours = whole(form.hours)
+  const limits: Limits = { cost: whole(form.cost), count: whole(form.count), seconds: whole(form.seconds) }
+  const bad = Object.values(limits).some(Number.isNaN)
   const wide = picked.includes('read_excerpt') && !selection
   const make = () => run(async () => {
     const o = await api<GrantObject>('grant-objects/' + encodeURIComponent(place.run) + '?study=' +
       encodeURIComponent(place.study) + (selection && '&selection=' + encodeURIComponent(selection)))
     if (!here.current) return // the run or the executor on screen is another one
     if (o.study !== place.study) throw Error('读到的对象属于另一个研究 · ' + o.study)
-    const limits: Limits = Object.fromEntries((['cost', 'count', 'seconds'] as const)
-      .filter(k => form[k].trim()).map(k => [k, Number(form[k])]))
-    const expires_at = new Date(Date.now() + Number(form.hours) * day / 24).toISOString()
+    const expires_at = new Date(Date.now() + hours! * hour).toISOString()
     add(picked.map(action => ({
       id: 'grant-' + newID(), executor_fingerprint: executor, action, limits, expires_at,
       object: { ...o, scopes: scopes === 'both' ? ['group', 'batch'] : [scopes] }
@@ -124,6 +126,8 @@ function NewGrant({ place, executor, add }: { place: Place; executor: string; ad
   })
   return <details data-testid="grant-new"><summary>新增授予</summary>
     <small>只对当前基准运行有效 · {place.run || '先在科技树选一个运行'}</small>
+    {/* The answer is for the grant as it was asked, so that one stays as it is. */}
+    <fieldset disabled={busy}>
     {Object.entries(actions).map(([id, text]) => <label key={id}><input type="checkbox" data-testid={'grant-' + id}
       checked={picked.includes(id)} onChange={() => flip(id)} />{text}</label>)}
     <Picked id="grant-selection" empty="只用于不带选区的工作" place={place} value={selection} set={setSelection} />
@@ -131,14 +135,15 @@ function NewGrant({ place, executor, add }: { place: Place; executor: string; ad
     {bad && <p className="warning">上限要填正整数，或者留空。</p>}
     {wide && <p className="warning">读取原句必须指定选区。</p>}
     <Choice id="grant-scope" label="方案范围" value={scopes} set={setScopes}
-      options={{ group: '本组', batch: '整批', both: '本组和整批' }} />
-    <Field id="grant-hours" label="有效小时数" type="number" min={1} value={form.hours} set={v => setForm({ ...form, hours: v })} />
-    <Field id="grant-cost" label="费用上限，可留空" type="number" min={1} value={form.cost} set={v => setForm({ ...form, cost: v })} />
-    <Field id="grant-count" label="次数上限，可留空" type="number" min={1} value={form.count} set={v => setForm({ ...form, count: v })} />
-    <Field id="grant-seconds" label="机器秒数上限，可留空" type="number" min={1} value={form.seconds}
+      options={{ ...scopeNames, both: '本组和整批' }} />
+    <Amount id="grant-hours" label="有效小时数" value={form.hours} set={v => setForm({ ...form, hours: v })} />
+    <Amount id="grant-cost" label="费用上限，可留空" value={form.cost} set={v => setForm({ ...form, cost: v })} />
+    <Amount id="grant-count" label="次数上限，可留空" value={form.count} set={v => setForm({ ...form, count: v })} />
+    <Amount id="grant-seconds" label="机器秒数上限，可留空" value={form.seconds}
       set={v => setForm({ ...form, seconds: v })} />
     <button data-testid="grant-add" onClick={make}
-      disabled={busy || !picked.length || wide || bad || lost(place, selection) || !place.run || !(Number(form.hours) > 0)}>加入草稿</button>
+      disabled={busy || !picked.length || wide || bad || lost(place, selection) || !place.run || !hours}>加入草稿</button>
+    </fieldset>
     <Problem>{error}</Problem>
   </details>
 }
@@ -163,9 +168,8 @@ function BudgetOf({ place, channels }: { place: Place; channels: Channel[] }) {
   const paid = channels.map(c => c.id + '/' + (c.provider === 'yuki' ? 'yuki_delegate' : c.provider === 'assist' ? 'assist_code' : 'model_call'))
   // The core reads a limit of zero as none, so the form does not take one.
   const numbers = (from: Record<string, string>) =>
-    Object.fromEntries(Object.entries(from).filter(([, v]) => v.trim() !== '').map(([k, v]) => [k, Number(v)]))
-  const wrong = (from: Record<string, string>, least: number) => Object.values(from).some(v =>
-    v.trim() !== '' && !(Number.isSafeInteger(Number(v)) && Number(v) >= least))
+    Object.fromEntries(Object.entries(from).filter(([, v]) => v.trim()).map(([k, v]) => [k, whole(v, 0)]))
+  const wrong = (from: Record<string, string>, least: number) => Object.values(from).some(v => Number.isNaN(whole(v, least)))
   const bad = wrong(study, 1) || wrong(prices, 0)
   return <section className="derive" data-testid="budget">
     <h2>额度 <small>版本 {now.config.version}</small></h2>
@@ -173,11 +177,11 @@ function BudgetOf({ place, channels }: { place: Place; channels: Channel[] }) {
     <p data-testid="budget-status">已用 {s.Consumed} · 预留 {s.Committed}{s.Unknown > 0 && `（其中费用未知 ${s.Unknown}）`} · 排队 {s.Queued}</p>
     <p>机器秒数 {s.Seconds} · 进程 {s.Processes} · 次数 {s.Count}</p>
     <h3>本研究上限</h3>
-    {(Object.keys(names) as (keyof Limits)[]).map(k => <Field key={k} id={'budget-' + k} label={names[k] + '，留空为不设'}
-      type="number" min={1} disabled={busy} value={study[k] ?? ''} set={v => setStudy({ ...study, [k]: v })} />)}
+    {(Object.keys(names) as (keyof Limits)[]).map(k => <Amount key={k} id={'budget-' + k} label={names[k] + '，留空为不设'}
+      disabled={busy} value={study[k] ?? ''} set={v => setStudy({ ...study, [k]: v })} />)}
     <h3>单次价格</h3>
     <small>没有价格的通道，每次都要先确认费用。</small>
-    {[...new Set([...paid, ...Object.keys(prices)])].map(k => <Field key={k} id={'price-' + k} label={k} type="number" min={0} disabled={busy}
+    {[...new Set([...paid, ...Object.keys(prices)])].map(k => <Amount key={k} id={'price-' + k} label={k} disabled={busy}
       value={prices[k] ?? ''} set={v => setPrices({ ...prices, [k]: v })} />)}
     {bad && <p className="warning">上限要填正整数，不想花费就撤销授予。价格可以是 0。</p>}
     <button className="primary" data-testid="budget-publish" disabled={busy || bad} onClick={() => run(async () => {

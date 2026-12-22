@@ -122,6 +122,15 @@ export interface Place {
   studyOf?: (run: string) => string | undefined // a proposal names only its run
 }
 
+// An amount as it was typed. Blank is undefined and sets no limit. NaN stands
+// for everything that is not a whole number, or that a number cannot hold.
+export function whole(text: string, least = 1) {
+  const typed = text.trim()
+  if (!typed) return undefined
+  const n = /^\d+$/.test(typed) ? Number(typed) : NaN
+  return Number.isSafeInteger(n) && n >= least ? n : NaN
+}
+
 export const running = (j: Job) => j.exec === 'reserved' || j.exec === 'intent' || j.exec === 'started'
 export const waits: Record<string, string> = {
   budget_confirm: '待确认费用', paused: '已暂停', authorization: '待授权运行', researcher_input: '等你补充'

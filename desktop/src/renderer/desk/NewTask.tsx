@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, type Fields } from '../../api'
-import type { Channel, Place } from '../../desk'
-import { Choice, Field, lost, Picked, Problem } from './parts'
+import { whole, type Channel, type Place } from '../../desk'
+import { Amount, Choice, Field, lost, Picked, Problem } from './parts'
 import { ask, newID, order, starts, useUnanswered } from './requests'
 import { useSaved } from './useDesk'
 
@@ -35,14 +35,18 @@ export function NewTask({ place, channels, after }: { place: Place; channels: Ch
   const { fields, form: columnsForm, missing } = useFields(place.study)
   const channel = channels.find(c => c.id === form.channel)
   const outside = outer(channel)
+  const turns = whole(form.turns), cost = whole(form.cost)
   const edit = (next: Partial<typeof form>) => setForm(old => ({ ...old, ...next }))
   const now: Omit<Order, 'id'> = { path: outside ? 'delegations' : 'tasks', goal: form.goal.trim(), body: {
     channel: form.channel, study: place.study, base_run: place.run, fields, selection: form.selection,
     goal: form.goal.trim(), by: by.trim(),
     ...outside ? { trial: form.trial, ...form.work.trim() && { work_id: form.work.trim() } }
-      : { limits: { turns: Number(form.turns), ...Number(form.cost) > 0 && { cost: Number(form.cost) } } }
+      : { limits: { turns, cost } }
   } }
-  const key = JSON.stringify(now)
+  const ready = place.run && channel && form.goal.trim() && by.trim() && !missing && !lost(place, form.selection) && (outside || turns && !Number.isNaN(cost))
+  // What was seen holds for the program that it was made for, and no longer
+  // than everything it names can be chosen.
+  const key = JSON.stringify([now, channel?.access?.executor, !!ready])
   const latest = useRef({ key, id: '' })
   if (!latest.current.id || latest.current.key !== key) latest.current = { key, id: newID() }
   const { id } = latest.current
@@ -76,6 +80,7 @@ export function NewTask({ place, channels, after }: { place: Place; channels: Ch
     return { order: o, sha: c.sha256, parts: [await sent(c.id)] }
   }
   async function start({ order: { id, path, goal, body }, sha, task }: Shown) {
+    if (latest.current.id !== id) return // something changed since, and the button is about to go
     setStarting(true)
     setError('')
     try {
@@ -90,7 +95,6 @@ export function NewTask({ place, channels, after }: { place: Place; channels: Ch
       setStarting(false)
     }
   }
-  const ready = place.run && form.channel && form.goal.trim() && by.trim() && !missing && !lost(place, form.selection) && (outside || Number(form.turns) > 0)
   return <section className="derive" data-testid="task-new">
     <h2>交给助手</h2>
     <small>基准运行 · {place.run || '先在科技树选一个运行'}</small>
@@ -105,9 +109,10 @@ export function NewTask({ place, channels, after }: { place: Place; channels: Ch
       {channel?.provider === 'yuki' && <Field id="task-new-work" label="接到已有的 Yuki 工作，可留空" value={form.work}
         set={v => edit({ work: v })} />}
     </> : <>
-      <Field id="task-new-turns" label="最多回合" type="number" min={1} value={form.turns} set={v => edit({ turns: v })} />
-      <Field id="task-new-cost" label="费用上限，可留空" type="number" min={1} value={form.cost} set={v => edit({ cost: v })} />
+      <Amount id="task-new-turns" label="最多回合" value={form.turns} set={v => edit({ turns: v })} />
+      <Amount id="task-new-cost" label="费用上限，可留空" value={form.cost} set={v => edit({ cost: v })} />
     </>}
+    {!outside && Number.isNaN(cost) && <p className="warning">费用上限要填正整数，或者留空。</p>}
     {columnsForm}
     <Field id="task-new-by" label="研究者" value={by} set={setBy} />
     <button data-testid="task-new-look" disabled={looking === id || !ready} onClick={look}>查看将要外发的内容</button>
@@ -116,7 +121,7 @@ export function NewTask({ place, channels, after }: { place: Place; channels: Ch
       {shown.parts.map(p => <blockquote key={p.id} className="sent">{p.text ?? '内容读不到，不能确认'}</blockquote>)}
       <small>摘要 · {shown.sha}</small>
       <button className="primary" data-testid="task-new-start" onClick={() => start(shown)}
-        disabled={starting || open || shown.parts.some(p => p.text === null)}>确认外发并开始</button>
+        disabled={starting || open || !ready || shown.parts.some(p => p.text === null)}>确认外发并开始</button>
       {open && <p className="warning">上一次启动还没有得到答复。先在页面上方重试核对，或放弃追问。</p>}
     </div>}
     <Problem>{error}</Problem>

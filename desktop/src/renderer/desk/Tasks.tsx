@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api } from '../../api'
-import { byHand, ending, jobMark, outcomes, running, taskMark, unfinished, type Job, type Place, type Task } from '../../desk'
-import { Chip, Choice, Field, Problem } from './parts'
+import { byHand, ending, jobMark, outcomes, running, taskMark, unfinished, whole, type Job, type Place, type Task } from '../../desk'
+import { Amount, Chip, Choice, Field, Problem } from './parts'
 import { decide, move, write } from './requests'
 import { Changed } from './Changed'
 import type { Lead } from './Drafts'
@@ -26,7 +26,9 @@ export function JobCard({ job, channels, after }: { job: Job; channels: string[]
   const [reason, setReason] = useState('')
   const [dissent, setDissent] = useState(false)
   const [amount, setAmount] = useState('')
-  const [peer, setPeer] = useState('')
+  const cost = whole(amount)
+  const [asked, setPeer] = useState('')
+  const peer = channels.includes(asked) ? asked : ''
   const at = 'jobs/' + job.job_id
   const held = job.waiting === 'paused'
   // A review that a risk stopped is not reviewed again. A reason that was
@@ -49,10 +51,10 @@ export function JobCard({ job, channels, after }: { job: Job; channels: string[]
       {!job.pausable && <small>已送出的外部工作不支持暂停。停止只是请求，是否生效以回执为准。</small>}
     </div>}
     {job.waiting === 'budget_confirm' && <div data-testid={'job-cost-' + job.job_id}>
-      <Field id={'job-amount-' + job.job_id} label="这项工作没有已知价格。愿意接受的最高费用" type="number" min={1}
+      <Amount id={'job-amount-' + job.job_id} label="这项工作没有已知价格。愿意接受的最高费用"
         value={amount} set={setAmount} />
-      <button className="primary" disabled={busy || !(Number(amount) > 0)} data-testid={'job-accept-' + job.job_id}
-        onClick={() => run(() => decide('budget/confirm', { job_id: job.job_id, amount: Number(amount) }))}>接受这次费用</button>
+      <button className="primary" disabled={busy || !cost} data-testid={'job-accept-' + job.job_id}
+        onClick={() => run(() => decide('budget/confirm', { job_id: job.job_id, amount: cost }))}>接受这次费用</button>
     </div>}
     {job.exec === 'registered' && held && <div data-testid={'job-risk-' + job.job_id}>
       <h3>风险暂停</h3>
@@ -98,8 +100,10 @@ function Sent({ id }: { id: string }) {
 
 function MoveOn({ task, channels, by, enter }: { task: Task; channels: string[]; by: string; enter: (task: string) => Promise<unknown> }) {
   const { busy, error, run } = useAction()
-  const [to, setTo] = useState('')
-  const [turns, setTurns] = useState('8')
+  const [picked, setTo] = useState('')
+  const to = channels.includes(picked) ? picked : ''
+  const [typed, setTurns] = useState('8')
+  const turns = whole(typed)
   const spec = task.agent!.spec
   const f = spec.fields
   return <details data-testid="task-move">
@@ -107,12 +111,12 @@ function MoveOn({ task, channels, by, enter }: { task: Task; channels: string[];
     <p>新任务只收到交接内容，看不到原对话。原任务已撤销的动作不会恢复。</p>
     <Choice id="task-move-channel" label="通道" empty="请选择" value={to} set={setTo}
       options={Object.fromEntries(channels.filter(id => id !== task.task.channel).map(id => [id, id]))} />
-    <Field id="task-move-turns" label="最多回合" type="number" min={1} value={turns} set={setTurns} />
-    <button className="primary" data-testid="task-move-send" disabled={busy || !to || !by.trim() || !(Number(turns) > 0)}
+    <Amount id="task-move-turns" label="最多回合" value={typed} set={setTurns} />
+    <button className="primary" data-testid="task-move-send" disabled={busy || !to || !by.trim() || !turns}
       onClick={() => run(async () => enter((await move<{ task_id: string }>({ continues_from: task.task.task_id, channel: to, study: task.task.study,
         base_run: spec.base_run, fields: { key: f.Key, account: f.Account, text: f.Text, label: f.Label,
           relations: f.Relations ?? [] }, selection: task.task.selection,
-        goal: task.task.goal, by: by.trim(), limits: { turns: Number(turns) } })).task_id))}>交接给新任务</button>
+        goal: task.task.goal, by: by.trim(), limits: { turns } })).task_id))}>交接给新任务</button>
     <Problem>{error}</Problem>
   </details>
 }
