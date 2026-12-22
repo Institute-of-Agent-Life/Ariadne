@@ -244,6 +244,9 @@ func (s *Store) Control(id, op string) error {
 			if j.StopRequested {
 				return nil
 			}
+			if j.Exec == "registered" && j.Waiting != "" {
+				return s.WithdrawLocked(j, "等待期間已停止")
+			}
 			j.StopRequested = true
 			return s.save(j, "stop_requested")
 		}
@@ -440,6 +443,7 @@ func (s *Store) Supervise(id, nonce string, ready func(), run func(*Job, *Group)
 			return err
 		}
 		j.Exec = "started"
+		j.Began = now()
 		j.Evidence["command"] = "present"
 		return s.save(j, "started")
 	})
@@ -456,6 +460,7 @@ func (s *Store) Supervise(id, nonce string, ready func(), run func(*Job, *Group)
 		return e
 	}
 	r.JobID = id
+	r.Ended = now()
 	if e = s.write(j.dir()+"receipt.json", r, false); e != nil {
 		return e
 	}

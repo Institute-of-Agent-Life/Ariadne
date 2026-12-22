@@ -1,0 +1,304 @@
+package egress
+
+import (
+	"bytes"
+	"encoding/json"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+)
+
+func uniqueJSON(b []byte) bool { return jobs.UniqueJSON(b) }
+func strict(b []byte, x any) error {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if !uniqueJSON(b) || d.Decode(x) != nil {
+		return ErrRestricted
+	}
+	return nil
+}
+
+func (r *Report) UnmarshalJSON(b []byte) error {
+	type wire Report
+	return strict(b, (*wire)(r))
+}
+func (r *Reference) UnmarshalJSON(b []byte) error {
+	type wire Reference
+	return strict(b, (*wire)(r))
+}
+
+type input struct {
+	Schema string    `json:"schema"`
+	TaskID string    `json:"task_id"`
+	By     string    `json:"by"`
+	Text   string    `json:"text"`
+	At     time.Time `json:"at"`
+}
+
+func taskFor(s *jobs.Store, id string) (jobs.Task, error) {
+	var t jobs.Task
+	if !identifier.MatchString(id) {
+		return t, ErrRestricted
+	}
+	b, e := s.Root.ReadFile("tasks/" + id + "/task.json")
+	if e != nil || strict(b, &t) != nil || t.ID != id || t.Study == "" {
+		return t, ErrRestricted
+	}
+	return t, nil
+}
+
+// RecordInput is only for the researcher input handler. Stage never creates inputs.
+func RecordInput(s *jobs.Store, task, by, text string) (string, error) {
+	var id string
+	e := s.Locked(func() error {
+		if _, e := taskFor(s, task); e != nil || by == "" || text == "" || !utf8.ValidString(text) {
+			return ErrRestricted
+		}
+		b, e := json.Marshal(input{"ariadne.task-input/v1", task, by, text, time.Now().UTC()})
+		if e != nil {
+			return e
+		}
+		id = "in-" + hash(b)[:32]
+		dir := "tasks/" + task + "/inputs"
+		if e = s.Root.MkdirAll(dir, 0700); e != nil {
+			return e
+		}
+		return write(s.Root, dir+"/"+id+".json", os.O_EXCL, b, nil)
+	})
+	return id, e
+}
+
+type response = jobs.Response
+
+func inherits(old Record, a Access, sel selection, reply bool) bool {
+	if !old.Passed || old.Study != a.Study || old.Recipient != a.Recipient {
+		return false
+	}
+	switch old.Level {
+	case "summary":
+		return reply || a.Level != "full"
+	case "excerpt":
+		return a.Level == "excerpt" && old.Selection == a.Selection && old.SelectionSHA256 == sel.digest
+	case "full":
+		return reply && a.Level == "full"
+	}
+	return false
+}
+
+func replyBody(s *jobs.Store, j *jobs.Job, a Access, sel selection, st *state) (response, error) {
+
+	bad := func() (response, error) { return response{}, ErrRestricted }
+	ctx := st.records[j.ContextID]
+	if j.Kind != "model_turn" || j.Executor != a.Recipient || j.Accepted == "" || j.Receipt == nil || j.Receipt.JobID != j.ID || !inherits(ctx, a, sel, true) || j.ContextSHA256 != ctx.SHA256 {
+		return bad()
+	}
+	if _, e := readContent(s.Root, ctx); e != nil {
+		return bad()
+	}
+	_, t, e := s.Turn(j)
+	if e != nil || t.Channel != ctx.Channel {
+		return bad()
+	}
+	return t.Response, nil
+}
+func status(j *jobs.Job) (any, error) {
+	if !slices.Contains([]string{"run", "preview", "model_turn", "tool_call", "assist", "yuki"}, j.Kind) ||
+		!slices.Contains([]string{"registered", "reserved", "intent", "started", "exited", "abandoned", "unverified"}, j.Exec) ||
+		!slices.Contains([]string{"", "succeeded", "failed", "stopped", "blocked", "abandoned"}, j.Outcome) ||
+		!slices.Contains([]jobs.Wait{"", "researcher_input", "paused", "takeover", "budget_confirm"}, j.Waiting) {
+		return nil, ErrRestricted
+	}
+	return map[string]any{"job_id": j.ID, "kind": j.Kind, "exec": j.Exec, "outcome": j.Outcome, "waiting": j.Waiting}, nil
+}
+
+const instructions = "只根據已核准的資料回答。可用工具：describe_run。"
+
+func (c *Catalog) resolve(s *jobs.Store, ref Reference, a Access, sel selection, st *state) (any, error) {
+	if ref.Kind == "copy" {
+		if ref.ID != "" || ref.TaskID != "" {
+			return nil, ErrRestricted
+		}
+		return c.copy(sel, ref.Seed, a.Level == "full")
+	}
+	if !identifier.MatchString(ref.ID) || ref.Seed != "" || ref.Kind != "input" && ref.TaskID != "" {
+		return nil, ErrRestricted
+	}
+	switch ref.Kind {
+	case "template":
+		if ref.ID == "system" {
+			return instructions, nil
+		}
+	case "input":
+		task, e := taskFor(s, ref.TaskID)
+		if e != nil || task.Study != a.Study {
+			return nil, ErrRestricted
+		}
+		var x input
+		b, e := s.Root.ReadFile("tasks/" + ref.TaskID + "/inputs/" + ref.ID + ".json")
+		if e == nil && ref.ID == "in-"+hash(b)[:32] && strict(b, &x) == nil && x.Schema == "ariadne.task-input/v1" && x.TaskID == ref.TaskID && x.By != "" && !x.At.IsZero() {
+			return x.Text, nil
+		}
+	case "reply", "status":
+		j, e := s.Get(ref.ID)
+		if e != nil {
+			return nil, ErrRestricted
+		}
+		task, e := taskFor(s, j.TaskID)
+		if e != nil || task.Study != a.Study {
+			return nil, ErrRestricted
+		}
+		if ref.Kind == "status" {
+			return status(j)
+		}
+		return replyBody(s, j, a, sel, st)
+	case "published":
+		old := st.records[ref.ID]
+		if old.Kind != "publish" || !inherits(old, a, sel, false) {
+			return nil, ErrRestricted
+		}
+		raw, e := readContent(s.Root, old)
+		return json.RawMessage(raw), e
+	}
+	return nil, ErrRestricted
+}
+
+// Stage produces a single, ordered JSON array. The sender reads content.json
+// verbatim after a successful delivery. One reference cannot add free text.
+func (c *Catalog) Stage(s *jobs.Store, id string, a Access, refs []Reference) (Record, error) {
+	return c.deliver(s, id, a, "stage", refs, func(st *state, sel selection) ([]byte, []aggregate, error) {
+		if len(refs) == 0 {
+			return nil, nil, ErrRestricted
+		}
+		var parts []any
+		var visible, sequence []string
+		var pieces []piece
+		for _, ref := range refs {
+			part, e := c.resolve(s, ref, a, sel, st)
+			if e != nil {
+				return nil, nil, e
+			}
+			parts = append(parts, part)
+			switch v := part.(type) {
+			case string:
+				visible = append(visible, v)
+				sequence = append(sequence, v)
+				pieces = append(pieces, piece{v, []string{v}, true})
+			case map[string]string:
+				for _, name := range slices.Sorted(maps.Keys(v)) {
+					visible = append(visible, name, v[name])
+					sequence = append(sequence, v[name])
+					pieces = append(pieces, piece{all: v[name], each: []string{v[name]}})
+				}
+			case json.RawMessage:
+				// Published numbers were checked against the ledger. Only strings
+				// participate in cross-reference text checks.
+				fields, values, _ := inspectJSON(v)
+				visible = append(visible, fields...)
+				sequence = append(sequence, values...)
+				joined := strings.Join(values, "")
+				pieces = append(pieces, piece{all: joined, each: []string{joined}})
+			default:
+				raw, e := json.Marshal(v)
+				if e != nil {
+					return nil, nil, e
+				}
+				visible = append(visible, string(raw))
+				if reply, ok := part.(response); ok {
+					// Names and keys around an argument must not hide that its
+					// text continues the previous reference.
+					sequence = append(sequence, reply.Text)
+					pieces = append(pieces, spoken(reply)...)
+					for _, call := range reply.ToolCalls {
+						_, values, _ := inspectJSON(call.Arguments)
+						sequence = append(sequence, values...)
+					}
+				} else {
+					sequence = append(sequence, string(raw))
+					pieces = append(pieces, piece{all: string(raw), each: []string{string(raw)}})
+				}
+			}
+		}
+		body, e := json.Marshal(parts)
+		if e != nil {
+			return nil, nil, e
+		}
+		for _, v := range visible {
+			if c.inspect(sel, v, a.Level == "full") != nil {
+				return body, nil, ErrRestricted
+			}
+		}
+		if e = c.text(sel, strings.Join(sequence, ""), a.Level == "full"); e != nil {
+			return body, nil, e
+		}
+		return body, nil, c.across(sel, pieces, a.Level == "full")
+	})
+}
+
+// piece is one part of a delivery as its recipient can read it: everything in
+// order, and each value alone. Prose is free text whose numbers were not
+// checked against published results.
+type piece struct {
+	all   string
+	each  []string
+	prose bool
+}
+
+// spoken lists the text of a reply, then its calls with every name and value.
+func spoken(r response) []piece {
+	out := []piece{{r.Text, []string{r.Text}, true}}
+	var calls piece
+	for _, call := range r.ToolCalls {
+		fields, _, _ := inspectJSON(call.Arguments)
+		calls.each = append(append(calls.each, call.ID, call.Name), fields...)
+	}
+	if len(calls.each) > 0 {
+		calls.all = strings.Join(calls.each, "")
+		out = append(out, calls)
+	}
+	return out
+}
+
+// across finds originals and rows divided between neighbouring parts. Empty
+// parts do not separate their neighbours.
+func (c *Catalog) across(sel selection, list []piece, full bool) error {
+	list = slices.DeleteFunc(list, func(p piece) bool { return p.all == "" })
+	var all strings.Builder
+	for i, p := range list {
+		all.WriteString(p.all)
+		if i == 0 {
+			continue
+		}
+		before := list[i-1]
+		for _, a := range before.each {
+			for _, b := range p.each {
+				if e := c.text(sel, a+b, full); e != nil {
+					return e
+				}
+			}
+		}
+	}
+	if e := c.text(sel, all.String(), full); e != nil {
+		return e
+	}
+	for start := 0; start < len(list); start++ {
+		end := start
+		var run []string
+		for ; end < len(list) && list[end].prose; end++ {
+			run = append(run, list[end].all)
+		}
+		if len(run) > 1 {
+			for _, gap := range []string{"", " "} {
+				if e := c.inspect(sel, strings.Join(run, gap), full); e != nil {
+					return e
+				}
+			}
+		}
+		start = end
+	}
+	return nil
+}
