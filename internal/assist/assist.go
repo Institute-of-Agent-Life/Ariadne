@@ -230,6 +230,7 @@ func (x *work) save() error {
 // follow owns the assistant from its first moment to the final record.
 func (x *work) follow(p *process) error {
 	s, id := x.Store, x.job.ID
+	defer p.gate.Close()
 	// The time runs from the start. Slow records below do not extend it.
 	watched := make(chan Exit, 1)
 	go func() { watched <- x.watch(p) }()
@@ -240,9 +241,13 @@ func (x *work) follow(p *process) error {
 		exit()
 		return errors.Join(err, s.Lost(id))
 	}
+	if err := s.Boundary("assist-forked"); err != nil {
+		return fail(err)
+	}
 	if err := s.Accept(id, p.name()); err != nil {
 		return fail(err)
 	}
+	p.open()
 	if err := s.Boundary("assist-started"); err != nil {
 		return fail(err)
 	}
