@@ -1,0 +1,20 @@
+{
+  "synthetic": true,
+  "kind": "sequence",
+  "id": "peer-old-sequence",
+  "study": {
+    "id": "t04",
+    "synthetic": true
+  },
+  "session": "peer-old",
+  "version": 1,
+  "at": "2025-09-17T09:10:00Z",
+  "exits": [
+    "2025-01",
+    "2025-06"
+  ],
+  "steps": [
+    "sample",
+    "spec"
+  ]
+}

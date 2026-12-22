@@ -1,0 +1,192 @@
+{
+  "schema": "ariadne.lineage/v1",
+  "synthetic": true,
+  "study": {
+    "id": "p10-literature",
+    "question": "合成回覆速度如何影響預期未來響應性？"
+  },
+  "branch": {
+    "id": "base",
+    "label": "合成 T05",
+    "parent": null,
+    "purpose": "合成招募情境"
+  },
+  "coefficient": {
+    "term": "speed:urgency",
+    "label": "速度與緊迫性交互"
+  },
+  "rules": {
+    "all": {
+      "label": "單次回信",
+      "dedupe": "保留全部",
+      "weights": "等權",
+      "missing": "完整個案",
+      "threshold": "無",
+      "restore": "無"
+    }
+  },
+  "levels": {
+    "sample": {
+      "file": "outputs/out/sample.csv",
+      "key": "unit"
+    },
+    "unit": {
+      "file": "outputs/out/units.csv",
+      "key": "unit",
+      "columns": {
+        "product": "person",
+        "time": "month",
+        "value": "fast",
+        "numerator": "numerator",
+        "denominator": "denominator",
+        "status": "status",
+        "in_sample": "in_sample"
+      }
+    },
+    "membership": {
+      "file": "outputs/out/membership.csv",
+      "key": "record",
+      "unit": "unit",
+      "columns": {
+        "kept": "kept",
+        "reason_code": "reason_code",
+        "reason": "reason",
+        "weight": "weight",
+        "in_numerator": "in_numerator",
+        "group": "group",
+        "representative": "representative",
+        "rule": "rule",
+        "rule_version": "rule_version",
+        "label_version": "label_version"
+      }
+    },
+    "record": {
+      "file": "evidence/files/data/panel.csv",
+      "key": "record",
+      "unit": "unit",
+      "columns": {
+        "text": "text",
+        "account": "person",
+        "order": "seq"
+      }
+    }
+  },
+  "theory": {
+    "nodes": [
+      {
+        "id": "speed",
+        "label": "回覆速度",
+        "kind": "construct"
+      },
+      {
+        "id": "resp",
+        "label": "預期未來響應性",
+        "kind": "mediator"
+      },
+      {
+        "id": "warmth",
+        "label": "溫暖感",
+        "kind": "mediator"
+      },
+      {
+        "id": "ability",
+        "label": "能力感",
+        "kind": "mediator"
+      },
+      {
+        "id": "intent",
+        "label": "錄用意願",
+        "kind": "construct"
+      },
+      {
+        "id": "urgency",
+        "label": "招聘緊迫性",
+        "kind": "moderator"
+      },
+      {
+        "id": "trust",
+        "label": "信任感",
+        "kind": "construct"
+      }
+    ],
+    "edges": [
+      {
+        "id": "speed-resp",
+        "from": "speed",
+        "to": "resp",
+        "kind": "mediation",
+        "term": "speed"
+      },
+      {
+        "id": "resp-warmth",
+        "from": "resp",
+        "to": "warmth",
+        "kind": "mediation",
+        "term": "resp"
+      },
+      {
+        "id": "resp-ability",
+        "from": "resp",
+        "to": "ability",
+        "kind": "mediation",
+        "term": "resp"
+      },
+      {
+        "id": "warmth-intent",
+        "from": "warmth",
+        "to": "intent",
+        "kind": "mediation",
+        "term": "warmth"
+      },
+      {
+        "id": "ability-intent",
+        "from": "ability",
+        "to": "intent",
+        "kind": "mediation",
+        "term": "ability"
+      },
+      {
+        "id": "w-urgency",
+        "from": "urgency",
+        "to": "speed-resp",
+        "kind": "moderation",
+        "term": "speed:urgency"
+      }
+    ]
+  },
+  "flow": {
+    "nodes": [
+      {
+        "id": "panel",
+        "kind": "input",
+        "label": "合成資料",
+        "file": "evidence/files/data/panel.csv",
+        "key": "unit"
+      },
+      {
+        "id": "fit",
+        "kind": "estimate",
+        "label": "OLS",
+        "terms": [
+          "speed",
+          "urgency",
+          "speed:urgency"
+        ]
+      }
+    ],
+    "edges": [
+      {
+        "id": "fit-data",
+        "from": "panel",
+        "to": "fit"
+      }
+    ]
+  },
+  "binds": [
+    {
+      "theory": "w-urgency",
+      "flow": "fit",
+      "relation": "estimated_by"
+    }
+  ]
+}

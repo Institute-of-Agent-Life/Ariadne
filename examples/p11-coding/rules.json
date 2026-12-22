@@ -1,0 +1,502 @@
+{
+  "synthetic": true,
+  "rows": [
+    {
+      "item": "out",
+      "language": "en",
+      "text": "fix",
+      "group": "x",
+      "score": 1,
+      "dataset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "dataset",
+        "id": "second",
+        "version": 1,
+        "sha256": "38ae77637cd5651b50f66b8ca5883e96257abb9ed82583d58d6c0e3d35304bdc"
+      }
+    },
+    {
+      "item": "except",
+      "language": "zh",
+      "text": "補",
+      "group": "p",
+      "score": 1,
+      "dataset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "dataset",
+        "id": "second",
+        "version": 1,
+        "sha256": "38ae77637cd5651b50f66b8ca5883e96257abb9ed82583d58d6c0e3d35304bdc"
+      }
+    },
+    {
+      "item": "drop",
+      "language": "zh",
+      "text": "略",
+      "group": "d",
+      "score": 0,
+      "dataset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "dataset",
+        "id": "second",
+        "version": 1,
+        "sha256": "38ae77637cd5651b50f66b8ca5883e96257abb9ed82583d58d6c0e3d35304bdc"
+      }
+    },
+    {
+      "item": "dup",
+      "language": "zh",
+      "text": "補",
+      "group": "a",
+      "score": 1,
+      "dataset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "dataset",
+        "id": "second",
+        "version": 1,
+        "sha256": "38ae77637cd5651b50f66b8ca5883e96257abb9ed82583d58d6c0e3d35304bdc"
+      }
+    },
+    {
+      "item": "maybe",
+      "language": "zh",
+      "text": "補",
+      "group": "m",
+      "score": null,
+      "dataset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "dataset",
+        "id": "second",
+        "version": 1,
+        "sha256": "38ae77637cd5651b50f66b8ca5883e96257abb9ed82583d58d6c0e3d35304bdc"
+      }
+    },
+    {
+      "item": "both",
+      "language": "zh",
+      "text": "補好",
+      "group": "b",
+      "score": 1,
+      "dataset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "dataset",
+        "id": "second",
+        "version": 1,
+        "sha256": "38ae77637cd5651b50f66b8ca5883e96257abb9ed82583d58d6c0e3d35304bdc"
+      }
+    },
+    {
+      "item": "ok",
+      "language": "zh",
+      "text": "補",
+      "group": "a",
+      "score": 2,
+      "dataset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "dataset",
+        "id": "second",
+        "version": 1,
+        "sha256": "38ae77637cd5651b50f66b8ca5883e96257abb9ed82583d58d6c0e3d35304bdc"
+      }
+    },
+    {
+      "item": "none",
+      "language": "zh",
+      "text": "好嗎",
+      "group": "n",
+      "score": 1,
+      "dataset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "dataset",
+        "id": "second",
+        "version": 1,
+        "sha256": "38ae77637cd5651b50f66b8ca5883e96257abb9ed82583d58d6c0e3d35304bdc"
+      }
+    }
+  ],
+  "language": "zh",
+  "exceptions": [
+    {
+      "dataset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "dataset",
+        "id": "second",
+        "version": 1,
+        "sha256": "38ae77637cd5651b50f66b8ca5883e96257abb9ed82583d58d6c0e3d35304bdc"
+      },
+      "item": "except"
+    }
+  ],
+  "drop": "略",
+  "labels": [
+    "補",
+    "補好"
+  ],
+  "exclusive": [
+    "negative",
+    "positive"
+  ],
+  "swap": [
+    {
+      "item": "A",
+      "g": "g1",
+      "h": "h1",
+      "rank": 0
+    },
+    {
+      "item": "B",
+      "g": "g1",
+      "h": "h1",
+      "rank": 1
+    },
+    {
+      "item": "C",
+      "g": "g2",
+      "h": "h1",
+      "rank": 2
+    }
+  ],
+  "order": [
+    0,
+    1,
+    2
+  ],
+  "steps": [
+    "dedupe:g",
+    "filter:A",
+    "dedupe:h"
+  ],
+  "comments": {
+    "m1": "補",
+    "m2": "補",
+    "m3": "補",
+    "new": "補"
+  },
+  "studies": [
+    "jia",
+    "yi"
+  ],
+  "corrections": {
+    "jia": "keep_original",
+    "yi": "accept_correction"
+  },
+  "version": 1,
+  "script": {
+    "min_score": 1
+  },
+  "accept": {
+    "mode": "items",
+    "items": [
+      {
+        "dataset": {
+          "study": {
+            "id": "jia",
+            "synthetic": true
+          },
+          "kind": "dataset",
+          "id": "first",
+          "version": 1,
+          "sha256": "13fb8661a30d15c2ff4acdbce9476aaa4725ba85ff4bd392c16dc3dac7e4189a"
+        },
+        "item": "m1"
+      },
+      {
+        "dataset": {
+          "study": {
+            "id": "jia",
+            "synthetic": true
+          },
+          "kind": "dataset",
+          "id": "first",
+          "version": 1,
+          "sha256": "13fb8661a30d15c2ff4acdbce9476aaa4725ba85ff4bd392c16dc3dac7e4189a"
+        },
+        "item": "m2"
+      }
+    ]
+  },
+  "manual": [
+    {
+      "dataset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "dataset",
+        "id": "first",
+        "version": 1,
+        "sha256": "13fb8661a30d15c2ff4acdbce9476aaa4725ba85ff4bd392c16dc3dac7e4189a"
+      },
+      "item": "m1"
+    },
+    {
+      "dataset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "dataset",
+        "id": "first",
+        "version": 1,
+        "sha256": "13fb8661a30d15c2ff4acdbce9476aaa4725ba85ff4bd392c16dc3dac7e4189a"
+      },
+      "item": "m2"
+    }
+  ],
+  "later": [
+    {
+      "dataset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "dataset",
+        "id": "second",
+        "version": 1,
+        "sha256": "38ae77637cd5651b50f66b8ca5883e96257abb9ed82583d58d6c0e3d35304bdc"
+      },
+      "item": "new"
+    }
+  ],
+  "locked": {
+    "dataset": {
+      "study": {
+        "id": "jia",
+        "synthetic": true
+      },
+      "kind": "dataset",
+      "id": "first",
+      "version": 1,
+      "sha256": "13fb8661a30d15c2ff4acdbce9476aaa4725ba85ff4bd392c16dc3dac7e4189a"
+    },
+    "item": "m3",
+    "label": "positive",
+    "by": "researcher",
+    "reason": "引用他人"
+  },
+  "ruleset": {
+    "study": {
+      "id": "jia",
+      "synthetic": true
+    },
+    "kind": "ruleset",
+    "id": "review",
+    "version": 1,
+    "sha256": "ed83b2a04a30eaa664985d7b9f131876bad92124e6fab402d63847dff29d5d88"
+  },
+  "actions": [
+    {
+      "op": "approve",
+      "study": "jia",
+      "ruleset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "ruleset",
+        "id": "review",
+        "version": 1,
+        "sha256": "ed83b2a04a30eaa664985d7b9f131876bad92124e6fab402d63847dff29d5d88"
+      },
+      "effect_seq": 1,
+      "scope": {
+        "dataset": {
+          "study": {
+            "id": "jia",
+            "synthetic": true
+          },
+          "kind": "dataset",
+          "id": "first",
+          "version": 1,
+          "sha256": "13fb8661a30d15c2ff4acdbce9476aaa4725ba85ff4bd392c16dc3dac7e4189a"
+        }
+      },
+      "intent": null
+    },
+    {
+      "op": "approve",
+      "study": "yi",
+      "ruleset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "ruleset",
+        "id": "review",
+        "version": 1,
+        "sha256": "ed83b2a04a30eaa664985d7b9f131876bad92124e6fab402d63847dff29d5d88"
+      },
+      "effect_seq": 1,
+      "scope": {
+        "dataset": {
+          "study": {
+            "id": "yi",
+            "synthetic": true
+          },
+          "kind": "dataset",
+          "id": "first",
+          "version": 1,
+          "sha256": "4d514b626201bde3d04a7f9a641ef4a0c01fce6b71fa1026d4fda2212bbcfe27"
+        }
+      },
+      "intent": null
+    },
+    {
+      "op": "prepare",
+      "study": "yi",
+      "ruleset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "ruleset",
+        "id": "review",
+        "version": 1,
+        "sha256": "ed83b2a04a30eaa664985d7b9f131876bad92124e6fab402d63847dff29d5d88"
+      },
+      "effect_seq": 1,
+      "scope": {
+        "dataset": {
+          "study": {
+            "id": "yi",
+            "synthetic": true
+          },
+          "kind": "dataset",
+          "id": "first",
+          "version": 1,
+          "sha256": "4d514b626201bde3d04a7f9a641ef4a0c01fce6b71fa1026d4fda2212bbcfe27"
+        }
+      },
+      "intent": "apply"
+    },
+    {
+      "op": "withdraw",
+      "study": "jia",
+      "ruleset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "ruleset",
+        "id": "review",
+        "version": 1,
+        "sha256": "ed83b2a04a30eaa664985d7b9f131876bad92124e6fab402d63847dff29d5d88"
+      },
+      "effect_seq": 2,
+      "scope": {
+        "dataset": {
+          "study": {
+            "id": "jia",
+            "synthetic": true
+          },
+          "kind": "dataset",
+          "id": "first",
+          "version": 1,
+          "sha256": "13fb8661a30d15c2ff4acdbce9476aaa4725ba85ff4bd392c16dc3dac7e4189a"
+        }
+      },
+      "intent": null
+    },
+    {
+      "op": "publish",
+      "study": "yi",
+      "ruleset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "ruleset",
+        "id": "review",
+        "version": 1,
+        "sha256": "ed83b2a04a30eaa664985d7b9f131876bad92124e6fab402d63847dff29d5d88"
+      },
+      "effect_seq": 1,
+      "scope": {
+        "dataset": {
+          "study": {
+            "id": "yi",
+            "synthetic": true
+          },
+          "kind": "dataset",
+          "id": "first",
+          "version": 1,
+          "sha256": "4d514b626201bde3d04a7f9a641ef4a0c01fce6b71fa1026d4fda2212bbcfe27"
+        }
+      },
+      "intent": "apply"
+    }
+  ],
+  "misuse": {
+    "dataset": {
+      "study": {
+        "id": "jia",
+        "synthetic": true
+      },
+      "kind": "dataset",
+      "id": "first",
+      "version": 1,
+      "sha256": "13fb8661a30d15c2ff4acdbce9476aaa4725ba85ff4bd392c16dc3dac7e4189a"
+    },
+    "item": "old",
+    "actual": "positive",
+    "reviewed": "negative",
+    "version": 1
+  },
+  "adoptions": [
+    {
+      "study": "jia",
+      "ruleset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "ruleset",
+        "id": "review",
+        "version": 1,
+        "sha256": "ed83b2a04a30eaa664985d7b9f131876bad92124e6fab402d63847dff29d5d88"
+      },
+      "preview": true
+    },
+    {
+      "study": "yi",
+      "ruleset": {
+        "study": {
+          "id": "jia",
+          "synthetic": true
+        },
+        "kind": "ruleset",
+        "id": "review",
+        "version": 1,
+        "sha256": "ed83b2a04a30eaa664985d7b9f131876bad92124e6fab402d63847dff29d5d88"
+      },
+      "preview": true
+    }
+  ]
+}

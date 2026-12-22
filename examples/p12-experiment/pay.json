@@ -1,0 +1,7 @@
+{
+  "action": "pay",
+  "scope": "speed",
+  "amount_micros": 240,
+  "by": "researcher",
+  "reason": "合成預算"
+}

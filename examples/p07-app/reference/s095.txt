@@ -1,0 +1,4 @@
+N= 62
+term estimate se
+lag_active 6.565495336199628e-06 0.0032820372861546696
+END MODEL

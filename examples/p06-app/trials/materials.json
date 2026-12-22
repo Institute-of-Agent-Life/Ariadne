@@ -1,0 +1,20 @@
+{
+  "synthetic": true,
+  "materials": [
+    {
+      "id": "sample-a",
+      "equiv": "a",
+      "difficulty": 2
+    },
+    {
+      "id": "sample-b",
+      "equiv": "b",
+      "difficulty": 2
+    },
+    {
+      "id": "sample-c",
+      "equiv": "c",
+      "difficulty": 2
+    }
+  ]
+}

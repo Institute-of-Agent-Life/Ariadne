@@ -1,0 +1,123 @@
+{
+  "plot_inputs": {
+    "before": [
+      "a",
+      "b"
+    ],
+    "after": [
+      "b"
+    ]
+  },
+  "scripts": {
+    "py_note": [
+      "py",
+      "s = '#' # old",
+      "s = '#' # new"
+    ],
+    "py_literal": [
+      "py",
+      "s = '#'",
+      "s = '!'"
+    ],
+    "R_note": [
+      "R",
+      "s <- \"#\" # old",
+      "s <- \"#\" # new"
+    ],
+    "R_literal": [
+      "R",
+      "s <- \"#\"",
+      "s <- \"!\""
+    ],
+    "do_note": [
+      "do",
+      "local s \"//\" // old",
+      "local s \"//\" // new"
+    ],
+    "do_literal": [
+      "do",
+      "local s \"//\"",
+      "local s \"!\""
+    ],
+    "indent": [
+      "py",
+      "if a:\n x=1\n y=2",
+      "if a:\n x=1\ny=2"
+    ],
+    "dynamic": [
+      "py",
+      "eval(s)",
+      "eval(s) # note"
+    ],
+    "encoding": [
+      "py",
+      "# coding: utf-8\nx=1",
+      "# coding: latin-1\nx=1"
+    ],
+    "sample": [
+      "py",
+      "keep=x>0",
+      "keep=x>1"
+    ]
+  },
+  "figure": {
+    "data": {
+      "path": "plot.csv",
+      "sha256": "0253128aeebf4b6ec4c80ce790f618b420480e101a180036cf7a8e796cdaf298"
+    },
+    "spec": {
+      "variables": [
+        "score"
+      ],
+      "units": "share",
+      "scale": "linear",
+      "direction": "+",
+      "groups": [
+        "a",
+        "b"
+      ],
+      "range": [
+        0,
+        1
+      ],
+      "title": "合成比較",
+      "note": "合成"
+    },
+    "script": "plot(rows)",
+    "style": {
+      "font": "A"
+    }
+  },
+  "edits": {
+    "title": {
+      "title": "比較"
+    },
+    "unit": {
+      "units": "percent"
+    },
+    "font": {
+      "font": "B"
+    },
+    "coordinates": {
+      "range": [
+        0,
+        2
+      ]
+    },
+    "filter": {
+      "script": "plot(rows[rows.group!='a'])"
+    }
+  },
+  "citation": [
+    [
+      "p",
+      "original",
+      1
+    ],
+    [
+      "p",
+      "original",
+      2
+    ]
+  ]
+}

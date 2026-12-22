@@ -10,9 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -122,7 +124,40 @@ func (s *Store) syncDir(dir string) error {
 	defer f.Close()
 	return f.Sync()
 }
+
+// ErrReceived refuses work in the workspace of an opened handoff.
+var ErrReceived = fmt.Errorf("交接包工作區只供閱讀: %w", fs.ErrPermission)
+
+// Received reports a workspace that came out of a handoff. Such a workspace
+// carries evidence only. Any one of the three marks is enough, so removing the
+// relocation file does not turn it into a place where work can run.
+func Received(work *os.Root) error {
+	for _, name := range []string{"relocation.json", "events-index.json"} {
+		if _, e := work.Lstat(name); e == nil {
+			return ErrReceived
+		} else if !errors.Is(e, fs.ErrNotExist) {
+			return e
+		}
+	}
+	dir, e := filepath.EvalSymlinks(work.Name())
+	if e == nil {
+		dir, e = filepath.Abs(dir)
+	}
+	if e != nil {
+		return e
+	}
+	if _, e = os.Lstat(filepath.Join(dir, "..", "bundle.json")); e == nil {
+		return ErrReceived
+	} else if !errors.Is(e, fs.ErrNotExist) {
+		return e
+	}
+	return nil
+}
+
 func (s *Store) lock(name string, nb bool) (*os.File, error) {
+	if e := Received(s.Root); e != nil {
+		return nil, e
+	}
 	f, e := s.Root.OpenFile(name, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
 	// Concurrent first opens on Darwin can lose the O_CREAT lookup.
 	// Only join the winner's permanent lock file.

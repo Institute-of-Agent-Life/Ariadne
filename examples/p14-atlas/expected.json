@@ -1,0 +1,1065 @@
+{
+  "share": {
+    "retained_permissions": 2,
+    "inadequate": 1,
+    "probe_size": 3,
+    "comparison": [
+      true,
+      true,
+      true
+    ],
+    "access_counts": {
+      "see": 3,
+      "search": 3,
+      "similar": 4,
+      "borrow": 16,
+      "run": 6,
+      "export": 0,
+      "cite": 0,
+      "compare": 6
+    },
+    "excerpt": true,
+    "checked": 2,
+    "changed_labels": true,
+    "batch": "ok",
+    "publications": [
+      [
+        0,
+        null
+      ],
+      [
+        1,
+        "撤回前已提交"
+      ],
+      [
+        0,
+        "撤回前已提交"
+      ],
+      [
+        1,
+        null
+      ]
+    ],
+    "target_results": [
+      "changed",
+      "changed",
+      "changed",
+      "changed"
+    ],
+    "borrow": {
+      "definition": {
+        "copy": [
+          "definition:parent",
+          true
+        ],
+        "edit": "encode",
+        "stop": [
+          "no_auto",
+          true
+        ]
+      },
+      "ruleset": {
+        "copy": [
+          "ruleset",
+          true
+        ],
+        "edit": "apply",
+        "stop": [
+          "no_run",
+          true
+        ]
+      },
+      "measure": {
+        "copy": [
+          "scale",
+          true
+        ],
+        "edit": "units_language",
+        "stop": [
+          "no_measure",
+          true
+        ]
+      },
+      "judgment_event": {
+        "copy": [
+          "borrowed_case",
+          true
+        ],
+        "edit": "separate",
+        "stop": [
+          "disabled",
+          true
+        ]
+      },
+      "script": {
+        "copy": [
+          "script_copy",
+          true
+        ],
+        "edit": "preview",
+        "stop": [
+          "no_proposal",
+          true
+        ]
+      },
+      "claim": {
+        "copy": [
+          "borrowed_claim",
+          true
+        ],
+        "edit": "annotate",
+        "stop": [
+          "restricted",
+          true
+        ]
+      }
+    },
+    "requests": 2,
+    "owner": [
+      "甲",
+      "乙"
+    ],
+    "nested": false,
+    "visible": [
+      "乙"
+    ],
+    "denied": [
+      false,
+      false,
+      false
+    ],
+    "similar": [
+      true,
+      false
+    ],
+    "after": [
+      "title"
+    ],
+    "fields": [
+      2,
+      1
+    ],
+    "propagation": {
+      "乙": "changed",
+      "戊": "unchanged",
+      "己": "not_run",
+      "丙": "restricted"
+    },
+    "stages": {
+      "己": "待授權"
+    },
+    "summary": "not_run",
+    "old_only": false,
+    "effects": [
+      "void",
+      "published",
+      "committed",
+      "published"
+    ],
+    "dispatch": [
+      "blocked",
+      "blocked",
+      "blocked",
+      "allowed"
+    ],
+    "independent": true,
+    "inherited": [
+      true,
+      false
+    ],
+    "targets": 4,
+    "other_label": "unknown",
+    "new_only": true,
+    "private_equal": true,
+    "direct_equal": true,
+    "detail": [
+      "fields",
+      "ref"
+    ],
+    "hidden_count": false,
+    "locks": [
+      "coding",
+      "share",
+      "access"
+    ],
+    "announcement": false
+  },
+  "atlas": {
+    "no_threshold_zero_distance": [
+      11
+    ],
+    "negative_gaps": [
+      [
+        16,
+        15
+      ],
+      [
+        17,
+        2
+      ],
+      [
+        15
+      ],
+      [
+        -2
+      ],
+      [
+        8
+      ],
+      [
+        5
+      ],
+      [
+        14
+      ]
+    ],
+    "partial_states": [
+      [
+        "supported",
+        "insufficient_data"
+      ]
+    ],
+    "sample_positive": 1,
+    "threshold_gaps": [
+      [
+        4,
+        3
+      ],
+      [
+        4,
+        -13
+      ],
+      [
+        3
+      ],
+      [
+        -15
+      ],
+      [
+        -4
+      ],
+      [
+        -5
+      ],
+      [
+        3
+      ]
+    ],
+    "registered": 13,
+    "mapped_cells": 2,
+    "all_platforms": 7,
+    "excluded_incoming": 1,
+    "seed_only": 5,
+    "snapshot_revoked": true,
+    "intervals": [
+      "reached",
+      "reached",
+      "reached",
+      "reached",
+      "below",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "unregistered",
+      "contains_zero",
+      "reached"
+    ],
+    "states": [
+      "not_comparable",
+      "conflicting",
+      "supported",
+      "not_supported",
+      "unresolved",
+      "running",
+      "awaiting",
+      "failed",
+      "cancelled",
+      "insufficient_data",
+      "untried",
+      "unresolved",
+      "not_supported",
+      "supported"
+    ],
+    "partial": [
+      1,
+      2
+    ],
+    "coverage": [
+      8,
+      16
+    ],
+    "progress": null,
+    "repeat": [
+      20,
+      1,
+      5
+    ],
+    "overlap": "1/2",
+    "threshold_round": 8,
+    "mapped": 1,
+    "moderator": "none",
+    "disputed": true,
+    "previous": true,
+    "judgments": [
+      "duplicate",
+      "different"
+    ],
+    "raw": "r10",
+    "presets": 3,
+    "saved": [
+      "cleaning",
+      "platform",
+      "edge",
+      "state",
+      "information"
+    ],
+    "included": 1,
+    "snapshot": "restricted",
+    "dynamic": [
+      "included",
+      "pending"
+    ],
+    "layers": [
+      "trial",
+      "pending",
+      "unknown",
+      "branch",
+      "unverified"
+    ],
+    "isolated": true,
+    "hidden": true,
+    "entries": true,
+    "takeover": true,
+    "unchanged": true,
+    "at_one": [
+      "closed",
+      "trial"
+    ],
+    "changes": [
+      "trial",
+      "question",
+      "resolved",
+      "reopened"
+    ],
+    "resume": true,
+    "combination_states": [
+      "not_comparable",
+      "conflicting",
+      "supported",
+      "not_supported",
+      "unresolved",
+      "running",
+      "awaiting",
+      "failed",
+      "cancelled",
+      "insufficient_data",
+      "untried",
+      "unresolved",
+      "not_supported",
+      "supported",
+      "mixed",
+      "not_applicable",
+      "not_applicable",
+      "protected"
+    ],
+    "cell": [
+      "not_comparable",
+      "conflicting",
+      "supported",
+      "not_supported",
+      "unresolved",
+      "running",
+      "awaiting",
+      "failed",
+      "cancelled",
+      "insufficient_data",
+      "untried",
+      "unresolved",
+      "mixed",
+      "not_applicable",
+      "not_applicable",
+      "protected",
+      "mixed"
+    ]
+  },
+  "explore": {
+    "multiple_reasons": 1,
+    "withheld": 2,
+    "n": 15,
+    "allocation": [
+      3,
+      2,
+      1
+    ],
+    "first": [
+      "ab",
+      "ac",
+      "ad"
+    ],
+    "changed": true,
+    "adaptive": [
+      "af",
+      "ae"
+    ],
+    "order": {
+      "planned": [
+        "ab",
+        "ac",
+        "ad",
+        "af",
+        "ae",
+        "df"
+      ],
+      "dispatched": [
+        "ab",
+        "ac",
+        "ad",
+        "af",
+        "ae",
+        "df"
+      ],
+      "completed": [
+        "ab",
+        "ac",
+        "ad",
+        "af",
+        "ae",
+        "df"
+      ]
+    },
+    "freedom": "df",
+    "counts": [
+      6,
+      9
+    ],
+    "branch": true,
+    "retained": true,
+    "weights": [
+      4294967296,
+      3221225472,
+      2147483648,
+      1073741824
+    ],
+    "percent": [
+      40,
+      30,
+      20,
+      10
+    ],
+    "uniform": [
+      25,
+      25,
+      25,
+      25
+    ],
+    "pool": true,
+    "draws": [
+      [
+        9832686616,
+        5696495146,
+        4834681464,
+        4147880349
+      ],
+      "DBCA"
+    ],
+    "equal": [
+      [
+        3,
+        1,
+        0,
+        0
+      ],
+      "DBAC"
+    ],
+    "override": [
+      "D",
+      "B",
+      "B"
+    ],
+    "ten": 10,
+    "reads": 0,
+    "excess": 1,
+    "required": 1,
+    "locked": true,
+    "dropped": true,
+    "cost": "exploration_budget",
+    "unknown": 4,
+    "remaining": [
+      5,
+      30,
+      10
+    ],
+    "reserved_minutes": 2,
+    "registrations": 7,
+    "spent": [
+      6,
+      36,
+      12
+    ],
+    "available": [
+      0,
+      0,
+      0
+    ],
+    "dispatch": [
+      "registered",
+      "occupied",
+      "registered",
+      "registered",
+      "registered",
+      "registered",
+      "registered",
+      "registered",
+      "exploration_stopped"
+    ],
+    "hits": [],
+    "preserved": [
+      true,
+      true
+    ],
+    "veto": true,
+    "setup_reason": "先選一條記錄",
+    "stopped": "exploration_stopped",
+    "setup": "needs_setup",
+    "attempts": [
+      1,
+      2
+    ],
+    "challenge_state": "direct",
+    "challenge_next": null,
+    "remaining_days": 6,
+    "challenge": true,
+    "untestable": false,
+    "attention": [
+      "confirmed",
+      "cannot_verify",
+      "already_seen"
+    ],
+    "scope": "cannot_verify",
+    "monthly": true,
+    "days": [
+      0,
+      1
+    ],
+    "authorized": [
+      true,
+      false
+    ],
+    "back": true,
+    "modified": true,
+    "draft": true,
+    "report": true
+  },
+  "retro": {
+    "unknown_steps": {
+      "origin": [],
+      "then": [],
+      "now": [],
+      "natural": [],
+      "v104-merge": [],
+      "v104-split": []
+    },
+    "cut_pending": 3,
+    "budget_left": 90,
+    "missing_seq": [
+      [],
+      [
+        2
+      ]
+    ],
+    "compared_until": [
+      3,
+      3
+    ],
+    "unread": 1,
+    "versions_count": 3,
+    "price_ok": true,
+    "scored": [
+      false
+    ],
+    "fixed": "matched",
+    "categories": [
+      "choice",
+      "choice",
+      "data"
+    ],
+    "exposed_now": true,
+    "start": [
+      "base"
+    ],
+    "at_one": [
+      "base"
+    ],
+    "late": [
+      false,
+      true
+    ],
+    "then": [
+      [
+        "comment",
+        "slow"
+      ],
+      [
+        "summary"
+      ]
+    ],
+    "now": [
+      "base",
+      "comment",
+      "late",
+      "slow",
+      "summary"
+    ],
+    "natural": [
+      [],
+      [
+        "comment"
+      ]
+    ],
+    "opening": false,
+    "foreign": false,
+    "expensive": "awaiting_authorization",
+    "saved": true,
+    "same_change": true,
+    "first": [
+      "sample",
+      "model",
+      "data"
+    ],
+    "counts": [
+      9,
+      10
+    ],
+    "eligibility": [
+      false,
+      true
+    ],
+    "trace": [
+      "sample",
+      "method",
+      "result"
+    ],
+    "endings": [
+      true,
+      false
+    ],
+    "original": true,
+    "revision": true,
+    "takeover": true,
+    "matched": [
+      "one",
+      "two"
+    ],
+    "gaps": [
+      "absent",
+      "missing"
+    ],
+    "time_equal": true,
+    "human": "human_change",
+    "hypothetical": "unknown",
+    "evidence": [
+      10,
+      10,
+      false,
+      true
+    ],
+    "method": true,
+    "model": [
+      1,
+      2
+    ],
+    "findings": [
+      1,
+      1,
+      1
+    ],
+    "initial": [
+      "甲",
+      "丙"
+    ],
+    "grouped": 2,
+    "unknown": 1,
+    "read_later": false,
+    "verdicts": [
+      "supported",
+      "unanswered",
+      "refuted"
+    ],
+    "isolation": true,
+    "modes": 3,
+    "prediction_first": true,
+    "branch": true,
+    "remaining": true,
+    "protected": true
+  },
+  "paper": {
+    "questions": 2,
+    "evidence_gaps": 1,
+    "critical_gap": 20,
+    "unreturned": [
+      [
+        "agy",
+        "split"
+      ]
+    ],
+    "groups": 4,
+    "distinguish": false,
+    "retained": 3,
+    "destinations": [
+      "extension",
+      "separate_study"
+    ],
+    "costs": [
+      8,
+      13
+    ],
+    "waiting": true,
+    "defer": true,
+    "reviews": 6,
+    "split_opinions": 6,
+    "sealed": true,
+    "reply": true,
+    "absent": 1,
+    "unsupported": [
+      "total"
+    ],
+    "stale": true,
+    "changed": true,
+    "old": true,
+    "figures": [
+      2,
+      1
+    ],
+    "units": [
+      "min",
+      "min"
+    ],
+    "leak": false,
+    "minutes": [
+      110,
+      140
+    ],
+    "decide_by": [
+      "2026-08-01T10:10:00Z",
+      "2026-08-01T09:40:00Z"
+    ],
+    "reuse": false,
+    "reopen": true,
+    "placeholder": true,
+    "opinions": [
+      [
+        {
+          "opinion": {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op0-0p1",
+            "version": 0,
+            "sha256": "dd14d01f75582c4e942423ef7ce45e43efb06d34cf91547582bac9fcc2faddbc"
+          },
+          "seat": "Claude Code",
+          "original": "total",
+          "history": [
+            "initial",
+            "narrow"
+          ],
+          "current": "draft",
+          "revision": "revision-0",
+          "reply": {
+            "id": "reply-0281e1a7f7585bb76b686c98510e7e8d5b869b49",
+            "on": {
+              "study": "甲",
+              "kind": "opinion",
+              "id": "op0-2p1",
+              "version": 0,
+              "sha256": "03a5d9bc51a792c3f0140444b38726e291c2cda6cace78dc994b0ab5652dad48"
+            },
+            "evidence": {
+              "study": "甲",
+              "kind": "evidence",
+              "id": "proof0-2p1",
+              "version": 1,
+              "sha256": "f867ca415b0709d22366aedfb8e9b98f776479f0217577a6f9fbb8e5699dd2a6"
+            },
+            "pair": {
+              "study": "甲",
+              "kind": "structure_pair",
+              "id": "pair",
+              "version": 0,
+              "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+            },
+            "structure": {
+              "study": "甲",
+              "kind": "paper_structure",
+              "id": "merged",
+              "version": 1,
+              "sha256": "760d84a738082e3856db65a34f594b493e0bd40a41190b01e073554a1eacb078"
+            }
+          }
+        },
+        {
+          "opinion": {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op0-1p1",
+            "version": 0,
+            "sha256": "cf03c7d637749743ea2fade6e99a50d77bee9c3abb4571b47e55f44c7fdf9c5e"
+          },
+          "seat": "Claude Code",
+          "original": "draft",
+          "history": [
+            "initial"
+          ],
+          "current": "draft"
+        },
+        {
+          "opinion": {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op0-1p2",
+            "version": 0,
+            "sha256": "0f75b69c9fc15766495b67ec3dfa17b099c6d022f14c872542c42a0bcb0219c8"
+          },
+          "seat": "Claude Code",
+          "original": "check",
+          "history": [
+            "initial"
+          ],
+          "current": "check"
+        },
+        {
+          "opinion": {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op0-2p1",
+            "version": 0,
+            "sha256": "03a5d9bc51a792c3f0140444b38726e291c2cda6cace78dc994b0ab5652dad48"
+          },
+          "seat": "Codex",
+          "original": "total",
+          "history": [
+            "initial"
+          ],
+          "current": "total"
+        },
+        {
+          "opinion": {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op0-3p1",
+            "version": 0,
+            "sha256": "016d4b601571cd0e628ac25657af694f82197834f368c03b702e87242be5b062"
+          },
+          "seat": "Codex",
+          "original": "draft",
+          "history": [
+            "initial"
+          ],
+          "current": "draft"
+        },
+        {
+          "opinion": {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op0-3p2",
+            "version": 0,
+            "sha256": "32c4619f1bbcfce958cafdcd0eccfedeace7d759b446d810eb1d51de2d67c31b"
+          },
+          "seat": "Codex",
+          "original": "check",
+          "history": [
+            "initial"
+          ],
+          "current": "check"
+        },
+        {
+          "opinion": {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op0-4p1",
+            "version": 0,
+            "sha256": "1af77826956f6924aa9efb4489502dbd08c2c9c586b81964961cbecdf94f7e21"
+          },
+          "seat": "agy",
+          "original": "total",
+          "history": [
+            "initial"
+          ],
+          "current": "total"
+        },
+        {
+          "opinion": {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op0-5p1",
+            "version": 0,
+            "sha256": "102e3a5144ceb587c4b1c3e489e514945a60960d25b8fbccf619af9d5f8ffd69"
+          },
+          "seat": "agy",
+          "original": "draft",
+          "history": [
+            "initial"
+          ],
+          "current": "draft"
+        },
+        {
+          "opinion": {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op0-5p2",
+            "version": 0,
+            "sha256": "25b140e9b31dc54a703e0ee147b74cd3aedfddbcccc9aea169f2a90fee392ede"
+          },
+          "seat": "agy",
+          "original": "check",
+          "history": [
+            "initial"
+          ],
+          "current": "check"
+        }
+      ],
+      [
+        {
+          "opinion": {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op1-0p1",
+            "version": 0,
+            "sha256": "089aca7cd7ab2675c24f85446c1de6666db6d012924d1e976f756b6ccac8c50a"
+          },
+          "seat": "Claude Code",
+          "original": "total",
+          "history": [
+            "initial",
+            "narrow"
+          ],
+          "current": "draft",
+          "revision": "revision-1",
+          "reply": {
+            "id": "reply-c810660942e358b9a47132eafa4498a180d1daea",
+            "on": {
+              "study": "甲",
+              "kind": "opinion",
+              "id": "op1-2p1",
+              "version": 0,
+              "sha256": "5abe20536edb0887ebb079a3d015c5d2c1907db36ea98a0fc8ae662bf0d39bdc"
+            },
+            "evidence": {
+              "study": "甲",
+              "kind": "evidence",
+              "id": "proof1-2p1",
+              "version": 1,
+              "sha256": "f867ca415b0709d22366aedfb8e9b98f776479f0217577a6f9fbb8e5699dd2a6"
+            },
+            "pair": {
+              "study": "甲",
+              "kind": "structure_pair",
+              "id": "pair",
+              "version": 0,
+              "sha256": "5a026a943004b1a2f45b233924df9e66ac4d62f6d053b9a0840ecc83ac959df2"
+            },
+            "structure": {
+              "study": "甲",
+              "kind": "paper_structure",
+              "id": "merged",
+              "version": 1,
+              "sha256": "760d84a738082e3856db65a34f594b493e0bd40a41190b01e073554a1eacb078"
+            }
+          }
+        },
+        {
+          "opinion": {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op1-1p1",
+            "version": 0,
+            "sha256": "c0cbeeb730945cea75c93aaf999a9cc42e04049e27c894d615b7fdb3fd7ef065"
+          },
+          "seat": "Claude Code",
+          "original": "draft",
+          "history": [
+            "initial"
+          ],
+          "current": "draft"
+        },
+        {
+          "opinion": {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op1-1p2",
+            "version": 0,
+            "sha256": "60491f8731df13a4ed367728dade31eee953bcc68aaf15e37dfacd81a5f3cedd"
+          },
+          "seat": "Claude Code",
+          "original": "check",
+          "history": [
+            "initial"
+          ],
+          "current": "check"
+        },
+        {
+          "opinion": {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op1-2p1",
+            "version": 0,
+            "sha256": "5abe20536edb0887ebb079a3d015c5d2c1907db36ea98a0fc8ae662bf0d39bdc"
+          },
+          "seat": "Codex",
+          "original": "total",
+          "history": [
+            "initial"
+          ],
+          "current": "total"
+        },
+        {
+          "opinion": {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op1-3p1",
+            "version": 0,
+            "sha256": "ca0f30253640c9f0c33a73b94b48809dd9df1cf645ac40c44a60faa24f6e5186"
+          },
+          "seat": "Codex",
+          "original": "draft",
+          "history": [
+            "initial"
+          ],
+          "current": "draft"
+        },
+        {
+          "opinion": {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op1-3p2",
+            "version": 0,
+            "sha256": "314ddd970173c4649cda2ccb6bd5892550302007129f72460a90b2381f5386bd"
+          },
+          "seat": "Codex",
+          "original": "check",
+          "history": [
+            "initial"
+          ],
+          "current": "check"
+        },
+        {
+          "opinion": {
+            "study": "甲",
+            "kind": "opinion",
+            "id": "op1-4p1",
+            "version": 0,
+            "sha256": "8a1c85745dab5961ea0bd01676324cd0b24cdf1384eeb63f227c36c55a548613"
+          },
+          "seat": "agy",
+          "original": "total",
+          "history": [
+            "initial"
+          ],
+          "current": "total"
+        }
+      ]
+    ]
+  }
+}

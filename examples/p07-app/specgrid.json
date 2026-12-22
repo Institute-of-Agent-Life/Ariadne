@@ -1,0 +1,1501 @@
+[
+  {
+    "spec_id": "s001",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s001.manifest.json",
+        "manifest_sha256": "2b1f5a11a5d30ad785ced7e7f64c08dc168bd44192aca3a2795e793b04f01070",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s002",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s002.manifest.json",
+        "manifest_sha256": "4a3b1ef316e1f1940ae1e183cdc0674f55b2ee39a6dc749e70d250dbbc02fce0",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s003",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s003.manifest.json",
+        "manifest_sha256": "ded531f99d27d221a9a114f7174cc4a1617df62e3e7690ff882cc703c40cf09c",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s004",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s004.manifest.json",
+        "manifest_sha256": "01202f0e767c8aa279325221fc6d220a8365cb16660f6b09da330e02e5271b17",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s005",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_active"
+    },
+    "versions": [
+      {
+        "manifest": "broken/s005.manifest.json",
+        "manifest_sha256": "d79509d1d04fe28f7695c0068160e1cf158c28c647dd415c7152b5d57e172bd8",
+        "supersedes": null,
+        "reason": "合成初版"
+      },
+      {
+        "manifest": "s005.manifest.json",
+        "manifest_sha256": "18aaef723ac9eee195d2d2e3b1f5a0159bc587d8c9cef08fa25215faff5063da",
+        "supersedes": "d79509d1d04fe28f7695c0068160e1cf158c28c647dd415c7152b5d57e172bd8",
+        "reason": "修正合成月度結果"
+      }
+    ]
+  },
+  {
+    "spec_id": "s006",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_active"
+    },
+    "versions": [
+      {
+        "manifest": "s006.manifest.json",
+        "manifest_sha256": "f122a67f9292af281c2e572714aced806df17cddda80e2c297ab19f428f1c848",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s007",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s007.manifest.json",
+        "manifest_sha256": "b4cbaf0d721b2f759572c3c475a4b3d361712dfd66df55ff00a7dfd76e673967",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s008",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s008.manifest.json",
+        "manifest_sha256": "7e42efa4d997087f170d7b6d801d72f1b62eb8548daabbe6760f050d009b4412",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s009",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_x"
+    },
+    "versions": [
+      {
+        "manifest": "s009.manifest.json",
+        "manifest_sha256": "62d055a839583509961c420115a3ee9ab3a6a1f59293b151d479c4e981aef18d",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s010",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_x"
+    },
+    "versions": [
+      {
+        "manifest": "s010.manifest.json",
+        "manifest_sha256": "7b8aa2ce2718e3d00b4418a4f58795282ef91c4f005a9e24085a4885e5a60953",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s011",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s011.manifest.json",
+        "manifest_sha256": "5badc81da4081ffc88968ace7f3f60532e8c1dde90f14ef648bbdc5c7ab971f9",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s012",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s012.manifest.json",
+        "manifest_sha256": "e1602056cb3c5c4b305a9029a32519f5e3fdb4f137e28cb5e027fdcc22e6279e",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s013",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_active"
+    },
+    "versions": [
+      {
+        "manifest": "s013.manifest.json",
+        "manifest_sha256": "6455b02f207de5aa5d90a4aa44910812724c324c024296f8e2f4444dbfa98c14",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s014",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_active"
+    },
+    "versions": [
+      {
+        "manifest": "s014.manifest.json",
+        "manifest_sha256": "fc93370ccb7d45a6c3a04a2e4f7fd92f53b6f1ae15227f9fe44e207b6784c987",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s015",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_x"
+    },
+    "versions": [
+      {
+        "manifest": "s015.manifest.json",
+        "manifest_sha256": "80f2f7c59e315aab1851cd070de53646edd215f6be61f2a8ceef765f7f9aaa87",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s016",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_x"
+    },
+    "versions": [
+      {
+        "manifest": "s016.manifest.json",
+        "manifest_sha256": "4e8521748732b2cf428611033d3ef4a04e43c1e86d41826a2db520e7c798782d",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s017",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s017.manifest.json",
+        "manifest_sha256": "fd15d720c9c0f9192f4154678a1ec202fde394c307b14f95410be7b50566eaf9",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s018",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s018.manifest.json",
+        "manifest_sha256": "a83b20daa9706b673e3c15d0f7f230f99c4c3ad282470cdc8baf0160b0f4e05e",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s019",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s019.manifest.json",
+        "manifest_sha256": "3f41b32c9fabf22463483f3d5be6df45cb892ebfbcbe24344d5002b7cfc0ca35",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s020",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s020.manifest.json",
+        "manifest_sha256": "4d3ea866854cb8cb2dd71e12d8afc773d07728ab35896829ef90d34b66c7ab6b",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s021",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s021.manifest.json",
+        "manifest_sha256": "bed19f4e318fbc1740cdbf0d5c58d8c29241e361a7ae323d4b6f4038a838b564",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s022",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s022.manifest.json",
+        "manifest_sha256": "a587545d97b893f5430a649a4aa80892f19fc61521d8da1f7cf7bb8f9a4676a4",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s023",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_active"
+    },
+    "versions": [
+      {
+        "manifest": "s023.manifest.json",
+        "manifest_sha256": "d2d2be654ebf79d7830da6d8c31580e68d0d7b067f013e9c2c66cc85941d924a",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s024",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_active"
+    },
+    "versions": [
+      {
+        "manifest": "s024.manifest.json",
+        "manifest_sha256": "0191d818f5a795c60c34a0050cd0e613a95ee3fc6eff07f7a04bc28d43b041f7",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s025",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s025.manifest.json",
+        "manifest_sha256": "0aabf719cb8684120c0f5cf8d7c0fcb8e35676d276a1682c3cd3bc3fe0ed852d",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s026",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s026.manifest.json",
+        "manifest_sha256": "da504a572f9068af183ed3dcf048d9332f722dbcbc327f19f775e6159c9db703",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s027",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_x"
+    },
+    "versions": [
+      {
+        "manifest": "s027.manifest.json",
+        "manifest_sha256": "a9f817b64a9d8ed34727229c3aaac22be39781e93c3a29b9cc6122afc6cda121",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s028",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_x"
+    },
+    "versions": [
+      {
+        "manifest": "s028.manifest.json",
+        "manifest_sha256": "ca99f57f52e5bde08c29ff8aa7f76860e4a0cbf978594057dd246e5f20508a9f",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s029",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s029.manifest.json",
+        "manifest_sha256": "ae40eddc6dee9a91a7ba5ac61d54d0808ec42c4a35ef5e2a7764b1541af5ee82",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s030",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s030.manifest.json",
+        "manifest_sha256": "c011ce5a692e8ee42ad7d8a486f6d725f37d64f3761f4ddb23670c191501b076",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s031",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_active"
+    },
+    "versions": [
+      {
+        "manifest": "s031.manifest.json",
+        "manifest_sha256": "9e3dee77596fbcd07eb0af2c083ed643ed8278f4cdf465e12b7036dec9e6c21e",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s032",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_active"
+    },
+    "versions": [
+      {
+        "manifest": "s032.manifest.json",
+        "manifest_sha256": "e9e0b001ae7cc0a7c54f60a7951b0bba15d61ef0afcd658eaddba31cf67357d1",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s033",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_x"
+    },
+    "versions": [
+      {
+        "manifest": "s033.manifest.json",
+        "manifest_sha256": "8c45435e844c1774df1ccf844535455627292117d87e1230c5c9d9d5160d6303",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s034",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_x"
+    },
+    "versions": [
+      {
+        "manifest": "s034.manifest.json",
+        "manifest_sha256": "368248218a6aad52656e04fc17a86ea85bfcec085e1476339c378ff106b2f488",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s035",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s035.manifest.json",
+        "manifest_sha256": "f9d602f7097f924b23868a5699aa112a29f25cb8eea1edf900678ba4258acfc6",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s036",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s036.manifest.json",
+        "manifest_sha256": "4a54e8bf20bfeff026b817649db2264b1a8a0637b68cc45845a41f2651a165a0",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s037",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s037.manifest.json",
+        "manifest_sha256": "e12bd6e8f5f93fa337c50c6332839db2e41a42c467e6b3c725fd8a30cccc2993",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s038",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s038.manifest.json",
+        "manifest_sha256": "5afdac11368fa9ac1cc2c6c384cf1fa25dc1312599c0e7742f06a168e77afd18",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s039",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s039.manifest.json",
+        "manifest_sha256": "f39285490024728995d0ce9645690c6470b3ed0e8a5cbb10598611d8eab1613a",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s040",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_active"
+    },
+    "versions": [
+      {
+        "manifest": "s040.manifest.json",
+        "manifest_sha256": "af4fec6196f67c6c6f22216b79e5bf258ba2538536e30f05e390358e70ffe5f6",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s041",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_active"
+    },
+    "versions": [
+      {
+        "manifest": "s041.manifest.json",
+        "manifest_sha256": "e6c7bedcb5622a32b9b2810007f063106f73593ebc1ac1d19f415b6a9d6e9481",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s042",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s042.manifest.json",
+        "manifest_sha256": "ac00e58fba7ea1a7a95126be430f9564922edc0b786fe6e86320e340e825ecd3",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s043",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s043.manifest.json",
+        "manifest_sha256": "cd7fb68545cfd114697a56368231fec4ddf318ef5a927a36fbcfe558451fa884",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s044",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_x"
+    },
+    "versions": [
+      {
+        "manifest": "s044.manifest.json",
+        "manifest_sha256": "9d16e4cfb763f118958e85572add6cb04dbb72f244af49ede03de5db03bca730",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s045",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_x"
+    },
+    "versions": [
+      {
+        "manifest": "s045.manifest.json",
+        "manifest_sha256": "61fad153cb88a2c62aab57fd856bb0d337a965f58c2990757f108f46fcef801d",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s046",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s046.manifest.json",
+        "manifest_sha256": "5aa5f1ab330c3c5c2924d8e5582dab7ee454bc8df7523c9b8b405bdd4ef4bbd1",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s047",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s047.manifest.json",
+        "manifest_sha256": "899349d0d35345b3d671e57edabe57a03d3a05296e4c9a6a5c7a414a83983fbc",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s048",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_active"
+    },
+    "versions": [
+      {
+        "manifest": "s048.manifest.json",
+        "manifest_sha256": "958bc4bd1e521077c85d895cc340f8454a7d53ae227525287bba82c4045817e7",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s049",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_active"
+    },
+    "versions": [
+      {
+        "manifest": "s049.manifest.json",
+        "manifest_sha256": "39fa201b57ce15b961ea2ffe73b980f59b86a854a912e2c3f7b61b4aa13dcfb5",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s050",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_x"
+    },
+    "versions": [
+      {
+        "manifest": "s050.manifest.json",
+        "manifest_sha256": "8f98b58ff0c933dbdd55c9993dc560a7c8dc52108b4f483bce84ffedaf6319f7",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s051",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_x"
+    },
+    "versions": [
+      {
+        "manifest": "s051.manifest.json",
+        "manifest_sha256": "ded162c8b2f7c104506621247d4f2ba9d0c799be54ae2e9a3092407b5192bb33",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s052",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s052.manifest.json",
+        "manifest_sha256": "35aafa493becaa756b35eb5ef8aad118e18cd584db4637c04444648ae0127209",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s053",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s053.manifest.json",
+        "manifest_sha256": "3ddd40c71de93f3ffba08d875a672be837688be852455405b4e668a4fae1c122",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s054",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s054.manifest.json",
+        "manifest_sha256": "8f34118b35fd8efb753084c0be2131154696db238345d9938115c4d2b949eadf",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s055",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s055.manifest.json",
+        "manifest_sha256": "dba8fa2e03218cb77f4a6c4866a51ea82e2b2c01ab0c3f1a5b2c1079a65f9916",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s056",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s056.manifest.json",
+        "manifest_sha256": "2a40766c79e301d9e2379d341c2843c7317a5ad0c2dc0e2a4a7b9ac3cd1aadcb",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s057",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s057.manifest.json",
+        "manifest_sha256": "c5124668dff4349fd88c1fb19f661a128a1d76c4f8c17823b13dd1766e5141f4",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s058",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_active"
+    },
+    "versions": [
+      {
+        "manifest": "s058.manifest.json",
+        "manifest_sha256": "73c216d31de6a1d520d2801a5c6938347aa306ec39c81769cad78c87c38933f9",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s059",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_active"
+    },
+    "versions": [
+      {
+        "manifest": "s059.manifest.json",
+        "manifest_sha256": "bab17c8667d8d4b6c0bdea3f9b88df1e4207714b6bc0e73310381c00ca5d8edf",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s060",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s060.manifest.json",
+        "manifest_sha256": "50610c893b9bbbb5501b39b5135b3034c33dcd03264b8ae86bab743adeb054e4",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s061",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s061.manifest.json",
+        "manifest_sha256": "210deafc0a631a81c2df924b605ae1f88e1100299df5181534adb4daa7151c1c",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s062",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_x"
+    },
+    "versions": [
+      {
+        "manifest": "s062.manifest.json",
+        "manifest_sha256": "5d4fc88e05d21ab6740233d328faf267a918aa0792464225b19f7d3e1dfe7771",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s063",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_x"
+    },
+    "versions": [
+      {
+        "manifest": "s063.manifest.json",
+        "manifest_sha256": "2d8b5d3d420909cca0a2e96dd71557a0e6eba2d0fe00b0ab0d83e97cf37a61b9",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s064",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s064.manifest.json",
+        "manifest_sha256": "bedcc82b5a0edcf2ebd8e59ae35f654ff33744cc6449d7e8f88a4689b085b0a4",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s065",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s065.manifest.json",
+        "manifest_sha256": "b6cf329e3459f4a21e56563d68e4e0a670d59a56e1de5bba9e32efa5f8c167dd",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s066",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_active"
+    },
+    "versions": [
+      {
+        "manifest": "s066.manifest.json",
+        "manifest_sha256": "07f1dcd80672a7dda1557458b5deb5aacead0d953b91fa21b844bbef0f1fb275",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s067",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_active"
+    },
+    "versions": [
+      {
+        "manifest": "s067.manifest.json",
+        "manifest_sha256": "d7408ea845d405281b61a77e5b12993fc57b4d0f8eb3cb023917e3a1374c5946",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s068",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_x"
+    },
+    "versions": [
+      {
+        "manifest": "s068.manifest.json",
+        "manifest_sha256": "aed513fd1438801d21a2dff253979975817557cd95bd924f66abe4498290875e",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s069",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_x"
+    },
+    "versions": [
+      {
+        "manifest": "s069.manifest.json",
+        "manifest_sha256": "2fd053f21ffdfef043bdba62ccca82d2b373a2d0bfba78803a1bccf4159d0d95",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s070",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s070.manifest.json",
+        "manifest_sha256": "9713e60f33659903aff0db8eb86a5a51629404d410d4319542490bbbb3a25540",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s071",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s071.manifest.json",
+        "manifest_sha256": "95787182a327a294b028a54c42dfa8d242237558c9cdb175072f2fc6694ac6ef",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s072",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s072.manifest.json",
+        "manifest_sha256": "d0ae7493202df016b1c637f2ebc47a3454779ec9f5c51a63da71a9a576c00539",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s073",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s073.manifest.json",
+        "manifest_sha256": "1de4203e69c9cd055e7c6eabf791917401be66633065299abe833f6be194d9f7",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s074",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s074.manifest.json",
+        "manifest_sha256": "bc74d0bafdc895df09a97c0dc1963bab3136f3a4661bc707ba2cdaf90c580690",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s075",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s075.manifest.json",
+        "manifest_sha256": "4a49cdc63bd24ffdf6b18eddb7b6a089742cfbbe66f88b5aa80c8adae012fbc9",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s076",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_active"
+    },
+    "versions": [
+      {
+        "manifest": "s076.manifest.json",
+        "manifest_sha256": "b4f4b895fa1ec306cd55291d79940910821fbee556a14aec021d87d07e592562",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s077",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_active"
+    },
+    "versions": [
+      {
+        "manifest": "s077.manifest.json",
+        "manifest_sha256": "7823b117158aef7e2280162a4fe365adec991df0f2f7efc6e8f3c379d1b784b4",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s078",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s078.manifest.json",
+        "manifest_sha256": "94730bccee2c9ee72d46e274b7736eff310928ae4753c7e1d85738f075a4ffd3",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s079",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s079.manifest.json",
+        "manifest_sha256": "994b28c7052d1bedb3dd441c670f825e32c08d7f3c447e618068c2782fde3a94",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s080",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_x"
+    },
+    "versions": [
+      {
+        "manifest": "s080.manifest.json",
+        "manifest_sha256": "42fb2c22af8d1a282c206ce81286958fbe441a8c6192e01cd69f43f859dadc7e",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s081",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_x"
+    },
+    "versions": [
+      {
+        "manifest": "s081.manifest.json",
+        "manifest_sha256": "cdf36df3b0b2a266883ac7113798e360d1181cfd3d2c48be63e9212f4b9dc1c3",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s082",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s082.manifest.json",
+        "manifest_sha256": "35918bd81373c433d5787a4c5dd7c2d65194d779735fdece5c5fe1e9842472db",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s083",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s083.manifest.json",
+        "manifest_sha256": "7236e84d2c11320bec3d86951fb72ec2ba21c08585651a590bba67e817c08c40",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s084",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_active"
+    },
+    "versions": [
+      {
+        "manifest": "s084.manifest.json",
+        "manifest_sha256": "5cb05047a19089d8a9858108839951c9a7a5de98f01b4733664ff09e6cb1756c",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s085",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_active"
+    },
+    "versions": [
+      {
+        "manifest": "s085.manifest.json",
+        "manifest_sha256": "da091c86e2a52438c51c16e60d03dfb89816ebb587343b458b6340ba2f830195",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s086",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_x"
+    },
+    "versions": [
+      {
+        "manifest": "s086.manifest.json",
+        "manifest_sha256": "fbff3dffcba9ff2bdc24964a804fcb84857c6de55952dbbe5163f36bf9425c3c",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s087",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_x"
+    },
+    "versions": [
+      {
+        "manifest": "s087.manifest.json",
+        "manifest_sha256": "dc2db232c1501f9ffc21cb61c73aecd71455b02448ca57084b1a35b3d11665c6",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s088",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s088.manifest.json",
+        "manifest_sha256": "3d45bb482d6c70f61506901786b169b7d9d3ceea50a832f44eaf43af50e17334",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s089",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s089.manifest.json",
+        "manifest_sha256": "6c8055577dc26167317c0a8d07761e92cc77bb6e6099838c295e56b7cc9831f7",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s090",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s090.manifest.json",
+        "manifest_sha256": "1ce3892be62f79897268748c5d52790b44b25383d75a18e2c0864861db330e20",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s091",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s091.manifest.json",
+        "manifest_sha256": "af7b8639fff77c951d3e9ac6d802609b44a3614c440dc02a09fe5f46db30690a",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s092",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s092.manifest.json",
+        "manifest_sha256": "3a8751c08a8b1cb6c5b5272fb439219e3dc4b7c552d9231c61186a58538c08bc",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s093",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s093.manifest.json",
+        "manifest_sha256": "e0c88f16aa6f85c3a9a9e8398de39016baa4211a36b52b90b034a62cd9fd9dee",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s094",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_active"
+    },
+    "versions": [
+      {
+        "manifest": "s094.manifest.json",
+        "manifest_sha256": "7df98bb22ff3a32ae0ecb89eed849bc8f212d297321272ef42d3a30682189c55",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s095",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_active"
+    },
+    "versions": [
+      {
+        "manifest": "s095.manifest.json",
+        "manifest_sha256": "e16d2bee76d3920bbadc983e2573d51e206517323228930ed51884a6d94b4b55",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s096",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s096.manifest.json",
+        "manifest_sha256": "17b83bafd6b6a499c9e95113c8421fc2357d11e8f57b4f561828a77c325e918b",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s097",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": [
+      {
+        "manifest": "s097.manifest.json",
+        "manifest_sha256": "2bc009c98d4c0bd36666efb8192605bcb0bed650e58cfce0ffa988fc504023e8",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s098",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_x"
+    },
+    "versions": [
+      {
+        "manifest": "broken/s098.manifest.json",
+        "manifest_sha256": "b30a99305a5bd020629a24e9d5a611f5d6de7dbae456e32043cbfa9bd5058352",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s099",
+    "estimand": {
+      "outcome": "y",
+      "term": "lag_x"
+    },
+    "versions": [
+      {
+        "manifest": "broken/s099.manifest.json",
+        "manifest_sha256": "0e84af844be93482c172eef1b067dd175bba691b7234d520950a46e611f43777",
+        "supersedes": null,
+        "reason": "合成初版"
+      }
+    ]
+  },
+  {
+    "spec_id": "s100",
+    "estimand": {
+      "outcome": "y",
+      "term": "x"
+    },
+    "versions": []
+  }
+]

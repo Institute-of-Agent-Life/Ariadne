@@ -1,0 +1,350 @@
+{
+  "schema": "ariadne.baseline/v1",
+  "study": "合成 App 通報比例與月度結果有何關聯？",
+  "synthetic": true,
+  "confirmation": {
+    "by": "synthetic-fixture",
+    "digest": "f9754de36972f254671e749d74df2914656cd897a847be74e28f8a9a1685ea4c"
+  },
+  "target": {
+    "term": "x",
+    "label": "违规通报占比与月度结果"
+  },
+  "spec": {
+    "sample": "original / original",
+    "model": "y ~ x + factor(app) + factor(month)",
+    "parameters": "合成同文轉載 r iid"
+  },
+  "files": [
+    {
+      "path": "data/activity.csv",
+      "role": "input",
+      "sha256": "d68d426cbf4b4e3caefb700471a0c8cf19023d512ebfe3d501761ad601cf4f08",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "data/bulletins.csv",
+      "role": "input",
+      "sha256": "616c27908ac5c99b3f675b859f6a02da74bcbe34b4a4831434cc6c7a5813d4ff",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "data/exports/2025-01.csv",
+      "role": "input",
+      "sha256": "43aae339e7a2154f9e15e466efbff17653541bef1665dad2c523573ba953a271",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "data/exports/2025-02.csv",
+      "role": "input",
+      "sha256": "11d42fc43d9d93d761301802325e44e1d6491e0de1334dd435aa78933f9e1264",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "data/exports/2025-03.csv",
+      "role": "input",
+      "sha256": "86273e11c0b93c9132fded439e73df8169acb0c312a02391d958522079a31c87",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "data/exports/2025-04.csv",
+      "role": "input",
+      "sha256": "69d7d2b10bca67ad394e3970bc5693928f8048128afc7f4b2e2172c6e7605c28",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "data/exports/2025-05.csv",
+      "role": "input",
+      "sha256": "1e92ff0b112155aac7f86805695bc276812624c1716508a68cf2b032e2fa73f3",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "data/exports/2025-06.csv",
+      "role": "input",
+      "sha256": "b2957ae43df4b0a8cc8202c95143d90924bd5b406189e6a75196a5b080b38e84",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "data/exports/2025-07.csv",
+      "role": "input",
+      "sha256": "f27f0fe9b7d14e25ae088f430ac0939d1b18110c5483ee2bbafed43688a886b5",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "data/exports/2025-08.csv",
+      "role": "input",
+      "sha256": "a5a570057aed29b23c3138b3d2cbb0d695d947af7e6b9206d0439e0cb8ac97da",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "data/exports/2025-09.csv",
+      "role": "input",
+      "sha256": "55474ee53723c86873bd8bb61bca723d3c4b6e6a8f6dc138ebe559add6f7a724",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "data/history.csv",
+      "role": "input",
+      "sha256": "06a2a9082587d3891f91c7d7222158dd0e7b96b4601c2ccd157c17e051e7d107",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "data/notices.csv",
+      "role": "input",
+      "sha256": "40b0d317077d2954d02808c142c9293317bfbce6156a63c9ac5e19267e02f9b1",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "data/panel.csv",
+      "role": "input",
+      "sha256": "4a3f19df3b73a6128b6565fcfc318abbc4a7a9e240d85566944eaffcb399fd08",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "data/products.csv",
+      "role": "input",
+      "sha256": "e8e37d2885a802c41510d70603d4aa47ff405fcf180df152a05802e2f89616a4",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "scripts/estimate.R",
+      "role": "script",
+      "sha256": "5fe9737e05328a8a5f08d08c4f798a40adb2b5e7e6655a20a9a968e81e346f5b"
+    },
+    {
+      "path": "scripts/estimate.py",
+      "role": "script",
+      "sha256": "06ec87f467de9dbfb658d5b1be8708a7a93a970efde1fe11e39b39794f536bf6"
+    },
+    {
+      "path": "scripts/pipeline.py",
+      "role": "script",
+      "sha256": "eb043eb433238e8991974aa6b2b8fc14e3d18d7a5f3dc83d432b64d934ee9bdf"
+    },
+    {
+      "path": "app.lineage.json",
+      "role": "support",
+      "sha256": "6bfd98e62cce821ff197d90b6f454b22cf2e26683b807e31203dac29f480472d"
+    },
+    {
+      "path": "model.json",
+      "role": "support",
+      "sha256": "2ca10e05be1aa46fb376faa34136642e3da28348297122863cf5e9df321a483c"
+    },
+    {
+      "path": "audit.json",
+      "role": "support",
+      "sha256": "705263f9a2166258dcdd1edac1bc5cae75fff6c0c649af5f178da99feb250d05"
+    },
+    {
+      "path": "levers.json",
+      "role": "support",
+      "sha256": "e62fb8f43aec7065cdef1f5e1767d90357da452f69e3d1586716404ba20ffe8e"
+    },
+    {
+      "path": "timing.json",
+      "role": "support",
+      "sha256": "ca3818b79641968a9cbfaa9c6ed00125683531672294167acbf3f1b5b1be5a67"
+    }
+  ],
+  "env_probes": [
+    {
+      "name": "r_version",
+      "argv": [
+        "Rscript",
+        "--vanilla",
+        "-e",
+        "cat(R.version.string)"
+      ],
+      "timeout_seconds": 30
+    },
+    {
+      "name": "python_version",
+      "argv": [
+        "/usr/bin/python3",
+        "-c",
+        "import sys; print(sys.version.split()[0])"
+      ],
+      "timeout_seconds": 30
+    }
+  ],
+  "steps": [
+    {
+      "name": "estimate",
+      "role": "original",
+      "workdir": ".",
+      "pipeline": [
+        [
+          "/usr/bin/python3",
+          "scripts/pipeline.py",
+          "text",
+          "--spec",
+          "old",
+          "--sample",
+          "original",
+          "--products",
+          "original",
+          "--vcov",
+          "iid",
+          "--engine",
+          "r",
+          "--groupcheck",
+          "main"
+        ]
+      ],
+      "stdout": "out/estimate.txt",
+      "timeout_seconds": 60,
+      "outputs": [
+        "out/membership.csv",
+        "out/product_month.csv",
+        "out/sample.csv",
+        "out/model.json",
+        "out/frame.csv",
+        "out/groupcheck.json",
+        "out/groupcheck/clean-a01.keys",
+        "out/groupcheck/clean-a02.keys",
+        "out/groupcheck/clean-a03.keys",
+        "out/groupcheck/clean-a04.keys",
+        "out/groupcheck/clean-a05.keys",
+        "out/groupcheck/clean-a06.keys",
+        "out/groupcheck/clean-a07.keys",
+        "out/groupcheck/clean-a08.keys",
+        "out/groupcheck/clean-a10.keys",
+        "out/groupcheck/clean-a11.keys",
+        "out/groupcheck/clean-a12.keys"
+      ]
+    }
+  ],
+  "extract": {
+    "block": {
+      "file": "out/estimate.txt",
+      "start": "^N= ",
+      "start_occurrence": 1,
+      "end": "^END MODEL$",
+      "require": [
+        "^term estimate se$",
+        "^x\\s"
+      ]
+    },
+    "estimate": {
+      "occurrence": 1,
+      "term_field": 1,
+      "estimate_field": 2,
+      "se_field": 3
+    },
+    "n": {
+      "line": "^N= ",
+      "occurrence": 1,
+      "field": 2
+    },
+    "fit": [],
+    "sample": {
+      "file": "out/sample.csv",
+      "key_cols": [
+        "unit"
+      ]
+    }
+  },
+  "tolerance": {
+    "estimate_abs": "1e-9",
+    "se_abs": "1e-9",
+    "block_abs": "1e-9"
+  },
+  "reference": {
+    "kind": "output",
+    "files": {
+      "out/estimate.txt": "reference/main-r.txt"
+    },
+    "sample_file": "reference/main-r.csv",
+    "spec": {
+      "sample": "original / original",
+      "model": "y ~ x + factor(app) + factor(month)",
+      "parameters": "合成同文轉載 r iid"
+    },
+    "commands": {
+      "estimate": {
+        "workdir": ".",
+        "pipeline": [
+          [
+            "/usr/bin/python3",
+            "scripts/pipeline.py",
+            "text",
+            "--spec",
+            "old",
+            "--sample",
+            "original",
+            "--products",
+            "original",
+            "--vcov",
+            "iid",
+            "--engine",
+            "r",
+            "--groupcheck",
+            "main"
+          ]
+        ]
+      }
+    },
+    "file_sha256": {
+      "data/activity.csv": "d68d426cbf4b4e3caefb700471a0c8cf19023d512ebfe3d501761ad601cf4f08",
+      "data/bulletins.csv": "616c27908ac5c99b3f675b859f6a02da74bcbe34b4a4831434cc6c7a5813d4ff",
+      "data/exports/2025-01.csv": "43aae339e7a2154f9e15e466efbff17653541bef1665dad2c523573ba953a271",
+      "data/exports/2025-02.csv": "11d42fc43d9d93d761301802325e44e1d6491e0de1334dd435aa78933f9e1264",
+      "data/exports/2025-03.csv": "86273e11c0b93c9132fded439e73df8169acb0c312a02391d958522079a31c87",
+      "data/exports/2025-04.csv": "69d7d2b10bca67ad394e3970bc5693928f8048128afc7f4b2e2172c6e7605c28",
+      "data/exports/2025-05.csv": "1e92ff0b112155aac7f86805695bc276812624c1716508a68cf2b032e2fa73f3",
+      "data/exports/2025-06.csv": "b2957ae43df4b0a8cc8202c95143d90924bd5b406189e6a75196a5b080b38e84",
+      "data/exports/2025-07.csv": "f27f0fe9b7d14e25ae088f430ac0939d1b18110c5483ee2bbafed43688a886b5",
+      "data/exports/2025-08.csv": "a5a570057aed29b23c3138b3d2cbb0d695d947af7e6b9206d0439e0cb8ac97da",
+      "data/exports/2025-09.csv": "55474ee53723c86873bd8bb61bca723d3c4b6e6a8f6dc138ebe559add6f7a724",
+      "data/history.csv": "06a2a9082587d3891f91c7d7222158dd0e7b96b4601c2ccd157c17e051e7d107",
+      "data/notices.csv": "40b0d317077d2954d02808c142c9293317bfbce6156a63c9ac5e19267e02f9b1",
+      "data/panel.csv": "4a3f19df3b73a6128b6565fcfc318abbc4a7a9e240d85566944eaffcb399fd08",
+      "data/products.csv": "e8e37d2885a802c41510d70603d4aa47ff405fcf180df152a05802e2f89616a4",
+      "scripts/estimate.R": "5fe9737e05328a8a5f08d08c4f798a40adb2b5e7e6655a20a9a968e81e346f5b",
+      "scripts/estimate.py": "06ec87f467de9dbfb658d5b1be8708a7a93a970efde1fe11e39b39794f536bf6",
+      "scripts/pipeline.py": "eb043eb433238e8991974aa6b2b8fc14e3d18d7a5f3dc83d432b64d934ee9bdf",
+      "app.lineage.json": "6bfd98e62cce821ff197d90b6f454b22cf2e26683b807e31203dac29f480472d",
+      "model.json": "2ca10e05be1aa46fb376faa34136642e3da28348297122863cf5e9df321a483c",
+      "audit.json": "705263f9a2166258dcdd1edac1bc5cae75fff6c0c649af5f178da99feb250d05",
+      "levers.json": "e62fb8f43aec7065cdef1f5e1767d90357da452f69e3d1586716404ba20ffe8e",
+      "timing.json": "ca3818b79641968a9cbfaa9c6ed00125683531672294167acbf3f1b5b1be5a67"
+    },
+    "env": {
+      "r_version": "R version 4.5.3 (2026-03-11)",
+      "python_version": "3.9.6"
+    },
+    "values": null,
+    "image": null
+  }
+}

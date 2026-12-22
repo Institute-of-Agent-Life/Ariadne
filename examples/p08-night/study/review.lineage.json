@@ -1,0 +1,202 @@
+{
+  "schema": "ariadne.lineage/v1",
+  "synthetic": true,
+  "study": {
+    "id": "p07-app",
+    "question": "合成 App 通報比例與月度結果有何關聯？"
+  },
+  "branch": {
+    "id": "review",
+    "label": "合成複核分支",
+    "parent": null,
+    "purpose": "合成交互項複核"
+  },
+  "coefficient": {
+    "term": "x",
+    "label": "违规通报占比与月度结果"
+  },
+  "rules": {
+    "text": {
+      "label": "App 月内同文只计一次",
+      "dedupe": "在产品月内按完全相同的文本分组，保留每组首次出现的一条",
+      "weights": "保留的每条记 1",
+      "missing": "无标签缺失；缺标签的记录不进入分子分母",
+      "threshold": "无样本门槛",
+      "restore": "整批改為逐條計入"
+    },
+    "all": {
+      "label": "全部計入",
+      "dedupe": "保留每次轉載",
+      "weights": "保留的每条记 1",
+      "missing": "无标签缺失；缺标签的记录不进入分子分母",
+      "threshold": "无样本门槛",
+      "restore": "整批改為逐條計入"
+    }
+  },
+  "levels": {
+    "sample": {
+      "file": "outputs/out/sample.csv",
+      "key": "unit"
+    },
+    "unit": {
+      "file": "outputs/out/product_month.csv",
+      "key": "unit",
+      "columns": {
+        "product": "product",
+        "time": "month",
+        "value": "x",
+        "numerator": "numerator",
+        "denominator": "denominator",
+        "status": "status",
+        "in_sample": "in_sample"
+      }
+    },
+    "membership": {
+      "file": "outputs/out/membership.csv",
+      "key": "notice_id",
+      "unit": "unit",
+      "columns": {
+        "kept": "kept",
+        "reason_code": "reason_code",
+        "reason": "reason",
+        "weight": "weight",
+        "in_numerator": "in_numerator",
+        "group": "group",
+        "representative": "representative",
+        "rule": "rule",
+        "rule_version": "rule_version",
+        "label_version": "label_version"
+      }
+    },
+    "record": {
+      "file": "evidence/files/data/bulletins.csv",
+      "key": "notice_id",
+      "unit": "unit",
+      "columns": {
+        "text": "text",
+        "account": "account",
+        "order": "seq",
+        "source": "source"
+      }
+    }
+  },
+  "theory": {
+    "nodes": [
+      {
+        "id": "x",
+        "label": "违规通报占比",
+        "kind": "construct"
+      },
+      {
+        "id": "y",
+        "label": "月度结果",
+        "kind": "construct"
+      }
+    ],
+    "edges": [
+      {
+        "id": "e-x-y",
+        "from": "x",
+        "to": "y",
+        "kind": "effect",
+        "term": "x"
+      }
+    ]
+  },
+  "flow": {
+    "nodes": [
+      {
+        "id": "f-raw",
+        "kind": "source",
+        "label": "合成通报",
+        "level": "record"
+      },
+      {
+        "id": "f-clean",
+        "kind": "cleaning",
+        "label": "同 App 同月同文计一次",
+        "level": "membership"
+      },
+      {
+        "id": "f-agg",
+        "kind": "aggregate",
+        "label": "违规通报占比",
+        "level": "unit"
+      },
+      {
+        "id": "f-cov",
+        "kind": "input",
+        "label": "月度结果",
+        "file": "evidence/files/data/panel.csv",
+        "key": "unit"
+      },
+      {
+        "id": "f-sample",
+        "kind": "sample",
+        "label": "入样 App 月",
+        "level": "sample"
+      },
+      {
+        "id": "f-est",
+        "kind": "estimate",
+        "label": "App 与月份固定效应",
+        "terms": [
+          "(Intercept)",
+          "x",
+          "lag_active",
+          "lag_x",
+          "x_dev3"
+        ]
+      }
+    ],
+    "edges": [
+      {
+        "id": "fe-1",
+        "from": "f-raw",
+        "to": "f-clean"
+      },
+      {
+        "id": "fe-2",
+        "from": "f-clean",
+        "to": "f-agg"
+      },
+      {
+        "id": "fe-3",
+        "from": "f-agg",
+        "to": "f-sample"
+      },
+      {
+        "id": "fe-4",
+        "from": "f-cov",
+        "to": "f-sample"
+      },
+      {
+        "id": "fe-5",
+        "from": "f-sample",
+        "to": "f-est"
+      }
+    ]
+  },
+  "binds": [
+    {
+      "theory": "x",
+      "flow": "f-agg",
+      "relation": "measured_by"
+    },
+    {
+      "theory": "y",
+      "flow": "f-cov",
+      "relation": "measured_by"
+    },
+    {
+      "theory": "x",
+      "flow": "f-clean",
+      "relation": "cleaned_by"
+    },
+    {
+      "theory": "e-x-y",
+      "flow": "f-est",
+      "relation": "estimated_by"
+    }
+  ]
+}

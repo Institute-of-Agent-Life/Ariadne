@@ -1,0 +1,44 @@
+{
+  "schema": "ariadne.model-report/v1",
+  "term": "speed:urgency",
+  "engine": {
+    "name": "python",
+    "version": "3.9.6",
+    "algorithm": "modified_gram_schmidt",
+    "precision": "double",
+    "missing": "listwise",
+    "defaults": {
+      "interval": "normal"
+    }
+  },
+  "formula": {
+    "outcome": "resp",
+    "terms": [
+      "speed",
+      "urgency",
+      "speed:urgency",
+      "speed:trust"
+    ],
+    "fixed_effects": []
+  },
+  "weights": null,
+  "sample": "original",
+  "products": "original",
+  "n": 34,
+  "inference": {
+    "se_type": "iid",
+    "cluster": null,
+    "groups": null,
+    "df": 29,
+    "level": 0.95,
+    "estimate": -1.40530303030303,
+    "se": 2.1602068189965316,
+    "ci": [
+      -5.639308395536232,
+      2.8287023349301714
+    ],
+    "conditions": [
+      "合成常態近似 iid"
+    ]
+  }
+}

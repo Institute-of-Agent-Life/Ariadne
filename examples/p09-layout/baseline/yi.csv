@@ -1,0 +1,8 @@
+comment_id,unit,text,account,seq,source_batch,label,y,synthetic
+yi1,p,合成yi评论1,user1,1,synthetic,1,1,1
+yi2,p,合成yi评论1,user2,2,synthetic,1,1,1
+yi3,p,合成yi评论3,user3,3,synthetic,0,1,1
+yi4,q,合成yi评论4,user4,4,synthetic,0,2,1
+yi5,r,合成yi评论5,user5,5,synthetic,1,4,1
+yi6,s,合成yi评论6,user6,6,synthetic,0,1,1
+yi7,t,合成yi评论7,user7,7,synthetic,1,5,1
