@@ -1,0 +1,492 @@
+package causal
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
+)
+
+// Node is a variable at one time. A variable that is measured twice has two
+// nodes with the same construct.
+type Node struct {
+	ID        string    `json:"id"`
+	Construct refs.Ref  `json:"construct"`
+	Measure   *refs.Ref `json:"measure"`
+	Time      *int      `json:"time"`
+}
+
+type Edge struct {
+	ID        string     `json:"id"`
+	From      string     `json:"from"`
+	To        string     `json:"to"`
+	Expected  string     `json:"expected"`
+	Rationale string     `json:"rationale"`
+	Evidence  []Evidence `json:"evidence"`
+}
+
+// Moderation points at an edge, not at a variable. Was is the edge that it
+// pointed at before that edge went away.
+type Moderation struct {
+	ID        string     `json:"id"`
+	Moderator string     `json:"moderator"`
+	Target    *string    `json:"target"`
+	Was       *string    `json:"was"`
+	Status    string     `json:"status"`
+	Question  string     `json:"question"`
+	Evidence  []Evidence `json:"evidence"`
+}
+
+// Joint asks how several moderators work together. Only the researcher adds one.
+type Joint struct {
+	ID          string     `json:"id"`
+	Moderations []string   `json:"moderations"`
+	Status      string     `json:"status"`
+	Evidence    []Evidence `json:"evidence"`
+}
+
+type Control struct {
+	ID       string   `json:"id"`
+	Node     string   `json:"node"`
+	Outcomes []string `json:"outcomes"`
+	Reason   string   `json:"reason"`
+	Status   string   `json:"status"`
+}
+
+type Contrast struct {
+	Ref    refs.Ref `json:"ref"`
+	Reason string   `json:"reason"`
+}
+
+// Op is one change of a model as JSON. Its member "kind" says which one, and it
+// carries everything that the change needs.
+type Op = json.RawMessage
+
+// Parent is the version that an operation changed.
+type Parent struct {
+	Ref refs.Ref `json:"ref"`
+	Op  Op       `json:"op"`
+}
+
+// Model is one version of one branch. The role of a variable is not stored: it
+// follows from how the variable is connected.
+type Model struct {
+	Schema      string             `json:"schema"`
+	ID          string             `json:"model"`
+	Parent      *Parent            `json:"parent"`
+	Fork        string             `json:"fork,omitempty"`
+	Nodes       []Node             `json:"nodes"`
+	Focal       map[string]*string `json:"focal"`
+	Edges       []Edge             `json:"edges"`
+	Moderations []Moderation       `json:"moderations"`
+	Joints      []Joint            `json:"joints"`
+	Controls    []Control          `json:"controls"`
+	Contrasts   []Contrast         `json:"contrasts"`
+	library.Origin
+}
+
+// States of an element. Only an active one enters an equation.
+const (
+	Active  = "active"
+	Pending = "pending"
+	Invalid = "invalid"
+)
+
+func blankModel(id string) Model {
+	return Model{Schema: "ariadne.model/v1", ID: id, Nodes: []Node{}, Focal: map[string]*string{}, Edges: []Edge{},
+		Moderations: []Moderation{}, Joints: []Joint{}, Controls: []Control{}, Contrasts: []Contrast{}}
+}
+
+func (m *Model) node(id string) *Node {
+	for i := range m.Nodes {
+		if m.Nodes[i].ID == id {
+			return &m.Nodes[i]
+		}
+	}
+	return nil
+}
+
+func (m *Model) edge(id string) *Edge {
+	for i := range m.Edges {
+		if m.Edges[i].ID == id {
+			return &m.Edges[i]
+		}
+	}
+	return nil
+}
+
+func (m *Model) between(from, to string) *Edge {
+	for i := range m.Edges {
+		if m.Edges[i].From == from && m.Edges[i].To == to {
+			return &m.Edges[i]
+		}
+	}
+	return nil
+}
+
+func (m *Model) moderation(id string) *Moderation {
+	for i := range m.Moderations {
+		if m.Moderations[i].ID == id {
+			return &m.Moderations[i]
+		}
+	}
+	return nil
+}
+
+// ids lists every name in the model, with those that its projection adds.
+func (m *Model) ids() (out []string) {
+	for _, x := range m.Nodes {
+		out = append(out, x.ID)
+	}
+	for _, x := range m.Edges {
+		out = append(out, x.ID)
+	}
+	for _, x := range m.Moderations {
+		out = append(out, x.ID)
+	}
+	for _, x := range m.Joints {
+		out = append(out, x.ID)
+	}
+	for _, x := range m.Controls {
+		out = append(out, x.ID)
+		for _, y := range x.Outcomes {
+			out = append(out, controlEdge(x.ID, y))
+		}
+	}
+	return out
+}
+
+func controlEdge(control, outcome string) string { return "ctl-" + control + "-" + outcome }
+
+// free makes a name that nothing in the model has yet.
+func (m *Model) free(name string) string {
+	all, out := m.ids(), name
+	for n := 2; slices.Contains(all, out); n++ {
+		out = fmt.Sprintf("%s-%d", name, n)
+	}
+	return out
+}
+
+// Normalize settles what a change leaves behind: nothing keeps pointing at an
+// element that is gone, and nothing becomes active again by itself.
+func Normalize(m *Model) error {
+	for i := range m.Moderations {
+		if w := &m.Moderations[i]; w.Status == Active && (w.Target == nil || m.edge(*w.Target) == nil) {
+			w.Status, w.Was, w.Target = Pending, w.Target, nil
+		}
+	}
+	for i := range m.Joints {
+		if j := &m.Joints[i]; j.Status == Active && !m.joinable(j.Moderations) {
+			j.Status = Invalid
+		}
+	}
+	for i := range m.Controls {
+		c := &m.Controls[i]
+		c.Outcomes = slices.DeleteFunc(slices.Clone(c.Outcomes), func(y string) bool { return m.node(y) == nil })
+		if len(c.Outcomes) == 0 {
+			c.Status = Pending
+		}
+	}
+	for y, x := range m.Focal {
+		if m.node(y) == nil {
+			delete(m.Focal, y)
+		} else if x != nil && m.node(*x) == nil {
+			m.Focal[y] = nil
+		}
+	}
+	return m.check()
+}
+
+func (m *Model) joinable(list []string) bool {
+	target := ""
+	for i, id := range list {
+		w := m.moderation(id)
+		if w == nil || w.Status != Active || slices.Contains(list[:i], id) || i > 0 && *w.Target != target {
+			return false
+		}
+		target = *w.Target
+	}
+	return len(list) > 1
+}
+
+// check refuses a graph that cannot be drawn. A loop can be drawn.
+func (m *Model) check() error {
+	seen := map[string]bool{}
+	for _, id := range m.ids() {
+		if !fs.ID(id) || seen[id] {
+			return fmt.Errorf("%w：%s", errTaken, id)
+		}
+		seen[id] = true
+	}
+	for i, e := range m.Edges {
+		if m.node(e.From) == nil || m.node(e.To) == nil || e.From == e.To {
+			return invalid("edge")
+		}
+		if m.between(e.From, e.To) != &m.Edges[i] {
+			return refuse("edge_exists")
+		}
+		if !one(e.Expected, "+", "-", "0", "?") {
+			return invalid("expected")
+		}
+	}
+	for _, w := range m.Moderations {
+		if m.node(w.Moderator) == nil {
+			return invalid("moderator")
+		}
+	}
+	for _, c := range m.Controls {
+		if m.node(c.Node) == nil || slices.Contains(c.Outcomes, c.Node) {
+			return invalid("control")
+		}
+	}
+	return nil
+}
+
+var errTaken = fmt.Errorf("%w：编号无效或已被使用", refs.ErrInvalid)
+
+// Roles of a variable. It can have several at once.
+const (
+	Mediator  = "mediator"
+	Moderator = "moderator"
+	Controls  = "control"
+	Plain     = "construct"
+)
+
+func Roles(m Model) map[string][]string {
+	out := map[string][]string{}
+	for _, n := range m.Nodes {
+		roles := []string{}
+		if slices.ContainsFunc(m.Moderations, func(w Moderation) bool { return w.Status == Active && w.Moderator == n.ID }) {
+			roles = append(roles, Moderator)
+		}
+		if slices.ContainsFunc(m.Edges, func(e Edge) bool { return e.To == n.ID }) && slices.ContainsFunc(m.Edges, func(e Edge) bool { return e.From == n.ID }) {
+			roles = append(roles, Mediator)
+		}
+		if slices.ContainsFunc(m.Controls, func(c Control) bool { return c.Status == Active && c.Node == n.ID }) {
+			roles = append(roles, Controls)
+		}
+		if len(roles) == 0 {
+			roles = append(roles, Plain)
+		}
+		out[n.ID] = roles
+	}
+	return out
+}
+
+// Order is what the times of a model say about its arrows.
+type Order struct {
+	Cycles   [][]string `json:"cycles"`   // nodes, each loop once
+	Reversed []string   `json:"reversed"` // edges whose cause is measured later
+	Same     []string   `json:"same_time"`
+	Open     []string   `json:"time_missing"`
+	Advice   string     `json:"advice,omitempty"`
+}
+
+const advice = "存在回路或时间倒置，不能写成方程、实验或重算。请改为跨期变量，或换用能处理该关系的设计"
+
+func (o Order) Executable() bool { return len(o.Cycles)+len(o.Reversed) == 0 }
+
+// Check finds loops and arrows against time. Such a sketch can be kept.
+func Check(m Model) Order {
+	o := Order{Cycles: [][]string{}, Reversed: []string{}, Same: []string{}, Open: []string{}}
+	for _, e := range m.Edges {
+		a, b := m.node(e.From).Time, m.node(e.To).Time
+		switch {
+		case a == nil || b == nil:
+			o.Open = append(o.Open, e.ID)
+		case *a > *b:
+			o.Reversed = append(o.Reversed, e.ID)
+		case *a == *b:
+			o.Same = append(o.Same, e.ID)
+		}
+	}
+	// One loop for each group of nodes that reach each other.
+	seen := map[string]bool{}
+	for _, n := range m.Nodes {
+		if seen[n.ID] {
+			continue
+		}
+		if loop := m.path(n.ID, n.ID); loop != nil {
+			o.Cycles = append(o.Cycles, loop)
+			for _, id := range loop {
+				seen[id] = true
+			}
+		}
+	}
+	if !o.Executable() {
+		o.Advice = advice
+	}
+	return o
+}
+
+// path finds the nodes of a shortest directed path of at least one edge.
+func (m *Model) path(from, to string) []string {
+	came := map[string]string{}
+	for queue := []string{from}; len(queue) > 0; queue = queue[1:] {
+		for _, e := range m.Edges {
+			if _, ok := came[e.To]; e.From != queue[0] || ok {
+				continue
+			}
+			came[e.To] = e.From
+			if e.To == to {
+				out := []string{to}
+				for at := came[to]; at != from; at = came[at] {
+					out = append(out, at)
+				}
+				if from != to {
+					out = append(out, from)
+				}
+				slices.Reverse(out)
+				return out
+			}
+			queue = append(queue, e.To)
+		}
+	}
+	return nil
+}
+
+// routes lists every directed path without a repeated node.
+func (m *Model) routes(from, to string) [][]string {
+	var out [][]string
+	var walk func(at []string)
+	walk = func(at []string) {
+		last := at[len(at)-1]
+		if last == to && len(at) > 1 {
+			out = append(out, slices.Clone(at))
+			return
+		}
+		for _, e := range m.Edges {
+			if e.From == last && !slices.Contains(at, e.To) {
+				walk(append(at, e.To))
+			}
+		}
+	}
+	walk([]string{from})
+	return out
+}
+
+// Validate resolves every reference of a model. Evidence that was there before
+// may have lost its standing since. New evidence has to have it.
+func (r *reader) validate(m, old Model) error {
+	for _, n := range m.Nodes {
+		if _, err := load[Construct](r, "construct", n.Construct); err != nil {
+			return err
+		}
+		if n.Measure == nil {
+			continue
+		}
+		x, err := load[Measure](r, "measure", *n.Measure)
+		if err != nil {
+			return err
+		}
+		if x.Construct.ID != n.Construct.ID {
+			return refuse("measure_of_other_construct")
+		}
+	}
+	for _, c := range m.Contrasts {
+		if _, err := load[Model](r, "model", c.Ref); err != nil {
+			return err
+		}
+	}
+	return r.admit(m.evidence(), old.evidence())
+}
+
+func (m Model) evidence() (out []Evidence) {
+	for _, x := range m.Edges {
+		out = append(out, x.Evidence...)
+	}
+	for _, x := range m.Moderations {
+		out = append(out, x.Evidence...)
+	}
+	for _, x := range m.Joints {
+		out = append(out, x.Evidence...)
+	}
+	return out
+}
+
+type ModelRequest struct {
+	RequestID string `json:"request_id"`
+	ID        string `json:"id"`
+	Nodes     []Node `json:"nodes"`
+	Edges     []Edge `json:"edges"`
+}
+
+// CreateModel starts a model that has no earlier version. Everything after that
+// goes through a preview.
+func (s *Store) CreateModel(study refs.Study, by refs.Actor, q ModelRequest) (refs.Object, error) {
+	h := library.Head{RequestID: q.RequestID, ID: q.ID}
+	return s.put(study, by, h, "model", q, func(r *reader) (any, error) {
+		m := blankModel(named(h, "model"))
+		m.Nodes = list(q.Nodes)
+		for _, e := range q.Edges {
+			m.Edges = append(m.Edges, e.filled())
+		}
+		if err := Normalize(&m); err != nil {
+			return nil, err
+		}
+		return m, r.validate(m, Model{})
+	})
+}
+
+func (e Edge) filled() Edge {
+	if e.Expected == "" {
+		e.Expected = "?"
+	}
+	e.Evidence = list(e.Evidence)
+	return e
+}
+
+// label names a variable for people.
+func (b book) label(id string) string {
+	if x, ok := b[id]; ok && !blank(x.Construct.Name) {
+		return strings.TrimSpace(x.Construct.Name)
+	}
+	return id
+}
+
+// book is the dictionary as the nodes of one model refer to it.
+type book map[string]entry
+
+type entry struct {
+	Node      Node
+	Construct Construct
+	Measure   *Measure
+}
+
+func (r *reader) book(m Model) (book, error) {
+	out := book{}
+	for _, n := range m.Nodes {
+		c, err := load[Construct](r, "construct", n.Construct)
+		if err != nil {
+			return nil, err
+		}
+		x := entry{Node: n, Construct: c}
+		if n.Measure != nil {
+			y, err := load[Measure](r, "measure", *n.Measure)
+			if err != nil {
+				return nil, err
+			}
+			x.Measure = &y
+		}
+		out[n.ID] = x
+	}
+	return out, nil
+}
+
+// gaps lists what an entry still needs before anything can be estimated.
+func (x entry) gaps() []string {
+	out := []string{}
+	if x.Construct.Definition == nil {
+		out = append(out, "no_definition")
+	}
+	if x.Measure == nil {
+		out = append(out, "no_measure")
+	} else if x.Measure.Column == nil {
+		out = append(out, "not_a_column")
+	}
+	return out
+}
