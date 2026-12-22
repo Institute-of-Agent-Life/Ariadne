@@ -60,6 +60,12 @@ func linked(t testing.TB, dir string) (*Journal, *dispatcher, *declared) {
 	return j, d, b
 }
 
+// childOf is the request id that the journal gives to a proposal.
+func childOf(request string, i int) string {
+	id, _ := Digest([]any{study, request, i})
+	return "c-" + id[:32]
+}
+
 // change writes a claim, a decision about it, a model, a review line and one
 // proposal, which need both locks.
 func change(j *Journal, request string) (Result, error) {
@@ -77,7 +83,7 @@ func change(j *Journal, request string) (Result, error) {
 		if _, err = tx.Decide(Decision{Kind: "claim_adopt", Target: c.Ref, Value: json.RawMessage(`null`)}, nil); err != nil {
 			return err
 		}
-		return tx.Propose(Proposal{ChildRequestID: "c-1", Input: json.RawMessage(`{"spec":"full"}`),
+		return tx.Propose(Proposal{Input: json.RawMessage(`{"spec":"full"}`),
 			Checks: Checks{LeversSHA256: "l", ModelSHA256: "m"}, Binding: Binding{"m", json.RawMessage(`{"model":"m"}`)}})
 	})
 }
@@ -99,9 +105,11 @@ func seen(t *testing.T, j *Journal, locks ...Lock) int {
 			must(t, err)
 			n += len(lines)
 		}
-		all, err := v.Decisions("", "")
-		must(t, err)
-		n += len(all)
+		if v.holds(Library) {
+			all, err := v.Decisions("claim", "c")
+			must(t, err)
+			n += len(all)
+		}
 		return nil
 	}))
 	return n
@@ -162,18 +170,19 @@ func TestCrash(t *testing.T) {
 			}
 			j, d, _ := linked(t, dir)
 			// A reader with one lock finishes a change that needs both.
-			want := map[bool][2]int{true: {0, 0}, false: {2, 4}}[undone]
+			want := map[bool][2]int{true: {0, 0}, false: {1, 4}}[undone]
 			if n := seen(t, j, Models); n != want[0] {
 				t.Fatalf("%d of the parts are visible with the model lock, want %d", n, want[0])
 			}
 			if n := seen(t, j, Library, Models); n != want[1] {
 				t.Fatalf("%d parts are visible, want %d", n, want[1])
 			}
-			receipt := Receipt{"p-c-1", fs.Hash([]byte(`{"spec":"full"}`))}
+			child := childOf("r", 0)
+			receipt := Receipt{"p-" + child, fs.Hash([]byte(`{"spec":"full"}`))}
 			state := func() string {
 				var s string
 				must(t, j.Read(study, []Lock{Models}, func(v *View) error {
-					content, pending, err := v.Binding("m", receipt, "c-1")
+					content, pending, err := v.Binding("m", receipt, child)
 					if s = pending; err != nil && err != ErrNotFound {
 						return err
 					}
@@ -184,7 +193,7 @@ func TestCrash(t *testing.T) {
 				}))
 				return s
 			}
-			bound := `{"model":"m","proposal":{"id":"p-c-1","content_sha256":"` + receipt.ContentSHA256 + `"}}`
+			bound := `{"model":"m","proposal":{"id":"` + receipt.ID + `","content_sha256":"` + receipt.ContentSHA256 + `"}}`
 			first := map[string]string{"prepared": "", "marked": "", "bound": bound, "marked-proposal": bound}
 			wait, ok := first[at]
 			if !ok {
@@ -194,7 +203,7 @@ func TestCrash(t *testing.T) {
 				t.Fatalf("binding %q, want %q", got, wait)
 			}
 			if undone {
-				if _, err := os.Stat(d.dir + "/proposal-c-1"); err == nil {
+				if _, err := os.Stat(d.dir + "/proposal-" + child); err == nil {
 					t.Fatal("proposal of a change that never happened")
 				}
 			}
@@ -263,7 +272,7 @@ func TestProposals(t *testing.T) {
 			must(t, j.Recover())
 			r, err = j.Status(study, "r")
 			must(t, err)
-			if seen(t, j, Models) != 2 || r.Proposals[0].State != Failed {
+			if seen(t, j, Models) != 1 || r.Proposals[0].State != Failed {
 				t.Fatal("partial result was rolled back or retried", r.Proposals[0])
 			}
 		})
@@ -293,7 +302,7 @@ func TestProposals(t *testing.T) {
 			if _, err := tx.Put("claim", "c", 0, text{}); err != nil {
 				return err
 			}
-			return tx.Propose(Proposal{ChildRequestID: "c", Binding: Binding{"m", json.RawMessage(`{}`)}})
+			return tx.Propose(Proposal{Binding: Binding{"m", json.RawMessage(`{}`)}})
 		})
 		is(t, err, ErrInvalid)
 	})

@@ -405,6 +405,59 @@ func TestDeskDecisions(t *testing.T) {
 	}
 }
 
+// A task goes on without a window only where the grant names the base and the
+// selection that it works on.
+func TestDeskBackground(t *testing.T) {
+	t.Parallel()
+	f := taskSetup(t)
+	f.share(t)
+	f.qualify(t)
+	s := f.Jobs()
+	publish := func(edit func(*policy.Policy)) {
+		t.Helper()
+		p, e := policy.Current(s, "t01")
+		require(t, e)
+		edit(&p)
+		require(t, policy.Publish(s, p, true, p.Version))
+	}
+	publish(func(p *policy.Policy) { p.Risks = []string{"model_call"} })
+	id := f.create(t, f.input("background", "核对规则。"))
+	f.api.ask(t, 200, "tasks/"+id+"/resume", obj{"request_id": "go"}, nil)
+	job := f.settled(t, id).State.Job
+	for _, x := range []struct {
+		name string
+		edit func(*policy.Object)
+		want bool
+	}{
+		{"its own", func(*policy.Object) {}, true},
+		{"another base", func(o *policy.Object) { o.BaseRunSHA256 = strings.Repeat("0", 64) }, false},
+		{"another selection", func(o *policy.Object) { o.Selection, o.SelectionSHA256 = "sel-other", strings.Repeat("0", 64) }, false},
+		{"no selection", func(o *policy.Object) { o.Selection, o.SelectionSHA256 = "", "" }, false},
+	} {
+		publish(func(p *policy.Policy) {
+			ch := p.Channels["local"]
+			ch.Autonomy = "explore"
+			p.Channels["local"] = ch
+			p.Grants = slices.DeleteFunc(p.Grants, func(g policy.Grant) bool { return g.Action == "background" })
+			i := slices.IndexFunc(p.Grants, func(g policy.Grant) bool {
+				return g.Action == "model_call" && g.Fingerprint == ch.Fingerprint && g.Object.Selection == f.selection
+			})
+			g := p.Grants[i]
+			g.ID, g.Action = "alone", "background"
+			x.edit(&g.Object)
+			p.Grants = append(p.Grants, g)
+		})
+		var task, step struct {
+			Background bool `json:"background"`
+		}
+		f.api.ask(t, 200, "tasks/"+id, nil, &task)
+		f.api.ask(t, 200, "jobs/"+job, nil, &step)
+		if task.Background != x.want || step.Background != x.want {
+			t.Error(x.name, task, step)
+		}
+	}
+}
+
 // Work that a risk stopped goes on only with the words of the researcher, a
 // reason and a review by another model.
 func TestDeskRisk(t *testing.T) {

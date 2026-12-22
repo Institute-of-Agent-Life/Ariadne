@@ -25,17 +25,25 @@ type Changed struct {
 type Changes struct {
 	Paragraphs []Changed `json:"paragraphs"`
 	Cells      [][3]int  `json:"cells"`
+	places     [][3]int  // where each of the cells begins
 }
 
-func (c Changes) positions(f File) []Position {
+// positions lists the changed places of the old edition, whose source and file
+// at names.
+func (c Changes) positions(at Position) []Position {
 	out := []Position{}
 	for _, x := range c.Paragraphs {
 		if x.Old != nil {
-			out = append(out, Position{File: f, Page: x.Old.Page, Paragraph: x.Old.Paragraph})
+			at.Page, at.Paragraph = x.Old.Page, x.Old.Paragraph
+			out = append(out, at)
 		}
 	}
-	for _, cell := range c.Cells {
-		out = append(out, Position{File: f, Page: 1, Cell: cell})
+	at.Page, at.Paragraph = 1, 0
+	seen := map[[3]int]bool{}
+	for _, at.Cell = range c.places {
+		if !seen[at.Cell] {
+			seen[at.Cell], out = true, append(out, at)
+		}
 	}
 	return out
 }
@@ -71,9 +79,13 @@ func (r *Reader) Changes(from, to refs.Ref) (Changes, error) {
 	}
 	old, new := texts[0].places(), texts[1].places()
 	out := Changes{Paragraphs: []Changed{}, Cells: [][3]int{}}
+	stayed, err := align(old, new)
+	if err != nil {
+		return Changes{}, err
+	}
 	i, j := 0, 0
 	// Between two paragraphs that stayed, the changed ones are shown side by side.
-	for _, pair := range append(align(old, new), [2]int{len(old), len(new)}) {
+	for _, pair := range append(stayed, [2]int{len(old), len(new)}) {
 		for i < pair[0] || j < pair[1] {
 			var c Changed
 			if i < pair[0] {
@@ -86,17 +98,26 @@ func (r *Reader) Changes(from, to refs.Ref) (Changes, error) {
 		}
 		i, j = pair[0]+1, pair[1]+1
 	}
+	same := map[Cell]bool{}
+	for _, c := range texts[1].Cells {
+		c.Start = [2]int{} // the same words at the same place are no change
+		same[c] = true
+	}
 	for _, c := range texts[0].Cells {
-		if !slices.Contains(texts[1].Cells, c) {
-			out.Cells = append(out.Cells, [3]int{c.Table, c.Row, c.Col})
+		place := c.place()
+		if c.Start = [2]int{}; !same[c] {
+			out.Cells, out.places = append(out.Cells, [3]int{c.Table, c.Row, c.Col}), append(out.places, place)
 		}
 	}
 	return out, nil
 }
 
+// mostPairs bounds how often equal paragraphs may repeat in two editions.
+const mostPairs = 1 << 24
+
 // align pairs as many equal paragraphs as it can without crossing. This is the
 // method of Hunt and Szymanski, which is quick when few paragraphs repeat.
-func align(a, b []At) [][2]int {
+func align(a, b []At) ([][2]int, error) {
 	type pair struct {
 		at   [2]int
 		prev *pair
@@ -104,6 +125,12 @@ func align(a, b []At) [][2]int {
 	where := map[string][]int{}
 	for j, x := range b {
 		where[x.Text] = append(where[x.Text], j)
+	}
+	pairs := 0
+	for _, x := range a {
+		if pairs += len(where[x.Text]); pairs > mostPairs {
+			return nil, ErrTooLarge
+		}
 	}
 	var ends []*pair // ends[k] closes a run of k+1 pairs as early in b as possible
 	for i, x := range a {
@@ -116,7 +143,10 @@ func align(a, b []At) [][2]int {
 			if k > 0 {
 				p.prev = ends[k-1]
 			}
-			ends = append(ends[:k], append([]*pair{p}, ends[min(k+1, len(ends)):]...)...)
+			if k == len(ends) {
+				ends = append(ends, nil)
+			}
+			ends[k] = p
 		}
 	}
 	var out [][2]int
@@ -126,5 +156,5 @@ func align(a, b []At) [][2]int {
 		}
 	}
 	slices.Reverse(out)
-	return out
+	return out, nil
 }

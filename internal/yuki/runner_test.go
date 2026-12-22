@@ -406,11 +406,11 @@ func TestCancelLateRoot(t *testing.T) {
 	if o := l.state().Observation; len(o.Works) != 2 || o.Works[0].State != "cancelled" {
 		t.Fatal(o.Works)
 	}
-	// The researcher repeats the call. Only the Work that still runs is asked.
+	// The researcher decides again. Only the Work that still runs is asked.
 	c.codes["w2"] = ""
-	sent, e := l.Cancel(t.Context(), j.ID)
+	sent, e := l.Cancel(t.Context(), j.ID, "again")
 	must(t, e)
-	if len(sent) != 1 || sent[0].WorkID != "w2" || sent[0].State != "accepted" || c.sent[1] != c.sent[2] {
+	if len(sent) != 1 || sent[0].WorkID != "w2" || sent[0].State != "accepted" || c.sent[1] == c.sent[2] {
 		t.Fatal(sent, c.sent)
 	}
 	// The adopted Work still runs, so the job is not finished either.
@@ -423,6 +423,52 @@ func TestCancelLateRoot(t *testing.T) {
 	must(t, e)
 	if j.Outcome != "stopped" || !slices.Equal(j.Receipt.Keys, []string{"w1@2", "w2@9", "existing@5"}) || svc.Cancels()["existing"] != 0 {
 		t.Fatal(j.Outcome, j.Receipt, svc.Cancels())
+	}
+}
+
+// Each decision is one command with an answer of its own. A reader that was held
+// up since an earlier decision adds none.
+func TestCommandOfEachDecision(t *testing.T) {
+	t.Parallel()
+	for name, code := range map[string]string{"unconfirmed": "unavailable", "accepted": ""} {
+		l, svc := serving(t, "summary")
+		c := &cancelling{works: map[string]map[string]any{"w1": yukitest.Root("w1", "running", 1, true)}, codes: map[string]string{"w1": "unavailable"}}
+		c.attach(svc, nil)
+		l.clocked(0)
+		j, e := l.Delegate(t.Context(), l.request)
+		paused(t, e)
+		seen := l.state().Observation
+		if sent, e := l.Cancel(t.Context(), j.ID, "enough"); e != nil || len(sent) != 1 || sent[0].State != "unconfirmed" {
+			t.Fatal(name, e, sent)
+		}
+		late, came, release := l.reopen(l.channel), make(chan struct{}), make(chan struct{})
+		late.fault = func(at string) {
+			if at == "cancel" {
+				close(came)
+				<-release
+			}
+		}
+		done := make(chan error, 1)
+		go func() { _, e := late.stop(t.Context(), l.job(), *seen); done <- e }()
+		<-came
+		c.codes["w1"] = code
+		if sent, e := l.Cancel(t.Context(), j.ID, "really"); e != nil || len(sent) != 1 || sent[0].State != name {
+			t.Fatal(name, e, sent)
+		}
+		close(release)
+		must(t, <-done)
+		for _, request := range []string{"enough", "really"} {
+			for _, x := range []*lab{l, l.reopen(l.channel)} {
+				if sent, e := x.Cancel(t.Context(), j.ID, request); e != nil && !errors.Is(e, jobs.ErrConflict) || len(sent) != 0 {
+					t.Error(name, "sent again", e, sent)
+				}
+			}
+		}
+		got := l.state().Cancels
+		if len(c.sent) != 2 || c.sent[0] == c.sent[1] || len(got) != 2 || got[0].RequestID == got[1].RequestID ||
+			got[0].Decision != "enough" || got[0].State != "unconfirmed" || got[1].Decision != "really" || got[1].State != name {
+			t.Error(name, c.sent, got)
+		}
 	}
 }
 
@@ -541,7 +587,7 @@ func TestOvertaken(t *testing.T) {
 		_, e := l.reopen(l.channel).Follow(t.Context(), j.ID)
 		must(t, e)
 		must(t, l.apply(j, a, 0))
-		sent, e := l.stop(t.Context(), j, a.seen, true)
+		sent, e := l.stop(t.Context(), j, a.seen)
 		must(t, e)
 		if len(sent) != 0 || len(svc.Cancels()) != 0 || l.job().Exec != "unverified" {
 			t.Fatal(sent, svc.Cancels(), l.job().Exec)
@@ -560,7 +606,7 @@ func TestOvertaken(t *testing.T) {
 		if works := l.state().Observation.Works; len(works) != 2 || works[0].Revision != 2 || l.job().Exec != "started" {
 			t.Fatal("an older reading replaced a newer one", works)
 		}
-		if sent, e := l.stop(t.Context(), j, a.seen, true); e != nil || len(sent) != 0 {
+		if sent, e := l.stop(t.Context(), j, a.seen); e != nil || len(sent) != 0 {
 			t.Fatal("cancelled by an older reading", sent, e)
 		}
 	})
@@ -587,7 +633,7 @@ func TestOvertaken(t *testing.T) {
 				second := map[string]string{"root": "adopted", "adopted": "root"}[first]
 				must(t, l.apply(j, read[first], 0))
 				must(t, l.apply(j, read[second], 0))
-				sent, e := l.stop(t.Context(), j, read["root"].seen, true)
+				sent, e := l.stop(t.Context(), j, read["root"].seen)
 				if e != nil || len(sent) != 0 || len(svc.Cancels()) != 0 || l.job().Exec != "unverified" || l.reasons() != "works_changed" {
 					t.Fatal(sent, svc.Cancels(), l.job().Exec, l.reasons(), e)
 				}
@@ -626,7 +672,7 @@ func TestOvertaken(t *testing.T) {
 	})
 }
 
-// A changed revision is reported and not retried. The next call uses it.
+// A changed revision is reported and not retried. The next decision uses it.
 func TestVersionConflict(t *testing.T) {
 	t.Parallel()
 	l, svc := serving(t, "summary")
@@ -635,8 +681,8 @@ func TestVersionConflict(t *testing.T) {
 	l.clocked(0)
 	j, e := l.Delegate(t.Context(), l.request)
 	paused(t, e)
-	for i := range 2 {
-		sent, e := l.Cancel(t.Context(), j.ID)
+	for i, request := range []string{"enough", "really"} {
+		sent, e := l.Cancel(t.Context(), j.ID, request)
 		must(t, e)
 		if len(sent) != 1 || sent[0].State != "version_conflict" || sent[0].Latest == nil || len(c.sent) != i+1 {
 			t.Fatal(sent, c.sent)
@@ -645,11 +691,14 @@ func TestVersionConflict(t *testing.T) {
 		l.clocked(5)
 		_, e = l.Follow(t.Context(), j.ID)
 		paused(t, e)
-		if len(c.sent) != i+1 {
-			t.Fatal("retried by itself", c.sent)
+		// The same request comes again, here and in the next process.
+		for _, x := range []*lab{l, l.reopen(l.channel)} {
+			if sent, e = x.Cancel(t.Context(), j.ID, request); e != nil || len(sent) != 0 || len(c.sent) != i+1 {
+				t.Fatal("retried without a new decision", e, sent, c.sent)
+			}
 		}
 	}
-	if c.sent[0] == c.sent[1] || !strings.Contains(c.sent[0], CancelID(j.ID, "w1", 1)) || !strings.Contains(c.sent[1], CancelID(j.ID, "w1", 2)) {
+	if c.sent[0] == c.sent[1] || !strings.Contains(c.sent[0], CancelID(j.ID, "w1", 1, "enough")) || !strings.Contains(c.sent[1], CancelID(j.ID, "w1", 2, "really")) {
 		t.Fatal(c.sent)
 	}
 	if j = l.job(); j.Exec != "started" || !j.StopRequested {
@@ -783,6 +832,165 @@ func TestChangedEntry(t *testing.T) {
 	}
 }
 
+// holding refuses every contact after the first n questions. The result says
+// what had reached the service when it first refused.
+func (l *lab) holding(svc *yukitest.Service, n int) *int {
+	at := -1
+	l.Client.Ready = func() error {
+		if n--; n >= 0 {
+			return nil
+		}
+		if at < 0 {
+			at = svc.Count("", "/")
+		}
+		return errMade
+	}
+	return &at
+}
+
+var errMade = errors.New("made by the test")
+
+// Wherever a follower is held, it leaves the service alone and the job as it is.
+// A stop goes out once the follower may go on, and only once.
+func TestHeldFollower(t *testing.T) {
+	t.Parallel()
+	l, svc := serving(t, "summary")
+	c := &cancelling{works: map[string]map[string]any{"w1": yukitest.Root("w1", "running", 1, true)}, codes: map[string]string{}}
+	c.attach(svc, nil)
+	l.clocked(0)
+	j, e := l.Delegate(t.Context(), l.request)
+	paused(t, e)
+	must(t, l.Store.Stop("enough", "task", j.ID))
+	inTheWay := false
+	for n := 0; ; n++ {
+		x := l.reopen(l.channel)
+		x.clocked(9)
+		at := x.holding(svc, n)
+		j, e := x.Follow(t.Context(), j.ID)
+		if *at < 0 {
+			must(t, e)
+			if n < 4 || j.Outcome != "stopped" {
+				t.Fatal(n, j.Exec, j.Outcome)
+			}
+			break
+		}
+		must(t, x.Store.Recover())
+		if j, _ = x.Store.Get(j.ID); !errors.Is(e, ErrHeld) || !errors.Is(e, errMade) || svc.Count("", "/") != *at || j.Exec != "started" {
+			t.Fatal(n, e, svc.Count("", "/"), *at, j.Exec)
+		}
+		if made := x.state().Cancels; len(c.sent) == 0 && len(made) > 0 {
+			if inTheWay = true; len(made) != 1 || made[0].State != "held" {
+				t.Fatal(n, made)
+			}
+		}
+	}
+	if made := l.state().Cancels; !inTheWay || len(c.sent) != 1 || len(made) != 1 || made[0].State != "accepted" || svc.Count("POST", "/client/v1/messages") != 1 {
+		t.Fatal(inTheWay, c.sent, made)
+	}
+}
+
+// Work whose submission was held was never sent. Once it was sent, holding the
+// follower does not close it.
+func TestHeldSubmission(t *testing.T) {
+	t.Parallel()
+	kept, sent := 0, 0
+	for n := 0; ; n++ {
+		x, svc := serving(t, "summary")
+		x.clocked(9)
+		at := x.holding(svc, n)
+		j, e := x.Delegate(t.Context(), x.request)
+		posts := svc.Count("POST", "/client/v1/messages")
+		if *at < 0 {
+			if must(t, e); posts != 1 || j.Exec != "exited" {
+				t.Fatal(n, posts, j.Exec)
+			}
+			break
+		}
+		if !errors.Is(e, ErrHeld) || svc.Count("", "/") != *at {
+			t.Fatal(n, e, svc.Count("", "/"), *at)
+		}
+		if j, e = x.Store.Get(jobs.ID(x.request.ID)); errors.Is(e, os.ErrNotExist) && posts == 0 {
+			continue
+		}
+		must(t, e)
+		if posts == 0 {
+			if kept++; !j.NeverRan() || j.CostState != "settled" || x.reasons() != "not_sent" {
+				t.Fatal(n, j.Exec, j.CostState, x.reasons())
+			}
+			continue
+		}
+		if sent++; posts != 1 || j.Exec != "started" {
+			t.Fatal(n, posts, j.Exec)
+		}
+	}
+	if kept < 1 || sent < 2 {
+		t.Fatal("not every moment was tried", kept, sent)
+	}
+}
+
+// A stop counts at the last check before the submission, although the core that
+// took the decision died before it asked the job.
+func TestStoppedBeforeSubmission(t *testing.T) {
+	t.Parallel()
+	cut := errors.New("cut")
+	for _, how := range []string{"stop_decided-synced", "stop_decided", "unreadable", "other"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			l, svc := serving(t, "summary")
+			id := jobs.ID(l.request.ID)
+			l.fault = func(at string) {
+				if at != "submit" {
+					return
+				}
+				l.fault = nil
+				of, point := id, how
+				if how == "unreadable" || how == "other" {
+					of, point = jobs.ID("other"), "stop_decided"
+				}
+				s, e := openStore(l.dir)
+				must(t, e)
+				defer s.Root.Close()
+				s.Fault = func(at string) error {
+					if at == point {
+						return cut
+					}
+					return nil
+				}
+				if e = s.Stop("enough", "task", of); !errors.Is(e, cut) {
+					t.Error(e)
+				}
+				if how == "unreadable" {
+					must(t, s.Root.Rename("tasks/task/stops/"+of+".json", "tasks/task/stops/"+id+".json"))
+				}
+			}
+			j, e := l.Delegate(t.Context(), l.request)
+			if how == "other" {
+				if svc.Count("POST", "/client/v1/messages") != 1 {
+					t.Fatal("not the same work", e)
+				}
+				return
+			}
+			if e == nil || svc.Count("POST", "/client/v1/messages") != 0 {
+				t.Fatal("sent all the same", e)
+			}
+			if how == "unreadable" {
+				return
+			}
+			if j.Exec != "abandoned" || !j.StopRequested || j.CostState != "settled" || l.reasons() != "not_sent" {
+				t.Fatal(j.Exec, j.StopRequested, j.CostState, l.reasons())
+			}
+			again := l.reopen(l.channel)
+			must(t, again.Store.Recover())
+			if j, e = again.Delegate(t.Context(), l.request); e != nil || !j.NeverRan() || svc.Count("POST", "/client/v1/messages") != 0 {
+				t.Fatal("sent later", e, j.Exec)
+			}
+			if said, e := again.Store.Stops("task", id); e != nil || !slices.Equal(said, []string{"enough"}) {
+				t.Fatal(said, e)
+			}
+		})
+	}
+}
+
 func TestRevoked(t *testing.T) {
 	t.Parallel()
 	t.Run("before", func(t *testing.T) {
@@ -881,12 +1089,20 @@ func TestRevoked(t *testing.T) {
 				l.revoke()
 			}
 		}
-		l.clocked(3)
+		pauses := 0
+		l.Pause = func(context.Context, time.Duration) error {
+			if pauses++; pauses == 3 {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				c.works["w1"] = yukitest.Root("w1", "cancelled", 2, false) // by someone at the service
+			}
+			return nil
+		}
 		j, e := l.Delegate(t.Context(), l.request)
 		must(t, e)
-		// The accepted request is still followed to its end. Its stop is the
-		// only command that the service receives.
-		if j.Exec != "exited" || j.Outcome != "stopped" || j.CostState != "unknown" || svc.Count("POST", "/client/v1/messages") != 1 || svc.Cancels()["w1"] != 1 {
+		// The accepted request is still followed to its end. Nobody decided to
+		// cancel it at the service.
+		if j.Exec != "exited" || j.Outcome != "stopped" || !j.StopRequested || j.CostState != "unknown" || svc.Count("POST", "/client/v1/messages") != 1 || len(svc.Cancels()) != 0 {
 			t.Fatal(j.Exec, j.Outcome, j.CostState, svc.Cancels())
 		}
 		must(t, l.Store.Settle(j.ID, j.Accepted, 2))

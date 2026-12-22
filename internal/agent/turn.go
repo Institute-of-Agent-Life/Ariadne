@@ -351,8 +351,11 @@ func (r *Runner) launch(ctx context.Context, j *jobs.Job) (func() (model.Respons
 		if e != nil {
 			return e
 		}
-		if now.Exec != "intent" || now.StopRequested || r.stopped(t.ID) || r.s.CheckPrice == nil {
+		if now.Exec != "intent" || r.s.CheckPrice == nil {
 			return policy.ErrDenied
+		}
+		if e = r.s.StoppedLocked(now); e != nil {
+			return fmt.Errorf("%w: %v", policy.ErrDenied, e)
 		}
 		if e = errors.Join(r.s.TakenLocked(now), r.waits(spec), known(r.s, now.Executor)); e != nil {
 			return e
@@ -434,6 +437,19 @@ func spoiled(c jobs.ToolCall) bool {
 	return strings.Contains(string(c.Arguments), hidden) || string(c.Arguments) == lost
 }
 
+// billed is the name under which a request is kept, to match it to a bill. The
+// provider makes it up, so it can contain a record key by chance. Then a name
+// made from it stands in, and the reply that was paid for is not lost.
+func billed(id string, safe func(string) bool) string {
+	if strings.TrimSpace(id) != "" && !safe(id) {
+		id = "hidden-" + Letters(id)
+	}
+	if strings.TrimSpace(id) == "" || !safe(id) {
+		return ""
+	}
+	return id
+}
+
 // receive keeps the reply. The order lets recovery continue after each step:
 // accepted, identity evidence, saved reply, receipt, usage.
 func (r *Runner) receive(spec Spec, t jobs.Task, j *jobs.Job, got model.Response, failure error) error {
@@ -446,9 +462,10 @@ func (r *Runner) receive(spec Spec, t jobs.Task, j *jobs.Job, got model.Response
 		}
 		safe = func(s string) bool { return s == "" || c.Log([]byte(s)) != "" }
 	}
+	got.RequestID = billed(got.RequestID, safe)
 	var refused *model.StatusError
-	if errors.As(failure, &refused) && strings.TrimSpace(refused.RequestID) != "" && safe(refused.RequestID) {
-		return errors.Join(r.s.Accept(j.ID, refused.RequestID), r.s.FinishExternal(j.ID, jobs.Receipt{Outcome: "failed", Reason: fmt.Sprintf("provider_status_%d", refused.Code)}))
+	if errors.As(failure, &refused) && billed(refused.RequestID, safe) != "" {
+		return errors.Join(r.s.Accept(j.ID, billed(refused.RequestID, safe)), r.s.FinishExternal(j.ID, jobs.Receipt{Outcome: "failed", Reason: fmt.Sprintf("provider_status_%d", refused.Code)}))
 	}
 	if errors.Is(failure, model.ErrScript) {
 		return errors.Join(r.s.Lost(j.ID), failure)
@@ -461,7 +478,7 @@ func (r *Runner) receive(spec Spec, t jobs.Task, j *jobs.Job, got model.Response
 		got.Model = "unknown"
 	}
 	taken := r.s.Lost
-	if strings.TrimSpace(got.RequestID) != "" && safe(got.RequestID) {
+	if got.RequestID != "" {
 		taken = func(id string) error { return r.s.Accept(id, got.RequestID) }
 	}
 	if e := errors.Join(taken(j.ID), r.identify(spec, got.Model)); e != nil {

@@ -343,6 +343,9 @@ func (r *Runner) refusedState(t jobs.Task, e error) (State, error) {
 	if e == nil {
 		return State{}, nil
 	}
+	if r.stopped(t.ID) {
+		return State{State: "stopped"}, nil
+	}
 	if errors.Is(e, jobs.ErrTaken) {
 		return State{State: "taken_over", Detail: jobs.ErrTaken.Error()}, nil
 	}

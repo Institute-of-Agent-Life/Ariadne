@@ -74,8 +74,11 @@ func (g *Group) Start(ctx context.Context, cmd *exec.Cmd) error {
 			}
 			g.mu.Lock()
 			defer g.mu.Unlock()
-			if j.Exec != "started" || j.StopRequested || g.stopping {
+			if j.Exec != "started" || g.stopping {
 				return context.Canceled
+			}
+			if e = g.store.StoppedLocked(j); e != nil {
+				return errors.Join(context.Canceled, e)
 			}
 			if e = ctx.Err(); e != nil {
 				return e
@@ -251,6 +254,13 @@ func (s *Store) Control(id, op string) error {
 			return ErrConflict
 		}
 		if op == "stop" {
+			// For work at a service each call is a decision of the researcher.
+			// The end of a core stops only what runs on this Mac.
+			if j.Yuki != nil {
+				if e := s.decideStop("stop-"+token(), j.TaskID, j.ID); e != nil {
+					return e
+				}
+			}
 			return s.stopLocked(j)
 		}
 		if j.Exec != "started" || !j.script() || j.StopRequested {
@@ -418,7 +428,10 @@ func (s *Store) Supervise(id, nonce string, ready func(), run func(*Job, *Group)
 		if !j.script() || j.Exec != "intent" || s.load(j.dir()+"grant.json", &grant) != nil || grant.Nonce != nonce || grant.State != "issued" || !grant.matches(j) {
 			return ErrConflict
 		}
-		if err = s.review(j); err == nil && s.Validate != nil {
+		if err = s.StoppedLocked(j); err == nil {
+			err = s.review(j)
+		}
+		if err == nil && s.Validate != nil {
 			err = s.Validate(j)
 		}
 		if err != nil {
