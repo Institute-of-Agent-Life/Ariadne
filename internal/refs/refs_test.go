@@ -142,6 +142,40 @@ func TestRawKinds(t *testing.T) {
 	}
 }
 
+func TestCodingKinds(t *testing.T) {
+	t.Parallel()
+	j := fresh(t)
+	for i, kind := range []string{"definition", "coding_set", "coding_suggestion", "identity", "identity_judgment"} {
+		o, err := put(j, fmt.Sprint("c-", i), kind, "x", 0, text{kind})
+		must(t, err)
+		if got, err := j.Resolve(o.Ref); err != nil || string(got.Content) != string(o.Content) {
+			t.Fatal(kind, got, err)
+		}
+		_, err = put(j, fmt.Sprint("c-again-", i), kind, "x", 0, text{"改"})
+		var stale *Stale
+		if !errors.As(err, &stale) || stale.Latest.Ref != o.Ref {
+			t.Fatal(kind, "was replaced", err)
+		}
+	}
+	// Every dataset has a log of its own.
+	for i, dataset := range []string{"a", "b", "a"} {
+		_, err := j.Write(Request{Study: study, ID: fmt.Sprint("l-", i), Op: "log", By: Researcher(), Locks: []Lock{Library}}, func(tx *Tx) error {
+			_, err := tx.Append("coding_log", dataset, func(seq int) any { return map[string]any{"seq": seq, "dataset": dataset} })
+			return err
+		})
+		must(t, err)
+	}
+	must(t, j.Read(study, []Lock{Library}, func(v *View) error {
+		a, err := v.Lines("coding_log", "a")
+		must(t, err)
+		b, err := v.Lines("coding_log", "b")
+		if len(a) != 2 || len(b) != 1 || string(a[1]) != `{"dataset":"a","seq":2}` {
+			t.Fatal(a, b)
+		}
+		return err
+	}))
+}
+
 func TestRequests(t *testing.T) {
 	t.Parallel()
 	j := fresh(t)
