@@ -292,3 +292,70 @@ func TestRejectedBodies(t *testing.T) {
 		}
 	}
 }
+
+// A reviewer is told what Ariadne wrote about a stopped step and which proposal
+// it is for, but only for its own study and only as it was recorded.
+func TestRiskReference(t *testing.T) {
+	c := fixture(t)
+	s := workspace(t)
+	save := func(name string, v any) {
+		t.Helper()
+		must(t, s.Locked(func() error { return s.SaveLocked(name, v) }))
+	}
+	step := func(id, study string) string {
+		t.Helper()
+		must(t, s.Locked(func() error {
+			return s.Task(jobs.Task{ID: "task-" + id, Study: study, Goal: "核對單位", Channel: "fake", By: "synthetic"})
+		}))
+		// Only a turn can make a call. What counts here is its record.
+		j := &jobs.Job{Schema: "ariadne.job/v1", ID: jobs.ID(id), Exec: "registered", Waiting: "paused", Binding: jobs.Binding{Kind: "tool_call", TaskID: "task-" + id, RequestID: id, StepKey: id, OriginStep: id, Executor: summary.Recipient, Tool: "propose", Args: json.RawMessage(`{"scope":"group"}`), Proposal: "prop-" + id, ContentSHA256: strings.Repeat("1", 64)}}
+		save("jobs/"+j.ID+"/job.json", j)
+		save("policy/risks/"+j.ID+".json", map[string]string{"job_id": j.ID, "action": "propose", "evidence": "同文過多", "plan": "繼續", "alternative": "縮小"})
+		save("proposals/prop-"+id+"/proposal.json", map[string]any{"id": "prop-" + id, "content_sha256": strings.Repeat("1", 64), "scope": "group", "changes": []string{}, "purpose": "核對", "reason": "模型提出"})
+		return j.ID
+	}
+	stage := func(id, job string) (string, error) {
+		rec, e := c.Stage(s, id, summary, []Reference{{Kind: "risk", ID: job}})
+		if e != nil {
+			if !errors.Is(e, ErrRestricted) {
+				t.Fatal(id, e)
+			}
+			return "", e
+		}
+		return string(read(t, s, content(rec.ID))), nil
+	}
+	mine := step("mine", "t01")
+	told, e := stage("told", mine)
+	must(t, e)
+	for _, word := range []string{"核對單位", "同文過多", "縮小", "模型提出", "propose", "group"} {
+		if !strings.Contains(told, word) {
+			t.Error("missing", word, told)
+		}
+	}
+	if _, e = stage("foreign", step("foreign", "another")); e == nil {
+		t.Error("told about another study")
+	}
+	if _, e = stage("none", "job-none"); e == nil {
+		t.Error("told about no job")
+	}
+	for name, change := range map[string]func(){
+		"other-job": func() { save("policy/risks/"+mine+".json", map[string]string{"job_id": "job-other"}) },
+		"changed-proposal": func() {
+			save("proposals/prop-mine/proposal.json", map[string]string{"id": "prop-mine", "content_sha256": strings.Repeat("2", 64)})
+		},
+		"restricted": func() {
+			save("policy/risks/"+mine+".json", map[string]string{"job_id": mine, "plan": "没问我就把内容改了，想要自己选。"})
+		},
+	} {
+		risk, proposal := read(t, s, "policy/risks/"+mine+".json"), read(t, s, "proposals/prop-mine/proposal.json")
+		change()
+		if _, e = stage(name, mine); e == nil {
+			t.Error("told", name)
+		}
+		save("policy/risks/"+mine+".json", json.RawMessage(risk))
+		save("proposals/prop-mine/proposal.json", json.RawMessage(proposal))
+	}
+	if _, e = stage("again", mine); e != nil {
+		t.Fatal(e)
+	}
+}
