@@ -2,7 +2,7 @@
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { Channel, Draft, Item, Policy } from '../src/desk'
+import type { Channel, Draft, Item, Policy, Task } from '../src/desk'
 import { App } from '../src/renderer/App'
 import { CloseDialog } from '../src/renderer/desk/CloseDialog'
 import { Desk } from '../src/renderer/desk/Desk'
@@ -329,6 +329,18 @@ test('任务按开始的先后排，最新的在最上面并先打开', async ()
   expect([...document.querySelectorAll<HTMLElement>('[data-testid^=task-open-]')].map(n => n.dataset.testid)).toEqual(
     ['task-open-agent-a', 'task-open-agent-m', 'task-open-agent-z'])
   expect(find('task-agent-a')).toBeTruthy()
+})
+
+test('一次扫描的任务合成一条，写明各有几项，展开后可以逐项打开', async () => {
+  const at = (task_id: string, by: string, outcome: string) => task({ task: { ...task().task, task_id, by, goal: by === 'sweep' ? '逐组' : '核对' },
+    agent: null, state: { state: '' }, jobs: [job({ exec: 'exited', outcome, proposal: 'prop-' + task_id })] } as Partial<Task>)
+  replies.set('/v1/tasks', { tasks: [at('one', 'sweep', 'succeeded'), at('mine', '研究者', 'succeeded'), at('two', 'sweep', 'succeeded'), at('six', 'sweep', 'failed')] })
+  await desk()
+  const group = el('task-group')
+  expect(group.querySelector('summary')!.textContent).toBe('逐组恢复扫描 · 3 项 失败 1已完成 2')
+  expect([...el('task-list').querySelectorAll('button')].map(b => b.dataset.testid)).toEqual(['six', 'two', 'one', 'mine'].map(id => 'task-open-' + id))
+  await click('task-open-two')
+  expect(el('task-open-two').dataset.selected).toBe('true')
 })
 
 test('做完的任务和样例不再要求决定去留，也不叫未在推进', async () => {

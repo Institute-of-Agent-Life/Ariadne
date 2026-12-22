@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../../api'
-import { running, taskMark, type Channel, type Place } from '../../desk'
+import { running, taskMark, type Channel, type Place, type Task } from '../../desk'
 import { Channels } from './Channels'
 import { Drafts, type Lead } from './Drafts'
 import { AcceptancePanel, Ideas } from './Ideas'
@@ -9,8 +9,27 @@ import { Chip, Problem } from './parts'
 import { BudgetPanel, PolicyPanel } from './Rules'
 import { JobCard, TaskCard } from './Tasks'
 import { useAction, useDesk } from './useDesk'
+import { short } from '../words'
 
 const views = { work: '任务', new: '新任务', rules: '通道与权限', drafts: '草稿与想法' }
+
+// One sweep makes a task for every group, all with the same goal. They stand in
+// the list as one entry, where the newest of them is.
+function grouped(tasks: Task[]) {
+  const out = new Map<string, Task[]>()
+  for (const t of tasks.toReversed()) {
+    const { by, study, branch, task_id } = t.task
+    const key = by === 'sweep' ? JSON.stringify([study, branch]) : task_id
+    out.set(key, [...out.get(key) ?? [], t])
+  }
+  return [...out.values()]
+}
+
+function tally(tasks: Task[]) {
+  const counts = new Map<string, { mark: ReturnType<typeof taskMark>[0]; n: number }>()
+  for (const [mark, text] of tasks.map(taskMark)) counts.set(text, { mark, n: (counts.get(text)?.n ?? 0) + 1 })
+  return [...counts].map(([text, { mark, n }]) => <Chip key={text} mark={mark}>{text} {n}</Chip>)
+}
 
 export function Desk({ place, hidden, lead, onMade }: {
   place: Place; hidden: boolean; lead: Lead; onMade?: (results: number) => void
@@ -34,6 +53,12 @@ export function Desk({ place, hidden, lead, onMade }: {
   const known = new Set(desk.tasks.map(t => t.task.task_id))
   const loose = desk.jobs.filter(j => !known.has(j.task_id))
   const open = loose.filter(j => running(j) || j.exec === 'registered' || j.exec === 'unverified')
+  const entry = (t: Task, name = t.task.goal || t.task.task_id) => {
+    const [mark, text] = taskMark(t)
+    const id = t.task.task_id
+    return <p key={id}><button data-testid={'task-open-' + id} data-selected={t === task && view === 'work'}
+      onClick={() => { setPicked(id); setView('work') }}>{name}</button> <Chip mark={mark}>{text}</Chip></p>
+  }
   return <main hidden={hidden} data-testid="desk">
     <div className="canvas">
       <nav>{(Object.keys(views) as (keyof typeof views)[]).map(k =>
@@ -60,12 +85,10 @@ export function Desk({ place, hidden, lead, onMade }: {
     <aside>
       <section data-testid="task-list">
         <h2>任务</h2>
-        {desk.tasks.toReversed().map(t => {
-          const [mark, text] = taskMark(t)
-          const id = t.task.task_id
-          return <p key={id}><button data-testid={'task-open-' + id} data-selected={t === task && view === 'work'}
-            onClick={() => { setPicked(id); setView('work') }}>{t.task.goal || id}</button> <Chip mark={mark}>{text}</Chip></p>
-        })}
+        {grouped(desk.tasks).map(group => group.length === 1 ? entry(group[0]) : <details key={group.at(-1)!.task.task_id} className="group" data-testid="task-group">
+          <summary>逐组恢复扫描 · {group.length} 项 {tally(group)}</summary>
+          {group.map(t => entry(t, '提案 ' + short(t.jobs.find(j => j.proposal)?.proposal ?? t.task.task_id)))}
+        </details>)}
       </section>
       {open.length > 0 && <section data-testid="job-list">
         <h2>不属于助手任务的工作</h2>
