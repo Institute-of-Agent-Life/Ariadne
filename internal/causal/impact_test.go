@@ -888,3 +888,122 @@ func TestForkFocal(t *testing.T) {
 		t.Fatalf("%v %+v", x, done.Decisions)
 	}
 }
+
+// The second outcome of a control moves the control, however it was listed.
+func TestAffectedControl(t *testing.T) {
+	l := fixture(t)
+	l.full(t)
+	l.change(t, "story", 2, op(t, "batch", object{"ops": []Op{
+		op(t, "add_node", object{"node": l.node("warmth")}),
+		op(t, "add_control", object{"node": l.node("inside"), "outcomes": []string{"intent", "warmth"}, "reason": "x"}),
+	}}))
+	base := l.stored(t, "story")
+	first, second := controlEdge("ctl-inside", "intent"), controlEdge("ctl-inside", "warmth")
+	sets := map[string][]string{"first": {first, "ctl-inside"}, "last": {"ctl-inside", first}, "whole": {"ctl-inside"}, "one": {first}, "other": {second}}
+	for _, elements := range sets {
+		l.link(t, "story", 3, "full", "resp", elements...)
+	}
+	later := op(t, "set_time", object{"node": "warmth", "time": 9})
+	must(t, l.read(study, func(r *reader) error {
+		old, err := load[Model](r, "model", base)
+		must(t, err)
+		out, _, err := Apply(at(old), later)
+		must(t, err)
+		hit, err := r.affected(old, out[0])
+		must(t, err)
+		for id, elements := range sets {
+			if hit(elements, "") != (id != "one") {
+				t.Errorf("%s: %v", id, hit(elements, ""))
+			}
+		}
+		return nil
+	}))
+	l.change(t, "story", 3, later)
+	all, err := l.Links(study, "story")
+	must(t, err)
+	for _, x := range all {
+		if one := slices.Equal(x.Elements, sets["one"]); x.Outdated == one {
+			t.Errorf("%v: %v", x.Elements, x.Outdated)
+		}
+	}
+	if len(all) != len(sets) {
+		t.Fatal(len(all))
+	}
+}
+
+// Evidence that lost its standing stays with the element that had it, also when
+// that one is on no arrow any more. Another one that is on none does not get it.
+func TestEvidenceOffItsArrow(t *testing.T) {
+	support := []Evidence{{Use: "support", Parts: library.Parts{Passages: []int{0}, Statistics: []int{}}}}
+	behind := func(element string) Op {
+		return op(t, "redefine", object{"element": element, "fields": object{"evidence": support}})
+	}
+	many := func(ops ...Op) Op { return op(t, "batch", object{"ops": ops}) }
+	cut := func(id string) Op { return op(t, "remove_edge", object{"edge": id}) }
+	off := func(kind, id string) Op { return op(t, "remove_"+kind, object{kind: id}) }
+	on := func(node, edge string) Op { return op(t, "add_moderation", object{"node": node, "edge": edge}) }
+	joint := func(ids ...string) Op { return op(t, "add_joint", object{"moderations": ids}) }
+	// Both variables moderate both arrows, together each time. Only what is on the
+	// first arrow has evidence, and it does not hold any more.
+	start := func(t *testing.T) *lab {
+		l := fixture(t)
+		support[0].Claim = l.claim
+		l.full(t)
+		l.change(t, "story", 2, many(on("urgency", "resp-intent"), on("trust", "resp-intent"), joint("w-urgency", "w-trust"), joint("w-urgency-2", "w-trust-2"), behind("w-urgency"), behind("joint")))
+		l.withdraw(t)
+		return l
+	}
+	again := []Op{cut("speed-resp"), op(t, "add_edge", object{"edge": Edge{ID: "speed-resp", From: "speed", To: "resp"}})}
+	back := func(id string) Op { return op(t, "retarget", object{"moderation": id, "edge": "speed-resp"}) }
+	l, loose := start(t), start(t)
+	loose.change(t, "story", 3, many(cut("speed-resp"), cut("resp-intent")))
+	swap := op(t, "redefine", object{"element": "urgency", "fields": object{"construct": l.construct["inside"], "measure": l.measure["inside"]}})
+	for name, c := range map[string]struct {
+		l    *lab
+		ops  []Op
+		kept bool
+	}{
+		"let go":                 {l, []Op{cut("speed-resp")}, true},
+		"both let go":            {l, []Op{cut("speed-resp"), cut("resp-intent")}, true},
+		"said again":             {l, []Op{cut("speed-resp"), behind("w-urgency"), behind("joint")}, true},
+		"to another":             {l, []Op{cut("resp-intent"), behind("w-urgency-2")}, false},
+		"to another joint":       {l, []Op{cut("resp-intent"), behind("joint-2")}, false},
+		"name taken":             {l, []Op{off("moderation", "w-urgency"), off("moderation", "w-urgency-2"), on("urgency", "resp-intent"), behind("w-urgency"), cut("resp-intent")}, false},
+		"name of joint":          {l, []Op{off("joint", "joint"), off("joint", "joint-2"), joint("w-urgency-2", "w-trust-2"), behind("joint"), cut("resp-intent")}, false},
+		"same arrow, new":        {l, append(slices.Clone(again), on("urgency", "speed-resp"), behind("w-urgency-3"), cut("speed-resp")), false},
+		"same pair, new":         {l, append(slices.Clone(again), back("w-urgency"), back("w-trust"), joint("w-urgency", "w-trust"), behind("joint-3"), cut("speed-resp")), false},
+		"same pair, no evidence": {l, append(slices.Clone(again), back("w-urgency"), back("w-trust"), joint("w-urgency", "w-trust"), cut("speed-resp")), true},
+		"stays off":              {loose, []Op{op(t, "set_time", object{"node": "intent", "time": 9})}, true},
+		"later, to another":      {loose, []Op{behind("w-urgency-2")}, false},
+		"later, its joint":       {loose, []Op{behind("joint-2")}, false},
+		"another meaning":        {loose, []Op{swap}, false},
+		"back on its arrow":      {loose, []Op{op(t, "add_edge", object{"edge": Edge{ID: "speed-resp", From: "speed", To: "resp"}}), op(t, "retarget", object{"moderation": "w-urgency", "edge": "speed-resp"})}, false},
+	} {
+		base := c.l.stored(t, "story")
+		p, err := c.l.Preview(study, "story", PreviewRequest{base.Version, many(c.ops...)})
+		s := c.l.suggestions()
+		o, e := s.Submit(study, bot, suggest.Submission{RequestID: c.l.request(), Tool: "suggest_model", Kind: "model", Content: c.l.candidate(t, c.ops...)})
+		must(t, e)
+		all := suggest.Selection{}
+		for i := range c.ops {
+			all.Ops = append(all.Ops, i)
+		}
+		_, shown := s.Preview(study, suggest.Choice{ID: o.Ref.ID, Target: &base, Selection: all})
+		if c.kept {
+			if err != nil || shown != nil {
+				t.Errorf("%s: %v %v", name, err, shown)
+			}
+			continue
+		}
+		_, sent := c.l.confirm("story", p)
+		for _, err := range []error{err, shown, sent} {
+			var no *library.Refused
+			if !errors.As(err, &no) || !slices.Contains(no.Reasons, "passage_affected") {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+	}
+	if now := decode[Model](t, l.change(t, "story", 3, cut("speed-resp"))[0]); len(now.moderation("w-urgency").Evidence) != 1 {
+		t.Fatalf("%+v", now.Moderations)
+	}
+}

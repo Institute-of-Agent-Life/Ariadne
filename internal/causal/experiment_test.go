@@ -1064,3 +1064,134 @@ func TestStructure(t *testing.T) {
 		t.Fatal("another construct took the name over")
 	}
 }
+
+// One variable is one factor. Two of them would make groups that nobody can tell
+// apart, with one place for two weights.
+func TestOneFactorPerVariable(t *testing.T) {
+	l := fixture(t)
+	model := l.full(t).Ref
+	again := speed("一周后回信", "当天回信")
+	for name, second := range map[string]Treatment{
+		"manipulated twice": again,
+		"other levels":      {Node: "speed", Kind: "manipulated", Levels: []Level{{"never", "不回信", "speed"}}},
+		"also measured":     {Node: "speed", Kind: "measured"},
+	} {
+		q := l.factorial(model, 0)
+		q.Factors = []Treatment{speed("隔日回信", "立刻回信"), second}
+		q.Contrasts = nil
+		if name == "manipulated twice" {
+			q.Contrasts = []Planned{planned("c", "speed-resp", "x", map[string]int{"slow-fast": 1, "fast-slow": -1})}
+		}
+		_, err := l.SaveExperiment(study, me, q)
+		refused(t, err, "duplicate_factor")
+	}
+	// Another variable may have the same levels, and each group keeps its weight.
+	a := &activity{}
+	l.Activity = a
+	a.add(CoverageStarted, "")
+	again.Node = "urgency"
+	q := l.design(model)
+	q.Measures = []refs.Ref{l.measure["speed"]}
+	q.Factors = []Treatment{speed("隔日回信", "立刻回信"), again}
+	q.Contrasts = []Planned{planned("c", "speed-resp", "x", map[string]int{"slow-fast": 1, "fast-slow": -1})}
+	if d := l.save(t, q); d.Timing != "before" || len(d.Experiment.Groups) != 4 {
+		t.Fatalf("%+v", d)
+	}
+	a.add(ResultShown, "full")
+	q.BaseVersion, q.RequestID = 1, l.request()
+	slices.Reverse(q.Factors[0].Levels)
+	if d := l.save(t, q); d.Timing != "before" {
+		t.Fatal("the same rule in another order")
+	}
+	q.BaseVersion, q.RequestID = 2, l.request()
+	q.Contrasts[0].Weights = map[string]int{"slow-fast": -1, "fast-slow": 1}
+	if d := l.save(t, q); d.Timing != "after" || *d.Experiment.Rule.SetSeq != 2 {
+		t.Fatal("the weights changed places")
+	}
+}
+
+// A run belongs to the arrow that it was linked to, and not to whatever has that
+// name later. Only what is on no arrow has nothing but its name.
+func TestLinkedPlace(t *testing.T) {
+	many := func(ops ...Op) Op { return op(t, "batch", object{"ops": ops}) }
+	cut := func(id string) Op { return op(t, "remove_edge", object{"edge": id}) }
+	draw := func(id, from, to string) Op {
+		return op(t, "add_edge", object{"edge": Edge{ID: id, From: from, To: to}})
+	}
+	off := op(t, "remove_moderation", object{"moderation": "w-trust"})
+	move := func(to string) Op { return op(t, "retarget", object{"moderation": "w-trust", "edge": to}) }
+	idle := many(op(t, "add_moderation", object{"node": "trust", "edge": "resp-intent"}), cut("resp-intent"))
+	still := op(t, "set_time", object{"node": "intent", "time": 9})
+	for name, c := range map[string]struct {
+		early        Op // before the run is linked
+		linked       string
+		late         Op
+		tested, want string
+	}{
+		"same arrow":               {nil, "speed-resp", still, "speed-resp", "after"},
+		"other ends":               {nil, "speed-resp", many(cut("speed-resp"), draw("speed-resp", "speed", "intent")), "speed-resp", "before"},
+		"other name":               {nil, "speed-resp", many(cut("speed-resp"), draw("new", "speed", "resp")), "new", "after"},
+		"same moderation":          {nil, "w-trust", still, "w-trust", "after"},
+		"moved":                    {nil, "w-trust", move("resp-intent"), "w-trust", "before"},
+		"moderation, now an arrow": {nil, "w-trust", many(off, draw("w-trust", "speed", "intent")), "w-trust", "before"},
+		"let go":                   {nil, "w-trust", cut("speed-resp"), "w-trust", "after"},
+		"let go, another":          {nil, "w-urgency", cut("speed-resp"), "w-trust", "before"},
+		"off, now an arrow":        {idle, "w-trust-2", many(op(t, "remove_moderation", object{"moderation": "w-trust-2"}), draw("w-trust-2", "speed", "intent")), "w-trust-2", "before"},
+		"off, now on one":          {idle, "w-trust-2", many(draw("later", "speed", "intent"), op(t, "retarget", object{"moderation": "w-trust-2", "edge": "later"})), "w-trust-2", "after"},
+		"arrow, now off":           {draw("w-speed", "urgency", "intent"), "w-speed", many(cut("w-speed"), op(t, "add_moderation", object{"node": "speed", "edge": "resp-intent"}), cut("resp-intent")), "w-speed", "before"},
+		"variable, now an arrow":   {nil, "trust", many(op(t, "remove_node", object{"node": "trust"}), draw("trust", "speed", "intent")), "trust", "before"},
+	} {
+		l, a := fixture(t), &activity{}
+		l.Activity = a
+		a.add(CoverageStarted, "")
+		a.add(ResultShown, "full")
+		l.full(t)
+		base := 2
+		if c.early != nil {
+			l.change(t, "story", base, c.early)
+			base++
+		}
+		l.link(t, "story", base, "full", "resp", c.linked)
+		o := l.change(t, "story", base, c.late)[0]
+		q := l.design(o.Ref)
+		if m := decode[Model](t, o); m.edge(c.tested) != nil {
+			q.Edges = []string{c.tested}
+		} else {
+			q.Edges, q.Contrasts = []string{m.Edges[0].ID}, []Planned{planned("c", c.tested, "x", nil)}
+		}
+		if d := l.save(t, q); d.Timing != c.want {
+			t.Errorf("%s: %s", name, d.Timing)
+		}
+	}
+	// A factor of the draft is a variable, and counts as one.
+	for node, want := range map[string]string{"speed": "after", "trust": "before"} {
+		l, a := fixture(t), &activity{}
+		l.Activity = a
+		a.add(CoverageStarted, "")
+		a.add(ResultShown, "full")
+		q := l.design(l.full(t).Ref)
+		q.Edges, q.Factors = []string{"resp-intent"}, []Treatment{speed("隔日回信", "立刻回信")}
+		l.link(t, "story", 2, "full", "resp", node)
+		if d := l.save(t, q); d.Timing != want {
+			t.Errorf("%s: %s", node, d.Timing)
+		}
+	}
+}
+
+// What a script makes of a column that the seen run has may be what it used.
+func TestTimingOfDerived(t *testing.T) {
+	for run, want := range map[string]string{"full": Unknown, "app": "before"} {
+		l, a := fixture(t), &activity{}
+		l.Activity = a
+		a.add(CoverageStarted, "")
+		a.add(ResultShown, run)
+		c := column("data/panel.csv", "warmth")
+		must(t, json.Unmarshal([]byte(`{"name":"centred","rule":"center"}`), &c.Derived))
+		l.gauge(t, "centred", 0, MeasureRequest{Construct: l.construct["warmth"], Kind: "column", Column: c})
+		q := l.design(l.full(t).Ref)
+		q.Measures = []refs.Ref{l.measure["centred"]}
+		if d := l.save(t, q); d.Timing != want {
+			t.Errorf("%s: %s", run, d.Timing)
+		}
+	}
+}

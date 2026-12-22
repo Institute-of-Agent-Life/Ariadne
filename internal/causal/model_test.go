@@ -3,7 +3,9 @@ package causal
 import (
 	"errors"
 	"io/fs"
+	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -166,5 +168,36 @@ func TestDanglingParts(t *testing.T) {
 		if err := m.check(); !errors.Is(err, refs.ErrInvalid) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// What some parts stand on does not depend on which of them is named first.
+func TestNeedsInAnyOrder(t *testing.T) {
+	m := Model{
+		Nodes: []Node{{ID: "x"}, {ID: "w"}, {ID: "c"}, {ID: "y1"}, {ID: "y2"}},
+		Edges: []Edge{{ID: "e1", From: "x", To: "y1"}, {ID: "e2", From: "x", To: "y2"}},
+		Moderations: []Moderation{{ID: "m1", Moderator: "w", Target: new("e1"), Status: Active}, {ID: "m2", Moderator: "w", Target: new("e2"), Status: Active},
+			{ID: "m3", Moderator: "c", Target: new("e1"), Status: Active}},
+		Joints:   []Joint{{ID: "j", Moderations: []string{"m1", "m3"}, Status: Active}},
+		Controls: []Control{{ID: "k", Node: "c", Outcomes: []string{"y1", "y2"}, Status: Active}},
+	}
+	first := controlEdge("k", "y1")
+	equal(t, sorted(m.needs(first)), sorted([]string{first, "k", "c", "y1"}))
+	want := sorted([]string{first, "k", "c", "y1", "y2"})
+	equal(t, sorted(m.needs(first, "k")), want)
+	equal(t, sorted(m.needs("k", first)), want)
+	all := m.ids()
+	for seed := range uint64(300) {
+		r := rand.New(rand.NewPCG(seed, 5))
+		r.Shuffle(len(all), func(i, j int) { all[i], all[j] = all[j], all[i] })
+		some := slices.Clone(all[:1+r.IntN(5)])
+		want := m.needs(some...)
+		alone := []string{}
+		for _, id := range some {
+			alone = append(alone, m.needs(id)...)
+		}
+		equal(t, want, unordered(alone))
+		r.Shuffle(len(some), func(i, j int) { some[i], some[j] = some[j], some[i] })
+		equal(t, m.needs(some...), want)
 	}
 }

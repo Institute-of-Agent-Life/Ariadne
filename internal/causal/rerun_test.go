@@ -9,9 +9,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -616,4 +618,213 @@ func TestMatchFixedEffects(t *testing.T) {
 		x := l.matched(t, model, "resp", run)
 		equal(t, []any{x.State, x.Structure, x.Theory, x.FixedEffectsSame, x.Terms.Missing, x.Terms.Extra}, []any{c.state, "same", "bound", c.same, []string{}, []string{}})
 	}
+}
+
+// A variable comes from the very file that the declaration names. Another file of
+// the run is another source, also with the same columns and the same scale.
+func TestMatchTable(t *testing.T) {
+	const units, other = "outputs/out/product_month.csv", "outputs/out/before.csv"
+	start := func(t *testing.T) (*lab, refs.Ref) {
+		l := fixture(t)
+		l.measured(t, "app", "x", "app", ColumnRequest{File: units, Column: "x", Variable: "x"})
+		l.measured(t, "app", "y", "app", ColumnRequest{File: "data/panel.csv", Column: "y"})
+		return l, l.simple(t, "app", []string{"x", "y"})
+	}
+	// The run has both tables, and its units come from one of them.
+	both := func(l *lab, from string) {
+		l.edit(t, "app", "app", func(r *Run) {
+			archive, record, declared, line := *r.archive, r.archive.Record, *r.Lineage.Declaration, *r.Lineage
+			record.Outputs = slices.Clone(record.Outputs)
+			was := record.Outputs[slices.IndexFunc(record.Outputs, func(o baseline.Output) bool { return "outputs/"+o.Path == units })]
+			was.Path, was.SHA256 = strings.TrimPrefix(other, "outputs/"), stocked.run["app"].SHA256
+			record.Outputs, archive.Record = append(record.Outputs, was), record
+			x, err := r.table(units)
+			must(t, err)
+			copied := *x
+			copied.file, copied.sha256 = other, was.SHA256
+			r.tables = maps.Clone(r.tables)
+			r.tables[other] = &copied
+			declared.Levels = maps.Clone(declared.Levels)
+			unit := declared.Levels["unit"]
+			unit.File = from
+			declared.Levels["unit"], line.Declaration = unit, &declared
+			r.archive, r.Lineage = &archive, &line
+		})
+	}
+	for from, want := range map[string]string{units: Match, other: Mismatch} {
+		l, model := start(t)
+		both(l, from)
+		same := want == Match
+		x := l.matched(t, model, "y", stocked.run["app"])
+		if x.State != want || (x.Measures[0].Same == Yes) != same {
+			t.Errorf("%s: %+v", from, x)
+		}
+		a := &activity{}
+		l.Activity = a
+		a.add(CoverageStarted, "")
+		a.add(ResultShown, "app")
+		// Nobody has linked the run yet. Only the measure can tell.
+		q := l.design(model)
+		q.Edges, q.Measures = []string{"x-y"}, []refs.Ref{l.measure["app-x"]}
+		if d := l.save(t, q); d.Timing != map[bool]string{true: "after", false: "before"}[same] {
+			t.Errorf("%s: %s", from, d.Timing)
+		}
+		_, err := l.AddLink(study, me, LinkRequest{RequestID: l.request(), Model: "app", BaseVersion: 1, Kind: "run", Elements: []string{"x-y"}, Ref: stocked.run["app"], Equation: "y"})
+		if same {
+			must(t, err)
+		} else {
+			refused(t, err, Mismatch)
+		}
+		must(t, l.read(study, func(r *reader) error {
+			m, err := load[Model](r, "model", model)
+			must(t, err)
+			b, err := r.book(m)
+			must(t, err)
+			run, err := r.run(stocked.run["app"])
+			must(t, err)
+			all := equations(m, b)
+			if focal := m.focal("y", all, []*Run{run}); (focal != nil) != same {
+				t.Errorf("%s: focal %v", from, focal)
+			}
+			again, err := run.rerun(all, Check(m))
+			must(t, err)
+			if want := map[bool]string{true: NoChange, false: TargetRemoved}[same]; again.State != want || len(again.Options) != 0 {
+				t.Errorf("%s: %s", from, again.State)
+			}
+			return nil
+		}))
+	}
+}
+
+// Each kind of source is compared with its file, however that is written.
+func TestReads(t *testing.T) {
+	rows := [][]string{{"1", "p", "2020-01", "5"}}
+	r := panel([]string{"x"}, rows)
+	r.archive.Manifest.Files = append(r.archive.Manifest.Files, baseline.Source{Path: "data/other.csv", SHA256: "other", Role: "input"})
+	r.Lineage = &lineage.Run{Declaration: &lineage.Declaration{Levels: map[string]lineage.Level{}}}
+	from := func(file, written string) {
+		r.Lineage.Declaration.Levels["unit"], r.Estimate.sources["panel"] = lineage.Level{File: written}, file
+	}
+	must(t, json.Unmarshal([]byte(`{"plain":{"source":"panel","column":"x"},"unit":{"unit":"x","scale":0.5},"lag":{"lag":{"source":"panel","value":"x","step":1}}}`), &r.Estimate.Declaration.Variables))
+	at := map[string]*ColumnAt{}
+	const here, there = "data/panel.csv", "data/other.csv"
+	from(here, "evidence/files/"+here)
+	for name := range r.Estimate.Declaration.Variables {
+		at[name] = r.declared(name).column
+		equal(t, []any{at[name].File, at[name].SHA256}, []any{here, "panel"})
+		if len(r.drawn(here, "x")) != 3 {
+			t.Fatal(r.drawn(here, "x"))
+		}
+	}
+	for name, c := range at {
+		from(here, "evidence/files/"+here)
+		equal(t, []string{r.reads(name, c), r.nameOf(*c)}, []string{Yes, name})
+		other := *c
+		other.Name = "called otherwise"
+		equal(t, []string{r.reads(other.Name, &other), r.nameOf(other)}, []string{No, name})
+		derived := *c
+		derived.Source.Kind = "derived"
+		equal(t, r.reads(name, &derived), Unknown)
+		scaled, stepped := *c, *c
+		scaled.Source.Scale++
+		stepped.Source.Step++
+		equal(t, []string{r.reads(name, &scaled), r.reads(name, &stepped)}, []string{No, No})
+		// The run still has the file, and does not read it any more.
+		from(there, "evidence/files/"+there)
+		if !r.holds(c) {
+			t.Fatal(name)
+		}
+		equal(t, r.reads(name, c), No)
+		other.Name = "called otherwise"
+		equal(t, r.nameOf(other), other.Name)
+	}
+	r.Estimate = nil
+	equal(t, r.reads("plain", at["plain"]), Unknown)
+}
+
+// Which equation a run estimated is a matter of the run. A model that looks like
+// one of several does not decide it.
+func TestMatchOutcome(t *testing.T) {
+	l := fixture(t)
+	model := l.full(t).Ref
+	edge := func(id, from, to, kind, term string) lineage.TheoryEdge {
+		return lineage.TheoryEdge{ID: id, From: from, To: to, Kind: kind, Term: term}
+	}
+	declare := func(more []lineage.TheoryEdge, outcome string, turned bool, bound ...string) Matching {
+		t.Helper()
+		l.edit(t, "full", "full", func(r *Run) {
+			x := lineage.Theory{}
+			for _, id := range []string{"speed", "urgency", "trust", "y1", "y2"} {
+				x.Nodes = append(x.Nodes, lineage.TheoryNode{ID: id, Label: id, Kind: "construct"})
+			}
+			for _, y := range []string{"y1", "y2"} {
+				x.Edges = append(x.Edges, edge("e-"+y, "speed", y, "effect", "speed"),
+					edge("u-"+y, "urgency", "e-"+y, "moderation", "speed:urgency"), edge("t-"+y, "trust", "e-"+y, "moderation", "speed:trust"))
+			}
+			x.Edges = append(x.Edges, more...)
+			if outcome != "" {
+				x.Nodes = append(x.Nodes, lineage.TheoryNode{ID: "after", Label: "after", Kind: "construct"})
+				x.Edges = append(x.Edges, edge("out", outcome, "after", "effect", "resp"))
+			}
+			if turned {
+				slices.Reverse(x.Nodes)
+				slices.Reverse(x.Edges)
+			}
+			line, d := *r.Lineage, *r.Lineage.Declaration
+			d.Theory, d.Binds = x, nil
+			for _, id := range bound {
+				flow, relation, _ := strings.Cut(id, " ")
+				d.Binds = append(d.Binds, lineage.Bind{Theory: flow, Flow: "fit", Relation: relation})
+			}
+			line.Declaration, r.Theory, r.Lineage = &d, x, &line
+		})
+		return l.matched(t, model, "resp", stocked.run["full"])
+	}
+	extra := []lineage.TheoryEdge{edge("more", "warmth", "y1", "control", "warmth")}
+	// Both have a name of their own, and it is not that of the outcome.
+	others := []lineage.TheoryEdge{edge("out-1", "y1", "trust", "effect", "warmth"), edge("out-2", "y2", "trust", "effect", "ability")}
+	for name, c := range map[string]struct {
+		more    []lineage.TheoryEdge
+		outcome string
+		bound   []string
+		want    []string
+	}{
+		"nobody says":                {extra, "", nil, []string{Unverifiable, Unknown}},
+		"both look alike":            {nil, "", nil, []string{Match, "same"}},
+		"bound to the first":         {extra, "", []string{"u-y1 estimated_by"}, []string{Mismatch, "different"}},
+		"bound to the second":        {extra, "", []string{"u-y2 estimated_by"}, []string{Match, "same"}},
+		"bound to both":              {extra, "", []string{"u-y1 estimated_by", "u-y2 estimated_by"}, []string{Unverifiable, Unknown}},
+		"another term is bound":      {extra, "", []string{"t-y2 estimated_by"}, []string{Unverifiable, Unknown}},
+		"another relation":           {extra, "", []string{"u-y2 measured_by"}, []string{Unverifiable, Unknown}},
+		"named the first":            {extra, "y1", nil, []string{Mismatch, "different"}},
+		"named the second":           {extra, "y2", nil, []string{Match, "same"}},
+		"named and bound":            {extra, "y2", []string{"u-y2 estimated_by"}, []string{Match, "same"}},
+		"bound, and named otherwise": {others, "", []string{"u-y2 estimated_by"}, []string{Unverifiable, Unknown}},
+		"named, bound to other":      {extra, "y2", []string{"u-y1 estimated_by"}, []string{Unverifiable, Unknown}},
+	} {
+		for _, turned := range []bool{false, true} {
+			if x := declare(c.more, c.outcome, turned, c.bound...); !slices.Equal([]string{x.State, x.Structure}, c.want) {
+				t.Errorf("%s, %v: %s %s", name, turned, x.State, x.Structure)
+			}
+		}
+	}
+}
+
+// The core wrote the theory of a derived run itself, and knows every source in
+// it, also where the name of a column is that of another variable.
+func TestMatchBoundNames(t *testing.T) {
+	l := fixture(t)
+	l.dispatch(t)
+	l.full(t)
+	pressure, urgency := l.node("urgency"), l.node("inside")
+	pressure.ID, urgency.ID = "pressure", "urgency"
+	l.change(t, "story", 2, op(t, "batch", object{"ops": []Op{
+		op(t, "remove_node", object{"node": "urgency"}), op(t, "add_node", object{"node": urgency}),
+		op(t, "add_moderation", object{"node": pressure, "edge": "speed-resp"}),
+	}}))
+	p := l.preview(t, "story", 3, op(t, "remove_moderation", object{"moderation": "w-trust"}))
+	done, err := l.confirm("story", p, p.After[0].Reruns[0].Options[0].ID)
+	must(t, err)
+	x := l.matched(t, done.Outputs[0].Ref, "resp", l.authorize(done.Proposals[0], "reduced"))
+	equal(t, []string{x.State, x.Structure, x.Theory}, []string{Match, "same", "bound"})
 }

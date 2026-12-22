@@ -91,18 +91,27 @@ func (r *reader) measured(m Measure) (map[string]string, error) {
 		return nil, err
 	}
 	c := *m.Column
-	if c.Source.Kind == "unit" && c.Source.Scale != 0 {
-		// A scale changes no correlation, and multiplying would round.
-		c.Source.Kind = "column"
+	if c.Source.Kind != "unit" {
+		return run.values(&c)
 	}
-	return run.values(&c)
+	// Multiplied as the decimals that they are, the cells are not rounded.
+	c.Source.Kind = "column"
+	all, err := run.values(&c)
+	by := decimal(strconv.FormatFloat(c.Source.Scale, 'g', -1, 64))
+	for k, cell := range all {
+		if x := decimal(cell); x != nil {
+			n, _ := x.Mul(x, by).FloatPrec()
+			all[k] = x.FloatString(n)
+		}
+	}
+	return all, err
 }
 
 // compare aligns two columns by unit, whatever the order of their rows.
 func compare(x, y map[string]string) Independence {
 	var a, b []float64
 	cells := [2][]string{}
-	same, numeric, n := true, true, 0
+	same, numeric, tiny, n := true, true, false, 0
 	for _, k := range slices.Sorted(maps.Keys(x)) {
 		v, w := x[k], y[k]
 		if v == "" || w == "" {
@@ -110,7 +119,9 @@ func compare(x, y map[string]string) Independence {
 		}
 		p, ok := number(v)
 		q, too := number(w)
-		n, same, numeric = n+1, same && v == w, numeric && ok && too
+		n, numeric, tiny = n+1, numeric && ok && too, tiny || faint(p, v) || faint(q, w)
+		// Cells that a float tells apart are not the same number.
+		same = same && (v == w || ok && too && p == q && alike(v, w))
 		a, b, cells = append(a, p), append(b, q), [2][]string{append(cells[0], v), append(cells[1], w)}
 	}
 	switch {
@@ -123,7 +134,7 @@ func compare(x, y map[string]string) Independence {
 	}
 	a, noise := centered(a)
 	b, more := centered(b)
-	if a != nil && b != nil {
+	if !tiny && a != nil && b != nil {
 		u, v := norm(a), norm(b)
 		scale(a, 1/u)
 		scale(b, 1/v)
@@ -138,6 +149,22 @@ func compare(x, y map[string]string) Independence {
 	}
 	state, basis := line(cells[0], cells[1])
 	return Independence{state, basis, n}
+}
+
+// alike says whether two cells are one number, however it is written.
+func alike(a, b string) bool {
+	x, y := decimal(a), decimal(b)
+	return x != nil && y != nil && x.Cmp(y) == 0
+}
+
+// faint says whether a cell is too close to zero for the relative precision of
+// a float, which the comparison of floats counts on.
+func faint(x float64, cell string) bool {
+	if math.Abs(x) >= 0x1p-1022 {
+		return false
+	}
+	exact := decimal(cell)
+	return x != 0 || exact == nil || exact.Sign() != 0
 }
 
 // line compares the very decimals of two columns that look like one as floats.
@@ -168,18 +195,28 @@ func line(a, b []string) (state, basis string) {
 	return Yes, "distinct"
 }
 
+// decimal reads the very number in a cell. One with an absurd exponent, which
+// would take for ever, gives nothing.
+func decimal(cell string) *big.Rat {
+	if i := strings.IndexAny(cell, "eEpP"); i >= 0 {
+		if e, err := strconv.Atoi(cell[i+1:]); err != nil || max(e, -e) > 1000 {
+			return nil
+		}
+	}
+	x, ok := new(big.Rat).SetString(cell)
+	if !ok {
+		return nil
+	}
+	return x
+}
+
 // integers multiplies the cells of a column by one number that makes all of them
-// whole. A cell with an absurd exponent, which would take for ever, gives nothing.
+// whole.
 func integers(cells []string) []*big.Int {
 	all, by := []*big.Rat{}, big.NewInt(1)
 	for _, c := range cells {
-		if i := strings.IndexAny(c, "eEpP"); i >= 0 {
-			if e, err := strconv.Atoi(c[i+1:]); err != nil || max(e, -e) > 1000 {
-				return nil
-			}
-		}
-		x, ok := new(big.Rat).SetString(c)
-		if !ok {
+		x := decimal(c)
+		if x == nil {
 			return nil
 		}
 		rest := new(big.Int).Quo(x.Denom(), new(big.Int).GCD(nil, nil, by, x.Denom()))

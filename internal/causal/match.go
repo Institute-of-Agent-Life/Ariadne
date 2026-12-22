@@ -167,14 +167,44 @@ func about(t lineage.Theory, all []string, outcome string) []string {
 	})
 }
 
-// explained finds what the reported coefficient of a run explains.
-func explained(t lineage.Theory, target string) (out []string) {
+// estimated lists the outcomes whose equation a run may have estimated. Only the
+// run says it, by its outcome and by the arrow that it binds to its estimate,
+// and never the model that it is compared with. Where these two disagree, both
+// remain.
+func (r *Run) estimated() []string {
+	out := explained(r.Theory, r.Target, nil)
+	if r.Estimate != nil {
+		out = about(r.Theory, out, r.Estimate.Settings.Outcome)
+	}
+	d := r.Lineage.Declaration
+	if d == nil || len(out) == 0 {
+		return out
+	}
+	bound := []string{}
+	for _, b := range d.Binds {
+		if b.Relation == "estimated_by" {
+			bound = append(bound, b.Theory)
+		}
+	}
+	if len(bound) == 0 {
+		return out
+	}
+	named := explained(r.Theory, r.Target, bound)
+	if both := slices.DeleteFunc(slices.Clone(out), func(y string) bool { return !slices.Contains(named, y) }); len(both) > 0 {
+		return both
+	}
+	return append(out, named...)
+}
+
+// explained finds what the reported coefficient of a run explains, by all arrows
+// that have its term or by some of them.
+func explained(t lineage.Theory, target string, some []string) (out []string) {
 	to := map[string]string{}
 	for _, e := range t.Edges {
 		to[e.ID] = e.To
 	}
 	for _, e := range t.Edges {
-		if canonical(e.Term) != target {
+		if canonical(e.Term) != target || some != nil && !slices.Contains(some, e.ID) {
 			continue
 		}
 		y := e.To
@@ -224,19 +254,14 @@ type Matching struct {
 	Mapping          Mapping    `json:"mapping"`
 }
 
-// same compares a measured variable with the one of that name in the run. Only
-// the same column of the same file is the same variable.
+// same compares a measured variable with the one of that name in the run.
 func (r *Run) same(f Factor) string {
-	if !r.holds(f.column) {
+	if f.column == nil {
 		return No
 	}
-	if r.Estimate == nil || f.Source.Kind == "derived" {
-		return Unknown
-	}
-	if s, _, ok := r.variable(f.Name); ok && s == *f.Source {
-		return Yes
-	}
-	return No
+	c := *f.column
+	c.Source = *f.Source
+	return r.reads(f.Name, &c)
 }
 
 // match compares one equation with a run. Without a binding the run speaks for
@@ -258,10 +283,7 @@ func (r *reader) match(m Model, equation string, run *Run) (Matching, error) {
 	if out.Mapping, err = run.mapping(all[i]); err != nil {
 		return out, err
 	}
-	theory, outcomes := run.Theory, explained(run.Theory, run.Target)
-	if run.Estimate != nil {
-		outcomes = about(theory, outcomes, run.Estimate.Settings.Outcome)
-	}
+	theory, outcomes := run.Theory, run.estimated()
 	if run.Derived != nil {
 		x, state, err := r.binding(run)
 		if err != nil {
@@ -276,15 +298,16 @@ func (r *reader) match(m Model, equation string, run *Run) (Matching, error) {
 			out.Mapping.FixedEffects, out.FixedEffectsSame = list(x.Mapping.FixedEffects), Unknown
 		}
 	}
-	mine := incoming(b.theory(m, run), equation)
 	if len(outcomes) > 0 {
-		out.Structure = "different"
-		outcomes = slices.DeleteFunc(outcomes, func(y string) bool { return !slices.Equal(incoming(theory, y), mine) })
-		// The core itself wrote the sources of a bound theory.
-		if slices.ContainsFunc(outcomes, func(y string) bool { return out.Theory == "bound" || verified(theory, y) }) {
+		theirs := incoming(theory, outcomes[0])
+		switch {
+		case slices.ContainsFunc(outcomes, func(y string) bool { return !slices.Equal(incoming(theory, y), theirs) }):
+			// Nobody knows which of them it was.
+		case !slices.Equal(theirs, incoming(b.theory(m, run), equation)):
+			out.Structure = "different"
+		case out.Theory == "bound" || verified(theory, outcomes[0]):
+			// The core itself wrote the sources of a bound theory.
 			out.Structure = "same"
-		} else if len(outcomes) > 0 {
-			out.Structure = Unknown
 		}
 	}
 

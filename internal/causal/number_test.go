@@ -352,3 +352,94 @@ func TestExactCorrelation(t *testing.T) {
 		t.Fatal("too often without an answer: ", seen)
 	}
 }
+
+// The values decide before any rounding does: which cells are the same number,
+// and what is a line among numbers that a float hardly has, or does not have.
+func TestExactValues(t *testing.T) {
+	of := func(cell func(i int) string) map[string]string {
+		out := map[string]string{}
+		for i := range 10 {
+			out[whole(100+i)] = cell(i + 1)
+		}
+		return out
+	}
+	each := func(cell string) map[string]string { return of(func(int) string { return cell }) }
+	// but has another first cell.
+	but := func(cell string, x map[string]string) map[string]string {
+		x["100"] = cell
+		return x
+	}
+	count := of(whole)
+	bend := func(i int) string { return whole(i * i % 7) }
+	for name, c := range map[string]struct {
+		x, y map[string]string
+		want Independence
+	}{
+		"subnormal line":      {count, of(func(i int) string { return whole(i) + "e-324" }), Independence{No, "linear", 10}},
+		"subnormal, falling":  {count, of(func(i int) string { return whole(-3*i) + "e-324" }), Independence{No, "linear", 10}},
+		"subnormal, apart":    {count, of(func(i int) string { return bend(i) + "e-324" }), Independence{Yes, "distinct", 10}},
+		"small and normal":    {count, of(func(i int) string { return whole(i) + "e-300" }), Independence{No, "linear", 10}},
+		"below any float":     {count, of(func(i int) string { return whole(i) + "e-400" }), Independence{No, "linear", 10}},
+		"below, apart":        {count, of(func(i int) string { return bend(i) + "e-400" }), Independence{Yes, "distinct", 10}},
+		"one below":           {count, but("1e-900", of(bend)), Independence{Yes, "distinct", 10}},
+		"one out of reach":    {count, but("1e-5000", of(bend)), Independence{Unknown, "rounding", 10}},
+		"same constant":       {each("1"), each("1.0"), Independence{No, "same_values", 10}},
+		"same, with a power":  {each("0.1"), each("1e-1"), Independence{No, "same_values", 10}},
+		"same, and varies":    {count, of(func(i int) string { return whole(i) + ".00" }), Independence{No, "same_values", 10}},
+		"same, tiny":          {each("1e-400"), each("10e-401"), Independence{No, "same_values", 10}},
+		"other constant":      {each("1"), each("2"), Independence{Unknown, "constant", 10}},
+		"other, as floats 1":  {each("1"), each("1.00000000000000000001"), Independence{Unknown, "constant", 10}},
+		"other in one unit":   {each("1"), but("2", each("1.0")), Independence{Unknown, "constant", 10}},
+		"other, out of reach": {each("1e-5000"), each("1e-5001"), Independence{Unknown, "rounding", 10}},
+		"words":               {each("one"), but("two", each("one")), Independence{Unknown, "not_numeric", 10}},
+	} {
+		for range 2 {
+			if got := compare(c.x, c.y); got != c.want {
+				t.Errorf("%s: %+v", name, got)
+			}
+			c.x, c.y = c.y, c.x
+		}
+	}
+}
+
+// A measure in other units has the values that it stands for.
+func TestValuesInUnits(t *testing.T) {
+	l := fixture(t)
+	rows := [][]string{}
+	for i := range 10 {
+		rows = append(rows, []string{whole(100 + i), "p", "m", "1", "1000", "1.0", whole(i), whole(1000 * i)})
+	}
+	l.edit(t, "full", "full", func(r *Run) {
+		ref, done := r.Ref, r.close
+		*r = *panel([]string{"one", "thousand", "again", "x", "y"}, rows)
+		r.Ref, r.close = ref, done
+	})
+	measure := func(name string, scale float64) Measure {
+		c := *inPanel(name).column
+		c.Run = stocked.run["full"]
+		if scale != 0 {
+			c.Source = Source{Kind: "unit", Column: name, Scale: scale}
+		}
+		return Measure{Column: &c}
+	}
+	must(t, l.read(study, func(r *reader) error {
+		for _, c := range []struct {
+			a, b Measure
+			want Independence
+		}{
+			{measure("one", 1000), measure("thousand", 0), Independence{No, "same_values", 10}},
+			{measure("thousand", 0.001), measure("one", 0), Independence{No, "same_values", 10}},
+			{measure("one", 1000), measure("again", 0), Independence{Unknown, "constant", 10}},
+			{measure("one", 1), measure("again", 0), Independence{No, "same_values", 10}},
+			{measure("x", 1000), measure("y", 0), Independence{No, "same_values", 10}},
+			{measure("x", -0.1), measure("y", 0), Independence{No, "linear", 10}},
+		} {
+			got, err := r.independent(c.a, c.b)
+			must(t, err)
+			if got != c.want {
+				t.Errorf("%s %g, %s: %+v", c.a.Column.Column, c.a.Column.Source.Scale, c.b.Column.Column, got)
+			}
+		}
+		return nil
+	}))
+}

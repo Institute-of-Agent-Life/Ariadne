@@ -416,7 +416,7 @@ func (r *Run) variable(name string) (Source, string, bool) {
 	case v.Unit != "":
 		file := ""
 		if d := r.Lineage.Declaration; d != nil {
-			file = d.Levels["unit"].File
+			file = strings.TrimPrefix(d.Levels["unit"].File, "evidence/files/")
 		}
 		return Source{Kind: "unit", Column: v.Unit, Scale: v.Scale}, file, true
 	case v.Lag != nil:
@@ -425,6 +425,22 @@ func (r *Run) variable(name string) (Source, string, bool) {
 	}
 	file := r.Estimate.sources[v.Source]
 	return Source{Kind: "column", Table: file, Column: v.Column}, file, true
+}
+
+// reads says whether a variable of the run is a measured column: the same column
+// of the same file, read in the same way. A copy of the file that the run also
+// has does not count.
+func (r *Run) reads(name string, c *ColumnAt) string {
+	if !r.holds(c) {
+		return No
+	}
+	if r.Estimate == nil || c.Source.Kind == "derived" {
+		return Unknown
+	}
+	if s, file, ok := r.variable(name); ok && s == c.Source && file == c.File {
+		return Yes
+	}
+	return No
 }
 
 // drawn lists the declared variables that come from a column.
@@ -445,7 +461,7 @@ func (r *Run) drawn(file, column string) []Variable {
 // nameOf finds what the run calls a measured column. The name of the measure
 // itself is the answer when nothing in the declaration has the same source.
 func (r *Run) nameOf(c ColumnAt) string {
-	if s, _, ok := r.variable(c.Name); ok && s == c.Source {
+	if r.reads(c.Name, &c) == Yes {
 		return c.Name
 	}
 	for _, v := range r.drawn(c.File, c.Column) {

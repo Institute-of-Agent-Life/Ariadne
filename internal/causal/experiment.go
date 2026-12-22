@@ -311,7 +311,11 @@ func (r *reader) design(model refs.Ref, d Design, old Experiment) (Experiment, e
 			return x, invalid("order_conditions")
 		}
 	}
-	for _, f := range d.Factors {
+	for i, f := range d.Factors {
+		// The groups and the digests know a factor by its variable.
+		if slices.ContainsFunc(d.Factors[:i], func(o Treatment) bool { return o.Node == f.Node }) {
+			return x, refuse("duplicate_factor")
+		}
 		if m.node(f.Node) == nil || !one(f.Kind, "manipulated", "measured") || f.Kind == "measured" && len(f.Levels) > 0 {
 			return x, invalid("factors")
 		}
@@ -545,9 +549,13 @@ func (r *reader) timing(x Experiment) (string, error) {
 		}
 		s := run.Estimate.Settings
 		for _, name := range factors(append([]string{s.Outcome}, s.Terms...)) {
-			source, _, ok := run.variable(name)
-			if slices.ContainsFunc(columns, func(c *ColumnAt) bool { return ok && run.holds(c) && source == c.Source }) {
-				return "after", nil
+			for _, c := range columns {
+				switch run.reads(name, c) {
+				case Yes:
+					return "after", nil
+				case Unknown:
+					known = false
+				}
 			}
 		}
 	}
@@ -558,8 +566,9 @@ func (r *reader) timing(x Experiment) (string, error) {
 }
 
 // linkedTo lists the runs that anybody linked to a part that the draft tests, in
-// its model or in one that this was made from. An arrow that was drawn anew is
-// still the same one under another name.
+// its model or in one that this was made from. A part is known by its place: an
+// arrow that was drawn anew is still the same one under another name, and one
+// that only took the name over is not.
 func (r *reader) linkedTo(x Experiment) (map[refs.Ref]bool, error) {
 	mine, err := load[Model](r, "model", x.Model)
 	if err != nil {
@@ -585,7 +594,12 @@ func (r *reader) linkedTo(x Experiment) (map[refs.Ref]bool, error) {
 				return nil, err
 			}
 			at := m.places()
-			out[l.Ref] = slices.ContainsFunc(l.Elements, func(id string) bool { return slices.Contains(tested, id) || places[at[id]] })
+			out[l.Ref] = slices.ContainsFunc(l.Elements, func(id string) bool {
+				// A moderation that is on no arrow has no place, only its name.
+				v, w := m.moderation(id), mine.moderation(id)
+				waits := v != nil && w != nil && (m.on(v) == nil || mine.on(w) == nil)
+				return places[at[id]] || waits && slices.Contains(tested, id)
+			})
 		}
 		id := at.ID
 		for at != nil && at.ID == id {

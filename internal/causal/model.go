@@ -1,6 +1,7 @@
 package causal
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -163,14 +164,17 @@ func (w *Moderation) release() {
 }
 
 // needs lists some parts with everything that they stand on, down to the
-// variables. Whoever asks what a change or a withdrawal reaches asks here.
-func (m *Model) needs(ids ...string) (out []string) {
+// variables. Whoever asks what a change or a withdrawal reaches asks here. One
+// arrow of a control lists the control, and does not follow it to its other
+// outcomes. Somebody else may still ask for that.
+func (m *Model) needs(ids ...string) []string {
+	listed, followed := map[string]bool{}, map[string]bool{}
 	for queue := slices.Clone(ids); len(queue) > 0; queue = queue[1:] {
 		id := queue[0]
-		if slices.Contains(out, id) {
+		if followed[id] {
 			continue
 		}
-		out = append(out, id)
+		listed[id], followed[id] = true, true
 		if e := m.edge(id); e != nil {
 			queue = append(queue, e.From, e.To)
 		}
@@ -190,17 +194,18 @@ func (m *Model) needs(ids ...string) (out []string) {
 			}
 			for _, y := range c.Outcomes {
 				if controlEdge(c.ID, y) == id {
-					out, queue = append(out, c.ID), append(queue, c.Node, y)
+					listed[c.ID], queue = true, append(queue, c.Node, y)
 				}
 			}
 		}
 	}
-	return out
+	return slices.Sorted(maps.Keys(listed))
 }
 
 // places says where each part stands, whatever its name: an arrow by what it
 // goes from and to, and a moderation by its moderator and the arrow that it is
-// on. One that waits, or a joint that broke, is on none.
+// on. One that waits, or a joint that broke, is on none, and shares its place
+// with no other: it goes by its own name and what it was on.
 func (m *Model) places() map[string]string {
 	of := func(parts ...string) string { return fmt.Sprintf("%q", parts) }
 	end := func(id string) string {
@@ -210,25 +215,30 @@ func (m *Model) places() map[string]string {
 		return of(id)
 	}
 	out := map[string]string{}
+	for _, n := range m.Nodes {
+		out[n.ID] = of("node", end(n.ID))
+	}
 	for _, e := range m.Edges {
 		out[e.ID] = of("edge", end(e.From), end(e.To))
 	}
 	for _, w := range m.Moderations {
-		at := ""
 		if e := m.on(&w); e != nil {
-			at = out[e.ID]
+			out[w.ID] = of("moderation", end(w.Moderator), out[e.ID])
+		} else {
+			w.release()
+			out[w.ID] = of("waiting", w.ID, end(w.Moderator), *cmp.Or(w.Was, new("")))
 		}
-		out[w.ID] = of("moderation", end(w.Moderator), at)
 	}
 	for _, j := range m.Joints {
-		all := []string{}
-		if j.Status == Active {
-			for _, id := range j.Moderations {
-				all = append(all, out[id])
-			}
+		if j.Status != Active {
+			out[j.ID] = of("broken", j.ID, of(sortedCopy(j.Moderations)...))
+			continue
 		}
-		slices.Sort(all)
-		out[j.ID] = of(append([]string{"joint"}, all...)...)
+		all := []string{}
+		for _, id := range j.Moderations {
+			all = append(all, out[id])
+		}
+		out[j.ID] = of("joint", of(sortedCopy(all)...))
 	}
 	return out
 }
@@ -517,7 +527,7 @@ func (r *reader) admitted(m, old Model) error {
 	idle := old
 	idle.Moderations, idle.Joints = slices.Clone(old.Moderations), slices.Clone(old.Joints)
 	for i := range idle.Moderations {
-		idle.Moderations[i].Status = Pending
+		idle.Moderations[i].release()
 	}
 	for i := range idle.Joints {
 		idle.Joints[i].Status = Invalid
