@@ -32,7 +32,7 @@ var (
 type limits struct {
 	file, text, images int64 // bytes
 	pages, tables      int   // tables counts how deep one may stand in another
-	parts              int   // paragraphs and places of tables
+	parts              int   // lines of paragraphs and places of tables
 	time               time.Duration
 }
 
@@ -46,7 +46,7 @@ func (s *Store) bounds() *limits {
 	return &m
 }
 
-// add counts a part and its text.
+// add counts parts and their text. It comes before they are made.
 func (m *limits) add(parts, text int) error {
 	m.parts, m.text = m.parts-parts, m.text-int64(text)
 	if m.parts < 0 || m.text < 0 {
@@ -83,25 +83,42 @@ type Paragraph struct {
 // Span is a half-open range.
 type Span [2]int
 
-// Cell is a data cell of an HTML table. Row and column zero hold the headers.
+// Cell is a data cell of an HTML table. Row and column zero hold the headers. A
+// cell that spans several places is listed at each, with the one it starts at.
 type Cell struct {
 	Table     int    `json:"table"`
 	Row       int    `json:"row"`
 	Col       int    `json:"col"`
+	Start     [2]int `json:"start"`
 	RowHeader string `json:"row_header"`
 	ColHeader string `json:"col_header"`
 	Text      string `json:"text"`
 }
 
+func (c Cell) place() [3]int { return [3]int{c.Table, c.Start[0], c.Start[1]} }
+
 func paragraph(text string) Paragraph {
 	return Paragraph{text, fs.Hash([]byte(text)), lines(text)}
+}
+
+func endsLine(r rune) bool { return strings.ContainsRune("\n\r\v\f\u0085\u2028\u2029", r) }
+
+// count is the number of lines that lines would find.
+func count(text string) int {
+	n := 1
+	for _, r := range text {
+		if endsLine(r) {
+			n++
+		}
+	}
+	return n
 }
 
 // lines finds the lines of a text by every character that ends one.
 func lines(text string) []Span {
 	out, from, at := []Span{}, 0, 0
 	for _, r := range text {
-		if strings.ContainsRune("\n\r\v\f\u0085\u2028\u2029", r) {
+		if endsLine(r) {
 			out, from = append(out, Span{from, at}), at+1
 		}
 		at++
@@ -112,15 +129,15 @@ func lines(text string) []Span {
 // page numbers the lines of a plain text from one, empty ones included.
 func (m *limits) page(n int, text string) (Page, error) {
 	p := Page{Page: n, Text: "none", Paragraphs: []Paragraph{}}
-	text = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text)
-	if err := m.add(strings.Count(text, "\n"), len(text)); err != nil {
-		return p, err
-	}
 	if strings.TrimSpace(text) == "" {
 		return p, nil
 	}
+	text = strings.TrimSuffix(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text), "\n")
+	if err := m.add(count(text), len(text)); err != nil {
+		return p, err
+	}
 	p.Text = "layer"
-	for line := range strings.SplitSeq(strings.TrimSuffix(text, "\n"), "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		p.Paragraphs = append(p.Paragraphs, paragraph(line))
 	}
 	return p, nil

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -110,7 +111,11 @@ func TestHTML(t *testing.T) {
 <table><tr><th>期</th><th colspan=2>值</th></tr><tr><th rowspan="2">短</th><td>1</td><td></td></tr><tr><td>2</td><td><p>3</p></td></tr></table><p>末`, new(standard))
 	must(t, err)
 	equal(t, paragraphs, []string{"题 & 目", "甲\n乙 丙", "1 < 2", "末"})
-	equal(t, cells, []Cell{{1, 1, 1, "短", "值", "1"}, {1, 1, 2, "短", "值", ""}, {1, 2, 1, "短", "值", "2"}, {1, 2, 2, "短", "值", "3"}})
+	equal(t, cells, []Cell{{1, 1, 1, Span{1, 1}, "短", "值", "1"}, {1, 1, 2, Span{1, 2}, "短", "值", ""}, {1, 2, 1, Span{2, 1}, "短", "值", "2"}, {1, 2, 2, Span{2, 2}, "短", "值", "3"}})
+	// A cell that spans several places starts at one of them.
+	_, cells, err = parseHTML("<table><tr><td>x<td>a<td>b<tr><td>r<td colspan=2 rowspan=2>5<tr><td>s</table>", new(standard))
+	must(t, err)
+	equal(t, cells, []Cell{{1, 1, 1, Span{1, 1}, "r", "a", "5"}, {1, 1, 2, Span{1, 1}, "r", "b", "5"}, {1, 2, 1, Span{1, 1}, "s", "a", "5"}, {1, 2, 2, Span{1, 1}, "s", "b", "5"}})
 	// A tag that never ends is text, like the rest of the page after it.
 	paragraphs, _, err = parseHTML(`<p>1 <b and "2 > 1`, new(standard))
 	must(t, err)
@@ -184,6 +189,7 @@ func TestLimits(t *testing.T) {
 		"nested tables": {"html", page("<tr><td>" + string(page("<tr><td>"+string(page(""))))), func(m *limits) { m.tables = 2 }},
 		"cells":         {"html", page("<tr><td>1<td>2<tr><td>3<td>4"), func(m *limits) { m.parts = 3 }},
 		"spans":         {"html", page("<tr><td colspan=9 rowspan=9>1"), func(m *limits) { m.parts = 80 }},
+		"wide cell":     {"html", page("<tr><td>x<tr><td>r<td colspan=9 rowspan=9>" + strings.Repeat("a", 99)), func(m *limits) { m.text = 8000 }},
 		"headers":       {"html", page("<tr><td><td colspan=99>" + strings.Repeat("a", 99) + "<tr>" + strings.Repeat("<td>1", 99)), func(m *limits) { m.text = 9000 }},
 		"pages":         {"pdf", three, func(m *limits) { m.pages = 2 }},
 		"pdf text":      {"pdf", three, func(m *limits) { m.text = 30 }},
@@ -230,6 +236,71 @@ func TestLimits(t *testing.T) {
 				t.Error("pages:", len(got.Pages))
 			}
 		})
+	}
+}
+
+// Every line costs a part, the last one too, whatever ends a line.
+func TestExactLimits(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		kind  string
+		data  []byte
+		parts int
+	}{
+		{"text", []byte("A"), 1}, {"text", []byte("A\nB"), 2}, {"text", []byte("A\nB\n"), 2}, {"text", []byte("A\r\n\r\nB\r\n"), 3},
+		{"text", []byte("A\vB\fC\u0085D\u2028E\u2029F"), 6}, {"html", []byte("<p>A<br>B<p>C"), 3}, {"pdf", pdf(3), 3},
+	} {
+		t.Run(fmt.Sprintf("%s %d %d", c.kind, c.parts, len(c.data)), func(t *testing.T) {
+			t.Parallel()
+			l := fresh(t)
+			sha, err := l.AddFile(study, me, c.data)
+			must(t, err)
+			file := File{sha, c.kind}
+			add := func(parts int) error {
+				m := standard
+				m.parts = parts
+				l.limits = &m
+				_, err := l.AddSource(study, me, SourceRequest{l.head("s", 0), Article{Title: "甲", Edition: "other", File: file}})
+				return err
+			}
+			is(t, add(c.parts-1), ErrTooLarge)
+			_, err = l.Reading(study, file)
+			is(t, err, refs.ErrNotFound)
+			must(t, l.Read(study, func(r *Reader) error {
+				if ids, err := r.IDs("source"); err != nil || len(ids) != 0 {
+					t.Error("a refused file made a source", ids, err)
+				}
+				return nil
+			}))
+			must(t, add(c.parts))
+			got, err := l.Reading(study, file)
+			must(t, err)
+			n := 0
+			for _, p := range got.Pages {
+				for _, x := range p.Paragraphs {
+					n += len(x.Lines)
+				}
+			}
+			if n != c.parts {
+				t.Errorf("%d lines cost %d parts", n, c.parts)
+			}
+		})
+	}
+}
+
+// What a cell takes in the result is counted before it takes it. This runs
+// alone, because it measures the memory of the process.
+func TestWideCell(t *testing.T) {
+	m := standard
+	m.text = 1 << 20
+	src := "<table><tr><td>x<tr><td>r<td colspan=99 rowspan=99>" + strings.Repeat("a", 1<<16) + "</table>"
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, _, err := parseHTML(src, &m)
+	runtime.ReadMemStats(&after)
+	is(t, err, ErrTooLarge)
+	if used := after.TotalAlloc - before.TotalAlloc; used > 4<<20 {
+		t.Errorf("refused after %d bytes", used)
 	}
 }
 

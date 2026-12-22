@@ -230,7 +230,9 @@ func (p *Passage) surroundings(t *Text) ([]rune, bool) {
 func (p *Passage) table(t *Text) {
 	at := p.Loc.Table
 	if len(t.Cells) > 0 {
-		same := slices.Contains(t.Cells, Cell{at.Table, at.Row, at.Col, at.RowHeader, at.ColHeader, p.Quote})
+		same := slices.ContainsFunc(t.Cells, func(x Cell) bool {
+			return x.Table == at.Table && x.Row == at.Row && x.Col == at.Col && x.RowHeader == at.RowHeader && x.ColHeader == at.ColHeader && x.Text == p.Quote
+		})
 		if *p.TableCheck = OK; !same {
 			p.Check = QuoteMismatch
 			*p.TableCheck = Unverifiable

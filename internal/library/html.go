@@ -21,9 +21,14 @@ var (
 // table collects one table. grid repeats a cell that spans several places.
 type table struct {
 	number   int
-	grid     map[[2]int]string
+	grid     map[[2]int]placed
 	row, col int
 	cell     bool
+}
+
+type placed struct {
+	text  string
+	start [2]int
 }
 
 type htmlReader struct {
@@ -48,7 +53,7 @@ func (h *htmlReader) flush() string {
 }
 
 func (h *htmlReader) paragraph() {
-	if text := h.flush(); text != "" && h.may(1, len(text)) {
+	if text := h.flush(); text != "" && h.may(count(text), len(text)) {
 		h.paragraphs = append(h.paragraphs, text)
 	}
 }
@@ -60,20 +65,25 @@ func (h *htmlReader) may(parts, text int) bool {
 	return h.err == nil
 }
 
+// place counts all that the cell will take in the result before it takes any.
 func (h *htmlReader) place(t *table, span Span, text string) {
-	if !h.may(max(span[0], 1)*max(span[1], 1), 0) {
+	rows, cols := max(span[0], 1), max(span[1], 1)
+	if !h.may(rows*cols, rows*cols*len(text)) {
 		return
 	}
-	for t.grid[[2]int{t.row, t.col}] != "" {
+	for {
+		if _, taken := t.grid[[2]int{t.row, t.col}]; !taken {
+			break
+		}
 		t.col++
 	}
-	for r := range max(span[0], 1) {
-		for c := range max(span[1], 1) {
-			// An empty cell still takes its place.
-			t.grid[[2]int{t.row + r, t.col + c}] = " " + text
+	x := placed{text, [2]int{t.row, t.col}}
+	for r := range rows {
+		for c := range cols {
+			t.grid[[2]int{t.row + r, x.start[1] + c}] = x
 		}
 	}
-	t.col += max(span[1], 1)
+	t.col += cols
 }
 
 func (h *htmlReader) endCell(span Span) {
@@ -168,7 +178,7 @@ func (h *htmlReader) element(name string, closing bool, attributes string, span 
 		if h.count++; len(h.tables) >= h.limits.tables {
 			h.err = ErrTooLarge
 		}
-		h.tables = append(h.tables, &table{number: h.count, grid: map[[2]int]string{}, row: -1})
+		h.tables = append(h.tables, &table{number: h.count, grid: map[[2]int]placed{}, row: -1})
 	case name == "table" && t != nil:
 		h.endCell(*span)
 		h.done, h.tables = append(h.done, t), h.tables[:len(h.tables)-1]
@@ -200,7 +210,6 @@ func (h *htmlReader) cells() []Cell {
 	out := []Cell{}
 	slices.SortFunc(h.done, func(a, b *table) int { return a.number - b.number })
 	for _, t := range h.done {
-		at := func(r, c int) string { return strings.TrimPrefix(t.grid[[2]int{r, c}], " ") }
 		// The table may be as wide as one row and as long as one column.
 		for _, p := range slices.SortedFunc(maps.Keys(t.grid), func(a, b [2]int) int {
 			return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]))
@@ -208,11 +217,11 @@ func (h *htmlReader) cells() []Cell {
 			if p[0] == 0 || p[1] == 0 {
 				continue
 			}
-			x := Cell{t.number, p[0], p[1], at(p[0], 0), at(0, p[1]), at(p[0], p[1])}
-			if !h.may(0, len(x.RowHeader)+len(x.ColHeader)+len(x.Text)) {
+			row, col, x := t.grid[[2]int{p[0], 0}].text, t.grid[[2]int{0, p[1]}].text, t.grid[p]
+			if !h.may(0, len(row)+len(col)) {
 				return nil
 			}
-			out = append(out, x)
+			out = append(out, Cell{t.number, p[0], p[1], x.start, row, col, x.text})
 		}
 	}
 	return out
