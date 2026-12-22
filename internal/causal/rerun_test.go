@@ -110,6 +110,9 @@ func TestRerun(t *testing.T) {
 	is(t, err, refs.ErrInvalid)
 	_, err = l.confirm("story", p, x.Options[0].ID, x.Options[0].ID)
 	is(t, err, refs.ErrInvalid)
+	if err.Error() != invalid("rerun").Error() {
+		t.Fatal(err)
+	}
 	done, err := l.confirm("story", p, x.Options[0].ID)
 	must(t, err)
 	if len(done.Proposals) != 1 || done.Proposals[0].State != refs.Proposed {

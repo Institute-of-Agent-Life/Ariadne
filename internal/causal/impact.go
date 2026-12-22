@@ -706,6 +706,9 @@ func (s *Store) Change(study refs.Study, by refs.Actor, id string, q ChangeReque
 				return err
 			}
 		}
+		if len(slices.Compact(sortedCopy(q.Rerun))) != len(q.Rerun) {
+			return invalid("rerun")
+		}
 		for _, option := range q.Rerun {
 			if err = r.request(tx, p, stored, option, q); err != nil {
 				return err
