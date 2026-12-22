@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api'
-import { actions, levels, reads, type Budget, type Channel, type Grant, type Limits, type Place, type Policy } from '../../desk'
+import { actions, levels, reads, tooLow, type Budget, type Channel, type Grant, type Limits, type Place, type Policy } from '../../desk'
 import { Choice, Field, Problem } from './parts'
 import { decide, newID } from './requests'
 import { useAction } from './useDesk'
 
 type GrantObject = Grant['object']
 const day = 24 * 3600 * 1000
+const risky = ['model_call', 'propose', 'preview', 'run_derived', 'assist_code', 'yuki_delegate'] as const
 
-export function PolicyPanel({ place, channels }: { place: Place; channels: Channel[] }) {
+export function PolicyPanel({ place, channels, after }: { place: Place; channels: Channel[]; after?: () => Promise<unknown> }) {
   const [now, setNow] = useState<Policy>()
   const [edit, setEdit] = useState<Policy>()
   const { busy, error, run } = useAction()
@@ -28,6 +29,17 @@ export function PolicyPanel({ place, channels }: { place: Place; channels: Chann
     setEdit({ ...edit, channels: { ...edit.channels,
       [id]: { autonomy: 'suggest', egress: 'none', ...old, ...next, executor_fingerprint: fp } } })
   }
+  // The level counts for a channel. This machine has none.
+  const list = (which: (g: Grant) => boolean, level?: string) => (edit.grants ?? []).filter(which).map(g =>
+    <p key={g.id} data-testid={'policy-grant-' + g.id}>
+      {actions[g.action as keyof typeof actions] ?? g.action} · 至 {new Date(g.expires_at).toLocaleString('zh-CN')}
+      {Date.parse(g.expires_at) < Date.now() && '（已到期）'}
+      {tooLow(g.action, level) && <span className="warning"> 现在不生效，自主级别至少要“{tooLow(g.action, level)}”</span>}
+      <small> · 基准 {g.object.base_run_sha256.slice(0, 8)}{g.object.selection && ' · 选区 ' + g.object.selection}
+        {g.object.code_change_sha256 && ' · 改过的代码 ' + g.object.code_change_sha256.slice(0, 8)}
+        {g.limits.cost ? ' · 费用上限 ' + g.limits.cost : ''}{g.limits.count ? ' · 次数上限 ' + g.limits.count : ''}</small>
+      <button onClick={() => setEdit({ ...edit, grants: edit.grants!.filter(x => x.id !== g.id) })}>撤销</button></p>)
+  const others = list(g => !known.some(c => c.access!.executor === g.executor_fingerprint), 'explore')
   return <section className="derive" data-testid="policy">
     <h2>策略 <small>版本 {now.version}</small></h2>
     <p>没有写明的一律不允许。新增授予要写明对象、动作和到期时间。</p>
@@ -42,24 +54,28 @@ export function PolicyPanel({ place, channels }: { place: Place; channels: Chann
           value={mine?.autonomy ?? ''} set={v => v && setChannel(c.id, { autonomy: v })} />
         <Choice id={'policy-egress-' + c.id} label="可以外发" empty="未授予" options={reads}
           value={mine?.egress ?? ''} set={v => v && setChannel(c.id, { egress: v })} />
-        {(edit.grants ?? []).filter(g => g.executor_fingerprint === c.access!.executor).map(g =>
-          <p key={g.id} data-testid={'policy-grant-' + g.id}>
-            {actions[g.action as keyof typeof actions] ?? g.action} · 至 {new Date(g.expires_at).toLocaleString('zh-CN')}
-            {Date.parse(g.expires_at) < Date.now() && '（已到期）'}
-            <small> · 基准 {g.object.base_run_sha256.slice(0, 8)}{g.object.selection && ' · 选区 ' + g.object.selection}
-              {g.limits.cost ? ' · 费用上限 ' + g.limits.cost : ''}{g.limits.count ? ' · 次数上限 ' + g.limits.count : ''}</small>
-            <button onClick={() => setEdit({ ...edit, grants: edit.grants!.filter(x => x.id !== g.id) })}>撤销</button></p>)}
+        {list(g => g.executor_fingerprint === c.access!.executor, mine?.autonomy)}
         <NewGrant place={place} add={list => setEdit({ ...edit, grants: [...edit.grants ?? [], ...list] })}
           executor={c.access!.executor} />
       </article>
     })}
+    {others.length > 0 && <article data-testid="policy-local"><h3>本机与旧身份</h3>
+      <small>在本机试跑助手改过的代码，或给已经变更的执行身份。</small>{others}</article>}
+    <fieldset data-testid="policy-risks"><legend>先停下，等我复核</legend>
+      <small>选中的动作有授予也会先暂停。看过理由和独立复核后，由你批准继续。</small>
+      {risky.map(a => <label key={a}><input type="checkbox" data-testid={'policy-risk-' + a} checked={!!edit.risks?.includes(a)}
+        onChange={e => setEdit({ ...edit, risks: e.target.checked ? [...edit.risks ?? [], a] : edit.risks!.filter(x => x !== a) })} />
+        {actions[a]}</label>)}
+    </fieldset>
     {!!now.always_ask?.length && <p>始终要问我 · {now.always_ask.join('、')}</p>}
     {changed && <div className="warning" data-testid="policy-changed">
       <p>有未发布的修改。发布后立即对新动作生效，已送出的工作不受影响。</p>
       <button className="primary" data-testid="policy-publish" disabled={busy} onClick={() => run(async () => {
-        const next = await decide<Policy>('policy/' + place.study, { base_version: now.version, policy: edit })
+        const next = await decide<Policy>('policy/' + place.study, { base_version: now.version,
+          policy: { ...edit, study: place.study } }) // the first one has no study yet
         setNow(next)
         setEdit(next)
+        await after?.()
       })}>确认并发布策略</button>
       <button onClick={() => setEdit(now)}>放弃修改</button>
     </div>}
@@ -93,9 +109,9 @@ function NewGrant({ place, executor, add }: { place: Place; executor: string; ad
     <small>只对当前基准运行有效 · {place.run || '先在科技树选一个运行'}</small>
     {Object.entries(actions).map(([id, text]) => <label key={id}><input type="checkbox" data-testid={'grant-' + id}
       checked={picked.includes(id)} onChange={() => flip(id)} />{text}</label>)}
-    <Choice id="grant-selection" label="选区" empty="不限选区" value={selection} set={setSelection}
+    <Choice id="grant-selection" label="选区" empty="只用于不带选区的工作" value={selection} set={setSelection}
       options={Object.fromEntries(place.selections.map(s => [s.id, s.note + ' · ' + s.id]))} />
-    <small>授予的选区要和任务的选区完全一致才有效。任务不带选区时，这里也不选。</small>
+    <small>授予只对选区完全相同的工作有效。整批方案不带选区，本组方案带任务的选区，两种都要做时各加一次。</small>
     {bad && <p className="warning">上限要填正整数，或者留空。</p>}
     {wide && <p className="warning">读取原句必须指定选区。</p>}
     <Choice id="grant-scope" label="方案范围" value={scopes} set={setScopes}

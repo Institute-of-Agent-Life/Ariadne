@@ -55,7 +55,7 @@ export function CloseDialog() {
         : w.background ? <p>策略允许，离开后继续</p> : <>
           {(['pause', 'stop'] as const).map(k => <label key={k}><input type="radio" name={'close-' + w.id}
             data-testid={'close-dialog-' + k + '-' + w.id} checked={ways[w.id] === k} disabled={busy || k === 'pause' && !!w.noPause}
-            onChange={() => setWays({ ...ways, [w.id]: k })} />{k === 'pause' ? '暂停' : '取消'}</label>)}
+            onChange={() => setWays({ ...ways, [w.id]: k })} />{k === 'pause' ? '暂停' : '停止这项工作'}</label>)}
           {(w.noPause || w.detail) && <small>{w.noPause || w.detail}</small>}
         </>}
     </article>)}

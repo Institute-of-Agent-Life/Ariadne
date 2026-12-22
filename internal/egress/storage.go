@@ -37,6 +37,18 @@ type state struct {
 func invalid(name string) error {
 	return fmt.Errorf("%w，格式或證據不符 %s", ErrRestricted, name)
 }
+
+// DeliveryID names a delivery after its job. The digest is written in letters
+// that no hexadecimal number has. A delivery id is checked like any other text,
+// and digits would match the key of a record by chance.
+func DeliveryID(prefix, job string) string {
+	return prefix + strings.Map(func(c rune) rune {
+		if c <= '9' {
+			return 'g' + c - '0'
+		}
+		return 'q' + c - 'a'
+	}, strings.TrimPrefix(job, "job-"))
+}
 func ledger(recipient string) string { return "egress/ledger/" + recipient + ".jsonl" }
 func content(id string) string       { return "egress/" + id + "/content.json" }
 func receipt(id string) string       { return "egress/" + id + ".json" }

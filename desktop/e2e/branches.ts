@@ -43,8 +43,8 @@ export class Study {
       this.ids[branch] = match[1]
     }
   }
-  async launch() {
-    this.app = await _electron.launch({args:['.', '--user-data-dir='+join(this.root,'profile'),
+  async launch(path = process.env.PATH!) {
+    this.app = await _electron.launch({env:{...process.env,PATH:path} as Record<string,string>,args:['.', '--user-data-dir='+join(this.root,'profile'),
       '--ARIADNE_RUNS='+this.runs,'--ARIADNE_WORKSPACE='+this.workspace]})
     this.page = await this.app.firstWindow()
     this.page.setDefaultTimeout(15_000)

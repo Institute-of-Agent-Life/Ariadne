@@ -69,8 +69,11 @@ export function authorizable(status: Preview['status'] | undefined, inScope: boo
   return inScope && (status === 'succeeded' || status === 'gap')
 }
 
-export function BranchDesk({ seed, grown, ran, ...props }: ProposalProps & {
-  seed?: Description; grown?: (states: ProposalState[], adoptions: Adoption[]) => void; ran?: () => void
+const reveal = (card: HTMLElement | null) => card?.scrollIntoView?.({ block: 'center' })
+
+export function BranchDesk({ seed, sought, fresh, grown, ran, ...props }: ProposalProps & {
+  seed?: Description; sought?: string; fresh?: number
+  grown?: (states: ProposalState[], adoptions: Adoption[]) => void; ran?: () => void
 }) {
   const [levers, setLevers] = useState<LeverState>()
   const [states, setStates] = useState<ProposalState[]>([])
@@ -130,6 +133,11 @@ export function BranchDesk({ seed, grown, ran, ...props }: ProposalProps & {
         setStates(local)
         await loadGrant(check, local, () => active)
         if (!active) return
+        // Who comes to decide on a proposal sees the preview that was made for it.
+        const asked = local.find(s => s.proposal.id === sought)
+        if (asked?.previews.length) await viewVersion(asked.proposal, asked.previews.at(-1)!)
+          .catch((e: Error) => failures.push(e.message))
+        if (!active) return
       }
       setError(failures.join(' · '))
       setBusy(false)
@@ -138,6 +146,16 @@ export function BranchDesk({ seed, grown, ran, ...props }: ProposalProps & {
   }, [props.run, reload])
 
   useEffect(() => { grown?.(states, adoptions) }, [states, adoptions])
+  // Work that a helper finished adds proposals and runs. What the researcher
+  // has checked or looked at stays.
+  useEffect(() => {
+    if (!fresh) return
+    let active = true
+    api<{ proposals: ProposalState[] }>('proposals').then(({ proposals }) => {
+      if (active) setStates(proposals.filter(s => s.proposal.base.run === props.run))
+    }, (e: Error) => { if (active) setError(e.message) })
+    return () => { active = false }
+  }, [props.run, fresh])
 
   async function refresh(p: Proposal) {
     const status = await api<ProposalState>('proposals/' + p.id)
@@ -334,12 +352,14 @@ export function BranchDesk({ seed, grown, ran, ...props }: ProposalProps & {
             r.content_sha256 === p.content_sha256 && r.preview.version === version && r.preview.sha256 === a.preview_sha256
             ? [{ grant: a.id, result: r.result }] : []))
         const chosen = candidates.find(c => c.result.run === chosenRuns[p.id])
-        return <article key={p.id} data-testid={'proposal-' + p.id}>
+        return <article key={p.id} data-testid={'proposal-' + p.id} data-selected={p.id === sought}
+          ref={p.id === sought ? reveal : undefined}>
           <label><input type="checkbox" data-testid={'check-' + p.id} checked={checked.includes(p.id)}
             disabled={!!sweeping} onChange={e => setChecked(e.target.checked ? [...checked, p.id] : checked.filter(id => id !== p.id))} />
             <span title={p.scope}>{p.label} · {scopeName(p.scope)}</span></label>
           <p>{p.purpose}</p><blockquote>{p.reason}</blockquote>
           {p.changes.map(c => <p key={c.lever}>{changeText(c)}</p>)}
+          {p.code && <p>改过的代码 · {p.code.id} · 预计影响 {p.code.impact.keys.join('、') || '全部'}</p>}
           {statusDetails(state)}
           <p>{version ? '预览 v' + version : '尚未预览'} · {auth ? '授权 ' + auth.id :
             authorizations.some(a => a.version === version) ? '额度已用尽' : '未授权'}</p>

@@ -18,6 +18,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/assist"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/ideas"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
@@ -343,7 +344,32 @@ func TestErrandAssistant(t *testing.T) {
 	if len(v.Jobs) != 1 || v.Work.Result == nil || v.Work.Result.CodeChange == "" || f.launches() != 3 || !f.passed(t, "helper") {
 		t.Fatal(f.launches(), string(encodeTest(v)))
 	}
-	f.api.ask(t, 200, "code-changes/"+v.Work.Result.CodeChange, nil, nil)
+	// The delivered scripts run here only as a proposal, and only once the
+	// policy names exactly this change.
+	var change struct{ SHA256 string }
+	f.api.ask(t, 200, "code-changes/"+v.Work.Result.CodeChange, nil, &change)
+	var p branch.Proposal
+	f.api.ask(t, 200, "proposals", obj{"request_id": "changed", "base": obj{"run": f.base}, "scope": "code", "changes": []any{}, "label": "l", "purpose": "p", "reason": "r", "created_by": "tester",
+		"code": obj{"id": v.Work.Result.CodeChange, "sha256": change.SHA256, "impact": obj{"scope": "batch", "keys": []string{}}}}, &p)
+	var need struct {
+		Executor string `json:"executor_fingerprint"`
+		Object   policy.Object
+	}
+	f.api.ask(t, 200, "code-grants/"+p.ID, nil, &need)
+	if need.Executor != policy.Local() || need.Object.ChangeSHA256 == "" {
+		t.Fatal(need)
+	}
+	if code, e := f.api.call("proposals/"+p.ID+"/previews", obj{"request_id": "early-preview"}, nil); e != nil || code != 403 {
+		t.Fatal(code, e)
+	}
+	f.publish(t, func(now *policy.Policy) {
+		now.Grants = append(now.Grants, policy.Grant{ID: "changed", Fingerprint: need.Executor, Action: "preview", Object: need.Object, ExpiresAt: time.Now().Add(time.Hour)})
+	})
+	var seen branch.Preview
+	f.api.ask(t, 200, "proposals/"+p.ID+"/previews", obj{"request_id": "preview"}, &seen)
+	if seen.Status != "succeeded" || !seen.InScope {
+		t.Fatal(seen.Status, seen.Error)
+	}
 
 	f.api.ask(t, 200, "delegations", formal, &first)
 	f.reaches(t, first.Task, "completed")

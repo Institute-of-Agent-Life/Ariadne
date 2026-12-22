@@ -334,6 +334,7 @@ var routes = []route{
 	{"POST", "channels/*/probe", write((*visit).probe)},
 	{"POST", "channels/*/capability", write((*visit).capability)},
 	{"GET", "code-changes/*", (*visit).codeChange},
+	{"GET", "code-grants/*", (*visit).codeGrant},
 	{"GET", "drafts", (*visit).drafts},
 	{"GET", "drafts/*", (*visit).draft},
 	{"POST", "drafts", write((*visit).saveDraft)},
@@ -479,6 +480,9 @@ func (c *visit) task(id string) (*taskView, error) {
 		// Read first: a task that ends meanwhile then looks as if it still ran,
 		// and not as if it had ended with an unfinished turn.
 		state := c.engine.state(id)
+		if state.State == "idle" {
+			state = c.Rest(id)
+		}
 		x, e := c.Show(id)
 		if e != nil {
 			return nil, e
@@ -1173,10 +1177,11 @@ func (c *visit) channels() (any, error) {
 		if !ok {
 			continue
 		}
-		v := channelView{ID: id}
+		v, action := channelView{ID: id}, "model_call"
 		t, e := c.tool(id)
 		if e == nil {
 			v.Provider, v.Endpoint, v.Model = t.Provider, t.Endpoint, t.Model
+			action = t.action()
 			v.Access, e = c.evidence(t)
 		} else if errors.Is(e, errNoTool) {
 			var s model.Settings
@@ -1184,6 +1189,11 @@ func (c *visit) channels() (any, error) {
 				v.Provider, v.Endpoint, v.Model = s.Provider, s.Endpoint, s.Model
 				v.Access, e = c.Evidence(s)
 			}
+		}
+		// The other steps are kept from the last probe. The policy may have
+		// changed since then.
+		if e == nil && v.Access != nil && v.Access.Study != "" {
+			v.Access.Authorized, e = agent.Granted(c.s, v.Access.Study, id, v.Access.Executor, action)
 		}
 		if e != nil {
 			v.Problem = describe(e)
@@ -1239,8 +1249,30 @@ func (c *visit) document(name, key, id string) (json.RawMessage, error) {
 	return data, nil
 }
 
+// codeChange gives the digest too, because a proposal names the exact bytes.
 func (c *visit) codeChange() (any, error) {
-	return branch.ReadChange(c.work, c.id)
+	raw, e := branch.ReadChange(c.work, c.id)
+	if e != nil {
+		return nil, e
+	}
+	return map[string]any{"id": c.id, "sha256": digest(string(raw)), "change": raw}, nil
+}
+
+// codeGrant says what a permission has to name before this machine may run the
+// changed scripts of a proposal. It permits nothing.
+func (c *visit) codeGrant() (any, error) {
+	p, e := c.branches.Proposal(c.id)
+	if e != nil {
+		return nil, e
+	}
+	if p.Code == nil {
+		return nil, lineage.ErrNotFound
+	}
+	object, e := c.branches.Jobs().ResourceObject(&jobs.Job{Binding: jobs.Binding{Kind: "run", Executor: policy.Local(), Proposal: p.ID, ContentSHA256: p.ContentSHA256, CodeChange: p.Code.ID}})
+	if e != nil {
+		return nil, e
+	}
+	return map[string]any{"executor_fingerprint": policy.Local(), "object": object}, nil
 }
 
 // sent shows a delivery: what was checked and exactly what was let out.

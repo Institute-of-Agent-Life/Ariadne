@@ -41,29 +41,30 @@ function One({ channel: c, place, after }: { channel: Channel; place: Place; aft
 function Sample({ channel, place, after }: { channel: Channel; place: Place; after: () => Promise<unknown> }) {
   const { busy, error, run } = useAction(after)
   const [by, setBy] = useSaved('by', '')
-  const [form, setForm] = useState({ sample: records, proposal: '', selection: '' })
-  const [proposals, setProposals] = useState<Record<string, string>>()
+  const [form, setForm] = useState({ sample: records, proposal: '' })
+  const [proposals, setProposals] = useState<ProposalState['proposal'][]>()
   const { fields, form: columnsForm, missing } = useFields(place.study)
   const load = () => proposals ?? run(async () => {
     const { proposals } = await api<{ proposals: ProposalState[] }>('proposals')
-    setProposals(Object.fromEntries(proposals.filter(p => p.proposal.base.run === place.run)
-      .map(p => [p.proposal.id, p.proposal.label + ' · ' + p.proposal.id])))
+    setProposals(proposals.map(p => p.proposal).filter(p => p.base.run === place.run))
   })
+  // A permission counts for one selection. The sample has that of its proposal.
+  const selection = proposals?.find(p => p.id === form.proposal)?.selection?.id ?? ''
   return <details data-testid={'channel-sample-' + channel.id} onToggle={e => e.currentTarget.open && load()}>
     <summary>跑接入样例</summary>
     <p>会真实调用一次通道，按策略和额度计费。</p>
+    {channel.access?.steps?.map((s, i) => <p key={s.name} data-testid={'channel-step-' + (i + 1)} data-passed={s.passed}>
+      <Chip mark={s.passed ? 'done' : 'ended'}>{s.passed ? '通过' : '未通过'}</Chip> 第 {i + 1} 步 · {s.detail}</p>)}
     <Choice id="channel-sample-proposal" label="供预览的提案" empty="请选择" value={form.proposal}
-      set={v => setForm({ ...form, proposal: v })} options={proposals ?? {}} />
-    <Choice id="channel-sample-selection" label="选区" empty="不限选区" value={form.selection}
-      set={v => setForm({ ...form, selection: v })}
-      options={Object.fromEntries(place.selections.map(s => [s.id, s.note + ' · ' + s.id]))} />
+      set={v => setForm({ ...form, proposal: v })} options={Object.fromEntries((proposals ?? []).map(p => [p.id, p.label + ' · ' + p.id]))} />
+    {form.proposal && <small data-testid="channel-sample-selection">授予的选区要和提案一致 · {selection || '不带选区'}</small>}
     <Field id="channel-sample-text" label="样例数据，可换成自己的合成数据" area value={form.sample}
       set={v => setForm({ ...form, sample: v })} />
     {columnsForm}
     <Field id="channel-sample-by" label="研究者" value={by} set={setBy} />
     <button data-testid="channel-sample-run" disabled={busy || missing || !place.run || !form.proposal || !form.sample.trim() || !by.trim()}
       onClick={() => run(() => write('channels/' + channel.id + '/capability', { study: place.study, base_run: place.run, fields,
-        selection: form.selection, by: by.trim(), proposal: form.proposal, sample: form.sample.trim() }))}>
+        selection, by: by.trim(), proposal: form.proposal, sample: form.sample.trim() }))}>
       {busy ? '正在等通道回答…' : '运行样例'}</button>
     <Problem>{error}</Problem>
   </details>

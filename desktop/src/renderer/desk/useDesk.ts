@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { api } from '../../api'
 import { running, type Job, type Task } from '../../desk'
 
@@ -15,11 +15,15 @@ export function useDesk(pause = 1500) {
   const [state, setState] = useState<DeskState>({ tasks: [], jobs: [], error: '', ready: false })
   const version = useRef(0)
   const moving = useRef(true)
+  const began = useRef(new Map<string, number>())
   const refresh = useCallback(async () => {
     const mine = ++version.current
     const next = await readWork()
     if (mine !== version.current) return
     moving.current = next.tasks.some(t => t.state.state === 'running') || next.jobs.some(running)
+    // Task ids are random. The log tells which came first.
+    const order = (t: Task) => began.current.get(t.task.task_id) ?? Infinity
+    next.tasks.sort((a, b) => order(a) === order(b) ? 0 : order(a) - order(b))
     setState({ ...next, error: '', ready: true })
   }, [])
   useEffect(() => {
@@ -28,8 +32,9 @@ export function useDesk(pause = 1500) {
     let timer: ReturnType<typeof setTimeout>
     async function look() {
       try {
-        const { events } = await api<{ events: { seq: number }[] | null }>('events?after=' + after)
+        const { events } = await api<{ events: { seq: number; task_id?: string }[] | null }>('events?after=' + after)
         if (!live) return
+        for (const e of events ?? []) if (e.task_id && !began.current.has(e.task_id)) began.current.set(e.task_id, e.seq)
         if (events?.length || moving.current) await refresh()
         after = events?.at(-1)?.seq ?? after
       } catch (e) {
@@ -67,14 +72,18 @@ export function useAction(after?: () => Promise<unknown> | void) {
 }
 
 // Words that the researcher would otherwise type again and again. They stay on
-// this machine.
+// this machine, and every form that is open shows the same ones.
+const forms = new Set<() => void>()
+const listen = (changed: () => void) => { forms.add(changed); return () => { forms.delete(changed) } }
 export function useSaved<T>(name: string, initial: T) {
   const key = 'ariadne.' + name
-  const [value, setValue] = useState<T>(() => {
-    try { return { v: initial, ...JSON.parse(localStorage.getItem(key) ?? '{}') }.v } catch { return initial }
-  })
+  const saved = useSyncExternalStore(listen, () => localStorage.getItem(key))
+  const [first] = useState(initial)
+  const value = useMemo<T>(() => {
+    try { return { v: first, ...JSON.parse(saved ?? '{}') }.v } catch { return first }
+  }, [saved, first])
   return [value, (next: T) => {
-    setValue(next)
     localStorage.setItem(key, JSON.stringify({ v: next }))
+    for (const changed of forms) changed()
   }] as const
 }

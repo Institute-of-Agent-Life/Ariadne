@@ -19,9 +19,9 @@ const conflictOf = (e: unknown) =>
   (e as { code?: string }).code === 'draft_conflict' ? (e as { reply: DraftConflict }).reply : undefined
 
 // A correction starts a proposal of its own. The task and its work stay.
-export type OpenBranch = (run: string, description: Description) => void
+export type Lead = (run: string, to?: Description | string) => void
 
-export function Drafts({ tasks, branch }: { tasks: Task[]; branch: OpenBranch }) {
+export function Drafts({ tasks, lead }: { tasks: Task[]; lead: Lead }) {
   const [list, setList] = useState<DraftView[]>([])
   const [open, setOpen] = useState<{ id: string; task: string }>()
   const [task, setTask] = useState('')
@@ -45,12 +45,12 @@ export function Drafts({ tasks, branch }: { tasks: Task[]; branch: OpenBranch })
     <button data-testid="draft-new" disabled={!task} onClick={() => setOpen({ id: 'draft-' + newID(), task })}>新草稿</button>
     <Problem>{error}</Problem>
     {open && <Editor key={open.id} id={open.id} task={open.task} view={list.find(d => d.draft_id === open.id)}
-      run={tasks.find(t => t.task.task_id === open.task)?.agent?.spec.base_run} saved={load} branch={branch} />}
+      run={tasks.find(t => t.task.task_id === open.task)?.agent?.spec.base_run} saved={load} lead={lead} />}
   </section>
 }
 
-function Editor({ id, task, view, run: base, saved, branch }: {
-  id: string; task: string; view?: DraftView; run?: string; saved: () => Promise<void>; branch: OpenBranch
+function Editor({ id, task, view, run: base, saved, lead }: {
+  id: string; task: string; view?: DraftView; run?: string; saved: () => Promise<void>; lead: Lead
 }) {
   const [start] = useState(() => {
     const mine = unsaved(id)
@@ -143,7 +143,7 @@ function Editor({ id, task, view, run: base, saved, branch }: {
       })}>两份都保留</button>
     </div>}
     {base && <>
-      <button data-testid="draft-branch" onClick={() => branch(base, { label: String(content.label ?? ''), purpose: '接管后的修正',
+      <button data-testid="draft-branch" onClick={() => lead(base, { label: String(content.label ?? ''), purpose: '接管后的修正',
         reason: String(content.text ?? ''), created_by: by.trim() })}>另开修正分支</button>
       <small>到科技树用派生表单建立新提案，正文带作理由。原任务和已有工作不变。</small>
     </>}

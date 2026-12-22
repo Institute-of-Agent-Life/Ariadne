@@ -17,11 +17,11 @@ export interface Task {
     continues_from?: string }
   agent: {
     // The columns keep the names of the core here.
-    spec: { base_run: string; fields: { Key: string; Account: string; Text: string; Label: string; Relations: string[] | null }
+    spec: { kind: 'task' | 'capability'; base_run: string; fields: { Key: string; Account: string; Text: string; Label: string; Relations: string[] | null }
       limits: { turns: number; cost?: number } }
     stopped: boolean
     turns: { n: number; job_id: string; exec: Exec; outcome: string; cost_state: string; cost: number; egress_id: string
-      model_requested?: string; model_reported?: string
+      model_requested?: string; model_reported?: string; text?: string
       calls: { call_id: string; tool: string; outcome: string; reason?: string; job_id: string; run?: string }[] }[]
     inputs: { input_id: string }[]
     evidence: Layer[]
@@ -34,7 +34,7 @@ export interface Task {
     provider: string; base_run: string; work_id: string; trial: boolean; confirmed: boolean
     result: { code_change: string; changes: { path: string; op: string; kind: string }[] | null
       reasons: { code: string; path?: string; detail?: string }[] | null; exit: { code?: number } } | null
-    observation: { execution: string; artifacts: string; outcome?: string; works: { id?: string; work_id?: string }[]
+    observation: { execution: string; artifacts: string; outcome?: string; works: { work_id: string; state: string; revision: number; active: boolean }[]
       reasons?: string[] } | null
     cancellations: { work_id: string; state: string }[]
   } | null
@@ -42,6 +42,9 @@ export interface Task {
   paused: boolean; background: boolean
   takeover: Takeover | null
   jobs: Job[]
+}
+export interface CodeChange {
+  id: string; sha256: string; change: { files: { path: string; op: string }[]; diff: string }
 }
 export interface Takeover { takeover_id: string; by: string; at: string; jobs: string[]; branch: string; selection: string }
 export interface Item { passed: boolean; at?: string; version?: string; command?: string; request_id?: string; detail?: string; without: string }
@@ -59,6 +62,15 @@ export const actions = {
   model_call: '模型回合', read_summary: '读取汇总', read_excerpt: '读取原句', propose: '提出方案', preview: '预览',
   run_derived: '派生运行', assist_code: '编程助手改码', yuki_delegate: '委派 Yuki', background: '关窗后继续',
   resume_after_risk: '风险暂停后恢复'
+}
+// The core refuses these below a level. The form says so before it matters.
+const least: Record<string, keyof typeof levels> = {
+  propose: 'branch', assist_code: 'branch', preview: 'simulate', run_derived: 'trial', background: 'explore', yuki_delegate: 'explore'
+}
+export function tooLow(action: string, level = 'suggest') {
+  const order = Object.keys(levels)
+  const need = least[action]
+  return need && order.indexOf(level) < order.indexOf(need) ? levels[need] : ''
 }
 export interface Limits { cost?: number; seconds?: number; processes?: number; count?: number }
 export interface Grant {
@@ -94,7 +106,7 @@ export interface Query { id: string; study: string; received_at: string }
 type Verdict = { status: 'pending' | 'pass' | 'fail'; evidence: string[] | null; missing: string[] | null }
 export interface Acceptance { path: string; synthetic: Verdict; real: Verdict }
 // Where the researcher stands in the maps. Forms start from it.
-export interface Place { study: string; run: string; selections: { id: string; note: string }[] }
+export interface Place { study: string; run: string; selections: { id: string; note: string; units: string[] }[] }
 
 export const running = (j: Job) => j.exec === 'reserved' || j.exec === 'intent' || j.exec === 'started'
 export const waits: Record<string, string> = {
@@ -102,6 +114,9 @@ export const waits: Record<string, string> = {
 }
 
 export type Mark = 'running' | 'stopping' | 'unverified' | 'blocked' | 'waiting' | 'paused' | 'taken' | 'done' | 'ended'
+export const outcomes: Record<string, string> = {
+  succeeded: '已完成', failed: '失败', stopped: '已停止', abandoned: '未执行，已放弃', blocked: '已拦截'
+}
 export function jobMark(j: Job): [Mark, string] {
   if (j.exec === 'unverified') return ['unverified', '待核实']
   if (running(j)) {
@@ -112,14 +127,13 @@ export function jobMark(j: Job): [Mark, string] {
   if (j.exec === 'registered') {
     return j.waiting === 'paused' ? ['waiting', '风险暂停，待复核'] : ['waiting', waits[j.waiting ?? ''] ?? '排队中']
   }
-  const names: Record<string, string> = { succeeded: '已完成', failed: '失败', stopped: '已停止', abandoned: '未执行，已放弃' }
-  return [j.outcome === 'succeeded' ? 'done' : 'ended', names[j.outcome] ?? j.outcome]
+  return [j.outcome === 'succeeded' ? 'done' : 'ended', outcomes[j.outcome] ?? j.outcome]
 }
 
 const states: Record<string, [Mark, string]> = {
   running: ['running', '进行中'], unverified: ['unverified', '待核实'], blocked: ['blocked', '已拦截'],
   taken_over: ['taken', '已接管'], paused: ['paused', '已暂停'], halted: ['paused', '核心结束时停下，可以恢复'],
-  completed: ['done', '已完成'], limit: ['ended', '已到上限'], stopped: ['ended', '已停止'], error: ['ended', '出错'],
+  completed: ['done', '已完成'], failed: ['ended', '失败'], limit: ['ended', '已到上限'], stopped: ['ended', '已停止'], error: ['ended', '出错'],
   idle: ['ended', '未在推进']
 }
 // One line for a task. What may still have an effect comes before its plan.
@@ -132,6 +146,10 @@ export function taskMark(t: Task): [Mark, string] {
   if (t.agent?.stopped) return ['ended', '已停止']
   if (t.state.state === 'waiting') return ['waiting', waits[t.state.waiting ?? ''] ?? '等待中']
   if (t.state.state === 'idle' && t.jobs.some(running)) return ['running', '进行中']
+  // A sample and a single preview are never advanced as a task. Their work says how it went.
+  if (!t.agent && !t.state.state || t.agent?.spec.kind === 'capability' && t.state.state === 'idle') {
+    return t.jobs.length ? jobMark(t.jobs.find(j => j.outcome !== 'succeeded') ?? t.jobs[0]) : ['ended', '没有工作']
+  }
   return states[t.state.state] ?? ['ended', t.state.state]
 }
 

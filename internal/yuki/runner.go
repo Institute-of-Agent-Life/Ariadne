@@ -105,15 +105,7 @@ type Request struct {
 	InputVersion string
 }
 
-func egressID(job string) string {
-	// Letters only: a hexadecimal id could contain a record key by chance.
-	return "yuki-" + strings.Map(func(c rune) rune {
-		if c <= '9' {
-			return 'g' + c - '0'
-		}
-		return 'q' + c - 'a'
-	}, strings.TrimPrefix(job, "job-"))
-}
+func egressID(job string) string { return egress.DeliveryID("yuki-", job) }
 
 func (r *Runner) bind(q Request) (jobs.Binding, error) {
 	y := &jobs.YukiBinding{Origin: r.Client.origin, Entry: r.Client.entry, Operation: "message"}

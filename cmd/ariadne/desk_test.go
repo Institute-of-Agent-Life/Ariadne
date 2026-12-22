@@ -372,17 +372,18 @@ func TestDeskDecisions(t *testing.T) {
 	require(t, os.MkdirAll(at+".files", 0700))
 	require(t, os.WriteFile(filepath.Join(at+".files", hash(script)), script, 0600))
 	require(t, os.WriteFile(at+".json", record, 0600))
-	var got json.RawMessage
+	var got struct {
+		SHA256 string
+		Change struct{ Job, Diff string }
+	}
 	api.ask(t, 200, "code-changes/"+changeID, nil, &got)
-	var said struct{ Job, Diff string }
-	require(t, json.Unmarshal(got, &said))
-	if said.Job != "job-fake" || said.Diff != "synthetic" {
-		t.Fatal(string(got))
+	if got.Change.Job != "job-fake" || got.Change.Diff != "synthetic" || got.SHA256 != hash(record) {
+		t.Fatal(got)
 	}
 	require(t, os.WriteFile(filepath.Join(at+".files", hash(script)), []byte("print(2)\n"), 0600))
 	api.refused(t, 409, "stale", "code-changes/"+changeID, nil)
 
-	for _, route := range []string{"jobs/none", "tasks/agent-none", "code-changes/none", "egress/none", "drafts/none"} {
+	for _, route := range []string{"jobs/none", "tasks/agent-none", "code-changes/none", "code-grants/none", "egress/none", "drafts/none"} {
 		if code, e := api.call(route, nil, nil); e != nil || code != 404 {
 			t.Error(route, code, e)
 		}

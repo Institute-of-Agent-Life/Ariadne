@@ -3,7 +3,10 @@ import { unwrap, type Method } from '../../api'
 interface Open { id: string; sent?: Promise<unknown> }
 const open = new Map<string, Open>()
 
+// Letters only. The id of a permission is checked like text that leaves the
+// machine, and hexadecimal digits can look like the key of a record.
 export const newID = () => crypto.randomUUID().replaceAll('-', '')
+  .replace(/./g, c => String.fromCharCode('g'.charCodeAt(0) + parseInt(c, 16)))
 // Everything else may have had an effect.
 const refused = ['bad_request', 'unauthorized', 'forbidden', 'restricted', 'not_found', 'ineligible', 'conflict', 'stale', 'access', 'settings', 'sandbox',
   'taken_over', 'risk', 'budget', 'limit', 'draft_conflict']
@@ -31,6 +34,8 @@ function send<T>(method: Method, path: string, body: object, flat = false): Prom
   return entry.sent as Promise<T>
 }
 export const write = <T = unknown>(path: string, body: object = {}) => send<T>('POST', path, body)
+// A proposal keeps its request id at the top as well.
+export const propose = <T = unknown>(body: object) => send<T>('POST', 'proposals', body, true)
 // The main process adds the phrase of the decision.
 export const decide = <T = unknown>(path: string, body: object) => send<T>('CONFIRM', path, body)
 

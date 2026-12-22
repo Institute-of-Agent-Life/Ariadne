@@ -35,7 +35,7 @@ const branchRead = /^\/v1\/(judgments\?selection=sel-[a-f0-9]{32}|runs\/[^/?#]+\
 const branchWrite = /^\/v1\/(contrast(\/verify)?|bounds|judgments|proposals|proposals\/prop-[a-f0-9]{32}\/(previews|runs)|sweeps|sweeps\/sweep-[a-z0-9]+\/runs|adoptions)$/
 
 const id = '[A-Za-z0-9][A-Za-z0-9._-]{0,127}'
-const deskRead = RegExp(`^/v1/((tasks|jobs|drafts|egress|policy|code-changes)/${id}|(jobs|drafts)\\?task=${id}|core|tasks|jobs|drafts|channels|ideas|acceptance|budget\\?study=${id}(&channel=${id})?|grant-objects/${id}\\?study=${id}(&selection=${id})?|events\\?after=\\d{1,15})$`)
+const deskRead = RegExp(`^/v1/((tasks|jobs|drafts|egress|policy|code-changes|code-grants)/${id}|(jobs|drafts)\\?task=${id}|core|tasks|jobs|drafts|channels|ideas|acceptance|budget\\?study=${id}(&channel=${id})?|grant-objects/${id}\\?study=${id}(&selection=${id})?|events\\?after=\\d{1,15})$`)
 const deskWrite = RegExp(`^/v1/(tasks|delegations|drafts|tasks/${id}/(inputs|pause|resume|stop|takeover|handback)|jobs/${id}/(stop|pause|resume|resolve|review)|channels/${id}/(probe|capability|ideas))$`)
 
 // A decision that widens what others may do names only its object and content.
