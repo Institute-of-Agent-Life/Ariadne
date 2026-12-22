@@ -1,0 +1,62 @@
+{
+  "synthetic": true,
+  "origin": "https://one.invalid",
+  "entry": "synthetic-entry",
+  "payload_hash": "d0bbcd71390d4b1254c6bf3c1beb3510c78224ba83895cde03f62033d94cd488",
+  "cancel_requested": false,
+  "exchanges": [
+    {
+      "method": "GET",
+      "path": "/client/v1/me",
+      "status": 200,
+      "response": {
+        "person_id": "person-1",
+        "request_person_id": "requester-1",
+        "binding_id": "synthetic-entry",
+        "conversation_id": "chat-1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/client/v1/messages",
+      "request": {
+        "request_id": "9bb73a60-984f-530a-b7b5-61f6bb0abc89",
+        "agent_target": {
+          "device_id": "device-1",
+          "instance_id": "instance-1",
+          "input_version": "v1"
+        },
+        "text": "合成核对 silent",
+        "attachments": []
+      },
+      "status": 200,
+      "response": {
+        "event_id": "event-1",
+        "conversation_id": "chat-1",
+        "replay": false
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/client/v1/requests/9bb73a60-984f-530a-b7b5-61f6bb0abc89",
+      "status": 200,
+      "response": {
+        "operation": "message",
+        "target": null,
+        "payload_hash": "d0bbcd71390d4b1254c6bf3c1beb3510c78224ba83895cde03f62033d94cd488",
+        "agent_target": {
+          "device_id": "device-1",
+          "instance_id": "instance-1",
+          "input_version": "v1"
+        },
+        "turn": {
+          "state": "ended",
+          "outcome": "silent"
+        },
+        "works": [],
+        "input_disposition": "open",
+        "adopted_work": null
+      }
+    }
+  ]
+}

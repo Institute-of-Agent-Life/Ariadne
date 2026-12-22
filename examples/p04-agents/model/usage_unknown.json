@@ -1,0 +1,28 @@
+{
+  "synthetic": true,
+  "turns": [
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "propose",
+          "preview",
+          "request_run",
+          "contrast",
+          "note"
+        ],
+        "contains": "用量"
+      },
+      "response": {
+        "text": "合成回复，供应方未回报用量。",
+        "tool_calls": [],
+        "usage": null,
+        "request_id": "synthetic-usage_unknown-1"
+      },
+      "fault": {
+        "usage_unknown": true
+      }
+    }
+  ]
+}

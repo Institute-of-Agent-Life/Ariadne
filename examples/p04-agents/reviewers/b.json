@@ -1,0 +1,22 @@
+{
+  "synthetic": true,
+  "executor": {
+    "kind": "assist",
+    "tool": {
+      "name": "mock-cli",
+      "version": "1",
+      "path": "/synthetic/bin/mock-cli"
+    },
+    "model": {
+      "vendor": "synthetic-beta",
+      "name": "pine",
+      "version": "1"
+    },
+    "device_id": "synthetic-device",
+    "instance_id": "/synthetic/bin/mock-cli@1",
+    "workdir": "/synthetic/copy",
+    "destinations": [
+      "/synthetic/copy"
+    ]
+  }
+}

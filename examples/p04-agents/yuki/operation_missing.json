@@ -1,0 +1,102 @@
+{
+  "synthetic": true,
+  "origin": "https://one.invalid",
+  "entry": "synthetic-entry",
+  "payload_hash": "bdb9c93d1c4ec9e81bf7c4bfbb7e139dece671fcb8e8115f812a23c1e5b72c1e",
+  "cancel_requested": false,
+  "exchanges": [
+    {
+      "method": "GET",
+      "path": "/client/v1/me",
+      "status": 200,
+      "response": {
+        "person_id": "person-1",
+        "request_person_id": "requester-1",
+        "binding_id": "synthetic-entry",
+        "conversation_id": "chat-1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/client/v1/messages",
+      "request": {
+        "request_id": "355a949e-edee-5b22-ade7-c27d3e86f332",
+        "agent_target": {
+          "device_id": "device-1",
+          "instance_id": "instance-1",
+          "input_version": "v1"
+        },
+        "text": "合成核对 operation_missing",
+        "attachments": []
+      },
+      "status": 200,
+      "response": {
+        "event_id": "event-1",
+        "conversation_id": "chat-1",
+        "replay": false
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/client/v1/requests/355a949e-edee-5b22-ade7-c27d3e86f332",
+      "status": 200,
+      "response": {
+        "operation": "message",
+        "target": null,
+        "payload_hash": "bdb9c93d1c4ec9e81bf7c4bfbb7e139dece671fcb8e8115f812a23c1e5b72c1e",
+        "agent_target": {
+          "device_id": "device-1",
+          "instance_id": "instance-1",
+          "input_version": "v1"
+        },
+        "turn": {
+          "state": "ended",
+          "outcome": "reply"
+        },
+        "works": [
+          {
+            "work_id": "w1",
+            "state": "succeeded",
+            "revision": 2,
+            "reason": null,
+            "active": false
+          }
+        ],
+        "input_disposition": "open",
+        "adopted_work": null
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/client/v1/works/w1",
+      "status": 200,
+      "response": {
+        "work_id": "w1",
+        "state": "succeeded",
+        "revision": 2,
+        "reason": null,
+        "active": false
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/client/v1/works/w1/steps",
+      "status": 200,
+      "response": {
+        "steps": [
+          {
+            "operation_id": "op-1"
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/agents/v1/operations/op-1",
+      "status": 404,
+      "response": {
+        "error": "not_found"
+      }
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+{
+  "synthetic": true,
+  "input": "records.csv",
+  "definition": "按 id 取 edited 最新版本，以保留前导零的产品编号和最新编辑月份为单位，空标签不计。",
+  "units": [
+    "007-2025-01",
+    "007-2025-02",
+    "009-2025-01",
+    "009-2025-02"
+  ],
+  "preview": {
+    "007-2025-01": {
+      "members": [
+        "r01",
+        "r02",
+        "r04",
+        "r06"
+      ],
+      "numerator": 3,
+      "denominator": 4
+    },
+    "007-2025-02": {
+      "members": [
+        "r05",
+        "r07",
+        "r08",
+        "r09"
+      ],
+      "numerator": 2,
+      "denominator": 4
+    },
+    "009-2025-01": {
+      "members": [
+        "r10",
+        "r11",
+        "r12",
+        "r13",
+        "r14"
+      ],
+      "numerator": 2,
+      "denominator": 5
+    },
+    "009-2025-02": {
+      "members": [
+        "r15",
+        "r16",
+        "r17",
+        "r18",
+        "r19"
+      ],
+      "numerator": 3,
+      "denominator": 5
+    }
+  },
+  "metric": "各单位分子之和",
+  "result": 10,
+  "output": "out/positive.txt",
+  "sha256": "917df3320d778ddbaa5c5c7742bc4046bf803c36ed2b050f30844ed206783469"
+}

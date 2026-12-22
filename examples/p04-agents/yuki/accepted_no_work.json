@@ -1,0 +1,85 @@
+{
+  "synthetic": true,
+  "origin": "https://one.invalid",
+  "entry": "synthetic-entry",
+  "payload_hash": "c4f39956bb894cf31171fec8864a495c16231b94b54ee12b0c2c34775dfcd4c3",
+  "cancel_requested": false,
+  "exchanges": [
+    {
+      "method": "GET",
+      "path": "/client/v1/me",
+      "status": 200,
+      "response": {
+        "person_id": "person-1",
+        "request_person_id": "requester-1",
+        "binding_id": "synthetic-entry",
+        "conversation_id": "chat-1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/client/v1/messages",
+      "request": {
+        "request_id": "b0c5ade8-2857-5282-99aa-60b4639c3994",
+        "agent_target": {
+          "device_id": "device-1",
+          "instance_id": "instance-1",
+          "input_version": "v1"
+        },
+        "text": "合成核对 accepted_no_work",
+        "attachments": []
+      },
+      "status": 200,
+      "response": {
+        "event_id": "event-1",
+        "conversation_id": "chat-1",
+        "replay": false
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/client/v1/requests/b0c5ade8-2857-5282-99aa-60b4639c3994",
+      "status": 200,
+      "response": {
+        "operation": "message",
+        "target": null,
+        "payload_hash": "c4f39956bb894cf31171fec8864a495c16231b94b54ee12b0c2c34775dfcd4c3",
+        "agent_target": {
+          "device_id": "device-1",
+          "instance_id": "instance-1",
+          "input_version": "v1"
+        },
+        "turn": {
+          "state": "running",
+          "outcome": null
+        },
+        "works": [],
+        "input_disposition": "sending",
+        "adopted_work": null
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/client/v1/requests/b0c5ade8-2857-5282-99aa-60b4639c3994",
+      "status": 200,
+      "response": {
+        "operation": "message",
+        "target": null,
+        "payload_hash": "c4f39956bb894cf31171fec8864a495c16231b94b54ee12b0c2c34775dfcd4c3",
+        "agent_target": {
+          "device_id": "device-1",
+          "instance_id": "instance-1",
+          "input_version": "v1"
+        },
+        "turn": {
+          "state": "ended",
+          "outcome": "reply"
+        },
+        "works": [],
+        "input_disposition": "open",
+        "adopted_work": null
+      },
+      "delay_ms": 100
+    }
+  ]
+}

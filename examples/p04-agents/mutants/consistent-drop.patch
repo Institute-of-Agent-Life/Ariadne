@@ -1,0 +1,7 @@
+--- scripts/clean.py
++++ scripts/clean.py
+@@ -57,2 +57,4 @@
+             code, reason = "repeated_text_excluded", "重复文本整组排除，改用逐条计数可恢复全组。"
++        if key == "c00002":  # Synthetic fault: omit one additional observation.
++            code, reason = "synthetic_drop", "合成反例，额外剔除一条。"
+         keep = int(code in ("kept", "exception_restore"))
