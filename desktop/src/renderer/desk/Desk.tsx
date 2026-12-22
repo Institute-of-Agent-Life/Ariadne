@@ -37,11 +37,14 @@ export function Desk({ place, hidden, lead, onMade }: {
   return <main hidden={hidden} data-testid="desk">
     <div className="canvas">
       <nav>{(Object.keys(views) as (keyof typeof views)[]).map(k =>
-        <button key={k} data-testid={'desk-view-' + k} aria-pressed={view === k} onClick={() => setView(k)}>{views[k]}</button>)}</nav>
+        <button key={k} data-testid={'desk-view-' + k} aria-pressed={view === k} onClick={() => {
+          setView(k)
+          if (k !== 'drafts') void run(readChannels) // a finished sample changes what a channel may do
+        }}>{views[k]}</button>)}</nav>
       {desk.error && <p role="alert" className="warning" data-testid="desk-stale">
         读不到最新状态，下面可能已经过时 · {desk.error}</p>}
       <Problem>{error}</Problem>
-      {view === 'work' && (task ? <TaskCard key={task.task.task_id} task={task} channels={channels.map(c => c.id)} after={desk.refresh} lead={lead} enter={enter} />
+      {view === 'work' && (task ? <TaskCard key={task.task.task_id} task={task} place={place} channels={channels.map(c => c.id)} after={desk.refresh} lead={lead} enter={enter} />
         : <p className="empty">{desk.ready ? '还没有交给助手的任务' : '正在读取…'}</p>)}
       <div hidden={view !== 'new'}><NewTask place={place} channels={channels} after={enter} /></div>
       {view === 'rules' && <>

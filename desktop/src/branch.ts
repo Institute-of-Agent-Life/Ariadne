@@ -19,9 +19,10 @@ export interface Change { lever: string; old?: string; new?: string; base?: stri
 export interface Description { label: string; purpose: string; reason: string; created_by: string }
 export type Scope = 'record' | 'group' | 'class' | 'batch' | 'product' | 'definition'
 export interface ProposalInput extends Description {
-  base: { run: string }; scope: Scope | 'cell' | 'sweep'; changes: Change[]
+  base: { run: string }; scope: Scope | 'cell' | 'sweep' | 'code'; changes: Change[]
   selection?: { id: string; sha256?: string }; judgment?: { id: string; version: number; sha256?: string }
   parents?: string[]
+  code?: { id: string; sha256: string; impact: { scope: string; keys: string[] } }
 }
 export interface Proposal extends ProposalInput {
   schema: string; id: string; request_id: string; base: Base; generated?: boolean; content_sha256: string; created_at: string

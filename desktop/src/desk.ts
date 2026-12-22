@@ -43,6 +43,9 @@ export interface Task {
   takeover: Takeover | null
   jobs: Job[]
 }
+export interface CodeChange {
+  id: string; sha256: string; change: { files: { path: string; op: string }[]; diff: string }
+}
 export interface Takeover { takeover_id: string; by: string; at: string; jobs: string[]; branch: string; selection: string }
 export interface Item { passed: boolean; at?: string; version?: string; command?: string; request_id?: string; detail?: string; without: string }
 export const steps = { found: '发现程序或端点', handshake: '握手', authenticated: '登录', authorized: '策略授予', sample_passed: '样例通过' }
@@ -103,7 +106,7 @@ export interface Query { id: string; study: string; received_at: string }
 type Verdict = { status: 'pending' | 'pass' | 'fail'; evidence: string[] | null; missing: string[] | null }
 export interface Acceptance { path: string; synthetic: Verdict; real: Verdict }
 // Where the researcher stands in the maps. Forms start from it.
-export interface Place { study: string; run: string; selections: { id: string; note: string }[] }
+export interface Place { study: string; run: string; selections: { id: string; note: string; units: string[] }[] }
 
 export const running = (j: Job) => j.exec === 'reserved' || j.exec === 'intent' || j.exec === 'started'
 export const waits: Record<string, string> = {

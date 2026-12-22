@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { api } from '../../api'
-import { jobMark, outcomes, running, taskMark, unfinished, type Job, type Task } from '../../desk'
+import { jobMark, outcomes, running, taskMark, unfinished, type Job, type Place, type Task } from '../../desk'
 import { Chip, Choice, Field, lines, Problem } from './parts'
 import { decide, move, write } from './requests'
+import { Changed } from './Changed'
 import type { Lead } from './Drafts'
 import { useAction, useSaved } from './useDesk'
 
@@ -165,8 +166,8 @@ function MoveOn({ task, channels, by, enter }: { task: Task; channels: string[];
   </details>
 }
 
-export function TaskCard({ task, channels, after, lead, enter }: {
-  task: Task; channels: string[]; after: After; lead: Lead; enter: (task: string) => Promise<unknown>
+export function TaskCard({ task, place, channels, after, lead, enter }: {
+  task: Task; place: Place; channels: string[]; after: After; lead: Lead; enter: (task: string) => Promise<unknown>
 }) {
   const id = task.task.task_id
   const [mark, text] = taskMark(task)
@@ -242,13 +243,13 @@ export function TaskCard({ task, channels, after, lead, enter }: {
       </details>}
       <MoveOn task={task} channels={channels} by={by} enter={enter} />
     </>}
-    {task.delegation && <Delegated task={task} />}
+    {task.delegation && <Delegated task={task} place={place} lead={lead} />}
     <h3>工作</h3>
     {task.jobs.length ? task.jobs.map(j => <JobCard key={j.job_id} job={j} channels={channels} after={after} />) : <p>还没有工作</p>}
   </section>
 }
 
-function Delegated({ task }: { task: Task }) {
+function Delegated({ task, place, lead }: { task: Task; place: Place; lead: Lead }) {
   const d = task.delegation!
   const seen = d.observation
   return <div data-testid="task-delegation">
@@ -260,6 +261,7 @@ function Delegated({ task }: { task: Task }) {
       <p>代码变更 · {d.result.code_change || '未接收'}</p>
       {d.result.changes?.map(c => <p key={c.path}>{c.op} {c.path} · {c.kind}</p>)}
       {d.result.reasons?.map((r, i) => <p key={i} className="warning">{[r.code, r.path, r.detail].filter(Boolean).join(' · ')}</p>)}
+      {d.result.code_change && <Changed id={d.result.code_change} task={task} place={place} lead={lead} />}
     </>}
   </div>
 }

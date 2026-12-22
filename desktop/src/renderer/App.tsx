@@ -272,7 +272,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     </header>
     {desk !== 'never' && <Desk hidden={desk !== 'open'} lead={lead} onMade={n => { made.current.now = n }} place={{ study: ctx?.study ?? tree?.studies[0]?.id ?? '',
       run: ctx?.run ?? '', selections: [...cards.values()].flatMap(c => c.phase === 'verified' && c.entry.context.run === ctx?.run
-        ? [{ id: c.entry.id, note: c.entry.note }] : []) }} />}
+        ? [{ id: c.entry.id, note: c.entry.note, units: [...new Set(c.entry.items.map(i => i.unit))] }] : []) }} />}
     <main hidden={desk === 'open'}>
       <div className="canvas">
         <nav>{(Object.keys(names) as MapName[]).map(name =>

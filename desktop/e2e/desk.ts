@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
@@ -99,6 +99,30 @@ export class DeskStudy extends Study {
     writeFileSync(join(dir, id + '.json'), JSON.stringify({ id, provider: 'anthropic', endpoint: this.service.url,
       model: { vendor, name: 'fixture', version: '1' }, max_tokens: 1000, credential: { file: secret } }), { mode: 0o600 })
   }
+  // helper is a coding assistant on this machine. It does what its body says.
+  helper(id: string, { found = true, login = true } = {}) {
+    const dir = join(this.root, id)
+    mkdirSync(dir)
+    cpSync(join(agents, 'assist', 'fake_assist.py'), join(dir, 'agent.py'))
+    if (found) {
+      writeFileSync(join(dir, 'tool'), `#!/bin/sh
+T='${dir}'
+case "$1" in --version) echo 'synthetic 1'; exit;; --login-status) exit ${login ? 0 : 1};; esac
+echo run >>"$T/launches"
+agent() { /usr/bin/python3 -I "$T/agent.py" "$1" "$PWD"; }
+. "$T/body"
+`)
+      chmodSync(join(dir, 'tool'), 0o700)
+    }
+    this.settings({ id, provider: 'assist', adapter: 'fake', path: join(dir, 'tool'), version: '1',
+      model: { vendor: 'synthetic', name: 'synthetic', version: '1' }, limit_seconds: 60 })
+  }
+  does(id: string, body: string) { writeFileSync(join(this.root, id, 'body'), body + '\n') }
+  settings(channel: { id: string } & Record<string, unknown>) {
+    const dir = join(this.workspace, 'channel-settings')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, channel.id + '.json'), JSON.stringify(channel), { mode: 0o600 })
+  }
   async view(name: 'work' | 'new' | 'rules' | 'drafts') { await this.id('desk-view-' + name).click() }
 
   // columns names the data columns once. The forms share them.
@@ -130,22 +154,23 @@ export class DeskStudy extends Study {
     await expect(this.id('policy-changed')).toBeVisible()
     await this.id('policy-publish').click()
     await expect(this.id('policy-changed')).toHaveCount(0)
-    await this.id('price-' + id + '/model_call').fill('1000')
+    await this.page.locator('[data-testid^="price-' + id + '/"]').fill('1000')
     const version = Number(/\d+/.exec(await this.id('budget').locator('h2').innerText())![0])
     await this.id('budget-publish').click()
     await expect(this.id('budget').locator('h2')).toContainText('版本 ' + (version + 1))
   }
 
   // start looks at what would leave the machine and then sends it.
-  async start(channel: string, selection: string, goal: string) {
+  async start(channel: string, selection: string, goal: string, trial = false) {
     await this.view('new')
     await this.id('task-new-channel').selectOption(channel)
     await this.id('task-new-selection').selectOption(selection)
     await this.id('task-new-goal').fill(goal)
     await this.id('task-new-by').fill('synthetic-test')
+    if (trial) await this.id('task-new-trial').check()
     await this.id('task-new-look').click()
     await this.id('task-new-start').click({ timeout: 30_000 })
-    const state = this.page.locator('[data-testid^="task-state-agent-"]')
+    const state = this.page.locator('.canvas [data-testid^="task-state-"]')
     await expect(this.id('desk').locator('.canvas h2').first()).toHaveText(goal)
     return (await state.getAttribute('data-testid'))!.slice('task-state-'.length)
   }

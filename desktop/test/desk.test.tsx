@@ -27,7 +27,7 @@ const channel = (id: string, provider = 'fake'): Channel => ({ id, provider, end
 const policy: Policy = { schema: 'ariadne.policy/v1', study: 't01', version: 1, grants: null, channels: null, always_ask: ['扩大外发'] }
 const budget = { config: { schema: 's', version: 4, studies: { other: { cost: 9 } }, channels: null, prices: null },
   status: { Consumed: 3, Committed: 2, Queued: 0, Unknown: 1, Seconds: 0, Processes: 0, Count: 0, Limits: {} } }
-const place = { study: 't01', run: 'r1', selections: [{ id: 'sel-1', note: '同文' }] }
+const place = { study: 't01', run: 'r1', selections: [{ id: 'sel-1', note: '同文', units: ['08-2025-05'] }] }
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })

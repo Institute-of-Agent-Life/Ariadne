@@ -217,3 +217,69 @@ test('一个留在后台，一个停止，另开一个：离开再回来，谁�
   await study.shot('desk-three', study.id('task-list'))
   expect(sent()).toBe('甲乙丙')
 })
+
+test('编程助手只交代码：看过改动，研究者授权后才在本机重跑', async ({ study }) => {
+  study.helper('helper')
+  study.helper('absent', { found: false })
+  study.helper('stranger', { login: false })
+  await study.select(study.ids.base)
+  await study.id('desk-switch').click()
+  const [selection] = dirs(join(study.workspace, 'selections'))
+
+  // Each step of a connection is told apart, and none stands for another.
+  await study.view('rules')
+  for (const [id, step] of [['absent', 'found'], ['stranger', 'authenticated']] as const) {
+    await study.id('channel-probe-' + id).click()
+    await expect(study.id('channel-' + id + '-' + step)).toContainText('缺')
+    await expect(study.id('channel-' + id + '-sample_passed')).toHaveAttribute('data-passed', 'false')
+  }
+  await study.allow('helper', [selection, ''], ['assist_code'], 'branch')
+  await study.view('new').then(() => study.columns('task-new'))
+  study.does('helper', 'agent code_only')
+  const trial = await study.start('helper', '', '只整理帮助说明', true)
+  await expect(study.id('task-state-' + trial)).toHaveText('已完成', { timeout: 60_000 })
+  await study.view('rules')
+  await expect(study.id('channel-helper-sample_passed')).toHaveAttribute('data-passed', 'true')
+
+  // One that breaks off hands over nothing that could be run.
+  study.does('helper', 'agent crash')
+  const broke = await study.start('helper', '', '中途失败的改动')
+  await expect(study.id('task-state-' + broke)).not.toHaveText('进行中', { timeout: 60_000 })
+  await expect(study.id('task-state-' + broke)).not.toHaveText('已完成')
+  await expect(study.id('code-look')).toHaveCount(0)
+
+  study.does('helper', 'agent edit_pipeline')
+  const runs = dirs(study.runs).length
+  const task = await study.start('helper', '', '整理清理脚本的参数写法')
+  await expect(study.id('task-state-' + task)).toHaveText('已完成', { timeout: 60_000 })
+  await study.id('code-look').click()
+  await expect(study.id('code-diff')).toContainText('+')
+  await expect(study.id('code-change')).toContainText('还没有运行过')
+  await study.id('code-impact').selectOption(selection)
+  await study.id('code-reason').fill('核对改写后结果不变')
+  await study.id('code-by').fill('synthetic-test')
+  await study.id('code-propose').click()
+  const proposal = (await study.id('code-proposal').innerText()).split(' ').at(-1)!
+  await study.shot('desk-code', study.id('code-change'))
+  await study.id('code-allow').click()
+  await expect(study.id('code-allow')).toHaveText('已允许试跑')
+  expect(dirs(study.runs)).toHaveLength(runs)
+
+  await study.id('code-lead').click()
+  await study.id('preview-' + proposal).click()
+  await expect(study.id('preview-panel')).toContainText('v1 · succeeded', { timeout: 30_000 })
+  await study.authorize([proposal])
+  const run = await study.run(proposal)
+  expect(recheck(study, join(study.runs, run))).toEqual({ status: 0, differences: 'PASS' })
+
+  // The permission can be seen and taken back.
+  await study.id('desk-switch').click()
+  await study.view('rules')
+  const local = study.id('policy-local')
+  await expect(local.locator('p')).toHaveCount(2)
+  await local.getByRole('button', { name: '撤销' }).first().click()
+  await local.getByRole('button', { name: '撤销' }).first().click()
+  await study.id('policy-publish').click()
+  await expect(study.id('policy-changed')).toHaveCount(0)
+  await expect(local).toHaveCount(0)
+})

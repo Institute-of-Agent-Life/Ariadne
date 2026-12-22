@@ -29,6 +29,17 @@ export function PolicyPanel({ place, channels }: { place: Place; channels: Chann
     setEdit({ ...edit, channels: { ...edit.channels,
       [id]: { autonomy: 'suggest', egress: 'none', ...old, ...next, executor_fingerprint: fp } } })
   }
+  // The level counts for a channel. This machine has none.
+  const list = (which: (g: Grant) => boolean, level?: string) => (edit.grants ?? []).filter(which).map(g =>
+    <p key={g.id} data-testid={'policy-grant-' + g.id}>
+      {actions[g.action as keyof typeof actions] ?? g.action} · 至 {new Date(g.expires_at).toLocaleString('zh-CN')}
+      {Date.parse(g.expires_at) < Date.now() && '（已到期）'}
+      {tooLow(g.action, level) && <span className="warning"> 现在不生效，自主级别至少要“{tooLow(g.action, level)}”</span>}
+      <small> · 基准 {g.object.base_run_sha256.slice(0, 8)}{g.object.selection && ' · 选区 ' + g.object.selection}
+        {g.object.code_change_sha256 && ' · 改过的代码 ' + g.object.code_change_sha256.slice(0, 8)}
+        {g.limits.cost ? ' · 费用上限 ' + g.limits.cost : ''}{g.limits.count ? ' · 次数上限 ' + g.limits.count : ''}</small>
+      <button onClick={() => setEdit({ ...edit, grants: edit.grants!.filter(x => x.id !== g.id) })}>撤销</button></p>)
+  const others = list(g => !known.some(c => c.access!.executor === g.executor_fingerprint), 'explore')
   return <section className="derive" data-testid="policy">
     <h2>策略 <small>版本 {now.version}</small></h2>
     <p>没有写明的一律不允许。新增授予要写明对象、动作和到期时间。</p>
@@ -43,18 +54,13 @@ export function PolicyPanel({ place, channels }: { place: Place; channels: Chann
           value={mine?.autonomy ?? ''} set={v => v && setChannel(c.id, { autonomy: v })} />
         <Choice id={'policy-egress-' + c.id} label="可以外发" empty="未授予" options={reads}
           value={mine?.egress ?? ''} set={v => v && setChannel(c.id, { egress: v })} />
-        {(edit.grants ?? []).filter(g => g.executor_fingerprint === c.access!.executor).map(g =>
-          <p key={g.id} data-testid={'policy-grant-' + g.id}>
-            {actions[g.action as keyof typeof actions] ?? g.action} · 至 {new Date(g.expires_at).toLocaleString('zh-CN')}
-            {Date.parse(g.expires_at) < Date.now() && '（已到期）'}
-            {tooLow(g.action, mine?.autonomy) && <span className="warning"> 现在不生效，自主级别至少要“{tooLow(g.action, mine?.autonomy)}”</span>}
-            <small> · 基准 {g.object.base_run_sha256.slice(0, 8)}{g.object.selection && ' · 选区 ' + g.object.selection}
-              {g.limits.cost ? ' · 费用上限 ' + g.limits.cost : ''}{g.limits.count ? ' · 次数上限 ' + g.limits.count : ''}</small>
-            <button onClick={() => setEdit({ ...edit, grants: edit.grants!.filter(x => x.id !== g.id) })}>撤销</button></p>)}
+        {list(g => g.executor_fingerprint === c.access!.executor, mine?.autonomy)}
         <NewGrant place={place} add={list => setEdit({ ...edit, grants: [...edit.grants ?? [], ...list] })}
           executor={c.access!.executor} />
       </article>
     })}
+    {others.length > 0 && <article data-testid="policy-local"><h3>本机与旧身份</h3>
+      <small>在本机试跑助手改过的代码，或给已经变更的执行身份。</small>{others}</article>}
     <fieldset data-testid="policy-risks"><legend>先停下，等我复核</legend>
       <small>选中的动作有授予也会先暂停。看过理由和独立复核后，由你批准继续。</small>
       {risky.map(a => <label key={a}><input type="checkbox" data-testid={'policy-risk-' + a} checked={!!edit.risks?.includes(a)}

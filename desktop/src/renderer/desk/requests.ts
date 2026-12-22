@@ -31,6 +31,8 @@ function send<T>(method: Method, path: string, body: object, flat = false): Prom
   return entry.sent as Promise<T>
 }
 export const write = <T = unknown>(path: string, body: object = {}) => send<T>('POST', path, body)
+// A proposal keeps its request id at the top as well.
+export const propose = <T = unknown>(body: object) => send<T>('POST', 'proposals', body, true)
 // The main process adds the phrase of the decision.
 export const decide = <T = unknown>(path: string, body: object) => send<T>('CONFIRM', path, body)
 

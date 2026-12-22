@@ -350,6 +350,7 @@ export function BranchDesk({ seed, sought, fresh, ...props }: ProposalProps & { 
             {p.label} · {p.scope}</label>
           <p>{p.purpose}</p><blockquote>{p.reason}</blockquote>
           {p.changes.map(c => <p key={c.lever}>{changeText(c)}</p>)}
+          {p.code && <p>改过的代码 · {p.code.id} · 预计影响 {p.code.impact.keys.join('、') || '全部'}</p>}
           <small>{p.id} · {p.content_sha256}</small>
           {statusDetails(state)}
           <p>{version ? '预览 v' + version : '尚未预览'} · {auth ? '授权 ' + auth.id :

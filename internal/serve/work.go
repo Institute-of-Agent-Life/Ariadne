@@ -334,6 +334,7 @@ var routes = []route{
 	{"POST", "channels/*/probe", write((*visit).probe)},
 	{"POST", "channels/*/capability", write((*visit).capability)},
 	{"GET", "code-changes/*", (*visit).codeChange},
+	{"GET", "code-grants/*", (*visit).codeGrant},
 	{"GET", "drafts", (*visit).drafts},
 	{"GET", "drafts/*", (*visit).draft},
 	{"POST", "drafts", write((*visit).saveDraft)},
@@ -1242,8 +1243,30 @@ func (c *visit) document(name, key, id string) (json.RawMessage, error) {
 	return data, nil
 }
 
+// codeChange gives the digest too, because a proposal names the exact bytes.
 func (c *visit) codeChange() (any, error) {
-	return branch.ReadChange(c.work, c.id)
+	raw, e := branch.ReadChange(c.work, c.id)
+	if e != nil {
+		return nil, e
+	}
+	return map[string]any{"id": c.id, "sha256": digest(string(raw)), "change": raw}, nil
+}
+
+// codeGrant says what a permission has to name before this machine may run the
+// changed scripts of a proposal. It permits nothing.
+func (c *visit) codeGrant() (any, error) {
+	p, e := c.branches.Proposal(c.id)
+	if e != nil {
+		return nil, e
+	}
+	if p.Code == nil {
+		return nil, lineage.ErrNotFound
+	}
+	object, e := c.branches.Jobs().ResourceObject(&jobs.Job{Binding: jobs.Binding{Kind: "run", Executor: policy.Local(), Proposal: p.ID, ContentSHA256: p.ContentSHA256, CodeChange: p.Code.ID}})
+	if e != nil {
+		return nil, e
+	}
+	return map[string]any{"executor_fingerprint": policy.Local(), "object": object}, nil
 }
 
 // sent shows a delivery: what was checked and exactly what was let out.
