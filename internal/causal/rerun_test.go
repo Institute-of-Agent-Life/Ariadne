@@ -465,3 +465,86 @@ func TestDerivedFactor(t *testing.T) {
 	f.Source = &Source{Kind: "derived", From: "speed", Rule: "center"}
 	equal(t, run.same(f), Unknown)
 }
+
+// The same product can come from either variable moderating the other. Whether an
+// arrow is also a step of a mediation is a matter of other equations.
+func TestMatchPlace(t *testing.T) {
+	l := fixture(t)
+	l.full(t)
+	run := stocked.run["full"]
+	apart := l.change(t, "story", 2, op(t, "remove_edge", object{"edge": "resp-intent"}))[0].Ref
+	if x := l.matched(t, apart, "resp", run); x.State != Match || x.Structure != "same" {
+		t.Fatalf("the regression is the same one: %+v", x)
+	}
+
+	// Both variables have an arrow, and one of them moderates the other.
+	l.change(t, "story", 3, op(t, "batch", object{"ops": []Op{
+		op(t, "remove_moderation", object{"moderation": "w-trust"}),
+		op(t, "add_edge", object{"edge": Edge{ID: "urgency-resp", From: "urgency", To: "resp"}}),
+	}}))
+	one := l.stored(t, "story")
+	two := l.change(t, "story", 4, op(t, "batch", object{"ops": []Op{
+		op(t, "remove_moderation", object{"moderation": "w-urgency"}),
+		op(t, "add_moderation", object{"node": "speed", "edge": "urgency-resp"}),
+	}}))[0].Ref
+	l.edit(t, "reduced", "reduced", func(r *Run) {
+		must(t, l.read(study, func(x *reader) error {
+			m, err := load[Model](x, "model", one)
+			must(t, err)
+			b, err := x.book(m)
+			r.Theory = b.theory(m, r)
+			return err
+		}))
+	})
+	if x := l.matched(t, one, "resp", stocked.run["reduced"]); x.State != Match {
+		t.Fatalf("%+v", x)
+	}
+	if x := l.matched(t, two, "resp", stocked.run["reduced"]); x.State != Mismatch || x.Structure != "different" || len(x.Terms.Missing)+len(x.Terms.Extra) != 0 {
+		t.Fatalf("%+v", x)
+	}
+}
+
+func (l *lab) stored(t testing.TB, model string) (ref refs.Ref) {
+	t.Helper()
+	must(t, l.read(study, func(r *reader) error {
+		o, err := r.Latest("model", model)
+		ref = o.Ref
+		return err
+	}))
+	return ref
+}
+
+// Fixed effects are compared with what a run was asked for, and never with its
+// own. A model by itself asks for none.
+func TestMatchFixedEffects(t *testing.T) {
+	l := fixture(t)
+	l.dispatch(t)
+	l.full(t)
+	effects := func(id, like string, list ...string) {
+		l.edit(t, id, like, func(r *Run) {
+			e := *r.Estimate
+			e.Declaration.Base.FixedEffects, e.Settings.FixedEffects, e.Formula.FixedEffects, r.Estimate = list, list, list, &e
+		})
+	}
+	effects("full", "full", "month")
+	x := l.matched(t, l.stored(t, "story"), "resp", stocked.run["full"])
+	equal(t, []any{x.State, x.FixedEffectsSame, x.Mapping.FixedEffects}, []any{Match, Unspecified, []string{}})
+
+	p := l.preview(t, "story", 2, op(t, "remove_moderation", object{"moderation": "w-trust"}))
+	o := p.After[0].Reruns[0].Options[0]
+	equal(t, o.Mapping.FixedEffects, []string{"month"})
+	done, err := l.confirm("story", p, o.ID)
+	must(t, err)
+	model := done.Outputs[0].Ref
+	runs := l.Runs
+	for _, c := range []struct {
+		effects     []string
+		state, same string
+	}{{[]string{"month"}, Match, Yes}, {nil, Partial, No}, {[]string{"month", "person"}, Partial, No}} {
+		l.Runs = runs
+		effects("reduced", "reduced", c.effects...)
+		run := l.authorize(done.Proposals[0], "reduced")
+		x := l.matched(t, model, "resp", run)
+		equal(t, []any{x.State, x.Structure, x.Theory, x.FixedEffectsSame, x.Terms.Missing, x.Terms.Extra}, []any{c.state, "same", "bound", c.same, []string{}, []string{}})
+	}
+}

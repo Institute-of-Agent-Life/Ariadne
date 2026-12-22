@@ -74,9 +74,12 @@ func (b book) theory(m Model, run *Run) lineage.Theory {
 }
 
 // incoming describes how the variables of one equation are connected, by the
-// kind and the ends of each arrow. Names of elements and labels do not count.
+// kind and the ends of each arrow. A moderation has the arrow that it is on, by
+// where that starts: the product alone does not tell which of the two moderates.
+// Names of elements and labels do not count. Whether an arrow is also a step of
+// a mediation depends on other equations, so that does not count either.
 func incoming(t lineage.Theory, outcome string) []string {
-	out, paths := []string{}, map[string]bool{}
+	out, paths := []string{}, map[string]string{}
 	name := func(e lineage.TheoryEdge) string {
 		if e.Term == "" {
 			return "?" + e.From
@@ -85,15 +88,15 @@ func incoming(t lineage.Theory, outcome string) []string {
 	}
 	for _, e := range t.Edges {
 		if e.To == outcome && one(e.Kind, "effect", "mediation") {
-			paths[e.ID] = true
+			paths[e.ID] = name(e)
 			out = append(out, "path "+name(e))
 		} else if e.To == outcome && e.Kind == "control" {
 			out = append(out, "control "+name(e))
 		}
 	}
 	for _, e := range t.Edges {
-		if e.Kind == "moderation" && paths[e.To] {
-			out = append(out, "moderation "+name(e))
+		if on, ok := paths[e.To]; ok && e.Kind == "moderation" {
+			out = append(out, "moderation "+name(e)+" on "+on)
 		}
 	}
 	slices.Sort(out)
@@ -121,6 +124,9 @@ func explained(t lineage.Theory, target string) (out []string) {
 	return out
 }
 
+// Unspecified is the answer where nothing says what it should be.
+const Unspecified = "unspecified"
+
 // States of a comparison between an equation and a run.
 const (
 	Match        = "match"
@@ -146,8 +152,10 @@ type Matching struct {
 		Missing []string `json:"missing"`
 		Extra   []string `json:"extra"`
 	} `json:"terms"`
-	OutcomeSame      string     `json:"outcome_same"`
-	FixedEffectsSame bool       `json:"fixed_effects_same"`
+	OutcomeSame string `json:"outcome_same"`
+	// FixedEffectsSame is yes or no for a run that was asked for with some, and
+	// otherwise unspecified, because a model does not prescribe any.
+	FixedEffectsSame string     `json:"fixed_effects_same"`
 	Measures         []Compared `json:"measures"`
 	Mapping          Mapping    `json:"mapping"`
 }
@@ -170,7 +178,7 @@ func (r *Run) same(f Factor) string {
 // match compares one equation with a run. Without a binding the run speaks for
 // the theory that it declares.
 func (r *reader) match(m Model, equation string, run *Run) (Matching, error) {
-	out := Matching{Structure: Unknown, Theory: "declared", Measures: []Compared{}}
+	out := Matching{Structure: Unknown, Theory: "declared", FixedEffectsSame: Unspecified, Measures: []Compared{}}
 	b, err := r.book(m)
 	if err != nil {
 		return out, err
@@ -198,6 +206,7 @@ func (r *reader) match(m Model, equation string, run *Run) (Matching, error) {
 		}
 		if x != nil {
 			theory, outcomes, out.Theory = x.Projection, []string{x.Equation}, "bound"
+			out.Mapping.FixedEffects, out.FixedEffectsSame = list(x.Mapping.FixedEffects), Unknown
 		}
 	}
 	mine := incoming(b.theory(m, run), equation)
@@ -209,10 +218,15 @@ func (r *reader) match(m Model, equation string, run *Run) (Matching, error) {
 	}
 
 	want, report := out.Mapping.names(), []string{}
-	out.OutcomeSame, out.FixedEffectsSame = run.same(out.Mapping.Outcome), true
+	out.OutcomeSame = run.same(out.Mapping.Outcome)
 	if run.Estimate != nil {
 		report = canonicals(run.Estimate.Formula.Terms)
-		out.FixedEffectsSame = slices.Equal(sortedCopy(run.Estimate.Formula.FixedEffects), sortedCopy(out.Mapping.FixedEffects))
+		if out.FixedEffectsSame != Unspecified {
+			out.FixedEffectsSame = No
+			if slices.Equal(sortedCopy(run.Estimate.Formula.FixedEffects), sortedCopy(out.Mapping.FixedEffects)) {
+				out.FixedEffectsSame = Yes
+			}
+		}
 		if out.OutcomeSame == Yes && out.Mapping.Outcome.Name != run.Estimate.Formula.Outcome {
 			out.OutcomeSame = No
 		}
@@ -239,7 +253,7 @@ func (r *reader) match(m Model, equation string, run *Run) (Matching, error) {
 		out.State = Mismatch
 	case run.Estimate == nil, worst == Unknown, out.Structure == Unknown:
 		out.State = Unverifiable
-	case len(out.Terms.Missing)+len(out.Terms.Extra) > 0, !out.FixedEffectsSame:
+	case len(out.Terms.Missing)+len(out.Terms.Extra) > 0, out.FixedEffectsSame == No:
 		out.State = Partial
 	default:
 		out.State = Match

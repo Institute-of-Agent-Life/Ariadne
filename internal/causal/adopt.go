@@ -51,13 +51,34 @@ type adoption struct {
 	omitted []suggest.Omitted
 	ops     []Op
 	impact  Preview
+
+	reader *reader // sees the outputs
+	at     At
+	op     Op
 }
 
-func (a Models) adopt(res refs.Resolver, c suggest.Content, target *refs.Ref, s suggest.Selection) (out adoption, err error) {
+func (a Models) adopt(res refs.Resolver, c suggest.Content, target *refs.Ref, s suggest.Selection) (adoption, error) {
 	v, ok := res.(*refs.View)
 	if !ok {
-		return out, refs.ErrInvalid
+		return adoption{}, refs.ErrInvalid
 	}
+	r := a.Store.at(v)
+	defer r.close()
+	out, err := r.arrange(c, target, s)
+	if err != nil {
+		return out, err
+	}
+	p, models, err := out.reader.impact(out.at, out.op, c.Origin)
+	if err == nil {
+		err = p.admissible()
+	}
+	out.impact, out.outputs = p, append(out.outputs, models...)
+	return out, err
+}
+
+// arrange puts the stored form of everything that a selection needs in its place,
+// and gives the operation that is left to do.
+func (r *reader) arrange(c suggest.Content, target *refs.Ref, s suggest.Selection) (out adoption, err error) {
 	var body ModelBody
 	if fs.Decode(c.Body, &body) != nil {
 		return out, invalid("content")
@@ -65,15 +86,12 @@ func (a Models) adopt(res refs.Resolver, c suggest.Content, target *refs.Ref, s 
 	if len(s.Ops) == 0 || !slices.IsSorted(s.Ops) {
 		return out, invalid("selection.ops")
 	}
-	outputs, claims, err := suggest.ClaimOutputs(a.Store.Library, v, c, body.ClaimSet, s.Claims)
+	outputs, claims, err := suggest.ClaimOutputs(r.store.Library, r.View, c, body.ClaimSet, s.Claims)
 	if err != nil {
 		return out, err
 	}
 	out.outputs, out.omitted = outputs, body.Omitted(s.Claims)
-	base := a.Store.at(v)
-	defer base.close()
-	r, err := base.with(outputs...)
-	if err != nil {
+	if r, err = r.with(outputs...); err != nil {
 		return out, err
 	}
 	places := map[string]map[int]refs.Ref{"claim": claims, "construct": {}, "measure": {}}
@@ -107,6 +125,12 @@ func (a Models) adopt(res refs.Resolver, c suggest.Content, target *refs.Ref, s 
 	for i, x := range s.Ops {
 		if x < 0 || x >= len(body.Ops) || i > 0 && s.Ops[i-1] == x {
 			return out, invalid("selection.ops")
+		}
+		// The adoption has no place for the decision that goes with a treatment.
+		if kind, err := kindOf(body.Ops[x]); err != nil {
+			return out, err
+		} else if kind == "set_focal" {
+			return out, refuse("focal_by_researcher_only")
 		}
 		chosen = append(chosen, body.Ops[x])
 	}
@@ -173,7 +197,7 @@ func (a Models) adopt(res refs.Resolver, c suggest.Content, target *refs.Ref, s 
 			return out, err
 		}
 	}
-	out.ops = chosen
+	out.ops, out.reader = chosen, r
 
 	at := At{Ref: refs.Ref{Study: r.Study, Kind: "model", ID: "model-" + suffix}}
 	at.Model = blankModel(at.Ref.ID)
@@ -185,16 +209,131 @@ func (a Models) adopt(res refs.Resolver, c suggest.Content, target *refs.Ref, s 
 			return out, err
 		}
 	}
-	op, err := encode(map[string]any{"kind": "batch", "ops": chosen})
-	if err != nil {
-		return out, err
-	}
-	p, models, err := r.impact(at, op, c.Origin)
-	if err == nil {
-		err = p.admissible()
-	}
-	out.impact, out.outputs = p, append(out.outputs, models...)
+	out.at = at
+	out.op, err = encode(map[string]any{"kind": "batch", "ops": chosen})
 	return out, err
+}
+
+// Structure names the graph that a suggestion draws on a model, or by itself, so
+// that suggestions can be told apart by what they do. The same name means the
+// same constructs, whatever they are called there, with the same arrows, signs
+// and moderated places. What the assistant says about it can only keep two
+// apart. A suggestion that gives an error cannot be checked, and is like no
+// other.
+func (a Models) Structure(v *refs.View, c suggest.Content, target *refs.Ref) (string, error) {
+	r := a.Store.at(v)
+	defer r.close()
+	var body ModelBody
+	if fs.Decode(c.Body, &body) != nil {
+		return "", invalid("content")
+	}
+	s := suggest.Selection{Claims: []int{}}
+	for i := range body.Ops {
+		s.Ops = append(s.Ops, i)
+	}
+	plan, err := r.arrange(c, target, s)
+	if err != nil {
+		return "", err
+	}
+	models, _, err := Apply(plan.at, plan.op)
+	if err != nil {
+		return "", err
+	}
+	names, err := r.aliases()
+	if err != nil {
+		return "", err
+	}
+	out := []any{}
+	if body.Recommendation != nil {
+		out = append(out, body.Recommendation.Expected)
+	}
+	for _, m := range models {
+		x, err := plan.reader.shape(m, names)
+		if err != nil {
+			return "", err
+		}
+		out = append(out, x)
+	}
+	return refs.Digest(out)
+}
+
+// shape writes a graph without the names that somebody gave to its parts.
+func (r *reader) shape(m Model, names map[string][]string) ([]string, error) {
+	node, out := map[string]string{}, []string{}
+	add := func(parts ...any) { out = append(out, fmt.Sprintf("%q", parts)) }
+	for _, n := range m.Nodes {
+		id, err := r.meaning(n.Construct, names)
+		if err != nil {
+			return nil, err
+		}
+		if n.Time != nil {
+			id += fmt.Sprint("@", *n.Time)
+		}
+		for _, other := range node {
+			if other == id {
+				return nil, refuse("ambiguous_variable")
+			}
+		}
+		node[n.ID] = id
+		add("node", id)
+	}
+	place := func(w Moderation) string {
+		if w.Status != Active {
+			return w.Status
+		}
+		e := m.edge(*w.Target)
+		return fmt.Sprintf("%q", []string{node[w.Moderator], node[e.From], node[e.To]})
+	}
+	for _, e := range m.Edges {
+		add("edge", node[e.From], node[e.To], e.Expected)
+	}
+	for _, w := range m.Moderations {
+		add("moderation", node[w.Moderator], place(w))
+	}
+	for _, j := range m.Joints {
+		all := []string{}
+		for _, id := range j.Moderations {
+			if w := m.moderation(id); w != nil {
+				all = append(all, place(*w))
+			}
+		}
+		add("joint", j.Status, fmt.Sprintf("%q", sortedCopy(all)))
+	}
+	for _, c := range m.Controls {
+		add("control", node[c.Node], c.Status)
+		for _, y := range c.Outcomes {
+			add("control", node[c.Node], node[y])
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// meaning is the stored construct that a reference means. One that is only in a
+// suggestion is known by its names.
+func (r *reader) meaning(ref refs.Ref, names map[string][]string) (string, error) {
+	c, err := load[Construct](r, "construct", ref)
+	if err != nil {
+		return "", err
+	}
+	ids := []string{}
+	for _, name := range append([]string{c.Name}, c.Aliases...) {
+		for _, id := range names[name] {
+			if id == ref.ID {
+				return id, nil
+			}
+			if !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	switch len(ids) {
+	case 0:
+		return "new " + plain(c.Name), nil
+	case 1:
+		return ids[0], nil
+	}
+	return "", refuse("ambiguous_variable")
 }
 
 // collect lists the places of constructs and measures that a text refers to.
@@ -290,14 +429,20 @@ func (f *filler) walk(item string, x any) (any, error) {
 	return x, nil
 }
 
-// Check looks at the claims of a suggestion when it arrives. Whether its
-// operations fit depends on the model and the choice, so the preview says that.
+// Check looks at the claims of a suggestion when it arrives, and for what only the
+// researcher can do. Whether its operations fit depends on the model and the choice, so the preview says that.
 func (a Models) Check(v *refs.View, body json.RawMessage) ([]suggest.Check, error) {
 	var x ModelBody
 	if fs.Decode(body, &x) != nil {
 		return nil, invalid("content")
 	}
-	return x.ClaimSet.Check(a.Store.Library, v)
+	out, err := x.ClaimSet.Check(a.Store.Library, v)
+	for i, op := range x.Ops {
+		if kind, _ := kindOf(op); kind == "set_focal" {
+			out = append(out, suggest.Check{Item: fmt.Sprintf("ops[%d]", i), Code: "focal_by_researcher_only"})
+		}
+	}
+	return out, err
 }
 
 // Experiments adopts the draft of an experiment. How many to recruit and whether

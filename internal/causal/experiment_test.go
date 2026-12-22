@@ -3,6 +3,7 @@ package causal
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -722,5 +723,118 @@ func TestGroupNames(t *testing.T) {
 			}
 		}
 		equal(t, []any{d.MissingGroups, d.MissingContrasts, len(want)}, []any{[]string{group}, want, 2})
+	}
+}
+
+// Only the researcher names the treatment of an equation, with a decision.
+func TestFocalIsNotAdopted(t *testing.T) {
+	l := fixture(t)
+	s := l.suggestions()
+	two := l.full(t).Ref
+	focal := op(t, "set_focal", object{"outcome": "resp", "node": "speed"})
+	o, err := s.Submit(study, bot, suggest.Submission{RequestID: l.request(), Tool: "suggest_model", Kind: "model",
+		Content: l.candidate(t, op(t, "remove_moderation", object{"moderation": "w-trust"}), focal)})
+	must(t, err)
+	if x := decode[suggest.Suggestion](t, o); !slices.Contains(x.Checks, suggest.Check{Item: "ops[1]", Code: "focal_by_researcher_only"}) {
+		t.Fatalf("%+v", x.Checks)
+	}
+	c := suggest.Choice{ID: o.Ref.ID, Target: &two, Selection: suggest.Selection{Ops: []int{0, 1}}}
+	_, err = s.Preview(study, c)
+	refused(t, err, "focal_by_researcher_only")
+	_, err = s.Adopt(study, me, suggest.AdoptRequest{RequestID: l.request(), Choice: c, SuggestionSHA256: o.Ref.SHA256})
+	refused(t, err, "focal_by_researcher_only")
+	if l.stored(t, "story") != two {
+		t.Fatal("a version without its decision")
+	}
+	c.Selection.Ops = []int{0}
+	_, err = s.Preview(study, c)
+	must(t, err)
+
+	done, err := l.confirm("story", l.preview(t, "story", 2, focal))
+	must(t, err)
+	if len(done.Outputs) != 1 || len(done.Decisions) != 1 {
+		t.Fatalf("%+v", done)
+	}
+	if d := decode[refs.Decision](t, done.Decisions[0]); d.Kind != "focal" || d.Target != done.Outputs[0].Ref || *decode[Model](t, done.Outputs[0]).Focal["resp"] != "speed" {
+		t.Fatalf("%+v", d)
+	}
+}
+
+// Suggestions are grouped by the graph that they draw. What they say about it
+// brings no two together.
+func TestStructure(t *testing.T) {
+	l := fixture(t)
+	s := l.suggestions()
+	l.define(t, "trust", 1, Meaning{Name: "信任", Aliases: []string{"信赖"}})
+	l.define(t, "warmth", 1, Meaning{Name: "共用"})
+	l.define(t, "ability", 1, Meaning{Name: "能力", Aliases: []string{"共用"}})
+	l.base(t)
+	two := l.stored(t, "story")
+	named := func(name string, content json.RawMessage) json.RawMessage {
+		return json.RawMessage(strings.Replace(string(content), `"name":"信赖"`, `"name":"`+name+`"`, 1))
+	}
+	structure := func(target *refs.Ref, content json.RawMessage) (out string, err error) {
+		t.Helper()
+		o, err := s.Submit(study, bot, suggest.Submission{RequestID: l.request(), Tool: "suggest_model", Kind: "model", Content: content})
+		must(t, err)
+		must(t, l.read(study, func(r *reader) error {
+			out, err = Models{l.Store}.Structure(r.View, suggest.Content{Body: decode[suggest.Suggestion](t, o).Content, Origin: library.Origin{Origin: &o.Ref}}, target)
+			return nil
+		}))
+		return out, err
+	}
+	is := func(content json.RawMessage) string {
+		t.Helper()
+		x, err := structure(&two, content)
+		must(t, err)
+		return x
+	}
+	moderate := func(node any, edge string) Op {
+		return op(t, "add_moderation", object{"node": node, "edge": edge})
+	}
+	reliance := object{"id": "reliance", "construct": 0, "measure": 0, "time": 0}
+	first := is(l.candidate(t, moderate(reliance, "speed-resp")))
+	if first != is(l.candidate(t, moderate(reliance, "speed-resp"))) {
+		t.Fatal("the same suggestion twice")
+	}
+	// The words are the same, and the arrow is another one.
+	if first == is(l.candidate(t, moderate(reliance, "resp-intent"))) {
+		t.Fatal("another place")
+	}
+	// The stored construct has the name of the suggested one among its own.
+	if first != is(l.candidate(t, moderate(l.node("trust"), "speed-resp"))) || first != is(named("信任", l.candidate(t, moderate(reliance, "speed-resp")))) {
+		t.Fatal("another name for the same construct")
+	}
+	if first == is(named("疲劳", l.candidate(t, moderate(reliance, "speed-resp")))) {
+		t.Fatal("another construct")
+	}
+	later := maps.Clone(reliance)
+	later["time"] = 5
+	if first == is(l.candidate(t, moderate(later, "speed-resp"))) {
+		t.Fatal("measured at another time")
+	}
+	arrow := func(expected string) Op {
+		return op(t, "add_edge", object{"edge": Edge{ID: "speed-intent", From: "speed", To: "intent", Expected: expected, Evidence: []Evidence{}}})
+	}
+	if is(l.candidate(t, arrow("+"))) == is(l.candidate(t, arrow("-"))) {
+		t.Fatal("the arrows have opposite signs")
+	}
+	opposite := json.RawMessage(strings.Replace(string(l.candidate(t, moderate(reliance, "speed-resp"))), `"expected":"+"`, `"expected":"-"`, 1))
+	if first == is(opposite) {
+		t.Fatal("the assistants expect opposite signs")
+	}
+	// By another way to the same graph.
+	if first != is(l.candidate(t, moderate(reliance, "resp-intent"), op(t, "retarget", object{"moderation": "w-reliance", "edge": "speed-resp"}))) {
+		t.Fatal("the graph counts, and not the steps")
+	}
+	// Without the model, or with a name of two constructs, nobody can say.
+	if _, err := structure(nil, l.candidate(t, moderate(reliance, "speed-resp"))); err == nil {
+		t.Fatal("there is no such arrow")
+	}
+	if _, err := structure(&two, named("共用", l.candidate(t, moderate(reliance, "speed-resp")))); err == nil {
+		t.Fatal("two constructs have this name")
+	}
+	if _, err := structure(&two, l.candidate(t, op(t, "add_node", object{"node": reliance}), op(t, "add_node", object{"node": l.node("trust")}))); err == nil {
+		t.Fatal("one variable twice")
 	}
 }

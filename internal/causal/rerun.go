@@ -47,12 +47,10 @@ func (m Mapping) names() []string {
 	return out
 }
 
-// mapping refuses two terms that would be the same one in the run.
+// mapping refuses two terms that would be the same one in the run. An equation
+// has no fixed effects of its own: they come from what it is to be run with.
 func (r *Run) mapping(e Equation) (Mapping, error) {
 	m := Mapping{Equation: e.Outcome.Node, Outcome: r.named(e.Outcome), Terms: []MappedTerm{}, FixedEffects: []string{}}
-	if r.Estimate != nil {
-		m.FixedEffects = list(r.Estimate.Settings.FixedEffects)
-	}
 	for _, t := range e.Terms {
 		x := MappedTerm{Elements: t.Elements, Term: r.term(t)}
 		for _, f := range t.Factors {
@@ -132,7 +130,7 @@ type Rerun struct {
 
 // rerun compares the equation that explains the outcome of a run with the
 // specifications that its model declares.
-func (r *Run) rerun(list []Equation, order Order) (Rerun, error) {
+func (r *Run) rerun(all []Equation, order Order) (Rerun, error) {
 	out := Rerun{Run: r.Ref, State: NotExecutable, Reasons: []string{}, Options: []Option{}}
 	e := r.Estimate
 	if e == nil {
@@ -140,7 +138,7 @@ func (r *Run) rerun(list []Equation, order Order) (Rerun, error) {
 		return out, nil
 	}
 	out.LeversSHA256, out.ModelSHA256 = e.LeversSHA256, e.SHA256
-	i := slices.IndexFunc(list, r.explains)
+	i := slices.IndexFunc(all, r.explains)
 	if i < 0 {
 		if !order.Executable() {
 			out.Reasons = append(out.Reasons, "graph")
@@ -149,7 +147,7 @@ func (r *Run) rerun(list []Equation, order Order) (Rerun, error) {
 		}
 		return out, nil
 	}
-	q := list[i]
+	q := all[i]
 	out.Equation = q.Outcome.Node
 	if out.Reasons = q.blocked(); len(out.Reasons) > 0 {
 		return out, nil
@@ -170,6 +168,7 @@ func (r *Run) rerun(list []Equation, order Order) (Rerun, error) {
 	if len(out.Reasons) > 0 {
 		return out, nil
 	}
+	m.FixedEffects = list(e.Settings.FixedEffects)
 	want, now := m.names(), canonicals(e.Settings.Terms)
 	known := !slices.ContainsFunc(q.factors(), func(f Factor) bool { return r.same(r.named(f)) != Yes })
 	switch {
