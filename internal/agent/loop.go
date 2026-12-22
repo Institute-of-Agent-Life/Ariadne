@@ -112,7 +112,7 @@ func (r *Runner) step(t jobs.Task, hist []turnState) (string, error) {
 
 // pending reports a run request that only the researcher holds up.
 func pending(j *jobs.Job) bool {
-	return j != nil && j.Tool == "request_run" && (j.Outcome == "succeeded" || j.Outcome == "blocked" && len(j.Required) > 0 && !slices.Contains(j.Required, "preview"))
+	return j != nil && j.Tool == "request_run" && j.Outcome == "blocked" && len(j.Required) > 0 && !slices.Contains(j.Required, "preview")
 }
 
 // waitsForRun reports a request of the last turn that a researcher can still
@@ -178,6 +178,15 @@ func (r *Runner) settle(ctx context.Context, spec Spec, t jobs.Task, hist []turn
 	}
 	for _, x := range hist {
 		for _, c := range x.calls {
+			if c.job != nil && c.job.Tool == "preview" {
+				child, e := r.child(spec, c.job, "preview")
+				if e == nil && child != nil && !child.Terminal() && child.Exec != "unverified" && child.Waiting == "" {
+					_, e = r.s.Wait(child.ID)
+				}
+				if e != nil {
+					return e
+				}
+			}
 			if !pending(c.job) {
 				continue
 			}
@@ -209,6 +218,9 @@ func (r *Runner) Advance(ctx context.Context, task string) (State, error) {
 	defer release()
 	if e = r.s.Locked(r.s.RecoverLocked); e != nil {
 		return State{}, e
+	}
+	if t.ContinuesFrom != "" && !r.stopped(t.ContinuesFrom) {
+		return State{State: "blocked", Detail: "交接還沒有完成，來源任務尚未結束。請以同一請求號重送續接"}, nil
 	}
 	retry := true
 	for {
@@ -392,6 +404,39 @@ func (r *Runner) answer(ctx context.Context, spec Spec, t jobs.Task, done []turn
 	return st, false, e
 }
 
+var errAdvancing = fmt.Errorf("任務正在另一個進程中推進，請稍後再批准：%w", jobs.ErrConflict)
+
+// open reports a call, or work that it asked for, which has not ended. Nothing
+// that depends on its result may go on before.
+func (r *Runner) open(spec Spec, x turnState) (State, error) {
+	for _, c := range x.calls {
+		if c.job == nil {
+			continue
+		}
+		work := []*jobs.Job{c.job}
+		for _, kind := range []string{"preview", "run"} {
+			child, e := r.child(spec, c.job, kind)
+			if e != nil {
+				return State{}, e
+			}
+			work = append(work, child)
+		}
+		for _, j := range work {
+			switch {
+			case j == nil:
+			case j.Exec == "unverified":
+				return State{State: "unverified", Detail: "無法確認這個步驟的結果，不會引用，也不會重跑", Job: j.ID}, nil
+			case j.Terminal():
+			case j.Exec == "registered" && j.Waiting != "":
+				return State{State: "waiting", Waiting: string(j.Waiting), Job: j.ID}, nil
+			default:
+				return State{State: "running", Job: j.ID}, nil
+			}
+		}
+	}
+	return State{}, nil
+}
+
 // Approve records the researcher's decision on work that a risk holds up. The
 // policy package has the independent review and checks everything again. The
 // same job then goes on with the request that it was registered with.
@@ -400,6 +445,14 @@ func (r *Runner) Approve(ctx context.Context, id string, c policy.Checks, approv
 	if e != nil {
 		return nil, e
 	}
+	release, ok, e := r.lease(j.TaskID)
+	if e != nil {
+		return nil, e
+	}
+	if !ok {
+		return nil, errAdvancing
+	}
+	defer release()
 	if j.Kind == "preview" || j.Kind == "run" {
 		return policy.Resume(r.s, id, c, approved, reason)
 	}
@@ -450,27 +503,8 @@ func (r *Runner) abandon(id, reason string) error {
 
 // after decides what follows a complete reply and its tool calls.
 func (r *Runner) after(ctx context.Context, spec Spec, t jobs.Task, hist []turnState, x turnState) (State, error) {
-	for _, c := range x.calls {
-		if c.job == nil {
-			continue
-		}
-		work := []*jobs.Job{c.job}
-		for _, kind := range []string{"preview", "run"} {
-			child, e := r.child(spec, c.job, kind)
-			if e != nil {
-				return State{}, e
-			}
-			work = append(work, child)
-		}
-		for _, j := range work {
-			switch {
-			case j == nil:
-			case j.Exec == "unverified":
-				return State{State: "unverified", Detail: "無法確認這個步驟的結果，不會引用，也不會重跑", Job: j.ID}, nil
-			case j.Exec == "registered" && j.Waiting != "":
-				return State{State: "waiting", Waiting: string(j.Waiting), Job: j.ID}, nil
-			}
-		}
+	if st, e := r.open(spec, x); e != nil || st.State != "" {
+		return st, e
 	}
 	inputs, e := r.fresh(t.ID, hist)
 	if e != nil {

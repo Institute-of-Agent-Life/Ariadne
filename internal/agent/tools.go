@@ -60,6 +60,8 @@ var reasons = map[string]string{
 	"failed":          "执行失败",
 	"unverified":      "结果未核实，不能引用",
 	"step":            "能力测试的这一步不接受这个请求",
+	"ready":           "已获授权，由程序启动运行",
+	"waiting":         "预览等待研究者处理",
 }
 
 // valid checks a value against the subset of JSON schema used above.
@@ -166,29 +168,85 @@ func (r *Runner) record(s *jobs.Store, j *jobs.Job, reason string) error {
 // result reads what a call left. The file counts only once the receipt names
 // its digest. Until then a crash can have separated the two.
 func (r *Runner) result(j *jobs.Job) (Result, error) {
-	var x Result
+	x := Result{JobID: j.ID, Tool: j.Tool, Outcome: j.Outcome}
 	raw, e := r.s.Root.ReadFile(resultFile(j.TaskID, j.ID))
-	bound := j.Receipt != nil && j.Receipt.ReplySHA256 != ""
-	if e == nil && !bound && j.Outcome != "blocked" {
-		return Result{JobID: j.ID, Tool: j.Tool, Outcome: j.Outcome, Reason: "unverified"}, nil
+	missing := errors.Is(e, os.ErrNotExist)
+	if e != nil && !missing {
+		return x, e
 	}
-	if e == nil && bound && j.Receipt.ReplySHA256 != hash(raw) {
-		return x, fmt.Errorf("%s: %w", j.ID, jobs.ErrUnverified)
-	}
-	if errors.Is(e, os.ErrNotExist) {
-		x = Result{JobID: j.ID, Tool: j.Tool, Outcome: j.Outcome}
-		if j.Outcome == "blocked" {
-			x.Reason = "denied"
-			if errors.Is(known(r.s, j.Executor), errIdentity) {
-				x.Reason = "identity"
-			}
+	if j.Receipt != nil && j.Receipt.ReplySHA256 != "" {
+		if missing || j.Receipt.ReplySHA256 != hash(raw) {
+			return x, fmt.Errorf("%s: %w", j.ID, jobs.ErrUnverified)
+		}
+	} else if j.Outcome != "blocked" {
+		if !missing || j.Resolution != nil {
+			x.Reason = "unverified"
+		}
+		return x, nil
+	} else if missing {
+		x.Reason = "denied"
+		if errors.Is(known(r.s, j.Executor), errIdentity) {
+			x.Reason = "identity"
+		}
+		if slices.Equal(j.Required, []string{"run"}) {
+			x.Reason = "ready"
 		}
 		return x, nil
 	}
+	x = Result{}
+	if e = json.Unmarshal(raw, &x); e != nil {
+		return x, fmt.Errorf("%s: %w: %w", j.ID, jobs.ErrUnverified, e)
+	}
+	if x.Outcome == "succeeded" && !x.whole() {
+		return x, fmt.Errorf("%s: %w", j.ID, jobs.ErrUnverified)
+	}
+	if x.Tool == "preview" && x.Outcome == "succeeded" && x.Preview == 0 {
+		return r.previewResult(j, x)
+	}
+	return x, nil
+}
+
+// whole reports whether a result has what its tool must return.
+func (x Result) whole() bool {
+	switch x.Tool {
+	case "describe_run":
+		return x.Path != "" || x.Report != nil && x.Published != ""
+	case "describe_unit", "contrast":
+		return x.Report != nil && x.Published != ""
+	case "propose", "preview", "request_run":
+		return x.Proposal != ""
+	}
+	return true
+}
+
+// previewResult follows a preview that had to wait. Its own job knows the end.
+func (r *Runner) previewResult(call *jobs.Job, x Result) (Result, error) {
+	spec, _, e := r.spec(call.TaskID)
 	if e != nil {
 		return x, e
 	}
-	return x, load(r.s, resultFile(j.TaskID, j.ID), &x)
+	child, e := r.child(spec, call, "preview")
+	switch {
+	case e != nil:
+		return x, e
+	case child == nil || child.Exec == "unverified" || child.Resolution != nil:
+		x.Reason = "unverified"
+	case !child.Terminal():
+		x.Reason = "waiting"
+	case child.Outcome == "blocked":
+		x.Outcome, x.Reason = "blocked", "denied"
+	case child.Outcome != "succeeded" || child.Receipt == nil:
+		x.Outcome, x.Reason = "failed", "failed"
+	default:
+		v, e := r.d.ReadPreview(child.Proposal, child.Receipt.Version)
+		if e != nil {
+			return x, e
+		}
+		if x.Preview = v.Version; !v.InScope {
+			x.Outcome, x.Reason = "failed", "scope"
+		}
+	}
+	return x, nil
 }
 
 // plannedCall is a call after every reference in it was resolved.
@@ -302,7 +360,8 @@ func (r *Runner) runnable(spec Spec, t jobs.Task, p *branch.Proposal) (jobs.Bind
 	if b.GrantIDs, b.PolicyVersion, e = r.grants(t.Study, spec.Executor, "run_derived"); e != nil {
 		return b, false, e
 	}
-	ok, e := r.allowed(t.Study, b)
+	ok := false
+	e = r.s.Locked(func() (e error) { ok, e = r.allowed(t.Study, b, true); return e })
 	return b, ok, e
 }
 
@@ -399,6 +458,10 @@ func (r *Runner) plan(spec Spec, t jobs.Task, c jobs.ToolCall, redacted bool) (p
 		if e == nil && !ok {
 			x.required = append(x.required, "run_derived")
 		}
+		if len(x.required) == 0 {
+			// The request takes nothing from the grant. Only its run does.
+			x.required = []string{"run"}
+		}
 		return x, e
 	}
 	if x.run == "" {
@@ -490,6 +553,9 @@ func (r *Runner) call(ctx context.Context, spec Spec, t jobs.Task, turn *jobs.Jo
 			reason = "preview"
 		}
 		if e = r.s.Locked(func() error {
+			if x.required[0] == "run" {
+				return nil
+			}
 			e := r.record(r.s, &jobs.Job{ID: id, Binding: b}, reason)
 			if errors.Is(e, ErrRefused) {
 				return nil
@@ -642,16 +708,20 @@ func (r *Runner) perform(ctx context.Context, spec Spec, t jobs.Task, j *jobs.Jo
 			return blocked("denied")
 		}
 		if e != nil {
+			child, bad := r.child(spec, j, "preview")
+			if bad != nil {
+				return out, bad
+			}
+			if child != nil && child.Exec == "registered" && child.Waiting != "" {
+				// The request is done. What it asked for is up to the researcher.
+				return out, nil
+			}
 			out.Outcome, out.Reason = "failed", "failed"
 			return out, nil
 		}
 		if out.Preview = v.Version; !v.InScope {
 			out.Outcome, out.Reason = "failed", "scope"
 		}
-		return out, nil
-	case "request_run":
-		// The run itself starts after this call ended. Both share one step.
-		out.Proposal = x.proposal.ID
 		return out, nil
 	case "note":
 		out.Note = x.Kind

@@ -91,13 +91,13 @@ func TestAwaitResearcher(t *testing.T) {
 }
 
 func TestAwaitResearcherEnds(t *testing.T) {
-	for _, how := range []string{"stop", "revoke", "refused", "budget"} {
+	for _, how := range []string{"stop", "revoke", "refused", "budget", "paused"} {
 		t.Run(how, func(t *testing.T) {
 			f := question(t)
 			j, e := f.AwaitResearcher(f.next, f.asked.ID, nil)
 			must(t, e)
 			b := f.next
-			b.ContextID, b.ContextSHA256 = "ctx-two", sum(nil)
+			b.ContextID, b.ContextSHA256, b.Args = "ctx-two", sum(nil), json.RawMessage(`{"n":1}`)
 			switch how {
 			case "stop":
 				must(t, f.Control(j.ID, "stop"))
@@ -107,6 +107,8 @@ func TestAwaitResearcherEnds(t *testing.T) {
 				f.Check = func(*Job) error { return os.ErrPermission }
 			case "budget":
 				f.Reserve = func(*Job) error { return ErrBudget }
+			case "paused":
+				f.Check = func(*Job) error { return ErrRisk }
 			}
 			must(t, f.Recover())
 			got, e := f.AwaitResearcher(b, f.asked.ID, f.run)
@@ -115,9 +117,28 @@ func TestAwaitResearcherEnds(t *testing.T) {
 			}
 			got, e = f.Get(j.ID)
 			must(t, e)
-			want := map[string]string{"stop": "abandoned/abandoned/", "revoke": "exited/blocked/", "refused": "exited/blocked/", "budget": "registered//budget_confirm"}[how]
+			want := map[string]string{"stop": "abandoned/abandoned/", "revoke": "exited/blocked/", "refused": "exited/blocked/", "budget": "registered//budget_confirm", "paused": "registered//paused"}[how]
 			if s := got.Exec + "/" + got.Outcome + "/" + string(got.Waiting); s != want || f.started != 0 {
 				t.Fatal(s, f.started)
+			}
+			if how != "budget" && how != "paused" {
+				return
+			}
+			// The answer is bound. The same one is a retry, another one is refused.
+			if same, e := f.AwaitResearcher(b, f.asked.ID, f.run); e != nil || same.ID != j.ID || f.started != 0 {
+				t.Fatal(e)
+			}
+			for _, edit := range []func(*Binding){
+				func(b *Binding) { b.ContextID = "ctx-other" },
+				func(b *Binding) { b.ContextSHA256 = sum([]byte("other")) },
+				func(b *Binding) { b.Args = json.RawMessage(`{"n":2}`) },
+				func(b *Binding) { b.Args = nil },
+			} {
+				other := b
+				edit(&other)
+				if _, e := f.AwaitResearcher(other, f.asked.ID, f.run); !errors.Is(e, ErrConflict) {
+					t.Fatal(e)
+				}
 			}
 		})
 	}

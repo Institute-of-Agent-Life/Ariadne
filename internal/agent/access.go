@@ -354,6 +354,14 @@ func (r *Runner) Capability(ctx context.Context, q Request) (Access, error) {
 		if hist, e = r.history(t.ID); e != nil {
 			return Access{}, e
 		}
+		if e = r.settle(ctx, spec, t, hist[i:]); e != nil {
+			return Access{}, e
+		}
+		if st, e := r.open(spec, hist[i]); e != nil {
+			return Access{}, e
+		} else if st.State != "" {
+			return Access{}, fmt.Errorf("能力測試第 %d 步的工具未完成（%s %s %s）：%w", i+1, st.Job, st.State, st.Waiting, jobs.ErrUnverified)
+		}
 		step := r.confirm(hist[i], i, spec, want)
 		step.Name, step.At, step.Task, step.Turn = sampleSteps[i].name, stamp(), t.ID, x.job.ID
 		steps = append(steps, step)
@@ -413,6 +421,10 @@ func (r *Runner) sampleTurn(ctx context.Context, spec Spec, t jobs.Task, hist []
 // confirm checks one step against files, receipts and its own computation.
 func (r *Runner) confirm(x turnState, i int, spec Spec, want sample) Step {
 	fail := func(detail string) Step { return Step{Detail: detail} }
+	// Later evidence about the channel does not vouch for this reply.
+	if m := x.turn.Model; m.Requested != spec.Settings.Model.Name || m.Reported != m.Requested {
+		return fail("回報的模型 " + m.Reported + " 與指定的不同")
+	}
 	var call *jobs.Job
 	var res Result
 	if want := sampleSteps[i].tool; want != "" {

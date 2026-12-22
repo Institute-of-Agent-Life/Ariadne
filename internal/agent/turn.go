@@ -44,6 +44,8 @@ type turnState struct {
 type bound struct {
 	Request string   `json:"request_sha256"`
 	Inputs  []string `json:"inputs"`
+	// Runs are those whose numbers the request carries.
+	Runs []string `json:"runs,omitempty"`
 }
 
 func (t turnState) inputs() []string {
@@ -106,6 +108,15 @@ func (r *Runner) history(task string) ([]turnState, error) {
 type message struct {
 	lines []string
 	refs  []egress.Reference
+	runs  []string
+}
+
+// report adds published numbers of a run.
+func (m *message) report(run, id, line string) {
+	m.part(egress.Reference{Kind: "published", ID: id}, "%s", line)
+	if !slices.Contains(m.runs, run) {
+		m.runs = append(m.runs, run)
+	}
 }
 
 func (m *message) part(ref egress.Reference, format string, a ...any) {
@@ -126,6 +137,7 @@ func (r *Runner) turns(m *message, spec Spec, t jobs.Task, hist []turnState) err
 		return e
 	}
 	excerpt := a.Level == "excerpt"
+	may := map[string]bool{}
 	for _, x := range hist {
 		if !x.answered() {
 			continue
@@ -163,11 +175,21 @@ func (r *Runner) turns(m *message, spec Spec, t jobs.Task, hist []turnState) err
 				}
 			}
 			if res.Published != "" && res.Outcome == "succeeded" {
+				run := res.Report.Run
+				if _, known := may[run]; !known {
+					if may[run], e = r.readable(spec, t, run); e != nil {
+						return e
+					}
+				}
+				if !may[run] {
+					m.line("这个工具读到的统计现在不能提供给你。")
+					continue
+				}
 				line := "由封存运行重算的统计。"
 				if c.job.Tool == "contrast" {
 					line = "与基准的对照：coefficient 是这次运行的 estimate，added 与 removed 是相对基准的成员计数。"
 				}
-				m.part(egress.Reference{Kind: "published", ID: res.Published}, "%s", line)
+				m.report(run, res.Published, line)
 				if c.job.Tool == "describe_unit" && excerpt {
 					m.part(egress.Reference{Kind: "copy", Seed: t.ID}, "可见副本：只有获准记录的原文与标签为真，其余单元格都是替代值。")
 					excerpt = false
@@ -255,7 +277,7 @@ func (r *Runner) compose(spec Spec, t jobs.Task, request string, turn int, m mes
 	if inputs == nil {
 		inputs = []string{}
 	}
-	b.Args, e = json.Marshal(bound{hash(body), inputs})
+	b.Args, e = json.Marshal(bound{hash(body), inputs, m.runs})
 	return b, e
 }
 
@@ -335,6 +357,11 @@ func (r *Runner) launch(ctx context.Context, j *jobs.Job) (func() (model.Respons
 		}
 		if sent.Study != t.Study || sent.Channel != t.Channel || sent.Recipient != now.Executor {
 			return egress.ErrRestricted
+		}
+		for _, run := range b.Runs {
+			if ok, e := r.readableLocked(spec, t, run); e != nil || !ok {
+				return errors.Join(policy.ErrDenied, e)
+			}
 		}
 		if e = r.s.CheckPrice(now); e != nil {
 			return e

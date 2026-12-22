@@ -134,7 +134,6 @@ func TestCapabilitySteps(t *testing.T) {
 	}
 	q := f.capability("sample", "capability/model_pass.json")
 	cases[4].edit = call("preview", `{"proposal":"`+q.Proposal+`"}`)
-	last := len(cases) - 1
 	var all []model.Settings
 	for i := range cases {
 		s := q.Settings
@@ -152,7 +151,7 @@ func TestCapabilitySteps(t *testing.T) {
 		}
 		a, e := f.Capability(context.Background(), q)
 		must(t, e)
-		if a.SamplePassed.Passed || len(a.Steps) != c.step || i != last && a.Steps[c.step-1].Passed {
+		if a.SamplePassed.Passed || len(a.Steps) != c.step || a.Steps[c.step-1].Passed {
 			t.Error(i, string(encode(a)))
 		}
 		// Only the third step previews, and only what the researcher named.

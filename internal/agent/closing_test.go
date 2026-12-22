@@ -37,7 +37,7 @@ func (f *fixture) count(kind string) (n int) {
 // reviewed it and the researcher has approved.
 func TestRisk(t *testing.T) {
 	t.Parallel()
-	for _, action := range []string{"model_call", "propose", "run_derived"} {
+	for _, action := range []string{"model_call", "propose", "preview", "run_derived"} {
 		for _, granted := range []bool{true, false} {
 			if !granted && action != "propose" {
 				continue
@@ -62,41 +62,7 @@ func TestRisk(t *testing.T) {
 				}
 				st := f.advance(id, "waiting", "paused")
 				held, sent := f.job(st.Job), f.sent()
-				checks := policy.Checks{
-					Identify: func(fp string) (policy.Executor, error) { return policy.Remeasure(f.s, fp, nil) },
-					Snapshot: func(j *jobs.Job) (string, string, error) {
-						for _, x := range []string{j.ArgumentsSHA256, j.ContentSHA256, j.ContextSHA256} {
-							if x != "" {
-								return x, f.digest, nil
-							}
-						}
-						return "", "", nil
-					},
-				}
-				if _, e := f.Approve(t.Context(), st.Job, checks, true, "已核对"); e == nil {
-					t.Fatal("approved without a review")
-				}
-				x, e := f.executor(peer)
-				must(t, e)
-				finish := func(j *jobs.Job) error {
-					return errors.Join(f.s.Accept(j.ID, "review"), f.s.FinishExternal(j.ID, jobs.Receipt{Outcome: "succeeded"}), f.s.Settle(j.ID, "review", 0))
-				}
-				e = policy.Review(f.s, st.Job, x.Fingerprint(), checks.Identify, func(b jobs.Binding) (*jobs.Job, error) { return f.s.ExecuteExternal(b, finish) })
-				risk, bad := policy.RiskState(f.s, st.Job)
-				must(t, bad)
-				review := jobs.ID(risk.Review.RequestID)
-				if e == nil && f.job(review).Waiting == "paused" {
-					// The review is a model turn too and waits for its own approval.
-					_, e = policy.ResumeExternal(f.s, review, checks, true, "同意複核", finish)
-				}
-				if e != nil {
-					risk, _ := policy.RiskState(f.s, review)
-					t.Fatal(e, string(encode(risk)), string(encode(f.job(review))))
-				}
-				if e = policy.RecordReview(f.s, policy.ReviewResult{RiskID: st.Job, ReviewID: review, Reviewer: x.Fingerprint(), Checkpoint: risk.Checkpoint, Inputs: risk.Inputs, Conclusion: policy.Agree, Reason: "一致"}); e != nil {
-					risk, _ := policy.RiskState(f.s, st.Job)
-					t.Fatal(e, risk.Reason, string(encode(f.job(review))))
-				}
+				checks := f.reviewed(st.Job, peer)
 				f.open()
 				f.advance(id, "waiting", "paused")
 				if f.sent() != sent {
@@ -126,6 +92,24 @@ func TestRisk(t *testing.T) {
 						t.Fatal(list, e, string(encode(got)))
 					}
 					f.advance(id, "waiting", "authorization")
+				case "preview":
+					// The preview itself waits for a decision of its own.
+					if list := f.show(id).Turns[3].Calls; list[0].Outcome != "succeeded" || list[0].Reason != "waiting" {
+						t.Fatal(string(encode(list)))
+					}
+					f.open()
+					inner := f.advance(id, "waiting", "paused")
+					if x := f.job(inner.Job); x.Kind != "preview" || x.Parent != st.Job || f.sent() != sent {
+						t.Fatal(string(encode(x)))
+					}
+					checks = f.reviewed(inner.Job, peer)
+					f.open()
+					_, e = f.Approve(t.Context(), inner.Job, checks, true, "已核对")
+					must(t, e)
+					f.advance(id, "waiting", "authorization")
+					if c := f.show(id).Turns[3].Calls[0]; c.Outcome != "succeeded" || c.Preview == 0 || f.count("preview") != 1 || f.sent() != 5 {
+						t.Fatal(string(encode(c)), f.count("preview"), f.sent())
+					}
 				case "run_derived":
 					f.advance(id, "completed", "")
 					// The review came before the run. Nobody has reviewed its result.
@@ -576,5 +560,406 @@ func TestInterruptedCall(t *testing.T) {
 				t.Fatal(f.sent())
 			}
 		})
+	}
+}
+
+// reviewed gives a paused job its independent review.
+func (f *fixture) reviewed(job string, peer model.Settings) policy.Checks {
+	t := f.t
+	t.Helper()
+	checks := policy.Checks{
+		Identify: func(fp string) (policy.Executor, error) { return policy.Remeasure(f.s, fp, nil) },
+		Snapshot: func(j *jobs.Job) (string, string, error) {
+			for _, x := range []string{j.ArgumentsSHA256, j.ContentSHA256, j.ContextSHA256} {
+				if x != "" {
+					return x, f.digest, nil
+				}
+			}
+			return "", "", nil
+		},
+	}
+	if _, e := f.Approve(t.Context(), job, checks, true, "已核对"); e == nil {
+		t.Fatal("approved without a review")
+	}
+	x, e := f.executor(peer)
+	must(t, e)
+	finish := func(j *jobs.Job) error {
+		return errors.Join(f.s.Accept(j.ID, "review"), f.s.FinishExternal(j.ID, jobs.Receipt{Outcome: "succeeded"}), f.s.Settle(j.ID, "review", 0))
+	}
+	must(t, policy.Review(f.s, job, x.Fingerprint(), checks.Identify, func(b jobs.Binding) (*jobs.Job, error) { return f.s.ExecuteExternal(b, finish) }))
+	risk, e := policy.RiskState(f.s, job)
+	must(t, e)
+	review := jobs.ID(risk.Review.RequestID)
+	if f.job(review).Waiting == "paused" {
+		// The review is a model turn too and waits for its own approval.
+		_, e = policy.ResumeExternal(f.s, review, checks, true, "同意複核", finish)
+		must(t, e)
+	}
+	must(t, policy.RecordReview(f.s, policy.ReviewResult{RiskID: job, ReviewID: review, Reviewer: x.Fingerprint(), Checkpoint: risk.Checkpoint, Inputs: risk.Inputs, Conclusion: policy.Agree, Reason: "一致"}))
+	return checks
+}
+
+// While an approved call is carried out, nobody else moves the task.
+func TestApproveAlone(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	q, b := f.request("alone", "model/normal.json"), f.request("second", "model/handoff_b.json")
+	peer := f.settings("two", "model/handoff_b.json")
+	peer.Model.Vendor = "other"
+	b.Settings = peer
+	f.permit("summary", append([]string{"resume_after_risk"}, actions...), q.Settings, peer)
+	f.trust(q.Settings, peer)
+	f.republish(func(p *policy.Policy) { p.Risks = []string{"propose"} })
+	id := f.start(q)
+	st := f.advance(id, "waiting", "paused")
+	checks := f.reviewed(st.Job, peer)
+	other, e := Open(f.runs, f.work)
+	must(t, e)
+	defer other.Close()
+	other.Provider = f.provider
+	n, asked := f.sent(), 0
+	f.fault = func(at string) error {
+		if at == "call-saved" {
+			asked++
+			if got, e := other.Advance(t.Context(), id); e != nil || got.State != "running" {
+				t.Error(got, e)
+			}
+			if _, e := other.Continue(id, b); !errors.Is(e, jobs.ErrConflict) {
+				t.Error(e)
+			}
+		}
+		return nil
+	}
+	_, e = f.Approve(t.Context(), st.Job, checks, true, "已核对")
+	must(t, e)
+	f.fault = nil
+	if asked != 1 || f.sent() != n || f.show(id).Stopped {
+		t.Fatal(asked, f.sent())
+	}
+	release, _, e := f.lease(id)
+	must(t, e)
+	if _, e = other.Approve(t.Context(), st.Job, checks, true, "再次"); !errors.Is(e, errAdvancing) {
+		t.Error(e)
+	}
+	release()
+	f.advance(id, "waiting", "authorization")
+	if c := f.show(id).Turns[2].Calls[0]; c.Outcome != "succeeded" || c.Proposal == "" {
+		t.Fatal(string(encode(c)))
+	}
+}
+
+// Numbers that a request carries need the permission when it leaves, not only
+// when it was written.
+func TestWithdrawnNumbers(t *testing.T) {
+	t.Parallel()
+	for _, handed := range []bool{false, true} {
+		for _, how := range []string{"launch", "expired", "price"} {
+			t.Run(how+map[bool]string{true: " after a handoff"}[handed], func(t *testing.T) {
+				t.Parallel()
+				f := setup(t)
+				q, b := f.request("numbers", "model/handoff_a.json"), f.request("second", "model/handoff_b.json")
+				b.Settings = f.settings("two", "model/handoff_b.json")
+				f.permit("summary", actions, q.Settings, b.Settings)
+				f.trust(q.Settings, b.Settings)
+				f.edit = func(n int, r *model.Response) {
+					if r.ToolCalls = nil; n == 1 && !strings.Contains(string(f.bodies[len(f.bodies)-1]), "交接") {
+						r.ToolCalls = calls("describe_unit", `{"unit":"`+focus+`"}`)
+					}
+				}
+				id, channel, turn := f.start(q), "one", 2
+				withdraw := func() {
+					until := time.Now().Add(400 * time.Millisecond)
+					f.republish(func(p *policy.Policy) {
+						if how != "expired" {
+							p.Grants = slices.DeleteFunc(p.Grants, func(g policy.Grant) bool { return g.Action == "read_summary" })
+						}
+						for i, g := range p.Grants {
+							if g.Action == "read_summary" {
+								p.Grants[i].ExpiresAt = until
+							}
+						}
+					})
+					if how == "expired" {
+						time.Sleep(time.Until(until))
+					}
+				}
+				if handed {
+					f.advance(id, "waiting", "researcher_input")
+					var e error
+					id, e = f.Continue(id, b)
+					must(t, e)
+					channel, turn = "two", 1
+				}
+				n := f.sent()
+				if how == "price" {
+					if !handed {
+						f.fault = func(at string) error {
+							if at == "call-saved" {
+								f.price(channel, -1)
+							}
+							return nil
+						}
+					} else {
+						f.price(channel, -1)
+					}
+					st := f.advance(id, "waiting", "budget_confirm")
+					withdraw()
+					// A withdrawal ends the work that waits, or the last check does.
+					budget.Confirm(f.s, st.Job, 1000, true)
+				} else {
+					launches := 0
+					f.fault = func(at string) error {
+						if at == "turn-launch" {
+							if launches++; launches == turn {
+								withdraw()
+							}
+						}
+						return nil
+					}
+				}
+				before := f.sent()
+				_, e := f.Advance(t.Context(), id)
+				must(t, e)
+				f.fault = nil
+				if handed || how == "price" {
+					n = before
+				} else {
+					n++
+				}
+				x := f.show(id).Turns[turn-1]
+				if j := f.job(x.JobID); !j.NeverRan() && j.Outcome != "abandoned" || j.Cost != 0 || f.show(id).Usage.Held != 0 {
+					t.Fatal(string(encode(x)))
+				}
+				for i, body := range f.bodies {
+					if i >= n && strings.Contains(string(body), "coefficient") {
+						t.Fatal("sent after the withdrawal", i, n)
+					}
+				}
+				if how == "price" {
+					return
+				}
+				// The next attempt goes on without the numbers and says so.
+				_, e = f.Advance(t.Context(), id)
+				must(t, e)
+				if last := string(f.bodies[len(f.bodies)-1]); f.sent() == n || strings.Contains(last, "coefficient") || !strings.Contains(last, "不能提供给你") {
+					t.Fatal(f.sent(), n, last)
+				}
+			})
+		}
+	}
+}
+
+// Results that are gone or changed are not used and nothing depends on them.
+func TestDamagedResult(t *testing.T) {
+	t.Parallel()
+	for name, damage := range map[string]func(string) error{
+		"gone": os.Remove,
+		"changed": func(p string) error {
+			raw, e := os.ReadFile(p)
+			return errors.Join(e, os.WriteFile(p, append(raw, ' '), 0600))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			b := f.request("second", "model/handoff_b.json")
+			b.Settings = f.settings("two", "model/handoff_b.json")
+			q := f.request("damaged", "model/normal.json")
+			f.permit("summary", actions, q.Settings, b.Settings)
+			f.trust(q.Settings, b.Settings)
+			id := f.start(q)
+			f.advance(id, "waiting", "authorization")
+			f.authorize("$group")
+			f.advance(id, "completed", "")
+			c := f.show(id).Turns[5].Calls[0]
+			if c.Tool != "contrast" || c.Report == nil {
+				t.Fatal(string(encode(c)))
+			}
+			must(t, damage(f.work+"/"+resultFile(id, c.JobID)))
+			if _, e := f.Continue(id, b); !errors.Is(e, jobs.ErrUnverified) || f.stopped(id) {
+				t.Fatal(e)
+			}
+		})
+	}
+}
+
+// A cut-off handoff leaves one task that can go on, never two.
+func TestHandoffCut(t *testing.T) {
+	t.Parallel()
+	for _, moved := range []bool{false, true} {
+		for _, stored := range []bool{false, true} {
+			t.Run(map[bool]string{true: "moved"}[moved]+map[bool]string{true: " stored"}[stored], func(t *testing.T) {
+				t.Parallel()
+				f := setup(t)
+				a, b := f.request("first", "model/normal.json"), f.request("second", "model/handoff_b.json")
+				b.Settings = f.settings("two", "model/handoff_b.json")
+				f.permit("summary", actions, a.Settings, b.Settings)
+				f.trust(a.Settings, b.Settings)
+				f.edit = question
+				from := f.start(a)
+				f.advance(from, "waiting", "researcher_input")
+				id, e := f.Continue(from, b)
+				must(t, e)
+				// The process died before the source was ended.
+				must(t, os.Remove(f.work+"/"+stopFile(from)))
+				if !stored {
+					must(t, os.Remove(f.work+"/"+specFile(id)))
+				}
+				f.open()
+				n := f.sent()
+				if stored {
+					f.advance(id, "blocked", "")
+				}
+				if moved {
+					_, e = f.AddInput(from, "more", "继续。")
+					must(t, e)
+					f.edit = func(_ int, r *model.Response) {
+						r.ToolCalls = calls("note", `{"kind":"disagreement","text":"口径不同。"}`)
+					}
+					q := f.show(from).Spec
+					q.Limits.Turns = 2
+					must(t, f.s.Locked(func() error { return f.s.SaveLocked(specFile(from), q) }))
+					if _, e = f.Advance(t.Context(), from); e != nil {
+						t.Fatal(e)
+					}
+				}
+				f.edit = nil
+				_, e = f.Continue(from, b)
+				if moved {
+					if !errors.Is(e, jobs.ErrConflict) || f.stopped(from) {
+						t.Fatal(e)
+					}
+					return
+				}
+				must(t, e)
+				if !f.stopped(from) || f.sent() != n {
+					t.Fatal("source goes on")
+				}
+				f.advance(from, "stopped", "")
+			})
+		}
+	}
+}
+
+// One run that is left in a grant is enough for one run, in either order.
+func TestLastRun(t *testing.T) {
+	t.Parallel()
+	for _, early := range []bool{true, false} {
+		t.Run(map[bool]string{true: "early", false: "late"}[early], func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			q := f.request("last", "model/normal.json")
+			f.permit("summary", actions, q.Settings)
+			f.trust(q.Settings)
+			f.republish(func(p *policy.Policy) {
+				p.Grants = slices.DeleteFunc(p.Grants, func(g policy.Grant) bool { return g.ID == "one-wide-run_derived" })
+				for i, g := range p.Grants {
+					if g.Action == "run_derived" {
+						p.Grants[i].Limits.Count = 1
+					}
+				}
+			})
+			f.edit = func(n int, _ *model.Response) {
+				if n == 5 && early {
+					f.authorize("$group")
+				}
+			}
+			id := f.start(q)
+			if !early {
+				f.advance(id, "waiting", "authorization")
+				f.authorize("$group")
+			}
+			f.advance(id, "completed", "")
+			c := f.show(id).Turns[4].Calls[0]
+			if f.count("run") != 1 || c.Outcome != "blocked" || early && c.Reason != "ready" {
+				t.Fatal(f.count("run"), string(encode(c)))
+			}
+			// Nothing is left for another task.
+			f.edit = func(n int, r *model.Response) {
+				if r.ToolCalls = nil; n == 1 {
+					r.ToolCalls = calls("request_run", `{"proposal":"`+jobs.ID(f.aliased("$group").RequestID)+`"}`)
+				}
+			}
+			q.RequestID = "another"
+			next := f.start(q)
+			if _, e := f.Advance(t.Context(), next); e != nil {
+				t.Fatal(e)
+			}
+			if f.count("run") != 1 {
+				t.Fatal("ran without a grant")
+			}
+		})
+	}
+}
+
+// Later evidence about a channel does not vouch for an earlier reply.
+func TestCapabilityReplay(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	first := f.capability("first", "capability/model_pass.json")
+	f.permit("summary", actions, first.Settings)
+	f.edit = func(n int, r *model.Response) {
+		if n == 5 {
+			r.Model = "another"
+		}
+	}
+	a, e := f.Capability(t.Context(), first)
+	must(t, e)
+	if a.SamplePassed.Passed || len(a.Steps) != 5 || a.Steps[4].Passed {
+		t.Fatal(string(encode(a)))
+	}
+	_, e = f.Probe(t.Context(), first.Settings, "t01")
+	must(t, e)
+	second := first
+	second.RequestID = "second"
+	f.edit = func(n int, r *model.Response) {
+		if n == 2 {
+			r.Text = "不是要求的 JSON"
+		}
+	}
+	_, e = f.Capability(t.Context(), second)
+	must(t, e)
+	n := f.sent()
+	a, e = f.Capability(t.Context(), first)
+	must(t, e)
+	if a.SamplePassed.Passed || a.Steps[4].Passed || f.sent() != n {
+		t.Fatal(string(encode(a)))
+	}
+	if _, e = f.Create(f.request("formal", "capability/model_pass.json")); !errors.Is(e, ErrAccess) {
+		t.Fatal(e)
+	}
+}
+
+// A capability test waits for the decisions that its preview needs.
+func TestCapabilityRisk(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	q := f.capability("sample", "capability/model_pass.json")
+	peer := f.settings("two", "model/normal.json")
+	peer.Model.Vendor = "other"
+	f.permit("summary", append([]string{"resume_after_risk"}, actions...), q.Settings, peer)
+	f.republish(func(p *policy.Policy) { p.Risks = []string{"preview"} })
+	for _, kind := range []string{"tool_call", "preview"} {
+		for range 2 {
+			a, e := f.Capability(t.Context(), q)
+			if !errors.Is(e, jobs.ErrUnverified) || f.sent() != 3 {
+				t.Fatal(kind, f.sent(), e, string(encode(a)))
+			}
+		}
+		active, e := f.s.Active()
+		must(t, e)
+		i := slices.IndexFunc(active, func(j *jobs.Job) bool { return j.Waiting == "paused" })
+		if i < 0 || active[i].Kind != kind {
+			t.Fatal(string(encode(active)))
+		}
+		checks := f.reviewed(active[i].ID, peer)
+		f.open()
+		_, e = f.Approve(t.Context(), active[i].ID, checks, true, "已核对")
+		must(t, e)
+	}
+	a, e := f.Capability(t.Context(), q)
+	must(t, e)
+	if !a.SamplePassed.Passed || f.sent() != 5 || f.count("preview") != 1 {
+		t.Fatal(f.sent(), f.count("preview"), string(encode(a)))
 	}
 }

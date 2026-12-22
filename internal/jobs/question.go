@@ -26,7 +26,9 @@ func (s *Store) AwaitResearcher(b Binding, asked string, run func(*Job) error) (
 		return j, e
 	}
 	if j.Exec != "registered" || j.Waiting != "researcher_input" {
-		if j.Exec == "registered" || j.ContextID == context && j.ContextSHA256 == digest || j.NeverRan() {
+		// The first answer is bound for good. Work that ended before any answer
+		// has none to compare.
+		if j.ContextID == "" && j.NeverRan() || j.ContextID == context && j.ContextSHA256 == digest && sum(raw(j.Args)) == sum(raw(args)) {
 			return j, nil
 		}
 		return nil, ErrConflict

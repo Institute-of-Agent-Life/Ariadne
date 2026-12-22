@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -97,6 +98,19 @@ func (r *Runner) Continue(from string, q Request) (string, error) {
 		return "", e
 	}
 	h, e := r.handoff(spec.TaskID)
+	if e == nil && !r.stopped(from) {
+		// An earlier attempt was cut off before the end of the source. Its
+		// summary counts only if the source did nothing since.
+		now, e := r.summarize(old, t)
+		if e != nil {
+			return "", e
+		}
+		a, _ := json.Marshal(h)
+		b, _ := json.Marshal(now)
+		if string(a) != string(b) {
+			return "", fmt.Errorf("來源任務在上次交接中斷後又有進展，請用新的請求號交接：%w", jobs.ErrConflict)
+		}
+	}
 	if errors.Is(e, os.ErrNotExist) {
 		active, bad := r.s.Active()
 		if bad != nil {
@@ -282,7 +296,7 @@ func (r *Runner) numbers(m *message, spec Spec, t jobs.Task, name string, report
 		return false, nil
 	}
 	if e == nil {
-		m.part(egress.Reference{Kind: "published", ID: id}, "%s", line)
+		m.report(report.Run, id, line)
 	}
 	return e == nil, e
 }
