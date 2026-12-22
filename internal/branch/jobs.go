@@ -249,6 +249,10 @@ func (d *Dispatcher) validateGrant(j *jobs.Job) error {
 	if j.Runs != d.runs.Name() {
 		return ErrConflict
 	}
+	// The last moment at which nothing has started and all of it can be undone.
+	if _, _, e := d.ready(j.Proposal); e != nil {
+		return e
+	}
 	if j.Kind == "preview" {
 		var owner previewOwner
 		if json.Unmarshal(j.Args, &owner) != nil || owner.Proposal != j.Proposal {
@@ -521,7 +525,7 @@ func (d *Dispatcher) commitJob(j *jobs.Job, r *jobs.Receipt) error {
 
 func (d *Dispatcher) execute(j *jobs.Job, g *jobs.Group) (*jobs.Receipt, error) {
 	d.group = g
-	p, b, e := d.ready(j.Proposal)
+	p, b, e := d.checked(j.Proposal)
 	if e != nil || p.ContentSHA256 != j.ContentSHA256 || p.codeID() != j.CodeChange {
 		return nil, ErrStale
 	}

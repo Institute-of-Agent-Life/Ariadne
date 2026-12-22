@@ -327,6 +327,9 @@ func (d *Dispatcher) RunSweep(id, auth, request string) (*Summary, error) {
 func (d *Dispatcher) Summary(id, auth string) (*Summary, error) {
 	return withLedger(d, func(blocked conflicts) (*Summary, error) {
 		s, b, e := d.loadSweep(id)
+		if e == nil {
+			e = d.fit(b)
+		}
 		if e != nil {
 			return nil, e
 		}

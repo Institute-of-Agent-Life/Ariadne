@@ -180,24 +180,36 @@ func (d *Dispatcher) made(x *baseline.Derivation) (bool, error) {
 	if e != nil && !errors.Is(e, os.ErrNotExist) {
 		return false, e
 	}
+	matches := func(j *jobs.Job) bool {
+		run, e := decodeRun(j)
+		return e == nil && j.Kind == "run" && run.matches(x)
+	}
 	id := jobs.ID(x.RequestID)
 	j, e := d.store().Get(id)
-	if e == nil {
-		if j.Kind != "run" {
-			return false, nil
-		}
-		run, e := decodeRun(j)
-		return e == nil && run.matches(x), e
+	if e == nil && matches(j) {
+		return true, nil
 	}
-	if !errors.Is(e, os.ErrNotExist) {
+	if e != nil && !errors.Is(e, os.ErrNotExist) {
 		return false, e
 	}
-	// The job itself is lost. Its events outlive it.
+	// The job is lost, or it says something else. Its events were written first.
 	events, e := d.store().Read(&jobs.Cursor{})
-	if e == nil && slices.ContainsFunc(events, func(v jobs.Event) bool { return v.JobID == id }) {
-		e = jobs.ErrUnverified
+	if e != nil {
+		return false, e
 	}
-	return false, e
+	for _, v := range events {
+		if v.JobID != id {
+			continue
+		}
+		var was jobs.Job
+		if e = json.Unmarshal(v.Data, &was); e != nil {
+			return false, fmt.Errorf("%w: %w", jobs.ErrUnverified, e)
+		}
+		if matches(&was) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // A run repeats the scripts and the rules of every run that it descends from.

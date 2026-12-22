@@ -1288,7 +1288,22 @@ func TestCodeBase(t *testing.T) {
 	approval, registration := "authorizations/"+req.Authorization, "requests/"+req.RequestID+".json"
 	hidden(approval)
 	hidden(approval, registration)
-	hidden(approval, registration, "jobs/"+jobs.ID(req.RequestID)+"/job.json")
+	projection := "jobs/" + jobs.ID(req.RequestID) + "/job.json"
+	hidden(approval, registration, projection)
+	// The events were written first. A projection that says less, or something
+	// else, does not speak against them.
+	was := read(t, filepath.Join(f.work, projection))
+	for _, edit := range []func(map[string]any){
+		func(j map[string]any) { delete(j, "kind") },
+		func(j map[string]any) { j["args"].(map[string]any)["content_sha256"] = strings.Repeat("0", 64) },
+	} {
+		var j map[string]any
+		must(t, json.Unmarshal(was, &j))
+		edit(j)
+		save(t, filepath.Join(f.work, projection), j)
+		hidden(approval, registration)
+	}
+	must(t, os.WriteFile(filepath.Join(f.work, projection), was, 0600))
 	must(t, f.Jobs().Recover())
 	j, e := f.Jobs().Get(jobs.ID(req.RequestID))
 	must(t, e)
@@ -1408,24 +1423,54 @@ func TestQuarantinedWhileRunning(t *testing.T) {
 }
 
 // The base is quarantined after the job was registered, before its scripts
-// start. The process that would start them asks once more.
+// start. The process that would start them gives everything back.
 func TestQuarantinedBeforeStart(t *testing.T) {
 	t.Parallel()
 	f := codeSetup(t)
 	p := f.propose(t, codeInput(f, f.change(t, map[string]string{edited: f.script(t, `key == "`+target+`"`)}), "group", target))
 	f.allowAll(t, p)
-	req := f.authorize(t, p)
-	f.interrupt = func(stage string) error {
-		if stage == "reserved-durable" {
-			save(t, filepath.Join(f.work, "quarantine", f.base+".json"), quarantine{f.base, p.Base.RunSHA256, "preview_mismatch", []string{stranger}})
+	file := filepath.Join(f.work, "quarantine", f.base+".json")
+	block := func(stage string) {
+		f.interrupt = func(at string) error {
+			if at == stage {
+				save(t, file, quarantine{f.base, p.Base.RunSHA256, "preview_mismatch", []string{stranger}})
+			}
+			return nil
 		}
-		return nil
 	}
-	r, e := f.Run(req)
-	if e == nil && r.Status == "succeeded" {
+	undone := func(request string) {
+		t.Helper()
+		f.reopen(t)
+		must(t, f.Jobs().Recover())
+		j, e := f.Jobs().Get(jobs.ID(request))
+		must(t, e)
+		if _, e = os.Lstat(filepath.Join(f.work, "jobs", j.ID, "started")); j.Exec != "abandoned" || !errors.Is(e, os.ErrNotExist) {
+			t.Fatal(j.Exec, e)
+		}
+		if held := string(read(t, filepath.Join(f.work, "jobs", j.ID, "grant.json"))); !strings.Contains(held, `"revoked"`) {
+			t.Fatal(held)
+		}
+		must(t, os.Remove(file))
+	}
+	block("intent")
+	if v, e := f.PreviewRequest("look", p.ID); e == nil {
+		t.Fatal(v)
+	}
+	undone("look")
+	req := f.authorize(t, p)
+	block("reserved-durable")
+	if r, e := f.Run(req); e == nil && r.Status == "succeeded" {
 		t.Fatal(r)
 	}
-	f.starts(t, "preview")
+	undone(req.RequestID)
+	// The authorization allows one run, and that one is still free.
+	req.RequestID = "second"
+	r, e := f.Run(req)
+	must(t, e)
+	if r.Status != "succeeded" {
+		t.Fatal(r)
+	}
+	f.starts(t, "preview", "run")
 }
 
 // A finished reuse is repeated as well. A new one is refused.
@@ -1503,6 +1548,15 @@ func TestQuarantinedSweepBase(t *testing.T) {
 	}
 	if same, e := f.RunSweep(s.ID, a.ID, "done"); e != nil || same.SummarySHA256 != done.SummarySHA256 || same.Version != done.Version {
 		t.Fatal(same, e)
+	}
+	summaries := func() int {
+		names, e := filepath.Glob(filepath.Join(f.work, "sweeps", s.ID, "summary-*.json"))
+		must(t, e)
+		return len(names)
+	}
+	count := summaries()
+	if _, e = f.Summary(s.ID, a.ID); !errors.Is(e, ErrQuarantine) || summaries() != count {
+		t.Fatal("summary", e, summaries())
 	}
 	for _, x := range [][2]string{{a.ID, "late"}, {half.ID, "half"}} {
 		if _, e = f.RunSweep(s.ID, x[0], x[1]); !errors.Is(e, ErrQuarantine) {
