@@ -1,0 +1,24 @@
+{
+  "findings": [
+    {
+      "outcome_kind": "behaviour",
+      "population": "candidate",
+      "operation": "speed",
+      "time": "day1",
+      "measure": "click",
+      "estimand": "association",
+      "supports": "點擊相關",
+      "direction": "-"
+    },
+    {
+      "outcome_kind": "intention",
+      "population": "candidate",
+      "operation": "speed",
+      "time": "day1",
+      "measure": "survey",
+      "estimand": "effect",
+      "supports": "意願差",
+      "direction": "+"
+    }
+  ]
+}

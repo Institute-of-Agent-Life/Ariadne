@@ -1,0 +1,162 @@
+{
+  "simulated": true,
+  "analysis": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "analysis",
+    "id": "analysis",
+    "version": 1,
+    "sha256": "df335be12716a40e72687a417c999476c092baf1e9735af49c439c9e13810368"
+  },
+  "plan": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "simulation",
+    "id": "simulation",
+    "version": 1,
+    "sha256": "91b52faebc8559ec08fe779083d599cea0b08dd9c9ba4baebb1c6d4742111fd3"
+  },
+  "scenarios": [
+    {
+      "id": "zero",
+      "kind": "null_effect",
+      "stop": "precision",
+      "valid": 400,
+      "verdict": "pass",
+      "reps": 400,
+      "power": 0.05,
+      "mc_se": 0.010897247358851683
+    },
+    {
+      "id": "known",
+      "kind": "known_effect",
+      "stop": "precision",
+      "valid": 400,
+      "verdict": "pass",
+      "reps": 400,
+      "power": 1.0,
+      "mc_se": 0.0
+    },
+    {
+      "id": "loss",
+      "kind": "missing",
+      "stop": "precision",
+      "valid": 400,
+      "verdict": "pass",
+      "reps": 400,
+      "power": 1.0,
+      "mc_se": 0.0
+    },
+    {
+      "id": "bad",
+      "kind": "low_quality",
+      "stop": "fixed",
+      "valid": 0,
+      "verdict": "pass",
+      "reps": 600,
+      "power": null,
+      "mc_se": null
+    },
+    {
+      "id": "unequal",
+      "kind": "imbalance",
+      "stop": "precision",
+      "valid": 400,
+      "verdict": "report_only",
+      "reps": 400,
+      "power": 1.0,
+      "mc_se": 0.0
+    }
+  ],
+  "cells": [
+    {
+      "condition": "base",
+      "mechanism": "warm",
+      "valid": 400,
+      "right": 360,
+      "wrong": 20,
+      "undecided": 20,
+      "rate": 0.9,
+      "ci": [
+        0.855215556898969,
+        0.9349209138707977
+      ],
+      "threshold": "above"
+    },
+    {
+      "condition": "base",
+      "mechanism": "skill",
+      "valid": 400,
+      "right": 360,
+      "wrong": 20,
+      "undecided": 20,
+      "rate": 0.9,
+      "ci": [
+        0.855215556898969,
+        0.9349209138707977
+      ],
+      "threshold": "above"
+    },
+    {
+      "condition": "noise",
+      "mechanism": "warm",
+      "valid": 400,
+      "right": 200,
+      "wrong": 20,
+      "undecided": 180,
+      "rate": 0.5,
+      "ci": [
+        0.43467514752993,
+        0.56532485247007
+      ],
+      "threshold": "below"
+    },
+    {
+      "condition": "noise",
+      "mechanism": "skill",
+      "valid": 400,
+      "right": 200,
+      "wrong": 20,
+      "undecided": 180,
+      "rate": 0.5,
+      "ci": [
+        0.43467514752993,
+        0.56532485247007
+      ],
+      "threshold": "below"
+    },
+    {
+      "condition": "boundary",
+      "mechanism": "warm",
+      "valid": 400,
+      "right": 320,
+      "wrong": 20,
+      "undecided": 60,
+      "rate": 0.8,
+      "ci": [
+        0.7437608981906862,
+        0.8489129098392993
+      ],
+      "threshold": "undecided"
+    },
+    {
+      "condition": "boundary",
+      "mechanism": "skill",
+      "valid": 400,
+      "right": 320,
+      "wrong": 20,
+      "undecided": 60,
+      "rate": 0.8,
+      "ci": [
+        0.7437608981906862,
+        0.8489129098392993
+      ],
+      "threshold": "undecided"
+    }
+  ],
+  "verdict": "pass"
+}

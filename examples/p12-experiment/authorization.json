@@ -1,0 +1,41 @@
+{
+  "op": "authorize",
+  "by": "researcher",
+  "protocol": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "protocol",
+    "id": "protocol",
+    "version": 1,
+    "sha256": "66a639149b347924c6e3db60aa24803e743a887117e5a5052a657c2f10ec76a2"
+  },
+  "purpose": "confirm",
+  "arm": "main",
+  "snapshot": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "snapshot",
+    "id": "snapshot",
+    "version": 0,
+    "sha256": "10c12186bb991a8048aba4866c33422798cf46da21e286434215ab6246002704"
+  },
+  "analysis": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "analysis",
+    "id": "analysis",
+    "version": 1,
+    "sha256": "df335be12716a40e72687a417c999476c092baf1e9735af49c439c9e13810368"
+  },
+  "caps": {
+    "attempts": 1,
+    "cost_micros": 100,
+    "minutes": 11
+  }
+}

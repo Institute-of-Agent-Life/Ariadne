@@ -1,0 +1,29 @@
+{
+  "versions": [
+    {
+      "text": "您好。回覆需 5 天。",
+      "order": [
+        "notice",
+        "time"
+      ]
+    },
+    {
+      "text": "您好。回覆需 1 天。",
+      "order": [
+        "notice",
+        "time"
+      ]
+    },
+    {
+      "text": "快點！回覆需 1 天。",
+      "order": [
+        "notice",
+        "time"
+      ]
+    }
+  ],
+  "tone": {
+    "by": "researcher",
+    "quote": "快點！"
+  }
+}

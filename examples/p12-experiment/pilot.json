@@ -1,0 +1,22 @@
+{
+  "material": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "material",
+    "id": "material",
+    "version": 1,
+    "sha256": "449058bb8889ecf0db35978c038d1b87ee75e2d195f70618c535066bf26db0bd"
+  },
+  "issue": "comprehension",
+  "change": "說明回覆日數",
+  "next_version": 2,
+  "batch": "pilot",
+  "keys": [
+    "t02-2"
+  ],
+  "missing": [
+    "retest"
+  ]
+}

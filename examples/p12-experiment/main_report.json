@@ -1,0 +1,29 @@
+{
+  "arm": "main",
+  "analysis": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "analysis",
+    "id": "analysis",
+    "version": 1,
+    "sha256": "df335be12716a40e72687a417c999476c092baf1e9735af49c439c9e13810368"
+  },
+  "snapshot": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "snapshot",
+    "id": "snapshot",
+    "version": 0,
+    "sha256": "10c12186bb991a8048aba4866c33422798cf46da21e286434215ab6246002704"
+  },
+  "basis": "real_run",
+  "estimate": 2,
+  "se": 1.8257418583505538,
+  "ci_low": -1.5783882874343145,
+  "ci_high": 5.578388287434315,
+  "n": 23
+}

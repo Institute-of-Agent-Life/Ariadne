@@ -1,0 +1,16 @@
+{
+  "change": {
+    "node": "urgency",
+    "kind": "manipulated"
+  },
+  "delete": {
+    "speed": "fast",
+    "urgency": "high"
+  },
+  "graph_n": 240,
+  "duplicate": {
+    "item": "intention",
+    "column": "intention_copy",
+    "source": "shared"
+  }
+}
