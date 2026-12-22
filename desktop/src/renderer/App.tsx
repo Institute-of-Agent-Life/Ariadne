@@ -1,3 +1,5 @@
+import type { Judgment } from '../branch'
+import { BranchDesk } from './BranchDesk'
 import { useEffect, useRef, useState, type Ref } from 'react'
 import { api, type CommentRecord, type Context, type Distribution,
   type Location, type MapName, type Maps, type Selection, type Submission, type Unit } from '../api'
@@ -41,6 +43,7 @@ function contextRange(data: Distribution) {
 
 export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
   const { tree, eligible, cards, write, dispatch, refresh, read } = useSelectionState()
+  const [judgments, setJudgments] = useState<Record<string, Judgment[]>>({})
   const [view, setView] = useState<View>({})
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -218,6 +221,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
   }, [record, unit, distribution, view.returned])
 
   const renderCard = (id: string) => <Card key={id} card={cards.get(id)!}
+    onJudgments={versions => setJudgments(old => ({ ...old, [id]: versions }))}
     returned={id === view.returned} open={entry => locate('tree', entry)} />
   return <>
     <header ref={glassRef} data-glass data-testid="context-bar">
@@ -267,6 +271,9 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
         {unit && <UnitPanel data={unit} object={ctx?.object} highlight={highlight} open={id => drill('record', id)} />}
         {!record && draft.editor}
         {[...cards.keys()].filter(id => id !== view.returned).map(renderCard)}
+        {ctx && eligible.has(ctx.run) && <BranchDesk key={ctx.run} run={ctx.run}
+          selections={[...cards.values()].flatMap(c => c.phase === 'verified' ? [c.entry] : [])}
+          judgments={Object.values(judgments).flat()} />}
       </aside>}
     </main>
   </>

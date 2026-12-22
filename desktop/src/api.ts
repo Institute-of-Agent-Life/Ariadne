@@ -105,7 +105,7 @@ export interface Selection extends Submission {
 export interface Archive { selections: Selection[]; damaged: { name: string; reason: string }[] }
 
 declare global {
-  interface Window { ariadne: { request(method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> } }
+  interface Window { ariadne: { request(method: 'GET' | 'POST' | 'AUTHORIZE', path: string, body?: unknown): Promise<unknown> } }
 }
 
 export function problems(checks: Eligibility) {
@@ -116,7 +116,11 @@ export function problems(checks: Eligibility) {
 
 export async function api<T>(path: string, body?: unknown): Promise<T> {
   const reply = await window.ariadne.request(body === undefined ? 'GET' : 'POST', '/v1/' + path, body)
-  if (reply && typeof reply === 'object' && 'error' in reply) {
+  return unwrap<T>(reply)
+}
+
+export function unwrap<T>(reply: unknown): T {
+  if (reply && typeof reply === 'object' && 'error' in reply && reply.error && typeof reply.error === 'object') {
     const error = reply.error as { code: string; message: string; run: Eligibility | null }
     throw Object.assign(Error([error.message, ...error.run ? problems(error.run) : []].join(' · ')),
       { code: error.code })

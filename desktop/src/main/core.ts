@@ -1,3 +1,4 @@
+import type { Intent } from '../branch'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 
@@ -28,12 +29,45 @@ export function handshake(line: string): Address {
 
 const readPath = /^\/v1\/(tree|selections(\/[^/?#]+)?|runs\/[^/?#]+\/(maps|coefficient|(units|records)\/[^/?#]+|trace\?[^#]+))$/
 
+const branchRead = /^\/v1\/(judgments\?selection=sel-[a-f0-9]{32}|runs\/[^/?#]+\/levers|proposals(\/prop-[a-f0-9]{32}(\/previews\/[1-9]\d*)?)?|sweeps\/sweep-[a-z0-9]+|refusals|adoptions)$/
+const branchWrite = /^\/v1\/(contrast(\/verify)?|bounds|judgments|proposals|proposals\/prop-[a-f0-9]{32}\/(previews|runs)|sweeps|sweeps\/sweep-[a-z0-9]+\/runs|adoptions)$/
+
+// The existing preload exposes one function. A confirmation intent has no URL,
+// HTTP method, arbitrary authorization items, limit or confirmation phrase.
+function authorization(id: string, intent: Intent) {
+  const digest = /^[a-f0-9]{64}$/
+  if (!/^[a-f0-9]{32}$/.test(id) || typeof intent?.note !== 'string' ||
+      ('sweep' in intent) === ('proposals' in intent)) throw Error('授权范围无效')
+  let items
+  if ('sweep' in intent) {
+    const s = intent.sweep
+    if (!/^sweep-[a-z0-9]+$/.test(s.id) || !digest.test(s.digest)) throw Error('扫描绑定无效')
+    items = [{ sweep: s.id, sweep_sha256: s.digest }]
+  } else {
+    const list = intent.proposals
+    if (!Array.isArray(list) || !list.length || new Set(list.map(p => p.id)).size !== list.length) {
+      throw Error('请选择不同提案')
+    }
+    items = list.map(p => {
+      if (!/^prop-[a-f0-9]{32}$/.test(p.id) || !digest.test(p.digest) || !digest.test(p.base) ||
+          !Number.isSafeInteger(p.version) || p.version < 1) throw Error('提案绑定无效')
+      return { proposal: p.id, content_sha256: p.digest, base_run_sha256: p.base, version: p.version }
+    })
+  }
+  return { request_id: id, items, note: intent.note, confirm: '我授权运行这些提案' }
+}
+
 export async function requestCore(address: Address, method: string, path: string, body?: unknown) {
-  if (typeof path !== 'string' || !(method === 'GET' && readPath.test(path) ||
-      method === 'POST' && ['/v1/locate', '/v1/selections'].includes(path)) ||
+  if (typeof path !== 'string') throw Error('接口路径无效')
+  if (method === 'AUTHORIZE') {
+    body = authorization(path, body as Intent)
+    method = 'POST'
+    path = '/v1/authorizations'
+  } else if (!(method === 'GET' && (readPath.test(path) || branchRead.test(path)) ||
+      method === 'POST' && (['/v1/locate', '/v1/selections'].includes(path) || branchWrite.test(path))) ||
       new URL(path, address.url).href !== new URL(address.url).origin + path) throw Error('接口路径或方法无效')
   const response = await fetch(address.url + path, {
-    method, redirect: 'error', signal: AbortSignal.timeout(60_000),
+    method, redirect: 'error', signal: AbortSignal.timeout(/^\/v1\/(sweeps|contrast|proposals)/.test(path) ? 600_000 : 60_000),
     headers: { Authorization: 'Bearer ' + address.token, 'Content-Type': 'application/json' },
     body: method === 'POST' ? JSON.stringify(body) : undefined
   })

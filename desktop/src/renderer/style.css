@@ -93,3 +93,16 @@ textarea { display: block; width: 100%; margin: 8px 0; cursor: text; resize: ver
 .diagram [data-highlighted=true] rect { fill: #ffefbe }
 .diagram g[role=button]:is(:hover, [data-selected=true], [data-highlighted=true]) .link { stroke: #c1710f; stroke-width: 4 }
 .diagram g:is([data-selected=true], [data-highlighted=true]) text { font-weight: 700 }
+
+.derive fieldset { min-width: 0; padding: 0; margin: 8px 0; border: 0 }
+.derive input:not([type=checkbox]), .derive select {
+  font: inherit; color: inherit; background: white; border: 1px solid var(--rule);
+  padding: 6px; border-radius: 7px; width: 100%; margin: 4px 0 8px;
+}
+.derive button { margin: 3px 4px 3px 0 }
+.derive [aria-pressed=true], .derive button:enabled[data-testid=authorize-confirm] { color: white; background: var(--accent) }
+.derive summary { cursor: pointer; color: var(--accent); padding: 4px 0 }
+.derive dialog { max-width: min(90vw, 560px); color: inherit; border: 0; border-radius: 16px; overflow-wrap: anywhere }
+.derive dialog::backdrop { background: #16353675 }
+.derive .run-choice { display: block; margin: 6px 0 }
+.derive > details, .derive > fieldset + fieldset { padding-top: 12px; border-top: 1px solid var(--rule) }

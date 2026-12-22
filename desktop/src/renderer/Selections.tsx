@@ -1,3 +1,5 @@
+import { Judgments } from './Judgments'
+import type { Judgment } from '../branch'
 import { useState } from 'react'
 import type { Context, Fragment, Selection, Submission } from '../api'
 import { runUnavailable, type CardState, type Write } from './selectionState'
@@ -83,7 +85,8 @@ export function useDraft(context: Context | undefined, write: Write | undefined,
   return { add, disabled, editor }
 }
 
-export function Card({ card, returned, open }: {
+export function Card({ card, returned, open, onJudgments }: {
+  onJudgments?: (versions: Judgment[]) => void
   card: CardState; returned: boolean; open: (entry: Selection) => void
 }) {
   if (card.phase === 'damaged') return <p className="warning">{card.name} · {card.reason}</p>
@@ -112,5 +115,6 @@ export function Card({ card, returned, open }: {
         </>}
     </div>)}
     <button data-testid="selection-back" disabled={!checked} onClick={() => checked && open(entry)}>回到系数</button>
+    {checked && <Judgments entry={entry} update={onJudgments} />}
   </section>
 }

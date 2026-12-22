@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, expect, test, vi } from 'vitest'
 import { handshake, options, requestCore, startCore } from '../src/main/core'
 
@@ -69,4 +70,57 @@ test('显式回环 HTTP 默认端口有效', async () => {
   expect(handshake(JSON.stringify(local))).toEqual(local)
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}')))
   expect(await requestCore(local, 'GET', '/v1/tree')).toEqual({})
+})
+
+test('授权只能通过确认意图由主进程构造，普通 POST 和混选被拒绝', async () => {
+  const auth = JSON.parse(readFileSync('test/fixtures/p03/cell_auth.json', 'utf8'))
+  const pin = auth.items[0]
+  const send = vi.fn().mockResolvedValue(new Response(JSON.stringify(auth)))
+  vi.stubGlobal('fetch', send)
+  const id = 'a'.repeat(32)
+  const intent = { note: auth.note, proposals: [{ id: pin.proposal, digest: pin.content_sha256,
+    base: pin.base_run_sha256, version: pin.version }] }
+  await expect(requestCore(address, 'POST', '/v1/authorizations', { confirm: '我授权运行这些提案' })).rejects.toThrow()
+  await expect(requestCore(address, 'AUTHORIZE', id, { ...intent, sweep: { id: 'sweep-a', digest: id + id } })).rejects.toThrow()
+  expect(send).not.toHaveBeenCalled()
+  expect(await requestCore(address, 'AUTHORIZE', id, intent)).toEqual(auth)
+  expect(send).toHaveBeenCalledWith(address.url + '/v1/authorizations', expect.objectContaining({ method: 'POST' }))
+  expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({ request_id: id, note: intent.note,
+    confirm: '我授权运行这些提案', items: [{ proposal: pin.proposal, version: pin.version,
+      content_sha256: pin.content_sha256, base_run_sha256: pin.base_run_sha256 }] })
+})
+
+test('扫描授权只转发固定摘要，预览和运行严格区分读写路径', async () => {
+  const auth = JSON.parse(readFileSync('test/fixtures/p03/sweep_auth.json', 'utf8'))
+  const pin = auth.items[0]
+  const send = vi.fn().mockImplementation(async () => new Response(JSON.stringify(auth)))
+  vi.stubGlobal('fetch', send)
+  const id = 'b'.repeat(32)
+  const intent = { note: auth.note, sweep: { id: pin.sweep, digest: pin.sweep_sha256 } }
+  await requestCore(address, 'AUTHORIZE', id, intent)
+  expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({ request_id: id, note: auth.note,
+    items: auth.items, confirm: '我授权运行这些提案' })
+  const proposal = '/v1/proposals/prop-' + id
+  for (const path of [proposal + '/runs', '/v1/sweeps/' + pin.sweep + '/runs', '/v1/authorizations']) {
+    await expect(requestCore(address, 'GET', path)).rejects.toThrow()
+  }
+  await expect(requestCore(address, 'POST', '/v1/proposals/prop-' + id + '/previews/1', {})).rejects.toThrow()
+  expect(send).toHaveBeenCalledTimes(1)
+})
+
+test('主进程放行杠杆、提案状态和只读计算，禁止反向方法', async () => {
+  const send = vi.fn(async () => new Response('{}'))
+  vi.stubGlobal('fetch', send)
+  for (const [method, paths] of [
+    ['GET', ['runs/r1/levers', 'proposals', 'proposals/prop-' + 'e'.repeat(32)]],
+    ['POST', ['contrast', 'contrast/verify', 'bounds']]
+  ] as const) {
+    for (const path of paths) {
+      await requestCore(address, method, '/v1/' + path, {})
+      if (path !== 'proposals') {
+        await expect(requestCore(address, method === 'GET' ? 'POST' : 'GET', '/v1/' + path, {})).rejects.toThrow()
+      }
+    }
+  }
+  expect(send).toHaveBeenCalledTimes(6)
 })
