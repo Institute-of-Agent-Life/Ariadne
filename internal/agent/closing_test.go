@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1321,6 +1322,16 @@ func TestReviewInterrupted(t *testing.T) {
 	}
 	if r, e := policy.RiskState(f.s, st.Job); e != nil || policy.Verdict(f.s, r) != nil {
 		t.Fatal("an opinion without a finished job counts", r, e)
+	}
+	// It leaves no trace in the record of the risk either.
+	name := f.work + "/policy/risks/" + st.Job + ".json"
+	was, e := os.ReadFile(name)
+	must(t, e)
+	if e = f.conclude(st.Job); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal(e)
+	}
+	if now, e := os.ReadFile(name); e != nil || !bytes.Equal(was, now) {
+		t.Fatal(string(now), e)
 	}
 	// The job never got its receipt. Nobody may guess it, so asking again is
 	// refused until the researcher settled that one.
