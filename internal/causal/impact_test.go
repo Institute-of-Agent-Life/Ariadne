@@ -577,6 +577,14 @@ func TestFocalOfSameName(t *testing.T) {
 	if x := p.Reruns[slices.IndexFunc(p.Reruns, func(x Rerun) bool { return x.Run == stocked.run["full"] })]; x.State != TargetRemoved {
 		t.Fatalf("%+v", x)
 	}
+	// Nobody can check what a script makes of the column.
+	made := *column("data/panel.csv", "speed")
+	must(t, json.Unmarshal([]byte(`{"name":"speed","rule":"center"}`), &made.Derived))
+	l.gauge(t, "centred", 0, MeasureRequest{Construct: l.construct["speed"], Kind: "column", Column: &made})
+	centred := op(t, "redefine", object{"element": "speed", "fields": object{"measure": l.measure["centred"]}})
+	if got := l.preview(t, "story", 2, op(t, "batch", object{"ops": []Op{centred, control}})).After[0].Estimand[0]; got.State != "no_focal" {
+		t.Fatalf("%+v", got)
+	}
 	// What the researcher named comes first.
 	named := op(t, "set_focal", object{"outcome": "resp", "node": "speed"})
 	p = l.preview(t, "story", 2, op(t, "batch", object{"ops": []Op{other, named, control}})).After[0]

@@ -306,10 +306,6 @@ func TestMatchOtherStudies(t *testing.T) {
 	if x := l.matched(t, t01, "y", stocked.run["derived"]); x.State != Unverifiable || x.Structure != "same" {
 		t.Fatalf("%+v", x)
 	}
-	// Nor does the run say which treatment this model has.
-	if r, err = l.Read(study, t01); err != nil || r.Estimand[0].State != "no_focal" {
-		t.Fatalf("%+v %v", r.Estimand, err)
-	}
 	// Measures of two runs have no run in common.
 	l.construct["mixed-x"], l.measure["mixed-x"] = l.construct["app-x"], l.measure["app-x"]
 	l.construct["mixed-y"], l.measure["mixed-y"] = l.construct["resp"], l.measure["resp"]
@@ -544,7 +540,7 @@ func TestMatchSource(t *testing.T) {
 		}
 	}
 	// The declaration may call its variables what it likes.
-	if x := declare(func(x *lineage.Theory) {
+	rename := func(x *lineage.Theory) {
 		for i := range x.Nodes {
 			x.Nodes[i].ID = "n-" + x.Nodes[i].ID
 		}
@@ -553,7 +549,16 @@ func TestMatchSource(t *testing.T) {
 				x.Edges[i].To = "n-" + e.To
 			}
 		}
-	}); x.State != Match {
+	}
+	if x := declare(rename); x.State != Match {
+		t.Fatalf("%+v", x)
+	}
+	// Two of them have the name of the moderator now.
+	if x := declare(func(x *lineage.Theory) {
+		rename(x)
+		at(x, "w-urgency").From = "n-intent"
+		x.Edges = append(x.Edges, lineage.TheoryEdge{ID: "w-more", From: "n-urgency", To: "resp-warmth", Kind: "moderation", Term: "resp:urgency"})
+	}); x.State != Unverifiable {
 		t.Fatalf("%+v", x)
 	}
 	// The equation is that of the outcome, and not another one with this term.
