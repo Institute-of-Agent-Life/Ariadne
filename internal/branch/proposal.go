@@ -23,6 +23,7 @@ type Input struct {
 	Purpose   string     `json:"purpose"`
 	CreatedBy string     `json:"created_by"`
 	Parents   []string   `json:"parents,omitempty"`
+	Code      *Code      `json:"code,omitempty"`
 }
 type Proposal struct {
 	Schema string `json:"schema"`
@@ -31,6 +32,8 @@ type Proposal struct {
 	Generated     bool   `json:"generated,omitempty"`
 	ContentSHA256 string `json:"content_sha256,omitempty"`
 	CreatedAt     string `json:"created_at,omitempty"`
+	// Set by validate. Nothing can derive changed code without it.
+	change *scriptChange
 }
 
 func proposalID(base, request string) string {
@@ -88,6 +91,14 @@ func (d *Dispatcher) propose(in Input, b *baseData, generated bool) (*Proposal, 
 		return nil, ErrStale
 	}
 	in.Base = b.Base
+	if in.Code != nil {
+		// An omitted list and an empty one, or another key order, are one proposal.
+		code := *in.Code
+		code.Impact.Keys = append([]string{}, code.Impact.Keys...)
+		slices.Sort(code.Impact.Keys)
+		in.Code = &code
+		in.Changes = append([]Change{}, in.Changes...)
+	}
 	p := &Proposal{Schema: "ariadne.proposal/v1", ID: proposalID(b.Run, in.RequestID), Input: in, Generated: generated}
 	if in.Scope == "cell" && len(in.Changes) == 0 {
 		for _, id := range in.Parents {
@@ -133,7 +144,7 @@ func (d *Dispatcher) validate(p *Proposal, b *baseData, creating bool) error {
 	if p.Base != b.Base {
 		return ErrStale
 	}
-	if p.Generated != (p.Scope == "sweep") {
+	if p.Generated != (p.Scope == "sweep") || (p.Code != nil) != (p.Scope == "code") {
 		return ErrScope
 	}
 	if p.Scope == "cell" {
@@ -154,7 +165,20 @@ func (d *Dispatcher) validate(p *Proposal, b *baseData, creating bool) error {
 		}
 		return nil
 	}
-	if len(p.Parents) > 0 || len(p.Changes) != 1 {
+	if len(p.Parents) > 0 {
+		return ErrScope
+	}
+	if p.Code != nil {
+		if p.Changes == nil || len(p.Changes) != 0 {
+			return ErrScope
+		}
+		unit, keys, e := d.references(p, b, creating, slices.Contains([]string{"record", "group", "class", "product"}, p.Code.Impact.Scope))
+		if e != nil {
+			return e
+		}
+		return d.validateCode(p, b, unit, keys)
+	}
+	if len(p.Changes) != 1 {
 		return ErrScope
 	}
 	lever := map[string]string{"group": "restore", "class": "restore", "record": "restore_record", "product": "exclude_product", "definition": "definition", "batch": "dedupe", "sweep": "restore"}[p.Scope]
@@ -163,49 +187,9 @@ func (d *Dispatcher) validate(p *Proposal, b *baseData, creating bool) error {
 	if !ok || c.Lever != lever {
 		return ErrScope
 	}
-	var unit string
-	keys := map[string]bool{}
-	if p.Selection != nil {
-		if p.Generated || p.Selection.Version != 0 {
-			return ErrScope
-		}
-		s, h, e := d.selection(p.Selection.ID, b)
-		if e != nil {
-			return e
-		}
-		if creating && p.Selection.SHA256 == "" {
-			p.Selection = &Reference{ID: s.ID, SHA256: h}
-		}
-		if p.Selection.SHA256 != h {
-			return ErrStale
-		}
-		unit = s.Items[0].Unit
-		for _, x := range s.Items {
-			if l.Kind == "set" && (x.Unit != unit || unit == "" || x.Unit != b.member(x.Record, "unit")) {
-				return ErrScope
-			}
-			keys[x.Record] = true
-		}
-	} else if !p.Generated && l.Kind == "set" {
-		return ErrScope
-	}
-	if ref := p.Judgment; ref != nil {
-		if p.Selection == nil || !valid(ref.ID) || ref.Version < 1 {
-			return ErrScope
-		}
-		j, e := readJSON[Judgment](d.work, judgmentPath(ref.ID, ref.Version))
-		if e != nil {
-			return e
-		}
-		if j.ID != ref.ID || j.Version != ref.Version || j.Selection != p.Selection.ID || j.SelectionSHA256 != p.Selection.SHA256 {
-			return ErrScope
-		}
-		h := hash(encode(j))
-		if creating && ref.SHA256 == "" {
-			p.Judgment = &Reference{ID: ref.ID, Version: ref.Version, SHA256: h}
-		} else if ref.SHA256 != h {
-			return ErrStale
-		}
+	unit, keys, e := d.references(p, b, creating, l.Kind == "set")
+	if e != nil {
+		return e
 	}
 	if l.Kind != "set" {
 		if _, ok := l.Values[c.New]; !ok || c.Old != b.values[lever] || c.New == c.Old || len(c.Base)+len(c.Add)+len(c.Remove) != 0 {
@@ -250,8 +234,8 @@ func (d *Dispatcher) validate(p *Proposal, b *baseData, creating bool) error {
 		}
 	case "class":
 		var want []string
-		for _, k := range sorted(b.data["sample"]) {
-			if b.product(k) == b.product(unit) && !slices.Contains(c.Base, k) {
+		for _, k := range b.class(unit) {
+			if !slices.Contains(c.Base, k) {
 				want = append(want, k)
 			}
 		}
@@ -267,6 +251,61 @@ func (d *Dispatcher) validate(p *Proposal, b *baseData, creating bool) error {
 	}
 	return nil
 }
+
+// references checks the selection and the judgment that a proposal cites.
+// A local effect needs a selection within one unit.
+func (d *Dispatcher) references(p *Proposal, b *baseData, creating, local bool) (string, map[string]bool, error) {
+	var unit string
+	keys := map[string]bool{}
+	if p.Selection != nil {
+		if p.Generated || p.Selection.Version != 0 {
+			return "", nil, ErrScope
+		}
+		s, h, e := d.selection(p.Selection.ID, b)
+		if e != nil {
+			return "", nil, e
+		}
+		if creating && p.Selection.SHA256 == "" {
+			p.Selection = &Reference{ID: s.ID, SHA256: h}
+		}
+		if p.Selection.SHA256 != h {
+			return "", nil, ErrStale
+		}
+		unit = s.Items[0].Unit
+		for _, x := range s.Items {
+			if local && (x.Unit != unit || unit == "" || x.Unit != b.member(x.Record, "unit")) {
+				return "", nil, ErrScope
+			}
+			keys[x.Record] = true
+		}
+	} else if !p.Generated && local {
+		return "", nil, ErrScope
+	}
+	if ref := p.Judgment; ref != nil {
+		if p.Selection == nil || !valid(ref.ID) || ref.Version < 1 {
+			return "", nil, ErrScope
+		}
+		j, e := readJSON[Judgment](d.work, judgmentPath(ref.ID, ref.Version))
+		if e != nil {
+			return "", nil, e
+		}
+		if j.ID != ref.ID || j.Version != ref.Version || j.Selection != p.Selection.ID || j.SelectionSHA256 != p.Selection.SHA256 {
+			return "", nil, ErrScope
+		}
+		h := hash(encode(j))
+		if creating && ref.SHA256 == "" {
+			p.Judgment = &Reference{ID: ref.ID, Version: ref.Version, SHA256: h}
+		} else if ref.SHA256 != h {
+			return "", nil, ErrStale
+		}
+	}
+	return unit, keys, nil
+}
+
+// class lists the units of the same product that are in the sample.
+func (b *baseData) class(unit string) []string {
+	return slices.DeleteFunc(sorted(b.data["sample"]), func(k string) bool { return b.product(k) != b.product(unit) })
+}
 func (c ChangeSet) result() []string {
 	keys := slices.Clone(c.Add)
 	for _, key := range c.Base {
@@ -281,6 +320,9 @@ func (c ChangeSet) result() []string {
 type ChangeSet Change
 
 func (p *Proposal) allows(b *baseData, key, unit string) bool {
+	if p.Code != nil {
+		return p.Code.Impact.allows(b, key, unit)
+	}
 	for _, c := range p.Changes {
 		switch c.Lever {
 		case "dedupe", "definition":

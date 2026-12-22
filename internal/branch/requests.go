@@ -422,10 +422,14 @@ func (d *Dispatcher) PreviewRequest(request, id string) (*Preview, error) {
 			return nil
 		},
 		plan: func(r *httpIndex) error {
-			if _, _, e := d.checked(id); e != nil {
+			p, b, e := d.checked(id)
+			if e != nil {
 				return d.refuse(Request{Proposal: id, RequestID: request}, "", e)
 			}
 			if e := d.agentReady(request, id); e != nil {
+				return e
+			}
+			if _, _, e = d.previewGrant(owner, p, b); e != nil {
 				return e
 			}
 			r.ID = id

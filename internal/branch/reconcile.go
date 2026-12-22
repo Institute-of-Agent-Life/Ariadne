@@ -330,7 +330,7 @@ func (l *ledger) indexRuns(d *Dispatcher, local map[string]bool) error {
 		if x.Mode != "run" || !local[x.Authorization] {
 			continue
 		}
-		b := Binding{RequestID: x.RequestID, Authorization: x.Authorization, Item: x.Item, Proposal: x.Proposal, ContentSHA256: x.ContentSHA256, BaseRun: x.BaseRun, BaseRunSHA256: x.BaseRunSHA256, Preview: x.Preview, SweepKey: x.SweepKey}
+		b := Binding{RequestID: x.RequestID, Authorization: x.Authorization, Item: x.Item, Proposal: x.Proposal, ContentSHA256: x.ContentSHA256, BaseRun: x.BaseRun, BaseRunSHA256: x.BaseRunSHA256, Preview: x.Preview, SweepKey: x.SweepKey, CodeChange: changeID(x)}
 		// P01 records the derivation. Its executor is pinned separately in
 		// the immutable request, reservation and job binding.
 		if prior, ok := l.claims[b.registration()]; ok && prior.matches(x) {
@@ -432,7 +432,7 @@ func (d *Dispatcher) authorizedBinding(b Binding) bool {
 		return false
 	}
 	p, e := d.Proposal(b.Proposal)
-	if e != nil || p.Base.Run != b.BaseRun || p.Base.RunSHA256 != b.BaseRunSHA256 || p.ContentSHA256 != b.ContentSHA256 {
+	if e != nil || p.Base.Run != b.BaseRun || p.Base.RunSHA256 != b.BaseRunSHA256 || p.ContentSHA256 != b.ContentSHA256 || p.codeID() != b.CodeChange {
 		return false
 	}
 	return item == (Item{Proposal: b.Proposal, ContentSHA256: b.ContentSHA256, BaseRunSHA256: b.BaseRunSHA256, Version: b.Preview.Version, PreviewSHA256: b.Preview.SHA256})

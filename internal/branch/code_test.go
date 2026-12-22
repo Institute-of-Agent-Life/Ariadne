@@ -1,0 +1,1127 @@
+package branch
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+)
+
+// The base already counts one product month without merging. Its declaration
+// therefore covers the rule that the changed scripts apply to another month.
+const (
+	edited   = "scripts/pipeline.py"
+	target   = "01-2025-05"
+	stranger = "02-2025-05"
+)
+
+type codeFixture struct {
+	*fixture
+	sel, mark string
+}
+
+func codeSetup(t *testing.T) *codeFixture {
+	t.Helper()
+	f := setup(t, "t01", "restore-one", nil)
+	return &codeFixture{f, f.selection(t, f.member(t, target)), filepath.Join(t.TempDir(), "starts")}
+}
+func (f *fixture) member(t *testing.T, unit string) string {
+	t.Helper()
+	u, e := lineage.Open(filepath.Join(f.runs, f.base)).Unit(unit)
+	must(t, e)
+	return u.Members[0].Key
+}
+func (f *fixture) original(t *testing.T, file string) string {
+	t.Helper()
+	return string(read(t, filepath.Join(f.runs, f.base, "evidence/files", file)))
+}
+
+// script counts every record in the units that match the condition, and
+// leaves one line outside the study for each start.
+func (f *codeFixture) script(t *testing.T, condition string) string {
+	t.Helper()
+	old := f.original(t, edited)
+	next := strings.Replace(old, "\nimport clean\n", fmt.Sprintf(`
+import clean
+
+formal = "--preview" not in sys.argv
+with open(%q, "a") as mark:
+    mark.write("run\n" if formal else "preview\n")
+aggregate = clean.aggregate
+
+
+def changed(unit, records, rule, *rest):
+    key = unit["unit"]
+    return aggregate(unit, records, "all" if %s else rule, *rest)
+
+
+clean.aggregate = changed
+`, f.mark, condition), 1)
+	if next == old {
+		t.Fatal("fixture mismatch")
+	}
+	return next
+}
+func (f *codeFixture) starts(t *testing.T, want ...string) {
+	t.Helper()
+	raw, e := os.ReadFile(f.mark)
+	if e != nil && !os.IsNotExist(e) {
+		t.Fatal(e)
+	}
+	if got := strings.Fields(string(raw)); !slices.Equal(got, want) {
+		t.Fatalf("starts=%v want %v", got, want)
+	}
+}
+
+// record writes files as the assistant does. The kind is what it claims.
+func record(t *testing.T, work string, files []changedFile, data ...string) Code {
+	t.Helper()
+	id := "cc-" + canonical(map[string]any{"job": "job-fake", "files": files})[:32]
+	raw := encode(map[string]any{"job": "job-fake", "files": files, "diff": "synthetic"})
+	dir := filepath.Join(work, "code_changes")
+	must(t, os.MkdirAll(filepath.Join(dir, id+".files"), 0700))
+	for _, s := range data {
+		must(t, os.WriteFile(filepath.Join(dir, id+".files", sum([]byte(s))), []byte(s), 0600))
+	}
+	must(t, os.WriteFile(filepath.Join(dir, id+".json"), raw, 0600))
+	return Code{ID: id, SHA256: sum(raw)}
+}
+func (f *fixture) change(t *testing.T, edits map[string]string) Code {
+	t.Helper()
+	var files []changedFile
+	for _, name := range slices.Sorted(maps.Keys(edits)) {
+		x := changedFile{Path: name, Op: "add", After: sum([]byte(edits[name])), Kind: "code"}
+		if old, e := os.ReadFile(filepath.Join(f.runs, f.base, "evidence/files", name)); e == nil {
+			x.Op, x.Before = "modify", sum(old)
+		}
+		files = append(files, x)
+	}
+	return record(t, f.work, files, slices.Collect(maps.Values(edits))...)
+}
+func codeInput(f *codeFixture, code Code, scope string, keys ...string) Input {
+	code.Impact = Impact{scope, keys}
+	in := input(f.base, "code", f.sel, Change{})
+	in.Changes = nil
+	in.Code = &code
+	in.RequestID = sum(encode(code))[:32]
+	return in
+}
+func (f *fixture) object(t *testing.T, p *Proposal) policy.Object {
+	t.Helper()
+	o, e := f.policyObject(&jobs.Job{Binding: jobs.Binding{Kind: "run", Proposal: p.ID, ContentSHA256: p.ContentSHA256, CodeChange: p.codeID()}})
+	must(t, e)
+	return o
+}
+func grant(id, action string, o policy.Object) policy.Grant {
+	return policy.Grant{ID: id, Fingerprint: policy.Local(), Action: action, Object: o, ExpiresAt: time.Now().Add(time.Hour)}
+}
+func (f *fixture) allow(t *testing.T, grants ...policy.Grant) {
+	t.Helper()
+	s := f.Jobs()
+	p, e := policy.Current(s, "t01")
+	must(t, e)
+	version := p.Version
+	p.Study = "t01"
+	p.Grants = grants
+	must(t, policy.Publish(s, p, true, version))
+}
+func (f *fixture) allowAll(t *testing.T, p *Proposal) {
+	t.Helper()
+	o := f.object(t, p)
+	f.allow(t, grant("view", "preview", o), grant("execute", "run_derived", o))
+}
+
+func TestCodeOneGroup(t *testing.T) {
+	t.Parallel()
+	f := codeSetup(t)
+	archive := requestSnapshot(t, filepath.Join(f.runs, f.base))
+	next := f.script(t, `key == "`+target+`"`)
+	code := f.change(t, map[string]string{edited: next})
+	p := f.propose(t, codeInput(f, code, "group", target))
+	if string(encode(p.Changes)) != "[]" {
+		t.Fatal(string(encode(p)))
+	}
+	f.allowAll(t, p)
+	v, e := f.PreviewRequest("look", p.ID)
+	must(t, e)
+	if v.Status != "succeeded" || !v.InScope || len(v.Units) != 1 || v.Units[0].Unit != target || v.UnchangedCount != 47 || v.Counts["entered"] == 0 || len(v.NearMisses) == 0 {
+		t.Fatalf("%s %s %v %v %d", v.Status, v.Error, v.Outside, v.Units, v.UnchangedCount)
+	}
+	// The lever with the same meaning is an independent result.
+	lever := f.propose(t, input(f.base, "group", f.sel, Change{Lever: "restore", Base: []string{focus}, Add: []string{target}}))
+	same, e := f.Preview(lever.ID)
+	must(t, e)
+	if !maps.Equal(v.Outputs, same.Outputs) || !reflect.DeepEqual(v.NearMisses, same.NearMisses) {
+		t.Fatal(v.Outputs, same.Outputs)
+	}
+	a, e := f.Authorize("tester", "", []Item{{Proposal: p.ID, Version: v.Version}}, 1)
+	must(t, e)
+	req := Request{Proposal: p.ID, Authorization: a.ID, RequestID: "formal", RequestedBy: "tester"}
+	r := f.execute(t, req, 613)
+	f.starts(t, "preview", "run")
+
+	j, e := f.Jobs().Get(jobs.ID("formal"))
+	must(t, e)
+	b, e := f.Dispatcher.base(f.base)
+	must(t, e)
+	want := map[string]string{}
+	for _, file := range b.manifest.Files {
+		if file.Role == "script" {
+			want[file.Path] = file.SHA256
+		}
+	}
+	want[edited] = sum([]byte(next))
+	if !maps.Equal(j.Receipt.Scripts, want) {
+		t.Fatal(j.Receipt.Scripts)
+	}
+	run, e := baseline.OpenVerified(filepath.Join(f.runs, r.Run))
+	must(t, e)
+	defer run.Close()
+	if x := run.Record.Derivation.CodeChange; x == nil || x.ID != code.ID || x.SHA256 != code.SHA256 {
+		t.Fatal(x)
+	}
+	if !reflect.DeepEqual(run.Manifest.Steps, b.manifest.Steps) {
+		t.Fatal("changed argv")
+	}
+	note := "modify " + edited
+	for _, text := range []string{run.Manifest.Spec.Parameters, lineage.Open(filepath.Join(f.runs, r.Run)).Declaration.Branch.Purpose} {
+		if !strings.Contains(text, code.ID) || !strings.Contains(text, note) {
+			t.Fatal(text)
+		}
+	}
+	for _, name := range []string{"look", "formal"} {
+		var reg registration
+		must(t, json.Unmarshal(read(t, filepath.Join(f.work, "requests", name+".json")), &reg))
+		if reg.CodeChange != code.ID || reg.Executor != policy.Local() || len(reg.GrantIDs) != 1 || reg.PolicyVersion != 1 {
+			t.Fatalf("%s %+v", name, reg)
+		}
+	}
+
+	// A later policy does not turn either request into another one.
+	f.allow(t)
+	f.reopen(t)
+	again, e := f.PreviewRequest("look", p.ID)
+	must(t, e)
+	if !reflect.DeepEqual(again, v) {
+		t.Fatal("another preview")
+	}
+	got, e := f.Run(req)
+	must(t, e)
+	if *got != *r {
+		t.Fatal(got)
+	}
+	f.starts(t, "preview", "run")
+	if !reflect.DeepEqual(archive, requestSnapshot(t, filepath.Join(f.runs, f.base))) {
+		t.Fatal("base archive changed")
+	}
+	if out, e := f.contrast(t, r.Run); e != nil {
+		t.Fatal(string(out))
+	}
+
+	// Only an exception can be adopted. Only levers can be combined or swept.
+	if _, e = f.Adopt(p.ID, r.Run, "tester"); !errors.Is(e, ErrScope) {
+		t.Fatal(e)
+	}
+	batch := f.propose(t, input(f.base, "batch", "", Change{Lever: "dedupe", Old: "text", New: "all"}))
+	for _, ids := range [][]string{{p.ID, batch.ID}, {batch.ID, p.ID}, {p.ID, p.ID}} {
+		in := input(f.base, "cell", "", Change{})
+		in.Changes, in.Parents = nil, ids
+		if _, e = f.Propose(in); !errors.Is(e, ErrScope) {
+			t.Fatal(e)
+		}
+	}
+	entry := SweepEntry{target, Item{Proposal: p.ID, Version: 1}}
+	if _, e = f.sweepProposal(&Sweep{Expected: []string{target}}, b, entry); !errors.Is(e, ErrScope) {
+		t.Fatal(e)
+	}
+
+	// Agreement with the preview is not enough. The run itself must also stay
+	// within the impact.
+	x, e := decodeRun(j)
+	must(t, e)
+	receipt, e := f.runReceipt(x.Binding, r.Run, p, b)
+	must(t, e)
+	if receipt.Outcome != "succeeded" {
+		t.Fatal(receipt)
+	}
+	narrow := *p
+	narrow.Code = &Code{ID: p.Code.ID, SHA256: p.Code.SHA256, Impact: Impact{"group", []string{stranger}}}
+	receipt, e = f.runReceipt(x.Binding, r.Run, &narrow, b)
+	must(t, e)
+	if receipt.Outcome != "failed" || receipt.Reason != "preview_mismatch" || !slices.Contains(receipt.Keys, target) {
+		t.Fatal(receipt)
+	}
+}
+
+// contrast runs the installed command, because its package imports this one.
+func (f *fixture) contrast(t *testing.T, run string) ([]byte, error) {
+	t.Helper()
+	return exec.Command(commandBin(t, ""), "contrast", "-runs", f.runs, "-workspace", f.work, "-base", f.base, "-against", run).CombinedOutput()
+}
+
+func TestCodeNewScript(t *testing.T) {
+	t.Parallel()
+	f := codeSetup(t)
+	extra := "scripts/rules/extra.py"
+	caller := strings.Replace(f.script(t, "extra.applies(key)"), "\nimport clean\n", "\nimport clean\nfrom rules import extra\n", 1)
+	added := fmt.Sprintf(`import sys
+
+with open(%q, "a") as mark:
+    mark.write("added\n")
+
+
+def applies(key):
+    return key == %q
+`, f.mark, target)
+	p := f.propose(t, codeInput(f, f.change(t, map[string]string{edited: caller, extra: added}), "group", target))
+	f.allowAll(t, p)
+	req := f.authorize(t, p)
+	f.starts(t, "added", "preview")
+	f.execute(t, req, 613)
+	f.starts(t, "added", "preview", "added", "run")
+	j, e := f.Jobs().Get(jobs.ID(req.RequestID))
+	must(t, e)
+	if len(j.Receipt.Scripts) != 4 || j.Receipt.Scripts[extra] != sum([]byte(added)) || j.Receipt.Scripts[edited] != sum([]byte(caller)) {
+		t.Fatal(j.Receipt.Scripts)
+	}
+}
+
+func TestCodeDrift(t *testing.T) {
+	for name, condition := range map[string]string{
+		"outside": `key == "` + target + `" or formal and key == "` + stranger + `"`,
+		"inside":  `key == "` + target + `" and not formal`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := codeSetup(t)
+			p := f.propose(t, codeInput(f, f.change(t, map[string]string{edited: f.script(t, condition)}), "group", target))
+			f.allowAll(t, p)
+			v, e := f.Preview(p.ID)
+			must(t, e)
+			if !v.InScope {
+				t.Fatal(v.Outside)
+			}
+			a, e := f.Authorize("tester", "", []Item{{Proposal: p.ID, Version: v.Version}}, 3)
+			must(t, e)
+			req := Request{Proposal: p.ID, Authorization: a.ID, RequestID: "drift", RequestedBy: "tester"}
+			opt := RunOptions{Deterministic: true, Random: "none"}
+			r, e := f.RunWithOptions(req, opt)
+			must(t, e)
+			unit := map[string]string{"outside": stranger, "inside": target}[name]
+			checkMismatch(t, f.fixture, r, unit)
+			keys := strings.Split(r.Differences, ",")
+			if other := map[string]string{"outside": target, "inside": stranger}[name]; slices.Contains(keys, other) || len(keys) < 2 {
+				t.Fatal(keys)
+			}
+			j, e := f.Jobs().Get(jobs.ID("drift"))
+			must(t, e)
+			if j.Outcome != "failed" || j.Receipt.Reason != "preview_mismatch" || !slices.Equal(j.Receipt.Keys, keys) {
+				t.Fatal(j.Outcome, j.Receipt)
+			}
+			if out, e := f.contrast(t, r.Run); e == nil || !bytes.Contains(out, []byte("隔离")) {
+				t.Fatalf("compared %s", out)
+			}
+			if _, e = f.Adopt(p.ID, r.Run, "tester"); !errors.Is(e, ErrQuarantine) {
+				t.Fatal(e)
+			}
+			run, e := baseline.OpenVerified(filepath.Join(f.runs, r.Run))
+			must(t, e)
+			defer run.Close()
+			if e = f.CheckRunEvidence(r.Run, r.RunSHA256, run.Record.Status, run.Record.Derivation); !errors.Is(e, ErrQuarantine) {
+				t.Fatal(e)
+			}
+			got, e := f.RunWithOptions(req, opt)
+			must(t, e)
+			if *got != *r {
+				t.Fatal(got)
+			}
+			req.RequestID = "reuse"
+			reuse := opt
+			reuse.ReuseFrom = j.ID
+			if _, e = f.RunWithOptions(req, reuse); !errors.Is(e, ErrConflict) {
+				t.Fatal(e)
+			}
+			// Nothing is offered either, so the next request runs again.
+			got, e = f.RunWithOptions(req, opt)
+			must(t, e)
+			if got.Run == r.Run || got.Reason != "preview_mismatch" {
+				t.Fatal(got)
+			}
+			f.starts(t, "preview", "run", "run")
+		})
+	}
+}
+
+func TestCodeOutside(t *testing.T) {
+	t.Parallel()
+	f := codeSetup(t)
+	p := f.propose(t, codeInput(f, f.change(t, map[string]string{edited: f.script(t, `key in ("`+target+`", "`+stranger+`")`)}), "group", target))
+	f.allowAll(t, p)
+	v, e := f.Preview(p.ID)
+	must(t, e)
+	if v.Status != "succeeded" || v.InScope || !slices.Contains(v.Outside, stranger) || slices.Contains(v.Outside, target) {
+		t.Fatal(v.Status, v.InScope, v.Outside)
+	}
+	if _, e = f.Authorize("tester", "", []Item{{Proposal: p.ID, Version: v.Version}}, 1); !errors.Is(e, ErrStale) {
+		t.Fatal(e)
+	}
+	_, e = f.Run(Request{Proposal: p.ID, RequestID: "none", RequestedBy: "tester"})
+	denied(t, e)
+	f.starts(t, "preview")
+}
+
+// A preview that proves nothing gives no ground for an authorization.
+func TestCodeNoResult(t *testing.T) {
+	t.Parallel()
+	f := codeSetup(t)
+	for name, body := range map[string]string{
+		"gap":   `print("缺少統計環境", file=sys.stderr); sys.exit(3)`,
+		"exit":  `sys.exit(8)`,
+		"empty": `sys.exit(0)`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			code := f.change(t, map[string]string{edited: "import sys\n" + body + "\n"})
+			p := f.propose(t, codeInput(f, code, "group", target))
+			f.allowAll(t, p)
+			v, e := f.Preview(p.ID)
+			must(t, e)
+			if v.Status == "succeeded" || v.InScope || (v.Status == "gap") != (name == "gap") {
+				t.Fatal(v.Status, v.InScope, v.Error)
+			}
+			_, e = f.Authorize("tester", "", []Item{{Proposal: p.ID, Version: v.Version}}, 1)
+			denied(t, e)
+		})
+		t.Run("formal "+name, func(t *testing.T) {
+			next := strings.Replace(f.script(t, `key == "`+target+`"`), "    clean.clean(args)\n", "    if formal:\n        "+body+"\n    clean.clean(args)\n", 1)
+			p := f.propose(t, codeInput(f, f.change(t, map[string]string{edited: next}), "group", target))
+			f.allowAll(t, p)
+			r, e := f.Run(f.authorize(t, p))
+			must(t, e)
+			if r.Status != "failed" || (r.Gap != "") != (name == "gap") {
+				t.Fatal(r)
+			}
+			_, e = f.Adopt(p.ID, r.Run, "tester")
+			denied(t, e)
+		})
+	}
+}
+
+func TestCodeGrants(t *testing.T) {
+	t.Parallel()
+	f := codeSetup(t)
+	p := f.propose(t, codeInput(f, f.change(t, map[string]string{edited: f.script(t, `key == "`+target+`"`)}), "group", target))
+	o := f.object(t, p)
+	lever := f.propose(t, input(f.base, "group", f.sel, Change{Lever: "restore", Base: []string{focus}, Add: []string{target}}))
+	old := f.object(t, lever)
+	old.Scopes = o.Scopes
+	if slices.Equal(old.Scripts, o.Scripts) || o.ChangeSHA256 != p.Code.SHA256 {
+		t.Fatal(o)
+	}
+	edit := func(o policy.Object, fn func(*policy.Object)) policy.Object { fn(&o); return o }
+	both := func(a, b policy.Object) []policy.Grant {
+		return []policy.Grant{grant("view", "preview", a), grant("execute", "run_derived", b)}
+	}
+	unmarked := edit(o, func(o *policy.Object) { o.ChangeSHA256 = "" })
+	expired := both(o, o)
+	for i := range expired {
+		expired[i].ExpiresAt = time.Now().Add(-time.Hour)
+	}
+	refused := func(t *testing.T, name string, starts []string, send func(string) error) {
+		t.Helper()
+		if e := send(name); !errors.Is(e, policy.ErrDenied) {
+			t.Fatal(e)
+		}
+		if !bytes.Contains(read(t, f.work+"/refusals.jsonl"), []byte(`"request_id":"`+name+`"`)) {
+			t.Fatal("no refusal")
+		}
+		if _, e := f.Jobs().Get(jobs.ID(name)); !os.IsNotExist(e) {
+			t.Fatal("registered", e)
+		}
+		noDebit(t, f.fixture, name)
+		f.starts(t, starts...)
+	}
+	view := func(name string) error { _, e := f.PreviewRequest(name, p.ID); return e }
+	for name, grants := range map[string][]policy.Grant{
+		"none": nil, "expired": expired, "run only": both(o, o)[1:],
+		"unmarked":     both(unmarked, o),
+		"other change": both(edit(o, func(o *policy.Object) { o.ChangeSHA256 = sum(nil) }), o),
+		"old scripts":  both(edit(old, func(x *policy.Object) { x.ChangeSHA256 = o.ChangeSHA256 }), o),
+		"lever scope":  both(edit(o, func(o *policy.Object) { o.Scopes = []string{"group"} }), o),
+	} {
+		t.Run("preview "+name, func(t *testing.T) {
+			f.allow(t, grants...)
+			refused(t, "preview-"+strings.ReplaceAll(name, " ", "-"), nil, view)
+			if _, e := f.Preview(p.ID); !errors.Is(e, policy.ErrDenied) {
+				t.Fatal(e)
+			}
+			f.starts(t)
+			if names, e := list(f.Dispatcher.work, p.dir()+"/previews"); e != nil || len(names) != 0 {
+				t.Fatal(names, e)
+			}
+		})
+	}
+	f.allow(t, both(o, o)...)
+	v, e := f.PreviewRequest("view", p.ID)
+	must(t, e)
+	a, e := f.Authorize("tester", "", []Item{{Proposal: p.ID, Version: v.Version}}, 2)
+	must(t, e)
+	req := Request{Proposal: p.ID, Authorization: a.ID, RequestedBy: "tester"}
+	run := func(name string) error { req.RequestID = name; _, e := f.Run(req); return e }
+	for name, grants := range map[string][]policy.Grant{
+		"revoked": nil, "expired": expired, "preview only": both(o, o)[:1], "old scripts": both(o, old),
+	} {
+		t.Run("run "+name, func(t *testing.T) {
+			f.allow(t, grants...)
+			refused(t, "run-"+strings.ReplaceAll(name, " ", "-"), []string{"preview"}, run)
+		})
+	}
+	f.allow(t, both(o, o)...)
+	t.Run("old authorization", func(t *testing.T) {
+		other := req
+		other.Authorization = f.authorize(t, lever).Authorization
+		other.RequestID = "old-authorization"
+		if _, e := f.Run(other); !errors.Is(e, ErrUnauthorized) {
+			t.Fatal(e)
+		}
+		f.starts(t, "preview")
+	})
+	// The grant can disappear between the registration and the start.
+	for _, kind := range []string{"preview", "run"} {
+		t.Run("revoked "+kind, func(t *testing.T) {
+			f.allow(t, both(o, o)...)
+			f.interrupt = func(stage string) error {
+				if stage == "run-lock" {
+					d, e := Open(f.runs, f.work)
+					must(t, e)
+					defer d.Close()
+					(&fixture{Dispatcher: d}).allow(t)
+				}
+				return nil
+			}
+			name := "late-" + kind
+			if kind == "preview" {
+				denied(t, view(name))
+			} else {
+				run(name)
+			}
+			f.interrupt = nil
+			f.reopen(t)
+			f.starts(t, "preview")
+			j, e := f.Jobs().Get(jobs.ID(name))
+			must(t, e)
+			if j.Exec != "abandoned" || !j.StopRequested {
+				t.Fatal(j.Exec, j.Outcome)
+			}
+			noDebit(t, f.fixture, name)
+		})
+	}
+	// A used-up grant gives way to another. Without one the limit is reported.
+	t.Run("limit", func(t *testing.T) {
+		grants := both(o, o)
+		grants[1].Limits.Count = 1
+		f.allow(t, grants...)
+		must(t, run("counted"))
+		if e := run("over"); !errors.Is(e, budget.ErrLimit) {
+			t.Fatal(e)
+		}
+		f.allow(t, append(grants, grant("more", "run_derived", o))...)
+		must(t, run("second"))
+		j, e := f.Jobs().Get(jobs.ID("second"))
+		must(t, e)
+		if !slices.Equal(j.GrantIDs, []string{"more"}) {
+			t.Fatal(j.GrantIDs)
+		}
+		f.starts(t, "preview", "run", "run")
+	})
+	// A job cannot pass for a lever by leaving out the change, or claim one
+	// that its proposal does not have.
+	t.Run("forged", func(t *testing.T) {
+		f.allow(t, both(o, o)...)
+		s := f.Jobs()
+		for _, tc := range []struct {
+			p      *Proposal
+			change string
+		}{{p, ""}, {p, lever.ID}, {lever, p.Code.ID}} {
+			j := &jobs.Job{ID: jobs.ID("forged"), Exec: "registered", Version: 1, Runs: f.runs, Binding: jobBinding("forged", "preview", tc.p.ID, tc.p.ContentSHA256, nil)}
+			j.CodeChange, j.GrantIDs, j.PolicyVersion = tc.change, []string{"view"}, 1
+			if tc.p == p {
+				denied(t, s.Check(j))
+			}
+			if _, e := f.Dispatcher.execute(j, nil); !errors.Is(e, ErrStale) {
+				t.Fatal(tc.change, e)
+			}
+		}
+	})
+	// A lever needs no grant, and records none.
+	t.Run("lever", func(t *testing.T) {
+		f.allow(t)
+		f.execute(t, f.authorize(t, lever), 613)
+		j, e := f.Jobs().Get(jobs.ID(lever.RequestID))
+		must(t, e)
+		if len(j.GrantIDs) != 0 || j.PolicyVersion != 0 || j.CodeChange != "" {
+			t.Fatal(j.Binding)
+		}
+	})
+}
+
+func TestCodeAgent(t *testing.T) {
+	t.Parallel()
+	f := codeSetup(t)
+	p := f.propose(t, codeInput(f, f.change(t, map[string]string{edited: f.script(t, `key == "`+target+`"`)}), "group", target))
+	o := f.object(t, p)
+	a := Agent{Executor: confirmedAgent(t, f.Jobs(), policy.Executor{Kind: "cli", Model: policy.Model{Vendor: "synthetic", Name: "fixture", Version: "1"}}).Fingerprint(), GrantIDs: []string{"view", "execute"}, PolicyVersion: 1}
+	pol := policy.Policy{Study: "t01", Channels: map[string]policy.Channel{"test": {Fingerprint: a.Executor, Autonomy: "trial", Egress: "summary"}}, Grants: []policy.Grant{grant("view", "preview", o), grant("execute", "run_derived", o)}}
+	// The researcher's grants do not extend to an agent.
+	must(t, policy.Publish(f.Jobs(), pol, true, 0))
+	if _, e := f.AgentPreview(a, "borrowed", p.ID); !errors.Is(e, policy.ErrDenied) {
+		t.Fatal(e)
+	}
+	agentEvidence(t, f.fixture, "borrowed", a, true)
+	for i := range pol.Grants {
+		pol.Grants[i].Fingerprint = a.Executor
+	}
+	must(t, policy.Publish(f.Jobs(), pol, true, 1))
+	a.PolicyVersion = 2
+	_, e := f.Preview(p.ID)
+	if !errors.Is(e, policy.ErrDenied) {
+		t.Fatal(e)
+	}
+	v, e := f.AgentPreview(a, "agent-view", p.ID)
+	must(t, e)
+	auth, e := f.Authorize("tester", "", []Item{{Proposal: p.ID, Version: v.Version}}, 1)
+	must(t, e)
+	r, e := f.AgentRun(a, Request{Proposal: p.ID, Authorization: auth.ID, RequestID: "agent-formal", RequestedBy: "tester"})
+	must(t, e)
+	checkCount(t, f.fixture, r, 613)
+	for _, name := range []string{"agent-view", "agent-formal"} {
+		if j := agentEvidence(t, f.fixture, name, a, false); j.CodeChange != p.Code.ID {
+			t.Fatal(j.Binding)
+		}
+	}
+	// The same request number belongs to the agent.
+	f.allowAll(t, p)
+	if _, e = f.PreviewRequest("agent-view", p.ID); !errors.Is(e, ErrConflict) {
+		t.Fatal(e)
+	}
+	f.starts(t, "preview", "run")
+}
+
+func TestCodeRefusedChanges(t *testing.T) {
+	t.Parallel()
+	f := codeSetup(t)
+	next := f.script(t, "True")
+	body := "print(1)\n"
+	before := func(file string) string { return sum([]byte(f.original(t, file))) }
+	modify := changedFile{edited, "modify", before(edited), sum([]byte(next)), "code"}
+	add := func(name string) changedFile { return changedFile{name, "add", "", sum([]byte(body)), "code"} }
+	for name, files := range map[string][]changedFile{
+		"before":           {{edited, "modify", sum(nil), modify.After, "code"}},
+		"unchanged":        {{edited, "modify", modify.Before, modify.Before, "code"}},
+		"claimed as data":  {{edited, "modify", modify.Before, modify.After, "data"}},
+		"delete":           {{edited, "delete", modify.Before, modify.After, "code"}},
+		"data":             {{"data/comments.csv", "modify", before("data/comments.csv"), modify.After, "code"}},
+		"support":          {{"levers.json", "modify", before("levers.json"), modify.After, "code"}},
+		"not registered":   {{"scripts/other.py", "modify", sum(nil), modify.After, "code"}},
+		"unknown op":       {{edited, "rename", modify.Before, modify.After, "code"}},
+		"add over script":  {add("scripts/clean.py")},
+		"add with before":  {{"scripts/new.py", "add", sum(nil), sum([]byte(body)), "code"}},
+		"case":             {add("scripts/Clean.py")},
+		"case of another":  {add("scripts/New.py"), add("scripts/new.py")},
+		"file in file":     {add("scripts/clean.py/new.py")},
+		"file as dir":      {add("scripts/new.py"), add("scripts/new.py/more.py")},
+		"absolute":         {add("/scripts/new.py")},
+		"parent":           {add("scripts/../../new.py")},
+		"parent inside":    {add("scripts/../scripts/new.py")},
+		"backslash":        {add(`scripts/a\new.py`)},
+		"metadata":         {add("scripts/._new.py")},
+		"elsewhere":        {add("data/new.py")},
+		"root":             {add("new.py")},
+		"prefix":           {add("scripts2/new.py")},
+		"extension":        {add("scripts/new.sh")},
+		"extension case":   {add("scripts/new.PY")},
+		"no extension":     {add("scripts/py")},
+		"csv":              {add("scripts/new.csv")},
+		"one bad of two":   {modify, add("scripts/z.txt")},
+		"order":            {add("scripts/z.py"), add("scripts/a.py")},
+		"repeated":         {add("scripts/a.py"), add("scripts/a.py")},
+		"nothing":          {},
+		"digest traversal": {{edited, "modify", modify.Before, "../" + f.base, "code"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, e := f.Propose(codeInput(f, record(t, f.work, files, next, body, f.original(t, edited)), "batch"))
+			if !errors.Is(e, ErrScope) && !errors.Is(e, ErrInvalid) {
+				t.Fatal(e)
+			}
+		})
+	}
+	code := record(t, f.work, []changedFile{modify, add("scripts/sub/new.do")}, next, body)
+	file := filepath.Join(f.work, "code_changes", code.ID+".json")
+	raw := string(read(t, file))
+	for name, text := range map[string]string{
+		"id":            strings.Replace(raw, `"job":"job-fake"`, `"job":"job-other"`, 1),
+		"unknown field": strings.Replace(raw, `{"diff"`, `{"x":1,"diff"`, 1),
+		"file field":    strings.Replace(raw, `"kind":"code"`, `"kind":"code","x":1`, 1),
+		"field case":    strings.Replace(raw, `"kind"`, `"Kind"`, 1),
+		"twice":         strings.Replace(raw, `"diff":`, `"diff":"","diff":`, 1),
+		"no diff":       strings.Replace(raw, `"diff":"synthetic",`, "", 1),
+		"no before":     strings.Replace(raw, `"before_sha256":"",`, "", 1),
+		"tail":          raw + "{}",
+		"cut":           raw[:len(raw)-1],
+	} {
+		t.Run(name, func(t *testing.T) {
+			if text == raw {
+				t.Fatal("fixture mismatch")
+			}
+			must(t, os.WriteFile(file, []byte(text), 0600))
+			defer func() { must(t, os.WriteFile(file, []byte(raw), 0600)) }()
+			changed := code
+			_, e := f.Propose(codeInput(f, changed, "batch"))
+			if !errors.Is(e, ErrStale) {
+				t.Fatal("digest", e)
+			}
+			changed.SHA256 = sum([]byte(text))
+			_, e = f.Propose(codeInput(f, changed, "batch"))
+			if !errors.Is(e, ErrStale) && !errors.Is(e, ErrInvalid) {
+				t.Fatal("content", e)
+			}
+		})
+	}
+	content := filepath.Join(f.work, "code_changes", code.ID+".files", modify.After)
+	for name, damage := range map[string]func(*testing.T){
+		"altered": func(t *testing.T) { must(t, os.WriteFile(content, []byte(next+"#"), 0600)) },
+		"missing": func(t *testing.T) {},
+		"symlink": func(t *testing.T) {
+			other := filepath.Join(f.work, "same-bytes")
+			must(t, os.WriteFile(other, []byte(next), 0600))
+			must(t, os.Symlink(other, content))
+		},
+		"directory link": func(t *testing.T) {
+			dir := filepath.Dir(content)
+			must(t, os.WriteFile(content, []byte(next), 0600))
+			must(t, os.Rename(dir, dir+"-moved"))
+			must(t, os.Symlink(dir+"-moved", dir))
+			t.Cleanup(func() { must(t, os.Remove(dir)); must(t, os.Rename(dir+"-moved", dir)) })
+		},
+	} {
+		t.Run("content "+name, func(t *testing.T) {
+			must(t, os.RemoveAll(content))
+			damage(t)
+			_, e := f.Propose(codeInput(f, code, "batch"))
+			denied(t, e)
+		})
+	}
+	names, e := list(f.Dispatcher.work, "proposals")
+	must(t, e)
+	if len(names) != 0 {
+		t.Fatal(names)
+	}
+	must(t, os.RemoveAll(content))
+	must(t, os.WriteFile(content, []byte(next), 0600))
+	f.propose(t, codeInput(f, code, "batch"))
+}
+
+// The example keeps its scripts apart from its outputs. Another study may not.
+func TestCodeReservedNames(t *testing.T) {
+	t.Parallel()
+	f := codeSetup(t)
+	b, e := f.Dispatcher.base(f.base)
+	must(t, e)
+	check := func(name string) error {
+		return b.admits(&scriptChange{Files: []changedFile{{Path: name, Op: "add", After: sum(nil), Kind: "code"}}})
+	}
+	must(t, check("scripts/made.py"))
+	if e := check("made.py"); !errors.Is(e, ErrScope) {
+		t.Fatal(e)
+	}
+	stdout, sample, image := "log.py", "ref/sample.py", "ref/image.py"
+	b.manifest.Files = append(b.manifest.Files, baseline.Source{Path: "main.py", Role: "script", SHA256: sum(nil)})
+	b.manifest.Steps[0].Outputs = append(b.manifest.Steps[0].Outputs, "Made.py")
+	b.manifest.Steps[0].Stdout = &stdout
+	b.manifest.Reference.Files = map[string]string{"out/table.csv": "ref/table.py"}
+	b.manifest.Reference.SampleFile, b.manifest.Reference.Image = &sample, &image
+	level := b.decl.Levels["unit"]
+	level.File = "outputs/declared.py"
+	b.decl.Levels["unit"] = level
+	b.decl.Flow.Nodes[0].File = "evidence/files/node.py"
+	must(t, check("other.py"))
+	must(t, check("lib/other.R"))
+	for _, name := range []string{"made.py", "log.py", "ref/table.py", "ref/sample.py", "ref/image.py", "declared.py", "node.py", "main.py", "MAIN.py", "manifest.json/a.py", "Manifest.JSON/a.py", "run-1.json/a.py", "RUN-1.JSON/a.py", "ref.py/../made.py"} {
+		if e := check(name); !errors.Is(e, ErrScope) {
+			t.Error(name, e)
+		}
+	}
+}
+
+// A change is pinned when it is proposed. Every later step reads it again.
+func TestCodeReplaced(t *testing.T) {
+	t.Parallel()
+	f := codeSetup(t)
+	next := f.script(t, `key == "`+target+`"`)
+	code := f.change(t, map[string]string{edited: next})
+	p := f.propose(t, codeInput(f, code, "group", target))
+	f.allowAll(t, p)
+	dir := filepath.Join(f.work, "code_changes")
+	attack := func(t *testing.T, send func() error) {
+		t.Helper()
+		started, _ := os.ReadFile(f.mark)
+		// The id does not cover the text that the researcher read.
+		for file, text := range map[string]string{
+			code.ID + ".json":                       strings.Replace(string(read(t, filepath.Join(dir, code.ID+".json"))), "synthetic", "another", 1),
+			code.ID + ".files/" + sum([]byte(next)): next + "# later\n",
+		} {
+			path := filepath.Join(dir, file)
+			raw := read(t, path)
+			must(t, os.WriteFile(path, []byte(text), 0600))
+			if e := send(); !errors.Is(e, ErrStale) {
+				t.Error(file, e)
+			}
+			must(t, os.WriteFile(path, raw, 0600))
+		}
+		if after, _ := os.ReadFile(f.mark); !bytes.Equal(started, after) {
+			t.Error("started a replaced script")
+		}
+	}
+	attack(t, func() error { _, e := f.PreviewRequest("replaced", p.ID); return e })
+	attack(t, func() error { _, e := f.Preview(p.ID); return e })
+	req := f.authorize(t, p)
+	attack(t, func() error { _, e := f.Run(req); return e })
+	attack(t, func() error {
+		_, e := f.Authorize("tester", "", []Item{{Proposal: p.ID, Version: 1}}, 1)
+		return e
+	})
+	f.execute(t, req, 613)
+	f.starts(t, "preview", "run")
+
+	// A lost change stops its own proposal and no other.
+	must(t, os.Remove(filepath.Join(dir, code.ID+".json")))
+	f.reopen(t)
+	_, e := f.Preview(p.ID)
+	denied(t, e)
+	lever := f.propose(t, input(f.base, "group", f.sel, Change{Lever: "restore", Base: []string{focus}, Add: []string{target}}))
+	f.execute(t, f.authorize(t, lever), 613)
+}
+
+func TestCodeImpact(t *testing.T) {
+	t.Parallel()
+	f := codeSetup(t)
+	r := lineage.Open(filepath.Join(f.runs, f.base))
+	u, e := r.Unit(target)
+	must(t, e)
+	x, y := u.Members[0].Key, u.Members[1].Key
+	pair := f.selection(t, x, y)
+	mixed := f.selection(t, x, f.member(t, stranger))
+	code := f.change(t, map[string]string{edited: f.script(t, "True")})
+	class := []string{"01-2025-03", "01-2025-04", target, "01-2025-06"}
+	b, e := f.Dispatcher.base(f.base)
+	must(t, e)
+	for _, k := range class {
+		if b.data["sample"][k] == nil {
+			t.Fatal(k)
+		}
+	}
+	for i, tc := range []struct {
+		scope, sel string
+		keys       []string
+		ok         bool
+	}{
+		{"record", pair, []string{y, x}, true},
+		{"record", pair, []string{x}, true},
+		{"record", pair, nil, false},
+		{"record", pair, []string{x, x}, false},
+		{"record", pair, []string{u.Members[2].Key}, false},
+		{"record", mixed, []string{x}, false},
+		{"record", "", []string{x}, false},
+		{"group", pair, []string{target}, true},
+		{"group", pair, []string{stranger}, false},
+		{"group", pair, []string{target, stranger}, false},
+		{"group", pair, nil, false},
+		{"group", mixed, []string{target}, false},
+		{"group", "", []string{target}, false},
+		{"class", pair, class, true},
+		{"class", pair, class[:3], false},
+		{"class", pair, append([]string{stranger}, class...), false},
+		{"class", "", class, false},
+		{"product", pair, []string{"01"}, true},
+		{"product", pair, []string{"02"}, false},
+		{"product", pair, []string{"01", "02"}, false},
+		{"product", "", []string{"01"}, false},
+		{"batch", "", nil, true},
+		{"batch", mixed, []string{}, true},
+		{"batch", pair, []string{target}, false},
+		{"definition", "", nil, true},
+		{"definition", "", []string{"a"}, false},
+		{"cell", pair, nil, false},
+		{"sweep", pair, []string{target}, false},
+		{"code", pair, nil, false},
+		{"", pair, nil, false},
+	} {
+		t.Run(fmt.Sprintf("%02d %s", i, tc.scope), func(t *testing.T) {
+			in := codeInput(f, code, tc.scope, tc.keys...)
+			in.RequestID = fmt.Sprint("impact-", i)
+			in.Selection = nil
+			if tc.sel != "" {
+				in.Selection = &Reference{ID: tc.sel}
+			}
+			p, e := f.Propose(in)
+			if tc.ok != (e == nil) || e != nil && !errors.Is(e, ErrScope) {
+				t.Fatal(e)
+			}
+			if tc.ok && !slices.IsSorted(p.Code.Impact.Keys) {
+				t.Fatal(p.Code.Impact)
+			}
+		})
+	}
+	// What each scope covers, for a record, its unit and the neighbours.
+	unit := func(k string) string { return b.member(k, "unit") }
+	near, far := class[0], f.member(t, stranger)
+	for _, tc := range []struct {
+		impact Impact
+		want   string
+	}{
+		{Impact{"record", []string{x}}, "x U"},
+		{Impact{"group", []string{target}}, "x y U"},
+		{Impact{"class", class}, "x y U near"},
+		{Impact{"product", []string{"01"}}, "x y U near"},
+		{Impact{"batch", []string{}}, "x y far U near F"},
+		{Impact{"definition", []string{}}, "x y far U near F"},
+		{Impact{"sweep", []string{target}}, ""},
+	} {
+		p := &Proposal{Input: Input{Scope: "code", Code: &Code{Impact: tc.impact}}}
+		var got []string
+		for _, c := range []struct{ name, key, unit string }{{"x", x, unit(x)}, {"y", y, unit(y)}, {"far", far, unit(far)}, {"U", "", target}, {"near", "", near}, {"F", "", stranger}} {
+			if p.allows(b, c.key, c.unit) {
+				got = append(got, c.name)
+			}
+		}
+		if strings.Join(got, " ") != tc.want {
+			t.Errorf("%s allows %v want %s", tc.impact.Scope, got, tc.want)
+		}
+	}
+}
+
+func TestCodeFields(t *testing.T) {
+	t.Parallel()
+	f := codeSetup(t)
+	code := f.change(t, map[string]string{edited: f.script(t, "True")})
+	good := codeInput(f, code, "group", target)
+	lever := Change{Lever: "restore", Base: []string{focus}, Add: []string{target}}
+	other := f.propose(t, input(f.base, "group", f.sel, lever))
+	for name, edit := range map[string]func(*Input){
+		"no code":     func(in *Input) { in.Code = nil },
+		"changes":     func(in *Input) { in.Changes = []Change{lever} },
+		"parents":     func(in *Input) { in.Parents = []string{other.ID, other.ID} },
+		"group":       func(in *Input) { in.Scope = "group" },
+		"group lever": func(in *Input) { in.Scope, in.Changes = "group", []Change{lever} },
+		"cell":        func(in *Input) { in.Scope, in.Parents = "cell", []string{other.ID, other.ID} },
+		"sweep":       func(in *Input) { in.Scope = "sweep" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := good
+			edit(&in)
+			if _, e := f.Propose(in); !errors.Is(e, ErrScope) {
+				t.Fatal(e)
+			}
+		})
+	}
+	p := f.propose(t, good)
+	good.Changes = []Change{}
+	if again := f.propose(t, good); again.CreatedAt != p.CreatedAt {
+		t.Fatal("another proposal")
+	}
+	moved := *good.Code
+	moved.Impact = Impact{Scope: "batch"}
+	good.Code = &moved
+	if _, e := f.Propose(good); !errors.Is(e, ErrConflict) {
+		t.Fatal("impact outside the digest", e)
+	}
+}
+
+// The sample was written before proposals could carry code.
+func TestCodeOldProposal(t *testing.T) {
+	t.Parallel()
+	raw := read(t, "testdata/p04/proposal/proposal.json")
+	var p Proposal
+	must(t, json.Unmarshal(raw, &p))
+	if !bytes.Equal(encode(p), raw) || p.digest() != p.ContentSHA256 {
+		t.Fatal(string(encode(p)))
+	}
+	work, runs := t.TempDir(), t.TempDir()
+	must(t, os.MkdirAll(filepath.Join(work, p.dir()), 0700))
+	must(t, os.WriteFile(filepath.Join(work, p.dir(), "proposal.json"), raw, 0600))
+	d, e := Open(runs, work)
+	must(t, e)
+	defer d.Close()
+	got, e := d.Proposal(p.ID)
+	must(t, e)
+	if got.ContentSHA256 != "97837d7e7de3081c2746d66fed269271ff13da914db74113d7c634db1d7f71cd" {
+		t.Fatal(got)
+	}
+}
+
+func TestCodeInterrupted(t *testing.T) {
+	// Up to "issued" nothing has executed. A retry must find every later
+	// execution and never repeat it.
+	for _, tc := range []struct {
+		kind, stage, outcome string
+		starts               int
+	}{
+		{"preview", "source-writing", "succeeded", 1},
+		{"preview", "registered", "abandoned", 0},
+		{"preview", "issued", "abandoned", 0},
+		{"preview", "http-manifest", "unverified", 0},
+		{"preview", "http-preview-json", "unverified", 1},
+		{"preview", "http-marker-renamed", "succeeded", 1},
+		{"preview", "receipt", "succeeded", 1},
+		{"run", "source-writing", "succeeded", 1},
+		{"run", "registered", "abandoned", 0},
+		{"run", "issued", "abandoned", 0},
+		{"run", "started", "unverified", 0},
+		{"run", "published", "succeeded", 1},
+		{"run", "receipt", "succeeded", 1},
+	} {
+		t.Run(tc.kind+" "+tc.stage, func(t *testing.T) {
+			t.Parallel()
+			f := codeSetup(t)
+			p := f.propose(t, codeInput(f, f.change(t, map[string]string{edited: f.script(t, `key == "`+target+`"`)}), "group", target))
+			f.allowAll(t, p)
+			var before []string
+			send := func() error { _, e := f.PreviewRequest("again", p.ID); return e }
+			if tc.kind == "run" {
+				req := f.authorize(t, p)
+				req.RequestID = "again"
+				before = []string{"preview"}
+				send = func() error { _, e := f.Run(req); return e }
+			}
+			want := slices.Clone(before)
+			if tc.starts > 0 {
+				want = append(want, tc.kind)
+			}
+			f.interrupt = stopAt(tc.stage)
+			if e := send(); !errors.Is(e, errStopped) {
+				t.Fatal("not interrupted", e)
+			}
+			f.reopen(t)
+			must(t, f.Jobs().Recover())
+			// The registered identity survives another version of the policy.
+			f.allowAll(t, p)
+			results := make(chan error, 2)
+			for range 2 {
+				go func() { results <- send() }()
+			}
+			for range 2 {
+				e := <-results
+				if (tc.outcome == "succeeded") != (e == nil) && tc.kind == "preview" {
+					t.Fatal(e)
+				}
+			}
+			f.starts(t, want...)
+			j, e := f.Jobs().Get(jobs.ID("again"))
+			must(t, e)
+			state := j.Outcome
+			if j.Exec == "unverified" {
+				state = j.Exec
+			}
+			if state != tc.outcome || j.CodeChange != p.Code.ID || len(j.GrantIDs) != 1 {
+				t.Fatal(j.Exec, j.Outcome, j.Binding)
+			}
+		})
+	}
+}
+
+func TestCodeReuse(t *testing.T) {
+	t.Parallel()
+	f := codeSetup(t)
+	opt := RunOptions{Deterministic: true, Random: "none"}
+	next := f.script(t, `key == "`+target+`"`)
+	changed := f.propose(t, codeInput(f, f.change(t, map[string]string{edited: next}), "group", target))
+	other := f.propose(t, codeInput(f, f.change(t, map[string]string{edited: next + "# no effect\n"}), "group", target))
+	lever := f.propose(t, input(f.base, "group", f.sel, Change{Lever: "restore", Base: []string{focus}, Add: []string{target}}))
+	grants := []policy.Grant{}
+	for i, p := range []*Proposal{changed, other} {
+		o := f.object(t, p)
+		grants = append(grants, grant(fmt.Sprint("view", i), "preview", o), grant(fmt.Sprint("execute", i), "run_derived", o))
+	}
+	f.allow(t, grants...)
+	send := func(p *Proposal, name, from string) (*Result, error) {
+		t.Helper()
+		a, e := f.Authorize("tester", name, []Item{{Proposal: p.ID, Version: 1}}, 3)
+		must(t, e)
+		x := opt
+		x.ReuseFrom = from
+		return f.RunWithOptions(Request{Proposal: p.ID, Authorization: a.ID, RequestID: name, RequestedBy: "tester"}, x)
+	}
+	all := []*Proposal{changed, other, lever}
+	origins := map[string]*Result{}
+	for i, p := range all {
+		v, e := f.Preview(p.ID)
+		must(t, e)
+		if !v.InScope {
+			t.Fatal(v.Outside)
+		}
+		// No earlier run is offered, although all three give the same tables.
+		r, e := send(p, fmt.Sprint("first-", i), "")
+		must(t, e)
+		checkCount(t, f.fixture, r, 613)
+		origins[p.ID] = r
+	}
+	for i, p := range all {
+		for j, q := range all {
+			r, e := send(p, fmt.Sprintf("again-%d-%d", i, j), jobs.ID(fmt.Sprint("first-", j)))
+			if i != j {
+				if !errors.Is(e, ErrConflict) {
+					t.Fatal(i, j, r, e)
+				}
+				continue
+			}
+			must(t, e)
+			if r.Run != origins[q.ID].Run || r.ReuseFrom == "" {
+				t.Fatal(r)
+			}
+		}
+	}
+	f.starts(t, "preview", "run", "preview", "run")
+
+	// The conditions alone separate the scripts. The change id does too, even
+	// for conditions that agree.
+	b, e := f.Dispatcher.base(f.base)
+	must(t, e)
+	digests := map[string]bool{}
+	for _, p := range all {
+		p, _, e := f.checked(p.ID)
+		must(t, e)
+		c, e := f.conditions(p, b, opt)
+		must(t, e)
+		digests[c.Scripts] = true
+	}
+	if len(digests) != 3 {
+		t.Fatal(digests)
+	}
+	first, e := f.Jobs().Get(jobs.ID("first-0"))
+	must(t, e)
+	x, e := decodeRun(first)
+	must(t, e)
+	for id, want := range map[string]error{changed.Code.ID: jobs.ErrDuplicate, other.Code.ID: nil, "": nil} {
+		bind := x.Binding
+		bind.RequestID, bind.CodeChange = "probe", id
+		j := bind.job(nil)
+		j.Conditions = first.Conditions
+		if _, e = f.Jobs().Duplicate(j); !errors.Is(e, want) {
+			t.Fatal(id, e)
+		}
+	}
+}

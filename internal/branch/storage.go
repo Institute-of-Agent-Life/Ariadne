@@ -189,7 +189,7 @@ func readJSONHook[T any](r *os.Root, p string, hook func() error) (*T, error) {
 		return nil, e
 	}
 	if reg, ok := any(&x).(*Binding); ok {
-		if string(reg.Executor) == hash([]byte("ariadne-local")) && reg.GrantIDs == "" && reg.PolicyVersion == 0 {
+		if string(reg.Executor) == policy.Local() {
 			reg.Executor = ""
 		}
 		if bytes.Equal(reg.record(), b) {
