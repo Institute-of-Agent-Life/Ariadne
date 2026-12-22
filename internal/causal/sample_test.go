@@ -1,6 +1,7 @@
 package causal
 
 import (
+	"encoding/json"
 	"maps"
 	"slices"
 	"testing"
@@ -167,4 +168,59 @@ func TestBothMeasures(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	equal(t, []any{s.State, s.Before, s.After, s.Excluded, s.Readmitted}, []any{"known", 33, 33, []Exit{{"p11-01", []string{"copy"}}}, []string{"p10-01"}})
+}
+
+// The equations of a branch are judged on one run together, if there is one, and
+// the cells of a joint are those of the sample of its equation.
+func TestOneRunForAll(t *testing.T) {
+	l := fixture(t)
+	f := l.forked(t, "ability")
+	branch := f.Branches[0].Model.ID
+	// The last linked run has a gap wherever ability is asked for.
+	l.edit(t, "missing", "missing", func(r *Run) {
+		r.Target, r.Theory.Edges = "speed", r.Theory.Edges[:1]
+	})
+	l.link(t, branch, 1, "missing", "resp", "speed-resp")
+	l.edit(t, "missing", "missing", func(r *Run) {
+		r.tables, r.rules = maps.Clone(r.tables), nil
+		old, err := r.table("data/panel.csv")
+		must(t, err)
+		next := *old
+		next.header = slices.Clone(old.header)
+		next.header[slices.Index(next.header, "ability")] = "gone"
+		r.tables["data/panel.csv"] = &next
+	})
+	_, all := l.judged(t)
+	if all[0].Conclusion.State != "association" {
+		t.Fatalf("%+v", all[0].Conclusion)
+	}
+	for _, e := range all[0].Equations {
+		if *e.Estimable.Run != stocked.run["full"] {
+			t.Fatalf("%s: %+v", e.Outcome.Node, e.Estimable)
+		}
+	}
+	// Without the run nothing can be said of the measures, and the rest stays.
+	l.edit(t, "full", "full", func(*Run) {})
+	l.Runs.(edited).run[stocked.run["full"]] = nil
+	if _, all = l.judged(t); all[0].Independent.State != Unknown || all[0].Independent.Basis != "run_unavailable" || all[0].Conclusion.State != "none" {
+		t.Fatalf("%+v", all[0])
+	}
+
+	l = fixture(t)
+	l.full(t)
+	l.edit(t, "full", "full", func(r *Run) { r.Keys, r.rules = []string{"p00-01", "p02-01"}, nil })
+	x := l.preview(t, "story", 2, op(t, "add_joint", object{"moderations": []string{"w-urgency", "w-trust"}})).After[0].Cells[0]
+	equal(t, []any{x.Run, x.Cells, x.Smallest}, []any{stocked.run["full"], 1 * 2 * 2, 0})
+}
+
+// The words of a command are read the same way every time.
+func TestLeverWords(t *testing.T) {
+	l := lever{Flag: "--spec", Values: map[string]json.RawMessage{"short": json.RawMessage(`{"argv":["a"]}`), "long": json.RawMessage(`{"argv":["a","b"]}`), "other": json.RawMessage(`{"argv":["c"]}`)}}
+	for range 50 {
+		for want, argv := range map[string][]string{"long": {"x", "--spec", "a", "b"}, "short": {"x", "--spec", "a"}, "": {"x", "--spec", "d"}} {
+			if got, _ := (&Estimate{argv: argv}).current(l); got.value != want {
+				t.Fatalf("%v is %q", argv, got.value)
+			}
+		}
+	}
 }

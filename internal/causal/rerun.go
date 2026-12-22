@@ -3,6 +3,7 @@ package causal
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 
@@ -243,17 +244,23 @@ type chosen struct {
 }
 
 // current finds the value of a lever in the command, and where its words begin.
+// One value can begin like another, and then the longer one was given.
 func (e *Estimate) current(l lever) (chosen, int) {
 	at := slices.Index(e.argv, l.Flag) + 1
 	if at == 0 {
 		return chosen{}, -1
 	}
-	for value, raw := range l.Values {
-		if argv, err := arguments(raw); err == nil && len(argv) > 0 && at+len(argv) <= len(e.argv) && slices.Equal(e.argv[at:at+len(argv)], argv) {
-			return chosen{value, argv}, at
+	best := chosen{}
+	for _, value := range slices.Sorted(maps.Keys(l.Values)) {
+		argv, err := arguments(l.Values[value])
+		if err == nil && len(argv) > len(best.argv) && at+len(argv) <= len(e.argv) && slices.Equal(e.argv[at:at+len(argv)], argv) {
+			best = chosen{value, argv}
 		}
 	}
-	return chosen{}, -1
+	if best.argv == nil {
+		return best, -1
+	}
+	return best, at
 }
 
 func arguments(raw json.RawMessage) ([]string, error) {

@@ -53,6 +53,15 @@ func (r *reader) independent(a, b Measure) (Independence, error) {
 			return Independence{No, "shared_items", 0}, nil
 		}
 	}
+	for _, m := range []Measure{a, b} {
+		if m.Column == nil {
+			continue
+		}
+		// A run in quarantine takes its values away, and nothing else.
+		if _, err := r.run(m.Column.Run); err != nil {
+			return Independence{Unknown, "run_unavailable", 0}, nil
+		}
+	}
 	x, err := r.measured(a)
 	if err != nil {
 		return Independence{}, err
