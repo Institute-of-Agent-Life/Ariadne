@@ -153,3 +153,67 @@ test('接管后旧回合只留在旧任务，交还后另一个模型从交接�
   await expect(study.id('task-handoff')).toContainText(old)
   await study.shot('desk-next', study.id('task-said-1'))
 })
+
+test('一个留在后台，一个停止，另开一个：离开再回来，谁也没有多发一次', async ({ study }) => {
+  await study.select(study.ids.base)
+  const proposal = await study.propose('group', '样例预览', ['08-2025-05'])
+  await study.id('desk-switch').click()
+  const [selection] = dirs(join(study.workspace, 'selections'))
+  await study.allow('local', [selection, ''], ['model_call', 'read_summary', 'propose', 'preview', 'background'], 'explore')
+  await study.qualify('local', proposal)
+
+  // Each answer waits until this test lets it go.
+  const gates: Record<string, () => void> = {}
+  const waits = Object.fromEntries(['甲', '乙', '丙'].map(k => [k, new Promise<void>(go => { gates[k] = go })]))
+  const of = (content: string) => Object.keys(waits).find(k => content.includes('任务' + k))!
+  study.service.say(async content => { await waits[of(content)]; return '任务' + of(content) + '的回答' })
+  const sent = () => study.service.requests.map(of).filter(Boolean).join('')
+
+  // The first order is kept here, to send it once more later.
+  const order = { request_id: 'e'.repeat(32), channel: 'local', study: 't01', base_run: study.ids.base, selection, goal: '任务甲',
+    by: 'synthetic-test', limits: { turns: 8 },
+    fields: { key: 'comment_id', account: 'account', text: 'text', label: 'label', relations: ['unit', 'product', 'month'] } }
+  const seen = await study.post<{ visible_copy: { sha256: string } }>('tasks', order)
+  const confirmed = { ...order, copy_sha256: seen.visible_copy.sha256 }
+  const { task_id: a } = await study.post<{ task_id: string }>('tasks', confirmed)
+  await study.id('desk-view-work').click()
+  await study.id('task-open-' + a).click()
+  await expect(study.id('task-' + a)).toContainText('策略允许关窗后继续')
+  await expect.poll(sent).toBe('甲')
+  const b = await study.start('local', selection, '任务乙')
+  await expect.poll(sent).toBe('甲乙')
+  await study.id('task-stop').click()
+  await expect(study.id('task-state-' + b)).toHaveText('正在停止')
+
+  // The policy lets both go on, so the window closes without a question.
+  const core = await study.core()
+  const gone = study.app!.waitForEvent('close')
+  await study.closing()
+  await gone
+  gates['甲']()
+  gates['乙']()
+  await study.launch()
+  expect(await study.core()).toBe(core)
+  await study.id('desk-switch').click()
+  await study.id('task-open-' + a).click()
+  await expect(study.id('task-said-1')).toHaveText('任务甲的回答', { timeout: 30_000 })
+  await study.id('task-open-' + b).click()
+  await expect(study.id('task-state-' + b)).toHaveText('已停止', { timeout: 30_000 })
+  await expect(study.id('task-turn-1')).toBeVisible() // the late receipt stays with its task
+
+  // A new window has no run chosen yet.
+  await study.id('desk-switch').click()
+  await study.open(study.ids.base)
+  await study.id('desk-switch').click()
+  const c = await study.start('local', selection, '任务丙')
+  await expect.poll(sent).toBe('甲乙丙')
+  gates['丙']()
+  await expect(study.id('task-said-1')).toHaveText('任务丙的回答', { timeout: 30_000 })
+  expect(new Set([a, b, c]).size).toBe(3)
+
+  // The same start order once more, as after a lost reply, finds the task.
+  expect(await study.post('tasks', confirmed)).toMatchObject({ task_id: a })
+  await expect(study.page.locator('[data-testid^="task-open-agent-"]')).toHaveCount(4) // these and the sample
+  await study.shot('desk-three', study.id('task-list'))
+  expect(sent()).toBe('甲乙丙')
+})

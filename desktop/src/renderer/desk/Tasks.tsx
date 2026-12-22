@@ -189,7 +189,7 @@ export function TaskCard({ task, channels, after, lead, enter }: {
     <p><Chip id={'task-state-' + id} mark={mark}>{text}</Chip>{task.state.state === 'completed' ? ' 有一个通过核验的运行，等你决定是否采纳' : task.state.detail && ' ' + task.state.detail}</p>
     <small>{task.task.channel} · 研究 {task.task.study} · 发起 {task.task.by}
       {task.task.continues_from && ' · 接续 ' + task.task.continues_from} · {id}</small>
-    {agent && <p data-testid="task-usage">已用费用 {agent.usage.settled} · 预留 {agent.usage.held} · 待核实 {agent.usage.unverified}
+    {agent && <p data-testid="task-usage">已用费用 {agent.usage.settled} · 预留 {agent.usage.held} · 未结清 {agent.usage.unverified}
       {' · 回合 ' + agent.turns.length + ' / ' + agent.spec.limits.turns}</p>}
     {unfinished([task], []).length > 0 && <p>{task.background ? '策略允许关窗后继续' : '关窗前需要决定去留'}</p>}
     {asked && !task.takeover && <div className="warning" data-testid="task-asks">

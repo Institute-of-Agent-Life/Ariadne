@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api'
-import { actions, levels, reads, type Budget, type Channel, type Grant, type Limits, type Place, type Policy } from '../../desk'
+import { actions, levels, reads, tooLow, type Budget, type Channel, type Grant, type Limits, type Place, type Policy } from '../../desk'
 import { Choice, Field, Problem } from './parts'
 import { decide, newID } from './requests'
 import { useAction } from './useDesk'
@@ -47,6 +47,7 @@ export function PolicyPanel({ place, channels }: { place: Place; channels: Chann
           <p key={g.id} data-testid={'policy-grant-' + g.id}>
             {actions[g.action as keyof typeof actions] ?? g.action} · 至 {new Date(g.expires_at).toLocaleString('zh-CN')}
             {Date.parse(g.expires_at) < Date.now() && '（已到期）'}
+            {tooLow(g.action, mine?.autonomy) && <span className="warning"> 现在不生效，自主级别至少要“{tooLow(g.action, mine?.autonomy)}”</span>}
             <small> · 基准 {g.object.base_run_sha256.slice(0, 8)}{g.object.selection && ' · 选区 ' + g.object.selection}
               {g.limits.cost ? ' · 费用上限 ' + g.limits.cost : ''}{g.limits.count ? ' · 次数上限 ' + g.limits.count : ''}</small>
             <button onClick={() => setEdit({ ...edit, grants: edit.grants!.filter(x => x.id !== g.id) })}>撤销</button></p>)}

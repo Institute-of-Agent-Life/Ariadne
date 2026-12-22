@@ -41,7 +41,7 @@ export async function model() {
   let turns: Script['turns'] = []
   let names: Names = {}
   let hold: Promise<void> | undefined
-  let word: ((content: string) => string) | undefined
+  let word: ((content: string) => string | Promise<string>) | undefined
   const server = createServer(async (request, response) => {
     response.setHeader('request-id', 'e2e-' + (requests.length + 1))
     response.setHeader('content-type', 'application/json')
@@ -51,7 +51,7 @@ export async function model() {
     const content = (JSON.parse(body) as { messages: { content: { text: string }[] }[] }).messages
       .flatMap(m => m.content).map(p => p.text).join('\n')
     requests.push(content)
-    const next: Script['turns'][number] | undefined = word ? { response: { text: word(content), tool_calls: [] } } : turns.shift()
+    const next: Script['turns'][number] | undefined = word ? { response: { text: await word(content), tool_calls: [] } } : turns.shift()
     if (!next) return response.writeHead(400).end('{}')
     await hold
     // $name in a script stands for something that only this run knows.
@@ -76,7 +76,7 @@ export async function model() {
       word = undefined
     },
     // Every answer from now on is made from what the model was sent.
-    say(answer: (content: string) => string) { word = answer },
+    say(answer: (content: string) => string | Promise<string>) { word = answer },
     // The next answer waits until the returned function is called.
     pause() {
       let go!: () => void
@@ -112,11 +112,11 @@ export class DeskStudy extends Study {
 
   // allow gives a channel what a trial needs, as the researcher would.
   // Whole batches have no selection, so they need a permission of their own.
-  async allow(id: string, selections: string[], actions = ['model_call', 'read_summary', 'propose', 'preview', 'run_derived']) {
+  async allow(id: string, selections: string[], actions = ['model_call', 'read_summary', 'propose', 'preview', 'run_derived'], level = 'trial') {
     await this.view('rules')
     await this.id('channel-probe-' + id).click()
     await expect(this.id('channel-' + id + '-found')).toHaveAttribute('data-passed', 'true')
-    await this.id('policy-autonomy-' + id).selectOption('trial')
+    await this.id('policy-autonomy-' + id).selectOption(level)
     await this.id('policy-egress-' + id).selectOption('summary')
     const card = this.id('policy-channel-' + id)
     await card.locator('summary').click()
@@ -148,6 +148,13 @@ export class DeskStudy extends Study {
     const state = this.page.locator('[data-testid^="task-state-agent-"]')
     await expect(this.id('desk').locator('.canvas h2').first()).toHaveText(goal)
     return (await state.getAttribute('data-testid'))!.slice('task-state-'.length)
+  }
+
+  // post sends an order through the bridge of the window, without a form.
+  async post<T>(path: string, body: object) {
+    const reply = await this.page.evaluate(([path, body]) => window.ariadne.request('POST', '/v1/' + path, body), [path, body] as const)
+    expect(reply).not.toHaveProperty('error')
+    return reply as T
   }
 
   // closing asks the window to go, as its red button does.

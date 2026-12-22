@@ -60,6 +60,15 @@ export const actions = {
   run_derived: '派生运行', assist_code: '编程助手改码', yuki_delegate: '委派 Yuki', background: '关窗后继续',
   resume_after_risk: '风险暂停后恢复'
 }
+// The core refuses these below a level. The form says so before it matters.
+const least: Record<string, keyof typeof levels> = {
+  propose: 'branch', assist_code: 'branch', preview: 'simulate', run_derived: 'trial', background: 'explore', yuki_delegate: 'explore'
+}
+export function tooLow(action: string, level = 'suggest') {
+  const order = Object.keys(levels)
+  const need = least[action]
+  return need && order.indexOf(level) < order.indexOf(need) ? levels[need] : ''
+}
 export interface Limits { cost?: number; seconds?: number; processes?: number; count?: number }
 export interface Grant {
   id: string; executor_fingerprint: string; action: string; limits: Limits; expires_at: string

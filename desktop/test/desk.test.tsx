@@ -254,6 +254,11 @@ test('策略：读取原句必须有选区，授予用核心给出的对象，�
   replies.set('/v1/grant-objects/r1?study=t01&selection=sel-1', object)
   await click('grant-add')
   expect(sent('CONFIRM /v1/policy/t01')).toHaveLength(0)
+  expect(el('policy-channel-local').textContent).not.toContain('现在不生效')
+  await click('grant-background')
+  await click('grant-add')
+  expect(el('policy-channel-local').textContent).toContain('自主级别至少要“自主探索”')
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[data-testid^=policy-grant-] button')].at(-1)!.click())
   replies.set('CONFIRM /v1/policy/t01', (b: Sent) => ({ ...b.body.policy as Policy, version: 2 }))
   await click('policy-publish')
   const { base_version, policy: next } = sent('CONFIRM /v1/policy/t01')[0].body as { base_version: number; policy: Policy }
