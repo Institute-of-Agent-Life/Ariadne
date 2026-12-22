@@ -302,16 +302,25 @@ func TestRiskReference(t *testing.T) {
 		t.Helper()
 		must(t, s.Locked(func() error { return s.SaveLocked(name, v) }))
 	}
+	proposal := Proposal{SHA256: strings.Repeat("1", 64), Scope: "group", Changes: []string{"unit"}, Purpose: "核對", Reason: "模型提出"}
+	c.Proposal = func(string) (Proposal, error) { return proposal, nil }
+	args := json.RawMessage(`{"scope":"batch"}`)
+	edit := func(job string, change func(*jobs.Job)) {
+		t.Helper()
+		j, e := s.Get(job)
+		must(t, e)
+		change(j)
+		save("jobs/"+job+"/job.json", j)
+	}
 	step := func(id, study string) string {
 		t.Helper()
 		must(t, s.Locked(func() error {
 			return s.Task(jobs.Task{ID: "task-" + id, Study: study, Goal: "核對單位", Channel: "fake", By: "synthetic"})
 		}))
 		// Only a turn can make a call. What counts here is its record.
-		j := &jobs.Job{Schema: "ariadne.job/v1", ID: jobs.ID(id), Exec: "registered", Waiting: "paused", Binding: jobs.Binding{Kind: "tool_call", TaskID: "task-" + id, RequestID: id, StepKey: id, OriginStep: id, Executor: summary.Recipient, Tool: "propose", Args: json.RawMessage(`{"scope":"group"}`), Proposal: "prop-" + id, ContentSHA256: strings.Repeat("1", 64)}}
+		j := &jobs.Job{Schema: "ariadne.job/v1", ID: jobs.ID(id), Exec: "registered", Waiting: "paused", Binding: jobs.Binding{Kind: "tool_call", TaskID: "task-" + id, RequestID: id, StepKey: id, OriginStep: id, Executor: summary.Recipient, Tool: "propose", Args: args, ArgumentsSHA256: hash(args), Proposal: "prop-" + id, ContentSHA256: strings.Repeat("1", 64)}}
 		save("jobs/"+j.ID+"/job.json", j)
 		save("policy/risks/"+j.ID+".json", map[string]string{"job_id": j.ID, "action": "propose", "evidence": "同文過多", "plan": "繼續", "alternative": "縮小"})
-		save("proposals/prop-"+id+"/proposal.json", map[string]any{"id": "prop-" + id, "content_sha256": strings.Repeat("1", 64), "scope": "group", "changes": []string{}, "purpose": "核對", "reason": "模型提出"})
 		return j.ID
 	}
 	stage := func(id, job string) (string, error) {
@@ -327,9 +336,31 @@ func TestRiskReference(t *testing.T) {
 	mine := step("mine", "t01")
 	told, e := stage("told", mine)
 	must(t, e)
-	for _, word := range []string{"核對單位", "同文過多", "縮小", "模型提出", "propose", "group"} {
+	for _, word := range []string{"同文過多", "縮小", "模型提出", "propose", "group", "batch"} {
 		if !strings.Contains(told, word) {
 			t.Error("missing", word, told)
+		}
+	}
+	if strings.Contains(told, "核對單位") {
+		t.Error("told about the rest of the task", told)
+	}
+	// Work for an assistant or a service is described by what it is told to do.
+	said, e := RecordInput(s, "task-mine", "synthetic", "重算這一組。")
+	must(t, e)
+	rec, e := c.Stage(s, "handed", summary, []Reference{{Kind: "input", TaskID: "task-mine", ID: said}})
+	must(t, e)
+	for kind, bind := range map[string]func(*jobs.Job){
+		"assist": func(j *jobs.Job) { j.InstructionSHA256 = rec.SHA256 },
+		"yuki":   func(j *jobs.Job) { j.ContextSHA256 = rec.SHA256 },
+	} {
+		job := step(kind, "t01")
+		edit(job, func(j *jobs.Job) { j.Kind, j.Proposal, j.Args = kind, "", nil; bind(j) })
+		if told, e := stage("told-"+kind, job); e != nil || !strings.Contains(told, "重算這一組。") || strings.Contains(told, "核對單位") {
+			t.Error(kind, e, told)
+		}
+		edit(job, func(j *jobs.Job) { j.InstructionSHA256, j.ContextSHA256 = hash(nil), hash(nil) })
+		if told, e := stage("lost-"+kind, job); e == nil {
+			t.Error("told without the instruction", kind, told)
 		}
 	}
 	if _, e = stage("foreign", step("foreign", "another")); e == nil {
@@ -339,21 +370,23 @@ func TestRiskReference(t *testing.T) {
 		t.Error("told about no job")
 	}
 	for name, change := range map[string]func(){
-		"other-job": func() { save("policy/risks/"+mine+".json", map[string]string{"job_id": "job-other"}) },
-		"changed-proposal": func() {
-			save("proposals/prop-mine/proposal.json", map[string]string{"id": "prop-mine", "content_sha256": strings.Repeat("2", 64)})
-		},
+		"other-job":         func() { save("policy/risks/"+mine+".json", map[string]string{"job_id": "job-other"}) },
+		"changed-proposal":  func() { proposal.SHA256 = strings.Repeat("2", 64) },
+		"broken-proposal":   func() { c.Proposal = func(string) (Proposal, error) { return proposal, errors.New("broken") } },
+		"no-proposal":       func() { c.Proposal = nil },
+		"changed-arguments": func() { edit(mine, func(j *jobs.Job) { j.Args = json.RawMessage(`{"scope":"group"}`) }) },
 		"restricted": func() {
 			save("policy/risks/"+mine+".json", map[string]string{"job_id": mine, "plan": "没问我就把内容改了，想要自己选。"})
 		},
 	} {
-		risk, proposal := read(t, s, "policy/risks/"+mine+".json"), read(t, s, "proposals/prop-mine/proposal.json")
+		risk, job, was, reader := read(t, s, "policy/risks/"+mine+".json"), read(t, s, "jobs/"+mine+"/job.json"), proposal, c.Proposal
 		change()
 		if _, e = stage(name, mine); e == nil {
 			t.Error("told", name)
 		}
 		save("policy/risks/"+mine+".json", json.RawMessage(risk))
-		save("proposals/prop-mine/proposal.json", json.RawMessage(proposal))
+		save("jobs/"+mine+"/job.json", json.RawMessage(job))
+		proposal, c.Proposal = was, reader
 	}
 	if _, e = stage("again", mine); e != nil {
 		t.Fatal(e)

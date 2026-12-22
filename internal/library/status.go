@@ -3,6 +3,7 @@ package library
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"slices"
 	"time"
 
@@ -17,16 +18,21 @@ const (
 	Retracted = "retracted"
 )
 
-// Position is a place in an original. It outlives the passages, so one that is
-// quoted after a correction is affected too. Page zero is the whole file.
+// Position is a place in the original of a source. It outlives the passages, so
+// one that is quoted after a correction is affected too. Two sources can have
+// the same file, and what is said about one of them is not about the other.
+// Page zero is the whole file.
 type Position struct {
+	Source    string `json:"source"`
 	File      File   `json:"file"`
 	Page      int    `json:"page"`
 	Paragraph int    `json:"paragraph"`
-	Cell      [3]int `json:"cell"` // table, row and column of an HTML table
+	Cell      [3]int `json:"cell"` // table, row and column where a cell of an HTML table begins
 }
 
-func (p Position) covers(q Position) bool { return p == q || p.Page == 0 && p.File == q.File }
+func (p Position) covers(q Position) bool {
+	return p == q || p.Page == 0 && p.Source == q.Source && p.File == q.File
+}
 
 // Affected says which part of a source a change of its status is about.
 type Affected struct {
@@ -109,46 +115,51 @@ func decodeLines[T any](r *Reader, kind, id string) ([]T, error) {
 	return out, nil
 }
 
-// standing is the state of one version of a source.
-func (r *Reader) standing(ref refs.Ref) (string, error) {
-	list, err := decodeLines[StatusLine](r, "status", ref.ID)
-	state, open := Active, []Position{}
-	for _, l := range list {
-		if l.Through < ref.Version {
-			continue
-		}
-		if l.Status != Active {
-			state, open = l.Status, append(open, l.Affected...)
-			continue
-		}
-		open = slices.DeleteFunc(open, func(p Position) bool {
-			return slices.ContainsFunc(l.Affected, func(q Position) bool { return q.covers(p) })
-		})
-		if len(open) == 0 {
-			state = Active
-		}
+// worse is the state of a place after a correction or a withdrawal. Only a
+// restoration of the place lifts a withdrawal, so a correction leaves it.
+func worse(old, new string) string {
+	if old == Retracted {
+		return old
 	}
-	return state, err
+	return new
 }
 
-func (p Passage) position(s Source) Position {
-	if c := p.Loc.Table; c != nil && s.File.Kind == "html" {
-		return Position{File: s.File, Page: p.Loc.Page, Cell: [3]int{c.Table, c.Row, c.Col}}
+// standing is the state of one version of a source: the worst of its places that
+// nobody restored yet. A line is about every version up to Through. A later one
+// takes from it the places of its own file only.
+func (r *Reader) standing(ref refs.Ref) (string, error) {
+	s, err := r.Source(ref)
+	if err != nil {
+		return "", err
 	}
-	return Position{File: s.File, Page: p.Loc.Page, Paragraph: p.Loc.Paragraph}
+	list, err := decodeLines[StatusLine](r, "status", ref.ID)
+	places := map[Position]string{}
+	for _, l := range list {
+		for _, p := range l.Affected {
+			switch {
+			case l.Status != Active && (ref.Version <= l.Through || p.File == s.File):
+				places[p] = worse(places[p], l.Status)
+			case l.Status == Active && p.Page > 0:
+				delete(places, p)
+			case l.Status == Active:
+				maps.DeleteFunc(places, func(q Position, _ string) bool { return p.covers(q) })
+			}
+		}
+	}
+	state := Active
+	for _, x := range places {
+		state = worse(state, x)
+	}
+	return state, err
 }
 
 // affected reports whether the place that a passage quotes was corrected or
 // withdrawn, and not restored since.
 func (r *Reader) affected(p Passage) (bool, error) {
-	s, err := r.Source(p.Source)
-	if err != nil {
-		return false, err
-	}
 	list, err := decodeLines[StatusLine](r, "status", p.Source.ID)
-	hit, at := false, p.position(s)
+	hit := false
 	for _, l := range list {
-		if slices.ContainsFunc(l.Affected, func(q Position) bool { return q.covers(at) }) {
+		if slices.ContainsFunc(l.Affected, func(q Position) bool { return q.covers(*p.Place) }) {
 			hit = l.Status != Active
 		}
 	}
@@ -166,41 +177,41 @@ func (s *Store) SetStatus(study refs.Study, by refs.Actor, q StatusRequest) (Sta
 		return line, invalid("reason")
 	}
 	// Models are read too, because they rest on claims and passages.
-	r, err := s.write(study, by, q.RequestID, "status", q, func(r *Reader, tx *refs.Tx) error {
-		through, places, err := r.places(q.ID, q.Affected)
-		if err != nil {
-			return err
-		}
-		impact, reviews, err := r.impact(places, q.Status == Active)
-		if err != nil {
-			return err
-		}
-		line = StatusLine{Status: q.Status, Reason: q.Reason, Through: through, Affected: places, Impact: impact, By: by, At: tx.At()}
-		if _, err = tx.Append("status", q.ID, func(seq int) any {
-			line.Seq = seq
-			return line
-		}); err != nil || len(reviews) == 0 {
-			return err
-		}
-		source, err := r.Version("source", q.ID, through)
-		if err != nil {
-			return err
-		}
-		for _, review := range reviews {
-			review.Correction = &source.Ref
-			if _, err = tx.Append("review", refs.Sole, func(seq int) any {
-				review.Seq = seq
-				return review
-			}); err != nil {
-				return err
-			}
-		}
-		return nil
-	}, refs.Models)
+	r, err := s.write(study, by, q.RequestID, "status", q, func(r *Reader, tx *refs.Tx) error { return r.mark(tx, q) }, refs.Models)
 	if err != nil {
 		return line, err
 	}
-	return line, fs.Decode(r.Outputs[0].Content, &line)
+	return refs.Read[StatusLine](r.Outputs[0])
+}
+
+func (r *Reader) mark(tx *refs.Tx, q StatusRequest) error {
+	through, places, err := r.places(q.ID, q.Affected)
+	if err != nil {
+		return err
+	}
+	impact, reviews, err := r.impact(places, q.Status == Active)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Append("status", q.ID, func(seq int) any {
+		return StatusLine{Seq: seq, Status: q.Status, Reason: q.Reason, Through: through, Affected: places, Impact: impact, By: tx.By(), At: tx.At()}
+	}); err != nil || len(reviews) == 0 {
+		return err
+	}
+	source, err := r.Version("source", q.ID, through)
+	if err != nil {
+		return err
+	}
+	for _, review := range reviews {
+		review.Correction = &source.Ref
+		if _, err = tx.Append("review", refs.Sole, func(seq int) any {
+			review.Seq = seq
+			return review
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // places turns what a request names into positions of the originals, and finds
@@ -222,18 +233,17 @@ func (r *Reader) places(id string, a Affected) (int, []Position, error) {
 			if err != nil {
 				return 0, nil, err
 			}
-			s, err := r.Source(p.Source)
-			if err != nil {
-				return 0, nil, err
-			}
-			if p.Source.ID != id {
+			if p.Source.ID != id || p.Place == nil {
 				return 0, nil, invalid("affected.passages")
 			}
-			through, out = max(through, p.Source.Version), append(out, p.position(s))
+			through, out = max(through, p.Source.Version), append(out, *p.Place)
 		}
 		return through, out, nil
 	case a.All && a.ByDiff == nil && len(a.Passages) == 0:
 	case !a.All && a.ByDiff != nil && len(a.Passages) == 0:
+		if _, err = r.Source(*a.ByDiff); err != nil {
+			return 0, nil, err
+		}
 		if a.ByDiff.ID == id {
 			through = a.ByDiff.Version - 1
 		}
@@ -246,14 +256,14 @@ func (r *Reader) places(id string, a Affected) (int, []Position, error) {
 			return 0, nil, err
 		}
 		if a.All {
-			out = append(out, Position{File: s.File})
+			out = append(out, Position{Source: id, File: s.File})
 			continue
 		}
 		changes, err := r.Changes(o.Ref, *a.ByDiff)
 		if err != nil {
 			return 0, nil, err
 		}
-		out = append(out, changes.positions(s.File)...)
+		out = append(out, changes.positions(Position{Source: id, File: s.File})...)
 	}
 	if len(out) == 0 {
 		return 0, nil, refuse("no_difference")

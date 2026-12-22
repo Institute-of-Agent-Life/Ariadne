@@ -46,6 +46,15 @@ func (v *View) readable(kind, id string) (place, error) {
 
 var errUnlocked = errors.New("读取时没有持有该种类的锁")
 
+// decided says whether the held locks guard the decisions about a kind. Without
+// a kind it is about all decisions.
+func (v *View) decided(kind string) bool {
+	if p, ok := kinds[kind]; ok {
+		return v.holds(p.lock)
+	}
+	return v.holds(Library) && v.holds(Models)
+}
+
 // Resolve checks that the stored version is the one that was referred to.
 // Kinds of other packages go to Journal.External.
 func (v *View) Resolve(r Ref) (Object, error) {
@@ -74,6 +83,9 @@ func (v *View) Version(kind, id string, version int) (Object, error) {
 	if err != nil {
 		return Object{}, err
 	}
+	if p.shape == lines {
+		return v.line(p, kind, id, version)
+	}
 	for _, s := range v.planned {
 		if s.Kind == kind && s.ID == id && s.Version == version {
 			return s.object(v.Study), nil
@@ -82,19 +94,38 @@ func (v *View) Version(kind, id string, version int) (Object, error) {
 	if (p.shape == versioned) != (version > 0) {
 		return Object{}, ErrNotFound
 	}
-	if p.shape == lines {
-		seq, err := strconv.Atoi(id)
-		all, e := v.Lines(kind, Sole)
-		if err != nil || e != nil || !p.sole || seq < 1 || seq > len(all) {
-			return Object{}, errors.Join(e, ErrNotFound)
-		}
-		return Object{Ref: lineRef(v.Study, kind, seq, fs.Hash(all[seq-1])), Content: all[seq-1]}, nil
-	}
 	b, err := read(v.journal.Root, p.file(v.Study, id, version))
 	if err != nil {
 		return Object{}, missing(err)
 	}
-	return Object{Ref: Ref{v.Study, kind, id, version, fs.Hash(b)}, Content: b}, nil
+	o := Object{p.ref(v.Study, kind, id, version, fs.Hash(b)), b}
+	if kind == decisionKind {
+		// Its change may be half done, and only its own lock would finish it.
+		if d, err := Read[Decision](o); err != nil {
+			return Object{}, err
+		} else if !v.decided(d.Target.Kind) {
+			return Object{}, errUnlocked
+		}
+	}
+	return o, nil
+}
+
+func (v *View) line(p place, kind, id string, seq int) (Object, error) {
+	if p.sole {
+		n, err := strconv.Atoi(id)
+		if err != nil || seq != 0 {
+			return Object{}, ErrNotFound
+		}
+		id, seq = Sole, n
+	}
+	all, err := v.Lines(kind, id)
+	if err != nil {
+		return Object{}, err
+	}
+	if seq < 1 || seq > len(all) {
+		return Object{}, ErrNotFound
+	}
+	return Object{p.ref(v.Study, kind, id, seq, fs.Hash(all[seq-1])), all[seq-1]}, nil
 }
 
 // Latest reads the newest version.
@@ -125,6 +156,12 @@ func (v *View) IDs(kind string) ([]string, error) {
 	p, err := v.readable(kind, Sole)
 	if err != nil {
 		return nil, err
+	}
+	if p.shape == lines {
+		return nil, ErrKind // a log has lines and no objects
+	}
+	if kind == decisionKind && !v.decided("") {
+		return nil, errUnlocked
 	}
 	r := v.journal.Root
 	if p.sole {
@@ -157,7 +194,8 @@ func (v *View) IDs(kind string) ([]string, error) {
 	return out, nil
 }
 
-// Lines reads the log of an object. The number of a line is its place.
+// Lines reads the log of an object. The number of a line is its place, and a line
+// that says otherwise is damage.
 func (v *View) Lines(kind, id string) ([]json.RawMessage, error) {
 	p, err := v.readable(kind, id)
 	if err != nil {
@@ -165,6 +203,9 @@ func (v *View) Lines(kind, id string) ([]json.RawMessage, error) {
 	}
 	if p.shape != lines {
 		return nil, ErrKind
+	}
+	if p.sole && id != Sole {
+		return nil, ErrNotFound // every id would name the same file
 	}
 	stored, _, err := readLines(v.journal.Root, p.file(v.Study, id, 0))
 	if err != nil {
@@ -177,6 +218,11 @@ func (v *View) Lines(kind, id string) ([]json.RawMessage, error) {
 	for _, s := range v.planned {
 		if s.Kind == kind && s.ID == id {
 			out = append(out, s.Content)
+		}
+	}
+	for i, line := range out {
+		if !p.numbered(line, i+1) {
+			return nil, ErrDamaged
 		}
 	}
 	return out, nil
@@ -257,8 +303,11 @@ var matters = map[string]string{
 }
 
 // Decisions lists the decisions about an object, whichever version they name.
-// An empty kind and id list all of the study.
+// An empty kind and id list all of the study, which needs both locks.
 func (v *View) Decisions(kind, id string) ([]Decided, error) {
+	if !v.decided(kind) {
+		return nil, errUnlocked
+	}
 	names, err := list(v.journal.Root, decisions.parent(v.Study))
 	if err != nil {
 		return nil, err
@@ -273,6 +322,9 @@ func (v *View) Decisions(kind, id string) ([]Decided, error) {
 	}
 	for _, name := range names {
 		o, err := v.Version(decisionKind, strings.TrimSuffix(name, ".json"), 0)
+		if errors.Is(err, errUnlocked) {
+			continue
+		}
 		if err == nil {
 			err = add(o)
 		}

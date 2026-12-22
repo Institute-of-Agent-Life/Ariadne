@@ -2,13 +2,21 @@ package library
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -101,14 +109,337 @@ func TestNumbers(t *testing.T) {
 
 func TestHTML(t *testing.T) {
 	t.Parallel()
-	paragraphs, cells := parseHTML(`<!doctype html><style>p{}</style><!-- <p>no</p> --><h1>题 &amp; 目</h1><p>甲<br>乙  <b>丙</b></p>
+	paragraphs, cells, err := parseHTML(`<!doctype html><style>p{}</style><!-- <p>no</p> --><h1>题 &amp; 目</h1><p>甲<br>乙  <b>丙</b></p>
 <script>if (1 < 2) document.write("<p>no</p>")</script>1 < 2
-<table><tr><th>期</th><th colspan=2>值</th></tr><tr><th rowspan="2">短</th><td>1</td><td></td></tr><tr><td>2</td><td><p>3</p></td></tr></table><p>末`)
+<table><tr><th>期</th><th colspan=2>值</th></tr><tr><th rowspan="2">短</th><td>1</td><td></td></tr><tr><td>2</td><td><p>3</p></td></tr></table><p>末`, new(standard))
+	must(t, err)
 	equal(t, paragraphs, []string{"题 & 目", "甲\n乙 丙", "1 < 2", "末"})
-	equal(t, cells, []Cell{{1, 1, 1, "短", "值", "1"}, {1, 1, 2, "短", "值", ""}, {1, 2, 1, "短", "值", "2"}, {1, 2, 2, "短", "值", "3"}})
-	// A page cannot ask for more places than there is room for.
-	if _, cells = parseHTML("<table>" + strings.Repeat("<tr><td colspan=999 rowspan=999>x</td></tr>", 50) + "</table>"); len(cells) > 2<<20 {
-		t.Fatal(len(cells))
+	equal(t, cells, []Cell{{1, 1, 1, Span{1, 1}, "短", "值", "1", false}, {1, 1, 2, Span{1, 2}, "短", "值", "", false}, {1, 2, 1, Span{2, 1}, "短", "值", "2", false}, {1, 2, 2, Span{2, 2}, "短", "值", "3", false}})
+	// A cell that spans several places starts at one of them.
+	_, cells, err = parseHTML("<table><tr><td>x<td>a<td>b<tr><td>r<td colspan=2 rowspan=2>5<tr><td>s</table>", new(standard))
+	must(t, err)
+	equal(t, cells, []Cell{{1, 1, 1, Span{1, 1}, "r", "a", "5", false}, {1, 1, 2, Span{1, 1}, "r", "b", "5", false}, {1, 2, 1, Span{1, 1}, "s", "a", "5", false}, {1, 2, 2, Span{1, 1}, "s", "b", "5", false}})
+	// A tag that never ends is text, like the rest of the page after it.
+	paragraphs, _, err = parseHTML(`<p>1 <b and "2 > 1`, new(standard))
+	must(t, err)
+	equal(t, paragraphs, []string{`1 <b and "2 > 1`})
+	paragraphs, _, err = parseHTML("<script>İİİ</p></SCRIPT ><p>甲<style>", new(standard))
+	must(t, err)
+	equal(t, paragraphs, []string{"甲"})
+	// A page made to be slow is read in one pass too. Any other way would take
+	// hours, and a busy machine takes a while for one.
+	for name, src := range map[string]string{
+		"open tags":   strings.Repeat(`<a "`, 1<<20),
+		"scripts":     strings.Repeat("<script></script>", 1<<18),
+		"end tags":    "<script>" + strings.Repeat("</", 1<<20),
+		"wide, long":  "<table><tr>" + strings.Repeat("<td>", 1<<18) + strings.Repeat("<tr><td>", 1<<18) + "</table>",
+		"comparisons": strings.Repeat("< ", 1<<20),
+	} {
+		start := time.Now()
+		if _, _, err := parseHTML(src, new(standard)); err != nil || time.Since(start) > 3*time.Minute {
+			t.Error(name, err, time.Since(start))
+		}
+	}
+}
+
+// Where a cell stands follows from its own spans, as a browser reads them. A table
+// that does not say clearly what they are is marked.
+func TestSpans(t *testing.T) {
+	t.Parallel()
+	read := func(body string) (cells string, unsure bool) {
+		_, list, err := parseHTML("<table><tr><td>项目<td>A<td>B<td>C"+body+"</table>", new(standard))
+		must(t, err)
+		b, err := json.Marshal(list)
+		must(t, err)
+		out := []string{}
+		for _, c := range list {
+			out = append(out, c.RowHeader+c.ColHeader+"="+c.Text)
+		}
+		if n := strings.Count(string(b), `"unsure":true`); n != 0 && n != len(list) {
+			t.Errorf("%s: only a part of the table is unsure: %s", body, b)
+		}
+		return strings.Join(out, " "), strings.Contains(string(b), `"unsure":true`)
+	}
+	for body, want := range map[string]string{
+		`<tr><td>r<td colspan="2">5<td>7`:                         "rA=5 rB=5 rC=7",
+		`<tr><td>r<td COLSPAN = '2'title=x>5<td>7`:                "rA=5 rB=5 rC=7",
+		`<tr><td>r<td colspan=" 2 ">5<td>7`:                       "rA=5 rB=5 rC=7",
+		`<tr><td>r<td colspan="&#50;">5<td>7`:                     "rA=5 rB=5 rC=7",
+		`<tr><td>r<td colspan=&#x32;>5<td>7`:                      "rA=5 rB=5 rC=7",
+		`<tr><td>r<td colspan=2 colspan=1>5<td>7`:                 "rA=5 rB=5 rC=7",
+		`<tr><td>r<td title="colspan" x/colspan=2>5<td>7`:         "rA=5 rB=5 rC=7",
+		`<tr><td>r<td title=5" colspan=2>5<td title=6">7`:         "rA=5 rB=5 rC=7",
+		`<tr><td>r<td title="a>b" colspan=2>5<td>7`:               "rA=5 rB=5 rC=7",
+		`<tr><td>r<td data-colspan="2">5<td>7`:                    "rA=5 rB=7",
+		`<tr><td>r<td title="colspan=2">5<td>7`:                   "rA=5 rB=7",
+		`<tr><td>r<td title='x colspan=2 rowspan=2'>5<td>7`:       "rA=5 rB=7",
+		`<tr><td>r<td title=colspan=2>5<td>7`:                     "rA=5 rB=7",
+		`<tr><td>r<td colspan=1 colspan=2>5<td>7`:                 "rA=5 rB=7",
+		`<tr><td>r<td colspans=2 xcolspan=2>5<td>7`:               "rA=5 rB=7",
+		`<tr><td>r<td colspan=2><table><tr><td>x</table>5<td>7`:   "rA=5 rB=5 rC=7",
+		`<tr><td>r<td><table><tr><td colspan=2>x</table>5<td>7`:   "rA=5 rB=7",
+		`<tr><td>r<td-note colspan=2>5<td>7`:                      "r5A=7",
+		`<tr><td>r<td rowspan="&#50;">5<td>7<tr><td>s<td>8`:       "rA=5 rB=7 sA=5 sB=8",
+		`<tr><td>r<td data-rowspan="2">5<td>7<tr><td>s<td>8`:      "rA=5 rB=7 sA=8",
+		`<tbody><tr><td>r<td rowspan=2>5<tr><td>s</tbody><tbody>`: "rA=5 sA=5",
+	} {
+		if got, unsure := read(body); got != want || unsure {
+			t.Errorf("%s gives %s, want %s; unsure: %v", body, got, want, unsure)
+		}
+	}
+	for _, body := range []string{
+		`<tr><td>r<td colspan>5<td>7`, `<tr><td>r<td colspan="">5<td>7`, `<tr><td>r<td colspan=two>5<td>7`, `<tr><td>r<td colspan="-1">5<td>7`,
+		`<tr><td>r<td colspan=0>5<td>7`, `<tr><td>r<td rowspan=0>5<td>7`, `<tr><td>r<td colspan=1.5>5<td>7`, `<tr><td>r<td colspan="2 2">5<td>7`,
+		`<tr><td>r<td colspan="&two;">5<td>7`, `<tr><td>r<td colspan=two colspan=2>5<td>7`,
+		`<tr><td>r<td x"y" colspan=2>5<td>7`,                           // a quote where no browser expects one
+		`<tr><td>r<td>1<td rowspan=2>5<tr><td>s<td colspan=2>7`,        // two cells at one place
+		`<tbody><tr><td rowspan=2>r<td>5</tbody><tbody><tr><td>s<td>7`, // a cell that would leave its group
+	} {
+		if got, unsure := read(body); !unsure {
+			t.Errorf("%s is taken for %s", body, got)
+		}
+	}
+	// The next table has nothing to do with it, whatever groups it has.
+	_, cells, err := parseHTML("<table><tr><td><td>A<tr><td>r<td colspan=x>5</table><table><thead><tr><td><td>A</thead><tbody><tr><td>r<td>5</tbody></table>", new(standard))
+	must(t, err)
+	if b, _ := json.Marshal(cells); strings.Count(string(b), `"unsure":true`) != 1 || len(cells) != 2 {
+		t.Errorf("%s", b)
+	}
+}
+
+// pdf makes a file with one line of text on each page.
+func pdf(pages int) []byte {
+	var b bytes.Buffer
+	at := []int{}
+	object := func(format string, x ...any) {
+		at = append(at, b.Len())
+		fmt.Fprintf(&b, "%d 0 obj\n"+format+"\nendobj\n", append([]any{len(at)}, x...)...)
+	}
+	b.WriteString("%PDF-1.4\n")
+	kids := ""
+	for i := range pages {
+		kids += fmt.Sprintf("%d 0 R ", 4+2*i)
+	}
+	object("<</Type/Catalog/Pages 2 0 R>>")
+	object("<</Type/Pages/Count %d/Kids[%s]>>", pages, kids)
+	object("<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>")
+	for i := range pages {
+		line := fmt.Sprintf("BT /F 24 Tf 20 100 Td (Synthetic %d) Tj ET", i+1)
+		object("<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Resources<</Font<</F 3 0 R>>>>/Contents %d 0 R>>", 5+2*i)
+		object("<</Length %d>>stream\n%s\nendstream", len(line), line)
+	}
+	start := b.Len()
+	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(at)+1)
+	for _, n := range at {
+		fmt.Fprintf(&b, "%010d 00000 n \n", n)
+	}
+	fmt.Fprintf(&b, "trailer<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n", len(at)+1, start)
+	return b.Bytes()
+}
+
+// A file that costs too much is refused whole. Nothing of it can be quoted, and
+// the next file is read as if it had never come.
+func TestLimits(t *testing.T) {
+	t.Parallel()
+	page := func(rows string) []byte { return []byte("<table>" + rows + "</table>") }
+	three := pdf(3)
+	for name, c := range map[string]struct {
+		kind  string
+		data  []byte
+		lower func(*limits)
+	}{
+		"breaks":        {"html", []byte("<p>甲" + strings.Repeat("<br>", 99) + "乙"), func(m *limits) { m.parts = 99 }},
+		"empty tables":  {"html", bytes.Repeat(page(""), 99), func(m *limits) { m.parts = 98 }},
+		"text file":     {"text", []byte("甲乙丙"), func(m *limits) { m.file = 8 }},
+		"html file":     {"html", []byte("<p>甲</p>"), func(m *limits) { m.file = 8 }},
+		"pdf file":      {"pdf", three, func(m *limits) { m.file = 8 }},
+		"text":          {"text", []byte("甲乙丁"), func(m *limits) { m.text = 8 }},
+		"lines":         {"text", []byte("甲\n乙\n丙"), func(m *limits) { m.parts = 1 }},
+		"html text":     {"html", []byte("<p>甲乙</p><p>丙"), func(m *limits) { m.text = 8 }},
+		"paragraphs":    {"html", []byte("<p>甲<p>乙<p>丙"), func(m *limits) { m.parts = 2 }},
+		"nested tables": {"html", page("<tr><td>" + string(page("<tr><td>"+string(page(""))))), func(m *limits) { m.tables = 2 }},
+		"cells":         {"html", page("<tr><td>1<td>2<tr><td>3<td>4"), func(m *limits) { m.parts = 3 }},
+		"spans":         {"html", page("<tr><td colspan=9 rowspan=9>1"), func(m *limits) { m.parts = 80 }},
+		"wide cell":     {"html", page("<tr><td>x<tr><td>r<td colspan=9 rowspan=9>" + strings.Repeat("a", 99)), func(m *limits) { m.text = 8000 }},
+		"headers":       {"html", page("<tr><td><td>" + strings.Repeat("a", 99) + strings.Repeat("<tr><td><td>1", 99)), func(m *limits) { m.text = 9000 }},
+		"pages":         {"pdf", three, func(m *limits) { m.pages = 2 }},
+		"pdf text":      {"pdf", three, func(m *limits) { m.text = 30 }},
+		"pictures":      {"pdf", three, func(m *limits) { m.images = 5000 }},
+		"output":        {"pdf", three, func(m *limits) { m.text = -16 << 20 }},
+		"time":          {"pdf", three, func(m *limits) { m.time = 50 * time.Millisecond }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := fresh(t)
+			add := func() (refs.Object, error) {
+				sha, err := l.AddFile(study, me, c.data)
+				if err != nil {
+					return refs.Object{}, err
+				}
+				return l.AddSource(study, me, SourceRequest{l.head("", 0), Article{Title: "甲", Edition: "other", File: File{sha, c.kind}}})
+			}
+			m := standard
+			c.lower(&m)
+			l.limits = &m
+			_, err := add()
+			l.limits = nil
+			is(t, err, ErrTooLarge)
+			file := File{fs.Hash(c.data), c.kind}
+			_, err = l.Reading(study, file)
+			is(t, err, refs.ErrNotFound)
+			if left, err := filepath.Glob(l.dir + "/library/" + study.Dir() + "/text/*"); err != nil || len(left) != 0 {
+				t.Error("left behind:", left, err)
+			}
+			// The same file is fine under the usual limits.
+			o, err := add()
+			must(t, err)
+			got, err := l.Reading(study, decode[Source](t, o).File)
+			must(t, err)
+			if c.kind != "pdf" {
+				return
+			}
+			for i, p := range got.Pages {
+				if image, err := l.Image(study, file, i+1); err != nil || p.Text != "layer" || !strings.Contains(p.Paragraphs[0].Text, fmt.Sprint("Synthetic ", i+1)) || !bytes.HasPrefix(image, []byte("\x89PNG")) {
+					t.Error(i, p, err)
+				}
+			}
+			if len(got.Pages) != 3 {
+				t.Error("pages:", len(got.Pages))
+			}
+		})
+	}
+}
+
+// Every line costs a part, the last one too, whatever ends a line.
+func TestExactLimits(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		kind  string
+		data  []byte
+		parts int
+	}{
+		{"text", []byte("A"), 1}, {"text", []byte("A\nB"), 2}, {"text", []byte("A\nB\n"), 2}, {"text", []byte("A\r\n\r\nB\r\n"), 3},
+		{"text", []byte("A\vB\fC\u0085D\u2028E\u2029F"), 6}, {"html", []byte("<p>A<br>B<p>C"), 3}, {"pdf", pdf(3), 3},
+	} {
+		t.Run(fmt.Sprintf("%s %d %d", c.kind, c.parts, len(c.data)), func(t *testing.T) {
+			t.Parallel()
+			l := fresh(t)
+			sha, err := l.AddFile(study, me, c.data)
+			must(t, err)
+			file := File{sha, c.kind}
+			add := func(parts int) error {
+				m := standard
+				m.parts = parts
+				l.limits = &m
+				_, err := l.AddSource(study, me, SourceRequest{l.head("s", 0), Article{Title: "甲", Edition: "other", File: file}})
+				return err
+			}
+			is(t, add(c.parts-1), ErrTooLarge)
+			_, err = l.Reading(study, file)
+			is(t, err, refs.ErrNotFound)
+			must(t, l.Read(study, func(r *Reader) error {
+				if ids, err := r.IDs("source"); err != nil || len(ids) != 0 {
+					t.Error("a refused file made a source", ids, err)
+				}
+				return nil
+			}))
+			must(t, add(c.parts))
+			got, err := l.Reading(study, file)
+			must(t, err)
+			n := 0
+			for _, p := range got.Pages {
+				for _, x := range p.Paragraphs {
+					n += len(x.Lines)
+				}
+			}
+			if n != c.parts {
+				t.Errorf("%d lines cost %d parts", n, c.parts)
+			}
+		})
+	}
+}
+
+// What a cell takes in the result is counted before it takes it. This runs
+// alone, because it measures the memory of the process.
+func TestWideCell(t *testing.T) {
+	m := standard
+	m.text = 1 << 20
+	src := "<table><tr><td>x<tr><td>r<td colspan=99 rowspan=99>" + strings.Repeat("a", 1<<16) + "</table>"
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, _, err := parseHTML(src, &m)
+	runtime.ReadMemStats(&after)
+	is(t, err, ErrTooLarge)
+	if used := after.TotalAlloc - before.TotalAlloc; used > 4<<20 {
+		t.Errorf("refused after %d bytes", used)
+	}
+}
+
+// Nothing grows with a page past what the page may cost. This runs alone too.
+func TestCosts(t *testing.T) {
+	const many = 1 << 18
+	page := func(cell string) string { return "<table><tr><td>x<td>a<tr><td>r" + cell + "</table>" }
+	for _, c := range []struct {
+		name, src string
+		lower     func(*limits)
+		want      error
+	}{
+		{"breaks", "<p>A" + strings.Repeat("<br>", many) + "B", func(m *limits) { m.parts = many }, ErrTooLarge},
+		{"breaks at the end", "<p>A" + strings.Repeat("<br>", many), func(m *limits) { m.parts = 1 }, nil},
+		{"breaks in a cell", page("<td>A" + strings.Repeat("<br>", many) + "B"), func(m *limits) { m.text = many }, ErrTooLarge},
+		{"tables", strings.Repeat("<table></table>", many), func(m *limits) { m.parts = 100 }, ErrTooLarge},
+		{"attributes", page("<td " + strings.Repeat("colspan=9 ", many) + ">1"), func(m *limits) { m.parts = 12 }, ErrTooLarge},
+		{"other attributes", page("<td " + strings.Repeat("rowspan=1 ", many) + ">1"), func(m *limits) { m.parts = 5 }, nil},
+		{"one part less", page("<td>1"), func(m *limits) { m.parts = 4 }, ErrTooLarge},
+		{"lines of a cell", page("<td>1<br>2<br>3"), func(m *limits) { m.parts = 5 }, nil},
+		{"breaks before", "<p><br><br>A", func(m *limits) { m.parts = 1 }, nil},
+		{"lines", "<p>A<br><br>B<p>C", func(m *limits) { m.parts = 4 }, nil},
+		{"one line less", "<p>A<br><br>B<p>C", func(m *limits) { m.parts = 3 }, ErrTooLarge},
+		{"text", "<p>A<br><br>B<p>C D", func(m *limits) { m.text = 7 }, nil},
+		{"one letter less", "<p>A<br><br>B<p>C D", func(m *limits) { m.text = 6 }, ErrTooLarge},
+	} {
+		m := standard
+		c.lower(&m)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, _, err := parseHTML(c.src, &m)
+		runtime.ReadMemStats(&after)
+		if !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, err, c.want)
+		}
+		if used := after.TotalAlloc - before.TotalAlloc; used > 1<<18 {
+			t.Errorf("%s: %d bytes for %d of the page", c.name, used, len(c.src))
+		}
+	}
+}
+
+// A span is never taken for a shorter one, which would move the cells after it.
+func TestLongSpan(t *testing.T) {
+	for span, want := range map[string]error{"999": nil, "1000": ErrTooLarge, "1200": ErrTooLarge, "3037000500": ErrTooLarge, "99999999999999999999": ErrTooLarge} {
+		for _, name := range []string{"colspan", "rowspan"} {
+			_, _, err := parseHTML("<table><tr><td>x<tr><td "+name+"="+span+">1</table>", new(standard))
+			is(t, err, want)
+		}
+	}
+}
+
+// The reader is ended as soon as it prints too much, not when it is done.
+func TestEndless(t *testing.T) {
+	t.Parallel()
+	const endless = `ObjC.import("Foundation");
+function run() {
+	const line = $("0 ".repeat(1 << 15)).dataUsingEncoding(4);
+	for (;;) $.NSFileHandle.fileHandleWithStandardOutput.writeData(line);
+}`
+	start := time.Now()
+	is(t, confined(endless, nil, time.Hour, func(out io.Reader) error {
+		if _, err := io.CopyN(io.Discard, out, 1<<20); err != nil {
+			return err
+		}
+		return ErrTooLarge
+	}), ErrTooLarge)
+	if d := time.Since(start); d > time.Minute {
+		t.Fatal(d)
 	}
 }
 
@@ -125,6 +456,15 @@ func TestImport(t *testing.T) {
 	is(t, add("pdf", []byte("not a PDF")), ErrFile)
 	is(t, add("pdf", []byte("%PDF-1.4 broken")), ErrFile)
 	is(t, add("doc", []byte("a")), refs.ErrInvalid)
+	// The places of a source keep their numbers, so its file keeps its kind.
+	twice := l.write(t, "twice", 0, []byte("<p>甲"), "html", "other")
+	for _, c := range []struct {
+		kind string
+		want error
+	}{{"text", refs.ErrInvalid}, {"html", nil}} {
+		_, err := l.AddSource(study, me, SourceRequest{l.head("twice", 1), Article{Title: "甲", Edition: "other", File: File{l.file(t, twice).SHA256, c.kind}}})
+		is(t, err, c.want)
+	}
 	_, err := l.AddSource(study, me, SourceRequest{l.head("", 0), Article{Title: "甲", Edition: "other", File: File{fs.Hash([]byte("absent")), "text"}}})
 	is(t, err, refs.ErrNotFound)
 	_, err = l.AddSource(study, me, SourceRequest{l.head("", 0), Article{Title: "甲", Edition: "other", File: File{"../../../secret", "text"}}})
@@ -151,8 +491,8 @@ func TestImport(t *testing.T) {
 	}
 }
 
-// The reader of PDF files gets text that nobody checked, so it may touch
-// nothing but its input and its output.
+// The reader of PDF files gets text that nobody checked, so it may read its
+// input and touch nothing else.
 func TestConfinement(t *testing.T) {
 	t.Parallel()
 	secret := t.TempDir() + "/secret"
@@ -164,7 +504,7 @@ func TestConfinement(t *testing.T) {
 	}))
 	defer server.Close()
 	const probe = `ObjC.import("Foundation");
-function run([input, output, secret, url]) {
+function run([input, secret, url]) {
 	const reads = (p) => !$.NSData.dataWithContentsOfFile(p).isNil();
 	const writes = (p) => $.NSString.alloc.initWithUTF8String("x").writeToFileAtomicallyEncodingError(p, false, 4, null);
 	let started = false;
@@ -174,13 +514,14 @@ function run([input, output, secret, url]) {
 		started = t.terminationStatus === 0;
 	} catch (e) {}
 	const answers = !$.NSData.dataWithContentsOfURL($.NSURL.URLWithString(url)).isNil();
-	return [reads(input), writes(output + "/a"), reads(secret), writes(secret), writes(output + "/../b"), started, answers].join();
+	return [reads(input), writes(input), writes(input + "2"), reads(secret), writes(secret), started, answers].join();
 }`
-	must(t, confined(probe, []byte("%PDF-"), func(out string, dir *os.Root) error {
-		if got := strings.TrimSpace(out); got != "true,true,false,false,false,false,false" {
-			t.Error("input, output, other file, other write, folder, process, network:", got)
+	must(t, confined(probe, []byte("%PDF-"), time.Minute, func(out io.Reader) error {
+		b, err := io.ReadAll(out)
+		if got := strings.TrimSpace(string(b)); got != "true,false,false,false,false,false,false" {
+			t.Error("input, its change, its folder, other file, other write, process, network:", got)
 		}
-		return nil
+		return err
 	}, secret, server.URL))
 	if asked.Load() != 0 {
 		t.Error("the reader reached the network")
@@ -245,10 +586,53 @@ func TestTables(t *testing.T) {
 		"column": at(func(x *Excerpt) { x.Loc.Table.ColHeader = "期間" }),
 		"place":  at(func(x *Excerpt) { x.Loc.Table.Row = 2 }),
 		"none":   at(func(x *Excerpt) { x.Loc.Table.Row = 9 }),
+		"part":   at(func(x *Excerpt) { x.Quote, x.Span = string([]rune(cell.Text)[:4]), Span{0, 4} }),
 	} {
 		if p := l.quote(t, "cell-"+name, x); p.Check != QuoteMismatch {
 			t.Error(name, p.Check)
 		}
+	}
+
+	// Only a real span puts a number under two headers. Without a readable one the
+	// words still stand, and no number does.
+	for name, c := range map[string]struct {
+		open   string
+		checks [3]string // of 5 under A, 5 under B and 7 under B
+	}{
+		"span":  {`<td colspan="2">`, [3]string{OK, OK, QuoteMismatch}},
+		"code":  {`<td colspan="&#50;">`, [3]string{OK, OK, QuoteMismatch}},
+		"data":  {`<td data-colspan="2">`, [3]string{OK, QuoteMismatch, OK}},
+		"title": {`<td title="colspan=2">`, [3]string{OK, QuoteMismatch, OK}},
+		"twice": {`<td colspan=1 colspan=2>`, [3]string{OK, QuoteMismatch, OK}},
+		"words": {`<td colspan=two>`, [3]string{Unverifiable, QuoteMismatch, Unverifiable}},
+	} {
+		page := l.write(t, name, 0, []byte("<table><tr><td>项目<td>A<td>B<td>C<tr><td>r"+c.open+"5<td>7</table>"), "html", "other")
+		for i, want := range c.checks {
+			text, col := []string{"5", "5", "7"}[i], []int{1, 2, 2}[i]
+			id := fmt.Sprint(name, "-", i)
+			p := l.quote(t, id, Excerpt{Source: page, Loc: Loc{Page: 1, Table: &CellAt{1, 1, col, "r", "ABC"[col-1 : col]}}, Quote: text, Span: Span{0, 1}})
+			if got := map[bool]string{true: *p.TableCheck, false: p.Check}[p.Check == OK]; got != want {
+				t.Errorf("%s: %s under %d is %s, want %s", name, text, col, got, want)
+				continue
+			}
+			l.draft(t, id, 0, statement("association", l.cite("support", id)...), Statistic{Kind: "coef", Value: text, Unit: "raw", Passage: l.passage[id], ValueSpan: Span{0, 1}})
+			if want == QuoteMismatch {
+				_, err := l.AdoptClaim(study, me, AdoptRequest{l.head(id, 1), "理由"})
+				if no := (*Refused)(nil); !errors.As(err, &no) || !slices.Contains(no.Reasons, QuoteMismatch) {
+					t.Error(id, err)
+				}
+				continue
+			}
+			l.adopt(t, id)
+			equal(t, l.admit(t, l.claim[id], "support", Parts{[]int{0}, []int{0}}), map[string][]string{OK: {}, Unverifiable: {"table_unverified"}}[want])
+			equal(t, l.admit(t, l.claim[id], "support", Parts{[]int{0}, nil}), []string{})
+		}
+	}
+
+	// There the headers are what somebody read, and nothing speaks against them.
+	x := Excerpt{Source: l.source["words"], Loc: Loc{Page: 1, Table: &CellAt{1, 1, 2, "r", "C"}}, Quote: "7", Span: Span{0, 1}}
+	if p := l.quote(t, "read", x); p.Check != OK || *p.TableCheck != Unverifiable {
+		t.Error(p.Check, *p.TableCheck)
 	}
 
 	// Plain text has no cells. The label must share the line of the number, and

@@ -179,9 +179,49 @@ func (r *Risk) refresh(s *jobs.Store) error {
 	return r.save(s, "等待研究者批准")
 }
 
-// The file lease prevents concurrent adapters from handing off the same review.
-// A process death before registration leaves the pinned request retryable.
+// Asked reports whether a request asked for a review of this risk already,
+// and brings the risk up to date with what came of it. That stands, so ErrRisk
+// tells of a review that gave no result.
+func Asked(s *jobs.Store, request, id string) (asked bool, e error) {
+	e = s.Locked(func() error {
+		j, e := s.Get(jobs.ID(request))
+		if errors.Is(e, os.ErrNotExist) {
+			return nil
+		}
+		asked = true
+		if e != nil {
+			return e
+		}
+		r, e := RiskState(s, id)
+		if e != nil {
+			return e
+		}
+		if j.ContextID != id {
+			return jobs.ErrConflict
+		}
+		if r.Review.RequestID == request && !r.Approved {
+			if e = r.refresh(s); e != nil {
+				return e
+			}
+		}
+		if j.Terminal() && j.Exec != "unverified" && j.Outcome != "succeeded" {
+			return jobs.ErrRisk
+		}
+		return nil
+	})
+	return asked, e
+}
+
+// Review asks under an id of its own, or again under a pinned one that was
+// never registered.
 func Review(s *jobs.Store, id, peer string, probe Probe, run func(jobs.Binding) (*jobs.Job, error)) error {
+	return ReviewAs(s, "", id, peer, probe, run)
+}
+
+// ReviewAs asks once for one request of the researcher, which names the review
+// job. The file lease prevents concurrent adapters from handing off the same
+// review. A process death before registration leaves the request retryable.
+func ReviewAs(s *jobs.Store, request, id, peer string, probe Probe, run func(jobs.Binding) (*jobs.Job, error)) error {
 	if !safe.MatchString(id) || run == nil {
 		return jobs.ErrConflict
 	}
@@ -221,10 +261,16 @@ func Review(s *jobs.Store, id, peer string, probe Probe, run func(jobs.Binding) 
 		}
 		if e != nil && r.Status == Ready {
 			// The pinned request was never registered. Bind another one when
-			// the policy no longer covers it.
+			// the policy no longer covers it, or when another request asks.
+			why := ""
 			if _, e = p.Authorize(&jobs.Job{Binding: r.Review}, r.Object, "model_call"); e != nil {
+				why = "待送複核的授予已失效"
+			} else if request != "" && r.Review.RequestID != request {
+				why = "待送的複核已由新請求取代"
+			}
+			if why != "" {
 				r.Status = Invalid
-				if e = r.save(s, "待送複核的授予已失效"); e != nil {
+				if e = r.save(s, why); e != nil {
 					return e
 				}
 			}
@@ -245,7 +291,10 @@ func Review(s *jobs.Store, id, peer string, probe Probe, run func(jobs.Binding) 
 		if r.Status == Ready {
 			b = r.Review
 		} else {
-			req := "review-" + rand.Text()
+			req := request
+			if req == "" {
+				req = "review-" + rand.Text()
+			}
 			args, _ := json.Marshal(map[string]string{"job": id, "author": r.Author, "reviewer": peer, "checkpoint": r.Checkpoint, "inputs": r.Inputs})
 			b = jobs.Binding{RequestID: req, Kind: "model_turn", TaskID: req, StepKey: req, OriginStep: "review-" + id, ContextID: id, ContextSHA256: digest(args), Args: args, Executor: peer, PolicyVersion: p.Version}
 			for _, g := range p.Grants {

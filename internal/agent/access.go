@@ -156,8 +156,9 @@ func Keep(s *jobs.Store, a Access) (Access, error) {
 	})
 }
 
-// Latest returns the newest record of a channel, or nil without one.
-func Latest(s *jobs.Store, channel string) (*Access, error) {
+// Latest returns the newest record of a channel among the identities that the
+// caller accepts, or nil without one.
+func Latest(s *jobs.Store, channel string, accepts func(fp string) bool) (*Access, error) {
 	files, e := fs.ReadDir(s.Root.FS(), "channels/"+channel)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil, nil
@@ -168,7 +169,7 @@ func Latest(s *jobs.Store, channel string) (*Access, error) {
 	var last *Access
 	for _, f := range files {
 		fp, ok := strings.CutSuffix(f.Name(), ".json")
-		if !ok || strings.HasPrefix(fp, ".") {
+		if !ok || strings.HasPrefix(fp, ".") || !accepts(fp) {
 			continue
 		}
 		a, e := loadAccess(s, channel, fp)

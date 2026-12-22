@@ -14,7 +14,7 @@ func withDesk(t *testing.T) (*api, string) {
 	work := t.TempDir()
 	a := setup(t, t.TempDir(), work)
 	var e error
-	a.desk, e = openDesk(t.Context(), a.runs, a.store.work)
+	a.desk, e = openDesk(t.Context(), a)
 	must(t, e)
 	t.Cleanup(a.desk.Close)
 	return a, work
