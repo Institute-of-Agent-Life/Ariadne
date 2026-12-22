@@ -780,10 +780,15 @@ agent edit_pipeline`)
 		dir, mark := f.ws+"/"+copyDir(j.ID)+"/scripts/", f.ws+"/"+folder(j.ID)+"/"+credentialFile
 		untouched := func(when string) {
 			t.Helper()
+			// Some volumes keep no modes, so there the file never was closed.
+			closed := os.FileMode(0)
+			if !keepsModes(t, f.ws) {
+				closed = 0700
+			}
 			raw, e := os.ReadFile(dir + "kept.py")
 			st, e2 := os.Lstat(dir + "closed.py")
 			_, e3 := os.Lstat(mark)
-			if e = errors.Join(e, e2, e3); e != nil || !strings.Contains(string(raw), secretValue) || st.Mode().Perm() != 0 {
+			if e = errors.Join(e, e2, e3); e != nil || !strings.Contains(string(raw), secretValue) || st.Mode().Perm() != closed {
 				t.Fatal(when, e)
 			}
 		}
@@ -888,4 +893,15 @@ func TestOnlyReferences(t *testing.T) {
 	if e != nil || files != f.binding.CopySHA256 || text == f.binding.InstructionSHA256 {
 		t.Fatal(e)
 	}
+}
+
+func keepsModes(t *testing.T, dir string) bool {
+	t.Helper()
+	name := dir + "/modes"
+	must(t, os.WriteFile(name, nil, 0600))
+	defer os.Remove(name)
+	must(t, os.Chmod(name, 0))
+	st, e := os.Lstat(name)
+	must(t, e)
+	return st.Mode().Perm() == 0
 }
