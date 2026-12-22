@@ -1,0 +1,423 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+)
+
+// State says why a task does not move on by itself.
+type State struct {
+	State   string `json:"state"`
+	Waiting string `json:"waiting,omitempty"`
+	Detail  string `json:"detail,omitempty"`
+	Job     string `json:"job_id,omitempty"`
+}
+
+// send registers the turn, lets the final review decide, and delivers it.
+// Exactly one job belongs to a send, and an existing job is never sent again.
+func (r *Runner) send(ctx context.Context, spec Spec, t jobs.Task, n int, origin string, m message, inputs []string) (*jobs.Job, error) {
+	if origin == "" {
+		origin = "step-" + letters(fmt.Sprintf("%s/%d", t.ID, n))
+	}
+	b, e := r.turnBinding(spec, t, n, origin)
+	if e != nil {
+		return nil, e
+	}
+	if j, e := r.s.Get(jobs.ID(b.RequestID)); e == nil {
+		return j, nil
+	}
+	content, e := r.compose(spec, t, b.RequestID, n-1-skipped(r, t.ID), m, inputs)
+	if e != nil {
+		return nil, e
+	}
+	b.ContextID, b.ContextSHA256, b.Args = content.ContextID, content.ContextSHA256, content.Args
+	return r.s.ExecuteExternal(b, r.Deliver(ctx))
+}
+
+// skipped counts the turns that never became part of the conversation.
+func skipped(r *Runner, task string) int {
+	hist, _ := r.history(task)
+	n := 0
+	for _, x := range hist {
+		if !x.answered() {
+			n++
+		}
+	}
+	return n
+}
+
+// fresh lists the inputs that no answered turn contained.
+func (r *Runner) fresh(task string, hist []turnState) ([]string, error) {
+	list, e := r.inputs(task)
+	if e != nil {
+		return nil, e
+	}
+	var used, out []string
+	for _, x := range hist {
+		if x.answered() {
+			used = append(used, x.inputs()...)
+		}
+	}
+	for _, x := range list {
+		if !slices.Contains(used, x.ID) {
+			out = append(out, x.ID)
+		}
+	}
+	return out, nil
+}
+
+// next composes the request that follows the given history.
+func (r *Runner) next(spec Spec, t jobs.Task, hist []turnState) (message, []string, error) {
+	var m message
+	if t.ContinuesFrom != "" {
+		if e := r.handover(&m, spec, t); e != nil {
+			return m, nil, e
+		}
+	}
+	if e := r.turns(&m, spec, t, hist); e != nil {
+		return m, nil, e
+	}
+	inputs, e := r.fresh(t.ID, hist)
+	if e != nil {
+		return m, nil, e
+	}
+	for _, id := range inputs {
+		m.part(egress.Reference{Kind: "input", ID: id, TaskID: t.ID}, "研究者说明。")
+	}
+	return m, inputs, nil
+}
+
+// step is the logical number of the next turn. A turn that failed or never ran
+// leaves its step open, and the next attempt inherits the origin.
+func (r *Runner) step(t jobs.Task, hist []turnState) (string, error) {
+	n := 1
+	for _, x := range hist {
+		if x.answered() {
+			n++
+		}
+	}
+	if n == 1 && t.ContinuesFrom != "" {
+		h, e := r.handoff(t.ID)
+		return h.Origin, e
+	}
+	return "step-" + letters(fmt.Sprintf("%s/%d", t.ID, n)), nil
+}
+
+func pending(j *jobs.Job) bool {
+	return j != nil && j.Tool == "request_run" && j.Outcome == "blocked" && slices.Contains(j.Required, "authorization") && !slices.Contains(j.Required, "preview")
+}
+
+// waitsForRun reports a request of the last turn that a researcher can still
+// authorize.
+func (r *Runner) waitsForRun(spec Spec, x turnState) (string, error) {
+	for _, c := range x.calls {
+		if !pending(c.job) && !(c.job != nil && c.job.Outcome == "blocked" && slices.Equal(c.job.Required, []string{"run_derived"})) {
+			continue
+		}
+		child, e := r.child(spec, c.job, "run")
+		if e != nil {
+			return "", e
+		}
+		if child == nil {
+			return c.job.ID, nil
+		}
+	}
+	return "", nil
+}
+
+// asks reports a turn that leaves a question for the researcher.
+func (r *Runner) asks(x turnState, met bool) (bool, error) {
+	if len(x.turn.Response.ToolCalls) == 0 {
+		return !met, nil
+	}
+	for _, c := range x.calls {
+		if c.job == nil || c.job.Tool != "note" || c.job.Outcome != "succeeded" {
+			continue
+		}
+		res, e := r.result(c.job)
+		if e != nil {
+			return false, e
+		}
+		if res.Note == "question" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// settle finishes what a reply asked for. It is safe to repeat.
+func (r *Runner) settle(ctx context.Context, spec Spec, t jobs.Task, hist []turnState) error {
+	for _, x := range hist {
+		if !x.answered() {
+			continue
+		}
+		calls := x.turn.Response.ToolCalls
+		for i, c := range calls {
+			if x.calls[i].job != nil {
+				continue
+			}
+			if e := r.call(ctx, spec, t, x.job, c, slices.ContainsFunc(x.turn.Redacted, func(v jobs.Redaction) bool { return v.Reason == inCalls }) && spoiled(c), repeated(calls)); e != nil {
+				return e
+			}
+		}
+	}
+	hist, e := r.history(t.ID)
+	if e != nil {
+		return e
+	}
+	for _, x := range hist {
+		for _, c := range x.calls {
+			j := c.job
+			if j == nil || j.Tool != "request_run" || j.Outcome != "succeeded" && !(j.Outcome == "blocked" && len(j.Required) > 0) {
+				continue
+			}
+			if _, e := r.start(spec, t, j); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}
+
+// Advance moves a task until it needs the researcher, ends, or meets a limit.
+// One call retries a turn that failed or never ran at most once.
+func (r *Runner) Advance(ctx context.Context, task string) (State, error) {
+	spec, t, e := r.spec(task)
+	if e != nil {
+		return State{}, e
+	}
+	if spec.Kind != "task" {
+		return State{}, ErrInvalid
+	}
+	lease, ok, e := r.lease(task)
+	if e != nil {
+		return State{}, e
+	}
+	if !ok {
+		return State{State: "running", Detail: "另一個進程正在推進這個任務"}, nil
+	}
+	defer lease.Close()
+	if e = r.s.Locked(r.s.RecoverLocked); e != nil {
+		return State{}, e
+	}
+	retry := true
+	for {
+		if ctx.Err() != nil {
+			return State{}, ctx.Err()
+		}
+		if r.stopped(task) {
+			return State{State: "stopped"}, nil
+		}
+		hist, e := r.history(task)
+		if e != nil {
+			return State{}, e
+		}
+		st, e := r.move(ctx, spec, t, hist, retry)
+		if e != nil {
+			return State{}, e
+		}
+		if st.State != "" {
+			return st, nil
+		}
+		retry = false
+	}
+}
+
+// move takes one step. An empty state means that there is more to do.
+func (r *Runner) move(ctx context.Context, spec Spec, t jobs.Task, hist []turnState, retry bool) (State, error) {
+	if len(hist) > 0 {
+		x := hist[len(hist)-1]
+		st, more, e := r.unfinished(ctx, spec, t, hist, x.job, retry)
+		if e != nil || !more {
+			return st, e
+		}
+		if x.answered() {
+			if e := r.settle(ctx, spec, t, hist); e != nil {
+				return State{}, e
+			}
+			if hist, e = r.history(t.ID); e != nil {
+				return State{}, e
+			}
+			x = hist[len(hist)-1]
+			st, e := r.after(ctx, spec, t, hist, x)
+			if e != nil || st.State != "" || st.Detail == "continue" {
+				if st.Detail == "continue" {
+					st = State{}
+				}
+				return st, e
+			}
+		}
+	}
+	if st, e := r.limited(spec, hist); e != nil || st.State != "" {
+		return st, e
+	}
+	origin, e := r.step(t, hist)
+	if e != nil {
+		return State{}, e
+	}
+	m, inputs, e := r.next(spec, t, hist)
+	if e != nil {
+		return r.refusedState(t, e)
+	}
+	_, e = r.send(ctx, spec, t, len(hist)+1, origin, m, inputs)
+	return r.refusedState(t, e)
+}
+
+// refusedState turns a refusal into a state. Nothing was sent. When the content
+// itself was refused there is no job, so the journal names the task.
+func (r *Runner) refusedState(t jobs.Task, e error) (State, error) {
+	if e == nil {
+		return State{}, nil
+	}
+	hist, err := r.history(t.ID)
+	if err != nil {
+		return State{}, err
+	}
+	if len(hist) > 0 {
+		if j := hist[len(hist)-1].job; j.Outcome == "blocked" {
+			return State{State: "blocked", Detail: e.Error(), Job: j.ID}, nil
+		}
+	}
+	if !errors.Is(e, egress.ErrRestricted) && !errors.Is(e, policy.ErrDenied) {
+		return State{}, e
+	}
+	err = r.s.Locked(func() error {
+		return r.s.Emit("turn_blocked", t.ID, "", map[string]string{"task_id": t.ID, "reason": "egress"})
+	})
+	return State{State: "blocked", Detail: e.Error()}, err
+}
+
+func (r *Runner) limited(spec Spec, hist []turnState) (State, error) {
+	n, cost := 0, int64(0)
+	for _, x := range hist {
+		if x.job.NeverRan() {
+			continue
+		}
+		n++
+		if cost += x.job.Cost; spec.Limits.Cost > 0 && x.job.CostState != "settled" {
+			return State{State: "limit", Detail: "有回合的費用尚未核實，無法判斷是否超過任務上限", Job: x.job.ID}, nil
+		}
+	}
+	if n >= spec.Limits.Turns {
+		return State{State: "limit", Detail: fmt.Sprintf("已達 %d 個回合的上限", spec.Limits.Turns)}, nil
+	}
+	if spec.Limits.Cost > 0 && cost >= spec.Limits.Cost {
+		return State{State: "limit", Detail: fmt.Sprintf("已用費用 %d，達到上限 %d", cost, spec.Limits.Cost)}, nil
+	}
+	return State{}, nil
+}
+
+// unfinished handles the last turn when it has no reply yet.
+func (r *Runner) unfinished(ctx context.Context, spec Spec, t jobs.Task, hist []turnState, j *jobs.Job, retry bool) (State, bool, error) {
+	switch {
+	case j.Exec == "registered" && j.Waiting == "researcher_input":
+		done := hist[:len(hist)-1]
+		inputs, e := r.fresh(t.ID, done)
+		if e != nil {
+			return State{}, false, e
+		}
+		if len(inputs) == 0 {
+			return State{State: "waiting", Waiting: "researcher_input", Job: j.ID}, false, nil
+		}
+		return r.answer(ctx, spec, t, done, j)
+	case j.Exec == "registered" && j.Waiting == "budget_confirm" && retry:
+		got, e := r.s.ContinueExternal(j.ID, r.Deliver(ctx))
+		if e != nil {
+			st, e := r.refusedState(t, e)
+			return st, false, e
+		}
+		if got.Waiting != "" {
+			return State{State: "waiting", Waiting: string(got.Waiting), Job: j.ID}, false, nil
+		}
+		return State{}, false, nil
+	case j.Exec == "registered" && j.Waiting != "":
+		return State{State: "waiting", Waiting: string(j.Waiting), Job: j.ID}, false, nil
+	case j.Exec == "unverified":
+		return State{State: "unverified", Detail: "無法確認這個回合是否已執行，額度繼續保留，不會重發", Job: j.ID}, false, nil
+	case !j.Terminal():
+		return State{State: "running", Job: j.ID}, false, nil
+	}
+	if hist[len(hist)-1].answered() || retry {
+		return State{}, true, nil
+	}
+	detail := j.Note
+	if j.Receipt != nil {
+		detail = j.Receipt.Reason
+	}
+	state := j.Outcome
+	if j.Exec == "abandoned" {
+		state = "stopped"
+	}
+	return State{State: state, Detail: detail, Job: j.ID}, false, nil
+}
+
+// answer continues the parked turn. Its content is composed only now.
+func (r *Runner) answer(ctx context.Context, spec Spec, t jobs.Task, done []turnState, j *jobs.Job) (State, bool, error) {
+	m, inputs, e := r.next(spec, t, done)
+	if e == nil {
+		var content jobs.Binding
+		if content, e = r.compose(spec, t, j.RequestID, len(done)-skipped(r, t.ID)+1, m, inputs); e == nil {
+			b := j.Binding
+			b.GrantNonceSHA256 = ""
+			b.ContextID, b.ContextSHA256, b.Args = content.ContextID, content.ContextSHA256, content.Args
+			_, e = r.s.AwaitResearcher(b, done[len(done)-1].job.ID, r.Deliver(ctx))
+		}
+	}
+	st, e := r.refusedState(t, e)
+	return st, false, e
+}
+
+// after decides what follows a complete reply and its tool calls.
+func (r *Runner) after(ctx context.Context, spec Spec, t jobs.Task, hist []turnState, x turnState) (State, error) {
+	for _, c := range x.calls {
+		if c.job != nil && c.job.Exec == "registered" && c.job.Waiting != "" {
+			return State{State: "waiting", Waiting: string(c.job.Waiting), Job: c.job.ID}, nil
+		}
+	}
+	inputs, e := r.fresh(t.ID, hist)
+	if e != nil {
+		return State{}, e
+	}
+	call, e := r.waitsForRun(spec, x)
+	if e != nil {
+		return State{}, e
+	}
+	if call != "" && len(inputs) == 0 {
+		return State{State: "waiting", Waiting: "authorization", Job: call}, nil
+	}
+	met, e := r.met(spec, t, hist)
+	if e != nil {
+		return State{}, e
+	}
+	ask, e := r.asks(x, met)
+	if e != nil {
+		return State{}, e
+	}
+	if !ask {
+		if len(x.turn.Response.ToolCalls) == 0 && len(inputs) == 0 {
+			return State{State: "completed", Detail: "已有核驗過的派生運行，等待研究者決定是否採納"}, nil
+		}
+		return State{}, nil
+	}
+	if st, e := r.limited(spec, hist); e != nil || st.State != "" {
+		return st, e
+	}
+	origin, e := r.step(t, hist)
+	if e != nil {
+		return State{}, e
+	}
+	b, e := r.turnBinding(spec, t, len(hist)+1, origin)
+	if e != nil {
+		return State{}, e
+	}
+	if _, e = r.s.AwaitResearcher(b, x.job.ID, nil); e != nil {
+		return State{}, e
+	}
+	return State{Detail: "continue"}, nil
+}
