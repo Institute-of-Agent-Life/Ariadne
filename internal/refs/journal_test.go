@@ -445,16 +445,42 @@ func TestSettlers(t *testing.T) {
 			t.Fatalf("%d proposals, and the change says %+v", count(), p)
 		}
 	})
-	t.Run("made meanwhile", func(t *testing.T) {
+	// The dispatcher says so itself, without the condition. By the time that it is
+	// heard, another process may have got the proposal and ended before the binding.
+	t.Run("closed meanwhile", func(t *testing.T) {
 		t.Parallel()
 		dir, count := waiting(t)
 		one, d, _ := linked(t, dir)
 		d.err = &Refusal{"closed"}
 		two, _, _ := linked(t, dir)
+		one.Proposer = hooked{one.Proposer, nil, func() { two.Fault = fault("answered"); try(func() { two.Settle(study) }) }}
+		if err := one.Settle(study); !errors.Is(err, d.err) || state(t, dir).State != Pending {
+			t.Error("a refusal that nobody could write down:", err, state(t, dir))
+		}
+		j, _, _ := linked(t, dir)
+		must(t, j.Recover())
+		p := state(t, dir)
+		if p.State != Proposed || p.Proposal == nil || p.Reason != "" || count() != 1 {
+			t.Fatalf("%d proposals, and the change says %+v", count(), p)
+		}
+		must(t, j.Read(study, []Lock{Models}, func(v *View) error {
+			b, wait, err := v.Binding("m", *p.Proposal, p.ChildRequestID)
+			if wait != "" || !strings.Contains(string(b), p.Proposal.ID) {
+				t.Errorf("bound to %s %s", b, wait)
+			}
+			return err
+		}))
+	})
+	t.Run("made meanwhile", func(t *testing.T) {
+		t.Parallel()
+		dir, count := waiting(t)
+		one, _, base := linked(t, dir)
+		base.levers = "new"
+		two, _, _ := linked(t, dir)
 		two.Proposer = hooked{two.Proposer, nil, func() {
 			must(t, os.Remove(dir+"/proposal-"+childOf("r", 0)))
 			must(t, one.Settle(study))
-			if p := state(t, dir); p.State != Failed || p.Reason != "closed" {
+			if p := state(t, dir); p.State != Failed || p.Reason != "levers_changed" {
 				t.Errorf("%+v", p)
 			}
 			must(t, os.WriteFile(dir+"/proposal-"+childOf("r", 0), []byte(`{"spec":"full"}`), 0600))
