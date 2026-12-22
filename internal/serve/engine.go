@@ -90,12 +90,17 @@ func (e *engine) state(task string) agent.State {
 	return p.last
 }
 
-// close starts nothing new and gives turns that are on their way some time.
-// One that is cut off is kept as unverified and never sent again.
-func (e *engine) close(grace time.Duration) {
+// halt lets nothing new start. A turn that is on its way goes on.
+func (e *engine) halt() {
 	e.mu.Lock()
+	defer e.mu.Unlock()
 	e.closing = true
-	e.mu.Unlock()
+}
+
+// close gives turns that are on their way some time. One that is cut off is
+// kept as unverified and never sent again.
+func (e *engine) close(grace time.Duration) {
+	e.halt()
 	done := make(chan struct{})
 	go func() { e.group.Wait(); close(done) }()
 	select {

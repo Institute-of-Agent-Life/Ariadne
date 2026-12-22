@@ -38,6 +38,7 @@ var sources = []rule{
 	at(`runs/RECEIPTS\.jsonl`, Receipt, "lines"),
 	at(`runs/([^/]+)/.+`, Archive, "run"),
 	at(`workspace/dispatch\.lock`, Control, "skip"),
+	at(`workspace/core\.(lock|json|token|log)`, Control, "skip"),
 	at(`workspace/jobs/\.(dirty|registering)`, Job, "busy"),
 	at(`workspace/active/([^/]+)`, Control, "job"),
 	at(`workspace/selections/([^/]+)/selection\.json`, Selection, "selection", "selection"),

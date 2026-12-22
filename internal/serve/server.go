@@ -78,6 +78,7 @@ func Run(ctx context.Context, runs, workspace, addr string, in io.Reader, out io
 	case err = <-done:
 		return err
 	}
+	a.desk.engine.halt()
 	end()
 	defer a.desk.engine.close(5 * time.Second)
 	grace, cancel := context.WithTimeout(context.Background(), 5*time.Second)
