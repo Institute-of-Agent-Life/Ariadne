@@ -236,3 +236,22 @@ func sorted[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m))
 func capture(batch refs.Ref, file, line int) string { return captureID(batch.ID, file, line) }
 
 func writeFile(name, content string) error { return os.WriteFile(name, []byte(content), 0600) }
+
+// textOf finds one version of a record in whatever batch shows it.
+func textOf(r *Reader, record string, n int) (refs.Ref, Text, error) {
+	var ref refs.Ref
+	var text Text
+	list, err := r.Batches()
+	for _, b := range list {
+		err = errors.Join(err, r.Texts(b.Ref, func(at refs.Ref, t Text) error {
+			if t.Record == record && t.Version == n {
+				ref, text = at, t
+			}
+			return nil
+		}))
+	}
+	if err == nil && text.Version == 0 {
+		err = refs.ErrNotFound
+	}
+	return ref, text, err
+}

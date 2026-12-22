@@ -481,7 +481,11 @@ func (r *Reader) Track(record string, batches []refs.Ref, t time.Time) (Track, e
 		out.Counts.Captures++
 		k := slices.IndexFunc(out.Versions, func(v Seen) bool { return v.Version == e.Version })
 		if k < 0 {
-			_, text, err := r.Text(record, e.Version)
+			c, err := r.Capture(e.Capture)
+			if err != nil {
+				return Track{}, err
+			}
+			_, text, err := r.Text(c)
 			if err != nil {
 				return Track{}, err
 			}

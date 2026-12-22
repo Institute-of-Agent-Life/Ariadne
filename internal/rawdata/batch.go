@@ -87,6 +87,7 @@ type Import struct {
 type Batch struct {
 	Import
 	CapturesSHA256 string `json:"captures_sha256"`
+	TextsSHA256    string `json:"texts_sha256"`
 	// InferredSHA256 covers the deletions that a full snapshot shows.
 	InferredSHA256 string `json:"deletions_inferred_sha256"`
 }

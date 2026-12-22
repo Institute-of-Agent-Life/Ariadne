@@ -2,7 +2,6 @@ package rawdata
 
 import (
 	"io"
-	"path"
 	"slices"
 	"strings"
 
@@ -122,50 +121,57 @@ func (r *Reader) latestFields(batch string) (refs.Ref, Schema, error) {
 func (r *Reader) enter(id string, x Import, read readers, s *Schema) (Batch, error) {
 	out := Batch{Import: x}
 	out.Schema = "ariadne.rawbatch/v1"
-	texts := &numbering{Reader: r, batch: id, published: map[string]bool{}, texts: map[string][]string{}}
-	seen, nameless := map[string]bool{}, false
-	var err error
-	out.CapturesSHA256, err = r.disk.create(r.disk.captures(id), func(w io.Writer) error {
-		lines := &log{w: w}
-		return r.rows(x, func(file int, header []string, cells row) error {
-			c := Capture{File: file, Line: cells.line, Values: map[string]string{}, CapturedAt: x.CollectedAt, AvailableAt: x.CollectedAt, ArrivedAt: x.ArrivedAt}
-			for i, name := range header {
-				c.Values[name] = cells.cells[i]
-			}
-			key := read.cell(&c, s.Roles.ID)
-			if c.Record = x.Source + ":" + key.Raw; key.Missing != "" || keyless(key.Raw) {
-				c.Record, c.NoReliableID, nameless = "tmp:"+captureID(id, file, cells.line), true, true
-			}
-			seen[c.Record] = true
-			s.tally(read, &c)
-			text, err := s.Roles.row(c.Values)
-			if err != nil {
-				return err
-			}
-			if err = texts.add(lines, &c, text); err == nil && lines.n == 1 {
-				r.store.point("first-record")
-			}
-			return err
-		})
-	})
-	if err == nil {
-		err = r.disk.place(texts.files...)
-	}
+	numbers, err := r.numbered(id)
 	if err != nil {
 		return out, err
 	}
-	r.store.point("captured")
+	seen, nameless := map[string]bool{}, false
+	captures, texts := &log{}, &log{}
+	each := func(file int, header []string, cells row) error {
+		c := Capture{File: file, Line: cells.line, Values: map[string]string{}, CapturedAt: x.CollectedAt, AvailableAt: x.CollectedAt, ArrivedAt: x.ArrivedAt}
+		for i, name := range header {
+			c.Values[name] = cells.cells[i]
+		}
+		key := read.cell(&c, s.Roles.ID)
+		if c.Record = x.Source + ":" + key.Raw; key.Missing != "" || keyless(key.Raw) {
+			c.Record, c.NoReliableID, nameless = "tmp:"+captureID(id, file, cells.line), true, true
+		}
+		seen[c.Record] = true
+		s.tally(read, &c)
+		text, err := s.Roles.row(c.Values)
+		if err != nil {
+			return err
+		}
+		if err = numbers.add(captures, texts, &c, text); err == nil && captures.n == 1 {
+			r.store.point("first-record")
+		}
+		return err
+	}
+	out.TextsSHA256, err = r.disk.create(r.disk.texts(id), func(w io.Writer) (err error) {
+		texts.w = w
+		out.CapturesSHA256, err = r.disk.create(r.disk.captures(id), func(w io.Writer) error {
+			captures.w = w
+			err := r.rows(x, each)
+			r.store.point("rows")
+			return err
+		})
+		r.store.point("captured")
+		return err
+	})
+	if err != nil {
+		return out, err
+	}
+	r.store.point("recorded")
 	gone := []string{}
 	if !nameless { // a row without a name could be any record that seems to be gone
 		if gone, err = r.gone(id, x, seen); err != nil {
 			return out, err
 		}
 	}
-	inferred := r.disk.batch(id, "deletions_inferred.jsonl")
-	out.InferredSHA256, err = r.disk.create(inferred, func(w io.Writer) error {
+	out.InferredSHA256, err = r.disk.create(r.disk.inferred(id), func(w io.Writer) error {
 		lines := &log{w: w}
-		for _, record := range gone {
-			if _, err := lines.add(Deletion{record, nil, x.CollectedAt, x.ArrivedAt, true}); err != nil {
+		for i, record := range gone {
+			if _, err := lines.add(Deletion{len(x.Deletions) + i + 1, record, nil, x.CollectedAt, x.ArrivedAt, true}); err != nil {
 				return err
 			}
 		}
@@ -174,11 +180,7 @@ func (r *Reader) enter(id string, x Import, read readers, s *Schema) (Batch, err
 	if err != nil {
 		return out, err
 	}
-	written := []string{r.disk.captures(id), inferred}
-	if len(seen) > 0 {
-		written = append(written, path.Join("records", r.disk.dir, "any"))
-	}
-	err = r.disk.settle(written...)
+	err = r.disk.settle(r.disk.captures(id), r.disk.texts(id), r.disk.inferred(id))
 	r.store.point("entered")
 	return out, err
 }

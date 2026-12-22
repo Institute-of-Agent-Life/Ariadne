@@ -64,8 +64,10 @@ func TestP11_R06_10_Cardinality(t *testing.T) {
 	must(t, err)
 	l.read(func(r *Reader) error {
 		j, err := load[Join](r, "join", join)
-		equal(t, []int{j.Report.Pairs, j.Report.Expansion}, []int{2, 1})
-		equal(t, j.Report.RightOnly, []Row{{capture(l.batch["dated"], 0, 4), []string{"001"}, "outside_window"}})
+		must(t, err)
+		report, err := r.JoinReport(join)
+		equal(t, []int{j.Pairs, j.LeftOnly, j.RightOnly, report.Pairs, report.Expansion}, []int{2, len(report.LeftOnly), 1, 2, 1})
+		equal(t, report.RightOnly, []Row{{capture(l.batch["dated"], 0, 4), []string{"001"}, "outside_window"}})
 		return err
 	})
 	// A joined dataset has the items of the left table, and the pairs beside them.

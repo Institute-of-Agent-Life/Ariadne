@@ -124,7 +124,7 @@ func (s *Store) SaveIssue(study refs.Study, by refs.Actor, q IssueRequest) (refs
 			if err != nil {
 				return nil, err
 			}
-			first, err := load[Capture](r, "capture", t.First)
+			first, err := r.Capture(t.First)
 			if err != nil {
 				return nil, err
 			}

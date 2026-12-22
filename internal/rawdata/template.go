@@ -2,6 +2,8 @@ package rawdata
 
 import (
 	"cmp"
+	"errors"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -42,6 +44,7 @@ type Part struct {
 
 // Use is one place where a template was collected, with whose it is and when.
 type Use struct {
+	Template   string       `json:"template"`
 	Capture    refs.Ref     `json:"capture"`
 	Record     string       `json:"record"`
 	Account    string       `json:"account"`
@@ -50,13 +53,13 @@ type Use struct {
 	CapturedAt time.Time    `json:"captured_at"`
 }
 
-// Repeated is a template with every capture of it. Counting contents once does
-// not shorten this list, which is what shows how it spread.
+// Repeated is a template. Uses counts every capture of it, because that shows
+// how it spread, whatever counts a content once.
 type Repeated struct {
 	ID       string `json:"id"`
 	Text     string `json:"text"`
 	Accounts int    `json:"accounts"`
-	Uses     []Use  `json:"uses"`
+	Uses     int    `json:"uses"`
 }
 
 // Parted is a capture whose text has a template in it.
@@ -65,13 +68,27 @@ type Parted struct {
 	Parts   []Part   `json:"parts"`
 }
 
+// Templates says what was looked for and how much was found. What was found is in
+// files beside it, since it can be about every capture.
 type Templates struct {
-	Schema    string     `json:"schema"`
-	Dataset   refs.Ref   `json:"dataset"`
-	Accounts  int        `json:"accounts"`
-	Templates []Repeated `json:"templates"`
-	Captures  []Parted   `json:"captures"`
-	Retells   []Relabel  `json:"retells"`
+	Schema          string    `json:"schema"`
+	Dataset         refs.Ref  `json:"dataset"`
+	Accounts        int       `json:"accounts"`
+	Retells         []Relabel `json:"retells"`
+	N               int       `json:"n"`
+	Uses            int       `json:"uses"`
+	Captures        int       `json:"captures"`
+	TemplatesSHA256 string    `json:"templates_sha256"`
+	UsesSHA256      string    `json:"uses_sha256"`
+	CapturesSHA256  string    `json:"captures_sha256"`
+}
+
+// found is what a search for templates comes to. The uses are in the order of
+// the templates, and then of the captures.
+type found struct {
+	templates []Repeated
+	uses      []Use
+	captures  []Parted
 }
 
 // told is a capture with its sentences.
@@ -101,13 +118,73 @@ func (s *Store) SaveTemplates(study refs.Study, by refs.Actor, q TemplatesReques
 			return nil, invalid("accounts")
 		}
 		out := Templates{Schema: "ariadne.templates/v1", Dataset: q.Dataset, Accounts: q.Accounts, Retells: append([]Relabel{}, q.Retells...)}
+		at, err := r.beside("template", q.Head)
+		if err != nil {
+			return nil, err
+		}
 		all, err := r.told(q.Dataset)
 		if err != nil {
 			return nil, err
 		}
-		out.find(all)
-		return out, out.retell()
+		x := find(all, q.Accounts)
+		if err = x.retell(q.Retells); err != nil {
+			return nil, err
+		}
+		out.N, out.Uses, out.Captures = len(x.templates), len(x.uses), len(x.captures)
+		var err2, err3 error
+		out.TemplatesSHA256, err = saved(r.disk, at+".templates", x.templates)
+		out.UsesSHA256, err2 = saved(r.disk, at+".uses", x.uses)
+		out.CapturesSHA256, err3 = saved(r.disk, at+".captures", x.captures)
+		if err = errors.Join(err, err2, err3); err != nil {
+			return nil, err
+		}
+		s.point("found")
+		return out, r.disk.settle(at)
 	})
+}
+
+func saved[T any](d shelf, name string, list []T) (string, error) {
+	return d.create(name, func(w io.Writer) error {
+		lines := &log{w: w}
+		for _, x := range list {
+			if _, err := lines.add(x); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// Templates reads a stored search. Its lists are read by the methods below.
+func (r *Reader) Templates(ref refs.Ref) (Templates, error) {
+	return load[Templates](r, "template", ref)
+}
+
+// Repeated goes through the templates, those that were used most first.
+func (r *Reader) Repeated(ref refs.Ref, each func(Repeated) error) error {
+	t, err := r.Templates(ref)
+	if err != nil {
+		return err
+	}
+	return decoded(r.disk, r.disk.version("template", ref.ID, ref.Version)+".templates", t.TemplatesSHA256, func(x Repeated, _ []byte) error { return each(x) })
+}
+
+// Uses goes through the places of all templates, one template after the other.
+func (r *Reader) Uses(ref refs.Ref, each func(Use) error) error {
+	t, err := r.Templates(ref)
+	if err != nil {
+		return err
+	}
+	return decoded(r.disk, r.disk.version("template", ref.ID, ref.Version)+".uses", t.UsesSHA256, func(x Use, _ []byte) error { return each(x) })
+}
+
+// Parted goes through the captures that have a template in them.
+func (r *Reader) Parted(ref refs.Ref, each func(Parted) error) error {
+	t, err := r.Templates(ref)
+	if err != nil {
+		return err
+	}
+	return decoded(r.disk, r.disk.version("template", ref.ID, ref.Version)+".captures", t.CapturesSHA256, func(x Parted, _ []byte) error { return each(x) })
 }
 
 // told reads the captures that the dataset could see.
@@ -146,7 +223,7 @@ func (r *Reader) told(ref refs.Ref) ([]*told, error) {
 
 // find marks the longest passages that enough accounts share. A passage without
 // an account cannot help to make a template, but it can be one.
-func (o *Templates) find(all []*told) {
+func find(all []*told, accounts int) *found {
 	by := map[string]map[string]bool{}
 	count := func(text, account string) {
 		if by[text] == nil {
@@ -161,7 +238,7 @@ func (o *Templates) find(all []*told) {
 			count(t.list[i].Text, t.use.Account)
 		}
 	}
-	often := func(text string) bool { return len(by[text]) >= o.Accounts }
+	often := func(text string) bool { return len(by[text]) >= accounts }
 	runs := func(t *told, each func(i, j int)) {
 		for i := range t.list {
 			for j := i; j < len(t.list) && j < i+longestRun && often(t.list[j].Text); j++ {
@@ -175,8 +252,7 @@ func (o *Templates) find(all []*told) {
 	for _, t := range all {
 		runs(t, func(i, j int) { text, _ := t.between(i, j); count("\x00"+text, t.use.Account) })
 	}
-	found := map[string]*Repeated{}
-	o.Captures = []Parted{}
+	out, at := &found{}, map[string]int{}
 	for _, t := range all {
 		parts := []Part{}
 		for i := 0; i < len(t.list); i++ {
@@ -191,43 +267,48 @@ func (o *Templates) find(all []*told) {
 				}
 			}
 			text, span := t.between(i, last)
-			x := found[text]
-			if x == nil {
-				x = &Repeated{ID: "t-" + fs.Hash([]byte(text))[:16], Text: text, Accounts: len(by[key]), Uses: []Use{}}
-				found[text] = x
+			k, ok := at[text]
+			if !ok {
+				k = len(out.templates)
+				at[text] = k
+				out.templates = append(out.templates, Repeated{ID: "t-" + fs.Hash([]byte(text))[:16], Text: text, Accounts: len(by[key])})
 			}
+			x := &out.templates[k]
+			x.Uses++
 			use := t.use
-			use.Span = span
-			x.Uses, i = append(x.Uses, use), last
+			use.Template, use.Span = x.ID, span
+			out.uses, i = append(out.uses, use), last
 			parts = append(parts, Part{Span: span, Label: Template, Template: x.ID})
 		}
 		if slices.ContainsFunc(parts, func(p Part) bool { return p.Label == Template }) {
-			o.Captures = append(o.Captures, Parted{t.use.Capture, parts})
+			out.captures = append(out.captures, Parted{t.use.Capture, parts})
 		}
 	}
-	o.Templates = []Repeated{}
-	for _, x := range found {
-		o.Templates = append(o.Templates, *x)
+	slices.SortFunc(out.templates, func(a, b Repeated) int { return cmp.Or(b.Uses-a.Uses, strings.Compare(a.ID, b.ID)) })
+	rank := map[string]int{}
+	for i, x := range out.templates {
+		rank[x.ID] = i
 	}
-	slices.SortFunc(o.Templates, func(a, b Repeated) int { return cmp.Or(len(b.Uses)-len(a.Uses), strings.Compare(a.ID, b.ID)) })
+	slices.SortStableFunc(out.uses, func(a, b Use) int { return rank[a.Template] - rank[b.Template] })
+	return out
 }
 
 // retell applies the judgments of the researcher. The passage stays in the list
 // of uses.
-func (o *Templates) retell() error {
-	for _, x := range o.Retells {
+func (o *found) retell(list []Relabel) error {
+	for _, x := range list {
 		if blank(x.Reason) {
 			return invalid("retells")
 		}
-		i := slices.IndexFunc(o.Captures, func(p Parted) bool { return p.Capture == x.Capture })
+		i := slices.IndexFunc(o.captures, func(p Parted) bool { return p.Capture == x.Capture })
 		if i < 0 {
 			return invalid("retells")
 		}
-		k := slices.IndexFunc(o.Captures[i].Parts, func(p Part) bool { return p.Label == Template && p.Span == x.Span })
+		k := slices.IndexFunc(o.captures[i].Parts, func(p Part) bool { return p.Label == Template && p.Span == x.Span })
 		if k < 0 {
 			return invalid("retells")
 		}
-		o.Captures[i].Parts[k].Label, o.Captures[i].Parts[k].Reason = Retell, x.Reason
+		o.captures[i].Parts[k].Label, o.captures[i].Parts[k].Reason = Retell, x.Reason
 	}
 	return nil
 }

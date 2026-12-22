@@ -1,13 +1,9 @@
 package rawdata
 
 import (
-	"bytes"
-	"encoding/json"
-	"errors"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
-	"io"
-	"os"
-	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -24,6 +20,7 @@ type Capture struct {
 	Record       string            `json:"record"`
 	NoReliableID bool              `json:"no_reliable_id"`
 	Version      int               `json:"version"`
+	First        string            `json:"first"` // the capture that brought this version
 	File         int               `json:"file"`
 	Line         int               `json:"line"`
 	Values       map[string]string `json:"values"`
@@ -49,6 +46,7 @@ type Text struct {
 // Deletion says that the source no longer has a record. An inferred one follows
 // from a full snapshot, which does not tell when it happened.
 type Deletion struct {
+	N           int        `json:"n"` // among the deletions of its batch
 	Record      string     `json:"record"`
 	EventAt     *time.Time `json:"event_at"`
 	AvailableAt time.Time  `json:"available_at"`
@@ -63,106 +61,100 @@ func keyless(id string) bool { return fold(id) == "" }
 
 var batchID = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
-// folder of a record. Its name can have any character, and two names that
-// differ only in case are two records.
-func (d shelf) record(name string) string { return "r-" + fs.Hash([]byte(name))[:40] }
-func (d shelf) version(id string, n int) string {
-	return path.Join("records", d.dir, id, "v"+strconv.Itoa(n)+".json")
+// These say where a line belongs. One that cannot be read is out of place, and
+// then the digests tell that the file is damaged.
+func captureAt(line []byte) position {
+	var c Capture
+	_ = fs.Decode(line, &c)
+	return position{c.File, c.Line}
 }
 
-func (d shelf) readVersion(id string, n int) (Text, []byte, error) {
-	var out Text
-	f, err := d.root.Open(d.version(id, n))
-	if errors.Is(err, os.ErrNotExist) {
-		return out, nil, refs.ErrNotFound
-	}
+func textAt(line []byte) position {
+	var t Text
+	_ = fs.Decode(line, &t)
+	return positionOf(t.First.ID)
+}
+
+func deletionAt(line []byte) position {
+	var x Deletion
+	_ = fs.Decode(line, &x)
+	return position{x.N}
+}
+
+// positionOf reads the place in the id of a capture.
+func positionOf(id string) (at position) {
+	_, rest, _ := strings.Cut(id, ":")
+	file, line, _ := strings.Cut(rest, ":")
+	at[0], _ = strconv.Atoi(file)
+	at[1], _ = strconv.Atoi(line)
+	return at
+}
+
+// line reads the line that a reference names. Only when it is not there as the
+// reference says, the whole file is read to tell damage from a wrong reference.
+func (d shelf) line(ref refs.Ref) (line []byte, err error) {
+	batch, rest, _ := strings.Cut(ref.ID, ":")
+	b, err := d.published(batch)
 	if err != nil {
-		return out, nil, err
+		return nil, err
 	}
-	defer f.Close()
-	b, err := io.ReadAll(f)
-	if err == nil {
-		err = fs.Decode(b, &out)
+	at, name, sha, of := positionOf(ref.ID), d.captures(batch), b.CapturesSHA256, captureAt
+	id, version := captureID(batch, at[0], at[1]), 0
+	switch ref.Kind {
+	case "record":
+		name, sha, of = d.texts(batch), b.TextsSHA256, textAt
+	case "deletion":
+		n, _ := strconv.Atoi(strings.TrimPrefix(rest, "d"))
+		at, name, sha, of = position{n}, d.inferred(batch), b.InferredSHA256, deletionAt
+		id = deletionID(batch, n)
 	}
-	return out, b, err
-}
-
-var recordID = regexp.MustCompile(`^r-[0-9a-f]{40}$`)
-
-// versionFile reads a record version by the id of its reference. A file whose
-// batch was never published is what an interrupted attempt left.
-func (d shelf) versionFile(id string, n int) ([]byte, error) {
-	if !recordID.MatchString(id) || n < 1 {
+	if id != ref.ID {
 		return nil, refs.ErrNotFound
 	}
-	v, b, err := d.readVersion(id, n)
+	if n := at[0]; ref.Kind == "deletion" && n >= 1 && n <= len(b.Deletions) {
+		line, err = refs.Canonical(b.reported(n))
+	} else {
+		line, err = d.find(name, at, of)
+	}
 	if err != nil {
 		return nil, err
 	}
-	batch, _, _ := strings.Cut(v.First.ID, ":")
-	if _, err = d.published(batch); err != nil {
+	if ref.Kind == "record" {
+		var t Text
+		_ = fs.Decode(line, &t)
+		version = t.Version
+	}
+	if line != nil && version == ref.Version && fs.Hash(line) == ref.SHA256 {
+		return line, nil
+	}
+	if err = d.intact(name, sha); err != nil {
 		return nil, err
 	}
-	return b, nil
+	if line == nil || version != ref.Version {
+		return nil, refs.ErrNotFound
+	}
+	return nil, refs.ErrDigest
 }
 
-func (d shelf) captureLine(id string) ([]byte, error) {
-	batch, place, _ := strings.Cut(id, ":")
-	b, err := d.published(batch)
-	if err != nil {
-		return nil, err
-	}
-	var out []byte
-	err = decoded(d, d.captures(batch), b.CapturesSHA256, func(c Capture, line []byte) error {
-		if place == fmt.Sprintf("%d:%d", c.File, c.Line) {
-			out = bytes.Clone(line)
-		}
-		return nil
-	})
-	return found(out, err)
-}
-
-func (d shelf) deletionLine(id string) ([]byte, error) {
-	batch, place, _ := strings.Cut(id, ":")
-	b, err := d.published(batch)
-	if err != nil {
-		return nil, err
-	}
-	var out []byte
-	err = d.deletions(batch, b, func(n int, _ Deletion, line []byte) error {
-		if place == "d"+strconv.Itoa(n) {
-			out = bytes.Clone(line)
-		}
-		return nil
-	})
-	return found(out, err)
-}
-
-func found(line []byte, err error) ([]byte, error) {
-	if err == nil && line == nil {
-		err = refs.ErrNotFound
-	}
-	return line, err
+// reported is number n of the deletions that the source told.
+func (b *Batch) reported(n int) Deletion {
+	x := b.Deletions[n-1]
+	return Deletion{n, b.Source + ":" + x.ExternalID, x.EventAt, x.AvailableAt, b.ArrivedAt, false}
 }
 
 // deletions lists what the source reported and then what the snapshot shows.
-func (d shelf) deletions(batch string, b Batch, each func(int, Deletion, []byte) error) error {
-	n := 0
-	for _, x := range b.Deletions {
-		n++
-		gone := Deletion{b.Source + ":" + x.ExternalID, x.EventAt, x.AvailableAt, b.ArrivedAt, false}
+func (d shelf) deletions(batch string, b Batch, each func(Deletion, []byte) error) error {
+	for i := range b.Deletions {
+		gone := b.reported(i + 1)
 		line, err := refs.Canonical(gone)
 		if err == nil {
-			err = each(n, gone, line)
+			err = each(gone, line)
 		}
 		if err != nil {
 			return err
 		}
 	}
-	return decoded(d, d.batch(batch, "deletions_inferred.jsonl"), b.InferredSHA256, func(x Deletion, line []byte) error {
-		n++
-		return each(n, x, line)
-	})
+	return decoded(d, d.inferred(batch), b.InferredSHA256, each)
 }
 
 // Captures goes through the rows of a batch in their order.
@@ -182,21 +174,48 @@ func (r *Reader) Deletions(batch refs.Ref, each func(refs.Ref, Deletion) error) 
 	if err != nil {
 		return err
 	}
-	return r.disk.deletions(batch.ID, b, func(n int, x Deletion, line []byte) error {
-		return each(refs.Ref{Study: r.Study, Kind: "deletion", ID: deletionID(batch.ID, n), SHA256: fs.Hash(line)}, x)
+	return r.disk.deletions(batch.ID, b, func(x Deletion, line []byte) error {
+		return each(refs.Ref{Study: r.Study, Kind: "deletion", ID: deletionID(batch.ID, x.N), SHA256: fs.Hash(line)}, x)
 	})
 }
 
-// Text returns one version of a record with the reference that names it.
-func (r *Reader) Text(record string, version int) (refs.Ref, Text, error) {
-	ref := refs.Ref{Study: r.Study, Kind: "record", ID: r.disk.record(record), Version: version}
-	b, err := r.disk.versionFile(ref.ID, version)
+// Texts goes through the versions that a batch brought, in the order of the
+// captures that brought them.
+func (r *Reader) Texts(batch refs.Ref, each func(refs.Ref, Text) error) error {
+	b, err := r.Batch(batch)
+	if err != nil {
+		return err
+	}
+	return decoded(r.disk, r.disk.texts(batch.ID), b.TextsSHA256, func(t Text, line []byte) error { return each(r.textRef(t, line), t) })
+}
+
+func (r *Reader) textRef(t Text, line []byte) refs.Ref {
+	return refs.Ref{Study: r.Study, Kind: "record", ID: t.First.ID, Version: t.Version, SHA256: fs.Hash(line)}
+}
+
+func (r *Reader) Capture(ref refs.Ref) (Capture, error) { return load[Capture](r, "capture", ref) }
+
+// Text returns the version that a capture shows, with the reference that names
+// it. No digest of its line is known here, so that of the whole file counts.
+func (r *Reader) Text(c Capture) (refs.Ref, Text, error) {
+	batch, _, _ := strings.Cut(c.First, ":")
+	b, err := r.disk.published(batch)
 	if err != nil {
 		return refs.Ref{}, Text{}, err
 	}
-	ref.SHA256 = fs.Hash(b)
-	var out Text
-	return ref, out, fs.Decode(b, &out)
+	line, err := r.disk.find(r.disk.texts(batch), positionOf(c.First), textAt)
+	if err == nil {
+		err = r.disk.intact(r.disk.texts(batch), b.TextsSHA256)
+	}
+	if err != nil {
+		return refs.Ref{}, Text{}, err
+	}
+	var t Text
+	if line == nil {
+		return refs.Ref{}, Text{}, refs.ErrDamaged
+	}
+	err = fs.Decode(line, &t)
+	return r.textRef(t, line), t, err
 }
 
 // Row is the text that has versions. A table without one has the whole row.
@@ -208,74 +227,63 @@ func (r Roles) row(values map[string]string) (string, error) {
 	return string(b), err
 }
 
-// numbering gives the texts of a batch their versions. Files of an attempt that
-// was interrupted are no versions, so counting goes by what is published and by
-// what this attempt adds.
-type numbering struct {
-	*Reader
-	batch     string
-	published map[string]bool
-	texts     map[string][]string // digests of all versions, once this attempt added one
-	files     []string
+// version is what numbering has to know of a text: its number, its digest and
+// the capture that brought it.
+type version struct {
+	sha           [sha256.Size]byte
+	batch         string
+	n, file, line int32
 }
 
-// versions returns the digests of the texts that a record had so far.
-func (x *numbering) versions(id string) ([]string, error) {
-	if list, ok := x.texts[id]; ok {
-		return list, nil
+// numbering gives the texts of a batch their versions, which follow those of the
+// published batches.
+type numbering struct {
+	*Reader
+	batch    string
+	versions map[string][]version // of every record
+}
+
+// numbered reads the versions that there are. Whatever is not part of a
+// published batch is none.
+func (r *Reader) numbered(batch string) (*numbering, error) {
+	out := &numbering{r, batch, map[string][]version{}}
+	list, err := r.Batches()
+	if err != nil {
+		return nil, err
 	}
-	list := []string{}
-	for {
-		v, _, err := x.disk.readVersion(id, len(list)+1)
-		if isMissing(err) {
-			return list, nil
-		}
+	for _, b := range list {
+		err = r.Texts(b.Ref, func(_ refs.Ref, t Text) error {
+			at := positionOf(t.First.ID)
+			v := version{batch: b.Ref.ID, n: int32(t.Version), file: int32(at[0]), line: int32(at[1])}
+			sha, err := hex.DecodeString(t.SHA256)
+			copy(v.sha[:], sha)
+			out.versions[t.Record] = append(out.versions[t.Record], v)
+			return err
+		})
 		if err != nil {
 			return nil, err
 		}
-		if ok, err := x.known(v.First); !ok || err != nil {
-			return list, err
-		}
-		list = append(list, v.SHA256)
 	}
+	return out, nil
 }
 
-func (x *numbering) known(first refs.Ref) (bool, error) {
-	batch, _, _ := strings.Cut(first.ID, ":")
-	ok, seen := x.published[batch]
-	if !seen {
-		_, err := x.disk.published(batch)
-		if err != nil && !isMissing(err) {
-			return false, err // or a version that counts would be replaced
-		}
-		ok = err == nil
-		x.published[batch] = ok
+// add sets the version of a capture and writes its line, and that of a new text.
+func (x *numbering) add(captures, texts *log, c *Capture, text string) error {
+	sha, known := sha256.Sum256([]byte(text)), x.versions[c.Record]
+	i := slices.IndexFunc(known, func(v version) bool { return v.sha == sha })
+	fresh := i < 0
+	if fresh {
+		i = len(known)
+		known = append(known, version{sha, x.batch, int32(i + 1), int32(c.File), int32(c.Line)})
+		x.versions[c.Record] = known
 	}
-	return ok, nil
-}
-
-// add sets the version of a capture, writes its line and drafts a new text.
-func (x *numbering) add(out *log, c *Capture, text string) error {
-	id, sha := x.disk.record(c.Record), fs.Hash([]byte(text))
-	list, err := x.versions(id)
-	if err != nil {
+	v := known[i]
+	c.Version, c.First = int(v.n), captureID(v.batch, int(v.file), int(v.line))
+	line, err := captures.add(c)
+	if err != nil || !fresh {
 		return err
 	}
-	i := slices.Index(list, sha)
-	if c.Version = i + 1; i < 0 {
-		c.Version = len(list) + 1
-	}
-	line, err := out.add(c)
-	if err != nil || i >= 0 {
-		return err
-	}
-	first := refs.Ref{Study: x.Study, Kind: "capture", ID: captureID(x.batch, c.File, c.Line), SHA256: fs.Hash(line)}
-	b, err := json.Marshal(Text{c.Record, c.Version, text, sha, first})
-	if err != nil {
-		return err
-	}
-	x.texts[id] = append(list, sha)
-	x.files = append(x.files, x.disk.version(id, c.Version))
-	_, err = x.disk.draft(x.files[len(x.files)-1], func(w io.Writer) error { _, err := w.Write(b); return err })
+	first := refs.Ref{Study: x.Study, Kind: "capture", ID: c.First, SHA256: fs.Hash(line)}
+	_, err = texts.add(Text{c.Record, c.Version, text, hex.EncodeToString(sha[:]), first})
 	return err
 }

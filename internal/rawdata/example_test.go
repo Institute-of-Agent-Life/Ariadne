@@ -226,7 +226,9 @@ func TestExample(t *testing.T) {
 	readExample(t, "history/measurement-v1.json", &archived)
 	l.read(func(r *Reader) error {
 		return r.Items(frozen, func(x Item) error {
-			_, text, err := r.Text(x.Record, x.Version)
+			c, err := r.Capture(x.Capture)
+			must(t, err)
+			_, text, err := r.Text(c)
 			equal(t, text.SHA256, archived.Records[strings.TrimPrefix(x.Record, "store:")].Text_SHA256)
 			return err
 		})

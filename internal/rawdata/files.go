@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"path"
+	"slices"
+	"strconv"
 	"syscall"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -27,24 +29,32 @@ func (d shelf) batch(id, file string) string {
 	return path.Join("raw", d.dir, "batches", id, file)
 }
 func (d shelf) captures(batch string) string { return path.Join("captures", d.dir, batch+".jsonl") }
+func (d shelf) texts(batch string) string    { return path.Join("records", d.dir, batch+".jsonl") }
+func (d shelf) inferred(batch string) string { return d.batch(batch, "deletions_inferred.jsonl") }
 func (d shelf) dataset(id, file string) string {
 	return path.Join("datasets", d.dir, id, file)
 }
 
-func fsync(root *os.Root, name string) error {
-	f, err := root.Open(name)
+// version is the start of the names of the files of one version of an object.
+func (d shelf) version(kind, id string, n int) string {
+	return path.Join(kind+"s", d.dir, id, "v"+strconv.Itoa(n))
+}
+
+func fsync(root *os.Root, dir string) error {
+	f, err := root.Open(dir)
 	if err != nil {
 		return err
 	}
 	return errors.Join(syscall.Fsync(int(f.Fd())), f.Close())
 }
 
-func draft(name string) string { return path.Join(path.Dir(name), ".tmp-"+path.Base(name)) }
-
-// draft writes a file under a name that nothing reads and returns its digest.
-func (d shelf) draft(name string, fill func(io.Writer) error) (string, error) {
-	tmp := draft(name)
-	if err := d.root.MkdirAll(path.Dir(name), 0700); err != nil {
+// create writes a file that appears all at once and returns its digest. The
+// caller holds the lock and names the file only afterwards, so what it replaces
+// is what an interrupted attempt left.
+func (d shelf) create(name string, fill func(io.Writer) error) (string, error) {
+	dir := path.Dir(name)
+	tmp := path.Join(dir, ".tmp-"+path.Base(name))
+	if err := d.root.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
 	if err := d.root.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -59,41 +69,16 @@ func (d shelf) draft(name string, fill func(io.Writer) error) (string, error) {
 	if err = fill(w); err == nil {
 		err = w.Flush()
 	}
+	if err == nil {
+		err = syscall.Fsync(int(f.Fd()))
+	}
 	if err = errors.Join(err, f.Close()); err != nil {
 		return "", errors.Join(err, d.root.Remove(tmp))
 	}
-	return hex.EncodeToString(sum.Sum(nil)), nil
-}
-
-// place gives drafts their names once their data is with the drive. The caller
-// holds the lock and refers to the files only afterwards, so what they replace
-// is what an interrupted attempt left. Going through all files in each step
-// takes a fraction of the time of finishing one after the other.
-func (d shelf) place(names ...string) error {
-	for _, name := range names {
-		if err := fsync(d.root, draft(name)); err != nil {
-			return err
-		}
-	}
-	for _, name := range names {
-		if err := d.root.Rename(draft(name), name); err != nil {
-			return err
-		}
-	}
-	for _, name := range names {
-		if err := fsync(d.root, path.Dir(name)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (d shelf) create(name string, fill func(io.Writer) error) (string, error) {
-	sha, err := d.draft(name, fill)
-	if err != nil {
+	if err = d.root.Rename(tmp, name); err != nil {
 		return "", err
 	}
-	return sha, d.place(name)
+	return hex.EncodeToString(sum.Sum(nil)), fsync(d.root, dir)
 }
 
 // settle makes everything that create wrote durable. The new entries of the
@@ -111,13 +96,18 @@ func (d shelf) settle(files ...string) error {
 	return fs.Sync(d.root, ".")
 }
 
+func (d shelf) file(name string) (*os.File, error) {
+	f, err := d.root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, refs.ErrDamaged // only called for what a stored object names
+	}
+	return f, err
+}
+
 // open reads a stored file and compares its digest at the end. What was read
 // before counts only when read returns no error.
 func (d shelf) open(name, sha string, read func(io.Reader) error) error {
-	f, err := d.root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if errors.Is(err, os.ErrNotExist) {
-		return refs.ErrDamaged // only called for what a stored object names
-	}
+	f, err := d.file(name)
 	if err != nil {
 		return err
 	}
@@ -164,6 +154,70 @@ func (d shelf) lines(name, sha string, each func([]byte) error) error {
 			long = long[:0]
 		}
 	})
+}
+
+// position is where a line of a log belongs. The lines are in this order.
+type position [2]int
+
+// find looks for one line of a log without reading all of it. It returns nothing
+// for a line that is missing, and in a damaged log it can miss one. Only the
+// digest of the line or of the log tells whether to believe what it says.
+func (d shelf) find(name string, want position, of func([]byte) position) ([]byte, error) {
+	f, err := d.file(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	size := info.Size()
+	in := bufio.NewReader(f)
+	next := func() ([]byte, error) {
+		line, err := in.ReadBytes('\n')
+		if err == io.EOF {
+			return nil, nil
+		}
+		return line, err
+	}
+	// The line starts at lo or later, and before hi. A line starts at lo.
+	for lo, hi := int64(0), size; lo < hi; {
+		mid := lo + (hi-lo)/2
+		start := mid
+		if mid == lo {
+			in.Reset(io.NewSectionReader(f, lo, size-lo))
+		} else {
+			in.Reset(io.NewSectionReader(f, mid-1, size-mid+1))
+			rest, err := next()
+			if rest == nil {
+				return nil, err
+			}
+			if start = mid - 1 + int64(len(rest)); start >= hi {
+				hi = mid
+				continue
+			}
+		}
+		line, err := next()
+		if line == nil {
+			return nil, err
+		}
+		at := of(line[:len(line)-1])
+		switch slices.Compare(at[:], want[:]) {
+		case 0:
+			return line[:len(line)-1], nil
+		case -1:
+			lo = start + int64(len(line))
+		default:
+			hi = mid
+		}
+	}
+	return nil, nil
+}
+
+// intact compares the digest of a whole file.
+func (d shelf) intact(name, sha string) error {
+	return d.open(name, sha, func(io.Reader) error { return nil })
 }
 
 // decoded reads a log whose lines all have one type.

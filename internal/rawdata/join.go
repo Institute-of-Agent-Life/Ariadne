@@ -3,6 +3,7 @@ package rawdata
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"math/rand/v2"
 	"slices"
@@ -91,11 +92,15 @@ type JoinReport struct {
 	Sample     []Checked  `json:"sample"`
 }
 
-// Join is a stored join with the report that it was confirmed on.
+// Join is a stored join. The report that it was confirmed on can name every row
+// of both tables, so it is a file of its own.
 type Join struct {
 	Schema string `json:"schema"`
 	JoinSpec
-	Report JoinReport `json:"report"`
+	Pairs        int    `json:"pairs"`
+	LeftOnly     int    `json:"left_only"`
+	RightOnly    int    `json:"right_only"`
+	ReportSHA256 string `json:"report_sha256"`
 }
 
 type JoinRequest struct {
@@ -345,8 +350,26 @@ func (s *Store) CreateJoin(study refs.Study, by refs.Actor, q JoinRequest) (refs
 		if report.broken(q.Cardinality) {
 			return nil, refuse("cardinality")
 		}
-		return Join{"ariadne.join/v1", q.JoinSpec, report}, nil
+		at, err := r.beside("join", q.Head)
+		if err != nil {
+			return nil, err
+		}
+		sha, err := r.disk.create(at+".report", func(w io.Writer) error { return json.NewEncoder(w).Encode(report) })
+		if err != nil {
+			return nil, err
+		}
+		s.point("report")
+		return Join{"ariadne.join/v1", q.JoinSpec, report.Pairs, len(report.LeftOnly), len(report.RightOnly), sha}, r.disk.settle(at)
 	})
+}
+
+// JoinReport reads the report of a stored join.
+func (r *Reader) JoinReport(ref refs.Ref) (out JoinReport, err error) {
+	j, err := load[Join](r, "join", ref)
+	if err != nil {
+		return out, err
+	}
+	return out, r.disk.load(r.disk.version("join", ref.ID, ref.Version)+".report", j.ReportSHA256, &out)
 }
 
 // JoinedRow is one row of a join in a dataset.

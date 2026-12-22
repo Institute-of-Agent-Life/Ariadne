@@ -246,6 +246,9 @@ func TestLimits(t *testing.T) {
 type endless struct{ n *int }
 
 func (e endless) Read(b []byte) (int, error) {
+	if *e.n > 1<<26 { // without the limit the test would take all memory
+		return 0, io.EOF
+	}
 	for i := range b {
 		b[i] = 'x'
 	}

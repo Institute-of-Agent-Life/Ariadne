@@ -95,7 +95,7 @@ func TestP11_R06_13_Missing(t *testing.T) {
 	l.read(func(r *Reader) error {
 		list, err := r.Batches()
 		equal(t, len(list), 0)
-		_, _, err2 := r.Text("store:1", 1)
+		_, _, err2 := textOf(r, "store:1", 1)
 		is(t, err2, refs.ErrNotFound)
 		return err
 	})
@@ -305,6 +305,24 @@ func TestP11_R06_17_Captures(t *testing.T) {
 	equal(t, x.Counts, Counts{4, 2, 1})
 	equal(t, x.Versions[0].LastSeen, day("2025-05-04"))
 	equal(t, l.asOf("2025-12-31T00:00:00Z", "one", "three", "four")["1"].Version, 1)
+	// Numbers go by who was confirmed first, and stay when an older batch follows.
+	other := fresh(t)
+	first := other.load(snapshot("2025-05-01", nil), upload("a.csv", "id,text\n1,早\n"))
+	second := other.load(snapshot("2025-05-02", nil), upload("a.csv", "id,text\n1,晚\n"))
+	other.confirm("second", second, comments("id", "text"))
+	other.confirm("first", first, comments("id", "text"))
+	other.enter("third", "2025-05-03", "id,text\n1,晚\n1,新\n1,早\n")
+	other.read(func(r *Reader) error {
+		got := []int{}
+		err := r.Captures(other.batch["third"], func(_ refs.Ref, c Capture) error {
+			_, text, err := r.Text(c)
+			got = append(got, c.Version)
+			equal(t, []any{text.Text, text.Version}, []any{c.Values["text"], c.Version})
+			return err
+		})
+		equal(t, got, []int{1, 3, 2})
+		return err
+	})
 	// The same number is another record in another source.
 	q := snapshot("2025-05-05", nil)
 	q.Source = "forum"

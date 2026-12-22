@@ -1,6 +1,8 @@
 package rawdata
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -57,11 +59,11 @@ func story(t testing.TB, first, second string) (*lab, []refs.Ref) {
 	out := []refs.Ref{}
 	l.read(func(r *Reader) error {
 		for v := 1; v <= 2; v++ {
-			ref, _, err := r.Text("store:1", v)
+			ref, _, err := textOf(r, "store:1", v)
 			must(t, err)
 			out = append(out, ref)
 		}
-		ref, _, err := r.Text("store:2", 1)
+		ref, _, err := textOf(r, "store:2", 1)
 		out = append(out, ref)
 		return err
 	})
@@ -163,52 +165,68 @@ func TestP11_R07_17_Template(t *testing.T) {
 	l.enter("two", "2025-05-02", "id,text,account\n2,五星好评！物流很快。,b\n", "one")
 	ds := l.dataset(l.pick("2025-05-31T00:00:00Z", Latest, "exclude", "one", "two"))
 	q := TemplatesRequest{Head: library.Head{RequestID: l.id(), ID: "t"}, Dataset: ds}
-	o, err := l.SaveTemplates(study, me, q)
-	must(t, err)
-	got, err := refs.Read[Templates](o)
-	must(t, err)
+	type lists struct {
+		Templates
+		texts    []Repeated
+		uses     []Use
+		captures []Parted
+	}
+	save := func() (x lists) {
+		o, err := l.SaveTemplates(study, me, q)
+		must(t, err)
+		l.read(func(r *Reader) (err error) {
+			x.Templates, err = r.Templates(o.Ref)
+			return errors.Join(err, r.Repeated(o.Ref, func(y Repeated) error { x.texts = append(x.texts, y); return nil }),
+				r.Uses(o.Ref, func(y Use) error { x.uses = append(x.uses, y); return nil }),
+				r.Parted(o.Ref, func(y Parted) error { x.captures = append(x.captures, y); return nil }))
+		})
+		equal(t, []int{x.N, x.Uses, x.Captures}, []int{len(x.texts), len(x.uses), len(x.captures)})
+		return x
+	}
+	got := save()
 	found := map[string][]string{}
-	for _, x := range got.Templates {
-		for _, u := range x.Uses {
-			found[x.Text] = append(found[x.Text], strings.TrimPrefix(u.Record, "store:")+u.Account)
+	for _, x := range got.texts {
+		for _, u := range got.uses {
+			if u.Template == x.ID {
+				found[x.Text] = append(found[x.Text], strings.TrimPrefix(u.Record, "store:")+u.Account)
+			}
 		}
+		equal(t, x.Uses, len(found[x.Text]))
 	}
 	// Record 4 has both sentences the other way round, and only once.
 	equal(t, found, map[string][]string{"五星好评！物流很快": {"1a", "2b", "3c", "9", "2b"}, "五星好评": {"4d"}, "物流很快": {"4d"}})
-	first := got.Captures[0]
+	first := got.captures[0]
 	equal(t, []string{first.Parts[0].Label, first.Parts[1].Label}, []string{Template, Personal})
 	equal(t, first.Parts[1].Span, library.Span{10, 15})
 	// The captures of both days are there, though the dataset has record 2 once.
-	for _, x := range got.Templates {
-		if x.Text == "五星好评！物流很快" {
-			equal(t, []any{x.Accounts, x.Uses[1].CapturedAt, x.Uses[4].CapturedAt}, []any{3, day("2025-05-01"), day("2025-05-02")})
-		}
-	}
+	equal(t, []any{got.texts[0].Text, got.texts[0].Accounts, got.uses[1].CapturedAt, got.uses[4].CapturedAt}, []any{"五星好评！物流很快", 3, day("2025-05-01"), day("2025-05-02")})
 
 	q.RequestID, q.BaseVersion = l.id(), 1
 	q.Retells = []Relabel{{first.Capture, first.Parts[0].Span, "本人经历"}}
-	o, err = l.SaveTemplates(study, me, q)
-	must(t, err)
-	told, err := refs.Read[Templates](o)
-	must(t, err)
-	equal(t, told.Captures[0].Parts[0].Label, Retell)
-	equal(t, told.Templates, got.Templates)
+	told := save()
+	equal(t, told.captures[0].Parts[0].Label, Retell)
+	equal(t, []any{told.texts, told.uses}, []any{got.texts, got.uses})
 	for _, bad := range []Relabel{{first.Capture, first.Parts[1].Span, "不是模板"}, {first.Capture, first.Parts[0].Span, ""}, {ds, first.Parts[0].Span, "x"}} {
 		q.RequestID, q.BaseVersion, q.Retells = l.id(), 2, []Relabel{bad}
-		_, err = l.SaveTemplates(study, me, q)
+		_, err := l.SaveTemplates(study, me, q)
 		names(t, err, "retells")
 	}
-	q.Accounts, q.Retells, q.RequestID = 2, nil, l.id()
-	o, err = l.SaveTemplates(study, me, q)
-	must(t, err)
-	got, err = refs.Read[Templates](o)
-	must(t, err)
-	equal(t, strings.Contains(string(o.Content), "只有两人"), true)
+	// An outdated request leaves the files of the stored versions alone.
+	was := tree(t, l.dir)
+	q.RequestID, q.BaseVersion, q.Retells, q.Accounts = l.id(), 1, nil, 2
+	_, err := l.SaveTemplates(study, me, q)
+	var stale *refs.Stale
+	if !errors.As(err, &stale) {
+		t.Fatal("an outdated request was taken", err)
+	}
+	equal(t, tree(t, l.dir), was)
+	q.RequestID, q.BaseVersion = l.id(), 2
+	equal(t, slices.ContainsFunc(save().texts, func(x Repeated) bool { return x.Text == "只有两人" }), true)
 	q.Accounts, q.RequestID = 1, l.id()
 	_, err = l.SaveTemplates(study, me, q)
 	names(t, err, "accounts")
 	l.enter("plain", "2025-05-03", "id,text\n1,x\n")
-	q.Accounts, q.RequestID, q.Dataset = 3, l.id(), l.dataset(l.pick("2025-05-31T00:00:00Z", Latest, "exclude", "plain"))
+	q.BaseVersion, q.Accounts, q.RequestID, q.Dataset = 3, 3, l.id(), l.dataset(l.pick("2025-05-31T00:00:00Z", Latest, "exclude", "plain"))
 	_, err = l.SaveTemplates(study, me, q)
 	refused(t, err, "account_column_missing:"+l.batch["plain"].ID)
 }

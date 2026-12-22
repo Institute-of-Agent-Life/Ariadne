@@ -119,6 +119,13 @@ func (s *Store) put(study refs.Study, by refs.Actor, h library.Head, kind string
 	return r.Outputs[0], nil
 }
 
+// beside names the large files of the version that a request is going to write.
+// It refuses an outdated request before those of a stored version are replaced.
+func (r *Reader) beside(kind string, h library.Head) (string, error) {
+	_, err := r.With(refs.Output{Kind: kind, ID: name(h, kind), BaseVersion: h.BaseVersion, Content: json.RawMessage("{}")})
+	return r.disk.version(kind, name(h, kind), h.BaseVersion+1), err
+}
+
 func load[T any](r *Reader, kind string, ref refs.Ref) (T, error) {
 	var none T
 	if ref.Kind != kind {
@@ -140,29 +147,11 @@ var _ refs.Resolver = (*Store)(nil)
 // for a registry. They never change and nothing names them before their batch is
 // published, so it needs no lock and takes none.
 func (s *Store) Resolve(ref refs.Ref) (refs.Object, error) {
-	if ref.Version != 0 && ref.Kind != "record" {
-		return refs.Object{}, refs.ErrNotFound
-	}
-	d := s.shelf(ref.Study)
-	var line []byte
-	var err error
-	switch ref.Kind {
-	case "capture":
-		line, err = d.captureLine(ref.ID)
-	case "deletion":
-		line, err = d.deletionLine(ref.ID)
-	case "record":
-		line, err = d.versionFile(ref.ID, ref.Version)
-	default:
+	if !one(ref.Kind, "capture", "deletion", "record") {
 		return refs.Object{}, refs.ErrKind
 	}
-	if err != nil {
-		return refs.Object{}, err
-	}
-	if fs.Hash(line) != ref.SHA256 {
-		return refs.Object{}, refs.ErrDigest
-	}
-	return refs.Object{Ref: ref, Content: json.RawMessage(line)}, nil
+	line, err := s.shelf(ref.Study).line(ref)
+	return refs.Object{Ref: ref, Content: json.RawMessage(line)}, err
 }
 
 // Resolve also finds the captures, deletions and record versions, whoever set
