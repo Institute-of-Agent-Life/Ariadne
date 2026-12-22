@@ -972,3 +972,34 @@ func TestHolders(t *testing.T) {
 	must(t, f.Close())
 	want("closed folder", 0, 0)
 }
+
+// Only an assistant with the recorded id and start is ended after its core
+// died. The id alone may belong to someone else by now.
+func TestOrphan(t *testing.T) {
+	t.Parallel()
+	cmd := exec.Command("/bin/sleep", "60")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	must(t, cmd.Start())
+	began, pid := time.Now(), cmd.Process.Pid
+	gone := make(chan struct{})
+	go func() { cmd.Wait(); close(gone) }()
+	t.Cleanup(func() { cmd.Process.Kill(); <-gone })
+	name := func(pid int, at time.Time) string { return fmt.Sprintf("local-%d-%d", pid, at.UnixNano()) }
+	for what, j := range map[string]jobs.Job{
+		"another start":  {Kind: "assist", Exec: "unverified", Accepted: name(pid, began.Add(-time.Minute))},
+		"still followed": {Kind: "assist", Exec: "started", Accepted: name(pid, began)},
+		"another kind":   {Kind: "yuki", Exec: "unverified", Accepted: name(pid, began)},
+		"no process":     {Kind: "assist", Exec: "unverified"},
+	} {
+		must(t, orphan(&j))
+		if syscall.Kill(pid, 0) != nil {
+			t.Fatal("ended", what)
+		}
+	}
+	must(t, orphan(&jobs.Job{Kind: "assist", Exec: "unverified", Accepted: name(pid, began)}))
+	select {
+	case <-gone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("still running")
+	}
+}

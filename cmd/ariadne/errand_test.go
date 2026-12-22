@@ -48,6 +48,7 @@ type remote struct {
 	work    map[string]any
 	version string // of the input, as it was submitted
 	device  string
+	refuse  int // so many cancellations meet a version conflict
 	events  []any
 }
 
@@ -81,6 +82,11 @@ func newRemote(t *testing.T) *remote {
 			}
 			yukitest.Reply(w, 200, v)
 		case "/client/v1/works/w1/cancel":
+			if r.refuse > 0 {
+				r.refuse--
+				yukitest.Reply(w, 409, map[string]any{"error": "version_conflict"})
+				break
+			}
 			r.work = yukitest.Root("w1", "cancelled", 9, false)
 			yukitest.Reply(w, 200, map[string]any{})
 		case "/client/v1/works/w1/steps":
@@ -113,12 +119,8 @@ func errandSetup(t *testing.T) *errandFixture {
 	require(t, os.WriteFile(f.tools+"/token", []byte(errandToken+"\n"), 0600))
 	settings := filepath.Join(f.work, "channel-settings")
 	require(t, os.MkdirAll(settings, 0700))
-	for id, v := range map[string]obj{
-		"helper": {"id": "helper", "provider": "assist", "adapter": "fake", "path": tool, "version": "1", "model": policy.Model{Vendor: "synthetic", Name: "synthetic", Version: "1"}, "limit_seconds": 60},
-		"yuki":   {"id": "yuki", "provider": "yuki", "endpoint": f.yuki.URL, "entry": "synthetic-entry", "device_id": "device-1", "instance_id": "instance-1", "credential": obj{"file": f.tools + "/token"}, "conversation": "notes", "timeout_seconds": 5},
-	} {
-		require(t, os.WriteFile(filepath.Join(settings, id+".json"), encodeTest(v), 0600))
-	}
+	require(t, os.WriteFile(settings+"/helper.json", encodeTest(obj{"id": "helper", "provider": "assist", "adapter": "fake", "path": tool, "version": "1", "model": policy.Model{Vendor: "synthetic", Name: "synthetic", Version: "1"}, "limit_seconds": 60}), 0600))
+	f.settings(t, "yuki", f.yuki.URL)
 	f.api = f.serve(t)
 	for _, id := range []string{"helper", "yuki"} {
 		a := f.probe(t, id, "before")
@@ -137,6 +139,36 @@ func errandSetup(t *testing.T) *errandFixture {
 	b.Prices = map[string]int64{"helper/assist_code": 5, "yuki/yuki_delegate": 3}
 	require(t, budget.Publish(f.Jobs(), b, true, b.Version))
 	return f
+}
+
+// settings describes a Yuki channel.
+func (f *errandFixture) settings(t *testing.T, id, url string) {
+	t.Helper()
+	require(t, os.WriteFile(filepath.Join(f.work, "channel-settings", id+".json"), encodeTest(obj{"id": id, "provider": "yuki", "endpoint": url, "entry": "synthetic-entry", "device_id": "device-1", "instance_id": "instance-1", "credential": obj{"file": f.tools + "/token"}, "conversation": "notes", "timeout_seconds": 5}), 0600))
+}
+
+// detach replaces the core by one that is no child of the test, so that its end
+// can be seen.
+func (f *errandFixture) detach(t *testing.T) (detached, int) {
+	t.Helper()
+	d := detached{f.bin, f.runs, f.work}
+	var core serve.Core
+	f.api.ask(t, 200, "core", nil, &core)
+	require(t, syscall.Kill(core.PID, syscall.SIGTERM))
+	ended(t, f.api)
+	f.api = d.attach(t)
+	return d, d.record(t).PID
+}
+
+// quits ends a core and requires that it does not take longer.
+func quits(t *testing.T, pid int, signal syscall.Signal, limit time.Duration) {
+	t.Helper()
+	began := time.Now()
+	require(t, syscall.Kill(pid, signal))
+	until(t, "the end of the core", func() bool { return syscall.Kill(pid, 0) != nil })
+	if took := time.Since(began); took > limit {
+		t.Fatal("the core took", took)
+	}
 }
 
 // does sets what the assistant does next.
@@ -249,18 +281,31 @@ func TestErrandAssistant(t *testing.T) {
 	if a := f.probe(t, "helper", "after"); !a.Authorized.Passed {
 		t.Fatal(string(encodeTest(a)))
 	}
+	// A request id that other work already has starts nothing.
+	taken := f.request("taken", "helper", "撞號", true)
+	require(t, f.Jobs().Locked(func() error { return f.Jobs().Task(jobs.Task{ID: "other", Study: "t01", By: "tester"}) }))
+	if _, e := f.Jobs().ExecuteExternal(jobs.Binding{Kind: "assist", RequestID: "taken", TaskID: "other", StepKey: "other", OriginStep: "other", Executor: f.fps["helper"], GrantIDs: []string{"helper-assist_code"}, PolicyVersion: 1, CopySHA256: strings.Repeat("0", 64), InstructionSHA256: strings.Repeat("0", 64)}, func(j *jobs.Job) error { return nil }); e != nil {
+		t.Log(e)
+	}
+	if _, e := f.Jobs().Get(jobs.ID("taken")); e != nil {
+		t.Fatal(e)
+	}
+	f.api.refused(t, 409, "conflict", "delegations", taken)
 	formal := f.request("formal", "helper", "請整理清理腳本的參數寫法。", false)
 	f.confirm(t, formal)
 	f.api.refused(t, 409, "access", "delegations", formal)
 
-	// A trial that changes data leaves nothing that could be adopted.
-	f.does(t, "agent edit_data")
-	bad := f.request("bad-trial", "helper", "試派一", true)
-	shown := f.confirm(t, bad)
-	f.api.ask(t, 200, "delegations", bad, nil)
-	until(t, "the end of the first trial", func() bool { return f.look(t, shown.Task).State.State != "running" })
-	if v := f.look(t, shown.Task); v.Work.Result == nil || v.Work.Result.CodeChange != "" || f.passed(t, "helper") {
-		t.Fatal(string(encodeTest(v)))
+	// A trial that changes data, or nothing, leaves nothing to check.
+	var shown errandShown
+	for i, does := range []string{"agent edit_data", "echo '# nothing changed'"} {
+		f.does(t, does)
+		bad := f.request(fmt.Sprint("bad-trial-", i), "helper", fmt.Sprint("試派零", i), true)
+		shown = f.confirm(t, bad)
+		f.api.ask(t, 200, "delegations", bad, nil)
+		until(t, "the end of the trial", func() bool { return f.look(t, shown.Task).State.State != "running" })
+		if v := f.look(t, shown.Task); v.Work.Result == nil || v.Work.Result.CodeChange != "" || f.passed(t, "helper") {
+			t.Fatal(string(encodeTest(v)))
+		}
 	}
 
 	f.does(t, "agent edit_pipeline")
@@ -270,6 +315,10 @@ func TestErrandAssistant(t *testing.T) {
 		t.Fatal(string(encodeTest(v)))
 	}
 	f.api.ask(t, 200, "tasks/"+shown.Task+"/resume", obj{"request_id": "early"}, nil)
+	until(t, "the early resume", func() bool { return f.look(t, shown.Task).State.State != "running" })
+	if v := f.look(t, shown.Task); v.State.State != "idle" || len(v.Jobs) != 0 {
+		t.Fatal("started before it was confirmed", string(encodeTest(v)))
+	}
 	for _, c := range shown.Content {
 		var sent struct{ Content string }
 		f.api.ask(t, 200, "egress/"+c.ID, nil, &sent)
@@ -280,7 +329,7 @@ func TestErrandAssistant(t *testing.T) {
 	right := trial["content_sha256"]
 	trial["content_sha256"] = strings.Repeat("0", 64)
 	f.api.refused(t, 409, "conflict", "delegations", trial)
-	if f.launches() != 1 {
+	if f.launches() != 2 {
 		t.Fatal("started without the confirmed content")
 	}
 	trial["content_sha256"] = right
@@ -291,7 +340,7 @@ func TestErrandAssistant(t *testing.T) {
 		t.Fatal(first, again)
 	}
 	v := f.reaches(t, shown.Task, "completed")
-	if len(v.Jobs) != 1 || v.Work.Result == nil || v.Work.Result.CodeChange == "" || f.launches() != 2 || !f.passed(t, "helper") {
+	if len(v.Jobs) != 1 || v.Work.Result == nil || v.Work.Result.CodeChange == "" || f.launches() != 3 || !f.passed(t, "helper") {
 		t.Fatal(f.launches(), string(encodeTest(v)))
 	}
 	f.api.ask(t, 200, "code-changes/"+v.Work.Result.CodeChange, nil, nil)
@@ -300,7 +349,9 @@ func TestErrandAssistant(t *testing.T) {
 	f.reaches(t, first.Task, "completed")
 	formal["goal"] = "另一個目標"
 	f.api.refused(t, 409, "conflict", "delegations", formal)
-	if f.launches() != 3 {
+	delete(formal, "content_sha256")
+	f.api.refused(t, 409, "conflict", "delegations", formal)
+	if f.launches() != 4 {
 		t.Fatal(f.launches())
 	}
 
@@ -377,29 +428,60 @@ func TestErrandRemote(t *testing.T) {
 func TestErrandRestart(t *testing.T) {
 	t.Parallel()
 	f := errandSetup(t)
+	_, pid := f.detach(t)
 	f.yuki.set("running", 1, true)
 	in := f.request("trial", "yuki", "核對產品月的規則。", true)
 	shown := f.confirm(t, in)
+	f.yuki.Taken = func(http.ResponseWriter) bool { time.Sleep(300 * time.Millisecond); return false }
 	f.api.ask(t, 200, "delegations", in, nil)
-	var core serve.Core
-	f.api.ask(t, 200, "core", nil, &core)
-	began := time.Now()
-	require(t, syscall.Kill(core.PID, syscall.SIGTERM))
-	ended(t, f.api)
-	if took := time.Since(began); took > 4*time.Second {
-		t.Fatal("waited for the service", took)
+	if j, e := f.Jobs().Get(jobs.ID("trial")); e != nil || j.Exec != "started" {
+		t.Fatal("answered before the service had taken it", e)
 	}
+	quits(t, pid, syscall.SIGTERM, 3*time.Second)
 	j, e := f.Jobs().Get(jobs.ID("trial"))
 	require(t, e)
 	if j.Terminal() || j.StopRequested || len(f.yuki.Cancels()) != 0 {
 		t.Fatal(string(encodeTest(j)))
 	}
 
+	f.yuki.set("running", 5, true)
 	f.api = f.serve(t)
-	f.reaches(t, shown.Task, "running")
+	until(t, "a reading by the next core", func() bool {
+		v := f.look(t, shown.Task)
+		return v.State.State == "running" && v.Work.Observation != nil && v.Work.Observation.Works[0].Revision == 5
+	})
+
+	// Work for another service starts without asking that one about this job.
+	second := newRemote(t)
+	f.settings(t, "second", second.URL)
+	f.fps["second"] = f.probe(t, "second", "new").Executor
+	f.publish(t, func(p *policy.Policy) {
+		p.Channels["second"] = policy.Channel{Fingerprint: f.fps["second"], Autonomy: "explore", Egress: "summary"}
+		p.Grants = append(p.Grants, policy.Grant{ID: "second", Fingerprint: f.fps["second"], Action: "yuki_delegate", Object: policy.Object{Study: "t01", BaseRunSHA256: f.sha}, ExpiresAt: time.Now().Add(time.Hour)})
+	})
+	b, e := budget.Current(f.Jobs())
+	require(t, e)
+	b.Prices["second/yuki_delegate"] = 1
+	require(t, budget.Publish(f.Jobs(), b, true, b.Version))
+	next := f.request("next", "second", "別處的工作", true)
+	other := f.confirm(t, next)
+	f.api.ask(t, 200, "delegations", next, nil)
+	f.reaches(t, other.Task, "completed")
+	if v := f.look(t, shown.Task); v.State.State != "running" || v.Jobs[0].Exec != "started" {
+		t.Fatal("asked the wrong service", string(encodeTest(v)))
+	}
+
+	// A Work that changed meanwhile is addressed again only when asked again.
+	f.yuki.mu.Lock()
+	f.yuki.refuse = 1
+	f.yuki.mu.Unlock()
 	f.api.ask(t, 200, "tasks/"+shown.Task+"/stop", obj{"request_id": "enough"}, nil)
+	if n := f.yuki.Cancels()["w1"]; n != 1 {
+		t.Fatal("cancellations", n)
+	}
+	f.api.ask(t, 200, "tasks/"+shown.Task+"/stop", obj{"request_id": "really"}, nil)
 	v := f.reaches(t, shown.Task, "stopped")
-	if n := f.yuki.Cancels(); n["w1"] != 1 || len(n) != 1 || len(v.Work.Cancels) != 1 || v.Work.Cancels[0].State != "accepted" || f.passed(t, "yuki") {
+	if n := f.yuki.Cancels(); n["w1"] != 2 || len(n) != 1 || len(v.Work.Cancels) == 0 || second.Count("POST", "/") != 1 || v.Work.Cancels[len(v.Work.Cancels)-1].State != "accepted" || f.passed(t, "yuki") {
 		t.Fatal(n, string(encodeTest(v)))
 	}
 }
@@ -414,33 +496,22 @@ func TestErrandCoreEnds(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := errandSetup(t)
-			d := detached{f.bin, f.runs, f.work}
-			var core serve.Core
-			f.api.ask(t, 200, "core", nil, &core)
-			require(t, syscall.Kill(core.PID, syscall.SIGTERM))
-			ended(t, f.api)
-			f.api = d.attach(t)
-			core = d.record(t)
+			d, pid := f.detach(t)
 			f.does(t, `echo $$ >"$T/pid"; sleep 60`)
 			in := f.request("long", "helper", "很久的工作", true)
 			shown := f.confirm(t, in)
 			f.api.ask(t, 200, "delegations", in, nil)
-			var pid int
+			var tool int
 			until(t, "the assistant", func() bool {
 				raw, _ := os.ReadFile(f.tools + "/pid")
-				n, _ := fmt.Sscan(string(raw), &pid)
+				n, _ := fmt.Sscan(string(raw), &tool)
 				return n == 1
 			})
-			began := time.Now()
-			require(t, syscall.Kill(core.PID, c.signal))
-			ended(t, f.api)
-			if took := time.Since(began); took > 8*time.Second {
-				t.Fatal("the core took", took)
-			}
+			quits(t, pid, c.signal, 4*time.Second)
 			f.api = d.attach(t)
 			next := d.record(t)
 			t.Cleanup(func() { syscall.Kill(next.PID, syscall.SIGTERM); ended(t, f.api) })
-			until(t, "the end of the assistant", func() bool { return syscall.Kill(pid, 0) != nil })
+			until(t, "the end of the assistant", func() bool { return syscall.Kill(tool, 0) != nil })
 			v := f.reaches(t, shown.Task, c.state)
 			f.api.ask(t, 200, "tasks/"+shown.Task+"/resume", obj{"request_id": "again"}, nil)
 			if f.launches() != 1 || f.passed(t, "helper") {

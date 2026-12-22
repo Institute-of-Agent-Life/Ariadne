@@ -903,11 +903,6 @@ func (c *visit) confirmBudget(_ string, in costRequest) (any, error) {
 			return nil, e
 		}
 	}
-	if j.Waiting == "budget_confirm" && delegated(j.TaskID) {
-		if e = c.accept(j); e != nil {
-			return nil, e
-		}
-	}
 	c.next(j)
 	return c.job(j.ID)
 }

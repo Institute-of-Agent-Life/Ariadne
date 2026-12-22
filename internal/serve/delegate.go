@@ -281,6 +281,16 @@ func (d *desk) workerFor(task string) (*worker, error) {
 	return d.worker(x, t)
 }
 
+// jobOf returns the job of an errand. Other work may have used the same request
+// id, and then the errand can never start.
+func (d *desk) jobOf(x errand) (*jobs.Job, error) {
+	j, e := d.s.Get(x.job())
+	if e == nil && j.TaskID != x.Task {
+		return nil, jobs.ErrConflict
+	}
+	return j, e
+}
+
 type part struct {
 	ID     string `json:"id"`
 	SHA256 string `json:"sha256"`
@@ -360,10 +370,14 @@ func (d *desk) step(w *worker, run func(context.Context) (*jobs.Job, error)) (ag
 	ctx := d.engine.remote
 	if w.assist != nil {
 		// An assistant cannot be asked again later. The end of the core stops it.
-		defer context.AfterFunc(ctx, func() { d.s.Control(w.job(), "stop") })()
+		defer context.AfterFunc(ctx, func() {
+			if j, e := d.jobOf(w.errand); e == nil {
+				d.s.Control(j.ID, "stop")
+			}
+		})()
 	}
 	_, e := run(ctx)
-	j, bad := d.s.Get(w.job())
+	j, bad := d.jobOf(w.errand)
 	if errors.Is(bad, os.ErrNotExist) && e != nil {
 		return agent.State{}, e // refused before anything was registered
 	}
@@ -434,7 +448,7 @@ func (d *desk) follow(task string) (agent.State, error) {
 	if e != nil {
 		return agent.State{}, e
 	}
-	j, e := d.s.Get(w.job())
+	j, e := d.jobOf(w.errand)
 	run := w.send
 	switch {
 	case errors.Is(e, os.ErrNotExist):
@@ -480,7 +494,7 @@ func (d *desk) launch(w *worker, run func(context.Context) (*jobs.Job, error)) e
 		case e := <-done:
 			return e
 		case <-tick.C:
-			if j, e := d.s.Get(w.job()); e == nil && j.Exec == "started" {
+			if j, e := d.jobOf(w.errand); e == nil && j.Exec == "started" {
 				return nil
 			}
 		case <-late:
@@ -537,7 +551,7 @@ func (c *visit) errandFrom(in errandRequest) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	if j, e := c.s.Get(w.job()); e == nil && in.Content != "" {
+	if j, e := c.jobOf(w.errand); e == nil && in.Content != "" {
 		if j.NeverRan() {
 			return nil, jobs.ErrConflict // it stays refused, a new try is a new request
 		}
@@ -688,7 +702,7 @@ func (c *visit) errandView(id string) (*errandView, agent.State, error) {
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return nil, st, e
 	}
-	j, e := c.s.Get(x.job())
+	j, e := c.jobOf(x)
 	if errors.Is(e, os.ErrNotExist) {
 		return v, st, nil
 	}
@@ -745,15 +759,6 @@ func (c *visit) approve(j *jobs.Job, checks policy.Checks, reason string) error 
 		}
 		return policy.ResumeExternal(w.s, j.ID, checks, true, reason, w.assist.Execute)
 	})
-}
-
-// accept sends a job whose cost the researcher confirmed.
-func (c *visit) accept(j *jobs.Job) error {
-	w, e := c.workerFor(j.TaskID)
-	if e != nil {
-		return e
-	}
-	return c.launch(w, w.proceed)
 }
 
 // settle closes a job whose end is unknown with what the researcher found out.
