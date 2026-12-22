@@ -186,7 +186,7 @@ func (r *Reader) number(n Statistic, p Passage) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if around, ok := p.surroundings(text); !ok || !n.matches(around, p.Span[0]) {
+	if _, around, ok := text.place(p.Excerpt, source.File.Kind); !ok || !n.matches(around, p.Span[0]) {
 		return ValueMismatch, nil
 	}
 	return OK, nil
@@ -312,7 +312,9 @@ func (r *Reader) Admissible(ref refs.Ref, use string, parts Parts) (Verdict, err
 	why, err := codes{}, refs.ErrKind
 	switch ref.Kind {
 	case "passage":
-		err = r.admitPassage(ref, nil, why.add)
+		var reason string
+		reason, err = r.usable(ref)
+		why.add(reason)
 	case "claim":
 		err = r.admitClaim(ref, use, parts, why.add)
 	}
@@ -325,7 +327,7 @@ func (r *Reader) usable(ref refs.Ref) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if p.Check != OK {
+	if p.Check != OK || p.Place == nil {
 		return QuoteMismatch, nil
 	}
 	hit, err := r.affected(p)
@@ -356,7 +358,7 @@ func (r *Reader) admitClaim(ref refs.Ref, use string, parts Parts, add func(stri
 		if i < 0 || i >= len(c.Passages) {
 			return invalid("parts.passages")
 		}
-		if err = r.admitPassage(c.Passages[i].Ref, kept, add); err != nil {
+		if err = r.admitPassage(c, i, kept, add); err != nil {
 			return err
 		}
 		supported = supported || c.Passages[i].Role == "support"
@@ -365,7 +367,7 @@ func (r *Reader) admitClaim(ref refs.Ref, use string, parts Parts, add func(stri
 		if i < 0 || i >= len(c.Statistics) {
 			return invalid("parts.statistics")
 		}
-		if err = r.admitNumber(c.Statistics[i], kept, add); err != nil {
+		if err = r.admitNumber(c, i, kept, add); err != nil {
 			return err
 		}
 	}
@@ -379,16 +381,17 @@ func (r *Reader) admitClaim(ref refs.Ref, use string, parts Parts, add func(stri
 
 // admitPassage and admitNumber judge one part of a claim, given what the reviews
 // kept of it. Uses, reviews and corrections all go by them.
-func (r *Reader) admitPassage(ref refs.Ref, kept keep, add func(string)) error {
-	reason, err := r.usable(ref)
+func (r *Reader) admitPassage(c Claim, i int, kept keep, add func(string)) error {
+	reason, err := r.usable(c.Passages[i].Ref)
 	add(reason)
-	if !kept.passage(ref) {
+	if !kept.passage(i) {
 		add("not_kept")
 	}
 	return err
 }
 
-func (r *Reader) admitNumber(x CheckedStatistic, kept keep, add func(string)) error {
+func (r *Reader) admitNumber(c Claim, i int, kept keep, add func(string)) error {
+	x := c.Statistics[i]
 	if x.Check != OK {
 		add(ValueMismatch)
 	}
@@ -397,7 +400,7 @@ func (r *Reader) admitNumber(x CheckedStatistic, kept keep, add func(string)) er
 		return err
 	}
 	add(reason)
-	if !kept.number(x) {
+	if !kept.number(c, i) {
 		add("not_kept")
 	}
 	p, err := r.Passage(x.Passage)

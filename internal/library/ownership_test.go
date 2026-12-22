@@ -2,7 +2,9 @@ package library
 
 import (
 	"fmt"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -113,6 +115,44 @@ func TestNumberWithoutPassage(t *testing.T) {
 	})
 	must(t, err)
 	equal(t, l.admit(t, number, "support", Parts{[]int{2}, []int{0}}), []string{"not_kept"})
+}
+
+// Two reviews with one number could be settled at once, so nobody settles or uses
+// anything while a log is numbered like that.
+func TestMisnumbered(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	number, _ := l.number(t)
+	l.draft(t, "other", 0, statement("association", l.cite("support", "p0", "p2")...))
+	l.adopt(t, "other")
+	l.amend(t, "paper", "p0")
+	reviews := l.reviews(t)
+	if len(reviews) != 2 {
+		t.Fatalf("%+v", reviews)
+	}
+	settle := func(target refs.Ref, seq int) error {
+		_, err := l.Settle(study, me, ReviewRequest{l.head("", 0).RequestID, target, 2, []int{seq}, Kept, Parts{Passages: []int{map[bool]int{true: 2, false: 1}[target == number]}}, "重读原文"})
+		return err
+	}
+	admit := func(target refs.Ref) error {
+		return l.Read(study, func(r *Reader) error {
+			_, err := r.Admissible(target, "support", Parts{Passages: []int{0}})
+			return err
+		})
+	}
+	file := l.dir + "/library/" + study.Dir() + "/reviews.jsonl"
+	good, err := os.ReadFile(file)
+	must(t, err)
+	for _, bad := range []string{`"seq":1`, `"seq":3`, `"place":2`} {
+		must(t, os.WriteFile(file, []byte(strings.Replace(string(good), `"seq":2`, bad, 1)), 0600))
+		for _, x := range reviews {
+			is(t, settle(x.Target, 1), refs.ErrDamaged)
+			is(t, admit(x.Target), refs.ErrDamaged)
+		}
+	}
+	must(t, os.WriteFile(file, good, 0600))
+	must(t, settle(reviews[0].Target, 1))
+	equal(t, l.admit(t, reviews[1].Target, "support", Parts{Passages: []int{1}}), []string{"review_open"})
 }
 
 // A review that keeps a number also has to know its row.
@@ -321,5 +361,216 @@ func TestEveryVersion(t *testing.T) {
 		if ref.Kind == "claim" && ref.Version > 3 {
 			t.Error("asked about an unaffected version", ref.Version)
 		}
+	}
+}
+
+// Each adoption of a claim is reviewed by itself. What the researcher keeps of
+// one says nothing about the other, and both can be settled.
+func TestTwoAdoptions(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	l.write(t, "paper", 0, []byte("甲\n乙\n丙\n"), "text", "other")
+	for i, x := range []string{"甲", "乙", "丙"} {
+		l.quote(t, x, Excerpt{Source: l.source["paper"], Loc: Loc{Page: 1, Paragraph: i + 1}, Quote: x, Span: Span{0, 1}})
+	}
+	l.draft(t, "c", 0, statement("theoretical", l.cite("support", "甲", "乙")...))
+	l.adopt(t, "c")
+	first := l.claim["c"]
+	l.draft(t, "c", 2, statement("theoretical", l.cite("support", "甲", "丙")...))
+	l.adopt(t, "c")
+	second := l.claim["c"]
+	line := l.amend(t, "paper", "甲")
+	all := l.reviews(t)
+	if len(all) != 2 || all[0].Target != first || all[1].Target != second || len(line.Impact.Claims) != 2 {
+		t.Fatalf("%+v %+v", all, line.Impact.Claims)
+	}
+	kept := Parts{Passages: []int{1}}
+	is(t, l.settle(t, second, Kept, kept, 1), refs.ErrInvalid) // the review of the other one
+	must(t, l.settle(t, second, Kept, kept, 2))
+	equal(t, l.admit(t, second, "support", kept), []string{})
+	equal(t, l.admit(t, first, "support", kept), []string{"review_open"})
+	must(t, l.settle(t, first, Kept, kept, 1))
+	for _, ref := range []refs.Ref{first, second} {
+		equal(t, l.admit(t, ref, "support", kept), []string{})
+		equal(t, l.admit(t, ref, "support", Parts{Passages: []int{0}}), []string{"passage_affected", "not_kept"})
+	}
+	// Giving one of them up leaves the other.
+	l.amend(t, "paper", "丙")
+	must(t, l.settle(t, second, Revised, Parts{}, 5))
+	equal(t, l.admit(t, second, "support", kept), []string{Revised, "passage_affected", "not_kept"})
+	equal(t, l.admit(t, first, "support", kept), []string{})
+	var decided []refs.Decided
+	must(t, l.Read(study, func(r *Reader) (err error) { decided, err = r.Decisions("claim", "c"); return err }))
+	n := 0
+	for _, d := range decided {
+		if d.Kind == "review" {
+			n++
+			if d.Supersedes != nil {
+				t.Error("one review takes back another", d.Value)
+			}
+		}
+	}
+	if n != 3 {
+		t.Error("decisions about reviews:", n)
+	}
+	// Nobody rests on a draft. It is named, and there is nothing to review.
+	l.draft(t, "c", 4, statement("theoretical", l.cite("support", "甲")...))
+	line = l.amend(t, "paper", "甲")
+	if s := line.Impact.Claims; len(s) != 3 || s[2].Claim != l.claim["c"] || s[2].State != NeedsReview {
+		t.Errorf("%+v", s)
+	}
+	for _, r := range l.reviews(t) {
+		if r.Target == l.claim["c"] {
+			t.Errorf("a review of a draft: %+v", r)
+		}
+	}
+}
+
+// Two numbers can be equal in every word. Keeping one of them keeps that one.
+func TestTwinNumbers(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	_, coef := l.number(t)
+	l.draft(t, "twins", 0, statement("association", l.cite("support", "p0", "p1", "p2")...), coef, coef)
+	l.adopt(t, "twins")
+	l.amend(t, "paper", "p0")
+	twins := l.claim["twins"]
+	for _, r := range l.reviews(t) {
+		if r.Target == twins {
+			must(t, l.settle(t, twins, Kept, Parts{[]int{1, 2}, []int{0}}, r.Seq))
+		}
+	}
+	equal(t, l.admit(t, twins, "support", Parts{[]int{1}, []int{0}}), []string{})
+	equal(t, l.admit(t, twins, "support", Parts{[]int{1}, []int{1}}), []string{"not_kept"})
+	equal(t, l.admit(t, twins, "support", Parts{[]int{2}, []int{1}}), []string{"not_kept"})
+	// Nor does the next review bring the other one back.
+	l.amend(t, "paper", "p2")
+	all := l.reviews(t)
+	next := all[len(all)-1]
+	if next.Target != twins {
+		t.Fatalf("%+v", next)
+	}
+	refused(t, l.settle(t, twins, Kept, Parts{[]int{1}, []int{1}}, next.Seq), "not_kept")
+	must(t, l.settle(t, twins, Kept, Parts{[]int{1}, []int{0}}, next.Seq))
+}
+
+// A correction holds for the place, however the next quote names it.
+func TestOnePlace(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	l.article(t, "scan", 0, "sources/s7.pdf", "pdf", "other")
+	l.write(t, "page", 0, []byte("<p>5</p><p>6</p><table><tr><th>x<th>a<th>b<tr><th>r<td colspan=2>5</td></table>"), "html", "other")
+	at := func(source string, loc Loc, quote string) Excerpt {
+		x := Excerpt{Source: l.source[source], Loc: loc, Quote: quote, Span: Span{0, 1}}
+		if source == "scan" {
+			x.Corrected = &Corrected{"7"}
+		}
+		return x
+	}
+	cell := func(row, col int, head string) *CellAt { return &CellAt{1, row, col, "r", head} }
+	number := 3
+	for _, c := range []struct {
+		name, source string
+		corrected    Loc
+		same         []Loc // other names of the place
+		other        []Loc
+		quote        string
+	}{
+		{"scan", "scan", Loc{Page: 1, Paragraph: 1}, []Loc{{Page: 1, Paragraph: 2}, {Page: 1}, {Page: 1, Table: cell(3, 3, "a")}}, nil, "7"},
+		{"cell", "page", Loc{Page: 1, Table: cell(1, 1, "a")}, []Loc{{Page: 1, Paragraph: number, Table: cell(1, 1, "a")}, {Page: 1, Table: cell(1, 2, "b")}}, []Loc{{Page: 1, Paragraph: 1}}, "5"},
+		{"paragraph", "page", Loc{Page: 1, Paragraph: 1}, []Loc{{Page: 1, Paragraph: 1, Figure: new("1")}}, nil, "5"},
+	} {
+		if p := l.quote(t, c.name, at(c.source, c.corrected, c.quote)); p.Check != OK || p.Place == nil {
+			t.Fatal(c.name, p.Check, p.Place)
+		}
+		l.amend(t, c.source, c.name)
+		for i, loc := range c.same {
+			if p := l.quote(t, "same", at(c.source, loc, c.quote)); p.Check != OK {
+				t.Errorf("%s %d: %s", c.name, i, p.Check)
+			}
+			equal(t, l.admit(t, l.passage["same"], "", Parts{}), []string{"passage_affected"})
+		}
+		for _, loc := range c.other {
+			l.quote(t, "other", at(c.source, loc, c.quote))
+			equal(t, l.admit(t, l.passage["other"], "", Parts{}), []string{})
+		}
+	}
+	// What is not in the original cannot be quoted, and nobody can correct it.
+	for name, loc := range map[string]Loc{
+		"no such cell":  {Page: 1, Paragraph: 2, Table: cell(7, 7, "a")},
+		"a header":      {Page: 1, Paragraph: 2, Table: cell(0, 1, "a")},
+		"no such table": {Page: 1, Paragraph: 2, Table: &CellAt{2, 1, 1, "r", "a"}},
+		"no paragraph":  {Page: 1, Paragraph: 9},
+		"no page":       {Page: 2, Paragraph: 1},
+	} {
+		if p := l.quote(t, "nowhere", at("page", loc, "6")); p.Check != QuoteMismatch || p.Place != nil {
+			t.Errorf("%s: %s %v", name, p.Check, p.Place)
+		}
+		equal(t, l.admit(t, l.passage["nowhere"], "", Parts{}), []string{QuoteMismatch})
+		_, err := l.SetStatus(study, me, StatusRequest{RequestID: l.head("", 0).RequestID, ID: "page", Status: Amended, Reason: "理由", Affected: Affected{Passages: []refs.Ref{l.passage["nowhere"]}}})
+		is(t, err, refs.ErrInvalid)
+	}
+	// A page without any table, and one that is named all the same.
+	l.write(t, "plain", 0, []byte("<p>5</p>"), "html", "other")
+	if p := l.quote(t, "invented", at("plain", Loc{Page: 1, Paragraph: 1, Table: cell(1, 1, "a")}, "5")); p.Check != QuoteMismatch || p.Place != nil {
+		t.Error("a cell of no table:", p.Check, p.Place)
+	}
+}
+
+// A new edition that changes a wide cell changes one place, and reaches the
+// quotes of each of its columns.
+func TestWideCellCorrected(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	table := func(id string, base int, value string) refs.Ref {
+		return l.write(t, id, base, []byte("<table><tr><th>x<th>a<th>b<th>c<tr><th>r<td colspan=2>"+value+"<td>1</table>"), "html", "other")
+	}
+	old := table("s", 0, "5")
+	quote := func(name string, col int, text string) {
+		l.quote(t, name, Excerpt{Source: old, Loc: Loc{Page: 1, Table: &CellAt{1, 1, col, "r", name}}, Quote: text, Span: Span{0, 1}})
+	}
+	quote("a", 1, "5")
+	quote("b", 2, "5")
+	quote("c", 3, "1")
+	line, err := l.SetStatus(study, me, StatusRequest{RequestID: "diff", ID: "s", Status: Amended, Reason: "理由", Affected: Affected{ByDiff: new(table("s", 1, "6"))}})
+	must(t, err)
+	equal(t, names(l.passage, line.Impact.Passages), []string{"a", "b"})
+	if len(line.Affected) != 1 || line.Affected[0].Cell != [3]int{1, 1, 1} {
+		t.Errorf("%+v", line.Affected)
+	}
+	// Two cells that say what one said before are no change of the words.
+	split := l.write(t, "split", 0, []byte("<table><tr><th>x<th>a<th>b<th>c<tr><th>r<td>5<td>5<td>1</table>"), "html", "other")
+	must(t, l.Read(study, func(r *Reader) error {
+		c, err := r.Changes(old, split)
+		if len(c.Cells) != 0 {
+			t.Error(c.Cells)
+		}
+		return err
+	}))
+}
+
+// A correction of one place takes nothing back from the withdrawal of another.
+func TestWithdrawalStands(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	source := l.write(t, "s", 0, []byte("甲\n乙\n"), "text", "other")
+	for i, x := range []string{"甲", "乙"} {
+		l.quote(t, x, Excerpt{Source: source, Loc: Loc{Page: 1, Paragraph: i + 1}, Quote: x, Span: Span{0, 1}})
+	}
+	for _, c := range []struct{ status, place, state string }{
+		{Retracted, "甲", Retracted}, {Amended, "乙", Retracted}, {Active, "乙", Retracted}, {Active, "甲", Active},
+	} {
+		_, err := l.SetStatus(study, me, StatusRequest{RequestID: l.head("", 0).RequestID, ID: "s", Status: c.status, Reason: "理由", Affected: Affected{Passages: []refs.Ref{l.passage[c.place]}}})
+		must(t, err)
+		must(t, l.Read(study, func(r *Reader) error {
+			states, err := r.States(study, []refs.Ref{source})
+			_, hidden := r.Visible([]Allowed{{Source: source, Level: "metadata"}}, "excerpt")
+			if states[source] != c.state || (hidden != nil) != (c.state == Retracted) {
+				t.Errorf("%s %s: the source is %s, %v", c.status, c.place, states[source], hidden)
+			}
+			return err
+		}))
+		want := map[string][]string{Retracted: {"passage_affected"}, Active: {}}[c.state]
+		equal(t, l.admit(t, l.passage["甲"], "", Parts{}), want)
 	}
 }

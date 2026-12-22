@@ -1,19 +1,24 @@
 package refs
 
 import (
+	"encoding/json"
 	"fmt"
 	"path"
 	"slices"
 	"strconv"
 )
 
-// Lock names one of the two locks of a study.
+// Lock names one of the locks of a study.
 type Lock string
 
 const (
-	Library Lock = "library"
-	Models  Lock = "models"
+	Library   Lock = "library"
+	Models    Lock = "models"
+	Protocols Lock = "protocols"
 )
+
+// levels are all locks in the only order in which they may be taken.
+var levels = []Lock{Library, Models, Protocols}
 
 type shape int
 
@@ -31,18 +36,19 @@ type place struct {
 	tail  string // after the object
 	shape shape
 	sole  bool // one object a study, not named in the path
+	seq   bool // others refer to its lines by their seq, so each has to carry it
 }
 
 // Every kind of the shared layout is listed here, whichever package writes it.
 var kinds = map[string]place{
 	"source":     {lock: Library, top: "library", group: "sources"},
-	"status":     {lock: Library, top: "library", group: "sources", tail: "status.jsonl", shape: lines},
+	"status":     {lock: Library, top: "library", group: "sources", tail: "status.jsonl", shape: lines, seq: true},
 	"passage":    {lock: Library, top: "library", group: "passages"},
 	"claim":      {lock: Library, top: "library", group: "claims"},
 	"alignment":  {lock: Library, top: "library", group: "alignments"},
 	"search":     {lock: Library, top: "library", group: "searches", shape: single},
 	"screening":  {lock: Library, top: "library", group: "searches", tail: "screening"},
-	"review":     {lock: Library, top: "library", tail: "reviews.jsonl", shape: lines, sole: true},
+	"review":     {lock: Library, top: "library", tail: "reviews.jsonl", shape: lines, sole: true, seq: true},
 	"start":      {lock: Library, top: "starts", sole: true},
 	"idea":       {lock: Library, top: "ideas"},
 	"direction":  {lock: Library, top: "directions"},
@@ -68,6 +74,15 @@ var kinds = map[string]place{
 	"link":       {lock: Models, top: "models", tail: "links.jsonl", shape: lines},
 	"fork":       {lock: Models, top: "forks"},
 	"experiment": {lock: Models, top: "experiments"},
+
+	"design":        {lock: Protocols, top: "designs"},
+	"material":      {lock: Protocols, top: "materials"},
+	"analysis":      {lock: Protocols, top: "analyses"},
+	"pilot":         {lock: Protocols, top: "pilots"},
+	"unit_domain":   {lock: Protocols, top: "unit-domains"},
+	"launch":        {lock: Protocols, top: "launch"},
+	"received":      {lock: Protocols, top: "exposures"},
+	"alignment_map": {lock: Protocols, top: "alignments"},
 }
 
 const decisionKind = "research_decision"
@@ -101,15 +116,26 @@ func (p place) file(s Study, id string, version int) string {
 	return path.Join(p.dir(s, id), fmt.Sprintf("v%d.json", version))
 }
 
-// ordered puts the locks in the only order in which they may be taken.
+// ordered puts the locks in the order of levels.
 func ordered(list []Lock) ([]Lock, bool) {
 	out := []Lock{}
-	for _, l := range []Lock{Library, Models} {
+	for _, l := range levels {
 		if slices.Contains(list, l) {
 			out = append(out, l)
 		}
 	}
 	return out, len(out) > 0 && !slices.ContainsFunc(list, func(l Lock) bool { return !slices.Contains(out, l) })
+}
+
+// numbered reports whether a line may stand at a place of its log. The number in
+// it is what others go by, so it has to be the number of the place.
+func (p place) numbered(line []byte, n int) bool {
+	var x map[string]json.RawMessage
+	if json.Unmarshal(line, &x) != nil {
+		return false
+	}
+	seq, ok := x["seq"]
+	return !ok && !p.seq || string(seq) == strconv.Itoa(n)
 }
 
 // Sole is the id of the one object of a kind such as "start".

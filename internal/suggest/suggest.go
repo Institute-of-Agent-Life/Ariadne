@@ -111,20 +111,16 @@ func New(l *library.Store, more ...Adopter) *Store {
 
 var locks = []refs.Lock{refs.Library, refs.Models}
 
-// set are the members that only the core writes, whatever an assistant says.
-var set = []string{"decision", "decided_by", "proposed_by", "origin", "supersedes", "status", "check", "checks", "table_check",
-	"pass", "sufficient", "set_at", "set_seq", "seen", "timing", "favors"}
+// set are the members that the core writes in what an assistant may suggest. The
+// ones that it writes everywhere are in refs.Reserved.
+var set = []string{"decision", "origin", "supersedes", "status", "check", "checks", "table_check", "timing", "favors"}
 
 // reserved also covers members that an assistant may have, but not fill in.
 func reserved(kind string) func(string, any) bool {
 	return func(name string, value any) bool {
 		switch name {
-		case "discriminant", "order_evidence", "state", "verdict":
-			return value == "pass" || value == "fail" || value == "sufficient" || value == "insufficient"
 		case "n":
 			return kind == "experiment" && value != nil
-		case "kind":
-			return value == "research_decision" || value == "decision" // of a reference
 		case "corrected":
 			return value != nil
 		case "column_confirmed":

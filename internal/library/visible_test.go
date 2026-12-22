@@ -83,6 +83,17 @@ func TestVisible(t *testing.T) {
 			t.Error("carried", name, err)
 		}
 	}
+	// Tables and earlier readings of a picture are text of the library too.
+	l.write(t, "tabled", 0, []byte("<table><tr><th>项目<th>受访者原话摘录<tr><th>第一位受访者<td>等待时总觉得被忽视</table>"), "html", "other")
+	for base, typed := range []string{"图上先读成这句长话", "图上后来读成另一句"} {
+		_, err := l.AddPassage(study, me, PassageRequest{l.head("typed", base), Excerpt{Source: l.source["s7"], Loc: Loc{Page: 1}, Quote: "图", Span: Span{0, 1}, Corrected: &Corrected{typed}}})
+		must(t, err)
+	}
+	for _, message := range []string{"等待时总觉得被忽视", "见受访者原话摘录", "如第一位受访者", "图上先读成这句长话", "图上后来读成另一句"} {
+		if err := carry("另见 "+message, copies); err == nil {
+			t.Error("carried", message)
+		}
+	}
 	whole, err := see([]Allowed{{free, "full", nil}}, "full")
 	if err == nil {
 		t.Fatal("the later version took the permission back", whole)

@@ -1,6 +1,7 @@
 package library
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -493,6 +494,23 @@ func TestIdentity(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	// Nobody but the core refers to a decision, of either kind, even without a
+	// request that came from outside.
+	l.Journal.External = &runs{}
+	for _, kind := range []string{"decision", "research_decision"} {
+		_, err := l.SaveIdea(study, me, IdeaRequest{Head: l.head("idea", 0), Idea: Idea{Text: "甲", Anchor: refs.Ref{Study: study, Kind: kind, ID: "d", Version: 1}, Kind: "note"}})
+		var fields *refs.FieldError
+		if !errors.As(err, &fields) || !slices.Equal(fields.Fields, []string{"anchor.kind"}) {
+			t.Error(kind, err)
+		}
+	}
+	must(t, l.Read(study, func(r *Reader) error {
+		ids, err := r.IDs("idea")
+		if len(ids) != 0 {
+			t.Error("a refused idea was stored:", ids)
+		}
+		return err
+	}))
 	// A request cannot say who it is from, at any depth.
 	for body, field := range map[string]string{
 		`{"request_id":"r","kind":"question","original":"甲","proposed_by":"researcher"}`:                     "proposed_by",

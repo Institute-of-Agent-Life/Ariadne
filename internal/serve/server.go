@@ -55,7 +55,7 @@ func Run(ctx context.Context, runs, workspace, addr string, in io.Reader, out io
 	defer withdraw(a.store.work)
 	ending, end := context.WithCancel(context.Background())
 	defer end()
-	if a.desk, err = openDesk(ending, a.runs, a.store.work); err != nil {
+	if a.desk, err = openDesk(ending, a); err != nil {
 		return err
 	}
 	defer a.desk.Close()

@@ -155,7 +155,7 @@ func (j *Journal) save(it *intent) error {
 }
 
 func (j *Journal) lock(s Study, l Lock) (*os.File, error) {
-	for _, top := range []Lock{Library, Models} {
+	for _, top := range levels {
 		names, err := list(j.Root, string(top))
 		if err != nil {
 			return nil, err
@@ -313,7 +313,18 @@ func (j *Journal) claimed(it *intent) (*intent, error) {
 // request id at once and both find it free, so a lock of its own decides which
 // of them has it.
 func (j *Journal) begin(it *intent) error {
-	dir := path.Join("intents", it.Study.Dir())
+	return j.alone(it.Study, func() error {
+		if _, err := j.claimed(it); err != nil {
+			return err
+		}
+		return j.save(it)
+	})
+}
+
+// alone holds the last lock that anybody takes. Nothing waits while it is held,
+// so it may be taken under any other lock, also under dispatch.lock.
+func (j *Journal) alone(s Study, fn func() error) error {
+	dir := path.Join("intents", s.Dir())
 	if err := mkdir(j.Root, dir); err != nil {
 		return err
 	}
@@ -322,25 +333,32 @@ func (j *Journal) begin(it *intent) error {
 		return err
 	}
 	defer l.Close()
-	if _, err = j.claimed(it); err != nil {
-		return err
-	}
-	return j.save(it)
+	return fn()
 }
 
-// check reads the intent back and confirms that every place is still free.
+// check reads the intent back and confirms that every place is still free, and
+// that each line follows the one before it and carries that number. Once a change
+// is committed it has to succeed, or nobody could get past it.
 func (j *Journal) check(name string) error {
 	it, err := j.load(name)
 	if err != nil {
 		return err
 	}
+	planned := map[string]int{}
 	for _, s := range it.files() {
+		_, err := j.Root.Lstat(s.Path)
+		free := errors.Is(err, os.ErrNotExist) && planned[s.Path] == 0
 		if kinds[s.Kind].shape == lines {
-			continue // publishLine compares the number
+			old, _, err := readLines(j.Root, s.Path)
+			if err != nil {
+				return err
+			}
+			free = s.Version == len(old)+planned[s.Path]+1 && kinds[s.Kind].numbered(s.Content, s.Version)
 		}
-		if _, err := j.Root.Lstat(s.Path); !errors.Is(err, os.ErrNotExist) {
-			return errors.Join(err, ErrDamaged)
+		if !free {
+			return ErrDamaged
 		}
+		planned[s.Path]++
 	}
 	return nil
 }
@@ -368,6 +386,14 @@ func (j *Journal) Read(s Study, locks []Lock, fn func(*View) error) error {
 func (j *Journal) Write(r Request, plan func(*Tx) error) (Result, error) {
 	if !fs.ID(r.ID) {
 		return Result{}, ErrInvalid
+	}
+	body, err := json.Marshal(r.Body)
+	if err != nil {
+		return Result{}, ErrInvalid
+	}
+	// Whoever calls a package directly has not been through Parse.
+	if err = Reserved(body, nil); err != nil {
+		return Result{}, err
 	}
 	locks, _ := ordered(r.Locks)
 	sha, err := Digest(map[string]any{"op": r.Op, "body": r.Body, "by": r.By, "locks": locks})
@@ -430,7 +456,7 @@ func (j *Journal) commit(it *intent) error {
 // proposals.
 func (j *Journal) Status(s Study, request string) (Result, error) {
 	var out Result
-	err := j.hold(s, []Lock{Library, Models}, func() error {
+	err := j.hold(s, levels, func() error {
 		it, err := j.load(intentName(s, request))
 		if errors.Is(err, os.ErrNotExist) || err == nil && it.State != published {
 			return ErrNotFound
@@ -474,7 +500,7 @@ func (j *Journal) Recover() error {
 		return err
 	}
 	for _, s := range all {
-		err = errors.Join(err, j.hold(s, []Lock{Library, Models}, func() error { return nil }), j.Settle(s))
+		err = errors.Join(err, j.hold(s, levels, func() error { return nil }), j.Settle(s))
 	}
 	return err
 }
@@ -503,7 +529,7 @@ func (j *Journal) Kept(s Study, name string) ([]byte, error) {
 
 // Resolve reads a reference from outside any lock.
 func (j *Journal) Resolve(r Ref) (Object, error) {
-	locks := []Lock{Library, Models}
+	locks := levels
 	if p, ok := placeOf(r.Kind); !ok {
 		return Object{}, ErrKind
 	} else if p.lock != "" {

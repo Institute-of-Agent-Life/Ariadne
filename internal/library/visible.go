@@ -135,6 +135,20 @@ func (t *Text) all() []string {
 	return out
 }
 
+// tabled lists each text that stands in a table once, headers too. It has no
+// paragraph.
+func (t *Text) tabled() (out []At) {
+	seen := map[string]bool{}
+	for _, c := range t.Cells {
+		for _, text := range []string{c.RowHeader, c.ColHeader, c.Text} {
+			if !seen[text] {
+				seen[text], out = true, append(out, At{Page: 1, Text: text})
+			}
+		}
+	}
+	return out
+}
+
 // Withheld refuses a message that carries text of the library beyond the
 // copies. It says where that text is from, so the researcher can list it.
 func (r *Reader) Withheld(message string, copies []Visible) error {
@@ -159,33 +173,27 @@ func (r *Reader) Withheld(message string, copies []Visible) error {
 		}
 	}
 	seen := map[File]bool{}
-	ids, err := r.IDs("source")
+	sources, err := r.every("source")
 	if err != nil {
 		return err
 	}
 	whole := " " + plain(message) + " "
-	for _, id := range ids {
-		list, err := r.versions("source", id)
+	for _, o := range sources {
+		s, err := refs.Read[Source](o)
 		if err != nil {
 			return err
 		}
-		for _, o := range list {
-			s, err := refs.Read[Source](o)
-			if err != nil {
-				return err
-			}
-			if full[s.File] || seen[s.File] {
-				continue
-			}
-			seen[s.File] = true
-			t, err := r.store.Reading(r.Study, s.File)
-			if err != nil {
-				return err
-			}
-			for _, at := range t.places() {
-				if carries(whole, sent, may, at.Text) {
-					return refuse(fmt.Sprintf("withheld_text:%s:%d:%d", id, at.Page, at.Paragraph))
-				}
+		if full[s.File] || seen[s.File] {
+			continue
+		}
+		seen[s.File] = true
+		t, err := r.store.Reading(r.Study, s.File)
+		if err != nil {
+			return err
+		}
+		for _, at := range append(t.places(), t.tabled()...) {
+			if carries(whole, sent, may, at.Text) {
+				return refuse(fmt.Sprintf("withheld_text:%s:%d:%d", o.Ref.ID, at.Page, at.Paragraph))
 			}
 		}
 	}
@@ -194,7 +202,7 @@ func (r *Reader) Withheld(message string, copies []Visible) error {
 
 // withheldScans covers what the researcher typed from pages without a text.
 func (r *Reader) withheldScans(copies []Visible, carried func(string) bool) error {
-	all, err := r.latest("passage")
+	all, err := r.every("passage")
 	if err != nil {
 		return err
 	}
