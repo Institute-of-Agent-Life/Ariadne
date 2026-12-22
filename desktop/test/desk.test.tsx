@@ -158,8 +158,17 @@ test('风险批准和费用确认要写理由和金额，并经确认通道发�
     job({ job_id: 'job-c', exec: 'registered', waiting: 'budget_confirm' })] })] })
   await desk()
   expect(el('job-risk-job-r').textContent).toContain('同文过多')
-  expect(el('job-approve-job-r').disabled).toBe(true)
   await type('job-reason-job-r', '已核对原文')
+  expect(el('job-approve-job-r').disabled).toBe(true)
+  await type('job-peer-job-r', 'local')
+  replies.set('POST /v1/jobs/job-r/review', {})
+  replies.set('/v1/tasks', { tasks: [task({ state: { state: 'waiting' }, jobs: [
+    job({ job_id: 'job-r', exec: 'registered', waiting: 'paused', risk, verdict: { conclusion: 'disagree', reason: '账号未核对' } }),
+    job({ job_id: 'job-c', exec: 'registered', waiting: 'budget_confirm' })] })] })
+  await click('job-review-job-r')
+  expect(sent('POST /v1/jobs/job-r/review')[0].body).toEqual({ channel: 'local' })
+  expect(el('job-verdict-job-r').textContent).toContain('账号未核对')
+  expect(el('job-approve-job-r').disabled).toBe(true)
   await click('job-dissent-job-r')
   replies.set('CONFIRM /v1/jobs/job-r/resume', {})
   await click('job-approve-job-r')

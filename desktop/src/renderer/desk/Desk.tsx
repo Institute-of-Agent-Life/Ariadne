@@ -61,7 +61,7 @@ export function Desk({ place, hidden, branch }: { place: Place; hidden: boolean;
       </section>
       {open.length > 0 && <section data-testid="job-list">
         <h2>不属于助手任务的工作</h2>
-        {open.map(j => <JobCard key={j.job_id} job={j} after={desk.refresh} />)}
+        {open.map(j => <JobCard key={j.job_id} job={j} channels={channels.map(c => c.id)} after={desk.refresh} />)}
       </section>}
       <AcceptancePanel tick={tick} />
     </aside>

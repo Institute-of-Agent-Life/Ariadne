@@ -39,7 +39,7 @@ export function leaving(core: () => Core | undefined, close: () => void, reload:
           left = await core()?.work()
         } catch (error) {
           // A core that answers, but not with its work, may still be at work.
-          if ((error as { code?: string }).code) return ask(quit)
+          if ((error as { reply?: unknown }).reply) return ask(quit)
         }
         if (!left) return close() // there is no core, or none that answers
         if (undecided(left).length || quit && left.length) ask(quit)

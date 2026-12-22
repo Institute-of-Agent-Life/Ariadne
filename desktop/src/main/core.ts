@@ -36,7 +36,7 @@ const branchWrite = /^\/v1\/(contrast(\/verify)?|bounds|judgments|proposals|prop
 
 const id = '[A-Za-z0-9][A-Za-z0-9._-]{0,127}'
 const deskRead = RegExp(`^/v1/((tasks|jobs|drafts|egress|policy|code-changes)/${id}|(jobs|drafts)\\?task=${id}|core|tasks|jobs|drafts|channels|ideas|acceptance|budget\\?study=${id}(&channel=${id})?|grant-objects/${id}\\?study=${id}(&selection=${id})?|events\\?after=\\d{1,15})$`)
-const deskWrite = RegExp(`^/v1/(tasks|delegations|drafts|tasks/${id}/(inputs|pause|resume|stop|takeover|handback)|jobs/${id}/(stop|pause|resume|resolve)|channels/${id}/(probe|capability|ideas))$`)
+const deskWrite = RegExp(`^/v1/(tasks|delegations|drafts|tasks/${id}/(inputs|pause|resume|stop|takeover|handback)|jobs/${id}/(stop|pause|resume|resolve|review)|channels/${id}/(probe|capability|ideas))$`)
 
 // A decision that widens what others may do names only its object and content.
 const phrases: [RegExp, string][] = [
@@ -80,7 +80,7 @@ function authorization(id: string, intent: Intent) {
 }
 
 // These answer only after a script, a program or a model did.
-const slow = /^\/v1\/(sweeps|contrast|proposals|delegations|channels\/|jobs\/[^/]+\/resume)/
+const slow = /^\/v1\/(sweeps|contrast|proposals|delegations|channels\/|jobs\/[^/]+\/(resume|review)|budget\/confirm)/
 
 export async function requestCore(address: Address, method: string, path: string, body?: unknown) {
   if (typeof path !== 'string') throw Error('接口路径无效')

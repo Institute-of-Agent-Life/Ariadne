@@ -10,12 +10,15 @@ const layers: Record<string, string> = {
 }
 type After = () => Promise<unknown>
 
-export function JobCard({ job, after }: { job: Job; after: After }) {
+const conclusions = { agree: '同意', disagree: '不同意', unsure: '无法判断' }
+
+export function JobCard({ job, channels, after }: { job: Job; channels: string[]; after: After }) {
   const [mark, text] = jobMark(job)
   const { busy, error, run } = useAction(after)
   const [reason, setReason] = useState('')
   const [dissent, setDissent] = useState(false)
   const [amount, setAmount] = useState('')
+  const [peer, setPeer] = useState('')
   const at = 'jobs/' + job.job_id
   const held = job.waiting === 'paused'
   return <article data-testid={'job-' + job.job_id}>
@@ -42,11 +45,19 @@ export function JobCard({ job, after }: { job: Job; after: After }) {
       {job.risk && <>
         <p>证据 · {job.risk.evidence}</p><p>原计划 · {job.risk.plan}</p><p>替代做法 · {job.risk.alternative}</p>
         <p>独立复核 · {job.risk.review_status}</p>
-        <label><input type="checkbox" checked={dissent} data-testid={'job-dissent-' + job.job_id}
-          onChange={e => setDissent(e.target.checked)} />我已看过复核中的不同意见</label>
+        {job.verdict ? <p data-testid={'job-verdict-' + job.job_id}>{conclusions[job.verdict.conclusion]} · {job.verdict.reason}</p> : <>
+          <p>批准前要由另一个底层模型独立复核。复核按策略和额度计费。</p>
+          <Choice id={'job-peer-' + job.job_id} label="请谁复核" empty="请选择" value={peer} set={setPeer}
+            options={Object.fromEntries(channels.map(id => [id, id]))} />
+          <button data-testid={'job-review-' + job.job_id} disabled={busy || !peer}
+            onClick={() => run(() => write(at + '/review', { channel: peer }))}>请求独立复核</button>
+        </>}
+        {job.verdict && job.verdict.conclusion !== 'agree' && <label><input type="checkbox" checked={dissent} data-testid={'job-dissent-' + job.job_id}
+          onChange={e => setDissent(e.target.checked)} />我已看过复核中的不同意见</label>}
       </>}
       <Field id={'job-reason-' + job.job_id} label="继续的理由" area value={reason} set={setReason} />
-      <button className="primary" disabled={busy || !reason.trim()} data-testid={'job-approve-' + job.job_id}
+      <button className="primary" disabled={busy || !reason.trim() || !job.verdict || job.verdict.conclusion !== 'agree' && !dissent}
+        data-testid={'job-approve-' + job.job_id}
         onClick={() => run(() => decide(at + '/resume', { reason: reason.trim(), dissent_seen: dissent }))}>批准继续</button>
       <button disabled={busy} onClick={() => run(() => write(at + '/stop'))}>不继续</button>
     </div>}
@@ -211,7 +222,7 @@ export function TaskCard({ task, channels, after }: { task: Task; channels: stri
     </>}
     {task.delegation && <Delegated task={task} />}
     <h3>工作</h3>
-    {task.jobs.length ? task.jobs.map(j => <JobCard key={j.job_id} job={j} after={after} />) : <p>还没有工作</p>}
+    {task.jobs.length ? task.jobs.map(j => <JobCard key={j.job_id} job={j} channels={channels} after={after} />) : <p>还没有工作</p>}
   </section>
 }
 

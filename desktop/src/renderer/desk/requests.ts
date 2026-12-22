@@ -5,7 +5,7 @@ const open = new Map<string, Open>()
 
 export const newID = () => crypto.randomUUID().replaceAll('-', '')
 // Everything else may have had an effect.
-const refused = ['bad_request', 'unauthorized', 'forbidden', 'restricted', 'not_found', 'ineligible', 'conflict', 'stale',
+const refused = ['bad_request', 'unauthorized', 'forbidden', 'restricted', 'not_found', 'ineligible', 'conflict', 'stale', 'access', 'settings', 'sandbox',
   'taken_over', 'risk', 'budget', 'limit', 'draft_conflict']
 export const definite = (error: unknown) => refused.includes((error as { code?: string }).code ?? '')
 

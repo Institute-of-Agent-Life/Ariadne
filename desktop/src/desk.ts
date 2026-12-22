@@ -9,6 +9,7 @@ export interface Job {
   receipt?: { run?: string; run_sha256?: string; reason?: string; ended_at?: string }
   pausable: boolean; background: boolean
   risk: { reason: string; evidence: string; review_status: string; plan: string; alternative: string; approved: boolean } | null
+  verdict?: { conclusion: 'agree' | 'disagree' | 'unsure'; reason: string } | null
 }
 export interface Layer { name: string; state: 'present' | 'missing'; evidence: string[]; missing?: string }
 export interface Task {

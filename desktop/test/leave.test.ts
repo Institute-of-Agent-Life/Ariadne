@@ -55,10 +55,12 @@ test('页面不在时重新载入，新页面收到同一个询问', async () =>
 })
 
 test('核心连不上时可以关窗；核心在但说不清工作时要问，停不下来也不拦窗口', async () => {
-  const gone = setup(Error('核心已退出'))
-  await gone.exit.start(false)
-  expect(gone.close).toHaveBeenCalledOnce()
-  const odd = setup(Object.assign(Error('读不出来'), { code: 'internal' }))
+  for (const reason of [Error('核心已退出'), Object.assign(Error('spawn ENOENT'), { code: 'ENOENT' })]) {
+    const gone = setup(reason)
+    await gone.exit.start(false)
+    expect(gone.close).toHaveBeenCalledOnce()
+  }
+  const odd = setup(Object.assign(Error('读不出来'), { code: 'internal', reply: {} }))
   await odd.exit.start(false)
   expect(odd.close).not.toHaveBeenCalled()
   await odd.exit.leave(true)

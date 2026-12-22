@@ -125,7 +125,7 @@ test('任务、通道和草稿的读写路径逐项放行', async () => {
   const reads = ['core', 'tasks', 'tasks/agent-1', 'jobs', 'jobs?task=agent-1', 'jobs/job-1', 'events?after=0', 'drafts', 'ideas',
     'channels', 'acceptance', 'egress/e-1', 'policy/t01', 'budget?study=t01', 'grant-objects/r1?study=t01&selection=sel-1']
   const writes = ['tasks', 'delegations', 'drafts', 'tasks/a/inputs', 'tasks/a/pause', 'tasks/a/resume', 'tasks/a/stop',
-    'tasks/a/takeover', 'tasks/a/handback', 'jobs/j/stop', 'jobs/j/pause', 'jobs/j/resolve', 'channels/c/probe',
+    'tasks/a/takeover', 'tasks/a/handback', 'jobs/j/stop', 'jobs/j/pause', 'jobs/j/resolve', 'jobs/j/review', 'channels/c/probe',
     'channels/c/capability', 'channels/c/ideas']
   for (const path of reads) await requestCore(address, 'GET', '/v1/' + path)
   for (const path of writes) await requestCore(address, 'POST', '/v1/' + path, {})

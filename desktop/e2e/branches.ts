@@ -3,6 +3,7 @@ import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } fro
 import { basename, join, resolve } from 'node:path'
 import { _electron, expect, test as base, type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test'
 import type { Authorization, Scope, Sweep } from '../src/branch'
+import { visible } from './desktop'
 
 export const note = '合成端到端，非研究者授權'
 export const focus = '08-2025-05'
@@ -63,6 +64,7 @@ export class Study {
   id(name: string) { return this.page.getByTestId(name) }
   row(run: string) { return this.id('contrast-row-'+run) }
   async shot(name: string, target: Locator) {
+    await visible(this.app!)
     await target.evaluate(node => node.scrollIntoView({block:'center',behavior:'instant'}))
     await this.page.screenshot({path:this.info.outputPath(name+'.png'),animations:'disabled'})
   }
