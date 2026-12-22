@@ -331,6 +331,11 @@ func (l *ledger) indexRuns(d *Dispatcher, local map[string]bool) error {
 			continue
 		}
 		b := Binding{RequestID: x.RequestID, Authorization: x.Authorization, Item: x.Item, Proposal: x.Proposal, ContentSHA256: x.ContentSHA256, BaseRun: x.BaseRun, BaseRunSHA256: x.BaseRunSHA256, Preview: x.Preview, SweepKey: x.SweepKey}
+		// P01 records the derivation. Its executor is pinned separately in
+		// the immutable request, reservation and job binding.
+		if prior, ok := l.claims[b.registration()]; ok && prior.matches(x) {
+			b = prior
+		}
 		if !b.valid() {
 			continue
 		}

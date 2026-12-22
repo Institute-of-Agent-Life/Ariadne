@@ -1,6 +1,7 @@
 package branch
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 )
 
 type Item struct {
@@ -37,7 +39,35 @@ type Request struct {
 	RequestID     string `json:"request_id"`
 	RequestedBy   string `json:"requested_by"`
 }
+
+// Grant identifiers are safe IDs. Their ordered, delimited representation keeps
+// the P03 reservation and stage journal comparable without pointer equality.
+type grantList string
+
+func (g grantList) MarshalJSON() ([]byte, error) { return json.Marshal(strings.Split(string(g), ",")) }
+func (g *grantList) UnmarshalJSON(b []byte) error {
+	var ids []string
+	if e := json.Unmarshal(b, &ids); e != nil {
+		return e
+	}
+	for _, id := range ids {
+		if !valid(id) {
+			return ErrInvalid
+		}
+	}
+	*g = grantList(strings.Join(ids, ","))
+	return nil
+}
+
+type executor string
+
+func (e executor) IsZero() bool { return e == "" || string(e) == hash([]byte("ariadne-local")) }
+
 type Binding struct {
+	Step          Step                    `json:"step,omitzero"`
+	Executor      executor                `json:"executor,omitzero"`
+	GrantIDs      grantList               `json:"grant_ids,omitempty"`
+	PolicyVersion int                     `json:"policy_version,omitempty"`
 	Sweep         string                  `json:"sweep,omitempty"`
 	RequestID     string                  `json:"request_id"`
 	Authorization string                  `json:"authorization"`
@@ -254,12 +284,28 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 		return nil, ErrStale
 	}
 	bind := Binding{RequestID: req.RequestID, Authorization: a.ID, Item: index, Proposal: p.ID, ContentSHA256: p.ContentSHA256, BaseRun: b.Run, BaseRunSHA256: b.RunSHA256, Preview: baseline.PreviewBinding{Version: item.Version, SHA256: item.PreviewSHA256}, SweepKey: key}
+	if d.actor != nil {
+		if d.actor.Step != nil {
+			bind.Step = *d.actor.Step
+		}
+		bind.Executor = executor(d.actor.Executor)
+		bind.GrantIDs = grantList(strings.Join(d.actor.GrantIDs, ","))
+		bind.PolicyVersion = d.actor.PolicyVersion
+	}
 	c, e := d.conditions(p, b, opt)
 	if e != nil {
 		return nil, e
 	}
 	if r, err := d.priorRun(bind, opt, c); err != nil || r != nil {
 		return r, err
+	}
+	if d.actor != nil {
+		if err := d.agentReady(req.RequestID, p.ID); err != nil {
+			return nil, err
+		}
+		if old, e := d.store().Get(jobs.ID(req.RequestID)); e == nil && old.Outcome == "blocked" {
+			return nil, policy.ErrDenied
+		}
 	}
 	if err := blocked.check(bind); err != nil {
 		if r := d.inactiveResult(bind); r != nil {

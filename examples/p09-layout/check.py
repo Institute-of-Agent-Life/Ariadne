@@ -1634,6 +1634,7 @@ class Registrations:
     def __init__(self, replay):
         self.replay = replay
         self.steps, self.owners, self.registered, self.previous = {}, {}, {}, {}
+        self.begun = {}
         self.bindings = {}
         self.stages, self.executions = {}, set()
 
@@ -1685,6 +1686,7 @@ class Registrations:
             for field in BINDING_FIELDS:
                 equal(data.get(field), binding.get(field), label+"."+field)
         self.progress(stage, data, self.previous.get(job), label)
+        self.times(stage, data, self.previous.get(job), row["at"], label)
         executed = (job in self.executions or bool(data.get("accepted") or data.get("usage"))
                     or data["exec"] == "started" or data.get("cost_state") == "committed")
         if "executed" in data or self.replay:
@@ -1705,6 +1707,42 @@ class Registrations:
             if binding["request_id"] == "past-turn":
                 require({"resolved", "settled"} <= self.stages[job] and last["outcome"] == "succeeded"
                         and last.get("resolution", {}).get("confirm_usage"), label+".resolution.confirm_usage")
+
+    def times(self, stage, data, prior, at, label):
+        # Wall time is charged from these two marks. An earlier version wrote
+        # neither, and a settlement then fills in what the journal knows.
+        prior, job, now = prior or {}, data["job_id"], utc(at, label)
+        if stage in ("intent", "started"):
+            self.begun.setdefault(job, {}).setdefault(stage, at)
+        begun, marks = self.begun.get(job, {}), {}
+        for field, first in (("began_at", ("started", "settled")),
+                             ("ended_at", ("unverified", "exited", "settled"))):
+            where = label+"."+field
+            if field not in data:
+                require(field not in prior, where+" dropped")
+                continue
+            marks[field] = utc(data[field], where)
+            require(marks[field] <= now, where+" after the event")
+            require("intent" not in begun or marks[field] >= utc(begun["intent"], where), where+" before the grant")
+            if field not in prior:
+                require(stage in first, where+" at "+stage)
+        written = stage == "started" and "began_at" not in prior
+        if not written and data.get("began_at") != prior.get("began_at"):
+            # A settlement fills in a start, or replaces one after the end. It
+            # takes the first time in the journal that is not after the end.
+            end = marks.get("ended_at", now)
+            require(stage == "settled" and ("began_at" not in prior or utc(prior["began_at"], label) > end),
+                    label+".began_at changed")
+            known = [begun[k] for k in ("started", "intent") if k in begun and utc(begun[k], label) <= end]
+            equal(data["began_at"], known[0] if known else None, label+".began_at")
+        if "ended_at" in prior:
+            equal(data["ended_at"], prior["ended_at"], label+".ended_at")
+        # A recovered reply ends the work when it was saved. Its acceptance can
+        # have been recorded later. No other work ends before it began.
+        digest = (data.get("receipt") or {}).get("reply_sha256")
+        reply = data.get("kind") == "model_turn" and isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest)
+        if len(marks) == 2 and not reply:
+            require(marks["began_at"] <= marks["ended_at"], label+".ended_at before began_at")
 
     def progress(self, stage, data, prior, label):
         # Check what this event establishes. An unrelated history need not be
