@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path"
-	"slices"
 
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
@@ -27,8 +26,9 @@ type Receipt struct {
 }
 
 // Proposer is the dispatcher. ProposeIf takes dispatch.lock. It returns the
-// proposal that a request id already made, and otherwise makes one if cond
-// allows it. An error of cond comes back so that errors.As still finds it.
+// proposal that a request id already made, and otherwise calls cond and makes one
+// if that allows it, both before it releases the lock. An error of cond comes
+// back so that errors.As still finds it.
 type Proposer interface {
 	ProposeIf(input json.RawMessage, requestID string, cond func() error) (Receipt, error)
 }
@@ -57,6 +57,8 @@ type Binding struct {
 	Content json.RawMessage `json:"content"`
 }
 
+// Proposal asks for a recalculation. The journal writes the child request id and
+// everything from the state on.
 type Proposal struct {
 	ChildRequestID string          `json:"child_request_id"`
 	Input          json.RawMessage `json:"input"`
@@ -85,11 +87,18 @@ func (p *Proposal) bound() (json.RawMessage, error) {
 }
 
 // Propose plans a proposal. It is made after the outputs are published and the
-// locks are released.
+// locks are released. The dispatcher knows it by the change and its place there,
+// so no two changes can get the same proposal, and a caller cannot name one.
 func (t *Tx) Propose(p Proposal) error {
-	p.State, p.Reason, p.Proposal = Pending, "", nil
-	if _, err := p.bound(); err != nil || !fs.ID(p.ChildRequestID) || !objectID.MatchString(p.Binding.Model) || !t.holds(Models) ||
-		slices.ContainsFunc(t.it.Proposals, func(q Proposal) bool { return q.ChildRequestID == p.ChildRequestID }) {
+	if p.ChildRequestID != "" {
+		return ErrInvalid
+	}
+	id, err := Digest([]any{t.Study, t.it.RequestID, len(t.it.Proposals)})
+	if err != nil {
+		return err
+	}
+	p.ChildRequestID, p.State, p.Reason, p.Proposal = "c-"+id[:32], Pending, "", nil
+	if _, err := p.bound(); err != nil || !objectID.MatchString(p.Binding.Model) || !t.holds(Models) {
 		return ErrInvalid
 	}
 	t.it.Proposals = append(t.it.Proposals, p)
@@ -115,7 +124,7 @@ func (v *View) Binding(model string, proposal Receipt, request string) (json.Raw
 	}
 	for _, it := range open {
 		for _, p := range it.Proposals {
-			if p.ChildRequestID == request && p.State == Pending {
+			if p.ChildRequestID == request && p.Binding.Model == model && p.State == Pending {
 				return nil, BindingPending, nil
 			}
 		}
@@ -144,27 +153,42 @@ func (j *Journal) Settle(s Study) error {
 			if p.State != Pending {
 				continue
 			}
-			receipt, err := j.Proposer.ProposeIf(p.Input, p.ChildRequestID, func() error { return j.stands(it.name(), i) })
+			receipt, err := j.Proposer.ProposeIf(p.Input, p.ChildRequestID, func() error { return j.stands(it, i) })
 			var no *Refusal
-			if err != nil && !errors.As(err, &no) {
-				failed = errors.Join(failed, err)
-				continue
+			if errors.As(err, &no) {
+				err = j.fail(it, i, no)
+			} else if err == nil {
+				j.point("answered")
+				err = j.bind(it, i, receipt)
 			}
-			j.point("answered")
-			if err = j.answer(it, i, receipt, no); err != nil {
-				return errors.Join(failed, err)
-			}
+			failed = errors.Join(failed, err)
 		}
 	}
 	return failed
 }
 
-// stands decides under dispatch.lock whether a proposal may still be made. The
-// intent is replaced as a whole, so it can be read without the study's locks.
-func (j *Journal) stands(name string, i int) error {
+// stands decides under dispatch.lock whether a proposal may still be made. It
+// writes a refusal down before that lock is released. Afterwards somebody else
+// could still get the proposal, which the change would then not know of.
+func (j *Journal) stands(it *intent, i int) error {
+	err := j.due(it.name(), i)
+	if no := (*Refusal)(nil); errors.As(err, &no) {
+		if e := j.fail(it, i, no); e != nil {
+			return e
+		}
+	}
+	return err
+}
+
+// due compares the change and its base run with what they were. The intent is
+// replaced as a whole, so it can be read without the study's locks.
+func (j *Journal) due(name string, i int) error {
 	it, err := j.load(name)
 	if err != nil {
 		return err
+	}
+	if it.Proposals[i].State != Pending {
+		return &Refusal{"settled"}
 	}
 	if it.State != committed && it.State != published {
 		return &Refusal{"not_committed"}
@@ -187,22 +211,23 @@ func (j *Journal) stands(name string, i int) error {
 	return nil
 }
 
-// answer records the outcome of one proposal. The binding comes first: until
-// the proposal is marked, a repeat gets the same receipt and publishes it again.
-func (j *Journal) answer(it *intent, i int, receipt Receipt, no *Refusal) error {
-	return j.hold(it.Study, []Lock{Models}, func() error {
-		it, err := j.load(it.name())
-		if err != nil {
-			return err
-		}
-		p := &it.Proposals[i]
-		if p.State != Pending {
-			return nil
-		}
-		if no != nil {
+// fail records that a proposal will not be made.
+func (j *Journal) fail(it *intent, i int, no *Refusal) error {
+	return j.outcome(it, i, func(p *Proposal) error {
+		if p.State == Pending {
 			p.State, p.Reason = Failed, no.Reason
-		} else {
-			p.State, p.Proposal = Proposed, &receipt
+		}
+		return nil
+	})
+}
+
+// bind records that a proposal exists, whatever was said of it before. The
+// binding comes first: until the proposal is marked, a repeat gets the same
+// receipt and publishes it again.
+func (j *Journal) bind(it *intent, i int, receipt Receipt) error {
+	return j.hold(it.Study, []Lock{Models}, func() error {
+		return j.outcome(it, i, func(p *Proposal) error {
+			p.State, p.Reason, p.Proposal = Proposed, "", &receipt
 			content, err := p.bound()
 			if err != nil || !fs.ID(receipt.ID) {
 				return errors.Join(err, ErrInvalid)
@@ -211,11 +236,26 @@ func (j *Journal) answer(it *intent, i int, receipt Receipt, no *Refusal) error 
 				return err
 			}
 			j.point("bound")
+			return nil
+		})
+	})
+}
+
+// outcome changes one proposal of a published intent. Two of them can be settled
+// at the same time by different processes.
+func (j *Journal) outcome(it *intent, i int, change func(*Proposal) error) error {
+	return j.alone(it.Study, func() error {
+		now, err := j.load(it.name())
+		if err != nil {
+			return err
 		}
-		if err = j.save(it); err != nil {
+		if err = change(&now.Proposals[i]); err != nil {
+			return err
+		}
+		if err = j.save(now); err != nil {
 			return err
 		}
 		j.point("marked-proposal")
-		return j.settled(it)
+		return j.settled(now)
 	})
 }

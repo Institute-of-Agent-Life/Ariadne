@@ -157,6 +157,9 @@ func (v *View) IDs(kind string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	if p.shape == lines {
+		return nil, ErrKind // a log has lines and no objects
+	}
 	if kind == decisionKind && !v.decided("") {
 		return nil, errUnlocked
 	}
@@ -199,6 +202,9 @@ func (v *View) Lines(kind, id string) ([]json.RawMessage, error) {
 	}
 	if p.shape != lines {
 		return nil, ErrKind
+	}
+	if p.sole && id != Sole {
+		return nil, ErrNotFound // every id would name the same file
 	}
 	stored, _, err := readLines(v.journal.Root, p.file(v.Study, id, 0))
 	if err != nil {
