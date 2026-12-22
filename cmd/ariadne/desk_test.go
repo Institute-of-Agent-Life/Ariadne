@@ -269,6 +269,20 @@ func TestDeskDecisions(t *testing.T) {
 	if p.Version != 1 || len(p.Grants) != 10 {
 		t.Fatal(string(encodeTest(p)))
 	}
+	// A grant can be written from what the core says about its object.
+	for _, g := range p.Grants {
+		var o policy.Object
+		api.ask(t, 200, "grant-objects/"+f.base+"?study=t01&selection="+g.Object.Selection, nil, &o)
+		if len(o.Scripts) == 0 || len(o.Scopes) != 0 {
+			t.Fatal(string(encodeTest(o)))
+		}
+		if o.Scopes = g.Object.Scopes; string(encodeTest(o)) != string(encodeTest(g.Object)) {
+			t.Fatal(string(encodeTest(o)), string(encodeTest(g.Object)))
+		}
+	}
+	for _, path := range []string{f.base + "?study=t02", f.base, "none?study=t01", f.base + "?study=t01&selection=sel-none"} {
+		api.refused(t, 404, "not_found", "grant-objects/"+path, nil)
+	}
 	p.Grants = p.Grants[:1]
 	publish := func(request, confirm string, base int) obj {
 		return obj{"request_id": request, "body": obj{"base_version": base, "confirm": confirm, "policy": p}}
