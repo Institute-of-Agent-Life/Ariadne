@@ -53,6 +53,9 @@ GRAPH={
     "replacements":[["input.csv","measurement.json"],["input.csv"],["levers.json"]],
     "plan.deps":{"A":{},"B":{"A":["unit"]},"C":{"A":["sample"]},"D":{"B":["table"]}},
     "uses.hypothesis.element.map":{"relation":"body","moderator":"interaction"},
+    "plan.grants.0.bound":{"rerun":"upgrade","step":"A","gen":1},
+    "plan.grants.1.bound":None,"plan.grants.2.bound":None,
+    "plan.grants.3.bound":{"rerun":"upgrade","step":"A","gen":2},
     "plan.root":"A","preview.term":"mean","effects.0.kind":"approved","effects.1.kind":"withdrawn",
     "reading.0.action":"accept","reading.1.action":"discuss",
 }
@@ -63,14 +66,17 @@ PAPER={
     "revisit_on":["primary","caption","export"],"paragraphs":[[0,1,2],[3]],
     "roles.editor":"researcher","roles.helper":"assistant","home":"north","entries":["north","south"],
     "chapters":["method","result","discussion"],"handwritten":2,"margin":2,"counter":3,
-    "incoming_note":0,"base.version":1,"latest":2,"cut":68,"order":[1,0],
+    "incoming_note.sentence_id":0,"original_note.sentence_id":1,"base.version":1,"latest":2,"cut":68,"order":[1,0],
     "incoming.0.id":"paper/body@L","incoming.1.id":"paper/body@R","incoming.0.estimate":"0.25",
     "incoming.0.table":2,"source.table":1,"source.estimate":"0.20",
     "card.visible":"上升","card.claim":"有因果","card.supply":["sample","data"],
     "plans.move.2":[[0,1]],"plans.translation.2":[[0,0]],"plans.split.2":[],"plans.merge.2":[],
     "keys":["withdraw1/s/a/v1","withdraw1/s/b/v1","withdraw2/s/a/v1"],
     "edits":[[0,3,"修訂"],[2,5,"修訂"]],"text":"結果段仍待核對",
-    "candidates":["修訂段仍待核對","改寫段仍待核對"],
+    "candidates.0.pieces.0.span":[0,3],"candidates.0.pieces.1.span":[3,7],
+    "candidates.1.pieces.0.span":[0,3],"candidates.1.pieces.1.span":[3,7],
+    "candidates.0.pieces.0.text":"修訂段","candidates.0.pieces.1.text":"已核對",
+    "candidates.1.pieces.0.text":"改寫段","candidates.1.pieces.1.text":"待補充",
 }
 
 EVIDENCE={
@@ -117,7 +123,10 @@ def graph(g):
     plan=g["plan"]
     need([x["op"] for x in plan["events"]]==["receipt","receipt","reselect"],"plan.events")
     need(plan["events"][-1]["run"]==plan["receipts"][1]["run"],"plan.events selected")
-    need(plan["receipts"][0]["outputs"]==plan["receipts"][1]["outputs"],"plan.receipts same outputs")
+    need([(x["estimate_abs"],x["se_abs"]) for x in g["comparisons"]]==
+         [(s,s) for s in ("0.001","0.0001")],"comparisons tolerance pair")
+    need(len(g["locations"])==len(set(g["locations"]))==7,"locations seven")
+    need(g["nodes"]["figure"]["kind"]=="figure","nodes.figure.kind")
     need(set(plan["trusted"])=={x["run"] for x in plan["receipts"]},"plan.trusted coverage")
     for name in ("background","method","summary"):
         need(g["uses"]["element"][name]["map"]=={"body":"a"},"uses.element."+name+" body mapping")
@@ -153,7 +162,7 @@ def paper(p,docs):
         part,=row["spans"]
         need(part["span"]==([0,3] if row["item"]=="A" else [3,7]),"decisions span")
         need(part["settles"]==([] if part["action"]=="withdraw" else p["keys"][:1]),"decisions settles")
-    need(events[0]["spans"][0]["text"]==p["candidates"][0][:2],"candidate A frozen")
+    need(events[0]["spans"][0]["text"]==p["candidates"][0]["pieces"][0]["text"],"candidate A frozen")
     need([x["base_version"] for x in p["writes"]]==[1,1,2],"writes conflict and retry")
 
 
@@ -217,7 +226,7 @@ TABLE={"graph":(GRAPH,graph),"paper":(PAPER,paper),"review":(REVIEW,review),
 from records import sha
 
 SETS={"graph.races":"before check_revoke resume repeat lock committed_export wait after normal",
-      "graph.uses":"ruleset coding south-coding measure south-measure south-run run table figure hypothesis element",
+      "graph.uses":"ruleset coding south-coding measure south-measure south-run run table figure hypothesis element aside",
       "paper.plans":"move split merge translation","evidence.sources":"a b c d e f g",
       "changes.scripts":"py_note py_literal R_note R_literal do_note do_literal indent dynamic encoding sample"}
 

@@ -35,6 +35,40 @@ class Paper(unittest.TestCase):
         import live
         self.assertEqual(str(live.verify_outputs(self.archive,ROOT/"new.csv",False)),"0.215")
 
+    def archive_error(self,case):
+        import records
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=shutil.copytree(self.archive,Path(tmp)/"probe")
+            path=folder/"run.json"
+            original=path.read_bytes()
+            data=records.loads(original,str(path))
+            run=data["run_id"]
+            row=data["outputs"][0]
+            if case=="run_id":
+                data["run_id"]+="X"
+            elif case=="sha256":
+                row["sha256"]="0"*64
+            else:
+                output=folder/"outputs"/row["path"]
+                raw=output.read_bytes()
+                output.write_bytes(raw+b"x")
+            path.write_bytes(records.canonical(data))
+            with self.assertRaisesRegex(ValueError,"run.json.*"+case):
+                records.archive(folder,run,records.sha(path.read_bytes()))
+            path.write_bytes(original)
+            if case=="bytes":
+                output.write_bytes(raw)
+            self.assertEqual(records.archive(folder,run,records.sha(original))["run"],run)
+
+    def test_reject_archive_identity(self):
+        self.archive_error("run_id")
+
+    def test_reject_archive_output_digest(self):
+        self.archive_error("sha256")
+
+    def test_reject_archive_content(self):
+        self.archive_error("bytes")
+
     def corrupt(self,file,old,new,reason):
         import live
         with tempfile.TemporaryDirectory() as tmp:

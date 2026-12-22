@@ -19,8 +19,10 @@ import check
 import contrasts
 import schema
 
-ALLOW={}
-from unaffected import INERT
+ALLOW={"receipts/A4/outputs/out/report.json.estimate":
+       "重試回執未參加兩張比較表。授權核對三表、樣本量與目標，不限制新估計值。"}
+from unaffected import INERT, NO_ALTERNATIVE
+from census_rules import RULES
 
 
 def mutations(x,path=()):
@@ -80,6 +82,12 @@ def variants(path):
             yield str(i),path.read_text().replace(paragraph,paragraph+"X",1).encode()
 
 
+def validate_variant(name,obj,branch):
+    # The initial object passed validate(). Only this subtree was replaced.
+    schema.shape(obj[branch],schema.SCHEMAS[name][branch],name+".json."+branch)
+    schema.relations(name,obj)
+
+
 class Memory:
     """Same path API as the file reader. No OS cache or disk writes per trial."""
     def __init__(self,files,key=""):
@@ -106,6 +114,8 @@ class Replay:
         self.files=files
         self.data={k:json.loads(files[k+".json"]) for k in schema.SCHEMAS}
         self.docs=check.read_docs(root)
+        self.graph=check.loaded(Memory(files),self.data["graph"])
+        self.tables=check.comparisons(Memory(files),self.graph)
         self.base=base
         self.old,self.new=[check.panel(root,k) for k in ("old","new")]
 
@@ -119,16 +129,22 @@ class Replay:
         for k in schema.SCHEMAS:
             if k+".json" in changes:
                 d[k]=modified if k==where and modified is not None else json.loads(changes[k+".json"])
-        if where=="paper" and rel=="paper.json":
+        if rel.startswith("receipts/"):
+            graph=check.loaded(memory,d["graph"])
+            d["graph"]=graph
+            check.linked(memory,d)
+            rerun,preview=check.reruns(graph,self.old,self.new,memory)
+            ans=dict(rerun=rerun,preview=preview)
+        elif where=="paper" and rel=="paper.json":
             ans=check.manuscript(d["paper"],self.docs)
             if part=="quotes":
-                ans.update(check.claims.claims(d["evidence"],d["paper"],self.docs[0]))
+                ans.update(check.claims.claims(d["evidence"],d["paper"],self.docs[0],self.tables))
         elif where=="evidence":
-            ans=check.claims.claims(d["evidence"],d["paper"],self.docs[0])
+            ans=check.claims.claims(d["evidence"],d["paper"],self.docs[0],self.tables)
             if part=="result":
                 check.linked(memory,d)
         elif where=="review":
-            ans=check.claims.review(d["review"])
+            ans=check.claims.review(d["review"],self.graph)
             if part=="binding":
                 check.linked(memory,d)
         elif where in ("changes","plot"):
@@ -142,15 +158,16 @@ class Replay:
                           "missing_path","files","inputs","comparisons"):
                 if part in ("plan","replace","comparisons"):
                     check.linked(memory,d)
+                g=check.loaded(memory,g)
                 rerun,preview=check.reruns(g,self.old,self.new,memory)
                 ans=dict(rerun=rerun,preview=preview)
             else:
                 ri=check.impact.trace(g)
-                if part=="nodes":
+                if part in ("nodes","contents"):
                     check.linked(memory,d)
                 ans=dict(impact=ri,T08=check.impact.reading(g,ri))
         elif where=="numbers" or where.startswith("comparison-"):
-            tables=check.comparisons(memory,d["graph"])
+            tables=check.comparisons(memory,self.graph)
             check.linked(memory,d)
             n=d["numbers"]
             ans=dict(numbers=check.claims.numbers(n,self.new,tables[n["cell"]["ref"]["id"]]))
@@ -169,15 +186,15 @@ class Replay:
             check.premises.measurements(m,check.panel(m,"old"),check.panel(m,"new"))
 
 
-def alternatives(obj,role):
+def alternatives(obj,role,registry=()):
     """Exercise a typed alternative in addition to the destructive sweep."""
     # Prefer a legal value on the opposite side of the decision.
     other={
         ("paper","latest"):obj.get("base",{}).get("version"),
-        ("paper","incoming_note"):2,
+        ("paper","incoming_note.sentence_id"):2,
         ("paper","caption"):obj.get("new_caption"),
         ("paper","new_caption"):obj.get("caption"),
-        ("paper","candidates.1"):obj.get("candidates",[None])[0],
+
         ("paper","incoming.0.first"):obj.get("source",{}).get("first"),
         ("paper","incoming.1.first"):obj.get("source",{}).get("first"),
         ("paper","incoming.0.table"):1,("paper","incoming.0.estimate"):"0.20",
@@ -220,7 +237,7 @@ def alternatives(obj,role):
     def list_change(route,x):
         if role=="review":
             if route==("trusted",):
-                return [obj["binding"]["proposal"]]
+                return [next(r for r in registry if r["kind"]=="run" and r["id"]=="A2")]
             if route==("locked",):
                 return [check.records.sha(check.records.canonical(obj["versions"][0]))]
             if route==("confirmed",):
@@ -228,6 +245,10 @@ def alternatives(obj,role):
             if route==("events",):
                 return [dict(seq=1,op="merge",by="researcher",checks=[v["id"] for v in obj["planned_checks"]]),
                         dict(x[0],seq=2)]
+        if role=="graph" and route[-1]=="sources" and not x:
+            return [obj["nodes"]["aside" if route[1]=="ruleset" else "ruleset"]]
+        if role=="paper" and route[0]=="plans" and route[-1]==2 and not x:
+            return [[0,0]]
         if role=="graph" and route==("changed",):
             return ["relation"]
         if role=="paper" and route[-1]=="settles":
@@ -239,20 +260,46 @@ def alternatives(obj,role):
         if len(x)>1 and x[0]!=x[-1]:
             return x[::-1]
 
+    def spec(route):
+        current=obj
+        rule=schema.SCHEMAS[role]
+        for k in route:
+            if hasattr(rule,"fields"):
+                rule=dict(seq=int,op=set(rule.fields),**rule.fields[current["op"]])
+            if isinstance(rule,dict):
+                rule=rule.get(k,rule.get("*"))
+            elif isinstance(rule,list) and rule:
+                rule=rule[0]
+            elif isinstance(rule,tuple):
+                rule=rule[k]
+            else:
+                return None
+            current=current[k]
+        return rule
+
     def visit(x,route=()):
         if isinstance(x,dict):
+            if not x and role=="graph" and route[:2]==("plan","deps"):
+                yield route,{obj["plan"]["root"]:["unit"]}
             if x.keys()==check.records.REF.keys():
-                pool=referenced(route,x)
+                pool=referenced(route,x)+list(registry)
                 valid=[y for y in pool if y!=x and (x["kind"]==y["kind"] or route[-1]=="expects")]
                 if valid:
-                    yield route,valid[0]
+                    remaining={"id","kind","version","sha256","study"}
+                    for candidate in valid:
+                        changed={k for k in remaining if x[k]!=candidate[k]}
+                        if changed:
+                            yield route,candidate
+                            remaining-=changed
             for k,y in x.items():
                 yield from visit(y,route+(k,))
         else:
             k=route[-1]
             if isinstance(x,list):
                 variant=list_change(route,x)
-                if variant is not None:
+                if variant is None and x:
+                    variant=[]
+                if variant is not None and variant!=x:
                     yield route,variant
                 for i,y in enumerate(x):
                     yield from visit(y,route+(i,))
@@ -278,6 +325,8 @@ def alternatives(obj,role):
                 yield route,obj["free"][0 if x==obj["free"][-1] else -1]
                 return
             if x is None:
+                if k=="bound":
+                    yield route,obj["plan"]["grants"][0]["bound"]
                 if k=="map":
                     yield route,{"relation":"body"}
                 if k=="result":
@@ -287,7 +336,10 @@ def alternatives(obj,role):
                 yield route,not x
                 return
             if type(x) in (float,int):
-                yield route,x+1
+                if role=="paper" and route[0] in ("counter","paragraphs","handwritten","margin"):
+                    yield route,(x+1)%len(obj["plans"]["move"][0])
+                else:
+                    yield route,x+1
                 return
             if len(x)==64 and all(c in "0123456789abcdef" for c in x):
                 yield route,check.records.sha(x.encode())
@@ -347,12 +399,42 @@ def alternatives(obj,role):
                 pool=[v for v in obj["sources"] if v not in (obj["invalid"] if route[0]=="invalid" else obj["cases"][route[1]])]
             if role=="changes" and "scripts" in route and k==0:
                 pool=["py","R","do"]
+            if role=="paper" and route[0] in ("chapters","destinations"):
+                pool=obj["chapters"]
+            if role=="graph" and route[:2]==("plan","retry") and k=="op":
+                pool=["retry","failed"] if route[2]<2 else ["replace"]
+            if role=="graph" and k=="path" and route[0]=="comparisons":
+                pool=[r["path"] for r in obj["comparisons"]]
+            if role=="graph" and route[0]=="contents" and k=="kind":
+                pool=["sentence","figure"] if "state" in obj["contents"][route[1]] else ["coding","run"]
+            if k=="table" and "locator" in route:
+                pool=["steps","cells"]
+            field=spec(route)
+            if isinstance(field,set):
+                pool=[v for v in pool if v in field]+sorted(field)
             yield route,next((v for v in pool if v!=x),x+"X")
     yield from visit(obj)
 
 
 def other_variant(obj,route,value):
     new=replace(obj,route,value)
+    if route[0]=="chapters" and len(route)==2:
+        new["destinations"]=[[value if chapter==obj["chapters"][route[1]] else chapter,i]
+                             for chapter,i in obj["destinations"]]
+        new["fragments"]=[dict(f,chapter=value) if f["chapter"]==obj["chapters"][route[1]] else f
+                          for f in obj["fragments"]]
+    if route[:2]==("plan","trusted") and len(route)==3:
+        new["plan"]["trusted"][obj["plan"]["trusted"].index(value)]=obj["plan"]["trusted"][route[2]]
+    if route[:2]==("plan","receipts") and route[-1]=="run":
+        peer=next(r for r in obj["plan"]["receipts"] if r["run"]==value)
+        new["plan"]["receipts"][route[2]]["run_sha256"]=peer["run_sha256"]
+    if route[0]=="planned_checks" and route[-1]=="id":
+        new["reviewers"]=[dict(x,check=value) if x["check"]==obj["planned_checks"][route[1]]["id"] else x
+                          for x in obj["reviewers"]]
+    if route[0]=="reading" and route[-1]=="op" and obj["reading"][route[1]]["op"]=="decide":
+        new["reading"][route[1]]=dict(obj["reading"][2],op=value,seq=route[1]+1)
+    if route[0]=="events" and route[-1]=="op" and value=="merge":
+        new["events"][route[1]]=dict(op="merge",seq=route[1]+1,by="researcher",checks=[r["id"] for r in obj["planned_checks"]])
     if route[0] in ("forms","rounding","mentions") and route[-1]=="text":
         group=route[0]
         rows=new[group] if group=="mentions" else new["forms"]+new["rounding"]
@@ -360,6 +442,9 @@ def other_variant(obj,route,value):
         doc=check.records.sha(check.records.canonical(texts))
         if group=="mentions":
             new["document"]=texts
+            for i,entry in enumerate(new["registration"]):
+                entry["document"]["sha256"]=doc
+                entry["sentence"]["sha256"]=check.records.sha(texts[i].encode())
         for row in rows:
             row["document"]["sha256"]=doc
             row["sentence"]["sha256"]=check.records.sha(row["text"].encode())
@@ -445,13 +530,35 @@ class Census(unittest.TestCase):
         original=contrasts.snapshot(self.root)
         replay=Replay(self.root,original,self.base)
         neutral=set()
+        coverage=set()
+        expected=set()
+        registry=[]
+        def refs(obj):
+            if isinstance(obj,list):
+                for x in obj:
+                    refs(x)
+            if isinstance(obj,dict):
+                if obj.keys()==check.records.REF.keys() and obj not in registry:
+                    registry.append(obj)
+                for x in obj.values():
+                    refs(x)
+        for doc in replay.data.values():
+            refs(doc)
+        for path in original:
+            if path.startswith("comparison-") or path.endswith("/measurement.json"):
+                refs(json.loads(original[path]))
+        reasons={}
+        def paths(value):
+            return {".".join(map(str,path)) for path,_ in mutations(value)}
+
         errors=[]
         count=Counter()
         for name in schema.SCHEMAS:
             rel=name+".json"
             raw=original[rel]
             original_obj=json.loads(raw)
-            for path,value in alternatives(original_obj,name):
+            expected.update(rel+"."+s for s in paths(original_obj))
+            for path,value in alternatives(original_obj,name,registry):
                 field=".".join(map(str,path))
                 obj=other_variant(json.loads(raw) if path[0] in ("forms","rounding","mentions") else original_obj,path,value)
                 key=rel+"."+field
@@ -460,29 +567,57 @@ class Census(unittest.TestCase):
                     if name=="graph" and path[0] in ("races","uses","nodes"):
                         schema.shape(obj[path[0]][path[1]],schema.graph[path[0]]["*"],rel+"."+field)
                     else:
-                        schema.validate(name,obj)
-                except ValueError:
+                        validate_variant(name,obj,path[0])
+                except ValueError as exc:
+                    reasons[key]="structure "+str(exc)
                     count["structure"]+=1
                     continue
-                rehash=name=="graph" and field.startswith(("replace.","plan.receipts."))
+                rehash=(name=="graph" and field.startswith(("replace.","plan.receipts.","contents.")) or
+                        name=="paper" and path[0] in ("text","candidates") or
+                        name=="review" and path[0]=="binding")
                 changes=(contrasts.rebound(original,rel,json.dumps(obj).encode()) if rehash else {rel:raw})
+                is_ref=isinstance(value,dict) and value.keys()==check.records.REF.keys()
+                if is_ref:
+                    ref=original_obj
+                    for k in path:
+                        ref=ref[k]
+                    for k in ("id","version","kind","sha256"):
+                        if ref[k]!=value[k]:
+                            coverage.add(key+"."+k)
+                    if ref["study"]["id"]!=value["study"]["id"]:
+                        coverage.add(key+".study.id")
                 try:
                     now=replay.run(rel,changes,field,None if rehash else obj)
                 except ValueError as exc:
                     if not explains(rel,field,str(exc)):
                         errors.append((key,str(exc)))
-                    ref_problem=any(x in str(exc) for x in ("unresolved","reference","candidate version","ref endpoints",
-                                  "identity","digest","version/kind","ref sha","binding","trace","inputs","path missing"))
+                    ref_problem=broken_reference(original_obj,path,value,str(exc))
+                    if ref_problem:
+                        reasons[key]="reference "+str(exc)
+                    else:
+                        coverage.add(key)
                     count["reference" if ref_problem else "rejected"]+=1
                     continue
+                coverage.add(key)
                 if now==self.base:
                     neutral.add(key)
                 else:
                     count["changed"]+=1
+        # A valid substitution in a tuple also exercises that tuple.
+        for key in list(coverage):
+            while "." in key:
+                key=key.rsplit(".",1)[0]
+                if key in expected:
+                    coverage.add(key)
+        missing=expected-coverage
+        print("legal fields",len(expected & coverage),"fixed",len(missing))
+        self.assertEqual(missing,set(NO_ALTERNATIVE),
+                         {k:reasons.get(k,"not exercised") for k in missing^set(NO_ALTERNATIVE)})
         print("typed alternatives",dict(count),"unchanged",len(neutral))
-        print("neutral",sorted(neutral),"errors",errors,flush=True)
+        if errors:
+            print("errors",errors[:12],flush=True)
         self.assertEqual(errors,[])
-        self.assertEqual(neutral,set(INERT))
+        verify_inert(neutral,INERT)
 
     def probe_batch(self,root,original,trials):
         # One independent copy per worker. Never share a writable file across probes.
@@ -515,7 +650,7 @@ class Census(unittest.TestCase):
                 self.assertNotEqual(original[rel],raw,key)
                 counts["total"]+=1
                 changes=(contrasts.rebound(original,rel,raw) if rel!="graph.json" or
-                         field.startswith(("replace.","plan.receipts.")) else {rel:raw})
+                         field.startswith(("replace.","plan.receipts.","contents.")) else {rel:raw})
                 probe=len(probes)<30 and counts["total"]==1
                 write=rel in ("paper.md","paper.tex","paper.docx")
                 if write:
@@ -529,7 +664,7 @@ class Census(unittest.TestCase):
                             part,k,*_=field.split(".")
                             schema.shape(json.loads(raw)[part][k],schema.graph[part]["*"],rel+"."+part+"."+k)
                         else:
-                            schema.validate(name,json.loads(raw))
+                            validate_variant(name,json.loads(raw),field.split(".")[0])
                     stage="derive"
                     now=replay.run(rel,changes,field)
                     if now!=self.base:
@@ -574,35 +709,34 @@ class Census(unittest.TestCase):
         self.assertLess(time.monotonic()-start,60)
 
 
+def broken_reference(original,path,value,reason):
+    obj=original
+    for segment in path:
+        if isinstance(obj,dict) and obj.keys()==check.records.REF.keys():
+            return True
+        obj=obj[segment]
+    if path[-1]=="run" and "receipts" in path or "trusted" in path and len(path)==3:
+        return False
+    if isinstance(value,dict) and value.keys()==check.records.REF.keys():
+        # A complete Ref from the registry can legitimately violate a use-site rule.
+        return False
+    return any(x in reason for x in ("unresolved","missing file","unknown run","path missing","run_sha256",
+               "candidate version digest","sha256 syntax","run.json missing","receipt reference"))
+
+
+def verify_inert(neutral,registered):
+    difference=neutral ^ set(registered)
+    if difference:
+        raise AssertionError("unreviewed or stale neutral fields "+str(sorted(difference)))
+
+
 def explains(rel,field,detail):
+    import re
     where=rel+"."+field
-    root=field.split(".")[0]
-    if where in detail or (rel in detail and root in detail):
+    if re.search(r"(?<![.\w])"+re.escape(where)+r"(?![.\w])",detail):
         return True
-    if rel.startswith(("old","new")):
-        base=rel[:3]
-        return (rel.endswith(".csv") and (rel in detail or base+"/dataset.json.units" in detail)
-                or "measurement" in field and (base+".csv measurement" in detail or "dataset study" in detail)
-                or any(part in field and part in detail for part in ("ruleset","definition","coding","dataset","run")))
-    if rel.startswith("comparison-"):
-        return rel in detail and field.split(".")[1] in detail
-    if rel in ("paper.tex","paper.md","paper.docx"):
-        return "paper." in detail and any(s in detail for s in ("footnote","paragraphs","cross-node","sentences"))
-    if rel=="plot.csv":
-        return "plot.csv" in detail or "filter plot inputs" in detail
-    rules={
-        "changes":{"plot_inputs":"filter","edits":"filter","figure":"filter"},
-        "numbers":{"cell":"comparison cells","to_unit":"forms measurement","forms":"locations span","rounding":"locations span comparison numeric"},
-        "graph":{"nodes":"endpoints uses focus/origin","locations":"reading sentence","effects":"reading sentence","forbidden":"replacements path","uses":"nodes coding reference","comparisons":"comparison numbers.json",
-                 "plan":"comparison- binding preview nodes.run","switch":"plan","grants":"reading","pending":"inputs"},
-        "paper":{"decisions":"settles text_conflict range_conflict span","keys":"settles","order":"structure_conflict",
-                 "entries":"writes","chapters":"references destinations","roles":"actor","plans":"destinations span sentence index fragments source","candidates":"candidate version","edits":"span","cut":"fragments"},
-        "review":{"planned_checks":"reviewers.check","rerun":"expects binding","rights":"registry","reviewers":"option","free":"confirmed",
-                  "versions":"dates","binding":"expects","dates":"UTC","fields":"redact"},
-        "evidence":{"document":"mentions","mentions":"span","sources":"evidence.ref assertion subgroup",
-                    "four":"evidence.ref span","three":"evidence.ref span","assertions":"evidence.ref span",
-                    "cases":"reference","sentence":"assertions"}}
-    return any(term in detail for term in rules.get(Path(rel).stem,{}).get(root,"").split())
+    rule=detail.split(" computed ")[0].split(" unresolved Ref ")[0]
+    return rule in RULES.get(where,())
 
 
 if __name__=="__main__":

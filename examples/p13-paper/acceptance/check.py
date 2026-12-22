@@ -10,7 +10,7 @@ import unicodedata
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[2]
 PIN = "10e23bc32a68c6a09e8aa06c8a37632d9a3d925eb044dc2a9a671068798ffd85"
-FIXTURE_PIN = "56fcf382824cc7b775ebb3aa718454eea2d864656f3761b49d3e6ba2afa8b55a"
+FIXTURE_PIN = "a71b3f1a0c7703610ddb96854d46f53135fbdb4c43f131216b86f01cfdde55c7"
 REQUIRED = set("""R16.01 R16.02 R16.03 R16.04 R16.05 R16.06 R16.07 R16.08 R16.09 R16.10 R16.11 R16.12 R16.13
 R03.13 R18.07 T08/rule-in-two-studies T08/stop-and-fork T08/accept-one-result-sentence
 T08/single-pane-and-back T08/states-kept V285 V287 V288 Q1172 Q1192 Q1202 Q7572 Q7573 Q7574
@@ -97,50 +97,59 @@ def playwright(suites):
 
 
 def registered(scope):
-    return {identity(t) for row in scope.values() for t in row["tests"]}
+    owners=defaultdict(list)
+    for item,row in scope.items():
+        for test in row["tests"]:
+            owners[identity(test)].append(item)
+    return owners
 
 
-def go_events(path):
+def go_events(path,errors,index,required):
     packages, finished, started, running, ended = set(), set(), set(), set(), set()
+    def problem(key,why):
+        keys=[key] if key[-1] else [k for k in required|started if k[:2]==key[:2]]
+        for k in sorted(keys or [key]):
+            errors.append("go.json "+" ".join(index.get(k,[])+list(k))+" "+why)
     with path.open() as f:
-        for n, line in enumerate(f, 1):
-            event = json.loads(line, object_pairs_hook=unique)
-            action = event["Action"]
-            package = event.get("Package") or event.get("ImportPath")
-            name = event.get("Test", "")
-            key = ("go", package or "?", "", name)
-            location = " ".join(key)+f" line {n} {action}"
-            need(action not in ("fail", "build-fail"), location)
-            if action == "build-output":
+        for n,line in enumerate(f,1):
+            event=json.loads(line,object_pairs_hook=unique)
+            action=event["Action"]
+            if action=="build-output":
                 continue
-            need(package and package not in finished, location+" after terminal or missing package")
+            package=event.get("Package") or event.get("ImportPath")
+            name=event.get("Test","")
+            key=("go",package or "?","",name)
+            location=f"line {n} {action} "
+            if not package or package in finished:
+                problem(key,location+"after terminal or missing package")
+                continue
             packages.add(package)
-            if action == "run":
-                need(name and key not in started and key not in ended, location+" duplicate run")
+            if action in ("fail","build-fail"):
+                problem(key,location+"failure")
+            if action=="run":
+                if not name or key in started:
+                    problem(key,location+"duplicate run")
                 started.add(key)
                 running.add(key)
-            elif action in ("pass", "skip"):
+            elif action in ("pass","skip","fail"):
                 if not name:
-                    names=sorted(k[-1] for k in started if k[1]==package)
-                    need(action=="pass" or not names, location+" skipped package "+str(names))
+                    if action!="pass" and any(k[1]==package for k in started|required):
+                        problem(key,location+"package must pass")
                     finished.add(package)
                     continue
-                need(key not in ended, location+" duplicate result")
-                need(key in running, location+" missing run")
+                if key not in running:
+                    problem(key,location+("duplicate result" if key in ended else "missing run"))
                 ended.add(key)
                 running.discard(key)
-                yield key, "passed" if action=="pass" else "skip"
-    need(not running, "go unfinished tests "+str(sorted(running)))
-    unfinished=packages-finished
-    need(not unfinished, "go unfinished packages "+str(sorted(unfinished))+
-         " tests "+str(sorted(k for k in started if k[1] in unfinished)))
+                yield key,"passed" if action=="pass" else action
+    for key in running:
+        problem(key,"unfinished tests")
+    for pkg in packages-finished:
+        problem(("go",pkg,"",""),"unfinished packages")
 
 
 def stream(folder, kind):
     path = folder/(kind+".json")
-    if kind=="go":
-        yield from go_events(path)
-        return
     report = load(path)
     if kind=="vitest":
         for test in report["testResults"]:
@@ -154,39 +163,51 @@ def stream(folder, kind):
         need(report.get("success") is True, "vitest success")
         for counter in ("numFailedTests","numFailedTestSuites"):
             need(report.get(counter,0)==0, "vitest "+counter)
-    elif kind=="playwright":
-        outcomes=list(playwright(report["suites"]))
-        failures=[" ".join(k)+" "+str(status) for k,status in outcomes if status!="passed"]
-        if report.get("errors"):
-            failures.append("playwright errors "+str(report["errors"]))
-        if report.get("stats",{}).get("unexpected",0)!=0:
-            failures.append("playwright stats.unexpected")
-        need(not failures," | ".join(failures))
-        yield from outcomes
     else:
         for t in report:
             key = ("python", t["file"], t["class"], t["name"])
             status = t.get("status")
-            need(status in ("passed","skipped"), " ".join(key)+" "+str(status))
             yield key, status
 
 
 def verify_results(folder, tests, index):
     results = defaultdict(list)
+    required={identity(t) for t in tests}
+    errors=[]
     for kind in PROBES:
         try:
-            for key, status in stream(folder,kind):
+            if kind=="go":
+                rows=go_events(folder/"go.json",errors,index,required)
+            elif kind=="playwright":
+                report=load(folder/"playwright.json")
+                rows=list(playwright(report["suites"]))
+                stats=report.get("stats")
+                actual=sum(status!="passed" for _,status in rows)
+                unexpected=stats.get("unexpected") if type(stats) is dict else None
+                problems=[]
+                if type(unexpected) is not int or unexpected!=actual or unexpected:
+                    problems.append(f"stats.unexpected {unexpected}, observed {actual}")
+                if report.get("errors"):
+                    problems.append("errors "+str(report["errors"]))
+                if problems:
+                    for key in sorted(required|{k for k,_ in rows}):
+                        if key[0]==kind:
+                            errors.append("playwright.json "+" ".join(index.get(key,[])+list(key)+problems))
+            else:
+                rows=stream(folder,kind)
+            for key,status in rows:
                 results[key].append(status)
         except (ValueError, KeyError, TypeError, OSError, AttributeError) as exc:
-            raise ValueError(kind+".json "+str(exc)) from exc
-    required = {identity(t) for t in tests}
+            errors.append(kind+".json "+str(exc))
     for key in sorted(required | results.keys()):
-        statuses = results[key]
-        location = key[0]+".json "+" ".join(key)
+        statuses=results[key]
+        location=key[0]+".json "+" ".join(index.get(key,[])+list(key))
         if key in required or key in index or key[0]=="playwright":
-            need(statuses==["passed"], location+": "+str(statuses or "missing"))
-        elif key[0]=="python":
-            need(len(statuses)==1, location+" duplicate")
+            if statuses!=["passed"]:
+                errors.append(location+": "+str(statuses or "missing"))
+        elif key[0]=="python" and (len(statuses)!=1 or statuses[0] not in ("passed","skipped")):
+            errors.append(location+" duplicate")
+    need(not errors," | ".join(errors))
 
 
 def verify_fixture(rows):
@@ -254,12 +275,7 @@ def check(results=None, final=False):
         phases = runpy.run_path(str(REPO/"ci/checks.py"))["FINAL_PHASES"]
         need({"p10","p11","p12"} <= set(phases), "previous phases must be final")
     if results is not None:
-        try:
-            verify_results(results, tests, registered(scope))
-        except ValueError as exc:
-            owners = [key for key,plan in scope.items()
-                      if any(t["name"] in str(exc) for t in plan["tests"])]
-            raise ValueError(" ".join(owners)+" "+str(exc)) from exc
+        verify_results(results, tests, registered(scope))
     print("PASS synthetic P13", len(items), "final", doc["final"],
           "four probes and evidence verified" if results else "未驗證執行結果")
 

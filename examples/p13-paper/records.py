@@ -45,7 +45,14 @@ def loads(raw,path):
 def decimal(s,field):
     need(type(s) is str and re.fullmatch(r"[+-]?[0-9]+(?:\.[0-9]+)?(?:[Ee][+-]?[0-9]+)?",s),
          field+" decimal token")
-    return Decimal(s)
+    mantissa,_,exponent=s.lower().partition("e")
+    significant=mantissa.lstrip("+-").replace(".","").lstrip("0")
+    power=exponent.lstrip("+-0")
+    need(len(significant)<=400 and len(power)<=3 and int(power or 0)<=400,field+" decimal range")
+    try:
+        return Decimal(s)
+    except ArithmeticError as exc:
+        raise ValueError(field+" decimal range") from exc
 
 
 def csv_rows(path,header):
@@ -185,3 +192,89 @@ def checked(where):
                 raise ValueError(where+"."+fn.__name__+" invalid field or reference "+str(exc)) from exc
         return guarded
     return decorate
+
+
+def archive(folder,run,checksum,*,base=False):
+    """Read a P01 snapshot. The receipt digest and output digests cover raw bytes."""
+    where=str(folder)+"/run.json"
+    need((folder/"run.json").is_file(),where+" missing")
+    raw=(folder/"run.json").read_bytes()
+    info=loads(raw,where)
+    need(type(info) is dict,where+" object")
+    need(info.get("run_id")==run,where+".run_id binding")
+    need(sha(raw)==checksum,where+" run_sha256")
+    need(info.get("status")=="succeeded",where+".status succeeded")
+    paths={}
+    for section,extra in (("files","role"),("outputs","step")):
+        rows=info.get(section)
+        need(type(rows) is list and (rows or base and section=="outputs"),where+"."+section+" list")
+        index={}
+        for i,row in enumerate(rows):
+            field=where+"."+section+"."+str(i)
+            need(type(row) is dict,field+" object")
+            path=row.get("path")
+            need(type(path) is str and not {"",".",".."} & set(path.split("/")) and path not in index,
+                 field+".path unique relative path")
+            shape(row.get(extra),str,field+"."+extra)
+            digest_field(row.get("sha256"),field+".sha256")
+            file=folder/section/path
+            if section=="files" and not file.is_file():
+                file=folder/"evidence"/section/path
+            need(file.is_file(),field+".path "+path+" missing")
+            need(sha(file.read_bytes())==row["sha256"],field+".sha256 "+path+" bytes")
+            index[path]=row
+        paths[section]=index
+    if base:
+        return paths["files"]
+    outputs=paths["outputs"]
+    heads={"membership":["record","unit","kept","weight"],"sample":["unit"],
+           "unit":["unit","numerator","denominator","score"]}
+    tables={}
+    hashes={}
+    for name,header in heads.items():
+        path="out/"+name+".csv"
+        need(path in outputs,where+".outputs missing "+path)
+        file=folder/"outputs"/path
+        hashes[name]=outputs[path]["sha256"]
+        if name=="unit":
+            try:
+                columns=next(csv.reader(io.StringIO(file.read_bytes().decode())))
+            except (StopIteration,UnicodeError,csv.Error) as exc:
+                raise ValueError(str(file)+" header") from exc
+            need(columns[:4]==header,str(file)+" required columns")
+            rows=csv_rows(file,columns)
+            variables={row[0]:dict(zip(columns,row)) for row in rows}
+            need(len(variables)==len(rows),str(file)+" unit unique")
+            tables[name]=[row[:4] for row in rows]
+        elif name=="membership":
+            rows=csv_rows(file,header)
+            for i,row in enumerate(rows):
+                for j in (2,3):
+                    need(re.fullmatch("[0-9]+",row[j]),str(file)+"."+str(i)+"."+header[j]+" integer")
+                    row[j]=int(row[j])
+            tables[name]=rows
+        else:
+            tables[name]=csv_rows(file,header)
+    sample=[row[0] for row in tables["sample"]]
+    need(len(set(sample))==len(sample) and set(sample)<=variables.keys(),where+" sample.csv unit.csv unit join")
+    need("out/report.json" in outputs,where+".outputs report.json")
+    path=folder/"outputs/out/report.json"
+    report=read(path)
+    need(type(report) is dict,str(path)+" object")
+    for k,typ in (("term",str),("n",int)):
+        shape(report.get(k),typ,str(path)+"."+k)
+    need(type(report.get("estimate")) in (int,float),str(path)+".estimate number")
+    need(type(report.get("se")) in (int,float),str(path)+".se number")
+    values=[decimal(row[3],str(folder)+" unit.csv.score") for row in tables["unit"]]
+    n=len(values)
+    if n>1:
+        mean=sum(values)/n
+        se=(sum((v-mean)**2 for v in values)/(n*(n-1))).sqrt()
+        need(abs(se-decimal(str(report["se"]),str(path)+".se"))<=Decimal("1e-12"),str(path)+".se sample error")
+    estimate=str(report["estimate"])
+    decimal(estimate,str(path)+".estimate")
+    steps={outputs["out/"+name]["step"] for name in ["report.json"]+[k+".csv" for k in heads]}
+    need(len(steps)==1,where+".outputs step consistent with report")
+    return dict(run=run,run_sha256=checksum,outputs=hashes,tables=tables,
+                inputs=[dict(path=k,sha256=v["sha256"]) for k,v in paths["files"].items() if v["role"]=="input"],
+                variables=[variables[k] for k in sample],term=report["term"],n=report["n"],estimate=estimate)

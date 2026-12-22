@@ -56,15 +56,15 @@ GROUPS = {
         "evidence.json.three.0.evidence.0.outcome_type",
     ),
     "替換為另一個已登記的主張，該斷言的一手性、核對狀態、已測對象和支持關係未變": (
-        "evidence.json.three.2.evidence.0.ref",
+        "evidence.json.four.0.evidence.0.ref",
+        "evidence.json.four.1.evidence.0.ref",
         "evidence.json.three.0.evidence.0.ref",
         "evidence.json.three.1.evidence.0.ref",
-        "evidence.json.four.1.evidence.0.ref",
-        "evidence.json.four.0.evidence.0.ref",
+        "evidence.json.three.2.evidence.0.ref",
     ),
     "改用同代次步驟或其提案，兩個核查身份仍須合併確認": (
-        "review.json.planned_checks.1.expects",
         "review.json.planned_checks.0.expects",
+        "review.json.planned_checks.1.expects",
     ),
     "共用核查未完成，任一合法取向都不能定案": (
         "review.json.events.0.option",
@@ -210,14 +210,8 @@ GROUPS = {
         "graph.json.forbidden.role",
         "graph.json.forbidden.sha256",
     ),
-    "等待上游的解析只使用指定輸出，新檔選擇不受舊摘要影響": (
-        "graph.json.pending.0.old_sha256",
-    ),
     "直接後代已須重做，其所有下游均失效": (
         "graph.json.plan.deps.D.B.0",
-    ),
-    "重試估計不由預覽承諾，沒有用作比較格": (
-        "graph.json.plan.receipts.3.estimate",
     ),
     "整體撤回走全部部分，不經局部映射篩選": (
         "graph.json.uses.coding.measure.map",
@@ -257,13 +251,6 @@ GROUPS = {
         "paper.json.card.supply",
         "paper.json.card.visible",
     ),
-    "接受與手改保存相同文字及結清鍵，撤回仍涵蓋原範圍": (
-        "paper.json.decisions.0.spans.0.action",
-        "paper.json.decisions.1.spans.0.action",
-        "paper.json.decisions.3.spans.0.action",
-        "paper.json.decisions.4.spans.0.action",
-        "paper.json.decisions.5.spans.0.action",
-    ),
     "擴大撤回範圍仍涵蓋原決定": (
         "paper.json.decisions.2.spans.0.span.1",
     ),
@@ -296,9 +283,6 @@ GROUPS = {
     "待核鍵排序輸出": (
         "paper.json.keys",
     ),
-    "段落內成員以集合計算拆分": (
-        "paper.json.paragraphs.0",
-    ),
     "合併後仍滿足覆蓋率，原片段映射相同": (
         "paper.json.plans.merge.1.0",
     ),
@@ -313,11 +297,6 @@ GROUPS = {
     ),
     "兩份首句依舊都不同於共同起點": (
         "paper.json.source.first",
-    ),
-    "論文鎖按歸屬取得，入口不改變基底版本": (
-        "paper.json.writes.0.entry",
-        "paper.json.writes.1.entry",
-        "paper.json.writes.2.entry",
     ),
     "時刻移後一小時仍在原有判定區間": (
         "review.json.dates.0",
@@ -366,6 +345,433 @@ GROUPS = {
         "review.json.versions.2.2",
         "review.json.versions.2.3",
     ),
+    "規則撤回覆蓋受影響節點的舊狀態，後續決定仍按事件生效": (
+        "graph.json.contents.abstract.state",
+        "graph.json.contents.background.state",
+        "graph.json.contents.conclusion.state",
+        "graph.json.contents.condition.state",
+        "graph.json.contents.discussion.state",
+        "graph.json.contents.figure.state",
+        "graph.json.contents.method.state",
+        "graph.json.contents.result.state",
+        "graph.json.contents.summary.state",
+        "graph.json.contents.table.state",
+        "graph.json.contents.talk.state",
+        "graph.json.contents.theory.state",
+    ),
+    "必要意圖按集合核對，調換登記順序不改事件時序": (
+        "graph.json.races.after.required",
+        "graph.json.races.before.required",
+        "graph.json.races.check_revoke.required",
+        "graph.json.races.committed_export.required",
+        "graph.json.races.lock.required",
+        "graph.json.races.normal.required",
+        "graph.json.races.repeat.required",
+        "graph.json.races.resume.required",
+        "graph.json.races.wait.required",
+    ),
+    "其他授權在第一代收到回執，明示同代綁定與當次觀察所得代次一致": (
+        "graph.json.plan.grants.1.bound",
+        "graph.json.plan.grants.2.bound",
+    ),
+    "交換可信運行的排列位置不改變可信集合": (
+        "graph.json.plan.trusted.0",
+        "graph.json.plan.trusted.1",
+        "graph.json.plan.trusted.2",
+        "graph.json.plan.trusted.3",
+    ),
+    "候選按版本與原稿座標索引，改變儲存順序不改變代入結果": (
+        "paper.json.candidates",
+        "paper.json.candidates.0.pieces",
+        "paper.json.candidates.1.pieces",
+    ),
+    "同步改檢查代號及審稿引用後，目標與待合併關係不變": (
+        "review.json.planned_checks.0.id",
+        "review.json.planned_checks.1.id",
+    ),
+    "前後圖沿用相同變量集合，排列順序不改變兩圖的差異": (
+        "changes.json.figure.spec.variables",
+    ),
+    "第二版在最後一次決定後才出現，片段內容或範圍改變仍不覆蓋原決定": (
+        "paper.json.candidates.1.pieces.0.span.0",
+        "paper.json.candidates.1.pieces.0.text",
+        "paper.json.candidates.1.pieces.1.span.0",
+        "paper.json.candidates.1.pieces.1.text",
+    ),
+    "新增的提示不改變這兩段的子串覆蓋及拆合配對": (
+        "paper.json.plans.merge.2",
+        "paper.json.plans.split.2",
+    ),
+    "移去草稿至比較表的連結後比較表仍是來源樹的根，底層研究集合相同": (
+        "review.json.rights.sources.draft",
+    ),
+    "附錄僅依據未撤回的引用，來源未變時不使用其部分映射": (
+        "graph.json.uses.aside.appendix.map",
+    ),
+    "變量需求按集合核對，顛倒次序仍缺同一欄": (
+        "graph.json.comparisons.0.new_spec.variables",
+        "graph.json.comparisons.1.new_spec.variables",
+    ),
 }
 
 INERT = {key: reason for reason, paths in GROUPS.items() for key in paths}
+
+
+# These exact fields have no other value in the typed, versioned registry.
+NO_ALTERNATIVE = {}
+
+
+def fixed(reason, suffix, paths):
+    for path in paths.split():
+        NO_ALTERNATIVE[path+suffix] = reason
+
+
+fixed("上游輸出僅能替換 input", ".role", """
+graph.json.pending.0
+""")
+fixed("事件序號依日誌位置唯一確定", ".seq", """
+graph.json.effects.0 graph.json.effects.1
+""")
+fixed("來稿分支必須是 incoming", ".line", """
+paper.json.incoming.0 paper.json.incoming.1
+""")
+fixed("候選全文決定摘要，單獨替換會指向不同版本", ".candidate_sha256", """
+paper.json.revisions.0 paper.json.revisions.1
+""")
+fixed("同種類登記對象均屬同一研究，無其他可解析研究", ".id", """
+evidence.json.mentions.0.document.study evidence.json.mentions.1.document.study
+evidence.json.mentions.1.result.ref.study evidence.json.mentions.2.document.study
+evidence.json.mentions.2.result.ref.study evidence.json.mentions.3.document.study
+evidence.json.mentions.3.result.ref.study evidence.json.mentions.4.document.study
+evidence.json.mentions.4.result.ref.study evidence.json.mentions.5.document.study
+evidence.json.mentions.5.result.ref.study evidence.json.mentions.6.document.study
+evidence.json.mentions.6.result.ref.study evidence.json.registration.0.document.study
+evidence.json.registration.1.document.study evidence.json.registration.1.result.ref.study
+evidence.json.registration.2.document.study evidence.json.registration.2.result.ref.study
+evidence.json.registration.3.document.study evidence.json.registration.3.result.ref.study
+evidence.json.registration.4.document.study evidence.json.registration.4.result.ref.study
+evidence.json.registration.5.document.study evidence.json.registration.5.result.ref.study
+evidence.json.registration.6.document.study evidence.json.registration.6.result.ref.study
+evidence.json.result.ref.study graph.json.comparisons.0.ref.study graph.json.comparisons.1.ref.study
+graph.json.contents.abstract.sources.0.study graph.json.contents.appendix.sources.0.study
+graph.json.contents.background.sources.0.study graph.json.contents.coding.sources.0.study
+graph.json.contents.conclusion.sources.0.study graph.json.contents.condition.sources.0.study
+graph.json.contents.discussion.sources.0.study graph.json.contents.element.sources.0.study
+graph.json.contents.method.sources.0.study graph.json.contents.result.sources.0.study
+graph.json.contents.south-coding.sources.0.study graph.json.contents.summary.sources.0.study
+graph.json.contents.theory.sources.0.study graph.json.effects.0.ref.study graph.json.effects.1.ref.study
+graph.json.nodes.aside.study graph.json.nodes.element.study graph.json.nodes.figure.study
+graph.json.nodes.hypothesis.study graph.json.nodes.ruleset.study graph.json.nodes.table.study
+graph.json.uses.aside.appendix.ref.study graph.json.uses.element.background.ref.study
+graph.json.uses.element.conclusion.ref.study graph.json.uses.element.condition.ref.study
+graph.json.uses.element.method.ref.study graph.json.uses.element.summary.ref.study
+graph.json.uses.figure.abstract.ref.study graph.json.uses.figure.discussion.ref.study
+graph.json.uses.hypothesis.element.consumer.study graph.json.uses.hypothesis.element.ref.study
+graph.json.uses.hypothesis.theory.ref.study graph.json.uses.ruleset.coding.ref.study
+graph.json.uses.ruleset.south-coding.ref.study graph.json.uses.run.figure.consumer.study
+graph.json.uses.run.hypothesis.consumer.study graph.json.uses.run.table.consumer.study
+graph.json.uses.table.result.ref.study numbers.json.cell.ref.study numbers.json.forms.0.document.study
+numbers.json.forms.1.document.study numbers.json.forms.2.document.study numbers.json.forms.3.document.study
+numbers.json.rounding.0.document.study numbers.json.rounding.0.result.ref.study
+numbers.json.rounding.1.document.study numbers.json.rounding.1.result.ref.study
+numbers.json.rounding.2.document.study numbers.json.rounding.2.result.ref.study paper.json.base.study
+paper.json.decisions.0.base.study paper.json.decisions.1.base.study paper.json.decisions.2.base.study
+paper.json.decisions.3.base.study paper.json.decisions.4.base.study paper.json.decisions.5.base.study
+paper.json.incoming.0.ancestor.study paper.json.incoming.1.ancestor.study review.json.binding.proposal.study
+review.json.rerun.study
+""")
+fixed("同種類登記對象沒有其他可用的此項識別或摘要", "", """
+graph.json.contents.abstract.sources.0.id graph.json.contents.abstract.sources.0.sha256
+graph.json.contents.appendix.sources.0.id graph.json.contents.appendix.sources.0.sha256
+graph.json.contents.background.sources.0.id graph.json.contents.background.sources.0.sha256
+graph.json.contents.coding.sources.0.id graph.json.contents.coding.sources.0.sha256
+graph.json.contents.conclusion.sources.0.id graph.json.contents.conclusion.sources.0.sha256
+graph.json.contents.condition.sources.0.id graph.json.contents.condition.sources.0.sha256
+graph.json.contents.discussion.sources.0.id graph.json.contents.discussion.sources.0.sha256
+graph.json.contents.element.sources.0.id graph.json.contents.element.sources.0.sha256
+graph.json.contents.method.sources.0.id graph.json.contents.method.sources.0.sha256
+graph.json.contents.result.sources.0.id graph.json.contents.result.sources.0.sha256
+graph.json.contents.south-coding.sources.0.id graph.json.contents.south-coding.sources.0.sha256
+graph.json.contents.summary.sources.0.id graph.json.contents.summary.sources.0.sha256
+graph.json.contents.theory.sources.0.id graph.json.contents.theory.sources.0.sha256
+graph.json.effects.0.ref.id graph.json.effects.0.ref.sha256 graph.json.effects.1.ref.id
+graph.json.effects.1.ref.sha256 graph.json.nodes.aside.id graph.json.nodes.aside.sha256
+graph.json.nodes.element.id graph.json.nodes.element.sha256 graph.json.nodes.figure.id
+graph.json.nodes.figure.sha256 graph.json.nodes.hypothesis.id graph.json.nodes.hypothesis.sha256
+graph.json.nodes.ruleset.id graph.json.nodes.ruleset.sha256 graph.json.nodes.table.id
+graph.json.nodes.table.sha256 graph.json.uses.aside.appendix.ref.id graph.json.uses.aside.appendix.ref.sha256
+graph.json.uses.element.background.ref.id graph.json.uses.element.background.ref.sha256
+graph.json.uses.element.conclusion.ref.id graph.json.uses.element.conclusion.ref.sha256
+graph.json.uses.element.condition.ref.id graph.json.uses.element.condition.ref.sha256
+graph.json.uses.element.method.ref.id graph.json.uses.element.method.ref.sha256
+graph.json.uses.element.summary.ref.id graph.json.uses.element.summary.ref.sha256
+graph.json.uses.figure.abstract.ref.id graph.json.uses.figure.abstract.ref.sha256
+graph.json.uses.figure.discussion.ref.id graph.json.uses.figure.discussion.ref.sha256
+graph.json.uses.hypothesis.element.consumer.id graph.json.uses.hypothesis.element.consumer.sha256
+graph.json.uses.hypothesis.element.ref.id graph.json.uses.hypothesis.element.ref.sha256
+graph.json.uses.hypothesis.theory.ref.id graph.json.uses.hypothesis.theory.ref.sha256
+graph.json.uses.ruleset.coding.ref.id graph.json.uses.ruleset.coding.ref.sha256
+graph.json.uses.ruleset.south-coding.ref.id graph.json.uses.ruleset.south-coding.ref.sha256
+graph.json.uses.run.figure.consumer.id graph.json.uses.run.figure.consumer.sha256
+graph.json.uses.run.hypothesis.consumer.id graph.json.uses.run.hypothesis.consumer.sha256
+graph.json.uses.run.table.consumer.id graph.json.uses.run.table.consumer.sha256
+graph.json.uses.table.result.ref.id graph.json.uses.table.result.ref.sha256 review.json.binding.proposal.id
+review.json.binding.proposal.sha256 review.json.rerun.id review.json.rerun.sha256
+""")
+fixed("對應基準或繪圖宣告只登記這一份輸入", ".path", """
+changes.json.figure.data graph.json.pending.0
+""")
+fixed("此位置只指向所屬種類，其他種類不構成完整引用", ".kind", """
+evidence.json.assertions.0.evidence.0.ref evidence.json.assertions.1.evidence.0.ref
+evidence.json.assertions.2.evidence.0.ref evidence.json.assertions.2.evidence.1.ref
+evidence.json.assertions.3.evidence.0.ref evidence.json.assertions.3.evidence.1.ref
+evidence.json.four.0.evidence.0.ref evidence.json.four.1.evidence.0.ref evidence.json.mentions.0.document
+evidence.json.mentions.0.sentence evidence.json.mentions.1.document evidence.json.mentions.1.result.ref
+evidence.json.mentions.1.sentence evidence.json.mentions.2.document evidence.json.mentions.2.result.ref
+evidence.json.mentions.2.sentence evidence.json.mentions.3.document evidence.json.mentions.3.result.ref
+evidence.json.mentions.3.sentence evidence.json.mentions.4.document evidence.json.mentions.4.result.ref
+evidence.json.mentions.4.sentence evidence.json.mentions.5.document evidence.json.mentions.5.result.ref
+evidence.json.mentions.5.sentence evidence.json.mentions.6.document evidence.json.mentions.6.result.ref
+evidence.json.mentions.6.sentence evidence.json.registration.0.document evidence.json.registration.0.sentence
+evidence.json.registration.1.document evidence.json.registration.1.result.ref
+evidence.json.registration.1.sentence evidence.json.registration.2.document
+evidence.json.registration.2.result.ref evidence.json.registration.2.sentence
+evidence.json.registration.3.document evidence.json.registration.3.result.ref
+evidence.json.registration.3.sentence evidence.json.registration.4.document
+evidence.json.registration.4.result.ref evidence.json.registration.4.sentence
+evidence.json.registration.5.document evidence.json.registration.5.result.ref
+evidence.json.registration.5.sentence evidence.json.registration.6.document
+evidence.json.registration.6.result.ref evidence.json.registration.6.sentence evidence.json.result.ref
+evidence.json.sources.a.ref evidence.json.sources.b.ref evidence.json.sources.c.ref
+evidence.json.sources.d.ref evidence.json.sources.e.ref evidence.json.sources.f.ref
+evidence.json.sources.g.ref evidence.json.three.0.evidence.0.ref evidence.json.three.1.evidence.0.ref
+evidence.json.three.2.evidence.0.ref graph.json.comparisons.0.ref graph.json.comparisons.1.ref
+graph.json.contents.abstract.sources.0 graph.json.contents.appendix.sources.0
+graph.json.contents.background.sources.0 graph.json.contents.coding.sources.0
+graph.json.contents.conclusion.sources.0 graph.json.contents.condition.sources.0
+graph.json.contents.discussion.sources.0 graph.json.contents.element.sources.0
+graph.json.contents.figure.sources.0 graph.json.contents.hypothesis.sources.0
+graph.json.contents.measure.sources.0 graph.json.contents.method.sources.0
+graph.json.contents.result.sources.0 graph.json.contents.run.sources.0
+graph.json.contents.south-coding.sources.0 graph.json.contents.south-measure.sources.0
+graph.json.contents.south-run.sources.0 graph.json.contents.summary.sources.0
+graph.json.contents.table.sources.0 graph.json.contents.talk.sources.0 graph.json.contents.theory.sources.0
+graph.json.effects.0.ref graph.json.effects.1.ref graph.json.forbidden.source.measurement
+graph.json.nodes.abstract graph.json.nodes.appendix graph.json.nodes.aside graph.json.nodes.background
+graph.json.nodes.coding graph.json.nodes.conclusion graph.json.nodes.condition graph.json.nodes.discussion
+graph.json.nodes.element graph.json.nodes.figure graph.json.nodes.hypothesis graph.json.nodes.measure
+graph.json.nodes.method graph.json.nodes.result graph.json.nodes.ruleset graph.json.nodes.run
+graph.json.nodes.south-coding graph.json.nodes.south-measure graph.json.nodes.south-run
+graph.json.nodes.summary graph.json.nodes.table graph.json.nodes.talk graph.json.nodes.theory
+graph.json.pending.0.base graph.json.plan.bases.B graph.json.replace.0.source.measurement
+graph.json.replace.1.source.measurement graph.json.uses.aside.appendix.consumer
+graph.json.uses.aside.appendix.ref graph.json.uses.coding.measure.consumer graph.json.uses.coding.measure.ref
+graph.json.uses.element.background.consumer graph.json.uses.element.background.ref
+graph.json.uses.element.conclusion.consumer graph.json.uses.element.conclusion.ref
+graph.json.uses.element.condition.consumer graph.json.uses.element.condition.ref
+graph.json.uses.element.method.consumer graph.json.uses.element.method.ref
+graph.json.uses.element.summary.consumer graph.json.uses.element.summary.ref
+graph.json.uses.figure.abstract.consumer graph.json.uses.figure.abstract.ref
+graph.json.uses.figure.discussion.consumer graph.json.uses.figure.discussion.ref
+graph.json.uses.hypothesis.element.consumer graph.json.uses.hypothesis.element.ref
+graph.json.uses.hypothesis.theory.consumer graph.json.uses.hypothesis.theory.ref
+graph.json.uses.measure.run.consumer graph.json.uses.measure.run.ref graph.json.uses.ruleset.coding.consumer
+graph.json.uses.ruleset.coding.ref graph.json.uses.ruleset.south-coding.consumer
+graph.json.uses.ruleset.south-coding.ref graph.json.uses.run.figure.consumer graph.json.uses.run.figure.ref
+graph.json.uses.run.hypothesis.consumer graph.json.uses.run.hypothesis.ref graph.json.uses.run.table.consumer
+graph.json.uses.run.table.ref graph.json.uses.south-coding.south-measure.consumer
+graph.json.uses.south-coding.south-measure.ref graph.json.uses.south-measure.south-run.consumer
+graph.json.uses.south-measure.south-run.ref graph.json.uses.south-run.talk.consumer
+graph.json.uses.south-run.talk.ref graph.json.uses.table.result.consumer graph.json.uses.table.result.ref
+numbers.json.cell.ref numbers.json.forms.0.document numbers.json.forms.0.result.ref
+numbers.json.forms.0.sentence numbers.json.forms.1.document numbers.json.forms.1.result.ref
+numbers.json.forms.1.sentence numbers.json.forms.2.document numbers.json.forms.2.result.ref
+numbers.json.forms.2.sentence numbers.json.forms.3.document numbers.json.forms.3.result.ref
+numbers.json.forms.3.sentence numbers.json.rounding.0.document numbers.json.rounding.0.result.ref
+numbers.json.rounding.0.sentence numbers.json.rounding.1.document numbers.json.rounding.1.result.ref
+numbers.json.rounding.1.sentence numbers.json.rounding.2.document numbers.json.rounding.2.result.ref
+numbers.json.rounding.2.sentence paper.json.base paper.json.decisions.0.base paper.json.decisions.1.base
+paper.json.decisions.2.base paper.json.decisions.3.base paper.json.decisions.4.base
+paper.json.decisions.5.base paper.json.incoming.0.ancestor paper.json.incoming.1.ancestor
+review.json.binding.proposal review.json.rerun review.json.rights.registry.0 review.json.rights.registry.1
+review.json.rights.registry.2 review.json.rights.uses.0.ref review.json.rights.uses.1.ref
+review.json.rights.uses.2.ref
+""")
+fixed("此類日誌的操作為單一列舉值", ".op", """
+paper.json.decisions.0 paper.json.decisions.1 paper.json.decisions.2 paper.json.decisions.3
+paper.json.decisions.4 paper.json.decisions.5 paper.json.writes.0 paper.json.writes.1 paper.json.writes.2
+""")
+fixed("每份授權限一次", ".limit", """
+graph.json.plan.grants.0 graph.json.plan.grants.1 graph.json.plan.grants.2 graph.json.plan.grants.3
+""")
+fixed("登記表中同種類可選對象的版本號一致", ".version", """
+evidence.json.assertions.0.evidence.0.ref evidence.json.assertions.1.evidence.0.ref
+evidence.json.assertions.2.evidence.0.ref evidence.json.assertions.2.evidence.1.ref
+evidence.json.assertions.3.evidence.0.ref evidence.json.assertions.3.evidence.1.ref
+evidence.json.four.0.evidence.0.ref evidence.json.four.1.evidence.0.ref evidence.json.mentions.0.document
+evidence.json.mentions.0.sentence evidence.json.mentions.1.document evidence.json.mentions.1.result.ref
+evidence.json.mentions.1.sentence evidence.json.mentions.2.document evidence.json.mentions.2.result.ref
+evidence.json.mentions.2.sentence evidence.json.mentions.3.document evidence.json.mentions.3.result.ref
+evidence.json.mentions.3.sentence evidence.json.mentions.4.document evidence.json.mentions.4.result.ref
+evidence.json.mentions.4.sentence evidence.json.mentions.5.document evidence.json.mentions.5.result.ref
+evidence.json.mentions.5.sentence evidence.json.mentions.6.document evidence.json.mentions.6.result.ref
+evidence.json.mentions.6.sentence evidence.json.registration.0.document evidence.json.registration.0.sentence
+evidence.json.registration.1.document evidence.json.registration.1.result.ref
+evidence.json.registration.1.sentence evidence.json.registration.2.document
+evidence.json.registration.2.result.ref evidence.json.registration.2.sentence
+evidence.json.registration.3.document evidence.json.registration.3.result.ref
+evidence.json.registration.3.sentence evidence.json.registration.4.document
+evidence.json.registration.4.result.ref evidence.json.registration.4.sentence
+evidence.json.registration.5.document evidence.json.registration.5.result.ref
+evidence.json.registration.5.sentence evidence.json.registration.6.document
+evidence.json.registration.6.result.ref evidence.json.registration.6.sentence evidence.json.result.ref
+evidence.json.sources.a.ref evidence.json.sources.b.ref evidence.json.sources.c.ref
+evidence.json.sources.d.ref evidence.json.three.0.evidence.0.ref evidence.json.three.1.evidence.0.ref
+evidence.json.three.2.evidence.0.ref graph.json.comparisons.0.ref graph.json.comparisons.1.ref
+graph.json.contents.abstract.sources.0 graph.json.contents.appendix.sources.0
+graph.json.contents.background.sources.0 graph.json.contents.coding.sources.0
+graph.json.contents.conclusion.sources.0 graph.json.contents.condition.sources.0
+graph.json.contents.discussion.sources.0 graph.json.contents.element.sources.0
+graph.json.contents.figure.sources.0 graph.json.contents.hypothesis.sources.0
+graph.json.contents.method.sources.0 graph.json.contents.result.sources.0
+graph.json.contents.south-coding.sources.0 graph.json.contents.summary.sources.0
+graph.json.contents.table.sources.0 graph.json.contents.talk.sources.0 graph.json.contents.theory.sources.0
+graph.json.effects.0.ref graph.json.effects.1.ref graph.json.nodes.abstract graph.json.nodes.appendix
+graph.json.nodes.aside graph.json.nodes.background graph.json.nodes.conclusion graph.json.nodes.condition
+graph.json.nodes.discussion graph.json.nodes.element graph.json.nodes.figure graph.json.nodes.hypothesis
+graph.json.nodes.method graph.json.nodes.result graph.json.nodes.ruleset graph.json.nodes.run
+graph.json.nodes.south-run graph.json.nodes.summary graph.json.nodes.table graph.json.nodes.talk
+graph.json.nodes.theory graph.json.pending.0.base graph.json.plan.bases.B
+graph.json.uses.aside.appendix.consumer graph.json.uses.aside.appendix.ref
+graph.json.uses.element.background.consumer graph.json.uses.element.background.ref
+graph.json.uses.element.conclusion.consumer graph.json.uses.element.conclusion.ref
+graph.json.uses.element.condition.consumer graph.json.uses.element.condition.ref
+graph.json.uses.element.method.consumer graph.json.uses.element.method.ref
+graph.json.uses.element.summary.consumer graph.json.uses.element.summary.ref
+graph.json.uses.figure.abstract.consumer graph.json.uses.figure.abstract.ref
+graph.json.uses.figure.discussion.consumer graph.json.uses.figure.discussion.ref
+graph.json.uses.hypothesis.element.consumer graph.json.uses.hypothesis.element.ref
+graph.json.uses.hypothesis.theory.consumer graph.json.uses.hypothesis.theory.ref
+graph.json.uses.measure.run.consumer graph.json.uses.ruleset.coding.ref
+graph.json.uses.ruleset.south-coding.ref graph.json.uses.run.figure.consumer graph.json.uses.run.figure.ref
+graph.json.uses.run.hypothesis.consumer graph.json.uses.run.hypothesis.ref graph.json.uses.run.table.consumer
+graph.json.uses.run.table.ref graph.json.uses.south-measure.south-run.consumer
+graph.json.uses.south-run.talk.consumer graph.json.uses.south-run.talk.ref
+graph.json.uses.table.result.consumer graph.json.uses.table.result.ref numbers.json.cell.ref
+numbers.json.forms.0.document numbers.json.forms.0.sentence numbers.json.forms.1.document
+numbers.json.forms.1.sentence numbers.json.forms.2.document numbers.json.forms.2.sentence
+numbers.json.forms.3.document numbers.json.forms.3.sentence numbers.json.rounding.0.document
+numbers.json.rounding.0.result.ref numbers.json.rounding.0.sentence numbers.json.rounding.1.document
+numbers.json.rounding.1.result.ref numbers.json.rounding.1.sentence numbers.json.rounding.2.document
+numbers.json.rounding.2.result.ref numbers.json.rounding.2.sentence paper.json.base paper.json.candidates.1
+paper.json.decisions.0.base paper.json.decisions.1.base paper.json.decisions.2.base
+paper.json.decisions.3.base paper.json.decisions.4.base paper.json.decisions.5.base
+paper.json.incoming.0.ancestor paper.json.incoming.1.ancestor paper.json.revisions.0 paper.json.revisions.1
+review.json.binding.proposal review.json.rerun review.json.rights.registry.0 review.json.rights.registry.1
+review.json.rights.registry.2 review.json.rights.uses.0.ref review.json.rights.uses.1.ref
+review.json.rights.uses.2.ref
+""")
+fixed("研究身分限定為合成，布林值只能為 true", ".synthetic", """
+evidence.json.assertions.0.evidence.0.ref.study evidence.json.assertions.1.evidence.0.ref.study
+evidence.json.assertions.2.evidence.0.ref.study evidence.json.assertions.2.evidence.1.ref.study
+evidence.json.assertions.3.evidence.0.ref.study evidence.json.assertions.3.evidence.1.ref.study
+evidence.json.four.0.evidence.0.ref.study evidence.json.four.1.evidence.0.ref.study
+evidence.json.mentions.0.document.study evidence.json.mentions.0.sentence.study
+evidence.json.mentions.1.document.study evidence.json.mentions.1.result.ref.study
+evidence.json.mentions.1.sentence.study evidence.json.mentions.2.document.study
+evidence.json.mentions.2.result.ref.study evidence.json.mentions.2.sentence.study
+evidence.json.mentions.3.document.study evidence.json.mentions.3.result.ref.study
+evidence.json.mentions.3.sentence.study evidence.json.mentions.4.document.study
+evidence.json.mentions.4.result.ref.study evidence.json.mentions.4.sentence.study
+evidence.json.mentions.5.document.study evidence.json.mentions.5.result.ref.study
+evidence.json.mentions.5.sentence.study evidence.json.mentions.6.document.study
+evidence.json.mentions.6.result.ref.study evidence.json.mentions.6.sentence.study
+evidence.json.registration.0.document.study evidence.json.registration.0.sentence.study
+evidence.json.registration.1.document.study evidence.json.registration.1.result.ref.study
+evidence.json.registration.1.sentence.study evidence.json.registration.2.document.study
+evidence.json.registration.2.result.ref.study evidence.json.registration.2.sentence.study
+evidence.json.registration.3.document.study evidence.json.registration.3.result.ref.study
+evidence.json.registration.3.sentence.study evidence.json.registration.4.document.study
+evidence.json.registration.4.result.ref.study evidence.json.registration.4.sentence.study
+evidence.json.registration.5.document.study evidence.json.registration.5.result.ref.study
+evidence.json.registration.5.sentence.study evidence.json.registration.6.document.study
+evidence.json.registration.6.result.ref.study evidence.json.registration.6.sentence.study
+evidence.json.result.ref.study evidence.json.sources.a.ref.study evidence.json.sources.b.ref.study
+evidence.json.sources.c.ref.study evidence.json.sources.d.ref.study evidence.json.sources.e.ref.study
+evidence.json.sources.f.ref.study evidence.json.sources.g.ref.study evidence.json.three.0.evidence.0.ref.study
+evidence.json.three.1.evidence.0.ref.study evidence.json.three.2.evidence.0.ref.study
+graph.json.comparisons.0.ref.study graph.json.comparisons.1.ref.study
+graph.json.contents.abstract.sources.0.study graph.json.contents.abstract.study
+graph.json.contents.appendix.sources.0.study graph.json.contents.appendix.study
+graph.json.contents.aside.study graph.json.contents.background.sources.0.study
+graph.json.contents.background.study graph.json.contents.coding.sources.0.study
+graph.json.contents.coding.study graph.json.contents.conclusion.sources.0.study
+graph.json.contents.conclusion.study graph.json.contents.condition.sources.0.study
+graph.json.contents.condition.study graph.json.contents.discussion.sources.0.study
+graph.json.contents.discussion.study graph.json.contents.element.sources.0.study
+graph.json.contents.element.study graph.json.contents.figure.sources.0.study graph.json.contents.figure.study
+graph.json.contents.hypothesis.sources.0.study graph.json.contents.hypothesis.study
+graph.json.contents.measure.sources.0.study graph.json.contents.measure.study
+graph.json.contents.method.sources.0.study graph.json.contents.method.study
+graph.json.contents.result.sources.0.study graph.json.contents.result.study graph.json.contents.ruleset.study
+graph.json.contents.run.sources.0.study graph.json.contents.run.study
+graph.json.contents.south-coding.sources.0.study graph.json.contents.south-coding.study
+graph.json.contents.south-measure.sources.0.study graph.json.contents.south-measure.study
+graph.json.contents.south-run.sources.0.study graph.json.contents.south-run.study
+graph.json.contents.summary.sources.0.study graph.json.contents.summary.study
+graph.json.contents.table.sources.0.study graph.json.contents.table.study
+graph.json.contents.talk.sources.0.study graph.json.contents.talk.study
+graph.json.contents.theory.sources.0.study graph.json.contents.theory.study graph.json.effects.0.ref.study
+graph.json.effects.1.ref.study graph.json.forbidden.source.measurement.study graph.json.nodes.abstract.study
+graph.json.nodes.appendix.study graph.json.nodes.aside.study graph.json.nodes.background.study
+graph.json.nodes.coding.study graph.json.nodes.conclusion.study graph.json.nodes.condition.study
+graph.json.nodes.discussion.study graph.json.nodes.element.study graph.json.nodes.figure.study
+graph.json.nodes.hypothesis.study graph.json.nodes.measure.study graph.json.nodes.method.study
+graph.json.nodes.result.study graph.json.nodes.ruleset.study graph.json.nodes.run.study
+graph.json.nodes.south-coding.study graph.json.nodes.south-measure.study graph.json.nodes.south-run.study
+graph.json.nodes.summary.study graph.json.nodes.table.study graph.json.nodes.talk.study
+graph.json.nodes.theory.study graph.json.pending.0.base.study graph.json.plan.bases.B.study
+graph.json.replace.0.source.measurement.study graph.json.replace.1.source.measurement.study
+graph.json.uses.aside.appendix.consumer.study graph.json.uses.aside.appendix.ref.study
+graph.json.uses.coding.measure.consumer.study graph.json.uses.coding.measure.ref.study
+graph.json.uses.element.background.consumer.study graph.json.uses.element.background.ref.study
+graph.json.uses.element.conclusion.consumer.study graph.json.uses.element.conclusion.ref.study
+graph.json.uses.element.condition.consumer.study graph.json.uses.element.condition.ref.study
+graph.json.uses.element.method.consumer.study graph.json.uses.element.method.ref.study
+graph.json.uses.element.summary.consumer.study graph.json.uses.element.summary.ref.study
+graph.json.uses.figure.abstract.consumer.study graph.json.uses.figure.abstract.ref.study
+graph.json.uses.figure.discussion.consumer.study graph.json.uses.figure.discussion.ref.study
+graph.json.uses.hypothesis.element.consumer.study graph.json.uses.hypothesis.element.ref.study
+graph.json.uses.hypothesis.theory.consumer.study graph.json.uses.hypothesis.theory.ref.study
+graph.json.uses.measure.run.consumer.study graph.json.uses.measure.run.ref.study
+graph.json.uses.ruleset.coding.consumer.study graph.json.uses.ruleset.coding.ref.study
+graph.json.uses.ruleset.south-coding.consumer.study graph.json.uses.ruleset.south-coding.ref.study
+graph.json.uses.run.figure.consumer.study graph.json.uses.run.figure.ref.study
+graph.json.uses.run.hypothesis.consumer.study graph.json.uses.run.hypothesis.ref.study
+graph.json.uses.run.table.consumer.study graph.json.uses.run.table.ref.study
+graph.json.uses.south-coding.south-measure.consumer.study graph.json.uses.south-coding.south-measure.ref.study
+graph.json.uses.south-measure.south-run.consumer.study graph.json.uses.south-measure.south-run.ref.study
+graph.json.uses.south-run.talk.consumer.study graph.json.uses.south-run.talk.ref.study
+graph.json.uses.table.result.consumer.study graph.json.uses.table.result.ref.study numbers.json.cell.ref.study
+numbers.json.forms.0.document.study numbers.json.forms.0.result.ref.study numbers.json.forms.0.sentence.study
+numbers.json.forms.1.document.study numbers.json.forms.1.result.ref.study numbers.json.forms.1.sentence.study
+numbers.json.forms.2.document.study numbers.json.forms.2.result.ref.study numbers.json.forms.2.sentence.study
+numbers.json.forms.3.document.study numbers.json.forms.3.result.ref.study numbers.json.forms.3.sentence.study
+numbers.json.rounding.0.document.study numbers.json.rounding.0.result.ref.study
+numbers.json.rounding.0.sentence.study numbers.json.rounding.1.document.study
+numbers.json.rounding.1.result.ref.study numbers.json.rounding.1.sentence.study
+numbers.json.rounding.2.document.study numbers.json.rounding.2.result.ref.study
+numbers.json.rounding.2.sentence.study paper.json.base.study paper.json.decisions.0.base.study
+paper.json.decisions.1.base.study paper.json.decisions.2.base.study paper.json.decisions.3.base.study
+paper.json.decisions.4.base.study paper.json.decisions.5.base.study paper.json.incoming.0.ancestor.study
+paper.json.incoming.1.ancestor.study review.json.binding.proposal.study
+review.json.planned_checks.0.expects.study review.json.planned_checks.1.expects.study review.json.rerun.study
+review.json.rights.registry.0.study review.json.rights.registry.1.study review.json.rights.registry.2.study
+review.json.rights.uses.0.ref.study review.json.rights.uses.1.ref.study review.json.rights.uses.2.ref.study
+""")
+fixed("翻譯前後各一句，唯一合法的配對座標為零與零", "", """
+paper.json.plans.translation.2.0 paper.json.plans.translation.2.0.0 paper.json.plans.translation.2.0.1
+""")
+fixed("運行已封存，該身份只有一份回執摘要", ".run_sha256", """
+graph.json.plan.receipts.1 graph.json.plan.receipts.2 graph.json.plan.receipts.3
+""")

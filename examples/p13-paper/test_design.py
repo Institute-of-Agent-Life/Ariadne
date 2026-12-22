@@ -24,6 +24,7 @@ class Design(unittest.TestCase):
     def setUpClass(cls):
         cls.inputs={k:check.read(ROOT/(k+".json")) for k in
                     ("graph","paper","evidence","review","changes","numbers")}
+        cls.inputs["graph"]=check.loaded(ROOT,cls.inputs["graph"])
         cls.docs=revision.read_docs(ROOT)
 
     def setUp(self):
@@ -113,8 +114,9 @@ class Design(unittest.TestCase):
         self.assertNotIn("0.21",str(out["restricted"]))
 
     def test_unmerged(self):
-        self.r["trusted"]=[self.r["planned_checks"][0]["expects"]]
-        got=claims.review(self.r)["review"]
+        run=self.g["plan"]["receipts"][1]
+        self.r["trusted"]=[dict(self.g["nodes"]["run"],id=run["run"],sha256=run["run_sha256"])]
+        got=claims.review(self.r,self.g)["review"]
         self.assertEqual((got["state"],got["choose"]),("done","shared_checks_pending"))
 
     def test_early_check_required(self):
@@ -124,12 +126,13 @@ class Design(unittest.TestCase):
         self.remove_event("lock","lock","lock")
 
     def remove_event(self,key,op,reason):
-        events=self.g["races"][key]
+        case=self.g["races"][key]
+        events=case["events"]
         events.pop(next(i for i,x in enumerate(events) if x["op"]==op))
         for i,x in enumerate(events,1):
             x["seq"]=i
         with self.assertRaisesRegex(ValueError,"graph.json.*"+reason):
-            impact.race(events)
+            impact.race(case)
 
     def fold(self):
         return impact.fold(self.g["plan"])
@@ -137,6 +140,13 @@ class Design(unittest.TestCase):
     def test_no_selection(self):
         self.g["plan"]["events"].pop()
         self.assertEqual(set(self.fold()["generations"].values()),{1})
+
+    def test_render_identity(self):
+        self.assertEqual(revision.render("abc",[(1,2,"X")],[],[0],False),["aXc"])
+
+    def test_round_trip(self):
+        self.g["plan"]["events"].append(dict(op="reselect",seq=4,run="A1"))
+        self.assertEqual(self.fold()["generations"],dict(A=1,B=3,C=3,D=3))
 
     def test_reselect(self):
         self.assertEqual(self.fold()["superseded"],["B:1","C:1","D:1"])
@@ -211,6 +221,7 @@ class Design(unittest.TestCase):
 
     def test_two_studies(self):
         self.g["uses"]["south-run"].pop("talk")
+        self.g["contents"]["talk"]["sources"]=[]
         got=impact.trace(self.g)
         self.assertNotIn("talk",got["places"])
         self.assertIn("talk",got["gap"])
@@ -221,6 +232,7 @@ class Design(unittest.TestCase):
 
     def test_figure_path(self):
         self.g["uses"]["run"].pop("figure")
+        self.g["contents"]["figure"]["sources"]=[]
         got=impact.trace(self.g)
         self.assertFalse(set(got["places"]) & {"discussion","figure","abstract"})
         self.assertEqual(got["withdraw_paths"]["table"],[["ruleset","coding","measure","run","table"]])
@@ -241,7 +253,7 @@ class Design(unittest.TestCase):
         got=self.t08()
         self.assertEqual(got["states"]["result"],"conflict")
         self.assertEqual(got["states"]["abstract"],"conflict")
-        self.assertEqual(got["unrelated"],"unchanged")
+        self.assertEqual(got["unrelated"],{"appendix":"accepted"})
 
     def test_return_state(self):
         self.g["reading"][-1]["state"]="needs_review"
@@ -281,6 +293,8 @@ class Design(unittest.TestCase):
     def test_owner(self):
         plan=self.g["plan"]
         plan["events"].pop()
+        plan["grants"][1]["bound"]=plan["grants"][0]["bound"]
+        plan["grants"][0]["bound"]=None
         plan["owner"]=plan["receipts"][1]["authorization"]
         self.assertEqual(self.fold()["first"],plan["receipts"][1]["run"])
 
@@ -348,11 +362,12 @@ class Design(unittest.TestCase):
         self.assertFalse(impact.race(self.g["races"]["after"])["waited"])
 
     def test_broken_lock(self):
-        events=self.g["races"]["wait"]
+        case=self.g["races"]["wait"]
+        events=case["events"]
         i=next(i for i,e in enumerate(events) if e["op"]=="wait")
         events[i]["op"]="commit"
         with self.assertRaisesRegex(ValueError,"graph.json.*lock"):
-            impact.race(events)
+            impact.race(case)
 
     def test_internal_recovery(self):
         x=impact.race(self.g["races"]["resume"])
@@ -477,9 +492,10 @@ class Design(unittest.TestCase):
 
     def test_two_writers(self):
         got=self.paper()["incoming"]
-        self.assertEqual(got["writes"],[[200,2],[409,2],[200,3]])
+        self.assertEqual([(x["entry"],x["status"],x["version"],x["conflicts_with"]) for x in got["writes"]],
+                         [("north",200,2,None),("south",409,2,"north"),("south",200,3,None)])
         self.p["writes"].pop()
-        self.assertEqual(self.paper()["incoming"]["writes"],[[200,2],[409,2]])
+        self.assertEqual(self.paper()["incoming"]["writes"],got["writes"][:2])
 
     def test_first_sentence(self):
         self.p["incoming"][0]["first"]=self.p["incoming"][1]["first"]
@@ -505,7 +521,7 @@ class Design(unittest.TestCase):
 
     def test_footnote(self):
         self.assertTrue(self.paper()["V287"]["detached"])
-        self.p["incoming_note"]=2
+        self.p["incoming_note"].update(sentence_id=2,span=[0,len(self.p["plans"]["move"][1][2])])
         self.assertFalse(self.paper()["V287"]["detached"])
 
     def test_mark_moved(self):
@@ -550,6 +566,7 @@ class Design(unittest.TestCase):
         self.p["plans"]["move"][1]=self.p["plans"]["move"][0][:3]
         for i,row in enumerate(self.p["destinations"]):
             row[1]=i
+        self.p["incoming_note"]["span"]=[0,len(self.p["plans"]["move"][1][0])]
         self.assertFalse(self.paper()["V287"]["shifted"])
 
     def test_counter_restored(self):
@@ -580,6 +597,7 @@ class Design(unittest.TestCase):
 
     def test_half_kept(self):
         self.p["decisions"]=self.p["decisions"][:3]
+        self.p["revisions"][1]["from_seq"]=3
         got=self.paper()["decisions"][-1]
         self.assertTrue(got["recheck"])
         self.assertEqual(got["text"],"結果段已核對")
@@ -598,10 +616,11 @@ class Design(unittest.TestCase):
         self.assertEqual(self.paper()["decisions"][-1]["text"],"另改仍待核對")
 
     def test_candidate_b(self):
-        self.p["candidates"][1]="另寫仍待核對"
+        self.p["candidates"][1]["pieces"][0]["text"]="另寫"
+        self.p["revisions"][1]["candidate_sha256"]=sha("另寫待補充".encode())
         got=self.paper()["render"]
         self.assertTrue(got["candidate_changed"])
-        self.assertEqual(got["retained"],"修訂仍待核對")
+        self.assertEqual(got["retained"],"修訂段仍待核對")
 
     def test_overlap(self):
         self.p["edits"][1]=[3,5,"修訂"]
@@ -655,7 +674,7 @@ class Design(unittest.TestCase):
             self.evidence()
 
     def test_direction_bound(self):
-        self.e["mentions"][0]["result"]=self.e["mentions"][1]["result"]
+        self.e["registration"][0]["result"]=self.e["mentions"][0]["result"]=self.e["mentions"][1]["result"]
         got=self.evidence()["V285"]
         self.assertEqual(got["bound"],7)
         self.assertFalse(got["suspended"])
@@ -696,10 +715,11 @@ class Design(unittest.TestCase):
         self.assertEqual(self.evidence()["V288"]["three"],["supported","out_of_scope","missing"])
 
     def test_merge_confirmed(self):
-        self.r["trusted"]=[self.r["planned_checks"][0]["expects"]]
+        run=self.g["plan"]["receipts"][1]
+        self.r["trusted"]=[dict(self.g["nodes"]["run"],id=run["run"],sha256=run["run_sha256"])]
         self.r["events"].insert(0,dict(seq=1,op="merge",by="researcher",checks=["left","right"]))
         self.r["events"][-1]["seq"]=2
-        self.assertEqual(claims.review(self.r)["review"]["choose"],"ready")
+        self.assertEqual(claims.review(self.r,self.g)["review"]["choose"],"ready")
 
     def test_same_check(self):
         self.r["reviewers"][1]["check"]="left"
@@ -884,11 +904,13 @@ class Design(unittest.TestCase):
         self.alter_table(lambda o:o["request"]["common_new"].update(id="ghost"),"comparison.*common_new run")
 
     def test_receipt_outputs(self):
-        r=self.g["plan"]["receipts"][1]
-        r["outputs"]["unit"]=r["outputs"]["sample"]
-        r["run_sha256"]=sha(canonical({k:v for k,v in r.items() if k not in ("run","run_sha256")}))
-        with self.assertRaisesRegex(ValueError,"graph.json.*outputs"):
-            check.reruns(self.g,check.panel(ROOT,"old"),check.panel(ROOT,"new"),ROOT)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=shutil.copytree(ROOT/"receipts/A2",Path(tmp)/"run")
+            data=check.read(folder/"run.json")
+            data["outputs"][1]["sha256"]=data["outputs"][0]["sha256"]
+            (folder/"run.json").write_bytes(canonical(data))
+            with self.assertRaisesRegex(ValueError,"run.json.*outputs"):
+                check.records.archive(folder,"A2",sha(canonical(data)))
 
     def test_coding_run(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -915,6 +937,7 @@ class Design(unittest.TestCase):
 
     def test_no_support(self):
         self.g["uses"]["run"].pop("hypothesis")
+        self.g["contents"]["hypothesis"]["sources"]=[]
         got=impact.trace(self.g)
         self.assertEqual((got["gap"],got["shared_basis"],got["review"]),(["theory","support run"],[],[]))
 
@@ -948,7 +971,7 @@ class Design(unittest.TestCase):
     def test_shared_pending(self):
         self.r["events"]=[dict(seq=1,op="merge",by="researcher",checks=["left","right"]),
                           dict(self.r["events"][0],seq=2)]
-        got=claims.review(self.r)["review"]
+        got=claims.review(self.r,self.g)["review"]
         self.assertTrue(got["shared"])
         self.assertEqual(got["choose"],"shared_checks_pending")
 
@@ -974,7 +997,7 @@ class Design(unittest.TestCase):
         r["run_sha256"]=sha(canonical({k:v for k,v in r.items() if k not in ("run","run_sha256")}))
         plan=dict(root="parent",deps={"parent":{},"consumer":{"parent":["sample"]}},
                   receipts=[r],trusted=[r["run"]],owner=r["authorization"],
-                  grants=[dict(job=r["job"],authorization=r["authorization"],proposal=r["proposal"],limit=1)],
+                  grants=[dict(job=r["job"],authorization=r["authorization"],proposal=r["proposal"],limit=1,bound=dict(step="parent",rerun="other",gen=1))],
                   events=[dict(seq=1,op="receipt",run=r["run"])])
         self.assertEqual(impact.fold(plan)["first"],"archive-27")
         self.assertEqual(impact.verify_receipt(dict(self.g["preview"],tables=copy.deepcopy(r["tables"])),r),
@@ -994,7 +1017,7 @@ class Design(unittest.TestCase):
             e["base"]=base
         for e in self.p["writes"]:
             e["base_version"]+=10
-        self.assertEqual(self.paper()["incoming"]["writes"],[[200,12],[409,12],[200,13]])
+        self.assertEqual([[w["status"],w["version"]] for w in self.paper()["incoming"]["writes"]],[[200,12],[409,12],[200,13]])
         self.r["binding"]["gen"]=7
         self.r["rerun"].update(id="new-plan",version=8,sha256=sha(canonical(self.r["binding"])))
         self.r["planned_checks"][1]["expects"]=self.r["rerun"]
@@ -1007,6 +1030,7 @@ class Design(unittest.TestCase):
             x["document"].update(id="draft/body",version=5,sha256=sha(canonical(self.e["document"])))
             x["sentence"].update(id="draft/body#"+str(i),version=5)
         self.e["mentions"]=rows
+        self.e["registration"]=[{k:r[k] for k in ("sentence","document","result")} for r in rows]
         self.assertEqual(self.evidence()["V285"]["bound"],4)
 
     def test_other_graph(self):
@@ -1015,6 +1039,10 @@ class Design(unittest.TestCase):
         for key,ref in g["nodes"].items():
             if ref["version"]>0:
                 ref["version"]+=7
+        for body in g["contents"].values():
+            for ref in body["sources"]:
+                if ref["version"]>0:
+                    ref["version"]+=7
         for src,group in g["uses"].items():
             for dest,edge in group.items():
                 edge.update(ref=g["nodes"][src],consumer=g["nodes"][dest],record=g["nodes"][dest])
@@ -1038,10 +1066,11 @@ class Design(unittest.TestCase):
         self.assertEqual(self.fold()["needs_authorization"],["A"])
 
     def test_unchanged_after_candidate(self):
-        self.p["candidates"][1]=self.p["candidates"][0]
+        self.p["candidates"][1]["pieces"]=self.p["candidates"][0]["pieces"]
+        self.p["revisions"][1]["candidate_sha256"]=self.p["revisions"][0]["candidate_sha256"]
         got=self.paper()["render"]
         self.assertFalse(got["candidate_changed"])
-        self.assertEqual(got["retained"],"修訂仍待核對")
+        self.assertEqual(got["retained"],"修訂段仍待核對")
 
     def test_bad_reading_sequence(self):
         self.g["reading"][0],self.g["reading"][1]=self.g["reading"][1],self.g["reading"][0]
@@ -1149,13 +1178,13 @@ class Design(unittest.TestCase):
             claims.review(self.r)
 
     def test_repeated_ready(self):
-        log=self.g["races"]["after"]
+        log=self.g["races"]["after"]["events"]
         i=next(i for i,r in enumerate(log) if r["op"]=="ready")
         log.insert(i,dict(log[i]))
         for seq,r in enumerate(log,1):
             r["seq"]=seq
         with self.assertRaisesRegex(ValueError,"graph.json.races.*ready"):
-            impact.race(log)
+            impact.race(self.g["races"]["after"])
 
     def test_own_preview_for_replacement(self):
         for r in self.g["plan"]["receipts"]:

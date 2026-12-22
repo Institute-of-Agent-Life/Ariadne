@@ -15,7 +15,7 @@ import claims
 import impact
 import premises
 from records import checked
-from revision import bookmark, transitions, align, conflicts, decide, need, read_docs, render, span
+from revision import intersects, bookmark, transitions, align, conflicts, decide, need, read_docs, render, span
 
 COMPONENTS="dataset definition coding identity window denominator undetermined_policy".split()
 
@@ -99,9 +99,42 @@ def changeset(root):
 
 
 @checked("graph.json")
+def loaded(root,g):
+    plan=g["plan"]
+    rows=[]
+    for i,binding in enumerate(plan["receipts"]):
+        key=binding["run"]
+        need(re.fullmatch("[A-Za-z0-9_-]+",key),"graph.json.plan.receipts."+str(i)+".run local identity")
+        archive=records.archive(root/"receipts"/key,key,binding["run_sha256"])
+        rows.append(dict(binding,**archive))
+    return dict(g,plan=dict(plan,receipts=rows))
+
+
+def current_inputs(root,g):
+    bases=g["plan"]["bases"]
+    result=[]
+    for i,change in enumerate(g["pending"]):
+        field="graph.json.pending."+str(i)
+        base=change["base"]
+        need(bases.get(change["step"])==base,field+".base registered step")
+        run=records.reference(base,field+".base","run")
+        need(base["version"]==0 and re.fullmatch("[A-Za-z0-9_-]+",run),field+".base immutable run")
+        files=records.archive(root/"receipts"/run,run,base["sha256"],base=True)
+        path=change["path"]
+        need(path in files,field+".path missing input")
+        need(change["role"]==files[path]["role"]=="input",field+".role input")
+        need(change["old_sha256"]==files[path]["sha256"],field+".old_sha256 baseline input")
+        result.append(base)
+    return result
+
+
+@checked("graph.json.comparisons")
 def comparisons(root,g):
     rows={r["run"]:r for r in g["plan"]["receipts"]}
     tables={}
+    group=None
+    specifications={}
+    need(len(g["comparisons"])==2,"graph.json.comparisons pair")
     for entry in g["comparisons"]:
         name=entry["path"]
         need(Path(name).name==name,"graph.json.comparisons local path")
@@ -114,7 +147,16 @@ def comparisons(root,g):
         records.shape(table,schema.comparison,name)
         request=table["request"]
         cells=table["output"]["cells"]
-        need(len(cells)==4,field+"cells A-D")
+        need([x["cell"] for x in cells]==list("ABCD"),field+"cells A-D unique order")
+        runs=[request[k] for k in ("original_old","common_old","common_new")]
+        need(group is None or group==runs,field+"request run group")
+        group=runs
+        variables=entry["new_spec"]["variables"]
+        need(variables and len(set(variables))==len(variables),field+"new_spec.variables unique")
+        spec=set(variables)
+        key=runs[2]["id"]
+        previous,source=specifications.setdefault(key,(spec,name))
+        need(previous==spec,field+"new_spec.variables inconsistent with "+source)
         unavailable=dict(se=None,ci=None,level=None,groups=None,se_type=None,cluster=None)
         for i,role in enumerate(("original_old","common_old","common_new")):
             ref=request[role]
@@ -125,15 +167,23 @@ def comparisons(root,g):
             compare(cells[i],dict(unavailable,cell="ABC"[i],run=run,run_sha256=r["run_sha256"],
                 estimate=float(r["estimate"]),n=r["n"],status="ok",reason=None,missing=[]),field+"cells."+str(i))
         need(table["output"]["order"]=="→".join(x["cell"] for x in cells[:-1]),field+"output.order")
-        compare(cells[-1],dict(unavailable,cell="D",status="not_estimable",reason="missing lag",estimate=None,n=None,
-                               run=None,run_sha256=None,missing=["lag"]),field+"cells.D")
+        sample=rows[runs[0]["id"]]["variables"]
+        missing=sorted(k for k in spec if any(not row.get(k) for row in sample))
+        compare(cells[-1],dict(unavailable,cell="D",status="not_estimable" if missing else "absent",
+                               reason="missing "+", ".join(missing) if missing else None,estimate=None,n=None,
+                               run=None,run_sha256=None,missing=missing),field+"cells.D")
         for k in ("estimate_abs","se_abs"):
-            need(records.decimal(request[k],field+k)>0,field+k)
-        expected=[dict(**{"from":x["cell"],"to":y["cell"]},kind=k,
-                       delta=y["estimate"]-x["estimate"],interval={"status":"not_estimated"},exits=[])
-                  for x,y,k in zip(cells,cells[1:],("sample","spec"))]
-        compare(table["output"]["steps"],expected,field+"steps")
-        need(table["output"]["total"]=={"delta":sum(x["delta"] for x in expected)},field+"total")
+            need(records.decimal(request[k],field+k)==Decimal(entry[k])>0,field+k+" declared tolerance")
+        need(len(table["output"]["steps"])==2,field+"steps length")
+        total=Decimal(0)
+        for i,step in enumerate(table["output"]["steps"]):
+            left,right=cells[i:i+2]
+            delta=Decimal(str(right["estimate"]))-Decimal(str(left["estimate"]))
+            need(Decimal(str(step["delta"]))==delta,field+"steps."+str(i)+".delta")
+            compare(step,{"from":left["cell"],"to":right["cell"],"kind":("sample","spec")[i],
+                    "delta":step["delta"],"interval":{"status":"not_estimated"},"exits":[]},field+"steps."+str(i))
+            total+=delta
+        need(Decimal(str(table["output"]["total"]["delta"]))==total,field+"total.delta")
         key=digest(root/name)
         need(entry["ref"]["id"]==entry["ref"]["sha256"]==key and key not in tables,field+"comparison identity")
         tables[key]=table["output"]
@@ -167,12 +217,13 @@ def reruns(g,old,new,root):
         need(r["proposal"]==plan["receipts"][0]["proposal"],field+" proposal identity")
         need(impact.verify_receipt(preview,r)=="verified",field+" preview_mismatch")
         need(r["content_sha256"]==records.sha(records.canonical(pair)),field+" proposal")
-        need(r["outputs"]=={k:records.sha(records.canonical(v)) for k,v in r["tables"].items()},field+" outputs")
+
         need(records.decimal(r["estimate"],field+".estimate").is_finite(),field+" estimate")
     first=impact.fold(dict(plan,events=plan["events"][:-1]))
     r=next((x for x in plan["receipts"] if x["run"]==first["first"]),None)
     need(r is not None,"graph.json.plan receipt missing")
     selected={plan["root"]:r["outputs"]}
+    current=current_inputs(root,g)
     used=impact.assign(g["inputs"],g["pending"],selected)
     need(type(used) is dict,"graph.json.pending "+str(used))
     pending=g["pending"][0]["source"]["pending"]
@@ -185,8 +236,8 @@ def reruns(g,old,new,root):
     outcome=dict(replace=choices,undeclared=impact.replacement(g["files"],pair,False),initial=first,
         reselect=impact.fold(plan),replacement=impact.fold(dict(plan,events=plan["events"][:-1]+[g["switch"]])),
         failure=[failure["states"][x] for x in (plan["root"],users[0])],
-        retry=retry["generations"][plan["root"]],comparisons=len(comparisons(root,g)),
-        resolved=dict(used=[k for k,v in r["outputs"].items() if v in used.values()],
+        retry=retry,comparisons=len(comparisons(root,g)),
+        resolved=dict(current=current,used=[k for k,v in r["outputs"].items() if v in used.values()],
                       missing=impact.assign(g["inputs"],failed,selected)))
     return outcome,dict(entered=sorted(new.keys()-old.keys()),estimate_changed=Decimal(r["estimate"])!=sum(old.values())/len(old),
         formal=impact.verify_receipt(preview,r),altered={k:impact.verify_receipt(preview,dict(r,
@@ -243,25 +294,57 @@ def manuscript(p,docs):
     for chapter,index in p["destinations"]:
         grouped[chapter].append(old[index])
     need(moved==[s for chapter in p["chapters"] for s in grouped[chapter]],"paper.json destinations move")
-    offset=len(docs[0])+2
-    note=None
-    for group in p["paragraphs"]:
-        for i in group:
-            end=offset+len(old[i])
-            if offset<docs.anchor<=end:
-                note=i
-            offset=end
-        offset+=2
-    need(note in indices,"paper.json footnote sentence anchor")
+    paragraphs=["".join(old[i] for i in group) for group in p["paragraphs"]]
+    need(paragraphs==docs[1:-1],"paper.json.paragraphs original sentences")
+    need(docs.note==p["original_note"],"paper.json.original_note footnote owner")
+    note=docs.note["sentence_id"]
+    need(note in indices and old[note]==span(old[note],docs.note["span"]),"paper.json.original_note span")
+    incoming=p["incoming_note"]
+    target=incoming["sentence_id"]
+    need(0<=target<len(new) and span(new[target],incoming["span"])==new[target],
+         "paper.json.incoming_note sentence span")
     need(p["roles"].get(p["actor"])=="researcher","paper.json.actor researcher required")
     need(p["base"]["sha256"]==docs.digest,"paper.json.base document")
-    for row in p["decisions"]:
-        need(row["base"]==p["base"],"paper.json.decisions base")
-        need(row["candidate_sha256"]==records.sha(p["candidates"][row["item_version"]-1].encode()),
-             "paper.json.decisions candidate version")
+    records.reference(p["base"],"paper.json.base document","document")
+    candidates={}
+    for i,candidate in enumerate(p["candidates"]):
+        path="paper.json.candidates."+str(i)
+        pieces={}
+        for part in candidate["pieces"]:
+            bounds=tuple(part["span"])
+            span(p["text"],bounds)
+            need(not any(intersects(bounds,b) for b in pieces),path+".pieces overlap")
+            pieces[bounds]=part["text"]
+        full=render(p["text"],[(a,b,s) for (a,b),s in pieces.items()],[],[0],False)[0]
+        v=candidate["version"]
+        need(v>0 and v not in candidates and pieces,path+" unique version and pieces")
+        candidates[v]=(records.sha(full.encode()),pieces)
+    revisions=p["revisions"]
+    need(revisions and revisions[0]["from_seq"]==0 and len(revisions)==len(candidates),
+         "paper.json.revisions from_seq coverage")
+    prior=-1
+    seen=set()
+    for i,record in enumerate(revisions):
+        path="paper.json.revisions."+str(i)
+        v=record["version"]
+        need(v in candidates and v not in seen and candidates[v][0]==record["candidate_sha256"],
+             path+" candidate version digest")
+        need(prior<record["from_seq"]<=len(p["decisions"]),path+".from_seq order")
+        prior=record["from_seq"]
+        seen.add(v)
+    for i,row in enumerate(p["decisions"]):
+        path="paper.json.decisions."+str(i)
+        need(row["base"]==p["base"],path+" base document")
+        visible=next(r for r in reversed(revisions) if r["from_seq"]<=i)
+        need(row["item_version"]==visible["version"] and row["candidate_sha256"]==visible["candidate_sha256"],
+             path+" candidate version at sequence")
+        for j,piece in enumerate(row["spans"]):
+            if piece["action"]=="accept":
+                need(candidates[row["item_version"]][1].get(tuple(piece["span"]))==piece["text"],
+                     path+".spans."+str(j)+".text accept candidate piece")
     v=dict(order=moved,split=sum(bool(set(p["paragraphs"][0]) & {old.index(s) for s in group})
                                  for group in grouped.values()),protected=moved[indices[p["handwritten"]]],
-           detached=indices[note]!=p["incoming_note"],
+           original=docs.note,incoming=incoming,detached=indices[note]!=target,
            shifted=any("上一節" in old[i] and j!=i for i,j in indices.items()),
            tombstone=old[p["counter"]] if deleted else None,
            frozen=[0,p["counter"]] if deleted else [],margin_to=indices[p["margin"]])
@@ -280,7 +363,7 @@ def manuscript(p,docs):
     overlapping=[dict(p["decisions"][0],seq=i+1,prev=i,
                       spans=[dict(span=x[:2],action="edit",text=x[2],settles=[])]) for i,x in enumerate((a,b))]
     rendered=dict(cross_chapter=len(set(x["chapter"] for x in fr))>1,
-        candidate_changed=p["decisions"][0]["candidate_sha256"]!=records.sha(p["candidates"][-1].encode()),fragments=render(long,[],[cut],p["order"],False),
+        candidate_changed=p["decisions"][0]["candidate_sha256"]!=revisions[-1]["candidate_sha256"],fragments=render(long,[],[cut],p["order"],False),
         same_text=clash([a,b]),different=clash([a,b[:2]+["異文"]]),
         within=error_of(decide,p["text"],[],overlapping),
         cross_cut=error_of(render,long,[(cut-1,cut+1,"x")],[cut],p["order"],False),
@@ -290,15 +373,30 @@ def manuscript(p,docs):
     need(len({(x["id"],x["version"]) for x in edits})==len(edits),"paper.json.incoming duplicate identity")
     for i,x in enumerate(edits):
         field="paper.json.incoming."+str(i)
+        records.decimal(x["estimate"],field+".estimate")
+        records.reference(x["ancestor"],field+".ancestor document","document")
         need(x["line"]=="incoming",field+".line incoming only")
         need(x["ancestor"]==p["base"] and x["id"].startswith(p["base"]["id"]+"@"),field+".ancestor")
     version=p["base"]["version"]
     writes=[]
-    for x in records.sequence(p["writes"],"paper.json.writes"):
-        need(x["entry"] in p["entries"],"paper.json.writes entry")
+    winner=loser=None
+    for i,x in enumerate(records.sequence(p["writes"],"paper.json.writes")):
+        entry=x["entry"]
+        path="paper.json.writes."+str(i)
+        need(entry in p["entries"],path+" entry")
+        if i==0:
+            winner=entry
+        if i==1:
+            need(entry!=winner,path+" distinct entry")
+            loser=entry
+        if i>=2:
+            need(i==2 and entry==loser,path+" retry entry")
+        need(x["base_version"]==(p["base"]["version"] if i<2 else version),path+" base_version retry")
         ok=x["base_version"]==version
         version+=int(ok)
-        writes.append([200 if ok else 409,version])
+        writes.append(dict(entry=entry,status=200 if ok else 409,version=version,
+                           conflicts_with=None if ok else winner))
+    need(loser is not None,"paper.json.writes competing entry")
     incoming=dict(writes=writes,conflict=len({x["first"] for x in edits if x["first"]!=p["source"]["first"]})>1,
         missing=[x["id"].split("@")[-1] for x in edits if Decimal(x["estimate"])!=Decimal(p["source"]["estimate"])],
         renumbered=[x["id"].split("@")[-1] for x in edits if x["table"]!=p["source"]["table"]],
@@ -332,14 +430,14 @@ def linked(root,data):
     for k,obj in reg.items():
         if k not in ("measure","coding","ruleset","run"):
             need(obj["id"]==k and obj["sha256"]==records.sha(records.canonical(
-                 dict(name=k,study=obj["study"],kind=obj["kind"]))),"graph.json.nodes."+k+" content")
+                 g["contents"][k])),"graph.json.nodes."+k+" content")
     n=data["numbers"]
     need(all(row["result"]["ref"]==measure for row in n["forms"]),"numbers.json.forms measurement version")
     reg={entry["ref"]["id"]:entry["ref"] for entry in g["comparisons"]}
     records.resolve(n["cell"]["ref"],reg,"numbers.json.cell","comparison")
     records.resolve(data["evidence"]["result"]["ref"],reg,"evidence.json.result","comparison")
     step=data["review"]["binding"]
-    need(step["step"]==g["plan"]["root"] and step["gen"]==1 and
+    need(step["step"]==g["plan"]["root"] and
          step["proposal"]==dict(study=measure["study"],id=r["proposal"],kind="proposal",version=0,
                                 sha256=r["content_sha256"]),"review.json.binding current proposal")
 
@@ -360,7 +458,10 @@ def compute(root,scenario=True):
     need(read(root/"old/receipt.json")["run"]!=read(root/"new/receipt.json")["run"],"old/receipt.json new/receipt.json run identities")
     if scenario:
         premises.measurements(root,old,new)
-    g=data["graph"]
+    g=data["graph"]=loaded(root,data["graph"])
+    if scenario:
+        rows=g["plan"]["receipts"]
+        need(rows[0]["outputs"]==rows[1]["outputs"],"graph.json.plan.receipts same outputs")
     ri=impact.trace(g)
     linked(root,data)
     t08=impact.reading(g,ri)
@@ -376,8 +477,8 @@ def compute(root,scenario=True):
              numbers=claims.numbers(n,new,tables[key]))
     ans.update(changes(data["changes"],root))
     ans.update(manuscript(data["paper"],docs))
-    ans.update(claims.claims(data["evidence"],data["paper"],docs[0]))
-    ans.update(claims.review(data["review"]))
+    ans.update(claims.claims(data["evidence"],data["paper"],docs[0],tables))
+    ans.update(claims.review(data["review"],g))
     return ans
 
 

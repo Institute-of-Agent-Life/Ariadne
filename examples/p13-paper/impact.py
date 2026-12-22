@@ -72,27 +72,45 @@ def classify(lang,before,after):
     def tokens(src):
         if lang=="py":
             # 3.9 can tokenize a malformed hex literal as separate NUMBER and NAME.
-            ast.parse(src)
+            tree=ast.parse(src)
+            if any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id in ("exec","eval")
+                   for n in ast.walk(tree)):
+                raise ValueError("dynamic call")
             stream=tokenize.generate_tokens(StringIO(src).readline)
             skip=(tokenize.COMMENT,tokenize.NL,tokenize.ENDMARKER)
             return [(k,s if k!=tokenize.NEWLINE else "\n") for k,s,*_ in stream if k not in skip]
         pat = (r"""r"[(].*?[)]"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#[^\n]*"""
-               if lang=="R" else r"""⟪.*?⟫|"[^"]*"|///[^\n]*|//[^\n]*|/\*.*?\*/""")
+               if lang=="R" else r"""(?m:^[ \t]*\*[^\n]*)|⟪.*?⟫|`".*?"'|"[^"]*"|///[^\n]*\n?|//[^\n]*|(?s:/\*.*?\*/)|/\*""")
         out=[]
         for t in re.findall(pat+r"|\w+|\n|[^\s]",src):
+            if lang=="do" and re.match(r"^[ \t]*\*",t) and (len(t)>1 or not out or out[-1][1]=="\n"):
+                continue
+            if t=="/*":
+                raise ValueError("unterminated comment")
             if (t.startswith("#") if lang=="R" else t.startswith(("//","/*"))):
                 continue
             kind=tokenize.STRING if t.startswith(('"',"'",'r"','⟪')) else tokenize.NAME if t.isidentifier() else tokenize.OP
             out.append((kind,t))
         return out
     def directives(src):
+        if lang=="do":
+            lines=[]
+            current=[]
+            for _,word in tokens(src)+[(tokenize.NEWLINE,"\n")]:
+                if word!="\n":
+                    current.append(word)
+                    continue
+                if current[:1]==["version"] or current[:2]==["#","delimit"]:
+                    lines.append(current)
+                current=[]
+            return src.startswith("\ufeff"),set(re.findall(r"\r\n|\r|\n",src)),lines
         return (src.startswith("\ufeff"),set(re.findall(r"\r\n|\r|\n",src)),
                 [s for i,s in enumerate(src.splitlines()) if re.match(
                     r"\s*(?:#!|#\||#\s*%%|#\s*options|version\b|#delimit)",s)
                  or lang=="py" and i<2 and re.match(r"\s*#.*?coding[:=]",s)])
-    if directives(before)!=directives(after):
-        return "undecided"
     try:
+        if directives(before)!=directives(after):
+            return "undecided"
         a,b=tokens(before),tokens(after)
     except (tokenize.TokenError,SyntaxError,ValueError):
         return "undecided"
@@ -103,7 +121,7 @@ def classify(lang,before,after):
         for i,v in enumerate(lex):
             if (v in ("eval","exec") and lex[i+1:i+2]==["("] or
                 v=="parse" and lex[i+1:i+4]==["(","text","="] or
-                v=="do" and lex[i+1:i+2] in (["$"],["`"])):
+                v=="do" and (i==0 or lex[i-1] in (";","\n")) and lex[i+1:i+2] in (["$"],["`"])):
                 return "undecided"
     if a==b:
         return "cosmetic"
@@ -111,7 +129,7 @@ def classify(lang,before,after):
         lex=code(stream)
         conditions=[]
         for i,v in enumerate(lex):
-            if v in ("keep","sample","subset") and (lang=="do" or lex[i+1:i+2] in (["="],["("],["<"])):
+            if v in ("keep","sample","subset") and ((lang=="do" and (i==0 or lex[i-1] in (";","\n"))) or lang!="do" and lex[i+1:i+2] in (["="],["("],["<"])):
                 end=next((j for j in range(i,len(lex)) if lex[j] in (";","\n")),len(lex))
                 conditions.append(stream[i:end])
         return conditions
@@ -160,6 +178,16 @@ def trace(graph):
         need(k in nodes,"graph.json.nodes missing "+str(k))
         return nodes[k]["kind"]
     need(kind(origin)=="ruleset" and kind(focus)=="hypothesis","graph.json focus/origin")
+    bodies=graph["contents"]
+    need(nodes.keys()==bodies.keys(),"graph.json.contents node coverage")
+    for key,body in bodies.items():
+        path="graph.json.contents."+key
+        need(body["name"]==key and body["kind"]==kind(key) and body["study"]==nodes[key]["study"],
+             path+" node identity")
+        refs=body["sources"]
+        need(len({canonical(x) for x in refs})==len(refs) and all(x in nodes.values() for x in refs),
+             path+".sources unresolved or duplicate")
+    need(not bodies[origin]["sources"],"graph.json.contents."+origin+".sources origin")
     reverse=defaultdict(list)
     edges=[]
     for src,group in graph["uses"].items():
@@ -170,7 +198,8 @@ def trace(graph):
             if kind(dst)=="measurement":
                 need(kind(src)=="coding",path+" coding gap")
             need(isinstance(record,dict) and record.get("ref")==nodes[src] and
-                 record.get("record")==record.get("consumer")==nodes[dst],path+" ref endpoints")
+                 record.get("consumer")==nodes[dst],path+" ref endpoints")
+            need(nodes[src] in bodies[dst]["sources"],path+" sources gap")
             mapping=record["map"]
             pairs="unknown" if mapping is None else [
                 dict(source_part=a,consumer_part=b) for a,b in mapping.items()]
@@ -182,6 +211,13 @@ def trace(graph):
             dependency=required[kind(key)]
             need(reverse[key] and all(kind(x)==dependency for x in reverse[key]),
                  "graph.json.uses."+key+" "+dependency+" gap")
+    for dst,body in bodies.items():
+        for source in body["sources"]:
+            if source not in [nodes[x] for x in reverse[dst]]:
+                # A use with no part mapping still establishes the dependency.
+                src=next(k for k in nodes if nodes[k]==source)
+                edges.append(dict(source=src,consumer=dst,map="unknown",certainty="certain"))
+                reverse[dst].append(src)
     support=[k for k in reverse[focus] if kind(k)=="run"]
     impact=propagate(edges,focus,graph["changed"]) if support else {}
     direct=set(propagate(edges,focus,"all")) if support else set()
@@ -202,7 +238,8 @@ def trace(graph):
             need([kind(k) for k in path[:4]]==["ruleset","coding","measurement","run"],
                  "graph.json.uses."+key+" coding/measurement/run gap")
     certainty=resolve(graph["outputs"],graph["input"])
-    return dict(review=sorted(impact),unknown=sorted(k for k,v in impact.items() if v["unknown"]),
+    positions={k:dict(study=nodes[k]["study"],kind=kind(k)) for k in places}
+    return dict(positions=positions,review=sorted(impact),unknown=sorted(k for k,v in impact.items() if v["unknown"]),
         unaffected=sorted(direct-set(impact)),shared_basis=sorted(shared),
         paths={k:v["paths"] for k,v in impact.items()},withdraw=sorted(rule),
         places=sorted(places.intersection(rule)),gap=(sorted(places-set(rule)) if revoked else [])+
@@ -215,7 +252,10 @@ def trace(graph):
 
 @checked("graph.json")
 def reading(g,affected):
-    states={k:"needs_review" for k in affected["places"]}
+    original={k:v["state"] for k,v in g["contents"].items() if v["kind"] in ("sentence","talk","figure","table")}
+    unrelated=original.keys()-set(affected["withdraw"])
+    need(unrelated,"graph.json.reading unrelated content required")
+    states={k:original[k] if k in unrelated else "needs_review" for k in original}
     grants={x["study"]:x["allow"] for x in g["grants"]}
     need(len(grants)==len(g["grants"]) and set(grants)==set(g["studies"]),"graph.json.grants studies")
     saved=None
@@ -231,12 +271,16 @@ def reading(g,affected):
         current=(e["document"],s,e["state"])
         if not modes:
             saved=current
-        elif e["op"]=="dual":
+        elif e["op"]=="switch":
+            need(current[0]!=saved[0],"graph.json.reading switch different study required")
+        elif e["op"] in ("dual","single"):
             need(saved==current,"graph.json.reading returned sentence/state")
         modes.append(e["op"])
-    need(modes and modes[0]==modes[-1]=="dual" and "switch" in modes and "single" in modes,"graph.json.reading mode")
+    need(modes==["dual","single","switch","dual"],"graph.json.reading mode")
+    for k in unrelated:
+        need(states[k]==original[k],"graph.json.reading unrelated state "+k)
     return dict(forks=sorted(k for k in grants if grants[k] and affected["withdraw"]),states=states,
-        unrelated="unchanged" if "other" not in affected["withdraw"] else "needs_review",
+        unrelated={k:states[k] for k in sorted(unrelated)},
         returned=bookmark(saved[1],modes,states)==saved[1],auto_apply=g["effects"][-1]["kind"]=="approved")
 
 
@@ -282,44 +326,68 @@ def fold(plan):
     need(len(bindings)==len(plan["grants"])==len(receipts),where+"grants coverage")
     for k,r in receipts.items():
         need((r["authorization"],r["job"],r["proposal"]) in bindings,where+"grants receipt authorization/job")
-        body={a:v for a,v in r.items() if a not in ("run","run_sha256")}
-        need(sha(canonical(body))==r["run_sha256"],where+k+" run receipt digest")
-    selected=first=None
+    by_auth={x["authorization"]:x for x in plan["grants"]}
+    need(len(by_auth)==len(auth),where+"grants authorization unique")
+    attempts={}
+    origins={}
+    event_seq=selected=first=None
     generation=dict.fromkeys(deps,1)
     states=dict.fromkeys(deps,"waiting")
     owner=plan["owner"]
     need(owner in auth,where+"owner authorization")
-    grants={owner}
     superseded=[]
-    observed=set()
+    def register(a,gen,owned=False):
+        bound=by_auth[a]["bound"]
+        if bound:
+            need(bound["step"]==root and bound["rerun"]==by_auth[plan["owner"]]["bound"]["rerun"] and
+                 bound["gen"]==gen,where+"grants.bound generation")
+        need(not owned or bound is not None,where+"grants.bound owner")
+        origins[a]=gen
+        attempts[a]=dict(authorization=a,state="owned",run=None)
+    register(owner,1,True)
     for e in sequence(plan["events"],where+"events"):
         op=e["op"]
+        path=where+"events."+str(e["seq"]-1)+"."
         if op=="failed":
-            need(e["authorization"]==owner and not selected,where+"failed authorization")
+            need(e["authorization"]==owner and not selected and attempts[owner]["state"]=="owned",
+                 path+"failed authorization")
+            failed=next(k for k,r in receipts.items() if r["authorization"]==owner)
+            attempts[owner].update(state="failed",run=failed)
             states=replay(deps,{root:"failed"})
             continue
         if op=="retry":
-            need(states[root]=="failed" and e["authorization"] in auth-grants,where+"retry authorization")
-            owner=e["authorization"]
-            grants.add(owner)
+            a=e["authorization"]
+            need(states[root]=="failed" and a in auth and a not in attempts,path+"retry authorization consumed")
+            register(a,generation[root]+1,True)
+            owner=a
             superseded.append(root+":"+str(generation[root]))
             generation[root]+=1
             states=replay(deps,{})
             continue
         run=e["run"]
-        need(run in receipts,where+"unknown run "+run)
+        need(run in receipts,path+"unknown run "+run)
         r=receipts[run]
+        a=r["authorization"]
+        if a not in attempts:
+            need(op in ("receipt","replace"),path+"events reselect missing receipt")
+            register(a,generation[root])
+        attempt=attempts[a]
+        need(attempt["state"]!="failed",path+"failed run "+run)
+        need(origins[a]==generation[root],path+"original generation "+run)
         if op=="receipt":
-            observed.add(run)
-            if r["authorization"]!=owner or selected or run not in plan["trusted"]:
+            need(attempt["state"]=="owned",path+"consumed authorization")
+            attempt.update(run=run,state="consumed")
+            if a!=owner or selected or run not in plan["trusted"]:
                 continue
-            need(states[root]=="waiting",where+"receipt retry required")
+            need(states[root]=="waiting",path+"receipt retry required")
             selected=first=run
+            event_seq=e["seq"]
+            attempt["state"]="selected"
             states[root]="done"
             continue
-        need(selected and op in ("replace","reselect"),where+"selection before receipt")
-        need(run in plan["trusted"],where+"untrusted run "+run)
-        need(op!="reselect" or run in observed,where+"events reselect missing receipt")
+        need(selected and op in ("replace","reselect"),path+"selection before receipt")
+        need(run in plan["trusted"],path+"untrusted run "+run)
+        need(op!="reselect" or attempt["run"]==run,path+"events reselect missing receipt")
         prev=receipts[selected]
         need((r["proposal"],r["content_sha256"])==(prev["proposal"],prev["content_sha256"]),
              where+"proposal binding")
@@ -333,15 +401,23 @@ def fold(plan):
                 superseded.append(k+":"+str(generation[k]))
                 generation[k]+=1
                 states[k]="waiting"
+        attempts[prev["authorization"]]["state"]="consumed"
+        attempt.update(run=run,state="selected")
         selected=run
-    return dict(first=first,generations=generation,states=states,superseded=superseded,
+        event_seq=e["seq"]
+    return dict(first=first,selected=selected,event_seq=event_seq,attempts=[attempts[k] for k in sorted(attempts)],
+                generations=generation,states=states,superseded=superseded,
                 needs_authorization=sorted(k for k,s in states.items() if s=="waiting" and generation[k]>1))
 
 
 @checked("graph.json")
-def race(events):
+def race(case):
     """Each intent owns a separate commit. Only a published revocation changes rights."""
+    events=case["events"]
+    required=set(case["required"])
+    need(required and len(required)==len(case["required"]),"graph.json.races required unique")
     owner=None
+    step=None
     committed=set()
     published=set()
     interrupted=set()
@@ -356,10 +432,12 @@ def race(events):
             need(not owner,msg+"missing unlock, lock already held")
             if who=="export":
                 need(initial is not None,msg+"precheck required")
+                need(not ready and not refused,msg+"delivery terminal")
                 checked=None
             owner=who
+            step="lock"
         elif op=="wait":
-            need(owner=="export" and who=="rights",msg+"lock")
+            need(not waited and owner=="export" and who=="rights" and who not in committed,msg+"lock")
             waited=True
         elif op=="precheck":
             need(who=="export" and not owner and initial is None,msg+"precheck")
@@ -374,29 +452,41 @@ def race(events):
         else:
             need(owner==who,msg+"lock required")
             if op=="unlock":
+                if who=="rights":
+                    need(step in ("publish","recover"),msg+"publish before unlock")
+                if who=="paper":
+                    need(step=="commit",msg+"commit required")
                 if who=="export":
                     need(ready or refused,msg+"READY or refusal")
                 if who=="lookup":
-                    need(looked,msg+"snapshot required")
+                    need(step=="snapshot",msg+"snapshot required")
                 owner=None
             elif op=="snapshot":
                 need(who=="lookup",msg+"lookup")
+                step="snapshot"
                 looked=True
                 visible="paper" in published and "rights" not in published
             elif op=="commit":
                 need(who in ("rights","paper") and who not in committed,msg+"commit")
+                need(step=="lock",msg+"lock then commit")
                 committed.add(who)
+                step="commit"
             elif op=="interrupt":
                 need(who in committed and who not in published,msg+"committed")
+                need(step=="commit",msg+"recover required after interrupt")
                 interrupted.add(who)
                 owner=None
             elif op in ("publish","recover"):
                 need(who=="rights" and who in committed,msg+"commit required")
+                need(op=="recover" or who not in published,msg+"duplicate publish")
+                need(step==("lock" if op=="recover" else "commit") or op==step=="recover",msg+"same lock")
+                step=op
                 need((op=="recover")==("rights" in interrupted),msg+"recover required")
                 recovered=op=="recover"
                 published.add(who)
             elif op=="recheck":
                 need(who=="export" and "paper" in published,msg+"paper recover required")
+                need(checked is None,msg+"duplicate recheck")
                 checked="rights" not in published
             elif op=="rename":
                 need(who=="export" and checked is True and not renamed,msg+"recheck required")
@@ -413,6 +503,10 @@ def race(events):
             else:
                 raise ValueError(msg+"unknown operation")
     need(not owner,"graph.json.races unlock required")
+    complete=published | ({"export"} if ready or refused else set()) | ({"lookup"} if looked else set())
+    if waited:
+        complete.add("wait")
+    need(complete==required,"graph.json.races required intents "+str(sorted(required^complete)))
     need(committed==published and "paper" in published,"graph.json.races recover/publish required")
     need((looked if initial is None else ready or refused),"graph.json.races incomplete delivery")
     return dict(internal="paper" in published,ready=ready,refused=refused,visible=visible,initial=initial,

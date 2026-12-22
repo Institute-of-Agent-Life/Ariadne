@@ -90,7 +90,7 @@ def locations(rows,document,where,expected=None):
 
 
 @checked("evidence.json")
-def claims(e,p,line):
+def claims(e,p,line,tables=None):
     book=e["sources"]
     registry={k:v["ref"] for k,v in book.items()}
     need(e["claims"].keys()==registry.keys(),"evidence.json.claims source set")
@@ -162,6 +162,23 @@ def claims(e,p,line):
              revisit=[k for k,yes in (("primary","secondary" in results["only_secondary"][2]),
                      ("caption",len(set(e["versions"]))>1),("export",not all(e["screenshots"]))) if yes])
     locations(e["mentions"],e["document"],"evidence.json.mentions",e["result"])
+    registration=e["registration"]
+    need(len(registration)==len(e["mentions"]),"evidence.json.mentions."+str(min(len(registration),len(e["mentions"])))+" registered count")
+    for i,(row,registered) in enumerate(zip(e["mentions"],registration)):
+        path="evidence.json.mentions."+str(i)
+        for k in ("document","sentence"):
+            need(row[k]==registered[k],path+"."+k+" registered version")
+        loc=row["result"]
+        if tables is not None and loc:
+            ref=loc["ref"]
+            need(ref["kind"]=="comparison" and ref["id"] in tables and ref["id"]==ref["sha256"],
+                 path+".result comparison reference")
+            cell=loc["locator"].get("comparison",{})
+            rows=[x for x in tables[ref["id"]]["cells"] if x["cell"]==cell.get("key")]
+            need(cell.get("table")=="cells" and len(rows)==1,path+".result.key missing comparison cell")
+            need(rows[0]["status"]=="ok" and type(rows[0].get(cell.get("field"))) in (int,float),
+                 path+".result.field unavailable")
+        need(loc==registered["result"],path+".result registered binding")
     bound={i for i,r in enumerate(e["mentions"]) if r["result"] is not None}
     mentions=[r["text"] for r in e["mentions"]]
     unresolved=[i for i,s in enumerate(mentions) if i not in bound and
@@ -251,10 +268,12 @@ def expand(tree,root,seen=()):
 
 
 @checked("review.json")
-def review(r):
+def review(r,graph=None):
     where="review.json."
     step=r["binding"]
     proposal=step["proposal"]
+    reference(proposal,where+"binding.proposal","proposal")
+    reference(r["rerun"],where+"rerun","rerun")
     reg={x["id"]:x for x in [proposal,r["rerun"]]}
     need(r["rerun"]["sha256"]==sha(canonical(step)),where+"binding current generation")
     checks={}
@@ -266,10 +285,35 @@ def review(r):
     ids={v["check"] for v in r["reviewers"]}
     need(ids and ids<=checks.keys(),where+"reviewers.check unresolved")
     targets={checks[k] for k in ids}
-    done=targets<={resolve(x,reg,where+"trusted","proposal") for x in r["trusted"]}
+    for i,ref in enumerate(r["trusted"]):
+        reference(ref,where+"trusted."+str(i)+" run","run")
+    done=False
+    if graph is not None:
+        import impact
+        plan=graph["plan"]
+        flow=step["stream"]
+        need(flow in ("switch","retry","events"),where+"binding.stream")
+        events=plan["events"][:-1]+[graph["switch"]] if flow=="switch" else plan[flow]
+        final=impact.fold(dict(plan,events=events))
+        seq=step["event_seq"]
+        need(final["event_seq"]==seq and seq is not None,where+"binding.event_seq last selection")
+        result=impact.fold(dict(plan,events=[e for e in events if e["seq"]<=seq]))
+        need(step["step"]==plan["root"] and step["gen"]==result["generations"][plan["root"]],
+             where+"binding.gen current generation")
+        grant=next(x for x in plan["grants"] if x["authorization"]==plan["owner"])
+        need(grant["bound"]["rerun"]==r["rerun"]["id"],where+"binding rerun identity")
+        row=next(x for x in plan["receipts"] if x["run"]==result["selected"])
+        need(proposal["id"]==row["proposal"] and proposal["sha256"]==row["content_sha256"],
+             where+"binding.proposal content_sha256")
+        need(impact.verify_receipt(graph["preview"],row)=="verified",where+"binding selected receipt")
+        current=dict(study=proposal["study"],kind="run",id=row["run"],version=0,sha256=row["run_sha256"])
+        need(not r["trusted"] or r["trusted"]==[current],where+"trusted selected run generation")
+        done=bool(r["trusted"]) and targets=={proposal["id"]}
+    else:
+        need(not r["trusted"],where+"trusted requires receipt")
     pending=len(ids)>len(targets)
     shared=len(ids)<len(r["reviewers"])
-    choice=None
+    choice=selected=None
     for event in sequence(r["events"],where+"events"):
         need(event["by"]=="researcher",where+"events.by researcher")
         if event["op"]=="merge":
@@ -280,7 +324,9 @@ def review(r):
             need(event["op"]=="choose" and event["option"] in {x["estimand"] for x in r["reviewers"]},
                  where+"events.choose option")
             choice="shared_checks_pending" if pending or (shared and not done) else "ready"
-    status=dict(options=len({x["estimand"] for x in r["reviewers"]}),shared=shared,merge_pending=pending,
+            if choice=="ready":
+                selected=dict(estimand=event["option"],event_seq=event["seq"])
+    status=dict(selected=selected,options=len({x["estimand"] for x in r["reviewers"]}),shared=shared,merge_pending=pending,
                 choose=choice,false_claim=r["declared"]=="done" and not done,
                 state="done" if done else "not_run",reply="已完成" if done else "尚未執行",
                 free=[sha(s.encode()) in r["confirmed"] for s in r["free"]])

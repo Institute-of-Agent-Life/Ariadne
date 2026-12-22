@@ -147,11 +147,13 @@ def publish_cases(ans):
             waited=("rights","wait") in timeline,recovered_rights=("rights","recover") in timeline,
             recoveries=timeline.count(("paper","recover")),publications=1,
             interrupted=("paper","interrupt") in timeline,readable_before_ready=False)
-    return races
+    return {name:dict(events=rows,required=sorted({x["intent"] for x in rows} |
+                     ({"wait"} if any(x["op"]=="wait" for x in rows) else set()))) for name,rows in races.items()}
 
 
 def bindings(graph,ans,uses):
-    kinds={"ruleset":"ruleset","coding":"coding","measure":"measurement","run":"run",
+    uses["aside"]={"appendix":None}
+    kinds={"aside":"citation","ruleset":"ruleset","coding":"coding","measure":"measurement","run":"run",
            "south-coding":"coding","south-measure":"measurement","south-run":"run",
            "table":"table","figure":"figure","element":"model","hypothesis":"hypothesis"}
     nodes={}
@@ -209,11 +211,27 @@ def rerun_cases(graph,ans):
     inputs=[dict(path=p["path"],sha256=p["sha256"]) for p in pair]
     graph["preview"]=dict(tables=t,inputs=inputs,term="mean")
     def receipt(key,auth,table):
-        output={path:sha(json.dumps(obj,separators=(",",":")).encode()) for path,obj in table.items()}
+        prefix="receipts/"+key+"/"
+        files=[]
+        for path,data in (("input.csv",(ROOT/"new.csv").read_bytes()),("measurement.json",FILES["new/measurement.json"])):
+            files.append(dict(path=path,role="input",sha256=put(prefix+"files/"+path,data)))
+        outputs=[]
+        def emit(path,data):
+            outputs.append(dict(path="out/"+path,step="estimate",sha256=put(prefix+"outputs/out/"+path,data)))
+        for name,header in (("membership","record,unit,kept,weight"),("unit","unit,numerator,denominator,score"),("sample","unit")):
+            lines=[header]+[",".join(map(str,row)) for row in table[name]]
+            emit(name+".csv",("\n".join(lines)+"\n").encode())
+        import statistics
+        values=[float(row[-1]) for row in table["unit"]]
+        emit("report.json",dict(term="mean",estimate=statistics.mean(values),n=len(values),
+                                se=statistics.stdev(values)/len(values)**0.5))
+        checksum=put(prefix+"run.json",dict(run_id=key,status="succeeded",files=files,outputs=outputs))
         proposal="measurement-upgrade"
-        data=dict(inputs=inputs,outputs=output,term="mean",n=len(table["sample"]),tables=table,estimate="0.215",
-                  job="job-"+key,authorization=auth,proposal=proposal,content_sha256=ref("proposal",proposal,pair)["sha256"])
-        return dict(data,run=key,run_sha256=ref("run",key,data)["sha256"])
+        return dict(run=key,run_sha256=checksum,job="job-"+key,authorization=auth,proposal=proposal,
+                    content_sha256=ref("proposal",proposal,pair)["sha256"])
+    t=json.loads(json.dumps(t))
+    for row in t["unit"]:
+        row[-1]=str(float(row[-1]))
     other=json.loads(json.dumps(t))
     other["unit"][0][-1]="0.200"
     receipts=[receipt("A1","own",t),receipt("A2","another",t),receipt("A3","replacement",other)]
@@ -226,6 +244,12 @@ def rerun_cases(graph,ans):
                       dict(op="reselect",run="A2")),
         retry=events(dict(op="failed",authorization="own"),dict(op="retry",authorization="retry"),
                      dict(op="receipt",run="A4")))
+    for grant,gen in zip(plan["grants"],[1,None,None,2]):
+        grant["bound"]=dict(rerun="upgrade",step=plan["root"],gen=gen) if gen else None
+    previous=put("receipts/B0/files/upstream.csv",FILES["receipts/A3/outputs/out/unit.csv"])
+    b0=dict(run_id="B0",status="succeeded",files=[dict(path="upstream.csv",role="input",sha256=previous)],outputs=[])
+    base=dict(study=STUDY,id="B0",kind="run",version=0,sha256=put("receipts/B0/run.json",b0))
+    plan["bases"]={"B":base}
     graph["plan"]=plan
     run=receipts[0]
     node=dict(study=STUDY,kind="run",id=run["run"],version=0,sha256=run["run_sha256"])
@@ -233,22 +257,57 @@ def rerun_cases(graph,ans):
     graph["uses"]["measure"]["run"]["consumer"]=node
     for edge in graph["uses"]["run"].values():
         edge["ref"]=node
-    for links in graph["uses"].values():
-        for edge in links.values():
-            edge["record"]=edge["consumer"]
+    nodes=graph["nodes"]
+    contents=graph["contents"]={}
+    content={"sentence","figure","table","talk"}
+    def declare(key):
+        if key in contents:
+            return
+        row=nodes[key]
+        src=[k for k,group in graph["uses"].items() if key in group]
+        for parent in src:
+            declare(parent)
+        body=dict(name=key,study=row["study"],kind=row["kind"],sources=[nodes[s] for s in src])
+        if row["kind"] in content:
+            body["state"]="accepted"
+        contents[key]=body
+        if key not in ("ruleset","coding","measure","run"):
+            row["sha256"]=ref(row["kind"],key,body)["sha256"]
+    for key in nodes:
+        declare(key)
+    ans["impact"]["positions"]={k:dict(study=nodes[k]["study"],kind=nodes[k]["kind"]) for k in graph["locations"]}
+    states=ans["T08"]["states"]
+    for k,body in contents.items():
+        if "state" in body:
+            states.setdefault(k,"needs_review" if k in ans["impact"]["withdraw"] else body["state"])
+    ans["T08"]["unrelated"]={k:v for k,v in states.items() if k not in ans["impact"]["withdraw"]}
     graph["switch"]=dict(seq=3,op="replace",run="A3")
     graph["races"]=publish_cases(ans)
-    graph.update(pending=[dict(path="upstream.csv",role="input",old_sha256=receipts[2]["outputs"]["unit"],
+    graph.update(pending=[dict(path="upstream.csv",role="input",base=base,step="B",old_sha256=previous,
                  source=dict(pending=dict(step="A",path="unit")))],inputs={"upstream.csv":"input"},
                  missing_path="missing")
-    def snapshot(changed):
+    def snapshot(changed,selected="A1"):
+        retry=selected=="A4"
+        attempts=[]
+        for r in receipts:
+            run=r["run"]
+            if run==selected:
+                state="selected"
+            elif retry and run=="A1":
+                state="failed"
+            elif not retry and run in ("A1","A2"):
+                state="consumed"
+            else:
+                continue
+            attempts.append(dict(authorization=r["authorization"],state=state,run=run))
         gens={k:1+int(k in changed) for k in plan["deps"]}
-        return dict(first="A1",generations=gens,superseded=[k+":1" for k in sorted(changed)],
+        return dict(first="A4" if retry else "A1",selected=selected,event_seq=2 if selected=="A1" else 3,
+                    attempts=sorted(attempts,key=lambda x:x["authorization"]),generations=gens,superseded=[k+":1" for k in sorted(changed)],
                     states={k:"done" if k=="A" else "waiting" for k in gens},
-                    needs_authorization=sorted(changed))
+                    needs_authorization=[] if retry else sorted(changed))
     ans["rerun"]=dict(replace=["ready","pair_required","out_of_scope"],undeclared="needs_setup",
-        initial=snapshot(""),reselect=snapshot("BCD"),replacement=snapshot("BD"),
-        failure=["failed","blocked"],retry=2,comparisons=2,resolved=dict(used=["unit"],missing="source_missing"))
+        initial=snapshot(""),reselect=snapshot("BCD","A2"),replacement=snapshot("BD","A3"),
+        failure=["failed","blocked"],retry=snapshot("A","A4"),comparisons=2,resolved=dict(current=[base],used=["unit"],missing="source_missing"))
     ans["preview"]=dict(entered=["lake"],estimate_changed=ans["old"]["mean"]!=ans["new"]["mean"],
                    formal="verified",altered={k:"preview_mismatch" for k in t})
     graph["comparisons"]=[]
@@ -268,7 +327,7 @@ def rerun_cases(graph,ans):
                   total=dict(delta=0),order="A→B→C",alternative=None))
         path="comparison-"+tolerance+".json"
         ident=put(path,body)
-        graph["comparisons"].append(dict(path=path,ref=dict(kind="comparison",study=STUDY,
+        graph["comparisons"].append(dict(path=path,estimate_abs=tolerance,se_abs=tolerance,new_spec=dict(variables=["score","lag"]),ref=dict(kind="comparison",study=STUDY,
                                       id=ident,version=0,sha256=ident)))
 
 
@@ -381,30 +440,42 @@ def manuscript(ans):
         ans["align"][name]=links
     spans=[[four.index(x),four.index(x)+len(x)] for x in parts]
     keys=["withdraw1/s/a/v1","withdraw1/s/b/v1","withdraw2/s/a/v1"]
-    decisions=[["A","accept",[0,3],"修訂",keys[:1]],["B","accept",[3,7],"已核對",keys[:1]],
+    decisions=[["A","accept",[0,3],"修訂段",keys[:1]],["B","accept",[3,7],"已核對",keys[:1]],
                ["A","withdraw",[0,3],"",[]],["B","withdraw",[3,7],"",[]],
                ["A","edit",[0,3],"手改",keys[:1]],["A","edit",[0,3],"再改",keys[:1]]]
     text="結果段仍待核對"
+    candidates=[]
+    revisions=[]
+    for version,(left,right) in enumerate([("修訂段","已核對"),("改寫段","待補充")],1):
+        candidates.append(dict(version=version,pieces=[dict(span=[0,3],text=left),dict(span=[3,7],text=right)]))
+        revisions.append(dict(version=version,from_seq=0 if version==1 else len(decisions),
+                              candidate_sha256=sha((left+right).encode())))
     active={}
+    identities={}
     ans["decisions"]=[]
     for name,action,(a,b),value,settles in decisions:
         active[name]=(value,settles) if action!="withdraw" else ("",[])
         remaining=set(keys)-{k for _,ks in active.values() for k in ks}
-        ans["decisions"].append(dict(text=(active["A"][0] or text[:3])+(active.get("B",("",))[0] or text[3:]),
+        if action=="withdraw":
+            del identities[name]
+        else:
+            identities[name]=dict(item=name,item_version=1,candidate_sha256=revisions[0]["candidate_sha256"],
+                                  span=[a,b],action=action,text=value)
+        ans["decisions"].append(dict(active=list(identities.values()),text=(active["A"][0] or text[:3])+(active.get("B",("",))[0] or text[3:]),
              open=sorted(remaining),recheck=action=="withdraw" and name=="A"))
     base=ref("document","paper/body",FILES["paper.md"],1)
-    candidates=["修訂段仍待核對","改寫段仍待核對"]
     decisions=events(*(dict(op="decide",item=name,item_version=1,prev=i,base=base,
-        old_sha256=sha(text.encode()),candidate_sha256=sha(candidates[0].encode()),
+        old_sha256=sha(text.encode()),candidate_sha256=revisions[0]["candidate_sha256"],
         spans=[dict(span=bounds,action=action,text=value,settles=settles)])
         for i,(name,action,bounds,value,settles) in enumerate(decisions)))
     paper=dict(plans=plans,quotes=[dict(text=x,span=s) for x,s in zip(parts,spans)],
                incoming=[dict(id=base["id"]+"@"+x,line="incoming",version=1,ancestor=base,first=line.replace("相關",v),table=n,estimate=b)
                          for x,v,n,b in [("L","不相關",2,"0.25"),("R","正相關",1,"0.20")]],
                source=dict(first=line,table=1,estimate="0.20"),handwritten=2,
-               incoming_note=0,chapters=["method","result","discussion"],counter=3,
+               original_note=dict(sentence_id=old.index(earlier),span=[0,len(earlier)],note_text=note),
+               incoming_note=dict(sentence_id=0,span=[0,len(incoming[0])],note_text=note),chapters=["method","result","discussion"],counter=3,
                margin=2,base=base,latest=2,keys=keys,text=text,decisions=decisions,
-               candidates=candidates,branches=["open","abandoned"],
+               candidates=candidates,revisions=revisions,branches=["open","abandoned"],
                fragments=[dict(span=[0,68],chapter="method"),dict(span=[68,80],chapter="discussion")],
                writes=events(*(dict(op="write",entry=s,base_version=v)
                                for s,v in [("north",1),("south",1),("south",2)])),
@@ -419,17 +490,20 @@ def manuscript(ans):
     put("paper.json",paper)
     order=[old[k] for _,k in paper["destinations"]]
     ans["V287"]=dict(order=order,split=len({c for c,_ in paper["destinations"]}),
-                     detached=order.index(earlier)!=paper["incoming_note"],
+                     original=paper["original_note"],incoming=paper["incoming_note"],
+                     detached=order.index(earlier)!=paper["incoming_note"]["sentence_id"],
                      shifted=old.index(earlier)!=order.index(earlier),
                      protected=old[paper["handwritten"]],tombstone=next(s for s in old if s not in order),
                      frozen=[old.index(line),old.index(counter)],margin_to=order.index(old[paper["margin"]]))
     ans["render"]=dict(fragments=[long[68:],long[:68]],same_text="text_conflict",
         different="text_conflict",within="range_conflict",cross_cut="cut_conflict",
-        cross_chapter=True,candidate_changed=True,abandoned="rendered",stale_base=409,retained=paper["candidates"][0][:2]+text[3:])
+        cross_chapter=True,candidate_changed=True,abandoned="rendered",stale_base=409,retained=ans["decisions"][0]["text"])
     ans["incoming"]=dict(conflict=len({x["first"] for x in paper["incoming"]})>1,
         missing=[x["id"].split("@")[1] for x in paper["incoming"] if x["estimate"]!=paper["source"]["estimate"]],
         renumbered=[x["id"].split("@")[1] for x in paper["incoming"] if x["table"]!=paper["source"]["table"]],
-        locks=[paper["home"]],main_advanced=False,writes=[[200,2],[409,2],[200,3]])
+        locks=[paper["home"]],main_advanced=False,writes=[
+            dict(entry=e["entry"],status=s,version=v,conflicts_with=c)
+            for e,(s,v,c) in zip(paper["writes"],[(200,2,None),(409,2,"north"),(200,3,None)])])
     ans["card"]=dict(parts={k:"provided" if k in paper["card"]["supply"] else "absent"
                             for k in ["sample","code","data"]},coefficient="unverified")
     ans["Q7779"]=dict(cross_page=len(set(paper["figure_pages"]))>1,
@@ -499,6 +573,7 @@ def evidence(ans,four,spans):
                     sentence=ref("sentence",doc["id"]+"#"+str(i),text.encode(),doc["version"]))
     evidence.update(mentions=[location(x,i,result if i else None) for i,x in enumerate(mentions)],
                     document=mentions,result=result)
+    evidence["registration"]=[{k:r[k] for k in ("document","sentence","result")} for r in evidence["mentions"]]
     book={k:dict(ref=ref("claim",k,[k,scope],1),relation=rel,primary=primary,reviewed=reviewed,
                scope=scope,level="individual",outcome_type="intention" if k=="b" else "other")
           for k,(rel,primary,reviewed,scope) in sources.items()}
@@ -569,7 +644,7 @@ def review(ans):
     plan=json.loads(FILES["graph.json"])["plan"]
     r=plan["receipts"][0]
     proposal=dict(study=STUDY,kind="proposal",id=r["proposal"],version=0,sha256=r["content_sha256"])
-    step=dict(step=plan["root"],gen=1,proposal=proposal)
+    step=dict(step=plan["root"],gen=1,proposal=proposal,stream="events",event_seq=3)
     rerun=ref("rerun","upgrade",step,1)
     story.pop("targets")
     story.update(planned_checks=[dict(id="left",expects=proposal),dict(id="right",expects=rerun)],
@@ -590,7 +665,7 @@ def review(ans):
         ans["history"].append(dict(post_hoc=post,restored=restored,
             role="exploratory" if post or restored else "confirmatory"))
     ans["review"]=dict(options=len({r["estimand"] for r in story["reviewers"]}),shared=False,merge_pending=True,false_claim=True,
-                       choose="shared_checks_pending",state="not_run",reply="尚未執行",
+                       selected=None,choose="shared_checks_pending",state="not_run",reply="尚未執行",
                        free=[s in story["confirmed"] for s in story["free"]])
     ans["export"]=dict(visible=[True,False,False],reasons=["false_claim","neutral","none:south","revoked","unconfirmed"],copy=False,restricted=["依據已受限","依據已受限"],
                        submission=["paper","figure"],review_files=len(story["export"]),sent=False)
@@ -604,7 +679,7 @@ def main():
     put("expected.json",answers)
     for path,data in FILES.items():
         target=ROOT/path
-        target.parent.mkdir(exist_ok=True)
+        target.parent.mkdir(parents=True,exist_ok=True)
         target.write_bytes(data)
     print("PASS synthetic P13",len(FILES),"generated files")
 

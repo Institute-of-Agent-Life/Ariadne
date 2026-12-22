@@ -130,7 +130,22 @@
     "estimate": "0.20"
   },
   "handwritten": 2,
-  "incoming_note": 0,
+  "original_note": {
+    "sentence_id": 1,
+    "span": [
+      0,
+      13
+    ],
+    "note_text": "合成註記只適用於原觀察。"
+  },
+  "incoming_note": {
+    "sentence_id": 0,
+    "span": [
+      0,
+      14
+    ],
+    "note_text": "合成註記只適用於原觀察。"
+  },
   "chapters": [
     "method",
     "result",
@@ -173,7 +188,7 @@
         "sha256": "fa44f777aff5030f4dfe9f331c24275032db2e532d57ebe1740dd97c8831546c"
       },
       "old_sha256": "ee8a18bbfa6aab9c89654157e45b660bc47c8f9d5db5e1aafeb7e92982d62532",
-      "candidate_sha256": "c06b3dbe83ed79470c32dfe3668a5fb8e59eac17abb0955999ad7c976b5bc37e",
+      "candidate_sha256": "4c33002de73c52e429a639058fd5adb546ce7c138967f24c119ed608ba0a23cf",
       "spans": [
         {
           "span": [
@@ -181,7 +196,7 @@
             3
           ],
           "action": "accept",
-          "text": "修訂",
+          "text": "修訂段",
           "settles": [
             "withdraw1/s/a/v1"
           ]
@@ -205,7 +220,7 @@
         "sha256": "fa44f777aff5030f4dfe9f331c24275032db2e532d57ebe1740dd97c8831546c"
       },
       "old_sha256": "ee8a18bbfa6aab9c89654157e45b660bc47c8f9d5db5e1aafeb7e92982d62532",
-      "candidate_sha256": "c06b3dbe83ed79470c32dfe3668a5fb8e59eac17abb0955999ad7c976b5bc37e",
+      "candidate_sha256": "4c33002de73c52e429a639058fd5adb546ce7c138967f24c119ed608ba0a23cf",
       "spans": [
         {
           "span": [
@@ -237,7 +252,7 @@
         "sha256": "fa44f777aff5030f4dfe9f331c24275032db2e532d57ebe1740dd97c8831546c"
       },
       "old_sha256": "ee8a18bbfa6aab9c89654157e45b660bc47c8f9d5db5e1aafeb7e92982d62532",
-      "candidate_sha256": "c06b3dbe83ed79470c32dfe3668a5fb8e59eac17abb0955999ad7c976b5bc37e",
+      "candidate_sha256": "4c33002de73c52e429a639058fd5adb546ce7c138967f24c119ed608ba0a23cf",
       "spans": [
         {
           "span": [
@@ -267,7 +282,7 @@
         "sha256": "fa44f777aff5030f4dfe9f331c24275032db2e532d57ebe1740dd97c8831546c"
       },
       "old_sha256": "ee8a18bbfa6aab9c89654157e45b660bc47c8f9d5db5e1aafeb7e92982d62532",
-      "candidate_sha256": "c06b3dbe83ed79470c32dfe3668a5fb8e59eac17abb0955999ad7c976b5bc37e",
+      "candidate_sha256": "4c33002de73c52e429a639058fd5adb546ce7c138967f24c119ed608ba0a23cf",
       "spans": [
         {
           "span": [
@@ -297,7 +312,7 @@
         "sha256": "fa44f777aff5030f4dfe9f331c24275032db2e532d57ebe1740dd97c8831546c"
       },
       "old_sha256": "ee8a18bbfa6aab9c89654157e45b660bc47c8f9d5db5e1aafeb7e92982d62532",
-      "candidate_sha256": "c06b3dbe83ed79470c32dfe3668a5fb8e59eac17abb0955999ad7c976b5bc37e",
+      "candidate_sha256": "4c33002de73c52e429a639058fd5adb546ce7c138967f24c119ed608ba0a23cf",
       "spans": [
         {
           "span": [
@@ -329,7 +344,7 @@
         "sha256": "fa44f777aff5030f4dfe9f331c24275032db2e532d57ebe1740dd97c8831546c"
       },
       "old_sha256": "ee8a18bbfa6aab9c89654157e45b660bc47c8f9d5db5e1aafeb7e92982d62532",
-      "candidate_sha256": "c06b3dbe83ed79470c32dfe3668a5fb8e59eac17abb0955999ad7c976b5bc37e",
+      "candidate_sha256": "4c33002de73c52e429a639058fd5adb546ce7c138967f24c119ed608ba0a23cf",
       "spans": [
         {
           "span": [
@@ -346,8 +361,56 @@
     }
   ],
   "candidates": [
-    "修訂段仍待核對",
-    "改寫段仍待核對"
+    {
+      "version": 1,
+      "pieces": [
+        {
+          "span": [
+            0,
+            3
+          ],
+          "text": "修訂段"
+        },
+        {
+          "span": [
+            3,
+            7
+          ],
+          "text": "已核對"
+        }
+      ]
+    },
+    {
+      "version": 2,
+      "pieces": [
+        {
+          "span": [
+            0,
+            3
+          ],
+          "text": "改寫段"
+        },
+        {
+          "span": [
+            3,
+            7
+          ],
+          "text": "待補充"
+        }
+      ]
+    }
+  ],
+  "revisions": [
+    {
+      "version": 1,
+      "from_seq": 0,
+      "candidate_sha256": "4c33002de73c52e429a639058fd5adb546ce7c138967f24c119ed608ba0a23cf"
+    },
+    {
+      "version": 2,
+      "from_seq": 6,
+      "candidate_sha256": "aaa99dac806e89fe136347578b2d0012c0401b3dff4ac7b0718004553f67a96e"
+    }
   ],
   "branches": [
     "open",

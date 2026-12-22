@@ -159,6 +159,7 @@ def render(text,edits,cuts,order,merge):
 
 def decide(text,keys,events):
     active={}
+    identities={}
     history=[]
     from records import sequence,sha
     for e in sequence(events,"paper.json.decisions"):
@@ -180,13 +181,16 @@ def decide(text,keys,events):
                     continue
                 if bounds[0]<=x<=y<=bounds[1]:
                     del active[prior]
+                    del identities[prior]
                 elif intersects(bounds,(x,y)):
                     raise ValueError("range_conflict")
             if action!="withdraw":
                 active[(item,*bounds)]=(action,value,settles)
+                identities[(item,*bounds)]=dict(item=item,item_version=e["item_version"],
+                    candidate_sha256=e["candidate_sha256"],span=bounds,text=value,action=action)
         edits=[(x,y,v) for (_,x,y),(act,v,_) in active.items() if act in ("accept","edit")]
         closed={k for act,_,ks in active.values() if act!="discuss" for k in ks}
-        history.append(dict(text=render(text,edits,[],[0],False)[0],open=sorted(set(keys)-closed),
+        history.append(dict(active=list(identities.values()),text=render(text,edits,[],[0],False)[0],open=sorted(set(keys)-closed),
                             recheck=withdrawn and bool(edits)))
     return history
 
@@ -230,6 +234,17 @@ def read_docs(root):
     first=list(paras[0].iter(ns+"t"))
     need(len(first)>1 and len(first[0].text)<len(sentences(parsed[0])[0]),"paper.docx cross-node")
     need([sentences(p) for p in md]==[sentences(p) for p in parsed],"paper.docx sentences")
+    offset=len(md[0])+2
+    index=0
+    md.note=None
+    for paragraph in md[1:-1]:
+        for sentence in sentences(paragraph):
+            if offset<md.anchor<=offset+len(sentence):
+                md.note=dict(sentence_id=index,span=[0,len(sentence)],note_text=md[-1])
+            index+=1
+            offset+=len(sentence)
+        offset+=2
+    need(md.note is not None,"paper.md footnote sentence")
     return md
 
 def bookmark(sentence,modes,current):

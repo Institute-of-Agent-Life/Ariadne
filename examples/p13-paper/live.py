@@ -11,7 +11,7 @@ import sys
 
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from records import loads, csv_rows, decimal, read as load, scores as score_rows
+from records import archive, loads, csv_rows, decimal, read as load, scores as score_rows
 
 
 def need(ok, why):
@@ -64,11 +64,15 @@ def verify_outputs(run, source, downstream):
         need(decimal(row[-1],field+".score")==y,field+".score")
     report = load(out/"report.json")
     n = len(data)
+    need(type(report) is dict,"report.json object required")
     need(set(report)=={"n","estimate","se","term"} and type(report["n"]) is int and
          report["n"]==n and report["term"]=="mean","report.json n/term/fields")
     for k in ("estimate","se"):
         need(type(report[k]) in (int,float),"report.json."+k+" number")
-    count,head,fit,end = (out/"estimate.txt").read_text().splitlines()
+    lines=(out/"estimate.txt").read_text().splitlines()
+    need(len(lines)==4,"estimate.txt lines expected 4")
+    count,head,fit,end=lines
+    need(len(fit.split())==3,"estimate.txt fit fields")
     term,b,se = fit.split()
     need([count,head,term,end]==["N= "+str(n),"term estimate se","mean","END MODEL"],"estimate.txt")
     for got,want in [(b,point),(se,error),(report["estimate"],point),(report["se"],error)]:
@@ -137,6 +141,8 @@ def baseline(root, tmp, label, mode, src, sidecar=None):
     subprocess.run([cli,"baseline","compare",run],check=True,cwd=tmp,capture_output=True)
     comp = load(run/"comparison.json")
     need(comp["reproduced"] is True and comp["run_json_sha256"]==checksum,label+" comparison "+str(comp)[:600])
+    verified=archive(run,rid,checksum)
+    need(verified["n"]==len(data) and verified["term"]=="mean",label+" report binding")
     point = verify_outputs(run,src,mode=="down")
     print("reproduced true",point)
     return run,point

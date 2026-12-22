@@ -189,7 +189,7 @@
         "kind": "rerun",
         "id": "upgrade",
         "version": 1,
-        "sha256": "98e5867e8950606ca7a0229e0fc44bc31163d346c3740f4b4c6f0d33d4f0a5d7"
+        "sha256": "ead1b0877cab2e77780b2c886ce18583f3417cd940fe83c2348bbfe144d6d40f"
       }
     }
   ],
@@ -205,7 +205,9 @@
       "id": "measurement-upgrade",
       "version": 0,
       "sha256": "a09418ae7b3649a8d5f4846d45c4172ae6a8e1581e781f1de0b36289528b8eac"
-    }
+    },
+    "stream": "events",
+    "event_seq": 3
   },
   "rerun": {
     "study": {
@@ -215,7 +217,7 @@
     "kind": "rerun",
     "id": "upgrade",
     "version": 1,
-    "sha256": "98e5867e8950606ca7a0229e0fc44bc31163d346c3740f4b4c6f0d33d4f0a5d7"
+    "sha256": "ead1b0877cab2e77780b2c886ce18583f3417cd940fe83c2348bbfe144d6d40f"
   },
   "events": [
     {

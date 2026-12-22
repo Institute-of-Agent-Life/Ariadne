@@ -25,7 +25,7 @@ python3 -I "$d/acceptance/check.py"
 | A | §0.15 同提案 | live.py 私有複製 P07 合成基準及核對入口。dedupe 從 text 變 all，走提案、預覽與兩個一次性授權。只對基準做 compare | Paper.test_live 核對兩份 branch run 綁定及產物，派生清單直接 run 應退出 2 |
 | A | §9 三格式 | revision.read_docs 讀 Markdown、LaTeX 和 DOCX 的段落、文字節點及腳註。𠮷佔一個碼位 | Census.test_inputs、Paper.test_text |
 | A | 輸入與答案普查 | test_census.py 按檔與位置計數。contrasts.py 依賴順序更新子檔、運行與引用的摘要。分開記結構、前提、語義與結果差異 | Census.test_inputs、test_answers、test_premises、test_alternatives |
-| B 核對器固定預期 | §9、§0.15、§0A.17 | 下表逐項列輸入對照。§0A 優先，之後為 §0、§1 至 §7 | Design 各方法直接核對改動後的推導。Mutation.test_kill 在暫存副本植入推導錯誤，答案檔保持原樣 |
+| B 核對器固定預期 | §9、§0.15、§0A.17 | 下表逐項列輸入對照。§0A 優先，之後為 §0、§1 至 §7 | Design、Replay 各方法直接核對改動後的推導。Mutation.test_kill 在暫存副本植入推導錯誤，答案檔保持原樣 |
 | C 驗收清單 | 全表 | acceptance/check.py 固定 scope 與 fixtures 的摘要。中間階段先驗結構，啟用後驗證當次執行證據 | Acceptance.test_scope、test_results、test_collection |
 
 ## 輸入與輸出
@@ -35,29 +35,29 @@ python3 -I "$d/acceptance/check.py"
 - `old/receipt.json`、`new/receipt.json` 的 run 取各自標籤產物的摘要前綴，outputs 列出 labels.json 完整摘要。這是離線編碼回執。真實命令的運行身份、輸入、授權與派生綁定由 live.py 從本次封存讀取。
 - `records.py` 提供嚴格 CSV、JSON、十進位、Ref、ResultLoc 與 seq 讀取。落盤物件用原始位元組，內嵌內容用 UTF-8、鍵排序、無空白 JSON。score 先按完整詞元解析，再依分子與分母用精確分數比對。相同 seq 只允許內容相同的重放。
 - `schema.py` 是巢狀結構與型別表。`premises.py` 另列合成前提。check.py 依序讀結構、驗前提、由 impact.py、revision.py、claims.py 重算，再逐欄核對 generate.py 產生的 expected.json。成稿、墓碑、結清鍵、影響路徑、剩餘來源與定位結論保留必要文字或身份。
-- `graph.json` 的 nodes 是固定引用表，uses 以來源與使用者索引 ref、consumer、record 和 map，null 表示未知映射。effects、grants、reading 依次提供效力、分叉資格與閱讀事件。outputs、input 存兩個產生者與輸入的原始文字。撤回路徑由各使用紀錄反查。races 各自記錄 seq、intent、op，分開內部稿件、撤權、讀取與交付的時點。
-- 同檔的 files、replace、replacements、forbidden 指定原角色、舊新摘要與來源，pending 指向前置步驟的輸出。preview 記三表、輸入摘要與 term。plan.receipts 另存各嘗試的 run、job、proposal、authorization、content_sha256、run_sha256、inputs、outputs、tables、term、n、estimate。plan.grants 一次限一筆。plan.events 重播自有授權選定與改選，switch 測換用另一來源，retry 測失敗後重試。A1 與 A2 同輸出，A3 的 unit 同值異字節。僅數值欄依精確值比，傳播依輸出位元組比。
-- `comparison-0.001.json`、`comparison-0.0001.json` 各有 request 與 output。運行組相同，estimate_abs 與 se_abs 不同。cells 是列表，A 至 C 按回執核對，D 是 not_estimable。steps 記相鄰格差異與區間狀態。沒有估計的欄位保留 null。比較身份取整份檔案摘要。
+- `graph.json` 的 nodes 是固定引用表，contents 記 name、study、kind、sources 及內容原狀態。uses 的 ref、consumer 和 map 逐邊核對消費者自己的來源，null 表示未知映射。effects、grants、reading 依次提供效力、分叉資格與閱讀事件。outputs、input 存兩個產生者與輸入的原始文字。撤回路徑由各使用紀錄反查，appendix 只引用 aside，返回後仍須為 accepted。races 的 required 列必要意圖，events 記錄 seq、intent、op，分開內部稿件、撤權、讀取與交付的時點。
+- 同檔的 files、replace、replacements、forbidden 指定原角色、舊新摘要與來源，pending 的 step、base 與 plan.bases 核對，old_sha256 取基準封存的同路徑輸入。preview 記三表、輸入摘要與 term。plan.receipts 另存各嘗試的 run、job、proposal、authorization、content_sha256、run_sha256。records.archive 讀取合成與實跑的 run.json、files、outputs，逐一核算原始位元組，再從 out 下三份 CSV 和 report.json 解析三表、term、n、estimate。plan.grants 一次限一筆，bound 記原始 rerun、step、gen，為 null 時以首次回執或替換事件的代次為準。plan.events 重播自有授權選定與改選，switch 測換用另一來源，retry 測失敗後重試。A1 與 A2 同輸出，A3 的 unit 同值異字節。僅數值欄依精確值比，傳播依輸出位元組比。
+- `comparison-0.001.json`、`comparison-0.0001.json` 各有 request 與 output。運行組相同，estimate_abs 與 se_abs 不同。cells 是列表，A 至 C 按回執核對，D 由 graph.comparisons 各筆的 new_spec.variables 與 A 的 sample.csv、unit.csv 判定，缺 lag 時為 not_estimable，齊全而未執行時為 absent。steps 記相鄰格差異與區間狀態。沒有估計的欄位保留 null。比較身份取整份檔案摘要。
 - `changes.json` 的 scripts 為語言與前後文字。圖的 data 指向 `plot.csv` 及其摘要，group 為 a 或 b，score 為十進位。plot_inputs 記前後組別，edits 每次變更 spec、script 或 style 之一。citation 依次為來源、文字、頁次。
-- `paper.md`、`paper.tex`、`paper.docx` 各自解析腳註位置與文字。`paper.json` 的 plans 記舊句、新句及配對索引，paragraphs、destinations、chapters、handwritten、margin、counter 標記段落和句子。incoming 帶 line、id、version、ancestor、first、table、estimate。兩個入口 writes 以 base_version 競爭同一主線。fragments 的 span 與 chapter 決定跨章移動。所有範圍採從零起算的半開 Unicode 碼位。
-- 同檔的 actor 在 roles 登記。decisions 每筆含 seq、op、prev、base、item、item_version、新舊文字摘要及 spans。每段指明 span、action、text、settles。keys 按變化、句子、斷言、證據版本組合。candidates 改版後既決文字仍取日誌。caption、new_caption 和 revisit_on 控制是否再提示。card.supply 只記補件。
-- `evidence.json` 的 sentence、assertions、four、three 保存原文、碼位、措辭和逐項 evidence。每份證據帶 ref、relation、primary、reviewed、scope、level、outcome_type。cases 以 sources 登記的身份組合對照。invalid 逐次剔除一份，remaining 列前後狀態和其餘支持，narrow 列收窄位置。works 記同源關係，mixed 指明欄位所用運行。mentions 帶 document、sentence、span、text 和 result，未綁者用 null。history、captions、revision、chain 記不同版本的措辭、估計和追溯路徑。
+- `paper.md`、`paper.tex`、`paper.docx` 各自解析腳註位置與文字。original_note 與 incoming_note 帶 sentence_id、span、note_text，對齊後判斷腳註是否隨句移動。`paper.json` 的 plans 記舊句、新句及配對索引，paragraphs、destinations、chapters、handwritten、margin、counter 標記段落和句子。incoming 帶 line、id、version、ancestor、first、table、estimate。兩個入口 writes 以 base_version 競爭同一主線。fragments 的 span 與 chapter 決定跨章移動。所有範圍採從零起算的半開 Unicode 碼位。
+- 同檔的 actor 在 roles 登記。decisions 每筆含 seq、op、prev、base、item、item_version、新舊文字摘要及 spans。每段指明 span、action、text、settles。keys 按變化、句子、斷言、證據版本組合。candidates 各版以 pieces 的 span、text 還原整句，revisions 的 from_seq 指定顯示時點。accept 核對該版片段，edit 保留研究者文字，改版後既決文字仍取日誌。caption、new_caption 和 revisit_on 控制是否再提示。card.supply 只記補件。
+- `evidence.json` 的 sentence、assertions、four、three 保存原文、碼位、措辭和逐項 evidence。每份證據帶 ref、relation、primary、reviewed、scope、level、outcome_type。cases 以 sources 登記的身份組合對照。invalid 逐次剔除一份，remaining 列前後狀態和其餘支持，narrow 列收窄位置。works 記同源關係，mixed 指明欄位所用運行。mentions 帶 document、sentence、span、text 和 result，未綁者用 null。registration 逐處登記稿件、句子及結果，已綁者須能取到比較格數值。history、captions、revision、chain 記不同版本的措辭、估計和追溯路徑。
 - `numbers.json` 以 from_unit、to_unit 定位測量列。forms 與 rounding 逐處綁句、範圍和結果，digits 為捨入位數，cell 定位比較格。分母為零與缺值格另驗。
-- `review.json` 的 versions、dates、available、locked 供完整語義與 UTC 時序判斷。reviewers 分開 option、estimand、check。planned_checks 的 expects 指向已登記的提案或 rerun，binding 指明步驟及代次。events 重播 merge、choose。declared 的自述須與 trusted 對照。free 按段核對 confirmed。rights 以 registry、sources、uses、states、levels 逐來源解析限制。fields 對照 redact，export 區分審閱與提交內容。
-- `test_census.py` 的標準改值普查以 ALLOW 登記例外，現為空。另一次停用前提的替代值檢查以現有引用、其他列舉與合法組合做對照。結構不符與引用失敗另計。未改變結論的完整路徑和理由見 [unaffected.py](unaffected.py)，多出或少掉一項都失敗。答案逐葉改動獨立計數。
+- `review.json` 的 versions、dates、available、locked 供完整語義與 UTC 時序判斷。reviewers 分開 option、estimand、check。planned_checks 的 expects 指向已登記的提案或 rerun，binding 的 stream、event_seq 指向該流最後一次選定。trusted 只接受同代選定的運行，選擇成功時 selected 記 estimand、event_seq。events 重播 merge、choose。declared 的自述須與 trusted 對照。free 按段核對 confirmed。rights 以 registry、sources、uses、states、levels 逐來源解析限制。fields 對照 redact，export 區分審閱與提交內容。
+- `test_census.py` 的標準改值普查以 ALLOW 登記 A4 的估計值，這份重試回執未參與比較。另一次停用前提的替代值檢查以現有引用、其他列舉與合法組合做對照。結構不符與引用失敗另計。census_rules.py 列出跨欄規則，NO_ALTERNATIVE 逐欄說明無合法替代值的原因。未改變結論的完整路徑和理由見 [unaffected.py](unaffected.py)，多出或少掉一項都失敗。答案逐葉改動獨立計數。
 - `acceptance/scope.json` 每列有 scope、required_kinds、tests。測試使用 id、type、kind、package 或 file、class（Python）、name 及 assertion。p13.json 以 final、items 記錄範圍、synthetic 狀態與 evidence 測試 id。真稿證據在 real/ 下，需檔名與 sha256。fixtures.json 固定本階段必跑的 file、class、name，CI 以實際 python.json 核對。正式 --results 另讀 go.json、vitest.json、playwright.json。合成報告只在測試暫存目錄使用。
 
-## 待整合者確認
+## 驗證範圍
 
-本目錄的劇本使用局部角色、序號、步驟代號及欄位投影。真實運行、提案、授權與派生身份在臨時工作區建立。核心接入時須將劇本代號解析到當次固定引用。合成比較格與缺口、替換提案、步驟、權限及鎖的事件均為 B。尚未驗證實際的並行寫入、撤權競態、重啟、跨階段介面或真稿。DOCX 只驗此最小子集，未回寫原版式。前階段終版檢查採 P10、P11、P12 列入 FINAL_PHASES。下表核心及端到端身份供整合者核准，均待實作。
+合成封存使用本地運行代號，與實跑共用封存讀取函式。真實運行、提案、授權與派生身份在臨時工作區建立。核心接入時須將劇本代號解析到當次固定引用。合成比較格與缺口、替換提案、步驟、權限及鎖的事件均為 B。尚未驗證實際的並行寫入、撤權競態、重啟、跨階段介面或真稿。DOCX 只驗此最小子集，未回寫原版式。前階段終版檢查採 P10、P11、P12 列入 FINAL_PHASES。下表核心及端到端身份供整合者核准，均待實作。
 
 ## 逐項身份與斷言
 
-下表的 **B** 欄從原共用的 Paper.test_counterexamples 改為 `examples/p13-paper/test_design.py` 中 Design 類別的具名方法。每行列出單獨的輸入對照與核對結果。最後兩欄屬 **C**。核心套件前綴為 `github.com/Institute-of-Agent-Life/Ariadne/internal/`，端到端檔案為 `desktop/e2e/p13.spec.ts`。破折號表示沒有該類要求。
+下表的 **B** 欄列出 `examples/p13-paper/test_design.py` 中 Design 類別的具名方法。每行列出單獨的輸入對照與核對結果。最後兩欄屬 **C**。核心套件前綴為 `github.com/Institute-of-Agent-Life/Ariadne/internal/`，端到端檔案為 `desktop/e2e/p13.spec.ts`。破折號表示沒有該類要求。
 
 | B 預期鍵 | 劇本來源 | 核對入口與優先段落 |
 |---|---|---|
-| impact、T08、rerun、preview、races | graph.json、old/、new/、兩份 CSV | impact.trace、reading、fold、check_pair、verify_receipt、race，§0A.1–4、9、14 |
+| impact、T08、rerun、preview、races | graph.json、receipts/、兩張比較表、old/、new/、兩份 CSV | impact.trace、reading、fold、check_pair、verify_receipt、race，§0A.1–4、9、14 |
 | scripts、figures、page | changes.json | impact.classify、figure，§0A.5、§1 |
 | align、incoming、V287、render、decisions、Q7779、Q7781、card | paper.json、三格式 | revision.align、render、decide、check.manuscript，§0A.6–8、16 |
 | V285、V288、states、literature、narrow、Q7573、Q7579、Q7874、Q7881 | evidence.json、paper.json | claims.claims、state、components，§0A.11、§0.11 |
@@ -166,26 +166,3 @@ python3 -I "$d/acceptance/check.py"
 | Q7774/wording | deferred | 意譯文句 | — | — | — | — |
 | Q7873/wording | deferred | 同源文句 | — | — | — | — |
 | real-paper | real_pending | 研究者稿件審稿答覆 | — | — | — | — |
-
-## 修正與可重放範圍
-
-下表列出相對 `ef2ee2a` 的變動。未提及的答案鍵保持原值。每項的變體與判斷見上表。
-
-| 項 | 原先 | 現在 | 依據與代表測試 |
-|---|---|---|---|
-| F1 | 反例改答案 | 直接改輸入，另在暫存副本改推導。輸入普查分開結構、推導與固定前提 | §9，test_kill、test_inputs |
-| F2 | 使用者可達集合 | impact 增加 gap、withdraw_paths、parts、certainty。閱讀日誌比對切換前後狀態 | §0A.4、14，test_missing_coding、test_return_state |
-| F3 | 直接給定 selected 與 changes | rerun 分成 initial、replacement、reselect，逐代記狀態、失效與重授權。預覽與回執分存 | §0A.1–3，test_reselect、test_replace_one_path、test_retry |
-| F4 | 編碼共用代號，按容差計數，決定用陣列 | 兩份編碼回執、兩份比較物件、固定祖先與事件。比較格由列表解析 | §0A.6、10，test_coding_run、test_comparison_pair、test_other_identity |
-| F5 | 重排後取摘要，部分產物用寬鬆數值解析 | 原檔取摘要，核對完整數字、比例、重複鍵、欄寬與型別 | §0.2，test_compact、test_exact_ratio、test_report_duplicate |
-| F6 | 腳註在反證句，後半拒絕，拆分沒有目的章 | 三格式腳註都在「上一節」句，後半接受後撤回前半。decisions 記重核，render 補跨章、候選差異，incoming.writes 列成功、衝突和重試 | §0A.6–8，test_mark_moved、test_after_half、test_two_writers |
-| F7 | 以整句詞彙判越界，只列收窄項 | 逐項綁定測量與範圍。states 補標記，remaining 逐項列失效前後與剩餘支持 | §0.11，test_measurement_change、test_secondary_swap、test_independent |
-| F8 | 以目標字串決定共用，外發只看級別 | review.shared 由真改為假，增加 merge_pending、false_claim。export.reasons 列每項攔截原因 | §0A.13、15，test_unmerged、test_full_still_restricted |
-| F9 | 單一提交與發布旗標 | races 分意圖，增加 before、wait、repeat，分開初查、鎖內重查、改名與可讀時點 | §0A.9，test_early_check_required、test_revoke_waits、test_double_recovery |
-| F10 | 搜尋字面詞，繪圖未附分組資料 | 分詞並驗 Python 語法。plot.csv 的實際篩選結果列入 dropped | §0A.5，test_comment_eval、test_partial_hex_token、test_group_filter |
-| F11 | 巢狀錯型可中斷推導 | 逐欄檢查，錯誤附檔名與位置 | §9，test_text_type、test_target_type |
-| F12 | 孤立終態可通過 | 逐身份核對啟動、終態和套件完成 | test_missing_run、test_skipped_package、test_package_unfinished |
-| I1 | 先報統計值 | 同一錯誤保留測試身份與 stats.unexpected | test_playwright_failure |
-| I2 | 按選項文字計數，部分欄位只作前提 | 按 estimand 計數。角色、候選、圖註、斷言原句、脫敏與完成自述參與推導。移除重複的 manual_note 和未綁斷言的 moderated，手批用 margin，調節用 four | R16.13、Q7781、Q1202，test_same_estimand、test_same_wording、test_alternatives |
-
-所有狀態、鎖與重播對照均屬合成預期。四類結果的整合核對及真稿證據另由整合者驗收。

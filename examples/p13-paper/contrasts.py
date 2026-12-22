@@ -31,6 +31,27 @@ def rebound(original,name,raw):
     def file(key,targets):
         if key in changes:
             children(targets,sha(original[key]),sha(changes[key]))
+    if name=="paper.json":
+        p=json.loads(raw)
+        original_p=json.loads(original[name])
+        if any(p[k]!=original_p[k] for k in ("candidates","text")):
+            for candidate in p["candidates"]:
+                text=p["text"]
+                if any(len(part["span"])!=2 for part in candidate["pieces"]):
+                    continue
+                for part in sorted(candidate["pieces"],key=lambda x:x["span"],reverse=True):
+                    left,right=part["span"]
+                    text=text[:left]+part["text"]+text[right:]
+                for record in p["revisions"]+p["decisions"]:
+                    if record.get("version",record.get("item_version"))==candidate["version"]:
+                        record["candidate_sha256"]=sha(text.encode())
+            for record in p["decisions"]:
+                record["old_sha256"]=sha(p["text"].encode())
+            changes[name]=encode(p)
+    if name=="review.json":
+        r=json.loads(raw)
+        if r["binding"]!=json.loads(original[name])["binding"]:
+            children([name],r["rerun"]["sha256"],sha(canonical(r["binding"])))
     graph="graph.json"
     uses=[graph,"numbers.json"]
     comparisons=[k for k in original if k.startswith("comparison-")]
@@ -50,6 +71,17 @@ def rebound(original,name,raw):
         file(folder+".csv",local+downstream)
         for i,k in enumerate(local):
             file(k,local[i+1:]+downstream)
+    for run in [k for k in original if k.startswith("receipts/") and k.endswith("/run.json")]:
+        prefix=run[:-8]
+        for path in ("input.csv","measurement.json"):
+            source="new.csv" if path=="input.csv" else "new/measurement.json"
+            key=prefix+"files/"+path
+            if key in original and source in changes:
+                changes[key]=changes[source]
+        for key in list(changes):
+            if key.startswith(prefix) and key!=run:
+                file(key,[run])
+        file(run,[graph]+comparisons)
     if graph not in changes:
         return changes
     a,b=json.loads(original[graph]),json.loads(get(graph))
@@ -58,18 +90,9 @@ def rebound(original,name,raw):
         children([graph,"review.json"],old,new)
         rev=json.loads(get("review.json"))
         children(["review.json"],rev["rerun"]["sha256"],sha(canonical(rev["binding"])))
-    for prev,attempt in zip(a["plan"]["receipts"],json.loads(get(graph))["plan"]["receipts"]):
-        body={k:v for k,v in attempt.items() if k not in ("run","run_sha256")}
-        if prev["tables"]!=attempt["tables"]:
-            for key,value in attempt["tables"].items():
-                if prev["tables"][key]!=value:
-                    body["outputs"][key]=sha(canonical(value))
-            current=json.loads(get(graph))
-            for row in current["plan"]["receipts"]:
-                if row["run"]==attempt["run"]:
-                    row["outputs"]=body["outputs"]
-            changes[graph]=encode(current)
-        children([graph]+comparisons,prev["run_sha256"],sha(canonical(body)))
+    b=json.loads(get(graph))
+    refresh_nodes(a,b)
+    changes[graph]=json.dumps(b,ensure_ascii=False).encode()
     for key in comparisons:
         file(key,["evidence.json"]+uses)
     return changes
@@ -78,3 +101,25 @@ def rebound(original,name,raw):
 def write(root,original,name,raw):
     for rel,data in rebound(original,name,raw).items():
         (root/rel).write_bytes(data)
+
+
+def refresh_nodes(original,graph):
+    """Update parent digests after changing a content record or archive."""
+    def replace_digest(old,new):
+        for body in graph["contents"].values():
+            for ref in body["sources"]:
+                if isinstance(ref,dict) and ref.get("sha256")==old:
+                    ref["sha256"]=new
+        for edges in graph["uses"].values():
+            for edge in edges.values():
+                for ref in (edge["ref"],edge["consumer"]):
+                    if isinstance(ref,dict) and ref.get("sha256")==old:
+                        ref["sha256"]=new
+    for key,body in graph["contents"].items():
+        if key in ("run","ruleset","measure","coding"):
+            continue
+        if original["contents"].get(key)!=body:
+            node=graph["nodes"][key]
+            old=node["sha256"]
+            node["sha256"]=sha(canonical(body))
+            replace_digest(old,node["sha256"])

@@ -22,17 +22,7 @@
           "version": 2,
           "sha256": "9159ab025f8699314f753af4d5f43af4bcb59a93c188ad07fc67b4ee74af00e9"
         },
-        "map": null,
-        "record": {
-          "study": {
-            "id": "north",
-            "synthetic": true
-          },
-          "kind": "coding",
-          "id": "reply",
-          "version": 2,
-          "sha256": "9159ab025f8699314f753af4d5f43af4bcb59a93c188ad07fc67b4ee74af00e9"
-        }
+        "map": null
       },
       "south-coding": {
         "ref": {
@@ -53,19 +43,9 @@
           "kind": "coding",
           "id": "south-coding",
           "version": 1,
-          "sha256": "6e91f02accf531e7b187840dd75e3fd93de0a23747e970bc90f39b97fe8db514"
+          "sha256": "c11d45ba608ddc0f951b57fb38000157d95c3ed753afa9454dc645de2e4c720b"
         },
-        "map": null,
-        "record": {
-          "study": {
-            "id": "south",
-            "synthetic": true
-          },
-          "kind": "coding",
-          "id": "south-coding",
-          "version": 1,
-          "sha256": "6e91f02accf531e7b187840dd75e3fd93de0a23747e970bc90f39b97fe8db514"
-        }
+        "map": null
       }
     },
     "coding": {
@@ -90,17 +70,7 @@
           "version": 2,
           "sha256": "d15e0da343a2b054032daa9f66d1bcb8e000d4d9e6a659cefa28a73b40572db1"
         },
-        "map": null,
-        "record": {
-          "study": {
-            "id": "north",
-            "synthetic": true
-          },
-          "kind": "measurement",
-          "id": "reply",
-          "version": 2,
-          "sha256": "d15e0da343a2b054032daa9f66d1bcb8e000d4d9e6a659cefa28a73b40572db1"
-        }
+        "map": null
       }
     },
     "south-coding": {
@@ -113,7 +83,7 @@
           "kind": "coding",
           "id": "south-coding",
           "version": 1,
-          "sha256": "6e91f02accf531e7b187840dd75e3fd93de0a23747e970bc90f39b97fe8db514"
+          "sha256": "c11d45ba608ddc0f951b57fb38000157d95c3ed753afa9454dc645de2e4c720b"
         },
         "consumer": {
           "study": {
@@ -123,19 +93,9 @@
           "kind": "measurement",
           "id": "south-measure",
           "version": 1,
-          "sha256": "3905c85d4371a2d61f5db606329ad0a0f9bcbdc5a4b74727f7a966b2e10e7efe"
+          "sha256": "770402d70e0fe519aa43348263f154585d03aed9218a530d07608ecaaebd34e9"
         },
-        "map": null,
-        "record": {
-          "study": {
-            "id": "south",
-            "synthetic": true
-          },
-          "kind": "measurement",
-          "id": "south-measure",
-          "version": 1,
-          "sha256": "3905c85d4371a2d61f5db606329ad0a0f9bcbdc5a4b74727f7a966b2e10e7efe"
-        }
+        "map": null
       }
     },
     "measure": {
@@ -158,19 +118,9 @@
           "kind": "run",
           "id": "A1",
           "version": 0,
-          "sha256": "bbd6d9c6b5c7153339f6835a0b69199b815ae38764f4654424f72daf16cb8154"
+          "sha256": "7713a4c52f917a9b6e2343120df192ff6b35a3cfbed0c38061a6c48eb76f7c15"
         },
-        "map": null,
-        "record": {
-          "study": {
-            "id": "north",
-            "synthetic": true
-          },
-          "kind": "run",
-          "id": "A1",
-          "version": 0,
-          "sha256": "bbd6d9c6b5c7153339f6835a0b69199b815ae38764f4654424f72daf16cb8154"
-        }
+        "map": null
       }
     },
     "south-measure": {
@@ -183,7 +133,7 @@
           "kind": "measurement",
           "id": "south-measure",
           "version": 1,
-          "sha256": "3905c85d4371a2d61f5db606329ad0a0f9bcbdc5a4b74727f7a966b2e10e7efe"
+          "sha256": "770402d70e0fe519aa43348263f154585d03aed9218a530d07608ecaaebd34e9"
         },
         "consumer": {
           "study": {
@@ -193,19 +143,9 @@
           "kind": "run",
           "id": "south-run",
           "version": 0,
-          "sha256": "c3f83358852024f5416b696c46b93b7012c6f78b9abc03d55b98359579000e34"
+          "sha256": "453e7121089d53982883fb2dcb31ccde83d2cbf9e67616b73a8aa2cc3d8fea7b"
         },
-        "map": null,
-        "record": {
-          "study": {
-            "id": "south",
-            "synthetic": true
-          },
-          "kind": "run",
-          "id": "south-run",
-          "version": 0,
-          "sha256": "c3f83358852024f5416b696c46b93b7012c6f78b9abc03d55b98359579000e34"
-        }
+        "map": null
       }
     },
     "south-run": {
@@ -218,7 +158,7 @@
           "kind": "run",
           "id": "south-run",
           "version": 0,
-          "sha256": "c3f83358852024f5416b696c46b93b7012c6f78b9abc03d55b98359579000e34"
+          "sha256": "453e7121089d53982883fb2dcb31ccde83d2cbf9e67616b73a8aa2cc3d8fea7b"
         },
         "consumer": {
           "study": {
@@ -228,19 +168,9 @@
           "kind": "sentence",
           "id": "talk",
           "version": 1,
-          "sha256": "52696658c0abe1207d37fcf56c2eaebb693fa690bb8299be827432d725849abc"
+          "sha256": "71c233c92d2aaa30566fae5515cf5b4b264025d53aac79343c003bdba2c69a0c"
         },
-        "map": null,
-        "record": {
-          "study": {
-            "id": "south",
-            "synthetic": true
-          },
-          "kind": "sentence",
-          "id": "talk",
-          "version": 1,
-          "sha256": "52696658c0abe1207d37fcf56c2eaebb693fa690bb8299be827432d725849abc"
-        }
+        "map": null
       }
     },
     "run": {
@@ -253,7 +183,7 @@
           "kind": "run",
           "id": "A1",
           "version": 0,
-          "sha256": "bbd6d9c6b5c7153339f6835a0b69199b815ae38764f4654424f72daf16cb8154"
+          "sha256": "7713a4c52f917a9b6e2343120df192ff6b35a3cfbed0c38061a6c48eb76f7c15"
         },
         "consumer": {
           "study": {
@@ -263,19 +193,9 @@
           "kind": "table",
           "id": "table",
           "version": 1,
-          "sha256": "bad07499dd7821cbb1827f41936e0dda4101be688c0b2d0c7414b2a94bc40770"
+          "sha256": "8c739688eec27d3fa65597cd3186793f938fc8a5d51e257c7728a50ead909307"
         },
-        "map": null,
-        "record": {
-          "study": {
-            "id": "north",
-            "synthetic": true
-          },
-          "kind": "table",
-          "id": "table",
-          "version": 1,
-          "sha256": "bad07499dd7821cbb1827f41936e0dda4101be688c0b2d0c7414b2a94bc40770"
-        }
+        "map": null
       },
       "figure": {
         "ref": {
@@ -286,7 +206,7 @@
           "kind": "run",
           "id": "A1",
           "version": 0,
-          "sha256": "bbd6d9c6b5c7153339f6835a0b69199b815ae38764f4654424f72daf16cb8154"
+          "sha256": "7713a4c52f917a9b6e2343120df192ff6b35a3cfbed0c38061a6c48eb76f7c15"
         },
         "consumer": {
           "study": {
@@ -296,19 +216,9 @@
           "kind": "figure",
           "id": "figure",
           "version": 1,
-          "sha256": "8ee236422cf28476eb7321f1b16aa41daa2a8da15d45ac8402205d270f19b060"
+          "sha256": "ee0af5aabe958ab28fa22239339b597da94260543f433fc7d3588e8875a00aff"
         },
-        "map": null,
-        "record": {
-          "study": {
-            "id": "north",
-            "synthetic": true
-          },
-          "kind": "figure",
-          "id": "figure",
-          "version": 1,
-          "sha256": "8ee236422cf28476eb7321f1b16aa41daa2a8da15d45ac8402205d270f19b060"
-        }
+        "map": null
       },
       "hypothesis": {
         "ref": {
@@ -319,7 +229,7 @@
           "kind": "run",
           "id": "A1",
           "version": 0,
-          "sha256": "bbd6d9c6b5c7153339f6835a0b69199b815ae38764f4654424f72daf16cb8154"
+          "sha256": "7713a4c52f917a9b6e2343120df192ff6b35a3cfbed0c38061a6c48eb76f7c15"
         },
         "consumer": {
           "study": {
@@ -329,19 +239,9 @@
           "kind": "hypothesis",
           "id": "hypothesis",
           "version": 1,
-          "sha256": "829d4cf4804ac47f32ef92e0a7830d2f69fd388de66f845ed4cb9adb8fab87e4"
+          "sha256": "2c1540e828bb09abc19348859ca0f9e65887ba1bf37bb609f4d65d7450e9c0ea"
         },
-        "map": null,
-        "record": {
-          "study": {
-            "id": "north",
-            "synthetic": true
-          },
-          "kind": "hypothesis",
-          "id": "hypothesis",
-          "version": 1,
-          "sha256": "829d4cf4804ac47f32ef92e0a7830d2f69fd388de66f845ed4cb9adb8fab87e4"
-        }
+        "map": null
       }
     },
     "table": {
@@ -354,7 +254,7 @@
           "kind": "table",
           "id": "table",
           "version": 1,
-          "sha256": "bad07499dd7821cbb1827f41936e0dda4101be688c0b2d0c7414b2a94bc40770"
+          "sha256": "8c739688eec27d3fa65597cd3186793f938fc8a5d51e257c7728a50ead909307"
         },
         "consumer": {
           "study": {
@@ -364,19 +264,9 @@
           "kind": "sentence",
           "id": "result",
           "version": 1,
-          "sha256": "4ada5ca0f7c05db29ede36af62b6a966d895d88f02339ad903f9679825caef09"
+          "sha256": "92c1a017e1fa961e04f4bcc8c95a327eddd5f8e4bce0fdd7102ae83665a19986"
         },
-        "map": null,
-        "record": {
-          "study": {
-            "id": "north",
-            "synthetic": true
-          },
-          "kind": "sentence",
-          "id": "result",
-          "version": 1,
-          "sha256": "4ada5ca0f7c05db29ede36af62b6a966d895d88f02339ad903f9679825caef09"
-        }
+        "map": null
       }
     },
     "figure": {
@@ -389,7 +279,7 @@
           "kind": "figure",
           "id": "figure",
           "version": 1,
-          "sha256": "8ee236422cf28476eb7321f1b16aa41daa2a8da15d45ac8402205d270f19b060"
+          "sha256": "ee0af5aabe958ab28fa22239339b597da94260543f433fc7d3588e8875a00aff"
         },
         "consumer": {
           "study": {
@@ -399,19 +289,9 @@
           "kind": "sentence",
           "id": "abstract",
           "version": 1,
-          "sha256": "96ea1fbc9451c593575a4b9b69c9ff54e11a9f1f927077e2bdbce3cd98f49ccb"
+          "sha256": "df1c10e4651fd6b1fc082e55febcf9971879c2c05693fdf89b57c2d1ce3a5271"
         },
-        "map": null,
-        "record": {
-          "study": {
-            "id": "north",
-            "synthetic": true
-          },
-          "kind": "sentence",
-          "id": "abstract",
-          "version": 1,
-          "sha256": "96ea1fbc9451c593575a4b9b69c9ff54e11a9f1f927077e2bdbce3cd98f49ccb"
-        }
+        "map": null
       },
       "discussion": {
         "ref": {
@@ -422,7 +302,7 @@
           "kind": "figure",
           "id": "figure",
           "version": 1,
-          "sha256": "8ee236422cf28476eb7321f1b16aa41daa2a8da15d45ac8402205d270f19b060"
+          "sha256": "ee0af5aabe958ab28fa22239339b597da94260543f433fc7d3588e8875a00aff"
         },
         "consumer": {
           "study": {
@@ -432,19 +312,9 @@
           "kind": "sentence",
           "id": "discussion",
           "version": 1,
-          "sha256": "044c16ca7038991ea26ef238fa0bf70c09d471cab4f8d4a378ae158f8cc5459e"
+          "sha256": "81d0d85d0fc423dcacc745b4ffe01e351fd6acbee02f8afc397fe30564b84cc2"
         },
-        "map": null,
-        "record": {
-          "study": {
-            "id": "north",
-            "synthetic": true
-          },
-          "kind": "sentence",
-          "id": "discussion",
-          "version": 1,
-          "sha256": "044c16ca7038991ea26ef238fa0bf70c09d471cab4f8d4a378ae158f8cc5459e"
-        }
+        "map": null
       }
     },
     "hypothesis": {
@@ -457,7 +327,7 @@
           "kind": "hypothesis",
           "id": "hypothesis",
           "version": 1,
-          "sha256": "829d4cf4804ac47f32ef92e0a7830d2f69fd388de66f845ed4cb9adb8fab87e4"
+          "sha256": "2c1540e828bb09abc19348859ca0f9e65887ba1bf37bb609f4d65d7450e9c0ea"
         },
         "consumer": {
           "study": {
@@ -467,21 +337,11 @@
           "kind": "model",
           "id": "element",
           "version": 1,
-          "sha256": "6e993d569acbb60bc85cb939461581457d1be8727e619eb28c6247fccb940f46"
+          "sha256": "485ea1ec9d90dae63abe34a93238cc3398f32c0ae33312bc270b2bb36386917d"
         },
         "map": {
           "relation": "body",
           "moderator": "interaction"
-        },
-        "record": {
-          "study": {
-            "id": "north",
-            "synthetic": true
-          },
-          "kind": "model",
-          "id": "element",
-          "version": 1,
-          "sha256": "6e993d569acbb60bc85cb939461581457d1be8727e619eb28c6247fccb940f46"
         }
       },
       "theory": {
@@ -493,7 +353,7 @@
           "kind": "hypothesis",
           "id": "hypothesis",
           "version": 1,
-          "sha256": "829d4cf4804ac47f32ef92e0a7830d2f69fd388de66f845ed4cb9adb8fab87e4"
+          "sha256": "2c1540e828bb09abc19348859ca0f9e65887ba1bf37bb609f4d65d7450e9c0ea"
         },
         "consumer": {
           "study": {
@@ -503,19 +363,9 @@
           "kind": "sentence",
           "id": "theory",
           "version": 1,
-          "sha256": "ff8794e158b4efd9d4f6c85a9e2f4f62b3d75b6f60891aec97e182cb554a2f57"
+          "sha256": "3c9ad89d125bafed1fb5e5fb2433ff62aab3dc2e9874bf2e823e6d2e081e2bd8"
         },
-        "map": null,
-        "record": {
-          "study": {
-            "id": "north",
-            "synthetic": true
-          },
-          "kind": "sentence",
-          "id": "theory",
-          "version": 1,
-          "sha256": "ff8794e158b4efd9d4f6c85a9e2f4f62b3d75b6f60891aec97e182cb554a2f57"
-        }
+        "map": null
       }
     },
     "element": {
@@ -528,7 +378,7 @@
           "kind": "model",
           "id": "element",
           "version": 1,
-          "sha256": "6e993d569acbb60bc85cb939461581457d1be8727e619eb28c6247fccb940f46"
+          "sha256": "485ea1ec9d90dae63abe34a93238cc3398f32c0ae33312bc270b2bb36386917d"
         },
         "consumer": {
           "study": {
@@ -538,20 +388,10 @@
           "kind": "sentence",
           "id": "background",
           "version": 1,
-          "sha256": "e740dc812e835478ea107f24e47ff121a0de13d16b9f9a854836fbcb3a0ea32a"
+          "sha256": "8674ac98d24db5132b5cab513e8b9733d4158a6f5079f54733c9bd35ee343f16"
         },
         "map": {
           "body": "a"
-        },
-        "record": {
-          "study": {
-            "id": "north",
-            "synthetic": true
-          },
-          "kind": "sentence",
-          "id": "background",
-          "version": 1,
-          "sha256": "e740dc812e835478ea107f24e47ff121a0de13d16b9f9a854836fbcb3a0ea32a"
         }
       },
       "method": {
@@ -563,7 +403,7 @@
           "kind": "model",
           "id": "element",
           "version": 1,
-          "sha256": "6e993d569acbb60bc85cb939461581457d1be8727e619eb28c6247fccb940f46"
+          "sha256": "485ea1ec9d90dae63abe34a93238cc3398f32c0ae33312bc270b2bb36386917d"
         },
         "consumer": {
           "study": {
@@ -573,20 +413,10 @@
           "kind": "sentence",
           "id": "method",
           "version": 1,
-          "sha256": "e1f88f9b819aec1a23207b06c5117cb7828d7b55556ff9bf16a52e9cc757c197"
+          "sha256": "c6717148d65113c515a32ca7c27f3763a769ba43be9cf6d882712c67bc2d0786"
         },
         "map": {
           "body": "a"
-        },
-        "record": {
-          "study": {
-            "id": "north",
-            "synthetic": true
-          },
-          "kind": "sentence",
-          "id": "method",
-          "version": 1,
-          "sha256": "e1f88f9b819aec1a23207b06c5117cb7828d7b55556ff9bf16a52e9cc757c197"
         }
       },
       "summary": {
@@ -598,7 +428,7 @@
           "kind": "model",
           "id": "element",
           "version": 1,
-          "sha256": "6e993d569acbb60bc85cb939461581457d1be8727e619eb28c6247fccb940f46"
+          "sha256": "485ea1ec9d90dae63abe34a93238cc3398f32c0ae33312bc270b2bb36386917d"
         },
         "consumer": {
           "study": {
@@ -608,20 +438,10 @@
           "kind": "sentence",
           "id": "summary",
           "version": 1,
-          "sha256": "a36fd92ed354ac2556b911d34d6cef23ea6dcc06a0b16c5efa2b834a402081ec"
+          "sha256": "ab8e690157650d61b343523237a44329ad2b50dd2db264459aab676c74850a1b"
         },
         "map": {
           "body": "a"
-        },
-        "record": {
-          "study": {
-            "id": "north",
-            "synthetic": true
-          },
-          "kind": "sentence",
-          "id": "summary",
-          "version": 1,
-          "sha256": "a36fd92ed354ac2556b911d34d6cef23ea6dcc06a0b16c5efa2b834a402081ec"
         }
       },
       "condition": {
@@ -633,7 +453,7 @@
           "kind": "model",
           "id": "element",
           "version": 1,
-          "sha256": "6e993d569acbb60bc85cb939461581457d1be8727e619eb28c6247fccb940f46"
+          "sha256": "485ea1ec9d90dae63abe34a93238cc3398f32c0ae33312bc270b2bb36386917d"
         },
         "consumer": {
           "study": {
@@ -643,20 +463,10 @@
           "kind": "sentence",
           "id": "condition",
           "version": 1,
-          "sha256": "fd6cd5c4c4c8c5546335940826e54ded7f8fa834ce095003fe17f621be06a7c8"
+          "sha256": "77acceb3ffe605adc16ba392de2b05c679bf1b0eb9c2090e43990df0e13f93da"
         },
         "map": {
           "interaction": "a"
-        },
-        "record": {
-          "study": {
-            "id": "north",
-            "synthetic": true
-          },
-          "kind": "sentence",
-          "id": "condition",
-          "version": 1,
-          "sha256": "fd6cd5c4c4c8c5546335940826e54ded7f8fa834ce095003fe17f621be06a7c8"
         }
       },
       "conclusion": {
@@ -668,7 +478,7 @@
           "kind": "model",
           "id": "element",
           "version": 1,
-          "sha256": "6e993d569acbb60bc85cb939461581457d1be8727e619eb28c6247fccb940f46"
+          "sha256": "485ea1ec9d90dae63abe34a93238cc3398f32c0ae33312bc270b2bb36386917d"
         },
         "consumer": {
           "study": {
@@ -678,21 +488,36 @@
           "kind": "sentence",
           "id": "conclusion",
           "version": 1,
-          "sha256": "95a2e878232de1918078a57dd62a6aef60a59be43b2548118bcc963b2b2dad6c"
+          "sha256": "d75b283597ea29ed790b69ce87a4ef979d865477b404ac99e1f2a189de6d73dc"
         },
         "map": {
           "interaction": "a"
+        }
+      }
+    },
+    "aside": {
+      "appendix": {
+        "ref": {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "citation",
+          "id": "aside",
+          "version": 1,
+          "sha256": "10956134ef4b5aa0e7fa1f43cf11370349909a04f53348810a8b62d3e159c5b9"
         },
-        "record": {
+        "consumer": {
           "study": {
             "id": "north",
             "synthetic": true
           },
           "kind": "sentence",
-          "id": "conclusion",
+          "id": "appendix",
           "version": 1,
-          "sha256": "95a2e878232de1918078a57dd62a6aef60a59be43b2548118bcc963b2b2dad6c"
-        }
+          "sha256": "8129e1279381bb79f8c465a34b24cd04696e4cf7b86bb8ae5386f25c9a8edd32"
+        },
+        "map": null
       }
     }
   },
@@ -756,7 +581,27 @@
       "kind": "sentence",
       "id": "abstract",
       "version": 1,
-      "sha256": "96ea1fbc9451c593575a4b9b69c9ff54e11a9f1f927077e2bdbce3cd98f49ccb"
+      "sha256": "df1c10e4651fd6b1fc082e55febcf9971879c2c05693fdf89b57c2d1ce3a5271"
+    },
+    "appendix": {
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "sentence",
+      "id": "appendix",
+      "version": 1,
+      "sha256": "8129e1279381bb79f8c465a34b24cd04696e4cf7b86bb8ae5386f25c9a8edd32"
+    },
+    "aside": {
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "citation",
+      "id": "aside",
+      "version": 1,
+      "sha256": "10956134ef4b5aa0e7fa1f43cf11370349909a04f53348810a8b62d3e159c5b9"
     },
     "background": {
       "study": {
@@ -766,7 +611,7 @@
       "kind": "sentence",
       "id": "background",
       "version": 1,
-      "sha256": "e740dc812e835478ea107f24e47ff121a0de13d16b9f9a854836fbcb3a0ea32a"
+      "sha256": "8674ac98d24db5132b5cab513e8b9733d4158a6f5079f54733c9bd35ee343f16"
     },
     "coding": {
       "study": {
@@ -786,7 +631,7 @@
       "kind": "sentence",
       "id": "conclusion",
       "version": 1,
-      "sha256": "95a2e878232de1918078a57dd62a6aef60a59be43b2548118bcc963b2b2dad6c"
+      "sha256": "d75b283597ea29ed790b69ce87a4ef979d865477b404ac99e1f2a189de6d73dc"
     },
     "condition": {
       "study": {
@@ -796,7 +641,7 @@
       "kind": "sentence",
       "id": "condition",
       "version": 1,
-      "sha256": "fd6cd5c4c4c8c5546335940826e54ded7f8fa834ce095003fe17f621be06a7c8"
+      "sha256": "77acceb3ffe605adc16ba392de2b05c679bf1b0eb9c2090e43990df0e13f93da"
     },
     "discussion": {
       "study": {
@@ -806,7 +651,7 @@
       "kind": "sentence",
       "id": "discussion",
       "version": 1,
-      "sha256": "044c16ca7038991ea26ef238fa0bf70c09d471cab4f8d4a378ae158f8cc5459e"
+      "sha256": "81d0d85d0fc423dcacc745b4ffe01e351fd6acbee02f8afc397fe30564b84cc2"
     },
     "element": {
       "study": {
@@ -816,7 +661,7 @@
       "kind": "model",
       "id": "element",
       "version": 1,
-      "sha256": "6e993d569acbb60bc85cb939461581457d1be8727e619eb28c6247fccb940f46"
+      "sha256": "485ea1ec9d90dae63abe34a93238cc3398f32c0ae33312bc270b2bb36386917d"
     },
     "figure": {
       "study": {
@@ -826,7 +671,7 @@
       "kind": "figure",
       "id": "figure",
       "version": 1,
-      "sha256": "8ee236422cf28476eb7321f1b16aa41daa2a8da15d45ac8402205d270f19b060"
+      "sha256": "ee0af5aabe958ab28fa22239339b597da94260543f433fc7d3588e8875a00aff"
     },
     "hypothesis": {
       "study": {
@@ -836,7 +681,7 @@
       "kind": "hypothesis",
       "id": "hypothesis",
       "version": 1,
-      "sha256": "829d4cf4804ac47f32ef92e0a7830d2f69fd388de66f845ed4cb9adb8fab87e4"
+      "sha256": "2c1540e828bb09abc19348859ca0f9e65887ba1bf37bb609f4d65d7450e9c0ea"
     },
     "measure": {
       "study": {
@@ -856,7 +701,7 @@
       "kind": "sentence",
       "id": "method",
       "version": 1,
-      "sha256": "e1f88f9b819aec1a23207b06c5117cb7828d7b55556ff9bf16a52e9cc757c197"
+      "sha256": "c6717148d65113c515a32ca7c27f3763a769ba43be9cf6d882712c67bc2d0786"
     },
     "result": {
       "study": {
@@ -866,7 +711,7 @@
       "kind": "sentence",
       "id": "result",
       "version": 1,
-      "sha256": "4ada5ca0f7c05db29ede36af62b6a966d895d88f02339ad903f9679825caef09"
+      "sha256": "92c1a017e1fa961e04f4bcc8c95a327eddd5f8e4bce0fdd7102ae83665a19986"
     },
     "ruleset": {
       "study": {
@@ -886,7 +731,7 @@
       "kind": "run",
       "id": "A1",
       "version": 0,
-      "sha256": "bbd6d9c6b5c7153339f6835a0b69199b815ae38764f4654424f72daf16cb8154"
+      "sha256": "7713a4c52f917a9b6e2343120df192ff6b35a3cfbed0c38061a6c48eb76f7c15"
     },
     "south-coding": {
       "study": {
@@ -896,7 +741,7 @@
       "kind": "coding",
       "id": "south-coding",
       "version": 1,
-      "sha256": "6e91f02accf531e7b187840dd75e3fd93de0a23747e970bc90f39b97fe8db514"
+      "sha256": "c11d45ba608ddc0f951b57fb38000157d95c3ed753afa9454dc645de2e4c720b"
     },
     "south-measure": {
       "study": {
@@ -906,7 +751,7 @@
       "kind": "measurement",
       "id": "south-measure",
       "version": 1,
-      "sha256": "3905c85d4371a2d61f5db606329ad0a0f9bcbdc5a4b74727f7a966b2e10e7efe"
+      "sha256": "770402d70e0fe519aa43348263f154585d03aed9218a530d07608ecaaebd34e9"
     },
     "south-run": {
       "study": {
@@ -916,7 +761,7 @@
       "kind": "run",
       "id": "south-run",
       "version": 0,
-      "sha256": "c3f83358852024f5416b696c46b93b7012c6f78b9abc03d55b98359579000e34"
+      "sha256": "453e7121089d53982883fb2dcb31ccde83d2cbf9e67616b73a8aa2cc3d8fea7b"
     },
     "summary": {
       "study": {
@@ -926,7 +771,7 @@
       "kind": "sentence",
       "id": "summary",
       "version": 1,
-      "sha256": "a36fd92ed354ac2556b911d34d6cef23ea6dcc06a0b16c5efa2b834a402081ec"
+      "sha256": "ab8e690157650d61b343523237a44329ad2b50dd2db264459aab676c74850a1b"
     },
     "table": {
       "study": {
@@ -936,7 +781,7 @@
       "kind": "table",
       "id": "table",
       "version": 1,
-      "sha256": "bad07499dd7821cbb1827f41936e0dda4101be688c0b2d0c7414b2a94bc40770"
+      "sha256": "8c739688eec27d3fa65597cd3186793f938fc8a5d51e257c7728a50ead909307"
     },
     "talk": {
       "study": {
@@ -946,7 +791,7 @@
       "kind": "sentence",
       "id": "talk",
       "version": 1,
-      "sha256": "52696658c0abe1207d37fcf56c2eaebb693fa690bb8299be827432d725849abc"
+      "sha256": "71c233c92d2aaa30566fae5515cf5b4b264025d53aac79343c003bdba2c69a0c"
     },
     "theory": {
       "study": {
@@ -956,7 +801,7 @@
       "kind": "sentence",
       "id": "theory",
       "version": 1,
-      "sha256": "ff8794e158b4efd9d4f6c85a9e2f4f62b3d75b6f60891aec97e182cb554a2f57"
+      "sha256": "3c9ad89d125bafed1fb5e5fb2433ff62aab3dc2e9874bf2e823e6d2e081e2bd8"
     }
   },
   "grants": [
@@ -1197,25 +1042,37 @@
         "authorization": "own",
         "job": "job-A1",
         "proposal": "measurement-upgrade",
-        "limit": 1
+        "limit": 1,
+        "bound": {
+          "rerun": "upgrade",
+          "step": "A",
+          "gen": 1
+        }
       },
       {
         "authorization": "another",
         "job": "job-A2",
         "proposal": "measurement-upgrade",
-        "limit": 1
+        "limit": 1,
+        "bound": null
       },
       {
         "authorization": "replacement",
         "job": "job-A3",
         "proposal": "measurement-upgrade",
-        "limit": 1
+        "limit": 1,
+        "bound": null
       },
       {
         "authorization": "retry",
         "job": "job-A4",
         "proposal": "measurement-upgrade",
-        "limit": 1
+        "limit": 1,
+        "bound": {
+          "rerun": "upgrade",
+          "step": "A",
+          "gen": 2
+        }
       }
     ],
     "trusted": [
@@ -1226,380 +1083,36 @@
     ],
     "receipts": [
       {
-        "inputs": [
-          {
-            "path": "input.csv",
-            "sha256": "ff3a1e1baaa455e3852d38c0c3a316645938b780238fef7e8aca91e95aba0d81"
-          },
-          {
-            "path": "measurement.json",
-            "sha256": "93a21fc8478b1ffe1b0234a8340cf9def98cba1c506e95b4a6cf4b6cd77c7032"
-          }
-        ],
-        "outputs": {
-          "membership": "e6250325f39306b47d4868092171291a97c16a5e8573543b329cc98de30d735b",
-          "unit": "2139822d0f6136c0f47cfe35813662d85e99ae3f2ae145085b6e3ba161c12a11",
-          "sample": "1fe583cf1448b61e3ed7e13756330a7119e2eccb58d4d793a826d77f93dddc32"
-        },
-        "term": "mean",
-        "n": 4,
-        "tables": {
-          "membership": [
-            [
-              "sun-aggregate",
-              "sun",
-              1,
-              1
-            ],
-            [
-              "moon-aggregate",
-              "moon",
-              1,
-              1
-            ],
-            [
-              "pine-aggregate",
-              "pine",
-              1,
-              1
-            ],
-            [
-              "lake-aggregate",
-              "lake",
-              1,
-              1
-            ]
-          ],
-          "unit": [
-            [
-              "sun",
-              "20",
-              "100",
-              "0.20"
-            ],
-            [
-              "moon",
-              "21",
-              "100",
-              "0.21"
-            ],
-            [
-              "pine",
-              "15",
-              "100",
-              "0.15"
-            ],
-            [
-              "lake",
-              "30",
-              "100",
-              "0.30"
-            ]
-          ],
-          "sample": [
-            [
-              "sun"
-            ],
-            [
-              "moon"
-            ],
-            [
-              "pine"
-            ],
-            [
-              "lake"
-            ]
-          ]
-        },
-        "estimate": "0.215",
+        "run": "A1",
+        "run_sha256": "7713a4c52f917a9b6e2343120df192ff6b35a3cfbed0c38061a6c48eb76f7c15",
         "job": "job-A1",
         "authorization": "own",
         "proposal": "measurement-upgrade",
-        "content_sha256": "a09418ae7b3649a8d5f4846d45c4172ae6a8e1581e781f1de0b36289528b8eac",
-        "run": "A1",
-        "run_sha256": "bbd6d9c6b5c7153339f6835a0b69199b815ae38764f4654424f72daf16cb8154"
+        "content_sha256": "a09418ae7b3649a8d5f4846d45c4172ae6a8e1581e781f1de0b36289528b8eac"
       },
       {
-        "inputs": [
-          {
-            "path": "input.csv",
-            "sha256": "ff3a1e1baaa455e3852d38c0c3a316645938b780238fef7e8aca91e95aba0d81"
-          },
-          {
-            "path": "measurement.json",
-            "sha256": "93a21fc8478b1ffe1b0234a8340cf9def98cba1c506e95b4a6cf4b6cd77c7032"
-          }
-        ],
-        "outputs": {
-          "membership": "e6250325f39306b47d4868092171291a97c16a5e8573543b329cc98de30d735b",
-          "unit": "2139822d0f6136c0f47cfe35813662d85e99ae3f2ae145085b6e3ba161c12a11",
-          "sample": "1fe583cf1448b61e3ed7e13756330a7119e2eccb58d4d793a826d77f93dddc32"
-        },
-        "term": "mean",
-        "n": 4,
-        "tables": {
-          "membership": [
-            [
-              "sun-aggregate",
-              "sun",
-              1,
-              1
-            ],
-            [
-              "moon-aggregate",
-              "moon",
-              1,
-              1
-            ],
-            [
-              "pine-aggregate",
-              "pine",
-              1,
-              1
-            ],
-            [
-              "lake-aggregate",
-              "lake",
-              1,
-              1
-            ]
-          ],
-          "unit": [
-            [
-              "sun",
-              "20",
-              "100",
-              "0.20"
-            ],
-            [
-              "moon",
-              "21",
-              "100",
-              "0.21"
-            ],
-            [
-              "pine",
-              "15",
-              "100",
-              "0.15"
-            ],
-            [
-              "lake",
-              "30",
-              "100",
-              "0.30"
-            ]
-          ],
-          "sample": [
-            [
-              "sun"
-            ],
-            [
-              "moon"
-            ],
-            [
-              "pine"
-            ],
-            [
-              "lake"
-            ]
-          ]
-        },
-        "estimate": "0.215",
+        "run": "A2",
+        "run_sha256": "ab71de69e89dc25e180927fd75cdcb30ab9ef6827ae18d5db40d6def64261d7e",
         "job": "job-A2",
         "authorization": "another",
         "proposal": "measurement-upgrade",
-        "content_sha256": "a09418ae7b3649a8d5f4846d45c4172ae6a8e1581e781f1de0b36289528b8eac",
-        "run": "A2",
-        "run_sha256": "813b8852ecfc7b208d2e250a3f470ecc2f4cf995e6b1815377872dd245a32f45"
+        "content_sha256": "a09418ae7b3649a8d5f4846d45c4172ae6a8e1581e781f1de0b36289528b8eac"
       },
       {
-        "inputs": [
-          {
-            "path": "input.csv",
-            "sha256": "ff3a1e1baaa455e3852d38c0c3a316645938b780238fef7e8aca91e95aba0d81"
-          },
-          {
-            "path": "measurement.json",
-            "sha256": "93a21fc8478b1ffe1b0234a8340cf9def98cba1c506e95b4a6cf4b6cd77c7032"
-          }
-        ],
-        "outputs": {
-          "membership": "e6250325f39306b47d4868092171291a97c16a5e8573543b329cc98de30d735b",
-          "unit": "80292fd4c2ef29b9fc77d3432c3ab9a9dc6d86dc48692d0828bd3c6ec3638af3",
-          "sample": "1fe583cf1448b61e3ed7e13756330a7119e2eccb58d4d793a826d77f93dddc32"
-        },
-        "term": "mean",
-        "n": 4,
-        "tables": {
-          "membership": [
-            [
-              "sun-aggregate",
-              "sun",
-              1,
-              1
-            ],
-            [
-              "moon-aggregate",
-              "moon",
-              1,
-              1
-            ],
-            [
-              "pine-aggregate",
-              "pine",
-              1,
-              1
-            ],
-            [
-              "lake-aggregate",
-              "lake",
-              1,
-              1
-            ]
-          ],
-          "unit": [
-            [
-              "sun",
-              "20",
-              "100",
-              "0.200"
-            ],
-            [
-              "moon",
-              "21",
-              "100",
-              "0.21"
-            ],
-            [
-              "pine",
-              "15",
-              "100",
-              "0.15"
-            ],
-            [
-              "lake",
-              "30",
-              "100",
-              "0.30"
-            ]
-          ],
-          "sample": [
-            [
-              "sun"
-            ],
-            [
-              "moon"
-            ],
-            [
-              "pine"
-            ],
-            [
-              "lake"
-            ]
-          ]
-        },
-        "estimate": "0.215",
+        "run": "A3",
+        "run_sha256": "7c1b67f6892c15a134524d22b3888d6f3b569447ce2379960b71223b3fd7de73",
         "job": "job-A3",
         "authorization": "replacement",
         "proposal": "measurement-upgrade",
-        "content_sha256": "a09418ae7b3649a8d5f4846d45c4172ae6a8e1581e781f1de0b36289528b8eac",
-        "run": "A3",
-        "run_sha256": "fb7d7afe179d66cb23a565486c0bf56ad8193942b5decb42a73f922fafe0da55"
+        "content_sha256": "a09418ae7b3649a8d5f4846d45c4172ae6a8e1581e781f1de0b36289528b8eac"
       },
       {
-        "inputs": [
-          {
-            "path": "input.csv",
-            "sha256": "ff3a1e1baaa455e3852d38c0c3a316645938b780238fef7e8aca91e95aba0d81"
-          },
-          {
-            "path": "measurement.json",
-            "sha256": "93a21fc8478b1ffe1b0234a8340cf9def98cba1c506e95b4a6cf4b6cd77c7032"
-          }
-        ],
-        "outputs": {
-          "membership": "e6250325f39306b47d4868092171291a97c16a5e8573543b329cc98de30d735b",
-          "unit": "2139822d0f6136c0f47cfe35813662d85e99ae3f2ae145085b6e3ba161c12a11",
-          "sample": "1fe583cf1448b61e3ed7e13756330a7119e2eccb58d4d793a826d77f93dddc32"
-        },
-        "term": "mean",
-        "n": 4,
-        "tables": {
-          "membership": [
-            [
-              "sun-aggregate",
-              "sun",
-              1,
-              1
-            ],
-            [
-              "moon-aggregate",
-              "moon",
-              1,
-              1
-            ],
-            [
-              "pine-aggregate",
-              "pine",
-              1,
-              1
-            ],
-            [
-              "lake-aggregate",
-              "lake",
-              1,
-              1
-            ]
-          ],
-          "unit": [
-            [
-              "sun",
-              "20",
-              "100",
-              "0.20"
-            ],
-            [
-              "moon",
-              "21",
-              "100",
-              "0.21"
-            ],
-            [
-              "pine",
-              "15",
-              "100",
-              "0.15"
-            ],
-            [
-              "lake",
-              "30",
-              "100",
-              "0.30"
-            ]
-          ],
-          "sample": [
-            [
-              "sun"
-            ],
-            [
-              "moon"
-            ],
-            [
-              "pine"
-            ],
-            [
-              "lake"
-            ]
-          ]
-        },
-        "estimate": "0.215",
+        "run": "A4",
+        "run_sha256": "a86ff7f5647010212eff43e5b19fa994f4dae4cd9a609c4d8a7a5e7fd7bc1644",
         "job": "job-A4",
         "authorization": "retry",
         "proposal": "measurement-upgrade",
-        "content_sha256": "a09418ae7b3649a8d5f4846d45c4172ae6a8e1581e781f1de0b36289528b8eac",
-        "run": "A4",
-        "run_sha256": "5080f128c512e39e82a400fe691c2003c0ee180636fb65a9e396df58cc423269"
+        "content_sha256": "a09418ae7b3649a8d5f4846d45c4172ae6a8e1581e781f1de0b36289528b8eac"
       }
     ],
     "events": [
@@ -1635,7 +1148,472 @@
         "op": "receipt",
         "run": "A4"
       }
-    ]
+    ],
+    "bases": {
+      "B": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "id": "B0",
+        "kind": "run",
+        "version": 0,
+        "sha256": "7dde56e1f991b40bab404332f64700743f3e66088b23fd057f9b656e1ee260c7"
+      }
+    }
+  },
+  "contents": {
+    "ruleset": {
+      "name": "ruleset",
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "ruleset",
+      "sources": []
+    },
+    "coding": {
+      "name": "coding",
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "coding",
+      "sources": [
+        {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "ruleset",
+          "id": "reply",
+          "version": 1,
+          "sha256": "de0989319b9afb4d060921de0afb11a0f6203c63d5cf7e86b56195054424ca1f"
+        }
+      ]
+    },
+    "measure": {
+      "name": "measure",
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "measurement",
+      "sources": [
+        {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "coding",
+          "id": "reply",
+          "version": 2,
+          "sha256": "9159ab025f8699314f753af4d5f43af4bcb59a93c188ad07fc67b4ee74af00e9"
+        }
+      ]
+    },
+    "run": {
+      "name": "run",
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "run",
+      "sources": [
+        {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "measurement",
+          "id": "reply",
+          "version": 2,
+          "sha256": "d15e0da343a2b054032daa9f66d1bcb8e000d4d9e6a659cefa28a73b40572db1"
+        }
+      ]
+    },
+    "figure": {
+      "name": "figure",
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "figure",
+      "sources": [
+        {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "run",
+          "id": "A1",
+          "version": 0,
+          "sha256": "7713a4c52f917a9b6e2343120df192ff6b35a3cfbed0c38061a6c48eb76f7c15"
+        }
+      ],
+      "state": "accepted"
+    },
+    "abstract": {
+      "name": "abstract",
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "sentence",
+      "sources": [
+        {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "figure",
+          "id": "figure",
+          "version": 1,
+          "sha256": "ee0af5aabe958ab28fa22239339b597da94260543f433fc7d3588e8875a00aff"
+        }
+      ],
+      "state": "accepted"
+    },
+    "aside": {
+      "name": "aside",
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "citation",
+      "sources": []
+    },
+    "appendix": {
+      "name": "appendix",
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "sentence",
+      "sources": [
+        {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "citation",
+          "id": "aside",
+          "version": 1,
+          "sha256": "10956134ef4b5aa0e7fa1f43cf11370349909a04f53348810a8b62d3e159c5b9"
+        }
+      ],
+      "state": "accepted"
+    },
+    "hypothesis": {
+      "name": "hypothesis",
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "hypothesis",
+      "sources": [
+        {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "run",
+          "id": "A1",
+          "version": 0,
+          "sha256": "7713a4c52f917a9b6e2343120df192ff6b35a3cfbed0c38061a6c48eb76f7c15"
+        }
+      ]
+    },
+    "element": {
+      "name": "element",
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "model",
+      "sources": [
+        {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "hypothesis",
+          "id": "hypothesis",
+          "version": 1,
+          "sha256": "2c1540e828bb09abc19348859ca0f9e65887ba1bf37bb609f4d65d7450e9c0ea"
+        }
+      ]
+    },
+    "background": {
+      "name": "background",
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "sentence",
+      "sources": [
+        {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "model",
+          "id": "element",
+          "version": 1,
+          "sha256": "485ea1ec9d90dae63abe34a93238cc3398f32c0ae33312bc270b2bb36386917d"
+        }
+      ],
+      "state": "accepted"
+    },
+    "conclusion": {
+      "name": "conclusion",
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "sentence",
+      "sources": [
+        {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "model",
+          "id": "element",
+          "version": 1,
+          "sha256": "485ea1ec9d90dae63abe34a93238cc3398f32c0ae33312bc270b2bb36386917d"
+        }
+      ],
+      "state": "accepted"
+    },
+    "condition": {
+      "name": "condition",
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "sentence",
+      "sources": [
+        {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "model",
+          "id": "element",
+          "version": 1,
+          "sha256": "485ea1ec9d90dae63abe34a93238cc3398f32c0ae33312bc270b2bb36386917d"
+        }
+      ],
+      "state": "accepted"
+    },
+    "discussion": {
+      "name": "discussion",
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "sentence",
+      "sources": [
+        {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "figure",
+          "id": "figure",
+          "version": 1,
+          "sha256": "ee0af5aabe958ab28fa22239339b597da94260543f433fc7d3588e8875a00aff"
+        }
+      ],
+      "state": "accepted"
+    },
+    "method": {
+      "name": "method",
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "sentence",
+      "sources": [
+        {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "model",
+          "id": "element",
+          "version": 1,
+          "sha256": "485ea1ec9d90dae63abe34a93238cc3398f32c0ae33312bc270b2bb36386917d"
+        }
+      ],
+      "state": "accepted"
+    },
+    "table": {
+      "name": "table",
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "table",
+      "sources": [
+        {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "run",
+          "id": "A1",
+          "version": 0,
+          "sha256": "7713a4c52f917a9b6e2343120df192ff6b35a3cfbed0c38061a6c48eb76f7c15"
+        }
+      ],
+      "state": "accepted"
+    },
+    "result": {
+      "name": "result",
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "sentence",
+      "sources": [
+        {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "table",
+          "id": "table",
+          "version": 1,
+          "sha256": "8c739688eec27d3fa65597cd3186793f938fc8a5d51e257c7728a50ead909307"
+        }
+      ],
+      "state": "accepted"
+    },
+    "south-coding": {
+      "name": "south-coding",
+      "study": {
+        "id": "south",
+        "synthetic": true
+      },
+      "kind": "coding",
+      "sources": [
+        {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "ruleset",
+          "id": "reply",
+          "version": 1,
+          "sha256": "de0989319b9afb4d060921de0afb11a0f6203c63d5cf7e86b56195054424ca1f"
+        }
+      ]
+    },
+    "south-measure": {
+      "name": "south-measure",
+      "study": {
+        "id": "south",
+        "synthetic": true
+      },
+      "kind": "measurement",
+      "sources": [
+        {
+          "study": {
+            "id": "south",
+            "synthetic": true
+          },
+          "kind": "coding",
+          "id": "south-coding",
+          "version": 1,
+          "sha256": "c11d45ba608ddc0f951b57fb38000157d95c3ed753afa9454dc645de2e4c720b"
+        }
+      ]
+    },
+    "south-run": {
+      "name": "south-run",
+      "study": {
+        "id": "south",
+        "synthetic": true
+      },
+      "kind": "run",
+      "sources": [
+        {
+          "study": {
+            "id": "south",
+            "synthetic": true
+          },
+          "kind": "measurement",
+          "id": "south-measure",
+          "version": 1,
+          "sha256": "770402d70e0fe519aa43348263f154585d03aed9218a530d07608ecaaebd34e9"
+        }
+      ]
+    },
+    "summary": {
+      "name": "summary",
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "sentence",
+      "sources": [
+        {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "model",
+          "id": "element",
+          "version": 1,
+          "sha256": "485ea1ec9d90dae63abe34a93238cc3398f32c0ae33312bc270b2bb36386917d"
+        }
+      ],
+      "state": "accepted"
+    },
+    "talk": {
+      "name": "talk",
+      "study": {
+        "id": "south",
+        "synthetic": true
+      },
+      "kind": "sentence",
+      "sources": [
+        {
+          "study": {
+            "id": "south",
+            "synthetic": true
+          },
+          "kind": "run",
+          "id": "south-run",
+          "version": 0,
+          "sha256": "453e7121089d53982883fb2dcb31ccde83d2cbf9e67616b73a8aa2cc3d8fea7b"
+        }
+      ],
+      "state": "accepted"
+    },
+    "theory": {
+      "name": "theory",
+      "study": {
+        "id": "north",
+        "synthetic": true
+      },
+      "kind": "sentence",
+      "sources": [
+        {
+          "study": {
+            "id": "north",
+            "synthetic": true
+          },
+          "kind": "hypothesis",
+          "id": "hypothesis",
+          "version": 1,
+          "sha256": "2c1540e828bb09abc19348859ca0f9e65887ba1bf37bb609f4d65d7450e9c0ea"
+        }
+      ],
+      "state": "accepted"
+    }
   },
   "switch": {
     "seq": 3,
@@ -1643,640 +1621,714 @@
     "run": "A3"
   },
   "races": {
-    "before": [
-      {
-        "seq": 1,
-        "intent": "paper",
-        "op": "lock"
-      },
-      {
-        "seq": 2,
-        "intent": "paper",
-        "op": "commit"
-      },
-      {
-        "seq": 3,
-        "intent": "paper",
-        "op": "unlock"
-      },
-      {
-        "seq": 4,
-        "intent": "paper",
-        "op": "recover"
-      },
-      {
-        "seq": 5,
-        "intent": "rights",
-        "op": "lock"
-      },
-      {
-        "seq": 6,
-        "intent": "rights",
-        "op": "commit"
-      },
-      {
-        "seq": 7,
-        "intent": "rights",
-        "op": "publish"
-      },
-      {
-        "seq": 8,
-        "intent": "rights",
-        "op": "unlock"
-      },
-      {
-        "seq": 9,
-        "intent": "export",
-        "op": "precheck"
-      },
-      {
-        "seq": 10,
-        "intent": "export",
-        "op": "lock"
-      },
-      {
-        "seq": 11,
-        "intent": "export",
-        "op": "recheck"
-      },
-      {
-        "seq": 12,
-        "intent": "export",
-        "op": "refuse"
-      },
-      {
-        "seq": 13,
-        "intent": "export",
-        "op": "unlock"
-      }
-    ],
-    "check_revoke": [
-      {
-        "seq": 1,
-        "intent": "paper",
-        "op": "lock"
-      },
-      {
-        "seq": 2,
-        "intent": "paper",
-        "op": "commit"
-      },
-      {
-        "seq": 3,
-        "intent": "paper",
-        "op": "unlock"
-      },
-      {
-        "seq": 4,
-        "intent": "paper",
-        "op": "recover"
-      },
-      {
-        "seq": 5,
-        "intent": "export",
-        "op": "precheck"
-      },
-      {
-        "seq": 6,
-        "intent": "rights",
-        "op": "lock"
-      },
-      {
-        "seq": 7,
-        "intent": "rights",
-        "op": "commit"
-      },
-      {
-        "seq": 8,
-        "intent": "rights",
-        "op": "publish"
-      },
-      {
-        "seq": 9,
-        "intent": "rights",
-        "op": "unlock"
-      },
-      {
-        "seq": 10,
-        "intent": "export",
-        "op": "lock"
-      },
-      {
-        "seq": 11,
-        "intent": "export",
-        "op": "recheck"
-      },
-      {
-        "seq": 12,
-        "intent": "export",
-        "op": "refuse"
-      },
-      {
-        "seq": 13,
-        "intent": "export",
-        "op": "unlock"
-      }
-    ],
-    "resume": [
-      {
-        "seq": 1,
-        "intent": "paper",
-        "op": "lock"
-      },
-      {
-        "seq": 2,
-        "intent": "paper",
-        "op": "commit"
-      },
-      {
-        "seq": 3,
-        "intent": "paper",
-        "op": "unlock"
-      },
-      {
-        "seq": 4,
-        "intent": "paper",
-        "op": "interrupt"
-      },
-      {
-        "seq": 5,
-        "intent": "rights",
-        "op": "lock"
-      },
-      {
-        "seq": 6,
-        "intent": "rights",
-        "op": "commit"
-      },
-      {
-        "seq": 7,
-        "intent": "rights",
-        "op": "publish"
-      },
-      {
-        "seq": 8,
-        "intent": "rights",
-        "op": "unlock"
-      },
-      {
-        "seq": 9,
-        "intent": "paper",
-        "op": "recover"
-      },
-      {
-        "seq": 10,
-        "intent": "export",
-        "op": "precheck"
-      },
-      {
-        "seq": 11,
-        "intent": "export",
-        "op": "lock"
-      },
-      {
-        "seq": 12,
-        "intent": "export",
-        "op": "recheck"
-      },
-      {
-        "seq": 13,
-        "intent": "export",
-        "op": "refuse"
-      },
-      {
-        "seq": 14,
-        "intent": "export",
-        "op": "unlock"
-      }
-    ],
-    "repeat": [
-      {
-        "seq": 1,
-        "intent": "paper",
-        "op": "lock"
-      },
-      {
-        "seq": 2,
-        "intent": "paper",
-        "op": "commit"
-      },
-      {
-        "seq": 3,
-        "intent": "paper",
-        "op": "unlock"
-      },
-      {
-        "seq": 4,
-        "intent": "paper",
-        "op": "interrupt"
-      },
-      {
-        "seq": 5,
-        "intent": "rights",
-        "op": "lock"
-      },
-      {
-        "seq": 6,
-        "intent": "rights",
-        "op": "commit"
-      },
-      {
-        "seq": 7,
-        "intent": "rights",
-        "op": "publish"
-      },
-      {
-        "seq": 8,
-        "intent": "rights",
-        "op": "unlock"
-      },
-      {
-        "seq": 9,
-        "intent": "paper",
-        "op": "recover"
-      },
-      {
-        "seq": 10,
-        "intent": "paper",
-        "op": "recover"
-      },
-      {
-        "seq": 11,
-        "intent": "export",
-        "op": "precheck"
-      },
-      {
-        "seq": 12,
-        "intent": "export",
-        "op": "lock"
-      },
-      {
-        "seq": 13,
-        "intent": "export",
-        "op": "recheck"
-      },
-      {
-        "seq": 14,
-        "intent": "export",
-        "op": "refuse"
-      },
-      {
-        "seq": 15,
-        "intent": "export",
-        "op": "unlock"
-      }
-    ],
-    "lock": [
-      {
-        "seq": 1,
-        "intent": "lookup",
-        "op": "lock"
-      },
-      {
-        "seq": 2,
-        "intent": "lookup",
-        "op": "snapshot"
-      },
-      {
-        "seq": 3,
-        "intent": "lookup",
-        "op": "unlock"
-      },
-      {
-        "seq": 4,
-        "intent": "paper",
-        "op": "lock"
-      },
-      {
-        "seq": 5,
-        "intent": "paper",
-        "op": "commit"
-      },
-      {
-        "seq": 6,
-        "intent": "paper",
-        "op": "unlock"
-      },
-      {
-        "seq": 7,
-        "intent": "paper",
-        "op": "recover"
-      }
-    ],
-    "committed_export": [
-      {
-        "seq": 1,
-        "intent": "paper",
-        "op": "lock"
-      },
-      {
-        "seq": 2,
-        "intent": "paper",
-        "op": "commit"
-      },
-      {
-        "seq": 3,
-        "intent": "paper",
-        "op": "unlock"
-      },
-      {
-        "seq": 4,
-        "intent": "paper",
-        "op": "recover"
-      },
-      {
-        "seq": 5,
-        "intent": "export",
-        "op": "precheck"
-      },
-      {
-        "seq": 6,
-        "intent": "rights",
-        "op": "lock"
-      },
-      {
-        "seq": 7,
-        "intent": "rights",
-        "op": "commit"
-      },
-      {
-        "seq": 8,
-        "intent": "rights",
-        "op": "interrupt"
-      },
-      {
-        "seq": 9,
-        "intent": "rights",
-        "op": "lock"
-      },
-      {
-        "seq": 10,
-        "intent": "rights",
-        "op": "recover"
-      },
-      {
-        "seq": 11,
-        "intent": "rights",
-        "op": "unlock"
-      },
-      {
-        "seq": 12,
-        "intent": "export",
-        "op": "lock"
-      },
-      {
-        "seq": 13,
-        "intent": "export",
-        "op": "recheck"
-      },
-      {
-        "seq": 14,
-        "intent": "export",
-        "op": "refuse"
-      },
-      {
-        "seq": 15,
-        "intent": "export",
-        "op": "unlock"
-      }
-    ],
-    "wait": [
-      {
-        "seq": 1,
-        "intent": "paper",
-        "op": "lock"
-      },
-      {
-        "seq": 2,
-        "intent": "paper",
-        "op": "commit"
-      },
-      {
-        "seq": 3,
-        "intent": "paper",
-        "op": "unlock"
-      },
-      {
-        "seq": 4,
-        "intent": "paper",
-        "op": "recover"
-      },
-      {
-        "seq": 5,
-        "intent": "export",
-        "op": "precheck"
-      },
-      {
-        "seq": 6,
-        "intent": "export",
-        "op": "lock"
-      },
-      {
-        "seq": 7,
-        "intent": "export",
-        "op": "recheck"
-      },
-      {
-        "seq": 8,
-        "intent": "rights",
-        "op": "wait"
-      },
-      {
-        "seq": 9,
-        "intent": "export",
-        "op": "rename"
-      },
-      {
-        "seq": 10,
-        "intent": "export",
-        "op": "read"
-      },
-      {
-        "seq": 11,
-        "intent": "export",
-        "op": "ready"
-      },
-      {
-        "seq": 12,
-        "intent": "export",
-        "op": "unlock"
-      },
-      {
-        "seq": 13,
-        "intent": "rights",
-        "op": "lock"
-      },
-      {
-        "seq": 14,
-        "intent": "rights",
-        "op": "commit"
-      },
-      {
-        "seq": 15,
-        "intent": "rights",
-        "op": "publish"
-      },
-      {
-        "seq": 16,
-        "intent": "rights",
-        "op": "unlock"
-      }
-    ],
-    "after": [
-      {
-        "seq": 1,
-        "intent": "paper",
-        "op": "lock"
-      },
-      {
-        "seq": 2,
-        "intent": "paper",
-        "op": "commit"
-      },
-      {
-        "seq": 3,
-        "intent": "paper",
-        "op": "unlock"
-      },
-      {
-        "seq": 4,
-        "intent": "paper",
-        "op": "recover"
-      },
-      {
-        "seq": 5,
-        "intent": "export",
-        "op": "precheck"
-      },
-      {
-        "seq": 6,
-        "intent": "export",
-        "op": "lock"
-      },
-      {
-        "seq": 7,
-        "intent": "export",
-        "op": "recheck"
-      },
-      {
-        "seq": 8,
-        "intent": "export",
-        "op": "rename"
-      },
-      {
-        "seq": 9,
-        "intent": "export",
-        "op": "read"
-      },
-      {
-        "seq": 10,
-        "intent": "export",
-        "op": "ready"
-      },
-      {
-        "seq": 11,
-        "intent": "export",
-        "op": "unlock"
-      },
-      {
-        "seq": 12,
-        "intent": "rights",
-        "op": "lock"
-      },
-      {
-        "seq": 13,
-        "intent": "rights",
-        "op": "commit"
-      },
-      {
-        "seq": 14,
-        "intent": "rights",
-        "op": "publish"
-      },
-      {
-        "seq": 15,
-        "intent": "rights",
-        "op": "unlock"
-      }
-    ],
-    "normal": [
-      {
-        "seq": 1,
-        "intent": "paper",
-        "op": "lock"
-      },
-      {
-        "seq": 2,
-        "intent": "paper",
-        "op": "commit"
-      },
-      {
-        "seq": 3,
-        "intent": "paper",
-        "op": "unlock"
-      },
-      {
-        "seq": 4,
-        "intent": "paper",
-        "op": "recover"
-      },
-      {
-        "seq": 5,
-        "intent": "lookup",
-        "op": "lock"
-      },
-      {
-        "seq": 6,
-        "intent": "lookup",
-        "op": "snapshot"
-      },
-      {
-        "seq": 7,
-        "intent": "lookup",
-        "op": "unlock"
-      },
-      {
-        "seq": 8,
-        "intent": "export",
-        "op": "precheck"
-      },
-      {
-        "seq": 9,
-        "intent": "export",
-        "op": "lock"
-      },
-      {
-        "seq": 10,
-        "intent": "export",
-        "op": "recheck"
-      },
-      {
-        "seq": 11,
-        "intent": "export",
-        "op": "rename"
-      },
-      {
-        "seq": 12,
-        "intent": "export",
-        "op": "read"
-      },
-      {
-        "seq": 13,
-        "intent": "export",
-        "op": "ready"
-      },
-      {
-        "seq": 14,
-        "intent": "export",
-        "op": "unlock"
-      }
-    ]
+    "before": {
+      "events": [
+        {
+          "seq": 1,
+          "intent": "paper",
+          "op": "lock"
+        },
+        {
+          "seq": 2,
+          "intent": "paper",
+          "op": "commit"
+        },
+        {
+          "seq": 3,
+          "intent": "paper",
+          "op": "unlock"
+        },
+        {
+          "seq": 4,
+          "intent": "paper",
+          "op": "recover"
+        },
+        {
+          "seq": 5,
+          "intent": "rights",
+          "op": "lock"
+        },
+        {
+          "seq": 6,
+          "intent": "rights",
+          "op": "commit"
+        },
+        {
+          "seq": 7,
+          "intent": "rights",
+          "op": "publish"
+        },
+        {
+          "seq": 8,
+          "intent": "rights",
+          "op": "unlock"
+        },
+        {
+          "seq": 9,
+          "intent": "export",
+          "op": "precheck"
+        },
+        {
+          "seq": 10,
+          "intent": "export",
+          "op": "lock"
+        },
+        {
+          "seq": 11,
+          "intent": "export",
+          "op": "recheck"
+        },
+        {
+          "seq": 12,
+          "intent": "export",
+          "op": "refuse"
+        },
+        {
+          "seq": 13,
+          "intent": "export",
+          "op": "unlock"
+        }
+      ],
+      "required": [
+        "export",
+        "paper",
+        "rights"
+      ]
+    },
+    "check_revoke": {
+      "events": [
+        {
+          "seq": 1,
+          "intent": "paper",
+          "op": "lock"
+        },
+        {
+          "seq": 2,
+          "intent": "paper",
+          "op": "commit"
+        },
+        {
+          "seq": 3,
+          "intent": "paper",
+          "op": "unlock"
+        },
+        {
+          "seq": 4,
+          "intent": "paper",
+          "op": "recover"
+        },
+        {
+          "seq": 5,
+          "intent": "export",
+          "op": "precheck"
+        },
+        {
+          "seq": 6,
+          "intent": "rights",
+          "op": "lock"
+        },
+        {
+          "seq": 7,
+          "intent": "rights",
+          "op": "commit"
+        },
+        {
+          "seq": 8,
+          "intent": "rights",
+          "op": "publish"
+        },
+        {
+          "seq": 9,
+          "intent": "rights",
+          "op": "unlock"
+        },
+        {
+          "seq": 10,
+          "intent": "export",
+          "op": "lock"
+        },
+        {
+          "seq": 11,
+          "intent": "export",
+          "op": "recheck"
+        },
+        {
+          "seq": 12,
+          "intent": "export",
+          "op": "refuse"
+        },
+        {
+          "seq": 13,
+          "intent": "export",
+          "op": "unlock"
+        }
+      ],
+      "required": [
+        "export",
+        "paper",
+        "rights"
+      ]
+    },
+    "resume": {
+      "events": [
+        {
+          "seq": 1,
+          "intent": "paper",
+          "op": "lock"
+        },
+        {
+          "seq": 2,
+          "intent": "paper",
+          "op": "commit"
+        },
+        {
+          "seq": 3,
+          "intent": "paper",
+          "op": "unlock"
+        },
+        {
+          "seq": 4,
+          "intent": "paper",
+          "op": "interrupt"
+        },
+        {
+          "seq": 5,
+          "intent": "rights",
+          "op": "lock"
+        },
+        {
+          "seq": 6,
+          "intent": "rights",
+          "op": "commit"
+        },
+        {
+          "seq": 7,
+          "intent": "rights",
+          "op": "publish"
+        },
+        {
+          "seq": 8,
+          "intent": "rights",
+          "op": "unlock"
+        },
+        {
+          "seq": 9,
+          "intent": "paper",
+          "op": "recover"
+        },
+        {
+          "seq": 10,
+          "intent": "export",
+          "op": "precheck"
+        },
+        {
+          "seq": 11,
+          "intent": "export",
+          "op": "lock"
+        },
+        {
+          "seq": 12,
+          "intent": "export",
+          "op": "recheck"
+        },
+        {
+          "seq": 13,
+          "intent": "export",
+          "op": "refuse"
+        },
+        {
+          "seq": 14,
+          "intent": "export",
+          "op": "unlock"
+        }
+      ],
+      "required": [
+        "export",
+        "paper",
+        "rights"
+      ]
+    },
+    "repeat": {
+      "events": [
+        {
+          "seq": 1,
+          "intent": "paper",
+          "op": "lock"
+        },
+        {
+          "seq": 2,
+          "intent": "paper",
+          "op": "commit"
+        },
+        {
+          "seq": 3,
+          "intent": "paper",
+          "op": "unlock"
+        },
+        {
+          "seq": 4,
+          "intent": "paper",
+          "op": "interrupt"
+        },
+        {
+          "seq": 5,
+          "intent": "rights",
+          "op": "lock"
+        },
+        {
+          "seq": 6,
+          "intent": "rights",
+          "op": "commit"
+        },
+        {
+          "seq": 7,
+          "intent": "rights",
+          "op": "publish"
+        },
+        {
+          "seq": 8,
+          "intent": "rights",
+          "op": "unlock"
+        },
+        {
+          "seq": 9,
+          "intent": "paper",
+          "op": "recover"
+        },
+        {
+          "seq": 10,
+          "intent": "paper",
+          "op": "recover"
+        },
+        {
+          "seq": 11,
+          "intent": "export",
+          "op": "precheck"
+        },
+        {
+          "seq": 12,
+          "intent": "export",
+          "op": "lock"
+        },
+        {
+          "seq": 13,
+          "intent": "export",
+          "op": "recheck"
+        },
+        {
+          "seq": 14,
+          "intent": "export",
+          "op": "refuse"
+        },
+        {
+          "seq": 15,
+          "intent": "export",
+          "op": "unlock"
+        }
+      ],
+      "required": [
+        "export",
+        "paper",
+        "rights"
+      ]
+    },
+    "lock": {
+      "events": [
+        {
+          "seq": 1,
+          "intent": "lookup",
+          "op": "lock"
+        },
+        {
+          "seq": 2,
+          "intent": "lookup",
+          "op": "snapshot"
+        },
+        {
+          "seq": 3,
+          "intent": "lookup",
+          "op": "unlock"
+        },
+        {
+          "seq": 4,
+          "intent": "paper",
+          "op": "lock"
+        },
+        {
+          "seq": 5,
+          "intent": "paper",
+          "op": "commit"
+        },
+        {
+          "seq": 6,
+          "intent": "paper",
+          "op": "unlock"
+        },
+        {
+          "seq": 7,
+          "intent": "paper",
+          "op": "recover"
+        }
+      ],
+      "required": [
+        "lookup",
+        "paper"
+      ]
+    },
+    "committed_export": {
+      "events": [
+        {
+          "seq": 1,
+          "intent": "paper",
+          "op": "lock"
+        },
+        {
+          "seq": 2,
+          "intent": "paper",
+          "op": "commit"
+        },
+        {
+          "seq": 3,
+          "intent": "paper",
+          "op": "unlock"
+        },
+        {
+          "seq": 4,
+          "intent": "paper",
+          "op": "recover"
+        },
+        {
+          "seq": 5,
+          "intent": "export",
+          "op": "precheck"
+        },
+        {
+          "seq": 6,
+          "intent": "rights",
+          "op": "lock"
+        },
+        {
+          "seq": 7,
+          "intent": "rights",
+          "op": "commit"
+        },
+        {
+          "seq": 8,
+          "intent": "rights",
+          "op": "interrupt"
+        },
+        {
+          "seq": 9,
+          "intent": "rights",
+          "op": "lock"
+        },
+        {
+          "seq": 10,
+          "intent": "rights",
+          "op": "recover"
+        },
+        {
+          "seq": 11,
+          "intent": "rights",
+          "op": "unlock"
+        },
+        {
+          "seq": 12,
+          "intent": "export",
+          "op": "lock"
+        },
+        {
+          "seq": 13,
+          "intent": "export",
+          "op": "recheck"
+        },
+        {
+          "seq": 14,
+          "intent": "export",
+          "op": "refuse"
+        },
+        {
+          "seq": 15,
+          "intent": "export",
+          "op": "unlock"
+        }
+      ],
+      "required": [
+        "export",
+        "paper",
+        "rights"
+      ]
+    },
+    "wait": {
+      "events": [
+        {
+          "seq": 1,
+          "intent": "paper",
+          "op": "lock"
+        },
+        {
+          "seq": 2,
+          "intent": "paper",
+          "op": "commit"
+        },
+        {
+          "seq": 3,
+          "intent": "paper",
+          "op": "unlock"
+        },
+        {
+          "seq": 4,
+          "intent": "paper",
+          "op": "recover"
+        },
+        {
+          "seq": 5,
+          "intent": "export",
+          "op": "precheck"
+        },
+        {
+          "seq": 6,
+          "intent": "export",
+          "op": "lock"
+        },
+        {
+          "seq": 7,
+          "intent": "export",
+          "op": "recheck"
+        },
+        {
+          "seq": 8,
+          "intent": "rights",
+          "op": "wait"
+        },
+        {
+          "seq": 9,
+          "intent": "export",
+          "op": "rename"
+        },
+        {
+          "seq": 10,
+          "intent": "export",
+          "op": "read"
+        },
+        {
+          "seq": 11,
+          "intent": "export",
+          "op": "ready"
+        },
+        {
+          "seq": 12,
+          "intent": "export",
+          "op": "unlock"
+        },
+        {
+          "seq": 13,
+          "intent": "rights",
+          "op": "lock"
+        },
+        {
+          "seq": 14,
+          "intent": "rights",
+          "op": "commit"
+        },
+        {
+          "seq": 15,
+          "intent": "rights",
+          "op": "publish"
+        },
+        {
+          "seq": 16,
+          "intent": "rights",
+          "op": "unlock"
+        }
+      ],
+      "required": [
+        "export",
+        "paper",
+        "rights",
+        "wait"
+      ]
+    },
+    "after": {
+      "events": [
+        {
+          "seq": 1,
+          "intent": "paper",
+          "op": "lock"
+        },
+        {
+          "seq": 2,
+          "intent": "paper",
+          "op": "commit"
+        },
+        {
+          "seq": 3,
+          "intent": "paper",
+          "op": "unlock"
+        },
+        {
+          "seq": 4,
+          "intent": "paper",
+          "op": "recover"
+        },
+        {
+          "seq": 5,
+          "intent": "export",
+          "op": "precheck"
+        },
+        {
+          "seq": 6,
+          "intent": "export",
+          "op": "lock"
+        },
+        {
+          "seq": 7,
+          "intent": "export",
+          "op": "recheck"
+        },
+        {
+          "seq": 8,
+          "intent": "export",
+          "op": "rename"
+        },
+        {
+          "seq": 9,
+          "intent": "export",
+          "op": "read"
+        },
+        {
+          "seq": 10,
+          "intent": "export",
+          "op": "ready"
+        },
+        {
+          "seq": 11,
+          "intent": "export",
+          "op": "unlock"
+        },
+        {
+          "seq": 12,
+          "intent": "rights",
+          "op": "lock"
+        },
+        {
+          "seq": 13,
+          "intent": "rights",
+          "op": "commit"
+        },
+        {
+          "seq": 14,
+          "intent": "rights",
+          "op": "publish"
+        },
+        {
+          "seq": 15,
+          "intent": "rights",
+          "op": "unlock"
+        }
+      ],
+      "required": [
+        "export",
+        "paper",
+        "rights"
+      ]
+    },
+    "normal": {
+      "events": [
+        {
+          "seq": 1,
+          "intent": "paper",
+          "op": "lock"
+        },
+        {
+          "seq": 2,
+          "intent": "paper",
+          "op": "commit"
+        },
+        {
+          "seq": 3,
+          "intent": "paper",
+          "op": "unlock"
+        },
+        {
+          "seq": 4,
+          "intent": "paper",
+          "op": "recover"
+        },
+        {
+          "seq": 5,
+          "intent": "lookup",
+          "op": "lock"
+        },
+        {
+          "seq": 6,
+          "intent": "lookup",
+          "op": "snapshot"
+        },
+        {
+          "seq": 7,
+          "intent": "lookup",
+          "op": "unlock"
+        },
+        {
+          "seq": 8,
+          "intent": "export",
+          "op": "precheck"
+        },
+        {
+          "seq": 9,
+          "intent": "export",
+          "op": "lock"
+        },
+        {
+          "seq": 10,
+          "intent": "export",
+          "op": "recheck"
+        },
+        {
+          "seq": 11,
+          "intent": "export",
+          "op": "rename"
+        },
+        {
+          "seq": 12,
+          "intent": "export",
+          "op": "read"
+        },
+        {
+          "seq": 13,
+          "intent": "export",
+          "op": "ready"
+        },
+        {
+          "seq": 14,
+          "intent": "export",
+          "op": "unlock"
+        }
+      ],
+      "required": [
+        "export",
+        "lookup",
+        "paper"
+      ]
+    }
   },
   "pending": [
     {
       "path": "upstream.csv",
       "role": "input",
-      "old_sha256": "80292fd4c2ef29b9fc77d3432c3ab9a9dc6d86dc48692d0828bd3c6ec3638af3",
+      "base": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "id": "B0",
+        "kind": "run",
+        "version": 0,
+        "sha256": "7dde56e1f991b40bab404332f64700743f3e66088b23fd057f9b656e1ee260c7"
+      },
+      "step": "B",
+      "old_sha256": "6b7fdc2a2d55dbb4d10306fcafc5ac5c3f22a8ec232b5ccc30ba9ba5a7f89c5e",
       "source": {
         "pending": {
           "step": "A",
@@ -2292,28 +2344,44 @@
   "comparisons": [
     {
       "path": "comparison-0.001.json",
+      "estimate_abs": "0.001",
+      "se_abs": "0.001",
+      "new_spec": {
+        "variables": [
+          "score",
+          "lag"
+        ]
+      },
       "ref": {
         "kind": "comparison",
         "study": {
           "id": "north",
           "synthetic": true
         },
-        "id": "9adac94305031da09450a32f2c47784545dd7694b69b899282d1475f595f5ea3",
+        "id": "74be4dfc4ed4943b3f6bf8a2db916aab14e95e2d537dee46014f694aa18c12a9",
         "version": 0,
-        "sha256": "9adac94305031da09450a32f2c47784545dd7694b69b899282d1475f595f5ea3"
+        "sha256": "74be4dfc4ed4943b3f6bf8a2db916aab14e95e2d537dee46014f694aa18c12a9"
       }
     },
     {
       "path": "comparison-0.0001.json",
+      "estimate_abs": "0.0001",
+      "se_abs": "0.0001",
+      "new_spec": {
+        "variables": [
+          "score",
+          "lag"
+        ]
+      },
       "ref": {
         "kind": "comparison",
         "study": {
           "id": "north",
           "synthetic": true
         },
-        "id": "e61886a36769f8f0b8b862c2bd11e813053ed77c70532479e4e4a2346e72268f",
+        "id": "51f6b2932b4a95b3f12168cd186f9bc2c7425463697b2caf6b33322cf69aafb0",
         "version": 0,
-        "sha256": "e61886a36769f8f0b8b862c2bd11e813053ed77c70532479e4e4a2346e72268f"
+        "sha256": "51f6b2932b4a95b3f12168cd186f9bc2c7425463697b2caf6b33322cf69aafb0"
       }
     }
   ]

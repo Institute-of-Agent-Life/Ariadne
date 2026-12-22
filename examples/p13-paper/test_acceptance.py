@@ -95,6 +95,61 @@ class Acceptance(unittest.TestCase):
     def mark(self):
         self.items[self.key].update(synthetic="pass", evidence=[x["id"] for x in self.tests])
 
+    def combined_error(self,problem):
+        self.mark()
+        self.streams(self.probes+self.tests)
+        self.run_gate()
+        go=problem.startswith("package")
+        kind="go" if go else "playwright"
+        test=next(x for x in self.tests if x["kind"]==kind)
+        path=self.results/(kind+".json")
+        if go:
+            rows=[json.loads(line) for line in path.read_text().splitlines()]
+            suite=next(row for row in rows if row["Package"]==test["package"] and "Test" not in row)
+            if problem=="package failed":
+                suite["Action"]="fail"
+            else:
+                rows.append(suite)
+            path.write_text("".join(json.dumps(x)+"\n" for x in rows))
+        else:
+            report=json.loads(path.read_bytes())
+            specs=report["suites"][0]["specs"]
+            spec=next(x for x in specs if x["title"]==test["name"])
+            if problem=="no stats":
+                del report["stats"]
+            elif problem=="no unexpected":
+                del report["stats"]["unexpected"]
+            else:
+                report["stats"]["unexpected"]=1
+                if problem=="missing":
+                    specs.remove(spec)
+                else:
+                    specs.append(spec)
+            save(path,report)
+        message=self.run_gate(self.key)
+        self.assertIn(test["name"],message)
+        self.assertIn(test["package" if go else "file"],message)
+        if not go:
+            self.assertIn("stats",message)
+
+    def test_reject_package_duplicate(self):
+        self.combined_error("package duplicate")
+
+    def test_reject_package_failed(self):
+        self.combined_error("package failed")
+
+    def test_reject_missing_and_stats(self):
+        self.combined_error("missing")
+
+    def test_reject_duplicate_and_stats(self):
+        self.combined_error("duplicate")
+
+    def test_reject_missing_stats(self):
+        self.combined_error("no stats")
+
+    def test_reject_missing_unexpected(self):
+        self.combined_error("no unexpected")
+
     def test_scope(self):
         self.run_gate("final required", results=False, final=True)
         saved=(self.acc/"scope.json").read_bytes()

@@ -11,6 +11,7 @@ sys.dont_write_bytecode=True
 
 # File, isolated defect, replacement, independent test that has to detect it.
 CASES=[
+    ("impact","        selected=run","        selected=prev['run']","round_trip"),
     ("revision",'not any(m.start()<x<m.end()','True or not any(m.start()<x<m.end()',"word_boundaries"),
     ("revision",'ord(ch)-0xfee0','ord(ch)',"lcs_threshold"),
     ("revision",'return normalized(text)[0]','return normalized(text)[0].lower()',"non_ascii_case"),
@@ -40,7 +41,7 @@ CASES=[
     ("impact",'if op=="reselect" else','if False else',"reselect"),
     ("impact","generations[consumer]+=1","generations[consumer]+=0","replace_one_path"),
     ("impact",'states[k]="blocked" if failed','states[k]="blocked" if False',"retry"),
-    ("impact",'waited=True','waited=False',"revoke_waits"),
+    ("impact",'waited=waited','waited=False',"revoke_waits"),
     ("impact",'if len(matches)>1','if len(matches)>2',"same_bytes"),
     ("impact",'return "needs_setup"','return "ready"',"no_declaration"),
     ("impact",'return "sample" if filters','return "value" if filters',"sample"),
@@ -55,7 +56,7 @@ CASES=[
     ("revision",'meaning_changed=signs(x)!=signs(y)','meaning_changed=True',"negation"),
     ("revision",'sentence in current','True',"missing_anchor"),
     ("revision",'rejected and event in revisit','rejected',"new_caption"),
-    ("revision",'if merge else result','if merge else ["changed"]',"replace_decision"),
+    ("revision",'if merge else result','if merge else ["changed"]',"render_identity"),
     ("claims",'x["estimand"] for x in r["reviewers"]}),shared','x["option"] for x in r["reviewers"]}),shared',"same_estimand"),
     ("claims",'status in ("pending","mixed_runs","conflict")','False',"secondary_swap"),
     ("claims",'else "supported"','else "missing"',"measurement_change"),
