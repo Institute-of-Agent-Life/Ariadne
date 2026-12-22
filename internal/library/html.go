@@ -13,10 +13,14 @@ import (
 var (
 	tag       = regexp.MustCompile(`^<(/?)([a-zA-Z][a-zA-Z0-9]*)((?:"[^"]*"|'[^']*'|[^'">])*)>`)
 	opening   = regexp.MustCompile(`^</?[a-zA-Z]`)
-	attribute = regexp.MustCompile(`(?i)\b(colspan|rowspan)\s*=\s*["']?\s*([0-9]{1,3})`)
+	attribute = regexp.MustCompile(`(?i)\b(colspan|rowspan)\s*=\s*["']?\s*([0-9]+)`)
 	blocks    = strings.Fields("p div h1 h2 h3 h4 h5 h6 li dt dd blockquote pre figcaption caption section article header footer main aside ul ol dl body table")
 	opaque    = strings.Fields("script style textarea title template noscript")
 )
+
+// mostSpan is far beyond any table that somebody reads. To take a longer span
+// for a shorter one would put the cells after it under other headers.
+const mostSpan = 999
 
 // table collects one table. grid repeats a cell that spans several places.
 type table struct {
@@ -195,7 +199,11 @@ func (h *htmlReader) element(name string, closing bool, attributes string, span 
 		if name != "tr" {
 			t.cell, *span = true, Span{1, 1}
 			for _, a := range attribute.FindAllStringSubmatch(attributes, -1) {
-				n, _ := strconv.Atoi(a[2])
+				n, err := strconv.Atoi(a[2])
+				if err != nil || n > mostSpan {
+					h.err = ErrTooLarge
+					return
+				}
 				span[map[bool]int{true: 1, false: 0}[strings.EqualFold(a[1], "colspan")]] = n
 			}
 		}

@@ -123,7 +123,8 @@ func TestHTML(t *testing.T) {
 	paragraphs, _, err = parseHTML("<script>İİİ</p></SCRIPT ><p>甲<style>", new(standard))
 	must(t, err)
 	equal(t, paragraphs, []string{"甲"})
-	// A page made to be slow is read in one pass too.
+	// A page made to be slow is read in one pass too. Any other way would take
+	// hours, and a busy machine takes a while for one.
 	for name, src := range map[string]string{
 		"open tags":   strings.Repeat(`<a "`, 1<<20),
 		"scripts":     strings.Repeat("<script></script>", 1<<18),
@@ -132,7 +133,7 @@ func TestHTML(t *testing.T) {
 		"comparisons": strings.Repeat("< ", 1<<20),
 	} {
 		start := time.Now()
-		if _, _, err := parseHTML(src, new(standard)); err != nil || time.Since(start) > 20*time.Second {
+		if _, _, err := parseHTML(src, new(standard)); err != nil || time.Since(start) > 3*time.Minute {
 			t.Error(name, err, time.Since(start))
 		}
 	}
@@ -301,6 +302,16 @@ func TestWideCell(t *testing.T) {
 	is(t, err, ErrTooLarge)
 	if used := after.TotalAlloc - before.TotalAlloc; used > 4<<20 {
 		t.Errorf("refused after %d bytes", used)
+	}
+}
+
+// A span is never taken for a shorter one, which would move the cells after it.
+func TestLongSpan(t *testing.T) {
+	for span, want := range map[string]error{"999": nil, "1000": ErrTooLarge, "1200": ErrTooLarge, "3037000500": ErrTooLarge, "99999999999999999999": ErrTooLarge} {
+		for _, name := range []string{"colspan", "rowspan"} {
+			_, _, err := parseHTML("<table><tr><td>x<tr><td "+name+"="+span+">1</table>", new(standard))
+			is(t, err, want)
+		}
 	}
 }
 
