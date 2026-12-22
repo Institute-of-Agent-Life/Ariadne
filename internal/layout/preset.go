@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"cmp"
 	"encoding/json"
 	"math"
 	"os"
@@ -221,7 +222,7 @@ func choose(list []Layout, screens []Display, recent map[string]int64) Layout {
 		if n := slices.Compare(x[:], y[:]); n != 0 {
 			return n
 		}
-		return int(recent[b.Env] - recent[a.Env])
+		return cmp.Compare(recent[b.Env], recent[a.Env])
 	})
 }
 

@@ -21,6 +21,21 @@ type Display struct {
 	Origin   [2]int  `json:"origin"`
 }
 
+const (
+	maxDisplays = 16
+	// maxCoord bounds every edge and size, in points. It is far beyond any
+	// desk, and a product of two such numbers and a scale still fits.
+	maxCoord = 1 << 20
+)
+
+// within says that a box has a size and that all its edges are in bounds.
+func (b Box) within() bool {
+	near := func(at, size int) bool {
+		return at >= -maxCoord && at <= maxCoord && size > 0 && size <= maxCoord && at+size <= maxCoord
+	}
+	return near(b.X, b.W) && near(b.Y, b.H)
+}
+
 func byOrigin(a, b Display) int {
 	return cmp.Or(cmp.Compare(a.Origin[0], b.Origin[0]), cmp.Compare(a.Origin[1], b.Origin[1]))
 }
@@ -61,11 +76,11 @@ func primary(displays []Display) int {
 
 // The index of a screen is part of a layout, so the order must be the agreed one.
 func validDisplays(displays []Display) bool {
-	if len(displays) == 0 || len(displays) > 16 || primary(displays) < 0 {
+	if len(displays) == 0 || len(displays) > maxDisplays || primary(displays) < 0 {
 		return false
 	}
 	for i, d := range displays {
-		if d.Size[0] <= 0 || d.Size[1] <= 0 || d.WorkArea[2] <= 0 || d.WorkArea[3] <= 0 || d.Scale <= 0 || i > 0 && byOrigin(displays[i-1], d) >= 0 {
+		if !(Box{d.Origin[0], d.Origin[1], d.Size[0], d.Size[1]}).within() || !d.area().within() || d.Scale <= 0 || i > 0 && byOrigin(displays[i-1], d) >= 0 {
 			return false
 		}
 	}

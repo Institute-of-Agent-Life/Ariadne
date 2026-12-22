@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -45,8 +47,8 @@ func archive(t *testing.T, runs, id string) *lineage.Run {
 }
 
 func jobEvent(seq int64, kind, id, exec string, waiting jobs.Wait) jobs.Event {
-	raw, _ := json.Marshal(jobs.Job{Schema: jobSchema, ID: id, Exec: exec, Waiting: waiting})
-	return jobs.Event{Seq: seq, JobID: id, Type: kind, Data: raw}
+	raw, _ := json.Marshal(jobs.Job{Binding: jobs.Binding{TaskID: "task"}, Schema: jobSchema, ID: id, Exec: exec, Waiting: waiting})
+	return jobs.Event{Seq: seq, TaskID: "task", JobID: id, Type: kind, Data: raw}
 }
 
 // R01.16
@@ -163,25 +165,46 @@ func TestOverview(t *testing.T) {
 			t.Errorf("%s: %+v", name, p)
 		}
 	}
-	// A state that names another job than its event proves nothing. An event
-	// that is not a state is no harm.
-	for _, id := range []string{"other", ""} {
+	// Notes do no harm, whatever they carry. A job event that is not what the
+	// job store writes hides the whole study.
+	good := jobEvent(1, started, "j", started, "")
+	for _, x := range []struct {
+		name  string
+		ok    bool
+		event jobs.Event
+	}{
+		{"state", true, good},
+		{"question asked", true, jobs.Event{TaskID: "task", JobID: "j", Type: "researcher_asked", Data: json.RawMessage(`{"job_id":"j","asked_by":"agent"}`)}},
+		{"tool blocked", true, jobs.Event{TaskID: "task", JobID: "j", Type: "tool_blocked", Data: json.RawMessage(`{"job_id":"j"}`)}},
+		{"log repaired", true, jobs.Event{Type: "log_repaired", Data: json.RawMessage(`null`)}},
+		{"unknown note on a task", true, jobs.Event{TaskID: "task", Type: "later", Data: json.RawMessage(`{}`)}},
+		{"unknown event of a job", false, jobs.Event{TaskID: "task", JobID: "j", Type: "later", Data: json.RawMessage(`{}`)}},
+		{"unknown state", false, jobs.Event{TaskID: "task", JobID: "j", Type: "later", Data: good.Data}},
+		{"note with a state", false, jobs.Event{TaskID: "task", JobID: "j", Type: "tool_blocked", Data: good.Data}},
+		{"empty", false, jobs.Event{TaskID: "task", JobID: "j", Type: started, Data: json.RawMessage(`{}`)}},
+		{"null", false, jobs.Event{TaskID: "task", JobID: "j", Type: started, Data: json.RawMessage(`null`)}},
+		{"text", false, jobs.Event{TaskID: "task", JobID: "j", Type: started, Data: json.RawMessage(`"x"`)}},
+		{"empty without a job", false, jobs.Event{TaskID: "task", Type: started, Data: json.RawMessage(`{}`)}},
+		{"other schema", false, jobs.Event{TaskID: "task", JobID: "j", Type: started, Data: json.RawMessage(strings.Replace(string(good.Data), jobSchema, "ariadne.job/v2", 1))}},
+		{"other job", false, jobs.Event{TaskID: "task", JobID: "k", Type: started, Data: good.Data}},
+		{"no job", false, jobs.Event{TaskID: "task", Type: started, Data: good.Data}},
+		{"other task", false, jobs.Event{TaskID: "k", JobID: "j", Type: started, Data: good.Data}},
+		{"no task", false, jobs.Event{JobID: "j", Type: started, Data: json.RawMessage(strings.Replace(string(good.Data), `"task_id":"task"`, `"task_id":""`, 1))}},
+		{"odd exec", false, jobEvent(1, started, "j", "odd", "")},
+		{"no exec", false, jobEvent(1, started, "j", "", "")},
+	} {
 		b := bench(t, "one")
-		e := jobEvent(1, started, "j", started, "")
-		e.JobID = id
-		b.jobs = []jobs.Event{{Seq: 1, JobID: "j", Type: "researcher_asked", Data: json.RawMessage(`{"job_id":"x"}`)}}
-		if got := overview(b); len(got.Studies) != 1 {
-			t.Fatalf("a note about a job: %+v", got)
+		b.run = list[0].ID
+		b.view("v", "a", Moment{})
+		x.event.Seq = 1
+		b.jobs = []jobs.Event{x.event}
+		got := overview(b)
+		if x.ok != (len(got.Studies) == 1) || x.ok != (got.Unavailable == 0) {
+			t.Errorf("%s: %+v", x.name, got)
 		}
-		b.jobs = []jobs.Event{e}
-		if got := overview(b); len(got.Studies) != 0 || got.Unavailable != 1 || strings.Contains(jsonOf(got), "one") {
-			t.Fatalf("job event under %q: %+v", id, got)
+		if !x.ok && jsonOf(got) != `{"studies":[],"unavailable":1}` {
+			t.Errorf("%s tells more than the number: %s", x.name, jsonOf(got))
 		}
-	}
-	odd := bench(t, "one")
-	odd.jobs = []jobs.Event{{Seq: 1, JobID: "j", Type: started, Data: json.RawMessage(`"x"`)}}
-	if got := overview(odd); len(got.Studies) != 0 || got.Unavailable != 1 {
-		t.Fatalf("unreadable job event: %+v", got)
 	}
 	// The overview does not mend a session, whatever state it is in.
 	broken := bench(t, "one")
@@ -213,5 +236,40 @@ func TestOverview(t *testing.T) {
 	}
 	if empty, _ := json.Marshal(Overview(nil, nil, reader)); string(empty) != `{"studies":[],"unavailable":0}` {
 		t.Fatalf("empty: %s", empty)
+	}
+}
+
+// The lists of job events follow what the job store and its users write.
+func TestJobEventTypes(t *testing.T) {
+	t.Parallel()
+	saved := regexp.MustCompile(`\.save\(j, "(\w+)"\)|\.continueWaiting\([^,]+, "\w+", "(\w+)"`)
+	noted := regexp.MustCompile(`\.Emit\("(\w+)"|\badd\("(\w+)", "", ""|(?:tookOver, gaveBack, draftSaved|observed, cancelled) = (.+)`)
+	exec := regexp.MustCompile(`\bExec(?:, j\.\w+)*(?: =|:) "(\w+)"`)
+	found := map[string][]string{}
+	files := 0
+	for _, dir := range []string{"jobs", "agent", "yuki"} {
+		must(t, filepath.WalkDir("../"+dir, func(p string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+				return err
+			}
+			files++
+			raw, err := os.ReadFile(p)
+			for kind, find := range map[string]*regexp.Regexp{"saved": saved, "noted": noted, "exec": exec} {
+				for _, m := range find.FindAllStringSubmatch(string(raw), -1) {
+					for _, name := range strings.Split(strings.Join(m[1:], ""), ", ") {
+						found[kind] = append(found[kind], strings.Trim(name, `"`))
+					}
+				}
+			}
+			return err
+		}))
+	}
+	for kind, list := range map[string][]string{"saved": snapshots, "noted": notes, "exec": execs} {
+		names := slices.Compact(slices.Sorted(slices.Values(found[kind])))
+		want := slices.Sorted(slices.Values(list))
+		want = slices.DeleteFunc(want, func(s string) bool { return kind == "saved" && s == "committed" })
+		if !slices.Equal(names, want) {
+			t.Errorf("%s in %d files: %v, want %v", kind, files, names, want)
+		}
 	}
 }

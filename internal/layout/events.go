@@ -103,7 +103,7 @@ var reported = map[string]func(string, json.RawMessage) any{
 	}),
 	"window": shape(func(_ string, v windowsMoved) bool {
 		return len(v.Windows) > 0 && !slices.ContainsFunc(v.Windows, func(w windowState) bool {
-			return w.Role != "main" && w.Role != "discussion" || w.Display < 0 || w.Bounds[2] <= 0 || w.Bounds[3] <= 0 ||
+			return w.Role != "main" && w.Role != "discussion" || w.Display < 0 || w.Display >= maxDisplays || !(Box{w.Bounds[0], w.Bounds[1], w.Bounds[2], w.Bounds[3]}).within() ||
 				!slices.Contains(containers, w.Container) || w.Geometry != "physical" && w.Geometry != "simulated"
 		})
 	}),
@@ -152,11 +152,11 @@ func (s *Store) Report(r Report) (Event, error) {
 			}
 			return nil
 		}
-		line, err := json.Marshal(out)
-		if err != nil {
+		var p pending
+		if err := rm.add(&p, eventLog, int(out.Seq), out); err != nil {
 			return err
 		}
-		return rm.append(row{eventLog, int(out.Seq), line})
+		return rm.commit(p)
 	})
 	return out, err
 }

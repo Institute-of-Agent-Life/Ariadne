@@ -12,66 +12,103 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 )
 
-// A step is one thing that happens to a discussion. "write" adds a version
-// without an event, "look" and "say" log an event about the present version.
-// "sendoff" sends the present text with a version of its own.
+// A step is one thing that happens to a discussion. These write a version:
+//
+//	draft, send, read  with their event and a new text
+//	clear, sendoff     a draft without text, and a message with the present one
+//	cursor             with its event, the text stays
+//	write, copy        without an event, a new text or the present one
+//
+// These only log an event about a version that is there:
+//
+//	look, say, note    a reading, a message or a draft of the present version
+//	back               a draft of the version before
+//	borrow             a draft under the request id of the first version
 type step struct{ kind, bp, task string }
 
-func (s step) versioned() bool { return s.kind != "look" && s.kind != "say" }
+func (s step) versioned() bool {
+	return !slices.Contains([]string{"look", "say", "note", "back", "borrow"}, s.kind)
+}
+func (s step) sends() bool { return slices.Contains([]string{"send", "sendoff", "say"}, s.kind) }
+func (s step) writes() bool {
+	return s.sends() || slices.Contains([]string{"draft", "clear", "note", "back", "borrow"}, s.kind)
+}
 
 type play struct {
 	site Site
-	last map[string]session.Version
+	past map[string][]session.Version
 	b    *seat
 }
 
-func newPlay(b *seat) *play { return &play{last: map[string]session.Version{}, b: b} }
+func newPlay(b *seat) *play { return &play{past: map[string][]session.Version{}, b: b} }
 
 // next builds what step number i writes. It reports false for a step that the
 // session would refuse. Lengths and carets vary, so that a caret can also lie
 // outside a later text.
 func (p *play) next(i int, s step) (session.Write, bool) {
-	last := p.last[s.bp]
-	if last.Version == 0 && (!s.versioned() || s.kind == "cursor" || s.kind == "sendoff") {
+	past := p.past[s.bp]
+	n := len(past)
+	if n == 0 && !slices.Contains([]string{"draft", "send", "read", "clear", "write"}, s.kind) || s.kind == "back" && n < 2 {
 		return session.Write{}, false
 	}
 	id := fmt.Sprintf("r%d", i)
-	w := session.Write{BPID: s.bp, RequestID: id, BaseVersion: last.Version}
-	w.Breakpoint = last.Breakpoint
-	if last.Version == 0 {
+	w := session.Write{BPID: s.bp, RequestID: id, BaseVersion: n}
+	text := ""
+	if n > 0 {
+		w.Breakpoint = past[n-1].Breakpoint
+		text, _ = draft(&past[n-1])
+	} else {
 		place := p.b.place("b", "flow_node", "clean-"+s.bp)
 		w.Breakpoint = session.Breakpoint{Kind: "discussion", Place: place, Viewport: session.Viewport{Map: place.Map, Zoom: 1},
 			Editor: session.Editor{Surface: "discussion", Target: json.RawMessage(`"` + s.bp + `"`)}}
 	}
-	text, _ := draft(&last)
-	if s.versioned() && s.kind != "cursor" && s.kind != "sendoff" {
+	switch s.kind {
+	case "draft", "send", "read", "write":
 		text = strings.Repeat("字", []int{4, 6, 1, 3, 5}[i%5]) + id
+	case "clear":
+		text = ""
 	}
 	if s.versioned() {
 		raw, _ := json.Marshal(text)
 		w.Editor.Fields = map[string]json.RawMessage{"draft": raw}
-		at := utf8.RuneCountInString(text) - i%2
+		at := max(0, utf8.RuneCountInString(text)-i%2)
 		w.Editor.Focus = session.Focus{Field: "draft", Start: at, End: at, Direction: "none"}
 		w.Selection = nil
 		if i%3 > 0 {
 			w.Selection = &session.Selection{Pieces: []session.Piece{{Run: "run-1", Record: id, End: 1}}}
 		}
+		if s.kind != "cursor" {
+			w.Anchors = []session.Anchor{{Run: "run-1", RunSHA256: strings.Repeat("1", 64), Record: id, RecordSHA256: strings.Repeat("2", 64), End: 1, Text: "甲"}}
+		}
 	}
-	if s.kind == "write" {
+	if s.task == "" {
 		return w, true
 	}
-	version := last.Version
-	if s.versioned() {
-		version++
+	about := n
+	switch {
+	case s.versioned():
+		about++
+	case s.kind == "back":
+		about--
+	case s.kind == "borrow":
+		id = past[0].RequestID
+		if slices.ContainsFunc(p.site.Moments, func(m Moment) bool { return m.RequestID == id }) {
+			return w, false
+		}
 	}
-	e := &session.Event{Actor: "researcher", RequestID: id, Pos: &session.Position{Place: w.Place, Viewport: w.Viewport,
-		Filters: map[string]json.RawMessage{}, Breakpoint: &w.BPID, Version: version, Discussion: &session.Discussion{TaskID: s.task}}}
-	e.Type = map[string]string{"draft": "discuss_draft", "send": "discuss_send", "say": "discuss_send", "sendoff": "discuss_send", "read": "discuss_read", "look": "discuss_read", "cursor": "cursor"}[s.kind]
-	switch e.Type {
-	case "discuss_send":
-		e.Pos.Discussion.MessageID = &id
-	case "discuss_read":
-		e.Pos.Discussion.MessageID = new("m1")
+	at := w.Breakpoint
+	if s.kind == "back" {
+		at = past[about-1].Breakpoint
+	}
+	e := &session.Event{Actor: "researcher", RequestID: id, Type: "discuss_draft", Pos: &session.Position{Place: at.Place, Viewport: at.Viewport,
+		Filters: map[string]json.RawMessage{}, Breakpoint: &w.BPID, Version: about, Discussion: &session.Discussion{TaskID: s.task}}}
+	switch {
+	case s.sends():
+		e.Type, e.Pos.Discussion.MessageID = "discuss_send", &id
+	case s.kind == "read" || s.kind == "look":
+		e.Type, e.Pos.Discussion.MessageID = "discuss_read", new("m1")
+	case s.kind == "cursor":
+		e.Type = "cursor"
 	}
 	w.Event = e
 	return w, true
@@ -85,8 +122,11 @@ func (p *play) add(i int, s step) bool {
 	}
 	if s.versioned() {
 		v := session.Version{BPID: w.BPID, RequestID: w.RequestID, Version: w.BaseVersion + 1, Breakpoint: w.Breakpoint}
+		if w.Event != nil {
+			v.EventSHA256 = "stored with its event"
+		}
 		p.site.Versions = append(p.site.Versions, v)
-		p.last[s.bp] = v
+		p.past[s.bp] = append(p.past[s.bp], v)
 	}
 	if w.Event != nil {
 		e := *w.Event
@@ -112,77 +152,107 @@ func (p *play) scene(t *testing.T) Scene {
 type told struct {
 	task, bp, draft, state string
 	version, caret         int
+	source                 string // The step that the anchors come from.
 	selection              *session.Selection
 }
 
-// expected tells the story of the steps from the first to the last. It knows
-// who wrote the present text of a breakpoint, or that nobody can tell.
-func expected(p *play, steps []step) *told {
-	sent := func(s step) bool { return s.kind == "send" || s.kind == "say" || s.kind == "sendoff" }
-	wrote := func(s step) bool { return s.kind == "draft" || sent(s) }
-	last := func(match func(step) bool) int {
-		for i, s := range slices.Backward(steps) {
-			if match(s) {
-				return i
-			}
-		}
-		return -1
-	}
-	// A message is what the session returns to. Otherwise the last activity
-	// decides.
-	from := last(sent)
-	if from < 0 {
-		from = last(func(s step) bool { return s.task != "" })
-	}
-	if from < 0 {
+func shown(s Scene) *told {
+	d := s.Discussion
+	if d == nil {
 		return nil
 	}
-	out := &told{task: steps[from].task, state: "ok"}
-	if i := last(func(s step) bool { return s.task == out.task && wrote(s) }); i >= 0 {
-		from = i
-	} else {
-		from = last(func(s step) bool { return s.task == out.task })
+	out := &told{d.TaskID, d.Breakpoint, d.Draft, d.CaretState, d.Version, d.Caret.End, "", d.Selection}
+	if len(d.Anchors) > 0 {
+		out.source = d.Anchors[0].Record
 	}
-	out.bp = steps[from].bp
-	shared := slices.ContainsFunc(steps, func(s step) bool { return s.bp == out.bp && s.task != "" && s.task != out.task })
+	return out
+}
 
-	author, now, n := "", session.Version{}, 0
+// A sheet is one text with the cursor updates that followed it.
+type sheet struct {
+	author string // Who stored it together with an event.
+	claims []string
+}
+
+// expected tells the story of the steps in their order. Every text is a sheet
+// of paper: it has the author who handed it in, or else those who later said
+// that it was theirs. A sheet that two people claim is nobody's.
+func expected(p *play, steps []step) *told {
+	var sheets []*sheet
+	on := map[string][]int{} // The sheet of each version of a breakpoint.
+	seen := map[string]map[string]bool{"A": {}, "B": {}}
+	type mark struct{ sheet, version, step int }
+	wrote, touched, moved := map[string]mark{}, map[string]mark{}, map[string][]mark{}
+	focus, last := "", ""
 	for i, s := range steps {
-		if s.bp != out.bp {
-			continue
-		}
 		if s.versioned() {
-			n++
-			now = p.site.Versions[slices.IndexFunc(p.site.Versions, func(v session.Version) bool { return v.BPID == s.bp && v.Version == n })]
-		}
-		switch s.kind {
-		case "draft", "send", "sendoff":
-			author = s.task
-		case "read", "write":
-			author = ""
-		case "say":
-			if author == "" {
-				author = s.task
+			if s.kind != "cursor" {
+				sheets = append(sheets, &sheet{})
+				on[s.bp] = append(on[s.bp], len(sheets)-1)
+				if s.writes() {
+					sheets[len(sheets)-1].author = s.task
+				}
+			} else {
+				on[s.bp] = append(on[s.bp], on[s.bp][len(on[s.bp])-1])
 			}
 		}
-		if shared && author != out.task {
+		if s.task == "" {
 			continue
 		}
-		out.version = n
-		out.draft, _ = draft(&now)
-		if i == from || s.kind == "cursor" && s.task == out.task && (i > from || !wrote(steps[from])) {
-			out.caret, out.selection = now.Editor.Focus.End, now.Selection
+		seen[s.bp][s.task] = true
+		at := mark{version: len(on[s.bp]), step: i}
+		if s.kind == "back" {
+			at.version--
+		}
+		at.sheet = on[s.bp][at.version-1]
+		last, touched[s.task] = s.task, at
+		if s.sends() {
+			focus = s.task
+		}
+		if s.kind == "cursor" {
+			moved[s.task] = append(moved[s.task], at)
+		}
+		if s.writes() {
+			wrote[s.task] = at
+			if !s.versioned() {
+				sheets[at.sheet].claims = append(sheets[at.sheet].claims, s.task)
+			}
 		}
 	}
-	// A cursor counts more than a mere reading, also when it came first.
-	if !wrote(steps[from]) && steps[from].kind != "cursor" {
-		if i := last(func(s step) bool { return s.kind == "cursor" && s.task == out.task && s.bp == out.bp }); i >= 0 && !(shared && author != out.task) {
-			v := p.site.Versions[slices.IndexFunc(p.site.Versions, func(v session.Version) bool { return v.RequestID == fmt.Sprintf("r%d", i) })]
-			out.caret, out.selection = v.Editor.Focus.End, v.Selection
+	out := &told{task: focus, state: "ok"}
+	if out.task == "" {
+		out.task = last
+	}
+	if out.task == "" {
+		return nil
+	}
+	from, sure := wrote[out.task]
+	if !sure {
+		from = touched[out.task]
+	}
+	out.bp = steps[from.step].bp
+	mine := sheets[from.sheet]
+	alone := len(seen[out.bp]) == 1
+	if owner := append(slices.Compact(slices.Sorted(slices.Values(mine.claims))), "nobody"); !alone &&
+		(!sure || mine.author != out.task && (mine.author != "" || len(owner) != 2 || owner[0] != out.task)) {
+		return out
+	}
+	place := from.version
+	for _, m := range moved[out.task] {
+		if steps[m.step].bp == out.bp && (m.step > from.step || !sure) && (alone || m.sheet == from.sheet) {
+			place = m.version
 		}
 	}
-	if sent(steps[from]) {
-		out.draft, out.caret = "", 0
+	for n, x := range on[out.bp] {
+		if alone || x == from.sheet {
+			out.version = n + 1
+		}
+	}
+	text, at := p.past[out.bp][out.version-1], p.past[out.bp][place-1]
+	out.source, out.selection = text.Anchors[0].Record, at.Selection
+	if !steps[from.step].sends() {
+		out.draft, _ = draft(&text)
+		out.caret = at.Editor.Focus.End
 	}
 	if out.caret > utf8.RuneCountInString(out.draft) {
 		out.state = "out_of_range"
@@ -190,66 +260,78 @@ func expected(p *play, steps []step) *told {
 	return out
 }
 
-// Every short story of two discussions at two breakpoints is compared with
-// the plain model.
+// Every short story of two discussions at one or two breakpoints is compared
+// with the plain model.
 func TestSceneSequences(t *testing.T) {
 	t.Parallel()
-	b := bench(t, "jia")
-	var all []step
-	for _, bp := range []string{"A", "B"} {
-		all = append(all, step{"write", bp, ""})
-		for _, task := range []string{"one", "two"} {
-			for _, kind := range []string{"draft", "send", "read", "cursor", "look", "say", "sendoff"} {
-				all = append(all, step{kind, bp, task})
+	alphabet := func(bps, kinds, plain string) (all []step) {
+		for _, bp := range strings.Fields(bps) {
+			for _, kind := range strings.Fields(plain) {
+				all = append(all, step{kind, bp, ""})
 			}
-		}
-	}
-	checked, bad := 0, 0
-	view := func(s Scene) *told {
-		d := s.Discussion
-		if d == nil {
-			return nil
-		}
-		return &told{d.TaskID, d.Breakpoint, d.Draft, d.CaretState, d.Version, d.Caret.End, d.Selection}
-	}
-	var walk func(steps []step)
-	walk = func(steps []step) {
-		p := newPlay(b)
-		for i, s := range steps {
-			if !p.add(i, s) {
-				return
-			}
-		}
-		if len(steps) > 0 {
-			checked++
-			got, want := view(p.scene(t)), expected(p, steps)
-			for i, s := range steps {
-				// Whatever the model says, no text of the other discussion.
-				if got != nil && (s.kind == "draft" || s.kind == "send") && s.task != got.task && strings.HasSuffix(got.draft, fmt.Sprintf("r%d", i)) {
-					t.Fatalf("%v: text of the other discussion %+v", steps, got)
-				}
-			}
-			if !reflect.DeepEqual(got, want) {
-				if bad++; bad < 10 {
-					t.Errorf("%v\n got %+v\nwant %+v", steps, got, want)
+			for _, task := range []string{"one", "two"} {
+				for _, kind := range strings.Fields(kinds) {
+					all = append(all, step{kind, bp, task})
 				}
 			}
 		}
-		if len(steps) == 4 || bad >= 10 {
-			return
-		}
-		for _, s := range all {
-			// The names are interchangeable, so the first ones come first.
-			if len(steps) == 0 && s.bp == "B" || s.task == "two" && !slices.ContainsFunc(steps, func(x step) bool { return x.task == "one" }) {
-				continue
-			}
-			walk(append(slices.Clone(steps), s))
-		}
+		return all
 	}
-	walk(nil)
-	t.Log(checked, "sequences")
-	if checked < 10000 {
-		t.Fatal("too few sequences", checked)
+	const every = "draft clear send sendoff read cursor look say note back borrow"
+	for name, x := range map[string]struct {
+		all    []step
+		length int
+	}{
+		"one breakpoint":  {alphabet("A", every, "write copy"), 4},
+		"two breakpoints": {alphabet("A B", every, "write copy"), 4},
+		"longer":          {alphabet("A", "draft clear cursor note", "copy"), 6},
+		"longer, two":     {alphabet("A B", "draft sendoff cursor note", "write"), 5},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := bench(t, "jia")
+			checked, bad := 0, 0
+			var walk func(steps []step)
+			walk = func(steps []step) {
+				p := newPlay(b)
+				for i, s := range steps {
+					if !p.add(i, s) {
+						return
+					}
+				}
+				if len(steps) > 0 {
+					checked++
+					got, want := shown(p.scene(t)), expected(p, steps)
+					for i, s := range steps {
+						// Whatever the model says, no version that the other
+						// discussion handed in.
+						if got != nil && s.versioned() && s.writes() && s.task != got.task && got.source == fmt.Sprintf("r%d", i) {
+							t.Fatalf("%v: a version of the other discussion %+v", steps, got)
+						}
+					}
+					if !reflect.DeepEqual(got, want) {
+						if bad++; bad < 10 {
+							t.Errorf("%v\n got %+v\nwant %+v", steps, got, want)
+						}
+					}
+				}
+				if len(steps) == x.length || bad >= 10 {
+					return
+				}
+				for _, s := range x.all {
+					// The names are interchangeable, so the first ones come first.
+					if len(steps) == 0 && s.bp == "B" || s.task == "two" && !slices.ContainsFunc(steps, func(x step) bool { return x.task == "one" }) {
+						continue
+					}
+					walk(append(slices.Clone(steps), s))
+				}
+			}
+			walk(nil)
+			t.Log(checked, "sequences")
+			if checked < 5000 {
+				t.Fatal("too few sequences", checked)
+			}
+		})
 	}
 }
 
@@ -265,6 +347,9 @@ func TestSceneSequencesInSession(t *testing.T) {
 		"same task, other breakpoint":      {"B", "字r2", 3, []step{{"draft", "A", "one"}, {"send", "A", "one"}, {"draft", "B", "one"}}},
 		"same breakpoint, other task":      {"A", "字r2", 3, []step{{"draft", "A", "one"}, {"say", "A", "one"}, {"draft", "A", "one"}, {"draft", "A", "two"}, {"cursor", "A", "two"}}},
 		"sent by the other task":           {"A", "", 0, []step{{"draft", "A", "one"}, {"sendoff", "A", "two"}, {"look", "A", "two"}}},
+		"cleared by the one who claims it": {"A", "", 0, []step{{"draft", "A", "two"}, {"clear", "A", "one"}, {"copy", "A", ""}, {"note", "A", "two"}}},
+		"another version, same request id": {"A", "字r2", 3, []step{{"write", "A", ""}, {"draft", "A", "one"}, {"draft", "A", "two"}, {"borrow", "A", "one"}, {"note", "A", "two"}}},
+		"claimed by both":                  {"A", "", 0, []step{{"write", "A", ""}, {"note", "A", "one"}, {"note", "A", "two"}}},
 		"reading after the cursor":         {"A", "字字字r3", 8, []step{{"send", "A", "one"}, {"draft", "A", "one"}, {"cursor", "A", "one"}, {"read", "A", "one"}}},
 		"version without an event":         {"A", "字字字r3", 8, []step{{"send", "A", "one"}, {"draft", "A", "one"}, {"cursor", "A", "one"}, {"write", "A", ""}}},
 		"text of nobody at a shared place": {"A", "", 0, []step{{"draft", "A", "one"}, {"look", "A", "two"}, {"write", "A", ""}}},

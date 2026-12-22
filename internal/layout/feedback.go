@@ -81,11 +81,12 @@ type layoutID struct {
 func (s Suggestion) container() (string, bool) {
 	id, err := Parse[layoutID]([]byte(s.LayoutID))
 	raw, _ := json.Marshal(id)
-	return id.Container, err == nil && string(raw) == s.LayoutID && slices.Contains(containers, id.Container) && id.Display >= 0
+	return id.Container, err == nil && string(raw) == s.LayoutID && slices.Contains(containers, id.Container) && id.Display >= 0 && id.Display < maxDisplays
 }
 
 // record keeps one shown row and one response for each suggestion. A repeat
-// of the same content returns the stored row under any request id.
+// of the same content returns the stored row with its own request id. The id
+// of the repeat wrote nothing and stays free.
 func (s *Store) record(study Study, env string, e Entry, kind string, data any) (Entry, error) {
 	if !fs.ID(e.SuggestionID) || kind != "" && !fs.ID(env) {
 		return Entry{}, ErrInvalid
@@ -97,17 +98,21 @@ func (s *Store) record(study Study, env string, e Entry, kind string, data any) 
 			}
 			return nil
 		}
-		if known == nil && e.Type != "reason" {
-			known = has(e.Type)
+		// A suggestion that has its row answers with that row, whatever else
+		// the request id stands for.
+		stored := known
+		if own := has(e.Type); own != nil && e.Type != "reason" {
+			stored = own
 		}
-		if known != nil {
-			old, _ := known.(Entry)
+		if stored != nil {
+			old, _ := stored.(Entry)
+			other := known != nil && e.RequestID != old.RequestID
 			e.RequestID, e.At = old.RequestID, old.At
 			// The screens and the compared cells are only in the event.
 			ev := rm.event(old.RequestID)
 			moved := ev != nil && fs.Digest(event(ev.Seq, ev.At, ev.RequestID, kind, env, "system", data)) != fs.Digest(*ev)
-			if moved || fs.Digest(e) != fs.Digest(old) {
-				return &Conflict{known}
+			if other || moved || fs.Digest(e) != fs.Digest(old) {
+				return &Conflict{stored}
 			}
 			return nil
 		}

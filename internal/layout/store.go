@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -28,6 +29,7 @@ const (
 type Store struct {
 	Workspace string
 	stage     func(string)
+	fault     func(string) error // Runs before each sync, with its name.
 }
 
 func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
@@ -49,6 +51,7 @@ type room struct {
 	// claims holds the record that each request id of the folder stands for.
 	claims map[string]any
 	stage  func(string)
+	fault  func(string) error
 }
 
 // leftover is what an interrupted writer left on the disk.
@@ -61,7 +64,9 @@ type leftover struct {
 }
 
 // folder finds one directory under layouts/. A study's name contains an @,
-// which fs.Dir does not accept, so its spelling is checked here.
+// which fs.Dir does not accept, so its spelling is checked here. Many disks
+// open a folder under another case as well. So a name counts only when it was
+// listed exactly, and a new one is listed again after it was made.
 func (s *Store) folder(name string, create bool) (*os.Root, error) {
 	if name == "" {
 		return nil, ErrInvalid
@@ -75,32 +80,53 @@ func (s *Store) folder(name string, create bool) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	names, err := fs.Names(work, dir)
+	listed := func() (bool, error) {
+		names, err := fs.Names(work, dir)
+		for _, n := range names {
+			if n != name && strings.EqualFold(n, name) {
+				return false, ErrInvalid
+			}
+		}
+		return slices.Contains(names, name), err
+	}
+	found, err := listed()
 	if err != nil {
 		return nil, err
 	}
-	for _, n := range names {
-		if n != name && strings.EqualFold(n, name) {
-			return nil, ErrInvalid
-		}
+	file := path.Join(dir, name)
+	if !found && s.stage != nil {
+		s.stage("listed")
 	}
-	dir = path.Join(dir, name)
-	if create {
-		if err = work.Mkdir(dir, 0700); err == nil {
-			err = fs.Sync(work, "layouts")
+	if !found && create {
+		made := work.Mkdir(file, 0700)
+		if made != nil && !errors.Is(made, os.ErrExist) {
+			return nil, made
 		}
-		if err != nil && !errors.Is(err, os.ErrExist) {
+		if found, err = listed(); err != nil {
+			if made == nil {
+				work.Remove(file) // Two spellings side by side would block both.
+			}
 			return nil, err
 		}
 	}
-	info, err := work.Lstat(dir)
+	if !found {
+		return nil, os.ErrNotExist
+	}
+	info, err := work.Lstat(file)
 	if err != nil {
 		return nil, err
 	}
 	if !info.IsDir() {
 		return nil, ErrDamaged
 	}
-	return work.OpenRoot(dir)
+	if _, err = work.Lstat(path.Join(file, lockFile)); create && errors.Is(err, os.ErrNotExist) {
+		// The lock is made after this. So a folder with a lock is durable,
+		// whoever made it and wherever that writer stopped.
+		if err = durable(work, s.fault, dir, "."); err != nil {
+			return nil, err
+		}
+	}
+	return work.OpenRoot(file)
 }
 
 // look reads a folder and changes nothing on the disk, not even to finish an
@@ -174,7 +200,7 @@ func (s *Store) write(name, request string, fn func(rm *room, old any) error) er
 		return err
 	}
 	defer lock.Close()
-	rm := &room{root: root, name: name, stage: s.stage}
+	rm := &room{root: root, name: name, stage: s.stage, fault: s.fault}
 	if err = rm.load(); err != nil {
 		return err
 	}
@@ -375,17 +401,59 @@ func (rm *room) commit(p pending) error {
 			return err
 		}
 	}
-	return rm.finish(p.Rows)
+	return rm.finish(p, p.Rows)
 }
 
-func (rm *room) finish(rows []row) error {
+// finish appends the rows and then gives the intent up. An interrupted writer
+// may have left a version or a row that can be read but was never synced. So
+// everything that the intent names is synced first, also what was there.
+func (rm *room) finish(p pending, rows []row) error {
 	for _, r := range rows {
 		if err := rm.append(r); err != nil {
 			return err
 		}
 		rm.phase("row")
 	}
+	var names []string
+	for _, r := range p.Rows {
+		if !slices.Contains(names, r.Log) {
+			names = append(names, r.Log)
+		}
+	}
+	return rm.release(append(names, folders(p.File)...))
+}
+
+// folders lists the folders that lead to a file, the deepest one first.
+func folders(file string) []string {
+	out := []string{"."}
+	for dir := path.Dir(file); file != "" && dir != "."; dir = path.Dir(dir) {
+		out = slices.Insert(out, len(out)-1, dir)
+	}
+	return out
+}
+
+// release removes the intent once the named files and folders are durable.
+func (rm *room) release(names []string) error {
+	if err := durable(rm.root, rm.fault, names...); err != nil {
+		return err
+	}
+	rm.phase("synced")
 	return fs.Remove(rm.root, pendingFile)
+}
+
+// durable syncs files and folders one after the other.
+func durable(root *os.Root, fault func(string) error, names ...string) error {
+	for _, name := range names {
+		if fault != nil {
+			if err := fault(name); err != nil {
+				return err
+			}
+		}
+		if err := fs.Sync(root, name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (rm *room) append(r row) error {
@@ -393,14 +461,8 @@ func (rm *room) append(r row) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	if _, err = f.Write(append(bytes.Clone(r.Line), '\n')); err != nil {
-		return err
-	}
-	if err = f.Sync(); err == nil && r.N == 1 {
-		err = fs.Sync(rm.root, ".")
-	}
-	return err
+	_, err = f.Write(append(bytes.Clone(r.Line), '\n'))
+	return errors.Join(err, f.Close())
 }
 
 func (rm *room) cut(name string, end int64) error {
@@ -408,7 +470,10 @@ func (rm *room) cut(name string, end int64) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(f.Truncate(end), f.Sync(), f.Close())
+	if err = errors.Join(f.Truncate(end), f.Close()); err != nil {
+		return err
+	}
+	return durable(rm.root, rm.fault, name)
 }
 
 // settle brings the disk to the state that load has worked out. A version
@@ -439,8 +504,9 @@ func (rm *room) settle() error {
 		if err := keep(); err != nil {
 			return err
 		}
+		return rm.release(folders(path.Join(path.Dir(l.intent.File), "conflicts", "copy")))
 	}
-	return rm.finish(l.rows)
+	return rm.finish(*l.intent, l.rows)
 }
 
 // history reads every version in dir. A missing directory is empty.

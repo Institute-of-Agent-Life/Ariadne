@@ -107,12 +107,11 @@ type Arrangement struct {
 
 var containers = []string{"node", "float", "right", "bottom", "window"}
 
-func (b Box) valid() bool { return b.W > 0 && b.H > 0 }
 func (a Arrangement) valid() bool {
 	d := a.Discussion
-	on := func(w Window) bool { return w.valid() && w.Display >= 0 && w.Display < len(a.Displays) }
+	on := func(w Window) bool { return w.within() && w.Display >= 0 && w.Display < len(a.Displays) }
 	return validDisplays(a.Displays) && a.Env == Env(a.Displays) && slices.Contains(containers, d.Container) &&
-		d.Float.valid() && d.Right.Width > 0 && d.Bottom.Height > 0 && on(d.Window) && on(a.Main.Window)
+		d.Float.within() && (Box{0, 0, d.Right.Width, d.Bottom.Height}).within() && on(d.Window) && on(a.Main.Window)
 }
 
 // Write is a layout that the researcher just used.

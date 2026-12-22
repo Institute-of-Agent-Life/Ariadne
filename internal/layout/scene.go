@@ -136,53 +136,57 @@ func draft(v *session.Version) (string, bool) {
 	return text, json.Unmarshal(v.Editor.Fields["draft"], &text) == nil
 }
 
-// owned returns the versions of a breakpoint whose text is known to belong to
-// a discussion, oldest first. The session lets one breakpoint serve several
-// discussions. Then a version belongs to the one that was written with it. One
-// with the same text as the version before belongs with that, and any other
-// one to the first discussion that sent it later.
-func (s Site) owned(id, task string) ([]*session.Version, error) {
-	only := true
-	written, later := map[string]string{}, map[int]string{}
-	for _, m := range s.Moments {
-		if m.Pos == nil || m.Pos.Discussion == nil || *m.Pos.Breakpoint != id {
-			continue
-		}
-		only = only && m.Pos.Discussion.TaskID == task
-		if m.Type == "discuss_draft" || m.Type == "discuss_send" {
-			written[m.RequestID] = m.Pos.Discussion.TaskID
-			if n := m.Pos.Version; later[n] == "" {
-				later[n] = m.Pos.Discussion.TaskID
-			}
-		}
-	}
-	versions := map[int]*session.Version{}
+// history returns the versions of a breakpoint by number, and whether it has
+// served another discussion as well.
+func (s Site) history(id, task string) (list []*session.Version, shared bool, err error) {
 	for i, v := range s.Versions {
 		if v.BPID == id {
-			versions[v.Version] = &s.Versions[i]
+			list = append(list, &s.Versions[i])
 		}
 	}
-	var out []*session.Version
-	before, owner := "", ""
-	for n := 1; n <= len(versions); n++ {
-		v := versions[n]
-		if v == nil {
-			return nil, ErrDamaged
-		}
-		text, ok := draft(v)
-		if !ok {
-			return nil, ErrDamaged
-		}
-		if by := written[v.RequestID]; by != "" {
-			owner = by
-		} else if n == 1 || text != before || owner == "" {
-			owner = later[n]
-		}
-		if before = text; only || owner == task {
-			out = append(out, v)
+	slices.SortFunc(list, func(a, b *session.Version) int { return a.Version - b.Version })
+	for i, v := range list {
+		if v.Version != i+1 {
+			return nil, false, ErrDamaged
 		}
 	}
-	return out, nil
+	shared = slices.ContainsFunc(s.Moments, func(m Moment) bool {
+		return m.Pos != nil && m.Pos.Discussion != nil && *m.Pos.Breakpoint == id && m.Pos.Discussion.TaskID != task
+	})
+	return list, shared, nil
+}
+
+// passage returns the versions around number n that hold one text, and the
+// discussion that it belongs to, empty when that is not certain. Only cursor
+// updates extend a passage, since the session lets them change no text. Two
+// versions that merely read the same prove nothing.
+func (s Site) passage(id string, list []*session.Version, n int) (first, last int, author string) {
+	moved := map[int]bool{}
+	for _, m := range s.Moments {
+		if m.Type == "cursor" && *m.Pos.Breakpoint == id {
+			moved[m.Pos.Version] = true
+		}
+	}
+	for first = n; first > 1 && moved[first]; first-- {
+	}
+	for last = n; last < len(list) && moved[last+1]; last++ {
+	}
+	claims := map[string]bool{}
+	for _, m := range s.Moments {
+		if m.Type != "discuss_draft" && m.Type != "discuss_send" || *m.Pos.Breakpoint != id || m.Pos.Version < first || m.Pos.Version > last {
+			continue
+		}
+		// The event that was stored together with the text settles it.
+		if v := list[m.Pos.Version-1]; v.EventSHA256 != "" && v.RequestID == m.RequestID {
+			return first, last, m.Pos.Discussion.TaskID
+		}
+		author = m.Pos.Discussion.TaskID
+		claims[author] = true
+	}
+	if len(claims) != 1 {
+		author = ""
+	}
+	return first, last, author
 }
 
 // task is the discussion on show: that of the target, else the last active one.
@@ -221,47 +225,50 @@ func (s Site) talk() (*Talk, error) {
 			}
 		}
 	}
-	if from == nil || s.version(*from.Pos.Breakpoint, from.Pos.Version) == nil {
+	if from == nil {
 		return nil, ErrDamaged
 	}
 	t.Place, t.Breakpoint = from.Pos.Place, *from.Pos.Breakpoint
 	t.Caret = session.Focus{Field: "draft", Direction: "none"}
-	list, err := s.owned(t.Breakpoint, t.TaskID)
-	if err != nil || len(list) == 0 {
-		return t, err
+	list, shared, err := s.history(t.Breakpoint, t.TaskID)
+	if err != nil {
+		return nil, err
 	}
-	latest := list[len(list)-1]
+	first, last := 1, len(list)
+	if from.Pos.Version > last {
+		return nil, ErrDamaged
+	}
+	if shared {
+		// Only the text that the last draft or message names can be shown,
+		// and only if it is known to be this discussion's.
+		var author string
+		first, last, author = s.passage(t.Breakpoint, list, from.Pos.Version)
+		if author != t.TaskID {
+			return t, nil
+		}
+	}
+	latest := list[last-1]
 	t.Version, t.Anchors = latest.Version, latest.Anchors
 	// The caret and the selection come from that event or a later cursor. A
 	// version that was written for another reason does not move them.
-	mine := func(m *Moment) *session.Version {
-		if *m.Pos.Breakpoint == t.Breakpoint && m.Pos.Discussion.TaskID == t.TaskID {
-			if i := slices.IndexFunc(list, func(v *session.Version) bool { return v.Version == m.Pos.Version }); i >= 0 {
-				return list[i]
-			}
-		}
-		return nil
-	}
-	at := mine(from)
-	for i := range s.Moments {
-		m := &s.Moments[i]
-		if m.Type != "cursor" || m.Pos.Discussion == nil || written(from) && m.Seq < from.Seq {
+	at := list[from.Pos.Version-1]
+	for _, m := range s.Moments {
+		if m.Type != "cursor" || m.Pos.Discussion == nil || m.Pos.Discussion.TaskID != t.TaskID || *m.Pos.Breakpoint != t.Breakpoint || written(from) && m.Seq < from.Seq {
 			continue
 		}
-		if v := mine(m); v != nil {
-			at = v
+		if n := m.Pos.Version; n >= first && n <= last {
+			at = list[n-1]
 		}
 	}
-	if at != nil {
-		t.Selection = at.Selection
-	}
+	t.Selection = at.Selection
 	if from.Type == "discuss_send" {
 		return t, nil
 	}
-	t.Draft, _ = draft(latest)
-	if at != nil {
-		t.Caret = at.Editor.Focus
+	text, ok := draft(latest)
+	if !ok {
+		return nil, ErrDamaged
 	}
+	t.Draft, t.Caret = text, at.Editor.Focus
 	if t.Caret.End > utf8.RuneCountInString(t.Draft) {
 		t.CaretState = "out_of_range"
 	}

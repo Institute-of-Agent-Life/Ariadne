@@ -422,6 +422,7 @@ func TestSceneOfNewStudy(t *testing.T) {
 	site := b.site()
 	b.save("d1", "discuss_draft", "b", "字", 1, nil, Moment{})
 	b.save("d2", "discuss_draft", "b", "字字", 1, nil, Moment{})
+	b.save("c1", "cursor", "b", "字字", 0, nil, Moment{})
 	hole := b.site()
 	hole.Versions = slices.DeleteFunc(hole.Versions, func(v session.Version) bool { return v.BPID == "b" && v.Version == 2 })
 	lost, gap := site, site

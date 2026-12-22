@@ -409,6 +409,14 @@ func TestReports(t *testing.T) {
 	}
 	_, err = s.Report(Report{"x", jia, "fit", "", list[1].Data})
 	refused(t, err)
+	for old, bad := range map[string]string{"1512,945": "1512,1099511627776", "[0,25,": "[-9223372036854775808,25,", `"display":0`: `"display":16`} {
+		data := strings.Replace(string(list[2].Data), old, bad, 1)
+		if data == string(list[2].Data) {
+			t.Fatal("nothing to change", old)
+		}
+		_, err = s.Report(Report{"x", jia, "window", one.Env, json.RawMessage(data)})
+		refused(t, err)
+	}
 	rest, err := s.Events(jia, 3)
 	must(t, err)
 	if len(rest) != 2 || rest[0].Seq != 4 {

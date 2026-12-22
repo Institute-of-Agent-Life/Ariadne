@@ -7,10 +7,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -99,6 +101,7 @@ func TestKilledWriter(t *testing.T) {
 	inPreset := Layout{Schema, jia, one, "used", now(), "old", 0}
 	next, preset, answered, shown := write("new", jia, 1, wide), Write{"new", jia, 1, "preset:lab", wide}, answer("s1", "closed"), suggestion("s2", jia)
 	change := set("new", &jia, 0, Settings{Preview: "immediate"})
+	report := Report{"new", jia, "fit", one.Env, json.RawMessage(`{"container":"float","activity":"read"}`)}
 	for _, x := range []struct {
 		name string
 		op   operation
@@ -112,10 +115,11 @@ func TestKilledWriter(t *testing.T) {
 		{"suggestion", operation{Suggest: &shown}, []string{"suggested"}, 2, ""},
 		{"answer", operation{Answer: &answered}, []string{"feedback"}, 2, ""},
 		{"settings", operation{Set: &change}, nil, 0, "settings/v1.json"},
+		{"report", operation{Report: &report}, []string{"fit"}, 1, ""},
 	} {
-		phases := []string{"pending"}
+		phases := []string{"pending", "synced"}
 		if x.file != "" {
-			phases = append(phases, "writing", "before-rename", "published")
+			phases = append(phases, "writing", "before-rename", "renamed", "published")
 		}
 		for i := range x.rows {
 			phases = append(phases, "row"+strings.Repeat("+", i))
@@ -129,9 +133,15 @@ func TestKilledWriter(t *testing.T) {
 				_, err := s.Suggest(suggestion("s1", jia))
 				must(t, err)
 				before := events(t, s, jia)
-				killed(t, s, x.op, phase)
-
 				dir := filepath.Join(s.Workspace, "layouts/jia@synthetic")
+				if phase != "renamed" {
+					killed(t, s, x.op, phase)
+				} else {
+					// The new name is there, but its folder was not synced.
+					killed(t, s, x.op, "before-rename")
+					to := filepath.Join(dir, x.file)
+					must(t, os.Rename(filepath.Join(filepath.Dir(to), ".tmp-"+filepath.Base(to)), to))
+				}
 				early := x.file != "" && (phase == "pending" || phase == "writing" || phase == "before-rename")
 				if _, err = os.Lstat(filepath.Join(dir, x.file)); early != errors.Is(err, os.ErrNotExist) {
 					t.Fatal("killed at the wrong moment", err)
@@ -153,8 +163,40 @@ func TestKilledWriter(t *testing.T) {
 				})
 				unchanged(t, s.Workspace, was)
 
+				// What the interrupted writer left may be readable without
+				// being durable. The intent stays until everything is synced.
+				must(t, json.Unmarshal(raw, &intent))
+				needs := []string{"."}
+				if x.file != "" {
+					folder := path.Dir(x.file)
+					if early {
+						folder += "/conflicts"
+					}
+					for ; folder != "."; folder = path.Dir(folder) {
+						needs = append(needs, folder)
+					}
+				}
+				if !early {
+					for _, r := range intent.Rows {
+						needs = append(needs, r.Log)
+					}
+				}
+				other := Report{"other", jia, "fit", one.Env, json.RawMessage(`{"container":"float","activity":"type"}`)}
+				for _, name := range needs {
+					broken := errors.New("no sync of " + name)
+					_, err = (&Store{Workspace: s.Workspace, fault: func(at string) error {
+						if at == name {
+							return broken
+						}
+						return nil
+					}}).Report(other)
+					if left, _ := os.ReadFile(filepath.Join(dir, pendingFile)); !errors.Is(err, broken) || !bytes.Equal(left, raw) {
+						t.Fatalf("gave the intent up without a sync of %s: %v", name, err)
+					}
+				}
+
 				// Another window writes first.
-				_, err = s.Report(Report{"other", jia, "fit", one.Env, json.RawMessage(`{"container":"float","activity":"type"}`)})
+				_, err = s.Report(other)
 				must(t, err)
 				log := events(t, s, jia)
 				added := log[len(before):]
@@ -298,6 +340,124 @@ func TestReadsCreateNothing(t *testing.T) {
 	unchanged(t, s.Workspace, before)
 }
 
+// A write whose sync fails is not acknowledged. The next writer completes it.
+func TestFailedSync(t *testing.T) {
+	t.Parallel()
+	a := arranged(screens(t, "single"), "float")
+	for _, name := range []string{eventLog, "envs/" + a.Env, "envs", "."} {
+		s := fresh(t)
+		broken := errors.New("no sync")
+		once := &Store{Workspace: s.Workspace, fault: func(at string) error {
+			if at == name {
+				return broken
+			}
+			return nil
+		}}
+		if _, err := once.Use(write("r1", jia, 0, a)); !errors.Is(err, broken) {
+			t.Fatal(name, err)
+		}
+		if u := use(t, s, write("r1", jia, 0, a)); u.Version != 1 || len(events(t, s, jia)) != 1 {
+			t.Fatalf("%s: %+v", name, u)
+		}
+		if _, err := os.Lstat(filepath.Join(s.Workspace, "layouts/jia@synthetic", pendingFile)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("pending remains")
+		}
+	}
+}
+
+// The folder of a study is synced until a writer got as far as the lock.
+func TestFolderIsDurable(t *testing.T) {
+	t.Parallel()
+	a := arranged(screens(t, "single"), "float")
+	s := fresh(t)
+	broken := errors.New("no sync")
+	var synced []string
+	fail := true
+	watched := &Store{Workspace: s.Workspace, fault: func(at string) error {
+		synced = append(synced, at)
+		if fail {
+			return broken
+		}
+		return nil
+	}}
+	for i, want := range []bool{true, true, false} {
+		synced, fail = nil, i == 0
+		_, err := watched.Use(write("r1", jia, 0, a))
+		if fail != errors.Is(err, broken) || !fail && err != nil {
+			t.Fatal(i, err)
+		}
+		if slices.Contains(synced, "layouts") != want {
+			t.Fatalf("attempt %d synced %v", i, synced)
+		}
+	}
+}
+
+// Two first writers whose studies differ only in case meet between the look
+// for the folder and its creation.
+func TestFirstWritersOfOneName(t *testing.T) {
+	t.Parallel()
+	for range 20 {
+		s := fresh(t)
+		must(t, os.Mkdir(filepath.Join(s.Workspace, "layouts"), 0700))
+		var both, done sync.WaitGroup
+		both.Add(2)
+		errs := map[string]*error{"jia": new(error), "JIA": new(error)}
+		report := func(s *Store, id, request string) error {
+			_, err := s.Report(Report{request, Study{id, true}, "fit", oneScreen, json.RawMessage(`{"container":"float","activity":"type"}`)})
+			return err
+		}
+		for id, err := range errs {
+			met := &Store{Workspace: s.Workspace, stage: func(at string) {
+				if at == "listed" {
+					both.Done()
+					both.Wait()
+				}
+			}}
+			done.Go(func() { *err = report(met, id, "from-"+id) })
+		}
+		done.Wait()
+		won := []string{}
+		for id, err := range errs {
+			if *err == nil {
+				won = append(won, id)
+			} else if !errors.Is(*err, ErrInvalid) {
+				t.Fatal(id, *err)
+			}
+		}
+		// Where both names can exist, both may step back.
+		if len(won) > 1 {
+			t.Fatal("two studies share a folder")
+		}
+		if len(won) == 0 {
+			must(t, report(s, "jia", "from-jia"))
+			won = append(won, "jia")
+		}
+		list := events(t, s, Study{won[0], true})
+		if len(list) != 1 || list[0].RequestID != "from-"+won[0] {
+			t.Fatalf("journal of %s: %+v", won[0], list)
+		}
+		loser := map[string]string{"jia": "JIA", "JIA": "jia"}[won[0]]
+		_, err := s.Events(Study{loser, true}, 0)
+		refused(t, err)
+	}
+}
+
+// The other spelling appears after a reader has looked for its own folder.
+func TestReaderOfOneName(t *testing.T) {
+	t.Parallel()
+	s := fresh(t)
+	must(t, os.Mkdir(filepath.Join(s.Workspace, "layouts"), 0700))
+	reader := &Store{Workspace: s.Workspace, stage: func(at string) {
+		if at == "listed" {
+			_, err := s.Report(Report{"r", Study{"JIA", true}, "fit", oneScreen, json.RawMessage(`{"container":"float","activity":"type"}`)})
+			must(t, err)
+		}
+	}}
+	if list, err := reader.Events(jia, 0); err != nil || len(list) != 0 {
+		t.Fatal("read the events of the other study", list, err)
+	}
+}
+
 // A reader waits for a writer that is still at work.
 func TestReaderWaits(t *testing.T) {
 	t.Parallel()
@@ -331,7 +491,7 @@ func TestReaderWaits(t *testing.T) {
 func TestKilledSettings(t *testing.T) {
 	t.Parallel()
 	for folder, study := range map[string]*Study{researcher: nil, "jia@synthetic": &jia} {
-		for _, phase := range []string{"pending", "writing", "before-rename", "published"} {
+		for _, phase := range []string{"pending", "writing", "before-rename", "published", "synced"} {
 			t.Run(folder+"/"+phase, func(t *testing.T) {
 				t.Parallel()
 				s := fresh(t)
@@ -349,7 +509,7 @@ func TestKilledSettings(t *testing.T) {
 					}
 					return e.Study
 				}
-				early, version := phase != "published", 1
+				early, version := phase != "published" && phase != "synced", 1
 				if early {
 					version = 0
 				}
@@ -402,6 +562,17 @@ func TestTornAndDamagedRows(t *testing.T) {
 		t.Fatal("a reader repaired the journal")
 	}
 	report := Report{"r2", jia, "fit", oneScreen, json.RawMessage(`{"container":"float","activity":"type"}`)}
+	broken, failed := errors.New("no sync"), false
+	once := &Store{Workspace: s.Workspace, fault: func(string) error {
+		if failed {
+			return nil
+		}
+		failed = true
+		return broken
+	}}
+	if _, err = once.Report(report); !errors.Is(err, broken) || len(events(t, s, jia)) != 1 {
+		t.Fatal("went on after a failed repair", err)
+	}
 	e, err := s.Report(report)
 	must(t, err)
 	if e.Seq != 2 {

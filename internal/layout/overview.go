@@ -79,6 +79,33 @@ func Overview(runs []*lineage.Run, known []Study, r Reader) Summary {
 
 const jobSchema = "ariadne.job/v1"
 
+// snapshots are the events that carry the whole job, and notes are those that
+// do not. A job event of an unknown type may be a state that this version
+// cannot read, so it does not pass as a note.
+var (
+	snapshots = []string{"registered", "waiting", "reserved", "intent", "started", "unverified", "exited", "settled", "abandoned", "resolved",
+		"blocked", "reused", "stop_requested", "paused", "resumed", "budget_confirmed", "risk_approved", "researcher_answered",
+		"committed"} // Only in older logs.
+	notes = []string{"task", "taken_over", "handed_back", "draft_saved", "researcher_asked", "tool_blocked", "turn_blocked",
+		"yuki_observed", "yuki_cancel", "log_repaired"}
+	execs = []string{"registered", "reserved", "intent", "started", "exited", "abandoned", "unverified"}
+)
+
+// snapshot reads the job from an event, nil from a note. It reports false for
+// an event that does not say what the job store would have written.
+func snapshot(e jobs.Event) (*jobs.Job, bool) {
+	var kind struct{ Schema string }
+	declared := json.Unmarshal(e.Data, &kind) == nil && kind.Schema == jobSchema
+	known := slices.Contains(snapshots, e.Type)
+	if !declared && !known && (e.JobID == "" || slices.Contains(notes, e.Type)) {
+		return nil, true
+	}
+	var j jobs.Job
+	ok := declared && known && json.Unmarshal(e.Data, &j) == nil && j.ID != "" && j.ID == e.JobID &&
+		j.TaskID != "" && j.TaskID == e.TaskID && slices.Contains(execs, j.Exec)
+	return &j, ok
+}
+
 // Of all job events only these two groups are news for the researcher.
 var (
 	results   = []string{"exited", "reused", "blocked"}
@@ -118,17 +145,15 @@ func progress(study Study, entry lineage.StudyEntry, r Reader) (Progress, bool) 
 	}
 	current := map[string]state{}
 	for _, e := range events {
-		var kind struct{ Schema string }
-		err := json.Unmarshal(e.Data, &kind)
-		if err == nil && kind.Schema != jobSchema || err != nil && e.JobID == "" {
-			continue // Not a state of a job.
-		}
-		var j jobs.Job
-		if json.Unmarshal(e.Data, &j) != nil || j.ID == "" || j.ID != e.JobID {
+		j, ok := snapshot(e)
+		if !ok {
 			return p, false
 		}
+		if j == nil {
+			continue
+		}
 		now := current[j.ID]
-		now.Job = j
+		now.Job = *j
 		if slices.Contains(questions, e.Type) {
 			now.asked = e.Seq
 		}

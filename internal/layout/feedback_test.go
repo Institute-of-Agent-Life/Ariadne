@@ -106,6 +106,63 @@ func TestOneAnswer(t *testing.T) {
 	}
 }
 
+// The request id and the one answer of a suggestion are two questions.
+func TestLateAnswers(t *testing.T) {
+	t.Parallel()
+	s := fresh(t)
+	for _, id := range []string{"s1", "s2", "s3"} {
+		_, err := s.Suggest(suggestion(id, jia))
+		must(t, err)
+	}
+	first, err := s.Answer(answer("s1", "ignored"))
+	must(t, err)
+	second, err := s.Answer(answer("s2", "rejected"))
+	must(t, err)
+	before := disk(t, s.Workspace)
+	for _, x := range []struct {
+		id, response, request string
+		want                  Entry
+	}{
+		{"s1", "closed", second.RequestID, first},
+		{"s1", "ignored", second.RequestID, first}, // The id belongs to another answer.
+		{"s2", "accepted", first.RequestID, second},
+		{"s1", "closed", "new", first},
+		{"s1", "closed", "show-s2", first},
+		{"s3", "closed", first.RequestID, first}, // It has no answer yet.
+	} {
+		a := answer(x.id, x.response)
+		a.RequestID = x.request
+		_, err = s.Answer(a)
+		if got := collision(t, err); !reflect.DeepEqual(got, x.want) {
+			t.Errorf("%s %s as %s shows %+v", x.id, x.response, x.request, got)
+		}
+	}
+	// A repeat under a new id returns the first row and writes nothing. So the
+	// new id is not in use, also after a restart.
+	again := answer("s1", "ignored")
+	again.RequestID = "again"
+	if got, err := s.Answer(again); err != nil || !reflect.DeepEqual(got, first) {
+		t.Fatal("repeat", got, err)
+	}
+	unchanged(t, s.Workspace, before)
+	s = &Store{Workspace: s.Workspace}
+	again.Response = "closed"
+	_, err = s.Answer(again)
+	if !reflect.DeepEqual(collision(t, err), first) {
+		t.Fatal("other answer under the new id", err)
+	}
+	unchanged(t, s.Workspace, before)
+	if l, err := s.Set(set("again", &jia, 0, Settings{Preview: "icon"})); err != nil || l.Version != 1 {
+		t.Fatal("the id of a repeat is free", l, err)
+	}
+	// From now on it stands for the setting, and the answer is still told.
+	again.Response = "ignored"
+	_, err = s.Answer(again)
+	if !reflect.DeepEqual(collision(t, err), first) {
+		t.Fatal("answer under the id of a setting", err)
+	}
+}
+
 // R01.78 and R01.79: only an explicit refusal says something about a layout.
 func TestRejections(t *testing.T) {
 	t.Parallel()
@@ -184,6 +241,7 @@ func TestRefusesBadFeedback(t *testing.T) {
 		"scenario":      func(v *Suggestion) { v.Scenario = "typing/after_pause" },
 		"layout id":     func(v *Suggestion) { v.LayoutID = `{"display":0,"container":"bottom"}` },
 		"container":     func(v *Suggestion) { v.LayoutID = `{"container":"tab","display":0}` },
+		"screen":        func(v *Suggestion) { v.LayoutID = `{"container":"bottom","display":16}` },
 		"reason":        func(v *Suggestion) { v.Reason = " " },
 		"other study":   func(v *Suggestion) { v.Round.Study = real },
 		"branch":        func(v *Suggestion) { v.Round.Node.Branch = "" },

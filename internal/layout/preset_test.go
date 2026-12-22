@@ -2,8 +2,11 @@ package layout
 
 import (
 	"errors"
+	"math"
+	"math/big"
 	"os"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -149,6 +152,108 @@ func TestPresetTieUsesHistory(t *testing.T) {
 			t.Fatal("not the last used one", last, r.Discussion.Container)
 		}
 	}
+}
+
+// Sizes are bounded where they come in, so that no product can wrap around.
+func TestWindowBounds(t *testing.T) {
+	t.Parallel()
+	s := fresh(t)
+	single, dual := screens(t, "single"), screens(t, "dual")
+	const top = maxCoord
+	for name, x := range map[string]struct {
+		box Box
+		ok  bool
+	}{
+		"the example":  {Box{0, 25, 1 << 30, 1 << 30}, false},
+		"largest int":  {Box{0, 0, math.MaxInt, math.MaxInt}, false},
+		"sum wraps":    {Box{math.MaxInt - 5, 0, 10, 10}, false},
+		"far left":     {Box{math.MinInt, 0, 10, 10}, false},
+		"far up":       {Box{0, -top - 1, 10, 10}, false},
+		"at the limit": {Box{-top, -top, top, top}, true},
+		"one more":     {Box{0, 0, top + 1, 10}, false},
+		"too wide":     {Box{-5, 0, top + 1, 10}, false},
+		"edge outside": {Box{1, 0, 10, top}, true},
+		"over an edge": {Box{0, 1, 10, top}, false},
+	} {
+		for i, place := range []func(*Arrangement){
+			func(a *Arrangement) { a.Main.Box = x.box },
+			func(a *Arrangement) { a.Discussion.Window.Box = x.box },
+			func(a *Arrangement) { a.Discussion.Float = x.box },
+			func(a *Arrangement) {
+				a.Discussion.Right.Width, a.Discussion.Bottom.Height = x.box.X+x.box.W, x.box.Y+x.box.H
+			},
+		} {
+			a := arranged(single, "window")
+			if place(&a); i == 3 && x.box.X < 0 {
+				continue
+			}
+			if ok := a.valid(); ok != x.ok {
+				t.Errorf("%s %d: valid is %v", name, i, ok)
+			}
+			if !a.valid() {
+				_, err := s.Use(write("r", jia, 0, a))
+				refused(t, err)
+				continue
+			}
+			for _, now := range [][]Display{single, dual} {
+				if got := a.fit(now); !got.valid() || !visible(got.Main.Box, now) || !visible(got.Discussion.Window.Box, now) {
+					t.Errorf("%s %d: fitted to %+v", name, i, got)
+				}
+			}
+		}
+	}
+	// The most extreme change of scale between valid screens.
+	tiny, huge := []Display{display(1, 26, 0)}, []Display{display(top, top, 0)}
+	for _, pair := range [][2][]Display{{tiny, huge}, {huge, tiny}} {
+		a := arranged(pair[0], "float")
+		a.Main.Box, a.Discussion.Window.Box, a.Discussion.Float = Box{-top, -top, top, top}, Box{top - 1, top - 1, 1, 1}, Box{-top, 0, 2, top}
+		a.Discussion.Right.Width, a.Discussion.Bottom.Height = top, top
+		if got := a.fit(pair[1]); !a.valid() || !got.valid() || !visible(got.Main.Box, pair[1]) || !visible(got.Discussion.Window.Box, pair[1]) {
+			t.Errorf("extreme scale: %+v", got)
+		}
+	}
+	for name, d := range map[string]Display{"size": display(top+1, 800, 0), "work area": {[2]int{100, 100}, [4]int{0, 0, 1 << 40, 100}, 1, false, [2]int{}}, "size alone": {[2]int{1 << 40, 100}, [4]int{0, 0, 100, 100}, 1, false, [2]int{}}} {
+		if validDisplays([]Display{d}) {
+			t.Error("accepted a screen with a huge", name)
+		}
+	}
+	if far := []Display{display(1000, 800, 0), display(1000, 800, 1<<62)}; validDisplays(far) {
+		t.Error("accepted a screen far away")
+	}
+	// Around the limit of 80%, compared with exact arithmetic.
+	for _, w := range []int{1, 5, 10, 999, 1000, 1512, 3000, top} {
+		for _, h := range []int{1, 5, 957, 1200, top} {
+			for _, x := range []int{-w, -w/5 - 1, -w / 5, -w/5 + 1, 0, 1512 - 4*w/5, 1512 - 4*w/5 + 1} {
+				for _, y := range []int{25 - h/5 - 1, 25 - h/5, 25, 982 - 4*h/5} {
+					if b := (Box{x, y, w, h}); b.within() && b.reachable(single) != visible(b, single) {
+						t.Errorf("%+v: %v", b, b.reachable(single))
+					}
+				}
+			}
+		}
+	}
+}
+
+// visible is the 80% rule in numbers of any size.
+func visible(b Box, screens []Display) bool {
+	n := func(v int) *big.Int { return big.NewInt(int64(v)) }
+	overlap := func(at, size, from, length int) *big.Int {
+		end, stop := new(big.Int).Add(n(at), n(size)), new(big.Int).Add(n(from), n(length))
+		if end.Cmp(stop) > 0 {
+			end = stop
+		}
+		start := n(max(at, from))
+		if end.Cmp(start) < 0 {
+			return n(0)
+		}
+		return end.Sub(end, start)
+	}
+	whole := new(big.Rat).SetInt(new(big.Int).Mul(n(b.W), n(b.H)))
+	return slices.ContainsFunc(screens, func(d Display) bool {
+		w, h := overlap(b.X, b.W, d.WorkArea[0], d.WorkArea[2]), overlap(b.Y, b.H, d.WorkArea[1], d.WorkArea[3])
+		part := new(big.Rat).SetInt(w.Mul(w, h))
+		return part.Quo(part, whole).Cmp(big.NewRat(4, 5)) >= 0
+	})
 }
 
 // R01.51: every window stays within reach after the screens changed.
