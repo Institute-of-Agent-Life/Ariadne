@@ -17,7 +17,7 @@ export function Outline() {
 }
 
 type Props = TreeActions & {
-  tree: Tree; plans?: Plans; context?: Context; highlight: string[]; camera: RefObject<Camera>; reread: () => void
+  tree: Tree; plans?: Plans; study?: string; enter: (study: string) => void; context?: Context; highlight: string[]; camera: RefObject<Camera>; reread: () => void
 }
 export function ResearchTree(props: Props) {
   if (props.tree.studies?.length || props.tree.unassigned?.length) return <Field {...props} />
@@ -29,7 +29,7 @@ export function ResearchTree(props: Props) {
   </div>
 }
 
-function Field({ tree, plans, context, highlight, camera, reread, ...actions }: Props) {
+function Field({ tree, plans, study, enter, context, highlight, camera, reread, ...actions }: Props) {
   const nodes = useMemo(() => grow(tree, plans), [tree, plans])
   const cells = useMemo(() => camera.current.cells = place(nodes, camera.current.cells), [nodes])
   const byKey = new Map(nodes.map(n => [n.key, n]))
@@ -37,7 +37,8 @@ function Field({ tree, plans, context, highlight, camera, reread, ...actions }: 
   // Opening a run anywhere in the window moves the tree there as well.
   const holder = nodes.find(n => context && (n.key === runKey(context.run) ||
     n.kind === 'sweep' && n.items.some(i => i.branch?.runs.some(r => r.run_id === context.run))))
-  const current = pick?.context === context && byKey.get(pick?.key ?? '') || holder || nodes.find(n => n.kind === 'study') || nodes[0]
+  const current = pick?.context === context && byKey.get(pick?.key ?? '') || holder ||
+    (tree.studies?.length ? nodes.find(n => n.kind === 'study' && n.study.id === study) : nodes[0])
   const seen = nodes.map(n => cells.get(n.key)!)
   const edge = { col: Math.min(...seen.map(c => c.col)), row: Math.min(...seen.map(c => c.row)) }
   const size = { x: (Math.max(...seen.map(c => c.col)) - edge.col + 1) * pitch.x, y: (Math.max(...seen.map(c => c.row)) - edge.row + 1) * pitch.y }
@@ -56,7 +57,10 @@ function Field({ tree, plans, context, highlight, camera, reread, ...actions }: 
   // Follows the size of the view until the researcher takes over.
   const frame = () => {
     if (camera.current.moved || pick || context) show()
-    else if (current) field.fit(near(nodes.filter(n => n.band === current.band).map(n => n.key)), .42, at(current.key).y)
+    else {
+      const first = current ?? nodes[0]
+      field.fit(near(nodes.filter(n => n.band === first.band).map(n => n.key)), .42, at(first.key).y)
+    }
   }
   const latest = useRef(frame)
   latest.current = frame
@@ -83,6 +87,12 @@ function Field({ tree, plans, context, highlight, camera, reread, ...actions }: 
     if (camera.current.zoom) field.restore()
     else frame()
   }, [])
+
+  function choose(node: Node) {
+    // Another study closes what is open, so the pick stands beside nothing.
+    setPick({ key: node.key, context: node.study && node.study.id !== context?.study ? undefined : context })
+    if (node.study) enter(node.study.id)
+  }
 
   function step(event: React.KeyboardEvent) {
     const way = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }[event.key]
@@ -120,7 +130,7 @@ function Field({ tree, plans, context, highlight, camera, reread, ...actions }: 
           </svg>
           {nodes.some(n => n.band === 'loose') && <p className="band" style={{ left: 20, top: near(nodes.filter(n => n.band === 'loose').map(n => n.key)).y - 34 }}>未归类</p>}
           {nodes.map(n => <Spot key={n.key} node={n} at={at(n.key)} current={n === current} context={context} highlight={highlight}
-            pick={() => setPick({ key: n.key, context })} open={actions.open} />)}
+            pick={() => choose(n)} open={actions.open} />)}
         </div>
       </div>
     </div>

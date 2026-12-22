@@ -51,6 +51,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
   const { tree, eligible, cards, write, dispatch, refresh, read } = useSelectionState()
   const [judgments, setJudgments] = useState<Record<string, Judgment[]>>({})
   const [view, setView] = useState<View>({})
+  const [studyID, setStudyID] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [desk, setDesk] = useState<'never' | 'open' | 'hidden'>('never')
@@ -124,6 +125,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
       const next = await load()
       if (id === latest.current) {
         setView(next)
+        if (next.context) setStudyID(next.context.study)
         if (next.context?.map === 'tree' && next.context.object.kind === 'coefficient') {
           requestAnimationFrame(() => document.querySelector('[data-testid^="coef-"][data-selected=true]')
             ?.scrollIntoView?.({ block: 'nearest' }))
@@ -245,6 +247,14 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     setAim('')
     navigate(() => load(context), context.run)
   }
+  // One study is worked on at a time. Whatever is open belongs to it.
+  function enter(study: string) {
+    setStudyID(study)
+    if (!ctx || ctx.study === study) return
+    latest.current++
+    setLoading(false)
+    setView({})
+  }
   // The panel at the side works on the open run, so open it before pointing there.
   function point(context: Context, target: string) {
     if (ctx?.run === context.run) setSide(old => old === 'shut' ? 'side' : old)
@@ -303,7 +313,8 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     setError('科技树里没有这个运行 · ' + run)
   }
 
-  const study = tree?.studies?.find(s => s.id === ctx?.study) ?? (tree?.studies?.length === 1 ? tree.studies[0] : undefined)
+  const study = studyID ? tree?.studies?.find(s => s.id === studyID) : tree?.studies?.length === 1 ? tree.studies[0] : undefined
+  const here = ctx && ctx.study === study?.id ? ctx : undefined
   const studyOf = (run: string) => tree?.studies?.find(s => s.branches.some(b => b.runs.some(r => r.run_id === run)))?.id
   const planned = plans?.states.find(s => s.proposal.id === ctx?.branch)?.proposal.label
   function turn(name: MapName) {
@@ -352,8 +363,8 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
         <span data-testid="ctx-time">时间 <b>{ctx?.time ? ctx.time.from + ' 至 ' + ctx.time.to : '—'}</b></span>
       </div>
     </header>
-    {desk !== 'never' && <Desk hidden={desk !== 'open'} lead={lead} onMade={n => { made.current.now = n }} place={{ study: ctx?.study ?? tree?.studies[0]?.id ?? '', studyOf,
-      run: ctx?.run ?? '', selections: [...cards.values()].flatMap(c => c.phase === 'verified' && c.entry.context.run === ctx?.run
+    {desk !== 'never' && <Desk hidden={desk !== 'open'} lead={lead} onMade={n => { made.current.now = n }} place={{ study: study?.id ?? '', question: study?.question, studyOf,
+      run: here?.run ?? '', selections: [...cards.values()].flatMap(c => c.phase === 'verified' && c.entry.context.run === here?.run
         ? [{ id: c.entry.id, note: c.entry.note, units: [...new Set(c.entry.items.map(i => i.unit))] }] : []) }} />}
     <main hidden={desk === 'open'}>
       <div className="canvas stage">
@@ -373,7 +384,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
           {location.candidates.map(item => <button key={item.id} data-testid={'candidate-' + item.id}
             onClick={() => accept(item.id)}>{item.label} · {item.relation}</button>)}
         </section>}
-        {tree && map === 'tree' && <ResearchTree tree={tree} plans={plans} context={ctx} highlight={highlight} camera={camera}
+        {tree && map === 'tree' && <ResearchTree tree={tree} plans={plans} study={study?.id} enter={enter} context={ctx} highlight={highlight} camera={camera}
           reread={() => void regrow()} open={open} go={(to, from) => locate(to, undefined, from)} aside={point} desk={() => setDesk('open')} />}
         {ctx && maps && <Diagram maps={maps} context={ctx} highlight={highlight}
           select={(object, term) => choose(object, term ? { term } : null)} />}

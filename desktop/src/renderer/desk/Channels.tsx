@@ -4,13 +4,14 @@ import { api } from '../../api'
 import type { ProposalState } from '../../branch'
 import { steps, type Channel, type Place } from '../../desk'
 import { outer, useFields } from './NewTask'
-import { Chip, Choice, Field, Problem } from './parts'
+import { Chip, Choice, Field, Problem, Study } from './parts'
 import { write } from './requests'
 import { useAction, useSaved } from './useDesk'
 
 export function Channels({ place, list, after }: { place: Place; list: Channel[]; after: () => Promise<unknown> }) {
   return <section className="derive" data-testid="channels">
     <h2>通道</h2>
+    <Study place={place} />
     {!list.length && <p>工作区里还没有通道设置</p>}
     {list.map(c => <One key={c.id} channel={c} place={place} after={after} />)}
   </section>
@@ -24,7 +25,8 @@ function One({ channel: c, place, after }: { channel: Channel; place: Place; aft
     <small>{c.provider}{c.endpoint && ' · ' + c.endpoint}{c.model.name && ' · ' + [c.model.vendor, c.model.name, c.model.version].filter(Boolean).join(' ')}</small>
     <Problem>{c.problem}</Problem>
     {(Object.keys(steps) as (keyof typeof steps)[]).map(k => {
-      const item = c.access?.[k]
+      // A permission is given in one study, and says nothing about another.
+      const item = k === 'authorized' && c.access?.study !== place.study ? undefined : c.access?.[k]
       return <p key={k} data-testid={'channel-' + c.id + '-' + k} data-passed={!!item?.passed} title={item?.command}>
         <Chip mark={item?.passed ? 'done' : 'waiting'}>{item?.passed ? '有证据' : '缺'}</Chip> {steps[k]}
         {item && <small> {item.passed ? [item.detail, item.at].filter(Boolean).join(' · ') : item.without}</small>}</p>

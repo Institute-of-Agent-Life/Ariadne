@@ -118,7 +118,7 @@ type Verdict = { status: 'pending' | 'pass' | 'fail'; evidence: string[] | null;
 export interface Acceptance { path: string; synthetic: Verdict; real: Verdict }
 // Where the researcher stands in the maps. Forms start from it.
 export interface Place {
-  study: string; run: string; selections: { id: string; note: string; units: string[] }[]
+  study: string; question?: string; run: string; selections: { id: string; note: string; units: string[] }[]
   studyOf?: (run: string) => string | undefined // a proposal names only its run
 }
 

@@ -22,6 +22,11 @@ export function Choice({ id, label, value, set, options, empty }: {
     {Object.entries(options).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
   </select></label>
 }
+// A policy, a budget and a probe belong to one study. This says to which.
+export function Study({ place }: { place: Place }) {
+  return place.study ? <p>研究 · <b>{place.question && place.question + ' · '}{place.study}</b></p>
+    : <p className="warning">先在科技树选一个研究。</p>
+}
 // A selection belongs to one run. One that is gone stays named until the
 // researcher picks again, because no selection would mean something wider.
 export const lost = (place: Place, id: string) => !!id && !place.selections.some(s => s.id === id)

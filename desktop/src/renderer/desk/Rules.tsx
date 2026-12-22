@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api'
 import { actions, levels, reads, tooLow, type Budget, type Channel, type Grant, type Limits, type Place, type Policy } from '../../desk'
-import { Choice, Field, lost, Picked, Problem } from './parts'
+import { Choice, Field, lost, Picked, Problem, Study } from './parts'
 import { decide, newID } from './requests'
 import { useAction } from './useDesk'
 
@@ -28,7 +28,7 @@ function PolicyOf({ place, channels, after }: PolicyProps) {
     setEdit(p)
   })
   useEffect(() => { if (place.study) void load() }, [])
-  if (!now || !edit) return <section className="derive"><h2>策略</h2><Problem>{error}</Problem>
+  if (!now || !edit) return <section className="derive"><h2>策略</h2><Study place={place} /><Problem>{error}</Problem>
     <button disabled={busy || !place.study} onClick={load}>读取策略</button></section>
   const known = channels.filter(c => c.access?.executor)
   const changed = JSON.stringify(edit) !== JSON.stringify(now)
@@ -50,6 +50,7 @@ function PolicyOf({ place, channels, after }: PolicyProps) {
   const others = list(g => !known.some(c => c.access!.executor === g.executor_fingerprint), 'explore')
   return <section className="derive" data-testid="policy">
     <h2>策略 <small>版本 {now.version}</small></h2>
+    <Study place={place} />
     <p>没有写明的一律不允许。新增授予要写明对象、动作和到期时间。</p>
     {!known.length && <p>通道要先探测，才有可以授予的执行身份。</p>}
     {known.map(c => {
@@ -156,7 +157,7 @@ function BudgetOf({ place, channels }: { place: Place; channels: Channel[] }) {
     setPrices(Object.fromEntries(Object.entries(b.config.prices ?? {}).map(([k, v]) => [k, String(v)])))
   })
   useEffect(() => { if (place.study) void load() }, [])
-  if (!now) return <section className="derive"><h2>额度</h2><Problem>{error}</Problem>
+  if (!now) return <section className="derive"><h2>额度</h2><Study place={place} /><Problem>{error}</Problem>
     <button disabled={busy || !place.study} onClick={load}>读取额度</button></section>
   const s = now.status
   const paid = channels.map(c => c.id + '/' + (c.provider === 'yuki' ? 'yuki_delegate' : c.provider === 'assist' ? 'assist_code' : 'model_call'))
@@ -168,6 +169,7 @@ function BudgetOf({ place, channels }: { place: Place; channels: Channel[] }) {
   const bad = wrong(study, 1) || wrong(prices, 0)
   return <section className="derive" data-testid="budget">
     <h2>额度 <small>版本 {now.config.version}</small></h2>
+    <Study place={place} />
     <p data-testid="budget-status">已用 {s.Consumed} · 预留 {s.Committed}{s.Unknown > 0 && `（其中费用未知 ${s.Unknown}）`} · 排队 {s.Queued}</p>
     <p>机器秒数 {s.Seconds} · 进程 {s.Processes} · 次数 {s.Count}</p>
     <h3>本研究上限</h3>

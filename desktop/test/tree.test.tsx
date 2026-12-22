@@ -365,3 +365,93 @@ test('正常缩放时节点直接写出系数、标准误和样本量，缩远�
   expect(hidden(spot(':base').querySelector('.shape b')!)).toBe(false)
   style.remove()
 })
+
+// Two studies on one tree, each with a policy and a budget of its own.
+const far = run('FAR', 2)
+const pair = (...more: Branch[]): Tree => {
+  const both = tree()
+  both.studies.push({ id: 't02', question: '另一个问题', synthetic: true, conflicts: [], branches: [...more, branch('base', null, far)] })
+  return both
+}
+const by = (id: string) => document.querySelector<HTMLInputElement>('[data-testid="' + id + '"]')
+const calls = (method: string, path: string) => request.mock.calls.filter(c => c[0] === method && c[1] === path).map(c => c[2] as { body: object })
+function rulesOf(...studies: string[]) {
+  const access = (study: string) => {
+    const item = { passed: true, without: '没有' }
+    return { executor: 'fp', study, found: item, handshake: item, authenticated: item, authorized: item, sample_passed: item }
+  }
+  replies.set('/v1/events?after=0', { events: null })
+  replies.set('/v1/tasks', { tasks: [] }).set('/v1/jobs', { jobs: [] }).set('/v1/acceptance', { acceptance: [] })
+  replies.set('/v1/channels', { channels: [{ id: 'local', provider: 'fake', endpoint: '', problem: '', access: access('t01'),
+    model: { vendor: 'v', name: 'm', version: '1' } }] })
+  replies.set('/v1/channels/local/probe', {})
+  for (const [i, id] of studies.entries()) {
+    replies.set('/v1/policy/' + id, { schema: '', study: id, version: 1, grants: null, channels: null, always_ask: null })
+    replies.set('/v1/budget?study=' + id, { config: { schema: '', version: 1, studies: { t01: { cost: 9 }, t02: { cost: 20 } }, channels: null, prices: null },
+      status: { Consumed: i, Committed: 0, Queued: 0, Unknown: 0, Seconds: 0, Processes: 0, Count: 0, Limits: {} } })
+  }
+  replies.set('/v1/budget', {})
+}
+async function rules() {
+  await press(by('desk-switch'))
+  await press(by('desk-view-rules'))
+}
+async function limit(value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(by('budget-cost'), value)
+    by('budget-cost')!.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await press(by('budget-publish'))
+  return calls('CONFIRM', '/v1/budget').at(-1)!.body as { config: { studies: object } }
+}
+
+test('有几个研究而还没选时不能改策略和额度；只有一个时就是它', async () => {
+  world(pair())
+  rulesOf('t01', 't02')
+  await show()
+  expect(dock()).toBeNull()
+  await rules()
+  for (const id of ['policy', 'budget', 'policy-publish', 'budget-publish']) expect(by(id), id).toBeNull()
+  expect(by('desk')!.textContent).toContain('先在科技树选一个研究')
+  expect(by('channel-probe-local')!.disabled).toBe(true)
+  await act(async () => root.unmount())
+  root = createRoot(document.body.appendChild(document.createElement('div')))
+  world(tree())
+  await show()
+  await rules()
+  expect(by('budget')!.textContent).toContain('合成问题')
+})
+
+test.each(['study:t02/true', 'study:t02/true:base', 'FAR'])('点选第二个研究的 %s，策略、额度和探测都换成它', async end => {
+  const other = pair()
+  other.studies[1].branches[0].runs = [far]
+  world(other)
+  rulesOf('t01', 't02')
+  await show()
+  // The first study was open before.
+  await press(spot('BASE').querySelector('button'))
+  await press(spot(end).querySelector('button'))
+  expect(document.querySelector('.project')!.textContent).toContain('另一个问题')
+  expect(dock().textContent).not.toContain('合成问题')
+  await rules()
+  for (const id of ['policy', 'budget']) expect(by(id)!.textContent, id).toContain('另一个问题')
+  expect(calls('GET', '/v1/policy/t01')).toEqual([])
+  expect((await limit('88')).config.studies).toEqual({ t01: { cost: 9 }, t02: { cost: 88 } })
+  // The permission on record is that of the first study.
+  expect(by('channel-local-authorized')!.dataset.passed).toBe('false')
+  await press(by('channel-probe-local'))
+  expect(calls('POST', '/v1/channels/local/probe').at(-1)!.body).toEqual({ study: 't02' })
+})
+
+test('在同一个研究里点选别的节点，打开的运行还在；授予记录属于本研究时算数', async () => {
+  world(pair())
+  rulesOf('t01', 't02')
+  replies.set('/v1/runs/' + base.run_id + '/coefficient', distribution)
+  await show()
+  await press(spot('BASE').querySelector('[data-testid^=coef-]'))
+  await press(spot('study:t01/true').querySelector('button'))
+  expect(by('ctx-run')!.title).toBe(base.run_id)
+  await rules()
+  expect(by('channel-local-authorized')!.dataset.passed).toBe('true')
+  expect((await limit('10')).config.studies).toEqual({ t01: { cost: 10 }, t02: { cost: 20 } })
+})
