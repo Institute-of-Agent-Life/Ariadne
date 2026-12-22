@@ -479,6 +479,9 @@ func (c *visit) task(id string) (*taskView, error) {
 		// Read first: a task that ends meanwhile then looks as if it still ran,
 		// and not as if it had ended with an unfinished turn.
 		state := c.engine.state(id)
+		if state.State == "idle" {
+			state = c.Rest(id)
+		}
 		x, e := c.Show(id)
 		if e != nil {
 			return nil, e

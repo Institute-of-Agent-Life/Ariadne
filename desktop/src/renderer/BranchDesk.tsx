@@ -68,7 +68,9 @@ export function authorizable(status: Preview['status'] | undefined, inScope: boo
   return inScope && (status === 'succeeded' || status === 'gap')
 }
 
-export function BranchDesk({ seed, ...props }: ProposalProps & { seed?: Description }) {
+const reveal = (card: HTMLElement | null) => card?.scrollIntoView?.({ block: 'center' })
+
+export function BranchDesk({ seed, sought, ...props }: ProposalProps & { seed?: Description; sought?: string }) {
   const [levers, setLevers] = useState<LeverState>()
   const [states, setStates] = useState<ProposalState[]>([])
   const proposals = states.map(s => s.proposal).filter(p => !p.generated)
@@ -126,6 +128,11 @@ export function BranchDesk({ seed, ...props }: ProposalProps & { seed?: Descript
         const local = list.value.proposals.filter(s => s.proposal.base.run === run)
         setStates(local)
         await loadGrant(check, local, () => active)
+        if (!active) return
+        // Who comes to decide on a proposal sees the preview that was made for it.
+        const asked = local.find(s => s.proposal.id === sought)
+        if (asked?.previews.length) await viewVersion(asked.proposal, asked.previews.at(-1)!)
+          .catch((e: Error) => failures.push(e.message))
         if (!active) return
       }
       setError(failures.join(' · '))
@@ -325,7 +332,8 @@ export function BranchDesk({ seed, ...props }: ProposalProps & { seed?: Descript
             r.content_sha256 === p.content_sha256 && r.preview.version === version && r.preview.sha256 === a.preview_sha256
             ? [{ grant: a.id, result: r.result }] : []))
         const chosen = candidates.find(c => c.result.run === chosenRuns[p.id])
-        return <article key={p.id} data-testid={'proposal-' + p.id}>
+        return <article key={p.id} data-testid={'proposal-' + p.id} data-selected={p.id === sought}
+          ref={p.id === sought ? reveal : undefined}>
           <label><input type="checkbox" data-testid={'check-' + p.id} checked={checked.includes(p.id)}
             disabled={!!sweeping} onChange={e => setChecked(e.target.checked ? [...checked, p.id] : checked.filter(id => id !== p.id))} />
             {p.label} · {p.scope}</label>

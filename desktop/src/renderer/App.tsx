@@ -50,6 +50,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
   const [loading, setLoading] = useState(false)
   const [desk, setDesk] = useState<'never' | 'open' | 'hidden'>('never')
   const [seed, setSeed] = useState<{ run: string; description: Description }>()
+  const [sought, setSought] = useState<{ proposal: string; at: number }>()
   const sidebar = useRef<HTMLElement>(null)
   const latest = useRef(0)
   const { context: ctx, location, maps, unit, record, distribution } = view
@@ -219,12 +220,14 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     choose({ kind, id }, ctx.anchor, true)
   }
 
-  // A correction starts in the tree, at the run that the task began with.
-  function correct(run: string, description: Description) {
+  // The desk leads back to the tree: to a run, with a correction to propose or
+  // a proposal to decide on.
+  function lead(run: string, to: Description | string) {
     for (const study of tree?.studies ?? []) {
       const branch = study.branches.find(b => b.runs.some(r => r.run_id === run))
       if (!branch) continue
-      setSeed({ run, description })
+      if (typeof to === 'string') setSought({ proposal: to, at: Date.now() })
+      else setSeed({ run, description: to })
       setDesk('hidden')
       return void navigate(() => load({ study: study.id, branch: branch.id, run, map: 'tree', object: { kind: 'run', id: run },
         anchor: null, sample: [], time: null }), run)
@@ -256,7 +259,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
       <span data-testid="ctx-sample" title={ctx?.sample.join('、')}>样本 <b>{ctx?.sample.length || '—'}</b></span>
       <span data-testid="ctx-time">时间 <b>{ctx?.time ? ctx.time.from + ' 至 ' + ctx.time.to : '—'}</b></span>
     </header>
-    {desk !== 'never' && <Desk hidden={desk !== 'open'} branch={correct} place={{ study: ctx?.study ?? tree?.studies[0]?.id ?? '',
+    {desk !== 'never' && <Desk hidden={desk !== 'open'} lead={lead} place={{ study: ctx?.study ?? tree?.studies[0]?.id ?? '',
       run: ctx?.run ?? '', selections: [...cards.values()].flatMap(c => c.phase === 'verified' && c.entry.context.run === ctx?.run
         ? [{ id: c.entry.id, note: c.entry.note }] : []) }} />}
     <main hidden={desk === 'open'}>
@@ -293,7 +296,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
         {unit && <UnitPanel data={unit} object={ctx?.object} highlight={highlight} open={id => drill('record', id)} />}
         {!record && draft.editor}
         {[...cards.keys()].filter(id => id !== view.returned).map(renderCard)}
-        {ctx && eligible.has(ctx.run) && <BranchDesk key={ctx.run + (seed?.run === ctx.run ? JSON.stringify(seed.description) : '')}
+        {ctx && eligible.has(ctx.run) && <BranchDesk sought={sought?.proposal} key={ctx.run + (sought?.at ?? '') + (seed?.run === ctx.run ? JSON.stringify(seed.description) : '')}
           run={ctx.run} seed={seed?.run === ctx.run ? seed.description : undefined}
           selections={[...cards.values()].flatMap(c => c.phase === 'verified' ? [c.entry] : [])}
           judgments={Object.values(judgments).flat()} />}

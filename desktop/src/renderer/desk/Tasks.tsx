@@ -3,6 +3,7 @@ import { api } from '../../api'
 import { jobMark, running, taskMark, type Job, type Task } from '../../desk'
 import { Chip, Choice, Field, lines, Problem } from './parts'
 import { decide, move, write } from './requests'
+import type { Lead } from './Drafts'
 import { useAction, useSaved } from './useDesk'
 
 const layers: Record<string, string> = {
@@ -161,7 +162,7 @@ function MoveOn({ task, channels, by, after }: { task: Task; channels: string[];
   </details>
 }
 
-export function TaskCard({ task, channels, after }: { task: Task; channels: string[]; after: After }) {
+export function TaskCard({ task, channels, after, lead }: { task: Task; channels: string[]; after: After; lead: Lead }) {
   const id = task.task.task_id
   const [mark, text] = taskMark(task)
   const { busy, error, run } = useAction(after)
@@ -170,6 +171,8 @@ export function TaskCard({ task, channels, after }: { task: Task; channels: stri
   const [note, setNote] = useState<string[]>([])
   const agent = task.agent
   const at = 'tasks/' + id
+  const asked = agent && task.state.waiting === 'authorization'
+    ? task.jobs.find(j => j.job_id === task.state.job_id)?.proposal : undefined
   const over = !!agent?.stopped || ['completed', 'limit'].includes(task.state.state)
   const act = (path: string, body?: object) => run(async () => {
     const reply = await write<{ running?: { job_id: string; reason: string }[] }>(at + path, body)
@@ -183,6 +186,11 @@ export function TaskCard({ task, channels, after }: { task: Task; channels: stri
     {agent && <p data-testid="task-usage">已用费用 {agent.usage.settled} · 预留 {agent.usage.held} · 待核实 {agent.usage.unverified}
       {' · 回合 ' + agent.turns.length + ' / ' + agent.spec.limits.turns}</p>}
     <p>{task.background ? '策略允许关窗后继续' : '关窗前需要决定去留'}</p>
+    {asked && !task.takeover && <div className="warning" data-testid="task-asks">
+      <p>助手想正式运行一个方案。先核对它改了什么，授权后再让任务继续。</p>
+      <button data-testid="task-authorize" onClick={() => lead(agent!.spec.base_run, asked)}>去看方案并授权</button>
+      <button className="primary" data-testid="task-go-on" disabled={busy} onClick={() => act('/resume')}>已授权，继续</button>
+    </div>}
     <div>
       {!task.takeover && !over && <>
         {agent && (task.paused || task.state.state === 'halted' || task.state.state === 'error'

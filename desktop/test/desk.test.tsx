@@ -72,7 +72,7 @@ const type = (id: string, value: string) => act(async () => {
 const wait = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 const show = async (node: ReactNode) => { await act(async () => root.render(node)); await wait() }
 const sent = (key: string) => request.mock.calls.filter(c => c[0] + ' ' + c[1] === key).map(c => c[2] as Sent)
-const desk = (branch = vi.fn()) => show(<Desk place={place} hidden={false} branch={branch} />)
+const desk = (lead = vi.fn()) => show(<Desk place={place} hidden={false} lead={lead} />)
 const fail = (code: string, message: string) => ({ error: { code, message, run: null } })
 
 test('任务卡列出状态、用量和验收，暂停只发到这个任务', async () => {

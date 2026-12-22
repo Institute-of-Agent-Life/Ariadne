@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from '../../api'
 import { running, taskMark, type Channel, type Place } from '../../desk'
 import { Channels } from './Channels'
-import { Drafts, type OpenBranch } from './Drafts'
+import { Drafts, type Lead } from './Drafts'
 import { AcceptancePanel, Ideas } from './Ideas'
 import { NewTask } from './NewTask'
 import { Chip, Problem } from './parts'
@@ -12,7 +12,7 @@ import { useAction, useDesk } from './useDesk'
 
 const views = { work: '任务', new: '新任务', rules: '通道与权限', drafts: '草稿与想法' }
 
-export function Desk({ place, hidden, branch }: { place: Place; hidden: boolean; branch: OpenBranch }) {
+export function Desk({ place, hidden, lead }: { place: Place; hidden: boolean; lead: Lead }) {
   const desk = useDesk()
   const [view, setView] = useState<keyof typeof views>('work')
   const [picked, setPicked] = useState('')
@@ -35,17 +35,17 @@ export function Desk({ place, hidden, branch }: { place: Place; hidden: boolean;
       {desk.error && <p role="alert" className="warning" data-testid="desk-stale">
         读不到最新状态，下面可能已经过时 · {desk.error}</p>}
       <Problem>{error}</Problem>
-      {view === 'work' && (task ? <TaskCard key={task.task.task_id} task={task} channels={channels.map(c => c.id)} after={desk.refresh} />
+      {view === 'work' && (task ? <TaskCard key={task.task.task_id} task={task} channels={channels.map(c => c.id)} after={desk.refresh} lead={lead} />
         : <p className="empty">{desk.ready ? '还没有交给助手的任务' : '正在读取…'}</p>)}
       <div hidden={view !== 'new'}><NewTask place={place} channels={channels}
-        after={async () => { await desk.refresh(); setPicked(''); setView('work') }} /></div>
+        after={async id => { await desk.refresh(); setPicked(id); setView('work') }} /></div>
       {view === 'rules' && <>
         <Channels place={place} list={channels} after={readChannels} />
         <PolicyPanel place={place} channels={channels} />
         <BudgetPanel place={place} channels={channels} />
       </>}
       {view === 'drafts' && <>
-        <Drafts tasks={desk.tasks} branch={branch} />
+        <Drafts tasks={desk.tasks} lead={lead} />
         <Ideas tick={tick} />
       </>}
     </div>

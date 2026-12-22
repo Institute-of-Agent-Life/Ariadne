@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, type Fields } from '../../api'
 import type { Channel, Place } from '../../desk'
 import { Choice, Field, Problem } from './parts'
@@ -23,13 +23,15 @@ export function useFields(study: string) {
 
 // Nothing leaves the machine before the researcher has seen it. Any change to
 // the form asks for a new look, under a new id.
-export function NewTask({ place, channels, after }: { place: Place; channels: Channel[]; after: () => Promise<unknown> }) {
+export function NewTask({ place, channels, after }: { place: Place; channels: Channel[]; after: (task: string) => Promise<unknown> }) {
   const [id, setID] = useState(newID)
   const [shown, setShown] = useState<Shown>()
   const [form, setForm] = useState({ channel: '', goal: '', selection: '', turns: '8', cost: '', work: '', trial: false })
   const [by, setBy] = useSaved('by', '')
   const { busy, error, run } = useAction()
   const { fields, form: columnsForm, missing } = useFields(place.study)
+  // Other forms can change these words too.
+  useEffect(again, [JSON.stringify(fields), by])
   const channel = channels.find(c => c.id === form.channel)
   const outside = outer(channel)
   function edit(next: Partial<typeof form>) {
@@ -58,11 +60,11 @@ export function NewTask({ place, channels, after }: { place: Place; channels: Ch
     }
   })
   const start = () => run(async () => {
-    await order(outside ? 'delegations' : 'tasks', id,
+    const { task_id } = await order<{ task_id: string }>(outside ? 'delegations' : 'tasks', id,
       { ...body, [outside ? 'content_sha256' : 'copy_sha256']: shown!.sha })
     setForm({ ...form, goal: '' })
     again()
-    await after()
+    await after(task_id)
   })
   const ready = place.run && form.channel && form.goal.trim() && by.trim() && !missing && (outside || Number(form.turns) > 0)
   return <section className="derive" data-testid="task-new">
@@ -83,8 +85,8 @@ export function NewTask({ place, channels, after }: { place: Place; channels: Ch
       <Field id="task-new-turns" label="最多回合" type="number" min={1} value={form.turns} set={v => edit({ turns: v })} />
       <Field id="task-new-cost" label="费用上限，可留空" type="number" min={1} value={form.cost} set={v => edit({ cost: v })} />
     </>}
-    <div onChange={again}>{columnsForm}</div>
-    <Field id="task-new-by" label="研究者" value={by} set={v => { setBy(v); again() }} />
+    {columnsForm}
+    <Field id="task-new-by" label="研究者" value={by} set={setBy} />
     <button data-testid="task-new-look" disabled={busy || !ready} onClick={look}>查看将要外发的内容</button>
     {shown && <div data-testid="task-new-shown">
       <h3>将要外发的内容</h3>

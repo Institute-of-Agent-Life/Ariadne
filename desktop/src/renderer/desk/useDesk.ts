@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { api } from '../../api'
 import { running, type Job, type Task } from '../../desk'
 
@@ -67,14 +67,18 @@ export function useAction(after?: () => Promise<unknown> | void) {
 }
 
 // Words that the researcher would otherwise type again and again. They stay on
-// this machine.
+// this machine, and every form that is open shows the same ones.
+const forms = new Set<() => void>()
+const listen = (changed: () => void) => { forms.add(changed); return () => { forms.delete(changed) } }
 export function useSaved<T>(name: string, initial: T) {
   const key = 'ariadne.' + name
-  const [value, setValue] = useState<T>(() => {
-    try { return { v: initial, ...JSON.parse(localStorage.getItem(key) ?? '{}') }.v } catch { return initial }
-  })
+  const saved = useSyncExternalStore(listen, () => localStorage.getItem(key))
+  const [first] = useState(initial)
+  const value = useMemo<T>(() => {
+    try { return { v: first, ...JSON.parse(saved ?? '{}') }.v } catch { return first }
+  }, [saved, first])
   return [value, (next: T) => {
-    setValue(next)
     localStorage.setItem(key, JSON.stringify({ v: next }))
+    for (const changed of forms) changed()
   }] as const
 }

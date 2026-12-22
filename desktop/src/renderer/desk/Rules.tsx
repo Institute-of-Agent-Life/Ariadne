@@ -57,7 +57,8 @@ export function PolicyPanel({ place, channels }: { place: Place; channels: Chann
     {changed && <div className="warning" data-testid="policy-changed">
       <p>有未发布的修改。发布后立即对新动作生效，已送出的工作不受影响。</p>
       <button className="primary" data-testid="policy-publish" disabled={busy} onClick={() => run(async () => {
-        const next = await decide<Policy>('policy/' + place.study, { base_version: now.version, policy: edit })
+        const next = await decide<Policy>('policy/' + place.study, { base_version: now.version,
+          policy: { ...edit, study: place.study } }) // the first one has no study yet
         setNow(next)
         setEdit(next)
       })}>确认并发布策略</button>
@@ -93,9 +94,9 @@ function NewGrant({ place, executor, add }: { place: Place; executor: string; ad
     <small>只对当前基准运行有效 · {place.run || '先在科技树选一个运行'}</small>
     {Object.entries(actions).map(([id, text]) => <label key={id}><input type="checkbox" data-testid={'grant-' + id}
       checked={picked.includes(id)} onChange={() => flip(id)} />{text}</label>)}
-    <Choice id="grant-selection" label="选区" empty="不限选区" value={selection} set={setSelection}
+    <Choice id="grant-selection" label="选区" empty="只用于不带选区的工作" value={selection} set={setSelection}
       options={Object.fromEntries(place.selections.map(s => [s.id, s.note + ' · ' + s.id]))} />
-    <small>授予的选区要和任务的选区完全一致才有效。任务不带选区时，这里也不选。</small>
+    <small>授予只对选区完全相同的工作有效。整批方案不带选区，本组方案带任务的选区，两种都要做时各加一次。</small>
     {bad && <p className="warning">上限要填正整数，或者留空。</p>}
     {wide && <p className="warning">读取原句必须指定选区。</p>}
     <Choice id="grant-scope" label="方案范围" value={scopes} set={setScopes}
