@@ -124,7 +124,7 @@ func (e *JoinOverlap) Error() string {
 }
 func (e *JoinOverlap) Is(target error) bool { return target == refs.ErrConflict }
 
-// meant is a cell with what it means as its field reads it.
+// meant is a cell with what it means as its field reads it. Its kind has the unit.
 type meant struct {
 	Value
 	kind, what string
@@ -196,6 +196,7 @@ func (r *Reader) table(s Side, x source, q JoinSpec, keep func(*Capture, refs.Re
 			v := meant{Value: x.read.cell(&c, name)}
 			if v.tells() {
 				v.kind, v.what = x.fields.Columns[name].meaning(v.Value)
+				v.kind += " " + x.fields.Columns[name].Unit
 			}
 			row.carry[name] = v
 		}

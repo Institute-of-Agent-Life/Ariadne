@@ -57,8 +57,13 @@ type Diff struct {
 	Windows     []Affected  `json:"windows"`
 }
 
-// touched are the times of what a batch changes, by the count that it changes.
-type touched map[string][]time.Time
+// touched is what a batch changes, by the count that it changes.
+type touched struct {
+	times map[string][]time.Time
+	// units are the counts in which other units than before can have records. A
+	// deleted record still has its unit.
+	units map[string]bool
+}
 
 var counts = []string{PerCapture, PerVersion, Latest}
 
@@ -67,15 +72,26 @@ var counts = []string{PerCapture, PerVersion, Latest}
 func (x touched) compare(before, after state) {
 	for _, count := range counts {
 		a, b := before.items(count, "exclude"), after.items(count, "exclude")
+		x.units[count] = x.units[count] || !slices.Equal(before.says(count), after.says(count))
 		for i, list := range [][]*event{a, b} {
 			for _, e := range list {
 				same := func(o *event) bool { return o.key == e.key && (count != PerCapture || o.Item.Item == e.Item.Item) }
 				if e.EventAt != nil && !slices.ContainsFunc([][]*event{b, a}[i], same) {
-					x[count] = append(x[count], *e.EventAt)
+					x.times[count] = append(x.times[count], *e.EventAt)
 				}
 			}
 		}
 	}
+}
+
+// says lists what the captures of a record say, deleted or not.
+func (s state) says(count string) []string {
+	out := []string{}
+	for _, e := range s.items(count, "include") {
+		out = append(out, e.key)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // compared is a batch with those that were there before it.
@@ -87,6 +103,7 @@ type compared struct {
 	// records has the events of what the batch shows or deletes, and of everything
 	// in the previous one.
 	records [][]*event
+	times   []time.Time // of everything
 }
 
 // known is a record as some of the batches have it.
@@ -130,6 +147,9 @@ func (r *Reader) compare(ref refs.Ref, b Batch, here map[string]bool) (compared,
 		}
 	}
 	out.records, err = r.history(out.list, out.end, func(e *event, s source, c *Capture) (bool, error) {
+		if e.EventAt != nil {
+			out.times = append(out.times, *e.EventAt)
+		}
 		if c == nil || !here[c.Record] {
 			return here[e.Record] || out.others[0][e.batch], nil
 		}
@@ -138,7 +158,7 @@ func (r *Reader) compare(ref refs.Ref, b Batch, here map[string]bool) (compared,
 			cells[column] = s.read.cell(c, column)
 		}
 		var err error
-		e.key, err = refs.Digest(cells)
+		e.key, err = refs.Digest([]any{e.Version, s.silent(c), e.EventAt, e.EventMissing, cells})
 		return true, err
 	})
 	return out, err
@@ -176,7 +196,7 @@ func (r *Reader) Diff(ref refs.Ref) (Diff, error) {
 	if err != nil {
 		return out, err
 	}
-	times, before, after := touched{}, []*event{}, []*event{}
+	changes, before, after := touched{map[string][]time.Time{}, map[string]bool{}}, []*event{}, []*event{}
 	for _, events := range x.records {
 		record, was, now := events[0].Record, x.known(events, x.others[0]).last, x.known(events, x.mine).last
 		if was != nil {
@@ -189,7 +209,7 @@ func (r *Reader) Diff(ref refs.Ref) (Diff, error) {
 			continue
 		}
 		for _, others := range x.others {
-			times.compare(x.known(events, others), x.known(events, others, x.mine))
+			changes.compare(x.known(events, others), x.known(events, others, x.mine))
 		}
 		switch {
 		case now == nil:
@@ -218,11 +238,11 @@ func (r *Reader) Diff(ref refs.Ref) (Diff, error) {
 	for m := range old {
 		delete(added, m)
 	}
-	for _, t := range times[Latest] {
+	for _, t := range changes.times[Latest] {
 		changed[t.In(loc).Format("2006-01")] = true
 	}
 	out.Months, out.MonthsAdded = sortedTrue(changed), sortedTrue(added)
-	out.Windows, err = r.affected(times, b.ArrivedAt, x)
+	out.Windows, err = r.affected(changes, b.ArrivedAt, x)
 	return out, err
 }
 
@@ -358,7 +378,7 @@ func turned(before, more []area, loc *time.Location) []Period {
 // window is one that another package can hold on to, or that somebody looks at.
 // The range of a window that goes by an event is only known for each unit, so any
 // month may be one of its.
-func (r *Reader) affected(times touched, arrived time.Time, x compared) ([]Affected, error) {
+func (r *Reader) affected(what touched, arrived time.Time, x compared) ([]Affected, error) {
 	ids, err := r.IDs("window")
 	if err != nil {
 		return nil, err
@@ -387,7 +407,7 @@ func (r *Reader) affected(times touched, arrived time.Time, x compared) ([]Affec
 					return nil, err
 				}
 			}
-			months, changes := w.meets(times, days[w.TZ], loc)
+			months, changes := w.meets(what, x.times, days[w.TZ], loc)
 			if len(changes) > 0 {
 				out = append(out, Affected{o.Ref, months, !arrived.After(w.AsOf), changes})
 			}
@@ -396,12 +416,19 @@ func (r *Reader) affected(times touched, arrived time.Time, x compared) ([]Affec
 	return out, nil
 }
 
-// meets lists what of a batch is in the range of a window, and in which months.
-func (w WindowSpec) meets(times touched, areas []Period, loc *time.Location) (months, changes []string) {
+// meets lists what of a batch is in the range of a window, and in which months. The
+// days that all units share can change with the units, wherever their records are.
+// A window does not say by which column it is used, so any new cell can be a unit,
+// and any month of the window can be affected.
+func (w WindowSpec) meets(what touched, all []time.Time, areas []Period, loc *time.Location) (months, changes []string) {
 	days, seen := w.days(nil), map[string]bool{}
 	for _, count := range counts {
 		hit := false
-		for _, t := range times[count] {
+		times := what.times[count]
+		if w.Partial == Common && what.units[count] {
+			hit, times = true, append(slices.Clone(all), days...)
+		}
+		for _, t := range times {
 			if days == nil || !t.Before(days[0]) && t.Before(days[len(days)-1]) {
 				hit, seen[t.In(loc).Format("2006-01")] = true, true
 			}

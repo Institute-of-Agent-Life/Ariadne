@@ -51,7 +51,7 @@ func (f Field) meaning(v Value) (kind, what string) {
 	case "datetime":
 		return f.Type, v.At.UTC().Format(time.RFC3339Nano)
 	case "integer", "decimal":
-		return "number " + f.Unit, number(strings.TrimSuffix(v.Raw, f.Unit))
+		return "number", number(strings.TrimSuffix(v.Raw, f.Unit))
 	case "bool":
 		if one(strings.ToLower(strings.TrimSuffix(v.Raw, f.Unit)), "1", "true") {
 			return f.Type, "true"

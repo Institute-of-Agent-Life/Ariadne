@@ -223,15 +223,14 @@ func (r *Reader) Observe(q ObserveRequest) (*Observed, error) {
 		}
 		days := w.days(nil)
 		for _, v := range views {
-			lost := false // a deletion is where the capture before it is
-			for _, e := range v.all {
-				if !e.gone {
-					mine := q.Unit == "" || e.unit.Missing == "" && placed[e.unit.Raw]
-					lost = e.EventAt == nil || !mine && (days == nil || within(e, days[0], days[len(days)-1]))
+			for _, e := range v.future(func(e *event) bool {
+				has := placed[""]
+				if q.Unit != "" {
+					has = e.unit.Missing == "" && placed[e.unit.Raw]
 				}
-				if lost && !e.visible(w.AsOf) {
-					homeless[e.name()] = true
-				}
+				return e.EventAt == nil || !has && (days == nil || within(e, days[0], days[len(days)-1]))
+			}) {
+				homeless[e.name()] = true
 			}
 		}
 	}
@@ -260,6 +259,21 @@ func (w Window) see(events []*event, basis string) view {
 	for _, e := range events {
 		if !e.visible(w.AsOf) {
 			out.late = append(out.late, e)
+		}
+	}
+	return out
+}
+
+// future lists the later captures of which something is true, and the deletions of
+// a record of which it is true for one of the items or one of the captures before.
+func (v view) future(is func(*event) bool) []*event {
+	out, any := []*event{}, slices.ContainsFunc(v.items, is)
+	for _, e := range v.late {
+		if !e.gone && is(e) {
+			any = true
+			out = append(out, e)
+		} else if e.gone && any {
+			out = append(out, e)
 		}
 	}
 	return out
@@ -431,11 +445,12 @@ func (o *Observation) fill(w Window, d Dataset, views []view, column string) {
 		counted[day] = true
 	}
 	for _, v := range views {
-		here := slices.ContainsFunc(v.items, mine)
-		for _, e := range v.late {
-			if here || !e.gone && mine(e) {
-				o.Future = append(o.Future, e.name())
-			}
+		here, late := slices.ContainsFunc(v.items, mine), v.future(mine)
+		if here { // whatever happens to it later
+			late = v.late
+		}
+		for _, e := range late {
+			o.Future = append(o.Future, e.name())
 		}
 		if !here {
 			continue

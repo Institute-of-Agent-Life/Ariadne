@@ -553,6 +553,13 @@ func TestCarryMeaning(t *testing.T) {
 		"a number and a text":       {whole, "5", text, "5", "carry_unverified", true},
 		"one unit":                  {size("MB"), "3.20MB", size("MB"), "3.2", "", false},
 		"two units":                 {size("MB"), "3.2", size("GB"), "3.2", "carry_unverified", true},
+		"texts of two units":        {Field{Type: "text", Unit: "MB"}, "3.2", Field{Type: "text", Unit: "GB"}, "3.2", "carry_unverified", true},
+		"texts of one unit":         {Field{Type: "text", Unit: "MB"}, "3.2", Field{Type: "text", Unit: "MB"}, "3.2", "", true},
+		"a text with a unit":        {Field{Type: "text", Unit: "MB"}, "3.2", text, "3.2", "carry_unverified", true},
+		"yes of two units":          {Field{Type: "bool", Unit: "a"}, "1", Field{Type: "bool", Unit: "b"}, "1", "carry_unverified", true},
+		"yes of one unit":           {Field{Type: "bool", Unit: "a"}, "1a", Field{Type: "bool", Unit: "a"}, "1", "", false},
+		"days of two units":         {Field{Type: "date", Format: iso, TZ: "UTC", Unit: "a"}, "2025-04-03", date(iso, "UTC"), "2025-04-03", "carry_unverified", true},
+		"instants of two units":     {Field{Type: "datetime", Format: "YYYY-MM-DD HH:mm", TZ: "UTC", Unit: "a"}, "2025-04-03 00:00", clock("YYYY-MM-DD HH:mm", "UTC"), "2025-04-03 00:00", "carry_unverified", true},
 		"yes and yes":               {Field{Type: "bool"}, "TRUE", Field{Type: "bool"}, "1", "", false},
 		"yes and no":                {Field{Type: "bool"}, "true", Field{Type: "bool"}, "0", "carry_mismatch", false},
 	} {
