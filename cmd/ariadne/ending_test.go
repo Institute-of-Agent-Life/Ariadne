@@ -46,6 +46,7 @@ func TestCoreEnds(t *testing.T) {
 			var core serve.Core
 			f.api.ask(t, 200, "core", nil, &core)
 			require(t, syscall.Kill(core.PID, syscall.SIGTERM))
+			ended(t, f.api)
 
 			d := detached{f.bin, f.runs, f.work}
 			f.api = d.attach(t)
