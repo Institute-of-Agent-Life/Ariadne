@@ -13,39 +13,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
 
-func uniqueJSON(b []byte) bool {
-	if !utf8.Valid(b) || !json.Valid(b) {
-		return false
-	}
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.UseNumber()
-	var value func() bool
-	value = func() bool {
-		tok, e := d.Token()
-		if e != nil {
-			return false
-		}
-		if _, ok := tok.(json.Delim); !ok {
-			return true
-		}
-		seen := map[string]bool{}
-		for d.More() {
-			if tok == json.Delim('{') {
-				k, e := d.Token()
-				if e != nil || seen[k.(string)] {
-					return false
-				}
-				seen[k.(string)] = true
-			}
-			if !value() {
-				return false
-			}
-		}
-		_, e = d.Token()
-		return e == nil
-	}
-	return value()
-}
+func uniqueJSON(b []byte) bool { return jobs.UniqueJSON(b) }
 func strict(b []byte, x any) error {
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
@@ -105,32 +73,7 @@ func RecordInput(s *jobs.Store, task, by, text string) (string, error) {
 	return id, e
 }
 
-type call struct {
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	Arguments json.RawMessage `json:"arguments"`
-}
-type response struct {
-	Text      string `json:"text"`
-	ToolCalls []call `json:"tool_calls"`
-}
-type turn struct {
-	Schema        string `json:"schema"`
-	JobID         string `json:"job_id"`
-	TaskID        string `json:"task_id"`
-	RequestID     string `json:"request_id"`
-	ContextID     string `json:"context_id"`
-	ContextSHA256 string `json:"context_sha256"`
-	Channel       string `json:"channel"`
-	Model         struct {
-		Requested string `json:"requested"`
-		Reported  string `json:"reported"`
-	} `json:"model"`
-	Response response        `json:"response"`
-	Usage    json.RawMessage `json:"usage"`
-	Provider string          `json:"provider_request_id"`
-	At       time.Time       `json:"at"`
-}
+type response = jobs.Response
 
 func inherits(old Record, a Access, sel selection, reply bool) bool {
 	if !old.Passed || old.Study != a.Study || old.Recipient != a.Recipient {
@@ -147,41 +90,8 @@ func inherits(old Record, a Access, sel selection, reply bool) bool {
 	return false
 }
 
-// encoding/json also accepts case-insensitive matches. A turn is a
-// closed wire format, including the embedded model and tool calls.
-func objectFields(b []byte, names string) map[string]json.RawMessage {
-	var fields map[string]json.RawMessage
-	want := strings.Fields(names)
-	if json.Unmarshal(b, &fields) != nil || len(fields) != len(want) {
-		return nil
-	}
-	for _, k := range want {
-		if fields[k] == nil || string(fields[k]) == "null" {
-			return nil
-		}
-	}
-	return fields
-}
-func turnFields(b []byte) bool {
-	x := objectFields(b, "schema job_id task_id request_id context_id context_sha256 channel model response usage provider_request_id at")
-	if x == nil || objectFields(x["model"], "requested reported") == nil {
-		return false
-	}
-	response := objectFields(x["response"], "text tool_calls")
-	var calls []json.RawMessage
-	if response == nil || json.Unmarshal(response["tool_calls"], &calls) != nil {
-		return false
-	}
-	for _, raw := range calls {
-		if objectFields(raw, "id name arguments") == nil {
-			return false
-		}
-	}
-	return true
-}
-
 func replyBody(s *jobs.Store, j *jobs.Job, a Access, sel selection, st *state) (response, error) {
-	var t turn
+
 	bad := func() (response, error) { return response{}, ErrRestricted }
 	ctx := st.records[j.ContextID]
 	if j.Kind != "model_turn" || j.Executor != a.Recipient || j.Accepted == "" || j.Receipt == nil || j.Receipt.JobID != j.ID || !inherits(ctx, a, sel, true) || j.ContextSHA256 != ctx.SHA256 {
@@ -190,17 +100,9 @@ func replyBody(s *jobs.Store, j *jobs.Job, a Access, sel selection, st *state) (
 	if _, e := readContent(s.Root, ctx); e != nil {
 		return bad()
 	}
-	b, e := s.Root.ReadFile("tasks/" + j.TaskID + "/turns/" + j.ID + ".json")
-	if e != nil || hash(b) != j.Receipt.ReplySHA256 || strict(b, &t) != nil || !turnFields(b) ||
-		t.Schema != "ariadne.turn/v1" || t.JobID != j.ID || t.RequestID != j.RequestID || t.TaskID != j.TaskID ||
-		t.ContextID != j.ContextID || t.ContextSHA256 != j.ContextSHA256 || t.Channel != ctx.Channel ||
-		t.Provider != j.Accepted || t.At.IsZero() || t.Model.Requested == "" || t.Model.Reported == "" {
+	_, t, e := s.Turn(j)
+	if e != nil || t.Channel != ctx.Channel {
 		return bad()
-	}
-	for _, call := range t.Response.ToolCalls {
-		if call.ID == "" || call.Name == "" || len(call.Arguments) == 0 {
-			return bad()
-		}
 	}
 	return t.Response, nil
 }

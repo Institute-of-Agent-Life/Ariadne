@@ -33,10 +33,10 @@ func TestLimits(t *testing.T) {
 				r.Limits.Count = 1
 			}
 			c := Config{Studies: map[string]Limits{"study": max}, Channels: map[string]Limits{"study/channel": channel}, Prices: map[string]int64{"p": 6}}
-			if Publish(s, c, false) == nil {
+			if Publish(s, c, false, 0) == nil {
 				t.Fatal("unconfirmed")
 			}
-			if e := Publish(s, c, true); e != nil {
+			if e := Publish(s, c, true, 0); e != nil {
 				t.Fatal(e)
 			}
 			j := &jobs.Job{ID: "a"}
@@ -76,7 +76,7 @@ func TestUnknownPrice(t *testing.T) {
 	if e = Confirm(s, j.ID, 9, true); e != nil {
 		t.Fatal(e)
 	}
-	j, e = s.Continue(j.ID)
+	j, e = s.ContinueExternal(j.ID, func(j *jobs.Job) error { return nil })
 	if e != nil || j.Exec != "intent" {
 		t.Fatal(j, e)
 	}
@@ -109,7 +109,7 @@ func TestQueuedLimits(t *testing.T) {
 	}
 	defer root.Close()
 	s := &jobs.Store{Root: root}
-	if e = Publish(s, Config{Studies: map[string]Limits{"s": {Cost: 10}}}, true); e != nil {
+	if e = Publish(s, Config{Studies: map[string]Limits{"s": {Cost: 10}}}, true, 0); e != nil {
 		t.Fatal(e)
 	}
 	r := Request{Study: "s", Channel: "c", Price: "missing"}
@@ -143,10 +143,10 @@ func TestUnknownRemainsPending(t *testing.T) {
 	if e != nil || j.Waiting != "budget_confirm" {
 		t.Fatal(j, e)
 	}
-	if e = Publish(s, Config{Prices: map[string]int64{"p": 3}}, true); e != nil {
+	if e = Publish(s, Config{Prices: map[string]int64{"p": 3}}, true, 0); e != nil {
 		t.Fatal(e)
 	}
-	j, e = s.Continue(j.ID)
+	j, e = s.ContinueExternal(j.ID, func(j *jobs.Job) error { return nil })
 	if e != nil || j.Waiting != "budget_confirm" {
 		t.Fatal("released without explicit consent", e)
 	}

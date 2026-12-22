@@ -83,8 +83,14 @@ func (c *Catalog) text(sel selection, raw string, full bool) error {
 	lower := strings.ToLower(raw)
 	// A short omitted prefix or suffix is protected even when it is
 	// shorter than the sliding window used on the complete sentence.
+	matches := func(part string) bool {
+		if utf8.RuneCountInString(part) <= 3 {
+			return whole(lower, part)
+		}
+		return strings.Contains(norm, part)
+	}
 	for _, gap := range sel.omitted {
-		if gap != "" && strings.Contains(norm, gap) {
+		if gap != "" && matches(gap) {
 			return ErrRestricted
 		}
 	}
@@ -128,7 +134,7 @@ func (c *Catalog) text(sel selection, raw string, full bool) error {
 				size := min(8, len(chars))
 				for i := 0; size > 0 && i+size <= len(chars); i++ {
 					part := string(chars[i : i+size])
-					if !permitted[part] && strings.Contains(norm, part) {
+					if !permitted[part] && matches(part) {
 						return ErrRestricted
 					}
 				}
@@ -265,7 +271,9 @@ func (c *Catalog) inspect(sel selection, raw string, full bool) error {
 	}
 	decoded, pairs := inspectJSON([]byte(raw))
 	if len(decoded) > 0 {
-		if e := c.text(sel, strings.Join(decoded, ""), full); e != nil {
+		// Keep string boundaries for short values (including JSON escapes).
+		// The normalized long-text check still spans all values.
+		if e := c.text(sel, strings.Join(decoded, "\n"), full); e != nil {
 			return e
 		}
 	}

@@ -19,6 +19,7 @@ import (
 // gains the common job fields, with the same binding in the job journal.
 type registration struct {
 	Binding
+	Continues     string   `json:"continues,omitempty"`
 	Kind          string   `json:"kind"`
 	TaskID        string   `json:"task_id"`
 	Parent        string   `json:"parent"`
@@ -50,7 +51,8 @@ func (b Binding) record() []byte {
 			j.GrantIDs = strings.Split(string(b.GrantIDs), ",")
 		}
 	}
-	return encode(registration{Binding: b, PolicyVersion: j.PolicyVersion, Kind: j.Kind, TaskID: j.TaskID, StepKey: j.StepKey, OriginStep: j.OriginStep, Executor: j.Executor, GrantIDs: j.GrantIDs})
+	b.Step.apply(&j)
+	return encode(registration{Binding: b, Parent: j.Parent, Continues: j.Continues, PolicyVersion: j.PolicyVersion, Kind: j.Kind, TaskID: j.TaskID, StepKey: j.StepKey, OriginStep: j.OriginStep, Executor: j.Executor, GrantIDs: j.GrantIDs})
 }
 func task(p *Proposal, b *baseData, j jobs.Binding) jobs.Task {
 	t := jobs.Task{ID: j.TaskID, Study: b.commands.Study, Branch: p.ID, Goal: p.Purpose, Channel: "local", By: p.CreatedBy}
@@ -64,6 +66,9 @@ func decodeRun(j *jobs.Job) (execution, error) {
 	if json.Unmarshal(j.Args, &x) != nil || !x.valid() || x.Proposal != j.Proposal || x.RequestID != j.RequestID || x.ContentSHA256 != j.ContentSHA256 {
 		return x, ErrConflict
 	}
+	if x.Step != (Step{}) && x.Step != stepOf(j.Binding) {
+		return x, ErrConflict
+	}
 	if x.Executor != "" && (string(x.Executor) != j.Executor || string(x.GrantIDs) != strings.Join(j.GrantIDs, ",") || x.PolicyVersion != j.PolicyVersion) {
 		return x, ErrConflict
 	}
@@ -73,15 +78,42 @@ func decodeRun(j *jobs.Job) (execution, error) {
 	return x, nil
 }
 func (d *Dispatcher) store() *jobs.Store {
+	return d.storeWith(d.policyObject)
+}
+
+// The researcher path has already verified the proposal and loaded the
+// entire base in this dispatch. Recheck their bindings for each metering
+// call, without decoding every table twice more under dispatch.lock.
+// A supervisor or a later recovery opens its own store with the full resolver.
+func (d *Dispatcher) registrationStore(p *Proposal, b *baseData) *jobs.Store {
+	if d.actor != nil {
+		return d.store()
+	}
+	return d.storeWith(func(j *jobs.Job) (policy.Object, error) {
+		if j.Exec != "registered" || j.Executor != policy.Local() || j.CodeChange != "" || j.Proposal != p.ID {
+			return d.policyObject(j)
+		}
+		current, err := d.Proposal(p.ID)
+		if err != nil || current.ContentSHA256 != j.ContentSHA256 || current.Base != b.Base || j.Runs != d.runs.Name() {
+			return policy.Object{}, ErrStale
+		}
+		raw, err := readFile(d.runs, b.Run+"/run.json")
+		if err != nil || hash(raw) != b.RunSHA256 {
+			return policy.Object{}, ErrStale
+		}
+		return d.objectFor(j, current, b)
+	})
+}
+func (d *Dispatcher) storeWith(resolve policy.Resolver) *jobs.Store {
 	s := &jobs.Store{Root: d.work, Fault: d.interrupt, Restore: d.restoreJobRegistration, Started: d.recordStart, Debit: d.debit, CheckVoid: func(j *jobs.Job) error { return d.void(j, false) }, Void: func(j *jobs.Job) error { return d.void(j, true) }, Validate: d.validateGrant, Inspect: d.inspect, Commit: d.commitJob}
-	policy.Attach(s, d.policyObject)
+	policy.Attach(s, resolve)
 	s.CheckConflict = d.checkConflict
 	s.CheckDebit = d.checkDebit
 	s.VerifyReuse = func(j *jobs.Job) error { _, e := d.reuseResult(j); return e }
 	s.PreviewIdentity = func(b jobs.Binding) bool {
 		want := jobBinding(b.RequestID, "preview", b.Proposal, b.ContentSHA256, nil)
 		d.identify(&want)
-		return want.Executor == b.Executor && want.PolicyVersion == b.PolicyVersion && reflect.DeepEqual(want.GrantIDs, b.GrantIDs)
+		return stepOf(want) == stepOf(b) && want.Executor == b.Executor && want.PolicyVersion == b.PolicyVersion && reflect.DeepEqual(want.GrantIDs, b.GrantIDs)
 	}
 	if d.Configure != nil {
 		d.Configure(s)
@@ -324,8 +356,12 @@ func (d *Dispatcher) previewJob(owner previewOwner, p *Proposal, b *baseData, n 
 	request := owner.jobRequest()
 	binding := jobBinding(request, "preview", p.ID, p.ContentSHA256, owner)
 	d.identify(&binding)
-	s := d.store()
-	j, nonce, e := s.Begin(binding, task(p, b, binding), d.runs.Name(), n, nil)
+	s := d.registrationStore(p, b)
+	t, e := d.boundTask(p, b, binding)
+	if e != nil {
+		return nil, e
+	}
+	j, nonce, e := s.Begin(binding, t, d.runs.Name(), n, nil)
 	if e != nil {
 		if errors.Is(e, jobs.ErrConflict) {
 			return nil, ErrConflict
@@ -353,7 +389,7 @@ func (d *Dispatcher) previewJob(owner previewOwner, p *Proposal, b *baseData, n 
 func (d *Dispatcher) runJob(p *Proposal, b *baseData, x Binding, name, digest string, opt RunOptions, c *jobs.Conditions) (*Result, error) {
 	binding := jobBinding(x.RequestID, "run", x.Proposal, x.ContentSHA256, execution{x, name, digest})
 	d.identify(&binding)
-	s := d.store()
+	s := d.registrationStore(p, b)
 	binding.Conditions = c
 	binding.Rerun = opt.Rerun
 	binding.ReuseFrom = opt.ReuseFrom
@@ -371,7 +407,11 @@ func (d *Dispatcher) runJob(p *Proposal, b *baseData, x Binding, name, digest st
 			return d.publishFile(x.registration(), "register", x.record())
 		}
 	}
-	j, nonce, e := s.Begin(binding, task(p, b, binding), d.runs.Name(), x.Preview.Version, register)
+	t, e := d.boundTask(p, b, binding)
+	if e != nil {
+		return nil, e
+	}
+	j, nonce, e := s.Begin(binding, t, d.runs.Name(), x.Preview.Version, register)
 	if errors.Is(e, jobs.ErrConflict) {
 		return nil, ErrConflict
 	}
@@ -739,8 +779,18 @@ func (d *Dispatcher) verifyJobReceipt(b Binding, run, digest, status string, rep
 	return nil
 }
 
+// Step ties a tool request and its authorized continuation to their original task.
+type Step struct {
+	TaskID     string `json:"task_id"`
+	Parent     string `json:"parent"`
+	StepKey    string `json:"step_key"`
+	OriginStep string `json:"origin_step"`
+	Continues  string `json:"continues,omitempty"`
+}
+
 // Agent carries the caller's policy snapshot, never the local researcher identity.
 type Agent struct {
+	Step          *Step
 	Executor      string
 	GrantIDs      []string
 	PolicyVersion int
@@ -778,8 +828,76 @@ func (d *Dispatcher) AgentRun(a Agent, r Request) (*Result, error) {
 	c.actor = &a
 	return c.Run(r)
 }
+func (x Step) apply(b *jobs.Binding) {
+	if x != (Step{}) {
+		b.TaskID = x.TaskID
+		b.Parent = x.Parent
+		b.StepKey = x.StepKey
+		b.OriginStep = x.OriginStep
+		b.Continues = x.Continues
+	}
+}
+func stepOf(b jobs.Binding) Step {
+	return Step{b.TaskID, b.Parent, b.StepKey, b.OriginStep, b.Continues}
+}
+func (d *Dispatcher) agentReady(request, id string) error {
+	a := d.actor
+	if a == nil {
+		return nil
+	}
+	if x := a.Step; x != nil {
+		if !valid(x.TaskID) || !valid(x.Parent) || x.StepKey == "" || x.OriginStep == "" {
+			return ErrConflict
+		}
+		parent, e := d.store().Get(x.Parent)
+		if e != nil || parent.Kind != "tool_call" || parent.TaskID != x.TaskID {
+			return ErrConflict
+		}
+		if x.Continues != "" {
+			prior, e := d.store().Get(x.Continues)
+			if e != nil || prior.TaskID != x.TaskID || prior.Kind != "tool_call" || prior.Outcome != "blocked" || prior.OriginStep != x.OriginStep {
+				return ErrConflict
+			}
+		}
+		_, b, e := d.checked(id)
+		if e != nil {
+			return ErrConflict
+		}
+		task, e := readJSON[jobs.Task](d.work, "tasks/"+x.TaskID+"/task.json")
+		if e != nil || task.Study != b.commands.Study {
+			return ErrConflict
+		}
+	}
+	s := d.store()
+	if _, err := s.Get(jobs.ID(request)); os.IsNotExist(err) {
+		return s.ValidateIdentity(a.Executor)
+	} else if err != nil {
+		return ErrConflict
+	}
+	return nil
+}
+func (d *Dispatcher) boundTask(p *Proposal, b *baseData, j jobs.Binding) (jobs.Task, error) {
+	t := task(p, b, j)
+	if d.actor == nil {
+		return t, nil
+	}
+	if d.actor.Step != nil {
+		old, e := readJSON[jobs.Task](d.work, "tasks/"+j.TaskID+"/task.json")
+		if e != nil || old.Study != t.Study {
+			return t, ErrConflict
+		}
+		return *old, nil
+	}
+	if old, e := readJSON[jobs.Task](d.work, "tasks/"+j.TaskID+"/task.json"); e == nil && old.Study == t.Study {
+		return *old, nil
+	}
+	return t, nil
+}
 func (d *Dispatcher) identify(b *jobs.Binding) {
 	if a := d.actor; a != nil {
+		if a.Step != nil {
+			a.Step.apply(b)
+		}
 		b.Executor = a.Executor
 		b.GrantIDs = append([]string{}, a.GrantIDs...)
 		b.PolicyVersion = a.PolicyVersion
@@ -790,6 +908,9 @@ func (d *Dispatcher) policyObject(j *jobs.Job) (policy.Object, error) {
 	if e != nil || p.ContentSHA256 != j.ContentSHA256 || j.Runs != "" && j.Runs != d.runs.Name() {
 		return policy.Object{}, ErrStale
 	}
+	return d.objectFor(j, p, b)
+}
+func (d *Dispatcher) objectFor(j *jobs.Job, p *Proposal, b *baseData) (policy.Object, error) {
 	o := policy.Object{Study: b.commands.Study, BaseRunSHA256: p.Base.RunSHA256, Scopes: []string{p.Scope}}
 	for _, step := range b.manifest.Steps {
 		o.WallSeconds += int64(step.TimeoutSeconds)

@@ -172,6 +172,19 @@ func applyJob(s *jobs.Store, op, id, file string, out io.Writer, fail func(error
 		if e != nil {
 			return fail(e)
 		}
+		if op == "show" && j.Waiting == "paused" {
+			if r, err := policy.RiskState(s, j.ID); err == nil {
+				if r.ReviewOf != "" {
+					who := j.Executor
+					if x, e := policy.Remeasure(s, j.Executor, nil); e == nil {
+						who = fmt.Sprintf("%s/%s (%s)", x.Model.Vendor, x.Model.Name, who)
+					}
+					j.Note = fmt.Sprintf("待研究者批准複核 %s → %s", who, r.ReviewOf)
+				} else {
+					j.Note = string(r.Status) + " " + r.Reason
+				}
+			}
+		}
 		if op == "show" && j.Conditions != nil && j.Conditions.RandomBasis == "declared" {
 			j.Note = strings.TrimSpace(j.Note + " 沒有隨機性由宣告者聲明，未經核驗")
 		}

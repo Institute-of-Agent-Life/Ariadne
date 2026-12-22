@@ -20,7 +20,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 )
 
 var (
@@ -383,6 +385,37 @@ type Refusal struct {
 
 func (d *Dispatcher) refuse(req Request, scope string, cause error) error {
 	const p = "refusals.jsonl"
+	reason := cause.Error()
+	if a := d.actor; a != nil {
+		opaque := func(x string) string { return "sha256:" + hash([]byte(x))[:16] }
+		req.RequestedBy = a.Executor
+		if !valid(req.RequestID) {
+			req.RequestID = opaque(req.RequestID)
+		}
+		if proposal, e := d.Proposal(req.Proposal); e != nil {
+			req.Proposal = opaque(req.Proposal)
+			scope = ""
+		} else {
+			scope = proposal.Scope
+		}
+		if _, e := d.Authorization(req.Authorization); e != nil {
+			req.Authorization = opaque(req.Authorization)
+		}
+		reason = "invalid"
+		for _, v := range []struct {
+			err  error
+			code string
+		}{{ErrConflict, "conflict"}, {ErrStale, "stale"}, {ErrUnauthorized, "unauthorized"}, {ErrScope, "scope"}, {policy.ErrDenied, "denied"}, {budget.ErrLimit, "limit"}, {jobs.ErrRisk, "risk"}, {jobs.ErrConflict, "conflict"}, {jobs.ErrUnverified, "unverified"}} {
+			if errors.Is(cause, v.err) {
+				cause = v.err
+				reason = v.code
+				break
+			}
+		}
+		if reason == "invalid" && d.interrupt == nil {
+			cause = ErrInvalid
+		}
+	}
 	if i, e := d.work.Lstat(p); e == nil && !i.Mode().IsRegular() {
 		return errors.Join(cause, ErrInvalid)
 	}
@@ -399,7 +432,7 @@ func (d *Dispatcher) refuse(req Request, scope string, cause error) error {
 	if req.Authorization != "" {
 		checked = append(checked, req.Authorization)
 	}
-	b := encode(Refusal{now(), req.Proposal, req.RequestID, req.RequestedBy, cause.Error(), scope, checked})
+	b := encode(Refusal{now(), req.Proposal, req.RequestID, req.RequestedBy, reason, scope, checked})
 	if _, e = f.Write(append(b, '\n')); e == nil {
 		e = f.Sync()
 	}

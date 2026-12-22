@@ -64,6 +64,7 @@ type executor string
 func (e executor) IsZero() bool { return e == "" || string(e) == hash([]byte("ariadne-local")) }
 
 type Binding struct {
+	Step          Step                    `json:"step,omitzero"`
 	Executor      executor                `json:"executor,omitzero"`
 	GrantIDs      grantList               `json:"grant_ids,omitempty"`
 	PolicyVersion int                     `json:"policy_version,omitempty"`
@@ -284,6 +285,9 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 	}
 	bind := Binding{RequestID: req.RequestID, Authorization: a.ID, Item: index, Proposal: p.ID, ContentSHA256: p.ContentSHA256, BaseRun: b.Run, BaseRunSHA256: b.RunSHA256, Preview: baseline.PreviewBinding{Version: item.Version, SHA256: item.PreviewSHA256}, SweepKey: key}
 	if d.actor != nil {
+		if d.actor.Step != nil {
+			bind.Step = *d.actor.Step
+		}
 		bind.Executor = executor(d.actor.Executor)
 		bind.GrantIDs = grantList(strings.Join(d.actor.GrantIDs, ","))
 		bind.PolicyVersion = d.actor.PolicyVersion
@@ -296,6 +300,9 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 		return r, err
 	}
 	if d.actor != nil {
+		if err := d.agentReady(req.RequestID, p.ID); err != nil {
+			return nil, err
+		}
 		if old, e := d.store().Get(jobs.ID(req.RequestID)); e == nil && old.Outcome == "blocked" {
 			return nil, policy.ErrDenied
 		}

@@ -30,7 +30,7 @@ func init(){
  fmt.Println("ready")
  if _,e=io.ReadFull(os.Stdin,make([]byte,1));e!=nil{panic(e)}
  switch id{
- case "revoke":p.Grants=nil;e=policy.Publish(s,p,true)
+ case "revoke":p.Grants=nil;e=policy.Publish(s,p,true,p.Version)
  case "cost-one","cost-two":
  obj:=p.Grants[0].Object
  policy.Attach(s,func(*jobs.Job)(policy.Object,error){return obj,nil})
@@ -87,8 +87,8 @@ func TestPolicyProcesses(t *testing.T) {
 				cfg.Studies["t01"] = budget.Limits{Cost: 10}
 				cfg.Prices = map[string]int64{"test/model_call": 6}
 			}
-			must(t, policy.Publish(f.Jobs(), pol, true))
-			must(t, budget.Publish(f.Jobs(), cfg, true))
+			must(t, policy.Publish(f.Jobs(), pol, true, 0))
+			must(t, budget.Publish(f.Jobs(), cfg, true, 0))
 			start := func(id string, gate *os.File) func() bool {
 				cmd := exec.Command(bin, "test-policy", f.runs, f.work, id, p.ID)
 				cmd.Stdin = gate
@@ -201,8 +201,8 @@ func TestPolicyProcesses(t *testing.T) {
 func TestResearcherPolicy(t *testing.T) {
 	f, p, _, pol := agentSetup(t)
 	pol.Grants = nil
-	for range 3 {
-		must(t, policy.Publish(f.Jobs(), pol, true))
+	for i := range 3 {
+		must(t, policy.Publish(f.Jobs(), pol, true, i))
 	}
 	current, e := policy.Current(f.Jobs(), "t01")
 	must(t, e)

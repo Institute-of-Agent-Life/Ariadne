@@ -3,12 +3,15 @@
 package budget
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"math"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -56,23 +59,58 @@ func read(s *jobs.Store, name string, v any) error {
 	return json.Unmarshal(b, v)
 }
 
-func Current(s *jobs.Store) (Config, error) {
-	var c Config
-	e := read(s, "prices", &c)
-	if errors.Is(e, os.ErrNotExist) {
-		return c, nil
-	}
-	return c, e
+// Current repairs the derived shortcut under the same lock as publishers.
+func Current(s *jobs.Store) (c Config, err error) {
+	err = s.Locked(func() error { var e error; c, e = currentLocked(s); return e })
+	return
 }
 
-func Publish(s *jobs.Store, c Config, confirmed bool) error {
+func currentLocked(s *jobs.Store) (Config, error) {
+	var c Config
+	entries, e := fs.ReadDir(s.Root.FS(), "budget")
+	if e != nil && !errors.Is(e, os.ErrNotExist) {
+		return c, e
+	}
+	highest := 0
+	for _, f := range entries {
+		n := f.Name()
+		if !strings.HasPrefix(n, "v") || !strings.HasSuffix(n, ".json") {
+			continue
+		}
+		i, e := strconv.Atoi(strings.TrimSuffix(n[1:], ".json"))
+		if e != nil || i < 1 || n != fmt.Sprintf("v%d.json", i) {
+			return c, fmt.Errorf("budget/%s: %w", n, jobs.ErrUnverified)
+		}
+		highest = max(highest, i)
+	}
+	for i := 1; i <= highest; i++ {
+		name := fmt.Sprintf("v%d", i)
+		c = Config{}
+		if e = read(s, name, &c); e != nil || c.Schema != "ariadne.budget/v1" || c.Version != i {
+			return Config{}, fmt.Errorf("budget/%s.json: %w", name, jobs.ErrUnverified)
+		}
+	}
+	if highest > 0 {
+		raw, err := s.Root.ReadFile("budget/prices.json")
+		want, _ := json.Marshal(c)
+		if err != nil || !bytes.Equal(raw, want) {
+			return c, s.SaveLocked("budget/prices.json", c)
+		}
+	}
+	return c, nil
+}
+
+func Publish(s *jobs.Store, c Config, confirmed bool, base int) error {
 	if !confirmed {
 		return jobs.ErrConflict
 	}
 	return s.Locked(func() error {
-		old, e := Current(s)
+		old, e := currentLocked(s)
 		if e != nil {
 			return e
+		}
+		if old.Version != base {
+			return jobs.ErrConflict
 		}
 		c.Version = old.Version + 1
 		c.Schema = "ariadne.budget/v1"
@@ -88,13 +126,44 @@ func Publish(s *jobs.Store, c Config, confirmed bool) error {
 				}
 			}
 		}
-		if e = s.SaveLocked(fmt.Sprintf("budget/v%d.json", c.Version), c); e != nil {
+		name := fmt.Sprintf("budget/v%d.json", c.Version)
+		if _, e = s.Root.Lstat(name); !errors.Is(e, os.ErrNotExist) {
+			return jobs.ErrConflict
+		}
+		if e = s.SaveLocked(name, c); e != nil {
+			return e
+		}
+		if e = s.Boundary("price-version"); e != nil {
 			return e
 		}
 		return s.SaveLocked("budget/prices.json", c)
 	})
 }
 
+type State string
+
+const (
+	Reserved State = "reserved"
+	Settled  State = "settled"
+	Released State = "released"
+)
+
+type Commitment struct {
+	Schema string `json:"schema"`
+	JobID  string `json:"job_id"`
+	Request
+	Amount  int64     `json:"amount"`
+	Start   time.Time `json:"start"`
+	State   State     `json:"state"`
+	Settled struct {
+		Seconds int64            `json:"seconds"`
+		Usage   map[string]int64 `json:"usage"`
+	} `json:"settled"`
+}
+type Metering struct {
+	Schema string   `json:"schema"`
+	Legacy []string `json:"legacy"`
+}
 type reservation struct {
 	Request
 	Amount int64            `json:"amount"`
@@ -115,7 +184,7 @@ func Confirm(s *jobs.Store, id string, n int64, yes bool) error {
 	}
 	return s.Locked(func() error {
 		j, e := s.Get(id)
-		if e != nil || j.Waiting != "budget_confirm" {
+		if e != nil || j.Waiting != "budget_confirm" && j.Waiting != "paused" {
 			return jobs.ErrConflict
 		}
 		var old int64
@@ -123,18 +192,36 @@ func Confirm(s *jobs.Store, id string, n int64, yes bool) error {
 			if e == nil && old == n {
 				return nil
 			}
-			return jobs.ErrConflict
+			if e != nil || old > n {
+				return jobs.ErrConflict
+			}
 		}
 		var r Request
 		if e = read(s, "queue/"+id, &r); e != nil {
 			return e
 		}
-		c, e := Current(s)
+		c, e := currentLocked(s)
 		if e != nil {
 			return e
 		}
+		held, e := lookup(s, id)
+		if e != nil && !errors.Is(e, os.ErrNotExist) {
+			return e
+		}
+		if held.JobID != "" && (held.State != Reserved || held.Request != r || n < held.Amount) {
+			return jobs.ErrConflict
+		}
 		if err := fits(s, c, id, r, n); err != nil {
 			return err
+		}
+		if err := s.SaveLocked(fmt.Sprintf("budget/confirmations/%s/%d.json", id, n), n); err != nil {
+			return err
+		}
+		if held.JobID != "" && n > held.Amount {
+			held.Amount = n
+			if e = persist(s, held); e != nil {
+				return e
+			}
 		}
 		return s.SaveLocked("budget/confirmed/"+id+".json", n)
 	})
@@ -170,48 +257,42 @@ func (a *Summary) include(v reservation, unknown bool) error {
 	return nil
 }
 
-func (a Summary) fits(l Limits) bool {
+func (a Summary) exceeded(l Limits) string {
 	total := a.Consumed
-	return add(&total, a.Committed) == nil && add(&total, a.Queued) == nil && (l.Cost == 0 || total <= l.Cost) && (l.Seconds == 0 || a.Seconds <= l.Seconds) && (l.Processes == 0 || a.Processes <= l.Processes) && (l.Count == 0 || a.Count <= l.Count)
+	switch {
+	case add(&total, a.Committed) != nil || add(&total, a.Queued) != nil || l.Cost > 0 && total > l.Cost:
+		return "費用"
+	case l.Seconds > 0 && a.Seconds > l.Seconds:
+		return "牆鐘時間"
+	case l.Processes > 0 && a.Processes > l.Processes:
+		return "並行本機進程"
+	case l.Count > 0 && a.Count > l.Count:
+		return "次數"
+	}
+	return ""
 }
 
 // Totals include the study, its channel, and all uses of the selected grant.
 // Callers hold dispatch.lock, including across the subsequent publication.
 func totals(s *jobs.Store, r Request, except string, display bool) ([3]Summary, error) {
 	var out [3]Summary
-	entries, e := fs.ReadDir(s.Root.FS(), "budget/reservations")
-	if e != nil && !errors.Is(e, os.ErrNotExist) {
-		return out, e
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".json") {
-			continue
-		}
-		id := strings.TrimSuffix(name, ".json")
-		if id == except {
-			continue
-		}
-		v, e := existing(s, id)
-		if e != nil {
-			return out, e
-		}
+	e := scan(s, r.Study, except, func(c Commitment, j *jobs.Job) error {
+		v := projection(c)
 		if v.Study != r.Study {
-			continue
+			return nil
 		}
-		unknown := false
-		if display && len(v.Usage) == 0 {
-			if j, err := s.Get(id); err == nil {
-				unknown = j.CostState == "unknown" || j.Exec == "unverified"
-			}
-		}
+		unknown := display && j != nil && (j.CostState == "unknown" || j.Exec == "unverified")
 		for i, ok := range []bool{true, v.Channel == r.Channel, v.Grant == r.Grant} {
 			if ok {
-				if e = out[i].include(v, unknown); e != nil {
-					return out, e
+				if err := out[i].include(v, unknown); err != nil {
+					return err
 				}
 			}
 		}
+		return nil
+	})
+	if e != nil {
+		return out, e
 	}
 	// A confirmed job waiting for Continue already has a queue estimate.
 	pending, e := s.Active()
@@ -219,7 +300,10 @@ func totals(s *jobs.Store, r Request, except string, display bool) ([3]Summary, 
 		return out, e
 	}
 	for _, j := range pending {
-		if j.ID == except || j.Waiting != "budget_confirm" {
+		if j.ID == except || j.Waiting != "budget_confirm" && j.Waiting != "paused" {
+			continue
+		}
+		if _, e := s.Root.Stat(authority(j.ID)); e == nil {
 			continue
 		}
 		var q Request
@@ -253,34 +337,36 @@ func totals(s *jobs.Store, r Request, except string, display bool) ([3]Summary, 
 }
 
 func Check(s *jobs.Store, j *jobs.Job, r Request) (int64, error) {
-	c, e := Current(s)
+	c, e := currentLocked(s)
 	if e != nil {
 		return 0, e
 	}
 	var cost int64
+	var confirmed int64
+	err := read(s, "confirmed/"+j.ID, &confirmed)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return 0, err
+	}
+	price, known := c.Prices[r.Price]
 	if j.Exec == "intent" || j.Exec == "started" {
-		v, err := existing(s, j.ID)
-		if err != nil || v.Study != r.Study || v.Channel != r.Channel || v.Grant != r.Grant || v.Local != r.Local || v.Price != r.Price || len(v.Usage) != 0 {
-			return 0, jobs.ErrUnverified
+		v, err := lookup(s, j.ID)
+		if err != nil || v.State != Reserved || v.Study != r.Study || v.Channel != r.Channel || v.Grant != r.Grant || v.Local != r.Local || v.Price != r.Price {
+			return 0, fmt.Errorf("%s: %w", authority(j.ID), jobs.ErrUnverified)
+		}
+		if err = project(s, v); err != nil {
+			return 0, err
 		}
 		cost = v.Amount
 		r.Seconds = v.Seconds
-	} else if r.Price != "" {
-		var known bool
-		cost, known = c.Prices[r.Price]
-		var confirmed int64
-		if e = read(s, "confirmed/"+j.ID, &confirmed); e == nil {
-			cost = confirmed
-		} else if !errors.Is(e, os.ErrNotExist) {
-			return 0, e
-		} else if !known {
-			return 0, jobs.ErrBudget
-		} else if _, err := s.Root.Lstat("budget/queue/" + j.ID + ".json"); err == nil {
-			// Updating the price table is not a confirmation of this call.
-			return 0, jobs.ErrBudget
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return 0, err
+		if r.Price != "" && (!known && confirmed == 0 || price > cost) {
+			return 0, Queue(s, j, r)
 		}
+	} else if r.Price != "" {
+		_, qerr := s.Root.Stat("budget/queue/" + j.ID + ".json")
+		if !known && confirmed == 0 || confirmed > 0 && price > confirmed || qerr == nil && confirmed == 0 {
+			return 0, Queue(s, j, r)
+		}
+		cost = max(price, confirmed)
 	}
 	return cost, fits(s, c, j.ID, r, cost)
 }
@@ -291,73 +377,90 @@ func fits(s *jobs.Store, c Config, id string, r Request, cost int64) error {
 		return e
 	}
 	for i, l := range []Limits{c.Studies[r.Study], c.Channels[r.Study+"/"+r.Channel], r.Limits} {
-		if a[i].include(reservation{Request: r, Amount: cost}, false) != nil || !a[i].fits(l) {
-			return ErrLimit
+		if err := a[i].include(reservation{Request: r, Amount: cost}, false); err != nil {
+			return err
+		}
+		if what := a[i].exceeded(l); what != "" {
+			return fmt.Errorf("%w（%s的%s）", ErrLimit, [...]string{"研究", "通道", "授予"}[i], what)
 		}
 	}
 	return nil
 }
 
-func Reserve(s *jobs.Store, j *jobs.Job, r Request) error {
-	if v, e := existing(s, j.ID); e == nil {
-		if v.Request != r || len(v.Usage) != 0 {
-			return jobs.ErrConflict
-		}
-		return nil
-	} else if !errors.Is(e, os.ErrNotExist) {
-		return e
+func Queue(s *jobs.Store, j *jobs.Job, r Request) error {
+	if err := s.SaveLocked("budget/queue/"+j.ID+".json", r); err != nil {
+		return err
 	}
-	cost, e := Check(s, j, r)
-	if errors.Is(e, jobs.ErrBudget) {
-		if err := s.SaveLocked("budget/queue/"+j.ID+".json", r); err != nil {
-			return err
-		}
-	}
-	if e != nil {
-		return e
-	}
-	return s.SaveLocked(file(j.ID), reservation{Request: r, Amount: cost, Start: time.Now().UTC()})
+	return jobs.ErrBudget
 }
-
-func Release(s *jobs.Store, j *jobs.Job) error {
-	v, e := existing(s, j.ID)
-	if errors.Is(e, os.ErrNotExist) {
-		return nil
-	}
+func Reserve(s *jobs.Store, j *jobs.Job, r Request) error {
+	cost, e := Check(s, j, r)
 	if e != nil {
 		return e
 	}
-	if len(v.Usage) > 0 {
+	v, e := lookup(s, j.ID)
+	if errors.Is(e, os.ErrNotExist) {
+		v = Commitment{Schema: "ariadne.commitment/v1", JobID: j.ID, Request: r, Start: time.Now().UTC(), Amount: cost, State: Reserved}
+	} else if e != nil {
+		return e
+	} else if v.State != Reserved || v.Request != r {
 		return jobs.ErrConflict
 	}
-	return s.Root.Remove(file(j.ID))
+	v.Amount = max(v.Amount, cost)
+	return persist(s, v)
 }
-
-func Charge(s *jobs.Store, j *jobs.Job, key string, n int64) error {
-	v, e := existing(s, j.ID)
+func Release(s *jobs.Store, j *jobs.Job) error {
+	v, e := lookup(s, j.ID)
+	if errors.Is(e, os.ErrNotExist) {
+		if expected(j) {
+			return fmt.Errorf("%s: %w", authority(j.ID), jobs.ErrUnverified)
+		}
+		return nil
+	}
 	if e != nil {
 		return e
 	}
-	if prev, ok := v.Usage[key]; ok {
+	if v.State == Settled {
+		return jobs.ErrConflict
+	}
+	v.State = Released
+	return persist(s, v)
+}
+func Charge(s *jobs.Store, j *jobs.Job, key string, n int64) error {
+	if j.Exec != "exited" && j.Exec != "unverified" || key == "" || n < 0 {
+		return jobs.ErrConflict
+	}
+	v, e := lookup(s, j.ID)
+	if e != nil {
+		if errors.Is(e, os.ErrNotExist) {
+			m, err := meter(s, "")
+			if err == nil && slices.Contains(m.Legacy, j.ID) && key == "local" {
+				return nil
+			}
+		}
+		return e
+	}
+	if v.State == Released {
+		return jobs.ErrConflict
+	}
+	if prev, ok := v.Settled.Usage[key]; ok {
 		if prev != n {
 			return jobs.ErrConflict
 		}
-		return nil
+		return project(s, v)
 	}
-	if key == "" || n < 0 {
-		return jobs.ErrConflict
+	if v.State == Reserved {
+		v.State = Settled
+		v.Settled.Usage = map[string]int64{}
+		v.Settled.Seconds = max(0, int64(math.Ceil(time.Since(v.Start).Seconds())))
 	}
-	if v.Usage == nil {
-		v.Usage = map[string]int64{}
-		v.Seconds = max(0, int64(math.Ceil(time.Since(v.Start).Seconds())))
-	}
-	v.Usage[key] = n
-	return s.SaveLocked(file(j.ID), v)
+	v.Settled.Usage[key] = n
+	return persist(s, v)
 }
 
 func Status(s *jobs.Store, study, channel string) (result Summary, err error) {
 	err = s.Locked(func() error {
-		c, e := Current(s)
+		c, e := currentLocked(s)
 		if e != nil {
 			return e
 		}

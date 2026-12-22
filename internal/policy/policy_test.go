@@ -25,10 +25,10 @@ func TestGrantCoverage(t *testing.T) {
 				g.Object.Scripts = []string{"one"}
 			}
 			p := Policy{Study: "s", Grants: []Grant{g}}
-			if Publish(s, p, false) == nil {
+			if Publish(s, p, false, 0) == nil {
 				t.Fatal("no confirmation")
 			}
-			if e := Publish(s, p, true); e != nil {
+			if e := Publish(s, p, true, 0); e != nil {
 				t.Fatal(e)
 			}
 			Attach(s, func(*jobs.Job) (Object, error) { return o, nil })
@@ -38,7 +38,7 @@ func TestGrantCoverage(t *testing.T) {
 				t.Log(e)
 			}
 			p.Grants[0].Object = o
-			if e := Publish(s, p, true); e != nil {
+			if e := Publish(s, p, true, 1); e != nil {
 				t.Fatal(e)
 			}
 			if e := s.Check(j); e != nil {
@@ -77,9 +77,9 @@ func TestRevocationState(t *testing.T) {
 	s := &jobs.Store{Root: root}
 	o := Object{Study: "s"}
 	Attach(s, func(j *jobs.Job) (Object, error) { return o, nil })
-	fp := digest([]byte("synthetic"))
+	fp := testIdentity(t, s, Executor{}).Fingerprint()
 	p := Policy{Study: "s", Channels: map[string]Channel{"c": {fp, "trial", "summary"}}, Grants: []Grant{{ID: "g", Action: "model_call", Object: o, Fingerprint: fp, ExpiresAt: time.Now().Add(time.Hour)}}}
-	must(Publish(s, p, true))
+	must(Publish(s, p, true, 0))
 	must(s.Locked(func() error { return s.Task(jobs.Task{Study: "s", ID: "task", Channel: "c"}) }))
 	b := jobs.Binding{Kind: "model_turn", TaskID: "task", Executor: fp, GrantIDs: []string{"g"}, PolicyVersion: 1, ContextID: "context", ContextSHA256: "hash", RequestID: "waiting", StepKey: "waiting", OriginStep: "waiting"}
 	waiting, e := s.Dispatch(b)
@@ -87,7 +87,7 @@ func TestRevocationState(t *testing.T) {
 	if waiting.Waiting != "budget_confirm" {
 		t.Fatal(waiting)
 	}
-	must(budget.Publish(s, budget.Config{Prices: map[string]int64{"c/model_call": 1}}, true))
+	must(budget.Publish(s, budget.Config{Prices: map[string]int64{"c/model_call": 1}}, true, 0))
 	b.RequestID = "active"
 	b.StepKey = "active"
 	b.OriginStep = "active"
@@ -96,8 +96,8 @@ func TestRevocationState(t *testing.T) {
 	must(s.Accept(active.ID, "provider"))
 	revoked := p
 	revoked.Grants = nil
-	must(Publish(s, revoked, true))
-	for range 2 {
+	must(Publish(s, revoked, true, 1))
+	for i := range 2 {
 		a, e := s.Get(active.ID)
 		must(e)
 		w, e := s.Get(waiting.ID)
@@ -105,7 +105,7 @@ func TestRevocationState(t *testing.T) {
 		if !a.StopRequested || w.Outcome != "blocked" {
 			t.Fatal("revocation missed", a.StopRequested, w.Outcome)
 		}
-		must(Publish(s, p, true))
+		must(Publish(s, p, true, 2+i))
 		list, e := Withdrawn(s, "s")
 		must(e)
 		if len(list) != 2 || list[0].ContextID != "context" || list[1].ContextID != "context" {
@@ -123,9 +123,9 @@ func TestLostHold(t *testing.T) {
 	s := &jobs.Store{Root: root}
 	obj := Object{Study: "s"}
 	Attach(s, func(*jobs.Job) (Object, error) { return obj, nil })
-	fp := digest([]byte("agent"))
+	fp := testIdentity(t, s, Executor{}).Fingerprint()
 	p := Policy{Study: "s", Channels: map[string]Channel{"c": {fp, "trial", "summary"}}, Grants: []Grant{{ID: "g", Fingerprint: fp, Action: "preview", Object: obj, ExpiresAt: time.Now().Add(time.Hour)}}}
-	if e = Publish(s, p, true); e != nil {
+	if e = Publish(s, p, true, 0); e != nil {
 		t.Fatal(e)
 	}
 	j, e := s.Dispatch(jobs.Binding{Kind: "preview", TaskID: "t", RequestID: "lost", Executor: fp, PolicyVersion: 1, GrantIDs: []string{"g"}, OriginStep: "o", StepKey: "s"})
@@ -135,8 +135,14 @@ func TestLostHold(t *testing.T) {
 	if e = s.Root.Remove("budget/reservations/" + j.ID + ".json"); e != nil {
 		t.Fatal(e)
 	}
+	if e = s.Check(j); e != nil {
+		t.Fatal("recoverable projection", e)
+	}
+	if e = s.Root.Remove("jobs/" + j.ID + "/commitment.json"); e != nil {
+		t.Fatal(e)
+	}
 	if e = s.Check(j); e == nil {
-		t.Error("missing hold accepted at grant consumption")
+		t.Error("missing authoritative hold accepted at grant consumption")
 	}
 }
 
@@ -148,10 +154,10 @@ func TestAlwaysAsk(t *testing.T) {
 	}
 	defer r.Close()
 	s.Root = r
-	fp := digest([]byte("agent"))
+	fp := testIdentity(t, s, Executor{}).Fingerprint()
 	o := Object{Study: "study"}
 	p := Policy{Study: o.Study, Channels: map[string]Channel{"c": {fp, "trial", "summary"}}}
-	if err := Publish(s, p, true); err != nil {
+	if err := Publish(s, p, true, 0); err != nil {
 		t.Fatal(err)
 	}
 	p, e = Current(s, o.Study)
@@ -165,4 +171,22 @@ func TestAlwaysAsk(t *testing.T) {
 			t.Error("automatic approval", action)
 		}
 	}
+}
+
+func testIdentity(t *testing.T, s *jobs.Store, x Executor) Executor {
+	t.Helper()
+	x.Kind = "cli"
+	x.Workdir = t.TempDir()
+	x.Tool.Path = t.TempDir() + "/tool"
+	if e := os.WriteFile(x.Tool.Path, []byte("test"), 0700); e != nil {
+		t.Fatal(e)
+	}
+	x, e := Measure(x, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = ConfirmExecutor(s, x, true); e != nil {
+		t.Fatal(e)
+	}
+	return x
 }

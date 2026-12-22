@@ -10,6 +10,11 @@ import (
 
 func TestIdentity(t *testing.T) {
 	a := Executor{Kind: "cli", Tool: Tool{"test", "v1", "tool"}, Model: Model{"v", "m", "1"}, InstanceID: "i", Workdir: "work", Destinations: []string{"out"}}
+	a.Workdir = t.TempDir()
+	a.Tool.Path = a.Workdir + "/tool"
+	if e := os.WriteFile(a.Tool.Path, []byte("v1"), 0700); e != nil {
+		t.Fatal(e)
+	}
 	probe := func() (string, error) { return "device", nil }
 	verified, e := Identify(a, a.Model, probe)
 	if e != nil {
@@ -20,6 +25,14 @@ func TestIdentity(t *testing.T) {
 		if e != nil || other.Executor.Model.Name != "unknown" || verified.Fingerprint == other.Fingerprint {
 			t.Errorf("mismatch recognized as verified %v", m)
 		}
+	}
+	if verified.Executor.InstanceID == "i" {
+		t.Fatal("trusted asserted instance")
+	}
+	remote := a
+	remote.Kind = "yuki"
+	if _, e = Identify(remote, remote.Model, probe); e == nil {
+		t.Fatal("unmeasured remote")
 	}
 	b := verified.Executor
 	b.Workdir = "else"
@@ -78,13 +91,14 @@ func TestRefreshIdentity(t *testing.T) {
 	defer root.Close()
 	s := &jobs.Store{Root: root}
 	a := Executor{Kind: "model", Tool: Tool{"cli", "v1", "cli"}, InstanceID: "i", DeviceID: "device", Model: Model{"A", "B", "1"}}
+	a = testIdentity(t, s, a)
 	fp := a.Fingerprint()
 	o := Object{Study: "s"}
 	p := Policy{Study: "s", Channels: map[string]Channel{"a": {fp, "trial", "summary"}}, Grants: []Grant{{ID: "g", Fingerprint: fp, Object: o, Action: "preview", ExpiresAt: time.Now().Add(time.Hour)}}}
-	if e = Publish(s, p, true); e != nil {
+	if e = Publish(s, p, true, 0); e != nil {
 		t.Fatal(e)
 	}
-	AttachVerified(s, func(*jobs.Job) (Object, error) { return o, nil }, func(string) (Executor, error) { return a, nil })
+	AttachVerified(s, func(*jobs.Job) (Object, error) { return o, nil }, func() (string, error) { return a.DeviceID, nil })
 	j := &jobs.Job{ID: "j", Binding: jobs.Binding{Kind: "preview", PolicyVersion: 1, GrantIDs: []string{"g"}, Executor: fp}}
 	if e = s.Check(j); e != nil {
 		t.Fatal(e)

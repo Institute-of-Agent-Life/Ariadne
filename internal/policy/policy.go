@@ -30,8 +30,8 @@ type Channel struct {
 
 type Object struct {
 	SelectionSHA256  string   `json:"selection_sha256,omitempty"`
-	WallSeconds      int64    `json:"-"`
-	Excerpt          bool     `json:"-"`
+	WallSeconds      int64    `json:"wall_seconds,omitempty"`
+	Excerpt          bool     `json:"excerpt,omitempty"`
 	Study            string   `json:"study"`
 	BaseRunSHA256    string   `json:"base_run_sha256"`
 	Selection        string   `json:"selection"`
@@ -50,6 +50,11 @@ type Grant struct {
 	ExpiresAt   time.Time     `json:"expires_at"`
 }
 
+type Change struct {
+	Policy  Policy `json:"policy"`
+	Version int    `json:"version"`
+	SHA256  string `json:"sha256"`
+}
 type Policy struct {
 	Schema    string             `json:"schema"`
 	Study     string             `json:"study"`
@@ -101,14 +106,20 @@ func Current(s *jobs.Store, study string) (Policy, error) {
 	return p, nil
 }
 
-func Publish(s *jobs.Store, p Policy, confirmed bool) error {
+func Publish(s *jobs.Store, p Policy, confirmed bool, base int) error {
 	if !confirmed {
 		return ErrDenied
 	}
 	return s.Locked(func() error {
+		if e := replay(s); e != nil {
+			return e
+		}
 		old, e := Current(s, p.Study)
 		if e != nil {
 			return e
+		}
+		if old.Version != base {
+			return jobs.ErrConflict
 		}
 		p.Schema = "ariadne.policy/v1"
 		p.Version = old.Version + 1
@@ -118,6 +129,9 @@ func Publish(s *jobs.Store, p Policy, confirmed bool) error {
 			if !safe.MatchString(id) || seen[ch.Fingerprint] || ch.Fingerprint == "" || !slices.Contains([]string{"suggest", "branch", "simulate", "trial", "explore"}, ch.Autonomy) || !slices.Contains([]string{"none", "summary", "excerpt", "full"}, ch.Egress) {
 				return ErrDenied
 			}
+			if _, e := recorded(s, ch.Fingerprint); e != nil {
+				return e
+			}
 			seen[ch.Fingerprint] = true
 		}
 		ids := map[string]bool{}
@@ -125,34 +139,115 @@ func Publish(s *jobs.Store, p Policy, confirmed bool) error {
 			if !safe.MatchString(g.ID) || ids[g.ID] || g.Fingerprint == "" || g.Object.Study != p.Study || g.Limits.Count < 0 || g.Limits.Cost < 0 || g.Limits.Seconds < 0 || g.Limits.Processes < 0 {
 				return ErrDenied
 			}
-			ids[g.ID] = true
-		}
-		active, e := s.Active()
-		if e != nil {
-			return e
-		}
-		if e = s.SaveLocked(fmt.Sprintf("policy/%s/v%d.json", p.Study, p.Version), p); e != nil {
-			return e
-		}
-		for _, j := range active {
-			if exempt(j) || j.Terminal() {
-				continue
-			}
-			var t jobs.Task
-			if e = load(s, "tasks/"+j.TaskID+"/task.json", &t); e != nil {
-				return e
-			}
-			if t.Study != p.Study {
-				continue
-			}
-			if s.CheckGrant == nil || s.CheckGrant(j) != nil {
-				if e = s.RevokeLocked(j, "授予已撤销"); e != nil {
+			if !seen[g.Fingerprint] && g.Fingerprint != Local() {
+				if _, e := recorded(s, g.Fingerprint); e != nil {
 					return e
 				}
 			}
+			ids[g.ID] = true
 		}
-		return nil
+		data, _ := json.Marshal(p)
+		if e = s.SaveLocked(pendingFile, Change{p, p.Version, digest(data)}); e != nil {
+			return e
+		}
+		if e = s.Boundary("policy-pending"); e != nil {
+			return e
+		}
+		return replay(s)
 	})
+}
+
+const pendingFile = "policy/pending.json"
+
+func replay(s *jobs.Store) error {
+	var m Change
+	if e := load(s, pendingFile, &m); errors.Is(e, os.ErrNotExist) {
+		return nil
+	} else if e != nil {
+		return jobs.ErrUnverified
+	}
+	p := m.Policy
+	data, _ := json.Marshal(p)
+	if m.Version != p.Version || p.Version < 1 || digest(data) != m.SHA256 || p.Schema != "ariadne.policy/v1" {
+		return jobs.ErrUnverified
+	}
+	old, e := Current(s, p.Study)
+	if e != nil {
+		return e
+	}
+	name := fmt.Sprintf("policy/%s/v%d.json", p.Study, p.Version)
+	if old.Version == p.Version-1 {
+		if e = s.SaveLocked(name, p); e != nil {
+			return e
+		}
+	} else if b, e := s.Root.ReadFile(name); e != nil || old.Version != p.Version || digest(b) != m.SHA256 {
+		return jobs.ErrConflict
+	}
+	if e = s.Boundary("policy-version"); e != nil {
+		return e
+	}
+	active, e := s.Active()
+	if e != nil {
+		return e
+	}
+	for _, j := range active {
+		if exempt(j) || j.Terminal() || j.StopRequested {
+			continue
+		}
+		var t jobs.Task
+		if e = load(s, "tasks/"+j.TaskID+"/task.json", &t); e != nil {
+			return e
+		}
+		if t.Study != "" && t.Study != p.Study {
+			continue
+		}
+		var r budget.Commitment
+		if load(s, "jobs/"+j.ID+"/commitment.json", &r) == nil && r.Study != p.Study {
+			continue
+		}
+		if t.Study == "" && r.Study == "" {
+			continue
+		}
+		// Compare the policy change, independent of the passage of time.
+		if retained(s, j, p, r.Grant) {
+			continue
+		}
+		if e = s.RevokeLocked(j, "授予已撤销"); e != nil {
+			return e
+		}
+		if e = s.Boundary("policy-stopped"); e != nil {
+			return e
+		}
+	}
+	if e = s.Boundary("policy-complete"); e != nil {
+		return e
+	}
+	return s.RemoveLocked(pendingFile)
+}
+func retained(s *jobs.Store, j *jobs.Job, p Policy, grant string) bool {
+	var before Policy
+	if load(s, fmt.Sprintf("policy/%s/v%d.json", p.Study, p.Version-1), &before) != nil {
+		return false
+	}
+	for _, g := range before.Grants {
+		if g.Fingerprint != j.Executor || !slices.Contains(j.GrantIDs, g.ID) || grant != "" && grant != g.ID || g.Action != Action(j, g.Action == "read_excerpt") {
+			continue
+		}
+		for _, next := range p.Grants {
+			if next.ID != g.ID || next.Fingerprint != g.Fingerprint || next.Action != g.Action {
+				continue
+			}
+			if !next.ExpiresAt.Equal(g.ExpiresAt) && !next.ExpiresAt.After(time.Now()) {
+				continue
+			}
+			bound := *j
+			bound.GrantIDs = []string{next.ID}
+			if _, e := p.authorize(&bound, g.Object, g.Action, time.Time{}); e == nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type Resolver func(*jobs.Job) (Object, error)
@@ -202,7 +297,16 @@ func covers(allowed, needed []string) bool {
 	return true
 }
 
+var ranks = map[string]int{"suggest": 1, "branch": 2, "simulate": 3, "trial": 4, "explore": 5}
+var required = map[string]int{"model_call": 1, "read_summary": 1, "read_excerpt": 1, "propose": 2, "assist_code": 2, "preview": 3, "run_derived": 4, "background": 5, "yuki_delegate": 5}
+
+func Allows(level, action string) bool {
+	return action == "resume_after_risk" || required[action] > 0 && ranks[level] >= required[action]
+}
 func (p Policy) Authorize(j *jobs.Job, o Object, action string) (budget.Request, error) {
+	return p.authorize(j, o, action, time.Now())
+}
+func (p Policy) authorize(j *jobs.Job, o Object, action string, now time.Time) (budget.Request, error) {
 	var r budget.Request
 	if action == "" || slices.Contains(p.AlwaysAsk, action) || j.Executor == "" || p.Study != o.Study || j.PolicyVersion > p.Version {
 		return r, ErrDenied
@@ -218,7 +322,7 @@ func (p Policy) Authorize(j *jobs.Job, o Object, action string) (budget.Request,
 		}
 		for id, ch := range p.Channels {
 			if ch.Fingerprint == j.Executor {
-				if ch.Egress == "none" && !local || action == "read_excerpt" && ch.Egress == "summary" {
+				if !Allows(ch.Autonomy, action) || ch.Egress == "none" && !local || action == "read_excerpt" && ch.Egress == "summary" {
 					return r, ErrDenied
 				}
 				r.Channel = id
@@ -233,7 +337,7 @@ func (p Policy) Authorize(j *jobs.Job, o Object, action string) (budget.Request,
 		r.Price = r.Channel + "/" + action
 	}
 	for _, g := range p.Grants {
-		if g.Fingerprint != j.Executor || g.Action != action || !slices.Contains(j.GrantIDs, g.ID) || !g.ExpiresAt.After(time.Now()) {
+		if g.Fingerprint != j.Executor || g.Action != action || !slices.Contains(j.GrantIDs, g.ID) || !g.ExpiresAt.After(now) {
 			continue
 		}
 		a := g.Object
@@ -254,19 +358,64 @@ func (p Policy) Authorize(j *jobs.Job, o Object, action string) (budget.Request,
 	return r, ErrDenied
 }
 
-// Attach wires a dispatcher which supplies an already measured identity.
-// Adapters with access to the live tool should use AttachVerified to probe
-// again at dispatch and on consumption of the execution grant.
 func Attach(s *jobs.Store, resolve Resolver) { AttachVerified(s, resolve, nil) }
-
-func AttachVerified(s *jobs.Store, resolve Resolver, probe Probe) {
+func AttachVerified(s *jobs.Store, resolve Resolver, device func() (string, error)) {
+	s.ReplayPolicy = func() error { return replay(s) }
+	s.InitializeMetering = func() error { return budget.Initialize(s) }
+	s.RepairMetering = func() error { return budget.Repair(s) }
+	s.RepairCharge = func(j *jobs.Job) error { return budget.RepairCharge(s, j) }
+	s.CheckAllocation = func(j *jobs.Job, study, channel, grant string) error {
+		if exempt(j) {
+			if channel != "local" || grant != "" {
+				return jobs.ErrUnverified
+			}
+			return nil
+		}
+		if !safe.MatchString(study) || grant == "" {
+			return jobs.ErrUnverified
+		}
+		// A proposal's default task can also be used by the researcher,
+		// so its channel alone does not identify the bound agent.
+		if j.Executor != Local() {
+			var p Policy
+			if load(s, fmt.Sprintf("policy/%s/v%d.json", study, j.PolicyVersion), &p) != nil || p.Study != study || p.Version != j.PolicyVersion || p.Channels[channel].Fingerprint != j.Executor {
+				return jobs.ErrUnverified
+			}
+			for _, g := range p.Grants {
+				if g.ID == grant && (g.Fingerprint != j.Executor || Action(j, g.Action == "read_excerpt") != g.Action) {
+					return jobs.ErrUnverified
+				}
+			}
+		}
+		return nil
+	}
+	s.ValidateIdentity = func(fp string) error { _, e := Remeasure(s, fp, device); return e }
+	// A review model turn may be delivered by a store whose normal
+	// resolver handles branch proposals. Use the pinned object only for
+	// an exact review binding, never for a caller-chosen origin prefix.
+	source := resolve
+	resolve = func(j *jobs.Job) (Object, error) {
+		if j.Kind == "model_turn" && safe.MatchString(j.ContextID) {
+			if r, e := RiskState(s, j.ContextID); e == nil && r.Review.RequestID != "" && same(r.Review, j.Binding) {
+				return r.Object, nil
+			}
+		}
+		if source == nil {
+			return Object{}, ErrDenied
+		}
+		return source(j)
+	}
+	s.ResourceObject = func(j *jobs.Job) (json.RawMessage, error) {
+		o, e := resolve(j)
+		if e != nil {
+			return nil, e
+		}
+		return json.Marshal(o)
+	}
 	s.RequireIdentity = true
 	s.CheckStorage = func(j *jobs.Job) error {
 		if e := CheckVolumes(s, j.Runs, nil); e != nil {
 			return e
-		}
-		if resolve == nil {
-			return jobs.ErrUnverified
 		}
 		_, e := resolve(j)
 		return e
@@ -280,21 +429,20 @@ func AttachVerified(s *jobs.Store, resolve Resolver, probe Probe) {
 				return budget.Request{}, nil
 			}
 		}
-		if exempt(j) {
+		if exempt(j) && source == nil && j.Proposal == "" {
 			return budget.Request{}, nil
 		}
-		if probe != nil && j.Executor != Local() {
-			x, err := probe(j.Executor)
-			if err != nil || x.Fingerprint() != j.Executor {
+		if j.Executor != Local() {
+			if s.ValidateIdentity(j.Executor) != nil {
 				return budget.Request{}, ErrDenied
 			}
-		}
-		if resolve == nil {
-			return budget.Request{}, ErrDenied
 		}
 		o, e := resolve(j)
 		if e != nil {
 			return budget.Request{}, e
+		}
+		if exempt(j) {
+			return budget.Request{Study: o.Study, Channel: "local", Local: true, Seconds: max(1, o.WallSeconds)}, nil
 		}
 		p, e := Current(s, o.Study)
 		if e != nil {
@@ -305,15 +453,30 @@ func AttachVerified(s *jobs.Store, resolve Resolver, probe Probe) {
 			return r, e
 		}
 		if risks {
-			if e = gate(s, j, p, o); e != nil {
+			if e = gate(s, j, p, o, false); e != nil {
+				if errors.Is(e, jobs.ErrRisk) && r.Price != "" {
+					if _, q := budget.Check(s, j, r); q != nil && !errors.Is(q, jobs.ErrBudget) && !errors.Is(q, budget.ErrLimit) {
+						return r, q
+					}
+				}
 				return r, e
 			}
 		}
 		return r, nil
 	}
+	s.CheckPrice = func(j *jobs.Job) error {
+		r, e := request(j, false)
+		if e != nil || r.Price == "" {
+			return e
+		}
+		x := *j
+		x.Exec = "intent"
+		_, e = budget.Check(s, &x, r)
+		return e
+	}
 	s.CheckGrant = func(j *jobs.Job) error { _, err := request(j, false); return err }
 	s.Check = func(j *jobs.Job) error {
-		if j.Runs != "" {
+		if j.Runs != "" || j.Executor != "" {
 			if e := CheckVolumes(s, j.Runs, nil); e != nil {
 				return e
 			}
@@ -323,7 +486,7 @@ func AttachVerified(s *jobs.Store, resolve Resolver, probe Probe) {
 			return e
 		}
 		_, e = budget.Check(s, j, r)
-		if errors.Is(e, jobs.ErrBudget) {
+		if errors.Is(e, jobs.ErrBudget) && j.Exec != "intent" {
 			return nil
 		}
 		return e
@@ -337,9 +500,6 @@ func AttachVerified(s *jobs.Store, resolve Resolver, probe Probe) {
 	}
 	s.Release = func(j *jobs.Job) error { return budget.Release(s, j) }
 	s.Charge = func(j *jobs.Job, k string, n int64) error {
-		if exempt(j) {
-			return nil
-		}
 		return budget.Charge(s, j, k, n)
 	}
 }

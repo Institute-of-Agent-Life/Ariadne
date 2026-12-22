@@ -1,0 +1,351 @@
+package budget
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+)
+
+func authority(id string) string { return "jobs/" + id + "/commitment.json" }
+func projection(v Commitment) reservation {
+	r := reservation{Request: v.Request, Amount: v.Amount, Start: v.Start, Usage: v.Settled.Usage}
+	if v.State == Settled {
+		r.Seconds = v.Settled.Seconds
+	}
+	return r
+}
+
+func project(s *jobs.Store, v Commitment) error {
+	name := file(v.JobID)
+	raw, e := s.Root.ReadFile(name)
+	if e != nil && !errors.Is(e, os.ErrNotExist) {
+		return e
+	}
+	if v.State == Released {
+		if e == nil {
+			return s.RemoveLocked(name)
+		}
+		return nil
+	}
+	r := projection(v)
+	want, _ := json.Marshal(r)
+	if bytes.Equal(raw, want) {
+		return nil
+	}
+	if e == nil {
+		var prior reservation
+		if json.Unmarshal(raw, &prior) != nil || prior.Request != r.Request || prior.Start != r.Start || prior.Amount != r.Amount || v.State == Reserved || len(prior.Usage) > 0 {
+			if err := s.Root.Rename(name, fmt.Sprintf("%s.damaged-%d", name, time.Now().UnixNano())); err != nil {
+				return err
+			}
+		}
+	}
+	return s.SaveLocked(name, r)
+}
+
+func persist(s *jobs.Store, v Commitment) error {
+	if e := s.SaveLocked(authority(v.JobID), v); e != nil {
+		return e
+	}
+	if e := s.Boundary("commitment-" + string(v.State)); e != nil {
+		return e
+	}
+	return project(s, v)
+}
+
+func lookup(s *jobs.Store, id string) (Commitment, error) {
+	var c Commitment
+	b, e := s.Root.ReadFile(authority(id))
+	if e != nil {
+		return c, e
+	}
+	if json.Unmarshal(b, &c) != nil || c.Schema != "ariadne.commitment/v1" || c.JobID != id || c.Study == "" || c.Channel == "" || c.Amount < 0 || c.Seconds < 0 || c.Start.IsZero() || !slices.Contains([]State{Reserved, Settled, Released}, c.State) || (c.State == Settled) != (len(c.Settled.Usage) > 0) || c.Settled.Seconds < 0 {
+		return c, jobs.ErrUnverified
+	}
+	for k, n := range c.Settled.Usage {
+		if k == "" || n < 0 {
+			return c, jobs.ErrUnverified
+		}
+	}
+	return c, nil
+}
+
+func ids(s *jobs.Store) ([]string, error) {
+	entries, e := fs.ReadDir(s.Root.FS(), "jobs")
+	if e != nil && !errors.Is(e, os.ErrNotExist) {
+		return nil, e
+	}
+	var out []string
+	for _, f := range entries {
+		if f.IsDir() && !strings.HasPrefix(f.Name(), ".") && f.Name() != "conflicts" {
+			out = append(out, f.Name())
+		}
+	}
+	return out, nil
+}
+
+// Freeze the exception list once, before this process can register new work.
+func Initialize(s *jobs.Store) error {
+	_, e := meter(s, "")
+	return e
+}
+
+func meter(s *jobs.Store, except string) (Metering, error) {
+	var m Metering
+	e := read(s, "metering", &m)
+	if errors.Is(e, os.ErrNotExist) {
+		m.Schema = "ariadne.metering/v1"
+		m.Legacy = []string{}
+		names, err := ids(s)
+		if err != nil {
+			return m, err
+		}
+		for _, id := range names {
+			if _, err = s.Root.Lstat(authority(id)); !errors.Is(err, os.ErrNotExist) {
+				return m, fmt.Errorf("budget/metering.json missing for %s: %w", id, jobs.ErrUnverified)
+			}
+			if id != except {
+				m.Legacy = append(m.Legacy, id)
+			}
+		}
+		return m, s.SaveLocked("budget/metering.json", m)
+	}
+	if e != nil || m.Schema != "ariadne.metering/v1" || m.Legacy == nil {
+		return m, fmt.Errorf("budget/metering.json: %w", jobs.ErrUnverified)
+	}
+	return m, nil
+}
+
+func legacy(s *jobs.Store, id string, j *jobs.Job, study string) (Commitment, error) {
+	v, e := existing(s, id)
+	if errors.Is(e, os.ErrNotExist) {
+		if j != nil && (j.Kind == "run" || j.Kind == "preview") && (j.Exec == "intent" || j.Exec == "started" || j.Exec == "unverified") {
+			return Commitment{JobID: id, Request: Request{Local: true, Study: study, Channel: "local"}, State: Reserved}, nil
+		}
+		return Commitment{}, nil
+	}
+	if e != nil {
+		return Commitment{}, e
+	}
+	c := Commitment{Schema: "ariadne.commitment/v1", JobID: id, Request: v.Request, Start: v.Start, Amount: v.Amount, State: Reserved}
+	if len(v.Usage) > 0 {
+		c.State = Settled
+		c.Settled.Seconds = v.Seconds
+		c.Settled.Usage = v.Usage
+	}
+	return c, persist(s, c)
+}
+
+func taskOf(s *jobs.Store, j *jobs.Job) jobs.Task {
+	var t jobs.Task
+	if j != nil {
+		raw, _ := s.Root.ReadFile("tasks/" + j.TaskID + "/task.json")
+		json.Unmarshal(raw, &t)
+	}
+	return t
+}
+
+func expected(j *jobs.Job) bool {
+	if j == nil || j.ReuseFrom != "" || j.Outcome == "blocked" {
+		return false
+	}
+	return j.CostState == "reserved" || j.Exec == "reserved" || j.Exec == "intent" || j.Exec == "started" || j.Exec == "unverified" || j.Exec == "exited" && j.Receipt != nil
+}
+
+func scan(s *jobs.Store, study, except string, visit func(Commitment, *jobs.Job) error) error {
+	m, e := meter(s, except)
+	if e != nil {
+		return e
+	}
+	names, e := ids(s)
+	if e != nil {
+		return e
+	}
+	// Bound concurrent reads on high-latency volumes. Apply all job transitions
+	// and sums in directory order while still holding dispatch.lock.
+	type result struct {
+		c   Commitment
+		j   *jobs.Job
+		err error
+	}
+	rows := make([]result, len(names))
+	var wg sync.WaitGroup
+	workers := min(12, len(names))
+	for offset := range workers {
+		wg.Go(func() {
+			for i := offset; i < len(names); i += workers {
+				if names[i] != except {
+					rows[i].c, rows[i].j, rows[i].err = readEntry(s, study, m, names[i])
+				}
+			}
+		})
+	}
+	wg.Wait()
+	for _, row := range rows {
+		if row.err != nil {
+			return row.err
+		}
+		if visit != nil && row.c.JobID != "" && row.c.State != Released {
+			if e = visit(row.c, row.j); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}
+
+// RepairCharge also covers dispatch-time recovery, without rescanning closed jobs.
+func RepairCharge(s *jobs.Store, j *jobs.Job) error {
+	c, e := lookup(s, j.ID)
+	if errors.Is(e, os.ErrNotExist) {
+		return nil
+	}
+	if e != nil {
+		return fmt.Errorf("%s: %w", authority(j.ID), e)
+	}
+	if c.State != Settled {
+		return nil
+	}
+	if err := validate(s, c, j, taskOf(s, j)); err != nil {
+		return err
+	}
+	if e = project(s, c); e != nil {
+		return e
+	}
+	return s.RestoreUsageLocked(j, c.Settled.Usage)
+}
+
+func Repair(s *jobs.Store) error {
+	return scan(s, "", "", func(v Commitment, j *jobs.Job) error {
+		if j == nil || v.State != Settled {
+			return nil
+		}
+		return s.RestoreUsageLocked(j, v.Settled.Usage)
+	})
+}
+
+func readEntry(s *jobs.Store, study string, m Metering, id string) (Commitment, *jobs.Job, error) {
+	c, err := lookup(s, id)
+	var j jobs.Job
+	var job *jobs.Job
+	b, je := s.Root.ReadFile("jobs/" + id + "/job.json")
+	if je == nil {
+		if json.Unmarshal(b, &j) != nil || j.ID != id {
+			return Commitment{}, nil, fmt.Errorf("jobs/%s/job.json: %w", id, jobs.ErrUnverified)
+		}
+		job = &j
+	} else if !errors.Is(je, os.ErrNotExist) {
+		return Commitment{}, nil, je
+	}
+	t := taskOf(s, job)
+	if study != "" && t.Study != "" && t.Study != study && c.Study != study {
+		return Commitment{}, nil, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		if slices.Contains(m.Legacy, id) {
+			c, err = legacy(s, id, job, t.Study)
+			if err != nil {
+				return Commitment{}, nil, err
+			}
+			if c.JobID == "" {
+				return Commitment{}, nil, nil
+			}
+		} else if !expected(job) || j.Executor == "" && t.ID == j.TaskID && t.Study == "" && j.Kind == "model_turn" || unreservedRegistration(s, &j) {
+			if _, e := s.Root.Stat(file(id)); errors.Is(e, os.ErrNotExist) {
+				return Commitment{}, nil, nil
+			}
+		}
+	}
+	if err != nil || validate(s, c, job, t) != nil {
+		return Commitment{}, nil, fmt.Errorf("%s missing, damaged or inconsistent: %w", authority(id), jobs.ErrUnverified)
+	}
+	if c.Schema != "" {
+		if e := project(s, c); e != nil {
+			return Commitment{}, nil, e
+		}
+	}
+	return c, job, nil
+}
+
+func validate(s *jobs.Store, c Commitment, j *jobs.Job, t jobs.Task) error {
+	if j == nil {
+		return nil
+	}
+	invalid := func() error { return fmt.Errorf("%s: %w", authority(j.ID), jobs.ErrUnverified) }
+	if t.ID != j.TaskID || t.Study != "" && c.Study != t.Study || t.Channel != "" && t.Channel != "local" && c.Channel != t.Channel {
+		return invalid()
+	}
+	if j.Executor != "" {
+		if c.Grant != "" && !slices.Contains(j.GrantIDs, c.Grant) || c.Grant == "" && len(j.GrantIDs) > 0 || c.Local != (j.Kind == "preview" || j.Kind == "run") {
+			return invalid()
+		}
+		if s.CheckAllocation != nil && s.CheckAllocation(j, c.Study, c.Channel, c.Grant) != nil {
+			return invalid()
+		}
+	}
+	if c.State == Released && expected(j) && j.Exec != "unverified" {
+		// A release may have been interrupted between the revocation and
+		// the final abandoned/blocked event. A live grant cannot be released.
+		var g jobs.Grant
+		b, e := s.Root.ReadFile("jobs/" + j.ID + "/grant.json")
+		if !(j.Exec == "registered" && errors.Is(e, os.ErrNotExist)) && (e != nil || json.Unmarshal(b, &g) != nil || g.State != "revoked" || j.Exec == "started" || j.Exec == "exited") {
+			return invalid()
+		}
+	}
+	for source, amount := range j.Usage {
+		if n, ok := c.Settled.Usage[source]; !ok || n != amount {
+			return invalid()
+		}
+	}
+	return nil
+}
+
+// A damaged P03 registration may be unverified before Reserve has ever
+// been reached. Only a complete registered -> unverified history with
+// no grant, debit stage or execution evidence proves this distinction.
+func unreservedRegistration(s *jobs.Store, j *jobs.Job) bool {
+	if j.Kind != "run" || j.Exec != "unverified" || j.Executed || j.Accepted != "" || j.Receipt != nil || len(j.Usage) != 0 {
+		return false
+	}
+	for _, name := range []string{"grant.json", "started", "stages.jsonl"} {
+		if _, e := s.Root.Lstat("jobs/" + j.ID + "/" + name); !errors.Is(e, os.ErrNotExist) {
+			return false
+		}
+	}
+	ledger, e := s.Root.ReadFile("ledger/" + j.RequestID + ".jsonl")
+	var stage struct {
+		Stage string `json:"stage"`
+	}
+	if e != nil || json.Unmarshal(ledger, &stage) != nil || stage.Stage != "registered" {
+		return false
+	}
+	events, e := s.Read(&jobs.Cursor{})
+	if e != nil {
+		return false
+	}
+	state := 0
+	for _, event := range events {
+		if event.JobID != j.ID {
+			continue
+		}
+		if state == 0 && event.Type == "registered" {
+			state = 1
+			continue
+		}
+		if state == 1 && event.Type == "unverified" {
+			state = 2
+			continue
+		}
+		return false
+	}
+	return state == 2
+}

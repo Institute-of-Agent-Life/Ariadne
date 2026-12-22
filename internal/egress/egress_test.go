@@ -41,8 +41,13 @@ func jsonBytes(v any) []byte {
 }
 
 var fields = Fields{"comment_id", "account", "text", "label", []string{"unit", "product", "month"}}
-var summary = Access{Recipient: hash([]byte("agent")), Study: "t01", Level: "summary", Channel: "fake", PolicyVersion: 1}
-var other = Access{Recipient: hash([]byte("other")), Study: "t01", Level: "summary", Channel: "another", PolicyVersion: 1}
+
+func syntheticExecutor(name string) policy.Executor {
+	return policy.Executor{Kind: "cli", DeviceID: "fixture", InstanceID: name, Workdir: "study", Tool: policy.Tool{Name: name, Path: "tool", Version: "1"}}
+}
+
+var summary = Access{Recipient: syntheticExecutor("agent").Fingerprint(), Study: "t01", Level: "summary", Channel: "fake", PolicyVersion: 1}
+var other = Access{Recipient: syntheticExecutor("other").Fingerprint(), Study: "t01", Level: "summary", Channel: "another", PolicyVersion: 1}
 
 func archiveRun(t *testing.T, tmp, name string, old, next string) string {
 	t.Helper()
@@ -87,10 +92,13 @@ func workspace(t *testing.T) *jobs.Store {
 	must(t, e)
 	t.Cleanup(func() { root.Close() })
 	s := &jobs.Store{Root: root}
+	for _, name := range []string{"agent", "other"} {
+		must(t, policy.ConfirmExecutor(s, syntheticExecutor(name), true))
+	}
 	must(t, policy.Publish(s, policy.Policy{Study: "t01", Channels: map[string]policy.Channel{
 		summary.Channel: {Fingerprint: summary.Recipient, Autonomy: "trial", Egress: "full"},
 		other.Channel:   {Fingerprint: other.Recipient, Autonomy: "trial", Egress: "summary"},
-	}}, true))
+	}}, true, 0))
 	return s
 }
 
@@ -141,7 +149,7 @@ func grant(t *testing.T, s *jobs.Store, c *Catalog, a Access, n int) {
 	sel, e := c.selection(s, a.Selection)
 	must(t, e)
 	p.Grants = []policy.Grant{{ID: a.GrantID, Fingerprint: a.Recipient, Action: "read_excerpt", Limits: budget.Limits{Count: n}, ExpiresAt: time.Now().Add(time.Hour), Object: policy.Object{Study: a.Study, BaseRunSHA256: c.base, Selection: a.Selection, SelectionSHA256: sel.digest}}}
-	must(t, policy.Publish(s, p, true))
+	must(t, policy.Publish(s, p, true, p.Version))
 }
 
 func publish(t *testing.T, c *Catalog, s *jobs.Store, id string, a Access, report Report) string {

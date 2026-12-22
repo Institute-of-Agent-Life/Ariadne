@@ -31,7 +31,8 @@ func makeReply(t *testing.T, s *jobs.Store, id, task string, ctx Record, alter f
 			return e
 		}
 		text := "核對完成"
-		x := turn{Schema: "ariadne.turn/v1", JobID: j.ID, TaskID: j.TaskID, RequestID: j.RequestID, ContextID: j.ContextID, ContextSHA256: j.ContextSHA256, Channel: ctx.Channel, Provider: "provider-1", At: time.Now().UTC(), Response: response{Text: text, ToolCalls: []call{}}, Usage: json.RawMessage(`{"tokens":1}`)}
+		usage := int64(1)
+		x := jobs.Turn{Schema: "ariadne.turn/v1", JobID: j.ID, TaskID: j.TaskID, RequestID: j.RequestID, ContextID: j.ContextID, ContextSHA256: j.ContextSHA256, Channel: ctx.Channel, Provider: "provider-1", At: time.Now().UTC(), Response: response{Text: text, ToolCalls: []jobs.ToolCall{}}, Usage: &usage}
 		x.Model.Requested = "fixture"
 		x.Model.Reported = "fixture"
 		raw := jsonBytes(x)
@@ -94,6 +95,22 @@ func TestReferences(t *testing.T) {
 		t.Logf("EXAMPLE %s %s", name, read(t, s, name))
 	}
 	stage("other-status", other, state)
+	for _, u := range []struct{ name, value string }{{"object", `{"tokens":1}`}, {"string", `"1"`}, {"fraction", "1.2"}, {"negative", "-1"}, {"missing", ""}, {"null", "null"}} {
+		t.Run("usage-"+u.name, func(t *testing.T) {
+			id := "usage-" + u.name
+			ref := makeReply(t, s, id, "task", pub, func(raw []byte) []byte {
+				if u.value == "" {
+					return bytes.Replace(raw, []byte(`"usage":1,`), nil, 1)
+				}
+				return bytes.Replace(raw, []byte(`"usage":1`), []byte(`"usage":`+u.value), 1)
+			})
+			if u.value == "null" {
+				stage(id, summary, ref)
+			} else {
+				deny(id, summary, ref)
+			}
+		})
+	}
 	deny("nested", summary, Reference{Kind: "published", ID: "combined"})
 	deny("recipient", other, previous)
 	deny("wrong-job", other, answer)
@@ -180,10 +197,10 @@ func TestReferences(t *testing.T) {
 		p, e := policy.Current(s, ex.Study)
 		must(t, e)
 		p.Grants[0].ExpiresAt = time.Now().Add(-time.Hour)
-		must(t, policy.Publish(s, p, true))
+		must(t, policy.Publish(s, p, true, p.Version))
 		deny(id+"expired", ex, ref)
 		p.Grants = nil
-		must(t, policy.Publish(s, p, true))
+		must(t, policy.Publish(s, p, true, p.Version+1))
 		deny(id+"revoked", ex, ref)
 		if again, e := c.Publish(s, "excerpt", ex, report); e != nil || again != ep {
 			t.Fatal("retry", e)
@@ -220,7 +237,7 @@ func TestRejectionAndNames(t *testing.T) {
 	if _, e := c.Stage(s, "safe", summary, []Reference{template}); e != nil {
 		t.Fatal(e)
 	}
-	if files, e := list(s.Root, "egress/safe"); e != nil || len(files) != 1 {
+	if files, e := visibleFiles(s, "egress/safe"); e != nil || len(files) != 1 || files[0] != "content.json" {
 		t.Fatal(files, e)
 	}
 	bad := summary

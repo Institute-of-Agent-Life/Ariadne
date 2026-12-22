@@ -1,13 +1,14 @@
 package policy
 
 import (
-	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
@@ -15,13 +16,52 @@ import (
 
 type Probe func(string) (Executor, error)
 type Checks struct {
-	Identify Probe
-	Snapshot func(*jobs.Job) (string, string, error)
-	Volumes  func(*jobs.Job) error
-	Idle     func(*jobs.Job) bool
+	DissentSeen bool
+	Identify    Probe
+	Snapshot    func(*jobs.Job) (string, string, error)
+	Volumes     func(*jobs.Job) error
+	Idle        func(*jobs.Job) bool
 }
 
+type ReviewStatus string
+
+const (
+	NotRequested     ReviewStatus = "未要求"
+	AwaitingApproval ReviewStatus = "待研究者批准複核"
+	Ready            ReviewStatus = "已登記待送"
+	Reviewing        ReviewStatus = "進行中"
+	Reviewed         ReviewStatus = "已完成"
+	Invalid          ReviewStatus = "已失效"
+)
+
+type Conclusion string
+
+const (
+	Agree    Conclusion = "agree"
+	Disagree Conclusion = "disagree"
+	Unsure   Conclusion = "unsure"
+)
+
+type ReviewResult struct {
+	Schema     string     `json:"schema"`
+	RiskID     string     `json:"risk_job_id"`
+	ReviewID   string     `json:"review_job_id"`
+	Reviewer   string     `json:"reviewer"`
+	Checkpoint string     `json:"checkpoint"`
+	Inputs     string     `json:"inputs"`
+	Conclusion Conclusion `json:"conclusion"`
+	Reason     string     `json:"reason"`
+	At         time.Time  `json:"at"`
+}
+type Waiting struct {
+	Upstream []string `json:"upstream"`
+}
 type Risk struct {
+	ReviewOf     string       `json:"review_of,omitempty"`
+	Status       ReviewStatus `json:"review_status"`
+	GrantID      string       `json:"grant_id,omitempty"`
+	Approval     string       `json:"approval,omitempty"`
+	DissentSeen  bool         `json:"dissent_seen,omitempty"`
 	Job          string       `json:"job_id"`
 	Origin       string       `json:"origin_step"`
 	Author       string       `json:"author"`
@@ -60,33 +100,93 @@ func (r *Risk) deny(s *jobs.Store, reason string) error {
 	return errors.Join(jobs.ErrRisk, r.save(s, reason))
 }
 
-func gate(s *jobs.Store, j *jobs.Job, p Policy, o Object) error {
-	entries, e := fs.ReadDir(s.Root.FS(), "policy/risks")
+func risks(s *jobs.Store) ([]Risk, error) {
+	files, e := fs.ReadDir(s.Root.FS(), "policy/risks")
 	if e != nil && !errors.Is(e, os.ErrNotExist) {
-		return e
+		return nil, e
 	}
-	approved := false
-	for _, f := range entries {
+	var list []Risk
+	for _, f := range files {
 		if !strings.HasPrefix(f.Name(), "job-") || !strings.HasSuffix(f.Name(), ".json") {
 			continue
 		}
 		r, e := RiskState(s, strings.TrimSuffix(f.Name(), ".json"))
 		if e != nil {
+			return nil, e
+		}
+		list = append(list, r)
+	}
+	return list, nil
+}
+func waitFile(id string) string { return "policy/waiting/" + id + ".json" }
+func gate(s *jobs.Store, j *jobs.Job, p Policy, o Object, approving bool) error {
+	list, e := risks(s)
+	if e != nil {
+		return e
+	}
+	if len(list) == 0 && len(p.Risks) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	origins := map[string]bool{}
+	var walk func(*jobs.Job) error
+	walk = func(x *jobs.Job) error {
+		if seen[x.ID] {
+			return nil
+		}
+		seen[x.ID] = true
+		origins[x.OriginStep] = true
+		var w Waiting
+		if e := load(s, waitFile(x.ID), &w); e != nil && !errors.Is(e, os.ErrNotExist) {
 			return e
 		}
-		if r.Approved {
-			if r.Job == j.ID {
-				approved = true
+		for _, id := range append(w.Upstream, x.Parent, x.Continues) {
+			if id == "" {
+				continue
 			}
+			prior, e := s.Get(id)
+			if e != nil {
+				return e
+			}
+			if e = walk(prior); e != nil {
+				return e
+			}
+		}
+		return nil
+	}
+	if e = walk(j); e != nil {
+		return e
+	}
+	var w Waiting
+	var of string
+	var own *Risk
+	for _, r := range list {
+		if r.Job == j.ID {
+			own = &r
 			continue
 		}
-		if j.ID == r.Job || r.Origin == j.OriginStep || j.Parent == r.Job || j.Continues == r.Job || slices.Contains(r.Dependencies, j.OriginStep) {
-			j.Note = "风险暂停 " + r.Job
-			return jobs.ErrRisk
+		if r.Review.RequestID != "" && same(r.Review, j.Binding) {
+			of = r.Job
+		}
+		if !r.Approved && (seen[r.Job] || origins[r.Origin] || slices.ContainsFunc(r.Dependencies, func(x string) bool { return origins[x] || seen[x] })) {
+			w.Upstream = append(w.Upstream, r.Job)
 		}
 	}
+	if len(w.Upstream) > 0 {
+		j.Note = "风险暂停 " + strings.Join(w.Upstream, ",")
+		if e = s.SaveLocked(waitFile(j.ID), w); e != nil {
+			return e
+		}
+		return fmt.Errorf("%w: %s", jobs.ErrRisk, j.Note)
+	}
+	if own != nil {
+		if own.Approved || approving {
+			return nil
+		}
+		return jobs.ErrRisk
+	}
 	action := Action(j, o.Excerpt)
-	if approved || !slices.Contains(p.Risks, action) {
+	if !slices.Contains(p.Risks, action) {
 		return nil
 	}
 	checkpoint := j.ContentSHA256
@@ -96,8 +196,11 @@ func gate(s *jobs.Store, j *jobs.Job, p Policy, o Object) error {
 	if checkpoint == "" {
 		checkpoint = j.ContextSHA256
 	}
-	r := Risk{Job: j.ID, Author: j.Executor, Origin: j.OriginStep, Object: o, Action: action, Plan: action, Alternative: "停止该步骤，改由研究者核验", Evidence: "策略标记不可逆风险", Checkpoint: checkpoint, Inputs: o.BaseRunSHA256}
+	r := Risk{Status: NotRequested, ReviewOf: of, Job: j.ID, Author: j.Executor, Origin: j.OriginStep, Object: o, Action: action, Plan: action, Alternative: "停止该步骤，改由研究者核验", Evidence: "策略标记不可逆风险", Checkpoint: checkpoint, Inputs: o.BaseRunSHA256}
 	j.Note = "风险暂停 " + r.Job
+	if of != "" {
+		return r.deny(s, "等待研究者批准複核 "+of)
+	}
 	return r.deny(s, "等待独立复核")
 }
 
@@ -125,6 +228,9 @@ func independent(a, b Model) bool {
 }
 
 func (r *Risk) validate(s *jobs.Store, p Policy, peer string, probe Probe) error {
+	if s.ValidateIdentity == nil || s.ValidateIdentity(r.Author) != nil || s.ValidateIdentity(peer) != nil {
+		return r.deny(s, "身份測量不符")
+	}
 	if probe == nil {
 		return r.deny(s, "待聯調")
 	}
@@ -151,95 +257,109 @@ func (r *Risk) validate(s *jobs.Store, p Policy, peer string, probe Probe) error
 	return nil
 }
 
-// Pin the review before handing it to the adapter. Never hold dispatch.lock
-// during the review. The adapter must return a journalled job.
-func Review(s *jobs.Store, id, peer string, probe Probe, run func(jobs.Binding) (*jobs.Job, error)) error {
-	var binding jobs.Binding
-	e := s.Locked(func() error {
-		r, e := RiskState(s, id)
+func Resume(s *jobs.Store, id string, c Checks, approved bool, reason string) (*jobs.Job, error) {
+	return s.ContinueRisk(id, approval(s, c, approved, reason))
+}
+func ResumeExternal(s *jobs.Store, id string, c Checks, approved bool, reason string, run func(*jobs.Job) error) (*jobs.Job, error) {
+	return s.ContinueRiskExternal(id, approval(s, c, approved, reason), run)
+}
+func invalidate(s *jobs.Store, r Risk, why string) error {
+	if r.ReviewOf != "" {
+		parent, e := RiskState(s, r.ReviewOf)
 		if e != nil {
 			return e
 		}
-		if r.Review.RequestID != "" || r.Approved || run == nil {
-			return jobs.ErrConflict
-		}
-		p, e := Current(s, r.Object.Study)
-		if e != nil {
-			return e
-		}
-		if e = r.validate(s, p, peer, probe); e != nil {
-			return e
-		}
-		req := "review-" + rand.Text()
-		args, _ := json.Marshal(map[string]string{"job": id, "author": r.Author, "reviewer": peer, "checkpoint": r.Checkpoint, "inputs": r.Inputs})
-		binding = jobs.Binding{RequestID: req, Kind: "model_turn", TaskID: req, StepKey: req, OriginStep: "review-" + id, ContextID: id, ContextSHA256: digest(args), Args: args, Executor: peer, PolicyVersion: p.Version}
-		for _, g := range p.Grants {
-			if g.Fingerprint == peer && g.Action == "model_call" {
-				binding.GrantIDs = append(binding.GrantIDs, g.ID)
+		if jobs.ID(parent.Review.RequestID) == r.Job {
+			parent.Status = Invalid
+			if e = parent.save(s, why); e != nil {
+				return e
 			}
 		}
-		if _, e = p.Authorize(&jobs.Job{Binding: binding}, r.Object, "model_call"); e != nil {
-			return r.deny(s, "待聯調")
-		}
-		r.Review = binding
-		return r.save(s, "复核中")
-	})
-	if e != nil {
-		return e
 	}
-	result, err := run(binding)
-	return s.Locked(func() error {
-		r, e := RiskState(s, id)
-		if e != nil {
-			return e
-		}
-		if err != nil || result == nil || result.ID != jobs.ID(binding.RequestID) || r.Review.RequestID != binding.RequestID || !r.reviewed(s) {
-			r.Review = jobs.Binding{}
-			return r.deny(s, "复核绑定或结果不符")
-		}
-		return r.save(s, "等待研究者批准")
-	})
+	return r.deny(s, why)
 }
-
-func (r Risk) reviewed(s *jobs.Store) bool {
-	if r.Review.RequestID == "" {
-		return false
-	}
-	j, e := s.Get(jobs.ID(r.Review.RequestID))
-	if e != nil || j.Exec != "exited" || j.Outcome != "succeeded" {
-		return false
-	}
-	want := r.Review
-	want.GrantNonceSHA256 = j.GrantNonceSHA256
-	a, _ := json.Marshal(want)
-	b, _ := json.Marshal(j.Binding)
-	return string(a) == string(b)
-}
-
-func Resume(s *jobs.Store, id string, c Checks, approved bool, reason string) (*jobs.Job, error) {
-	return s.ContinueRisk(id, func(j *jobs.Job) error {
-		r, e := RiskState(s, id)
+func approval(s *jobs.Store, c Checks, approved bool, reason string) func(*jobs.Job) error {
+	return func(j *jobs.Job) error {
+		if s.ResourceObject == nil || s.ValidateIdentity == nil {
+			return jobs.ErrUnverified
+		}
+		raw, e := s.ResourceObject(j)
+		var o Object
+		if e != nil || json.Unmarshal(raw, &o) != nil {
+			return jobs.ErrUnverified
+		}
+		p, e := Current(s, o.Study)
 		if e != nil {
 			return e
 		}
-		if !r.reviewed(s) || r.Author != j.Executor {
-			return jobs.ErrRisk
+		// Re-evaluate the entire dependency graph before recording approval.
+		// The researcher may have expanded another risk after this review.
+		if e = gate(s, j, p, o, true); e != nil {
+			return e
 		}
-		p, e := Current(s, r.Object.Study)
+		r, e := RiskState(s, j.ID)
+		if errors.Is(e, os.ErrNotExist) {
+			return s.Check(j)
+		}
 		if e != nil {
 			return e
 		}
-		if e = r.validate(s, p, r.Review.Executor, c.Identify); e != nil {
+		original, _ := json.Marshal(r.Object)
+		if string(original) != string(raw) || r.Author != j.Executor || r.Action != Action(j, o.Excerpt) {
+			return r.deny(s, "資源或輸入改變")
+		}
+		if s.ValidateIdentity(j.Executor) != nil {
+			return invalidate(s, r, "執行身份失效")
+		}
+		if r.ReviewOf == "" {
+			if e = r.refresh(s); e != nil {
+				return e
+			}
+			if r.Status != Reviewed {
+				return jobs.ErrRisk
+			}
+			if e = r.validate(s, p, r.Review.Executor, c.Identify); e != nil {
+				r.Status = Invalid
+				return r.deny(s, r.Reason)
+			}
+			var v ReviewResult
+			if load(s, reviewFile(r), &v) != nil || !r.matches(v) {
+				return r.deny(s, "缺複核結果")
+			}
+			if v.Conclusion != Agree && !c.DissentSeen && !r.DissentSeen {
+				return r.deny(s, "需確認已看過不同意見")
+			}
+		} else {
+			parent, err := RiskState(s, r.ReviewOf)
+			if err != nil || parent.Status == Invalid || !same(parent.Review, j.Binding) {
+				return r.deny(s, "複核已失效")
+			}
+			if !approved && r.Approval == "" {
+				return invalidate(s, r, "研究者拒絕複核")
+			}
+		}
+		grant, e := p.Authorize(j, o, "resume_after_risk")
+		if e != nil {
+			return invalidate(s, r, "缺 resume_after_risk 授予")
+		}
+		list, e := risks(s)
+		if e != nil {
 			return e
 		}
-		if _, e = p.Authorize(j, r.Object, "resume_after_risk"); e != nil {
-			return r.deny(s, "缺恢复授予")
+		used := 0
+		for _, other := range list {
+			if other.Job != j.ID && other.Approved && other.GrantID == grant.Grant && other.Object.Study == o.Study {
+				used++
+			}
+		}
+		if grant.Limits.Count > 0 && used >= grant.Limits.Count {
+			return r.deny(s, "恢復授予次數不足")
 		}
 		if c.Snapshot == nil {
 			return r.deny(s, "缺检查点")
 		}
-		checkpoint, inputs, e := c.Snapshot(j)
-		if e != nil || checkpoint == "" || inputs == "" || checkpoint != r.Checkpoint || inputs != r.Inputs {
+		cp, inputs, e := c.Snapshot(j)
+		if e != nil || cp == "" || inputs == "" || cp != r.Checkpoint || inputs != r.Inputs {
 			return r.deny(s, "检查点或输入改变")
 		}
 		if c.Volumes != nil {
@@ -253,18 +373,38 @@ func Resume(s *jobs.Store, id string, c Checks, approved bool, reason string) (*
 		if !s.GroupGone(j) || c.Idle != nil && !c.Idle(j) {
 			return r.deny(s, "原进程仍存活")
 		}
-		req, e := p.Authorize(j, r.Object, r.Action)
+		req, e := p.Authorize(j, o, r.Action)
 		if e != nil {
-			return r.deny(s, "原授予失效")
+			return invalidate(s, r, "原授予失效")
 		}
-		if _, e = budget.Check(s, j, req); e != nil {
-			return r.deny(s, "剩余额度不足")
-		}
-		if !approved || strings.TrimSpace(reason) == "" {
+		if r.Approval == "" && (!approved || strings.TrimSpace(reason) == "") {
 			return r.deny(s, "需要研究者批准和理由")
 		}
+		_, e = budget.Check(s, j, req)
+		if e != nil && !errors.Is(e, jobs.ErrBudget) {
+			return r.deny(s, "剩余额度不足")
+		}
+		if r.Approval == "" {
+			r.Approval = reason
+			r.DissentSeen = c.DissentSeen
+		}
+		if e != nil {
+			return errors.Join(e, r.save(s, "待費用確認"))
+		}
 		r.Approved = true
-		j.Note = reason
-		return r.save(s, reason)
-	})
+		r.GrantID = grant.Grant
+		j.Note = r.Approval
+		if e = r.save(s, r.Approval); e != nil {
+			return e
+		}
+		if r.ReviewOf != "" {
+			parent, e := RiskState(s, r.ReviewOf)
+			if e != nil {
+				return e
+			}
+			parent.Status = Reviewing
+			return parent.save(s, "複核中")
+		}
+		return nil
+	}
 }

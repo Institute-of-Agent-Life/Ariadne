@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -73,18 +74,9 @@ func DeviceID() (string, error) {
 }
 
 func Identify(x Executor, actual Model, device func() (string, error)) (Identity, error) {
-	if x.Kind != "yuki" {
-		if device == nil {
-			device = DeviceID
-		}
-		id, e := device()
-		if e != nil {
-			return Identity{}, e
-		}
-		x.DeviceID = id
-	}
-	if x.DeviceID == "" || x.InstanceID == "" || x.Kind == "" {
-		return Identity{}, jobs.ErrUnverified
+	x, err := Measure(x, device)
+	if err != nil {
+		return Identity{}, err
 	}
 	requested := x.Model
 	if requested != actual || requested.Name == "" || requested.Vendor == "" || requested.Version == "" {
@@ -131,7 +123,7 @@ func CheckVolumes(s *jobs.Store, runs string, uuid func(string) (string, error))
 	if e != nil || w == "" {
 		return jobs.ErrUnverified
 	}
-	r := w
+	var r string
 	if runs != "" {
 		r, e = uuid(runs)
 		if e != nil || r == "" {
@@ -145,8 +137,75 @@ func CheckVolumes(s *jobs.Store, runs string, uuid func(string) (string, error))
 	if errors.Is(e, os.ErrNotExist) {
 		return s.SaveLocked(file, now)
 	}
-	if e != nil || old[0] != w || runs != "" && old[1] != r {
+	if e != nil || old[0] != w || r != "" && old[1] != "" && old[1] != r {
 		return jobs.ErrUnverified
 	}
+	if r != "" && old[1] == "" {
+		return s.SaveLocked(file, now)
+	}
 	return nil
+}
+
+// Measure refreshes only locally observable fields. The adapter is responsible
+// for comparing the requested model to the eventual provider response.
+func Measure(x Executor, device func() (string, error)) (Executor, error) {
+	if x.Kind == "" || x.Kind == "yuki" || !filepath.IsAbs(x.Tool.Path) || !filepath.IsAbs(x.Workdir) {
+		return Executor{}, ErrDenied
+	}
+	if device == nil {
+		device = DeviceID
+	}
+	id, e := device()
+	if e != nil || id == "" {
+		return Executor{}, ErrDenied
+	}
+	tool, e := filepath.EvalSymlinks(x.Tool.Path)
+	if e != nil {
+		return Executor{}, ErrDenied
+	}
+	if f, e := os.Stat(tool); e != nil || !f.Mode().IsRegular() {
+		return Executor{}, ErrDenied
+	}
+	if f, e := os.Stat(x.Workdir); e != nil || !f.IsDir() {
+		return Executor{}, ErrDenied
+	}
+	data, e := os.ReadFile(tool)
+	if e != nil {
+		return Executor{}, ErrDenied
+	}
+	x.DeviceID = id
+	x.InstanceID = tool + "#" + digest(data)
+	return x, nil
+}
+func executorFile(fp string) string { return "policy/executors/" + fp + ".json" }
+func recorded(s *jobs.Store, fp string) (Executor, error) {
+	var v Executor
+	if !sha.MatchString(fp) || load(s, executorFile(fp), &v) != nil || v.Fingerprint() != fp {
+		return Executor{}, ErrDenied
+	}
+	return v, nil
+}
+func ConfirmExecutor(s *jobs.Store, x Executor, confirmed bool) error {
+	if !confirmed || x.Kind == "" || x.InstanceID == "" || x.DeviceID == "" || x.Tool.Path == "" || x.Workdir == "" {
+		return ErrDenied
+	}
+	return s.Locked(func() error {
+		fp := x.Fingerprint()
+		if e := s.CreateLocked(executorFile(fp), x); !errors.Is(e, os.ErrExist) {
+			return e
+		}
+		_, e := recorded(s, fp)
+		return e
+	})
+}
+func Remeasure(s *jobs.Store, fp string, device func() (string, error)) (Executor, error) {
+	v, e := recorded(s, fp)
+	if e != nil {
+		return Executor{}, e
+	}
+	v, e = Measure(v, device)
+	if e != nil || v.Fingerprint() != fp {
+		return Executor{}, ErrDenied
+	}
+	return v, nil
 }

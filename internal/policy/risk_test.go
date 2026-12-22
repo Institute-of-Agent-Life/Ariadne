@@ -42,6 +42,8 @@ func TestRiskResume(t *testing.T) {
 			if kind == "unknown" {
 				peer.Model.Name = "unknown"
 			}
+			author = testIdentity(t, s, author)
+			peer = testIdentity(t, s, peer)
 			a, b := author.Fingerprint(), peer.Fingerprint()
 			obj := Object{Study: "study", BaseRunSHA256: "inputs"}
 			probe := func(id string) (Executor, error) {
@@ -58,9 +60,9 @@ func TestRiskResume(t *testing.T) {
 				delete(p.Channels, "peer")
 			}
 			Attach(s, func(*jobs.Job) (Object, error) { return obj, nil })
-			must(Publish(s, p, true))
+			must(Publish(s, p, true, 0))
 			prices := budget.Config{Prices: map[string]int64{"author/assist_code": 4, "peer/model_call": 0}}
-			must(budget.Publish(s, prices, true))
+			must(budget.Publish(s, prices, true, 0))
 			must(s.Locked(func() error { return s.Task(jobs.Task{ID: "task", Study: "study", Channel: "author"}) }))
 			request := jobs.Binding{Kind: "assist", RequestID: "a", TaskID: "task", Executor: a, PolicyVersion: 1, GrantIDs: []string{"make", "resume"}, OriginStep: "step", StepKey: "step", InstructionSHA256: "checkpoint", CopySHA256: "inputs"}
 			j, e := s.Dispatch(request)
@@ -74,7 +76,7 @@ func TestRiskResume(t *testing.T) {
 			if infoBefore.Evidence == "" || infoBefore.Alternative == "" || infoBefore.Plan == "" {
 				t.Fatal("missing evidence")
 			}
-			must(Publish(s, p, true))
+			must(Publish(s, p, true, 1))
 			if state, e := s.Get(j.ID); e != nil || state.Waiting != "paused" {
 				t.Fatal("unchanged policy revoked paused job", e)
 			}
@@ -110,6 +112,7 @@ func TestRiskResume(t *testing.T) {
 				}
 			} else {
 				must(err)
+				recordAgreement(t, s, j.ID)
 			}
 			check := Checks{Identify: probe, Snapshot: func(*jobs.Job) (string, string, error) { return "checkpoint", "inputs", nil }, Volumes: func(*jobs.Job) error { return nil }, Idle: func(*jobs.Job) bool { return true }}
 			switch kind {
@@ -128,19 +131,39 @@ func TestRiskResume(t *testing.T) {
 				check.Idle = func(*jobs.Job) bool { return false }
 			case "quota":
 				prices.Studies = map[string]budget.Limits{"study": {Cost: 2}}
-				must(budget.Publish(s, prices, true))
+				must(budget.Publish(s, prices, true, 1))
 			}
 			reason := "approved"
 			if kind == "reason" {
 				reason = " "
 			}
-			got, e := Resume(s, j.ID, check, kind != "approval", reason)
+			runs := 0
+			run := func(x *jobs.Job) error {
+				if x.Exec != "intent" {
+					t.Fatal(x.Exec)
+				}
+				runs++
+				must(s.Accept(x.ID, "ok"))
+				must(s.FinishExternal(x.ID, jobs.Receipt{Outcome: "succeeded"}))
+				return s.Settle(x.ID, "ok", 4)
+			}
+			got, e := ResumeExternal(s, j.ID, check, kind != "approval", reason, run)
 			if kind == "success" {
 				must(e)
-				if got.Exec != "intent" || calls != 1 {
+				if got.Exec != "exited" || got.Outcome != "succeeded" || runs != 1 || calls != 1 {
 					t.Fatal(got, calls)
 				}
-				if _, e = Resume(s, j.ID, check, true, reason); e == nil {
+				if _, e = ResumeExternal(s, d.ID, check, true, reason, run); e == nil {
+					t.Fatal("child needs review")
+				}
+				must(Review(s, d.ID, b, probe, review))
+				recordAgreement(t, s, d.ID)
+				_, e = ResumeExternal(s, d.ID, check, true, reason, run)
+				must(e)
+				if runs != 2 {
+					t.Fatal(runs)
+				}
+				if _, e = ResumeExternal(s, j.ID, check, true, reason, run); e == nil {
 					t.Fatal("duplicate")
 				}
 				return
@@ -162,5 +185,16 @@ func TestRiskResume(t *testing.T) {
 			}
 			t.Log("paused", info.Reason)
 		})
+	}
+}
+
+func recordAgreement(t *testing.T, s *jobs.Store, id string) {
+	t.Helper()
+	r, e := RiskState(s, id)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = RecordReview(s, ReviewResult{RiskID: id, ReviewID: jobs.ID(r.Review.RequestID), Reviewer: r.Review.Executor, Checkpoint: r.Checkpoint, Inputs: r.Inputs, Reason: "核對", Conclusion: Agree}); e != nil {
+		t.Fatal(e)
 	}
 }
