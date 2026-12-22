@@ -1,0 +1,22 @@
+{
+  "changed": {
+    "from_plan": "t09",
+    "item": "i1",
+    "prior_exec": "exited"
+  },
+  "same": {
+    "from_plan": "t09",
+    "item": "i1",
+    "prior_exec": "exited"
+  },
+  "stricter": {
+    "from_plan": "t09",
+    "item": "i1",
+    "prior_exec": "exited"
+  },
+  "unverified": {
+    "from_plan": "t09",
+    "item": "i1",
+    "prior_exec": "unverified"
+  }
+}

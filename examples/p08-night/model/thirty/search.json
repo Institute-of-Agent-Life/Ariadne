@@ -1,0 +1,1066 @@
+{
+  "synthetic": true,
+  "turns": [
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "search"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-0",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-0"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-1",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-1"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-2",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-2"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-3",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-3"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-4",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-4"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-5",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-5"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-6",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-6"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-7",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-7"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-8",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-8"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-9",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-9"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-10",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-10"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-11",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-11"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-12",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-12"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-13",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-13"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-14",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-14"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-15",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-15"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-16",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-16"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-17",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-17"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-18",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-18"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-19",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-19"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-20",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-20"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-21",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-21"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-22",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-22"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-23",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-23"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-24",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-24"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-25",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-25"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-26",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-26"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-27",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-27"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-28",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$base",
+                "run_sha256": "$base_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-28"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-29",
+            "name": "describe_run",
+            "arguments": {
+              "unit": {
+                "kind": "run",
+                "run": "$other",
+                "run_sha256": "$other_sha",
+                "selection": null
+              }
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-29"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "contrast",
+          "note",
+          "report"
+        ],
+        "contains": "estimate"
+      },
+      "response": {
+        "text": "合成查核",
+        "tool_calls": [
+          {
+            "id": "call-thirty-search-30",
+            "name": "report",
+            "arguments": {
+              "verdict": "evidence",
+              "claims": [
+                {
+                  "check": "c1",
+                  "unit": {
+                    "kind": "run",
+                    "run": "$other",
+                    "run_sha256": "$other_sha",
+                    "selection": null
+                  }
+                }
+              ],
+              "speculation": []
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 2
+        },
+        "request_id": "synthetic-thirty-search-30"
+      }
+    }
+  ]
+}

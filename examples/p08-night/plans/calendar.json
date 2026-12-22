@@ -1,0 +1,195 @@
+{
+  "schema": "ariadne.nightplan/v1",
+  "plan_id": "np-4249940d1aa423ea",
+  "version": 1,
+  "study": {
+    "id": "p07-app",
+    "synthetic": true
+  },
+  "window": {
+    "start": "2026-12-22T09:00:00Z",
+    "end": "2026-12-25T17:00:00Z"
+  },
+  "budget": {
+    "max_micros": 1000,
+    "reserve_permille": 0
+  },
+  "concurrency": {
+    "max": 1,
+    "when_active": 1
+  },
+  "devices": [
+    "local"
+  ],
+  "deadlines": [
+    {
+      "id": "review",
+      "kind": "submission",
+      "hard": true,
+      "at": "2026-12-25T17:00:00Z"
+    }
+  ],
+  "items": [
+    {
+      "id": "think",
+      "kind": "counterexample",
+      "goal": "合成核對 think",
+      "scope": {
+        "units": [
+          {
+            "kind": "run",
+            "run": "$base",
+            "run_sha256": "$base_sha",
+            "selection": null
+          }
+        ]
+      },
+      "checks": [
+        {
+          "id": "c1",
+          "field": {
+            "path": "out/model.json",
+            "keys": [
+              "inference"
+            ],
+            "field": "estimate"
+          },
+          "op": "sign_differs",
+          "baseline": {
+            "run": "$base",
+            "run_sha256": "$base_sha",
+            "path": "out/model.json",
+            "keys": [
+              "inference"
+            ],
+            "field": "estimate"
+          }
+        }
+      ],
+      "precision": {
+        "field": {
+          "path": "out/model.json",
+          "keys": [
+            "inference"
+          ],
+          "field": "se"
+        },
+        "direction": "at_most",
+        "threshold": "0.20"
+      },
+      "must": false,
+      "deferrable": true,
+      "forbidden": [],
+      "deliver_by": null,
+      "budget": {
+        "max_micros": 10,
+        "max_minutes": 180
+      },
+      "exit": [
+        {
+          "kind": "tool_calls",
+          "max": 60
+        }
+      ],
+      "depends_on": [],
+      "on_dependency_failure": "block",
+      "shake_core": 0,
+      "value": 1,
+      "channel": "model-a",
+      "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+      "reserve": false,
+      "think_now": true
+    },
+    {
+      "id": "wait",
+      "kind": "counterexample",
+      "goal": "合成核對 wait",
+      "scope": {
+        "units": [
+          {
+            "kind": "run",
+            "run": "$base",
+            "run_sha256": "$base_sha",
+            "selection": null
+          }
+        ]
+      },
+      "checks": [
+        {
+          "id": "c1",
+          "field": {
+            "path": "out/model.json",
+            "keys": [
+              "inference"
+            ],
+            "field": "estimate"
+          },
+          "op": "sign_differs",
+          "baseline": {
+            "run": "$base",
+            "run_sha256": "$base_sha",
+            "path": "out/model.json",
+            "keys": [
+              "inference"
+            ],
+            "field": "estimate"
+          }
+        }
+      ],
+      "precision": {
+        "field": {
+          "path": "out/model.json",
+          "keys": [
+            "inference"
+          ],
+          "field": "se"
+        },
+        "direction": "at_most",
+        "threshold": "0.20"
+      },
+      "must": false,
+      "deferrable": true,
+      "forbidden": [],
+      "deliver_by": null,
+      "budget": {
+        "max_micros": 10,
+        "max_minutes": 5
+      },
+      "exit": [
+        {
+          "kind": "tool_calls",
+          "max": 60
+        }
+      ],
+      "depends_on": [
+        "think"
+      ],
+      "on_dependency_failure": "block",
+      "shake_core": 0,
+      "value": 1,
+      "channel": "model-a",
+      "executor": "cac13cd21105392d081be5e3c543e914ae838d812833c93337aaa4defe503dde",
+      "reserve": false,
+      "think_now": false
+    }
+  ],
+  "risk_tolerance": "medium",
+  "review_minutes": 0,
+  "remedy_minutes": 0,
+  "calendar": "synthetic-cal",
+  "discussion_slots": [
+    {
+      "start": "2026-12-22T11:00:00Z",
+      "end": "2026-12-22T11:30:00Z"
+    }
+  ],
+  "working_hours": {
+    "start": "09:00",
+    "end": "22:00",
+    "tz": "UTC"
+  },
+  "egress": {
+    "level": "summary",
+    "data": "scope"
+  }
+}

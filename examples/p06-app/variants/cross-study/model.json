@@ -1,0 +1,160 @@
+{
+  "schema": "ariadne.model-decl/v1",
+  "output": "out/model.json",
+  "stage": {
+    "step": 0,
+    "stage": 0
+  },
+  "base": {
+    "outcome": "y",
+    "terms": [
+      "x"
+    ],
+    "fixed_effects": [
+      "app",
+      "month"
+    ],
+    "weights": null,
+    "sample": "original",
+    "inference": {
+      "se_type": "cluster",
+      "cluster": "app"
+    },
+    "engine": "r",
+    "products": "original"
+  },
+  "flags": {
+    "--spec": {
+      "old": {
+        "terms": [
+          "x"
+        ]
+      },
+      "new": {
+        "terms": [
+          "x",
+          "lag_active"
+        ]
+      }
+    },
+    "--vcov": {
+      "iid": {
+        "inference": {
+          "se_type": "iid",
+          "cluster": null
+        }
+      },
+      "hc1": {
+        "inference": {
+          "se_type": "hc1",
+          "cluster": null
+        }
+      },
+      "cluster_app": {
+        "inference": {
+          "se_type": "cluster",
+          "cluster": "app"
+        }
+      }
+    },
+    "--sample": {
+      "original": {
+        "sample": "original"
+      },
+      "common_lag": {
+        "sample": "common_lag"
+      }
+    },
+    "--engine": {
+      "r": {
+        "engine": "r"
+      },
+      "python": {
+        "engine": "python"
+      }
+    },
+    "--products": {
+      "original": {
+        "products": "original"
+      },
+      "reselect": {
+        "products": "reselect"
+      }
+    },
+    "--joint": {
+      "sample": {
+        "joint": "sample"
+      },
+      "spec": {
+        "joint": "spec"
+      }
+    }
+  },
+  "engines": {
+    "r": {
+      "probe": "r_version",
+      "argv": [
+        "Rscript",
+        "--vanilla",
+        "-e",
+        "cat(R.version.string)"
+      ],
+      "version": "^R version ([0-9]+\\.[0-9]+\\.[0-9]+) \\([0-9-]+\\)$",
+      "files": [
+        "scripts/estimate.R"
+      ]
+    },
+    "python": {
+      "probe": "python_version",
+      "argv": [
+        "/usr/bin/python3",
+        "-c",
+        "import sys; print(sys.version.split()[0])"
+      ],
+      "version": "^([0-9]+\\.[0-9]+\\.[0-9]+)$",
+      "files": [
+        "scripts/estimate.py"
+      ]
+    }
+  },
+  "products": {
+    "table": "data/products.csv",
+    "key": "app",
+    "lists": {
+      "original": {
+        "column": "in_original"
+      },
+      "reselect": {
+        "rank_by": "score",
+        "top": 10
+      }
+    }
+  },
+  "variables": {
+    "y": {
+      "source": "panel",
+      "column": "y"
+    },
+    "x": {
+      "unit": "x",
+      "scale": 0.01
+    },
+    "lag_active": {
+      "lag": {
+        "source": "activity",
+        "value": "active",
+        "step": 1
+      }
+    }
+  },
+  "samples": {
+    "original": {
+      "require": []
+    },
+    "common_lag": {
+      "require": [
+        "lag_active"
+      ]
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "events": {
+    "path": "data/notices.csv",
+    "id": "notice_id",
+    "product": "app",
+    "date": "notice_date"
+  },
+  "window": {
+    "pre": 2,
+    "post": 2
+  },
+  "month_end_days": 3
+}

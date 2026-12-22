@@ -1,0 +1,594 @@
+{
+  "synthetic": true,
+  "initial": {
+    "before": {
+      "pairs": {
+        "me-a": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [],
+          "source": "same_source"
+        },
+        "me-b": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification"
+            }
+          ],
+          "source": "same_source"
+        },
+        "me-c": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification"
+            }
+          ],
+          "source": "same_source"
+        },
+        "a-b": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification"
+            }
+          ],
+          "source": "same_source"
+        },
+        "a-c": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification"
+            }
+          ],
+          "source": "same_source"
+        },
+        "b-c": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification"
+            }
+          ],
+          "source": "same_source"
+        }
+      },
+      "status": "text_unresolved"
+    },
+    "after": {
+      "pairs": {
+        "me-a": {
+          "status": "all_same",
+          "primary_layer": null,
+          "differences": [],
+          "source": "same_source"
+        },
+        "me-b": {
+          "status": "conclusion_only",
+          "primary_layer": "definition",
+          "differences": [
+            {
+              "id": "c2",
+              "layer": "definition"
+            },
+            {
+              "id": "c3",
+              "layer": "identification"
+            }
+          ],
+          "source": "same_source"
+        },
+        "me-c": {
+          "status": "split",
+          "primary_layer": "identification",
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification"
+            }
+          ],
+          "source": "same_source"
+        },
+        "a-b": {
+          "status": "conclusion_only",
+          "primary_layer": "definition",
+          "differences": [
+            {
+              "id": "c2",
+              "layer": "definition"
+            },
+            {
+              "id": "c3",
+              "layer": "identification"
+            }
+          ],
+          "source": "same_source"
+        },
+        "a-c": {
+          "status": "split",
+          "primary_layer": "identification",
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification"
+            }
+          ],
+          "source": "same_source"
+        },
+        "b-c": {
+          "status": "split",
+          "primary_layer": "definition",
+          "differences": [
+            {
+              "id": "c2",
+              "layer": "definition"
+            },
+            {
+              "id": "c3",
+              "layer": "identification"
+            }
+          ],
+          "source": "same_source"
+        }
+      },
+      "status": "split"
+    },
+    "coverage": {
+      "dev1": {
+        "target": 24,
+        "counts": {
+          "me": {
+            "visible": 24,
+            "cited": 1
+          },
+          "a": {
+            "visible": 24,
+            "cited": 1
+          },
+          "b": {
+            "visible": 24,
+            "cited": 1
+          },
+          "c": {
+            "visible": 24,
+            "cited": 0
+          }
+        }
+      },
+      "dev2": {
+        "target": 24,
+        "counts": {
+          "me": {
+            "visible": 0,
+            "cited": 0
+          },
+          "a": {
+            "visible": 0,
+            "cited": 0
+          },
+          "b": {
+            "visible": 0,
+            "cited": 0
+          },
+          "c": {
+            "visible": 0,
+            "cited": 0
+          }
+        }
+      },
+      "dev3": {
+        "target": 24,
+        "counts": {
+          "me": {
+            "visible": 24,
+            "cited": 0
+          },
+          "a": {
+            "visible": 24,
+            "cited": 0
+          },
+          "b": {
+            "visible": 24,
+            "cited": 0
+          },
+          "c": {
+            "visible": 24,
+            "cited": 1
+          }
+        }
+      },
+      "dev4": {
+        "target": 24,
+        "counts": {
+          "me": {
+            "visible": 23,
+            "cited": 0
+          },
+          "a": {
+            "visible": 23,
+            "cited": 0
+          },
+          "b": {
+            "visible": 23,
+            "cited": 0
+          },
+          "c": {
+            "visible": 23,
+            "cited": 0
+          }
+        }
+      }
+    },
+    "common_gap": {
+      "dev2": {
+        "sample_excluded": 24,
+        "unknown": 0
+      }
+    },
+    "excluded": {
+      "a04-2025-01": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a04-2025-02": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a04-2025-03": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a04-2025-04": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a04-2025-05": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a04-2025-06": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a04-2025-07": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a04-2025-08": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a05-2025-01": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a05-2025-02": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a05-2025-03": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a05-2025-04": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a05-2025-05": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a05-2025-06": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a05-2025-07": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a05-2025-08": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a06-2025-01": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a06-2025-02": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a06-2025-03": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a06-2025-04": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a06-2025-05": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a06-2025-06": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a06-2025-07": {
+        "reason": "not_listed",
+        "missing": []
+      },
+      "a06-2025-08": {
+        "reason": "not_listed",
+        "missing": []
+      }
+    },
+    "effective": {
+      "me": "credible",
+      "a": "credible",
+      "b": "credible",
+      "c": "not_credible"
+    }
+  },
+  "agents": {
+    "status": {
+      "fake-a": "sealed",
+      "fake-b": "sealed",
+      "fake-c": "sealed",
+      "fake-d": "sealed",
+      "fake-e": "sealed",
+      "fake-text": "sealed",
+      "fake-offline": "absent",
+      "fake-slow": "late"
+    },
+    "independence": {
+      "fake-a": "independent",
+      "fake-b": "independent",
+      "fake-c": "independent"
+    },
+    "same_model": [
+      "fake-b",
+      "fake-d"
+    ],
+    "blind_review": "fake-e",
+    "missing": {
+      "status": "incomplete",
+      "effective": [
+        "me",
+        "a",
+        "b"
+      ]
+    }
+  },
+  "discussion": {
+    "results": {
+      "b": "sealed",
+      "c": "sealed",
+      "empty": "invalid:changes",
+      "forged": "invalid:new_evidence",
+      "wrong-to": "invalid:to",
+      "pattern": "sealed",
+      "late": "late_join"
+    },
+    "risk": {
+      "kind": "reminder",
+      "downgraded": [
+        "cases"
+      ]
+    },
+    "effective": {
+      "me": "credible",
+      "a": "credible",
+      "b": "undetermined",
+      "c": "not_credible"
+    },
+    "independence": "unprotected",
+    "summary": {
+      "pairs": {
+        "me-a": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [],
+          "source": "same_source"
+        },
+        "me-b": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification"
+            }
+          ],
+          "source": "overlap"
+        },
+        "me-c": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification"
+            },
+            {
+              "id": "c4",
+              "layer": "value"
+            }
+          ],
+          "source": "same_source"
+        },
+        "a-b": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification"
+            }
+          ],
+          "source": "overlap"
+        },
+        "a-c": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification"
+            },
+            {
+              "id": "c4",
+              "layer": "value"
+            }
+          ],
+          "source": "same_source"
+        },
+        "b-c": {
+          "status": "text_unresolved",
+          "primary_layer": null,
+          "differences": [
+            {
+              "id": "c3",
+              "layer": "identification"
+            },
+            {
+              "id": "c4",
+              "layer": "value"
+            }
+          ],
+          "source": "overlap"
+        }
+      },
+      "status": "text_unresolved"
+    },
+    "join": {
+      "seat": "s3",
+      "status": "late_join"
+    }
+  },
+  "leaks": {
+    "summary": {
+      "hits": [
+        {
+          "field": "text",
+          "kind": "content",
+          "start": 3,
+          "end": 11
+        },
+        {
+          "field": "text",
+          "kind": "content",
+          "start": 4,
+          "end": 12
+        },
+        {
+          "field": "text",
+          "kind": "content",
+          "start": 5,
+          "end": 13
+        }
+      ],
+      "status": "refused"
+    },
+    "retro": {
+      "hits": [
+        {
+          "field": "text",
+          "kind": "content",
+          "start": 3,
+          "end": 11
+        },
+        {
+          "field": "text",
+          "kind": "content",
+          "start": 4,
+          "end": 12
+        },
+        {
+          "field": "text",
+          "kind": "content",
+          "start": 5,
+          "end": 13
+        }
+      ],
+      "detected_by": "retro_scan",
+      "judgment": "exposed",
+      "previous": "sealed"
+    },
+    "code": {
+      "hits": [
+        {
+          "field": "text",
+          "kind": "name",
+          "start": 3,
+          "end": 11
+        }
+      ],
+      "status": "refused"
+    },
+    "history": {
+      "status": "refused",
+      "reason": "researcher_history"
+    },
+    "rename": {
+      "hits": [
+        {
+          "field": "path",
+          "kind": "name",
+          "start": 3,
+          "end": 7
+        }
+      ],
+      "detected_by": "scan_forced",
+      "judgment": "exposed"
+    }
+  },
+  "reopen": [
+    {
+      "status": "pending_researcher",
+      "materials": 3,
+      "studies": 2,
+      "duplicate_material": [
+        "pre",
+        "copy"
+      ],
+      "same_work_as_considered": [
+        "paper",
+        "intro"
+      ]
+    },
+    {
+      "status": "duplicate_material",
+      "materials": 0,
+      "studies": 0,
+      "duplicate_material": [
+        "copy"
+      ],
+      "same_work_as_considered": []
+    },
+    {
+      "status": "pending_researcher",
+      "materials": 1,
+      "studies": 1,
+      "duplicate_material": [],
+      "same_work_as_considered": [
+        "v2"
+      ]
+    },
+    {
+      "status": "rejection_withdrawn"
+    }
+  ]
+}

@@ -1,0 +1,269 @@
+{
+  "synthetic": true,
+  "scenarios": {
+    "fake-a": {
+      "executor": {
+        "kind": "fake",
+        "tool": {
+          "name": "fake-a",
+          "path": "assist/fake_assist.py",
+          "version": "1"
+        },
+        "model": {
+          "vendor": "synthetic",
+          "name": "model-a",
+          "version": "1"
+        },
+        "device_id": "fixture",
+        "instance_id": "a",
+        "workdir": "work",
+        "destinations": []
+      },
+      "answer": "a",
+      "delivery": "file",
+      "changes": [
+        {
+          "path": "out/judgment.json",
+          "op": "add"
+        }
+      ],
+      "exit": 0,
+      "delay": 0
+    },
+    "fake-b": {
+      "executor": {
+        "kind": "fake",
+        "tool": {
+          "name": "fake-b",
+          "path": "assist/fake_assist.py",
+          "version": "1"
+        },
+        "model": {
+          "vendor": "synthetic",
+          "name": "model-b",
+          "version": "1"
+        },
+        "device_id": "fixture",
+        "instance_id": "b",
+        "workdir": "work",
+        "destinations": []
+      },
+      "answer": "b",
+      "delivery": "file",
+      "changes": [
+        {
+          "path": "out/judgment.json",
+          "op": "add"
+        }
+      ],
+      "exit": 0,
+      "delay": 0
+    },
+    "fake-c": {
+      "executor": {
+        "kind": "fake",
+        "tool": {
+          "name": "fake-c",
+          "path": "assist/fake_assist.py",
+          "version": "1"
+        },
+        "model": {
+          "vendor": "synthetic",
+          "name": "model-c",
+          "version": "1"
+        },
+        "device_id": "fixture",
+        "instance_id": "c",
+        "workdir": "work",
+        "destinations": []
+      },
+      "answer": "c",
+      "delivery": "file",
+      "changes": [
+        {
+          "path": "out/judgment.json",
+          "op": "add"
+        }
+      ],
+      "exit": 0,
+      "delay": 0
+    },
+    "fake-d": {
+      "executor": {
+        "kind": "fake",
+        "tool": {
+          "name": "fake-d",
+          "path": "assist/fake_assist.py",
+          "version": "1"
+        },
+        "model": {
+          "vendor": "synthetic",
+          "name": "model-b",
+          "version": "1"
+        },
+        "device_id": "fixture",
+        "instance_id": "d",
+        "workdir": "work",
+        "destinations": []
+      },
+      "answer": "a",
+      "delivery": "file",
+      "changes": [
+        {
+          "path": "out/judgment.json",
+          "op": "add"
+        }
+      ],
+      "exit": 0,
+      "delay": 0
+    },
+    "fake-e": {
+      "executor": {
+        "kind": "fake",
+        "tool": {
+          "name": "fake-e",
+          "path": "assist/fake_assist.py",
+          "version": "1"
+        },
+        "model": {
+          "vendor": "synthetic",
+          "name": "model-e",
+          "version": "1"
+        },
+        "device_id": "fixture",
+        "instance_id": "e",
+        "workdir": "work",
+        "destinations": []
+      },
+      "answer": "a",
+      "delivery": "file",
+      "changes": [
+        {
+          "path": "out/judgment.json",
+          "op": "add"
+        }
+      ],
+      "exit": 0,
+      "delay": 0
+    },
+    "fake-text": {
+      "executor": {
+        "kind": "fake",
+        "tool": {
+          "name": "fake-text",
+          "path": "assist/fake_assist.py",
+          "version": "1"
+        },
+        "model": {
+          "vendor": "synthetic",
+          "name": "model-text",
+          "version": "1"
+        },
+        "device_id": "fixture",
+        "instance_id": "text",
+        "workdir": "work",
+        "destinations": []
+      },
+      "answer": "a",
+      "delivery": "message",
+      "changes": [],
+      "exit": 0,
+      "delay": 0
+    },
+    "fake-offline": {
+      "executor": {
+        "kind": "fake",
+        "tool": {
+          "name": "fake-offline",
+          "path": "assist/fake_assist.py",
+          "version": "1"
+        },
+        "model": {
+          "vendor": "synthetic",
+          "name": "model-offline",
+          "version": "1"
+        },
+        "device_id": "fixture",
+        "instance_id": "offline",
+        "workdir": "work",
+        "destinations": []
+      },
+      "answer": "a",
+      "delivery": "file",
+      "changes": [],
+      "exit": 3,
+      "delay": 0
+    },
+    "fake-slow": {
+      "executor": {
+        "kind": "fake",
+        "tool": {
+          "name": "fake-slow",
+          "path": "assist/fake_assist.py",
+          "version": "1"
+        },
+        "model": {
+          "vendor": "synthetic",
+          "name": "model-slow",
+          "version": "1"
+        },
+        "device_id": "fixture",
+        "instance_id": "slow",
+        "workdir": "work",
+        "destinations": []
+      },
+      "answer": "a",
+      "delivery": "file",
+      "changes": [
+        {
+          "path": "out/judgment.json",
+          "op": "add"
+        }
+      ],
+      "exit": 0,
+      "delay": 2
+    }
+  },
+  "code": "```python\nprint(\"synthetic\")\n```",
+  "start": "2026-12-22T08:59:59Z",
+  "materials": [
+    {
+      "id": "summary",
+      "path": "support/summary.txt",
+      "sha256": "29ce93d4014b62fc27a71ca2ecc96d0477bdc7956947308a6564f1fb3bc39727"
+    },
+    {
+      "id": "researcher_history",
+      "path": "support/history.txt",
+      "sha256": "8a2ec433f8c64d0959914d8590b5f4f55fef40366254c57cc1ef58b1eb9d1f5d"
+    },
+    {
+      "id": "new",
+      "path": "support/new.txt",
+      "sha256": "4de794a02fb9da88e872cfbd40a1c71319f1cb7ba51a0d14348765b7131da77b"
+    }
+  ],
+  "rounds": {
+    "independent": [
+      "fake-a",
+      "fake-b",
+      "fake-c"
+    ],
+    "discussion": [
+      "pattern",
+      "b",
+      "c"
+    ],
+    "missing": [
+      "fake-a",
+      "fake-b",
+      "fake-offline"
+    ],
+    "join": {
+      "seat": "s3",
+      "answer": "late"
+    },
+    "replacement": "fake-e",
+    "same_model": "fake-d"
+  }
+}

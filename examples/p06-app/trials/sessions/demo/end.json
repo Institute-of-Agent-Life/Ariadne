@@ -1,0 +1,87 @@
+{
+  "synthetic": true,
+  "goal_set_at": "2025-09-14T09:00:00Z",
+  "adopted_at": "2025-09-14T09:25:00Z",
+  "adopted_confirmed_by": "synthetic-observer",
+  "ended_at": "2025-09-14T09:26:00Z",
+  "segments": [
+    {
+      "kind": "hands_on",
+      "minutes": 20
+    },
+    {
+      "kind": "checking",
+      "minutes": 5
+    }
+  ],
+  "errors_found": 1,
+  "help_requests": 0,
+  "external_reminders": 0,
+  "answers": {},
+  "retell": {
+    "number_source": "合成通报",
+    "change": "恢复一条转发",
+    "unknown": "无法识别因果效应",
+    "question": "通报与结果如何关联",
+    "basis": "月度样本",
+    "next_step": "核对来源",
+    "misunderstood_step": null
+  },
+  "checks": {
+    "tree": {
+      "passed": true,
+      "evidence": [
+        {
+          "kind": "run",
+          "id": "demo-run",
+          "sha256": "7671093fafcf68e12e8504ea91cec09dc18b67059df7e5367b329c20740c9e6a"
+        }
+      ],
+      "confirmed_by": "synthetic-observer"
+    },
+    "replacement": {
+      "passed": true,
+      "evidence": [
+        {
+          "kind": "run",
+          "id": "demo-run",
+          "sha256": "7671093fafcf68e12e8504ea91cec09dc18b67059df7e5367b329c20740c9e6a"
+        }
+      ],
+      "confirmed_by": "synthetic-observer"
+    },
+    "comparison": {
+      "passed": true,
+      "evidence": [
+        {
+          "kind": "run",
+          "id": "demo-run",
+          "sha256": "7671093fafcf68e12e8504ea91cec09dc18b67059df7e5367b329c20740c9e6a"
+        }
+      ],
+      "confirmed_by": "synthetic-observer"
+    },
+    "original": {
+      "passed": true,
+      "evidence": [
+        {
+          "kind": "withdraw",
+          "id": "demo-withdraw",
+          "sha256": "8cba73eb1e05730f170ab32a0c254a19d891c3dc8fa98ecd46c7c02da4eb9f80"
+        }
+      ],
+      "confirmed_by": "synthetic-observer"
+    },
+    "retell": {
+      "passed": true,
+      "evidence": [
+        {
+          "kind": "session",
+          "id": "demo-session",
+          "sha256": "a2d3739bc7371f8fdf7ec967b6f332b9c14e89efacdedc9c49472a5cc2763a20"
+        }
+      ],
+      "confirmed_by": "synthetic-observer"
+    }
+  }
+}

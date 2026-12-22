@@ -279,6 +279,9 @@ func (d *Dispatcher) lock() (*os.File, error) {
 	if e := d.checkRoots(); e != nil {
 		return nil, e
 	}
+	if e := jobs.Received(d.work); e != nil {
+		return nil, e
+	}
 	const p = "dispatch.lock"
 	if i, e := d.work.Lstat(p); e == nil && !i.Mode().IsRegular() {
 		return nil, ErrInvalid

@@ -1,0 +1,225 @@
+{
+  "schema": "ariadne.analysis/v1",
+  "design": {
+    "study": {
+      "id": "speed",
+      "synthetic": true
+    },
+    "kind": "design",
+    "id": "design",
+    "version": 1,
+    "sha256": "a547a7d06b33e0e6b310f50d4de24777b6baf4c2ea6e957f56e499b71d721fb1"
+  },
+  "measures": [],
+  "exclusions": [],
+  "decl": {
+    "schema": "ariadne.model-decl/v1",
+    "output": "out/model.json",
+    "stage": {
+      "step": 0,
+      "stage": 0
+    },
+    "base": {
+      "outcome": "y",
+      "terms": [
+        "fast"
+      ],
+      "fixed_effects": [],
+      "weights": null,
+      "sample": "complete_case",
+      "inference": {
+        "se_type": "cluster",
+        "cluster": "team"
+      },
+      "engine": "python",
+      "products": "original"
+    },
+    "flags": {},
+    "engines": {
+      "python": {
+        "probe": "python_version",
+        "argv": [
+          "/usr/bin/python3",
+          "-c",
+          "import sys; print(sys.version.split()[0])"
+        ],
+        "version": "^([0-9]+\\.[0-9]+\\.[0-9]+)$",
+        "files": [
+          "analyze.py"
+        ]
+      }
+    },
+    "variables": {
+      "y": {
+        "source": "input",
+        "column": "y"
+      },
+      "fast": {
+        "source": "assignment",
+        "column": "group"
+      }
+    },
+    "samples": {
+      "complete_case": {
+        "require": [
+          "y"
+        ]
+      }
+    }
+  },
+  "primary": {
+    "outcome": "y",
+    "contrast": {
+      "term": "fast"
+    },
+    "sides": 2,
+    "direction": "positive",
+    "equivalence": null,
+    "test": "difference"
+  },
+  "comparisons": [],
+  "missing": "complete_case",
+  "manifest": {
+    "schema": "ariadne.baseline/v1",
+    "synthetic": true,
+    "study": "合成團隊速度試驗",
+    "confirmation": null,
+    "target": {
+      "term": "fast",
+      "label": "快減慢"
+    },
+    "spec": {
+      "sample": "complete_case",
+      "model": "y ~ fast",
+      "parameters": "equal team weights"
+    },
+    "files": [
+      {
+        "path": "input.csv",
+        "role": "input",
+        "rows": {
+          "format": "csv"
+        },
+        "sha256": null
+      },
+      {
+        "path": "assignment.csv",
+        "role": "input",
+        "rows": {
+          "format": "csv"
+        },
+        "sha256": null
+      },
+      {
+        "path": "units.csv",
+        "role": "input",
+        "rows": {
+          "format": "csv"
+        },
+        "sha256": null
+      },
+      {
+        "path": "analyze.py",
+        "role": "script",
+        "sha256": "9f8a922109bf1e7eb5532c895c1c6b89b28c993a563e19b08e755b5fea90f64e"
+      }
+    ],
+    "env_probes": [
+      {
+        "name": "python_version",
+        "argv": [
+          "/usr/bin/python3",
+          "-c",
+          "import sys; print(sys.version.split()[0])"
+        ],
+        "timeout_seconds": 30
+      }
+    ],
+    "steps": [
+      {
+        "name": "estimate",
+        "role": "original",
+        "workdir": ".",
+        "pipeline": [
+          [
+            "/usr/bin/python3",
+            "-I",
+            "analyze.py"
+          ]
+        ],
+        "stdout": "out/estimate.txt",
+        "outputs": [
+          "out/sample.csv",
+          "out/population.csv",
+          "out/model.json"
+        ],
+        "timeout_seconds": 60
+      }
+    ],
+    "extract": {
+      "block": {
+        "file": "out/estimate.txt",
+        "start": "^N= ",
+        "start_occurrence": 1,
+        "end": "^END MODEL$",
+        "require": [
+          "^term estimate se$",
+          "^fast\\s"
+        ]
+      },
+      "estimate": {
+        "occurrence": 1,
+        "term_field": 1,
+        "estimate_field": 2,
+        "se_field": 3
+      },
+      "n": {
+        "line": "^N= ",
+        "occurrence": 1,
+        "field": 2
+      },
+      "fit": [],
+      "sample": {
+        "file": "out/sample.csv",
+        "key_cols": [
+          "observe_unit"
+        ]
+      }
+    },
+    "tolerance": {
+      "estimate_abs": "1e-9",
+      "se_abs": "1e-9",
+      "block_abs": "1e-9"
+    },
+    "reference": {
+      "kind": "output",
+      "files": {
+        "out/estimate.txt": "reference.txt"
+      },
+      "sample_file": "reference.csv",
+      "spec": {
+        "sample": "complete_case",
+        "model": "y ~ fast",
+        "parameters": "equal team weights"
+      },
+      "commands": {
+        "estimate": {
+          "workdir": ".",
+          "pipeline": [
+            [
+              "/usr/bin/python3",
+              "-I",
+              "analyze.py"
+            ]
+          ]
+        }
+      },
+      "file_sha256": {},
+      "env": {
+        "python_version": "3.9.6"
+      },
+      "values": null,
+      "image": null
+    }
+  }
+}

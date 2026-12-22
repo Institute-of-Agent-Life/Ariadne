@@ -1,0 +1,13 @@
+{
+  "synthetic": true,
+  "kind": "changes",
+  "id": "next-ok-changes",
+  "study": {
+    "id": "t04",
+    "synthetic": true
+  },
+  "session": "next-ok",
+  "version": 1,
+  "at": "2025-09-09T09:10:00Z",
+  "events": []
+}

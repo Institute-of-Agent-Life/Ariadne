@@ -1,0 +1,71 @@
+{
+  "synthetic": true,
+  "goal_set_at": "2025-09-16T09:00:00Z",
+  "adopted_at": null,
+  "adopted_confirmed_by": null,
+  "ended_at": "2025-09-16T09:26:00Z",
+  "segments": [
+    {
+      "kind": "hands_on",
+      "minutes": 20
+    },
+    {
+      "kind": "checking",
+      "minutes": 5
+    }
+  ],
+  "errors_found": 1,
+  "help_requests": 0,
+  "external_reminders": 0,
+  "answers": {
+    "exited_months": [
+      "2025-01",
+      "2025-06"
+    ],
+    "explanation": "先固定设定换样本，再固定共同样本加滞后项"
+  },
+  "retell": {
+    "number_source": "合成通报",
+    "change": "恢复一条转发",
+    "unknown": "无法识别因果效应",
+    "question": "通报与结果如何关联",
+    "basis": "月度样本",
+    "next_step": "核对来源",
+    "misunderstood_step": null
+  },
+  "checks": {
+    "exited_months": {
+      "passed": false,
+      "evidence": [
+        {
+          "kind": "sequence",
+          "id": "unfinished-sequence",
+          "sha256": "236082a421e46b693f5b8ebcbf51599bbfad72109fdbaad3fadce02874073c2c"
+        }
+      ],
+      "confirmed_by": "synthetic-observer"
+    },
+    "two_steps": {
+      "passed": false,
+      "evidence": [
+        {
+          "kind": "sequence",
+          "id": "unfinished-sequence",
+          "sha256": "236082a421e46b693f5b8ebcbf51599bbfad72109fdbaad3fadce02874073c2c"
+        }
+      ],
+      "confirmed_by": "synthetic-observer"
+    },
+    "mismatch": {
+      "passed": false,
+      "evidence": [
+        {
+          "kind": "audit",
+          "id": "unfinished-audit",
+          "sha256": "5588ce69deabf966aaeb4a9fb7b5c766a0bb218d8c1e0ddb379e618ca93f5131"
+        }
+      ],
+      "confirmed_by": "synthetic-observer"
+    }
+  }
+}

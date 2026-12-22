@@ -1,0 +1,79 @@
+{
+  "schema": "ariadne.measurement/v1",
+  "dataset": {
+    "study": {
+      "id": "north",
+      "synthetic": true
+    },
+    "kind": "dataset",
+    "id": "reply",
+    "version": 1,
+    "sha256": "6ae6ae5b791a141ecc3dd346b9b3f95fcb01b5e9b2ca78b1b85b8f60287853ac"
+  },
+  "definition": {
+    "study": {
+      "id": "north",
+      "synthetic": true
+    },
+    "kind": "definition",
+    "id": "reply",
+    "version": 1,
+    "sha256": "2626ea082470b9c83702106b1531e5b011a2706f2d9c75a6611aaa8198e3014b"
+  },
+  "coding": {
+    "study": {
+      "id": "north",
+      "synthetic": true
+    },
+    "kind": "coding",
+    "id": "reply",
+    "version": 1,
+    "sha256": "7ffe673b4a344ba306c96f5e334b1cd0c0e4a58d799182a7bdd4230656ae4025"
+  },
+  "identity": {
+    "study": {
+      "id": "north",
+      "synthetic": true
+    },
+    "kind": "identity",
+    "id": "reply",
+    "version": 1,
+    "sha256": "9cf61bcbea698933c8b675cbe466260bf8c2bfa391ab7f244b2d0025b5845879"
+  },
+  "window": {
+    "study": {
+      "id": "north",
+      "synthetic": true
+    },
+    "kind": "window",
+    "id": "reply",
+    "version": 1,
+    "sha256": "86e355909b49f7a37d738dd43b9916adadad731654f5cbf609be4b7897a8d48f"
+  },
+  "denominator": {
+    "study": {
+      "id": "north",
+      "synthetic": true
+    },
+    "kind": "denominator",
+    "id": "reply",
+    "version": 1,
+    "sha256": "be684a12ae429ef89d1760f0fac84861fcd47a8836869e5e3828afa99d06fe21"
+  },
+  "undetermined_policy": {
+    "study": {
+      "id": "north",
+      "synthetic": true
+    },
+    "kind": "undetermined_policy",
+    "id": "reply",
+    "version": 1,
+    "sha256": "06161b29bc88499c1b834ca00c21b2cd9c013a96ec0eb4bc35d0adaec8176349"
+  },
+  "score": {
+    "direction": "+",
+    "weights": {},
+    "aggregate": "share",
+    "missing": "exclude"
+  }
+}

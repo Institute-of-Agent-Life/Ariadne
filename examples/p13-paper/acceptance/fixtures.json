@@ -1,0 +1,2037 @@
+[
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_scope"
+  },
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_missing_run"
+  },
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_orphan_pass"
+  },
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_skipped_package"
+  },
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_duplicate_terminal"
+  },
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_package_unfinished"
+  },
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_unfinished"
+  },
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_playwright_failure"
+  },
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_results"
+  },
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_method_deleted"
+  },
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_method_renamed"
+  },
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_method_skipped"
+  },
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_unpinned_fixture"
+  },
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_missing_fixture"
+  },
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_collection"
+  },
+  {
+    "file": "examples/p13-paper/test_census.py",
+    "class": "Census",
+    "name": "test_answers"
+  },
+  {
+    "file": "examples/p13-paper/test_census.py",
+    "class": "Census",
+    "name": "test_premises"
+  },
+  {
+    "file": "examples/p13-paper/test_census.py",
+    "class": "Census",
+    "name": "test_alternatives"
+  },
+  {
+    "file": "examples/p13-paper/test_census.py",
+    "class": "Census",
+    "name": "test_inputs"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_missing_support"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_missing_coding"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_null_output"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_missing_anchor"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_same_estimand"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_same_wording"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_comment_eval"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_literal_keep"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_cell_list"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_incoming_main"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_same_bytes"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_eighth_mention"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_secondary_swap"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_null_target"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_dangling_target"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_full_still_restricted"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_unmerged"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_early_check_required"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_lock_required"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_no_selection"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_reselect"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_missing_run"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_untrusted"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_text_type"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_target_type"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_missing_field"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_exact_ratio"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_compact"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_moderator"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_unknown_map"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_two_studies"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_withdrawal"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_figure_path"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_fork_rights"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_accept_result"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_return_state"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_return_anchor"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_edge_ref"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_gap_producer"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_replace_one_path"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_replayed_choice"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_contradictory_run"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_owner"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_retry"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_retry_authorization"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_estimate_only"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_member_added"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_pair"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_support"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_no_declaration"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_equivalent_sidecar_wrong_output"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_missing_recheck"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_missing_unlock"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_before_precheck"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_revoke_waits"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_broken_lock"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_internal_recovery"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_revoke_recovery"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_double_recovery"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_token_eval"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_group_filter"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_page"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_score_types"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_formal_membership"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_formal_unit"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_formal_sample"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_formal_inputs"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_formal_term"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_formal_n"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_py_note"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_R_note"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_do_note"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_py_literal"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_R_literal"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_do_literal"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_encoding"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_sample"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_indent"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_figure_title"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_figure_font"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_figure_unit"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_figure_coordinates"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_ancestor"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_two_writers"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_first_sentence"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_incoming_number"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_incoming_table"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_moved_only"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_footnote"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_mark_moved"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_cross_chapter"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_cut_conflict"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_translation_anchor"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_negation"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_split_ratio"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_merge"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_shift"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_counter_restored"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_margin"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_new_caption"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_actor"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_after_half"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_half_kept"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_settled_once"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_withdraw_twice"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_replace_decision"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_candidate_b"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_overlap"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_distinct_overlap"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_abandoned"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_stale_base"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_supply"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_measurement_change"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_independent"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_narrow"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_missing_mention"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_result_version"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_direction_bound"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_direction_word"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_causal"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_verb"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_level"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_population"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_direction_only"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_only_mechanism"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_three"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_merge_confirmed"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_same_check"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_free"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_declared"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_redact"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_none"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_confirmation_changed"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_confirmed_copy"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_restored"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_combination"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_caption_versions"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_se_only"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_scope"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_chain"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_alias"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_screenshot"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_independent_sources"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_outcome_revised"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_preprint"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_subgroup"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_secondary"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_mixed"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_supplement"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_secondary_partial"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_irrelevant"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_sentence_text"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_percent"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_relative"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_rounding"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_not_estimable"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_numeric_cell"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_comparison_pair"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_comparison_cell"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_comparison_run"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_receipt_outputs"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_coding_run"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_ready_required"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_rename_required"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_snapshot_under_lock"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_no_support"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_revoke_after_rename"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_sealed"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_untested_reply"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_free_number"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_posthoc"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_shared_pending"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_researcher_role"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_insertions"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_relative_value"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_other_receipt"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_other_identity"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_other_mention_count"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_other_graph"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_bad_table_ref"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_conflicting_job"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_retry_status_without_result"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_unchanged_after_candidate"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_bad_reading_sequence"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_paper_closed"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_unchecked_and_secondary"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_original_permission"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_mismatched_reference"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_reveal_required"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_revoke_required"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_r_call"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_stata_keep"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_ancestors_pair"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_only_grant"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_assign_missing"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_rebase"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_word_boundaries"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_lcs_threshold"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_rights_expansion"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_suppressed_category"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_bad_locations"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_duplicate_grant"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_orphan_authorization"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_retry_without_grant"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_duplicated_rights_source"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_repeated_ready"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_own_preview_for_replacement"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_switch_is_not_permission"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_withdraw_settles"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_not_an_event"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_cell_without_status"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_duplicate_ancestor_line"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_mark_in_docx"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_changed_identity_binding"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_false_preview_value"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_decimal_token"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_utc_only"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_non_ascii_case"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_sidecar_bytes"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_render_cut_conflict"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_partial_hex_token"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_encoding_literal"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_eval_literal"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_keep_comment"
+  },
+  {
+    "file": "examples/p13-paper/test_mutations.py",
+    "class": "Mutation",
+    "name": "test_kill"
+  },
+  {
+    "file": "examples/p13-paper/test_paper.py",
+    "class": "Paper",
+    "name": "test_live"
+  },
+  {
+    "file": "examples/p13-paper/test_paper.py",
+    "class": "Paper",
+    "name": "test_unit_underscore"
+  },
+  {
+    "file": "examples/p13-paper/test_paper.py",
+    "class": "Paper",
+    "name": "test_report_duplicate"
+  },
+  {
+    "file": "examples/p13-paper/test_paper.py",
+    "class": "Paper",
+    "name": "test_report_nonfinite"
+  },
+  {
+    "file": "examples/p13-paper/test_paper.py",
+    "class": "Paper",
+    "name": "test_report_bool"
+  },
+  {
+    "file": "examples/p13-paper/test_paper.py",
+    "class": "Paper",
+    "name": "test_regenerate"
+  },
+  {
+    "file": "examples/p13-paper/test_paper.py",
+    "class": "Paper",
+    "name": "test_text"
+  },
+  {
+    "file": "examples/p13-paper/test_paper.py",
+    "class": "Paper",
+    "name": "test_rules"
+  },
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_reject_package_duplicate"
+  },
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_reject_package_failed"
+  },
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_reject_missing_and_stats"
+  },
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_reject_duplicate_and_stats"
+  },
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_reject_missing_stats"
+  },
+  {
+    "file": "examples/p13-paper/test_acceptance.py",
+    "class": "Acceptance",
+    "name": "test_reject_missing_unexpected"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_render_identity"
+  },
+  {
+    "file": "examples/p13-paper/test_design.py",
+    "class": "Design",
+    "name": "test_round_trip"
+  },
+  {
+    "file": "examples/p13-paper/test_paper.py",
+    "class": "Paper",
+    "name": "test_reject_archive_identity"
+  },
+  {
+    "file": "examples/p13-paper/test_paper.py",
+    "class": "Paper",
+    "name": "test_reject_archive_output_digest"
+  },
+  {
+    "file": "examples/p13-paper/test_paper.py",
+    "class": "Paper",
+    "name": "test_reject_archive_content"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_rights_split_lock"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_after_without_revocation"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_wait_without_revocation"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_duplicate_publish"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_no_wait"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_proposal_as_trusted"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_claim_as_rerun"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_consumed_grant"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_failed_reselection"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_prior_generation"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_second_reselection"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_zero_old_digest"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_wrong_old_digest"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_switch_in_place"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_all_north"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_figure_identity"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_south_gap"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_run_group"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_tolerances"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_fractional_delta"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_missing_cell"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_six_rebound"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_wrong_document_version"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_eighth_sentence"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_run_ancestor"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_unoffered_text"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_wrong_candidate"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_single_entry"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_retry_by_winner"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_decimal_overflow"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_report_null"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_extra_line"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_star_comment"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_block_comment"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_eval_comment"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_stata_keep"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_wrapped_eval"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_wrapped_exec"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_unrelated_cycle"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_unrelated_prev"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_percent"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_conflicting_votes"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_access"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_figure"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_replace"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_replay"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_moved_original_note"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_unread_audience"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_selection_identity"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_raw_outputs"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_current_trusted"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_superseded_time"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_wrong_trusted"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_switch_trusted"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_switch_previous"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_retry_trusted"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_retry_old_trusted"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_wrong_bound_generation"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_failed_replace"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_old_role"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_old_path"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_unregistered_base"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_registered_base"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_missing_appendix"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_reconnected_appendix"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_appendix_decision"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_unrelated_content"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_missing_d"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_d_status"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_d_reason"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_d_missing"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_extra_cell"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_duplicate_cell"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_renamed_cell"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_d_spec_conflict"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_score_only_missing"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_score_only"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_complete_lag"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_partial_lag"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_unit_join"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_nonexistent_cell_field"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_same_piece_wrong_version"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_visible_candidate"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_footnote_owner"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_continued_statement"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_comment_symbols_in_string"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_significant_digits"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_exponent_limit"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_replayed_review"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_render_outcome"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_a2_old_digest"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_other_output_digest"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_interrupted_recovery_without_recover"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_empty_second_export_lock"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_block_directive"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_delivery_before_rights_recovery"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_lookup_before_rights_recovery"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_wait_without_later_revocation"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_after_without_declared_revocation"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_revocation_outcomes"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_foreign_rerun"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_foreign_review_chain"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_study_review"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_failure_after_observation"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_replayed_selection"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_replayed_failure"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_switch_after_replay"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_unknown_receiving_step"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_receiving_step_of_other_output"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_unknown_registered_base"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_receiving_step"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_self_source"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_citation_source_of_run"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_unmapped_source"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_unregistered_run_study"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_unregistered_measurement_study"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_unregistered_coding_study"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_repeated_run"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_complete_lag_checked"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_partial_lag_checked"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_changed_rerun_score"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_change_integer_estimate"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_tiny_delta"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_extreme_delta"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_rounded_total"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_delta_exponent_limit"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_estimate_range"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_long_integer"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_unknown_output_step"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_undeclared_output_step"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_declared_output_step"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_reordered_files"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_duplicate_preview_input"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_synchronized_version"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_synchronized_study"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_synchronized_cells"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_synchronized_table"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_synchronized_manuscript"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_placements"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_replayed_first_decision"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_same_replayed_second_decision"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_conflicting_decision_replay"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_wrong_version_after_replay"
+  },
+  {
+    "file": "examples/p13-paper/test_round.py",
+    "class": "Replay",
+    "name": "test_reject_unread_comparison_audience"
+  }
+]

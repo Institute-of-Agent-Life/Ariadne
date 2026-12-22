@@ -1,0 +1,241 @@
+{
+  "final": false,
+  "items": {
+    "R11.02": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R11.03": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R11.04": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R11.05": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R11.06": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R11.07": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R11.08": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R11.09": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R11.10": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R11.11": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R11.12": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R11.13": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R12.01": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R12.02": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R12.03": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R12.04": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R12.05": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R12.06": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R12.07": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R12.08": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R12.09": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R12.10": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R12.11/materials": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R12.12": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R12.13": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R12.14": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "T05/speed-urgency-measured": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "T05/urgency-manipulated": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "T05/missing-cell": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "T05/duplicated-item": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "T05/planned-n-blank": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "V202": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "V300": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q342": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q1322": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q9072": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q9073": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q9074": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q9075": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q9076": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q9077": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q9078": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q9079": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q9080": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q9081": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R12.11/recruit-pay": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "evidence": [],
+      "reason": "本輪沒有任何聯絡被試或付款的接口，只產生材料與檢查清單"
+    },
+    "real-experiment": {
+      "scope": "real_pending",
+      "synthetic": "pending",
+      "evidence": []
+    }
+  }
+}
