@@ -221,16 +221,9 @@ func Detach(ctx context.Context, runs, workspace string, command func() (*exec.C
 		if !errors.Is(e, errNoCore) {
 			return a, e
 		}
-		a, e = launch(ctx, workspace, command)
-		if e == nil {
-			return a, nil
-		}
-		// Another window may have started one in the meantime.
-		if b, err := Attach(ctx, runs, workspace); !errors.Is(err, errNoCore) {
-			return b, err
-		}
+		a, e = launch(ctx, runs, workspace, command)
 		if !errors.Is(e, errCoreExists) {
-			return none, e
+			return a, e
 		}
 		select {
 		case <-ctx.Done():
@@ -250,7 +243,9 @@ func ExitCode(e error) int {
 	return 2
 }
 
-func launch(ctx context.Context, workspace string, command func() (*exec.Cmd, error)) (Address, error) {
+// launch starts a core and waits for its address. Another window can do the
+// same at that moment. Whichever core gets the lock serves both.
+func launch(ctx context.Context, runs, workspace string, command func() (*exec.Cmd, error)) (Address, error) {
 	var a Address
 	work, e := realRoot(workspace)
 	if e != nil {
@@ -277,21 +272,44 @@ func launch(ctx context.Context, workspace string, command func() (*exec.Cmd, er
 	}
 	ready := make(chan error, 1)
 	go func() { ready <- json.NewDecoder(io.LimitReader(out, 1<<16)).Decode(&a) }()
-	select {
-	case e = <-ready:
-	case <-ctx.Done():
+	discard := func() {
 		c.Process.Kill()
 		<-ready
-		e = ctx.Err()
+		c.Wait()
 	}
-	if e == nil {
-		return a, c.Process.Release()
+	for {
+		select {
+		case e = <-ready:
+			if e == nil {
+				return a, c.Process.Release()
+			}
+			// It has closed its output and is about to exit with a reason.
+			late := time.AfterFunc(5*time.Second, func() { c.Process.Kill() })
+			c.Wait()
+			late.Stop()
+			if c.ProcessState.ExitCode() == exitExists {
+				return Address{}, errCoreExists
+			}
+			return Address{}, errors.New("核心沒有啟動，原因見工作區的 " + coreLog)
+		case <-ctx.Done():
+			discard()
+			return Address{}, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+		// While another core answers, ours only waits for the lock.
+		other, e := Attach(ctx, runs, workspace)
+		if errors.Is(e, errNoCore) {
+			continue
+		}
+		if data, err := small(work, coreFile); err == nil {
+			var now Core
+			if json.Unmarshal(data, &now) == nil && now.PID == c.Process.Pid {
+				continue // ours; its address is on the way
+			}
+		}
+		discard()
+		return other, e
 	}
-	c.Process.Kill()
-	if c.Wait(); c.ProcessState.ExitCode() == exitExists {
-		return Address{}, errCoreExists
-	}
-	return Address{}, errors.New("核心沒有啟動，原因見工作區的 " + coreLog)
 }
 
 func authorized(r *http.Request, token string) bool {
