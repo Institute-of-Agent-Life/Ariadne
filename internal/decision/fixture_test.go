@@ -51,13 +51,14 @@ type fixture struct {
 }
 
 // Runs are archived once. Every test works on its own copy.
+var archiveDir string
 var archived = sync.OnceValues(func() (map[string]string, error) {
 	ids := map[string]string{}
 	dir, e := os.MkdirTemp("", "decision-archive-")
 	if e != nil {
 		return nil, e
 	}
-	ids["dir"] = dir
+	archiveDir, ids["dir"] = dir, dir
 	ids["base"], e = archive(dir, "base", "")
 	if e == nil {
 		ids["user"], e = archive(dir, "user", "")
@@ -67,8 +68,8 @@ var archived = sync.OnceValues(func() (map[string]string, error) {
 
 func TestMain(m *testing.M) {
 	code := m.Run()
-	if ids, _ := archived(); ids["dir"] != "" {
-		os.RemoveAll(ids["dir"])
+	if archiveDir != "" { // the child processes have none
+		os.RemoveAll(archiveDir)
 	}
 	os.Exit(code)
 }
