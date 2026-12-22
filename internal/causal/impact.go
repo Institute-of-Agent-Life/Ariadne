@@ -777,7 +777,7 @@ func (r *reader) request(tx *refs.Tx, p Preview, stored []refs.Object, option st
 				if blank(reason) {
 					reason = "模型改动后重算"
 				}
-				a, err := r.store.proposal(q.RequestID, reason, stored[i], x, o, b.theory(e.Model, run))
+				a, err := r.store.proposal(reason, stored[i], x, o, b.theory(e.Model, run))
 				if err != nil {
 					return err
 				}

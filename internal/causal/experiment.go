@@ -629,27 +629,29 @@ func (s *Store) SetSample(study refs.Study, by refs.Actor, q SampleRequest) (ref
 	return s.settle(study, by, q.Head, "sample_n", q, q.Reason, q.N, nil, func(x *Experiment, d refs.Ref) { x.Sample = SampleSize{&q.N, &d} })
 }
 
+// VerdictRequest names its answer apart from the members that only the core
+// writes. Any request with a verdict in one of those is refused.
 type VerdictRequest struct {
 	library.Head
-	Matter string    `json:"matter"` // discriminant or order_evidence
-	State  string    `json:"state"`
-	Basis  *refs.Ref `json:"basis"`
-	Reason string    `json:"reason"`
+	Matter   string    `json:"matter"` // discriminant or order_evidence
+	Judgment string    `json:"judgment"`
+	Basis    *refs.Ref `json:"basis"`
+	Reason   string    `json:"reason"`
 }
 
 // SetVerdict records whether the mediators are distinct, or whether a passage
 // shows their order. Neither follows from how significant an estimate is.
 func (s *Store) SetVerdict(study refs.Study, by refs.Actor, q VerdictRequest) (refs.Object, error) {
 	states := map[string][]string{"discriminant": {"pass", "fail", "untested"}, "order_evidence": {Sufficient, "insufficient", "unreviewed"}}[q.Matter]
-	if !slices.Contains(states, q.State) {
-		return refs.Object{}, invalid("state")
+	if !slices.Contains(states, q.Judgment) {
+		return refs.Object{}, invalid("judgment")
 	}
 	// Taking a verdict back rests on nothing.
-	if q.Basis == nil && by.IsResearcher() && !one(q.State, "untested", "unreviewed") {
+	if q.Basis == nil && by.IsResearcher() && !one(q.Judgment, "untested", "unreviewed") {
 		return refs.Object{}, &refs.FieldError{Fields: []string{"basis"}}
 	}
-	return s.settle(study, by, q.Head, q.Matter, q, q.Reason, q.State, q.Basis, func(x *Experiment, d refs.Ref) {
-		v := Verdict{q.State, q.Basis, &d}
+	return s.settle(study, by, q.Head, q.Matter, q, q.Reason, q.Judgment, q.Basis, func(x *Experiment, d refs.Ref) {
+		v := Verdict{q.Judgment, q.Basis, &d}
 		if q.Matter == "discriminant" {
 			x.Rule.Discriminant = v
 		} else {

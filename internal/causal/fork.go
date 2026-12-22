@@ -105,7 +105,7 @@ type OrderRequest struct {
 	Branch      string    `json:"branch"`
 	OrderBasis  string    `json:"order_basis"`
 	Passage     *refs.Ref `json:"passage"`
-	Verdict     string    `json:"verdict"`
+	Judgment    string    `json:"judgment"` // of the passage
 	Predictions []string  `json:"predictions"`
 	Limits      string    `json:"limits"`
 	Reason      string    `json:"reason"`
@@ -130,19 +130,19 @@ func (s *Store) SaveOrder(study refs.Study, by refs.Actor, q OrderRequest) (refs
 		b := &f.Branches[i]
 		was := b.OrderEvidence
 		b.OrderBasis, b.Predictions, b.Limits, b.OrderEvidence = q.OrderBasis, list(q.Predictions), q.Limits, nil
-		if q.Passage == nil && (q.Verdict != "" || q.OrderBasis != Undetermined) {
+		if q.Passage == nil && (q.Judgment != "" || q.OrderBasis != Undetermined) {
 			return &refs.FieldError{Fields: []string{"passage"}}
 		}
 		value, basis := map[string]string{"branch": q.Branch, "order_basis": q.OrderBasis, "verdict": "unreviewed"}, []refs.Ref{}
 		if q.Passage != nil {
-			if !one(q.Verdict, Sufficient, "insufficient", "unreviewed") {
-				return invalid("verdict")
+			if !one(q.Judgment, Sufficient, "insufficient", "unreviewed") {
+				return invalid("judgment")
 			}
 			if err = r.quoted(q.Passage, nil); err != nil {
 				return err
 			}
-			b.OrderEvidence = &OrderEvidence{*q.Passage, q.Verdict, tx.By(), tx.At()}
-			value["verdict"], basis = q.Verdict, append(basis, *q.Passage)
+			b.OrderEvidence = &OrderEvidence{*q.Passage, q.Judgment, tx.By(), tx.At()}
+			value["verdict"], basis = q.Judgment, append(basis, *q.Passage)
 		}
 		if was != nil || b.OrderEvidence != nil {
 			o, err := r.Latest("fork", q.ID)

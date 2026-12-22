@@ -298,7 +298,7 @@ func TestP10_Q992_Earlier(t *testing.T) {
 	}
 	version := 1
 	save := func(basis, verdict string, passage *refs.Ref) error {
-		_, err := l.SaveOrder(study, me, OrderRequest{Head: l.head(id, version), Branch: "m1_first", OrderBasis: basis, Passage: passage, Verdict: verdict, Reason: "读原文"})
+		_, err := l.SaveOrder(study, me, OrderRequest{Head: l.head(id, version), Branch: "m1_first", OrderBasis: basis, Passage: passage, Judgment: verdict, Reason: "读原文"})
 		if err == nil {
 			version++
 		}
@@ -343,7 +343,7 @@ func TestOrderTakenBack(t *testing.T) {
 	id, _ := l.judged(t)
 	version := 1
 	save := func(branch, basis, verdict string, passage *refs.Ref) error {
-		_, err := l.SaveOrder(study, me, OrderRequest{Head: l.head(id, version), Branch: branch, OrderBasis: basis, Passage: passage, Verdict: verdict, Predictions: []string{"x"}, Reason: "读原文"})
+		_, err := l.SaveOrder(study, me, OrderRequest{Head: l.head(id, version), Branch: branch, OrderBasis: basis, Passage: passage, Judgment: verdict, Predictions: []string{"x"}, Reason: "读原文"})
 		if err == nil {
 			version++
 		}
