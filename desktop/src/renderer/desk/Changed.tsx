@@ -49,7 +49,8 @@ export function Changed({ id, task, place, lead }: { id: string; task: Task; pla
   return <div data-testid="code-change">
     <h4>助手改了什么</h4>
     {change.change.files.map(f => <p key={f.path}>{f.op === 'add' ? '新增' : '修改'} {f.path}</p>)}
-    <pre data-testid="code-diff">{change.change.diff}</pre>
+    <pre data-testid="code-diff">{change.change.diff.split('\n').map((line, i) =>
+      <span key={i} data-op={/^(---|\+\+\+|@@)/.test(line) ? '@' : line[0]}>{line + '\n'}</span>)}</pre>
     <p>这只是代码，还没有运行过。要得到结果，先提出方案，再由你授权在本机重跑。</p>
     {!made ? <>
       <Choice id="code-impact" label="预计影响" empty="请选择" value={form.impact} set={v => setForm({ ...form, impact: v })}
