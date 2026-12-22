@@ -181,6 +181,9 @@ export function TaskCard({ task, place, channels, after, lead, enter }: {
   const asked = agent && task.state.waiting === 'authorization'
     ? task.jobs.find(j => j.job_id === task.state.job_id)?.proposal : undefined
   const sample = agent?.spec.kind === 'capability'
+  // Only a task of a model ends with a run. The others hand something over.
+  const done = agent ? '有一个通过核验的运行，等你决定是否采纳'
+    : task.delegation?.provider === 'yuki' ? '对方的执行回执和产物已核对，本机没有产生运行' : '助手已交回，本机还没有运行过'
   const over = !!agent?.stopped || ['completed', 'limit'].includes(task.state.state) || sample && !task.jobs.some(running)
   const act = (path: string, body?: object) => run(async () => {
     const reply = await write<{ running?: { job_id: string; reason: string }[] }>(at + path, body)
@@ -188,7 +191,7 @@ export function TaskCard({ task, place, channels, after, lead, enter }: {
   })
   return <section className="derive" data-testid={'task-' + id}>
     <h2>{task.task.goal || id}</h2>
-    <p><Chip id={'task-state-' + id} mark={mark}>{text}</Chip>{task.state.state === 'completed' ? ' 有一个通过核验的运行，等你决定是否采纳' : task.state.detail && ' ' + task.state.detail}</p>
+    <p><Chip id={'task-state-' + id} mark={mark}>{text}</Chip>{task.state.state === 'completed' ? ' ' + done : task.state.detail && ' ' + task.state.detail}</p>
     <small>{task.task.channel} · 研究 {task.task.study} · 发起 {task.task.by}
       {task.task.continues_from && ' · 接续 ' + task.task.continues_from} · {id}</small>
     {agent && <p data-testid="task-usage">已用费用 {agent.usage.settled} · 预留 {agent.usage.held} · 未结清 {agent.usage.unverified}
@@ -257,6 +260,7 @@ function Delegated({ task, place, lead }: { task: Task; place: Place; lead: Lead
     <p>{d.provider === 'yuki' ? 'Yuki 委派' : '编程助手'}{d.trial && ' · 样例'}{!d.confirmed && ' · 未确认外发'}</p>
     {seen && <p>执行 {plain(seen.execution)} · 产物 {plain(seen.artifacts)}{seen.outcome && ' · 结论 ' + plain(seen.outcome)}
       {!!seen.reasons?.length && ' · ' + seen.reasons.map(plain).join('；')}</p>}
+    {seen?.works?.map(w => <p key={w.work_id} data-testid={'yuki-work-' + w.work_id}>工作 {w.work_id} · {plain(w.state)} · 版本 {w.revision}{w.active && ' · 仍在执行'}</p>)}
     {d.cancellations?.map(c => <p key={c.work_id}>取消 {c.work_id} · {plain(c.state)}</p>)}
     {d.result && <>
       <p>代码变更 · {d.result.code_change || '未接收'}</p>

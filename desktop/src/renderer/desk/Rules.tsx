@@ -9,7 +9,7 @@ type GrantObject = Grant['object']
 const day = 24 * 3600 * 1000
 const risky = ['model_call', 'propose', 'preview', 'run_derived', 'assist_code', 'yuki_delegate'] as const
 
-export function PolicyPanel({ place, channels }: { place: Place; channels: Channel[] }) {
+export function PolicyPanel({ place, channels, after }: { place: Place; channels: Channel[]; after?: () => Promise<unknown> }) {
   const [now, setNow] = useState<Policy>()
   const [edit, setEdit] = useState<Policy>()
   const { busy, error, run } = useAction()
@@ -75,6 +75,7 @@ export function PolicyPanel({ place, channels }: { place: Place; channels: Chann
           policy: { ...edit, study: place.study } }) // the first one has no study yet
         setNow(next)
         setEdit(next)
+        await after?.()
       })}>确认并发布策略</button>
       <button onClick={() => setEdit(now)}>放弃修改</button>
     </div>}

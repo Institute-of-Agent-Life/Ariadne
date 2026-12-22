@@ -34,7 +34,7 @@ export interface Task {
     provider: string; base_run: string; work_id: string; trial: boolean; confirmed: boolean
     result: { code_change: string; changes: { path: string; op: string; kind: string }[] | null
       reasons: { code: string; path?: string; detail?: string }[] | null; exit: { code?: number } } | null
-    observation: { execution: string; artifacts: string; outcome?: string; works: { id?: string; work_id?: string }[]
+    observation: { execution: string; artifacts: string; outcome?: string; works: { work_id: string; state: string; revision: number; active: boolean }[]
       reasons?: string[] } | null
     cancellations: { work_id: string; state: string }[]
   } | null

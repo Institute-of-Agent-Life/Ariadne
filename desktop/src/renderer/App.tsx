@@ -231,14 +231,14 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     refresh().catch((e: Error) => setError(e.message))
   }
 
-  // The desk leads back to the tree: to a run, with a correction to propose or
-  // a proposal to decide on.
-  function lead(run: string, to: Description | string) {
+  // The desk leads back to the tree: to a run, perhaps with a correction to
+  // propose or a proposal to decide on.
+  function lead(run: string, to?: Description | string) {
     for (const study of tree?.studies ?? []) {
       const branch = study.branches.find(b => b.runs.some(r => r.run_id === run))
       if (!branch) continue
       if (typeof to === 'string') setSought({ proposal: to, at: Date.now() })
-      else setSeed({ run, description: to })
+      else if (to) setSeed({ run, description: to })
       leaveDesk()
       return void navigate(() => load({ study: study.id, branch: branch.id, run, map: 'tree', object: { kind: 'run', id: run },
         anchor: null, sample: [], time: null }), run)

@@ -19,7 +19,7 @@ const conflictOf = (e: unknown) =>
   (e as { code?: string }).code === 'draft_conflict' ? (e as { reply: DraftConflict }).reply : undefined
 
 // A correction starts a proposal of its own. The task and its work stay.
-export type Lead = (run: string, to: Description | string) => void
+export type Lead = (run: string, to?: Description | string) => void
 
 export function Drafts({ tasks, lead }: { tasks: Task[]; lead: Lead }) {
   const [list, setList] = useState<DraftView[]>([])

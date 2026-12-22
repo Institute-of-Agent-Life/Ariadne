@@ -49,12 +49,12 @@ export function Desk({ place, hidden, lead, onMade }: {
       <div hidden={view !== 'new'}><NewTask place={place} channels={channels} after={enter} /></div>
       {view === 'rules' && <>
         <Channels place={place} list={channels} after={readChannels} />
-        <PolicyPanel place={place} channels={channels} />
+        <PolicyPanel place={place} channels={channels} after={readChannels} />
         <BudgetPanel place={place} channels={channels} />
       </>}
       {view === 'drafts' && <>
         <Drafts tasks={desk.tasks} lead={lead} />
-        <Ideas tick={tick} />
+        <Ideas tick={tick} tasks={desk.tasks} lead={lead} open={enter} />
       </>}
     </div>
     <aside>
