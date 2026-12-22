@@ -280,7 +280,9 @@ func checkProbe(ctx context.Context, r baseline.ProbeRecord, env []string, stdou
 		return err
 	}
 	err = cmd.Wait()
-	if e := cmd.Cancel(); e == nil {
+	// While the group holds only exited processes that nobody has reaped yet,
+	// macOS answers EPERM. Keep asking until the group is gone.
+	if e := cmd.Cancel(); e == nil || errors.Is(e, syscall.EPERM) {
 		for until := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 			if errors.Is(syscall.Kill(-cmd.Process.Pid, 0), syscall.ESRCH) {
 				break

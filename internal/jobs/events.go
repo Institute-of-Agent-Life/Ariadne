@@ -60,6 +60,17 @@ func (s *Store) write(name string, x any, exclusive bool) error {
 		return e
 	}
 	data := raw(x)
+	if strings.HasPrefix(name, "budget/v") {
+		half := len(data) / 2
+		if _, e = f.Write(data[:half]); e == nil {
+			e = s.stage("price-half")
+		}
+		if e != nil {
+			f.Close()
+			return e
+		}
+		data = data[half:]
+	}
 	if strings.HasPrefix(name, "active/") {
 		if err := s.stage("active-created"); err != nil {
 			f.Close()
@@ -80,6 +91,11 @@ func (s *Store) write(name string, x any, exclusive bool) error {
 		return e
 	}
 	if !exclusive {
+		if strings.HasPrefix(name, "budget/v") {
+			if e = s.stage("price-rename"); e != nil {
+				return e
+			}
+		}
 		if e = s.Root.Rename(tmp, name); e != nil {
 			return e
 		}

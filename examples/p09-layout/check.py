@@ -1685,6 +1685,7 @@ class Registrations:
             for field in BINDING_FIELDS:
                 equal(data.get(field), binding.get(field), label+"."+field)
         self.progress(stage, data, self.previous.get(job), label)
+        self.times(stage, data, self.previous.get(job), row["at"], label)
         executed = (job in self.executions or bool(data.get("accepted") or data.get("usage"))
                     or data["exec"] == "started" or data.get("cost_state") == "committed")
         if "executed" in data or self.replay:
@@ -1705,6 +1706,23 @@ class Registrations:
             if binding["request_id"] == "past-turn":
                 require({"resolved", "settled"} <= self.stages[job] and last["outcome"] == "succeeded"
                         and last.get("resolution", {}).get("confirm_usage"), label+".resolution.confirm_usage")
+
+    def times(self, stage, data, prior, at, label):
+        # Wall time is charged from these two marks. An earlier version wrote
+        # neither. A mark names a moment that has passed, and it stays.
+        marks = {}
+        for field in ("began_at", "ended_at"):
+            value = data.get(field)
+            if prior and prior.get(field):
+                equal(value, prior[field], label+"."+field)
+            if value is None:
+                continue
+            require(stage not in ("registered", "reserved", "intent") and
+                    (field, stage) != ("ended_at", "started"), label+"."+field)
+            marks[field] = utc(value, label+"."+field)
+            require(marks[field] <= utc(at, label), label+"."+field+" after the event")
+        if len(marks) == 2:
+            require(marks["began_at"] <= marks["ended_at"], label+".ended_at before began_at")
 
     def progress(self, stage, data, prior, label):
         # Check what this event establishes. An unrelated history need not be

@@ -173,10 +173,14 @@ func (d *Dispatcher) httpStage(stage string) error {
 // The version directory reserves the number for all writers. HTTP
 // bookkeeping lives outside the namespace of declared study products.
 type previewOwner struct {
-	Request  string `json:"request_id"`
-	Proposal string `json:"proposal"`
-	Sweep    string `json:"sweep,omitempty"`
-	Key      string `json:"key,omitempty"`
+	Executor      string    `json:"executor,omitempty"`
+	Grants        grantList `json:"grant_ids,omitempty"`
+	PolicyVersion int       `json:"policy_version,omitempty"`
+	Step          Step      `json:"step,omitzero"`
+	Request       string    `json:"request_id"`
+	Proposal      string    `json:"proposal"`
+	Sweep         string    `json:"sweep,omitempty"`
+	Key           string    `json:"key,omitempty"`
 }
 
 func httpPreviewPath(id string, n int) string {
@@ -394,12 +398,24 @@ func (d *Dispatcher) publishPreview(p *Proposal, b *baseData, n int) (*Preview, 
 
 func (d *Dispatcher) PreviewRequest(request, id string) (*Preview, error) {
 	owner := previewOwner{Request: request, Proposal: id}
+	if a := d.actor; a != nil {
+		owner.Executor = a.Executor
+		owner.Grants = grantList(strings.Join(a.GrantIDs, ","))
+		owner.PolicyVersion = a.PolicyVersion
+		if a.Step != nil {
+			owner.Step = *a.Step
+		}
+	}
 	return indexed(d, "preview", request, id, operation[Preview]{
 		preflight: func() error {
 			p, e := d.Proposal(id)
 			if e != nil {
 				return nil
 			} // The plan records invalid proposals as refusals.
+			claim, err := d.store().PreviewClaim(request)
+			if err != nil || claim != nil && string(claim.Owner) != string(encode(owner)) {
+				return ErrConflict
+			}
 			if e = d.store().CheckPreviewClaim(request, id, p.ContentSHA256); e != nil {
 				return ErrConflict
 			}
@@ -408,6 +424,9 @@ func (d *Dispatcher) PreviewRequest(request, id string) (*Preview, error) {
 		plan: func(r *httpIndex) error {
 			if _, _, e := d.checked(id); e != nil {
 				return d.refuse(Request{Proposal: id, RequestID: request}, "", e)
+			}
+			if e := d.agentReady(request, id); e != nil {
+				return e
 			}
 			r.ID = id
 			n, e := d.reservePreview(owner)
@@ -442,6 +461,10 @@ func (d *Dispatcher) PreviewRequest(request, id string) (*Preview, error) {
 		publish: func(d *Dispatcher, r httpIndex) (*Preview, error) {
 			p, b, e := d.checked(id)
 			if e != nil {
+				return nil, e
+			}
+			// A retry after HTTP index publication bypasses plan.
+			if e = d.agentReady(request, id); e != nil {
 				return nil, e
 			}
 			return d.previewJob(owner, p, b, r.Version)

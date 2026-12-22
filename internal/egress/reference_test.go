@@ -1,0 +1,292 @@
+package egress
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"maps"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func task(t *testing.T, s *jobs.Store, id, study string) {
+	must(t, s.Locked(func() error { return s.Task(jobs.Task{ID: id, Study: study, Channel: "fake", By: "synthetic"}) }))
+}
+func inputRef(t *testing.T, s *jobs.Store, id, text string) Reference {
+	t.Helper()
+	key, e := RecordInput(s, id, "synthetic", text)
+	must(t, e)
+	return Reference{Kind: "input", TaskID: id, ID: key}
+}
+func makeReply(t *testing.T, s *jobs.Store, id, task string, ctx Record, alter func([]byte) []byte) Reference {
+	t.Helper()
+	b := jobs.Binding{Kind: "model_turn", RequestID: id, TaskID: task, ContextID: ctx.ID, ContextSHA256: ctx.SHA256, Executor: ctx.Recipient, OriginStep: id, StepKey: id}
+	j, e := s.ExecuteExternal(b, func(j *jobs.Job) error {
+		if e := s.Accept(j.ID, "provider-1"); e != nil {
+			return e
+		}
+		text := "核對完成"
+		usage := int64(1)
+		x := jobs.Turn{Schema: "ariadne.turn/v1", JobID: j.ID, TaskID: j.TaskID, RequestID: j.RequestID, ContextID: j.ContextID, ContextSHA256: j.ContextSHA256, Channel: ctx.Channel, Provider: "provider-1", At: time.Now().UTC(), Response: response{Text: text, ToolCalls: []jobs.ToolCall{}}, Usage: &usage}
+		x.Model.Requested = "fixture"
+		x.Model.Reported = "fixture"
+		raw := jsonBytes(x)
+		if alter != nil {
+			raw = alter(raw)
+		}
+		dir := "tasks/" + task + "/turns"
+		if e := s.Root.MkdirAll(dir, 0700); e != nil {
+			return e
+		}
+		if e := s.Root.WriteFile(dir+"/"+j.ID+".json", raw, 0600); e != nil {
+			return e
+		}
+		digest := hash(raw)
+		if id == "unsigned" {
+			digest = ""
+		}
+		return s.FinishExternal(j.ID, jobs.Receipt{Outcome: "succeeded", ReplySHA256: digest})
+	})
+	must(t, e)
+	return Reference{Kind: "reply", ID: j.ID}
+}
+
+var template = Reference{Kind: "template", ID: "system"}
+
+func TestReferences(t *testing.T) {
+	c := fixture(t)
+	s := workspace(t)
+	task(t, s, "task", "t01")
+	task(t, s, "foreign", "another")
+	in := inputRef(t, s, "task", "核對單位")
+	report := Report{Run: c.run.ID, Units: []string{"01-2025-03"}}
+	pub, e := c.Publish(s, "table", summary, report)
+	must(t, e)
+	previous := Reference{Kind: "published", ID: pub.ID}
+	answer := makeReply(t, s, "turn", "task", pub, nil)
+	state := Reference{Kind: "status", ID: answer.ID}
+	refs := []Reference{template, in, answer, state, previous}
+	stage := func(id string, a Access, refs ...Reference) Record {
+		t.Helper()
+		rec, e := c.Stage(s, id, a, refs)
+		must(t, e)
+		return rec
+	}
+	deny := func(id string, a Access, refs ...Reference) {
+		t.Helper()
+		if _, e := c.Stage(s, id, a, refs); !errors.Is(e, ErrRestricted) {
+			t.Fatalf("%s: %v", id, e)
+		}
+		if _, e := s.Root.Stat("egress/" + id); !os.IsNotExist(e) {
+			t.Fatalf("visible %s", id)
+		}
+	}
+	rec := stage("combined", summary, refs...)
+	want := jsonBytes([]any{instructions, "核對單位", map[string]any{"text": "核對完成", "tool_calls": []any{}}, map[string]any{"job_id": answer.ID, "kind": "model_turn", "exec": "exited", "outcome": "succeeded", "waiting": nil}, json.RawMessage(read(t, s, content(pub.ID)))})
+	if !bytes.Equal(want, read(t, s, content(rec.ID))) || hash(want) != rec.SHA256 || rec.Bytes != len(want) {
+		t.Fatal(string(want))
+	}
+	for _, name := range []string{"tasks/task/inputs/" + in.ID + ".json", "tasks/task/turns/" + answer.ID + ".json", "jobs/" + answer.ID + "/job.json", content(pub.ID), receipt(pub.ID), content(rec.ID), receipt(rec.ID), ledger(summary.Recipient)} {
+		t.Logf("EXAMPLE %s %s", name, read(t, s, name))
+	}
+	stage("other-status", other, state)
+	for _, u := range []struct{ name, value string }{{"object", `{"tokens":1}`}, {"string", `"1"`}, {"fraction", "1.2"}, {"negative", "-1"}, {"missing", ""}, {"null", "null"}} {
+		t.Run("usage-"+u.name, func(t *testing.T) {
+			id := "usage-" + u.name
+			ref := makeReply(t, s, id, "task", pub, func(raw []byte) []byte {
+				if u.value == "" {
+					return bytes.Replace(raw, []byte(`"usage":1,`), nil, 1)
+				}
+				return bytes.Replace(raw, []byte(`"usage":1`), []byte(`"usage":`+u.value), 1)
+			})
+			if u.value == "null" {
+				stage(id, summary, ref)
+			} else {
+				deny(id, summary, ref)
+			}
+		})
+	}
+	deny("nested", summary, Reference{Kind: "published", ID: "combined"})
+	deny("recipient", other, previous)
+	deny("wrong-job", other, answer)
+	deny("missing", summary, Reference{Kind: "published", ID: "not-published"})
+	deny("denied", summary, Reference{Kind: "published", ID: "recipient"})
+	deny("unknown", summary, Reference{Kind: "file", ID: "stat"})
+	deny("attached", summary, Reference{Kind: "template", ID: "system", Seed: "927,1"})
+	deny("foreign-input", summary, inputRef(t, s, "foreign", "hello"))
+	alien := makeReply(t, s, "other-turn", "foreign", pub, nil)
+	deny("foreign-job", summary, alien)
+	deny("foreign-status", summary, Reference{Kind: "status", ID: alien.ID})
+	deny("unsigned", summary, makeReply(t, s, "unsigned", "task", pub, nil))
+	for i, mutate := range []func([]byte) []byte{
+		func(b []byte) []byte { return bytes.Replace(b, []byte(`"response":`), []byte(`"RESPONSE":`), 1) },
+		func(b []byte) []byte {
+			return bytes.Replace(b, []byte(`"request_id":`), []byte(`"bad":1,"request_id":`), 1)
+		},
+		func(b []byte) []byte {
+			return bytes.Replace(b, []byte(`"response":`), []byte(`"response":{},"response":`), 1)
+		},
+		func(b []byte) []byte { return bytes.Replace(b, []byte(`,"tool_calls":[]`), nil, 1) },
+		func(b []byte) []byte { return bytes.Replace(b, []byte(`"provider-1"`), []byte(`"provider-2"`), 1) },
+		func(b []byte) []byte {
+			return bytes.Replace(b, []byte(`"context_id":"table"`), []byte(`"context_id":"changed"`), 1)
+		},
+	} {
+		id := fmt.Sprintf("mutated-%d", i)
+		deny(id, summary, makeReply(t, s, id, "task", pub, mutate))
+	}
+	for _, raw := range []string{`{"run":"base","n":999}`, `{"coefficient":9}`, `{"units":[{"members":{}}]}`, `{"added":1}`, `{"labels":[]}`, `{"removed":2}`} {
+		if json.Unmarshal([]byte(raw), &Report{}) == nil {
+			t.Fatal(raw)
+		}
+	}
+	if json.Unmarshal([]byte(`{"kind":"input","content":"raw"}`), &Reference{}) == nil {
+		t.Fatal("raw content")
+	}
+	for i, path := range []string{"tasks/task/inputs/" + in.ID + ".json", "tasks/task/turns/" + answer.ID + ".json"} {
+		orig := read(t, s, path)
+		changed := bytes.Replace(orig, []byte("核對"), []byte("更改"), 1)
+		must(t, s.Root.WriteFile(path, changed, 0600))
+		deny(fmt.Sprint("changed-", i), summary, []Reference{in, answer}[i])
+		must(t, s.Root.WriteFile(path, orig, 0600))
+		stage(fmt.Sprint("restored-", i), summary, []Reference{in, answer}[i])
+	}
+	bad := pub
+	bad.SHA256 = hash(nil)
+	deny("wrong-hash", summary, makeReply(t, s, "hash", "task", bad, nil))
+
+	must(t, s.Root.Remove(receipt(pub.ID)))
+	deny("missing-context", summary, answer)
+	if restored, err := c.Publish(s, pub.ID, summary, report); err != nil || restored != pub {
+		t.Fatal(restored, err)
+	}
+	stage("again", summary, answer)
+	full := summary
+	full.Level = "full"
+	fp, e := c.Publish(s, "full", full, report)
+	must(t, e)
+	deny("full-published", full, Reference{Kind: "published", ID: fp.ID})
+	fa := makeReply(t, s, "full-turn", "task", fp, nil)
+	deny("full-summary", summary, fa)
+	stage("full-ok", full, fa)
+	ex := selectText(t, s, c, pick{"c00001", 2, 4})
+	grant(t, s, c, ex, 1)
+	ep, e := c.Publish(s, "excerpt", ex, report)
+	must(t, e)
+	if b := string(read(t, s, content(ep.ID))); !strings.Contains(b, `"text":"我就"`) || strings.Contains(b, "没问") {
+		t.Fatal(b)
+	}
+	ea := makeReply(t, s, "ex-turn", "task", ep, nil)
+	prev := Reference{Kind: "published", ID: ep.ID}
+	grant(t, s, c, ex, 0)
+	deny("full-excerpt", ex, fa)
+	grant(t, s, c, ex, 1)
+	diff := selectText(t, s, c, pick{"c00002", 2, 4})
+	for i, ref := range []Reference{ea, prev} {
+		id := fmt.Sprintf("inherit-%d-", i)
+		deny(id+"level", summary, ref)
+		deny(id+"spent", ex, ref)
+		grant(t, s, c, diff, 0)
+		deny(id+"different", diff, ref)
+		grant(t, s, c, ex, 0)
+		p, e := policy.Current(s, ex.Study)
+		must(t, e)
+		p.Grants[0].ExpiresAt = time.Now().Add(-time.Hour)
+		must(t, policy.Publish(s, p, true, p.Version))
+		deny(id+"expired", ex, ref)
+		p.Grants = nil
+		must(t, policy.Publish(s, p, true, p.Version+1))
+		deny(id+"revoked", ex, ref)
+		if again, e := c.Publish(s, "excerpt", ex, report); e != nil || again != ep {
+			t.Fatal("retry", e)
+		}
+		fresh := ex
+		fresh.GrantID = id + "new"
+		grant(t, s, c, fresh, 1)
+		stage(id+"ok", fresh, ea, prev)
+		stage(id+"ok", fresh, ea, prev)
+		deny(id+"once", fresh, ref)
+		grant(t, s, c, ex, 1)
+	}
+}
+
+func TestRejectionAndNames(t *testing.T) {
+	c := fixture(t)
+	s := workspace(t)
+	task(t, s, "task", "t01")
+	for _, id := range []string{"ledger", "Ledger", "requests", "REQUESTS", "x.json", ".tmp-a", "A"} {
+		if _, e := c.Stage(s, id, summary, []Reference{template}); e == nil {
+			t.Error(id)
+		}
+	}
+	if _, e := c.Stage(s, "safe", summary, []Reference{template}); e != nil {
+		t.Fatal(e)
+	}
+	b := read(t, s, content("safe"))
+	r := Report{Run: c.run.ID, Units: []string{"01-2025-03"}}
+	publish(t, c, s, "one", summary, r)
+	publish(t, c, s, "two", other, r)
+	if !bytes.Equal(b, read(t, s, content("safe"))) {
+		t.Error("copy overwritten")
+	}
+	if _, e := c.Stage(s, "safe", summary, []Reference{template}); e != nil {
+		t.Fatal(e)
+	}
+	if files, e := visibleFiles(s, "egress/safe"); e != nil || len(files) != 1 || files[0] != "content.json" {
+		t.Fatal(files, e)
+	}
+	bad := summary
+	bad.Level = "短句甲"
+	if _, e := c.Stage(s, "unsafe", bad, []Reference{template}); e == nil {
+		t.Fatal("bad level")
+	}
+	if _, e := s.Root.Stat(receipt("unsafe")); !os.IsNotExist(e) {
+		t.Error("wrote invalid level")
+	}
+	first, second := inputRef(t, s, "task", "短句"), inputRef(t, s, "task", "甲")
+	if _, e := c.Stage(s, "split", summary, []Reference{first, second}); e == nil {
+		t.Fatal("split text")
+	}
+	if _, e := c.Stage(s, "safe-split", summary, []Reference{first, inputRef(t, s, "task", "乙")}); e != nil {
+		t.Fatal(e)
+	}
+}
+
+func TestRejectedBodies(t *testing.T) {
+	c := fixture(t)
+	s := workspace(t)
+	task(t, s, "task", "t01")
+	refs := []Reference{template}
+	_, e := c.Stage(s, "valid", summary, refs)
+	must(t, e)
+	before := snapshot(t, s)
+	bad := summary
+	bad.Level = "短句甲"
+	result, e := c.Stage(s, "invalid", bad, refs)
+	if e == nil || !maps.Equal(before, snapshot(t, s)) || strings.Contains(e.Error()+string(jsonBytes(result)), bad.Level) {
+		t.Fatal("invalid metadata disclosed")
+	}
+	for i, split := range [][3]string{{"短句", "甲", "乙"}, {"c00", "001", "000"}, {"没问我就", "把内容改", "試驗"}} {
+		first := inputRef(t, s, "task", split[0])
+		for j, suffix := range split[1:] {
+			id := fmt.Sprintf("pair-%d-%d", i, j)
+			second := inputRef(t, s, "task", suffix)
+			rec, e := c.Stage(s, id, summary, []Reference{first, second})
+			if j == 0 {
+				if !errors.Is(e, ErrRestricted) || rec.Passed || bytes.Contains(read(t, s, receipt(id)), []byte(split[0]+suffix)) {
+					t.Fatal(id)
+				}
+				if _, e = s.Root.Stat(content(id)); !os.IsNotExist(e) {
+					t.Fatal("visible", id)
+				}
+			} else {
+				must(t, e)
+			}
+		}
+	}
+}
