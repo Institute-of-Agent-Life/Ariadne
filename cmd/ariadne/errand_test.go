@@ -256,7 +256,8 @@ func (f *errandFixture) reaches(t *testing.T, task, state string) (v errandTask)
 	return v
 }
 
-func (f *errandFixture) passed(t *testing.T, id string) bool {
+// shown is what the window sees without asking the channel anything.
+func (f *errandFixture) shown(t *testing.T, id string) agent.Access {
 	t.Helper()
 	var v struct {
 		Channels []struct {
@@ -267,11 +268,14 @@ func (f *errandFixture) passed(t *testing.T, id string) bool {
 	f.api.ask(t, 200, "channels", nil, &v)
 	for _, c := range v.Channels {
 		if c.ID == id && c.Access != nil {
-			return c.Access.SamplePassed.Passed
+			return *c.Access
 		}
 	}
 	t.Fatal(string(encodeTest(v)))
-	return false
+	return agent.Access{}
+}
+func (f *errandFixture) passed(t *testing.T, id string) bool {
+	return f.shown(t, id).SamplePassed.Passed
 }
 
 // An assistant works only on content that was shown and confirmed. A channel
@@ -279,6 +283,17 @@ func (f *errandFixture) passed(t *testing.T, id string) bool {
 func TestErrandAssistant(t *testing.T) {
 	t.Parallel()
 	f := errandSetup(t)
+	// The permission came after the last probe, and it can go again.
+	for _, id := range []string{"helper", "yuki"} {
+		if a := f.shown(t, id); !a.Authorized.Passed {
+			t.Fatal(string(encodeTest(a)))
+		}
+	}
+	f.publish(t, func(now *policy.Policy) { now.Grants = nil })
+	if a := f.shown(t, "helper"); a.Authorized.Passed || !a.Authenticated.Passed {
+		t.Fatal(string(encodeTest(a)))
+	}
+	f.publish(t, func(*policy.Policy) {})
 	if a := f.probe(t, "helper", "after"); !a.Authorized.Passed {
 		t.Fatal(string(encodeTest(a)))
 	}

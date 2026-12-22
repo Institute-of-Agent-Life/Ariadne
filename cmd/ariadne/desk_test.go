@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
@@ -21,6 +22,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
 )
 
 type obj = map[string]any
@@ -157,6 +159,16 @@ func TestDesk(t *testing.T) {
 		t.Fatal(v.State)
 	}
 	turns := len(v.Agent.Turns)
+	// The next core says the same without asking the model again.
+	var core serve.Core
+	api.ask(t, 200, "core", nil, &core)
+	require(t, syscall.Kill(core.PID, syscall.SIGTERM))
+	ended(t, api)
+	f.api = f.serve(t)
+	api = f.api
+	if later := f.settled(t, id); later.State != v.State || len(later.Agent.Turns) != turns {
+		t.Fatal(later.State, v.State)
+	}
 
 	take := obj{"request_id": "take", "body": obj{"by": "tester"}}
 	var held struct {
@@ -172,6 +184,7 @@ func TestDesk(t *testing.T) {
 	// Permission for the run arrives too late, whoever asks for it.
 	call, e := f.Jobs().Get(v.State.Job)
 	require(t, e)
+	api.refused(t, 404, "not_found", "code-grants/"+call.Proposal, nil) // it changes no code
 	status, e := f.ProposalStatus(call.Proposal)
 	require(t, e)
 	_, e = f.Authorize("tester", "", []branch.Item{{Proposal: call.Proposal, Version: status.Previews[len(status.Previews)-1]}}, 1)
