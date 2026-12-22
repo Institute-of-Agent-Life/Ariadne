@@ -89,7 +89,7 @@ func TestAnalysis(t *testing.T) {
 		},
 		"comparisons": func(a *Analysis) { a.Comparisons = []Extra{{"x", a.Primary}, {"x", a.Primary}} },
 		"manifest": func(a *Analysis) {
-			a.Manifest = edit(t, a.Manifest, map[string]string{"by": "x", "digest": "y"}, "confirmation")
+			a.Manifest = edit(t, a.Manifest, map[string]string{"digest": "y"}, "confirmation")
 		},
 		"manifest.files.input.csv": func(a *Analysis) { a.Manifest = edit(t, a.Manifest, strings.Repeat("a", 64), "files", 0, "sha256") },
 		"manifest.steps.outputs":   func(a *Analysis) { a.Decl = edit(t, a.Decl, "out/other.json", "output") },
