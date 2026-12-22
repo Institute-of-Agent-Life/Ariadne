@@ -173,21 +173,23 @@ func (d *desk) once(id, what string, body []byte, found, run func() (any, error)
 		return nil, e
 	}
 	var v any
-	if old.SHA256 != "" && !old.Failed && found != nil {
+	cut := old.SHA256 != "" && !old.Failed
+	if cut && found != nil {
 		if v, e = found(); e != nil {
 			return nil, e
 		}
 	}
 	if v == nil {
-		if old.SHA256 == "" || old.Failed {
+		if !cut {
 			old = done{SHA256: digest, What: what, At: time.Now().UTC().Format(time.RFC3339Nano)}
 			if e = d.keep(name, old); e != nil {
 				return nil, e
 			}
 		}
 		if v, e = run(); e != nil {
-			// After any other error the effect is as unknown as after a crash.
-			if n, code := status(e); n < 500 && code != "unverified" {
+			// After any other error the effect is as unknown as after a crash, and
+			// a refusal now says nothing about an earlier attempt.
+			if n, code := status(e); n < 500 && code != "unverified" && !cut {
 				old.Failed = true
 				e = errors.Join(e, d.keep(name, old))
 			}
@@ -213,14 +215,22 @@ func (c *visit) overruled(request string) (bool, error) {
 	if e != nil {
 		return false, e
 	}
+	since, e := time.Parse(time.RFC3339Nano, mine.At)
+	if e != nil {
+		return false, jobs.ErrUnverified
+	}
 	for _, name := range names {
 		var x done
 		data, e := c.work.ReadFile("core-requests/" + name)
 		if e != nil || json.Unmarshal(data, &x) != nil {
 			return false, errors.Join(e, jobs.ErrUnverified)
 		}
+		at, e := time.Parse(time.RFC3339Nano, x.At)
+		if e != nil {
+			return false, jobs.ErrUnverified
+		}
 		dir, op := path.Split(x.What)
-		if x.At > mine.At && !x.Failed && dir == path.Dir(mine.What)+"/" && (op == "pause" || op == "resume") {
+		if at.After(since) && !x.Failed && dir == path.Dir(mine.What)+"/" && (op == "pause" || op == "resume") {
 			return true, nil
 		}
 	}
@@ -333,7 +343,7 @@ func (d *desk) serve(w http.ResponseWriter, r *http.Request, path []string, body
 		if !ok || x.method != r.Method {
 			continue
 		}
-		v, e := x.run(&visit{d, r, id, body})
+		v, e := d.engine.during(r.Method != "GET", func() (any, error) { return x.run(&visit{d, r, id, body}) })
 		var c *jobs.DraftConflict
 		switch {
 		case errors.As(e, &c):
@@ -502,7 +512,7 @@ func (c *visit) dir(name string) ([]string, error) {
 	}
 	defer f.Close()
 	names, e := f.Readdirnames(-1)
-	names = slices.DeleteFunc(names, func(s string) bool { return !plainID.MatchString(s) })
+	names = slices.DeleteFunc(names, func(s string) bool { return !plainID.MatchString(strings.TrimSuffix(s, ".json")) })
 	slices.Sort(names)
 	return names, e
 }
@@ -569,8 +579,13 @@ func (c *visit) pausedJob(request string, _ nothing) (any, error) {
 	return c.job(c.id)
 }
 
-func (c *visit) resumedJob(request string, _ approval) (any, error) {
-	if r, e := policy.RiskState(c.s, c.id); e == nil && r.Approved {
+// resumedJob takes an approval for done only once the job went on with it.
+func (c *visit) resumedJob(request string, in approval) (any, error) {
+	j, e := c.s.Get(c.id)
+	if e != nil {
+		return nil, e
+	}
+	if r, e := policy.RiskState(c.s, c.id); e == nil && r.Approved && in.Reason != "" && r.Approval == in.Reason && j.Waiting != "paused" {
 		return c.job(c.id)
 	}
 	return c.pausedJob(request, nothing{})
@@ -585,43 +600,58 @@ func (c *visit) resolvedJob(_ string, in jobs.Resolution) (any, error) {
 		}
 		return map[string]any{"conflict": x}, nil
 	}
-	if e != nil || j.Resolution == nil || !same(*j.Resolution, in) {
+	// A cost that was accepted but not yet charged is charged by running again.
+	if e != nil || j.Resolution == nil || !same(*j.Resolution, in) || in.Usage != nil && j.CostState != "settled" {
 		return nil, e
 	}
 	return c.job(c.id)
 }
 
+// policySet and budgetSet look at the version that the request would have made.
+// A later one may have replaced it since.
 func (c *visit) policySet(_ string, in policyRequest) (any, error) {
-	now, e := policy.Current(c.s, c.id)
-	if e != nil {
+	if _, e := policy.Current(c.s, c.id); e != nil {
+		return nil, e
+	}
+	made, e := policy.Version(c.s, c.id, in.Base+1)
+	if errors.Is(e, os.ErrNotExist) {
+		return nil, nil
+	} else if e != nil {
 		return nil, e
 	}
 	want := in.Policy
-	want.Schema, want.Version, want.AlwaysAsk = now.Schema, now.Version, now.AlwaysAsk
-	if now.Version != in.Base+1 || !same(now, want) {
+	want.Schema, want.Version, want.AlwaysAsk = made.Schema, made.Version, made.AlwaysAsk
+	if !same(made, want) {
 		return nil, nil
 	}
-	return now, nil
+	return made, nil
 }
 
 func (c *visit) budgetSet(_ string, in budgetRequest) (any, error) {
-	now, e := budget.Current(c.s)
-	if e != nil {
+	made, e := budget.Version(c.s, in.Base+1)
+	if errors.Is(e, os.ErrNotExist) {
+		return nil, nil
+	} else if e != nil {
 		return nil, e
 	}
 	want := in.Config
-	want.Schema, want.Version = now.Schema, now.Version
-	if now.Version != in.Base+1 || !same(now, want) {
+	want.Schema, want.Version = made.Schema, made.Version
+	if !same(made, want) {
 		return nil, nil
 	}
-	return now, nil
+	return made, nil
 }
 
 func (c *visit) budgetConfirmed(_ string, in costRequest) (any, error) {
 	if !plainID.MatchString(in.Job) {
 		return nil, lineage.ErrBadRequest
 	}
-	if j, e := c.s.Get(in.Job); e != nil || j.Waiting == "budget_confirm" {
+	j, e := c.s.Get(in.Job)
+	if e != nil {
+		return nil, e
+	}
+	// Confirming the same amount again does no harm and lets the job go on.
+	if n, e := budget.Confirmed(c.s, in.Job); e != nil || n != in.Amount || j.Waiting != "" {
 		return nil, e
 	}
 	return c.job(in.Job)

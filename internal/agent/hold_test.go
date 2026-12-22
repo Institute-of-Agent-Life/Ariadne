@@ -1,7 +1,9 @@
 package agent
 
 import (
+	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -110,6 +112,40 @@ func TestHeldElsewhere(t *testing.T) {
 	}
 }
 
+// A call that was handed out is given up if a damaged record keeps the last
+// check from telling whether the task was taken over.
+func TestUnreadableTakeover(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	id := f.task("taken", "model/normal.json")
+	const broken = "takeovers/x.json"
+	var call string
+	f.fault = func(at string) error {
+		if at != "external-delivered" || call != "" {
+			return nil
+		}
+		list, e := f.s.Active()
+		must(t, e)
+		for _, j := range list {
+			if j.Tool == "propose" && j.Exec == "intent" {
+				call = j.ID
+				must(t, f.s.Root.MkdirAll("takeovers", 0700))
+				must(t, f.s.Root.WriteFile(broken, []byte("{"), 0600))
+			}
+		}
+		return nil
+	}
+	if _, e := f.Advance(t.Context(), id); e == nil {
+		t.Fatal("went on")
+	}
+	f.fault = nil
+	must(t, f.s.Root.Remove(broken))
+	must(t, f.s.Recover())
+	if j := f.job(call); j.Exec != "abandoned" || j.CostState != "settled" || j.Cost != 0 || !j.NeverRan() || len(f.events("proposal")) != 0 {
+		t.Fatal(string(encode(j)))
+	}
+}
+
 // A takeover can finish after a call was handed out. The call does not run.
 func TestTakenCall(t *testing.T) {
 	t.Parallel()
@@ -187,8 +223,85 @@ func TestHandoffDecisions(t *testing.T) {
 			if said := strings.Contains(body, text); said != (name == "kept") || strings.Contains(body, "阈值未定") != said || strings.Contains(body, "内容不能提供给你") == said {
 				t.Fatal(said, body)
 			}
+			// The copy of the words says where they come from.
+			files, e := filepath.Glob(filepath.Join(f.s.Root.Name(), "tasks", to, "inputs", "*.json"))
+			must(t, e)
+			copies := 0
+			for _, file := range files {
+				data, e := os.ReadFile(file)
+				must(t, e)
+				has := strings.Contains(string(data), "阈值未定")
+				if has != strings.Contains(string(data), `"takeover_id":"`+jobs.TakeoverID("take")+`"`) {
+					t.Fatal(string(data))
+				}
+				if has {
+					copies++
+				}
+			}
+			if copies != map[string]int{"kept": 1}[name] {
+				t.Fatal(copies)
+			}
 			if h, e := f.handoff(to); e != nil || len(h.Returned) != 1 || h.Returned[0].Withheld != (name == "restricted") {
 				t.Fatal(h.Returned, e)
+			}
+		})
+	}
+}
+
+// A new task never starts from a handoff that misses a decision: not while the
+// source is taken over, and not if a takeover came and went meanwhile.
+func TestHandoffTaken(t *testing.T) {
+	t.Parallel()
+	for _, when := range []string{"before", "between", "between, still held"} {
+		t.Run(when, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			q, next := f.request("first", "model/normal.json"), f.request("second", "model/handoff_b.json")
+			next.Settings = f.settings("two", "model/handoff_b.json")
+			f.permit("summary", actions, q.Settings, next.Settings)
+			f.trust(q.Settings, next.Settings)
+			id := f.start(q)
+			f.advance(id, "waiting", "authorization")
+			take := func() {
+				_, e := f.s.TakeOver("take", id, "r", policy.Local())
+				must(t, e)
+			}
+			back := func() {
+				_, e := f.s.HandBack(id, jobs.Handback{TakeoverID: jobs.TakeoverID("take"), RequestID: "back", By: "r", Exceptions: []string{"单位甲不恢复"}})
+				must(t, e)
+			}
+			want := jobs.ErrTaken
+			switch when {
+			case "before":
+				take()
+			case "between":
+				want = jobs.ErrConflict
+				f.at("handoff-ready", 1, func() { take(); back() })
+			default:
+				f.at("handoff-ready", 1, take)
+			}
+			if _, e := f.Continue(id, next); !errors.Is(e, want) {
+				t.Fatal(e)
+			}
+			f.fault = nil
+			if when != "between" {
+				back()
+			}
+			// The same request may not go on from the old summary.
+			if when != "before" {
+				if _, e := f.Continue(id, next); !errors.Is(e, jobs.ErrConflict) {
+					t.Fatal(e)
+				}
+				next.RequestID = "third"
+			}
+			to, e := f.Continue(id, next)
+			must(t, e)
+			n := f.sent()
+			if _, e = f.Advance(t.Context(), to); e != nil && f.sent() == n {
+				t.Fatal(e)
+			}
+			if body := string(f.bodies[n]); !strings.Contains(body, "单位甲不恢复") {
+				t.Fatal(body)
 			}
 		})
 	}

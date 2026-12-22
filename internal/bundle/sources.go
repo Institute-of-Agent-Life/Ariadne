@@ -286,6 +286,15 @@ func scan(runs, work string, s Study, eventsOnly bool) (*catalog, error) {
 	return c, nil
 }
 
+// returned reports a task input with the words of a handback, which is itself
+// withheld.
+func returned(data []byte) bool {
+	var x struct {
+		Takeover string `json:"takeover_id"`
+	}
+	return json.Unmarshal(data, &x) == nil && x.Takeover != ""
+}
+
 func (c *catalog) filter(q Request) (map[string]Reason, error) {
 	withheld := map[string]Reason{}
 	var unresolved, shared []string
@@ -329,6 +338,8 @@ func (c *catalog) filter(q Request) (map[string]Reason, error) {
 		case o == local|foreign:
 			shared = append(shared, p)
 			withheld[p] = Shared
+		case f.class == Task && returned(f.data):
+			withheld[p] = Unclassified
 		}
 		if q.Profile == Share && (withheld[p] == Shared || withheld[p] == Unclassified || withheld[p] == Undeclared) {
 			f.class = Unknown

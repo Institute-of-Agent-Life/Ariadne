@@ -174,15 +174,21 @@ func (s *Store) stopTaken() error {
 		return e
 	}
 	for _, t := range list {
-		for _, id := range t.Jobs {
-			j, e := s.Get(id)
-			if e != nil {
+		if e = s.stopFor(t); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+func (s *Store) stopFor(t Takeover) error {
+	for _, id := range t.Jobs {
+		j, e := s.Get(id)
+		if e != nil {
+			return e
+		}
+		if !j.Terminal() {
+			if e = s.stopLocked(j); e != nil {
 				return e
-			}
-			if !j.Terminal() {
-				if e = s.stopLocked(j); e != nil {
-					return e
-				}
 			}
 		}
 	}
@@ -223,6 +229,11 @@ func (s *Store) HandBack(task string, b Handback) (Handback, error) {
 			}
 			b = *old
 			return nil
+		}
+		// The takeover may have been cut off before it asked. Afterwards nobody
+		// asks for it any more.
+		if e = s.stopFor(t); e != nil {
+			return e
 		}
 		b.At = time.Now().UTC().Format(time.RFC3339Nano)
 		return s.decide(gaveBack, t.TaskID, handbackFile(t.ID), b)

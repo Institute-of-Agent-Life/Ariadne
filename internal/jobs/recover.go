@@ -262,6 +262,9 @@ func (s *Store) recoverOne(j *Job) error {
 		}
 		return s.abandon(j)
 	case "exited":
+		if r := j.Resolution; r != nil && r.Usage != nil && j.CostState != "settled" {
+			return s.settle(j, r.ProviderID, *r.Usage)
+		}
 		if j.Kind == "model_turn" && j.Outcome == "succeeded" && j.CostState != "settled" && j.Receipt != nil && j.Receipt.ReplySHA256 != "" {
 			// FinishExternal can precede the adapter's own Settle call.
 			lease, e := s.lock(j.dir()+"run.lock", true)
@@ -273,9 +276,6 @@ func (s *Store) recoverOne(j *Job) error {
 			}
 			defer lease.Close()
 			return s.recoverTurn(j)
-		}
-		if r := j.Resolution; r != nil && r.Usage != nil && j.CostState != "settled" {
-			return s.settle(j, r.ProviderID, *r.Usage)
 		}
 		if j.script() && j.CostState == "reserved" {
 			return s.settle(j, "local", 0)
