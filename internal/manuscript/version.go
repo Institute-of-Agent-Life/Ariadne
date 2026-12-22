@@ -139,6 +139,7 @@ func succeed(old, now *Structure, ties []Tie) (*succession, error) {
 		}
 	}
 	s.cells()
+	s.captions()
 	slices.SortFunc(s.pairs, func(x, y match) int { return cmp.Or(x.old-y.old, x.new-y.new) })
 	s.renamed()
 	s.wholes()
@@ -178,7 +179,7 @@ func partner(names ...[2][]string) map[int]int {
 	return out
 }
 
-func named[T any](list []T, name func(T) string) []string {
+func called[T any](list []T, name func(T) string) []string {
 	out := []string{}
 	for _, x := range list {
 		out = append(out, norm(name(x)))
@@ -211,11 +212,11 @@ func (s *succession) partners() {
 	names := func(x *Structure) side {
 		text := x.texts()
 		return side{
-			named(x.Sections, func(x Section) string { return x.Title }),
-			named(x.Tables, func(x Table) string { return text[x.Caption] }), named(x.Tables, func(x Table) string { return x.Label }),
-			named(x.Figures, func(x Figure) string { return x.File }), named(x.Figures, func(x Figure) string { return text[x.Caption] }),
-			named(x.Figures, func(x Figure) string { return x.Label }),
-			named(x.Footnotes, func(x Footnote) string { return text[x.Paragraph] }), named(x.Footnotes, func(x Footnote) string { return x.Label }),
+			called(x.Sections, func(x Section) string { return x.Title }),
+			called(x.Tables, func(x Table) string { return text[x.Caption] }), called(x.Tables, func(x Table) string { return x.Label }),
+			called(x.Figures, func(x Figure) string { return x.File }), called(x.Figures, func(x Figure) string { return text[x.Caption] }),
+			called(x.Figures, func(x Figure) string { return x.Label }),
+			called(x.Footnotes, func(x Footnote) string { return text[x.Paragraph] }), called(x.Footnotes, func(x Footnote) string { return x.Label }),
 		}
 	}
 	a, b := names(s.old), names(s.new)
@@ -249,6 +250,39 @@ func (s *succession) renamed() {
 		}
 		if best >= 0 {
 			s.sections[i], taken[best] = best, true
+		}
+	}
+}
+
+// captions pairs the captions of the same table or figure, however different they
+// are.
+func (s *succession) captions() {
+	paired := [2]map[int]bool{{}, {}}
+	for _, m := range s.pairs {
+		paired[0][m.old], paired[1][m.new] = true, true
+	}
+	only := func(x *Structure, all []spot, paragraph string) int {
+		of := func(p spot) bool { return x.Paragraphs[p.paragraph].ID == paragraph }
+		i := slices.IndexFunc(all, of)
+		if i >= 0 && slices.ContainsFunc(all[i+1:], of) {
+			return -1
+		}
+		return i
+	}
+	add := func(old, now string) {
+		i, j := only(s.old, s.from, old), only(s.new, s.to, now)
+		if i >= 0 && j >= 0 && !paired[0][i] && !paired[1][j] {
+			s.pairs = append(s.pairs, match{i, j, Span{0, len([]rune(s.from[i].text))}, Span{0, len([]rune(s.to[j].text))}, Edited})
+		}
+	}
+	for i := range s.old.Tables {
+		if j, ok := s.tables[i]; ok {
+			add(s.old.Tables[i].Caption, s.new.Tables[j].Caption)
+		}
+	}
+	for i := range s.old.Figures {
+		if j, ok := s.figures[i]; ok {
+			add(s.old.Figures[i].Caption, s.new.Figures[j].Caption)
 		}
 	}
 }

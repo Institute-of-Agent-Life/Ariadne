@@ -167,7 +167,7 @@ func ends(text []rune, start, i, end int) bool {
 	if strings.ContainsRune("。！？", text[i]) || end == len(text) {
 		return true
 	}
-	if next := text[end]; next < unicode.MaxASCII && !unicode.IsSpace(next) {
+	if next := text[end]; next < unicode.MaxASCII && !unicode.IsSpace(next) || i > 0 && unicode.IsDigit(text[i-1]) && unicode.IsDigit(next) {
 		return false // a decimal, an address or the name of a file
 	}
 	if text[i] != '.' {
@@ -205,7 +205,7 @@ const (
 
 var (
 	turning = regexp.MustCompile(`(?i)(` + harmless + `)|(` + ups + `)|(` + downs + `)|(` + denials + `)`)
-	causal  = regexp.MustCompile(`(?i)` + causes)
+	causing = regexp.MustCompile(`(?i)` + causes)
 	whole   = regexp.MustCompile(`(?i)` + wholes)
 )
 

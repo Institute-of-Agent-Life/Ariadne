@@ -2,7 +2,10 @@ package manuscript
 
 import (
 	"cmp"
+	"maps"
+	"regexp"
 	"slices"
+	"strings"
 )
 
 const (
@@ -50,7 +53,7 @@ func (c compared) whole() Span { return Span{0, c.size} }
 
 // align finds the sentences of the old version in the new one. The steps have a
 // fixed order: equal texts, parts and joins, then the pairs that the researcher
-// tied together, then likeness, and last the place between two sure neighbours.
+// tied together, texts that differ only in numbers, then likeness, and last the place between two sure neighbours.
 func align(before, after []string, tied [][2]int) (out []match, whole bool) {
 	old, now := compare(before), compare(after)
 	a := &aligner{old: old, new: now, left: make([]bool, len(old)), right: make([]bool, len(now))}
@@ -71,6 +74,7 @@ func align(before, after []string, tied [][2]int) (out []match, whole bool) {
 			a.pair(t[0], t[1], Edited)
 		}
 	}
+	a.numbered()
 	a.alike()
 	a.between()
 	slices.SortFunc(a.out, func(x, y match) int { return cmp.Or(x.old-y.old, x.new-y.new) })
@@ -127,6 +131,28 @@ func (a *aligner) parts(wholes, pieces []compared, used, taken []bool, found fun
 			for _, p := range take {
 				found(i, p.piece, p.at)
 			}
+		}
+	}
+}
+
+var digits = regexp.MustCompile(`[0-9][0-9.,]*`)
+
+// numbered pairs what differs only in its numbers. A short sentence with another
+// number shares too few runs to be found by likeness.
+func (a *aligner) numbered() {
+	words := func(list []compared, used []bool) map[string][]int {
+		out := map[string][]int{}
+		for i, x := range list {
+			if text := digits.ReplaceAllString(x.text, "#"); !used[i] && text != x.text && len([]rune(strings.ReplaceAll(text, "#", ""))) >= 3 {
+				out[text] = append(out[text], i)
+			}
+		}
+		return out
+	}
+	old, now := words(a.old, a.left), words(a.new, a.right)
+	for _, text := range slices.Sorted(maps.Keys(old)) {
+		if i, j := old[text], now[text]; len(i) == 1 && len(j) == 1 {
+			a.pair(i[0], j[0], Edited)
 		}
 	}
 }

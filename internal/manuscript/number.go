@@ -3,6 +3,7 @@ package manuscript
 import (
 	"math/big"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -41,6 +42,7 @@ var (
 	counting = regexp.MustCompile(`(?i)(?:表|图|圖|式|附[录錄]|第|[节節]|章|假[设設]|模型|研究|步[骤驟]|版本|\b(?:tables?|figures?|figs?\.|eqs?\.|equations?|sections?|appendix|models?|study|studies|hypothes[ie]s|panels?|chapters?|columns?|steps?|version))\s*$`)
 	calendar = regexp.MustCompile(`^\s*[年月日号號]`)
 	relation = regexp.MustCompile(`(?i)相[对對]|\brelative(?:ly)?\b`)
+	isoDate  = regexp.MustCompile(`\b(?:19|20)[0-9]{2}[-/.][0-9]{1,2}[-/.][0-9]{1,2}\b`)
 	outOf    = regexp.MustCompile(`百分之\s*$`)
 )
 
@@ -79,6 +81,10 @@ func numbers(text string) []Number {
 	odd := func(r rune) bool {
 		return unicode.Is(unicode.Cf, r) || unicode.IsMark(r) || strings.ContainsRune("^/", r)
 	}
+	dates := []Span{}
+	for _, m := range isoDate.FindAllStringIndex(text, -1) {
+		dates = append(dates, Span{at(m[0]), at(m[1])})
+	}
 	for _, m := range numeral.FindAllStringIndex(text, -1) {
 		a, b := at(m[0]), at(m[1])
 		n := Number{Span: Span{a, b}, Kind: Value, digits: Span{a, b}, plain: plain(text[m[0]:m[1]])}
@@ -114,6 +120,9 @@ func numbers(text string) []Number {
 			n.Unit, n.Span[0] = Percent, a-len([]rune(head[p[0]:]))
 		}
 		n.context(head, text[m[1]:min(len(text), m[1]+around)], near)
+		if slices.ContainsFunc(dates, func(d Span) bool { return inside(n.digits, d) }) {
+			n.Kind = Date
+		}
 		n.Text = string(runes[n.Span[0]:n.Span[1]])
 		out = append(out, n)
 	}
