@@ -59,6 +59,11 @@ func Run(ctx context.Context, runs, workspace, addr string, in io.Reader, out io
 		return err
 	}
 	defer a.desk.Close()
+	// Whoever takes a lock next finishes what was left as well, so a study that
+	// cannot be read does not keep the others from being served.
+	if err = a.desk.bench.Recover(); err != nil {
+		fmt.Fprintln(os.Stderr, "未能补完全部中断的写入：", describe(err))
+	}
 	if err = a.announce(); err != nil {
 		return err
 	}

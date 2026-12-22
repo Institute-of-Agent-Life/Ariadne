@@ -37,6 +37,7 @@ type desk struct {
 	*agent.Runner
 	s        *jobs.Store
 	branches *branch.Dispatcher // for the stores of delegated tasks
+	bench    *Bench
 	picks    *store
 	runs     string
 	work     *os.Root
@@ -58,11 +59,18 @@ func openDesk(ctx context.Context, a *api) (*desk, error) {
 		r.Close()
 		return nil, e
 	}
-	d := &desk{Runner: r, s: r.Jobs(), branches: b, picks: a.store, runs: runs.Name(), work: work, engine: newEngine(r), ending: ctx, turns: map[string]*sync.Mutex{}}
+	bench, e := OpenBench(b, runs.Name(), work.Name())
+	if e != nil {
+		b.Close()
+		r.Close()
+		return nil, e
+	}
+	d := &desk{Runner: r, s: r.Jobs(), branches: b, bench: bench, picks: a.store, runs: runs.Name(), work: work, engine: newEngine(r), ending: ctx, turns: map[string]*sync.Mutex{}}
 	d.engine.advance = d.advance
 	return d, nil
 }
 func (d *desk) Close() {
+	d.bench.Close()
 	d.branches.Close()
 	d.Runner.Close()
 }
