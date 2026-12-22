@@ -478,6 +478,35 @@ test('完成的说法不超过证据：缺产物、没有回执、人工核实�
   expect(el('job-state-job-1').textContent).toBe('人工核实 · 已完成')
   expect(text).toContain('电话问过')
   expect(await one({ agent: null, delegation: errand({ provider: 'assist' }), jobs: [{ ...done, kind: 'assist' }] })).not.toContain('助手已交回')
+  const returned = (code_change: string) => errand({ provider: 'assist', result: { code_change, changes: [], reasons: [], exit: { code: 0 } } })
+  expect(await one({ agent: null, delegation: returned(''), jobs: [{ ...done, kind: 'assist' }] })).toContain('没有交出改动')
+  expect(el('task-state-agent-1').textContent).toBe('没有交出改动')
+  replies.set('/v1/code-changes/code-1', fail('not_found', '没有'))
+  expect(await one({ agent: null, delegation: returned('code-1'), jobs: [{ ...done, kind: 'assist' }] })).toContain('助手已交回，本机还没有运行过')
+  expect(el('task-state-agent-1').textContent).toBe('已完成')
+})
+
+test('核心中断后没人推进的任务可以直接恢复', async () => {
+  replies.set('/v1/tasks', { tasks: [task({ state: { state: 'idle' }, jobs: [job({ exec: 'exited', outcome: 'succeeded' })] })] })
+  replies.set('POST /v1/tasks/agent-1/resume', { task_id: 'agent-1' })
+  await desk()
+  expect(find('task-pause')).toBeNull()
+  await click('task-resume')
+  expect(sent('POST /v1/tasks/agent-1/resume')).toHaveLength(1)
+})
+
+test('样例结束后通道卡片自己更新', async () => {
+  const run = (exec: 'started' | 'exited') => replies.set('/v1/jobs', { jobs: [job({ exec, ...exec === 'exited' && { outcome: 'succeeded' } })] })
+  run('started')
+  await desk()
+  await click('desk-view-rules')
+  const reads = () => request.mock.calls.filter(c => c[1] === '/v1/channels').length
+  const before = reads()
+  await wait(1500)
+  expect(reads()).toBe(before)
+  run('exited')
+  await wait(1500)
+  expect(reads()).toBe(before + 1)
 })
 
 test('接管显示范围、费用和没有保存的草稿；交还后显示清单和剩余额度', async () => {

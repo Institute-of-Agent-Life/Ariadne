@@ -152,7 +152,7 @@ export function TaskCard({ task, place, channels, after, lead, enter }: {
     </div>}
     <div>
       {!task.takeover && !over && (agent || task.delegation) && <>
-        {agent && (task.paused || task.state.state === 'halted' || task.state.state === 'error'
+        {agent && (task.paused || ['halted', 'error', 'idle'].includes(task.state.state) // nobody advances it after the core was gone
           ? <button data-testid="task-resume" disabled={busy} onClick={() => act('/resume')}>恢复</button>
           : <button data-testid="task-pause" disabled={busy} onClick={() => act('/pause')}>暂停</button>)}
         <button data-testid="task-stop" disabled={busy} onClick={() => act('/stop')}>停止</button>

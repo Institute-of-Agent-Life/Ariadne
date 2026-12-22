@@ -161,7 +161,9 @@ export function ending({ agent, delegation, jobs }: Task) {
     return '有一个通过核验的运行，' + (proven(agent, 'adoption') ? '已由你采纳' : '等你决定是否采纳')
   }
   if (jobs.some(byHand)) return '结果由你核实后写入，没有执行回执'
-  if (delegation?.provider !== 'yuki') return delegation?.result ? '助手已交回，本机还没有运行过' : '没有读到助手交回的结果'
+  if (delegation?.provider !== 'yuki') {
+    return !delegation?.result ? '没有读到助手交回的结果' : delegation.result.code_change ? '助手已交回，本机还没有运行过' : '助手正常结束，但没有交出改动'
+  }
   const seen = delegation.observation
   return seen?.execution === 'present' && seen.artifacts === 'present' ? '对方的执行回执和产物已核对，本机没有产生运行'
     : '对方报告已完成，执行回执或产物还缺证据'
@@ -183,6 +185,10 @@ export function taskMark(t: Task): [Mark, string] {
   if (t.agent && t.state.state === 'completed' && !proven(t.agent, 'artifacts')) return ['unverified', '缺少运行产物的证据']
   // Work that was handed out is one job, and may have ended only by hand.
   if (!t.agent && t.jobs.some(byHand)) return jobMark(t.jobs.find(byHand)!)
+  // An assistant that only answered has done nothing that could be used.
+  if (t.state.state === 'completed' && t.delegation?.provider === 'assist' && !t.delegation.result?.code_change) {
+    return t.delegation.result ? ['ended', '没有交出改动'] : ['unverified', '缺少助手的结果']
+  }
   return states[t.state.state] ?? ['ended', t.state.state]
 }
 

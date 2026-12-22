@@ -45,7 +45,9 @@ export function Desk({ place, hidden, lead, onMade }: {
     setChannels((await api<{ channels: Channel[] }>('channels')).channels)
     setTick(n => n + 1)
   }, [])
-  useEffect(() => { void run(readChannels) }, [readChannels])
+  // A sample that ended changes what its channel may do.
+  const ended = desk.jobs.filter(j => ['exited', 'unverified', 'abandoned'].includes(j.exec)).length
+  useEffect(() => { void run(readChannels) }, [readChannels, ended])
   const task = desk.tasks.find(t => t.task.task_id === picked) ?? desk.tasks.at(-1)
   // Runs and previews that a helper finished belong on the map as well.
   const made = desk.jobs.filter(j => j.exec === 'exited' && ['run', 'preview'].includes(j.kind)).length
