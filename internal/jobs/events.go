@@ -154,7 +154,17 @@ func Received(work *os.Root) error {
 	return nil
 }
 
-func (s *Store) lock(name string, nb bool) (*os.File, error) {
+// flocked is a lock that ends when it is closed. Closing the file alone is not
+// enough: a child that this process starts at that moment has a copy of it until
+// it runs its own program, and the lock would look taken for as long.
+type flocked struct{ *os.File }
+
+func (l *flocked) Close() error {
+	syscall.Flock(int(l.Fd()), syscall.LOCK_UN)
+	return l.File.Close()
+}
+
+func (s *Store) lock(name string, nb bool) (*flocked, error) {
 	if e := Received(s.Root); e != nil {
 		return nil, e
 	}
@@ -181,7 +191,7 @@ func (s *Store) lock(name string, nb bool) (*os.File, error) {
 		f.Close()
 		return nil, e
 	}
-	return f, nil
+	return &flocked{f}, nil
 }
 func (s *Store) Locked(fn func() error) error {
 	l, e := s.lock("dispatch.lock", false)
