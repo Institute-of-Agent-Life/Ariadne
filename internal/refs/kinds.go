@@ -55,6 +55,7 @@ var kinds = map[string]place{
 	"link":       {lock: Models, top: "models", tail: "links.jsonl", shape: lines},
 	"fork":       {lock: Models, top: "forks"},
 	"experiment": {lock: Models, top: "experiments"},
+	"coverage":   {lock: Models, top: "coverage"},
 }
 
 const decisionKind = "research_decision"
