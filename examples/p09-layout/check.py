@@ -1634,6 +1634,7 @@ class Registrations:
     def __init__(self, replay):
         self.replay = replay
         self.steps, self.owners, self.registered, self.previous = {}, {}, {}, {}
+        self.begun = {}
         self.bindings = {}
         self.stages, self.executions = {}, set()
 
@@ -1709,19 +1710,33 @@ class Registrations:
 
     def times(self, stage, data, prior, at, label):
         # Wall time is charged from these two marks. An earlier version wrote
-        # neither. A mark names a moment that has passed, and it stays.
-        marks = {}
-        for field in ("began_at", "ended_at"):
-            value = data.get(field)
-            if prior and prior.get(field):
-                equal(value, prior[field], label+"."+field)
-            if value is None:
+        # neither, and a settlement then fills in what the journal knows.
+        prior, job, now = prior or {}, data["job_id"], utc(at, label)
+        if stage in ("intent", "started"):
+            self.begun.setdefault(job, {}).setdefault(stage, at)
+        begun, marks = self.begun.get(job, {}), {}
+        for field, first in (("began_at", ("started", "settled")),
+                             ("ended_at", ("unverified", "exited", "settled"))):
+            where = label+"."+field
+            if field not in data:
+                require(field not in prior, where+" dropped")
                 continue
-            require(stage not in ("registered", "reserved", "intent") and
-                    (field, stage) != ("ended_at", "started"), label+"."+field)
-            marks[field] = utc(value, label+"."+field)
-            require(marks[field] <= utc(at, label), label+"."+field+" after the event")
-        if len(marks) == 2:
+            marks[field] = utc(data[field], where)
+            require(marks[field] <= now, where+" after the event")
+            require("intent" not in begun or marks[field] >= utc(begun["intent"], where), where+" before the grant")
+            if field not in prior:
+                require(stage in first, where+" at "+stage)
+        if "began_at" in prior and data["began_at"] != prior["began_at"]:
+            # Only a start after the end is corrected, and only from the journal.
+            require(stage == "settled" and "ended_at" in marks and
+                    utc(prior["began_at"], label) > marks["ended_at"] >= marks["began_at"] and
+                    data["began_at"] in begun.values(), label+".began_at changed")
+        if "ended_at" in prior:
+            equal(data["ended_at"], prior["ended_at"], label+".ended_at")
+        # A recovered reply ends the work when it was saved. Its acceptance can
+        # have been recorded later. No other work ends before it began.
+        reply = data.get("kind") == "model_turn" and (data.get("receipt") or {}).get("reply_sha256")
+        if len(marks) == 2 and not reply:
             require(marks["began_at"] <= marks["ended_at"], label+".ended_at before began_at")
 
     def progress(self, stage, data, prior, label):

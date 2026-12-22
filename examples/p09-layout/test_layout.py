@@ -275,6 +275,13 @@ def alter_history(root, change):
     lines(path, data)
 
 
+def move_job(data, at, *fields):
+    """Move the times that a job reports along with its events."""
+    for field in fields:
+        if field in data:
+            data[field] = at
+
+
 def append_job(root, duplicate):
     path = root/"events.jsonl"
     data = rows(path)
@@ -285,6 +292,7 @@ def append_job(root, duplicate):
         row.update(at=data[-1]["at"], job_id=job)
         d = row["data"]
         d.update(request_id=request, job_id=job, origin_step=request)
+        move_job(d, row["at"], "began_at", "ended_at")
         if not duplicate:
             d["step_key"] = "another-step"
         if "receipt" in d:
@@ -873,37 +881,63 @@ class Evidence(Timed):
             self.check(root)
 
     def test_job_times(self):
-        def last(data, stage):
-            return next(r for r in reversed(data) if r["type"] == stage and "ended_at" in r["data"])
-        late = "2099-01-01T00:00:00Z"
-        for change, field in (("early", "began_at"), ("future", "ended_at"), ("reversed", "ended_at"),
-                              ("moved", "began_at"), ("dropped", "ended_at"), ("start", "ended_at"),
-                              ("legacy", None)):
+        early, late = "2000-01-01T00:00:00Z", "2099-01-01T00:00:00Z"
+        cases = {
+            "began too early": ("began_at", {"exited began_at": early, "started began_at": early, "settled began_at": early}),
+            "ended too early": ("ended_at", {"exited ended_at": early, "settled ended_at": early}),
+            "ended too late": ("ended_at", {"exited ended_at": late, "settled ended_at": late}),
+            "began at intent": ("began_at", {"intent began_at": "started"}),
+            "ended at start": ("ended_at", {"started ended_at": "started"}),
+            "empty": ("ended_at", {"started ended_at": None}),
+            "moved": ("began_at", {"settled began_at": "intent"}),
+            "dropped": ("ended_at", {"settled ended_at": ...}),
+            "end moved": ("ended_at", {"settled ended_at": "settled"}),
+            "began at the end": ("began_at", {"started began_at": ...}),
+            "earlier version": (None, {stage+" "+field: ... for stage in ("started", "exited", "settled")
+                                       for field in ("began_at", "ended_at")}),
+            "filled in": (None, {"started began_at": ..., "exited began_at": ..., "exited ended_at": ...}),
+            "accepted late": (None, {"exited ended_at": "intent", "settled ended_at": "intent"}),
+            "corrected": (None, {"exited ended_at": "intent", "settled ended_at": "intent", "settled began_at": "intent"}),
+            "corrected wrongly": ("began_at", {"exited ended_at": "started", "settled ended_at": "started",
+                                               "settled began_at": "reserved"}),
+        }
+        for change, (field, edits) in cases.items():
             with self.subTest(change=change):
                 root = self.fixture("V332")
                 path = root/"events.jsonl"
                 data = rows(path)
-                settled = last(data, "settled")
-                own = [r for r in data if r["job_id"] == settled["job_id"]]
-                by = {r["type"]: r["data"] for r in own}
-                if change == "early":
-                    by["intent"]["began_at"] = by["started"]["began_at"]
-                elif change == "future":
-                    by["exited"]["ended_at"] = by["settled"]["ended_at"] = late
-                elif change == "reversed":
-                    by["exited"]["ended_at"] = by["settled"]["ended_at"] = "2000-01-01T00:00:00Z"
-                elif change == "moved":
-                    by["settled"]["began_at"] = "2000-01-01T00:00:00Z"
-                elif change == "dropped":
-                    del by["settled"]["ended_at"]
-                elif change == "start":
-                    by["started"]["ended_at"] = by["started"]["began_at"]
-                else:
-                    for item in by.values():
-                        item.pop("began_at", None)
-                        item.pop("ended_at", None)
+                job = next(r["job_id"] for r in reversed(data) if r["type"] == "settled" and "ended_at" in r["data"])
+                own = {r["type"]: r for r in data if r["job_id"] == job}
+                self.assertEqual(own["exited"]["data"]["kind"], "model_turn")
+                for stage in ("exited", "settled"):
+                    own[stage]["data"]["receipt"]["reply_sha256"] = "0"*64
+                for name, value in edits.items():
+                    stage, key = name.split()
+                    if value is ...:
+                        own[stage]["data"].pop(key, None)
+                    else:
+                        own[stage]["data"][key] = own[value]["at"] if value in own else value
                 lines(path, data)
                 self.check(root, *(("start", field, "job-") if field else ()))
+
+    def test_ordinary_work_ends_after_it_began(self):
+        times = runpy.run_path(str(ROOT/"check.py"))["Registrations"](False).times
+        at = ["2026-01-01T00:00:0%dZ" % n for n in range(4)]
+        times("intent", dict(job_id="a"), {}, at[0], "a")
+        begun = dict(job_id="a", kind="tool_call", began_at=at[2])
+        times("started", begun, dict(job_id="a"), at[2], "a")
+        with self.assertRaisesRegex(ValueError, "ended_at before began_at"):
+            times("exited", dict(begun, ended_at=at[1], receipt={"reply_sha256": "0"*64}), begun, at[3], "a")
+        times("exited", dict(begun, ended_at=at[3]), begun, at[3], "a")
+        # The state became unknown first, so only the settlement knows the end.
+        fixed = dict(begun, began_at=at[0], ended_at=at[1])
+        times("settled", fixed, begun, at[3], "a")
+        # Only a settlement corrects the start, and only to a recorded time.
+        between = "2026-01-01T00:00:00.5Z"
+        ended = dict(begun, ended_at=at[1], receipt={"reply_sha256": "0"*64}, kind="model_turn")
+        for stage, start in (("resolved", at[0]), ("settled", between)):
+            with self.assertRaisesRegex(ValueError, "began_at changed"):
+                times(stage, dict(ended, began_at=start), ended, at[3], "a")
 
     def test_saved_version_activity(self):
         for change, field in (("missing", "version"), ("read", "version"), ("shared", "version"),
@@ -1768,6 +1802,7 @@ class Session:
                 continue
             row = deepcopy(entry)
             row.update(seq=len(self.clock.jobs)+1, at=self.clock.at, job_id=job)
+            move_job(row["data"], self.clock.at, "ended_at", *([] if delayed else ["began_at"]))
             if not delayed:
                 data = row["data"]
                 step = message+"/"+actor
