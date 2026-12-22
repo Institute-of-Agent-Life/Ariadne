@@ -124,6 +124,7 @@ func TestDesk(t *testing.T) {
 	}
 	// The same request comes from the command and twice from the window.
 	id := f.create(t, x)
+	api.refused(t, 409, "conflict", "tasks", create) // still with another copy
 	r, e := agent.Open(f.runs, f.work)
 	require(t, e)
 	defer r.Close()
