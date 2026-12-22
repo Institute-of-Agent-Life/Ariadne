@@ -1,0 +1,4 @@
+Synthetic hiring study.
+Delay coefficient 0.24.
+Response scale: expected reply.
+Same population.

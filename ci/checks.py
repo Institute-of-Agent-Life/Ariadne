@@ -1,4 +1,7 @@
 """Repository checks run in an isolated snapshot by macos.py."""
+import importlib.util
+import inspect
+import json
 import os
 from pathlib import Path
 import re
@@ -6,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unittest
 from urllib.parse import unquote, urlsplit
 
 
@@ -44,7 +48,100 @@ def check_docs():
     print(f"Checked README, task book, local links and {len(ids)} task IDs.", flush=True)
 
 
-def check_go(files):
+FINAL_PHASES = []
+P10 = Path("examples/p10-literature")
+
+
+def collect_python(script, results, env=None, cwd=None):
+    # Isolate modules with colliding names, as in the original script invocations.
+    subprocess.run([sys.executable, "-I", Path(__file__).resolve(), "--unittest", script,
+                    results/"python.json"], cwd=cwd, env=env, check=True)
+
+
+def unittest_main(script, output):
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location(script.stem, script)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    rows = json.loads(output.read_bytes()) if output.exists() else []
+
+    class Result(unittest.TextTestResult):
+        def stopTest(self, test):
+            def has(entries):
+                return any(t is test or getattr(t, "test_case", None) is test for t, _ in entries)
+            status = ("error" if has(self.errors) else
+                      "failed" if has(self.failures) or test in self.unexpectedSuccesses else
+                      "skipped" if has(self.skipped) else
+                      "expected_failure" if has(self.expectedFailures) else "passed")
+            rows.append({"file": script.as_posix(), "class": type(test).__qualname__,
+                         "name": test._testMethodName, "status": status})
+            super().stopTest(test)
+
+    run = unittest.TextTestRunner(resultclass=Result, verbosity=2)
+    def local_tests(suite):
+        for case in suite:
+            if isinstance(case, unittest.TestSuite):
+                yield from local_tests(case)
+            else:
+                method = inspect.unwrap(getattr(type(case), case._testMethodName))
+                if (type(case).__module__ == module.__name__ and
+                        Path(inspect.getsourcefile(method)).resolve() == script.resolve()):
+                    yield case
+
+    suite = unittest.defaultTestLoader.loadTestsFromModule(module)
+    result = run.run(unittest.TestSuite(local_tests(suite)))
+    output.write_text(json.dumps(rows, ensure_ascii=False, indent=2))
+    if not result.wasSuccessful():
+        sys.exit(1)
+
+
+def go_tests(folder, log):
+    command = ["go", "test", "-count=1", "-json", "-timeout=30m", "./..."]
+    pending = {}
+    with subprocess.Popen(command, cwd=folder, stdout=subprocess.PIPE) as proc:
+        for line in proc.stdout:
+            log.write(line)
+            event = json.loads(line)
+            action = event["Action"]
+            pkg = event.get("Package") or event.get("ImportPath")
+            test = event.get("Test")
+            if action.startswith("build-"):
+                print(pkg, event.get("Output", action).rstrip(), flush=True)
+            elif action == "output":
+                pending.setdefault((pkg, test), []).append(event["Output"])
+            elif action in ("pass", "fail", "skip"):
+                output = pending.pop((pkg, test), [])
+                if action == "fail":
+                    print("FAIL", pkg, test or "", flush=True)
+                    # A panic can terminate a package without a terminal test event.
+                    if not test:
+                        for key in list(pending):
+                            if key[0] == pkg:
+                                print("unfinished", *key)
+                                output.extend(pending.pop(key))
+                    print("".join(output), end="", flush=True)
+                elif not test:
+                    print(action.upper(), pkg, flush=True)
+        status = proc.wait()
+        if status:
+            raise subprocess.CalledProcessError(status, command)
+
+
+def normalize_vitest(path, desktop):
+    report = json.loads(path.read_bytes())
+    root = desktop.resolve()
+    for suite in report["testResults"]:
+        file = Path(suite["name"])
+        try:
+            relative = (root/file).resolve().relative_to(root)
+        except ValueError:
+            sys.exit(f"vitest file outside desktop: {file}")
+        suite["name"] = (Path("desktop")/relative).as_posix()
+    path.write_text(json.dumps(report, ensure_ascii=False))
+
+
+def check_go(files, results):
     modules = [p.parent for p in files if p.name == "go.mod" and "vendor" not in p.parts]
     if not modules:
         print("Go checks not applicable: no go.mod in this snapshot.")
@@ -54,17 +151,24 @@ def check_go(files):
     for folder in modules:
         for command in ("build", "test", "vet"):
             print(f"{folder} | go {command} ./...", flush=True)
-            subprocess.run(["go", command, "./..."], cwd=folder, check=True)
+            if command == "test":
+                with (results/"go.json").open("ab") as log:
+                    go_tests(folder, log)
+            else:
+                subprocess.run(["go", command, "./..."], cwd=folder, check=True)
 
 
-def check_p07():
+def check_p07(results):
     with tempfile.TemporaryDirectory(prefix="ariadne-p07-") as tmp:
         env = dict(os.environ, TMPDIR=tmp)
         subprocess.run(["go", "build", "-o", str(Path(tmp) / "ariadne"), "./cmd/ariadne"], env=env, check=True)
         for script in ("p07-app/check.py", "p07-deliberation/check.py", "p07-deliberation/acceptance/check.py",
                        "p07-app/test_app.py", "p07-deliberation/test_deliberation.py"):
             print(f"examples/{script}", flush=True)
-            subprocess.run([sys.executable, "-I", f"examples/{script}"], env=env, check=True)
+            if Path(script).name.startswith("test_"):
+                collect_python(Path("examples")/script, results, env)
+            else:
+                subprocess.run([sys.executable, "-I", f"examples/{script}"], env=env, check=True)
 
 
 def check_p08():
@@ -73,7 +177,23 @@ def check_p08():
         subprocess.run([sys.executable, "-I", f"examples/p08-night/{script}"], check=True)
 
 
-def check_desktop():
+def check_p10(results):
+    with tempfile.TemporaryDirectory(prefix="ariadne-p10-") as tmp:
+        env = dict(os.environ, TMPDIR=tmp)
+        # The generation and live-run tests each build their own binary under tmp.
+        subprocess.run([sys.executable, "-I", P10/"check.py"], env=env, check=True)
+        for path in sorted(P10.glob("test_*.py")):
+            collect_python(path, results, env)
+
+
+def acceptance(results):
+    cmd = [sys.executable, "-I", P10/"acceptance/check.py", "--results", results]
+    if "p10" in FINAL_PHASES:
+        cmd.append("--final")
+    subprocess.run(cmd, check=True)
+
+
+def check_desktop(results):
     for tool in ("node", "npm"):
         if not shutil.which(tool):
             sys.exit(f"Desktop package found. Install {tool} on this Mac before pushing.")
@@ -91,8 +211,16 @@ def check_desktop():
             ["ci", "--prefer-offline", "--no-audit", "--no-fund"],
             ["run", "typecheck"], ["test"], ["run", "build"], ["run", "test:e2e"],
         ):
+            if args == ["test"]:
+                args.extend(["--", "--reporter=default", "--reporter=json",
+                             f"--outputFile.json={results/'vitest.json'}"])
+            if args == ["run", "test:e2e"]:
+                env["PLAYWRIGHT_JSON_OUTPUT_FILE"] = str(results/"playwright.json")
+                args.extend(["--", "--reporter=list,json"])
             print(f"desktop | npm {' '.join(args)}", flush=True)
             subprocess.run(["npm", *args], cwd="desktop", env=env, check=True)
+            if args[0] == "test":
+                normalize_vitest(results/"vitest.json", Path("desktop"))
 
 
 def check_p09_layout():
@@ -102,6 +230,9 @@ def check_p09_layout():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--unittest"]:
+        unittest_main(Path(sys.argv[2]), Path(sys.argv[3]))
+        sys.exit(0)
     if sys.platform != "darwin":
         sys.exit("Run the checks on macOS.")
     files = sorted(p for p in Path(".").rglob("*") if p.is_file() or p.is_symlink())
@@ -115,9 +246,16 @@ if __name__ == "__main__":
     if desktop:
         for name in ("ARIADNE_BIN", "ARIADNE_RUNS", "ARIADNE_WORKSPACE"):
             os.environ.pop(name, None)
-    check_go(files)
-    check_p07()
-    check_p08()
-    check_p09_layout()
-    if desktop:
-        check_desktop()
+    with tempfile.TemporaryDirectory(prefix="ariadne-results-") as tmp:
+        results = Path(os.environ.get("ARIADNE_CI_RESULTS") or tmp).resolve()
+        results.mkdir(parents=True, exist_ok=True)
+        if any(results.iterdir()):
+            sys.exit(f"CI results directory must be empty: {results}")
+        check_go(files, results)
+        check_p07(results)
+        check_p08()
+        check_p09_layout()
+        check_p10(results)
+        if desktop:
+            check_desktop(results)
+        acceptance(results)
