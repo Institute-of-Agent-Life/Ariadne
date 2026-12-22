@@ -228,16 +228,18 @@ func TestOneRunForAll(t *testing.T) {
 
 	l = fixture(t)
 	l.full(t)
-	l.edit(t, "full", "full", func(r *Run) { r.Keys, r.rules = []string{"p00-01", "p02-01"}, nil })
-	x := l.preview(t, "story", 2, op(t, "add_joint", object{"moderations": []string{"w-urgency", "w-trust"}})).After[0].Cells[0]
-	equal(t, []any{x.Run, x.Cells, x.Smallest}, []any{stocked.run["full"], 1 * 2 * 2, 0})
+	l.change(t, "story", 2, op(t, "add_control", object{"node": l.node("inside"), "outcomes": []string{"resp"}, "reason": "x"}))
+	// Three units are alike, and the equation cannot use the fourth.
+	l.edit(t, "full", "full", func(r *Run) { r.Keys, r.rules = []string{"p00-01", "p04-01", "p16-01", "p32-01"}, nil })
+	x := l.preview(t, "story", 3, op(t, "add_joint", object{"moderations": []string{"w-urgency", "w-trust"}})).After[0].Cells[0]
+	equal(t, []any{x.Run, x.Cells, x.Smallest}, []any{stocked.run["full"], 1, 3})
 }
 
 // The words of a command are read the same way every time.
 func TestLeverWords(t *testing.T) {
-	l := lever{Flag: "--spec", Values: map[string]json.RawMessage{"short": json.RawMessage(`{"argv":["a"]}`), "long": json.RawMessage(`{"argv":["a","b"]}`), "other": json.RawMessage(`{"argv":["c"]}`)}}
+	l := lever{Flag: "--spec", Values: map[string]json.RawMessage{"brief": json.RawMessage(`{"argv":["a"]}`), "long": json.RawMessage(`{"argv":["a","b"]}`), "other": json.RawMessage(`{"argv":["c"]}`)}}
 	for range 50 {
-		for want, argv := range map[string][]string{"long": {"x", "--spec", "a", "b"}, "short": {"x", "--spec", "a"}, "": {"x", "--spec", "d"}} {
+		for want, argv := range map[string][]string{"long": {"x", "--spec", "a", "b"}, "brief": {"x", "--spec", "a"}, "": {"x", "--spec", "d"}} {
 			if got, _ := (&Estimate{argv: argv}).current(l); got.value != want {
 				t.Fatalf("%v is %q", argv, got.value)
 			}

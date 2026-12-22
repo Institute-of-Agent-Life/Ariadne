@@ -171,6 +171,18 @@ func TestFixedEffects(t *testing.T) {
 	}
 }
 
+// What only the rounding of the cells tells apart is not told apart.
+func TestRoundedCells(t *testing.T) {
+	rows := [][]string{}
+	for i := range 30 {
+		x := 1e12 + float64(i*i%17)
+		rows = append(rows, []string{whole(100 + i), "p", "m", strconv.FormatFloat(x, 'f', -1, 64), strconv.FormatFloat(x/3, 'f', -1, 64), "0"})
+	}
+	got, err := panel([]string{"x", "z", "y"}, rows).estimable(explaining([]string{"x"}, []string{"z"}), nil)
+	must(t, err)
+	equal(t, []any{got.State, got.Reasons, len(got.Dependent)}, []any{Unknown, []string{"rounding"}, 2})
+}
+
 // TestExactRank compares the answer with one that is free of rounding, on uneven
 // panels, with values that are huge next to their differences.
 func TestExactRank(t *testing.T) {
