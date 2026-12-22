@@ -451,6 +451,11 @@ func (s *Store) Begin(b Binding, t Task, runs string, version int, register func
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return nil, "", e
 	}
+	if said, e := s.Stops(t.ID, id); e != nil {
+		return nil, "", e
+	} else if len(said) > 0 {
+		return nil, "", ErrStopped
+	}
 	if b.ReuseFrom != "" && (s.CheckProbe == nil || !s.CheckProbe(b)) {
 		return nil, "", ErrUnverified
 	}
