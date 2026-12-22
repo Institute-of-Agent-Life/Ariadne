@@ -253,6 +253,41 @@ test('右侧面板可以收起和加宽，写到一半的原话不丢', async ()
   expect(button('加宽')!.ariaPressed ?? button('加宽')!.getAttribute('aria-pressed')).toBe('true')
 })
 
+test('流程图里跨层的连线不从别的卡片下面穿过，详情写明对应的理论节点', async () => {
+  const id = base.run_id
+  const step = (name: string, kind: string) => ({ id: name, kind, label: name, available: true, stop: null, before: null, after: null, level: 'unit' })
+  const link = (from: string, to: string) => ({ id: from + '-' + to, from, to })
+  world(tree())
+  replies.set('/v1/runs/' + id + '/maps', { ...maps, flow: {
+    nodes: [step('raw', 'source'), step('clean', 'cleaning'), step('agg', 'aggregate'), step('est', 'estimate'), step('input', 'input')],
+    edges: [link('raw', 'clean'), link('clean', 'agg'), link('agg', 'est'), link('input', 'est'), link('raw', 'est')]
+  }, binds: [{ theory: 'x', flow: 'agg', relation: 'measured_by' }] })
+  replies.set('/v1/locate', { context: { study: 't01', branch: 'base', run: id, map: 'flow', object: { kind: 'flow_node', id: 'agg' }, anchor: null, sample: [], time: null },
+    back: {}, highlight: ['agg'], candidates: [], missing: [] })
+  await show()
+  await press(spot('BASE').querySelector('button'))
+  await press(button('看流程图'))
+  const cards = [...document.querySelectorAll('.diagram .card')].map(e => ['x', 'y', 'width', 'height'].map(k => Number(e.getAttribute(k))))
+  expect(cards).toHaveLength(5)
+  const curves = [...document.querySelectorAll('.diagram .link')].map(e => e.getAttribute('d')!)
+  expect(curves).toHaveLength(5)
+  for (const d of curves) {
+    let at = [0, 0]
+    for (const [, kind, list] of d.matchAll(/([MLC])([^MLC]+)/g)) {
+      const n = list.trim().split(' ').map(Number), from = at
+      const points = kind === 'C' ? [from, [n[0], n[1]], [n[2], n[3]], [n[4], n[5]]] : [from, from, n, n]
+      at = n.slice(-2)
+      if (kind !== 'M') for (let t = 0; t <= 1; t += .05) {
+        const [px, py] = [0, 1].map(k => (1 - t) ** 3 * points[0][k] + 3 * (1 - t) ** 2 * t * points[1][k] + 3 * (1 - t) * t * t * points[2][k] + t ** 3 * points[3][k])
+        for (const [x, y, w, h] of cards) expect(px > x + 1 && px < x + w - 1 && py > y + 1 && py < y + h - 1, d).toBe(false)
+      }
+    }
+  }
+  const detail = document.querySelector('[data-testid=map-dock]')!.textContent
+  expect(detail).toContain('层级 单位')
+  expect(detail).toContain('测量 ' + maps.theory.nodes.find(n => n.id === 'x')!.label)
+})
+
 test('方向键在节点之间移动，缩放按钮改变比例', async () => {
   world(tree(branch('early', 'base', run('EARLY', 2))))
   await show()

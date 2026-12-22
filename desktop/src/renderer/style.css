@@ -57,7 +57,7 @@ textarea { min-height: 64px; cursor: text; resize: vertical }
 ::placeholder { color: var(--faint) }
 input[type=checkbox] { accent-color: var(--mint); margin: 0 6px 0 0; vertical-align: -1px }
 :is(input, select, textarea):disabled { color: var(--faint); border-style: dashed }
-label { color: var(--soft) }
+label { display: block; color: var(--soft) }
 fieldset { min-width: 0; padding: 0; margin: 8px 0; border: 0 }
 summary { cursor: pointer; color: var(--mint); padding: 4px 0 }
 blockquote, .note { white-space: pre-wrap }
@@ -76,13 +76,16 @@ section { background: #101d2ee0; border: 1px solid var(--line); box-shadow: var(
 article { background: #0c1726b3; border: 1px solid var(--line); padding: var(--s3); border-radius: var(--r2) }
 .warning { color: #ffd2b4; background: #3a2622; border: 1px solid #6d4639; padding: 10px 12px; border-radius: var(--r2) }
 .warning button { margin: 8px 8px 0 0 }
+[role=alert] > button { margin: 0 0 0 12px }
 .metric { color: var(--mint); font: 600 21px/1.5 ui-monospace, Menlo, monospace }
 .group { padding: 9px 0; border-top: 1px solid var(--line) }
 .trail { list-style: none; padding: 0 8px; border-left: 2px solid #2f6d68 }
 .trail li { margin: 3px; padding: 4px 8px; border-radius: 5px }
 .distribution { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 6px }
+.distribution button { padding: 6px 10px }
+.distribution b { white-space: nowrap; font-size: 13.5px }
 .members { display: grid; gap: 6px }
-.members small, .distribution small { display: block }
+.members small, .distribution :is(b, small) { display: block }
 [data-highlighted=true]:not(g) { background: #4a3a1c; color: #ffe2ab }
 [data-selected=true]:not(g) { box-shadow: 0 0 0 2px var(--mint), var(--glow) }
 @media (prefers-reduced-motion: no-preference) {
@@ -90,6 +93,7 @@ article { background: #0c1726b3; border: 1px solid var(--line); padding: var(--s
   @keyframes follow { from { background: transparent } 60% { background: #8a6720 } }
 }
 
+.chip:empty { display: none }
 .chip { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; color: #cfdaea;
   background: #22334a; border: 1px solid #384c67; white-space: nowrap }
 .chip:is([data-mark=running], [data-mark=done]) { background: var(--mint-deep); border-color: #2b6463; color: #8af4da }
@@ -120,6 +124,7 @@ nav button { display: flex; align-items: center; gap: 7px; padding: 6px 12px; bo
   color: var(--soft); white-space: nowrap }
 nav button:disabled { border-style: solid }
 nav [aria-pressed=true], nav [aria-pressed=true]:disabled { background: #203346; border-color: #35506a; color: var(--mint) }
+[data-testid=desk-switch] { justify-content: center; min-width: 120px }
 .place { display: flex; align-items: center; gap: 5px 8px; flex-wrap: wrap; padding: 6px 12px 8px; border-top: 1px solid #26364ab3; font-size: 12.5px }
 .place span { max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); padding: 2px 8px }
 .place span b { color: var(--ink) }
@@ -139,30 +144,24 @@ aside { width: clamp(365px, 35vw, 540px); border-left: 1px solid var(--line); ba
 @keyframes pulse { from { opacity: .3 } to { box-shadow: 0 0 10px var(--mint) } }
 .empty { text-align: center; padding-top: 20vh; color: var(--soft) }
 
+[data-testid=task-list] p { display: flex; align-items: center; gap: 8px }
+[data-testid=task-list] button { flex: 1; min-width: 0 }
+
+.raw { margin-top: 6px; font-size: 12.5px; color: var(--faint) }
+.raw p { margin: 2px 0; overflow-wrap: anywhere }
+
 /* Deriving branches */
 .derive button { margin: 3px 4px 3px 0 }
 .derive [aria-pressed=true], .derive button:enabled[data-testid=authorize-confirm] { color: var(--on-mint); background: var(--mint); border-color: var(--mint) }
-.derive .run-choice { display: block; margin: 6px 0 }
+.derive .run-choice { margin: 6px 0 }
+.compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 0 10px }
+.compare > :not(article) { grid-column: 1 / -1; justify-self: start }
+.compare > [data-testid=contrast-grid-result] { grid-column: 1 / -1 }
+.value-line b { color: var(--mint); font: 600 15px ui-monospace, Menlo, monospace }
 .derive > details, .derive > fieldset + fieldset { padding-top: 12px; border-top: 1px solid var(--line) }
 
 dialog { max-width: min(90vw, 580px); color: var(--ink); background: #132438; border: 1px solid var(--edge); border-radius: var(--r3);
   padding: 20px 22px; box-shadow: var(--float); overflow-wrap: anywhere }
 dialog::backdrop { background: #020811ae; backdrop-filter: blur(3px) }
-.close label { display: block; margin: 6px 0 }
+.close label { margin: 6px 0 }
 .close button { margin: 3px 4px 3px 0 }
-
-/* Maps */
-.branch { margin-left: 6px; border-left: 2px solid #2f6d68; padding-left: 20px }
-.run { background: transparent; border: 0; padding: 0; font-size: 12px }
-.coefficient { display: flex; flex-wrap: wrap; width: 100%; align-items: center; gap: 10px; margin: 8px 0 }
-.coefficient b { color: var(--mint); margin-left: auto; font-size: 18px }
-.diagram { display: block; width: 100% }
-.diagram [role=button] { cursor: pointer }
-.diagram rect { fill: var(--panel); stroke: var(--edge) }
-.diagram .link { stroke: #6f8bab; stroke-width: 2 }
-.diagram text { font-size: 15px; text-anchor: middle; fill: var(--ink) }
-.diagram .subtitle { font-size: 13px; fill: var(--soft) }
-.diagram g:is(:hover, [data-selected=true], [data-highlighted=true]) rect { stroke: var(--mint); stroke-width: 3 }
-.diagram [data-highlighted=true] rect { fill: #4a3a1c }
-.diagram g[role=button]:is(:hover, [data-selected=true], [data-highlighted=true]) .link { stroke: var(--gold); stroke-width: 4 }
-.diagram g:is([data-selected=true], [data-highlighted=true]) text { font-weight: 700 }
