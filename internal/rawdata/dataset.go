@@ -51,6 +51,7 @@ type event struct {
 	silent            bool   // a capture without a text
 	gone              bool   // a deletion
 	id                string // of the deletion
+	key               string // the same for captures that say the same, if a caller made it
 }
 
 // order sorts by when the study could know of an event. At one instant a
@@ -69,7 +70,13 @@ func place(a, b *event) int {
 	return cmp.Or(a.batch-b.batch, a.file-b.file, a.line-b.line)
 }
 
-func (e *event) visible(t time.Time) bool { return !e.AvailableAt.After(t) && !e.ArrivedAt.After(t) }
+// name is the id of the capture or of the deletion.
+func (e *event) name() string { return e.id + e.Item.Item }
+
+func (e *event) visible(t time.Time) bool { return visible(e.AvailableAt, e.ArrivedAt, t) }
+
+// visible says whether the study knew something at t.
+func visible(available, arrived, t time.Time) bool { return !available.After(t) && !arrived.After(t) }
 
 // source is a batch with the schema that reads it.
 type source struct {
@@ -80,8 +87,21 @@ type source struct {
 	read   readers
 }
 
-// sources pairs the batches with their schemas, in the order of arrival.
+// sources pairs the batches with their schemas, in the order of arrival. No two of
+// them may be accounts of one collection.
 func (r *Reader) sources(batches, schemas []refs.Ref) ([]source, error) {
+	out, err := r.paired(batches, schemas)
+	if err != nil {
+		return nil, err
+	}
+	ids := []string{}
+	for _, s := range out {
+		ids = append(ids, s.ref.ID)
+	}
+	return out, r.apart(ids)
+}
+
+func (r *Reader) paired(batches, schemas []refs.Ref) ([]source, error) {
 	out := []source{}
 	for _, ref := range batches {
 		if slices.ContainsFunc(out, func(s source) bool { return s.ref.ID == ref.ID }) {
@@ -109,11 +129,20 @@ func (r *Reader) sources(batches, schemas []refs.Ref) ([]source, error) {
 		return nil, invalid("schemas")
 	}
 	slices.SortFunc(out, func(a, b source) int { return a.batch.order(b.batch.Import) })
-	ids := []string{}
-	for _, s := range out {
-		ids = append(ids, s.ref.ID)
+	return out, nil
+}
+
+// newest lists the newest schemas of some batches.
+func (r *Reader) newest(batches []refs.Ref) ([]refs.Ref, error) {
+	out := []refs.Ref{}
+	for _, b := range batches {
+		ref, _, err := r.latestFields(b.ID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ref)
 	}
-	return out, r.apart(ids)
+	return out, nil
 }
 
 // silent says why a row has no text, if there should be one.
@@ -124,25 +153,28 @@ func (s source) silent(c *Capture) Missing {
 	return s.read.cell(c, s.fields.Roles.Text).Missing
 }
 
-// history collects the events until t. Unit names a column whose value every
-// event carries, if the caller needs one.
-func (r *Reader) history(list []source, t time.Time, unit string) ([][]*event, error) {
+// history collects the events until t, one list for each record. Keep can add to
+// an event what the caller needs of its capture, and says whether it needs the
+// event. A deletion has no capture.
+func (r *Reader) history(list []source, t time.Time, keep func(*event, source, *Capture) (bool, error)) ([][]*event, error) {
 	all := []*event{}
-	add := func(e *event) error {
-		if e.visible(t) {
+	add := func(e *event, s source, c *Capture) error {
+		ok := e.visible(t)
+		var err error
+		if ok && keep != nil {
+			ok, err = keep(e, s, c)
+		}
+		if ok {
 			all = append(all, e)
 		}
-		return nil
+		return err
 	}
 	for i, s := range list {
 		err := r.Captures(s.ref, func(ref refs.Ref, c Capture) error {
 			at := s.read.cell(&c, s.fields.Roles.EventAt)
 			e := &event{batch: i, file: c.File, line: c.Line, silent: s.silent(&c) != "", Item: Item{Item: ref.ID, Capture: ref, Record: c.Record, Version: c.Version,
 				EventAt: at.At, EventMissing: at.Missing, CapturedAt: c.CapturedAt, AvailableAt: c.AvailableAt, ArrivedAt: c.ArrivedAt}}
-			if unit != "" {
-				e.unit = s.read.cell(&c, unit)
-			}
-			return add(e)
+			return add(e, s, &c)
 		})
 		if err != nil {
 			return nil, err
@@ -154,11 +186,14 @@ func (r *Reader) history(list []source, t time.Time, unit string) ([][]*event, e
 			if x.EventAt == nil {
 				e.EventMissing = Unknown
 			}
-			return add(e)
+			return add(e, s, nil)
 		})
 		if err != nil {
 			return nil, err
 		}
+	}
+	if len(all) == 0 {
+		return nil, nil
 	}
 	slices.SortFunc(all, func(a, b *event) int { return cmp.Or(strings.Compare(a.Record, b.Record), order(a, b)) })
 	out := [][]*event{}
@@ -246,7 +281,7 @@ func (r *Reader) choose(q Selection) ([]*event, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	records, err := r.history(list, q.AsOf, "")
+	records, err := r.history(list, q.AsOf, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -275,15 +310,11 @@ func (r *Reader) Select(q Selection) ([]Item, error) {
 // AsOf returns the last state of every record that the study could know at t
 // from these batches, deleted ones too. The newest schemas read the columns.
 func (r *Reader) AsOf(batches []refs.Ref, t time.Time) ([]Item, error) {
-	q := Selection{Batches: batches, AsOf: t, CountBasis: Latest, Deleted: "include"}
-	for _, b := range batches {
-		ref, _, err := r.latestFields(b.ID)
-		if err != nil {
-			return nil, err
-		}
-		q.Schemas = append(q.Schemas, ref)
+	schemas, err := r.newest(batches)
+	if err != nil {
+		return nil, err
 	}
-	return r.Select(q)
+	return r.Select(Selection{batches, schemas, t, Latest, "include"})
 }
 
 // Dataset is a selection whose items are written down. It never changes.
@@ -342,7 +373,7 @@ func (s *Store) CreateDataset(study refs.Study, by refs.Actor, q DatasetRequest)
 			return err
 		}
 		s.point("items")
-		if err = r.compatible(out.Joins); err != nil {
+		if err = r.compatible(out.Batches, out.Joins); err != nil {
 			return err
 		}
 		out.JoinedSHA256, err = r.disk.create(names[1], func(w io.Writer) error {
@@ -467,27 +498,22 @@ type Track struct {
 
 // Track follows one record at a time.
 func (r *Reader) Track(record string, batches []refs.Ref, t time.Time) (Track, error) {
-	q := Selection{Batches: batches, AsOf: t}
-	for _, b := range batches {
-		ref, _, err := r.latestFields(b.ID)
-		if err != nil {
-			return Track{}, err
-		}
-		q.Schemas = append(q.Schemas, ref)
-	}
-	list, err := r.sources(q.Batches, q.Schemas)
+	schemas, err := r.newest(batches)
 	if err != nil {
 		return Track{}, err
 	}
-	records, err := r.history(list, t, "")
+	list, err := r.sources(batches, schemas)
 	if err != nil {
 		return Track{}, err
 	}
-	i, ok := slices.BinarySearchFunc(records, record, func(e []*event, name string) int { return strings.Compare(e[0].Record, name) })
-	if !ok {
+	records, err := r.history(list, t, func(e *event, _ source, _ *Capture) (bool, error) { return e.Record == record, nil })
+	if err != nil {
+		return Track{}, err
+	}
+	if len(records) == 0 {
 		return Track{}, refs.ErrNotFound
 	}
-	now := stateAt(records[i], t)
+	now := stateAt(records[0], t)
 	out := Track{Record: record, Versions: []Seen{}, Events: []Item{}, Deleted: now.gone != nil}
 	for _, e := range now.events {
 		x := e.Item

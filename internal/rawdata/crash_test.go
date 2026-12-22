@@ -406,18 +406,37 @@ func TestMissingPart(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
 	begin(l)
+	const june = "id,text,date,account\n1,改过,2025-05-01,a\n"
 	may, reading := l.batch["may"], comments("id", "text", "date", "account")
-	x := l.load(snapshot("2025-06-03", nil), upload("june.csv", "id,text,date,account\n1,改过,2025-05-01,a\n"))
+	x := l.load(snapshot("2025-06-03", nil), upload("june.csv", june))
 	var old refs.Ref
 	l.read(func(r *Reader) (err error) { old, _, err = textOf(r, "store:1", 1); return err })
 	q := snapshot("2025-07-03", nil)
 	raw := "raw/p11@synthetic/"
+	inside := func(batch, name string) string { return raw + "batches/" + batch + "/" + name }
 	parts := map[string]string{"import": raw + "imports/" + may.ID + ".json", "batch": raw + "batches/" + may.ID + ".json", "schema": raw + "schemas/" + may.ID + "/v1.json",
-		"captures": "captures/p11@synthetic/" + may.ID + ".jsonl", "texts": "records/p11@synthetic/" + may.ID + ".jsonl", "deletions": raw + "batches/" + may.ID + "/deletions_inferred.jsonl"}
-	for _, lost := range [][]string{{"import"}, {"batch"}, {"schema"}, {"captures"}, {"texts"}, {"deletions"}, {"import", "schema"}, {"import", "batch"}} {
-		away := t.TempDir() + "/"
+		"captures": "captures/p11@synthetic/" + may.ID + ".jsonl", "texts": "records/p11@synthetic/" + may.ID + ".jsonl", "deletions": inside(may.ID, "deletions_inferred.jsonl"),
+		"original": raw + "files/" + fs.Hash([]byte(before)), "parse": inside(may.ID, "parse.json"), "findings": inside(may.ID, "findings.jsonl"), "coverage": inside(may.ID, "coverage.json"),
+		"original of an import": raw + "files/" + fs.Hash([]byte(june)), "parse of an import": inside(x.Batch, "parse.json"), "findings of an import": inside(x.Batch, "findings.jsonl"), "coverage of an import": inside(x.Batch, "coverage.json")}
+	cases := [][]string{{"import", "schema"}, {"import", "batch"}}
+	for _, part := range sorted(parts) {
+		cases = append(cases, []string{part})
+		if strings.HasSuffix(parts[part], ".jsonl") {
+			cases = append(cases, []string{part, "a folder in its place"})
+		}
+	}
+	for _, lost := range cases {
+		away, folder, id := t.TempDir()+"/", lost[len(lost)-1] == "a folder in its place", may.ID
+		if strings.HasSuffix(lost[0], "of an import") {
+			id = x.Batch
+		}
 		for _, part := range lost {
-			must(t, os.Rename(l.dir+"/"+parts[part], away+part))
+			if parts[part] != "" {
+				must(t, os.Rename(l.dir+"/"+parts[part], away+part))
+			}
+		}
+		if folder {
+			must(t, os.Mkdir(l.dir+"/"+parts[lost[0]], 0700))
 		}
 		was := tree(t, l.dir)
 		for what, write := range map[string]func() error{
@@ -438,6 +457,11 @@ func TestMissingPart(t *testing.T) {
 				_, err := l.Import(study, me, q, []Upload{upload("a.csv", "id,text\n")})
 				return err
 			},
+			"import the same": func() error { // which must not bring back what was lost
+				q.RequestID = l.id()
+				_, err := l.Import(study, me, q, []Upload{upload("a.csv", before), upload("b.csv", june)})
+				return err
+			},
 			"window": func() error {
 				_, err := l.SaveWindow(study, me, WindowRequest{head(l.id(), "", 0), WindowSpec{Kind: CalendarMonth, TZ: "UTC", Partial: Exclude, AsOf: later}})
 				return err
@@ -446,13 +470,18 @@ func TestMissingPart(t *testing.T) {
 				return l.Read(study, func(r *Reader) error { _, err := r.Batches(); return err })
 			},
 		} {
-			if err := write(); !errors.Is(err, refs.ErrDamaged) || !strings.Contains(err.Error(), may.ID) {
+			if err := write(); !errors.Is(err, refs.ErrDamaged) || !strings.Contains(err.Error(), id) {
 				t.Fatalf("%s without %s: %v", what, lost, err)
 			}
 		}
 		equal(t, tree(t, l.dir), was)
+		if folder {
+			must(t, os.Remove(l.dir+"/"+parts[lost[0]]))
+		}
 		for _, part := range lost {
-			must(t, os.Rename(away+part, l.dir+"/"+parts[part]))
+			if parts[part] != "" {
+				must(t, os.Rename(away+part, l.dir+"/"+parts[part]))
+			}
 		}
 	}
 	// With everything back the numbers go on.

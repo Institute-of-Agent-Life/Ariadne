@@ -171,7 +171,7 @@ func (r *Reader) enter(id string, x Import, read readers, s *Schema) (Batch, err
 	r.store.point("recorded")
 	gone := []string{}
 	if !nameless { // a row without a name could be any record that seems to be gone
-		if gone, err = r.gone(id, x, seen); err != nil {
+		if gone, err = r.gone(id, x, s.Roles, seen); err != nil {
 			return out, err
 		}
 	}
@@ -213,11 +213,11 @@ func (r *Reader) rows(x Import, each func(file int, header []string, cells row) 
 }
 
 // gone lists the records of the batch before that this one shows to be deleted.
-// It has to be a later full snapshot, and what the record belongs to has to be
-// complete in both.
-func (r *Reader) gone(id string, x Import, seen map[string]bool) ([]string, error) {
+// It has to be a later full snapshot that tells the time of its rows, and what the
+// record belongs to has to be complete in both.
+func (r *Reader) gone(id string, x Import, roles Roles, seen map[string]bool) ([]string, error) {
 	out := []string{}
-	if x.Mode != FullSnapshot || x.Previous == nil {
+	if x.Mode != FullSnapshot || x.Previous == nil || roles.EventAt == "" {
 		return out, nil
 	}
 	before, err := r.Batch(*x.Previous)
@@ -251,7 +251,7 @@ func (r *Reader) gone(id string, x Import, seen map[string]bool) ([]string, erro
 		if seen[c.Record] || c.NoReliableID {
 			return nil
 		}
-		is := coveredTwice(was, now, belonging{read.cell(&c, s.Roles.Product), read.cell(&c, s.Roles.AppVersion), read.cell(&c, s.Roles.EventAt).At})
+		is := coveredTwice(was, now, roles, belonging{read.cell(&c, s.Roles.Product), read.cell(&c, s.Roles.AppVersion), read.cell(&c, s.Roles.EventAt).At})
 		before, ok := proven[c.Record]
 		if !ok {
 			out = append(out, c.Record)
@@ -288,8 +288,9 @@ func foldRecord(record string) string {
 
 // coveredTwice says whether a row belongs to one target of the collection before
 // and that was complete, and whether the later one looked at least there and has
-// everything that the row could belong to.
-func coveredTwice(was, now []Coverage, x belonging) bool {
+// everything that the row could belong to. Without a column for what a target names,
+// its rows do not show that they are of that target.
+func coveredTwice(was, now []Coverage, roles Roles, x belonging) bool {
 	mine := -1
 	for i, t := range was {
 		yes, known := t.holds(x)
@@ -306,7 +307,7 @@ func coveredTwice(was, now []Coverage, x belonging) bool {
 	old, again := was[mine], false
 	for _, t := range now {
 		yes, known := t.holds(x)
-		if !known || yes && t.Status != Complete {
+		if !known || yes && (t.Status != Complete || t.Product != "" && roles.Product == "" || t.AppVersion != "" && roles.AppVersion == "") {
 			return false
 		}
 		again = again || yes && t.Product == old.Product && t.AppVersion == old.AppVersion && t.Window.covers(*old.Window)

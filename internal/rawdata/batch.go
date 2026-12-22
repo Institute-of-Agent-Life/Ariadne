@@ -335,15 +335,20 @@ func (r *Reader) accounts(id string) ([]string, error) {
 	return out, err
 }
 
+// root is the first account of an act of collecting, which all others lead to.
+func (r *Reader) root(id string) (string, error) {
+	list, err := r.accounts(id)
+	return list[len(list)-1], err
+}
+
 // apart refuses batches of which two are accounts of one act of collecting.
 func (r *Reader) apart(batches []string) error {
 	first := map[string]bool{}
 	for _, id := range batches {
-		list, err := r.accounts(id)
+		root, err := r.root(id)
 		if err != nil {
 			return err
 		}
-		root := list[len(list)-1]
 		if first[root] {
 			return refuse("batch_and_correction:" + id)
 		}

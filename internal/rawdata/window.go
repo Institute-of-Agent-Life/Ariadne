@@ -141,8 +141,9 @@ type Observed struct {
 	Windows []Observation `json:"windows"`
 	NoEvent []string      `json:"no_event"`
 	NoUnit  []string      `json:"no_unit"`
-	// Future are later captures that no window has in its own list, because it did
-	// not know their unit or they have no time.
+	// Future are later captures, and deletions of what they show, that no window has
+	// as an item or in its own list. They have no time, or nobody could say then in
+	// which window their unit has them.
 	Future []string `json:"future"`
 }
 
@@ -164,11 +165,16 @@ func (r *Reader) Observe(q ObserveRequest) (*Observed, error) {
 			return nil, invalid("unit")
 		}
 	}
-	records, err := r.history(list, d.AsOf, q.Unit)
+	records, err := r.history(list, d.AsOf, func(e *event, s source, c *Capture) (bool, error) {
+		if c != nil && q.Unit != "" {
+			e.unit = s.read.cell(c, q.Unit)
+		}
+		return true, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	out, noEvent, noUnit, future := []Observation{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
+	out, noEvent, noUnit, homeless := []Observation{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, ref := range q.Windows {
 		w, err := load[Window](r, "window", ref)
 		if err != nil {
@@ -206,28 +212,36 @@ func (r *Reader) Observe(q ObserveRequest) (*Observed, error) {
 			if t, ok := q.Events[u]; ok {
 				event = &t
 			}
-			out = append(out, w.observe(ref, u, w.days(event), slices.DeleteFunc(slices.Clone(areas), func(a area) bool { return u != "" && a.unit != "" && a.unit != u })))
+			out = append(out, w.observe(ref, u, w.days(event), areasFor(areas, u)))
 		}
 		w.settle(out[from:])
-		listed := map[string]bool{}
+		placed := map[string]bool{}
 		for i := range out[from:] {
 			o := &out[from+i]
 			o.fill(w, d, views, q.Unit)
-			for _, id := range o.Future {
-				listed[id] = true
-			}
+			placed[o.Unit] = o.Excluded != "event_missing"
 		}
 		days := w.days(nil)
 		for _, v := range views {
-			for _, e := range v.late {
-				counts := q.Unit == "" || e.unit.Missing == "" && units[e.unit.Raw]
-				if !e.gone && !listed[e.Item.Item] && (e.EventAt == nil || !counts && (days == nil || within(e, days[0], days[len(days)-1]))) {
-					future[e.Item.Item] = true
+			lost := false // a deletion is where the capture before it is
+			for _, e := range v.all {
+				if !e.gone {
+					mine := q.Unit == "" || e.unit.Missing == "" && placed[e.unit.Raw]
+					lost = e.EventAt == nil || !mine && (days == nil || within(e, days[0], days[len(days)-1]))
+				}
+				if lost && !e.visible(w.AsOf) {
+					homeless[e.name()] = true
 				}
 			}
 		}
 	}
-	return &Observed{out, sortedTrue(noEvent), sortedTrue(noUnit), sortedTrue(future)}, nil
+	// Another window can have what one had no place for.
+	for _, o := range out {
+		for _, id := range slices.Concat(o.Items, o.Future) {
+			delete(homeless, id)
+		}
+	}
+	return &Observed{out, sortedTrue(noEvent), sortedTrue(noUnit), sortedTrue(homeless)}, nil
 }
 
 // view is a record as it was at the time of a window. The items are the captures
@@ -294,7 +308,7 @@ func areasOf(s source, targets []Coverage, column string) []area {
 func (r *Reader) areas(list []source, t time.Time, column string) ([]area, error) {
 	out := []area{}
 	for _, s := range list {
-		if s.batch.ArrivedAt.After(t) || s.batch.CollectedAt.After(t) {
+		if !visible(s.batch.CollectedAt, s.batch.ArrivedAt, t) {
 			continue
 		}
 		targets, err := r.Coverage(s.ref.ID)
@@ -304,6 +318,11 @@ func (r *Reader) areas(list []source, t time.Time, column string) ([]area, error
 		out = append(out, areasOf(s, targets, column)...)
 	}
 	return out, nil
+}
+
+// areasFor drops the areas that are only about other units.
+func areasFor(areas []area, unit string) []area {
+	return slices.DeleteFunc(slices.Clone(areas), func(a area) bool { return unit != "" && a.unit != "" && a.unit != unit })
 }
 
 // aim is what is collected again and again.
@@ -399,8 +418,8 @@ func lastText(events []*event, t time.Time) (out *event) {
 
 // fill puts the records into a window.
 func (o *Observation) fill(w Window, d Dataset, views []view, column string) {
+	defer func() { o.CountMissing = o.none() }()
 	if o.Excluded == "event_missing" {
-		o.CountMissing = Unknown
 		return
 	}
 	loc, _ := zone(w.TZ)
@@ -415,7 +434,7 @@ func (o *Observation) fill(w Window, d Dataset, views []view, column string) {
 		here := slices.ContainsFunc(v.items, mine)
 		for _, e := range v.late {
 			if here || !e.gone && mine(e) {
-				o.Future = append(o.Future, e.id+e.Item.Item)
+				o.Future = append(o.Future, e.name())
 			}
 		}
 		if !here {
@@ -434,11 +453,22 @@ func (o *Observation) fill(w Window, d Dataset, views []view, column string) {
 			o.Crossings = append(o.Crossings, Crossing{now.Record, was.Version, now.Version})
 		}
 	}
-	if len(o.Items) == 0 {
-		if o.CountMissing = TrueZero; len(o.Missing) > 0 {
-			o.CountMissing = NotCollected
-		}
+}
+
+// none says why there are no items. It is a true zero only when the window counts
+// and every day that it counts was collected.
+func (o *Observation) none() Missing {
+	switch {
+	case o.Excluded == "event_missing":
+		return Unknown
+	case len(o.Items) > 0:
+		return ""
+	case o.Excluded == "" && !o.Assumption:
+		return TrueZero
+	case len(o.Missing) > 0:
+		return NotCollected
 	}
+	return NotApplicable
 }
 
 // Threshold says which units have enough. CountBasis tells whether they are

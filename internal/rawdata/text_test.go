@@ -163,7 +163,8 @@ func TestP11_R07_17_Template(t *testing.T) {
 		"4,物流很快。五星好评！,d\n5,只有两人,a\n6,只有两人,b\n7,只有两人,b\n8,只有两人,\n9,五星好评！物流很快,\n"
 	l.enter("one", "2025-05-01", content)
 	l.enter("two", "2025-05-02", "id,text,account\n2,五星好评！物流很快。,b\n", "one")
-	ds := l.dataset(l.pick("2025-05-31T00:00:00Z", Latest, "exclude", "one", "two"))
+	l.enter("after its date", "2025-06-01", "id,text,account\n10,五星好评！物流很快。,e\n", "two")
+	ds := l.dataset(l.pick("2025-05-31T00:00:00Z", Latest, "exclude", "one", "two", "after its date"))
 	q := TemplatesRequest{Head: library.Head{RequestID: l.id(), ID: "t"}, Dataset: ds}
 	type lists struct {
 		Templates
@@ -328,6 +329,25 @@ func TestMissingText(t *testing.T) {
 			must(t, err)
 			next, _, err = textOf(r, "store:4", 2)
 			must(t, err)
+			// Nothing can be read from it, and what was not mentioned before stays open.
+			_, err = r.Excerpt(next, library.Span{0, 2})
+			quiet, err2 := r.Default(Said{Record: old, State: NotMentioned}, next)
+			must(t, err2)
+			after, err2 := r.Default(Said{Record: next, State: NotMentioned}, old)
+			must(t, err2)
+			if len(codes) > 0 {
+				refused(t, err, "text_missing")
+				equal(t, []any{quiet.State, quiet.Missing, after.State, after.Missing}, []any{Uncertain, NotVisible, Uncertain, NotVisible})
+			} else {
+				must(t, err)
+				equal(t, []any{quiet.State, quiet.Missing, after.State, after.Missing}, []any{NotMentioned, "", NotMentioned, ""})
+			}
+			other, _, err := textOf(r, "store:1", 1)
+			must(t, err)
+			_, err = r.Default(Said{Record: old, State: NotMentioned}, other)
+			names(t, err, "record")
+			_, err = r.Default(Said{Record: old, State: New, Quote: &Quote{next, library.Span{0, 2}, "NA"}}, next)
+			names(t, err, "quote")
 			x, err := r.Default(Said{Record: old, State: New, Quote: &Quote{old, library.Span{0, 2}, "闪退"}}, next)
 			out.State, out.Missing = x.State, x.Missing
 			return err

@@ -1,6 +1,7 @@
 package rawdata
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"time"
@@ -67,14 +68,18 @@ func (r *Reader) said(ref refs.Ref) (Text, Missing, error) {
 	}
 	batch, _, _ := strings.Cut(t.First.ID, ":")
 	_, s, err := r.latestFields(batch)
-	if err != nil || s.Roles.Text == "" {
-		return t, "", err
-	}
-	read, err := s.Columns[s.Roles.Text].reader()
 	if err != nil {
 		return t, "", err
 	}
-	return t, read(t.Text).Missing, nil
+	read, err := s.compile(columnNames(s))
+	if err != nil {
+		return t, "", err
+	}
+	c, err := r.Capture(t.First)
+	if err != nil {
+		return t, "", err
+	}
+	return t, source{fields: s, read: read}.silent(&c), nil
 }
 
 func (r *Reader) quoted(q Quote) error {
@@ -101,9 +106,13 @@ type Excerpt struct {
 
 const around = 40
 
-// Excerpt reads a span of a text and what is beside it.
+// Excerpt reads a span of a text and what is beside it. A missing text has no words
+// to quote.
 func (r *Reader) Excerpt(ref refs.Ref, span library.Span) (Excerpt, error) {
-	t, err := r.textOf(ref)
+	t, missing, err := r.said(ref)
+	if err == nil && missing != "" {
+		err = refuse("text_missing")
+	}
 	if err != nil {
 		return Excerpt{}, err
 	}
@@ -167,8 +176,8 @@ func (s *Store) SaveIssue(study refs.Study, by refs.Actor, q IssueRequest) (refs
 }
 
 // Suggestion is a state that the researcher has yet to confirm. Candidates are
-// the places between which nobody else can choose, and Missing says why the
-// version has no text.
+// the places between which nobody else can choose, and Missing says why one of the
+// two versions has no text.
 type Suggestion struct {
 	Said
 	Candidates []Quote `json:"candidates"`
@@ -179,10 +188,10 @@ type Suggestion struct {
 // text without reading it. It never says that something is resolved.
 func (r *Reader) Default(old Said, next refs.Ref) (Suggestion, error) {
 	out := Suggestion{Said{Record: next, State: NotMentioned}, []Quote{}, ""}
-	if old.Quote == nil {
-		return out, nil
+	if old.Quote != nil && old.Quote.Record != old.Record {
+		return out, invalid("quote")
 	}
-	a, _, err := r.said(old.Record)
+	a, before, err := r.said(old.Record)
 	if err != nil {
 		return out, err
 	}
@@ -193,8 +202,11 @@ func (r *Reader) Default(old Said, next refs.Ref) (Suggestion, error) {
 	if a.Record != b.Record {
 		return out, invalid("record")
 	}
-	if missing != "" {
-		out.State, out.Missing = Uncertain, missing
+	if out.Missing = cmp.Or(missing, before); out.Missing != "" {
+		out.State = Uncertain
+		return out, nil
+	}
+	if old.Quote == nil {
 		return out, nil
 	}
 	pairs, err := Align(a.Text, b.Text)
