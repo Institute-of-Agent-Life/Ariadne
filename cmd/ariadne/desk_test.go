@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,7 +14,9 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 )
 
@@ -312,4 +315,71 @@ func TestDeskDecisions(t *testing.T) {
 			t.Error(route, code, e)
 		}
 	}
+}
+
+// Work that a risk stopped goes on only with the words of the researcher, a
+// reason and a review by another model.
+func TestDeskRisk(t *testing.T) {
+	t.Parallel()
+	f := taskSetup(t)
+	f.share(t)
+	f.qualify(t)
+	var peer agent.Access
+	f.task(t, &peer, "probe", "-study", "t01", "-channel", f.write(t, "peer.json", model.Settings{ID: "peer", Provider: "fake", Model: policy.Model{Vendor: "another", Name: "reviewer", Version: "1"}, Script: f.script}))
+	s := f.Jobs()
+	p, e := policy.Current(s, "t01")
+	require(t, e)
+	p.Risks = []string{"propose"}
+	p.Channels["peer"] = policy.Channel{Fingerprint: peer.Executor, Autonomy: "trial", Egress: "summary"}
+	for _, g := range slices.Clone(p.Grants) {
+		if name, ok := strings.CutSuffix(g.ID, "-model_call"); ok {
+			g.ID, g.Action = name+"-resume", "resume_after_risk"
+			p.Grants = append(p.Grants, g)
+			g.ID, g.Action, g.Fingerprint = name+"-peer", "model_call", peer.Executor
+			p.Grants = append(p.Grants, g)
+		}
+	}
+	require(t, policy.Publish(s, p, true, p.Version))
+	b, e := budget.Current(s)
+	require(t, e)
+	b.Prices["peer/model_call"] = 1000
+	require(t, budget.Publish(s, b, true, b.Version))
+
+	id := f.create(t, f.input("risk", "核对产品月 08-2025-05 的规则。"))
+	f.play(t, "model/normal.json", `"$base"`, `"`+f.base+`"`)
+	f.api.ask(t, 200, "tasks/"+id+"/resume", obj{"request_id": "go"}, nil)
+	v := f.settled(t, id)
+	if v.State.State != "waiting" || v.State.Waiting != "paused" {
+		t.Fatal(v.State)
+	}
+	job := v.State.Job
+	approve := func(request, confirm, reason string) obj {
+		return obj{"request_id": request, "body": obj{"confirm": confirm, "reason": reason}}
+	}
+	const words = "我批准繼續這項工作"
+	f.api.refused(t, 403, "unauthorized", "jobs/"+job+"/resume", approve("a1", "", "已核对"))
+	f.api.refused(t, 403, "unauthorized", "jobs/"+job+"/resume", approve("a2", words, " "))
+	f.api.refused(t, 409, "risk", "jobs/"+job+"/resume", approve("a3", words, "已核对"))
+
+	identify := func(fp string) (policy.Executor, error) { return policy.Remeasure(s, fp, nil) }
+	require(t, policy.Review(s, job, peer.Executor, identify, func(b jobs.Binding) (*jobs.Job, error) {
+		return s.ExecuteExternal(b, func(j *jobs.Job) error {
+			return errors.Join(s.Accept(j.ID, "review"), s.FinishExternal(j.ID, jobs.Receipt{Outcome: "succeeded"}), s.Settle(j.ID, "review", 0))
+		})
+	}))
+	risk, e := policy.RiskState(s, job)
+	require(t, e)
+	require(t, policy.RecordReview(s, policy.ReviewResult{RiskID: job, ReviewID: jobs.ID(risk.Review.RequestID), Reviewer: peer.Executor, Checkpoint: risk.Checkpoint, Inputs: risk.Inputs, Conclusion: policy.Agree, Reason: "一致"}))
+	for range 2 {
+		var got jobView
+		f.api.ask(t, 200, "jobs/"+job+"/resume", approve("a4", words, "已核对"), &got)
+		if got.Outcome != "succeeded" || got.Risk == nil || !got.Risk.Approved {
+			t.Fatal(string(encodeTest(got)))
+		}
+	}
+}
+
+type jobView struct {
+	jobs.Job
+	Risk *policy.Risk `json:"risk"`
 }

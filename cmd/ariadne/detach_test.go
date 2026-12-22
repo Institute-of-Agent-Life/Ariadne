@@ -58,9 +58,12 @@ func TestDetach(t *testing.T) {
 	var group sync.WaitGroup
 	for i := range first {
 		group.Go(func() {
-			out, e := d.command("-detach").Output()
+			var stderr bytes.Buffer
+			c := d.command("-detach")
+			c.Stderr = &stderr
+			out, e := c.Output()
 			if e != nil || json.Unmarshal(out, &first[i]) != nil {
-				t.Error(string(out), e)
+				t.Error(string(out), e, stderr.String())
 			}
 		})
 	}

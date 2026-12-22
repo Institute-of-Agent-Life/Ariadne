@@ -50,8 +50,20 @@ type Address struct {
 	Token string `json:"token"`
 }
 
+// shared opens a file that several cores may create at the same moment.
+func shared(work *os.Root, name string, flags int) (*os.File, error) {
+	flags |= syscall.O_NOFOLLOW | syscall.O_NONBLOCK
+	f, e := work.OpenFile(name, flags|os.O_CREATE, 0600)
+	// On Darwin the loser of a concurrent creation can be told that the file
+	// does not exist.
+	if errors.Is(e, os.ErrNotExist) {
+		f, e = work.OpenFile(name, flags, 0600)
+	}
+	return f, e
+}
+
 func flock(work *os.Root) (*os.File, error) {
-	f, e := work.OpenFile(coreLock, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	f, e := shared(work, coreLock, os.O_RDWR)
 	if e != nil {
 		return nil, e
 	}
@@ -252,7 +264,7 @@ func launch(ctx context.Context, runs, workspace string, command func() (*exec.C
 		return a, e
 	}
 	defer work.Close()
-	log, e := work.OpenFile(coreLog, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	log, e := shared(work, coreLog, os.O_WRONLY|os.O_APPEND)
 	if e != nil {
 		return a, e
 	}
