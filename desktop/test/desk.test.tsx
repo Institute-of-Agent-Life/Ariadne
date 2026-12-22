@@ -332,13 +332,16 @@ test('做完的任务和样例不再要求决定去留，也不叫未在推进',
   other.task = { ...other.task, task_id: 'agent-2' }
   other.agent!.spec = { ...other.agent!.spec, kind: 'capability' }
   const ended = task({ state: { state: 'completed', detail: 'x' }, jobs: [done] })
-  ended.agent!.turns = [{ n: 1, job_id: 'job-1', exec: 'exited', outcome: 'succeeded', cost_state: '', cost: 0, egress_id: '', text: '只恢复本组', calls: [] }]
+  ended.agent!.turns = [{ n: 1, job_id: 'job-1', exec: 'exited', outcome: 'succeeded', cost_state: '', cost: 0, egress_id: '', text: '只恢复本组', calls: [] },
+    { n: 2, job_id: 'job-2', exec: 'registered', outcome: '', cost_state: '', cost: 0, egress_id: '', calls: [] }]
   replies.set('/v1/tasks', { tasks: [other, ended] })
   await desk()
   expect(el('task-agent-1').textContent).toContain('等你决定是否采纳')
   expect(el('task-agent-1').textContent).not.toContain('去留')
   expect(el('task-turn-1').textContent).toContain('第 1 回合 · 已完成')
   expect(el('task-said-1').textContent).toBe('只恢复本组')
+  expect(el<HTMLDetailsElement>('task-turn-1').open).toBe(true)
+  expect(el('task-turn-2').textContent).toContain('还没有送出')
   await click('task-open-agent-2')
   expect(el('task-state-agent-2').textContent).toBe('已完成')
   expect(find('task-stop')).toBeNull()

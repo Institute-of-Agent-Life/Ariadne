@@ -225,8 +225,8 @@ export function TaskCard({ task, channels, after, lead, enter }: {
       {agent.evidence.map(l => <p key={l.name} data-testid={'task-layer-' + l.name} data-state={l.state}>
         {layers[l.name]?.[0] ?? l.name} · {l.state === 'present' ? l.evidence.join('、') || '有' : layers[l.name]?.[1] ?? l.missing}</p>)}
       <h3>回合</h3>
-      {agent.turns.map(t => <details key={t.job_id} data-testid={'task-turn-' + t.n} open={t === agent.turns.at(-1) || undefined}>
-        <summary>第 {t.n} 回合 · {t.outcome ? outcomes[t.outcome] ?? t.outcome : t.exec === 'unverified' ? '待核实' : '进行中'}{t.model_reported && ' · ' + t.model_reported}</summary>
+      {agent.turns.map(t => <details key={t.job_id} data-testid={'task-turn-' + t.n} open={t === agent.turns.findLast(x => x.text) || undefined}>
+        <summary>第 {t.n} 回合 · {t.outcome ? outcomes[t.outcome] ?? t.outcome : t.exec === 'unverified' ? '待核实' : t.exec === 'registered' ? '还没有送出' : '进行中'}{t.model_reported && ' · ' + t.model_reported}</summary>
         {t.model_reported && t.model_requested !== t.model_reported &&
           <p className="warning">请求 {t.model_requested}，实际返回 {t.model_reported}</p>}
         {t.text && <><small>助手的说法，未经核验</small><blockquote data-testid={'task-said-' + t.n}>{t.text}</blockquote></>}
