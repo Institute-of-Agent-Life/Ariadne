@@ -47,6 +47,8 @@ func TestDeliveryProcess(t *testing.T) {
 	c.fault = func(point string) {
 		if point == arg.Point {
 			must(t, syscall.Kill(os.Getpid(), syscall.SIGKILL))
+			// Kill returns before the signal is delivered. Take no further step.
+			time.Sleep(time.Minute)
 		}
 	}
 	fmt.Print("ready")
