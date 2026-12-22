@@ -167,6 +167,24 @@ func (q *builder) add(kind, element string, nodes ...string) {
 	q.terms = append(q.terms, t)
 }
 
+// together lists every set of at least two moderators of a joint. Each is in the
+// equation, alone and with the source.
+func (m *Model) together(j Joint) [][]string {
+	out := [][]string{}
+	for set := 1; set < 1<<len(j.Moderations); set++ {
+		nodes := []string{}
+		for i, id := range j.Moderations {
+			if set&(1<<i) != 0 {
+				nodes = append(nodes, m.moderation(id).Moderator)
+			}
+		}
+		if len(nodes) > 1 {
+			out = append(out, nodes)
+		}
+	}
+	return out
+}
+
 func (q *builder) edge(m Model, e Edge) {
 	q.add(Main, e.ID, e.From)
 	if a, b := q.book[e.From].Node.Time, q.book[e.To].Node.Time; a != nil && b != nil && *a > *b {
@@ -183,18 +201,9 @@ func (q *builder) edge(m Model, e Edge) {
 		if j.Status != Active || *m.moderation(j.Moderations[0]).Target != e.ID {
 			continue
 		}
-		// Every product of at least two moderators, alone and with the source.
-		for set := 1; set < 1<<len(j.Moderations); set++ {
-			nodes := []string{}
-			for i, id := range j.Moderations {
-				if set&(1<<i) != 0 {
-					nodes = append(nodes, m.moderation(id).Moderator)
-				}
-			}
-			if len(nodes) > 1 {
-				q.add(JointTerm, j.ID, nodes...)
-				q.add(JointTerm, j.ID, append(slices.Clone(nodes), e.From)...)
-			}
+		for _, nodes := range m.together(j) {
+			q.add(JointTerm, j.ID, append(slices.Clone(nodes), e.From)...)
+			q.add(JointTerm, j.ID, nodes...)
 		}
 	}
 }
@@ -255,11 +264,17 @@ func (m *Model) effect(route []string, b book) Path {
 			if j.Status != Active || *m.moderation(j.Moderations[0]).Target != e.ID {
 				continue
 			}
-			names := []string{}
-			for _, id := range j.Moderations {
-				names = append(names, b.factor(m.moderation(id).Moderator).Name)
+			for _, nodes := range m.together(j) {
+				names := []string{}
+				for _, id := range nodes {
+					names = append(names, b.factor(id).Name)
+				}
+				slices.Sort(names) // two joints may share a set, which counts once
+				step := "β[" + canonical(strings.Join(append([]string{b.factor(from).Name}, names...), ":")) + "→" + in + "]·" + strings.Join(names, "·")
+				if !slices.Contains(sum, step) {
+					sum = append(sum, step)
+				}
 			}
-			sum = append(sum, "β["+canonical(strings.Join(append([]string{b.factor(from).Name}, names...), ":"))+"→"+in+"]·"+strings.Join(names, "·"))
 		}
 		step := strings.Join(sum, " + ")
 		if len(sum) > 1 {

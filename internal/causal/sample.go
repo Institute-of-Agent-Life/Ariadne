@@ -207,7 +207,7 @@ func (r *Run) change(old, now *Equation) (SampleChange, error) {
 		return out, err
 	}
 	if !a.known || !b.known {
-		out.Reason = "completeunknown"
+		out.Reason = "sample_unknown"
 		return out, nil
 	}
 	out.State, out.Before, out.After = "known", new(len(a.keys)), new(len(b.keys))
