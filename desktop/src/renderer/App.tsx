@@ -5,6 +5,7 @@ import { api, type CommentRecord, type Context, type Distribution,
   type Location, type MapName, type Maps, type Selection, type Submission, type Unit } from '../api'
 import { Desk } from './desk/Desk'
 import { DistributionPanel, RecordPanel, UnitPanel } from './Evidence'
+import { Icon, Logo } from './icons'
 import { Diagram, ResearchTree } from './Maps'
 import { Card, useDraft } from './Selections'
 import { runFailure, runUnavailable, useSelectionState, verified } from './selectionState'
@@ -233,6 +234,12 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     setError('科技树里没有这个运行 · ' + run)
   }
 
+  const study = tree?.studies?.find(s => s.id === ctx?.study) ?? (tree?.studies?.length === 1 ? tree.studies[0] : undefined)
+  function turn(name: MapName) {
+    setDesk(old => old === 'open' ? 'hidden' : old)
+    if (name !== map || desk !== 'open') locate(name)
+  }
+
   useEffect(() => {
     if (sidebar.current) sidebar.current.scrollTop = 0
   }, [record, unit, distribution, view.returned])
@@ -242,29 +249,42 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     returned={id === view.returned} open={entry => locate('tree', entry)} />
   return <>
     <header ref={glassRef} data-glass data-testid="context-bar">
-      <strong>Ariadne</strong>
-      <button data-testid="ctx-back" onClick={back}
-        disabled={!history.length && !direct}>返回</button>
-      <button data-testid="desk-switch" aria-pressed={desk === 'open'}
-        onClick={() => setDesk(desk === 'open' ? 'hidden' : 'open')}>{desk === 'open' ? '回到研究图' : '工作'}</button>
-      <span data-testid="ctx-study">研究 <b>{ctx?.study || '—'}</b></span>
-      <span data-testid="ctx-branch">分支 <b>{ctx?.branch || '—'}</b></span>
-      <span data-testid="ctx-run" title={ctx?.run}>运行 <b>{ctx?.run.slice(-10) ?? '—'}</b></span>
-      <span data-testid="ctx-object" data-selected={!!ctx}>
-        {ctx ? objects[ctx.object.kind] + ' · ' + ctx.object.id : '未选择对象'}
-      </span>
-      <span data-testid="ctx-sample" title={ctx?.sample.join('、')}>样本 <b>{ctx?.sample.length || '—'}</b></span>
-      <span data-testid="ctx-time">时间 <b>{ctx?.time ? ctx.time.from + ' 至 ' + ctx.time.to : '—'}</b></span>
+      <div className="bar">
+        <span className="brand"><Logo /><strong>Ariadne</strong></span>
+        <span className="project">{study
+          ? <><b title={study.question}>{study.question}</b><span className="chip">{study.synthetic ? '合成样例' : '真实研究'}</span></>
+          : !!tree?.studies?.length && <b>{tree.studies.length} 个研究</b>}</span>
+        <nav>
+          {(Object.keys(names) as MapName[]).map(name => {
+            const known = !!ctx && eligible.has(ctx.run)
+            return <button key={name} data-testid={'map-switch-' + name} aria-pressed={map === name && desk !== 'open'}
+              title={known || name === map ? undefined : '先在科技树里打开一个合格的运行'}
+              disabled={desk === 'open' ? !known && map !== name : !known || map === name && (!direct || history.length > 0)}
+              onClick={() => turn(name)}><Icon name={name} />{names[name]}</button>
+          })}
+          <button data-testid="desk-switch" aria-pressed={desk === 'open'}
+            onClick={() => setDesk(desk === 'open' ? 'hidden' : 'open')}>
+            <Icon name={desk === 'open' ? 'undo' : 'desk'} />{desk === 'open' ? '回到研究图' : '工作'}</button>
+        </nav>
+      </div>
+      <div className="place">
+        <button data-testid="ctx-back" onClick={back} disabled={!history.length && !direct}><Icon name="undo" />返回</button>
+        <span data-testid="ctx-study">研究 <b>{ctx?.study || '—'}</b></span>
+        <span data-testid="ctx-branch" title={ctx?.branch}>分支 <b>{ctx?.branch || '—'}</b></span>
+        <span data-testid="ctx-run" title={ctx?.run}>运行 <b>{ctx?.run.slice(-10) ?? '—'}</b></span>
+        <span data-testid="ctx-object" data-selected={!!ctx}>
+          {ctx ? objects[ctx.object.kind] + ' · ' + ctx.object.id : '未选择对象'}
+        </span>
+        <span data-testid="ctx-sample" title={ctx?.sample.join('、')}>样本 <b>{ctx?.sample.length || '—'}</b></span>
+        <span data-testid="ctx-time">时间 <b>{ctx?.time ? ctx.time.from + ' 至 ' + ctx.time.to : '—'}</b></span>
+      </div>
     </header>
     {desk !== 'never' && <Desk hidden={desk !== 'open'} branch={correct} place={{ study: ctx?.study ?? tree?.studies[0]?.id ?? '',
       run: ctx?.run ?? '', selections: [...cards.values()].flatMap(c => c.phase === 'verified' && c.entry.context.run === ctx?.run
         ? [{ id: c.entry.id, note: c.entry.note }] : []) }} />}
     <main hidden={desk === 'open'}>
       <div className="canvas">
-        <nav>{(Object.keys(names) as MapName[]).map(name =>
-          <button key={name} data-testid={'map-switch-' + name} aria-pressed={map === name}
-            disabled={!ctx || !eligible.has(ctx.run) || map === name && (!direct || history.length > 0)} onClick={() => locate(name)}>{names[name]}</button>)}</nav>
-        {loading && <p role="status">正在读取…</p>}
+        {loading && <p role="status" className="busy">正在读取…</p>}
         {error && <div className="warning" role="alert">
           {tree ? '读取失败' : '无法读取核心数据'} · {error}
           <button onClick={start}>重新连接</button>

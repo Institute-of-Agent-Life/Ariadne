@@ -1,12 +1,13 @@
-import { app, BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeTheme } from 'electron'
 import { join } from 'node:path'
 import { openCore, options } from './core'
 import { leaving } from './leave'
 
 app.whenReady().then(() => {
+  nativeTheme.themeSource = 'dark'
   const win = new BrowserWindow({
     title: 'Ariadne', width: 1340, height: 860, minWidth: 960, minHeight: 640,
-    backgroundColor: '#f3f6f6',
+    backgroundColor: '#0a1423',
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       contextIsolation: true, sandbox: true, nodeIntegration: false
