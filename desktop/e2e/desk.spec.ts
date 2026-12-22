@@ -280,7 +280,7 @@ test('编程助手只交代码：看过改动，研究者授权后才在本机�
   await study.open(study.ids.base)
   await study.id('run-' + proposal).click()
   const card = study.id('proposal-' + proposal)
-  await expect(card).toContainText(' refused ', { timeout: 30_000 })
+  await expect(card).toContainText('没有启动 · 找不到程序 Rscript', { timeout: 30_000 })
   await expect(card).toContainText('此版本无成功运行')
   await study.shot('desk-no-tool', card)
   await study.restart()

@@ -90,7 +90,16 @@ type Result struct {
 	RunSHA256   string `json:"run_sha256"`
 	Status      string `json:"status"`
 	Gap         string `json:"gap,omitempty"`
+	// Refusal says why nothing was started, for example a missing program.
+	Refusal string `json:"refusal,omitempty"`
 }
+
+// same leaves out the refusal, which results that were stored earlier lack.
+func (r Result) same(o Result) bool {
+	r.Refusal, o.Refusal = "", ""
+	return r == o
+}
+
 type Reservation struct {
 	Binding
 	Result *Result `json:"result,omitempty"`
@@ -365,7 +374,7 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 			return retry, nil
 		}
 		actual, err := d.result(retry.Run, bind, b.commands.GapExit)
-		if err != nil || *actual != *retry {
+		if err != nil || !actual.same(*retry) {
 			return nil, ErrConflict
 		}
 		return actual, nil
@@ -458,6 +467,9 @@ func (d *Dispatcher) archiveResult(run string, bind Binding, gapExit int) (*Resu
 		return nil, ErrStale
 	}
 	res := &Result{Run: run, RunSHA256: v.RunSHA256(), Status: rec.Status}
+	if r := rec.Refusal; r != nil {
+		res.Refusal = strings.Join(append([]string{r.Kind}, r.Paths...), " ")
+	}
 	for _, s := range rec.Steps {
 		for _, st := range s.Stages {
 			if st.ExitCode != nil && *st.ExitCode == gapExit {

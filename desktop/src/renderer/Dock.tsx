@@ -3,7 +3,7 @@ import type { Adoption } from '../branch'
 import { Icon, type IconName } from './icons'
 import { changeText, scopeName } from './ProposalForm'
 import { results, type Node, type Plans } from './treeGraph'
-import { word } from './words'
+import { outcome, word } from './words'
 import { authorized, caption, MarkChip, runContext, RunValue } from './treeNode'
 
 export interface TreeActions {
@@ -135,7 +135,7 @@ function ProposalPart({ node, aside }: Part<'proposal'>) {
     <div>
       <p>{p.purpose}</p>
       <p>{previews.length ? '已有预览 ' + previews.map(n => 'v' + n).join('、') : '尚未预览'} · {authorized(node)}</p>
-      {last && <p className="warning">{[word(last.status), last.reason && word(last.reason), last.gap, last.differences].filter(Boolean).join(' · ')}</p>}
+      {last && <p className="warning">{[outcome(last), last.reason && word(last.reason), last.differences].filter(Boolean).join(' · ')}</p>}
       <small className="id">{p.id}</small>
     </div>
     <div className="side"><Changes plan={node.plan} /></div>

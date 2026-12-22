@@ -48,6 +48,7 @@ export type Intent = { note: string } & (
   { sweep: { id: string; digest: string } })
 export interface Result {
   run: string; run_sha256: string; status: string; gap?: string; reason?: string; differences?: string
+  refusal?: string // a code and what it is about
 }
 export interface Refusal {
   at: string; proposal: string; request_id: string; requested_by: string; reason: string; scope: string

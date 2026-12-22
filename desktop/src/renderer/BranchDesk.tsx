@@ -9,7 +9,7 @@ import { AdoptionChecks, PreviewPanel, SweepSummary } from './BranchEvidence'
 import { sweepGrants, validateSweep } from './sweepRecovery'
 import { canExecute, checking, choose, fail, locked, missing, receive, unselected, verify, type GrantState } from './sweepGrant'
 import { useBranchWrites, type Choice, type Operation } from './branchRequests'
-import { Raw, short, word } from './words'
+import { outcome, Raw, short } from './words'
 
 function retryDetails(op: Exclude<Operation, { kind: '授权运行' }>) {
   switch (op.kind) {
@@ -312,7 +312,7 @@ export function BranchDesk({ seed, sought, fresh, grown, ran, ...props }: Propos
         <p>授权 {a.id} · {a.by} {a.sweep} · 预览 v{a.version} · 已用 {a.used} / {a.limit}</p>
         <small>{a.preview_sha256}</small>
         {a.runs.map(r => r.result ? <details key={r.request_id}>
-          <summary>{r.result.run && '运行 ' + short(r.result.run) + ' · '}{[word(r.result.status), r.result.gap].filter(Boolean).join(' · ')}</summary>
+          <summary>{r.result.run && '运行 ' + short(r.result.run) + ' · '}{outcome(r.result)}</summary>
           <p>{[r.result.run, r.result.status, r.result.gap, r.result.run_sha256].join(' ')}</p>
         </details> : <p key={r.request_id}>已预留，等待结果</p>)}
       </div>)}
