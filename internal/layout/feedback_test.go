@@ -1,0 +1,209 @@
+package layout
+
+import (
+	"errors"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
+)
+
+const oneScreen = "a1cf85abb22dab74"
+
+func suggestion(id string, study Study) Suggestion {
+	v := Suggestion{RequestID: "show-" + id, Study: study, Env: oneScreen, SuggestionID: id, Scenario: "compare_tables/difficulty",
+		LayoutID: `{"container":"bottom","display":0}`, Reason: "两张表不能同时看全", Targets: []Visible{{"all/N", true}, {"text/N", true}}}
+	v.Round = Round{Study: study, Node: Node{Branch: "b"}, DecisionSeq: 4}
+	v.Round.Node.Object.Kind, v.Round.Node.Object.ID = "flow_node", "f-clean"
+	return v
+}
+func answer(id, response string) Answer {
+	return Answer{RequestID: response + "-" + id, Study: jia, Env: oneScreen, SuggestionID: id, Response: response}
+}
+func feedback(t *testing.T, s *Store) Feedback {
+	t.Helper()
+	f, err := s.Feedback(jia)
+	must(t, err)
+	return f
+}
+
+// R01.70 and R01.80
+func TestOneAnswer(t *testing.T) {
+	t.Parallel()
+	s := fresh(t)
+	shown, err := s.Suggest(suggestion("s1", jia))
+	must(t, err)
+	if again, err := s.Suggest(suggestion("s1", jia)); err != nil || !reflect.DeepEqual(shown, again) {
+		t.Fatal("retry", again, err)
+	}
+	for _, spoil := range []func(*Suggestion){
+		func(v *Suggestion) { v.Reason = "合成理由" },
+		func(v *Suggestion) { v.Targets[1].Visible = false },
+		func(v *Suggestion) { v.Env = "94f08b3107308cd0" },
+	} {
+		v := suggestion("s1", jia)
+		spoil(&v)
+		_, err = s.Suggest(v)
+		if !reflect.DeepEqual(collision(t, err), shown) {
+			t.Fatal("same id, other content", err)
+		}
+	}
+	ignored := answer("s1", "ignored")
+	ignored.Cause = "desktop_restarted"
+	first, err := s.Answer(ignored)
+	must(t, err)
+	before := disk(t, s.Workspace)
+	_, err = s.Answer(answer("s1", "closed"))
+	if got := collision(t, err).(Entry); !reflect.DeepEqual(got, first) || got.Response != "ignored" {
+		t.Fatalf("stored answer %+v", got)
+	}
+	ignored.RequestID = "sent-again"
+	if again, err := s.Answer(ignored); err != nil || !reflect.DeepEqual(first, again) {
+		t.Fatal("same answer again", again, err)
+	}
+	reused := suggestion("s2", jia)
+	reused.RequestID = ignored.RequestID + "-1"
+	_, err = s.Suggest(reused)
+	must(t, err)
+	reused.SuggestionID = "s3"
+	_, err = s.Suggest(reused)
+	if collision(t, err).(Entry).SuggestionID != "s2" {
+		t.Fatal("reused request id")
+	}
+	if len(before) == 0 || len(feedback(t, s).Entries) != 3 {
+		t.Fatal("a refused answer was stored")
+	}
+	log := events(t, s, jia)
+	if len(log) != 3 || log[0].Type != "suggested" || log[1].Type != "feedback" || log[1].Actor != "system" || log[1].At != first.At ||
+		string(log[0].Data) != `{"suggestion_id":"s1","container":"bottom","targets":[{"id":"all/N","visible":true},{"id":"text/N","visible":true}]}` ||
+		string(log[1].Data) != `{"suggestion_id":"s1","response":"ignored"}` {
+		t.Fatalf("events %+v", log)
+	}
+}
+
+// R01.78 and R01.79: only an explicit refusal says something about a layout.
+func TestRejections(t *testing.T) {
+	t.Parallel()
+	s := fresh(t)
+	const scenario = "compare_tables/difficulty"
+	for i, x := range []struct {
+		response string
+		want     int
+	}{{"closed", 0}, {"ignored", 0}, {"rejected", 1}, {"closed", 1}, {"rejected", 2}, {"ignored", 2}, {"accepted", 0}, {"rejected", 1}} {
+		id := string(rune('a' + i))
+		_, err := s.Suggest(suggestion(id, jia))
+		must(t, err)
+		_, err = s.Answer(answer(id, x.response))
+		must(t, err)
+		if x.response == "closed" {
+			_, err = s.Remark(Remark{"why-" + id, jia, id, "合成原因四"})
+			must(t, err)
+		}
+		if f := feedback(t, s); f.Rejections[scenario] != x.want || len(f.Rejections) > 1 {
+			t.Fatalf("after %d %s: %v", i, x.response, f.Rejections)
+		}
+	}
+	other := suggestion("z", jia)
+	other.Scenario = "browse/after_node_switch"
+	_, err := s.Suggest(other)
+	must(t, err)
+	_, err = s.Answer(answer("z", "rejected"))
+	must(t, err)
+	if f := feedback(t, s); f.Rejections[scenario] != 1 || f.Rejections[other.Scenario] != 1 {
+		t.Fatal("scenarios are mixed", f.Rejections)
+	}
+}
+
+func TestRemarks(t *testing.T) {
+	t.Parallel()
+	s := fresh(t)
+	_, err := s.Suggest(suggestion("s1", jia))
+	must(t, err)
+	remark := Remark{"why", jia, "s1", "合成原因一"}
+	if _, err = s.Remark(remark); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("remark before the answer", err)
+	}
+	_, err = s.Answer(answer("s1", "closed"))
+	must(t, err)
+	first, err := s.Remark(remark)
+	must(t, err)
+	if again, err := s.Remark(remark); err != nil || !reflect.DeepEqual(first, again) {
+		t.Fatal("retry", again, err)
+	}
+	_, err = s.Remark(Remark{"why-2", jia, "s1", "合成原因二"})
+	must(t, err)
+	_, err = s.Remark(Remark{"why", jia, "s1", "合成原因三"})
+	collision(t, err)
+
+	// A new store reads back everything, as after a restart.
+	list := feedback(t, &Store{Workspace: s.Workspace}).Entries
+	var kinds []string
+	for _, e := range list {
+		kinds = append(kinds, e.Type)
+		if e.SuggestionID != "s1" {
+			t.Fatal("not tied to the suggestion", e)
+		}
+	}
+	if strings.Join(kinds, " ") != "shown response reason reason" || list[1].Response != "closed" || list[1].Reason != "" || list[2].Text != remark.Text || list[0].Round.DecisionSeq != 4 {
+		t.Fatalf("history %+v", list)
+	}
+	if len(events(t, s, jia)) != 2 {
+		t.Fatal("a remark is not a layout event")
+	}
+}
+
+func TestRefusesBadFeedback(t *testing.T) {
+	t.Parallel()
+	s := fresh(t)
+	for name, spoil := range map[string]func(*Suggestion){
+		"scenario":      func(v *Suggestion) { v.Scenario = "typing/after_pause" },
+		"layout id":     func(v *Suggestion) { v.LayoutID = `{"display":0,"container":"bottom"}` },
+		"container":     func(v *Suggestion) { v.LayoutID = `{"container":"tab","display":0}` },
+		"reason":        func(v *Suggestion) { v.Reason = " " },
+		"other study":   func(v *Suggestion) { v.Round.Study = real },
+		"branch":        func(v *Suggestion) { v.Round.Node.Branch = "" },
+		"suggestion id": func(v *Suggestion) { v.SuggestionID = "" },
+		"env":           func(v *Suggestion) { v.Env = "" },
+	} {
+		v := suggestion("s1", jia)
+		spoil(&v)
+		if _, err := s.Suggest(v); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, a := range []Answer{answer("s1", "later"), {"r", jia, oneScreen, "s1", "closed", "desktop_restarted"}} {
+		_, err := s.Answer(a)
+		refused(t, err)
+	}
+	if _, err := s.Answer(answer("unknown", "closed")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("answer without a suggestion", err)
+	}
+	if len(feedback(t, s).Entries) != 0 {
+		t.Fatal("stored a refused row")
+	}
+}
+
+// All journals of a study share the request ids of its layout events.
+func TestRequestIDsAcrossJournals(t *testing.T) {
+	t.Parallel()
+	s := fresh(t)
+	a := arranged(screens(t, "single"), "float")
+	l := use(t, s, write("r1", jia, 0, a)).Layout
+	v := suggestion("s1", jia)
+	v.RequestID = "r1"
+	_, err := s.Suggest(v)
+	if collision(t, err).(Event).Type != "applied" {
+		t.Fatal("conflict", err)
+	}
+	save(t, s, "p", "lab", 0, *l)
+	v.RequestID = "preset-" + fs.Hash([]byte("r2"))[:32]
+	_, err = s.Suggest(v)
+	must(t, err)
+	_, err = s.Use(Write{"r2", jia, 1, "preset:lab", a})
+	collision(t, err)
+	if len(events(t, s, jia)) != 2 {
+		t.Fatal("events")
+	}
+}
