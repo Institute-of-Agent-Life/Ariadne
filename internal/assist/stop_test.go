@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -754,6 +755,42 @@ func TestSweep(t *testing.T) {
 	}
 	f.noSecret()
 	must(t, f.r.Sweep())
+}
+
+// A program that starts elsewhere in the core shares every open file for a
+// moment. That must not look like another core that cleans the same copy.
+func TestSweepWhileStarting(t *testing.T) {
+	t.Parallel()
+	f := setup(t, `echo "$`+secretName+`" >scripts/kept.py; agent edit_pipeline`)
+	j, _ := f.start()
+	mark := f.ws + "/" + folder(j.ID) + "/" + credentialFile
+	must(t, os.WriteFile(mark, []byte(marked(j.ID, secretName, "replaced")), 0600))
+	done := make(chan struct{})
+	var group sync.WaitGroup
+	for range 4 {
+		group.Go(func() {
+			for {
+				select {
+				case <-done:
+					return
+				default:
+					exec.Command("/usr/bin/true").Run()
+				}
+			}
+		})
+	}
+	quiet := 0
+	for range 100 {
+		if e := f.r.Sweep(); !errors.Is(e, ErrSetting) {
+			quiet++
+		}
+	}
+	close(done)
+	group.Wait()
+	if quiet > 0 {
+		t.Fatal("sweeps that did nothing and said nothing:", quiet)
+	}
+	must(t, os.Remove(mark))
 }
 
 // Nothing in a copy changes while anyone has a part of it open, or when that is
