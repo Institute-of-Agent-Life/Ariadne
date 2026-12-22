@@ -186,6 +186,92 @@ def check_p10(results):
             collect_python(path, results, env)
 
 
+P11 = Path("examples/p11-coding")
+
+
+def verify_p11(rows, scope):
+    from hashlib import sha256
+    path = P11/"acceptance/mandatory.json"
+    payload = path.read_bytes()
+    def identity(row):
+        return row["file"], row["class"], row["name"]
+    mandatory = [identity(t) for t in json.loads(payload)]
+    if not mandatory or len(set(mandatory)) != len(mandatory):
+        raise ValueError("P11 empty or duplicate mandatory identity")
+    owners = {}
+    for key, plan in scope.items():
+        if plan["scope"] != "in_round":
+            continue
+        fixtures = [identity(t) for t in plan["tests"] if t["type"] == "fixture"]
+        if not fixtures:
+            raise ValueError(f"{key} missing fixture identity")
+        for item in fixtures:
+            if item not in mandatory or fixtures.count(item) != 1:
+                raise ValueError(f"{key} unregistered or duplicate fixture {item}")
+            owners.setdefault(item, []).append(key)
+    collected = {}
+    for row in rows:
+        if row["file"].startswith(str(P11)+"/test_"):
+            collected.setdefault(identity(row), []).append(row["status"])
+    for item in mandatory + sorted(collected.keys() - set(mandatory)):
+        states = collected.get(item, [])
+        if item not in mandatory or states != ["passed"]:
+            keys = " ".join(owners.get(item, ["P11"]))
+            raise ValueError(f"{keys} fixture {item} {states or 'missing'}")
+    if sha256(payload).hexdigest() != "0b5074e4d2d64b552311ecf9a3575d53ebb09ea4332e34e289ae16d12a4b9de8":
+        raise ValueError("P11 mandatory.json sha256")
+
+
+def check_p11(results):
+    with tempfile.TemporaryDirectory(prefix="ariadne-p11-") as tmp:
+        cli = Path(tmp)/"ariadne"
+        env = dict(os.environ, TMPDIR=tmp, ARIADNE_BIN=str(cli))
+        subprocess.run(["go", "build", "-o", cli, "./cmd/ariadne"], env=env, check=True)
+        output = results/"python.json"
+        rows = []
+        failures = []
+        for script in [P11/"check.py", *sorted(P11.glob("test_*.py"))]:
+            report = results/("p11-" + script.stem + ".json")
+            report.unlink(missing_ok=True)
+            process = subprocess.run([sys.executable, "-I", script, "--json", report], env=env)
+            if process.returncode:
+                failures.append(str(script))
+            if not report.exists():
+                failures.append(f"missing report for {script}")
+                continue
+            data = json.loads(report.read_bytes())
+            if data["kind"] != "python" or data["file"] != script.as_posix() or not data["tests"]:
+                failures.append(f"Invalid P11 report for {script}")
+            names = set()
+            for result in data["tests"]:
+                name = result["name"]
+                if not name or name in names or result["outcome"] != "passed":
+                    failures.append(f"Invalid P11 result for {script} {name}")
+                names.add(name)
+                cls, _, method = name.rpartition(".")
+                rows.append({"file": data["file"], "class": cls, "name": method, "status": result["outcome"]})
+        try:
+            verify_p11(rows, json.loads((P11/"acceptance/scope.json").read_bytes()))
+        except ValueError as exc:
+            sys.exit(str(exc))
+        if failures:
+            sys.exit(" | ".join(failures))
+        previous = json.loads(output.read_bytes()) if output.exists() else []
+        others = [row for row in previous if not row["file"].startswith(P11.as_posix()+"/")]
+        output.write_text(json.dumps(others + rows, ensure_ascii=False, indent=2))
+
+
+def acceptance_p11(results=None):
+    cmd = [sys.executable, "-I", P11/"acceptance/check.py"]
+    if results is not None:
+        cmd.extend(["--results", results])
+    if "p11" in FINAL_PHASES:
+        cmd.append("--final")
+    for phase in FINAL_PHASES:
+        cmd.extend(["--phase", phase])
+    subprocess.run(cmd, check=True)
+
+
 def acceptance(results):
     cmd = [sys.executable, "-I", P10/"acceptance/check.py", "--results", results]
     if "p10" in FINAL_PHASES:
@@ -256,6 +342,8 @@ if __name__ == "__main__":
         check_p08()
         check_p09_layout()
         check_p10(results)
+        check_p11(results)
         if desktop:
             check_desktop(results)
         acceptance(results)
+        acceptance_p11(results)
