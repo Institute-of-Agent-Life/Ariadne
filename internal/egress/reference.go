@@ -124,6 +124,88 @@ func status(j *jobs.Job) (any, error) {
 	return map[string]any{"job_id": j.ID, "kind": j.Kind, "exec": j.Exec, "outcome": j.Outcome, "waiting": j.Waiting}, nil
 }
 
+// arguments returns what a model asked a tool to do, if it is still what the
+// job is bound to.
+func arguments(s *jobs.Store, j *jobs.Job) (json.RawMessage, error) {
+	args := j.Args // Ariadne itself made a call without a turn
+	if j.Parent != "" {
+		asked, e := s.Get(j.Parent)
+		if e != nil {
+			return nil, ErrRestricted
+		}
+		_, turn, e := s.Turn(asked)
+		i := slices.IndexFunc(turn.Response.ToolCalls, func(c jobs.ToolCall) bool { return c.ID == j.CallID })
+		if e != nil || i < 0 {
+			return nil, ErrRestricted
+		}
+		args = turn.Response.ToolCalls[i].Arguments
+	}
+	if hash(args) != j.ArgumentsSHA256 {
+		return nil, ErrRestricted
+	}
+	return args, nil
+}
+
+// instruction returns the words that a job hands to an assistant or a service.
+func instruction(s *jobs.Store, sha string, st *state) (json.RawMessage, error) {
+	for _, r := range st.records {
+		if r.SHA256 == sha {
+			return readContent(s.Root, r)
+		}
+	}
+	return nil, ErrRestricted
+}
+
+// risk describes a step that waits for a review: why it was stopped, and what
+// this one step would do. The task around it is not part of that. The words of
+// the author are checked like any text.
+func (c *Catalog) risk(s *jobs.Store, id, study string, st *state) (any, error) {
+	j, e := s.Get(id)
+	if e != nil {
+		return nil, ErrRestricted
+	}
+	task, e := taskFor(s, j.TaskID)
+	if e != nil || task.Study != study {
+		return nil, ErrRestricted
+	}
+	var why struct {
+		Job         string `json:"job_id"`
+		Action      string `json:"action"`
+		Evidence    string `json:"evidence"`
+		Plan        string `json:"plan"`
+		Alternative string `json:"alternative"`
+	}
+	b, e := s.Root.ReadFile("policy/risks/" + id + ".json")
+	if e != nil || !uniqueJSON(b) || json.Unmarshal(b, &why) != nil || why.Job != id {
+		return nil, ErrRestricted
+	}
+	out := map[string]any{"action": why.Action, "evidence": why.Evidence, "plan": why.Plan, "alternative": why.Alternative}
+	switch j.Kind {
+	case "tool_call":
+		out["tool"] = j.Tool
+		out["arguments"], e = arguments(s, j)
+	case "assist":
+		out["instruction"], e = instruction(s, j.InstructionSHA256, st)
+	case "yuki":
+		out["instruction"], e = instruction(s, j.ContextSHA256, st)
+	}
+	if e != nil {
+		return nil, e
+	}
+	if j.Proposal != "" {
+		if c.Proposal == nil {
+			return nil, ErrRestricted
+		}
+		p, e := c.Proposal(j.Proposal)
+		if e != nil || p.SHA256 != j.ContentSHA256 {
+			return nil, ErrRestricted
+		}
+		out["proposal"] = p
+	}
+	raw, e := json.Marshal(out)
+	return string(raw), e
+}
+
 const instructions = "只根據已核准的資料回答。可用工具：describe_run。"
 
 func (c *Catalog) resolve(s *jobs.Store, ref Reference, a Access, sel selection, st *state) (any, error) {
@@ -164,6 +246,8 @@ func (c *Catalog) resolve(s *jobs.Store, ref Reference, a Access, sel selection,
 			return status(j)
 		}
 		return replyBody(s, j, a, sel, st)
+	case "risk":
+		return c.risk(s, ref.ID, a.Study, st)
 	case "published":
 		old := st.records[ref.ID]
 		if old.Kind != "publish" || !inherits(old, a, sel, false) {

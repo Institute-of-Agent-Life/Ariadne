@@ -5,7 +5,6 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
@@ -272,6 +270,20 @@ func TestDeskDecisions(t *testing.T) {
 	if p.Version != 1 || len(p.Grants) != 10 {
 		t.Fatal(string(encodeTest(p)))
 	}
+	// A grant can be written from what the core says about its object.
+	for _, g := range p.Grants {
+		var o policy.Object
+		api.ask(t, 200, "grant-objects/"+f.base+"?study=t01&selection="+g.Object.Selection, nil, &o)
+		if len(o.Scripts) == 0 || len(o.Scopes) != 0 {
+			t.Fatal(string(encodeTest(o)))
+		}
+		if o.Scopes = g.Object.Scopes; string(encodeTest(o)) != string(encodeTest(g.Object)) {
+			t.Fatal(string(encodeTest(o)), string(encodeTest(g.Object)))
+		}
+	}
+	for _, path := range []string{f.base + "?study=t02", f.base, "none?study=t01", f.base + "?study=t01&selection=sel-none"} {
+		api.refused(t, 404, "not_found", "grant-objects/"+path, nil)
+	}
 	p.Grants = p.Grants[:1]
 	publish := func(request, confirm string, base int) obj {
 		return obj{"request_id": request, "body": obj{"base_version": base, "confirm": confirm, "policy": p}}
@@ -393,6 +405,59 @@ func TestDeskDecisions(t *testing.T) {
 	}
 }
 
+// A task goes on without a window only where the grant names the base and the
+// selection that it works on.
+func TestDeskBackground(t *testing.T) {
+	t.Parallel()
+	f := taskSetup(t)
+	f.share(t)
+	f.qualify(t)
+	s := f.Jobs()
+	publish := func(edit func(*policy.Policy)) {
+		t.Helper()
+		p, e := policy.Current(s, "t01")
+		require(t, e)
+		edit(&p)
+		require(t, policy.Publish(s, p, true, p.Version))
+	}
+	publish(func(p *policy.Policy) { p.Risks = []string{"model_call"} })
+	id := f.create(t, f.input("background", "核对规则。"))
+	f.api.ask(t, 200, "tasks/"+id+"/resume", obj{"request_id": "go"}, nil)
+	job := f.settled(t, id).State.Job
+	for _, x := range []struct {
+		name string
+		edit func(*policy.Object)
+		want bool
+	}{
+		{"its own", func(*policy.Object) {}, true},
+		{"another base", func(o *policy.Object) { o.BaseRunSHA256 = strings.Repeat("0", 64) }, false},
+		{"another selection", func(o *policy.Object) { o.Selection, o.SelectionSHA256 = "sel-other", strings.Repeat("0", 64) }, false},
+		{"no selection", func(o *policy.Object) { o.Selection, o.SelectionSHA256 = "", "" }, false},
+	} {
+		publish(func(p *policy.Policy) {
+			ch := p.Channels["local"]
+			ch.Autonomy = "explore"
+			p.Channels["local"] = ch
+			p.Grants = slices.DeleteFunc(p.Grants, func(g policy.Grant) bool { return g.Action == "background" })
+			i := slices.IndexFunc(p.Grants, func(g policy.Grant) bool {
+				return g.Action == "model_call" && g.Fingerprint == ch.Fingerprint && g.Object.Selection == f.selection
+			})
+			g := p.Grants[i]
+			g.ID, g.Action = "alone", "background"
+			x.edit(&g.Object)
+			p.Grants = append(p.Grants, g)
+		})
+		var task, step struct {
+			Background bool `json:"background"`
+		}
+		f.api.ask(t, 200, "tasks/"+id, nil, &task)
+		f.api.ask(t, 200, "jobs/"+job, nil, &step)
+		if task.Background != x.want || step.Background != x.want {
+			t.Error(x.name, task, step)
+		}
+	}
+}
+
 // Work that a risk stopped goes on only with the words of the researcher, a
 // reason and a review by another model.
 func TestDeskRisk(t *testing.T) {
@@ -401,7 +466,8 @@ func TestDeskRisk(t *testing.T) {
 	f.share(t)
 	f.qualify(t)
 	var peer agent.Access
-	f.task(t, &peer, "probe", "-study", "t01", "-channel", f.write(t, "peer.json", model.Settings{ID: "peer", Provider: "fake", Model: policy.Model{Vendor: "another", Name: "reviewer", Version: "1"}, Script: f.script}))
+	f.task(t, &peer, "probe", "-study", "t01", "-channel", f.write(t, "peer.json", model.Settings{ID: "peer", Provider: "fake", Model: policy.Model{Vendor: "another", Name: "reviewer", Version: "1"}, Script: filepath.Join(f.dir, "peer-script.json")}))
+	require(t, os.WriteFile(filepath.Join(f.work, "channel-settings", "peer.json"), data(t, filepath.Join(f.dir, "peer.json")), 0600))
 	s := f.Jobs()
 	p, e := policy.Current(s, "t01")
 	require(t, e)
@@ -416,10 +482,6 @@ func TestDeskRisk(t *testing.T) {
 		}
 	}
 	require(t, policy.Publish(s, p, true, p.Version))
-	b, e := budget.Current(s)
-	require(t, e)
-	b.Prices["peer/model_call"] = 1000
-	require(t, budget.Publish(s, b, true, b.Version))
 
 	id := f.create(t, f.input("risk", "核对产品月 08-2025-05 的规则。"))
 	f.play(t, "model/normal.json", `"$base"`, `"`+f.base+`"`)
@@ -437,17 +499,40 @@ func TestDeskRisk(t *testing.T) {
 	f.api.refused(t, 403, "unauthorized", "jobs/"+job+"/resume", approve("a2", words, " "))
 	f.api.refused(t, 409, "risk", "jobs/"+job+"/resume", approve("a3", words, "已核对"))
 
-	identify := func(fp string) (policy.Executor, error) { return policy.Remeasure(s, fp, nil) }
-	require(t, policy.Review(s, job, peer.Executor, identify, func(b jobs.Binding) (*jobs.Job, error) {
-		return s.ExecuteExternal(b, func(j *jobs.Job) error {
-			return errors.Join(s.Accept(j.ID, "review"), s.FinishExternal(j.ID, jobs.Receipt{Outcome: "succeeded"}), s.Settle(j.ID, "review", 0))
-		})
-	}))
-	risk, e := policy.RiskState(s, job)
-	require(t, e)
-	require(t, policy.RecordReview(s, policy.ReviewResult{RiskID: job, ReviewID: jobs.ID(risk.Review.RequestID), Reviewer: peer.Executor, Checkpoint: risk.Checkpoint, Inputs: risk.Inputs, Conclusion: policy.Agree, Reason: "一致"}))
+	ask := func(request, channel string) obj { return obj{"request_id": request, "body": obj{"channel": channel}} }
+	review := "jobs/" + job + "/review"
+	f.api.refused(t, 404, "not_found", review, ask("r0", "nobody"))
+	// Neither the author nor a channel without a passed sample may review.
+	f.api.refused(t, 409, "risk", review, ask("r1", "local"))
+	f.api.refused(t, 409, "access", review, ask("r2", "peer"))
+	require(t, agent.PassTrial(s, "peer", peer.Executor, "synthetic", "合成樣例"))
+	f.write(t, "peer-script.json", obj{"turns": []any{obj{"expect": obj{"tools": []string{}, "contains": "08-2025-05"},
+		"response": obj{"text": "Disagree\n先核对同文评论的账号。", "tool_calls": []any{}, "usage": obj{"input_tokens": 3, "output_tokens": 4}, "request_id": "synthetic-review-1"}}}})
+	var got jobView
+	f.api.ask(t, 200, review, ask("r3", "peer"), &got)
+	// The price of the reviewer is not known, so the review waits first.
+	asked := jobs.ID(got.Risk.Review.RequestID)
+	var waits jobView
+	f.api.ask(t, 200, "jobs/"+asked, nil, &waits)
+	if got.Verdict != nil || waits.Waiting != "budget_confirm" {
+		t.Fatal(string(encodeTest(got)), string(encodeTest(waits)))
+	}
+	f.api.ask(t, 200, "budget/confirm", obj{"request_id": "r4", "body": obj{"job_id": asked, "amount": 50, "confirm": "我接受這次費用"}}, nil)
+	f.api.ask(t, 200, "jobs/"+job, nil, &got)
+	if got.Verdict == nil || got.Verdict.Conclusion != policy.Disagree || got.Verdict.Reason != "先核对同文评论的账号。" || got.Verdict.Reviewer != peer.Executor {
+		t.Fatal(string(encodeTest(got)))
+	}
+	f.api.ask(t, 200, "jobs/"+asked, nil, &waits)
+	if waits.Outcome != "succeeded" || waits.Cost != 7 || waits.CostState != "settled" {
+		t.Fatal(string(encodeTest(waits)))
+	}
+	f.api.refused(t, 409, "conflict", review, ask("r5", "peer"))
+	f.api.refused(t, 409, "risk", "jobs/"+job+"/resume", approve("a5", words, "已核对"))
+	approve = func(request, confirm, reason string) obj {
+		return obj{"request_id": request, "body": obj{"confirm": confirm, "reason": reason, "dissent_seen": true}}
+	}
 	for range 2 {
-		var got jobView
+		got = jobView{}
 		f.api.ask(t, 200, "jobs/"+job+"/resume", approve("a4", words, "已核对"), &got)
 		if got.Outcome != "succeeded" || got.Risk == nil || !got.Risk.Approved {
 			t.Fatal(string(encodeTest(got)))
@@ -457,7 +542,8 @@ func TestDeskRisk(t *testing.T) {
 
 type jobView struct {
 	jobs.Job
-	Risk *policy.Risk `json:"risk"`
+	Risk    *policy.Risk         `json:"risk"`
+	Verdict *policy.ReviewResult `json:"verdict"`
 }
 
 // forget leaves a request as a core does that ends before it kept the answer.

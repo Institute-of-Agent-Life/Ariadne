@@ -101,7 +101,7 @@ func (r *Runner) Continue(from string, q Request) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	if e = passed(r.s, spec); e != nil {
+	if e = passed(r.s, spec.Settings.ID, spec.Executor); e != nil {
 		return "", e
 	}
 	release, ok, e := r.lease(from)
@@ -347,7 +347,7 @@ func (r *Runner) handover(m *message, spec Spec, t jobs.Task) error {
 		if f.Report == nil {
 			continue
 		}
-		if ok, e := r.numbers(m, spec, t, fmt.Sprintf("fact-%s", letters(fmt.Sprint(i))[:8]), *f.Report, "上一项事实的数值，由封存运行重算。"); e != nil {
+		if ok, e := r.numbers(m, spec, t, fmt.Sprintf("fact-%s", Letters(fmt.Sprint(i))[:8]), *f.Report, "上一项事实的数值，由封存运行重算。"); e != nil {
 			return e
 		} else if !ok {
 			m.line("这项事实的数值不能提供给你。")
@@ -408,7 +408,7 @@ func (r *Runner) acquire(spec Spec, t jobs.Task, name string, report egress.Repo
 	}
 	id := jobs.ID(request)
 	if _, e = r.s.Get(id); errors.Is(e, os.ErrNotExist) {
-		b := jobs.Binding{RequestID: request, Kind: "tool_call", TaskID: t.ID, StepKey: "handoff-" + name, OriginStep: "step-" + letters(request), Executor: spec.Executor, Tool: "describe_run"}
+		b := jobs.Binding{RequestID: request, Kind: "tool_call", TaskID: t.ID, StepKey: "handoff-" + name, OriginStep: "step-" + Letters(request), Executor: spec.Executor, Tool: "describe_run"}
 		b.Args, _ = json.Marshal(toolArgs{Run: report.Run})
 		b.CallID, b.ArgumentsSHA256 = b.StepKey, hash(b.Args)
 		if b.GrantIDs, b.PolicyVersion, e = r.grants(t.Study, spec.Executor, "read_summary"); e != nil {

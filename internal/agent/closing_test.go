@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1276,5 +1277,202 @@ func TestCapabilityRisk(t *testing.T) {
 	must(t, e)
 	if !a.SamplePassed.Passed || f.sent() != 5 || f.count("preview") != 1 {
 		t.Fatal(f.sent(), f.count("preview"), string(encode(a)))
+	}
+}
+
+// An opinion that arrived is entered once, also if the program ended before it
+// could be. Nobody is asked a second time.
+func TestReviewInterrupted(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	q := f.request("reviewed", "model/normal.json")
+	peer := f.settings("two", "peer.json")
+	peer.Model.Vendor = "other"
+	must(t, os.WriteFile(peer.Script, []byte(`{"turns":[{"expect":{"tools":[],"contains":"propose"},"response":{"text":"agree\n范围只有本组。","tool_calls":[],"usage":{"input_tokens":1,"output_tokens":1},"request_id":"synthetic-peer-1"}}]}`), 0600))
+	f.permit("summary", append([]string{"resume_after_risk"}, actions...), q.Settings, peer)
+	f.trust(q.Settings, peer)
+	// A review is a model turn too, and here the policy stops those as well.
+	f.republish(func(p *policy.Policy) { p.Risks = []string{"propose"} })
+	id := f.start(q)
+	st := f.advance(id, "waiting", "paused")
+	f.republish(func(p *policy.Policy) { p.Risks = []string{"propose", "model_call"} })
+	who := Reviewer{Settings: peer, Base: q.Base, Fields: q.Fields}
+	must(t, f.Review(t.Context(), "ask-1", st.Job, who))
+	risk, e := policy.RiskState(f.s, st.Job)
+	must(t, e)
+	review := jobs.ID(risk.Review.RequestID)
+	if risk.Status != policy.AwaitingApproval || f.job(review).Waiting != "paused" {
+		t.Fatal(risk.Status, f.job(review))
+	}
+	before := f.sent()
+	cut := errors.New("cut")
+	f.fault = func(name string) error {
+		if name == "review-answered" {
+			return cut
+		}
+		return nil
+	}
+	checks := policy.Checks{Snapshot: policy.Snapshot(f.s)}
+	if e = f.ContinueReview(t.Context(), review, who, checks, "同意复核"); !errors.Is(e, cut) {
+		t.Fatal(e)
+	}
+	f.fault = nil
+	if f.sent() != before+1 {
+		t.Fatal(f.sent(), before)
+	}
+	if r, e := policy.RiskState(f.s, st.Job); e != nil || policy.Verdict(f.s, r) != nil {
+		t.Fatal("an opinion without a finished job counts", r, e)
+	}
+	// It leaves no trace in the record of the risk either.
+	name := f.work + "/policy/risks/" + st.Job + ".json"
+	was, e := os.ReadFile(name)
+	must(t, e)
+	if e = f.conclude(st.Job); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal(e)
+	}
+	if now, e := os.ReadFile(name); e != nil || !bytes.Equal(was, now) {
+		t.Fatal(string(now), e)
+	}
+	// The job never got its receipt. Nobody may guess it, so asking again is
+	// refused until the researcher settled that one.
+	f.open()
+	must(t, f.s.Recover())
+	if e = f.Review(t.Context(), "ask-2", st.Job, who); e == nil || f.sent() != before+1 || f.job(review).Exec != "unverified" {
+		t.Fatal(e, f.sent())
+	}
+	must(t, f.s.Resolve(review, jobs.Resolution{Outcome: "failed", AcceptRisk: true, Reason: "没有收到回执"}))
+	// The old answer is none now. A new review asks once more, and only what
+	// that one says counts.
+	f.edit = func(_ int, r *model.Response) { r.Text = "disagree\n先核对账号。" }
+	f.republish(func(p *policy.Policy) { p.Risks = []string{"propose"} })
+	must(t, f.Review(t.Context(), "ask-3", st.Job, who))
+	if f.sent() != before+2 {
+		t.Fatal(f.sent())
+	}
+	if risk, e = policy.RiskState(f.s, st.Job); e != nil {
+		t.Fatal(e)
+	}
+	if v := policy.Verdict(f.s, risk); v == nil || v.Conclusion != policy.Disagree || v.ReviewID == review {
+		t.Fatal(v, risk.Status)
+	}
+}
+
+// A reviewer sees the risk and the step that it stopped. The rest of the task
+// stays here, and a proposal that is no longer the one on record is not sent.
+func TestReviewSeesTheStep(t *testing.T) {
+	t.Parallel()
+	for _, action := range []string{"propose", "preview"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			const aside = "与这一步无关的安排"
+			q := f.request("reviewed", "model/normal.json")
+			q.Goal += "另有" + aside + "。"
+			peer := f.settings("two", "peer.json")
+			peer.Model.Vendor = "other"
+			must(t, os.WriteFile(peer.Script, []byte(`{"turns":[{"expect":{"tools":[],"contains":"`+action+`"},"response":{"text":"agree\n范围只有本组。","tool_calls":[],"usage":{"input_tokens":1,"output_tokens":1},"request_id":"synthetic-peer-1"}}]}`), 0600))
+			f.permit("summary", append([]string{"resume_after_risk"}, actions...), q.Settings, peer)
+			f.trust(q.Settings, peer)
+			f.republish(func(p *policy.Policy) { p.Risks = []string{action} })
+			st := f.advance(f.start(q), "waiting", "paused")
+			who := Reviewer{Settings: peer, Base: q.Base, Fields: q.Fields}
+			before := f.sent()
+			if p := f.aliased("$group"); p != nil {
+				name := f.work + "/proposals/" + p.ID + "/proposal.json"
+				whole, e := os.ReadFile(name)
+				must(t, e)
+				for _, field := range []string{"purpose", "reason", "changes"} {
+					var x map[string]any
+					must(t, json.Unmarshal(whole, &x))
+					x[field] = map[string]any{"purpose": "换过的目的", "reason": "换过的理由", "changes": []any{}}[field]
+					must(t, os.WriteFile(name, encode(x), 0600))
+					if e = f.Review(t.Context(), "ask-4", st.Job, who); e == nil || f.sent() != before {
+						t.Fatal("told about another proposal", field, e, f.sent()-before)
+					}
+				}
+				must(t, os.WriteFile(name, whole, 0600))
+				risk, e := policy.RiskState(f.s, st.Job)
+				if must(t, e); policy.Verdict(f.s, risk) != nil {
+					t.Fatal("a refused review has a result")
+				}
+			}
+			must(t, f.Review(t.Context(), "ask-5", st.Job, who))
+			if f.sent() != before+1 {
+				t.Fatal(f.sent() - before)
+			}
+			told := string(f.bodies[before])
+			if strings.Contains(told, aside) || strings.Contains(told, "另有") {
+				t.Error("told about the rest of the task", told)
+			}
+			for _, word := range []string{action, "08-2025-05", "group"} {
+				if !strings.Contains(told, word) {
+					t.Error("not told", word, told)
+				}
+			}
+		})
+	}
+}
+
+func TestOpinion(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]verdict{
+		"agree\n可以":           {policy.Agree, "可以"},
+		" Disagree \n\n缺账号\n": {policy.Disagree, "缺账号"},
+		"unsure\n看不出":         {policy.Unsure, "看不出"},
+		"agree":               {policy.Unsure, "复核者只写了 agree，没有理由"},
+		"I agree\n可以":         {policy.Unsure, "I agree\n可以"},
+		"":                    {policy.Unsure, ""},
+	} {
+		if got := opinion(text); got != want {
+			t.Errorf("%q: %+v", text, got)
+		}
+	}
+}
+
+// Half an answer, or one from another model, is no opinion. A reason with
+// restricted text is not kept, but the opinion is.
+func TestReviewAnswers(t *testing.T) {
+	t.Parallel()
+	for name, x := range map[string]struct {
+		edit   func(*model.Response)
+		want   policy.Conclusion
+		reason string
+	}{
+		"plain":   {func(*model.Response) {}, policy.Disagree, "范围太大。"},
+		"cut":     {func(r *model.Response) { r.Cut = true }, "", ""},
+		"another": {func(r *model.Response) { r.Model = "fixture-one" }, "", ""},
+		"text":    {func(r *model.Response) { r.Text = "disagree\n见 " + record }, policy.Disagree, "理由沒有通過披露檢查，沒有保存"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			q := f.request("reviewed", "model/normal.json")
+			peer := f.settings("two", "peer.json")
+			peer.Model.Vendor = "other"
+			must(t, os.WriteFile(peer.Script, []byte(`{"turns":[{"expect":{"tools":[],"contains":"propose"},"response":{"text":"disagree\n范围太大。","tool_calls":[],"usage":{"input_tokens":1,"output_tokens":1},"request_id":"synthetic-peer-1"}}]}`), 0600))
+			f.permit("summary", append([]string{"resume_after_risk"}, actions...), q.Settings, peer)
+			f.trust(q.Settings, peer)
+			f.republish(func(p *policy.Policy) { p.Risks = []string{"propose"} })
+			st := f.advance(f.start(q), "waiting", "paused")
+			f.edit = func(_ int, r *model.Response) { x.edit(r) }
+			before := f.sent()
+			asked := f.Review(t.Context(), "ask-6", st.Job, Reviewer{Settings: peer, Base: q.Base, Fields: q.Fields})
+			risk, e := policy.RiskState(f.s, st.Job)
+			must(t, e)
+			v := policy.Verdict(f.s, risk)
+			if f.sent() != before+1 || (v == nil) != (x.want == "") || v != nil && (v.Conclusion != x.want || v.Reason != x.reason) {
+				t.Fatal(asked, f.sent()-before, v, risk.Status)
+			}
+			if got := f.job(jobs.ID(risk.Review.RequestID)); got.CostState != "settled" || got.Cost != 2 {
+				t.Fatal("it was paid for all the same", got)
+			}
+			if got := f.everywhere("见 " + record); len(got) != 0 {
+				t.Fatal(got)
+			}
+			// The author never becomes the reviewer.
+			if e := f.Review(t.Context(), "ask-7", st.Job, Reviewer{Settings: q.Settings, Base: q.Base, Fields: q.Fields}); e == nil && v == nil {
+				t.Fatal("reviewed by the author")
+			}
+		})
 	}
 }

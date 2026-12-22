@@ -482,7 +482,7 @@ func (r *Runner) plan(spec Spec, t jobs.Task, c jobs.ToolCall, redacted bool) (p
 // origin keeps one logical run step for a proposal, across later requests and
 // the tasks that this one continues.
 func (r *Runner) origin(t jobs.Task, request string, p *branch.Proposal) (string, error) {
-	own := "step-" + letters(request)
+	own := "step-" + Letters(request)
 	if p == nil {
 		return own, nil
 	}
@@ -594,7 +594,7 @@ func (r *Runner) call(ctx context.Context, spec Spec, t jobs.Task, turn *jobs.Jo
 
 // callName is the request id of a tool call.
 func (r *Runner) callName(spec Spec, turn *jobs.Job, id string) (string, error) {
-	return r.name(spec, turn.RequestID+"-"+letters(id)[:16])
+	return r.name(spec, turn.RequestID+"-"+Letters(id)[:16])
 }
 
 // CallJob names the job of a tool call, also before the call exists.
@@ -718,7 +718,7 @@ func (r *Runner) perform(ctx context.Context, spec Spec, t jobs.Task, j *jobs.Jo
 		if e != nil {
 			return out, e
 		}
-		step := branch.Step{TaskID: t.ID, Parent: j.ID, StepKey: "preview", OriginStep: "step-" + letters(request)}
+		step := branch.Step{TaskID: t.ID, Parent: j.ID, StepKey: "preview", OriginStep: "step-" + Letters(request)}
 		v, e := r.d.AgentPreview(branch.Agent{Step: &step, Executor: spec.Executor, GrantIDs: j.GrantIDs, PolicyVersion: j.PolicyVersion}, request, x.proposal.ID)
 		out.Proposal = x.proposal.ID
 		if errors.Is(e, policy.ErrDenied) {

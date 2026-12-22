@@ -95,6 +95,11 @@ func textID(request string) string {
 	return "assist-text-" + strings.TrimPrefix(jobs.ID(request), "job-")
 }
 
+// Deliveries names what Prepare stages for a request.
+func Deliveries(request string) (files, instruction string) {
+	return copyID(request), textID(request)
+}
+
 // Prepare stages the visible copy and the instruction. The two digests belong
 // in the job binding. An excerpt grant with a count is used once for each.
 func (r *Runner) Prepare(request string, a egress.Access, seed string, instruction []egress.Reference) (copySHA, instructionSHA string, err error) {
@@ -140,17 +145,24 @@ func (r *Runner) Start(b jobs.Binding) (*jobs.Job, error) {
 // policy.ResumeExternal. The job layer calls it at most once for a job.
 func (r *Runner) Execute(j *jobs.Job) error {
 	x := &work{Runner: r, job: j, result: Result{Job: j.ID, Executor: j.Executor, CopySHA256: j.CopySHA256, InstructionSHA256: j.InstructionSHA256, Changes: []Change{}, Reasons: []Reason{}}}
-	cmd, err := x.prepare()
+	p, err := x.prepare()
 	if err == nil {
 		err = r.Store.Boundary("assist-ready")
-	}
-	if err == nil {
-		err = x.launch(cmd)
 	}
 	if err != nil {
 		return x.notStarted(err)
 	}
-	return x.follow(cmd)
+	if err = p.start(); err != nil {
+		return x.notStarted(errors.Join(ErrSandbox, err))
+	}
+	if err = r.Store.Boundary("assist-forked"); err == nil {
+		err = x.admit(p)
+	}
+	if err != nil {
+		p.dismiss()
+		return x.notStarted(err)
+	}
+	return x.follow(p)
 }
 
 // work is one delegation in progress.
@@ -173,8 +185,13 @@ func (x *work) permitted() error {
 	if err != nil {
 		return err
 	}
-	if j.StopRequested || j.Exec != "intent" {
+	if j.Exec != "intent" {
 		return ErrStopped
+	}
+	if err = x.Store.StoppedLocked(j); errors.Is(err, jobs.ErrStopped) {
+		return ErrStopped
+	} else if err != nil {
+		return err
 	}
 	if err = x.Store.TakenLocked(j); err != nil {
 		return err
@@ -212,19 +229,21 @@ func (x *work) notStarted(cause error) error {
 	if err := x.save(); err != nil {
 		return errors.Join(cause, err)
 	}
-	if err := x.Store.Lost(x.job.ID); err != nil {
-		return errors.Join(cause, err)
+	if err := x.Store.GiveUp(x.job.ID, "助手未啟動："+code); err != nil {
+		// Its start may be on record after all.
+		return errors.Join(cause, err, x.Store.Lost(x.job.ID))
 	}
-	return errors.Join(cause, x.Store.Resolve(x.job.ID, jobs.Resolution{Outcome: "abandoned", Reason: "助手未啟動：" + code}))
+	return cause
 }
 
 func (x *work) save() error {
 	return x.Store.Locked(func() error { return x.Store.CreateLocked(resultFile(x.job.ID), x.result) })
 }
 
-// follow owns the assistant from its first moment to the final record.
+// follow owns the assistant from the opening of its gate to the final record.
 func (x *work) follow(p *process) error {
 	s, id := x.Store, x.job.ID
+	defer p.gate.Close()
 	// The time runs from the start. Slow records below do not extend it.
 	watched := make(chan Exit, 1)
 	go func() { watched <- x.watch(p) }()
@@ -234,9 +253,6 @@ func (x *work) follow(p *process) error {
 		abort()
 		exit()
 		return errors.Join(err, s.Lost(id))
-	}
-	if err := s.Accept(id, p.name()); err != nil {
-		return fail(err)
 	}
 	if err := s.Boundary("assist-started"); err != nil {
 		return fail(err)
@@ -410,3 +426,16 @@ func (c Channel) secret() (string, error) {
 }
 
 var variable = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+
+// Read returns the result of a finished delegation.
+func Read(s *jobs.Store, job string) (*Result, error) {
+	b, e := s.Root.ReadFile(resultFile(job))
+	if e != nil {
+		return nil, e
+	}
+	var r Result
+	if json.Unmarshal(b, &r) != nil || r.Job != job {
+		return nil, jobs.ErrUnverified
+	}
+	return &r, nil
+}

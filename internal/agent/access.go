@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
@@ -103,6 +104,85 @@ func (r *Runner) Evidence(s model.Settings) (*Access, error) {
 	return &a, e
 }
 
+// NewAccess describes a channel of which nothing is proven yet.
+func NewAccess(channel, study, executor string) Access {
+	none := func(step string) Item { return missing(step, "尚未核對") }
+	return Access{Schema: "ariadne.access/v1", Channel: channel, Study: study, Executor: executor,
+		Found: none(stepFound), Handshake: none(stepHandshake), Authenticated: none(stepAuthenticated), Authorized: none(stepAuthorized), SamplePassed: none(stepSample)}
+}
+
+// Granted says whether the latest policy lets an executor do something.
+func Granted(s *jobs.Store, study, channel, fp, action string) (Item, error) {
+	out := missing(stepAuthorized, "策略沒有給這個執行身份有效的 "+action+" 授予")
+	p, e := policy.Current(s, study)
+	if e != nil {
+		return out, e
+	}
+	ch := p.Channels[channel]
+	for _, g := range p.Grants {
+		if ch.Fingerprint == fp && ch.Egress != "none" && policy.Allows(ch.Autonomy, action) && g.Fingerprint == fp && g.Action == action && g.ExpiresAt.After(time.Now()) {
+			out = Item{Passed: true, At: stamp(), Version: Version, Command: fmt.Sprintf("policy %s v%d", study, p.Version), RequestID: g.ID, Detail: "策略允許 " + action + "，級別 " + ch.Egress}
+		}
+	}
+	return out, nil
+}
+
+// Ready requires that a channel passed its sample with this identity.
+func Ready(s *jobs.Store, channel, fp string) error { return passed(s, channel, fp) }
+
+// PassTrial records that the program checked the result of a trial job.
+func PassTrial(s *jobs.Store, channel, fp, job, detail string) error {
+	return s.Locked(func() error {
+		a, e := loadAccess(s, channel, fp)
+		if e != nil || a.SamplePassed.Passed {
+			return e
+		}
+		a.SamplePassed = Item{Passed: true, At: stamp(), Version: Version, Command: "trial " + channel, RequestID: job, Detail: detail}
+		return saveAccess(s, a)
+	})
+}
+
+// Keep stores what a probe of another kind of channel found. A sample that the
+// same identity passed before still counts.
+func Keep(s *jobs.Store, a Access) (Access, error) {
+	return a, s.Locked(func() error {
+		old, e := loadAccess(s, a.Channel, a.Executor)
+		if e == nil && old.Study == a.Study {
+			a.SamplePassed = old.SamplePassed
+		} else if e != nil && !errors.Is(e, os.ErrNotExist) {
+			return e
+		}
+		return saveAccess(s, a)
+	})
+}
+
+// Latest returns the newest record of a channel among the identities that the
+// caller accepts, or nil without one.
+func Latest(s *jobs.Store, channel string, accepts func(fp string) bool) (*Access, error) {
+	files, e := fs.ReadDir(s.Root.FS(), "channels/"+channel)
+	if errors.Is(e, os.ErrNotExist) {
+		return nil, nil
+	}
+	if e != nil {
+		return nil, e
+	}
+	var last *Access
+	for _, f := range files {
+		fp, ok := strings.CutSuffix(f.Name(), ".json")
+		if !ok || strings.HasPrefix(fp, ".") || !accepts(fp) {
+			continue
+		}
+		a, e := loadAccess(s, channel, fp)
+		if e != nil {
+			return nil, e
+		}
+		if last == nil || a.Found.At > last.Found.At {
+			last = &a
+		}
+	}
+	return last, nil
+}
+
 // known refuses an identity whose provider reported another model or none.
 func known(s *jobs.Store, fp string) error {
 	dir, e := s.Root.Open("channels")
@@ -133,8 +213,8 @@ func known(s *jobs.Store, fp string) error {
 }
 
 // passed requires the capability test. The error lists each missing item.
-func passed(s *jobs.Store, spec Spec) error {
-	a, e := loadAccess(s, spec.Settings.ID, spec.Executor)
+func passed(s *jobs.Store, channel, fp string) error {
+	a, e := loadAccess(s, channel, fp)
 	if e != nil && !errors.Is(e, os.ErrNotExist) {
 		return e
 	}
@@ -198,16 +278,8 @@ func (r *Runner) Probe(ctx context.Context, s model.Settings, study string) (Acc
 			a.Authenticated = ok("probe "+s.Provider, got.RequestID, "憑據獲接受")
 		}
 	}
-	a.Authorized = missing(stepAuthorized, "策略沒有給這個執行身份有效的 model_call 授予")
-	pol, e := policy.Current(r.s, study)
-	if e != nil {
+	if a.Authorized, e = Granted(r.s, study, s.ID, fp, "model_call"); e != nil {
 		return a, e
-	}
-	ch := pol.Channels[s.ID]
-	for _, g := range pol.Grants {
-		if ch.Fingerprint == fp && ch.Egress != "none" && policy.Allows(ch.Autonomy, "model_call") && g.Fingerprint == fp && g.Action == "model_call" && g.ExpiresAt.After(time.Now()) {
-			a.Authorized = ok(fmt.Sprintf("policy %s v%d", study, pol.Version), g.ID, "策略允許 model_call，級別 "+ch.Egress)
-		}
 	}
 	return a, r.s.Locked(func() error {
 		now, e := loadAccess(r.s, s.ID, fp)

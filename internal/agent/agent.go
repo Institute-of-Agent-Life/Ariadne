@@ -38,8 +38,8 @@ const turnSeconds = 600
 
 func hash(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 
-// letters names a value without digits, so that it never looks like a key.
-func letters(s string) string {
+// Letters names a value without digits, so that it never looks like a key.
+func Letters(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= 'a' {
 			return r - 'a' + 'q'
@@ -173,7 +173,7 @@ func (r *Runner) guard(s *jobs.Store) {
 			}
 		}
 		if j.Kind == "model_turn" && spec.Kind == "task" {
-			if e := passed(s, spec); e != nil {
+			if e := passed(s, spec.Settings.ID, spec.Executor); e != nil {
 				return e
 			}
 		}
@@ -192,7 +192,7 @@ func load(s *jobs.Store, name string, x any) error {
 	return nil
 }
 func specFile(task string) string { return "tasks/" + task + "/agent.json" }
-func stopFile(task string) string { return "tasks/" + task + "/stopped.json" }
+func stopFile(task string) string { return jobs.TaskStopFile(task) }
 
 func (r *Runner) spec(task string) (Spec, jobs.Task, error) {
 	var spec Spec
@@ -211,18 +211,34 @@ func (r *Runner) spec(task string) (Spec, jobs.Task, error) {
 }
 
 func (r *Runner) catalog(spec Spec) (*egress.Catalog, error) {
+	return r.Catalog(spec.Base, spec.Fields)
+}
+
+// Catalog opens a run for the disclosure checks, once for all users.
+func (r *Runner) Catalog(base string, fields egress.Fields) (*egress.Catalog, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	key := spec.Base + "\n" + fmt.Sprint(spec.Fields)
+	key := base + "\n" + fmt.Sprint(fields)
 	if c := r.catalogs[key]; c != nil {
 		return c, nil
 	}
-	c, e := egress.Open(r.runs, spec.Base, spec.Fields)
+	c, e := egress.Open(r.runs, base, fields)
 	if e != nil {
 		return nil, e
 	}
+	c.Proposal = r.shown
 	r.catalogs[key] = c
 	return c, nil
+}
+
+// shown reads a proposal for a reviewer. The branch package proves that its
+// content still has the digest it was registered with.
+func (r *Runner) shown(id string) (egress.Proposal, error) {
+	p, e := r.d.Proposal(id)
+	if e != nil {
+		return egress.Proposal{}, e
+	}
+	return egress.Proposal{SHA256: p.ContentSHA256, Scope: p.Scope, Changes: p.Changes, Purpose: p.Purpose, Reason: p.Reason}, nil
 }
 
 // name derives a stable id. Job ids are hexadecimal digests and can contain a
@@ -236,7 +252,7 @@ func (r *Runner) name(spec Spec, base string) (string, error) {
 	for n := range 100 {
 		id := base
 		if n > 0 {
-			id += "-" + letters(fmt.Sprint(n))[:4]
+			id += "-" + Letters(fmt.Sprint(n))[:4]
 		}
 		if c.Log([]byte(id+" "+jobs.ID(id))) != "" {
 			return id, nil
@@ -251,40 +267,37 @@ func (r *Runner) executor(s model.Settings) (policy.Executor, error) {
 
 // access states what the channel may see now.
 func (r *Runner) access(spec Spec, t jobs.Task) (egress.Access, error) {
-	p, e := policy.Current(r.s, t.Study)
+	return Terms(r.s, t.Study, t.Channel, spec.Executor, t.Selection)
+}
+
+// Terms returns what the latest policy lets this executor read of a study.
+func Terms(s *jobs.Store, study, channel, executor, selection string) (egress.Access, error) {
+	p, e := policy.Current(s, study)
 	if e != nil {
 		return egress.Access{}, e
 	}
-	ch := p.Channels[t.Channel]
-	if ch.Fingerprint != spec.Executor || ch.Egress == "none" {
+	ch := p.Channels[channel]
+	if ch.Fingerprint != executor || ch.Egress == "none" {
 		return egress.Access{}, policy.ErrDenied
 	}
 	// Published numbers only exist at the summary level, so a wider level still
 	// starts there. Selected originals are added by their own grant.
-	a := egress.Access{Recipient: spec.Executor, Study: t.Study, Channel: t.Channel, Level: "summary", PolicyVersion: p.Version}
+	a := egress.Access{Recipient: executor, Study: study, Channel: channel, Level: "summary", PolicyVersion: p.Version}
 	if ch.Egress != "excerpt" {
 		return a, nil
 	}
 	for _, g := range p.Grants {
-		if t.Selection != "" && g.Fingerprint == spec.Executor && g.Action == "read_excerpt" && g.Object.Selection == t.Selection && g.ExpiresAt.After(time.Now()) {
-			a.Level, a.Selection, a.GrantID = "excerpt", t.Selection, g.ID
+		if selection != "" && g.Fingerprint == executor && g.Action == "read_excerpt" && g.Object.Selection == selection && g.ExpiresAt.After(time.Now()) {
+			a.Level, a.Selection, a.GrantID = "excerpt", selection, g.ID
 			return a, nil
 		}
 	}
 	return a, nil
 }
 
-// grants lists what the policy gives this executor for the actions, and for
-// going on after a pause. The final review decides whether one of them fits.
 func (r *Runner) grants(study, fp string, actions ...string) ([]string, int, error) {
 	p, e := policy.Current(r.s, study)
-	ids := []string{}
-	for _, g := range p.Grants {
-		if g.Fingerprint == fp && (g.Action == "resume_after_risk" || slices.Contains(actions, g.Action)) {
-			ids = append(ids, g.ID)
-		}
-	}
-	return ids, p.Version, e
+	return p.Given(fp, actions...), p.Version, e
 }
 
 // allowed asks the policy, and what else is given, about work that nobody
@@ -429,7 +442,7 @@ func (r *Runner) begin(q Request, kind, from string) (Spec, jobs.Task, error) {
 	if q.Sample != "" {
 		spec.Sample = hash([]byte(q.Sample))
 	}
-	if spec.TaskID, e = r.name(spec, "agent-"+letters(q.RequestID)); e != nil {
+	if spec.TaskID, e = r.name(spec, "agent-"+Letters(q.RequestID)); e != nil {
 		return none(e)
 	}
 	t := jobs.Task{ID: spec.TaskID, Study: q.Study, Branch: run.Declaration.Branch.ID, Selection: q.Selection, Goal: q.Goal, Channel: q.Settings.ID, By: q.By, ContinuesFrom: from}
@@ -500,7 +513,7 @@ func (r *Runner) create(q Request, spec Spec, t jobs.Task, handoff *Handoff) err
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return e
 	} else if spec.Kind == "task" {
-		if e = passed(r.s, spec); e != nil {
+		if e = passed(r.s, spec.Settings.ID, spec.Executor); e != nil {
 			return e
 		}
 		shown, e := r.copy(spec, t)
