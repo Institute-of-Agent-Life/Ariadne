@@ -549,9 +549,9 @@ func (r *Runner) create(q Request, spec Spec, t jobs.Task, handoff *Handoff) err
 		return e
 	}
 	if spec.Kind == "capability" {
-		_, e = r.input(t, "sample", q.Sample)
+		_, e = r.input(t, "sample", q.Sample, "")
 	} else {
-		_, e = r.input(t, "goal", t.Goal)
+		_, e = r.input(t, "goal", t.Goal, "")
 	}
 	return e
 }
@@ -585,9 +585,9 @@ func (r *Runner) AddInput(task, request, text string) (Input, error) {
 	if e = errors.Join(withoutSecret(spec.Settings, request, text), r.check(spec, t, text)); e != nil {
 		return Input{}, e
 	}
-	return r.input(t, "add "+request, text)
+	return r.input(t, "add "+request, text, "")
 }
-func (r *Runner) input(t jobs.Task, request, text string) (Input, error) {
+func (r *Runner) input(t jobs.Task, request, text, takeover string) (Input, error) {
 	x := Input{RequestID: request, SHA256: hash([]byte(text))}
 	find := func() (list []Input, found bool, e error) {
 		if list, e = r.inputs(t.ID); e != nil {
@@ -608,7 +608,7 @@ func (r *Runner) input(t jobs.Task, request, text string) (Input, error) {
 	if _, found, e := find(); e != nil || found {
 		return x, e
 	}
-	id, e := egress.RecordInput(r.s, t.ID, t.By, text)
+	id, e := egress.RecordDecision(r.s, t.ID, t.By, text, takeover)
 	if e != nil {
 		return x, e
 	}

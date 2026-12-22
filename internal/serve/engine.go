@@ -2,10 +2,12 @@ package serve
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
 
 // engine advances tasks in the background, each at most once at a time. After
@@ -21,6 +23,8 @@ type engine struct {
 	tasks   map[string]*progress
 	group   sync.WaitGroup
 }
+
+var errClosing = fmt.Errorf("核心正在結束，沒有執行這個請求：%w", jobs.ErrConflict)
 
 type progress struct {
 	running, again bool
@@ -73,6 +77,22 @@ func (e *engine) drive(task string) {
 			e.mu.Unlock()
 		}
 	})
+}
+
+// during runs a request. One that changes something may send a turn itself, so
+// it gets the same grace as a task when the core ends, and none starts later.
+func (e *engine) during(writes bool, f func() (any, error)) (any, error) {
+	if writes {
+		e.mu.Lock()
+		if e.closing {
+			e.mu.Unlock()
+			return nil, errClosing
+		}
+		e.group.Add(1)
+		e.mu.Unlock()
+		defer e.group.Done()
+	}
+	return f()
 }
 
 // state is what the last advance of this core found. A task that this core has

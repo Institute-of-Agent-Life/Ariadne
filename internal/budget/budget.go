@@ -65,6 +65,26 @@ func Current(s *jobs.Store) (c Config, err error) {
 	return
 }
 
+// Version reads one publication, which never changes.
+func Version(s *jobs.Store, n int) (Config, error) {
+	var c Config
+	name := fmt.Sprintf("v%d", n)
+	if e := read(s, name, &c); errors.Is(e, os.ErrNotExist) {
+		return c, e
+	} else if e != nil || c.Schema != "ariadne.budget/v1" || c.Version != n {
+		return Config{}, fmt.Errorf("budget/%s.json: %w", name, jobs.ErrUnverified)
+	}
+	return c, nil
+}
+
+// Confirmed is the cost that the researcher accepted for a job, or zero.
+func Confirmed(s *jobs.Store, id string) (n int64, e error) {
+	if e = read(s, "confirmed/"+id, &n); errors.Is(e, os.ErrNotExist) {
+		return 0, nil
+	}
+	return n, e
+}
+
 func currentLocked(s *jobs.Store) (Config, error) {
 	var c Config
 	entries, e := fs.ReadDir(s.Root.FS(), "budget")
@@ -84,10 +104,8 @@ func currentLocked(s *jobs.Store) (Config, error) {
 		highest = max(highest, i)
 	}
 	for i := 1; i <= highest; i++ {
-		name := fmt.Sprintf("v%d", i)
-		c = Config{}
-		if e = read(s, name, &c); e != nil || c.Schema != "ariadne.budget/v1" || c.Version != i {
-			return Config{}, fmt.Errorf("budget/%s.json: %w", name, jobs.ErrUnverified)
+		if c, e = Version(s, i); e != nil {
+			return Config{}, e
 		}
 	}
 	if highest > 0 {

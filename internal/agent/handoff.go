@@ -61,6 +61,7 @@ var forbidden = map[string]string{
 	"repeat":    "不能重发状态未核实的步骤",
 }
 
+var errProgress = fmt.Errorf("來源任務在交接期間又有進展，請用新的請求號交接：%w", jobs.ErrConflict)
 var errBusy = fmt.Errorf("來源任務還有步驟在進行，請等它結束再交接：%w", jobs.ErrConflict)
 
 func handoffFile(task string) string { return "tasks/" + task + "/handoff.json" }
@@ -121,7 +122,12 @@ func (r *Runner) Continue(from string, q Request) (string, error) {
 	if e != nil && !errors.Is(e, os.ErrNotExist) {
 		return "", e
 	}
+	source := &jobs.Job{Binding: jobs.Binding{TaskID: from, Executor: old.Executor}}
 	if !r.handed(spec.TaskID) {
+		// What the researcher decides is only known at the handback.
+		if bad := r.s.Locked(func() error { return r.s.TakenLocked(source) }); bad != nil {
+			return "", bad
+		}
 		active, bad := r.s.Active()
 		if bad != nil {
 			return "", bad
@@ -147,7 +153,7 @@ func (r *Runner) Continue(from string, q Request) (string, error) {
 		a, _ := json.Marshal(h)
 		b, _ := json.Marshal(now)
 		if e == nil && string(a) != string(b) {
-			return "", fmt.Errorf("來源任務在上次交接中斷後又有進展，請用新的請求號交接：%w", jobs.ErrConflict)
+			return "", errProgress
 		}
 		h = now
 	}
@@ -160,7 +166,7 @@ func (r *Runner) Continue(from string, q Request) (string, error) {
 		}
 		text, e := r.decisions(x.Takeover)
 		if e == nil {
-			_, e = r.input(next, "handback "+x.Takeover, text)
+			_, e = r.input(next, "handback "+x.Takeover, text, x.Takeover)
 		}
 		if e != nil {
 			return "", e
@@ -169,12 +175,28 @@ func (r *Runner) Continue(from string, q Request) (string, error) {
 	if e = r.Stop(from); e != nil {
 		return "", e
 	}
+	if e = r.s.Boundary("handoff-ready"); e != nil {
+		return "", e
+	}
 	return spec.TaskID, r.s.Locked(func() error {
-		e := r.s.CreateLocked(handedFile(spec.TaskID), map[string]string{"from": from})
-		if errors.Is(e, os.ErrExist) {
+		if r.handed(spec.TaskID) {
 			return nil
 		}
-		return e
+		// The new task must not start without a decision that was made since the
+		// summary.
+		if e := r.s.TakenLocked(source); e != nil {
+			return e
+		}
+		ended, e := r.s.Returned(from)
+		if e != nil {
+			return e
+		}
+		for i := range ended {
+			if n := len(h.Returned) - len(ended) + i; n < 0 || h.Returned[n].Takeover != ended[i] {
+				return errProgress
+			}
+		}
+		return r.s.CreateLocked(handedFile(spec.TaskID), map[string]string{"from": from})
 	})
 }
 

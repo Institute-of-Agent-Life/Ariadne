@@ -74,6 +74,33 @@ func TestEngine(t *testing.T) {
 		if took := time.Since(start); took != 5*time.Second || !r.Halt() || e.state("stuck").State != "unverified" {
 			t.Fatal(took, e.state("stuck"))
 		}
+		// A request that changes something gets the same grace.
+		for wait, want := range map[time.Duration]time.Duration{2 * time.Second: 2 * time.Second, 9 * time.Second: 5 * time.Second} {
+			x := newEngine(&agent.Runner{})
+			var how error
+			go x.during(true, func() (any, error) {
+				select {
+				case <-time.After(wait):
+				case <-x.ctx.Done():
+					how = x.ctx.Err()
+				}
+				return nil, nil
+			})
+			synctest.Wait()
+			start = time.Now()
+			x.close(soon(t, 5*time.Second))
+			if took := time.Since(start); took != want || (how != nil) != (wait > want) {
+				t.Fatal(wait, took, how)
+			}
+			ran := false
+			f := func() (any, error) { ran = true; return nil, nil }
+			if _, err := x.during(true, f); !errors.Is(err, jobs.ErrConflict) || ran {
+				t.Fatal("ran while the core was ending", err)
+			}
+			if _, err := x.during(false, f); err != nil || !ran {
+				t.Fatal("a reader was refused", err)
+			}
+		}
 		e.drive("late")
 		if e.state("late").State == "running" {
 			t.Fatal("started while the core was ending")
@@ -234,6 +261,77 @@ func TestOnceInterrupted(t *testing.T) {
 	}
 }
 
+// Later means later in time, whatever the name or the digits of a request.
+func TestOverruled(t *testing.T) {
+	for _, n := range []int{5, 123, 124, 128} {
+		root, e := os.OpenRoot(t.TempDir())
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer root.Close()
+		d := &desk{s: &jobs.Store{Root: root}, work: root}
+		later := strings.Repeat("x", n)
+		for id, x := range map[string]done{
+			"mine":  {What: "POST /v1/tasks/a/resume", At: "2026-01-01T00:00:00.1Z"},
+			later:   {What: "POST /v1/tasks/a/pause", At: "2026-01-01T00:00:00.11Z"},
+			"other": {What: "POST /v1/tasks/b/pause", At: "2026-01-01T00:00:00.2Z"},
+		} {
+			if e = d.keep("core-requests/"+id+".json", x); e != nil {
+				t.Fatal(e)
+			}
+		}
+		c := &visit{desk: d, id: "a"}
+		for id, want := range map[string]bool{"mine": true, later: false} {
+			if got, e := c.overruled(id); e != nil || got != want {
+				t.Fatal(n, id == "mine", got, e)
+			}
+		}
+	}
+}
+
+// A repeated approval or cost confirmation counts as done only if the job went
+// on with exactly that decision.
+func TestApprovalInterrupted(t *testing.T) {
+	root, e := os.OpenRoot(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer root.Close()
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	s := &jobs.Store{Root: root}
+	d := &desk{s: s, work: root, turns: map[string]*sync.Mutex{}}
+	j, e := s.Dispatch(jobs.Binding{Kind: "model_turn", TaskID: "task", RequestID: "r", StepKey: "r", OriginStep: "r", Executor: "fake", ContextID: "ctx", ContextSHA256: strings.Repeat("0", 64)})
+	must(e)
+	must(d.keep("core-requests/again.json", done{What: "POST /v1/jobs/" + j.ID + "/resume", At: "2026-01-01T00:00:00Z"}))
+	must(d.keep("policy/risks/"+j.ID+".json", policy.Risk{Job: j.ID, Approved: true, Approval: "已核對"}))
+	must(d.keep("budget/confirmed/"+j.ID+".json", 7))
+	c := &visit{desk: d, id: j.ID}
+	for _, x := range []struct {
+		waiting jobs.Wait
+		done    bool
+	}{{"paused", false}, {"", true}, {"budget_confirm", true}} {
+		now, e := s.Get(j.ID)
+		must(e)
+		now.Waiting = x.waiting
+		must(d.keep("jobs/"+j.ID+"/job.json", now))
+		for reason, same := range map[string]bool{"已核對": true, "別的理由": false, "": false} {
+			if v, e := c.resumedJob("again", approval{Reason: reason}); e != nil || (v != nil) != (same && x.done) {
+				t.Fatal(x.waiting, reason, v != nil, e)
+			}
+		}
+		for amount, same := range map[int64]bool{7: true, 8: false} {
+			if v, e := c.budgetConfirmed("again", costRequest{Job: j.ID, Amount: amount}); e != nil || (v != nil) != (same && x.waiting == "") {
+				t.Fatal(x.waiting, amount, v != nil, e)
+			}
+		}
+	}
+}
+
 // A decision whose answer was lost is recognised by its effect. It is not made
 // twice, and the same words still get their answer.
 func TestDecisionInterrupted(t *testing.T) {
@@ -306,10 +404,36 @@ func TestDecisionInterrupted(t *testing.T) {
 			t.Fatal(name, string(encoded(v)), e)
 		}
 	}
-	if p, e := policy.Current(s, "t01"); e != nil || p.Version != 1 {
+	// A version that was replaced since still counts, and its request keeps its
+	// words.
+	for name, x := range map[string]struct{ mine, next, changed func() (any, error) }{
+		"policy": {func() (any, error) { return publish("p2", 1, risky) }, func() (any, error) { return publish("p3", 2, plain) }, func() (any, error) { return publish("p2", 3, risky) }},
+		"budget": {func() (any, error) { return set("b2", 1, price(6)) }, func() (any, error) { return set("b3", 2, price(7)) }, func() (any, error) { return set("b2", 3, price(6)) }},
+	} {
+		s.Fault = func(stage string) error {
+			if stage == "core-answer" {
+				return cut
+			}
+			return nil
+		}
+		if _, e := x.mine(); !errors.Is(e, cut) {
+			t.Fatal(name, e)
+		}
+		s.Fault = nil
+		_, e := x.next()
+		must(e)
+		if _, e = x.changed(); !errors.Is(e, jobs.ErrConflict) {
+			t.Fatal(name, "changed words", e)
+		}
+		v, e := x.mine()
+		if must(e); !strings.Contains(string(encoded(v)), `"version":2`) {
+			t.Fatal(name, string(encoded(v)))
+		}
+	}
+	if p, e := policy.Current(s, "t01"); e != nil || p.Version != 3 || len(p.Risks) != 0 {
 		t.Fatal(p, e)
 	}
-	if b, e := budget.Current(s); e != nil || b.Version != 1 || b.Prices["local/model_call"] != 5 {
+	if b, e := budget.Current(s); e != nil || b.Version != 3 || b.Prices["local/model_call"] != 7 {
 		t.Fatal(b, e)
 	}
 	if now, e := s.Get(j.ID); e != nil || now.Cost != 8 {
@@ -325,8 +449,17 @@ func TestDecisionInterrupted(t *testing.T) {
 		if _, e := call(id, in, nil, func() (any, error) { return nil, cut }); !errors.Is(e, cut) {
 			t.Fatal(e)
 		}
-		if v, e := run(); !errors.Is(e, jobs.ErrConflict) {
-			t.Fatal(id, string(encoded(v)), e)
+		// A refusal does not prove that the first attempt did nothing.
+		for range 2 {
+			if v, e := run(); !errors.Is(e, jobs.ErrConflict) {
+				t.Fatal(id, string(encoded(v)), e)
+			}
+		}
+		var x done
+		data, e := root.ReadFile("core-requests/" + id + ".json")
+		must(e)
+		if must(json.Unmarshal(data, &x)); x.Failed {
+			t.Fatal(id, "marked as without effect")
 		}
 	}
 }

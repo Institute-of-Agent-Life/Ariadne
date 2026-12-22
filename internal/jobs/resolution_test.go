@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -227,6 +229,54 @@ func TestReceiptEvidence(t *testing.T) {
 		}
 		if have := [2]string{got.Evidence["execution"], got.Evidence["artifacts"]}; e != nil || have != x.want {
 			t.Error(name, e, have)
+		}
+	}
+}
+
+// A reply without usage leaves the cost to the researcher. A cut between that
+// decision and its charge must not leave the cost open, or open to another one.
+func TestConfirmedCostInterrupted(t *testing.T) {
+	cut := errors.New("cut")
+	for _, at := range []string{"resolved-synced", "resolved", "settled-synced", "settled"} {
+		for _, restart := range []bool{false, true} {
+			t.Run(fmt.Sprint(at, "/", restart), func(t *testing.T) {
+				s := setup(t)
+				b := turn("ended")
+				j, e := s.Dispatch(b)
+				must(t, e)
+				must(t, s.Accept(j.ID, "P"))
+				data := raw(map[string]any{"schema": "ariadne.turn/v1", "job_id": j.ID, "task_id": j.TaskID, "request_id": j.RequestID, "context_id": j.ContextID, "context_sha256": j.ContextSHA256, "channel": "c",
+					"model": map[string]any{"requested": "a", "reported": "a"}, "response": map[string]any{"text": "ok", "tool_calls": []any{}}, "usage": nil, "provider_request_id": "P", "at": "2026-01-01T00:00:00Z"})
+				must(t, s.Root.MkdirAll("tasks/"+j.TaskID+"/turns", 0700))
+				must(t, s.Root.WriteFile("tasks/"+j.TaskID+"/turns/"+j.ID+".json", data, 0600))
+				must(t, s.FinishExternal(j.ID, Receipt{Outcome: "succeeded", ReplySHA256: sum(data)}))
+				n, other := int64(8), int64(9)
+				good := Resolution{Outcome: "succeeded", ProviderID: "P", Usage: &n, ConfirmUsage: true, Reason: "對過帳單"}
+				bad := good
+				bad.Usage = &other
+				s.Fault = func(name string) error {
+					if name == at {
+						return cut
+					}
+					return nil
+				}
+				if e = s.Resolve(j.ID, good); !errors.Is(e, cut) {
+					t.Fatal(e)
+				}
+				s.Fault = nil
+				if e = s.Resolve(j.ID, bad); !errors.Is(e, ErrConflict) {
+					t.Fatal("another amount", e)
+				}
+				if restart {
+					must(t, s.Recover())
+				} else if e = s.Resolve(j.ID, good); e != nil && !strings.HasPrefix(at, "settled") {
+					t.Fatal(e)
+				}
+				must(t, s.Recover())
+				if now, e := s.Get(j.ID); e != nil || now.CostState != "settled" || now.Cost != 8 || now.Exec != "exited" || now.Resolution == nil || now.Resolution.Reason != good.Reason {
+					t.Fatal(string(raw(now)), e)
+				}
+			})
 		}
 	}
 }

@@ -233,6 +233,26 @@ func TestInterruptedDecisions(t *testing.T) {
 	}
 }
 
+// Work is given up if nobody can tell whether it was taken over.
+func TestEnterUnreadable(t *testing.T) {
+	s := setup(t)
+	s.tasks(t, Task{ID: "task", Study: "study"})
+	q := turn("late")
+	q.Executor = "model"
+	j, e := s.Dispatch(q)
+	must(t, e)
+	must(t, s.Root.MkdirAll("takeovers", 0700))
+	for _, data := range []string{"{", `{"schema":"ariadne.takeover/v1"}`} {
+		must(t, s.Root.WriteFile("takeovers/x.json", []byte(data), 0600))
+		if e = s.Enter(j.ID, "ariadne"); !errors.Is(e, ErrConflict) || errors.Is(e, ErrTaken) {
+			t.Fatal(data, e)
+		}
+	}
+	if now, e := s.Get(j.ID); e != nil || now.Exec != "intent" {
+		t.Fatal(now, e)
+	}
+}
+
 // Only the task that was taken over can be handed back.
 func TestHandBackOther(t *testing.T) {
 	s := setup(t)
@@ -384,5 +404,47 @@ func TestDrafts(t *testing.T) {
 	}
 	if _, e = s.Draft("none"); !errors.Is(e, os.ErrNotExist) {
 		t.Error(e)
+	}
+}
+
+// A handback can come right after a takeover that was cut off. What the
+// takeover found running is still asked to stop, and later work is left alone.
+func TestHandBackFinishesTakeover(t *testing.T) {
+	cut := errors.New("cut")
+	for _, at := range []string{tookOver + "-synced", tookOver} {
+		t.Run(at, func(t *testing.T) {
+			s := setup(t)
+			s.tasks(t, Task{ID: "task", Study: "study"})
+			q := turn("running")
+			q.Executor = "model"
+			j, e := s.Dispatch(q)
+			must(t, e)
+			must(t, s.Accept(j.ID, "p"))
+			s.Fault = func(name string) error {
+				if name == at {
+					return cut
+				}
+				return nil
+			}
+			if _, e = s.TakeOver("take", "task", "r", "researcher"); !errors.Is(e, cut) {
+				t.Fatal(e)
+			}
+			s.Fault = nil
+			_, e = s.HandBack("task", Handback{TakeoverID: TakeoverID("take"), RequestID: "back", By: "r"})
+			must(t, e)
+			q = turn("later")
+			q.Executor = "model"
+			later, e := s.Dispatch(q)
+			must(t, e)
+			must(t, s.Accept(later.ID, "p"))
+			for range 2 {
+				must(t, s.Recover())
+			}
+			for id, want := range map[string]bool{j.ID: true, later.ID: false} {
+				if now, e := s.Get(id); e != nil || now.StopRequested != want {
+					t.Fatal(id == j.ID, now.StopRequested, e)
+				}
+			}
+		})
 	}
 }
