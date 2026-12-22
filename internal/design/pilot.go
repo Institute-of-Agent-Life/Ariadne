@@ -227,15 +227,10 @@ func (d UnitDomain) has(source refs.Ref) bool {
 func (d UnitDomain) key(k string) string {
 	switch d.Normalize {
 	case "trim":
-		return strings.TrimSpace(k)
+		// Python counts the four separators of ASCII as space as well.
+		return strings.TrimFunc(k, func(r rune) bool { return unicode.IsSpace(r) || r >= 0x1c && r <= 0x1f })
 	case "casefold":
-		return strings.Map(func(r rune) rune {
-			least := r
-			for x := unicode.SimpleFold(r); x != r; x = unicode.SimpleFold(x) {
-				least = min(least, x)
-			}
-			return least
-		}, k)
+		return fold(k)
 	}
 	return k
 }
@@ -261,22 +256,24 @@ type Overlap struct {
 }
 
 // Independence says whether a sample is new. Blocked means that the sample
-// cannot be used until the researcher decides about an overlap.
+// cannot be used until the researcher decides about an overlap. Unaligned are
+// the keys of the sample that are blank or name a person a second time.
 type Independence struct {
-	State    string    `json:"state"`
-	Blocked  bool      `json:"blocked"`
-	Batches  []Overlap `json:"batches"`
-	NotWired bool      `json:"not_wired"`
+	State     string    `json:"state"`
+	Blocked   bool      `json:"blocked"`
+	Batches   []Overlap `json:"batches"`
+	Unaligned []string  `json:"unaligned"`
+	NotWired  bool      `json:"not_wired"`
 }
 
 // Independence compares the units of a sample with everything seen before. The
-// pilots of the study count even if nobody reported them.
+// pilots of the study count even if nobody reported them. This is the only
+// place that calls a sample new, and it does so only when every key could be
+// compared with everything.
 func (s *Store) Independence(study refs.Study, domain, sample refs.Ref, keys []string) (Independence, error) {
-	out := Independence{State: "new", Batches: []Overlap{}}
+	out := Independence{Batches: []Overlap{}, Unaligned: []string{}, NotWired: s.Seen == nil}
 	var seen []Batch
-	if s.Seen == nil {
-		out.State, out.NotWired = "unverified", true
-	} else {
+	if s.Seen != nil {
 		var err error
 		if seen, err = s.Seen.Seen(study); err != nil {
 			return out, err
@@ -287,38 +284,44 @@ func (s *Store) Independence(study refs.Study, domain, sample refs.Ref, keys []s
 		if err != nil {
 			return err
 		}
-		sure, err := r.confirmed(domain)
+		aligned, err := r.confirmed(domain)
 		if err != nil {
 			return err
 		}
-		if seen, err = r.withPilots(seen); err != nil {
+		aligned = aligned && d.has(sample)
+		var people []person
+		people, out.Unaligned = d.people(keys)
+		verified, overlaps := aligned && !out.NotWired && len(people) > 0 && len(out.Unaligned) == 0, false
+		if seen, err = r.batches(seen, domain); err != nil {
 			return err
 		}
 		for _, b := range seen {
-			x := Overlap{Source: b.Source, Domain: domain, Use: b.Use, State: "new", Keys: []string{}}
-			inside := b.Domain != nil && *b.Domain == domain || b.Domain == nil && d.has(b.Source)
-			if !sure || !d.has(sample) || !inside {
-				x.State = "unverified"
-			} else {
-				x.Keys = d.shared(keys, b.Keys)
+			x := Overlap{Source: b.Source, Domain: domain, Use: b.Use, State: "unverified", Keys: []string{}}
+			known, unnamed := d.people(b.Keys)
+			// The same person twice in a batch changes nothing. One without a key may be anybody.
+			whole := b.Complete && !slices.ContainsFunc(unnamed, func(k string) bool { return blank(d.key(k)) })
+			if aligned && (d.has(b.Source) || b.Domain != nil && *b.Domain == domain) {
+				x.Keys = shared(people, known)
 				if x.Count = len(x.Keys); x.Count > 0 {
-					if x.Decision, err = r.accepted(b.Source, domain); err != nil {
+					if x.State, x.Decision, err = r.accepted(b.Source, domain); err != nil {
 						return err
 					}
-					if x.State = "overlap"; x.Decision == nil {
-						x.State, out.Blocked = "overlap_undecided", true
-					}
-				} else if !b.Complete {
-					x.State = "unverified"
+				} else if whole {
+					x.State = "new"
 				}
 			}
 			out.Batches = append(out.Batches, x.explained())
-			switch {
-			case x.State == "unverified" || !b.Complete:
-				out.State = "unverified"
-			case x.State != "new" && out.State == "new":
-				out.State = "overlap"
-			}
+			out.Blocked = out.Blocked || x.State == "overlap_undecided"
+			overlaps = overlaps || x.Count > 0
+			verified = verified && whole && x.State != "unverified"
+		}
+		switch {
+		case !verified:
+			out.State = "unverified"
+		case overlaps:
+			out.State = "overlap"
+		default:
+			out.State = "new"
 		}
 		return nil
 	})
@@ -332,14 +335,33 @@ func (x Overlap) explained() Overlap {
 	return x
 }
 
-func (d UnitDomain) shared(sample, seen []string) []string {
-	known, out := map[string]bool{}, []string{}
-	for _, k := range seen {
-		known[d.key(k)] = true
+// person is a key as it was written and as it is compared.
+type person struct{ written, key string }
+
+// people lists each person once. The rest are keys that are blank or that name
+// somebody again.
+func (d UnitDomain) people(keys []string) (list []person, rest []string) {
+	seen := map[string]bool{}
+	rest = []string{}
+	for _, k := range keys {
+		p := person{k, d.key(k)}
+		if blank(p.key) || seen[p.key] {
+			rest = append(rest, k)
+			continue
+		}
+		seen[p.key], list = true, append(list, p)
 	}
-	for _, k := range sample {
-		if known[d.key(k)] {
-			out = append(out, k)
+	return list, rest
+}
+
+func shared(sample, seen []person) []string {
+	known, out := map[string]bool{}, []string{}
+	for _, p := range seen {
+		known[p.key] = true
+	}
+	for _, p := range sample {
+		if known[p.key] {
+			out = append(out, p.written)
 		}
 	}
 	return out
@@ -350,21 +372,35 @@ func (r *Reader) confirmed(domain refs.Ref) (bool, error) {
 	return d != nil && d.Target == domain && string(d.Value) == "true", err
 }
 
-// accepted finds the decision to go on although the units of a batch were seen.
-func (r *Reader) accepted(source, domain refs.Ref) (*refs.Ref, error) {
-	d, err := r.Standing("review", source, nil)
-	if err != nil || d == nil || d.Target != source || string(d.Value) != "true" || !slices.Contains(d.Basis, domain) {
-		return nil, err
-	}
-	return &d.Ref, nil
+// acceptance is what the researcher decided to go on with: the people of one
+// version of one batch, compared in one version of a domain.
+type acceptance struct {
+	Source refs.Ref `json:"source"`
+	Domain refs.Ref `json:"domain"`
 }
 
-func (r *Reader) withPilots(seen []Batch) ([]Batch, error) {
+func (a acceptance) same(value json.RawMessage) bool {
+	var x acceptance
+	return json.Unmarshal(value, &x) == nil && x == a
+}
+
+// accepted says whether the researcher decided about the overlap with a batch.
+func (r *Reader) accepted(source, domain refs.Ref) (string, *refs.Ref, error) {
+	d, err := r.Standing("overlap_accepted", domain, acceptance{source, domain}.same)
+	if err != nil || d == nil {
+		return "overlap_undecided", nil, err
+	}
+	return "overlap", &d.Ref, nil
+}
+
+// batches puts the pilots of the study and the reports together, one batch for
+// each source. A batch is complete only if every report about it says so.
+func (r *Reader) batches(reports []Batch, domain refs.Ref) ([]Batch, error) {
 	ids, err := r.IDs("pilot")
 	if err != nil {
 		return nil, err
 	}
-	out := []Batch{}
+	all, out := []Batch{}, []Batch{}
 	for _, id := range ids {
 		o, err := r.Latest("pilot", id)
 		if err != nil {
@@ -374,15 +410,20 @@ func (r *Reader) withPilots(seen []Batch) ([]Batch, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Batch{Source: o.Ref, Keys: p.Keys, Complete: true, Use: "pilot"})
+		// A pilot has people. Without keys, nobody knows who they were.
+		all = append(all, Batch{Source: o.Ref, Keys: p.Keys, Complete: len(p.Keys) > 0, Use: "pilot"})
 	}
-	for _, b := range seen {
-		// A report about a pilot can say which domain it is in. The keys are here.
+	for _, b := range append(all, reports...) {
 		i := slices.IndexFunc(out, func(x Batch) bool { return x.Source == b.Source })
 		if i < 0 {
+			b.Keys = slices.Clone(b.Keys)
 			out = append(out, b)
-		} else {
-			out[i].Domain = b.Domain
+			continue
+		}
+		x := &out[i]
+		x.Keys, x.Complete = append(x.Keys, b.Keys...), x.Complete && b.Complete
+		if x.Domain == nil || b.Domain != nil && *b.Domain == domain {
+			x.Domain = b.Domain
 		}
 	}
 	return out, nil
@@ -397,11 +438,17 @@ type AcceptRequest struct {
 }
 
 // AcceptOverlap records that the researcher knows of the overlap with a batch
-// and goes on. The sample is an overlapping one all the same.
+// and goes on. The sample is an overlapping one all the same. The decision is
+// about the domain, because a batch may belong to another package.
 func (s *Store) AcceptOverlap(study refs.Study, by refs.Actor, q AcceptRequest) (refs.Object, error) {
 	if blank(q.Reason) || q.Domain.Kind != "unit_domain" {
 		return refs.Object{}, invalid("reason, domain")
 	}
-	return s.decide(study, by, q.RequestID, q, refs.Decision{Kind: "review", Target: q.Source, Value: json.RawMessage("true"),
-		Basis: []refs.Ref{q.Domain}, Reason: q.Reason, Supersedes: q.Supersedes})
+	x := acceptance{q.Source, q.Domain}
+	value, err := json.Marshal(x)
+	if err != nil {
+		return refs.Object{}, err
+	}
+	return s.decide(study, by, q.RequestID, q, refs.Decision{Kind: "overlap_accepted", Target: q.Domain, Value: value,
+		Basis: []refs.Ref{q.Source}, Reason: q.Reason, Supersedes: q.Supersedes}, x.same)
 }

@@ -2,7 +2,10 @@ package design
 
 import (
 	"encoding/json"
+	"errors"
+	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
@@ -103,10 +106,16 @@ type Design struct {
 	Decision      *refs.Ref           `json:"decision"`
 }
 
+// DesignRequest saves a plan. Preview is the digest of the page that the
+// researcher saw, so that nothing else can be saved in its place.
 type DesignRequest struct {
 	Head
 	Plan
+	Preview string `json:"preview"`
 }
+
+// Elsewhere is the state of evidence that other constructs or questions differ.
+const Elsewhere = "elsewhere"
 
 // Propose starts a plan from a drafted experiment. What the draft does not say
 // stays open: no expected sign, no number of people, no price.
@@ -217,46 +226,66 @@ func (r *Reader) assemble(p Plan, old *Design) (Design, error) {
 			}
 		}
 	}
-	if p.Draft != nil {
-		c, err := r.causal()
-		if err != nil {
-			return d, err
-		}
-		draft, err := c.Draft(r.View, *p.Draft)
-		if err != nil {
-			return d, err
-		}
-		if one(draft.Discriminant, "pass", "fail") {
-			d.Discriminant = draft.Discriminant
-		}
-	}
-	if err = r.trace(&d); err != nil {
+	models, err := r.models(p.Mechanisms)
+	if err != nil {
 		return d, err
 	}
+	seen, err := r.observed(p.Predictions)
+	if err != nil {
+		return d, err
+	}
+	if p.Draft != nil {
+		draft, err := r.store.Causal.Draft(r.View, *p.Draft)
+		if err != nil {
+			return d, err
+		}
+		if e := draft.Discriminant; one(e.State, "pass", "fail") {
+			if d.Discriminant = e.State; !e.covers(models, seen) {
+				d.Discriminant = Elsewhere
+			}
+		}
+	}
+	d.trace(models, seen)
 	if old != nil && old.PlannedN != nil {
 		before, err := old.Layout()
 		if err != nil {
 			return d, err
 		}
-		if slices.Equal(before.ids(), layout.ids()) {
+		if reflect.DeepEqual(old.assigned(before), p.assigned(layout)) {
 			d.PlannedN, d.Decision = old.PlannedN, old.Decision
 		}
 	}
 	return d, nil
 }
 
+// assigned is what a sample size was decided for: the groups, what each of them
+// receives, and the units that are drawn and that answer.
+func (p Plan) assigned(l Layout) any {
+	type level struct{ Factor, Level, Operation string }
+	groups := [][]level{}
+	for _, g := range l.Kept() {
+		row := []level{}
+		for _, f := range p.Factors {
+			for _, x := range f.Levels {
+				if g.Levels[f.Node] == x.ID {
+					row = append(row, level{f.Node, x.ID, x.Operation})
+				}
+			}
+		}
+		slices.SortFunc(row, func(a, b level) int { return strings.Compare(a.Factor, b.Factor) })
+		groups = append(groups, row)
+	}
+	units := [2]string{}
+	if a := p.Allocation; a != nil {
+		units = [2]string{a.AssignUnit, a.ObserveUnit}
+	}
+	return []any{groups, units}
+}
+
 // trace finds the element of a model behind each part, and lists what is open.
-func (r *Reader) trace(d *Design) error {
+func (d *Design) trace(models []Model, seen []observed) {
 	d.Interventions, d.Measures, d.Origins, d.Gaps = []string{}, []string{}, map[string][]Origin{}, []Gap{}
 	lack := func(element, missing string) { d.Gaps = append(d.Gaps, Gap{element, missing}) }
-	models, err := r.models(d.Mechanisms)
-	if err != nil {
-		return err
-	}
-	seen, err := r.observed(d.Predictions)
-	if err != nil {
-		return err
-	}
 	origin := func(name string) {
 		if _, done := d.Origins[name]; done {
 			return
@@ -324,7 +353,6 @@ func (r *Reader) trace(d *Design) error {
 	if len(d.Order) == 0 {
 		lack("order", "order")
 	}
-	return nil
 }
 
 func (r *Reader) models(list []refs.Ref) ([]Model, error) {
@@ -343,11 +371,16 @@ func (r *Reader) models(list []refs.Ref) ([]Model, error) {
 	return out, nil
 }
 
+// base reads the version that a request builds on. There is none for a new
+// design.
 func (r *Reader) base(h Head) (*Design, error) {
-	if h.BaseVersion == 0 {
+	if h.ID == "" && h.BaseVersion == 0 {
 		return nil, nil
 	}
 	o, err := r.Latest("design", h.ID)
+	if h.BaseVersion == 0 && errors.Is(err, refs.ErrNotFound) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -360,11 +393,11 @@ func (r *Reader) base(h Head) (*Design, error) {
 
 func (s *Store) SaveDesign(study refs.Study, by refs.Actor, q DesignRequest) (refs.Object, error) {
 	return s.put(study, by, q.Head, "design", q, func(r *Reader) (any, error) {
-		old, err := r.base(q.Head)
-		if err != nil {
-			return nil, err
+		page, err := r.preview(q.Head, q.Plan)
+		if err == nil && page.Digest != q.Preview {
+			err = refuse("preview_differs")
 		}
-		return r.assemble(q.Plan, old)
+		return page.Design, err
 	})
 }
 
@@ -375,7 +408,7 @@ type SampleRequest struct {
 	Supersedes *string `json:"supersedes"`
 }
 
-// SetSample records how many units the researcher decided on.
+// SetSample records how many people the researcher decided to observe.
 func (s *Store) SetSample(study refs.Study, by refs.Actor, q SampleRequest) (refs.Object, error) {
 	r, err := s.write(study, by, q.RequestID, "sample_n", q, func(r *Reader, tx *refs.Tx) error {
 		if q.N <= 0 {
@@ -423,6 +456,11 @@ type Page struct {
 	Mentioned   []Mentioned         `json:"mentioned"`
 	Simulation  *SimSummary         `json:"simulation"`
 	Conditions  []Condition         `json:"conditions"`
+	// Digest is set by Preview and stands for everything above.
+	Digest string `json:"digest"`
+	// SampleDecision is the decision about the size that a new one supersedes,
+	// even when it no longer applies to these groups.
+	SampleDecision *string `json:"sample_decision"`
 }
 
 func (r *Reader) page(d Design, before *Design) (Page, error) {
@@ -458,19 +496,27 @@ func (r *Reader) page(d Design, before *Design) (Page, error) {
 // Preview shows what a plan would be before anything is written.
 func (s *Store) Preview(study refs.Study, h Head, plan Plan) (Page, error) {
 	var out Page
-	err := s.Read(study, func(r *Reader) error {
-		old, err := r.base(h)
-		if err != nil {
-			return err
-		}
-		d, err := r.assemble(plan, old)
-		if err != nil {
-			return err
-		}
-		out, err = r.page(d, old)
+	err := s.Read(study, func(r *Reader) (err error) {
+		out, err = r.preview(h, plan)
 		return err
 	})
 	return out, err
+}
+
+func (r *Reader) preview(h Head, plan Plan) (Page, error) {
+	old, err := r.base(h)
+	if err != nil {
+		return Page{}, err
+	}
+	d, err := r.assemble(plan, old)
+	if err != nil {
+		return Page{}, err
+	}
+	p, err := r.page(d, old)
+	if err == nil {
+		p.Digest, err = refs.Digest([]any{h.ID, h.BaseVersion, p})
+	}
+	return p, err
 }
 
 // Page reads a stored design. The result of a simulation is shown beside it.
@@ -493,7 +539,13 @@ func (s *Store) Page(design refs.Ref, result *refs.Ref) (Page, error) {
 			}
 			before = &old
 		}
-		out, err = r.page(d, before)
+		if out, err = r.page(d, before); err != nil {
+			return err
+		}
+		last, err := r.Standing("sample_n", design, nil)
+		if last != nil {
+			out.SampleDecision = &last.Ref.ID
+		}
 		return err
 	})
 	if err != nil || result == nil {

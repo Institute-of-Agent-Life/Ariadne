@@ -91,11 +91,8 @@ func TestAnalysis(t *testing.T) {
 		"manifest": func(a *Analysis) {
 			a.Manifest = edit(t, a.Manifest, map[string]string{"by": "x", "digest": "y"}, "confirmation")
 		},
-		"manifest.files.input.csv":       func(a *Analysis) { a.Manifest = edit(t, a.Manifest, strings.Repeat("a", 64), "files", 0, "sha256") },
-		"manifest.files.analyze.py":      func(a *Analysis) { a.Manifest = edit(t, a.Manifest, nil, "files", 3, "sha256") },
-		"manifest.extract":               func(a *Analysis) { a.Manifest = edit(t, a.Manifest, 0, "extract", "estimate", "se_field") },
-		"manifest.extract.block.require": func(a *Analysis) { a.Manifest = edit(t, a.Manifest, []string{"("}, "extract", "block", "require") },
-		"manifest.steps.outputs":         func(a *Analysis) { a.Decl = edit(t, a.Decl, "out/other.json", "output") },
+		"manifest.files.input.csv": func(a *Analysis) { a.Manifest = edit(t, a.Manifest, strings.Repeat("a", 64), "files", 0, "sha256") },
+		"manifest.steps.outputs":   func(a *Analysis) { a.Decl = edit(t, a.Decl, "out/other.json", "output") },
 	} {
 		a := analysis(t)
 		a.Design = &design

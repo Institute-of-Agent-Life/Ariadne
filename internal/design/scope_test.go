@@ -253,7 +253,7 @@ func TestP12_R12_02_Predictions(t *testing.T) {
 	bare.Predictions = append([]Prediction{}, p.Predictions...)
 	bare.Predictions[0].Expected = map[string]string{"warm": "+", "skill": "+"}
 	bare.Predictions[1].Expected = map[string]string{"warm": "+", "skill": "+"}
-	bare.Predictions = append(bare.Predictions, Prediction{Observation: "idea", ReportTerm: "idea", Direction: "two_sided", Expected: map[string]string{"warm": "+", "skill": "-"}})
+	bare.Predictions = append(bare.Predictions, Prediction{Observation: "idea", ReportTerm: "idea", Direction: "two_sided", Alpha: ptr(json.Number("0.05")), Expected: map[string]string{"warm": "+", "skill": "-"}})
 	equal(t, codes(l.page(bare).Predictions.Missing), []string{"no_own_measure"})
 	// Separate times stand in for a manipulation.
 	p.Factors[0].Kind, p.Factors[1].Kind = Measured, Measured
@@ -313,6 +313,7 @@ func TestP12_T05_duplicated_item_CopiedItem(t *testing.T) {
 	slices.Reverse(list)
 	check("order", list, "shared", "unique")
 	// A copy whose data are the same is found by comparing the data.
+	l.graph.drafts["draft"] = Draft{Discriminant: Discriminant{"pass", []Measure{{"warmth", []string{"w"}, ""}, {"ability", []string{"a"}, ""}}}}
 	for i, id := range []string{"w", "a", "i"} {
 		ref := l.keep("measure", id)
 		l.graph.measures[id] = Measure{Construct: []string{"warmth", "ability", "intention"}[i], Items: []string{id}}
@@ -642,6 +643,16 @@ func TestP12_R12_11_materials_RecruitPayIndependent(t *testing.T) {
 		return o.Ref
 	}
 	list(func(q *LaunchRequest) { q.Materials = nil }, "materials")
+	list(func(q *LaunchRequest) { q.Units = q.Units[1:] }, "planned_n", "allocation")
+	list(func(q *LaunchRequest) { q.Units = append(slices.Clone(q.Units), Unit{"T01-9", "T01"}) }, "planned_n", "allocation")
+	list(func(q *LaunchRequest) {
+		q.Units = slices.Clone(q.Units)
+		for i := range q.Units {
+			if q.Units[i].Assign == "T08" {
+				q.Units[i].Assign = "T07"
+			}
+		}
+	}, "allocation")
 	list(func(q *LaunchRequest) { q.Handling = " " }, "handling")
 	list(func(q *LaunchRequest) { q.Review.State = "pending" }, "review")
 	list(func(q *LaunchRequest) { q.Review.State = "approved" }, "review")
@@ -933,6 +944,7 @@ func (s simulated) Get(r refs.Ref) (SimSummary, error) {
 func TestSimulation(t *testing.T) {
 	t.Parallel()
 	l, p := speed(t)
+	p.Allocation = &Allocation{"team", "person", nil, nil, true}
 	design := l.save(p)
 	x := sample[SimSummary](t, "simulation_result.json")
 	x.Analysis = l.analyse(design)
@@ -958,7 +970,7 @@ func TestSimulation(t *testing.T) {
 func TestWrites(t *testing.T) {
 	t.Parallel()
 	l, p := speed(t)
-	q := DesignRequest{Head{RequestID: "same", ID: "design"}, p}
+	q := DesignRequest{Head{RequestID: "same", ID: "design"}, p, l.page(p, "design").Digest}
 	_, err := l.SaveDesign(study, bot, q)
 	is(t, err, refs.ErrIdentity)
 	one, err := l.SaveDesign(study, me, q)

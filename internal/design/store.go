@@ -91,8 +91,36 @@ type Draft struct {
 	Controls     []string
 	Primary      string
 	Measures     []refs.Ref
-	Discriminant string // pass, fail or untested, as the researcher decided
+	Discriminant Discriminant
 	Mentioned    []Mentioned
+}
+
+// Discriminant is the evidence that constructs are not one and the same. State
+// is pass, fail or untested, as the researcher decided, and Measures are the
+// ones that the evidence is about.
+type Discriminant struct {
+	State    string
+	Measures []Measure
+}
+
+// covers reports whether the evidence is about every mediator, asked in the way
+// it is asked now.
+func (e Discriminant) covers(models []Model, seen []observed) bool {
+	asked := map[string][]string{}
+	for _, m := range e.Measures {
+		asked[m.Construct] = append(asked[m.Construct], m.asks()...)
+	}
+	for _, m := range models {
+		if m.Mediator == "" || len(asked[m.Mediator]) == 0 {
+			return false
+		}
+		for _, x := range seen {
+			if x.construct == m.Mediator && (len(x.asks) == 0 || slices.ContainsFunc(x.asks, func(q string) bool { return !slices.Contains(asked[m.Mediator], q) })) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // Causal is implemented by the package that keeps the models. It is called with
@@ -231,10 +259,11 @@ func (s *Store) put(study refs.Study, by refs.Actor, h Head, kind string, body a
 	return r.Outputs[0], nil
 }
 
-// decide records a decision that supersedes the standing one named by past.
-func (s *Store) decide(study refs.Study, by refs.Actor, id string, body any, d refs.Decision) (refs.Object, error) {
+// decide records one decision. One object can have several matters of a kind,
+// which same tells apart by their value.
+func (s *Store) decide(study refs.Study, by refs.Actor, id string, body any, d refs.Decision, same func(json.RawMessage) bool) (refs.Object, error) {
 	r, err := s.write(study, by, id, d.Kind, body, func(_ *Reader, tx *refs.Tx) error {
-		_, err := tx.Decide(d, nil)
+		_, err := tx.Decide(d, same)
 		return err
 	})
 	if err != nil {

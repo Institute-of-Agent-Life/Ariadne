@@ -70,11 +70,47 @@ func interval(x [2]json.Number) bool {
 	return a && b && low.Cmp(high) < 0
 }
 
+// SignRule says how an estimate becomes a sign: the term of the report, the side
+// and level of its test, and the bounds within which it counts as zero.
+type SignRule struct {
+	ReportTerm  string          `json:"report_term"`
+	Direction   string          `json:"direction"`
+	Equivalence *[2]json.Number `json:"equivalence"`
+	Alpha       *json.Number    `json:"alpha"`
+}
+
+func (p Prediction) rule() SignRule {
+	return SignRule{p.ReportTerm, p.Direction, p.Equivalence, p.Alpha}
+}
+
+// sorts reports whether the rule can give every sign that is expected.
+func (r SignRule) sorts(expected map[string]string) bool {
+	zero := slices.Contains(slices.Collect(maps.Values(expected)), "0")
+	return !blank(r.ReportTerm) && r.Alpha != nil && (!zero || r.Equivalence != nil)
+}
+
+// alike compares two rules apart from their terms.
+func (r SignRule) alike(o SignRule) bool {
+	same := func(a, b *json.Number) bool {
+		if a == nil || b == nil {
+			return a == b
+		}
+		x, _ := exact(*a)
+		y, _ := exact(*b)
+		return x.Cmp(y) == 0
+	}
+	if r.Direction != o.Direction || !same(r.Alpha, o.Alpha) || (r.Equivalence == nil) != (o.Equivalence == nil) {
+		return false
+	}
+	return r.Equivalence == nil || same(&r.Equivalence[0], &o.Equivalence[0]) && same(&r.Equivalence[1], &o.Equivalence[1])
+}
+
 // observed is a prediction with what is known of its measure. Two observations
-// that share a key are one measurement.
+// that share a key are one measurement. Asks is what the measure itself asks.
 type observed struct {
 	construct string
 	keys      []string
+	asks      []string
 }
 
 func (x observed) known() bool { return len(x.keys) > 0 }
@@ -85,10 +121,11 @@ func (r *Reader) observed(list []Prediction) ([]observed, error) {
 		// Without a measure of the dictionary, the item stands for its construct.
 		x := observed{construct: strings.TrimSpace(p.Item)}
 		add := func(kind, value string) {
-			if value = strings.ToLower(strings.Join(strings.Fields(value), " ")); value != "" {
+			if value = plain(value); value != "" {
 				x.keys = append(x.keys, kind+":"+value)
 			}
 		}
+		x.asks = Measure{Items: []string{p.Item}, Column: p.Column}.asks()
 		add("item", p.Item)
 		add("column", p.Column)
 		add("column", p.Source)
@@ -101,7 +138,7 @@ func (r *Reader) observed(list []Prediction) ([]observed, error) {
 			if err != nil {
 				return nil, err
 			}
-			x.construct = m.Construct
+			x.construct, x.asks = m.Construct, m.asks()
 			for _, item := range m.Items {
 				add("item", item)
 			}
@@ -113,11 +150,29 @@ func (r *Reader) observed(list []Prediction) ([]observed, error) {
 	return out, nil
 }
 
-// Observation is one measurement after copies were put together. Results says
+// plain is a question without the differences that only spelling makes.
+func plain(s string) string { return fold(strings.Join(strings.Fields(s), " ")) }
+
+// asks names the questions of a measure, or the column of one that asks none.
+func (m Measure) asks() []string {
+	out := []string{}
+	for _, item := range m.Items {
+		if item = plain(item); item != "" {
+			out = append(out, "item:"+item)
+		}
+	}
+	if column := plain(m.Column); len(out) == 0 && column != "" {
+		out = append(out, "column:"+column)
+	}
+	return out
+}
+
+// Observation is one measurement after copies were put together. It goes by the
+// first of its members, whose rule is the only one that judges it. Results says
 // what each possible result would mean.
 type Observation struct {
 	Members  []string          `json:"members"`
-	Terms    []string          `json:"terms"`
+	Rule     SignRule          `json:"rule"`
 	Kind     string            `json:"kind"`
 	Expected map[string]string `json:"expected"`
 	Results  map[string]string `json:"results"`
@@ -125,8 +180,8 @@ type Observation struct {
 	rows []int
 }
 
-// Reading is what the predictions of a design can tell apart. Missing lists the
-// conditions that are not met.
+// Reading is what the predictions of a design can tell apart, and the only
+// place that decides it. Missing lists the conditions that are not met.
 type Reading struct {
 	Observations    []Observation `json:"observations"`
 	Distinguishable bool          `json:"distinguishable"`
@@ -194,7 +249,11 @@ func (r *Reader) Predictions(d Design) (Reading, error) {
 	if err != nil {
 		return out, err
 	}
-	out.Missing = notes(missing(d, models, seen, out.Observations))
+	layout, err := d.Layout()
+	if err != nil {
+		return out, err
+	}
+	out.Missing = missing(d, layout, models, seen, out.Observations)
 	out.Distinguishable = len(out.Missing) == 0
 	return out, nil
 }
@@ -238,11 +297,12 @@ func merge(list []Prediction, same []int, first int) Observation {
 		}
 	}
 	slices.SortFunc(o.rows, func(a, b int) int { return strings.Compare(list[a].Observation, list[b].Observation) })
-	o.Expected = maps.Clone(list[o.rows[0]].Expected)
+	o.Expected, o.Rule = maps.Clone(list[o.rows[0]].Expected), list[o.rows[0]].rule()
 	for _, i := range o.rows {
-		o.Members, o.Terms = append(o.Members, list[i].Observation), append(o.Terms, list[i].ReportTerm)
-		if !maps.Equal(list[i].Expected, o.Expected) {
-			// One measurement cannot be expected to go two ways, and none is picked.
+		o.Members = append(o.Members, list[i].Observation)
+		if !maps.Equal(list[i].Expected, o.Expected) || !list[i].rule().alike(o.Rule) {
+			// One measurement cannot be expected to go two ways nor be judged in two,
+			// and none is picked.
 			for m := range o.Expected {
 				o.Expected[m] = Unspecified
 			}
@@ -252,20 +312,8 @@ func merge(list []Prediction, same []int, first int) Observation {
 	return o
 }
 
-func missing(d Design, models []Model, seen []observed, list []Observation) []string {
-	out := []string{}
-	differs, own, apart := false, false, false
-	for _, o := range list {
-		if o.Kind == "differs" {
-			differs = true
-			own = own || seen[o.rows[0]].known()
-		}
-	}
-	if !differs {
-		out = append(out, "no_differing_observation")
-	} else if !own {
-		out = append(out, "no_own_measure")
-	}
+func missing(d Design, layout Layout, models []Model, seen []observed, list []Observation) []Note {
+	out := []Note{}
 	// A question asked for two constructs belongs to neither of them.
 	of := func(construct string) (rows []int) {
 		for i, o := range list {
@@ -275,21 +323,44 @@ func missing(d Design, models []Model, seen []observed, list []Observation) []st
 		}
 		return rows
 	}
-	separate := len(models) > 1
+	// Each condition has to hold for every pair of mechanisms.
+	differs, own, separate, apart := len(models) > 1, true, len(models) > 1, true
 	for i, a := range models {
-		for _, b := range models[:i] {
+		for j, b := range models[:i] {
+			x, y := false, false
+			for _, o := range list {
+				if p, q := o.Expected[d.Mechanisms[i].ID], o.Expected[d.Mechanisms[j].ID]; p != q && p != Unspecified && q != Unspecified {
+					x, y = true, y || seen[o.rows[0]].known()
+				}
+			}
+			differs, own = differs && x, own && y
 			separate = separate && a.Mediator != b.Mediator && len(of(a.Mediator)) > 0 && len(of(b.Mediator)) > 0
-			apart = apart || occasions(d, list, of(a.Mediator), of(b.Mediator))
+			apart = apart && occasions(d, list, of(a.Mediator), of(b.Mediator))
+		}
+	}
+	if !differs {
+		out = append(out, note("no_differing_observation", ""))
+	} else if !own {
+		out = append(out, note("no_own_measure", ""))
+	}
+	for _, o := range list {
+		if o.Kind == "differs" && !o.Rule.sorts(o.Expected) {
+			out = append(out, note("rule_incomplete", o.Members[0]))
 		}
 	}
 	if !separate {
-		out = append(out, "mediators_share_items")
+		out = append(out, note("mediators_share_items", ""))
 	}
-	if d.Discriminant != "pass" {
-		out = append(out, "discriminant_not_passed")
+	switch d.Discriminant {
+	case "pass":
+	case Elsewhere:
+		out = append(out, note("discriminant_elsewhere", ""))
+	default:
+		out = append(out, note("discriminant_not_passed", ""))
 	}
-	if !apart && !slices.ContainsFunc(d.Factors, func(f Factor) bool { return f.Kind == Manipulated }) {
-		out = append(out, "single_correlation")
+	// Without a comparison that changes one factor alone, only time can help.
+	if len(layout.Remaining) == 0 && !apart {
+		out = append(out, note("single_correlation", ""))
 	}
 	return out
 }
@@ -310,8 +381,13 @@ func occasions(d Design, list []Observation, a, b []int) bool {
 }
 
 // Judge names the mechanism whose predictions fit the signs of all observations
-// that differ, and nothing when none or several fit.
+// that differ, and nothing when none or several fit. The signs go by the first
+// member of each observation. A design that cannot tell the mechanisms apart
+// names none, whatever the signs.
 func (r Reading) Judge(signs map[string]string) string {
+	if !r.Distinguishable {
+		return ""
+	}
 	fits := map[string]bool{}
 	for _, o := range r.Observations {
 		if o.Kind != "differs" {
@@ -321,7 +397,9 @@ func (r Reading) Judge(signs map[string]string) string {
 			if _, ok := fits[m]; !ok {
 				fits[m] = true
 			}
-			fits[m] = fits[m] && slices.Contains(Signs, sign) && signs[o.Members[0]] == sign
+			// A mechanism that expects nothing here is ruled out by another observation.
+			got := signs[o.Members[0]]
+			fits[m] = fits[m] && slices.Contains(Signs, got) && (sign == Unspecified || sign == got)
 		}
 	}
 	found := ""

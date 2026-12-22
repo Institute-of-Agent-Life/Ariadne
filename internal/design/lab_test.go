@@ -173,7 +173,7 @@ func speed(t testing.TB) (*lab, Plan) {
 		l.graph.models[id] = out
 		l.keep("model", id)
 	}
-	l.graph.drafts["draft"] = Draft{Discriminant: "pass", Mentioned: []Mentioned{{"图中既有研究", sample[struct {
+	l.graph.drafts["draft"] = Draft{Discriminant: Discriminant{"pass", []Measure{{"warmth", []string{"warmth"}, ""}, {"ability", []string{"ability"}, ""}}}, Mentioned: []Mentioned{{"图中既有研究", sample[struct {
 		N int `json:"graph_n"`
 	}](t, "variants.json").N}}}
 	draft := l.keep("experiment", "draft")
@@ -221,15 +221,18 @@ func manipulated(t testing.TB, p Plan) Plan {
 
 func (l *lab) save(p Plan) refs.Ref {
 	l.t.Helper()
-	o, err := l.SaveDesign(study, me, DesignRequest{l.head("design", l.refs["design"].Version), p})
+	h := l.head("design", l.refs["design"].Version)
+	x, err := l.Preview(study, h, p)
+	must(l.t, err)
+	o, err := l.SaveDesign(study, me, DesignRequest{h, p, x.Digest})
 	must(l.t, err)
 	l.refs["design"] = o.Ref
 	return o.Ref
 }
 
-func (l *lab) page(p Plan) Page {
+func (l *lab) page(p Plan, id ...string) Page {
 	l.t.Helper()
-	x, err := l.Preview(study, Head{}, p)
+	x, err := l.Preview(study, Head{ID: strings.Join(id, "")}, p)
 	must(l.t, err)
 	return x
 }

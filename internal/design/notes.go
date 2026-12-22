@@ -12,7 +12,9 @@ var texts = map[string]string{
 	"no_own_measure":           "预期不同的观测没有自己的题项或行为测量",
 	"mediators_share_items":    "各机制的中介构念没有各自的题项",
 	"discriminant_not_passed":  "中介构念之间的区分证据尚未通过",
-	"single_correlation":       "没有操纵任何因子，各机制的测量时点也没有分开，差异只来自一次相关",
+	"discriminant_elsewhere":   "区分证据针对的是别的构念或题项，不适用于当前的测量",
+	"rule_incomplete":          "这项观测没有写全显著性水平或等价界限，无法把结果归为正、负或零",
+	"single_correlation":       "保留的组之间没有只改变一个因子的操纵对照，各机制的测量时点也没有全部分开，差异只来自一次相关",
 	"copied":                   "不能靠复制字段区分机制",
 	"recall":                   "测量晚于刺激，属回忆性报告，不能当作刺激前的特征",
 	"prompt":                   "操纵检查早于结果测量，可能产生提示效应",
@@ -42,11 +44,3 @@ var texts = map[string]string{
 }
 
 func note(code, item string) Note { return Note{code, item, texts[code]} }
-
-func notes(codes []string) []Note {
-	out := []Note{}
-	for _, c := range codes {
-		out = append(out, note(c, ""))
-	}
-	return out
-}

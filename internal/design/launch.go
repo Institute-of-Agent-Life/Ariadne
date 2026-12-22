@@ -83,10 +83,11 @@ func table(header string, rows [][]string) ([]byte, error) {
 	return b.Bytes(), err
 }
 
-// rows reads a CSV file with exactly this header and one line for each key.
+// rows reads a CSV file with exactly these columns and one line for each key. The
+// reader holds every line to the number of columns.
 func rows(data []byte, header string, keys int) ([][]string, error) {
 	all, err := csv.NewReader(bytes.NewReader(data)).ReadAll()
-	if err != nil || len(all) == 0 || strings.Join(all[0], ",") != header {
+	if err != nil || len(all) == 0 || !slices.Equal(all[0], strings.Split(header, ",")) {
 		return nil, invalid(header)
 	}
 	seen := map[string]bool{}
@@ -209,7 +210,7 @@ func (s *Store) SaveLaunch(study refs.Study, by refs.Actor, q LaunchRequest) (re
 	return s.put(study, by, q.Head, "launch", q, func(r *Reader) (any, error) {
 		l := Launch{Design: q.Design, Materials: q.Materials, Assignment: Assignment{groupsFile, q.Seed, q.Unit, q.Ratio}, Analysis: q.Analysis,
 			Handling: q.Handling, Review: SignedEthics{q.Review, by}, Missing: []string{}, Hashes: hashes}
-		return l, r.missing(&l)
+		return l, r.missing(&l, len(q.Units), len(names))
 	})
 }
 
@@ -248,7 +249,9 @@ func (s *Store) kept(study refs.Study, sha, header string) ([][]string, error) {
 	return rows(data, header, 1)
 }
 
-func (r *Reader) missing(l *Launch) error {
+// missing lists what the launch lacks. The size that was decided is a number of
+// people, so the list of units has to hold exactly as many.
+func (r *Reader) missing(l *Launch, people, units int) error {
 	lack := func(ok bool, code string) {
 		if !ok {
 			l.Missing = append(l.Missing, code)
@@ -271,7 +274,9 @@ func (r *Reader) missing(l *Launch) error {
 		return err
 	}
 	lack(len(d.Gaps) == 0, "design")
-	lack(d.PlannedN != nil, "planned_n")
+	lack(d.PlannedN != nil && *d.PlannedN == people, "planned_n")
+	a := d.Allocation
+	lack(a == nil || (a.NAssign == nil || *a.NAssign == units) && (a.NObserve == nil || *a.NObserve == people), "allocation")
 	lack(!slices.ContainsFunc(layout.Kept(), func(g Group) bool { return g.Material == nil || !slices.Contains(l.Materials, *g.Material) }), "materials")
 	lack(l.Analysis != nil, "analysis")
 	if l.Analysis != nil {

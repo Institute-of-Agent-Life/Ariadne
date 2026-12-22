@@ -170,6 +170,8 @@ func TestPowerRefusals(t *testing.T) {
 		"r#one":         func(a *Assumptions) { a.R = []int{1} },
 		"contrast#four": func(a *Assumptions) { a.R = []int{1, 1, 1} },
 		"price_micros#": func(a *Assumptions) { a.Team = math.MaxInt64 },
+		"delta#huge":    func(a *Assumptions) { a.Delta = "1e200" },
+		"variance#huge": func(a *Assumptions) { a.Variance = "1e300" },
 		"variance#tiny": func(a *Assumptions) { a.Variance = "1e-999999999" },
 	} {
 		a := scenarios(t)["ratio"]
@@ -232,6 +234,7 @@ print(json.dumps({k:design.power(v) for k,v in check.decode(sys.stdin.read()).it
 func TestPowerPage(t *testing.T) {
 	t.Parallel()
 	l, p := speed(t)
+	p.Allocation = &Allocation{"team", "person", nil, nil, true}
 	ref, basis := l.save(p), l.keep("measure", "earlier")
 	a := scenarios(t)["ratio"]
 	b := a

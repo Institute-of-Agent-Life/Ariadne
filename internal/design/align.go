@@ -119,5 +119,5 @@ func (s *Store) Conclude(study refs.Study, by refs.Actor, q ConclusionRequest) (
 	if err != nil {
 		return refs.Object{}, err
 	}
-	return s.decide(study, by, q.RequestID, q, refs.Decision{Kind: "review", Target: q.Alignment, Value: value, Reason: q.Reason, Supersedes: q.Supersedes})
+	return s.decide(study, by, q.RequestID, q, refs.Decision{Kind: "review", Target: q.Alignment, Value: value, Reason: q.Reason, Supersedes: q.Supersedes}, nil)
 }

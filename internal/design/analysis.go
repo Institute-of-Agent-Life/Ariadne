@@ -3,8 +3,12 @@ package design
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
@@ -110,9 +114,17 @@ func (a Analysis) check() error {
 	if !one(a.Missing, CompleteCase, Impute) {
 		return invalid("missing")
 	}
-	var decl estmodel.Declaration
-	if fs.Decode(a.Decl, &decl) != nil || blank(decl.Base.Outcome) {
+	// What is left out must not pass for the first step or for no weights.
+	decl := estmodel.Declaration{Stage: estmodel.Stage{Step: -1, Stage: -1}, Base: estmodel.Settings{Weights: ""}}
+	if fs.Decode(a.Decl, &decl) != nil {
 		return invalid("decl")
+	}
+	m, err := a.template()
+	if err != nil {
+		return err
+	}
+	if err = declared(decl, m); err != nil {
+		return err
 	}
 	if !a.Primary.check(decl.Base) {
 		return invalid("primary")
@@ -127,34 +139,107 @@ func (a Analysis) check() error {
 	if !distinct(ids) {
 		return invalid("comparisons")
 	}
-	m, err := a.template()
-	if err != nil {
-		return err
-	}
 	return a.extracts(m, decl)
 }
 
+// template reads the manifest and lets the archive judge it by the rules that a
+// run has to pass. Only the digests of the inputs are open.
 func (a Analysis) template() (baseline.Manifest, error) {
 	var m baseline.Manifest
-	if fs.Decode(a.Manifest, &m) != nil || m.Schema != "ariadne.baseline/v1" || m.Confirmation != nil || m.Derivation != nil || len(m.Steps) == 0 || m.Tolerance == nil {
+	if fs.Decode(a.Manifest, &m) != nil || m.Confirmation != nil || m.Derivation != nil {
 		return m, invalid("manifest")
 	}
-	inputs, paths := 0, []string{}
+	inputs := []Input{}
 	for _, f := range m.Files {
-		paths = append(paths, f.Path)
-		if f.Role == "input" {
-			inputs++
-			if f.SHA256 != "" {
-				return m, invalid("manifest.files." + f.Path)
-			}
-		} else if !digest(f.SHA256) {
+		if f.Role != "input" {
+			continue
+		}
+		if f.SHA256 != "" {
 			return m, invalid("manifest.files." + f.Path)
 		}
+		inputs = append(inputs, Input{f.Path, strings.Repeat("0", 64)})
 	}
-	if inputs == 0 || !distinct(paths) {
+	if len(inputs) == 0 {
 		return m, invalid("manifest.files")
 	}
-	return m, nil
+	full, err := complete(a.Manifest, inputs)
+	if err != nil {
+		return m, err
+	}
+	return m, runnable(full)
+}
+
+// runnable asks the archive about a manifest, which it reads from a file.
+func runnable(manifest []byte) error {
+	dir, err := os.MkdirTemp("", "manifest-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	name := filepath.Join(dir, "manifest.json")
+	if err = os.WriteFile(name, manifest, 0o600); err != nil {
+		return err
+	}
+	if _, err = baseline.Digest(name); err != nil {
+		return invalid("manifest: " + err.Error())
+	}
+	return nil
+}
+
+// declared checks what the archive would refuse of a declaration once the model
+// has run, as far as that shows without a run.
+func declared(d estmodel.Declaration, m baseline.Manifest) error {
+	b := d.Base
+	_, known := d.Engines[b.Engine]
+	weight, named := b.Weights.(string)
+	_, weighted := d.Variables[weight]
+	for _, x := range []struct {
+		ok    bool
+		field string
+	}{
+		{d.Schema == "ariadne.model-decl/v1", "schema"},
+		{!blank(b.Outcome) && len(b.Terms) > 0 && b.Sample != "" && b.Inference.SEType != "" && b.Products != "", "base"},
+		{b.Weights == nil || named && weighted, "base.weights"},
+		{d.Stage.Step >= 0 && d.Stage.Step < len(m.Steps) && d.Stage.Stage >= 0 && d.Stage.Stage < len(m.Steps[d.Stage.Step].Pipeline), "stage"},
+		{known, "base.engine"},
+	} {
+		if !x.ok {
+			return invalid("decl." + x.field)
+		}
+	}
+	for _, flag := range slices.Sorted(maps.Keys(d.Flags)) {
+		field := estmodel.Field(flag)
+		for value, patch := range d.Flags[flag] {
+			if _, ok := patch[field]; value == "" || len(patch) != 1 || !ok {
+				return invalid("decl.flags." + flag)
+			}
+		}
+		if field == "" || len(d.Flags[flag]) == 0 {
+			return invalid("decl.flags." + flag)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(d.Engines)) {
+		if !bound(d.Engines[name], m) {
+			return invalid("decl.engines." + name)
+		}
+		for _, other := range slices.Sorted(maps.Keys(d.Engines)) {
+			if o := d.Engines[other]; other < name && (o.Probe == d.Engines[name].Probe || slices.Equal(o.Argv, d.Engines[name].Argv)) {
+				return invalid("decl.engines." + name)
+			}
+		}
+	}
+	return nil
+}
+
+// bound reports whether the probe of an engine runs its command and yields one
+// version, and whether its files are part of the analysis.
+func bound(e estmodel.Engine, m baseline.Manifest) bool {
+	version, err := regexp.Compile(e.Version)
+	probed := slices.ContainsFunc(m.EnvProbes, func(p baseline.Probe) bool { return p.Name == e.Probe && slices.Equal(p.Argv, e.Argv) })
+	missing := slices.ContainsFunc(e.Files, func(name string) bool {
+		return !slices.ContainsFunc(m.Files, func(f baseline.Source) bool { return f.Path == name && f.Role == "script" })
+	})
+	return probed && !missing && err == nil && version.NumSubexp() > 0
 }
 
 func (a Analysis) extracts(m baseline.Manifest, decl estmodel.Declaration) error {
@@ -163,14 +248,14 @@ func (a Analysis) extracts(m baseline.Manifest, decl estmodel.Declaration) error
 		return refuse("manifest_extracts_another_term")
 	}
 	x := m.Extract
-	if x == nil || x.Estimate.TermField < 1 || x.Estimate.EstimateField < 1 || x.Estimate.SEField < 1 {
+	if x == nil || x.Sample == nil || len(x.Sample.KeyCols) != 1 {
 		return invalid("manifest.extract")
 	}
 	requires := false
 	for _, pattern := range x.Block.Require {
 		re, err := regexp.Compile(pattern)
 		if err != nil {
-			return invalid("manifest.extract.block.require")
+			return invalid("manifest.extract")
 		}
 		// A pattern that another term fits too would not hold the block to this one.
 		requires = requires || re.MatchString(term+" ") && !re.MatchString(term+"x ")
@@ -185,7 +270,7 @@ func (a Analysis) extracts(m baseline.Manifest, decl estmodel.Declaration) error
 			made = append(made, *s.Stdout)
 		}
 	}
-	if !slices.Contains(made, decl.Output) || !slices.Contains(made, x.Block.File) {
+	if !slices.Contains(made, decl.Output) {
 		return invalid("manifest.steps.outputs")
 	}
 	return nil
@@ -196,15 +281,16 @@ var sha256Text = regexp.MustCompile(`^[0-9a-f]{64}$`)
 func digest(s string) bool { return sha256Text.MatchString(s) }
 
 // Uncovered lists the terms that would tell the mechanisms apart and that the
-// analysis does not report.
+// analysis does not report. Of a measure with copies, only the term that Judge
+// reads counts.
 func (a Analysis) Uncovered(r Reading) []string {
 	reported, out := []string{a.Primary.Contrast.Term}, []string{}
 	for _, c := range a.Comparisons {
 		reported = append(reported, c.Contrast.Term)
 	}
 	for _, o := range r.Observations {
-		if o.Kind == "differs" && !slices.ContainsFunc(o.Terms, func(t string) bool { return slices.Contains(reported, t) }) {
-			out = append(out, o.Terms[0])
+		if o.Kind == "differs" && !slices.Contains(reported, o.Rule.ReportTerm) {
+			out = append(out, o.Rule.ReportTerm)
 		}
 	}
 	return out
@@ -222,6 +308,10 @@ func Manifest(a Analysis, inputs []Input) ([]byte, error) {
 	if _, err := a.template(); err != nil {
 		return nil, err
 	}
+	return complete(a.Manifest, inputs)
+}
+
+func complete(template []byte, inputs []Input) ([]byte, error) {
 	given := map[string]string{}
 	for _, x := range inputs {
 		if !digest(x.SHA256) || given[x.Path] != "" {
@@ -229,7 +319,7 @@ func Manifest(a Analysis, inputs []Input) ([]byte, error) {
 		}
 		given[x.Path] = x.SHA256
 	}
-	d := json.NewDecoder(bytes.NewReader(a.Manifest))
+	d := json.NewDecoder(bytes.NewReader(template))
 	d.UseNumber()
 	var m map[string]any
 	if err := d.Decode(&m); err != nil {
