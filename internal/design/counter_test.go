@@ -165,7 +165,7 @@ func TestAcceptOutside(t *testing.T) {
 	t.Parallel()
 	l := samples(t)
 	batch := func(id, sha string) refs.Ref {
-		return refs.Ref{Study: study, Kind: "dataset", ID: id, SHA256: strings.Repeat(sha, 64)}
+		return refs.Ref{Study: study, Kind: "capture", ID: id, SHA256: strings.Repeat(sha, 64)}
 	}
 	one, changed, two := batch("one", "a"), batch("one", "b"), batch("two", "c")
 	known := outside{}
