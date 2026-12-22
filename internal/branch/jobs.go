@@ -39,20 +39,30 @@ type execution struct {
 func jobBinding(req, kind, proposal, content string, args any) jobs.Binding {
 	return jobs.Binding{RequestID: req, Kind: kind, TaskID: "task-" + hash([]byte(proposal))[:32], StepKey: req, OriginStep: jobs.ID(req), Executor: hash([]byte("ariadne-local")), GrantIDs: []string{}, Proposal: proposal, ContentSHA256: content, Args: encode(args)}
 }
+
+// job returns the binding of the formal run with all of its identity.
+func (b Binding) job(args any) jobs.Binding {
+	j := jobBinding(b.RequestID, "run", b.Proposal, b.ContentSHA256, args)
+	if b.Executor != "" {
+		j.Executor = string(b.Executor)
+	}
+	b.grants(&j)
+	b.Step.apply(&j)
+	return j
+}
+func (b Binding) grants(j *jobs.Binding) {
+	j.CodeChange = b.CodeChange
+	j.PolicyVersion = b.PolicyVersion
+	if b.GrantIDs != "" {
+		j.GrantIDs = strings.Split(string(b.GrantIDs), ",")
+	}
+}
 func (b Binding) record() []byte {
 	if b.Sweep != "" {
 		return encode(b)
 	}
-	j := jobBinding(b.RequestID, "run", b.Proposal, b.ContentSHA256, nil)
-	if b.Executor != "" {
-		j.Executor = string(b.Executor)
-		j.PolicyVersion = b.PolicyVersion
-		if b.GrantIDs != "" {
-			j.GrantIDs = strings.Split(string(b.GrantIDs), ",")
-		}
-	}
-	b.Step.apply(&j)
-	return encode(registration{Binding: b, Parent: j.Parent, Continues: j.Continues, PolicyVersion: j.PolicyVersion, Kind: j.Kind, TaskID: j.TaskID, StepKey: j.StepKey, OriginStep: j.OriginStep, Executor: j.Executor, GrantIDs: j.GrantIDs})
+	j := b.job(nil)
+	return encode(registration{Binding: b, Parent: j.Parent, Continues: j.Continues, PolicyVersion: j.PolicyVersion, Kind: j.Kind, TaskID: j.TaskID, StepKey: j.StepKey, OriginStep: j.OriginStep, Executor: j.Executor, GrantIDs: j.GrantIDs, CodeChange: j.CodeChange})
 }
 func task(p *Proposal, b *baseData, j jobs.Binding) jobs.Task {
 	t := jobs.Task{ID: j.TaskID, Study: b.commands.Study, Branch: p.ID, Goal: p.Purpose, Channel: "local", By: p.CreatedBy}
@@ -69,10 +79,11 @@ func decodeRun(j *jobs.Job) (execution, error) {
 	if x.Step != (Step{}) && x.Step != stepOf(j.Binding) {
 		return x, ErrConflict
 	}
-	if x.Executor != "" && (string(x.Executor) != j.Executor || string(x.GrantIDs) != strings.Join(j.GrantIDs, ",") || x.PolicyVersion != j.PolicyVersion) {
-		return x, ErrConflict
+	by := string(x.Executor)
+	if by == "" {
+		by = policy.Local()
 	}
-	if x.Executor == "" && j.Executor != policy.Local() {
+	if by != j.Executor || string(x.GrantIDs) != strings.Join(j.GrantIDs, ",") || x.PolicyVersion != j.PolicyVersion || x.CodeChange != j.CodeChange {
 		return x, ErrConflict
 	}
 	return x, nil
@@ -113,6 +124,10 @@ func (d *Dispatcher) storeWith(resolve policy.Resolver) *jobs.Store {
 	s.PreviewIdentity = func(b jobs.Binding) bool {
 		want := jobBinding(b.RequestID, "preview", b.Proposal, b.ContentSHA256, nil)
 		d.identify(&want)
+		if d.actor == nil && b.CodeChange != "" {
+			// These grants came from the policy at registration, not from the caller.
+			want.GrantIDs, want.PolicyVersion = b.GrantIDs, b.PolicyVersion
+		}
 		return stepOf(want) == stepOf(b) && want.Executor == b.Executor && want.PolicyVersion == b.PolicyVersion && reflect.DeepEqual(want.GrantIDs, b.GrantIDs)
 	}
 	if d.Configure != nil {
@@ -234,6 +249,10 @@ func (d *Dispatcher) validateGrant(j *jobs.Job) error {
 	if j.Runs != d.runs.Name() {
 		return ErrConflict
 	}
+	// The last moment at which nothing has started and all of it can be undone.
+	if _, _, e := d.ready(j.Proposal); e != nil {
+		return e
+	}
 	if j.Kind == "preview" {
 		var owner previewOwner
 		if json.Unmarshal(j.Args, &owner) != nil || owner.Proposal != j.Proposal {
@@ -354,7 +373,12 @@ func (d *Dispatcher) previewJob(owner previewOwner, p *Proposal, b *baseData, n 
 		return nil, e
 	}
 	request := owner.jobRequest()
+	ids, version, e := d.previewGrant(owner, p, b)
+	if e != nil {
+		return nil, e
+	}
 	binding := jobBinding(request, "preview", p.ID, p.ContentSHA256, owner)
+	Binding{CodeChange: p.codeID(), GrantIDs: ids, PolicyVersion: version}.grants(&binding)
 	d.identify(&binding)
 	s := d.registrationStore(p, b)
 	t, e := d.boundTask(p, b, binding)
@@ -387,9 +411,8 @@ func (d *Dispatcher) previewJob(owner previewOwner, p *Proposal, b *baseData, n 
 	return d.ReadPreview(p.ID, n)
 }
 func (d *Dispatcher) runJob(p *Proposal, b *baseData, x Binding, name, digest string, opt RunOptions, c *jobs.Conditions) (*Result, error) {
-	binding := jobBinding(x.RequestID, "run", x.Proposal, x.ContentSHA256, execution{x, name, digest})
-	d.identify(&binding)
-	s := d.registrationStore(p, b)
+	binding := x.job(execution{x, name, digest})
+	s := d.offers(d.registrationStore(p, b), x, p, b)
 	binding.Conditions = c
 	binding.Rerun = opt.Rerun
 	binding.ReuseFrom = opt.ReuseFrom
@@ -474,7 +497,7 @@ func (d *Dispatcher) commitJob(j *jobs.Job, r *jobs.Receipt) error {
 		return ErrStale
 	}
 	if v.Status == "failed" {
-		b, e := d.base(x.BaseRun)
+		b, e := d.pastBase(x.BaseRun)
 		if e != nil {
 			return e
 		}
@@ -503,7 +526,7 @@ func (d *Dispatcher) commitJob(j *jobs.Job, r *jobs.Receipt) error {
 func (d *Dispatcher) execute(j *jobs.Job, g *jobs.Group) (*jobs.Receipt, error) {
 	d.group = g
 	p, b, e := d.checked(j.Proposal)
-	if e != nil || p.ContentSHA256 != j.ContentSHA256 {
+	if e != nil || p.ContentSHA256 != j.ContentSHA256 || p.codeID() != j.CodeChange {
 		return nil, ErrStale
 	}
 	if j.Kind == "preview" {
@@ -527,7 +550,7 @@ func (d *Dispatcher) execute(j *jobs.Job, g *jobs.Group) (*jobs.Receipt, error) 
 		return nil, e
 	}
 	line, _, e := baseline.RunDerived(x.Name, j.Runs, func(actual *baseline.Derivation, digest string) error {
-		if !x.matches(actual) || x.Digest != digest || !reflect.DeepEqual(actual.Changes, p.Changes) {
+		if !x.matches(actual) || x.Digest != digest || !reflect.DeepEqual(actual.Changes, p.Changes) || !reflect.DeepEqual(actual.CodeChange, p.derived()) {
 			return ErrStale
 		}
 		return d.checkRoots()
@@ -644,6 +667,25 @@ func (d *Dispatcher) runReceipt(x Binding, id string, p *Proposal, b *baseData) 
 		}
 		return r, nil
 	}
+	keys, e := d.drift(x, v, p, b)
+	if e != nil {
+		return nil, e
+	}
+	if len(keys) > 0 {
+		r.Outcome = "failed"
+		r.Reason = "preview_mismatch"
+		r.Keys = keys
+		q := quarantine{id, r.RunSHA256, r.Reason, r.Keys}
+		if e = replace(d.work, "quarantine/"+id+".json", encode(q)); e != nil {
+			return nil, e
+		}
+	}
+	return r, nil
+}
+
+// drift lists the keys on which a run differs from the preview that x binds,
+// or leaves the scope of the proposal. It records nothing.
+func (d *Dispatcher) drift(x Binding, v *baseline.VerifiedRun, p *Proposal, b *baseData) ([]string, error) {
 	prev, e := d.ReadPreview(p.ID, x.Preview.Version)
 	if e != nil || hash(encode(prev)) != x.Preview.SHA256 {
 		return nil, ErrStale
@@ -683,16 +725,7 @@ func (d *Dispatcher) runReceipt(x Binding, id string, p *Proposal, b *baseData) 
 			diff[k] = true
 		}
 	}
-	if len(diff) > 0 {
-		r.Outcome = "failed"
-		r.Reason = "preview_mismatch"
-		r.Keys = sorted(diff)
-		q := quarantine{id, r.RunSHA256, r.Reason, r.Keys}
-		if e = replace(d.work, "quarantine/"+id+".json", encode(q)); e != nil {
-			return nil, e
-		}
-	}
-	return r, nil
+	return sorted(diff), nil
 }
 
 func RecoveryStore(work, runs string) (*jobs.Store, func(), error) {
@@ -911,6 +944,9 @@ func (d *Dispatcher) policyObject(j *jobs.Job) (policy.Object, error) {
 	return d.objectFor(j, p, b)
 }
 func (d *Dispatcher) objectFor(j *jobs.Job, p *Proposal, b *baseData) (policy.Object, error) {
+	if p.Code != nil && (j.CodeChange != p.Code.ID || p.change == nil) {
+		return policy.Object{}, ErrStale
+	}
 	o := policy.Object{Study: b.commands.Study, BaseRunSHA256: p.Base.RunSHA256, Scopes: []string{p.Scope}}
 	for _, step := range b.manifest.Steps {
 		o.WallSeconds += int64(step.TimeoutSeconds)
@@ -929,6 +965,9 @@ func (d *Dispatcher) objectFor(j *jobs.Job, p *Proposal, b *baseData) (policy.Ob
 			scripts[file.Path] = file.SHA256
 			o.Scripts = append(o.Scripts, file.SHA256)
 		}
+	}
+	if p.Code != nil {
+		return policy.ChangedObject(o, scripts, p.change.Raw)
 	}
 	if j.CodeChange != "" {
 		if !valid(j.CodeChange) {

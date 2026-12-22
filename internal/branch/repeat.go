@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -84,6 +85,38 @@ func (d *Dispatcher) conditions(p *Proposal, b *baseData, opt RunOptions) (*jobs
 	return c, nil
 }
 
+// agrees reports whether a finished run shows what x authorizes. The run may
+// come from an earlier preview of the same proposal, which it still matches.
+func (d *Dispatcher) agrees(run string, x Binding, p *Proposal, b *baseData) error {
+	v, e := baseline.OpenVerified(filepath.Join(d.runs.Name(), run))
+	if e != nil {
+		return e
+	}
+	defer v.Close()
+	keys, e := d.drift(x, v, p, b)
+	if e != nil {
+		return e
+	}
+	if len(keys) > 0 {
+		return fmt.Errorf("%w: 运行与所授权的预览不一致", ErrStale)
+	}
+	return nil
+}
+
+// offers makes s skip the earlier runs that differ from the preview x binds.
+func (d *Dispatcher) offers(s *jobs.Store, x Binding, p *Proposal, b *baseData) *jobs.Store {
+	inspect := s.Inspect
+	s.Inspect = func(j *jobs.Job) (*jobs.Receipt, error) {
+		r, e := inspect(j)
+		// Recovery inspects unfinished jobs through the same hook.
+		if e == nil && j.Exec == "exited" && r.Outcome == "succeeded" {
+			e = d.agrees(r.Run, x, p, b)
+		}
+		return r, e
+	}
+	return s
+}
+
 // A reuse has its own request and job, but never a second P03 reservation.
 // The original receipt, binding and archive remain authoritative.
 func (d *Dispatcher) reuseResult(j *jobs.Job) (*Result, error) {
@@ -108,6 +141,24 @@ func (d *Dispatcher) reuseResult(j *jobs.Job) (*Result, error) {
 		return nil, e
 	}
 	if e = d.CheckQuarantine(r.Run); e != nil {
+		return nil, e
+	}
+	own, e := decodeRun(j)
+	if e != nil {
+		return nil, e
+	}
+	p, e := d.Proposal(own.Proposal)
+	if e != nil || p.ContentSHA256 != own.ContentSHA256 {
+		return nil, ErrStale
+	}
+	b, e := d.pastBase(p.Base.Run)
+	if e != nil {
+		return nil, e
+	}
+	if b.Base != p.Base {
+		return nil, ErrStale
+	}
+	if e = d.agrees(r.Run, own.Binding, p, b); e != nil {
 		return nil, e
 	}
 	actual, e := d.result(r.Run, x.Binding, -1)

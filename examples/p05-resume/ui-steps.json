@@ -1,0 +1,32 @@
+{
+  "synthetic": true,
+  "ops": {
+    "edit": {"testid": "note-editor-{breakpoint}", "action": "在断点编辑面用键盘插入 text，按 focus 设置选区。"},
+    "discuss_draft": {"testid": "discussion-input-{task_id}", "action": "在讨论输入框键入草稿，不点发送。"},
+    "discuss_send": {"testid": "discussion-send-{task_id}", "action": "从选区打开讨论，附上指定材料，输入后点发送，记录发言 id。"},
+    "discuss_read": {"testid": "discussion-message-{message_id}", "action": "点开已有发言并选中指定句段，不发送。"},
+    "cursor": {"testid": "breakpoint-editor-{breakpoint}", "action": "只移动光标或选区，在画布上拖动和滚轮缩放到指定视野。"},
+    "view": {"testid": "position-open-{place}", "action": "从画布点开指定版本的结果或记录。"},
+    "decide": {"testid": "decision-confirm-{ref}", "action": "查看决定预览，点确认并等待决定回执。"},
+    "run_request": {"testid": "session-authorize-{ref}", "action": "打开所指待授权项，在确认框确认本次合成运行。"},
+    "open_study": {"testid": "session-open-{study}", "action": "在首页点开研究，等断点提示出现。"},
+    "switch": {"testid": "position-switch-{to}", "action": "点最后位置按钮或断点清单中的目标，changes 则打开全局变化。"},
+    "leave": {"testid": "session-leave", "action": "点返回研究列表，等待待写队列排空。"},
+    "mark_set": {"testid": "mark-set-{breakpoint}", "action": "点明天从这里继续，选有效条件和所需待办，确认。"},
+    "mark_change": {"testid": "mark-change-{mark_id}", "action": "打开当前标记，更换条件或改绑待办后确认。"},
+    "mark_cancel": {"testid": "mark-cancel-{mark_id}", "action": "点当前标记的取消按钮，保持当前视野。"},
+    "todo_create": {"testid": "breakpoint-todo-add-{breakpoint}", "action": "在该断点新建待办，输入 title 并保存。"},
+    "todo_done": {"testid": "breakpoint-todo-done-{todo_id}", "action": "勾选该待办的完成框。"},
+    "classes_set": {"testid": "session-classes", "action": "打开行为分类，逐项选择开始研究或仅浏览并保存。"},
+    "close": {"testid": "session-window", "action": "关闭指定应用窗口，等离开记录提交并退出。"},
+    "reopen": {"testid": "session-resume", "action": "重启该实例，打开原研究，等首屏与焦点恢复。"},
+    "wait": {"testid": "session-window", "action": "保持窗口不操作，等待指定秒数。"},
+    "external": {"testid": "session-window", "action": "由合成模型或后台工作触发，等对应消息、提醒或完成通知可见。"},
+    "assert": {"testid": "session-resume", "action": "读取界面上已显示的恢复提示、标记、位置、选区和焦点，不改变页面。"}
+  },
+  "external": {
+    "reply": "discussion-message-{message_id}",
+    "suggest": "hint-item-{job_id}",
+    "work_complete": "changes-work-{job_id}"
+  }
+}

@@ -1,0 +1,75 @@
+{
+  "synthetic": true,
+  "goal_set_at": "2025-09-03T09:00:00Z",
+  "adopted_at": "2025-09-03T09:57:00Z",
+  "adopted_confirmed_by": "synthetic-observer",
+  "ended_at": "2025-09-03T09:58:00Z",
+  "segments": [
+    {
+      "kind": "hands_on",
+      "minutes": 20
+    },
+    {
+      "kind": "checking",
+      "minutes": 30
+    },
+    {
+      "kind": "waiting",
+      "minutes": 7
+    }
+  ],
+  "errors_found": 1,
+  "help_requests": 0,
+  "external_reminders": 0,
+  "answers": {
+    "exited_months": [
+      "2025-01",
+      "2025-06"
+    ],
+    "explanation": "先固定设定换样本，再固定共同样本加滞后项"
+  },
+  "retell": {
+    "number_source": "合成通报",
+    "change": "恢复一条转发",
+    "unknown": "无法识别因果效应",
+    "question": "通报与结果如何关联",
+    "basis": "月度样本",
+    "next_step": "核对来源",
+    "misunderstood_step": null
+  },
+  "checks": {
+    "exited_months": {
+      "passed": true,
+      "evidence": [
+        {
+          "kind": "sequence",
+          "id": "new40-sequence",
+          "sha256": "7cfcaaebcd93873360d5e2cefee47a288bb65d00a422e20c2640c02af3d81be0"
+        }
+      ],
+      "confirmed_by": "synthetic-observer"
+    },
+    "two_steps": {
+      "passed": true,
+      "evidence": [
+        {
+          "kind": "sequence",
+          "id": "new40-sequence",
+          "sha256": "7cfcaaebcd93873360d5e2cefee47a288bb65d00a422e20c2640c02af3d81be0"
+        }
+      ],
+      "confirmed_by": "synthetic-observer"
+    },
+    "mismatch": {
+      "passed": true,
+      "evidence": [
+        {
+          "kind": "audit",
+          "id": "new40-audit",
+          "sha256": "b199799ae91962031faeb366dbf5d62ba962490bc71501bfd1577bdc905bd871"
+        }
+      ],
+      "confirmed_by": "synthetic-observer"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "request_id": "rule-decided",
+  "base_version": 0,
+  "outcome": "keep",
+  "basis": [],
+  "proposals": [],
+  "reason": "合成覆核"
+}

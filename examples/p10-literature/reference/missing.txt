@@ -1,0 +1,4 @@
+N= 34
+term estimate se
+speed:urgency -1.405303030303 2.1602068189965
+END MODEL

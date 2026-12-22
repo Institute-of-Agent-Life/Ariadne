@@ -1,0 +1,1179 @@
+{
+  "dimensions": [
+    "a",
+    "b",
+    "c",
+    "d",
+    "e",
+    "f"
+  ],
+  "budget": 6,
+  "quotas": [
+    3,
+    2,
+    1
+  ],
+  "first": [
+    "ab",
+    "ac",
+    "ad"
+  ],
+  "why": [
+    [
+      "literature",
+      "offset"
+    ],
+    [
+      "offset"
+    ],
+    [
+      "weak"
+    ]
+  ],
+  "planned": [
+    "ae",
+    "af"
+  ],
+  "discovery": {
+    "after": "ad",
+    "priority": "af",
+    "evidence": "edge"
+  },
+  "seed": 14,
+  "candidates": {
+    "A": [
+      0,
+      0,
+      0
+    ],
+    "B": [
+      1,
+      0,
+      0
+    ],
+    "C": [
+      1,
+      1,
+      1
+    ],
+    "D": [
+      2,
+      3,
+      4
+    ]
+  },
+  "override": "B",
+  "locked": [
+    "aa"
+  ],
+  "dropped": [
+    "bb"
+  ],
+  "excess": [
+    4,
+    2,
+    1
+  ],
+  "required": 7,
+  "caps": [
+    10,
+    6,
+    6
+  ],
+  "retry": [
+    [
+      "first",
+      "begin"
+    ],
+    [
+      "first",
+      "failed"
+    ],
+    [
+      "first",
+      "begin"
+    ]
+  ],
+  "actions": [
+    {
+      "seq": 1,
+      "actor": "researcher",
+      "op": "dispatch",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-ab",
+        "version": 1,
+        "sha256": "617f5a8703b118dad43e35d04be03bc54e46023109063fb88e99cd59fa188f0e"
+      },
+      "grant": {
+        "study": "甲",
+        "kind": "authorization_input",
+        "id": "grant-ab",
+        "version": 1,
+        "sha256": "f98d19fa08b5ae70de4d7d5c450f5a5f486349894c64515d193c05d1bfdb99cb"
+      },
+      "plan_version": 1,
+      "cost": 6,
+      "minutes": 2
+    },
+    {
+      "seq": 2,
+      "actor": "researcher",
+      "op": "dispatch",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-ab",
+        "version": 1,
+        "sha256": "617f5a8703b118dad43e35d04be03bc54e46023109063fb88e99cd59fa188f0e"
+      },
+      "grant": {
+        "study": "甲",
+        "kind": "authorization_input",
+        "id": "alternate",
+        "version": 1,
+        "sha256": "f98d19fa08b5ae70de4d7d5c450f5a5f486349894c64515d193c05d1bfdb99cb"
+      },
+      "plan_version": 1,
+      "cost": 6,
+      "minutes": 2
+    },
+    {
+      "seq": 3,
+      "actor": "researcher",
+      "op": "start",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-ab",
+        "version": 1,
+        "sha256": "617f5a8703b118dad43e35d04be03bc54e46023109063fb88e99cd59fa188f0e"
+      }
+    },
+    {
+      "seq": 4,
+      "actor": "researcher",
+      "op": "result",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-ab",
+        "version": 1,
+        "sha256": "617f5a8703b118dad43e35d04be03bc54e46023109063fb88e99cd59fa188f0e"
+      },
+      "receipt": {
+        "study": "甲",
+        "kind": "trial_result",
+        "id": "trial-ab",
+        "version": 1,
+        "sha256": "bcc12c618c16162b6334becd15d08bd0e8fcbd6c2468855f57b52f5940f820be"
+      }
+    },
+    {
+      "seq": 5,
+      "actor": "researcher",
+      "op": "dispatch",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-ac",
+        "version": 1,
+        "sha256": "5b53afff4ceed22e606b0833dbda2f429cec6d73225d64132a18ae4aa0b1d025"
+      },
+      "grant": {
+        "study": "甲",
+        "kind": "authorization_input",
+        "id": "grant-ac",
+        "version": 1,
+        "sha256": "b11d1dc85dfd1b53a4a9dd9cd8201b68639d1bf7e1b74cbf743da726f6fdc766"
+      },
+      "plan_version": 1,
+      "cost": 6,
+      "minutes": 2
+    },
+    {
+      "seq": 6,
+      "actor": "researcher",
+      "op": "start",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-ac",
+        "version": 1,
+        "sha256": "5b53afff4ceed22e606b0833dbda2f429cec6d73225d64132a18ae4aa0b1d025"
+      }
+    },
+    {
+      "seq": 7,
+      "actor": "researcher",
+      "op": "result",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-ac",
+        "version": 1,
+        "sha256": "5b53afff4ceed22e606b0833dbda2f429cec6d73225d64132a18ae4aa0b1d025"
+      },
+      "receipt": {
+        "study": "甲",
+        "kind": "trial_result",
+        "id": "trial-ac",
+        "version": 1,
+        "sha256": "ea203b61ccebac669438c92633b8820f53569244f41ac2b1c87aab514c83f8a3"
+      }
+    },
+    {
+      "seq": 8,
+      "actor": "researcher",
+      "op": "dispatch",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-ad",
+        "version": 1,
+        "sha256": "96459906fb308216f88ffdf739a8bbf9b5387b99206ad575a1132941227b4df8"
+      },
+      "grant": {
+        "study": "甲",
+        "kind": "authorization_input",
+        "id": "grant-ad",
+        "version": 1,
+        "sha256": "2e18250456f90f7a6d5fe255c015ca8c37c2cc02cf3f80578f4f4a2d7cb67bed"
+      },
+      "plan_version": 1,
+      "cost": 6,
+      "minutes": 2
+    },
+    {
+      "seq": 9,
+      "actor": "researcher",
+      "op": "start",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-ad",
+        "version": 1,
+        "sha256": "96459906fb308216f88ffdf739a8bbf9b5387b99206ad575a1132941227b4df8"
+      }
+    },
+    {
+      "seq": 10,
+      "actor": "researcher",
+      "op": "result",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-ad",
+        "version": 1,
+        "sha256": "96459906fb308216f88ffdf739a8bbf9b5387b99206ad575a1132941227b4df8"
+      },
+      "receipt": {
+        "study": "甲",
+        "kind": "trial_result",
+        "id": "trial-ad",
+        "version": 1,
+        "sha256": "5e51f1dedc794ecd9cff75e492ffecb36775182033dc4f66a16b0c9cbae29b56"
+      }
+    },
+    {
+      "seq": 11,
+      "actor": "researcher",
+      "op": "discovery",
+      "receipts": [
+        {
+          "study": "甲",
+          "kind": "trial_result",
+          "id": "trial-ab",
+          "version": 1,
+          "sha256": "bcc12c618c16162b6334becd15d08bd0e8fcbd6c2468855f57b52f5940f820be"
+        },
+        {
+          "study": "甲",
+          "kind": "trial_result",
+          "id": "trial-ac",
+          "version": 1,
+          "sha256": "ea203b61ccebac669438c92633b8820f53569244f41ac2b1c87aab514c83f8a3"
+        },
+        {
+          "study": "甲",
+          "kind": "trial_result",
+          "id": "trial-ad",
+          "version": 1,
+          "sha256": "5e51f1dedc794ecd9cff75e492ffecb36775182033dc4f66a16b0c9cbae29b56"
+        }
+      ],
+      "evidence": "edge"
+    },
+    {
+      "seq": 12,
+      "actor": "researcher",
+      "op": "dispatch",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-af",
+        "version": 1,
+        "sha256": "b799bd7b5b9a67bb5a168e97aedec2f86a9888a2e9dbb4164cfb903c073e7c4e"
+      },
+      "grant": {
+        "study": "甲",
+        "kind": "authorization_input",
+        "id": "grant-af",
+        "version": 1,
+        "sha256": "c1aa8fc8de0ca400bdba22b3cfbd7198a912dbef17152f863e35daa3095c4251"
+      },
+      "plan_version": 2,
+      "cost": 6,
+      "minutes": 2
+    },
+    {
+      "seq": 13,
+      "actor": "researcher",
+      "op": "start",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-af",
+        "version": 1,
+        "sha256": "b799bd7b5b9a67bb5a168e97aedec2f86a9888a2e9dbb4164cfb903c073e7c4e"
+      }
+    },
+    {
+      "seq": 14,
+      "actor": "researcher",
+      "op": "result",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-af",
+        "version": 1,
+        "sha256": "b799bd7b5b9a67bb5a168e97aedec2f86a9888a2e9dbb4164cfb903c073e7c4e"
+      },
+      "receipt": {
+        "study": "甲",
+        "kind": "trial_result",
+        "id": "trial-af",
+        "version": 1,
+        "sha256": "b043e529178f949cc06ae628107543b2845be98be288b0ad30ff566ca716d4fe"
+      }
+    },
+    {
+      "seq": 15,
+      "actor": "researcher",
+      "op": "dispatch",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-ae",
+        "version": 1,
+        "sha256": "07d61334891a0944f1b01f40461e50243cfa0d5321233a52ff134cb389a34f84"
+      },
+      "grant": {
+        "study": "甲",
+        "kind": "authorization_input",
+        "id": "grant-ae",
+        "version": 1,
+        "sha256": "e0de4eb9c17c2dc2e569e20345530ba38594349a7c65ef561eb7e770de79725d"
+      },
+      "plan_version": 2,
+      "cost": 6,
+      "minutes": 2
+    },
+    {
+      "seq": 16,
+      "actor": "researcher",
+      "op": "start",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-ae",
+        "version": 1,
+        "sha256": "07d61334891a0944f1b01f40461e50243cfa0d5321233a52ff134cb389a34f84"
+      }
+    },
+    {
+      "seq": 17,
+      "actor": "researcher",
+      "op": "result",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-ae",
+        "version": 1,
+        "sha256": "07d61334891a0944f1b01f40461e50243cfa0d5321233a52ff134cb389a34f84"
+      },
+      "receipt": {
+        "study": "甲",
+        "kind": "trial_result",
+        "id": "trial-ae",
+        "version": 1,
+        "sha256": "5e1b9876ef591c6df8dbfb2d0304068e297928e9d19b42f73bef8dba6e3397c5"
+      }
+    },
+    {
+      "seq": 18,
+      "actor": "researcher",
+      "op": "dispatch",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-df",
+        "version": 1,
+        "sha256": "76e5993dd90ef91bbdf78a50d704c88ef5c75e462ce6416906b0c8a868cecb08"
+      },
+      "grant": {
+        "study": "甲",
+        "kind": "authorization_input",
+        "id": "grant-df",
+        "version": 1,
+        "sha256": "918025a0d4865770720feb820bd73f41ca0b52e1fe40a9177b2883cc92d07899"
+      },
+      "plan_version": 1,
+      "cost": 6,
+      "minutes": 2
+    },
+    {
+      "seq": 19,
+      "actor": "researcher",
+      "op": "start",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-df",
+        "version": 1,
+        "sha256": "76e5993dd90ef91bbdf78a50d704c88ef5c75e462ce6416906b0c8a868cecb08"
+      }
+    },
+    {
+      "seq": 20,
+      "actor": "researcher",
+      "op": "result",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-df",
+        "version": 1,
+        "sha256": "76e5993dd90ef91bbdf78a50d704c88ef5c75e462ce6416906b0c8a868cecb08"
+      },
+      "receipt": {
+        "study": "甲",
+        "kind": "trial_result",
+        "id": "trial-df",
+        "version": 1,
+        "sha256": "d3e0bfa495bec3b37320b4314ed04cf702e00a807fe0c076439fcde6ebe1d0e4"
+      }
+    },
+    {
+      "seq": 21,
+      "actor": "researcher",
+      "op": "dispatch",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-B",
+        "version": 1,
+        "sha256": "55c5ff4ddbf45a4f91c723e36cebcb3e83f513acaad50e087f5a98d5f3c03d45"
+      },
+      "grant": {
+        "study": "甲",
+        "kind": "authorization_input",
+        "id": "grant-B",
+        "version": 1,
+        "sha256": "b1d09c9b4f6b9430111b246c072b8098972d5cd6c316a715c6f11beca2b5c618"
+      },
+      "plan_version": 1,
+      "cost": 6,
+      "minutes": 2
+    },
+    {
+      "seq": 22,
+      "actor": "researcher",
+      "op": "start",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-B",
+        "version": 1,
+        "sha256": "55c5ff4ddbf45a4f91c723e36cebcb3e83f513acaad50e087f5a98d5f3c03d45"
+      }
+    },
+    {
+      "seq": 23,
+      "actor": "researcher",
+      "op": "result",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-B",
+        "version": 1,
+        "sha256": "55c5ff4ddbf45a4f91c723e36cebcb3e83f513acaad50e087f5a98d5f3c03d45"
+      },
+      "receipt": {
+        "study": "甲",
+        "kind": "trial_result",
+        "id": "trial-B",
+        "version": 1,
+        "sha256": "20dda8d6387ffe9fb9379a8b7ae644a4c79a415ee24e5c8c601f44c7cec6c867"
+      }
+    },
+    {
+      "seq": 24,
+      "actor": "researcher",
+      "op": "stop"
+    },
+    {
+      "seq": 25,
+      "actor": "researcher",
+      "op": "dispatch",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-ab",
+        "version": 1,
+        "sha256": "617f5a8703b118dad43e35d04be03bc54e46023109063fb88e99cd59fa188f0e"
+      },
+      "grant": {
+        "study": "甲",
+        "kind": "authorization_input",
+        "id": "grant-ab",
+        "version": 1,
+        "sha256": "f98d19fa08b5ae70de4d7d5c450f5a5f486349894c64515d193c05d1bfdb99cb"
+      },
+      "plan_version": 1,
+      "cost": 6,
+      "minutes": 2
+    }
+  ],
+  "people": {
+    "researcher": "researcher",
+    "Claude": "seat",
+    "Codex": "seat",
+    "agy": "seat"
+  },
+  "attention": [
+    [
+      "researcher",
+      "judgment",
+      "month"
+    ],
+    [
+      "Claude",
+      "judgment",
+      "month"
+    ],
+    [
+      "Codex",
+      "judgment",
+      "month"
+    ],
+    [
+      "agy",
+      "judgment",
+      "month"
+    ],
+    [
+      "Claude",
+      "run",
+      "month"
+    ],
+    [
+      "Codex",
+      "discussion",
+      "month"
+    ],
+    [
+      "agy",
+      "filter",
+      "month"
+    ]
+  ],
+  "challenge": {
+    "window": "days",
+    "falsifier": "equal duplicates",
+    "test": {
+      "analysis": "compare rates",
+      "expects": "increase",
+      "combination": {
+        "base": {
+          "study": "甲",
+          "kind": "baseline_input",
+          "id": "t01",
+          "version": 1,
+          "sha256": "580d6f89dec55f23880c983faff6056dc046b31e259b9e2f0cf1ba5980b5af80"
+        },
+        "lever": "dedupe",
+        "old": "text",
+        "new": "all",
+        "selection": null,
+        "parent": null
+      },
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "all",
+        "version": 1,
+        "sha256": "2c31cf1579a97eb580b4942ed13fd3f85718b532349e1d7d32181a8566b44690"
+      }
+    },
+    "comments": [
+      "2026-01-01T00:00:00Z",
+      "2026-01-02T00:00:00Z"
+    ],
+    "release": "2026-01-01T00:00:00Z",
+    "edit": 7,
+    "claim": "更新後重複增加",
+    "basis": "month",
+    "why": "月彙總遮蔽日差異"
+  },
+  "permissions": [
+    true,
+    false
+  ],
+  "setup": {
+    "lever": "restore_record",
+    "selection": null
+  },
+  "report": [
+    "no effect",
+    "new batch"
+  ],
+  "readable": true,
+  "record_seq": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "resources": {
+    "cost": 36,
+    "minutes": 12,
+    "runs": 6
+  },
+  "proposals": [
+    {
+      "study": "甲",
+      "kind": "proposal_input",
+      "id": "proposal-ab",
+      "version": 1,
+      "sha256": "617f5a8703b118dad43e35d04be03bc54e46023109063fb88e99cd59fa188f0e"
+    },
+    {
+      "study": "甲",
+      "kind": "proposal_input",
+      "id": "proposal-ac",
+      "version": 1,
+      "sha256": "5b53afff4ceed22e606b0833dbda2f429cec6d73225d64132a18ae4aa0b1d025"
+    },
+    {
+      "study": "甲",
+      "kind": "proposal_input",
+      "id": "proposal-ad",
+      "version": 1,
+      "sha256": "96459906fb308216f88ffdf739a8bbf9b5387b99206ad575a1132941227b4df8"
+    },
+    {
+      "study": "甲",
+      "kind": "proposal_input",
+      "id": "proposal-af",
+      "version": 1,
+      "sha256": "b799bd7b5b9a67bb5a168e97aedec2f86a9888a2e9dbb4164cfb903c073e7c4e"
+    },
+    {
+      "study": "甲",
+      "kind": "proposal_input",
+      "id": "proposal-ae",
+      "version": 1,
+      "sha256": "07d61334891a0944f1b01f40461e50243cfa0d5321233a52ff134cb389a34f84"
+    },
+    {
+      "study": "甲",
+      "kind": "proposal_input",
+      "id": "proposal-df",
+      "version": 1,
+      "sha256": "76e5993dd90ef91bbdf78a50d704c88ef5c75e462ce6416906b0c8a868cecb08"
+    },
+    {
+      "study": "甲",
+      "kind": "proposal_input",
+      "id": "proposal-B",
+      "version": 1,
+      "sha256": "55c5ff4ddbf45a4f91c723e36cebcb3e83f513acaad50e087f5a98d5f3c03d45"
+    }
+  ],
+  "objects": {
+    "甲t011": {
+      "study": "甲",
+      "kind": "baseline_input",
+      "id": "t01",
+      "version": 1,
+      "content": {
+        "lever": "dedupe",
+        "value": "text"
+      }
+    },
+    "甲proposal-ab1": {
+      "study": "甲",
+      "kind": "proposal_input",
+      "id": "proposal-ab",
+      "version": 1,
+      "content": {
+        "slot": 0,
+        "combination": "ab",
+        "base": {
+          "study": "甲",
+          "kind": "baseline_input",
+          "id": "t01",
+          "version": 1,
+          "sha256": "580d6f89dec55f23880c983faff6056dc046b31e259b9e2f0cf1ba5980b5af80"
+        }
+      }
+    },
+    "甲grant-ab1": {
+      "study": "甲",
+      "kind": "authorization_input",
+      "id": "grant-ab",
+      "version": 1,
+      "content": {
+        "proposal": {
+          "study": "甲",
+          "kind": "proposal_input",
+          "id": "proposal-ab",
+          "version": 1,
+          "sha256": "617f5a8703b118dad43e35d04be03bc54e46023109063fb88e99cd59fa188f0e"
+        }
+      }
+    },
+    "甲alternate1": {
+      "study": "甲",
+      "kind": "authorization_input",
+      "id": "alternate",
+      "version": 1,
+      "content": {
+        "proposal": {
+          "study": "甲",
+          "kind": "proposal_input",
+          "id": "proposal-ab",
+          "version": 1,
+          "sha256": "617f5a8703b118dad43e35d04be03bc54e46023109063fb88e99cd59fa188f0e"
+        }
+      }
+    },
+    "甲trial-ab1": {
+      "study": "甲",
+      "kind": "trial_result",
+      "id": "trial-ab",
+      "version": 1,
+      "content": {
+        "proposal": {
+          "study": "甲",
+          "kind": "proposal_input",
+          "id": "proposal-ab",
+          "version": 1,
+          "sha256": "617f5a8703b118dad43e35d04be03bc54e46023109063fb88e99cd59fa188f0e"
+        },
+        "combination": "ab"
+      }
+    },
+    "甲proposal-ac1": {
+      "study": "甲",
+      "kind": "proposal_input",
+      "id": "proposal-ac",
+      "version": 1,
+      "content": {
+        "slot": 1,
+        "combination": "ac",
+        "base": {
+          "study": "甲",
+          "kind": "baseline_input",
+          "id": "t01",
+          "version": 1,
+          "sha256": "580d6f89dec55f23880c983faff6056dc046b31e259b9e2f0cf1ba5980b5af80"
+        }
+      }
+    },
+    "甲grant-ac1": {
+      "study": "甲",
+      "kind": "authorization_input",
+      "id": "grant-ac",
+      "version": 1,
+      "content": {
+        "proposal": {
+          "study": "甲",
+          "kind": "proposal_input",
+          "id": "proposal-ac",
+          "version": 1,
+          "sha256": "5b53afff4ceed22e606b0833dbda2f429cec6d73225d64132a18ae4aa0b1d025"
+        }
+      }
+    },
+    "甲trial-ac1": {
+      "study": "甲",
+      "kind": "trial_result",
+      "id": "trial-ac",
+      "version": 1,
+      "content": {
+        "proposal": {
+          "study": "甲",
+          "kind": "proposal_input",
+          "id": "proposal-ac",
+          "version": 1,
+          "sha256": "5b53afff4ceed22e606b0833dbda2f429cec6d73225d64132a18ae4aa0b1d025"
+        },
+        "combination": "ac"
+      }
+    },
+    "甲proposal-ad1": {
+      "study": "甲",
+      "kind": "proposal_input",
+      "id": "proposal-ad",
+      "version": 1,
+      "content": {
+        "slot": 2,
+        "combination": "ad",
+        "base": {
+          "study": "甲",
+          "kind": "baseline_input",
+          "id": "t01",
+          "version": 1,
+          "sha256": "580d6f89dec55f23880c983faff6056dc046b31e259b9e2f0cf1ba5980b5af80"
+        }
+      }
+    },
+    "甲grant-ad1": {
+      "study": "甲",
+      "kind": "authorization_input",
+      "id": "grant-ad",
+      "version": 1,
+      "content": {
+        "proposal": {
+          "study": "甲",
+          "kind": "proposal_input",
+          "id": "proposal-ad",
+          "version": 1,
+          "sha256": "96459906fb308216f88ffdf739a8bbf9b5387b99206ad575a1132941227b4df8"
+        }
+      }
+    },
+    "甲trial-ad1": {
+      "study": "甲",
+      "kind": "trial_result",
+      "id": "trial-ad",
+      "version": 1,
+      "content": {
+        "proposal": {
+          "study": "甲",
+          "kind": "proposal_input",
+          "id": "proposal-ad",
+          "version": 1,
+          "sha256": "96459906fb308216f88ffdf739a8bbf9b5387b99206ad575a1132941227b4df8"
+        },
+        "combination": "ad"
+      }
+    },
+    "甲proposal-af1": {
+      "study": "甲",
+      "kind": "proposal_input",
+      "id": "proposal-af",
+      "version": 1,
+      "content": {
+        "slot": 3,
+        "combination": "af",
+        "base": {
+          "study": "甲",
+          "kind": "baseline_input",
+          "id": "t01",
+          "version": 1,
+          "sha256": "580d6f89dec55f23880c983faff6056dc046b31e259b9e2f0cf1ba5980b5af80"
+        }
+      }
+    },
+    "甲grant-af1": {
+      "study": "甲",
+      "kind": "authorization_input",
+      "id": "grant-af",
+      "version": 1,
+      "content": {
+        "proposal": {
+          "study": "甲",
+          "kind": "proposal_input",
+          "id": "proposal-af",
+          "version": 1,
+          "sha256": "b799bd7b5b9a67bb5a168e97aedec2f86a9888a2e9dbb4164cfb903c073e7c4e"
+        }
+      }
+    },
+    "甲trial-af1": {
+      "study": "甲",
+      "kind": "trial_result",
+      "id": "trial-af",
+      "version": 1,
+      "content": {
+        "proposal": {
+          "study": "甲",
+          "kind": "proposal_input",
+          "id": "proposal-af",
+          "version": 1,
+          "sha256": "b799bd7b5b9a67bb5a168e97aedec2f86a9888a2e9dbb4164cfb903c073e7c4e"
+        },
+        "combination": "af"
+      }
+    },
+    "甲proposal-ae1": {
+      "study": "甲",
+      "kind": "proposal_input",
+      "id": "proposal-ae",
+      "version": 1,
+      "content": {
+        "slot": 4,
+        "combination": "ae",
+        "base": {
+          "study": "甲",
+          "kind": "baseline_input",
+          "id": "t01",
+          "version": 1,
+          "sha256": "580d6f89dec55f23880c983faff6056dc046b31e259b9e2f0cf1ba5980b5af80"
+        }
+      }
+    },
+    "甲grant-ae1": {
+      "study": "甲",
+      "kind": "authorization_input",
+      "id": "grant-ae",
+      "version": 1,
+      "content": {
+        "proposal": {
+          "study": "甲",
+          "kind": "proposal_input",
+          "id": "proposal-ae",
+          "version": 1,
+          "sha256": "07d61334891a0944f1b01f40461e50243cfa0d5321233a52ff134cb389a34f84"
+        }
+      }
+    },
+    "甲trial-ae1": {
+      "study": "甲",
+      "kind": "trial_result",
+      "id": "trial-ae",
+      "version": 1,
+      "content": {
+        "proposal": {
+          "study": "甲",
+          "kind": "proposal_input",
+          "id": "proposal-ae",
+          "version": 1,
+          "sha256": "07d61334891a0944f1b01f40461e50243cfa0d5321233a52ff134cb389a34f84"
+        },
+        "combination": "ae"
+      }
+    },
+    "甲proposal-df1": {
+      "study": "甲",
+      "kind": "proposal_input",
+      "id": "proposal-df",
+      "version": 1,
+      "content": {
+        "slot": 5,
+        "combination": "df",
+        "base": {
+          "study": "甲",
+          "kind": "baseline_input",
+          "id": "t01",
+          "version": 1,
+          "sha256": "580d6f89dec55f23880c983faff6056dc046b31e259b9e2f0cf1ba5980b5af80"
+        }
+      }
+    },
+    "甲grant-df1": {
+      "study": "甲",
+      "kind": "authorization_input",
+      "id": "grant-df",
+      "version": 1,
+      "content": {
+        "proposal": {
+          "study": "甲",
+          "kind": "proposal_input",
+          "id": "proposal-df",
+          "version": 1,
+          "sha256": "76e5993dd90ef91bbdf78a50d704c88ef5c75e462ce6416906b0c8a868cecb08"
+        }
+      }
+    },
+    "甲trial-df1": {
+      "study": "甲",
+      "kind": "trial_result",
+      "id": "trial-df",
+      "version": 1,
+      "content": {
+        "proposal": {
+          "study": "甲",
+          "kind": "proposal_input",
+          "id": "proposal-df",
+          "version": 1,
+          "sha256": "76e5993dd90ef91bbdf78a50d704c88ef5c75e462ce6416906b0c8a868cecb08"
+        },
+        "combination": "df"
+      }
+    },
+    "甲proposal-B1": {
+      "study": "甲",
+      "kind": "proposal_input",
+      "id": "proposal-B",
+      "version": 1,
+      "content": {
+        "slot": 6,
+        "combination": "B",
+        "base": {
+          "study": "甲",
+          "kind": "baseline_input",
+          "id": "t01",
+          "version": 1,
+          "sha256": "580d6f89dec55f23880c983faff6056dc046b31e259b9e2f0cf1ba5980b5af80"
+        }
+      }
+    },
+    "甲grant-B1": {
+      "study": "甲",
+      "kind": "authorization_input",
+      "id": "grant-B",
+      "version": 1,
+      "content": {
+        "proposal": {
+          "study": "甲",
+          "kind": "proposal_input",
+          "id": "proposal-B",
+          "version": 1,
+          "sha256": "55c5ff4ddbf45a4f91c723e36cebcb3e83f513acaad50e087f5a98d5f3c03d45"
+        }
+      }
+    },
+    "甲trial-B1": {
+      "study": "甲",
+      "kind": "trial_result",
+      "id": "trial-B",
+      "version": 1,
+      "content": {
+        "proposal": {
+          "study": "甲",
+          "kind": "proposal_input",
+          "id": "proposal-B",
+          "version": 1,
+          "sha256": "55c5ff4ddbf45a4f91c723e36cebcb3e83f513acaad50e087f5a98d5f3c03d45"
+        },
+        "combination": "B"
+      }
+    },
+    "甲all1": {
+      "study": "甲",
+      "kind": "proposal_input",
+      "id": "all",
+      "version": 1,
+      "content": {
+        "base": {
+          "study": "甲",
+          "kind": "baseline_input",
+          "id": "t01",
+          "version": 1,
+          "sha256": "580d6f89dec55f23880c983faff6056dc046b31e259b9e2f0cf1ba5980b5af80"
+        },
+        "lever": "dedupe",
+        "old": "text",
+        "new": "all",
+        "selection": null,
+        "parent": null
+      }
+    }
+  },
+  "baseline": {
+    "study": "甲",
+    "kind": "baseline_input",
+    "id": "t01",
+    "version": 1,
+    "sha256": "580d6f89dec55f23880c983faff6056dc046b31e259b9e2f0cf1ba5980b5af80"
+  },
+  "levers": {
+    "dedupe": [
+      "text",
+      "all",
+      "user"
+    ],
+    "restore_record": [
+      "c00650"
+    ]
+  },
+  "caps_actions": [
+    {
+      "seq": 1,
+      "actor": "researcher",
+      "op": "dispatch",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-ab",
+        "version": 1,
+        "sha256": "617f5a8703b118dad43e35d04be03bc54e46023109063fb88e99cd59fa188f0e"
+      },
+      "grant": {
+        "study": "甲",
+        "kind": "authorization_input",
+        "id": "grant-ab",
+        "version": 1,
+        "sha256": "f98d19fa08b5ae70de4d7d5c450f5a5f486349894c64515d193c05d1bfdb99cb"
+      },
+      "plan_version": 1,
+      "cost": 6,
+      "minutes": 2
+    },
+    {
+      "seq": 2,
+      "actor": "researcher",
+      "op": "dispatch",
+      "proposal": {
+        "study": "甲",
+        "kind": "proposal_input",
+        "id": "proposal-ac",
+        "version": 1,
+        "sha256": "5b53afff4ceed22e606b0833dbda2f429cec6d73225d64132a18ae4aa0b1d025"
+      },
+      "grant": {
+        "study": "甲",
+        "kind": "authorization_input",
+        "id": "grant-ac",
+        "version": 1,
+        "sha256": "b11d1dc85dfd1b53a4a9dd9cd8201b68639d1bf7e1b74cbf743da726f6fdc766"
+      },
+      "plan_version": 1,
+      "cost": 6,
+      "minutes": 2
+    }
+  ],
+  "review": {
+    "before": [
+      1,
+      1
+    ],
+    "after": [
+      1,
+      1
+    ],
+    "control": [
+      "assistant",
+      "researcher"
+    ],
+    "actions": [
+      "modify",
+      "accept"
+    ],
+    "branch": "days",
+    "back": "days",
+    "decision": "reject",
+    "plan": [
+      "ae",
+      "af"
+    ]
+  },
+  "synthetic": true
+}

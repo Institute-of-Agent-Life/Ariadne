@@ -1,0 +1,49 @@
+{
+  "schema": "ariadne.levers/v1",
+  "study": "p07-app",
+  "step": "estimate",
+  "stage": 0,
+  "gap_exit": 3,
+  "preview": {
+    "append": [
+      "--preview"
+    ],
+    "outputs": [
+      "out/membership.csv",
+      "out/product_month.csv",
+      "out/sample.csv"
+    ]
+  },
+  "levers": [
+    {
+      "id": "dedupe",
+      "kind": "enum",
+      "position": 2,
+      "label": "合成轉載",
+      "values": {
+        "text": {
+          "argv": "text",
+          "rule": {
+            "label": "App 月内同文只计一次",
+            "dedupe": "在产品月内按完全相同的文本分组，保留每组首次出现的一条",
+            "weights": "保留的每条记 1",
+            "missing": "无标签缺失；缺标签的记录不进入分子分母",
+            "threshold": "无样本门槛",
+            "restore": "整批改為逐條計入"
+          }
+        },
+        "all": {
+          "argv": "all",
+          "rule": {
+            "label": "全部計入",
+            "dedupe": "保留每次轉載",
+            "weights": "保留的每条记 1",
+            "missing": "无标签缺失；缺标签的记录不进入分子分母",
+            "threshold": "无样本门槛",
+            "restore": "整批改為逐條計入"
+          }
+        }
+      }
+    }
+  ]
+}

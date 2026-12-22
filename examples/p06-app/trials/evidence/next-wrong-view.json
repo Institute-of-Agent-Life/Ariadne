@@ -1,0 +1,14 @@
+{
+  "synthetic": true,
+  "kind": "view",
+  "id": "next-wrong-view",
+  "study": {
+    "id": "t04",
+    "synthetic": true
+  },
+  "session": "next-wrong",
+  "version": 1,
+  "at": "2025-09-10T09:11:00Z",
+  "withdrawal": "next-wrong-withdraw",
+  "viewed_version": 2
+}

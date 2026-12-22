@@ -1,0 +1,53 @@
+{
+  "synthetic": true,
+  "turns": [
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "propose",
+          "preview",
+          "request_run",
+          "contrast",
+          "note",
+          "suggest"
+        ],
+        "contains": "订单"
+      },
+      "response": {
+        "text": "合成助手2第1轮复核。",
+        "tool_calls": [],
+        "usage": {
+          "input_tokens": 12,
+          "output_tokens": 6
+        },
+        "request_id": "synthetic-two-1"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "propose",
+          "preview",
+          "request_run",
+          "contrast",
+          "note",
+          "suggest"
+        ],
+        "contains": "计数"
+      },
+      "response": {
+        "text": "合成助手2第2轮复核。",
+        "tool_calls": [],
+        "usage": {
+          "input_tokens": 12,
+          "output_tokens": 6
+        },
+        "request_id": "synthetic-two-2"
+      }
+    }
+  ]
+}

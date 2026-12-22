@@ -1,0 +1,533 @@
+{
+  "R01.09": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R01.09-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/tree",
+        "name": "TestS01_R01_09_Pending",
+        "assertion": "待授權去重並保留兩種義務"
+      },
+      {
+        "id": "R01.09-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/s01.spec.ts",
+        "name": "S01 R01.09 Pending",
+        "assertion": "待授權去重並保留兩種義務"
+      },
+      {
+        "file": "examples/s01-details/test_revision.py",
+        "class": "Tree",
+        "name": "test_pending_details",
+        "id": "R01.09-fixture-pending_details",
+        "type": "fixture",
+        "kind": "python",
+        "assertion": "四欄身份和通知合併，缺少的待決內容為空"
+      }
+    ]
+  },
+  "R01.10": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R01.10-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/tree",
+        "name": "TestS01_R01_10_Progress",
+        "assertion": "心跳不改最後有效進展"
+      },
+      {
+        "id": "R01.10-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/s01.spec.ts",
+        "name": "S01 R01.10 Progress",
+        "assertion": "心跳不改最後有效進展"
+      },
+      {
+        "file": "examples/s01-details/test_revision.py",
+        "class": "Tree",
+        "name": "test_heartbeat",
+        "id": "R01.10-fixture-heartbeat",
+        "type": "fixture",
+        "kind": "python",
+        "assertion": "純心跳無進度"
+      }
+    ]
+  },
+  "R01.11": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R01.11-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/tree",
+        "name": "TestS01_R01_11_Fold",
+        "assertion": "多親路徑保留與分組計數"
+      },
+      {
+        "id": "R01.11-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/s01.spec.ts",
+        "name": "S01 R01.11 Fold",
+        "assertion": "多親路徑保留與分組計數"
+      },
+      {
+        "file": "examples/s01-details/test_revision.py",
+        "class": "Tree",
+        "name": "test_groups",
+        "id": "R01.11-fixture-groups",
+        "type": "fixture",
+        "kind": "python",
+        "assertion": "四個研究問題各十個成員"
+      }
+    ]
+  },
+  "R01.12": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R01.12-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/tree",
+        "name": "TestS01_R01_12_Search",
+        "assertion": "拒絕理由和歸檔節點可追溯"
+      },
+      {
+        "id": "R01.12-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/s01.spec.ts",
+        "name": "S01 R01.12 Search",
+        "assertion": "拒絕理由和歸檔節點可追溯"
+      }
+    ]
+  },
+  "R01.19": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R01.19-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/tree",
+        "name": "TestS01_R01_19_Global",
+        "assertion": "兩份日誌獨立前進且返回恢復焦點"
+      },
+      {
+        "id": "R01.19-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/s01.spec.ts",
+        "name": "S01 R01.19 Global",
+        "assertion": "兩份日誌獨立前進且返回恢復焦點"
+      },
+      {
+        "file": "examples/s01-details/test_replay.py",
+        "class": "Evidence",
+        "name": "test_change_progress_after",
+        "id": "R01.19-fixture-away",
+        "type": "fixture",
+        "kind": "python",
+        "assertion": "只推進 n4 的工作日誌游標，完成時間不變，新增由 n4 變成空集合"
+      }
+    ]
+  },
+  "R04.05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R04.05-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/inventory",
+        "name": "TestS01_R04_05_Scan",
+        "assertion": "跳過秘密與外連並區別同名表"
+      },
+      {
+        "id": "R04.05-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/s01.spec.ts",
+        "name": "S01 R04.05 Scan",
+        "assertion": "跳過秘密與外連並區別同名表"
+      },
+      {
+        "file": "examples/s01-details/test_revision.py",
+        "class": "Project",
+        "name": "test_inventory",
+        "id": "R04.05-fixture-inventory",
+        "type": "fixture",
+        "kind": "python",
+        "assertion": "同名、重複、缺件和略過分列"
+      }
+    ]
+  },
+  "R09.01/csv-tex": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R09.01/csv-tex-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/inventory",
+        "name": "TestS01_R09_01_csv_tex_OldTable",
+        "assertion": "逐欄確認與跨欄反例"
+      },
+      {
+        "id": "R09.01/csv-tex-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/s01.spec.ts",
+        "name": "S01 R09.01/csv-tex OldTable",
+        "assertion": "逐欄確認與跨欄反例"
+      },
+      {
+        "file": "examples/s01-details/test_revision.py",
+        "class": "Project",
+        "name": "test_columns",
+        "id": "R09.01/csv-tex-fixture-columns",
+        "type": "fixture",
+        "kind": "python",
+        "assertion": "欄位復現、數值相同、矛盾及候選"
+      }
+    ]
+  },
+  "R09.03": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R09.03-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explain",
+        "name": "TestS01_R09_03_Flow",
+        "assertion": "退出重疊和交換映射拒絕"
+      },
+      {
+        "id": "R09.03-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/s01.spec.ts",
+        "name": "S01 R09.03 Flow",
+        "assertion": "退出重疊和交換映射拒絕"
+      },
+      {
+        "file": "examples/s01-details/test_revision.py",
+        "class": "Models",
+        "name": "test_overlap",
+        "id": "R09.03-fixture-overlap",
+        "type": "fixture",
+        "kind": "python",
+        "assertion": "退出鍵與三項重疊"
+      }
+    ]
+  },
+  "R09.04": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R09.04-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explain",
+        "name": "TestS01_R09_04_Absorbed",
+        "assertion": "被吸收項沒有估計"
+      },
+      {
+        "id": "R09.04-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/s01.spec.ts",
+        "name": "S01 R09.04 Absorbed",
+        "assertion": "被吸收項沒有估計"
+      },
+      {
+        "file": "examples/s01-details/test_revision.py",
+        "class": "Models",
+        "name": "test_absorbed",
+        "id": "R09.04-fixture-absorbed",
+        "type": "fixture",
+        "kind": "python",
+        "assertion": "固定效果吸收 w"
+      }
+    ]
+  },
+  "R09.05": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R09.05-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explain",
+        "name": "TestS01_R09_05_Variation",
+        "assertion": "交互項剩餘變異與組內常數"
+      },
+      {
+        "id": "R09.05-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/s01.spec.ts",
+        "name": "S01 R09.05 Variation",
+        "assertion": "交互項剩餘變異與組內常數"
+      },
+      {
+        "file": "examples/s01-details/test_revision.py",
+        "class": "Models",
+        "name": "test_variation",
+        "id": "R09.05-fixture-variation",
+        "type": "fixture",
+        "kind": "python",
+        "assertion": "w 組內為零而交互仍有變化"
+      }
+    ]
+  },
+  "R09.07": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R09.07-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explain",
+        "name": "TestS01_R09_07_Influence",
+        "assertion": "刪組重估與降秩"
+      },
+      {
+        "id": "R09.07-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/s01.spec.ts",
+        "name": "S01 R09.07 Influence",
+        "assertion": "刪組重估與降秩"
+      },
+      {
+        "file": "examples/s01-details/test_revision.py",
+        "class": "Models",
+        "name": "test_deletion",
+        "id": "R09.07-fixture-deletion",
+        "type": "fixture",
+        "kind": "python",
+        "assertion": "逐一與聯合刪除後的估計、標準誤與降秩"
+      }
+    ]
+  },
+  "R09.13": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R09.13-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explain",
+        "name": "TestS01_R09_13_Conditional",
+        "assertion": "空洞與參考點支持"
+      },
+      {
+        "id": "R09.13-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/s01.spec.ts",
+        "name": "S01 R09.13 Conditional",
+        "assertion": "空洞與參考點支持"
+      },
+      {
+        "file": "examples/s01-details/test_revision.py",
+        "class": "Models",
+        "name": "test_support",
+        "id": "R09.13-fixture-support",
+        "type": "fixture",
+        "kind": "python",
+        "assertion": "共同支持、範圍外推與條件預測值"
+      }
+    ]
+  },
+  "R10.08": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R10.08-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/explain",
+        "name": "TestS01_R10_08_Coverage",
+        "assertion": "衝突不計入已查且中間反向"
+      },
+      {
+        "id": "R10.08-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/s01.spec.ts",
+        "name": "S01 R10.08 Coverage",
+        "assertion": "衝突不計入已查且中間反向"
+      },
+      {
+        "file": "examples/s01-details/test_revision.py",
+        "class": "Coverage",
+        "name": "test_coverage",
+        "id": "R10.08-fixture-coverage",
+        "type": "fixture",
+        "kind": "python",
+        "assertion": "四組覆蓋、最壞值與時期不符"
+      }
+    ]
+  },
+  "R18.06": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R18.06-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/inventory",
+        "name": "TestS01_R18_06_Scripts",
+        "assertion": "同名改動後待重跑"
+      },
+      {
+        "id": "R18.06-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/s01.spec.ts",
+        "name": "S01 R18.06 Scripts",
+        "assertion": "同名改動後待重跑"
+      },
+      {
+        "file": "examples/s01-details/test_revision.py",
+        "class": "Project",
+        "name": "test_script_changed",
+        "id": "R18.06-fixture-script_changed",
+        "type": "fixture",
+        "kind": "python",
+        "assertion": "只改目前腳本不影響其他歷史映射"
+      },
+      {
+        "file": "examples/s01-details/test_details.py",
+        "class": "Details",
+        "name": "test_live",
+        "id": "R18.06-fixture-live",
+        "type": "fixture",
+        "kind": "python",
+        "assertion": "五個腳本逐一比對可信封存"
+      }
+    ]
+  },
+  "R18.08/local": {
+    "scope": "in_round",
+    "required_kinds": [
+      "core",
+      "e2e"
+    ],
+    "tests": [
+      {
+        "id": "R18.08/local-core",
+        "type": "core",
+        "kind": "go",
+        "package": "github.com/Institute-of-Agent-Life/Ariadne/internal/access",
+        "name": "TestS01_R18_08_local_Revoke",
+        "assertion": "只撤五月且中斷後續刪"
+      },
+      {
+        "id": "R18.08/local-e2e",
+        "type": "e2e",
+        "kind": "playwright",
+        "file": "desktop/e2e/s01.spec.ts",
+        "name": "S01 R18.08/local Revoke",
+        "assertion": "只撤五月且中斷後續刪"
+      },
+      {
+        "file": "examples/s01-details/test_revision.py",
+        "class": "Access",
+        "name": "test_resume",
+        "id": "R18.08/local-fixture-resume",
+        "type": "fixture",
+        "kind": "python",
+        "assertion": "撤權擋刪、續刪與遺失缺口"
+      },
+      {
+        "file": "examples/s01-details/test_revision.py",
+        "class": "Access",
+        "name": "test_retained",
+        "id": "R18.08/local-fixture-retained",
+        "type": "fixture",
+        "kind": "python",
+        "assertion": "已用授權不可重用"
+      }
+    ]
+  },
+  "R09.01/dta": {
+    "scope": "deferred",
+    "required_kinds": [],
+    "tests": [],
+    "reason": "只登記名稱、大小與摘要，不解析內容"
+  },
+  "R18.08/exported": {
+    "scope": "deferred",
+    "required_kinds": [],
+    "tests": [],
+    "reason": "已離開本機，只能列出曾導出的清單"
+  }
+}

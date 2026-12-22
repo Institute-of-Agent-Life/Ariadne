@@ -1,0 +1,19 @@
+{
+  "study": {
+    "id": "s01",
+    "synthetic": true
+  },
+  "request_id": "round-argument",
+  "question": {
+    "kind": "question",
+    "id": "issue",
+    "study": {
+      "id": "s01",
+      "synthetic": true
+    },
+    "version": 1,
+    "sha256": "3f8accd86a4384bb9dd7dfeee292eb5857c3e0bd021a44a4abac81e1780db2e1"
+  },
+  "protected": true,
+  "closed": true
+}

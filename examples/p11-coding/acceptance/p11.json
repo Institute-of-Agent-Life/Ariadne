@@ -1,0 +1,266 @@
+{
+  "final": false,
+  "items": {
+    "R04.03": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R06.01": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R06.02": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R06.03/utf": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R06.04": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R06.05": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R06.06": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R06.09": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R06.10": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R06.11": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R06.12": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R06.13": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R06.14": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R06.16": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R06.17": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R07.01": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R07.02": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R07.04/lexical": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R07.04/assistant-fixture": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R07.05": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R07.06": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R07.07": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R07.08": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R07.09": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R07.11": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R07.12": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R07.13": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R07.14": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R07.16": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R07.17": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R07.18": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R08.01": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R08.02": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R08.05": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R08.06": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R08.07": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R08.08": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R08.09": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R08.11": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R08.12": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R08.13": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R08.15": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R08.16": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "T02": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "T03": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "V179": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "V193": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q112": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "Q252": {
+      "scope": "in_round",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "R06.03/other-encodings": {
+      "scope": "deferred",
+      "synthetic": "n/a",
+      "evidence": [],
+      "reason": "標準庫沒有解碼器，報告「不支援的編碼」並保留原檔"
+    },
+    "R07.04/assistant-real": {
+      "scope": "real_pending",
+      "synthetic": "pending",
+      "evidence": []
+    },
+    "real-assistant-coding": {
+      "scope": "real_pending",
+      "synthetic": "pending",
+      "evidence": []
+    }
+  }
+}

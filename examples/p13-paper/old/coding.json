@@ -1,0 +1,44 @@
+{
+  "dataset": {
+    "study": {
+      "id": "north",
+      "synthetic": true
+    },
+    "kind": "dataset",
+    "id": "reply",
+    "version": 1,
+    "sha256": "6ae6ae5b791a141ecc3dd346b9b3f95fcb01b5e9b2ca78b1b85b8f60287853ac"
+  },
+  "layers": [
+    {
+      "definition": {
+        "study": {
+          "id": "north",
+          "synthetic": true
+        },
+        "kind": "definition",
+        "id": "reply",
+        "version": 1,
+        "sha256": "2626ea082470b9c83702106b1531e5b011a2706f2d9c75a6611aaa8198e3014b"
+      },
+      "sources": [
+        {
+          "ruleset": {
+            "study": {
+              "id": "north",
+              "synthetic": true
+            },
+            "kind": "ruleset",
+            "id": "reply",
+            "version": 1,
+            "sha256": "de0989319b9afb4d060921de0afb11a0f6203c63d5cf7e86b56195054424ca1f"
+          },
+          "run": "labels-881d78a449ec7977",
+          "output_sha256": "881d78a449ec7977ac343ebceb5b8fd7687f245e9e5b59a3d9ab85670e7aff7f"
+        }
+      ],
+      "label_map": null,
+      "labels_sha256": "881d78a449ec7977ac343ebceb5b8fd7687f245e9e5b59a3d9ab85670e7aff7f"
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "schema": "ariadne.model-report/v1",
+  "term": "x",
+  "engine": {
+    "name": "r",
+    "version": "4.5.3",
+    "algorithm": "qr",
+    "defaults": {
+      "interval": "normal"
+    },
+    "precision": "double",
+    "missing": "listwise"
+  },
+  "formula": {
+    "outcome": "y",
+    "terms": [
+      "x"
+    ],
+    "fixed_effects": [
+      "app",
+      "month"
+    ]
+  },
+  "weights": null,
+  "sample": "original",
+  "products": "original",
+  "n": 95,
+  "inference": {
+    "se_type": "iid",
+    "cluster": null,
+    "df": 75,
+    "groups": null,
+    "level": 0.95,
+    "conditions": [
+      "合成常態近似 iid"
+    ],
+    "estimate": -3.9004995040099013,
+    "se": 0.09340445590283852,
+    "ci": [
+      -4.083568873575024,
+      -3.717430134444778
+    ]
+  }
+}

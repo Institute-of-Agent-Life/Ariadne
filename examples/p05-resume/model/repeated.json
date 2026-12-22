@@ -1,0 +1,53 @@
+{
+  "synthetic": true,
+  "turns": [
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "propose",
+          "preview",
+          "request_run",
+          "contrast",
+          "note",
+          "suggest"
+        ],
+        "contains": "重复"
+      },
+      "response": {
+        "text": "同文还需要核对提交背景。",
+        "tool_calls": [],
+        "usage": {
+          "input_tokens": 71,
+          "output_tokens": 21
+        },
+        "request_id": "synthetic-p05-1"
+      }
+    },
+    {
+      "expect": {
+        "tools": [
+          "describe_run",
+          "describe_unit",
+          "propose",
+          "preview",
+          "request_run",
+          "contrast",
+          "note",
+          "suggest"
+        ],
+        "contains": "再核对"
+      },
+      "response": {
+        "text": "同文还需要核对提交背景。",
+        "tool_calls": [],
+        "usage": {
+          "input_tokens": 72,
+          "output_tokens": 22
+        },
+        "request_id": "synthetic-p05-2"
+      }
+    }
+  ]
+}

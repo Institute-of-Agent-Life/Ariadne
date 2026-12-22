@@ -1,0 +1,19 @@
+{
+  "kind": "model",
+  "tool": {
+    "name": "fake",
+    "version": "1",
+    "path": "fake"
+  },
+  "model": {
+    "vendor": "synthetic",
+    "name": "night",
+    "version": "1"
+  },
+  "device_id": "local",
+  "instance_id": "synthetic",
+  "workdir": ".",
+  "destinations": [
+    "scope"
+  ]
+}

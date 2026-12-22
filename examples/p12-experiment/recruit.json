@@ -1,0 +1,7 @@
+{
+  "action": "recruit",
+  "scope": "speed",
+  "amount_micros": 0,
+  "by": "researcher",
+  "reason": "合成預算"
+}

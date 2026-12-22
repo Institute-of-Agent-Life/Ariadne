@@ -107,7 +107,7 @@ func (d *Dispatcher) readSweep(id string, l *ledger) (*SweepState, error) {
 	if e := parents(d.work, "sweeps/"+id+"/sweep.json", false); e != nil {
 		return nil, e
 	}
-	s, e := d.Sweep(id)
+	s, _, e := d.loadSweep(id)
 	if e != nil {
 		return nil, e
 	}
@@ -367,7 +367,7 @@ func (d *Dispatcher) readReservation(l *ledger, b Binding, gaps map[string]int) 
 	if len(runs) == 1 && !strings.HasPrefix(runs[0], ".tmp-") {
 		gap, ok := gaps[b.BaseRun]
 		if !ok {
-			base, e := d.base(b.BaseRun)
+			base, e := d.pastBase(b.BaseRun)
 			if e != nil {
 				return Reservation{}, e
 			}
