@@ -102,10 +102,6 @@ func TestMapping(t *testing.T) {
 		"same run": {refs.ErrInvalid, me, func(m *ScriptMapping, _ *MappingEntry) {
 			m.Entries, m.Successions = nil, []MappingSuccess{{"old.R", run, run}}
 		}},
-		"no such script later": {refs.ErrInvalid, me, func(m *ScriptMapping, _ *MappingEntry) {
-			older, newer := inOrder(t, l, base, run)
-			m.Entries, m.Successions = nil, []MappingSuccess{{l.only(t, older, newer), older, newer}}
-		}},
 	} {
 		m := ScriptMapping{RequestID: "bad", Entries: []MappingEntry{good.Entries[0]}}
 		c.edit(&m, &m.Entries[0])
@@ -157,33 +153,6 @@ func TestMapping(t *testing.T) {
 	write(t, dir, map[string]string{"estimate.py": "x"})
 	_, err = l.ScriptStatus(ctx, study, dir)
 	is(t, err, errRevoked)
-}
-
-func inOrder(t testing.TB, l *lab, a, b refs.Ref) (older, newer refs.Ref) {
-	t.Helper()
-	x, err := l.evidence(study, a, useScripts)
-	must(t, err)
-	y, err := l.evidence(study, b, useScripts)
-	must(t, err)
-	if x.record.StartedAt < y.record.StartedAt {
-		return a, b
-	}
-	return b, a
-}
-
-// only is a script that the newer run does not have, or one that neither has.
-func (l *lab) only(t testing.TB, older, newer refs.Ref) string {
-	t.Helper()
-	x, err := l.evidence(study, older, useScripts)
-	must(t, err)
-	y, err := l.evidence(study, newer, useScripts)
-	must(t, err)
-	for _, f := range x.files("script") {
-		if !slices.Contains(y.files("script"), f) {
-			return f
-		}
-	}
-	return "none.R"
 }
 
 // rerun runs the sample study again after a change of its files.
@@ -244,7 +213,7 @@ func TestSuccession(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	l := fresh(t)
-	base, _ := withRuns(t, l, false)
+	base, legacy := withRuns(t, l, false)
 	var text string
 	next := l.rerun(t, func(dir string, m map[string]any) { text = touch(t, dir, m) }, false)
 	dir := write(t, t.TempDir(), map[string]string{"estimate.py": text})
@@ -259,6 +228,8 @@ func TestSuccession(t *testing.T) {
 		return err
 	}
 	is(t, link("turned", 0, next, base), refs.ErrInvalid)
+	_, err := l.MapScripts(ctx, study, me, ScriptMapping{RequestID: "gone", Successions: []MappingSuccess{{"a/analyse.R", legacy, next}}}, dir)
+	is(t, err, refs.ErrInvalid) // the later run has no such script
 	must(t, link("s", 0, base, next))
 	if s := l.status(t, dir, base).script(t, "estimate.py"); s.State != "changed" || s.Rerun || s.SucceededBy == nil || *s.SucceededBy != next {
 		t.Fatal(s)

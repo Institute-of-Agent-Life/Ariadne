@@ -23,7 +23,7 @@ const (
 	Reproduced   Status = "reproduced"
 )
 
-// Label is what the researcher reads. A column that was copied by hand says so
+// StatusLabel is what the researcher reads. A column that was copied by hand says so
 // whatever its numbers do.
 func (c Column) StatusLabel() string {
 	switch {

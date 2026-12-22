@@ -349,6 +349,11 @@ func TestLaterComparison(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
 	run, _ := withRuns(t, l, true)
+	wrong := run
+	wrong.SHA256 = strings.Repeat("0", 64)
+	l.runs = append(l.runs, wrong) // trusted under a digest that it does not have
+	_, err := l.evidence(study, wrong, useTable)
+	is(t, err, ErrRun)
 	dir := l.project(t)
 	o, _ := l.imported(t, sampleColumns(t)["confirmed"].request(), dir)
 	_, c := l.confirm(t, o.Ref, "A", run, dir)

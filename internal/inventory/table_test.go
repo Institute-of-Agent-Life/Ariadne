@@ -206,6 +206,11 @@ func TestParseRefuses(t *testing.T) {
 	}
 	wide, err := parse("a.csv", []byte(strings.Repeat("a,", 90_000)+strings.Repeat("\na", 90_000)), standard.cells)
 	must(t, err)
+	_, err = parse("a.tex", []byte(`\begin{tabular}{l}\multicolumn{1000}{l}{x}\end{tabular}`), standard.cells)
+	var limit *Limit
+	if !errors.As(err, &limit) {
+		t.Fatal(err)
+	}
 	_, err = wide[0].detect("")
 	is(t, err, ErrLayout)
 	if time.Since(start) > time.Minute {
@@ -242,7 +247,7 @@ func TestDetect(t *testing.T) {
 		"n by row":   {"a.csv", "term,estimate,se,n\nx,1.5,0.1,10\nz,2.5,0.2,11\n", "z", []string{"2: x=2.2/2.3 z=3.2/3.3 n=3.4 r2=-"}},
 		"stack":      {"a.csv", stack + "Standard errors in parentheses\n", "", []string{"(1): x1=2.2/3.2 n=8.2 r2=9.2", "(2): x1=2.3/3.3 x2=4.3/5.3 n=8.3 r2=9.3"}},
 		"no note":    {"a.csv", stack, "", []string{"(1): x1=2.2/- n=8.2 r2=9.2", "(2): x1=2.3/- x2=4.3/- n=8.3 r2=9.3"}},
-		"t values":   {"a.csv", stack + "Standard errors clustered by firm. t-statistics in parentheses\n", "", []string{"(1): x1=2.2/- n=8.2 r2=9.2", "(2): x1=2.3/- x2=4.3/- n=8.3 r2=9.3"}},
+		"t values":   {"a.csv", stack + "t-statistics from robust standard errors in parentheses\n", "", []string{"(1): x1=2.2/- n=8.2 r2=9.2", "(2): x1=2.3/- x2=4.3/- n=8.3 r2=9.3"}},
 		"same names": {"a.csv", "term,estimate_A,estimate_A,se_A\nx,1.5,2.5,0.1\n", "", nil},
 		"plain":      {"a.csv", "a,b\nc,d\n", "", nil},
 		"no header":  {"a.tex", `\begin{tabular}{lrrr} xw & 0.68 & 0.12 & 64 \end{tabular}`, "xw", nil},

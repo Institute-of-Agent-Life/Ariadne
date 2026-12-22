@@ -134,7 +134,8 @@ func TestNeverEntersHidden(t *testing.T) {
 		t.Fatal("something of a hidden file was stored")
 	}
 	must(t, os.Symlink(filepath.Join(dir, "Secrets"), filepath.Join(dir, "plain")))
-	for _, at := range []string{"Secrets", "secrets", "sub/SECRETS", ".git", "plain", "Secrets/../Secrets"} {
+	write(t, dir, map[string]string{".private/a.csv": "x"})
+	for _, at := range []string{"Secrets", "secrets", "sub/SECRETS", ".git", ".private", "plain", "Secrets/../Secrets"} {
 		_, err := l.Register(context.Background(), study, me, Registration{Head: Head{RequestID: "h"}}, filepath.Join(dir, at))
 		is(t, err, ErrHidden)
 	}
@@ -275,7 +276,7 @@ func TestSpecialFiles(t *testing.T) {
 
 func TestNoAbsolutePaths(t *testing.T) {
 	t.Parallel()
-	dir := write(t, t.TempDir(), map[string]string{
+	dir := write(t, filepath.Join(t.TempDir(), "with a space"), map[string]string{
 		"a/s.R": "setwd('/home/someone/My Study')\nx <- read.csv(\"/home/someone/My Study/x.csv\")\n",
 		"b/s.R": "setwd('~/other place')\nread.csv('C:\\\\data\\\\y.csv')\n", "a/n.csv": "from /home/someone/x.csv\n1\n", "b/n.csv": "from D:\\work\\x.csv\n1\n",
 	})
@@ -287,7 +288,7 @@ func TestNoAbsolutePaths(t *testing.T) {
 	all := l.written(t)
 	real, err := filepath.EvalSymlinks(dir)
 	must(t, err)
-	for _, part := range []string{dir, link, real, "someone", "My Study", "other place", "work", "data"} {
+	for _, part := range []string{dir, link, real, "with a", "a space", "someone", "My Study", "other place", "work", "data"} {
 		if strings.Contains(all, part) {
 			t.Fatalf("%s was stored", part)
 		}
