@@ -257,7 +257,7 @@ func (r *Runner) assess(ctx context.Context, j *jobs.Job) answer {
 // result judges a request whose turn ended and whose Works all stopped.
 func (r *Runner) result(ctx context.Context, j *jobs.Job, seen Observation, works []Work) answer {
 	end := func(outcome, reason string) answer {
-		receipt := &jobs.Receipt{Outcome: outcome, Reason: reason}
+		receipt := &jobs.Receipt{Outcome: outcome, Reason: reason, Evidence: map[string]string{"execution": seen.Execution, "artifacts": seen.Artifacts}}
 		for _, w := range works {
 			receipt.Keys = append(receipt.Keys, fmt.Sprintf("%s@%d", w.ID, w.Revision))
 		}

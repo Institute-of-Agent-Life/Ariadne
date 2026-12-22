@@ -380,6 +380,9 @@ func (s *Store) external(j *Job, retryable bool) error {
 			if j.Exec == "intent" {
 				j.Exec = "started"
 				j.CostState = "committed"
+				if s.Provider != nil {
+					j.Accepted = s.Provider(j)
+				}
 				if e = s.save(j, "started"); e != nil {
 					return e
 				}

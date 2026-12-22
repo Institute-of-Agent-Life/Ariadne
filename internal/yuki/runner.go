@@ -50,6 +50,7 @@ func New(s *jobs.Store, c *Client, catalog *egress.Catalog) *Runner {
 		}
 		return validate(fingerprint)
 	}
+	s.Provider = func(j *jobs.Job) string { return RequestID(j.ID) }
 	s.Query = func(j *jobs.Job) (string, *jobs.Receipt, error) {
 		if a, ok := r.take(j.ID); ok {
 			return r.conclude(j, a)

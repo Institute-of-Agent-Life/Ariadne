@@ -150,3 +150,83 @@ func TestLegacyAbandon(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A job that ended while its cost stayed unknown is closed by the confirmed
+// usage of the request that was accepted, and by nothing else.
+func TestResolveUnknownCost(t *testing.T) {
+	s := setup(t)
+	j, e := s.Dispatch(turn("ended"))
+	must(t, e)
+	must(t, s.Accept(j.ID, "P"))
+	must(t, s.FinishExternal(j.ID, Receipt{Outcome: "failed", Reason: "late"}))
+	n, negative := int64(8), int64(-1)
+	good := Resolution{Outcome: "failed", ProviderID: "P", Usage: &n, ConfirmUsage: true, Reason: "對過帳單"}
+	for name, edit := range map[string]func(*Resolution){
+		"no usage":      func(r *Resolution) { r.Usage = nil },
+		"negative":      func(r *Resolution) { r.Usage = &negative },
+		"other request": func(r *Resolution) { r.ProviderID = "Q" },
+		"unnamed":       func(r *Resolution) { r.ProviderID = "" },
+		"unconfirmed":   func(r *Resolution) { r.ConfirmUsage = false },
+		"no reason":     func(r *Resolution) { r.Reason = " " },
+		"other outcome": func(r *Resolution) { r.Outcome = "succeeded" },
+		"abandoned":     func(r *Resolution) { r.Outcome = "abandoned" },
+		"risk":          func(r *Resolution) { r.AcceptRisk = true },
+	} {
+		r := good
+		edit(&r)
+		if e := s.Resolve(j.ID, r); e == nil {
+			t.Error("accepted", name)
+		}
+		if got, e := s.Get(j.ID); e != nil || got.CostState != "unknown" || got.Cost != 0 || got.Resolution != nil {
+			t.Fatal(name, e, got)
+		}
+	}
+	must(t, s.Resolve(j.ID, good))
+	got, e := s.Get(j.ID)
+	must(t, e)
+	if got.Exec != "exited" || got.Outcome != "failed" || got.CostState != "settled" || got.Cost != 8 || got.Usage["P"] != 8 || got.Resolution == nil {
+		t.Fatal(got)
+	}
+	if e = s.Resolve(j.ID, good); !errors.Is(e, ErrConflict) {
+		t.Fatal("closed twice", e)
+	}
+	must(t, s.Recover())
+	if again, e := s.Get(j.ID); e != nil || again.Cost != 8 || again.CostState != "settled" {
+		t.Fatal(e, again)
+	}
+}
+
+// The end of a remote job proves only the layers that its receipt names.
+func TestReceiptEvidence(t *testing.T) {
+	for name, x := range map[string]struct {
+		outcome  string
+		evidence map[string]string
+		refused  bool
+		want     [2]string
+	}{
+		"local end":        {"succeeded", nil, false, [2]string{"present", "present"}},
+		"failed":           {"failed", nil, false, [2]string{"present", "missing"}},
+		"nothing executed": {"failed", map[string]string{"execution": "missing", "artifacts": "missing"}, false, [2]string{"missing", "missing"}},
+		"proven":           {"succeeded", map[string]string{"execution": "present", "artifacts": "present"}, false, [2]string{"present", "present"}},
+		"hollow success":   {"succeeded", map[string]string{"execution": "present", "artifacts": "missing"}, true, [2]string{}},
+		"half a statement": {"failed", map[string]string{"execution": "present"}, true, [2]string{}},
+		"unknown word":     {"failed", map[string]string{"execution": "likely", "artifacts": "missing"}, true, [2]string{}},
+	} {
+		s := setup(t)
+		j, e := s.Dispatch(turn("remote"))
+		must(t, e)
+		must(t, s.Accept(j.ID, "P"))
+		e = s.FinishExternal(j.ID, Receipt{Outcome: x.outcome, Evidence: x.evidence})
+		got, bad := s.Get(j.ID)
+		must(t, bad)
+		if x.refused {
+			if !errors.Is(e, ErrUnverified) || got.Exec != "started" {
+				t.Error(name, e, got.Exec)
+			}
+			continue
+		}
+		if have := [2]string{got.Evidence["execution"], got.Evidence["artifacts"]}; e != nil || have != x.want {
+			t.Error(name, e, have)
+		}
+	}
+}

@@ -151,8 +151,8 @@ func TestRestart(t *testing.T) {
 				} else if j.Exec != "exited" || j.Receipt.Reason != "reply_without_work" || posts != 1 || j.CostState != "unknown" {
 					t.Fatal(j.Exec, posts, j.CostState)
 				}
-				if way == "follow" && point != "submit" && j.Accepted != RequestID(j.ID) {
-					t.Error("acceptance not recorded", j.Accepted)
+				if point != "submit" && (j.Accepted != RequestID(j.ID) || j.Evidence["execution"] != "missing") {
+					t.Error("acceptance not recorded, or an execution claimed", j.Accepted, j.Evidence)
 				}
 				again, e := next.Delegate(t.Context(), l.request)
 				must(t, e)

@@ -109,6 +109,9 @@ type Receipt struct {
 	Reason        string            `json:"reason,omitempty"`
 	Keys          []string          `json:"keys,omitempty"`
 	Ended         string            `json:"ended_at,omitempty"`
+	// Evidence says for a remote job which layers were proven. Without it the
+	// end of the job counts as proof, as it does for a local process.
+	Evidence map[string]string `json:"evidence,omitempty"`
 }
 type Grant struct {
 	Nonce  string `json:"nonce"`
@@ -149,6 +152,8 @@ type Store struct {
 	PreviewIdentity func(Binding) bool
 	Charge          func(*Job, string, int64) error
 	Query           func(*Job) (string, *Receipt, error)
+	// Provider names a remote request as the other side knows it.
+	Provider func(*Job) string
 	// P03-specific reservation and evidence operations.
 	CheckConflict, CheckDebit                          func(*Job) error
 	Restore, Debit, Validate, Started, CheckVoid, Void func(*Job) error
@@ -698,6 +703,11 @@ func (s *Store) finish(j *Job, r *Receipt) error {
 	if r.JobID != j.ID || !slices.Contains([]string{"failed", "stopped", "succeeded", "blocked"}, r.Outcome) {
 		return ErrUnverified
 	}
+	for _, layer := range []string{"execution", "artifacts"} {
+		if v := r.Evidence[layer]; r.Evidence != nil && v != "present" && (v != "missing" || r.Outcome == "succeeded") {
+			return ErrUnverified
+		}
+	}
 	if s.Commit != nil && j.script() {
 		if e := s.Commit(j, r); e != nil {
 			return e
@@ -716,6 +726,9 @@ func (s *Store) finish(j *Job, r *Receipt) error {
 	j.Evidence["execution"] = "present"
 	if r.Outcome == "succeeded" {
 		j.Evidence["artifacts"] = "present"
+	}
+	for layer, v := range r.Evidence {
+		j.Evidence[layer] = v
 	}
 	if !j.script() {
 		j.CostState = "unknown"
@@ -916,6 +929,20 @@ func (s *Store) Resolve(id string, r Resolution) error {
 			}
 			j.Exec, j.Outcome, j.Waiting, j.CostState = "abandoned", "abandoned", "", "settled"
 			return s.save(j, "abandoned")
+		}
+		if j.Exec == "exited" && j.CostState == "unknown" && !j.script() {
+			// The job has ended and only its cost is open.
+			if r.Usage == nil || r.ProviderID == "" || r.ProviderID != j.Accepted || !r.ConfirmUsage || strings.TrimSpace(r.Reason) == "" {
+				return ErrUnverified
+			}
+			if r != (Resolution{ConfirmUsage: true, Outcome: j.Outcome, ProviderID: r.ProviderID, Usage: r.Usage, Reason: r.Reason}) {
+				return ErrConflict
+			}
+			if e := s.checkUsage(j, r.ProviderID, *r.Usage); e != nil {
+				return e
+			}
+			j.Resolution = &r
+			return s.settle(j, r.ProviderID, *r.Usage)
 		}
 		if j.Exec != "unverified" || !slices.Contains([]string{"abandoned", "succeeded", "stopped", "failed"}, r.Outcome) {
 			return ErrConflict
