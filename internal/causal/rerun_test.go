@@ -306,6 +306,10 @@ func TestMatchOtherStudies(t *testing.T) {
 	if x := l.matched(t, t01, "y", stocked.run["derived"]); x.State != Unverifiable || x.Structure != "same" {
 		t.Fatalf("%+v", x)
 	}
+	// Nor does the run say which treatment this model has.
+	if r, err = l.Read(study, t01); err != nil || r.Estimand[0].State != "no_focal" {
+		t.Fatalf("%+v %v", r.Estimand, err)
+	}
 	// Measures of two runs have no run in common.
 	l.construct["mixed-x"], l.measure["mixed-x"] = l.construct["app-x"], l.measure["app-x"]
 	l.construct["mixed-y"], l.measure["mixed-y"] = l.construct["resp"], l.measure["resp"]

@@ -829,3 +829,54 @@ func TestAffectedThroughVariables(t *testing.T) {
 	l.change(t, "story", 5, op(t, "set_time", object{"node": "urgency", "time": 1}))
 	equal(t, outdated(), []bool{true, true, true}) // the equation of all three has this variable
 }
+
+// Every kind of part changes with what it stands on, and with nothing else.
+func TestAffectedParts(t *testing.T) {
+	l := fixture(t)
+	l.full(t)
+	l.change(t, "story", 2, op(t, "batch", object{"ops": []Op{
+		op(t, "add_joint", object{"moderations": []string{"w-urgency", "w-trust"}}),
+		op(t, "add_control", object{"node": l.node("inside"), "outcomes": []string{"intent"}, "reason": "x"}),
+	}}))
+	base := l.stored(t, "story")
+	parts := []string{"speed", "resp", "intent", "speed-resp", "resp-intent", "w-trust", "w-urgency", "joint", "ctl-inside", controlEdge("ctl-inside", "intent")}
+	for name, c := range map[string]struct {
+		op   Op
+		want []string
+	}{
+		"moderator": {op(t, "set_time", object{"node": "trust", "time": 1}), []string{"joint", "w-trust"}},
+		"source":    {op(t, "set_time", object{"node": "speed", "time": 1}), []string{"joint", "speed", "speed-resp", "w-trust", "w-urgency"}},
+		"control":   {op(t, "set_time", object{"node": "inside", "time": 1}), []string{"ctl-ctl-inside-intent", "ctl-inside"}},
+		"reason":    {op(t, "redefine", object{"element": "ctl-inside", "fields": object{"reason": "y"}}), []string{"ctl-ctl-inside-intent", "ctl-inside"}},
+		"arrow":     {op(t, "redefine", object{"element": "speed-resp", "fields": object{"expected": "-"}}), []string{"joint", "speed-resp", "w-trust", "w-urgency"}},
+		"treatment": {op(t, "set_focal", object{"outcome": "intent", "node": "resp"}), []string{"intent"}},
+	} {
+		must(t, l.read(study, func(r *reader) error {
+			old, err := load[Model](r, "model", base)
+			must(t, err)
+			out, _, err := Apply(at(old), c.op)
+			must(t, err)
+			hit, err := r.affected(old, out[0])
+			must(t, err)
+			got := slices.DeleteFunc(slices.Clone(parts), func(id string) bool { return !hit([]string{id}, "") })
+			if !slices.Equal(sorted(got), c.want) {
+				t.Errorf("%s: %v", name, got)
+			}
+			return nil
+		}))
+	}
+}
+
+// A branch takes the treatments of its base over, and has no decision to take
+// back when one goes.
+func TestForkFocal(t *testing.T) {
+	l := fixture(t)
+	l.base(t)
+	l.change(t, "story", 1, op(t, "set_focal", object{"outcome": "intent", "node": "resp"}))
+	p := l.preview(t, "story", 2, op(t, "fork_order", object{"edge": "resp-intent", "mediators": []any{l.node("warmth"), l.node("ability")}, "keep_direct": false}))
+	done, err := l.confirm("story", p)
+	must(t, err)
+	if x := decode[Model](t, done.Outputs[0]).Focal["intent"]; x != nil || len(done.Decisions) != 0 {
+		t.Fatalf("%v %+v", x, done.Decisions)
+	}
+}

@@ -227,9 +227,11 @@ func TestSameAsFloats(t *testing.T) {
 		low = append(low, whole(i%3))
 	}
 	again := slices.Clone(low)
-	again[0] = "1e-999999999"
-	apart, _ = judge(low, again)
-	equal(t, apart, Independence{Unknown, "rounding", 12})
+	for _, cell := range []string{"1e-5000", "1e-999999999"} {
+		again[0] = cell
+		apart, _ = judge(low, again)
+		equal(t, apart, Independence{Unknown, "rounding", 12})
+	}
 }
 
 // TestExactRank compares the answer with one that is free of rounding, on uneven
