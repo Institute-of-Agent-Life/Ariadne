@@ -567,15 +567,15 @@ func (r *reader) timing(x Experiment) (string, error) {
 
 // linkedTo lists the runs that anybody linked to a part that the draft tests, in
 // its model or in one that this was made from. A part is known by its place: an
-// arrow that was drawn anew is still the same one under another name, and one
-// that only took the name over is not.
+// arrow that was drawn anew is still the same one under another name, also when
+// its variables were made anew, and one that only took the name over is not.
 func (r *reader) linkedTo(x Experiment) (map[refs.Ref]bool, error) {
 	mine, err := load[Model](r, "model", x.Model)
 	if err != nil {
 		return nil, err
 	}
 	tested, places, out := x.elements(), map[string]bool{}, map[refs.Ref]bool{}
-	for id, place := range mine.places() {
+	for id, place := range mine.places(false) {
 		if slices.Contains(tested, id) {
 			places[place] = true
 		}
@@ -593,7 +593,7 @@ func (r *reader) linkedTo(x Experiment) (map[refs.Ref]bool, error) {
 			if err != nil {
 				return nil, err
 			}
-			at := m.places()
+			at := m.places(false)
 			out[l.Ref] = slices.ContainsFunc(l.Elements, func(id string) bool {
 				// A moderation that is on no arrow has no place, only its name.
 				v, w := m.moderation(id), mine.moderation(id)

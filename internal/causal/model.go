@@ -205,14 +205,19 @@ func (m *Model) needs(ids ...string) []string {
 // places says where each part stands, whatever its name: an arrow by what it
 // goes from and to, and a moderation by its moderator and the arrow that it is
 // on. One that waits, or a joint that broke, is on none, and shares its place
-// with no other: it goes by its own name and what it was on.
-func (m *Model) places() map[string]string {
+// with no other: it goes by its own name and what it was on. A variable is known
+// by its construct, and by its name as well if that matters to the caller.
+func (m *Model) places(named bool) map[string]string {
 	of := func(parts ...string) string { return fmt.Sprintf("%q", parts) }
 	end := func(id string) string {
-		if n := m.node(id); n != nil {
+		n := m.node(id)
+		switch {
+		case n == nil:
+			return of(id)
+		case named:
 			return of(id, n.Construct.ID)
 		}
-		return of(id)
+		return of(n.Construct.ID)
 	}
 	out := map[string]string{}
 	for _, n := range m.Nodes {
@@ -534,12 +539,12 @@ func (r *reader) admitted(m, old Model) error {
 	}
 	was := map[string][]Evidence{}
 	for _, x := range []Model{old, idle} {
-		at := x.places()
+		at := x.places(true)
 		for id, list := range x.evidence() {
 			was[at[id]] = append(was[at[id]], list...)
 		}
 	}
-	at, now := m.places(), m.evidence()
+	at, now := m.places(true), m.evidence()
 	for _, id := range slices.Sorted(maps.Keys(now)) {
 		if err := r.admit(now[id], was[at[id]]); err != nil {
 			return err

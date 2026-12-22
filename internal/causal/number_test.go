@@ -407,11 +407,11 @@ func TestValuesInUnits(t *testing.T) {
 	l := fixture(t)
 	rows := [][]string{}
 	for i := range 10 {
-		rows = append(rows, []string{whole(100 + i), "p", "m", "1", "1000", "1.0", whole(i), whole(1000 * i)})
+		rows = append(rows, []string{whole(100 + i), "p", "m", "1", "1000", "1.0", whole(i), whole(1000 * i), whole(i) + "/2"})
 	}
 	l.edit(t, "full", "full", func(r *Run) {
 		ref, done := r.Ref, r.close
-		*r = *panel([]string{"one", "thousand", "again", "x", "y"}, rows)
+		*r = *panel([]string{"one", "thousand", "again", "x", "y", "ratio"}, rows)
 		r.Ref, r.close = ref, done
 	})
 	measure := func(name string, scale float64) Measure {
@@ -433,6 +433,7 @@ func TestValuesInUnits(t *testing.T) {
 			{measure("one", 1), measure("again", 0), Independence{No, "same_values", 10}},
 			{measure("x", 1000), measure("y", 0), Independence{No, "same_values", 10}},
 			{measure("x", -0.1), measure("y", 0), Independence{No, "linear", 10}},
+			{measure("ratio", 2), measure("y", 0), Independence{Unknown, "not_numeric", 10}},
 		} {
 			got, err := r.independent(c.a, c.b)
 			must(t, err)

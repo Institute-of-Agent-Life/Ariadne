@@ -1163,6 +1163,22 @@ func TestLinkedPlace(t *testing.T) {
 			t.Errorf("%s: %s", name, d.Timing)
 		}
 	}
+	// Neither does a variable that was made anew for the same construct hide what
+	// was seen. One for another construct is something else.
+	for construct, want := range map[string]string{"speed": "after", "warmth": "before"} {
+		l, a := fixture(t), &activity{}
+		l.Activity = a
+		a.add(CoverageStarted, "")
+		a.add(ResultShown, "full")
+		l.full(t)
+		l.link(t, "story", 2, "full", "resp", "speed-resp")
+		again := l.node(construct)
+		again.ID, again.Time = "again", l.node("speed").Time
+		q := l.design(l.change(t, "story", 2, many(op(t, "remove_node", object{"node": "speed"}), op(t, "add_node", object{"node": again}), draw("speed-resp", "again", "resp")))[0].Ref)
+		if q.Edges, q.Factors, q.Contrasts = []string{"speed-resp"}, nil, nil; l.save(t, q).Timing != want {
+			t.Errorf("made anew for %s: not %s", construct, want)
+		}
+	}
 	// A factor of the draft is a variable, and counts as one.
 	for node, want := range map[string]string{"speed": "after", "trust": "before"} {
 		l, a := fixture(t), &activity{}

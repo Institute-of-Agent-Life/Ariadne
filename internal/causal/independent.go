@@ -99,6 +99,9 @@ func (r *reader) measured(m Measure) (map[string]string, error) {
 	all, err := run.values(&c)
 	by := decimal(strconv.FormatFloat(c.Source.Scale, 'g', -1, 64))
 	for k, cell := range all {
+		if _, ok := number(cell); !ok {
+			continue // decimal also reads fractions, which a script would not
+		}
 		if x := decimal(cell); x != nil {
 			n, _ := x.Mul(x, by).FloatPrec()
 			all[k] = x.FloatString(n)
