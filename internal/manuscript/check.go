@@ -1,0 +1,378 @@
+package manuscript
+
+import (
+	"math/big"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+)
+
+// States of a number in a document.
+const (
+	Agrees       = "ok"
+	Mismatch     = "mismatch"
+	UnitMismatch = "unit_mismatch"
+	NoValue      = "no_value"
+	Unsourced    = "unsourced"
+)
+
+// Checked is a number of a document against the result that it is bound to. A
+// number without a binding is never compared with a guess.
+type Checked struct {
+	Sentence refs.Ref   `json:"sentence"`
+	Number   Number     `json:"number"`
+	State    string     `json:"state"`
+	Note     string     `json:"note,omitempty"`
+	Expected string     `json:"expected,omitempty"` // as it has to be written
+	Exact    string     `json:"exact,omitempty"`
+	Context  *Context   `json:"context,omitempty"`
+	Binding  string     `json:"binding,omitempty"`
+	Pending  bool       `json:"pending,omitempty"` // the sentence changed since the number was bound
+	Results  []refs.Ref `json:"results,omitempty"`
+}
+
+// Share is a change between two percentages that the same sentence states. The
+// difference is in points, and the change relative to the first is in percent.
+type Share struct {
+	Sentence refs.Ref `json:"sentence"`
+	Number   Number   `json:"number"`
+	From     string   `json:"from"`
+	To       string   `json:"to"`
+	Points   string   `json:"points"`
+	Relative string   `json:"relative"`
+	Problem  string   `json:"problem"` // mismatch, or ambiguous for a bare percent
+}
+
+// Strong is a word that says more than an association, in a sentence whose
+// evidence shows no more than one.
+type Strong struct {
+	Sentence refs.Ref `json:"sentence"`
+	Word     Word     `json:"word"`
+	Shown    string   `json:"shown"` // the strongest that the evidence shows, or empty without any
+}
+
+// Written lists the ways in which one result is written in all documents.
+type Written struct {
+	Result  Formula   `json:"result"`
+	Numbers []Checked `json:"numbers"`
+}
+
+type Report struct {
+	Document refs.Ref  `json:"document"`
+	Numbers  []Checked `json:"numbers"`
+	Shares   []Share   `json:"shares"`
+	Causal   []Strong  `json:"causal"`
+	Together []Written `json:"together"`
+}
+
+// Check compares every number and every causal word of the newest version of a
+// document with what it rests on.
+func (s *Store) Check(study refs.Study, paper, document string) (*Report, error) {
+	d, err := s.desk(study, paper)
+	if err != nil {
+		return nil, err
+	}
+	head, ok := d.heads[document]
+	if !ok {
+		return nil, refs.ErrNotFound
+	}
+	out := &Report{Document: head, Numbers: []Checked{}, Shares: []Share{}, Causal: []Strong{}, Together: []Written{}}
+	t, err := d.text(head)
+	if err != nil {
+		return nil, err
+	}
+	if out.Numbers, err = d.numbersOf(t, &out.Together); err != nil {
+		return nil, err
+	}
+	for _, other := range d.latest() {
+		if other.ref != head {
+			if _, err = d.numbersOf(other, &out.Together); err != nil {
+				return nil, err
+			}
+		}
+	}
+	here := func(c Checked) bool { return strings.HasPrefix(c.Sentence.ID, head.ID+"#") }
+	out.Together = slices.DeleteFunc(out.Together, func(w Written) bool { return !slices.ContainsFunc(w.Numbers, here) || len(w.Numbers) < 2 })
+	for _, x := range t.spots() {
+		if x.kind != Code {
+			out.Shares = append(out.Shares, shares(t.ofSentence(t.Document.at(x).ID), x.text)...)
+		}
+	}
+	out.Causal, err = d.causal(t)
+	return out, err
+}
+
+// numbersOf checks the numbers of one version, and files each under its result.
+func (d *desk) numbersOf(t *text, together *[]Written) ([]Checked, error) {
+	bindings := map[string][]Binding{}
+	stands := map[string]Span{}
+	pending := map[string]bool{}
+	for _, b := range d.notes[strings.TrimPrefix(t.ref.ID, d.id+"/")].Is.Numbers {
+		places, err := d.now(b.Anchor)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range places {
+			bindings[p.Sentence] = append(bindings[p.Sentence], b)
+			stands[b.ID+"\n"+p.Sentence], pending[b.ID+"\n"+p.Sentence] = p.Span, p.State == Pending
+		}
+	}
+	out := []Checked{}
+	for _, x := range t.spots() {
+		if x.kind == Code {
+			continue
+		}
+		id := t.Document.at(x).ID
+		for _, n := range numbers(x.text) {
+			if n.Kind == Label || n.Kind == Date {
+				continue
+			}
+			c := Checked{Sentence: t.ofSentence(id), Number: n, State: Unsourced, Note: unsourcedText}
+			for _, b := range bindings[id] {
+				key := b.ID + "\n" + id
+				if !meets(n.Span, stands[key]) || pending[key] && !inside(stands[key], n.Span) {
+					continue // the words were rewritten, and the number is not known in them
+				}
+				if err := d.compare(&c, b); err != nil {
+					return nil, err
+				}
+				c.Pending = pending[key]
+				if c.State != Restricted {
+					i := slices.IndexFunc(*together, func(w Written) bool { return w.Result.same(b.Value) })
+					if i < 0 {
+						i = len(*together)
+						*together = append(*together, Written{Result: b.Value})
+					}
+					(*together)[i].Numbers = append((*together)[i].Numbers, c)
+				}
+				break
+			}
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+var hundred = big.NewRat(100, 1)
+
+// compare checks one number against its binding. Nothing about a hidden source
+// is said but that there is one.
+func (d *desk) compare(c *Checked, b Binding) error {
+	hides, err := d.gate(Derived, b.Value.refs()...)
+	if err != nil {
+		return err
+	}
+	if hides != open {
+		c.State, c.Note = Restricted, hidden(hides)
+		return nil
+	}
+	q, err := d.compute(b.Value)
+	if err != nil {
+		return err
+	}
+	n := c.Number
+	c.Binding, c.Results, c.Note, c.Context = b.ID, b.Value.refs(), "", &b.Context
+	if q.rat == nil {
+		c.State, c.Note = NoValue, q.Reason
+		if q.Reason == "unit_mismatch" {
+			c.State = UnitMismatch
+		}
+		return nil
+	}
+	x, fits := inUnit(q.rat, b, n)
+	if !fits {
+		c.State, c.Exact = UnitMismatch, q.Number
+		return nil
+	}
+	c.Exact = short(x)
+	if n.Kind == Unclear {
+		c.State, c.Note = Unclear, "看不清这个数字"
+		return nil
+	}
+	written := n.rat()
+	if n.Kind == Bound {
+		c.State = Mismatch
+		if d := x.Cmp(written); strings.ContainsRune("<＜", n.bound) && d < 0 || strings.ContainsRune(">＞", n.bound) && d > 0 || n.bound == '≤' && d <= 0 || n.bound == '≥' && d >= 0 {
+			c.State = Agrees
+		}
+		return nil
+	}
+	digits := n.decimals()
+	if b.Digits != nil {
+		digits = *b.Digits
+	}
+	c.Expected, c.State = rounded(x, digits), Mismatch
+	if n.decimals() == digits && decimal(c.Expected).Cmp(written) == 0 {
+		c.State = Agrees
+	}
+	return nil
+}
+
+// inUnit turns a result into the unit that a number is written in. It says no if
+// a difference of percentages is not written in points, or a relative change is
+// not called one.
+func inUnit(x *big.Rat, b Binding, n Number) (*big.Rat, bool) {
+	times := func() *big.Rat { return new(big.Rat).Mul(x, hundred) }
+	switch {
+	case b.Value.Op == "percent":
+		return times(), n.Unit == Percent && n.relative
+	case b.Value.Op == "ratio":
+		return x, n.Unit == ""
+	case b.Value.Op == "diff" && one(b.Unit, Fraction, Percent), b.Unit == Point:
+		if b.Unit == Fraction {
+			x = times()
+		}
+		return x, n.Unit == Point && !n.relative
+	case n.Unit == Point, n.Unit == Percent && b.Unit == "":
+		return x, false
+	case n.Unit == Percent && b.Unit == Fraction:
+		return times(), true
+	}
+	return x, true
+}
+
+var (
+	starts   = regexp.MustCompile(`(?i)(?:从|從|由|自|\bfrom)\s*$`)
+	reaches  = regexp.MustCompile(`(?i)^\s*(?:上升|下降|增加|减少|減少|提高|降低|升|降|增|减|減)?\s*(?:到|至|为|為|\bto\b)\s*(?:了\s*)?$`)
+	changing = regexp.MustCompile(`(?i)` + ups + `|` + downs + `|` + `变化|變化|相差|差|\b(?:by|change[sd]?|difference|gain(?:s|ed)?|drop(?:s|ped)?)\b`)
+)
+
+// shares checks "from a% to b%" against the changes that the sentence goes on to
+// state.
+func shares(ref refs.Ref, text string) []Share {
+	out, all := []Share{}, numbers(text)
+	between := func(a, b int) string { return cut(text, Span{a, b}) }
+	for i := 0; i+1 < len(all); i++ {
+		a, b := all[i], all[i+1]
+		if a.Unit != Percent && (a.Unit != "" || b.Unit != Percent) || b.Unit != Percent || a.Kind != Value || b.Kind != Value ||
+			!starts.MatchString(between(0, a.Span[0])) || !reaches.MatchString(between(a.Span[1], b.Span[0])) {
+			continue
+		}
+		points := new(big.Rat).Sub(b.rat(), a.rat())
+		relative := (*big.Rat)(nil)
+		if a.rat().Sign() != 0 {
+			relative = new(big.Rat).Mul(new(big.Rat).Quo(points, a.rat()), hundred)
+		}
+		x := Share{Sentence: ref, From: a.key(), To: b.key(), Points: short(points)}
+		if relative != nil {
+			x.Relative = short(relative)
+		}
+		last := b.Span[1]
+		for _, c := range all[i+2:] {
+			said := between(last, c.Span[0])
+			last = c.Span[1]
+			if c.Unit == "" || c.Kind != Value || !changing.MatchString(said) {
+				break
+			}
+			x.Number, x.Problem = c, ""
+			want := points
+			if c.Unit == Percent {
+				want = relative
+			}
+			switch {
+			case c.Unit == Percent && !c.relative:
+				x.Problem = "ambiguous"
+			case want == nil:
+				x.Problem = NoValue
+			case !fitsText(want, c):
+				x.Problem = Mismatch
+			}
+			if x.Problem != "" {
+				out = append(out, x)
+			}
+		}
+	}
+	return out
+}
+
+// fitsText compares sizes. The direction is in the words around the number.
+func fitsText(x *big.Rat, n Number) bool {
+	size := new(big.Rat).Abs(x)
+	return decimal(rounded(size, n.decimals())).Cmp(new(big.Rat).Abs(n.rat())) == 0
+}
+
+// causal finds the words that claim a cause where no reviewed evidence for the
+// sentence shows one.
+func (d *desk) causal(t *text) ([]Strong, error) {
+	type words struct {
+		sentence string
+		at       Span
+		shown    string
+		hidden   bool
+	}
+	said, all, of := []words{}, []Support{}, []int{}
+	for _, c := range d.claims {
+		if c.Is.Anchor.Document.ID != t.ref.ID {
+			continue
+		}
+		places, err := d.now(c.Is.Anchor)
+		if err != nil {
+			return nil, err
+		}
+		if len(places) == 0 || places[0].State != Confirmed {
+			continue // the evidence was given for other words
+		}
+		here := places[0].Sentence
+		for _, a := range c.Is.Assertions {
+			said = append(said, words{sentence: here, at: carried(d.sentenceOf(c.Is.Anchor), t.said(here), a.Span)})
+			for _, e := range a.Evidence {
+				all, of = append(all, e), append(of, len(said)-1)
+			}
+		}
+	}
+	list, err := d.weigh(all)
+	if err != nil {
+		return nil, err
+	}
+	for i, e := range list {
+		x := &said[of[i]]
+		if e.hidden != open {
+			x.hidden = true
+		} else if len(e.fallen) == 0 && one(e.vote(), "P", "Q") && slices.Index(strengths, e.Shows.Strength) > slices.Index(strengths, x.shown) {
+			x.shown = e.Shows.Strength
+		}
+	}
+	more := []string{}
+	for _, w := range d.notes[strings.TrimPrefix(t.ref.ID, d.id+"/")].Is.CausalWords {
+		more = append(more, regexp.QuoteMeta(w))
+	}
+	verbs := causing
+	if len(more) > 0 {
+		verbs = regexp.MustCompile(`(?i)` + strings.Join(more, "|") + `|` + causes)
+	}
+	out := []Strong{}
+	for _, x := range t.spots() {
+		id := t.Document.at(x).ID
+		if x.kind == Code {
+			continue
+		}
+		for _, w := range find(verbs, "causal", x.text) {
+			s, hides := "", false
+			for _, a := range said {
+				if a.sentence == id && inside(w.Span, a.at) {
+					hides = hides || a.hidden
+					if slices.Index(strengths, a.shown) > slices.Index(strengths, s) {
+						s = a.shown
+					}
+				}
+			}
+			if s != "causal" && !hides && !denied(cut(x.text, Span{0, w.Span[0]})) {
+				out = append(out, Strong{t.ofSentence(id), w, s})
+			}
+		}
+	}
+	return out, nil
+}
+
+var denial = regexp.MustCompile(`(?i)(?:不|未|没有|沒有|并未|並未|不会|不會|不能|\b(?:not|never|cannot))\s*$`)
+
+// denied says whether the word that follows is taken back right before it.
+func denied(head string) bool {
+	if n := utf8.RuneCountInString(head); n > 20 {
+		head = cut(head, Span{n - 20, n})
+	}
+	return denial.MatchString(head)
+}

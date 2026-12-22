@@ -1,0 +1,768 @@
+package manuscript
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/specdiff"
+)
+
+// check writes one sentence whose only number is bound, and checks it.
+func (l *lab) number(sentence, words string, b Binding) Checked {
+	l.t.Helper()
+	l.write(sentence + "\n")
+	b.ID, b.Anchor = "n", l.words(sentence, words)
+	l.mark(Marks{Numbers: []Binding{b}})
+	all := l.report().Numbers
+	i := slices.IndexFunc(all, func(c Checked) bool { return c.Number.Text == words })
+	if i < 0 {
+		l.t.Fatal("not found", all)
+	}
+	return all[i]
+}
+
+func points(t *testing.T, texts []string) []bool {
+	t.Helper()
+	l := newLab(t)
+	l.cells["sun/score"], l.cells["moon/score"] = "0.20", "0.21"
+	out := []bool{}
+	for _, text := range texts {
+		args := []ResultLoc{measuredAt("sun"), measuredAt("moon")}
+		op := "diff"
+		if strings.HasPrefix(text, "相對") {
+			op = "percent"
+		}
+		c := l.number(text, numbers(text)[0].Text, Binding{Value: Formula{Op: op, Args: args}, Unit: Fraction})
+		out = append(out, c.State == Agrees)
+		if text == "增加 1%" {
+			equal(t, c.State, UnitMismatch)
+		}
+	}
+	return out
+}
+
+func TestP13_Q7575(t *testing.T) {
+	want, texts := script(t).Expected.Numbers, []string{}
+	for _, f := range script(t).Numbers.Forms {
+		texts = append(texts, f.Text)
+	}
+	equal(t, points(t, texts), want.Valid)
+	texts[1] = "相對增加 1%"
+	equal(t, points(t, texts), []bool{true, false, false, false})
+	// The same four without any binding, by the two percentages of the sentence.
+	problems := func(change string) []string {
+		out := []string{}
+		for _, x := range shares(refs.Ref{}, "比例從 20% 升至 21%，"+change+"。") {
+			equal(t, []string{x.Points, x.Relative}, []string{strconv.Itoa(want.Points), strconv.Itoa(want.Relative)})
+			out = append(out, x.Problem)
+		}
+		return out
+	}
+	for change, problem := range map[string][]string{"增加 1 個百分點": {}, "相對增加 5%": {}, "增加 1%": {"ambiguous"}, "相對增加 1%": {Mismatch}, "增加 5 個百分點": {Mismatch}, "共 3 組": {}} {
+		equal(t, problems(change), problem)
+	}
+	equal(t, shares(refs.Ref{}, "From 0% to 5%, a relative increase of 5%.")[0].Problem, NoValue)
+	equal(t, shares(refs.Ref{}, "From 20% to 21%, a change of 1 percentage points."), []Share{})
+}
+
+func TestP13_R16_05(t *testing.T) {
+	s := script(t)
+	wrong := func(texts []string) []int {
+		out := []int{}
+		for i, text := range texts {
+			l := newLab(t)
+			c := l.number("系数为 "+text+"。", text, Binding{Value: Formula{Loc: new(at("new", "speed", "estimate"))}, Digits: &s.Numbers.Digits})
+			equal(t, c.Expected, "0.22")
+			if c.State == Mismatch {
+				out = append(out, i)
+			} else {
+				equal(t, c.State, Agrees)
+			}
+		}
+		return out
+	}
+	texts := []string{}
+	for _, x := range s.Numbers.Rounding {
+		texts = append(texts, x.Text)
+	}
+	equal(t, wrong(texts), s.Expected.Numbers.Rounding)
+	texts[1] = "0.22"
+	equal(t, wrong(texts), []int{0, 2})
+}
+
+func TestNumberAgainstItsResult(t *testing.T) {
+	value := Formula{Loc: new(at("new", "speed", "estimate"))} // 0.215
+	n := Formula{Loc: new(at("new", "speed", "n"))}            // 4
+	for _, x := range []struct {
+		sentence, words string
+		b               Binding
+		want            string
+	}{
+		{"系数为 0.215。", "0.215", Binding{Value: value}, Agrees},
+		{"系数为 0.22。", "0.22", Binding{Value: value}, Agrees}, // half goes away from zero
+		{"系数为 0.21。", "0.21", Binding{Value: value}, Mismatch},
+		{"系数为 -0.215。", "-0.215", Binding{Value: value}, Mismatch},
+		{"系数为 0.215***。", "0.215", Binding{Value: value}, Agrees},
+		{"系数为 ０．２１５。", "０．２１５", Binding{Value: value}, Agrees},
+		{"占 21.5%。", "21.5%", Binding{Value: value, Unit: Fraction}, Agrees},
+		{"占 0.215。", "0.215", Binding{Value: value, Unit: Fraction}, Agrees},
+		{"占 0.215%。", "0.215%", Binding{Value: value, Unit: Percent}, Agrees},
+		{"占 21.5%。", "21.5%", Binding{Value: value}, UnitMismatch},
+		{"高 21.5 个百分点。", "21.5 个百分点", Binding{Value: value, Unit: Fraction}, UnitMismatch},
+		{"高 0.215 个百分点。", "0.215 个百分点", Binding{Value: value, Unit: Point}, Agrees},
+		{"高 0.215%。", "0.215%", Binding{Value: value, Unit: Point}, UnitMismatch},
+		{"系数 > 0.2。", "0.2", Binding{Value: value}, Agrees},
+		{"系数 < 0.2。", "0.2", Binding{Value: value}, Mismatch},
+		{"系数 ≥ 0.215。", "0.215", Binding{Value: value}, Agrees},
+		{"系数 < 0.215。", "0.215", Binding{Value: value}, Mismatch},
+		{"共 4 组。", "4", Binding{Value: n}, Agrees},
+		{"共 5 组。", "5", Binding{Value: n}, Mismatch},
+	} {
+		l := newLab(t)
+		c := l.number(x.sentence, x.words, x.b)
+		if c.State != x.want {
+			t.Errorf("%s %+v", x.sentence, c)
+		}
+	}
+	// Two relative changes and a quotient.
+	l := newLab(t)
+	args := []ResultLoc{at("old", "speed", "estimate"), at("new", "speed", "estimate")} // 0.20 to 0.215
+	for sentence, want := range map[string]string{"相对增加 7.5%。": Agrees, "相对增加 8%。": Agrees, "增加 7.5%。": UnitMismatch} {
+		equal(t, l.number(sentence, numbers(sentence)[0].Text, Binding{Value: Formula{Op: "percent", Args: args}}).State, want)
+	}
+	equal(t, l.number("是原来的 1.075 倍。", "1.075", Binding{Value: Formula{Op: "ratio", Args: args}}).State, Agrees)
+	equal(t, l.number("差 0.015。", "0.015", Binding{Value: Formula{Op: "diff", Args: args}}).State, Agrees)
+	mixed := []ResultLoc{args[0], at("new", "speed", "se")}
+	equal(t, l.number("差 0.015。", "0.015", Binding{Value: Formula{Op: "diff", Args: mixed}}).State, UnitMismatch)
+	c := l.number("系数为 0.215，样本不同。", "0.215", Binding{Value: value, Context: Context{Denominator: "全部回复", Window: "2025"}})
+	equal(t, *c.Context, Context{Denominator: "全部回复", Window: "2025"})
+	equal(t, c.Results, []refs.Ref{runRef("new")})
+}
+
+func TestNumbersWithoutASource(t *testing.T) {
+	l := newLab(t)
+	l.write("系数为 0.21，见表 2，2024-05-01 收集。\n")
+	r := l.report()
+	equal(t, len(r.Numbers), 1)
+	equal(t, []string{r.Numbers[0].State, r.Numbers[0].Note, r.Numbers[0].Expected}, []string{Unsourced, unsourcedText, ""})
+	_, err := l.Store.Check(home, l.paper, "talk")
+	is(t, err, refs.ErrNotFound)
+}
+
+func TestBindingOfAChangedSentence(t *testing.T) {
+	l := newLab(t)
+	value := Formula{Loc: new(at("new", "speed", "estimate"))}
+	first := "这一组人的系数为 0.215，与预期一致。"
+	x := l.write(first + "\n")
+	l.mark(Marks{Numbers: []Binding{{ID: "n", Anchor: l.words(first, "0.215"), Value: value}}})
+	next := func(text string) []Checked {
+		l.write(text+"\n", Tie{x.Paragraphs[0].Sentences[0].ID, text})
+		out := l.report().Numbers
+		l.write(first + "\n")
+		x = l.open(l.doc)
+		l.mark(Marks{Numbers: []Binding{{ID: "n", Anchor: l.words(first, "0.215"), Value: value}}})
+		return out
+	}
+	equal(t, l.report().Numbers[0].Pending, false)
+	got := next("这一组人的系数为 0.215，与预期不同。")[0]
+	equal(t, []any{got.State, got.Pending}, []any{Agrees, true})
+	// With another number nobody knows which result is meant.
+	got = next("这一组人的系数为 0.31，与预期一致。")[0]
+	equal(t, []any{got.State, got.Pending, got.Expected}, []any{Unsourced, false, ""})
+}
+
+func TestSameResultInSeveralPlaces(t *testing.T) {
+	l := newLab(t)
+	value := Formula{Loc: new(at("new", "speed", "estimate"))}
+	l.write("正文系数为 0.215。摘要系数为 0.22。\n")
+	l.mark(Marks{Numbers: []Binding{{ID: "a", Anchor: l.words("正文系数为 0.215。", "0.215"), Value: value}, {ID: "b", Anchor: l.words("摘要系数为 0.22。", "0.22"), Value: value}}})
+	body := l.doc
+	o, err := l.Import(home, me, ImportRequest{Head: l.head("talk", 0), Paper: l.paper, Format: Markdown, Data: []byte("演讲系数为 0.23。\n")})
+	must(t, err)
+	talk := l.open(o.Ref)
+	_, err = l.Annotate(home, me, NotesRequest{Head: l.head("talk", 0), Paper: l.paper, Marks: Marks{Numbers: []Binding{{ID: "c", Anchor: Anchor{Document: o.Ref, Sentence: talk.Paragraphs[0].Sentences[0].ID, Span: Span{6, 10}, Text: "0.23"}, Value: value}}}})
+	must(t, err)
+	r := l.report()
+	equal(t, len(r.Numbers), 2)
+	equal(t, len(r.Together), 1)
+	texts := []string{}
+	for _, c := range r.Together[0].Numbers {
+		texts = append(texts, c.Number.Text+" "+c.State)
+	}
+	equal(t, texts, []string{"0.215 ok", "0.22 ok", "0.23 mismatch"})
+	equal(t, r.Document, body)
+}
+
+func (l *lab) compared(name string) refs.Ref {
+	l.t.Helper()
+	b, err := os.ReadFile(examples + name)
+	must(l.t, err)
+	var x struct {
+		Request struct {
+			ComparisonRequest
+			specdiff.Tolerance
+		}
+		Output json.RawMessage
+	}
+	must(l.t, json.Unmarshal(b, &x))
+	x.Request.ComparisonRequest.Tolerance = &x.Request.Tolerance
+	l.Compare = func(specdiff.SequenceRequest) (any, error) { return x.Output, nil }
+	o, err := l.SaveComparison(home, me, SaveComparisonRequest{RequestID: l.head("", 0).RequestID, Paper: l.paper, ComparisonRequest: x.Request.ComparisonRequest})
+	must(l.t, err)
+	return o.Ref
+}
+
+func cell(ref refs.Ref, table, key, field string) ResultLoc {
+	return ResultLoc{ref, Locator{Comparison: &ComparisonAt{table, key, field}}}
+}
+
+func TestP13_C17_cite_not_estimable_cell(t *testing.T) {
+	want := script(t).Expected.Numbers
+	l := newLab(t)
+	ref := l.compared("comparison-0.0001.json")
+	c := l.number("系数为 0.215。", "0.215", Binding{Value: Formula{Loc: new(cell(ref, "cells", "D", "estimate"))}})
+	equal(t, []string{c.State, c.Note}, []string{want.Cell, "not_estimable"})
+	equal(t, c.Expected, "")
+	equal(t, l.number("系数为 0.215。", "0.215", Binding{Value: Formula{Loc: new(cell(ref, "cells", "A", "estimate"))}}).State, Agrees)
+	// A number that somebody put into the cell is still not an estimate.
+	x, err := load[Comparison](l.disk(), "comparison", ref)
+	must(t, err)
+	x.Output = json.RawMessage(strings.Replace(string(x.Output), `"missing lag","estimate":null`, `"missing lag","estimate":0.3`, 1))
+	q, err := x.value(ComparisonAt{"cells", "D", "estimate"})
+	must(t, err)
+	equal(t, q.Reason, "not_estimable")
+	if !strings.Contains(string(x.Output), "0.3") {
+		t.Fatal("the cell was not filled")
+	}
+	// A denominator of zero gives no number either.
+	l.cells["sun/score"], l.cells["moon/score"] = "0", "0.21"
+	c = l.number("相对增加 5%。", "5%", Binding{Value: Formula{Op: "percent", Args: []ResultLoc{measuredAt("sun"), measuredAt("moon")}}, Unit: Fraction})
+	equal(t, []string{c.State, c.Note}, []string{want.Zero, "zero_denominator"})
+}
+
+func TestComparisonValues(t *testing.T) {
+	l := newLab(t)
+	ref := l.compared("comparison-0.0001.json")
+	for _, x := range []struct{ table, key, field, want, reason string }{
+		{"cells", "A", "estimate", "0.215", ""}, {"cells", "A", "n", "4", ""}, {"cells", "A", "se", "", "missing"}, {"cells", "Z", "n", "", "missing"},
+		{"steps", "A>B:sample", "delta", "0.0", ""}, {"steps", "A>B:sample", "interval.lo", "", "not_estimated"}, {"steps", "B>A:sample", "delta", "", "missing"},
+		{"total", "", "delta", "0", ""}, {"total", "", "interval.hi", "", "not_estimated"},
+	} {
+		q, err := l.value(cell(ref, x.table, x.key, x.field))
+		must(t, err)
+		equal(t, []string{q.Number, q.Reason}, []string{x.want, x.reason})
+	}
+	is(t, cell(ref, "total", "x", "delta").check(), refs.ErrInvalid)
+	is(t, cell(ref, "steps", "A>B:sample", "se").check(), refs.ErrInvalid)
+	// Another tolerance is another object, and the first one stays as it was.
+	other := l.compared("comparison-0.001.json")
+	if other.ID == ref.ID {
+		t.Fatal("two settings share an object")
+	}
+	equal(t, l.compared("comparison-0.0001.json"), ref)
+	raw, err := l.disk().Resolve(ref)
+	must(t, err)
+	equal(t, fs.Hash(raw.Content), ref.ID)
+}
+
+func TestComparisonRefusals(t *testing.T) {
+	l := newLab(t)
+	good := ComparisonRequest{OriginalOld: runRef("old"), CommonOld: runRef("old"), CommonNew: runRef("new")}
+	table := func(run, sha string) any {
+		return map[string]any{"schema": specdiff.SequenceSchema, "cells": []any{map[string]any{"cell": "A", "run": run, "run_sha256": sha, "status": "ok", "estimate": 1}}}
+	}
+	ask := func(q ComparisonRequest, by refs.Actor) error {
+		_, err := l.SaveComparison(home, by, SaveComparisonRequest{RequestID: l.head("", 0).RequestID, Paper: l.paper, ComparisonRequest: q})
+		return err
+	}
+	is(t, ask(good, me), ErrNotWired)
+	l.Compare = func(specdiff.SequenceRequest) (any, error) { return table("old", runRef("old").SHA256), nil }
+	must(t, ask(good, me))
+	is(t, ask(good, bot), refs.ErrIdentity)
+	same := good
+	same.CommonNew = runRef("old")
+	is(t, ask(same, me), refs.ErrInvalid)
+	l.Compare = func(specdiff.SequenceRequest) (any, error) { return table("old", runRef("new").SHA256), nil }
+	is(t, ask(good, me), refs.ErrDigest)
+	l.Compare = func(specdiff.SequenceRequest) (any, error) { return map[string]any{"schema": "other/v1"}, nil }
+	is(t, ask(good, me), refs.ErrDamaged)
+	called := false
+	l.Compare = func(specdiff.SequenceRequest) (any, error) { called = true; return nil, nil }
+	l.revoked[runRef("new")] = true
+	refused(t, ask(good, me), Revoked)
+	equal(t, called, false)
+}
+
+func TestCellsOfAFile(t *testing.T) {
+	l := newLab(t)
+	data := []byte("\ufeffgroup,wave,rate\nfast,1,0.21\nfast,2,0.25\nslow,1,\nslow,2,oops\n")
+	l.outputs["out/rate.csv"] = data
+	loc := func(key map[string]string, column string) ResultLoc {
+		return ResultLoc{runRef("new"), Locator{Output: &OutputAt{"out/rate.csv", fs.Hash(data), key, column}}}
+	}
+	for _, x := range []struct {
+		key          map[string]string
+		column       string
+		want, reason string
+	}{
+		{map[string]string{"group": "fast", "wave": "1"}, "rate", "0.21", ""},
+		{map[string]string{"group": "fast"}, "rate", "", "ambiguous"},
+		{map[string]string{"group": "slow", "wave": "1"}, "rate", "", "missing"},
+		{map[string]string{"group": "slow", "wave": "2"}, "rate", "", "not_finite"},
+		{map[string]string{"group": "none"}, "rate", "", "missing"},
+	} {
+		q, err := l.value(loc(x.key, x.column))
+		must(t, err)
+		equal(t, []string{q.Number, q.Reason}, []string{x.want, x.reason})
+	}
+	q, err := l.value(loc(nil, ""))
+	must(t, err)
+	equal(t, q.Reason, "not_a_number")
+	bad := loc(nil, "")
+	bad.Locator.Output.SHA256 = strings.Repeat("0", 64)
+	_, err = l.value(bad)
+	is(t, err, refs.ErrDigest)
+	bad.Locator.Output.Path = "../rate.csv"
+	is(t, bad.check(), refs.ErrInvalid)
+	is(t, loc(map[string]string{"group": "fast"}, "").check(), refs.ErrInvalid)
+}
+
+func past(t testing.TB, change func(*Past)) Past {
+	t.Helper()
+	r := script(t).Review
+	p := Past{Available: &r.Available}
+	for i, v := range r.Versions {
+		p.Versions = append(p.Versions, Version{Ref: refs.Ref{Study: home, Kind: "hypothesis", ID: "h", Version: i + 1}, Meaning: Meaning{v[0], v[1], v[2], v[3]}, At: &r.Dates[i]})
+	}
+	for _, v := range r.Locked {
+		p.Locked = append(p.Locked, Meaning{v[0], v[1], v[2], v[3]})
+	}
+	if change != nil {
+		change(&p)
+	}
+	return p
+}
+
+type moment struct {
+	Post_Hoc, Restored bool
+	Role               string
+}
+
+func moments(t testing.TB, p Past) []moment {
+	t.Helper()
+	all, err := timeline(p)
+	must(t, err)
+	out := []moment{}
+	for _, m := range all {
+		out = append(out, moment{m.PostHoc, m.Restored, m.Role})
+	}
+	return out
+}
+
+func TestP13_R16_09(t *testing.T) {
+	equal(t, moments(t, past(t, nil)), script(t).Expected.History)
+	late := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
+	got := moments(t, past(t, func(p *Past) { p.Available = &late }))
+	equal(t, got[3], moment{false, false, Confirmatory})
+	// What a plan had fixed before may come back.
+	got = moments(t, past(t, func(p *Past) { p.Locked = []Meaning{p.Versions[0].Meaning} }))
+	equal(t, got[3], moment{false, true, Confirmatory})
+	got = moments(t, past(t, func(p *Past) { p.Available = nil }))
+	equal(t, got[2].Role, Confirmatory)
+	// Nobody can say that a version without a time came first.
+	got = moments(t, past(t, func(p *Past) { p.Versions[0].At = nil }))
+	equal(t, got[0], moment{true, false, Exploratory})
+	all, err := timeline(past(t, nil))
+	must(t, err)
+	equal(t, all[1].Changed, []string{"scope", "moderation"})
+}
+
+func TestP13_C15_post_hoc_under_old_id(t *testing.T) {
+	early := script(t).Review.Dates[0]
+	l := newLab(t)
+	l.write("快覆提升溫暖。\n")
+	l.past["h"] = past(t, nil)
+	ask := func(version int, role string) error {
+		a := says("0", "快覆提升溫暖。", "快覆提升溫暖")
+		a.Hypothesis, a.Role = &l.past["h"].Versions[version-1].Ref, role
+		_, err := l.SaveClaim(home, me, l.asks("c", "快覆提升溫暖。", a))
+		return err
+	}
+	must(t, ask(1, Confirmatory))
+	refused(t, ask(3, Confirmatory), "post_hoc_hypothesis")
+	refused(t, ask(4, Confirmatory), "post_hoc_hypothesis")
+	must(t, ask(3, Exploratory))
+	// The paper itself has the same bar.
+	paper := func(version int, role string) error {
+		_, err := l.SavePaper(home, me, PaperRequest{Head: l.head("paper", 1), Plan: Plan{Title: "a", Studies: []Cited{{Study: home, Hypotheses: []HypothesisRole{{l.past["h"].Versions[version-1].Ref, role}}}}}})
+		return err
+	}
+	refused(t, paper(3, Confirmatory), "post_hoc_hypothesis")
+	known := l.past["h"]
+	short := known
+	short.Versions = known.Versions[:2]
+	l.past["h"] = short
+	lost := known.Versions[3].Ref
+	_, err := l.role(lost)
+	is(t, err, refs.ErrNotFound)
+	l.past["h"] = known
+	bare := *l.Store
+	bare.Hypotheses = nil
+	_, err = bare.role(lost)
+	is(t, err, ErrNotWired)
+	must(t, paper(3, Exploratory))
+	must(t, ask(1, Confirmatory))
+	equal(t, l.assess().Claims[0].Assertions[0].Frozen, nil)
+	// The result turns out to be older than the first version.
+	p := l.past["h"]
+	p.Available = &early
+	l.past["h"] = p
+	equal(t, moments(t, p)[0].Role, Exploratory)
+	equal(t, l.assess().Claims[0].Assertions[0].Frozen, []string{"post_hoc_hypothesis"})
+}
+
+func TestP13_C17_new_meaning_combination(t *testing.T) {
+	p := past(t, nil)
+	equal(t, moments(t, p)[2].Post_Hoc, true)
+	p.Versions[2].Meaning = p.Versions[1].Meaning
+	equal(t, moments(t, p)[2].Post_Hoc, false)
+}
+
+func TestP13_R18_07(t *testing.T) {
+	s := script(t)
+	l := newLab(t)
+	plot, err := os.ReadFile(examples + "plot.csv")
+	must(t, err)
+	_, err = l.NewCard(home, me, CardRequest{Head: l.head("card", 0), Title: "只有图的研究", Media: "image/png", Data: plot,
+		Visible: []string{s.Paper.Card.Visible}, Claimed: []string{s.Paper.Card.Claim}, Numbers: []string{"0.2"}})
+	must(t, err)
+	version := 1
+	supply := func(part, sha string) error {
+		o, err := l.Supply(home, me, SupplyRequest{Head: l.head("card", version), Part: part, Source: "作者来信", SHA256: sha})
+		if err == nil {
+			version = o.Ref.Version
+		}
+		return err
+	}
+	verify := func(part string, run *refs.Ref) error {
+		o, err := l.Verify(home, me, VerifyRequest{Head: l.head("card", version), Part: part, Run: run})
+		if err == nil {
+			version = o.Ref.Version
+		}
+		return err
+	}
+	card := func() Card {
+		var c Card
+		must(t, l.Journal.Read(home, []refs.Lock{refs.Papers}, func(v *refs.View) error {
+			o, err := v.Latest("figure_card", "card")
+			if err != nil {
+				return err
+			}
+			c, err = refs.Read[Card](o)
+			return err
+		}))
+		return c
+	}
+	parts := func() map[string]string {
+		out := map[string]string{}
+		for k, p := range card().Supplied {
+			out[k] = p.State
+		}
+		return out
+	}
+	equal(t, parts(), map[string]string{"sample": Absent, "code": Absent, "data": Absent})
+	for _, part := range s.Paper.Card.Supply {
+		must(t, supply(part, fs.Hash([]byte("data"))))
+	}
+	equal(t, parts(), s.Expected.Card.Parts)
+	equal(t, card().Numbers, []CardNumber{{"0.2", unsourcedText}})
+	equal(t, []any{card().Visible, card().Claimed}, []any{[]string{"上升"}, []string{"有因果"}})
+	must(t, supply("code", ""))
+	equal(t, parts()["code"], Provided)
+	run, old := runRef("new"), runRef("lost")
+	refused(t, verify("code", &run), "not_in_run")
+	is(t, verify("data", &old), refs.ErrNotFound)
+	paper := l.desked().paper.Ref
+	is(t, verify("data", &paper), refs.ErrKind)
+	must(t, verify("data", &run))
+	equal(t, parts()["data"], Verified)
+	must(t, verify("sample", nil))
+	equal(t, parts()["sample"], Provided)
+	// Data that was found in a run does not vouch for the number on the figure.
+	equal(t, card().Numbers, []CardNumber{{"0.2", unsourcedText}})
+	is(t, supply("figure", ""), refs.ErrInvalid)
+	is(t, supply("data", "abc"), refs.ErrInvalid)
+	is(t, verify("figure", nil), refs.ErrInvalid)
+	_, err = l.Verify(home, bot, VerifyRequest{Head: l.head("card", version), Part: "data"})
+	is(t, err, refs.ErrIdentity)
+	_, err = l.NewCard(home, me, CardRequest{Head: l.head("other", 0), Title: "a", Media: "image/png"})
+	is(t, err, refs.ErrInvalid)
+	_, err = l.NewCard(home, me, CardRequest{Head: l.head("bare", 0), Title: "a", Media: "image/png", Data: plot})
+	must(t, err)
+	_, err = l.Verify(home, me, VerifyRequest{Head: l.head("bare", 1), Part: "data", Run: &run})
+	refused(t, err, "part_absent")
+	l.revoked[run] = true
+	refused(t, verify("data", &run), Revoked)
+}
+
+func TestP13_V287_marks(t *testing.T) {
+	want := script(t).Expected.V287
+	old, _, _ := plan(t, "move")
+	l := newLab(t)
+	x := l.write(strings.Join(old[:3], "") + "\n\n" + old[3] + "\n")
+	l.mark(Marks{Margins: []Margin{{ID: "m", Anchor: l.words(old[2], old[2]), Text: "這裡要補一個對照"}}})
+	counter := Support{Ref: x.ofSentence(x.Structure.idOf(t, old[3])), Aspect: "inference", Relation: Contradicts, Reviewed: true}
+	l.claim("c", old[0], says("0", old[0], "速度和意願相關", counter))
+	y := l.write(strings.Join(want.Order, "\n\n") + "\n")
+	a := l.assess()
+	equal(t, []string{a.Tombstones[0].Text}, []string{want.Tombstone})
+	frozen := []int{}
+	if len(a.Claims[0].Assertions[0].Frozen) > 0 {
+		frozen = append(frozen, slices.Index(old[:], a.Claims[0].Places[0].Text), slices.Index(old[:], a.Tombstones[0].Text))
+	}
+	equal(t, frozen, want.Frozen)
+	places := l.follow2(l.desked().notes["body"].Is.Margins[0].Anchor)
+	equal(t, places[0].Text, want.Order[want.Margin_To])
+	equal(t, len(y.Alignment.Deleted), 1)
+}
+
+// Nothing that a hidden result holds may show, and an answer about it is the
+// same whether the place that was asked for exists or not.
+func TestHiddenResultsSayNothing(t *testing.T) {
+	for _, state := range []string{Protected, Revoked} {
+		l := newLab(t)
+		line := "回覆越快意願越高 0.31。"
+		l.write(line + "\n")
+		good, lost := at("new", "speed", "estimate"), at("new", "nothing", "estimate")
+		l.claim("c", line, says("0", line, "回覆越快意願越高", measured(good, Contradicts), l.of("a", nil)))
+		l.mark(Marks{Numbers: []Binding{{ID: "n", Anchor: l.words(line, "0.31"), Value: Formula{Loc: &good}}}, Margins: []Margin{{ID: "m", Anchor: l.words(line, "回覆"), Result: &good}}})
+		asked := l.scan(Query{Results: []ResultLoc{at("old", "speed", "estimate")}, Names: []string{"回覆"}, Direction: up})
+		equal(t, len(asked), 1)
+		equal(t, l.assess().states(0)[0], Conflict)
+		hide := func(on bool) {
+			if state == Revoked {
+				l.revoked[good.Ref] = on
+			} else {
+				l.blinded[good.Ref] = on
+			}
+		}
+		hide(true)
+		l.asked = nil
+		errs := []string{}
+		add := func(err error) {
+			refused(t, err, state)
+			errs = append(errs, err.Error())
+		}
+		for i, loc := range []ResultLoc{good, lost, at("new", "speed", "ci.hi")} {
+			_, err := l.Mentions(home, l.paper, Query{Results: []ResultLoc{loc}})
+			add(err)
+			_, err = l.SaveClaim(home, me, ClaimRequest{Head: l.head("d", 0), Paper: l.paper, Anchor: l.words(line, line), Assertions: []Assertion{says("0", line, "回覆", measured(loc, Supports))}})
+			add(err)
+			_, err = l.Differences(loc, at("old", "speed", "estimate"))
+			add(err)
+			if i > 0 {
+				_, err = l.Annotate(home, me, NotesRequest{Head: l.head("body", 1), Paper: l.paper, Marks: Marks{Numbers: []Binding{{ID: "n", Anchor: l.words(line, "0.31"), Value: Formula{Loc: &loc}}}}})
+				add(err)
+			}
+		}
+		slices.Sort(errs)
+		equal(t, len(slices.Compact(errs)), 1)
+		show := func() string {
+			b, err := json.Marshal([]any{l.assess(), l.report(), l.holds(line), l.steps(line, "sample")})
+			must(t, err)
+			return string(b)
+		}
+		first := show()
+		equal(t, l.asked, nil) // it was never opened
+		equal(t, strings.Contains(first, good.Ref.SHA256), false)
+		equal(t, strings.Contains(first, hidden(state)), true)
+		equal(t, l.assess().Claims[0].Assertions[0].State, "")
+		// The same page, whatever the result says.
+		l.runs["new"] = report("speed", "0.31", "0.09", 99)
+		equal(t, show(), first)
+		hide(false)
+		equal(t, l.report().Numbers[0].State, Agrees)
+	}
+}
+
+func TestSourcesAreAskedDownToTheBottom(t *testing.T) {
+	l := newLab(t)
+	ref := l.compared("comparison-0.0001.json")
+	x, err := load[Comparison](l.disk(), "comparison", ref)
+	must(t, err)
+	loc := cell(ref, "cells", "A", "estimate")
+	must(t, l.usable(home, Formula{Loc: &loc}))
+	l.revoked[x.Request.CommonNew] = true
+	refused(t, l.usable(home, Formula{Loc: &loc}), Revoked)
+	l.revoked, l.blinded = map[refs.Ref]bool{}, map[refs.Ref]bool{x.Request.CommonOld: true}
+	refused(t, l.usable(home, Formula{Loc: &loc}), Protected)
+	source, passage, claim := l.source("a", "published")
+	for _, ref := range []refs.Ref{source, passage, claim} {
+		l.blinded = map[refs.Ref]bool{ref: true}
+		refused(t, l.permitted(Derived, claim), Protected)
+	}
+	bare := &Store{Journal: l.Journal}
+	is(t, bare.permitted(Derived, claim), ErrNotWired)
+	for _, loc := range []ResultLoc{measuredAt("sun"), at("new", "speed", "n"), {runRef("new"), Locator{Output: &OutputAt{Path: "a.csv", SHA256: strings.Repeat("0", 64)}}}} {
+		_, err := bare.value(loc)
+		is(t, err, ErrNotWired)
+	}
+}
+
+func TestUsesOfEverything(t *testing.T) {
+	l := newLab(t)
+	source, passage, _ := l.source("a", "published")
+	line := "回覆越快意願越高 0.20。"
+	x := l.write(line + "\n")
+	old := at("old", "speed", "estimate")
+	l.past["h"] = past(t, nil)
+	h := l.past["h"].Versions[0].Ref
+	a := says("0", line, "回覆越快意願越高", l.of("a", nil), measured(old, Supports))
+	a.Hypothesis, a.Role = &h, Confirmatory
+	l.claim("c", line, a)
+	ref := l.compared("comparison-0.0001.json")
+	c, err := load[Comparison](l.disk(), "comparison", ref)
+	must(t, err)
+	l.mark(Marks{Numbers: []Binding{{ID: "n", Anchor: l.words(line, "0.20"), Value: Formula{Loc: new(cell(ref, "cells", "A", "estimate"))}}}})
+	here := x.ofSentence(x.Paragraphs[0].Sentences[0].ID)
+	uses := func(of refs.Ref) []library.Use {
+		out, err := l.Uses(home, []refs.Ref{of})
+		must(t, err)
+		return out
+	}
+	for _, x := range []struct {
+		of      refs.Ref
+		element string
+	}{{source, "0"}, {passage, "0"}, {l.lit["a"], "0"}, {runRef("old"), "0"}, {h, "0"}, {ref, "n"}, {c.Request.CommonNew, "n"}} {
+		equal(t, uses(x.of), []library.Use{{User: here, Element: x.element, Of: x.of}})
+	}
+	equal(t, uses(runRef("new")), []library.Use{})
+	// It follows the sentence, and needs no lock.
+	y := l.write("新加的一句話在前面。\n\n" + line + "\n")
+	must(t, l.Journal.Read(home, []refs.Lock{refs.Papers}, func(*refs.View) error {
+		equal(t, uses(source), []library.Use{{User: y.ofSentence(here.ID[strings.Index(here.ID, "#")+1:]), Element: "0", Of: source}})
+		return nil
+	}))
+	// The library finds the sentence when the source is withdrawn.
+	l.Library.Impact = l.Store
+	status, err := l.Library.SetStatus(home, me, library.StatusRequest{RequestID: l.head("", 0).RequestID, ID: source.ID, Status: library.Retracted, Reason: "合成", Affected: library.Affected{All: true}})
+	must(t, err)
+	b, err := json.Marshal(status)
+	must(t, err)
+	equal(t, strings.Contains(string(b), "paper/body#"), true)
+	// A real study never hears about a made-up one.
+	got, err := l.Uses(refs.Study{ID: "north"}, []refs.Ref{source})
+	must(t, err)
+	equal(t, got, []library.Use{})
+}
+
+func TestSentencesOfAnotherStudyResolve(t *testing.T) {
+	l := newLab(t)
+	x := l.write("甲句在这里说明。\n")
+	ref := x.ofSentence(x.Paragraphs[0].Sentences[0].ID)
+	o, err := l.Resolve(ref)
+	must(t, err)
+	text, err := refs.Read[string](o)
+	must(t, err)
+	equal(t, text, "甲句在这里说明。")
+	bad := ref
+	bad.SHA256 = strings.Repeat("0", 64)
+	_, err = l.Resolve(bad)
+	is(t, err, refs.ErrDigest)
+	bad = ref
+	bad.Version = 2
+	_, err = l.Resolve(bad)
+	is(t, err, refs.ErrNotFound)
+	_, err = l.Resolve(x.ref)
+	is(t, err, refs.ErrKind)
+	// Another way to write the same path is not another name.
+	d := l.disk()
+	for _, x := range []struct {
+		ref  refs.Ref
+		want error
+	}{
+		{refs.Ref{Study: home, Kind: "proposal", ID: "x", Version: 1}, refs.ErrKind},
+		{refs.Ref{Study: home, Kind: "paper", ID: "none", Version: 1}, refs.ErrNotFound},
+		{refs.Ref{Study: home, Kind: "paper", ID: "./paper", Version: 1, SHA256: l.desked().paper.Ref.SHA256}, refs.ErrNotFound},
+		{refs.Ref{Study: home, Kind: "sentence", ID: strings.Replace(ref.ID, "/", "/./", 1), Version: 1, SHA256: ref.SHA256}, refs.ErrNotFound},
+		{refs.Ref{Study: home, Kind: "sentence", ID: x.ref.ID, Version: 1}, refs.ErrNotFound},
+		{refs.Ref{Study: home, Kind: "comparison", ID: "x", Version: 1}, refs.ErrNotFound},
+	} {
+		if _, err := d.Resolve(x.ref); !errors.Is(err, x.want) {
+			t.Error(x.ref, err)
+		}
+	}
+	comparison := l.compared("comparison-0.0001.json")
+	comparison.Version = 1
+	_, err = d.Resolve(comparison)
+	is(t, err, refs.ErrNotFound)
+	_, err = load[Paper](d, "paper", x.ref)
+	is(t, err, refs.ErrKind)
+}
+
+func TestHiddenHypothesis(t *testing.T) {
+	l := newLab(t)
+	l.write("快覆提升溫暖。\n")
+	l.past["h"] = past(t, nil)
+	h := l.past["h"].Versions[0].Ref
+	a := says("0", "快覆提升溫暖。", "快覆提升溫暖", l.of("a", nil))
+	a.Hypothesis, a.Role = &h, Confirmatory
+	l.claim("c", "快覆提升溫暖。", a)
+	equal(t, l.assess().states(0)[0], Supported)
+	l.blinded[h] = true
+	got := l.assess().Claims[0].Assertions[0]
+	equal(t, got, Judged{ID: "0", Span: a.Span, Text: a.Text, Restricted: protectedText})
+	_, err := l.Timeline(h)
+	refused(t, err, Protected)
+}
+
+func TestRunsOfTheArchive(t *testing.T) {
+	runs := t.TempDir()
+	_, _, err := baseline.Run("../../examples/p06-app/python-A.manifest.json", runs)
+	must(t, err)
+	dirs, err := os.ReadDir(runs)
+	must(t, err)
+	dir := filepath.Join(runs, dirs[0].Name())
+	v, err := baseline.OpenVerified(dir)
+	must(t, err)
+	ref := refs.Ref{Study: home, Kind: "run", ID: filepath.Base(dir), SHA256: v.RunSHA256()}
+	out := v.Record.Outputs[0]
+	v.Close()
+	trusted := error(nil)
+	a := Archive{refs.Archive{Runs: runs, Trust: func(refs.Study, string, string) error { return trusted }}}
+	got, err := a.Result(ref)
+	must(t, err)
+	if got.Report == nil || got.EndedAt.IsZero() || !slices.Contains(got.Files, out.SHA256) || got.ModelSHA256 == "" {
+		t.Fatal(got)
+	}
+	b, err := a.Output(ref, out.Path, out.SHA256)
+	must(t, err)
+	equal(t, fs.Hash(b), out.SHA256)
+	_, err = a.Output(ref, out.Path, strings.Repeat("0", 64))
+	is(t, err, refs.ErrDigest)
+	bad := ref
+	bad.SHA256 = strings.Repeat("0", 64)
+	_, err = a.Result(bad)
+	is(t, err, refs.ErrDigest)
+	bad = ref
+	bad.ID = "../" + ref.ID
+	_, err = a.Result(bad)
+	is(t, err, refs.ErrNotFound)
+	trusted = errors.New("not trusted")
+	_, err = a.Result(ref)
+	is(t, err, trusted)
+	a.Trust = nil
+	_, err = a.Result(ref)
+	is(t, err, refs.ErrKind)
+}
