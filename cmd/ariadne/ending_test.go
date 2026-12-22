@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"net"
 	"os"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -36,6 +38,11 @@ func TestCoreEnds(t *testing.T) {
 				f.api.ask(t, 200, "tasks/"+id, nil, &v)
 				return len(v.Agent.Turns) == 1 && (v.Agent.Turns[0].Exec == "intent" || v.Agent.Turns[0].Exec == "started")
 			})
+			// A connection without a request keeps the listener busy for longer
+			// than the first turn takes. No second turn may start meanwhile.
+			idle, e := net.Dial("tcp", strings.TrimPrefix(f.api.URL, "http://"))
+			require(t, e)
+			defer idle.Close()
 			var core serve.Core
 			f.api.ask(t, 200, "core", nil, &core)
 			require(t, syscall.Kill(core.PID, syscall.SIGTERM))
