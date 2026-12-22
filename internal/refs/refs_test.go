@@ -330,6 +330,30 @@ func TestParse(t *testing.T) {
 	}
 }
 
+// What an existing project holds is registered under the library lock.
+func TestInventoryKinds(t *testing.T) {
+	t.Parallel()
+	j := fresh(t)
+	for kind, file := range map[string]string{
+		"inventory": "inventories/t01@synthetic/start/v1.json", "oldtable": "oldtables/t01@synthetic/start/v1.json", "script_map": "script-map/t01@synthetic/v1.json",
+	} {
+		o, err := put(j, kind, kind, Sole, 0, text{kind})
+		must(t, err)
+		b, err := j.Root.ReadFile(file)
+		must(t, err)
+		if string(b) != string(o.Content) {
+			t.Fatal(kind, string(b))
+		}
+		got, err := j.Resolve(o.Ref)
+		must(t, err)
+		if got.Ref != o.Ref {
+			t.Fatal(got.Ref)
+		}
+	}
+	_, err := put(j, "second", "script_map", "other", 0, text{})
+	is(t, err, ErrInvalid)
+}
+
 func TestArchive(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

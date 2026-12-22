@@ -47,6 +47,9 @@ var kinds = map[string]place{
 	"idea":       {lock: Library, top: "ideas"},
 	"direction":  {lock: Library, top: "directions"},
 	"suggestion": {lock: Library, top: "suggestions", shape: single},
+	"inventory":  {lock: Library, top: "inventories"},
+	"oldtable":   {lock: Library, top: "oldtables"},
+	"script_map": {lock: Library, top: "script-map", sole: true},
 
 	"construct":  {lock: Models, top: "dictionary", group: "constructs"},
 	"measure":    {lock: Models, top: "dictionary", group: "measures"},
