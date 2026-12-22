@@ -112,12 +112,37 @@ func (r *Runner) conclude(j *jobs.Job, a answer) (string, *jobs.Receipt, error) 
 		kept.Reasons = a.seen.Reasons
 		a.seen = kept
 	}
+	if a.seen.Turn != "" && !follows(old.Observation, a.seen) {
+		// Another reader has recorded a newer reading in the meantime.
+		return "running", nil, nil
+	}
 	if old.Observation == nil || !reflect.DeepEqual(*old.Observation, a.seen) {
 		if e = r.Store.Emit(observed, j.TaskID, "", a.seen); e != nil {
 			return "", nil, e
 		}
 	}
 	return a.state, a.receipt, a.err
+}
+
+// follows reports whether a reading can come after an earlier one. A known Work
+// does not leave its request, and its content changes only with its revision.
+func follows(old *Observation, now Observation) bool {
+	if old == nil {
+		return true
+	}
+	all := func(o Observation) []Work {
+		if o.Adopted != nil {
+			return append(slices.Clone(o.Works), *o.Adopted)
+		}
+		return o.Works
+	}
+	list := all(now)
+	for _, w := range all(*old) {
+		if !slices.ContainsFunc(list, func(x Work) bool { return x == w || x.ID == w.ID && x.Revision > w.Revision }) {
+			return false
+		}
+	}
+	return true
 }
 
 // shown hides remote text that repeats a restricted original.
@@ -137,8 +162,8 @@ func (r *Runner) assess(ctx context.Context, j *jobs.Job) answer {
 	}
 	seen := r.blank(j)
 	reject := func(reason string) answer {
-		seen.Reasons = []string{reason}
-		return answer{state: "unverified", seen: seen}
+		// Nothing of a refused answer is kept.
+		return answer{state: "unverified", seen: r.blank(j, reason)}
 	}
 	fault := func(e error) answer {
 		if errors.Is(e, jobs.ErrUnverified) {
@@ -163,6 +188,14 @@ func (r *Runner) assess(ctx context.Context, j *jobs.Job) answer {
 	}
 	if me.Conversation != y.Conversation {
 		return reject("conversation_mismatch")
+	}
+	if x.Executor.Fingerprint() != j.Executor {
+		return reject("identity_mismatch")
+	}
+	// Whatever is recorded now must reappear in an answer that comes later.
+	known, e := Read(r.Store, j.ID)
+	if e != nil {
+		return answer{err: e}
 	}
 	s, e := c.request(ctx, RequestID(j.ID))
 	if status(e) == 404 && refused(e, "not_found") {
@@ -190,6 +223,12 @@ func (r *Runner) assess(ctx context.Context, j *jobs.Job) answer {
 	if s.adopted != nil {
 		w := r.shown(*s.adopted)
 		seen.Adopted = &w
+	}
+	if !follows(known.Observation, seen) {
+		return reject("works_changed")
+	}
+	if seen.Adopted != nil {
+		w := *seen.Adopted
 		if !slices.ContainsFunc(results, func(x Work) bool { return x.ID == w.ID }) {
 			results = append(results, w)
 		}
@@ -340,12 +379,9 @@ func (r *Runner) executed(ctx context.Context, id string, want AgentTarget) ([]s
 // not show at that revision. They only suggest reading the request again and
 // never join its set.
 func (r *Runner) Hints(ctx context.Context, id string) ([]Work, error) {
-	j, e := r.Store.Get(id)
+	j, e := r.current(ctx, id)
 	if e != nil {
 		return nil, e
-	}
-	if j.Yuki == nil || j.Yuki.Origin != r.Client.origin || j.Yuki.Entry != r.Client.entry {
-		return nil, jobs.ErrUnverified
 	}
 	list, e := r.Client.workEvents(ctx, j.Yuki.Conversation)
 	if e != nil {
@@ -360,8 +396,10 @@ func (r *Runner) Hints(ctx context.Context, id string) ([]Work, error) {
 		known = state.Observation.Works
 	}
 	var out []Work
-	for _, w := range distinct(append(slices.Clone(known), list...))[len(known):] {
-		out = append(out, r.shown(w))
+	for _, w := range list {
+		if !slices.ContainsFunc(append(slices.Clone(known), out...), func(x Work) bool { return x.ID == w.ID && x.Revision == w.Revision }) {
+			out = append(out, r.shown(w))
+		}
 	}
 	return out, nil
 }

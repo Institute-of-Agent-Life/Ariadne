@@ -47,6 +47,8 @@ type Draft struct {
 	SourceChanged bool `json:"source_changed,omitempty"`
 	// Withheld marks a text that failed the disclosure check. It is not stored.
 	Withheld bool `json:"withheld,omitempty"`
+	// WithheldID tells two withheld texts of one source apart.
+	WithheldID string `json:"withheld_id,omitempty"`
 }
 
 // Query records that the researcher asked for the open decisions of a study.
@@ -152,17 +154,18 @@ func (c *Connector) Pull(ctx context.Context) (Counts, error) {
 	}); e != nil {
 		return at.Counts, e
 	}
-	x, e := c.Client.Connect(ctx)
-	if e != nil {
-		return at.Counts, e
-	}
-	if x.Executor.Fingerprint() != c.Access.Recipient {
-		return at.Counts, fmt.Errorf("%w: Yuki 執行身份已改變", policy.ErrDenied)
-	}
 	passed := map[string]bool{at.After: true}
 	for {
-		if e = c.Store.Locked(c.permitted); e != nil {
+		if e := c.Store.Locked(c.permitted); e != nil {
 			return at.Counts, e
+		}
+		// The entry may have been bound to someone else since the last page.
+		x, e := c.Client.Connect(ctx)
+		if e != nil {
+			return at.Counts, e
+		}
+		if x.Executor.Fingerprint() != c.Access.Recipient {
+			return at.Counts, fmt.Errorf("%w: Yuki 執行身份已改變", policy.ErrDenied)
 		}
 		events, e := c.Client.Events(ctx, c.Conversation, at.After)
 		if e != nil || len(events) == 0 {
@@ -189,14 +192,14 @@ func (c *Connector) Pull(ctx context.Context) (Counts, error) {
 // interruption in between makes the next pull read the page again.
 func (c *Connector) store(events []yuki.Event, base Source, me yuki.Me, file string, old cursor, next *cursor) error {
 	// The disclosure check takes dispatch.lock itself.
-	hidden := map[string]bool{}
-	for _, ev := range events {
+	hidden := make([]bool, len(events))
+	for i, ev := range events {
 		if idea.MatchString(ev.Text) && mine(ev, me) {
 			e := c.Catalog.Check(c.Store, c.Access, []byte(ev.Text))
 			if e != nil && !errors.Is(e, egress.ErrRestricted) {
 				return e
 			}
-			hidden[ev.ID] = e != nil
+			hidden[i] = e != nil
 		}
 	}
 	return c.Store.Locked(func() error {
@@ -210,8 +213,8 @@ func (c *Connector) store(events []yuki.Event, base Source, me yuki.Me, file str
 		if now.After != old.After {
 			return fmt.Errorf("%w: 另一個讀取已推進游標", jobs.ErrConflict)
 		}
-		for _, ev := range events {
-			if e := c.keep(ev, base, me, hidden[ev.ID], &next.Counts); e != nil {
+		for i, ev := range events {
+			if e := c.keep(ev, base, me, hidden[i], &next.Counts); e != nil {
 				return e
 			}
 		}
@@ -236,7 +239,7 @@ func (c *Connector) keep(ev yuki.Event, source Source, me yuki.Me, hidden bool, 
 	if m := idea.FindStringSubmatch(ev.Text); m != nil {
 		draft = Draft{Target: Target{m[1], m[2], m[3], m[4]}, Text: m[5], Withheld: hidden}
 		if hidden {
-			draft.Text = ""
+			draft.Text, draft.WithheldID = "", digest([]string{source.id(), m[5]})
 		}
 	} else if m := pending.FindStringSubmatch(ev.Text); m != nil {
 		asked = m[1]
@@ -250,7 +253,7 @@ func (c *Connector) keep(ev yuki.Event, source Source, me yuki.Me, hidden bool, 
 	}
 	if first.ID != "" || old.ID != "" {
 		n.Repeated++
-		if first.ID == "" || first.SourceChanged || first.Target == draft.Target && first.Text == draft.Text && first.Withheld == draft.Withheld {
+		if first.ID == "" || first.SourceChanged || first.Target == draft.Target && first.Text == draft.Text && first.Withheld == draft.Withheld && first.WithheldID == draft.WithheldID {
 			return nil
 		}
 		first.SourceChanged = true

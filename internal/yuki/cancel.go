@@ -2,6 +2,7 @@ package yuki
 
 import (
 	"context"
+	"slices"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
@@ -72,12 +73,20 @@ func (r *Runner) stop(ctx context.Context, j *jobs.Job, seen Observation, explic
 }
 
 // claim journals the command before it is sent, so that two followers of one
-// job do not both send it.
+// job do not both send it. Another reader may have closed the job or seen a
+// newer revision since. Then the command is not sent.
 func (r *Runner) claim(j *jobs.Job, c Cancellation, explicit bool) (mine bool, e error) {
 	e = r.Store.Locked(func() error {
+		now, e := r.Store.Get(j.ID)
+		if e != nil {
+			return e
+		}
 		state, e := Read(r.Store, j.ID)
 		if e != nil {
 			return e
+		}
+		if o := state.Observation; now.Exec != "started" || !now.StopRequested || o == nil || !slices.ContainsFunc(o.Works, func(w Work) bool { return w.Active && w.ID == c.WorkID && w.Revision == c.Revision }) {
+			return nil
 		}
 		for _, old := range state.Cancels {
 			under := old.State == "sent" && c.SentAt.Sub(old.SentAt) <= r.Client.timeout

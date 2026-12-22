@@ -155,6 +155,12 @@ func Open(ch Channel) (*Client, error) {
 func (c *Client) Origin() string { return c.origin }
 func (c *Client) Entry() string  { return c.entry }
 
+// holds reports whether a value contains the token.
+func (c *Client) holds(v any) bool {
+	b, e := json.Marshal(v)
+	return e != nil || bytes.Contains(b, []byte(c.token))
+}
+
 // exchange returns ErrOffline when no complete answer arrived.
 func (c *Client) exchange(ctx context.Context, method, path string, body any) (int, []byte, error) {
 	var in io.Reader

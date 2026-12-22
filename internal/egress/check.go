@@ -345,6 +345,38 @@ func (c *Catalog) Check(s *jobs.Store, a Access, data []byte) error {
 		return c.inspect(sel, string(data), a.Level == "full")
 	})
 }
+
+// Recheck repeats Check for the content of one delivery that already passed.
+// That delivery does not count against its own grant again.
+func (c *Catalog) Recheck(s *jobs.Store, id string, data []byte) (Record, error) {
+	var r Record
+	e := s.Locked(func() error {
+		raw, e := s.Root.ReadFile(receipt(id))
+		if e != nil || json.Unmarshal(raw, &r) != nil || !r.valid() {
+			return ErrRestricted
+		}
+		st, e := audit(s.Root, r.Access)
+		if e != nil {
+			return e
+		}
+		r = st.records[id]
+		if !r.Passed || hash(data) != r.SHA256 {
+			return ErrRestricted
+		}
+		delete(st.records, id)
+		sel, e := c.authorize(s, r.Access, st.records)
+		if e != nil {
+			return e
+		}
+		if sel.digest != r.SelectionSHA256 {
+			return ErrRestricted
+		}
+		return c.inspect(sel, string(data), r.Level == "full")
+	})
+	return r, e
+}
+
+// Log returns text that may be written to a log, or nothing.
 func (c *Catalog) Log(data []byte) string {
 	if c.inspect(selection{}, string(data), false) != nil {
 		return ""

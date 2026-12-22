@@ -219,11 +219,11 @@ func readWork(o *object) Work {
 	return Work{o.id("work_id"), o.id("state"), o.number("revision"), o.nullable("reason"), o.flag("active")}
 }
 
-// distinct keeps the first copy of each (work, revision).
+// distinct drops repeats. Copies that differ all stay.
 func distinct(list []Work) []Work {
 	var out []Work
 	for _, w := range list {
-		if !slices.ContainsFunc(out, func(x Work) bool { return x.ID == w.ID && x.Revision == w.Revision }) {
+		if !slices.Contains(out, w) {
 			out = append(out, w)
 		}
 	}
@@ -435,7 +435,7 @@ func (c *Client) workEvents(ctx context.Context, conversation string) ([]Work, e
 			out = append(out, readWork(o))
 		}
 	}
-	return distinct(out), *bad
+	return out, *bad
 }
 
 func sameTarget(a string, b json.RawMessage) bool {

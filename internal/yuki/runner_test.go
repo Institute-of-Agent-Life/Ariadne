@@ -3,9 +3,12 @@ package yuki
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +19,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/yuki/yukitest"
 )
@@ -412,13 +416,124 @@ func TestCancelLateRoot(t *testing.T) {
 	l.clocked(1)
 	j, e = l.Follow(t.Context(), j.ID)
 	paused(t, e)
-	c.attach(svc, nil)
+	c.attach(svc, yukitest.Root("existing", "succeeded", 5, false))
 	l.clocked(1)
 	j, e = l.Follow(t.Context(), j.ID)
 	must(t, e)
-	if j.Outcome != "stopped" || !slices.Equal(j.Receipt.Keys, []string{"w1@2", "w2@9"}) || svc.Cancels()["existing"] != 0 {
+	if j.Outcome != "stopped" || !slices.Equal(j.Receipt.Keys, []string{"w1@2", "w2@9", "existing@5"}) || svc.Cancels()["existing"] != 0 {
 		t.Fatal(j.Outcome, j.Receipt, svc.Cancels())
 	}
+}
+
+// A reading that loses a known Work, moves it back or contradicts itself does
+// not show that everything stopped.
+func TestBrokenHistory(t *testing.T) {
+	t.Parallel()
+	running := []map[string]any{yukitest.Root("w1", "running", 2, true), yukitest.Root("w2", "running", 2, true)}
+	done := yukitest.Root("w1", "cancelled", 3, false)
+	for name, x := range map[string]struct {
+		works  []map[string]any
+		reason string
+	}{
+		"missing":       {[]map[string]any{done}, "works_changed"},
+		"moved back":    {[]map[string]any{done, yukitest.Root("w2", "cancelled", 1, false)}, "works_changed"},
+		"same revision": {[]map[string]any{done, yukitest.Root("w2", "cancelled", 2, false)}, "works_changed"},
+		"two answers":   {[]map[string]any{done, yukitest.Root("w2", "cancelled", 3, false), yukitest.Root("w2", "cancelled", 3, true)}, "response_invalid"},
+	} {
+		l, svc := serving(t, "summary")
+		works := running
+		svc.View = func(string) yukitest.View {
+			return yukitest.View{Turn: "ended", Outcome: "reply", Works: works}
+		}
+		l.clocked(0)
+		j, e := l.Delegate(t.Context(), l.request)
+		paused(t, e)
+		works = x.works
+		must(t, l.Store.Control(j.ID, "stop"))
+		j, e = l.Follow(t.Context(), j.ID)
+		must(t, e)
+		if j.Exec != "unverified" || l.reasons() != x.reason || len(l.state().Observation.Works) != 2 || len(svc.Cancels()) != 0 {
+			t.Error(name, j.Exec, l.reasons(), svc.Cancels())
+		}
+		again := l.request
+		again.ID, again.StepKey = "second", "second"
+		if _, e = l.Delegate(t.Context(), again); !errors.Is(e, jobs.ErrConflict) {
+			t.Error(name, "opened the step", e)
+		}
+	}
+}
+
+// Two readers overtake each other between the reading and the store.
+func TestOvertaken(t *testing.T) {
+	t.Parallel()
+	start := func(t *testing.T) (*lab, *yukitest.Service, *jobs.Job) {
+		l, svc := serving(t, "summary")
+		svc.View = func(string) yukitest.View {
+			return yukitest.View{Works: []map[string]any{yukitest.Root("w1", "running", 1, true)}, Turn: "running"}
+		}
+		l.clocked(0)
+		j, e := l.Delegate(t.Context(), l.request)
+		paused(t, e)
+		return l, svc, j
+	}
+	t.Run("closed", func(t *testing.T) {
+		l, svc, j := start(t)
+		must(t, l.Store.Control(j.ID, "stop"))
+		j = l.job()
+		a := l.assess(t.Context(), j)
+		// Meanwhile a second process finds that the binding differs.
+		svc.Edit = func(m map[string]any) { m["payload_hash"] = strings.Repeat("0", 64) }
+		_, e := l.reopen(l.channel).Follow(t.Context(), j.ID)
+		must(t, e)
+		must(t, l.apply(j, a, 0))
+		sent, e := l.stop(t.Context(), j, a.seen, true)
+		must(t, e)
+		if len(sent) != 0 || len(svc.Cancels()) != 0 || l.job().Exec != "unverified" {
+			t.Fatal(sent, svc.Cancels(), l.job().Exec)
+		}
+	})
+	t.Run("newer", func(t *testing.T) {
+		l, svc, j := start(t)
+		must(t, l.Store.Control(j.ID, "stop"))
+		a := l.assess(t.Context(), l.job())
+		svc.View = func(string) yukitest.View {
+			return yukitest.View{Turn: "running", Works: []map[string]any{yukitest.Root("w1", "running", 2, true), yukitest.Root("w2", "running", 1, true)}}
+		}
+		b := l.assess(t.Context(), l.job())
+		must(t, l.apply(j, b, 0))
+		must(t, l.apply(j, a, 0))
+		if works := l.state().Observation.Works; len(works) != 2 || works[0].Revision != 2 || l.job().Exec != "started" {
+			t.Fatal("an older reading replaced a newer one", works)
+		}
+		if sent, e := l.stop(t.Context(), j, a.seen, true); e != nil || len(sent) != 0 {
+			t.Fatal("cancelled by an older reading", sent, e)
+		}
+	})
+	t.Run("own answers", func(t *testing.T) {
+		l, svc, j := start(t)
+		// Each answer names itself. None may be lost or handed over twice.
+		reads := svc.Count("", "/")
+		var wg sync.WaitGroup
+		for i := range 20 {
+			wg.Go(func() {
+				seen := l.blank(j, fmt.Sprint("reader-", i))
+				if e := l.apply(j, answer{state: "running", seen: seen}, 0); e != nil {
+					t.Error(e)
+				}
+			})
+		}
+		wg.Wait()
+		log, e := l.Store.Root.ReadFile("events.jsonl")
+		must(t, e)
+		for i := range 20 {
+			if n := bytes.Count(log, fmt.Appendf(nil, `"reader-%d"`, i)); n != 1 {
+				t.Error("reader", i, "recorded", n)
+			}
+		}
+		if svc.Count("", "/") != reads {
+			t.Error("an answer was replaced by another reading")
+		}
+	})
 }
 
 // A changed revision is reported and not retried. The next call uses it.
@@ -531,7 +646,7 @@ func TestChangedEntry(t *testing.T) {
 		}
 	}
 	// The entry may be bound to someone else while a request is running.
-	for field, reason := range map[string]string{"request_person_id": "person_mismatch", "conversation_id": "conversation_mismatch", "binding_id": "response_invalid"} {
+	for field, reason := range map[string]string{"person_id": "identity_mismatch", "request_person_id": "person_mismatch", "conversation_id": "conversation_mismatch", "binding_id": "response_invalid"} {
 		l, svc := serving(t, "summary")
 		reads := 0
 		svc.View = func(string) yukitest.View {
@@ -548,16 +663,30 @@ func TestChangedEntry(t *testing.T) {
 		}
 	}
 	// After a restart the identity is read again before the request is.
-	for field, reason := range map[string]string{"request_person_id": "person_mismatch", "conversation_id": "conversation_mismatch", "binding_id": "response_invalid"} {
+	for field, reason := range map[string]string{"device": "identity_mismatch", "instance": "identity_mismatch", "person_id": "identity_mismatch", "request_person_id": "person_mismatch", "conversation_id": "conversation_mismatch", "binding_id": "response_invalid"} {
 		l, svc := serving(t, "summary")
-		svc.View = func(string) yukitest.View { return yukitest.View{Turn: "running"} }
+		svc.View = func(string) yukitest.View {
+			return yukitest.View{Turn: "running", Works: []map[string]any{yukitest.Root("w1", "running", 1, true)}}
+		}
 		l.clocked(0)
 		j, e := l.Delegate(t.Context(), l.request)
 		paused(t, e)
-		svc.Handle = changedMe(field)
+		must(t, l.Store.Control(j.ID, "stop"))
+		ch := l.channel
+		switch field {
+		case "device":
+			ch.DeviceID = "device-2"
+		case "instance":
+			ch.InstanceID = "instance-2"
+		default:
+			svc.Handle = changedMe(field)
+		}
 		reads := svc.Count("GET", "/client/v1/requests/")
-		j, e = l.reopen(l.channel).Follow(t.Context(), j.ID)
+		j, e = l.reopen(ch).Follow(t.Context(), j.ID)
 		must(t, e)
+		if len(svc.Cancels()) != 0 {
+			t.Error("cancelled under another identity", field)
+		}
 		if j.Exec != "unverified" || l.reasons() != reason || svc.Count("GET", "/client/v1/requests/") != reads {
 			t.Error(field, j.Exec, l.reasons())
 		}
@@ -587,6 +716,45 @@ func TestRevoked(t *testing.T) {
 		j, e := l.Delegate(t.Context(), l.request)
 		if !errors.Is(e, policy.ErrDenied) || svc.Count("", "/") != reads || j.Exec != "abandoned" || j.CostState != "settled" || l.reasons() != "not_sent" {
 			t.Fatal(e, svc.Count("", "/"), reads, j.Exec, j.CostState, l.reasons())
+		}
+	})
+	// The last moment before the submission starts, in its first or second check.
+	for name, lower := range map[string]bool{"grant": false, "disclosure": true} {
+		t.Run("sending-"+name, func(t *testing.T) {
+			l, svc := serving(t, "full")
+			l.request.Access.Level = "full"
+			l.fault = func(at string) {
+				if at != "submit" {
+					return
+				}
+				l.fault = nil
+				if !lower {
+					l.revoke()
+					return
+				}
+				p, e := policy.Current(l.Store, "t01")
+				must(t, e)
+				p.Channels["yuki"] = policy.Channel{Fingerprint: l.request.Access.Recipient, Autonomy: "explore", Egress: "summary"}
+				must(t, policy.Publish(l.Store, p, true, p.Version))
+			}
+			j, e := l.Delegate(t.Context(), l.request)
+			if e == nil || svc.Count("POST", "/") != 0 || j.Exec != "abandoned" || j.CostState != "settled" {
+				t.Fatal(e, svc.Count("POST", "/"), j.Exec, j.CostState)
+			}
+		})
+	}
+	t.Run("hints", func(t *testing.T) {
+		l, svc := serving(t, "summary")
+		j, e := l.Delegate(t.Context(), l.request)
+		must(t, e)
+		svc.Handle = changedMe("person_id")
+		if _, e = l.Hints(t.Context(), j.ID); !errors.Is(e, policy.ErrDenied) {
+			t.Error("hints under another identity", e)
+		}
+		before := svc.Count("", "/")
+		l.revoke()
+		if _, e = l.Hints(t.Context(), j.ID); !errors.Is(e, policy.ErrDenied) || svc.Count("", "/") != before {
+			t.Error("hints after the withdrawal", e)
 		}
 	})
 	t.Run("accepted", func(t *testing.T) {
@@ -638,6 +806,32 @@ func TestSummaryBodies(t *testing.T) {
 			t.Error("not refused", name, e)
 		}
 	}
+	// The other fields of a request are checked like its text, and the token
+	// is refused before anything is stored.
+	files := func() (n int) {
+		must(t, fs.WalkDir(l.Store.Root.FS(), ".", func(_ string, d fs.DirEntry, e error) error {
+			if e == nil && !d.IsDir() {
+				n++
+			}
+			return e
+		}))
+		return n
+	}
+	before, first := files(), l.request
+	for name, edit := range map[string]func(){
+		"version": func() { l.request.InputVersion = keys[2] },
+		"part":    func() { l.request.InputVersion = "v1-" + keys[2] },
+		"work":    func() { l.request.Work = keys[2] },
+		"token":   func() { l.request.InputVersion = synthetic },
+		"origin":  func() { l.request.OriginStep = synthetic },
+	} {
+		l.request = first
+		l.request.ID, l.request.StepKey, l.request.OriginStep, l.request.References = name, name, name, []egress.Reference{safe}
+		edit()
+		if _, e := l.Delegate(t.Context(), l.request); !errors.Is(e, egress.ErrRestricted) || strings.Contains(e.Error(), synthetic) || files() != before {
+			t.Error("not refused before it was stored:", name, e)
+		}
+	}
 	bodies := strings.Join(svc.Bodies(), "\n")
 	if svc.Count("POST", "/") != 1 || !strings.Contains(bodies, "-0.345329896") {
 		t.Fatal(svc.Count("POST", "/"), bodies)
@@ -651,6 +845,78 @@ func TestSummaryBodies(t *testing.T) {
 	}
 	t.Logf("%d requests searched for %d keys and %d texts", len(svc.Bodies()), len(keys), len(texts))
 	l.sound()
+}
+
+// A grant for one study does not carry the content of another one.
+func TestOtherStudy(t *testing.T) {
+	t.Parallel()
+	for name, edit := range map[string]func(*lab){
+		"study": func(l *lab) {
+			// The grant belongs to t02. The channel of t01 allows summaries.
+			o := policy.Object{Study: "t02"}
+			fp := l.request.Access.Recipient
+			policy.Attach(l.Store, func(*jobs.Job) (policy.Object, error) { return o, nil })
+			must(t, policy.Publish(l.Store, policy.Policy{Study: "t02", Channels: l.policy.Channels, Grants: []policy.Grant{{ID: "delegate", Fingerprint: fp, Action: "yuki_delegate", Object: o, ExpiresAt: time.Now().Add(time.Hour)}}}, true, 0))
+			p, e := policy.Current(l.Store, "t01")
+			must(t, e)
+			p.Grants = nil
+			must(t, policy.Publish(l.Store, p, true, p.Version))
+		},
+		"channel": func(l *lab) { l.request.Access.Channel = "other" },
+	} {
+		l, svc := serving(t, "summary")
+		edit(l)
+		if _, e := l.Delegate(t.Context(), l.request); !errors.Is(e, policy.ErrDenied) || svc.Count("", "/") != 0 {
+			t.Error(name, e, svc.Count("", "/"))
+		}
+		if _, e := l.Store.Root.Stat("egress"); e == nil {
+			t.Error("staged content for", name)
+		}
+	}
+}
+
+// A grant for one excerpt covers one delegation, its repeats included.
+func TestCountedExcerpt(t *testing.T) {
+	t.Parallel()
+	l, svc := serving(t, "excerpt")
+	keys, _ := originals(t)
+	run := lineage.Open(archive.runs + "/" + archive.run)
+	rec, e := run.Record(keys[0])
+	must(t, e)
+	text := *rec.Text
+	name := strings.Repeat("a", 32)
+	id := "sel-" + digest([]byte(archive.run + "\n" + name))[:32]
+	d := run.Declaration
+	file, e := json.Marshal(map[string]any{"schema": "ariadne.selection/v1", "id": id, "request_id": name, "synthetic": d.Synthetic,
+		"context": map[string]any{"study": d.Study.ID, "branch": d.Branch.ID, "run": archive.run},
+		"items":   []any{map[string]any{"run": archive.run, "record": keys[0], "start": 0, "end": len([]rune(text)), "text": text, "record_sha256": digest([]byte(text)), "unit": *rec.Unit}}})
+	must(t, e)
+	must(t, l.Store.Root.MkdirAll("selections/"+id, 0700))
+	must(t, l.Store.Root.WriteFile("selections/"+id+"/selection.json", file, 0600))
+	record, e := os.ReadFile(archive.runs + "/" + archive.run + "/run.json")
+	must(t, e)
+	p, e := policy.Current(l.Store, "t01")
+	must(t, e)
+	fp := l.request.Access.Recipient
+	p.Grants = append(p.Grants, policy.Grant{ID: "read", Fingerprint: fp, Action: "read_excerpt", Limits: budget.Limits{Count: 1}, ExpiresAt: time.Now().Add(time.Hour),
+		Object: policy.Object{Study: "t01", BaseRunSHA256: digest(record), Selection: id, SelectionSHA256: digest(file)}})
+	must(t, policy.Publish(l.Store, p, true, p.Version))
+	l.request.Access = egress.Access{Recipient: fp, Study: "t01", Channel: "yuki", Level: "excerpt", PolicyVersion: 2, Selection: id, GrantID: "read"}
+	l.say("請核對這一條：" + text)
+	for range 2 {
+		j, e := l.Delegate(t.Context(), l.request)
+		must(t, e)
+		if j.Exec != "exited" || svc.Count("POST", "/") != 1 {
+			t.Fatal(j.Exec, svc.Count("POST", "/"))
+		}
+	}
+	if !strings.Contains(strings.Join(svc.Bodies(), "\n"), text[:12]) {
+		t.Error("the excerpt was not sent")
+	}
+	l.request.ID, l.request.StepKey, l.request.OriginStep = "second", "second", "second"
+	if _, e := l.Delegate(t.Context(), l.request); !errors.Is(e, egress.ErrRestricted) || svc.Count("POST", "/") != 1 {
+		t.Fatal("the grant was used twice", e)
+	}
 }
 
 // The service may repeat an original in a reason. It is not stored.

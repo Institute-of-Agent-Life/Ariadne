@@ -251,6 +251,27 @@ func TestRepeatedDelivery(t *testing.T) {
 			t.Error(i, list, n)
 		}
 	}
+	// One page repeats an event with other content. Each copy is checked alone
+	// and the first one decides.
+	const open, shut, other = "#ariadne idea t01/base/x@1 初次", "#ariadne idea t01/base/x@1 見 c00002", "#ariadne idea t01/base/x@1 見 c00003"
+	for i, x := range []struct {
+		first, second     string
+		withheld, changed bool
+	}{{shut, open, true, true}, {open, shut, false, true}, {shut, other, true, true}, {shut, shut, true, false}} {
+		c := connector(t, t.TempDir(), svc.URL, "notes", true)
+		svc.set(say("e-1", x.first), say("e-1", x.second))
+		_, e := c.Pull(t.Context())
+		must(t, e)
+		list := drafts(t, c.Store)
+		if len(list) != 1 || list[0].Withheld != x.withheld || list[0].SourceChanged != x.changed || (list[0].Text == "") != x.withheld {
+			t.Error(i, list)
+		}
+		for name, b := range files(t, c.Store, "") {
+			if strings.Contains(b, "c0000") {
+				t.Error("a withheld text was stored in", name)
+			}
+		}
+	}
 	// The same event id of another conversation is another source.
 	if a, b := (Source{"o", "e", "c", "1"}), (Source{"o", "e", "c1", ""}); a.id() == b.id() {
 		t.Error("sources collide")
@@ -358,6 +379,36 @@ func TestRevokedPull(t *testing.T) {
 		if when == "before" && svc.Count("", "/") != calls {
 			t.Error("read after the withdrawal")
 		}
+	}
+}
+
+// The entry is bound to someone else after the first page.
+func TestReboundPull(t *testing.T) {
+	svc := converse(t)
+	c := connector(t, t.TempDir(), svc.URL, "notes", true)
+	var list []message
+	for i := range yuki.PageSize + 1 {
+		list = append(list, say(fmt.Sprint("e-", i), "#ariadne idea t01/base/x@1 一"))
+	}
+	svc.set(list...)
+	handle, rebound := svc.Handle, false
+	svc.Handle = func(w http.ResponseWriter, r *http.Request, b []byte) bool {
+		if rebound && r.URL.Path == "/client/v1/me" {
+			yukitest.Reply(w, 200, message{"person_id": "other", "request_person_id": "requester-1", "binding_id": "synthetic-entry", "conversation_id": "chat-1"})
+			return true
+		}
+		return handle(w, r, b)
+	}
+	var pages []string
+	svc.read = func(after string) { pages = append(pages, after); rebound = true }
+	_, e := c.Pull(t.Context())
+	if !errors.Is(e, policy.ErrDenied) || len(pages) != 1 || len(drafts(t, c.Store)) != yuki.PageSize {
+		t.Fatal(e, pages, len(drafts(t, c.Store)))
+	}
+	var at cursor
+	must(t, c.load("ideas/cursors/"+digest([]string{svc.URL, "synthetic-entry", "notes", "t01"})+".json", &at))
+	if at.After != "e-49" {
+		t.Error("cursor", at.After)
 	}
 }
 

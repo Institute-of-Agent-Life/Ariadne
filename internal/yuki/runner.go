@@ -24,11 +24,12 @@ type Runner struct {
 	// leaves the job as it stands.
 	Pause func(context.Context, time.Duration) error
 
-	now    func() time.Time
-	fault  func(string)
-	mu     sync.Mutex
-	live   map[string]int
-	stored map[string]answer
+	now     func() time.Time
+	fault   func(string)
+	handing sync.Mutex // one answer at a time between apply and the store
+	mu      sync.Mutex
+	live    map[string]int
+	stored  map[string]answer
 }
 
 // New attaches the channel to a store that already has its policy hooks.
@@ -127,32 +128,56 @@ func (r *Runner) bind(q Request) (jobs.Binding, error) {
 		return b, jobs.ErrConflict
 	}
 	raw, e := json.Marshal(AgentTarget{r.Client.device, r.Client.instance, q.InputVersion})
+	if e != nil {
+		return b, e
+	}
 	y.AgentTarget = raw
-	return b, e
+	// These fields leave with the text, or are stored next to it.
+	if r.Client.holds(q) || r.Catalog.Log([]byte(strings.Join([]string{q.Work, r.Client.device, r.Client.instance, q.InputVersion}, "\n"))) == "" {
+		return b, egress.ErrRestricted
+	}
+	return b, nil
+}
+
+// authorized runs under dispatch.lock. The grant must belong to the study and
+// the channel whose content is sent.
+func (r *Runner) authorized(b jobs.Binding, a egress.Access) error {
+	if r.Store.ResourceObject == nil {
+		return policy.ErrDenied
+	}
+	j := &jobs.Job{ID: jobs.ID(b.RequestID), Binding: b}
+	raw, e := r.Store.ResourceObject(j)
+	if e != nil {
+		return e
+	}
+	var o policy.Object
+	if e = json.Unmarshal(raw, &o); e != nil {
+		return e
+	}
+	p, e := policy.Current(r.Store, o.Study)
+	if e != nil {
+		return e
+	}
+	q, e := p.Authorize(j, o, policy.Action(j, false))
+	if e == nil && (q.Study != a.Study || q.Channel != a.Channel) {
+		e = fmt.Errorf("%w: 授予與外發內容不屬於同一研究或通道", policy.ErrDenied)
+	}
+	return e
 }
 
 // permitted reads the latest policy before anything contacts the service.
-func (r *Runner) permitted(b jobs.Binding) error {
-	return r.Store.Locked(func() error {
-		if r.Store.ResourceObject == nil {
-			return policy.ErrDenied
-		}
-		j := &jobs.Job{ID: jobs.ID(b.RequestID), Binding: b}
-		raw, e := r.Store.ResourceObject(j)
-		if e != nil {
-			return e
-		}
-		var o policy.Object
-		if e = json.Unmarshal(raw, &o); e != nil {
-			return e
-		}
-		p, e := policy.Current(r.Store, o.Study)
-		if e != nil {
-			return e
-		}
-		_, e = p.Authorize(j, o, policy.Action(j, false))
-		return e
-	})
+func (r *Runner) permitted(b jobs.Binding, a egress.Access) error {
+	return r.Store.Locked(func() error { return r.authorized(b, a) })
+}
+
+// access returns the terms under which the content of a job was staged.
+func (r *Runner) access(j *jobs.Job) (egress.Access, error) {
+	var rec egress.Record
+	raw, e := r.Store.Root.ReadFile("egress/" + j.ContextID + ".json")
+	if e != nil || json.Unmarshal(raw, &rec) != nil || rec.ID != j.ContextID {
+		return rec.Access, egress.ErrRestricted
+	}
+	return rec.Access, nil
 }
 
 // Delegate submits a request once and follows it. The same request id returns
@@ -172,7 +197,7 @@ func (r *Runner) Delegate(ctx context.Context, q Request) (*jobs.Job, error) {
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return nil, e
 	} else {
-		if e = r.permitted(b); e != nil {
+		if e = r.permitted(b, q.Access); e != nil {
 			return nil, e
 		}
 		x, e := r.Client.Connect(ctx)
@@ -193,7 +218,7 @@ func (r *Runner) Delegate(ctx context.Context, q Request) (*jobs.Job, error) {
 	if e != nil {
 		return nil, e
 	}
-	if digest(text) != rec.SHA256 {
+	if digest(text) != rec.SHA256 || r.Client.holds(string(text)) {
 		return nil, egress.ErrRestricted
 	}
 	b.ContextID, b.ContextSHA256 = rec.ID, rec.SHA256
@@ -222,8 +247,8 @@ func (r *Runner) recorded(id string) func(*jobs.Job, error) (*jobs.Job, error) {
 	}
 }
 
-// waiting confirms the bound identity before a parked job may be delivered.
-func (r *Runner) waiting(ctx context.Context, id string) (func(), error) {
+// current confirms the latest policy and the bound identity of a job.
+func (r *Runner) current(ctx context.Context, id string) (*jobs.Job, error) {
 	j, e := r.Store.Get(id)
 	if e != nil {
 		return nil, e
@@ -231,7 +256,11 @@ func (r *Runner) waiting(ctx context.Context, id string) (func(), error) {
 	if j.Yuki == nil || j.Yuki.Origin != r.Client.origin || j.Yuki.Entry != r.Client.entry {
 		return nil, jobs.ErrConflict
 	}
-	if e = r.permitted(j.Binding); e != nil {
+	a, e := r.access(j)
+	if e != nil {
+		return nil, e
+	}
+	if e = r.permitted(j.Binding, a); e != nil {
 		return nil, e
 	}
 	x, e := r.Client.Connect(ctx)
@@ -240,6 +269,15 @@ func (r *Runner) waiting(ctx context.Context, id string) (func(), error) {
 	}
 	if x.Executor.Fingerprint() != j.Executor {
 		return nil, policy.ErrDenied
+	}
+	return j, nil
+}
+
+// waiting lets a parked job be delivered under its bound identity.
+func (r *Runner) waiting(ctx context.Context, id string) (func(), error) {
+	j, e := r.current(ctx, id)
+	if e != nil {
+		return nil, e
 	}
 	return r.hold(j.Executor), nil
 }
@@ -264,31 +302,66 @@ func (r *Runner) Resume(ctx context.Context, id string, c policy.Checks, approve
 	return r.recorded(id)(policy.ResumeExternal(r.Store, id, c, approved, reason, r.deliver(ctx)))
 }
 
-// clear repeats the policy and disclosure checks right before the submission.
-func (r *Runner) clear(j *jobs.Job) error {
-	e := r.Store.Locked(func() error {
-		now, e := r.Store.Get(j.ID)
-		if e != nil {
-			return e
-		}
-		if now.Exec != "intent" || now.StopRequested || r.Store.CheckGrant == nil {
-			return policy.ErrDenied
-		}
-		return r.Store.CheckGrant(now)
-	})
-	if e != nil {
-		return e
-	}
-	var rec egress.Record
-	raw, e := r.Store.Root.ReadFile("egress/" + j.ContextID + ".json")
-	if e != nil || json.Unmarshal(raw, &rec) != nil {
-		return egress.ErrRestricted
-	}
+type submitted struct {
+	receipt
+	err error
+}
+
+// send repeats the policy and disclosure checks and starts the submission in
+// the same step under dispatch.lock. A withdrawal is either seen here or comes
+// after the start. An error means that nothing was sent.
+func (r *Runner) send(ctx context.Context, j *jobs.Job) (<-chan submitted, error) {
 	var p payload
-	if json.Unmarshal(j.Yuki.Payload, &p) != nil || !rec.Passed || rec.SHA256 != j.ContextSHA256 || digest([]byte(p.Text)) != rec.SHA256 || rec.Recipient != j.Executor {
-		return egress.ErrRestricted
+	if json.Unmarshal(j.Yuki.Payload, &p) != nil || digest([]byte(p.Text)) != j.ContextSHA256 {
+		return nil, egress.ErrRestricted
 	}
-	return r.Catalog.Check(r.Store, rec.Access, []byte(p.Text))
+	a, e := r.access(j)
+	if e != nil {
+		return nil, e
+	}
+	for {
+		before, e := policy.Current(r.Store, a.Study)
+		if e != nil {
+			return nil, e
+		}
+		rec, e := r.Catalog.Recheck(r.Store, j.ContextID, []byte(p.Text))
+		if e != nil {
+			return nil, e
+		}
+		if rec.Access != a || rec.Recipient != j.Executor {
+			return nil, egress.ErrRestricted
+		}
+		r.point("submit")
+		var out chan submitted
+		e = r.Store.Locked(func() error {
+			now, e := r.Store.Get(j.ID)
+			if e != nil {
+				return e
+			}
+			if now.Exec != "intent" || now.StopRequested || r.Store.CheckGrant == nil {
+				return policy.ErrDenied
+			}
+			latest, e := policy.Current(r.Store, a.Study)
+			if e != nil || latest.Version != before.Version {
+				return e // the content was checked against an older policy
+			}
+			if e = errors.Join(r.authorized(now.Binding, a), r.Store.CheckGrant(now)); e != nil {
+				return e
+			}
+			out = make(chan submitted, 1)
+			go func() {
+				got, e := r.Client.submit(ctx, RequestID(j.ID), j.Yuki)
+				out <- submitted{got, e}
+			}()
+			return nil
+		})
+		if out != nil {
+			return out, nil
+		}
+		if e != nil {
+			return nil, e
+		}
+	}
 }
 
 // track times the contact with the service. The caller of deliver owns the
@@ -301,13 +374,14 @@ type track struct {
 // deliver runs while the store holds the job for this process.
 func (r *Runner) deliver(ctx context.Context) func(*jobs.Job) error {
 	return func(j *jobs.Job) error {
-		if e := r.clear(j); e != nil {
+		sent, e := r.send(ctx, j)
+		if e != nil {
 			// Nothing was sent, so the service need not be asked.
 			return errors.Join(e, r.apply(j, answer{state: "not_found", seen: r.blank(j, "not_sent")}, 0))
 		}
-		r.point("submit")
 		t := &track{sent: r.now(), contact: r.now(), owner: true}
-		got, e := r.Client.submit(ctx, RequestID(j.ID), j.Yuki)
+		got := <-sent
+		e = got.err
 		r.point("submitted")
 		if e == nil && got.conversation != j.Yuki.Conversation {
 			return r.apply(j, answer{state: "unverified", seen: r.blank(j, "conversation_mismatch")}, 0)
@@ -341,6 +415,8 @@ func (r *Runner) accept(id string) error {
 
 // apply hands an answer to the store, which alone moves the job.
 func (r *Runner) apply(j *jobs.Job, a answer, silence time.Duration) error {
+	r.handing.Lock()
+	defer r.handing.Unlock()
 	r.mu.Lock()
 	r.stored[j.ID] = a
 	r.mu.Unlock()
