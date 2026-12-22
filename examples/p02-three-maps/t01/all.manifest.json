@@ -1,0 +1,178 @@
+{
+  "schema": "ariadne.baseline/v1",
+  "study": "AI 介入反馈占比与次月留存的关系（T01 合成样例）",
+  "synthetic": true,
+  "confirmation": {
+    "by": "synthetic-fixture",
+    "digest": "98df96bee04514745ef804b503c19e64b237ace2b2f3420cdf440ed56da42481"
+  },
+  "target": {
+    "term": "x",
+    "label": "介入反馈占比 → 次月留存"
+  },
+  "spec": {
+    "sample": "48 个合成产品月中分母大于零的单位，每个产品月一行。",
+    "model": "含截距的普通最小二乘回归，y ~ x + a，使用常规标准误。",
+    "parameters": "保留全部评论。x 为标注为 1 的评论权重占比，按百分数计。"
+  },
+  "files": [
+    {
+      "path": "data/comments.csv",
+      "role": "input",
+      "sha256": "5caace2b9a4b2477108cbef539906d7a70db909c409f8d8f0876d727ce395176",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "data/comments_export.csv",
+      "role": "input",
+      "sha256": "23ce94f8c9f5c50b942b21e483df4d0dbab4a115d69b8fd4a98f301017003d4d",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "data/units.csv",
+      "role": "input",
+      "sha256": "e1dbec01ace60cb6f619fa7d81ef00d8aa8a1420c2c3f5ff456dd259b540f171",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "scripts/clean.py",
+      "role": "script",
+      "sha256": "fe114f501c386710454f4d5dd3727edb346333c5b65363d08f9c7058f54a1ec5"
+    },
+    {
+      "path": "scripts/estimate.R",
+      "role": "script",
+      "sha256": "9469bb5382cc0395e02c896dcb288b139ff6e7a38055be2aa29fc9ee42ee173b"
+    },
+    {
+      "path": "scripts/pipeline.py",
+      "role": "script",
+      "sha256": "851fb87f39ba83308cef2be64166678cc68a90516a4f99865b132f9ab9de0083"
+    },
+    {
+      "path": "all.lineage.json",
+      "role": "support",
+      "sha256": "b8f1703f0d42c452207ceab33879f39fc3657434623f608628e0a658cfc85b8c"
+    }
+  ],
+  "env_probes": [
+    {
+      "name": "R",
+      "argv": [
+        "Rscript",
+        "--vanilla",
+        "-e",
+        "cat(R.version.string)"
+      ],
+      "timeout_seconds": 30
+    }
+  ],
+  "steps": [
+    {
+      "name": "estimate",
+      "role": "original",
+      "workdir": ".",
+      "pipeline": [
+        [
+          "/usr/bin/python3",
+          "scripts/pipeline.py",
+          "all"
+        ]
+      ],
+      "stdout": "out/estimate.txt",
+      "outputs": [
+        "out/membership.csv",
+        "out/product_month.csv",
+        "out/sample.csv"
+      ],
+      "timeout_seconds": 60
+    }
+  ],
+  "extract": {
+    "block": {
+      "file": "out/estimate.txt",
+      "start": "^N= ",
+      "start_occurrence": 1,
+      "end": "^END MODEL$",
+      "require": [
+        "^term estimate se$",
+        "^x\\s"
+      ]
+    },
+    "estimate": {
+      "occurrence": 1,
+      "term_field": 1,
+      "estimate_field": 2,
+      "se_field": 3
+    },
+    "n": {
+      "line": "^N= ",
+      "occurrence": 1,
+      "field": 2
+    },
+    "fit": [
+      {
+        "name": "r2",
+        "line": "^N= ",
+        "occurrence": 1,
+        "field": 4,
+        "tolerance_abs": "1e-9"
+      }
+    ],
+    "sample": {
+      "file": "out/sample.csv",
+      "key_cols": [
+        "unit"
+      ]
+    }
+  },
+  "tolerance": {
+    "estimate_abs": "1e-9",
+    "se_abs": "1e-9",
+    "block_abs": "1e-9"
+  },
+  "reference": {
+    "kind": "output",
+    "files": {
+      "out/estimate.txt": "reference/all/estimate.txt"
+    },
+    "sample_file": "reference/all/sample.csv",
+    "spec": {
+      "sample": "48 个合成产品月中分母大于零的单位，每个产品月一行。",
+      "model": "含截距的普通最小二乘回归，y ~ x + a，使用常规标准误。",
+      "parameters": "保留全部评论。x 为标注为 1 的评论权重占比，按百分数计。"
+    },
+    "commands": {
+      "estimate": {
+        "workdir": ".",
+        "pipeline": [
+          [
+            "/usr/bin/python3",
+            "scripts/pipeline.py",
+            "all"
+          ]
+        ]
+      }
+    },
+    "file_sha256": {
+      "data/comments.csv": "5caace2b9a4b2477108cbef539906d7a70db909c409f8d8f0876d727ce395176",
+      "data/comments_export.csv": "23ce94f8c9f5c50b942b21e483df4d0dbab4a115d69b8fd4a98f301017003d4d",
+      "data/units.csv": "e1dbec01ace60cb6f619fa7d81ef00d8aa8a1420c2c3f5ff456dd259b540f171",
+      "scripts/clean.py": "fe114f501c386710454f4d5dd3727edb346333c5b65363d08f9c7058f54a1ec5",
+      "scripts/estimate.R": "9469bb5382cc0395e02c896dcb288b139ff6e7a38055be2aa29fc9ee42ee173b",
+      "scripts/pipeline.py": "851fb87f39ba83308cef2be64166678cc68a90516a4f99865b132f9ab9de0083",
+      "all.lineage.json": "b8f1703f0d42c452207ceab33879f39fc3657434623f608628e0a658cfc85b8c"
+    },
+    "env": {
+      "R": "R version 4.5.3 (2026-03-11)"
+    },
+    "values": null,
+    "image": null
+  }
+}

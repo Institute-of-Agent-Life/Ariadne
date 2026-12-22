@@ -1,0 +1,169 @@
+{
+  "schema": "ariadne.baseline/v1",
+  "study": "被迫补救评论占比与次月留存的关系（V86 合成样例）",
+  "synthetic": true,
+  "confirmation": {
+    "by": "synthetic-fixture",
+    "digest": "960c91a961407c55173416c0570243461b6f9dd8fad8f0ad0771614b288a9f58"
+  },
+  "target": {
+    "term": "x",
+    "label": "被迫补救评论占比 → 次月留存"
+  },
+  "spec": {
+    "sample": "6 个合成产品月中分母大于零的单位，每个产品月一行。",
+    "model": "含截距的普通最小二乘回归，y ~ x + a，使用常规标准误。",
+    "parameters": "同月同文只计一次。x 为标注为 1 的评论权重占比，按百分数计。"
+  },
+  "files": [
+    {
+      "path": "data/comments.csv",
+      "role": "input",
+      "sha256": "486cec17a4ed2d93910798ae3152bc25253fdff240e823a163972fc6a1d12428",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "data/units.csv",
+      "role": "input",
+      "sha256": "f057397c782373004fb2b626d9f9d2c23e9917414d53f6de600c1cafeaabc5a9",
+      "rows": {
+        "format": "csv"
+      }
+    },
+    {
+      "path": "scripts/clean.py",
+      "role": "script",
+      "sha256": "fe114f501c386710454f4d5dd3727edb346333c5b65363d08f9c7058f54a1ec5"
+    },
+    {
+      "path": "scripts/estimate.R",
+      "role": "script",
+      "sha256": "9469bb5382cc0395e02c896dcb288b139ff6e7a38055be2aa29fc9ee42ee173b"
+    },
+    {
+      "path": "scripts/pipeline.py",
+      "role": "script",
+      "sha256": "851fb87f39ba83308cef2be64166678cc68a90516a4f99865b132f9ab9de0083"
+    },
+    {
+      "path": "merge.lineage.json",
+      "role": "support",
+      "sha256": "607f9901f56a4af0bf03811d0c6f4a16065f2d4aeced4350358e36f0f87f6b77"
+    }
+  ],
+  "env_probes": [
+    {
+      "name": "R",
+      "argv": [
+        "Rscript",
+        "--vanilla",
+        "-e",
+        "cat(R.version.string)"
+      ],
+      "timeout_seconds": 30
+    }
+  ],
+  "steps": [
+    {
+      "name": "estimate",
+      "role": "original",
+      "workdir": ".",
+      "pipeline": [
+        [
+          "/usr/bin/python3",
+          "scripts/pipeline.py",
+          "text"
+        ]
+      ],
+      "stdout": "out/estimate.txt",
+      "outputs": [
+        "out/membership.csv",
+        "out/product_month.csv",
+        "out/sample.csv"
+      ],
+      "timeout_seconds": 60
+    }
+  ],
+  "extract": {
+    "block": {
+      "file": "out/estimate.txt",
+      "start": "^N= ",
+      "start_occurrence": 1,
+      "end": "^END MODEL$",
+      "require": [
+        "^term estimate se$",
+        "^x\\s"
+      ]
+    },
+    "estimate": {
+      "occurrence": 1,
+      "term_field": 1,
+      "estimate_field": 2,
+      "se_field": 3
+    },
+    "n": {
+      "line": "^N= ",
+      "occurrence": 1,
+      "field": 2
+    },
+    "fit": [
+      {
+        "name": "r2",
+        "line": "^N= ",
+        "occurrence": 1,
+        "field": 4,
+        "tolerance_abs": "1e-9"
+      }
+    ],
+    "sample": {
+      "file": "out/sample.csv",
+      "key_cols": [
+        "unit"
+      ]
+    }
+  },
+  "tolerance": {
+    "estimate_abs": "1e-9",
+    "se_abs": "1e-9",
+    "block_abs": "1e-9"
+  },
+  "reference": {
+    "kind": "output",
+    "files": {
+      "out/estimate.txt": "reference/merge/estimate.txt"
+    },
+    "sample_file": "reference/merge/sample.csv",
+    "spec": {
+      "sample": "6 个合成产品月中分母大于零的单位，每个产品月一行。",
+      "model": "含截距的普通最小二乘回归，y ~ x + a，使用常规标准误。",
+      "parameters": "同月同文只计一次。x 为标注为 1 的评论权重占比，按百分数计。"
+    },
+    "commands": {
+      "estimate": {
+        "workdir": ".",
+        "pipeline": [
+          [
+            "/usr/bin/python3",
+            "scripts/pipeline.py",
+            "text"
+          ]
+        ]
+      }
+    },
+    "file_sha256": {
+      "data/comments.csv": "486cec17a4ed2d93910798ae3152bc25253fdff240e823a163972fc6a1d12428",
+      "data/units.csv": "f057397c782373004fb2b626d9f9d2c23e9917414d53f6de600c1cafeaabc5a9",
+      "scripts/clean.py": "fe114f501c386710454f4d5dd3727edb346333c5b65363d08f9c7058f54a1ec5",
+      "scripts/estimate.R": "9469bb5382cc0395e02c896dcb288b139ff6e7a38055be2aa29fc9ee42ee173b",
+      "scripts/pipeline.py": "851fb87f39ba83308cef2be64166678cc68a90516a4f99865b132f9ab9de0083",
+      "merge.lineage.json": "607f9901f56a4af0bf03811d0c6f4a16065f2d4aeced4350358e36f0f87f6b77"
+    },
+    "env": {
+      "R": "R version 4.5.3 (2026-03-11)"
+    },
+    "values": null,
+    "image": null
+  }
+}
