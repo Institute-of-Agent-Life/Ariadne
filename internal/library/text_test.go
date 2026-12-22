@@ -190,7 +190,7 @@ func TestLimits(t *testing.T) {
 		"cells":         {"html", page("<tr><td>1<td>2<tr><td>3<td>4"), func(m *limits) { m.parts = 3 }},
 		"spans":         {"html", page("<tr><td colspan=9 rowspan=9>1"), func(m *limits) { m.parts = 80 }},
 		"wide cell":     {"html", page("<tr><td>x<tr><td>r<td colspan=9 rowspan=9>" + strings.Repeat("a", 99)), func(m *limits) { m.text = 8000 }},
-		"headers":       {"html", page("<tr><td><td colspan=99>" + strings.Repeat("a", 99) + "<tr>" + strings.Repeat("<td>1", 99)), func(m *limits) { m.text = 9000 }},
+		"headers":       {"html", page("<tr><td><td>" + strings.Repeat("a", 99) + strings.Repeat("<tr><td><td>1", 99)), func(m *limits) { m.text = 9000 }},
 		"pages":         {"pdf", three, func(m *limits) { m.pages = 2 }},
 		"pdf text":      {"pdf", three, func(m *limits) { m.text = 30 }},
 		"pictures":      {"pdf", three, func(m *limits) { m.images = 5000 }},
@@ -337,6 +337,15 @@ func TestImport(t *testing.T) {
 	is(t, add("pdf", []byte("not a PDF")), ErrFile)
 	is(t, add("pdf", []byte("%PDF-1.4 broken")), ErrFile)
 	is(t, add("doc", []byte("a")), refs.ErrInvalid)
+	// The places of a source keep their numbers, so its file keeps its kind.
+	twice := l.write(t, "twice", 0, []byte("<p>甲"), "html", "other")
+	for _, c := range []struct {
+		kind string
+		want error
+	}{{"text", refs.ErrInvalid}, {"html", nil}} {
+		_, err := l.AddSource(study, me, SourceRequest{l.head("twice", 1), Article{Title: "甲", Edition: "other", File: File{l.file(t, twice).SHA256, c.kind}}})
+		is(t, err, c.want)
+	}
 	_, err := l.AddSource(study, me, SourceRequest{l.head("", 0), Article{Title: "甲", Edition: "other", File: File{fs.Hash([]byte("absent")), "text"}}})
 	is(t, err, refs.ErrNotFound)
 	_, err = l.AddSource(study, me, SourceRequest{l.head("", 0), Article{Title: "甲", Edition: "other", File: File{"../../../secret", "text"}}})

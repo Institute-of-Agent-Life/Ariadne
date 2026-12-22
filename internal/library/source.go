@@ -86,8 +86,25 @@ func (s *Store) AddSource(study refs.Study, by refs.Actor, q SourceRequest) (ref
 		return refs.Object{}, err
 	}
 	return s.put(study, by, q.Head, "source", q, func(r *Reader) (any, error) {
+		if err := r.sameReading(q.name("source"), q.File); err != nil {
+			return nil, err
+		}
 		return Source{"ariadne.source/v1", q.Article, Extraction{text.Tool, text.OSVersion}}, q.check(r, q.name("source"))
 	})
+}
+
+// sameReading refuses to read a file of a source again as another kind. The
+// places would have other numbers, and corrections would not follow.
+func (r *Reader) sameReading(id string, f File) error {
+	list, err := r.versions("source", id)
+	for _, o := range list {
+		if old, err := refs.Read[Source](o); err != nil {
+			return err
+		} else if old.File.SHA256 == f.SHA256 && old.File.Kind != f.Kind {
+			return invalid("file.kind")
+		}
+	}
+	return err
 }
 
 // CellAt says which cell of a table a passage quotes, and under which headers.
@@ -141,9 +158,12 @@ const (
 type Passage struct {
 	Schema string `json:"schema"`
 	Excerpt
-	Context    Context `json:"context"`
-	Check      string  `json:"check"`
-	TableCheck *string `json:"table_check"`
+	// Place is where the excerpt stands, as the comparison found it. Without one
+	// there is no such place in the original.
+	Place      *Position `json:"place"`
+	Context    Context   `json:"context"`
+	Check      string    `json:"check"`
+	TableCheck *string   `json:"table_check"`
 	Origin
 }
 
@@ -190,46 +210,56 @@ func (r *Reader) Compare(x Excerpt) (Passage, error) {
 	if x.Loc.Table != nil {
 		p.TableCheck = new(Unverifiable)
 	}
-	around, ok := p.surroundings(text)
-	if !ok || x.Span[0] < 0 || x.Span[1] > len(around) || string(around[x.Span[0]:x.Span[1]]) != x.Quote {
+	place, around, ok := text.place(x, source.File.Kind)
+	if !ok {
+		return p, nil
+	}
+	place.Source, place.File = x.Source.ID, source.File
+	p.Place = &place
+	if x.Span[0] < 0 || x.Span[1] > len(around) || string(around[x.Span[0]:x.Span[1]]) != x.Quote {
 		return p, nil
 	}
 	p.Check = OK
 	p.Context = Context{string(around[max(0, x.Span[0]-40):x.Span[0]]), string(around[x.Span[1]:min(len(around), x.Span[1]+40)])}
 	if x.Loc.Table != nil {
-		p.table(text)
+		p.table(text, around)
 	}
 	return p, nil
 }
 
-// surroundings returns the text that the span of a passage counts in.
-func (p *Passage) surroundings(t *Text) ([]rune, bool) {
-	page := t.Pages[p.Loc.Page-1]
-	if page.Text != "layer" {
-		if p.Corrected == nil {
-			return nil, false
+// place finds where an excerpt stands, and the text that its span counts in. A
+// quote, its use and a correction all go by this answer. Nobody can check a
+// paragraph on a page that is only a picture, so all of the page is one place.
+// So is a cell, however many rows and columns it takes.
+func (t *Text) place(x Excerpt, kind string) (at Position, around []rune, ok bool) {
+	page := t.Pages[x.Loc.Page-1]
+	at.Page = x.Loc.Page
+	switch c := x.Loc.Table; {
+	case page.Text != "layer":
+		if x.Corrected != nil {
+			around = []rune(x.Corrected.Text)
 		}
-		return []rune(p.Corrected.Text), true
-	}
-	if c := p.Loc.Table; c != nil && len(t.Cells) > 0 {
+		return at, around, true
+	case c != nil && kind == "html":
 		i := slices.IndexFunc(t.Cells, func(x Cell) bool { return x.Table == c.Table && x.Row == c.Row && x.Col == c.Col })
 		if i < 0 {
-			return nil, false
+			return at, nil, false
 		}
-		return []rune(t.Cells[i].Text), true
+		at.Cell = t.Cells[i].place()
+		return at, []rune(t.Cells[i].Text), true
+	case x.Loc.Paragraph < 1 || x.Loc.Paragraph > len(page.Paragraphs):
+		return at, nil, false
 	}
-	if p.Loc.Paragraph < 1 || p.Loc.Paragraph > len(page.Paragraphs) {
-		return nil, false
-	}
-	return []rune(page.Paragraphs[p.Loc.Paragraph-1].Text), true
+	at.Paragraph = x.Loc.Paragraph
+	return at, []rune(page.Paragraphs[at.Paragraph-1].Text), true
 }
 
 // table compares the headers. Only HTML has cells. In other text the label of
 // the row has to be on the line of the number, and nobody but the researcher
 // can tell the column.
-func (p *Passage) table(t *Text) {
+func (p *Passage) table(t *Text, around []rune) {
 	at := p.Loc.Table
-	if len(t.Cells) > 0 {
+	if p.Place.Cell != [3]int{} {
 		same := slices.ContainsFunc(t.Cells, func(x Cell) bool {
 			return x.Table == at.Table && x.Row == at.Row && x.Col == at.Col && x.RowHeader == at.RowHeader && x.ColHeader == at.ColHeader && x.Text == p.Quote
 		})
@@ -239,7 +269,6 @@ func (p *Passage) table(t *Text) {
 		}
 		return
 	}
-	around, _ := p.surroundings(t)
 	label := p.RowLabelSpan
 	if label == nil || label[0] < 0 || label[1] <= label[0] || label[1] > len(around) || !p.ColumnConfirmed {
 		return

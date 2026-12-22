@@ -174,6 +174,23 @@ func (r *Reader) versions(kind, id string) ([]refs.Object, error) {
 	return out, nil
 }
 
+// every reads all versions of all objects of a kind.
+func (r *Reader) every(kind string) ([]refs.Object, error) {
+	ids, err := r.IDs(kind)
+	if err != nil {
+		return nil, err
+	}
+	out := []refs.Object{}
+	for _, id := range ids {
+		list, err := r.versions(kind, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, list...)
+	}
+	return out, nil
+}
+
 // RefOrText is a reference, or words where nothing can be referred to yet.
 type RefOrText struct {
 	Ref  *refs.Ref
