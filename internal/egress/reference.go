@@ -124,6 +124,53 @@ func status(j *jobs.Job) (any, error) {
 	return map[string]any{"job_id": j.ID, "kind": j.Kind, "exec": j.Exec, "outcome": j.Outcome, "waiting": j.Waiting}, nil
 }
 
+// risk describes a step that waits for a review, from the records that Ariadne
+// wrote about it. The words of the author in it are checked like any text.
+func risk(s *jobs.Store, id, study string) (any, error) {
+	j, e := s.Get(id)
+	if e != nil {
+		return nil, ErrRestricted
+	}
+	task, e := taskFor(s, j.TaskID)
+	if e != nil || task.Study != study {
+		return nil, ErrRestricted
+	}
+	read := func(name string, to any) bool {
+		b, e := s.Root.ReadFile(name)
+		return e == nil && uniqueJSON(b) && json.Unmarshal(b, to) == nil
+	}
+	var why struct {
+		Job         string `json:"job_id"`
+		Action      string `json:"action"`
+		Evidence    string `json:"evidence"`
+		Plan        string `json:"plan"`
+		Alternative string `json:"alternative"`
+	}
+	if !read("policy/risks/"+id+".json", &why) || why.Job != id {
+		return nil, ErrRestricted
+	}
+	out := map[string]any{"goal": task.Goal, "action": why.Action, "evidence": why.Evidence, "plan": why.Plan, "alternative": why.Alternative}
+	if j.Kind == "tool_call" {
+		out["tool"], out["arguments"] = j.Tool, j.Args
+	}
+	if j.Proposal != "" {
+		var p struct {
+			ID      string          `json:"id"`
+			Digest  string          `json:"content_sha256"`
+			Scope   string          `json:"scope"`
+			Changes json.RawMessage `json:"changes"`
+			Purpose string          `json:"purpose"`
+			Reason  string          `json:"reason"`
+		}
+		if !identifier.MatchString(j.Proposal) || !read("proposals/"+j.Proposal+"/proposal.json", &p) || p.ID != j.Proposal || p.Digest != j.ContentSHA256 {
+			return nil, ErrRestricted
+		}
+		out["scope"], out["changes"], out["purpose"], out["reason"] = p.Scope, p.Changes, p.Purpose, p.Reason
+	}
+	raw, e := json.Marshal(out)
+	return string(raw), e
+}
+
 const instructions = "只根據已核准的資料回答。可用工具：describe_run。"
 
 func (c *Catalog) resolve(s *jobs.Store, ref Reference, a Access, sel selection, st *state) (any, error) {
@@ -164,6 +211,8 @@ func (c *Catalog) resolve(s *jobs.Store, ref Reference, a Access, sel selection,
 			return status(j)
 		}
 		return replyBody(s, j, a, sel, st)
+	case "risk":
+		return risk(s, ref.ID, a.Study)
 	case "published":
 		old := st.records[ref.ID]
 		if old.Kind != "publish" || !inherits(old, a, sel, false) {

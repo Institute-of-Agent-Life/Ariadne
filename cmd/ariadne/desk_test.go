@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -16,7 +15,6 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
@@ -412,7 +410,8 @@ func TestDeskRisk(t *testing.T) {
 	f.share(t)
 	f.qualify(t)
 	var peer agent.Access
-	f.task(t, &peer, "probe", "-study", "t01", "-channel", f.write(t, "peer.json", model.Settings{ID: "peer", Provider: "fake", Model: policy.Model{Vendor: "another", Name: "reviewer", Version: "1"}, Script: f.script}))
+	f.task(t, &peer, "probe", "-study", "t01", "-channel", f.write(t, "peer.json", model.Settings{ID: "peer", Provider: "fake", Model: policy.Model{Vendor: "another", Name: "reviewer", Version: "1"}, Script: filepath.Join(f.dir, "peer-script.json")}))
+	require(t, os.WriteFile(filepath.Join(f.work, "channel-settings", "peer.json"), data(t, filepath.Join(f.dir, "peer.json")), 0600))
 	s := f.Jobs()
 	p, e := policy.Current(s, "t01")
 	require(t, e)
@@ -427,10 +426,6 @@ func TestDeskRisk(t *testing.T) {
 		}
 	}
 	require(t, policy.Publish(s, p, true, p.Version))
-	b, e := budget.Current(s)
-	require(t, e)
-	b.Prices["peer/model_call"] = 1000
-	require(t, budget.Publish(s, b, true, b.Version))
 
 	id := f.create(t, f.input("risk", "核对产品月 08-2025-05 的规则。"))
 	f.play(t, "model/normal.json", `"$base"`, `"`+f.base+`"`)
@@ -448,17 +443,40 @@ func TestDeskRisk(t *testing.T) {
 	f.api.refused(t, 403, "unauthorized", "jobs/"+job+"/resume", approve("a2", words, " "))
 	f.api.refused(t, 409, "risk", "jobs/"+job+"/resume", approve("a3", words, "已核对"))
 
-	identify := func(fp string) (policy.Executor, error) { return policy.Remeasure(s, fp, nil) }
-	require(t, policy.Review(s, job, peer.Executor, identify, func(b jobs.Binding) (*jobs.Job, error) {
-		return s.ExecuteExternal(b, func(j *jobs.Job) error {
-			return errors.Join(s.Accept(j.ID, "review"), s.FinishExternal(j.ID, jobs.Receipt{Outcome: "succeeded"}), s.Settle(j.ID, "review", 0))
-		})
-	}))
-	risk, e := policy.RiskState(s, job)
-	require(t, e)
-	require(t, policy.RecordReview(s, policy.ReviewResult{RiskID: job, ReviewID: jobs.ID(risk.Review.RequestID), Reviewer: peer.Executor, Checkpoint: risk.Checkpoint, Inputs: risk.Inputs, Conclusion: policy.Agree, Reason: "一致"}))
+	ask := func(request, channel string) obj { return obj{"request_id": request, "body": obj{"channel": channel}} }
+	review := "jobs/" + job + "/review"
+	f.api.refused(t, 404, "not_found", review, ask("r0", "nobody"))
+	// Neither the author nor a channel without a passed sample may review.
+	f.api.refused(t, 409, "risk", review, ask("r1", "local"))
+	f.api.refused(t, 409, "access", review, ask("r2", "peer"))
+	require(t, agent.PassTrial(s, "peer", peer.Executor, "synthetic", "合成樣例"))
+	f.write(t, "peer-script.json", obj{"turns": []any{obj{"expect": obj{"tools": []string{}, "contains": "08-2025-05"},
+		"response": obj{"text": "Disagree\n先核对同文评论的账号。", "tool_calls": []any{}, "usage": obj{"input_tokens": 3, "output_tokens": 4}, "request_id": "synthetic-review-1"}}}})
+	var got jobView
+	f.api.ask(t, 200, review, ask("r3", "peer"), &got)
+	// The price of the reviewer is not known, so the review waits first.
+	asked := jobs.ID(got.Risk.Review.RequestID)
+	var waits jobView
+	f.api.ask(t, 200, "jobs/"+asked, nil, &waits)
+	if got.Verdict != nil || waits.Waiting != "budget_confirm" {
+		t.Fatal(string(encodeTest(got)), string(encodeTest(waits)))
+	}
+	f.api.ask(t, 200, "budget/confirm", obj{"request_id": "r4", "body": obj{"job_id": asked, "amount": 50, "confirm": "我接受這次費用"}}, nil)
+	f.api.ask(t, 200, "jobs/"+job, nil, &got)
+	if got.Verdict == nil || got.Verdict.Conclusion != policy.Disagree || got.Verdict.Reason != "先核对同文评论的账号。" || got.Verdict.Reviewer != peer.Executor {
+		t.Fatal(string(encodeTest(got)))
+	}
+	f.api.ask(t, 200, "jobs/"+asked, nil, &waits)
+	if waits.Outcome != "succeeded" || waits.Cost != 7 || waits.CostState != "settled" {
+		t.Fatal(string(encodeTest(waits)))
+	}
+	f.api.refused(t, 409, "conflict", review, ask("r5", "peer"))
+	f.api.refused(t, 409, "risk", "jobs/"+job+"/resume", approve("a5", words, "已核对"))
+	approve = func(request, confirm, reason string) obj {
+		return obj{"request_id": request, "body": obj{"confirm": confirm, "reason": reason, "dissent_seen": true}}
+	}
 	for range 2 {
-		var got jobView
+		got = jobView{}
 		f.api.ask(t, 200, "jobs/"+job+"/resume", approve("a4", words, "已核对"), &got)
 		if got.Outcome != "succeeded" || got.Risk == nil || !got.Risk.Approved {
 			t.Fatal(string(encodeTest(got)))
@@ -468,5 +486,6 @@ func TestDeskRisk(t *testing.T) {
 
 type jobView struct {
 	jobs.Job
-	Risk *policy.Risk `json:"risk"`
+	Risk    *policy.Risk         `json:"risk"`
+	Verdict *policy.ReviewResult `json:"verdict"`
 }

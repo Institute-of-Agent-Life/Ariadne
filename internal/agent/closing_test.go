@@ -1278,3 +1278,69 @@ func TestCapabilityRisk(t *testing.T) {
 		t.Fatal(f.sent(), f.count("preview"), string(encode(a)))
 	}
 }
+
+// An opinion that arrived is entered once, also if the program ended before it
+// could be. Nobody is asked a second time.
+func TestReviewInterrupted(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	q := f.request("reviewed", "model/normal.json")
+	peer := f.settings("two", "peer.json")
+	peer.Model.Vendor = "other"
+	must(t, os.WriteFile(peer.Script, []byte(`{"turns":[{"expect":{"tools":[],"contains":"propose"},"response":{"text":"agree\n范围只有本组。","tool_calls":[],"usage":{"input_tokens":1,"output_tokens":1},"request_id":"synthetic-peer-1"}}]}`), 0600))
+	f.permit("summary", append([]string{"resume_after_risk"}, actions...), q.Settings, peer)
+	f.trust(q.Settings, peer)
+	// A review is a model turn too, and here the policy stops those as well.
+	f.republish(func(p *policy.Policy) { p.Risks = []string{"propose"} })
+	id := f.start(q)
+	st := f.advance(id, "waiting", "paused")
+	f.republish(func(p *policy.Policy) { p.Risks = []string{"propose", "model_call"} })
+	who := Reviewer{Settings: peer, Base: q.Base, Fields: q.Fields}
+	must(t, f.Review(t.Context(), st.Job, who))
+	risk, e := policy.RiskState(f.s, st.Job)
+	must(t, e)
+	review := jobs.ID(risk.Review.RequestID)
+	if risk.Status != policy.AwaitingApproval || f.job(review).Waiting != "paused" {
+		t.Fatal(risk.Status, f.job(review))
+	}
+	before := f.sent()
+	cut := errors.New("cut")
+	f.fault = func(name string) error {
+		if name == "review-answered" {
+			return cut
+		}
+		return nil
+	}
+	checks := policy.Checks{Snapshot: policy.Snapshot(f.s)}
+	if e = f.ContinueReview(t.Context(), review, who, checks, "同意复核"); !errors.Is(e, cut) {
+		t.Fatal(e)
+	}
+	f.fault = nil
+	if f.sent() != before+1 {
+		t.Fatal(f.sent(), before)
+	}
+	if r, e := policy.RiskState(f.s, st.Job); e != nil || policy.Verdict(f.s, r) != nil {
+		t.Fatal("an opinion without a finished job counts", r, e)
+	}
+	// The job never got its receipt. Nobody may guess it, so asking again is
+	// refused until the researcher settled that one.
+	if e = f.Review(t.Context(), st.Job, who); e == nil || f.sent() != before+1 {
+		t.Fatal(e, f.sent())
+	}
+}
+
+func TestOpinion(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]verdict{
+		"agree\n可以":           {policy.Agree, "可以"},
+		" Disagree \n\n缺账号\n": {policy.Disagree, "缺账号"},
+		"unsure\n看不出":         {policy.Unsure, "看不出"},
+		"agree":               {policy.Unsure, "复核者只写了 agree，没有理由"},
+		"I agree\n可以":         {policy.Unsure, "I agree\n可以"},
+		"":                    {policy.Unsure, ""},
+	} {
+		if got := opinion(text); got != want {
+			t.Errorf("%q: %+v", text, got)
+		}
+	}
+}

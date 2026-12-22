@@ -294,6 +294,7 @@ var routes = []route{
 	{"POST", "jobs/*/stop", write((*visit).stopJob)},
 	{"POST", "jobs/*/pause", writeOnce((*visit).pauseJob, (*visit).pausedJob)},
 	{"POST", "jobs/*/resume", writeOnce((*visit).resumeJob, (*visit).resumedJob)},
+	{"POST", "jobs/*/review", write((*visit).review)},
 	{"POST", "jobs/*/resolve", writeOnce((*visit).resolveJob, (*visit).resolvedJob)},
 	{"GET", "policy/*", func(c *visit) (any, error) { return policy.Current(c.s, c.id) }},
 	{"POST", "policy/*", writeOnce((*visit).setPolicy, (*visit).policySet)},
@@ -765,12 +766,14 @@ type jobView struct {
 	// Background says that the policy lets this work go on without a window.
 	Background bool         `json:"background"`
 	Risk       *policy.Risk `json:"risk"`
+	// Verdict is what the independent reviewer said about the risk.
+	Verdict *policy.ReviewResult `json:"verdict"`
 }
 
 func (c *visit) view(j *jobs.Job) jobView {
 	v := jobView{Job: j, Pausable: j.Pausable(), Background: c.background(j)}
 	if r, e := policy.RiskState(c.s, j.ID); e == nil {
-		v.Risk = &r
+		v.Risk, v.Verdict = &r, policy.Verdict(c.s, r)
 	}
 	return v
 }
@@ -858,7 +861,11 @@ func (c *visit) resumeJob(_ string, in approval) (any, error) {
 			Identify:    func(fp string) (policy.Executor, error) { return policy.Remeasure(c.s, fp, nil) },
 			Snapshot:    policy.Snapshot(c.s),
 		}
-		if delegated(j.TaskID) {
+		if q, ok, bad := c.reviewer(j); ok {
+			if e = bad; e == nil {
+				e = c.ContinueReview(c.engine.ctx, j.ID, q, checks, in.Reason)
+			}
+		} else if delegated(j.TaskID) {
 			e = c.approve(j, checks, in.Reason)
 		} else {
 			_, e = c.Approve(c.engine.ctx, j.ID, checks, true, in.Reason)
@@ -988,8 +995,74 @@ func (c *visit) confirmBudget(_ string, in costRequest) (any, error) {
 			return nil, e
 		}
 	}
+	if q, ok, e := c.reviewer(j); ok && j.Waiting == "budget_confirm" {
+		if e == nil {
+			e = c.ContinueReview(c.engine.ctx, j.ID, q, policy.Checks{}, "")
+		}
+		if e != nil {
+			return nil, e
+		}
+	}
 	c.next(j)
 	return c.job(j.ID)
+}
+
+// review asks another model about a step that a risk stopped.
+func (c *visit) review(_ string, in struct {
+	Channel string `json:"channel"`
+}) (any, error) {
+	j, e := c.s.Get(c.id)
+	if e != nil {
+		return nil, e
+	}
+	if j.Waiting != "paused" || j.Exec != "registered" {
+		return nil, jobs.ErrConflict
+	}
+	q, e := c.reviewing(j, in.Channel)
+	if e != nil {
+		return nil, e
+	}
+	if e = c.Review(c.engine.ctx, j.ID, q); e != nil {
+		return nil, e
+	}
+	return c.job(j.ID)
+}
+
+// reviewing says what a reviewer of this job would see it with.
+func (c *visit) reviewing(j *jobs.Job, channel string) (q agent.Reviewer, e error) {
+	if q.Settings, e = c.settings(channel); e != nil {
+		return q, e
+	}
+	if delegated(j.TaskID) {
+		x, _, e := c.errand(j.TaskID)
+		q.Base, q.Fields = x.Base, egress.Fields(x.Fields)
+		return q, e
+	}
+	x, e := c.Show(j.TaskID)
+	q.Base, q.Fields = x.Spec.Base, x.Spec.Fields
+	return q, e
+}
+
+// reviewer returns the channel of a job that is itself a review.
+func (c *visit) reviewer(j *jobs.Job) (q agent.Reviewer, ok bool, e error) {
+	r, e := policy.RiskState(c.s, j.ContextID)
+	if e != nil || r.Review.RequestID != j.RequestID {
+		return q, false, nil
+	}
+	data, e := c.work.ReadFile("tasks/" + j.TaskID + "/task.json")
+	if e != nil {
+		return q, true, e
+	}
+	var t jobs.Task
+	if e = json.Unmarshal(data, &t); e != nil {
+		return q, true, e
+	}
+	of, e := c.s.Get(r.Job)
+	if e != nil {
+		return q, true, e
+	}
+	q, e = c.reviewing(of, t.Channel)
+	return q, true, e
 }
 
 const settingsDir = "channel-settings"
