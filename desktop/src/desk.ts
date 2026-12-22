@@ -1,0 +1,175 @@
+import type { Fields } from './api'
+
+// What the core reports about delegated work. The renderer shows it and never
+// derives a permission from it.
+export type Exec = 'registered' | 'reserved' | 'intent' | 'started' | 'exited' | 'abandoned' | 'unverified'
+export interface Job {
+  job_id: string; request_id: string; task_id: string; kind: string; tool?: string; executor: string
+  exec: Exec; outcome: string; waiting: string | null; stop_requested: boolean
+  cost_state: string; cost: number; note?: string; accepted?: string
+  proposal?: string; content_sha256?: string; code_change?: string; context_id?: string
+  receipt?: { run?: string; run_sha256?: string; reason?: string; ended_at?: string }
+  pausable: boolean; background: boolean
+  risk: { reason: string; evidence: string; review_status: string; plan: string; alternative: string; approved: boolean } | null
+}
+export interface Layer { name: string; state: 'present' | 'missing'; evidence: string[]; missing?: string }
+export interface Task {
+  task: { task_id: string; study: string; branch: string; selection: string; goal: string; channel: string; by: string
+    continues_from?: string }
+  agent: {
+    spec: { base_run: string; limits: { turns: number; cost?: number } }
+    stopped: boolean
+    turns: { n: number; job_id: string; exec: Exec; outcome: string; cost_state: string; cost: number; egress_id: string
+      model_requested?: string; model_reported?: string
+      calls: { call_id: string; tool: string; outcome: string; reason?: string; job_id: string; run?: string }[] }[]
+    inputs: { input_id: string }[]
+    evidence: Layer[]
+    usage: { settled: number; held: number; unverified: number }
+    handoff?: { from_task: string; last_step?: string; facts: { job_id: string; kind: string; run?: string }[]
+      disagreements: string[]; gaps: string[]; unverified?: string[]; forbidden: string[]
+      returned?: { takeover_id: string; withheld?: boolean }[] }
+  } | null
+  delegation: {
+    provider: string; base_run: string; work_id: string; trial: boolean; confirmed: boolean
+    result: { code_change: string; changes: { path: string; op: string; kind: string }[] | null
+      reasons: { code?: string; reason?: string }[] | null; exit: { code?: number } } | null
+    observation: { execution: string; artifacts: string; outcome?: string; works: { id?: string; work_id?: string }[]
+      reasons?: string[] } | null
+    cancellations: { work_id: string; state: string }[]
+  } | null
+  state: { state: string; waiting?: string; detail?: string; job_id?: string }
+  paused: boolean; background: boolean
+  takeover: Takeover | null
+  jobs: Job[]
+}
+export interface Takeover { takeover_id: string; by: string; at: string; jobs: string[]; branch: string; selection: string }
+export interface Item { passed: boolean; at?: string; version?: string; command?: string; request_id?: string; detail?: string; without: string }
+export const steps = { found: '发现程序或端点', handshake: '握手', authenticated: '登录', authorized: '策略授予', sample_passed: '样例通过' }
+export interface Access extends Record<keyof typeof steps, Item> {
+  executor: string; study: string; steps?: { name: string; passed: boolean; detail: string }[]
+}
+export interface Channel {
+  id: string; provider: string; endpoint: string; problem: string; access: Access | null
+  model: { vendor: string; name: string; version: string }
+}
+export const levels = { suggest: '只提建议', branch: '建立支线', simulate: '预览', trial: '试跑', explore: '自主探索' }
+export const reads = { none: '不外发', summary: '只给汇总', excerpt: '汇总与获准原句', full: '选区全文' }
+export const actions = {
+  model_call: '模型回合', read_summary: '读取汇总', read_excerpt: '读取原句', propose: '提出方案', preview: '预览',
+  run_derived: '派生运行', assist_code: '编程助手改码', yuki_delegate: '委派 Yuki', background: '关窗后继续',
+  resume_after_risk: '风险暂停后恢复'
+}
+export interface Limits { cost?: number; seconds?: number; processes?: number; count?: number }
+export interface Grant {
+  id: string; executor_fingerprint: string; action: string; limits: Limits; expires_at: string
+  object: { study: string; base_run_sha256: string; selection: string; selection_version: number
+    selection_sha256?: string; scopes: string[] | null; scripts: string[] | null; wall_seconds?: number; excerpt?: boolean
+    code_change_sha256?: string }
+}
+export interface Policy {
+  schema: string; study: string; version: number; grants: Grant[] | null; always_ask: string[] | null; risks?: string[]
+  channels: Record<string, { executor_fingerprint: string; autonomy: string; egress: string }> | null
+}
+export interface Budget {
+  config: { schema: string; version: number; studies: Record<string, Limits> | null; channels: Record<string, Limits> | null
+    prices: Record<string, number> | null }
+  status: { Consumed: number; Committed: number; Queued: number; Unknown: number; Seconds: number; Processes: number
+    Count: number; Limits: Limits }
+}
+export type Content = Record<string, unknown>
+export interface Draft {
+  draft_id: string; version: number; base_version: number; task_id: string; takeover_id?: string; by: string; at: string
+  content: Content
+}
+export interface DraftView extends Draft { changed: string[] | null; invalid_jobs: string[] }
+export interface DraftConflict { start: Draft; theirs: Draft; yours: Draft; fields: string[] | null }
+export interface Idea {
+  id: string; text: string; status: string; received_at: string; withheld?: boolean; target_missing?: boolean
+  source_changed?: boolean
+  source: { origin: string; conversation_id: string; event_id: string }
+  target: { study: string; branch: string; node: string; version: string }
+}
+export interface Query { id: string; study: string; received_at: string }
+type Verdict = { status: 'pending' | 'pass' | 'fail'; evidence: string[] | null; missing: string[] | null }
+export interface Acceptance { path: string; synthetic: Verdict; real: Verdict }
+export type NewTask = {
+  channel: string; study: string; base_run: string; fields: Fields; selection: string; goal: string; by: string
+}
+
+export const running = (j: Job) => j.exec === 'reserved' || j.exec === 'intent' || j.exec === 'started'
+export const waits: Record<string, string> = {
+  budget_confirm: '待确认费用', paused: '已暂停', authorization: '待授权运行', researcher_input: '等你补充'
+}
+
+export type Mark = 'running' | 'stopping' | 'unverified' | 'blocked' | 'waiting' | 'paused' | 'taken' | 'done' | 'ended'
+export function jobMark(j: Job): [Mark, string] {
+  if (j.exec === 'unverified') return ['unverified', '待核实']
+  if (running(j)) {
+    if (j.stop_requested) return ['stopping', '已发出停止，正在停止']
+    return j.waiting === 'paused' ? ['paused', '已暂停'] : ['running', '进行中']
+  }
+  if (j.outcome === 'blocked') return ['blocked', '已拦截']
+  if (j.exec === 'registered') {
+    return j.waiting === 'paused' ? ['waiting', '风险暂停，待复核'] : ['waiting', waits[j.waiting ?? ''] ?? '排队中']
+  }
+  const names: Record<string, string> = { succeeded: '已完成', failed: '失败', stopped: '已停止', abandoned: '未执行，已放弃' }
+  return [j.outcome === 'succeeded' ? 'done' : 'ended', names[j.outcome] ?? j.outcome]
+}
+
+const states: Record<string, [Mark, string]> = {
+  running: ['running', '进行中'], unverified: ['unverified', '待核实'], blocked: ['blocked', '已拦截'],
+  taken_over: ['taken', '已接管'], paused: ['paused', '已暂停'], halted: ['paused', '核心结束时停下，可以恢复'],
+  completed: ['done', '已完成'], limit: ['ended', '已到上限'], stopped: ['ended', '已停止'], error: ['ended', '出错'],
+  idle: ['ended', '未在推进']
+}
+// One line for a task. What may still have an effect comes before its plan.
+export function taskMark(t: Task): [Mark, string] {
+  const stopping = t.jobs.some(j => running(j) && j.stop_requested)
+  if (t.takeover) return stopping ? ['stopping', '已接管，正在停止'] : ['taken', '已接管']
+  if (stopping) return ['stopping', '正在停止']
+  if (t.jobs.some(j => j.exec === 'unverified')) return ['unverified', '待核实']
+  if (t.paused && t.state.state !== 'running') return ['paused', '已暂停']
+  if (t.agent?.stopped) return ['ended', '已停止']
+  if (t.state.state === 'waiting') return ['waiting', waits[t.state.waiting ?? ''] ?? '等待中']
+  if (t.state.state === 'idle' && t.jobs.some(running)) return ['running', '进行中']
+  return states[t.state.state] ?? ['ended', t.state.state]
+}
+
+// Work is what goes on, or would go on, after the window is gone.
+export interface Work {
+  id: string; path: string; label: string; background: boolean
+  // Nothing new follows: it is held, or a stop was requested.
+  settled: boolean
+  stopping: boolean
+  noPause: string // why it cannot be held, or empty
+  detail: string
+}
+export function unfinished(tasks: Task[], jobs: Job[]): Work[] {
+  const out: Work[] = []
+  const known = new Set(tasks.map(t => t.task.task_id))
+  for (const t of tasks) {
+    const active = t.jobs.filter(running)
+    if (!active.length && t.state.state !== 'running') continue
+    const direct = !!t.agent
+    const held = active.every(j => j.stop_requested || j.waiting === 'paused')
+    const sent = active.some(j => !j.pausable)
+    out.push({
+      id: t.task.task_id, path: 'tasks/' + t.task.task_id, label: t.task.goal || t.task.task_id, background: t.background,
+      settled: direct ? t.paused || t.agent!.stopped : active.length > 0 && held,
+      stopping: active.some(j => j.stop_requested),
+      noPause: direct || !sent ? '' : '已送出的外部工作不支持暂停',
+      detail: direct && sent ? '已送出的回合会等它结束，不再开始新的回合' : ''
+    })
+  }
+  for (const j of jobs) {
+    if (!running(j) || known.has(j.task_id)) continue
+    out.push({
+      id: j.job_id, path: 'jobs/' + j.job_id, label: j.kind + ' · ' + (j.proposal ?? j.job_id), background: j.background,
+      settled: j.stop_requested || j.waiting === 'paused', stopping: j.stop_requested,
+      noPause: j.pausable ? '' : '这项工作不支持暂停', detail: ''
+    })
+  }
+  return out
+}
+// The window may go only if nobody has to decide about any of these.
+export const undecided = (list: Work[]) => list.filter(w => !w.background && !w.settled)

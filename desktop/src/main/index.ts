@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain } from 'electron'
 import { join } from 'node:path'
-import { options, startCore } from './core'
+import { openCore, options } from './core'
+import { leaving } from './leave'
 
 app.whenReady().then(() => {
   const win = new BrowserWindow({
@@ -13,21 +14,28 @@ app.whenReady().then(() => {
   })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', event => event.preventDefault())
-  let core: ReturnType<typeof startCore> | undefined
+  let core: ReturnType<typeof openCore> | undefined
+  let quit = false
+  const exit = leaving(() => core, () => win.destroy(), () => win.webContents.reload())
   ipcMain.handle('ariadne:request', async (event, method, path, body) => {
     if (event.senderFrame !== win.webContents.mainFrame) throw Error('请求来源无效')
     try {
-      core ??= startCore(options(process.argv, process.env))
+      if (method === 'CLOSING') return await exit.closing()
+      if (method === 'LEAVE') return await exit.leave(path === 'anyway')
+      core ??= openCore(options(process.argv, process.env))
       return await core.request(method, path, body)
     } catch (error) {
-      if (path === '/v1/tree') {
-        core?.stop()
-        core = undefined
-      }
+      // The next read of the tree looks for the core again.
+      if (path === '/v1/tree') core = undefined
       return { error: { code: 'internal', run: null, message: (error as Error).message } }
     }
   })
-  app.on('before-quit', () => core?.stop())
+  app.on('before-quit', () => { quit = true })
+  win.on('close', event => {
+    event.preventDefault()
+    void exit.start(quit)
+    quit = false
+  })
   win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
 })
 app.on('window-all-closed', () => app.quit())

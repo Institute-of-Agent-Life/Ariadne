@@ -104,8 +104,14 @@ export interface Selection extends Submission {
 }
 export interface Archive { selections: Selection[]; damaged: { name: string; reason: string }[] }
 
+// The columns of the archived records.
+export interface Fields { key: string; account: string; text: string; label: string; relations: string[] }
+
+// CONFIRM adds the phrase of a decision in the main process. CLOSING answers
+// once the researcher wants to close the window, and LEAVE lets it close.
+export type Method = 'GET' | 'POST' | 'AUTHORIZE' | 'CONFIRM' | 'CLOSING' | 'LEAVE'
 declare global {
-  interface Window { ariadne: { request(method: 'GET' | 'POST' | 'AUTHORIZE', path: string, body?: unknown): Promise<unknown> } }
+  interface Window { ariadne: { request(method: Method, path: string, body?: unknown): Promise<unknown> } }
 }
 
 export function problems(checks: Eligibility) {
@@ -123,7 +129,7 @@ export function unwrap<T>(reply: unknown): T {
   if (reply && typeof reply === 'object' && 'error' in reply && reply.error && typeof reply.error === 'object') {
     const error = reply.error as { code: string; message: string; run: Eligibility | null }
     throw Object.assign(Error([error.message, ...error.run ? problems(error.run) : []].join(' · ')),
-      { code: error.code })
+      { code: error.code, reply })
   }
   return reply as T
 }

@@ -1,4 +1,6 @@
+import { unwrap } from '../api'
 import type { Intent } from '../branch'
+import { unfinished, type Job, type Task, type Work } from '../desk'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 
@@ -32,6 +34,26 @@ const readPath = /^\/v1\/(tree|selections(\/[^/?#]+)?|runs\/[^/?#]+\/(maps|coeff
 const branchRead = /^\/v1\/(judgments\?selection=sel-[a-f0-9]{32}|runs\/[^/?#]+\/levers|proposals(\/prop-[a-f0-9]{32}(\/previews\/[1-9]\d*)?)?|sweeps\/sweep-[a-z0-9]+|refusals|adoptions)$/
 const branchWrite = /^\/v1\/(contrast(\/verify)?|bounds|judgments|proposals|proposals\/prop-[a-f0-9]{32}\/(previews|runs)|sweeps|sweeps\/sweep-[a-z0-9]+\/runs|adoptions)$/
 
+const id = '[A-Za-z0-9][A-Za-z0-9._-]{0,127}'
+const deskRead = RegExp(`^/v1/((tasks|jobs|drafts|egress|policy|code-changes)/${id}|(jobs|drafts)\\?task=${id}|core|tasks|jobs|drafts|channels|ideas|acceptance|budget\\?study=${id}(&channel=${id})?|events\\?after=\\d{1,15})$`)
+const deskWrite = RegExp(`^/v1/(tasks|delegations|drafts|tasks/${id}/(inputs|pause|resume|stop|takeover|handback)|jobs/${id}/(stop|pause|resume|resolve)|channels/${id}/(probe|capability|ideas))$`)
+
+// A decision that widens what others may do names only its object and content.
+const phrases: [RegExp, string][] = [
+  [RegExp(`^/v1/policy/${id}$`), '我確認這份策略'],
+  [/^\/v1\/budget$/, '我確認這份額度與價格'],
+  [/^\/v1\/budget\/confirm$/, '我接受這次費用'],
+  [RegExp(`^/v1/jobs/${id}/resume$`), '我批准繼續這項工作']
+]
+function confirmation(path: string, given: unknown) {
+  const phrase = phrases.find(([pattern]) => pattern.test(path))?.[1]
+  const { request_id, body } = (given ?? {}) as { request_id?: unknown; body?: unknown }
+  if (!phrase || !body || typeof body !== 'object') throw Error('确认内容无效')
+  return { request_id, body: { ...body, confirm: phrase } }
+}
+// Without the phrase the core refuses. A plain resume of a held process has none.
+const confirms = (given: unknown) => 'confirm' in Object((given as { body?: unknown } | undefined)?.body)
+
 // The existing preload exposes one function. A confirmation intent has no URL,
 // HTTP method, arbitrary authorization items, limit or confirmation phrase.
 function authorization(id: string, intent: Intent) {
@@ -57,60 +79,85 @@ function authorization(id: string, intent: Intent) {
   return { request_id: id, items, note: intent.note, confirm: '我授权运行这些提案' }
 }
 
+// These answer only after a script, a program or a model did.
+const slow = /^\/v1\/(sweeps|contrast|proposals|delegations|channels\/|jobs\/[^/]+\/resume)/
+
 export async function requestCore(address: Address, method: string, path: string, body?: unknown) {
   if (typeof path !== 'string') throw Error('接口路径无效')
   if (method === 'AUTHORIZE') {
     body = authorization(path, body as Intent)
     method = 'POST'
     path = '/v1/authorizations'
-  } else if (!(method === 'GET' && (readPath.test(path) || branchRead.test(path)) ||
-      method === 'POST' && (['/v1/locate', '/v1/selections'].includes(path) || branchWrite.test(path))) ||
+  } else if (method === 'CONFIRM') {
+    body = confirmation(path, body)
+    method = 'POST'
+  } else if (!(method === 'GET' && (readPath.test(path) || branchRead.test(path) || deskRead.test(path)) ||
+      method === 'POST' && !confirms(body) &&
+      (['/v1/locate', '/v1/selections'].includes(path) || branchWrite.test(path) || deskWrite.test(path))) ||
       new URL(path, address.url).href !== new URL(address.url).origin + path) throw Error('接口路径或方法无效')
   const response = await fetch(address.url + path, {
-    method, redirect: 'error', signal: AbortSignal.timeout(/^\/v1\/(sweeps|contrast|proposals)/.test(path) ? 600_000 : 60_000),
+    method, redirect: 'error', signal: AbortSignal.timeout(slow.test(path) ? 600_000 : 60_000),
     headers: { Authorization: 'Bearer ' + address.token, 'Content-Type': 'application/json' },
     body: method === 'POST' ? JSON.stringify(body) : undefined
   })
   return response.json()
 }
 
-export function startCore({ bin, runs, workspace }: ReturnType<typeof options>) {
-  const child = spawn(bin, ['serve', '-runs', runs, '-workspace', workspace])
+function alive(pid: number) {
+  try { process.kill(pid, 0); return true } catch { return false }
+}
+
+// The core outlives the window. This command prints how to reach the one that
+// serves the workspace and starts it only if there is none.
+function attach({ bin, runs, workspace }: ReturnType<typeof options>) {
+  const child = spawn(bin, ['serve', '-detach', '-runs', runs, '-workspace', workspace], { stdio: ['ignore', 'pipe', 'pipe'] })
   let diagnostic = ''
-  let closed = false
-  function stop() {
-    if (!closed && child.pid && !child.killed) {
-      child.stdin.end()
-      child.kill('SIGTERM')
-    }
-  }
   child.stderr.setEncoding('utf8').on('data', text => {
     diagnostic = (diagnostic + text).slice(-4096)
   })
-  const ready = new Promise<Address>((resolve, reject) => {
-    const lines = createInterface({ input: child.stdout })
+  return new Promise<Address>((resolve, reject) => {
     const timer = setTimeout(() => {
+      child.kill('SIGTERM')
       reject(Error('核心启动超时'))
-      stop()
-    }, 15000)
-    lines.once('line', line => {
+    }, 40_000)
+    createInterface({ input: child.stdout }).once('line', line => {
       clearTimeout(timer)
-      try { resolve(handshake(line)) } catch (error) { reject(error); stop() }
+      try { resolve(handshake(line)) } catch (error) { reject(error) }
     })
-    child.once('error', reject)
+    child.once('error', error => { clearTimeout(timer); reject(error) })
     child.once('close', (code, signal) => {
-      closed = true
       clearTimeout(timer)
       reject(Error(diagnostic.trim().replace(/[a-f0-9]{64}/gi, '[已隐藏]') || '核心退出 ' + (code ?? signal)))
     })
-  }).catch((error: Error) => error)
+  })
+}
+
+export function openCore(where: ReturnType<typeof options>) {
+  const ready = attach(where).catch((error: Error) => error)
+  async function request(method: string, path: string, body?: unknown) {
+    const address = await ready
+    if (address instanceof Error) throw address
+    try {
+      return await requestCore(address, method, path, body)
+    } catch (error) {
+      if ((error as { cause?: { code?: string } }).cause?.code === 'ECONNREFUSED') throw Error('核心已退出')
+      throw error
+    }
+  }
   return {
-    stop,
-    async request(method: string, path: string, body?: unknown) {
+    request,
+    async work(): Promise<Work[]> {
+      const [tasks, jobs] = await Promise.all([request('GET', '/v1/tasks'), request('GET', '/v1/jobs')])
+      return unfinished(unwrap<{ tasks: Task[] }>(tasks).tasks, unwrap<{ jobs: Job[] }>(jobs).jobs)
+    },
+    // Only a core that answers for itself is asked to end.
+    async stop() {
       const address = await ready
-      if (address instanceof Error) throw address
-      if (closed) throw Error('核心已退出')
-      return requestCore(address, method, path, body)
+      if (address instanceof Error) return
+      const { pid } = await requestCore(address, 'GET', '/v1/core') as { pid: number }
+      if (!Number.isSafeInteger(pid) || pid < 2) throw Error('核心没有说明自己的进程')
+      process.kill(pid, 'SIGTERM')
+      for (let i = 0; i < 100 && alive(pid); i++) await new Promise(next => setTimeout(next, 100))
     }
   }
 }
