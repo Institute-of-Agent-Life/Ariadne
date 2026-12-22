@@ -144,7 +144,7 @@ test('派生缺输入或范围不合时停用，保留原话、选区和判断�
   expect(document.body.textContent).toContain('增删键')
   await click('proposal-scope-definition')
   expect(disabled('proposal-new')).toBe(true)
-  expect(document.body.textContent).toContain('definition')
+  expect(document.body.textContent).toContain('基准未提供该杠杆或旧值 · 定义')
   await click('proposal-scope-group')
   await fill('proposal-judgment', '1')
   await propose(group)
@@ -341,8 +341,8 @@ test('定义预览保留未定标签和旧值', async () => {
   await preview(definition, 'definition')
   expect(el('preview-records').textContent).toContain('c00002')
   expect(el('preview-records').textContent).toContain('label_state undetermined')
-  expect(el('preview-units').textContent).toContain('numerator 2')
-  expect(el('preview-units').textContent).toContain('numerator 1')
+  expect(el('preview-units').textContent).toContain('分子 2')
+  expect(el('preview-units').textContent).toContain('分子 1')
 })
 
 test('restore-one 从 current.restore 初始化，仅提交显式移除的本组键', async () => {
@@ -439,6 +439,11 @@ test('对照固定共同祖先与完整扫描，切换参考行差值反向，�
   for (const v of ['48','592','17/28','60.714','-0.293375927104','0.040590998729',
     '-0.372934284613','-0.213817569595','0.051953968896','duplicate_text','changed']) expect(row).toContain(v)
   expect(el('contrast-row-' + all).textContent).toContain('單組恢復 48 支中變號 0 支')
+  // The codes are only in the part that has to be unfolded.
+  const seen = el('contrast-table').cloneNode(true) as HTMLElement
+  seen.querySelectorAll('.raw').forEach(node => node.remove())
+  for (const v of ['清洗成员 · 有变化 · 排除（同文只计首条），权重 0 → 保留','入样 · 没有变化 · 入样 → 入样','变号']) expect(seen.textContent).toContain(v)
+  for (const v of ['duplicate_text','same_value','determined','reversed · ','valid',one,all]) expect(seen.textContent).not.toContain(v)
   expect(el('contrast-table').textContent).toContain('不是用戶行為的因果效應')
   replies.set('POST /v1/contrast/verify', fixture('contrast_verify_bad'))
   await click('contrast-verify')

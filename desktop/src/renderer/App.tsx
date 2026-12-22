@@ -9,6 +9,7 @@ import { Icon, Logo } from './icons'
 import { Diagram, ResearchTree } from './Maps'
 import { Card, useDraft } from './Selections'
 import { runFailure, runUnavailable, useSelectionState, verified } from './selectionState'
+import { short } from './words'
 
 const names = { tree: '科技树', theory: '理论图', flow: '流程图' }
 const objects = { run: '运行', coefficient: '系数', flow_node: '流程节点', theory_node: '理论节点',
@@ -271,9 +272,9 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
         <button data-testid="ctx-back" onClick={back} disabled={!history.length && !direct}><Icon name="undo" />返回</button>
         <span data-testid="ctx-study">研究 <b>{ctx?.study || '—'}</b></span>
         <span data-testid="ctx-branch" title={ctx?.branch}>分支 <b>{ctx?.branch || '—'}</b></span>
-        <span data-testid="ctx-run" title={ctx?.run}>运行 <b>{ctx?.run.slice(-10) ?? '—'}</b></span>
-        <span data-testid="ctx-object" data-selected={!!ctx}>
-          {ctx ? objects[ctx.object.kind] + ' · ' + ctx.object.id : '未选择对象'}
+        <span data-testid="ctx-run" title={ctx?.run}>运行 <b>{ctx ? short(ctx.run) : '—'}</b></span>
+        <span data-testid="ctx-object" data-selected={!!ctx} title={ctx?.object.id}>
+          {ctx ? objects[ctx.object.kind] + ' · ' + (ctx.object.kind === 'run' ? short(ctx.object.id) : ctx.object.id) : '未选择对象'}
         </span>
         <span data-testid="ctx-sample" title={ctx?.sample.join('、')}>样本 <b>{ctx?.sample.length || '—'}</b></span>
         <span data-testid="ctx-time">时间 <b>{ctx?.time ? ctx.time.from + ' 至 ' + ctx.time.to : '—'}</b></span>

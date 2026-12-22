@@ -4,15 +4,16 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import type { Adoption, Authorization, LeverState, ProposalState, SweepState, Description, Intent, Preview, Proposal,
   Refusal, Summary, Sweep } from '../branch'
-import { changeText, ProposalForm, type ProposalProps } from './ProposalForm'
+import { changeText, ProposalForm, scopeName, type ProposalProps } from './ProposalForm'
 import { AdoptionChecks, PreviewPanel, SweepSummary } from './BranchEvidence'
 import { sweepGrants, validateSweep } from './sweepRecovery'
 import { canExecute, checking, choose, fail, locked, missing, receive, unselected, verify, type GrantState } from './sweepGrant'
 import { useBranchWrites, type Choice, type Operation } from './branchRequests'
+import { Raw, short, word } from './words'
 
 function retryDetails(op: Exclude<Operation, { kind: '授权运行' }>) {
   switch (op.kind) {
-    case '建立提案': return [op.input.label, op.input.reason, ...op.input.changes.map(changeText), ...(op.input.parents ?? [])].join(' · ')
+    case '建立提案': return [op.input.label, op.input.reason, ...op.input.changes.map(c => changeText(c)), ...(op.input.parents ?? [])].join(' · ')
     case '生成预览': return op.proposal.id
     case '运行提案': return op.proposal.id + ' · ' + op.authorization
     case '建立扫描': return op.base
@@ -68,7 +69,9 @@ export function authorizable(status: Preview['status'] | undefined, inScope: boo
   return inScope && (status === 'succeeded' || status === 'gap')
 }
 
-export function BranchDesk({ seed, ...props }: ProposalProps & { seed?: Description }) {
+export function BranchDesk({ seed, grown, ran, ...props }: ProposalProps & {
+  seed?: Description; grown?: (states: ProposalState[], adoptions: Adoption[]) => void; ran?: () => void
+}) {
   const [levers, setLevers] = useState<LeverState>()
   const [states, setStates] = useState<ProposalState[]>([])
   const proposals = states.map(s => s.proposal).filter(p => !p.generated)
@@ -133,6 +136,8 @@ export function BranchDesk({ seed, ...props }: ProposalProps & { seed?: Descript
     })
     return () => { active = false; mounted.current = false }
   }, [props.run, reload])
+
+  useEffect(() => { grown?.(states, adoptions) }, [states, adoptions])
 
   async function refresh(p: Proposal) {
     const status = await api<ProposalState>('proposals/' + p.id)
@@ -224,6 +229,7 @@ export function BranchDesk({ seed, ...props }: ProposalProps & { seed?: Descript
           break
         }
         case '运行提案':
+          ran?.()
           await refresh(op.proposal)
           break
         case '建立扫描': {
@@ -234,6 +240,7 @@ export function BranchDesk({ seed, ...props }: ProposalProps & { seed?: Descript
           break
         }
         case '执行扫描': {
+          ran?.()
           try { setGrant(receive(grant, op.sweep, op.authorization, value as Summary)) }
           catch (e) { setGrant(fail(grant, (e as Error).message)) }
           break
@@ -286,8 +293,10 @@ export function BranchDesk({ seed, ...props }: ProposalProps & { seed?: Descript
       {authorizations.map(a => <div key={a.id} className="group">
         <p>授权 {a.id} · {a.by} {a.sweep} · 预览 v{a.version} · 已用 {a.used} / {a.limit}</p>
         <small>{a.preview_sha256}</small>
-        {a.runs.map(r => <p key={r.request_id}>{r.result
-          ? [r.result.run, r.result.status, r.result.gap, r.result.run_sha256].join(' ') : '已预留，等待结果'}</p>)}
+        {a.runs.map(r => r.result ? <details key={r.request_id}>
+          <summary>{r.result.run && '运行 ' + short(r.result.run) + ' · '}{[word(r.result.status), r.result.gap].filter(Boolean).join(' · ')}</summary>
+          <p>{[r.result.run, r.result.status, r.result.gap, r.result.run_sha256].join(' ')}</p>
+        </details> : <p key={r.request_id}>已预留，等待结果</p>)}
       </div>)}
       <button data-testid={'refresh-' + p.id} onClick={() => perform(() => refresh(p))}>刷新提案状态</button>
     </>
@@ -328,10 +337,9 @@ export function BranchDesk({ seed, ...props }: ProposalProps & { seed?: Descript
         return <article key={p.id} data-testid={'proposal-' + p.id}>
           <label><input type="checkbox" data-testid={'check-' + p.id} checked={checked.includes(p.id)}
             disabled={!!sweeping} onChange={e => setChecked(e.target.checked ? [...checked, p.id] : checked.filter(id => id !== p.id))} />
-            {p.label} · {p.scope}</label>
+            <span title={p.scope}>{p.label} · {scopeName(p.scope)}</span></label>
           <p>{p.purpose}</p><blockquote>{p.reason}</blockquote>
           {p.changes.map(c => <p key={c.lever}>{changeText(c)}</p>)}
-          <small>{p.id} · {p.content_sha256}</small>
           {statusDetails(state)}
           <p>{version ? '预览 v' + version : '尚未预览'} · {auth ? '授权 ' + auth.id :
             authorizations.some(a => a.version === version) ? '额度已用尽' : '未授权'}</p>
@@ -350,6 +358,7 @@ export function BranchDesk({ seed, ...props }: ProposalProps & { seed?: Descript
           <button data-testid={'adopt-' + p.id} disabled={!chosen || !description.created_by.trim()}
             onClick={() => chosen && version && execute({ kind: '采纳', proposal: p.id, result: chosen.result,
               by: description.created_by, authorization: chosen.grant, version })}>采纳</button>
+          <Raw lines={[p.id + ' · ' + p.scope, p.content_sha256]} />
         </article>
       })}
       {levers && !levers.declaration.preview && <p className="warning">研究没有声明预览，不能授权。</p>}
@@ -406,7 +415,7 @@ export function BranchDesk({ seed, ...props }: ProposalProps & { seed?: Descript
       {summary && <SweepSummary data={summary} />}
       <div data-testid="refusals">
         <button onClick={() => perform(readRefusals)}>读取拦截记录</button>
-        {refusals.map((r,i) => <p key={i}>{r.at} · {r.proposal} · {r.scope} · {r.requested_by} · {r.reason}
+        {refusals.map((r,i) => <p key={i}>{r.at} · {r.proposal} · {scopeName(r.scope)} · {r.requested_by} · {r.reason}
           <small> 请求 {r.request_id} · 已查授权 {r.authorizations_checked?.join('、') || '无'}</small></p>)}
       </div>
       <button onClick={() => perform(async () => setAdoptions((await api<{ adoptions: Adoption[] }>('adoptions')).adoptions))}>读取采纳记录</button>

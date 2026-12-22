@@ -117,7 +117,7 @@ declare global {
 export function problems(checks: Eligibility) {
   const names = { archive: '封存', run: '运行', extract: '提取', lineage: '来源声明' }
   return (Object.keys(names) as (keyof Eligibility)[]).flatMap(key =>
-    checks[key].ok ? [] : [names[key] + ' (' + key + ') ' + (checks[key].reason ?? '未通过')])
+    checks[key].ok ? [] : [names[key] + ' · ' + (checks[key].reason ?? '未通过')])
 }
 
 export async function api<T>(path: string, body?: unknown): Promise<T> {

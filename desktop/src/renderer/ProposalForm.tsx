@@ -1,19 +1,21 @@
 import { useEffect, useState } from 'react'
 import { api, type Distribution, type Selection } from '../api'
 import type { Change, Description, Judgment, LeverState, Proposal, ProposalInput, Scope } from '../branch'
+import { short, word } from './words'
 
 const scopes = {
   record: ['选中记录', 'restore_record'], group: ['本组', 'restore'], class: ['同类', 'restore'],
   batch: ['整批', 'dedupe'], product: ['整款产品', 'exclude_product'], definition: ['定义', 'definition']
 }
+export const scopeName = (scope: string) => scope === 'cell' ? '两项组合' : scope in scopes ? scopes[scope as Scope][0] : scope
 // Mirrors internal/branch.baseData.product for declared product-month keys.
 const product = (unit: string) => unit.split('-')[0]
 
 export function scopeProblem(scope: Scope, change: Change | undefined, run: string, selection: Selection | undefined,
   sample: string[]) {
   const lever = scopes[scope][1]
-  if (!change) return '基准未提供该杠杆或旧值 · ' + lever
-  if (change.lever !== lever) return '该范围只允许 ' + lever
+  if (!change) return '基准未提供该杠杆或旧值 · ' + word(lever)
+  if (change.lever !== lever) return '该范围只允许 ' + word(lever)
   const { base = [], add = [], remove = [] } = change
   const delta = [...add, ...remove]
   if (scope === 'batch' || scope === 'definition') {
@@ -33,8 +35,8 @@ export function scopeProblem(scope: Scope, change: Change | undefined, run: stri
     '增删键应为 ' + (expected.join('、') || '空集，当前无可新增的单位')
 }
 
-export function changeText(change: Change) {
-  return change.lever + ' · ' + (change.new ? change.old + ' → ' + change.new :
+export function changeText(change: Change, lever = word(change.lever)) {
+  return lever + ' · ' + (change.new ? change.old + ' → ' + change.new :
     '基准 [' + (change.base ?? []).join('、') + '] 新增 [' + (change.add ?? []).join('、') +
     '] 移除 [' + (change.remove ?? []).join('、') + ']')
 }
@@ -101,7 +103,7 @@ export function ProposalForm({ run, selections, judgments, levers, checked, desc
   }
   return <>
     <h2>派生</h2>
-    <small>基准运行 · {run}</small>
+    <small title={run}>基准运行 · {short(run)}</small>
     {levers && <details data-testid="lever-list"><summary>基准杠杆清单</summary>
       {levers.declaration.levers.map(l => {
         const current = levers.current[l.id]
@@ -122,7 +124,7 @@ export function ProposalForm({ run, selections, judgments, levers, checked, desc
       </select></label>
     </>}
     {spec && <div>
-      <h3>{spec.label} · {lever}</h3>
+      <h3 title={lever}>{spec.label}</h3>
       <p data-testid="lever-current">旧值 · {Array.isArray(old) ? '[' + old.join('、') + ']' : old}</p>
       {Array.isArray(old) ? keys.map(k => <label key={k}>
         <input data-testid={'lever-key-' + k} type="checkbox" checked={old.includes(k) !== delta.includes(k)}

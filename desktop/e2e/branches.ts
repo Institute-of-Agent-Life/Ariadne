@@ -12,6 +12,9 @@ export const text = '没问我就把内容改了，想要自己选。'
 export const json = <T>(file: string): T => JSON.parse(readFileSync(file, 'utf8'))
 export const dirs = (path: string) => readdirSync(path).filter(name => !name.startsWith('.'))
 
+// What the window calls the scopes of a proposal.
+const scopes = { record:'选中记录',group:'本组',class:'同类',batch:'整批',product:'整款产品',definition:'定义',cell:'两项组合' }
+
 export class Study {
   app?: ElectronApplication
   page!: Page
@@ -108,7 +111,7 @@ export class Study {
     }
     await this.id(scope === 'cell' ? 'proposal-combine' : 'proposal-new').click()
     const card = this.page.locator('article[data-testid^="proposal-prop-"]').filter({
-      has:this.page.locator('label').filter({hasText:name+' · '+scope})
+      has:this.page.locator('label').filter({hasText:name+' · '+scopes[scope]})
     })
     await expect(card).toHaveCount(1)
     const id = (await card.getAttribute('data-testid'))!.slice('proposal-'.length)
@@ -149,7 +152,7 @@ export class Study {
     const card = this.id('proposal-'+id)
     const line = card.locator('.group p').filter({hasText:gap ? ' failed ' : ' succeeded '})
     await expect(line).toHaveCount(1,{timeout:30_000})
-    const run = (await line.innerText()).split(' ')[0]
+    const run = (await line.textContent())!.split(' ')[0]
     await expect(this.id('against-'+run)).toBeAttached()
     return run
   }
