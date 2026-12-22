@@ -127,8 +127,9 @@ func refuse(w http.ResponseWriter, e error) {
 	reject(w, status, code, text, nil)
 }
 
-// done keeps the answer to a write. A repeated request gets the same answer and
-// does nothing again, even if other requests came in between.
+// done keeps the answer to a write. A repeated request does nothing again, even
+// if other requests came in between, and gets the same answer unless its route
+// says how work stands.
 type done struct {
 	SHA256 string `json:"request_sha256"`
 	What   string `json:"what"`
@@ -289,6 +290,13 @@ func write[T any](f func(*visit, string, T) (any, error)) func(*visit) (any, err
 	return writeOnce(f, nil)
 }
 func writeOnce[T any](f, found func(*visit, string, T) (any, error)) func(*visit) (any, error) {
+	return writeNow(f, found, nil)
+}
+
+// writeNow is for an answer that says how work stands. What was kept goes out of
+// date, so a request that was answered before is told what now finds. Nil from
+// there leaves the old answer.
+func writeNow[T any](f, found, now func(*visit, string, T) (any, error)) func(*visit) (any, error) {
 	return func(c *visit) (any, error) {
 		var in struct {
 			writeID
@@ -297,12 +305,30 @@ func writeOnce[T any](f, found func(*visit, string, T) (any, error)) func(*visit
 		if !input(c.body, &in) || in.RequestID == "" {
 			return nil, lineage.ErrBadRequest
 		}
+		kept := true
 		var before func() (any, error)
 		if found != nil {
-			before = func() (any, error) { return found(c, in.RequestID, in.Body) }
+			before = func() (any, error) { kept = false; return found(c, in.RequestID, in.Body) }
 		}
-		return c.once(in.RequestID, c.r.Method+" /v1/"+c.path, c.body, before, func() (any, error) { return f(c, in.RequestID, in.Body) })
+		v, e := c.once(in.RequestID, c.r.Method+" /v1/"+c.path, c.body, before, func() (any, error) { kept = false; return f(c, in.RequestID, in.Body) })
+		if e != nil || !kept || now == nil {
+			return v, e
+		}
+		if x, e := now(c, in.RequestID, in.Body); e != nil || x != nil {
+			return x, e
+		}
+		return v, nil
 	}
+}
+
+func taskNow[T any](c *visit, _ string, _ T) (any, error) { return c.task(c.id) }
+
+func jobNow[T any](c *visit, _ string, _ T) (any, error) {
+	v, e := c.job(c.id)
+	if errors.Is(e, os.ErrNotExist) {
+		return nil, nil // a registration that conflicted has no job
+	}
+	return v, e
 }
 
 type nothing struct{}
@@ -316,22 +342,22 @@ var routes = []route{
 	{"POST", "tasks/*/inputs", write((*visit).addInput)},
 	{"POST", "tasks/*/pause", writeOnce((*visit).pauseTask, (*visit).pausedTask)},
 	{"POST", "tasks/*/resume", writeOnce((*visit).resumeTask, (*visit).pausedTask)},
-	{"POST", "tasks/*/stop", write((*visit).stopTask)},
-	{"POST", "tasks/*/takeover", write((*visit).takeOver)},
-	{"POST", "tasks/*/handback", write((*visit).handBack)},
+	{"POST", "tasks/*/stop", writeNow((*visit).stopTask, nil, taskNow)},
+	{"POST", "tasks/*/takeover", writeNow((*visit).takeOver, nil, (*visit).takeOver)},
+	{"POST", "tasks/*/handback", writeNow((*visit).handBack, nil, (*visit).handBack)},
 	{"GET", "jobs", (*visit).jobs},
 	{"GET", "jobs/*", func(c *visit) (any, error) { return c.job(c.id) }},
-	{"POST", "jobs/*/stop", write((*visit).stopJob)},
-	{"POST", "jobs/*/pause", writeOnce((*visit).pauseJob, (*visit).pausedJob)},
-	{"POST", "jobs/*/resume", writeOnce((*visit).resumeJob, (*visit).resumedJob)},
-	{"POST", "jobs/*/review", write((*visit).review)},
-	{"POST", "jobs/*/resolve", writeOnce((*visit).resolveJob, (*visit).resolvedJob)},
+	{"POST", "jobs/*/stop", writeNow((*visit).stopJob, nil, jobNow)},
+	{"POST", "jobs/*/pause", writeNow((*visit).pauseJob, (*visit).pausedJob, jobNow)},
+	{"POST", "jobs/*/resume", writeNow((*visit).resumeJob, (*visit).resumedJob, jobNow)},
+	{"POST", "jobs/*/review", writeNow((*visit).review, nil, (*visit).review)},
+	{"POST", "jobs/*/resolve", writeNow((*visit).resolveJob, (*visit).resolvedJob, jobNow)},
 	{"GET", "policy/*", func(c *visit) (any, error) { return policy.Current(c.s, c.id) }},
 	{"POST", "policy/*", writeOnce((*visit).setPolicy, (*visit).policySet)},
 	{"GET", "grant-objects/*", (*visit).object},
 	{"GET", "budget", (*visit).budget},
 	{"POST", "budget", writeOnce((*visit).setBudget, (*visit).budgetSet)},
-	{"POST", "budget/confirm", writeOnce((*visit).confirmBudget, (*visit).budgetConfirmed)},
+	{"POST", "budget/confirm", writeNow((*visit).confirmBudget, (*visit).budgetConfirmed, func(c *visit, _ string, in costRequest) (any, error) { return c.job(in.Job) })},
 	{"GET", "channels", (*visit).channels},
 	{"POST", "channels/*/probe", write((*visit).probe)},
 	{"POST", "channels/*/capability", write((*visit).capability)},

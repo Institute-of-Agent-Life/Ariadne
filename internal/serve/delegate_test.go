@@ -1259,6 +1259,116 @@ func TestOneRequestOneReview(t *testing.T) {
 	}
 }
 
+// The answer to a request to review is what became of its own review, also when
+// that was settled after the request was answered, and whatever a later review
+// says.
+func TestReviewAnswersForItself(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	var calls atomic.Int32
+	peer := l.reviewer(&calls, func(n int32, _ *model.Response) error {
+		if n == 1 {
+			return model.ErrLost
+		}
+		return nil
+	})
+	in := l.want("risky", "helper", "核對產品月的規則。")
+	made := l.shown(in)
+	l.ask("delegations", in, &made)
+	ask := func(id string, want int, times int32) {
+		t.Helper()
+		for range 2 {
+			code, got := l.call("jobs/"+made.Job+"/review", object{"request_id": id, "body": object{"channel": "peer"}})
+			if code != want || calls.Load() != times {
+				t.Fatal(id, code, string(got), calls.Load())
+			}
+			if want == 409 && !strings.Contains(string(got), `"risk"`) {
+				t.Fatal(id, string(got))
+			}
+			l.restart()
+			peer()
+		}
+	}
+	ask("one", 200, 1)
+	risk, e := policy.RiskState(l.desk.s, made.Job)
+	must(t, e)
+	l.ask("jobs/"+jobs.ID(risk.Review.RequestID)+"/resolve", object{"request_id": "closed", "body": object{"outcome": "failed", "accept_risk": true, "reason": "已向供應方核對"}}, nil)
+	ask("one", 409, 1)
+	ask("two", 200, 2)
+	ask("one", 409, 2)
+	ask("two", 200, 2)
+	if code, got := l.call("jobs/"+made.Job+"/review", object{"request_id": "two", "body": object{"channel": "helper"}}); code != 409 || !strings.Contains(string(got), `"conflict"`) {
+		t.Fatal("another request under this id", code, string(got))
+	}
+	// Neither answer changes once the work went on.
+	l.ask("jobs/"+made.Job+"/resume", object{"request_id": "ok", "body": object{"confirm": "我批准繼續這項工作", "reason": "已核對"}}, nil)
+	l.reaches(made.Task, "completed")
+	ask("one", 409, 2)
+	ask("two", 200, 2)
+}
+
+// An answer that says how work stands says so as of now, also when the request
+// was answered before. The request itself is carried out once.
+func TestRepeatedRequestSaysHowItStands(t *testing.T) {
+	t.Parallel()
+	for _, way := range []string{"tasks/stop", "jobs/stop", "tasks/takeover", "budget/confirm"} {
+		t.Run(way, func(t *testing.T) {
+			t.Parallel()
+			l := newLab(t)
+			l.yuki.set("running", 1, true)
+			l.yuki.cancel = func(w http.ResponseWriter) bool { yukitest.Reply(w, 202, map[string]any{}); return true }
+			if way == "budget/confirm" {
+				l.prices(map[string]int64{"helper/assist_code": 5})
+			}
+			in := l.want("work", "yuki", "核對產品月的規則。")
+			made := l.shown(in)
+			l.ask("delegations", in, &made)
+			path, body := way, stopping("one")
+			switch way {
+			case "tasks/stop":
+				path = "tasks/" + made.Task + "/stop"
+			case "jobs/stop":
+				path = "jobs/" + made.Job + "/stop"
+			case "tasks/takeover":
+				path, body = "tasks/"+made.Task+"/takeover", object{"request_id": "one", "body": object{"by": "tester"}}
+			case "budget/confirm":
+				body = object{"request_id": "one", "body": object{"job_id": made.Job, "amount": 8, "confirm": "我接受這次費用"}}
+			}
+			// exec finds the job in each kind of answer.
+			exec := func() string {
+				t.Helper()
+				var out struct {
+					Exec string `json:"exec"`
+					Jobs []struct {
+						Exec string `json:"exec"`
+					} `json:"jobs"`
+				}
+				l.ask(path, body, &out)
+				if len(out.Jobs) == 1 {
+					return out.Jobs[0].Exec
+				}
+				return out.Exec
+			}
+			if got := exec(); got == "exited" || got == "" {
+				t.Fatal("too early", got)
+			}
+			l.until("a reading", func() bool { v := l.look(made.Task); return v.Errand.Observation != nil })
+			before := len(l.yuki.Cancels())
+			l.yuki.set(map[bool]string{true: "cancelled", false: "succeeded"}[strings.HasSuffix(way, "/stop")], 90, false)
+			l.until("its end", func() bool { return l.look(made.Task).Jobs[0].Exec == "exited" })
+			for range 2 {
+				if got := exec(); got != "exited" {
+					t.Error("an old state", got)
+				}
+				l.restart()
+			}
+			if l.yuki.posts() != 1 || len(l.yuki.Cancels()) != before || l.yuki.Cancels()["w1"] > 1 {
+				t.Error("done again", l.yuki.posts(), l.yuki.Cancels())
+			}
+		})
+	}
+}
+
 // reviewer sets up a channel that may look at a delegation, for a known price.
 // What it returns counts its calls in the present core.
 func (l *lab) reviewer(calls *atomic.Int32, edit func(int32, *model.Response) error) func() {
