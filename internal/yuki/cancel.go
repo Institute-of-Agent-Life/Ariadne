@@ -39,17 +39,13 @@ func (r *Runner) Cancel(ctx context.Context, id, request string) ([]Cancellation
 // stop sends one command per Work and decision, whether Cancel or a follower
 // comes first. A job that stops for another reason goes on at the service.
 func (r *Runner) stop(ctx context.Context, j *jobs.Job, seen Observation) ([]Cancellation, error) {
-	said, e := r.Store.Stops(j.TaskID, j.ID)
-	if e != nil || len(said) == 0 {
-		return nil, e
-	}
 	var out []Cancellation
 	for _, w := range seen.Works {
 		if !w.Active || seen.Adopted != nil && seen.Adopted.ID == w.ID || w.ID == j.Yuki.Target {
 			continue
 		}
-		c := Cancellation{JobID: j.ID, WorkID: w.ID, Revision: w.Revision, RequestID: CancelID(j.ID, w.ID, w.Revision), Decision: said[len(said)-1], State: "sent", SentAt: r.now().UTC()}
-		mine, e := r.claim(j, c)
+		r.point("cancel")
+		c, mine, e := r.claim(j, w)
 		if e != nil {
 			return out, e
 		}
@@ -78,29 +74,36 @@ func (r *Runner) stop(ctx context.Context, j *jobs.Job, seen Observation) ([]Can
 }
 
 // claim journals the command before it is sent, so that two followers of one
-// job do not both send it. Another reader may have closed the job or seen a
-// newer revision since. Then the command is not sent.
-func (r *Runner) claim(j *jobs.Job, c Cancellation) (mine bool, e error) {
+// job do not both send it. It carries out the latest decision, whichever one
+// made its caller look. Another reader may have closed the job or seen a newer
+// revision since. Then the command is not sent.
+func (r *Runner) claim(j *jobs.Job, w Work) (c Cancellation, mine bool, e error) {
 	e = r.Store.Locked(func() error {
 		now, e := r.Store.Get(j.ID)
 		if e != nil {
+			return e
+		}
+		said, e := r.Store.Stops(j.TaskID, j.ID)
+		if e != nil || len(said) == 0 {
 			return e
 		}
 		state, e := Read(r.Store, j.ID)
 		if e != nil {
 			return e
 		}
-		if o := state.Observation; now.Exec != "started" || !now.StopRequested || o == nil || o.Adopted != nil && o.Adopted.ID == c.WorkID || !slices.ContainsFunc(o.Works, func(w Work) bool { return w.Active && w.ID == c.WorkID && w.Revision == c.Revision }) {
+		if o := state.Observation; now.Exec != "started" || !now.StopRequested || o == nil || o.Adopted != nil && o.Adopted.ID == w.ID || !slices.ContainsFunc(o.Works, func(x Work) bool { return x.Active && x.ID == w.ID && x.Revision == w.Revision }) {
 			return nil
 		}
+		decision := said[len(said)-1]
+		c = Cancellation{JobID: j.ID, WorkID: w.ID, Revision: w.Revision, RequestID: CancelID(j.ID, w.ID, w.Revision, decision), Decision: decision, State: "sent", SentAt: r.now().UTC()}
 		for _, old := range state.Cancels {
 			under := old.State == "sent" && c.SentAt.Sub(old.SentAt) <= r.Client.timeout
-			if old.WorkID == c.WorkID && (old.Decision == c.Decision || under || old.RequestID == c.RequestID && old.State == "accepted") {
+			if old.WorkID == w.ID && (old.Decision == decision || under || old.Revision == w.Revision && old.State == "accepted") {
 				return nil
 			}
 		}
 		mine = true
 		return r.Store.Emit(cancelled, j.TaskID, "", c)
 	})
-	return mine, e
+	return c, mine, e
 }

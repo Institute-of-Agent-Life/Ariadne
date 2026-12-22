@@ -410,7 +410,7 @@ func TestCancelLateRoot(t *testing.T) {
 	c.codes["w2"] = ""
 	sent, e := l.Cancel(t.Context(), j.ID, "again")
 	must(t, e)
-	if len(sent) != 1 || sent[0].WorkID != "w2" || sent[0].State != "accepted" || c.sent[1] != c.sent[2] {
+	if len(sent) != 1 || sent[0].WorkID != "w2" || sent[0].State != "accepted" || c.sent[1] == c.sent[2] {
 		t.Fatal(sent, c.sent)
 	}
 	// The adopted Work still runs, so the job is not finished either.
@@ -423,6 +423,52 @@ func TestCancelLateRoot(t *testing.T) {
 	must(t, e)
 	if j.Outcome != "stopped" || !slices.Equal(j.Receipt.Keys, []string{"w1@2", "w2@9", "existing@5"}) || svc.Cancels()["existing"] != 0 {
 		t.Fatal(j.Outcome, j.Receipt, svc.Cancels())
+	}
+}
+
+// Each decision is one command with an answer of its own. A reader that was held
+// up since an earlier decision adds none.
+func TestCommandOfEachDecision(t *testing.T) {
+	t.Parallel()
+	for name, code := range map[string]string{"unconfirmed": "unavailable", "accepted": ""} {
+		l, svc := serving(t, "summary")
+		c := &cancelling{works: map[string]map[string]any{"w1": yukitest.Root("w1", "running", 1, true)}, codes: map[string]string{"w1": "unavailable"}}
+		c.attach(svc, nil)
+		l.clocked(0)
+		j, e := l.Delegate(t.Context(), l.request)
+		paused(t, e)
+		seen := l.state().Observation
+		if sent, e := l.Cancel(t.Context(), j.ID, "enough"); e != nil || len(sent) != 1 || sent[0].State != "unconfirmed" {
+			t.Fatal(name, e, sent)
+		}
+		late, came, release := l.reopen(l.channel), make(chan struct{}), make(chan struct{})
+		late.fault = func(at string) {
+			if at == "cancel" {
+				close(came)
+				<-release
+			}
+		}
+		done := make(chan error, 1)
+		go func() { _, e := late.stop(t.Context(), l.job(), *seen); done <- e }()
+		<-came
+		c.codes["w1"] = code
+		if sent, e := l.Cancel(t.Context(), j.ID, "really"); e != nil || len(sent) != 1 || sent[0].State != name {
+			t.Fatal(name, e, sent)
+		}
+		close(release)
+		must(t, <-done)
+		for _, request := range []string{"enough", "really"} {
+			for _, x := range []*lab{l, l.reopen(l.channel)} {
+				if sent, e := x.Cancel(t.Context(), j.ID, request); e != nil && !errors.Is(e, jobs.ErrConflict) || len(sent) != 0 {
+					t.Error(name, "sent again", e, sent)
+				}
+			}
+		}
+		got := l.state().Cancels
+		if len(c.sent) != 2 || c.sent[0] == c.sent[1] || len(got) != 2 || got[0].RequestID == got[1].RequestID ||
+			got[0].Decision != "enough" || got[0].State != "unconfirmed" || got[1].Decision != "really" || got[1].State != name {
+			t.Error(name, c.sent, got)
+		}
 	}
 }
 
@@ -652,7 +698,7 @@ func TestVersionConflict(t *testing.T) {
 			}
 		}
 	}
-	if c.sent[0] == c.sent[1] || !strings.Contains(c.sent[0], CancelID(j.ID, "w1", 1)) || !strings.Contains(c.sent[1], CancelID(j.ID, "w1", 2)) {
+	if c.sent[0] == c.sent[1] || !strings.Contains(c.sent[0], CancelID(j.ID, "w1", 1, "enough")) || !strings.Contains(c.sent[1], CancelID(j.ID, "w1", 2, "really")) {
 		t.Fatal(c.sent)
 	}
 	if j = l.job(); j.Exec != "started" || !j.StopRequested {
