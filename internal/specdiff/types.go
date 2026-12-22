@@ -135,13 +135,14 @@ type Exits struct {
 	Products Groups            `json:"products"`
 }
 type Step struct {
-	From     string   `json:"from"`
-	To       string   `json:"to"`
-	Kind     string   `json:"kind"`
-	Delta    float64  `json:"delta"`
-	Interval Interval `json:"interval"`
-	Exits    Exits    `json:"exits"`
-	Mixed    string   `json:"mixed,omitempty"`
+	From string `json:"from"`
+	To   string `json:"to"`
+	Kind string `json:"kind"`
+	// Delta is the exact decimal difference of the two reported literals.
+	Delta    json.Number `json:"delta"`
+	Interval Interval    `json:"interval"`
+	Exits    Exits       `json:"exits"`
+	Mixed    string      `json:"mixed,omitempty"`
 }
 type Route struct {
 	Order string `json:"order"`
@@ -151,9 +152,9 @@ type SequenceTable struct {
 	Header[SequenceRequest]
 	Cells []Cell `json:"cells"`
 	Route
-	Total       *float64 `json:"total"`
-	Alternative *Route   `json:"alternative"`
-	Mixed       string   `json:"mixed,omitempty"`
+	Total       *json.Number `json:"total"`
+	Alternative *Route       `json:"alternative"`
+	Mixed       string       `json:"mixed,omitempty"`
 }
 
 type InferenceRow struct {

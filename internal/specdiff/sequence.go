@@ -114,10 +114,8 @@ func decideD(a, c, d *input, pre []string) Cell {
 	return cell("D", d)
 }
 func step(from, to string, a, b *input, kind string, j *input, tol Tolerance) Step {
-	fromValue, _ := a.model.Report.Inference.Estimate.Float64()
-	toValue, _ := b.model.Report.Inference.Estimate.Float64()
-	x := Step{From: from, To: to, Kind: kind, Delta: toValue - fromValue, Exits: exits(a, b)}
-	x.Interval = interval(kind, a, b, j, tol)
+	x := Step{From: from, To: to, Kind: kind, Delta: difference(a.model.Report.Inference.Estimate, b.model.Report.Inference.Estimate), Exits: exits(a, b)}
+	x.Interval = interval(kind, a, b, j, x.Delta, tol)
 	if kind == "sample" {
 		p, m := x.Exits.Products, x.Exits.Months
 		x.Mixed = fmt.Sprintf("產品整個退出 %d、部分退出 %d，月份整月退出 %d、部分退出 %d。", len(p.Whole), len(p.Partial), len(m.Whole), len(m.Partial))
@@ -195,7 +193,7 @@ func Sequence(runs, workspace string, q SequenceRequest) (*SequenceTable, error)
 	}
 	t.Order = "A→B→C"
 	t.Steps = []Step{step("A", "B", a, b, "sample", optional(q.JointSample), h.Tolerance), step("B", "C", b, c, "spec", optional(q.JointSpec), h.Tolerance)}
-	total := t.Steps[0].Delta + t.Steps[1].Delta
+	total := difference(a.model.Report.Inference.Estimate, c.model.Report.Inference.Estimate)
 	t.Total = &total
 	if t.Cells[3].Status == OK {
 		t.Alternative = &Route{"A→D→C", []Step{step("A", "D", a, d, "spec", nil, h.Tolerance), step("D", "C", d, c, "sample", nil, h.Tolerance)}}
@@ -205,7 +203,8 @@ func Sequence(runs, workspace string, q SequenceRequest) (*SequenceTable, error)
 	return t, nil
 }
 
-func interval(kind string, a, b, j *input, tol Tolerance) Interval {
+// An estimated interval always covers reference, the step shown beside it.
+func interval(kind string, a, b, j *input, reference json.Number, tol Tolerance) Interval {
 	if j == nil {
 		return Interval{Status: NotEstimated, Reason: "兩格共用觀測，不能把兩格的區間當獨立樣本相減"}
 	}
@@ -241,7 +240,6 @@ func interval(kind string, a, b, j *input, tol Tolerance) Interval {
 	// Per-cell tolerances can accumulate in opposite directions. Check
 	// both the joint fit and the independently reported reference step.
 	joint := difference(x.Cells[0].Estimate, x.Cells[1].Estimate)
-	reference := difference(a.model.Report.Inference.Estimate, b.model.Report.Inference.Estimate)
 	check(within(x.Delta, joint, tol.EstimateAbs) && within(x.Delta, reference, tol.EstimateAbs), "joint.delta")
 	check(estmodel.Contains(x.CI, x.Delta) && estmodel.Contains(x.CI, reference), "joint.ci")
 	check(x.Method.Type == "cluster_bootstrap", "joint.method.type")

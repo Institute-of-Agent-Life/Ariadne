@@ -40,6 +40,17 @@ func TestRevisionModels(t *testing.T) {
 			}
 		})
 	}
+	splitStages := func(p [][]string) {
+		p[1] = p[0]
+		p[0] = []string{"/usr/bin/python3", "-c", `import argparse
+p=argparse.ArgumentParser()
+p.add_argument('--restore-record',action='append')
+p.add_argument('--spec')
+p.add_argument('--local-option')
+p.add_argument('--preview',nargs='?',const=True)
+p.add_argument('--with-batch')
+p.parse_args()`}
+	}
 	for _, c := range []struct {
 		name  string
 		args  []string
@@ -66,11 +77,46 @@ func TestRevisionModels(t *testing.T) {
 			if c.name != "mixed-spec" {
 				s.Replace(t, "model.json", `"stage": 0`, `"stage": 1`)
 				if !strings.HasPrefix(c.name, "hidden") {
-					p[1] = p[0]
-					p[0] = []string{"/usr/bin/python3", "-c", "import argparse; p=argparse.ArgumentParser(); p.add_argument('--restore-record',action='append'); p.add_argument('--spec'); p.add_argument('--local-option'); p.parse_args()"}
+					splitStages(p)
 				}
 			}
 			p[0] = append(p[0], c.args...)
+		}, fields...)
+	}
+	for _, tc := range []struct {
+		name                     string
+		args                     []string
+		batch, preview, conflict string
+	}{
+		{"legal", nil, "--with-batch", "--preview", ""},
+		{"unrelated", []string{"--local-option", "yes"}, "--with-batch", "--preview", ""},
+		{"preview-prefix", []string{"--prev"}, "--with-batch", "--preview", ""},
+		{"batch-prefix", []string{"--with-ba", "data/panel.csv"}, "--with-batch", "--preview", ""},
+		{"batch-prefix-equals", []string{"--with-ba=data/panel.csv"}, "--with-batch", "--preview", ""},
+		{"preview", []string{"--preview"}, "--with-batch", "--preview", ""},
+		{"preview-equals", []string{"--preview=on"}, "--with-batch", "--preview", ""},
+		{"batch", []string{"--with-batch", "data/panel.csv"}, "--with-batch", "--preview", ""},
+		{"batch-equals", []string{"--with-batch=data/panel.csv"}, "--with-batch", "--preview", ""},
+		{"batch-model", nil, "--spec", "--preview", "levers.batch.flag"},
+		{"batch-lever", nil, "--restore-record", "--preview", "levers.batch.flag"},
+		{"preview-model", nil, "--with-batch", "--spec", "levers.preview.append.--spec"},
+		{"preview-lever", nil, "--with-batch", "--restore-record=n0008", "levers.preview.append.--restore-record"},
+		{"preview-batch", nil, "--with-batch", "--with-batch=data/panel.csv", "levers.preview.append.--with-batch"},
+	} {
+		var fields []string
+		if tc.conflict != "" {
+			fields = []string{tc.conflict}
+		} else if len(tc.args) != 0 && tc.name != "unrelated" {
+			flag, _, _ := strings.Cut(tc.args[0], "=")
+			fields = []string{"steps[0].pipeline[0].argv." + flag}
+		}
+		run("R13-F2/"+tc.name, func(t *testing.T, s t04.Source) {
+			s.Replace(t, "model.json", `"stage": 0`, `"stage": 1`)
+			s.Replace(t, "levers.json", `"levers": [`, `"batch":{"flag":"`+tc.batch+`","file":"data/panel.csv","units":["a01-2025-09"]},"levers": [`)
+			s.Replace(t, "levers.json", "--preview", tc.preview)
+			p := s.M.Steps[0].Pipeline
+			splitStages(p)
+			p[0] = append(p[0], tc.args...)
 		}, fields...)
 	}
 	run("R11-F1/collision", func(t *testing.T, s t04.Source) {

@@ -323,7 +323,7 @@ func jointFields(t *testing.T, f *t04.Suite) {
 			v := x.Steps[0].Interval
 			verified(t, g.Runs, g.Work, x)
 			if strings.HasPrefix(tc.name, "R11-") {
-				if x.Steps[0].Delta != 0 {
+				if x.Steps[0].Delta != "0" {
 					t.Fatal("reference delta", x.Steps[0].Delta)
 				}
 				switch tc.path {
@@ -343,7 +343,7 @@ func jointFields(t *testing.T, f *t04.Suite) {
 				return
 			}
 			if tc.path == "" {
-				if v.Status != Estimated || x.Steps[0].Delta != 0 || len(v.CI) != 2 || t04.Float(t, v.CI[0]) != 0 || t04.Float(t, v.CI[1]) != 0 {
+				if v.Status != Estimated || x.Steps[0].Delta != "0" || len(v.CI) != 2 || t04.Float(t, v.CI[0]) != 0 || t04.Float(t, v.CI[1]) != 0 {
 					t.Fatal(v)
 				}
 				m, e := estmodel.Open(g.Runs, q.JointSample)

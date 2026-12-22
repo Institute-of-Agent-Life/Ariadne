@@ -46,6 +46,7 @@ func TestTables(t *testing.T) {
 		name string
 		run  func(*testing.T, *t04.Suite)
 	}{
+		{"R13-F1", exactSequence}, {"R13-T2", missingD},
 		{"R11-F2", weights}, {"R11-F5", levels}, {"R11-F6", csvCounts}, {"R11-F7", maskedSamples}, {"R11-F8", invalidRoute},
 		{"F1", frameColumns}, {"F2", multipleRestores}, {"F3", checkProbes}, {"F5", jointFields},
 		{"F6", pairwise}, {"F7", inputRows}, {"F7-other", otherInput}, {"F8", literals},
@@ -59,7 +60,7 @@ func TestTables(t *testing.T) {
 			f.Work = t.TempDir()
 			f.IDs = maps.Clone(base.IDs)
 			switch group.name {
-			case "Comparisons", "Derived", "Joint", "F3", "F7", "F10":
+			case "R13-F1", "Comparisons", "Derived", "Joint", "F3", "F7", "F10":
 				t04.Copy(t, f.Runs, base.Runs)
 			}
 			group.run(t, &f)
@@ -114,10 +115,10 @@ func comparisons(t *testing.T, f *t04.Suite) {
 			if step.Kind != k || step.Interval.Status != NotEstimated || step.Interval.Reason != "兩格共用觀測，不能把兩格的區間當獨立樣本相減" {
 				t.Fatal(step.Interval)
 			}
-			t04.Near(t, step.Delta, f.Oracle.Deltas[k])
+			t04.Near(t, t04.Float(t, step.Delta), f.Oracle.Deltas[k])
 		}
-		t04.Near(t, *a.Total, f.Oracle.Deltas["total"])
-		t04.Near(t, *a.Total, a.Steps[0].Delta+a.Steps[1].Delta)
+		t04.Near(t, t04.Float(t, *a.Total), f.Oracle.Deltas["total"])
+		t04.Near(t, t04.Float(t, *a.Total), t04.Float(t, a.Steps[0].Delta)+t04.Float(t, a.Steps[1].Delta))
 		exits := a.Steps[0].Exits
 		if len(exits.Items) != 13 || len(exits.Months.Whole) != 1 || len(exits.Months.Partial) != 1 || exits.Months.Whole[0].Name != "2025-01" || exits.Months.Whole[0].Count != 12 || exits.Months.Partial[0].Name != "2025-06" || exits.Months.Partial[0].Count != 1 || len(exits.Products.Partial) != 12 || len(a.Steps[1].Exits.Items) != 0 {
 			t.Fatalf("wrong exits %v", exits)
@@ -468,7 +469,7 @@ func joint(t *testing.T, f *t04.Suite) {
 	b := seq(t, f, again)
 	for i, x := range a.Steps {
 		v := x.Interval
-		if v.Status != Estimated || v.Method == nil || v.Method.Reps != 199 || *v.Method.Seed != 6104 || len(v.CI) != 2 || t04.Float(t, v.CI[0]) > x.Delta || t04.Float(t, v.CI[1]) < x.Delta || !reflect.DeepEqual(v.CI, b.Steps[i].Interval.CI) {
+		if v.Status != Estimated || v.Method == nil || v.Method.Reps != 199 || *v.Method.Seed != 6104 || len(v.CI) != 2 || t04.Float(t, v.CI[0]) > t04.Float(t, x.Delta) || t04.Float(t, v.CI[1]) < t04.Float(t, x.Delta) || !reflect.DeepEqual(v.CI, b.Steps[i].Interval.CI) {
 			t.Fatal(i, v)
 		}
 		t.Logf("joint %s %s", x.Kind, t04.JSON(t, v))

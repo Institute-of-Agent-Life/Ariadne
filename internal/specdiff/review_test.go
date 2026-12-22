@@ -1,7 +1,10 @@
 package specdiff
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"math/big"
 	"slices"
 	"strings"
 	"testing"
@@ -165,8 +168,8 @@ const onlyOrder = "只有一種比較順序可算，換樣本與換設定的交�
 func noRoute(t *testing.T, f *t04.Suite, x *SequenceTable, i int) {
 	t.Helper()
 	verified(t, f.Runs, f.Work, x)
-	if x.Cells[i].Status != Invalid || x.Cells[i].Audit == nil || x.Cells[i].Reason != "audit_failed" || len(x.Cells[i].Fields) == 0 || len(x.Steps) != 0 || x.Total != nil || x.Alternative != nil || x.Mixed != "" {
-		t.Fatalf("cell %s status=%s steps=%d mixed=%q", x.Cells[i].Cell, x.Cells[i].Status, len(x.Steps), x.Mixed)
+	if x.Cells[i].Status != Invalid || x.Cells[i].Audit == nil || x.Cells[i].Reason != "audit_failed" || len(x.Cells[i].Fields) == 0 || len(x.Steps) != 0 || x.Total != nil || x.Alternative != nil || x.Order != "" || x.Mixed != "" {
+		t.Fatalf("cell %s status=%s steps=%d order=%q mixed=%q", x.Cells[i].Cell, x.Cells[i].Status, len(x.Steps), x.Order, x.Mixed)
 	}
 	x.Mixed = onlyOrder
 	diff, e := Verify(f.Runs, f.Work, t04.JSON(t, x))
@@ -430,4 +433,143 @@ func maskedSamples(t *testing.T, f *t04.Suite) {
 			}
 		}
 	})
+}
+
+// Keep the wire literals independent of the Go types used for display.
+type sequenceNumbers struct {
+	Total json.RawMessage `json:"total"`
+	Steps []struct {
+		Delta    json.RawMessage `json:"delta"`
+		Interval Interval        `json:"interval"`
+	} `json:"steps"`
+}
+
+func rational(t *testing.T, literal string) *big.Rat {
+	t.Helper()
+	x, ok := new(big.Rat).SetString(literal)
+	if !ok {
+		t.Fatalf("not a number: %q", literal)
+	}
+	return x
+}
+
+func exactSequence(t *testing.T, f *t04.Suite) {
+	t.Run("total", func(t *testing.T) {
+		t.Parallel()
+		q := SequenceRequest{OriginalOld: f.IDs["A"], CommonOld: f.IDs["B"], CommonNew: f.IDs["C"]}
+		raw := verified(t, f.Runs, f.Work, seq(t, f, q))
+		var wire sequenceNumbers
+		t04.Must(t, json.Unmarshal(raw, &wire))
+		estimate := func(id string) *big.Rat {
+			m, e := estmodel.Open(f.Runs, id)
+			t04.Must(t, e)
+			return rational(t, m.Report.Inference.Estimate.String())
+		}
+		want := new(big.Rat).Sub(estimate(q.CommonNew), estimate(q.OriginalOld))
+		places, exact := want.FloatPrec()
+		if !exact || len(wire.Steps) != 2 {
+			t.Fatal("incomplete reference")
+		}
+		literal := want.FloatString(places)
+		sum := new(big.Rat).Add(rational(t, string(wire.Steps[0].Delta)), rational(t, string(wire.Steps[1].Delta)))
+		t.Logf("total=%s want=%s steps=%s + %s", wire.Total, literal, wire.Steps[0].Delta, wire.Steps[1].Delta)
+		if string(wire.Total) != literal || sum.Cmp(want) != 0 {
+			t.Fatalf("total got %s want %s, step sum %s", wire.Total, literal, sum)
+		}
+	})
+	for _, tc := range []struct{ name, offset string }{
+		{"positive", "0.00000000000000001"}, {"negative", "-0.00000000000000001"}, {"zero", "0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			g := *f
+			g.Runs = t.TempDir()
+			g.IDs = map[string]string{}
+			for _, name := range []string{"A", "B", "C", "Ajoint"} {
+				g.Add(t, name, "variants/with-prior/"+name[:1], func(t *testing.T, s t04.Source) {
+					p := s.M.Steps[0].Pipeline
+					p[0][9] = "python"
+					if name == "Ajoint" {
+						p[0] = append(p[0], "--joint", "sample")
+					}
+					// B and the second joint cell get the same unrounded JSON number.
+					s.Report(t, `from decimal import Decimal
+    offset="`+tc.offset+`"
+    shifted=str(Decimal(str(cell["estimate"]))+Decimal(offset))
+    if args.sample=="common_lag" and args.spec=="old":
+        report["inference"]["estimate"]="SHIFTED"
+    if args.joint:
+        j=report["joint"]
+        j["cells"][1]["estimate"]="SHIFTED"
+        j.update(delta="OFFSET",ci=["OFFSET","OFFSET"])`)
+					s.Script(t, `allow_nan=False)`, `allow_nan=False).replace('"SHIFTED"',shifted).replace('"OFFSET"',offset)`)
+				})
+			}
+			q := SequenceRequest{OriginalOld: g.IDs["A"], CommonOld: g.IDs["B"], CommonNew: g.IDs["C"], JointSample: g.IDs["Ajoint"]}
+			x := seq(t, &g, q)
+			raw := verified(t, g.Runs, g.Work, x)
+			var wire sequenceNumbers
+			t04.Must(t, json.Unmarshal(raw, &wire))
+			if len(wire.Steps) != 2 {
+				t.Fatal("missing steps")
+			}
+			v := wire.Steps[0]
+			a, b := x.Cells[0].Estimate, x.Cells[1].Estimate
+			exact := new(big.Rat).Sub(rational(t, b.String()), rational(t, a.String()))
+			if exact.Cmp(rational(t, tc.offset)) != 0 || v.Interval.Status != Estimated || len(v.Interval.CI) != 2 {
+				t.Fatalf("bad fixture %s %s %v", a, b, v.Interval)
+			}
+			legacy := t04.JSON(t, t04.Float(t, b)-t04.Float(t, a))
+			t.Logf("A=%s B=%s delta=%s want=%s CI=%v legacy=%s", a, b, v.Delta, tc.offset, v.Interval.CI, legacy)
+			if string(v.Delta) != tc.offset || rational(t, v.Interval.CI[0].String()).Cmp(exact) > 0 || rational(t, v.Interval.CI[1].String()).Cmp(exact) < 0 {
+				t.Errorf("delta=%s want %s within %v", v.Delta, tc.offset, v.Interval.CI)
+			}
+			check := func(value string, want ...string) {
+				t.Helper()
+				changed := bytes.Replace(raw, []byte(`"delta":`+string(v.Delta)), []byte(`"delta":`+value), 1)
+				diff, e := Verify(g.Runs, g.Work, changed)
+				t04.Must(t, e)
+				if !slices.Equal(diff, want) {
+					t.Errorf("Verify(delta=%s) got %v want %v", value, diff, want)
+				}
+			}
+			if tc.offset == "0" {
+				check(string(legacy))
+				check("1e-17", "$.steps[0].delta")
+			} else {
+				check(string(legacy), "$.steps[0].delta")
+			}
+		})
+	}
+}
+
+func missingD(t *testing.T, f *t04.Suite) {
+	for i, cond := range map[int]string{0: `args.sample=="original"`, 2: `args.spec=="new"`} {
+		t.Run(string("ABC"[i]), func(t *testing.T) {
+			t.Parallel()
+			g := *f
+			g.Runs = t.TempDir()
+			g.IDs = map[string]string{}
+			for _, name := range []string{"A", "B", "C"} {
+				g.Add(t, name, name, func(t *testing.T, s t04.Source) {
+					s.Report(t, `if `+cond+`: report["engine"]["version"]="incorrect"`)
+				})
+			}
+			q := SequenceRequest{OriginalOld: g.IDs["A"], CommonOld: g.IDs["B"], CommonNew: g.IDs["C"]}
+			x := seq(t, &g, q)
+			verified(t, g.Runs, g.Work, x)
+			for j, c := range x.Cells[:3] {
+				if j != i {
+					if c.Status != OK {
+						t.Fatal(c.Cell, c.Fields)
+					}
+				} else if c.Status != Invalid || c.Reason != "model_mismatch" || !slices.Equal(c.Fields, []string{"report.engine.version"}) || c.Audit == nil || !c.Audit.OK() {
+					t.Fatal("expected only report.engine.version", c.Fields)
+				}
+			}
+			if d := x.Cells[3]; d.Status != Invalid || d.Reason != "precondition" {
+				t.Fatalf("D got %s/%s want invalid/precondition", d.Status, d.Reason)
+			}
+		})
+	}
 }

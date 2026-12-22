@@ -159,6 +159,28 @@ func derive(d Declaration, steps []baseline.Step, l branch.Levers, x *baseline.D
 	}
 	flags := map[string]string{}
 	declaredFlags := slices.AppendSeq(slices.Collect(maps.Keys(clean)), maps.Keys(d.Flags))
+	// Previews and batch checks add these flags themselves. A run that already
+	// carries one, in full or abbreviated, is not a comparable formal run.
+	if l.Batch != nil && l.Batch.Flag != "" {
+		if slices.Contains(declaredFlags, l.Batch.Flag) {
+			issues = append(issues, "levers.batch.flag")
+		}
+		declaredFlags = append(declaredFlags, l.Batch.Flag)
+	}
+	if l.Preview != nil {
+		var added []string
+		for _, arg := range l.Preview.Append {
+			flag, _, _ := strings.Cut(arg, "=")
+			if !strings.HasPrefix(flag, "--") {
+				continue
+			}
+			if slices.Contains(declaredFlags, flag) {
+				issues = append(issues, "levers.preview.append."+flag)
+			}
+			added = append(added, flag)
+		}
+		declaredFlags = append(declaredFlags, added...)
+	}
 	var cleanStage bool
 	for i, step := range steps {
 		for j, argv := range step.Pipeline {
