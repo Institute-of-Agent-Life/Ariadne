@@ -67,7 +67,7 @@ type NearMiss struct {
 func previewPath(id string, n int) string { return fmt.Sprintf("proposals/%s/previews/%d", id, n) }
 func (d *Dispatcher) Preview(id string) (*Preview, error) {
 	return transaction(d, func(d *Dispatcher, _ conflicts) (*Preview, error) {
-		p, b, e := d.checked(id)
+		p, b, e := d.ready(id)
 		if e != nil {
 			return nil, d.refuse(Request{Proposal: id}, "", e)
 		}
@@ -164,6 +164,9 @@ func (d *Dispatcher) indexPreviews(id string) (int, error) {
 }
 func (d *Dispatcher) preview(p *Proposal, b *baseData) (*Preview, error) {
 	owner := previewOwner{Request: "preview-" + token(), Proposal: p.ID}
+	if _, _, e := d.previewGrant(owner, p, b); e != nil {
+		return nil, e
+	}
 	n, e := d.reservePreview(owner)
 	if e != nil {
 		return nil, e
@@ -197,7 +200,8 @@ func (d *Dispatcher) computePreview(p *Proposal, b *baseData, n int, dir string,
 			v.Error = e.Error()
 		case v.Gap != "":
 			v.Status = "gap"
-			v.InScope = true
+			// A gap shows nothing about the reach of changed code.
+			v.InScope = p.Code == nil
 		default:
 			v.Status = "succeeded"
 			v.InScope = true
@@ -362,7 +366,8 @@ func (b *baseData) diff(p *Proposal, v *Preview, t tables) {
 			v.Sample.Added = append(v.Sample.Added, k)
 		case t["sample"][k] == nil:
 			v.Sample.Removed = append(v.Sample.Removed, k)
-		default:
+		case p.Code == nil || reflect.DeepEqual(b.data["sample"][k], t["sample"][k]):
+			// A lever is held only to the membership of the sample.
 			continue
 		}
 		if !p.allows(b, "", k) {
@@ -392,10 +397,9 @@ func (b *baseData) diff(p *Proposal, v *Preview, t tables) {
 		}
 	}
 	v.Downstream = append(v.Downstream, Downstream{b.decl.Coefficient.Term, "未重算"})
-	c := p.Changes[0]
-	delta := append(slices.Clone(c.Add), c.Remove...)
+	scope, delta := p.reach()
 	near := map[string]string{}
-	switch p.Scope {
+	switch scope {
 	case "record":
 		groups := map[string]bool{}
 		for _, k := range delta {

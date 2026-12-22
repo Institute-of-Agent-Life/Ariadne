@@ -68,6 +68,7 @@ type Binding struct {
 	Executor      executor                `json:"executor,omitzero"`
 	GrantIDs      grantList               `json:"grant_ids,omitempty"`
 	PolicyVersion int                     `json:"policy_version,omitempty"`
+	CodeChange    string                  `json:"code_change,omitempty"`
 	Sweep         string                  `json:"sweep,omitempty"`
 	RequestID     string                  `json:"request_id"`
 	Authorization string                  `json:"authorization"`
@@ -167,6 +168,9 @@ func (d *Dispatcher) AuthorizationItems(items []Item, limit int) ([]Item, error)
 				return nil, ErrScope
 			}
 			s, b, e := d.loadSweep(i.Sweep)
+			if e == nil {
+				e = d.fit(b)
+			}
 			if e != nil {
 				return nil, e
 			}
@@ -177,7 +181,7 @@ func (d *Dispatcher) AuthorizationItems(items []Item, limit int) ([]Item, error)
 			}
 			item = Item{Sweep: s.ID, SweepSHA256: s.SweepSHA256}
 		} else {
-			p, _, e := d.checked(i.Proposal)
+			p, _, e := d.ready(i.Proposal)
 			if e != nil {
 				return nil, e
 			}
@@ -209,7 +213,13 @@ func (b Binding) use() string {
 	return b.uses() + "/" + key + ".json"
 }
 func (b Binding) matches(x *baseline.Derivation) bool {
-	return b.Sweep == "" && x != nil && x.Mode == "run" && x.Authorization == b.Authorization && x.Item == b.Item && x.RequestID == b.RequestID && x.SweepKey == b.SweepKey && x.Proposal == b.Proposal && x.ContentSHA256 == b.ContentSHA256 && x.BaseRun == b.BaseRun && x.BaseRunSHA256 == b.BaseRunSHA256 && x.Preview == b.Preview
+	return b.Sweep == "" && x != nil && x.Mode == "run" && x.Authorization == b.Authorization && x.Item == b.Item && x.RequestID == b.RequestID && x.SweepKey == b.SweepKey && x.Proposal == b.Proposal && x.ContentSHA256 == b.ContentSHA256 && x.BaseRun == b.BaseRun && x.BaseRunSHA256 == b.BaseRunSHA256 && x.Preview == b.Preview && changeID(x) == b.CodeChange
+}
+func changeID(x *baseline.Derivation) string {
+	if x.CodeChange == nil {
+		return ""
+	}
+	return x.CodeChange.ID
 }
 func (d *Dispatcher) Run(req Request) (*Result, error) {
 	return d.RunWithOptions(req, RunOptions{})
@@ -283,7 +293,11 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 	if e != nil || pin != item {
 		return nil, ErrStale
 	}
-	bind := Binding{RequestID: req.RequestID, Authorization: a.ID, Item: index, Proposal: p.ID, ContentSHA256: p.ContentSHA256, BaseRun: b.Run, BaseRunSHA256: b.RunSHA256, Preview: baseline.PreviewBinding{Version: item.Version, SHA256: item.PreviewSHA256}, SweepKey: key}
+	ids, version, e := d.codeGrant(req.RequestID, "run", p, b)
+	if e != nil {
+		return nil, e
+	}
+	bind := Binding{CodeChange: p.codeID(), GrantIDs: ids, PolicyVersion: version, RequestID: req.RequestID, Authorization: a.ID, Item: index, Proposal: p.ID, ContentSHA256: p.ContentSHA256, BaseRun: b.Run, BaseRunSHA256: b.RunSHA256, Preview: baseline.PreviewBinding{Version: item.Version, SHA256: item.PreviewSHA256}, SweepKey: key}
 	if d.actor != nil {
 		if d.actor.Step != nil {
 			bind.Step = *d.actor.Step
@@ -359,10 +373,14 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 	if registered {
 		return nil, ErrConflict
 	}
+	// Everything above returns what is on record. From here on it is new work.
+	if e := d.fit(b); e != nil {
+		return nil, e
+	}
 	if c != nil && !opt.Rerun {
-		j := jobBinding(bind.RequestID, "run", p.ID, p.ContentSHA256, nil)
+		j := bind.job(nil)
 		j.Conditions, j.ReuseFrom = c, opt.ReuseFrom
-		store := d.store()
+		store := d.offers(d.store(), bind, p, b)
 		prior, err := store.Duplicate(j)
 		if err != nil && !errors.Is(err, jobs.ErrDuplicate) {
 			if errors.Is(err, jobs.ErrConflict) {
