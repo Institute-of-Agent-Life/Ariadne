@@ -1297,7 +1297,7 @@ func TestReviewInterrupted(t *testing.T) {
 	st := f.advance(id, "waiting", "paused")
 	f.republish(func(p *policy.Policy) { p.Risks = []string{"propose", "model_call"} })
 	who := Reviewer{Settings: peer, Base: q.Base, Fields: q.Fields}
-	must(t, f.Review(t.Context(), st.Job, who))
+	must(t, f.Review(t.Context(), "ask-1", st.Job, who))
 	risk, e := policy.RiskState(f.s, st.Job)
 	must(t, e)
 	review := jobs.ID(risk.Review.RequestID)
@@ -1337,7 +1337,7 @@ func TestReviewInterrupted(t *testing.T) {
 	// refused until the researcher settled that one.
 	f.open()
 	must(t, f.s.Recover())
-	if e = f.Review(t.Context(), st.Job, who); e == nil || f.sent() != before+1 || f.job(review).Exec != "unverified" {
+	if e = f.Review(t.Context(), "ask-2", st.Job, who); e == nil || f.sent() != before+1 || f.job(review).Exec != "unverified" {
 		t.Fatal(e, f.sent())
 	}
 	must(t, f.s.Resolve(review, jobs.Resolution{Outcome: "failed", AcceptRisk: true, Reason: "没有收到回执"}))
@@ -1345,7 +1345,7 @@ func TestReviewInterrupted(t *testing.T) {
 	// that one says counts.
 	f.edit = func(_ int, r *model.Response) { r.Text = "disagree\n先核对账号。" }
 	f.republish(func(p *policy.Policy) { p.Risks = []string{"propose"} })
-	must(t, f.Review(t.Context(), st.Job, who))
+	must(t, f.Review(t.Context(), "ask-3", st.Job, who))
 	if f.sent() != before+2 {
 		t.Fatal(f.sent())
 	}
@@ -1386,7 +1386,7 @@ func TestReviewSeesTheStep(t *testing.T) {
 					must(t, json.Unmarshal(whole, &x))
 					x[field] = map[string]any{"purpose": "换过的目的", "reason": "换过的理由", "changes": []any{}}[field]
 					must(t, os.WriteFile(name, encode(x), 0600))
-					if e = f.Review(t.Context(), st.Job, who); e == nil || f.sent() != before {
+					if e = f.Review(t.Context(), "ask-4", st.Job, who); e == nil || f.sent() != before {
 						t.Fatal("told about another proposal", field, e, f.sent()-before)
 					}
 				}
@@ -1396,7 +1396,7 @@ func TestReviewSeesTheStep(t *testing.T) {
 					t.Fatal("a refused review has a result")
 				}
 			}
-			must(t, f.Review(t.Context(), st.Job, who))
+			must(t, f.Review(t.Context(), "ask-5", st.Job, who))
 			if f.sent() != before+1 {
 				t.Fatal(f.sent() - before)
 			}
@@ -1456,7 +1456,7 @@ func TestReviewAnswers(t *testing.T) {
 			st := f.advance(f.start(q), "waiting", "paused")
 			f.edit = func(_ int, r *model.Response) { x.edit(r) }
 			before := f.sent()
-			asked := f.Review(t.Context(), st.Job, Reviewer{Settings: peer, Base: q.Base, Fields: q.Fields})
+			asked := f.Review(t.Context(), "ask-6", st.Job, Reviewer{Settings: peer, Base: q.Base, Fields: q.Fields})
 			risk, e := policy.RiskState(f.s, st.Job)
 			must(t, e)
 			v := policy.Verdict(f.s, risk)
@@ -1470,7 +1470,7 @@ func TestReviewAnswers(t *testing.T) {
 				t.Fatal(got)
 			}
 			// The author never becomes the reviewer.
-			if e := f.Review(t.Context(), st.Job, Reviewer{Settings: q.Settings, Base: q.Base, Fields: q.Fields}); e == nil && v == nil {
+			if e := f.Review(t.Context(), "ask-7", st.Job, Reviewer{Settings: q.Settings, Base: q.Base, Fields: q.Fields}); e == nil && v == nil {
 				t.Fatal("reviewed by the author")
 			}
 		})

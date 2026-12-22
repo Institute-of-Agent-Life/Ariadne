@@ -37,9 +37,22 @@ func (r *Runner) remeasure(fp string) (policy.Executor, error) {
 	return policy.Remeasure(r.s, fp, nil)
 }
 
-// Review asks once. The answer is one opinion. Only the researcher can let the
-// step go on.
-func (r *Runner) Review(ctx context.Context, risk string, q Reviewer) error {
+// asking names the only review that a request of the researcher can lead to.
+func asking(request string) string { return "review-" + Letters(request) }
+
+// Reviewed reports whether a request has asked for a review before, and enters
+// the answer if only that was missing.
+func (r *Runner) Reviewed(request, risk string) (bool, error) {
+	asked, e := policy.Asked(r.s, asking(request), risk)
+	if asked && e == nil {
+		e = r.entered(risk)
+	}
+	return asked, e
+}
+
+// Review asks once for each request. The answer is one opinion. Only the
+// researcher can let the step go on.
+func (r *Runner) Review(ctx context.Context, request, risk string, q Reviewer) error {
 	if e := r.conclude(risk); !errors.Is(e, os.ErrNotExist) {
 		return e // the answer arrived before, but was not entered
 	}
@@ -50,7 +63,7 @@ func (r *Runner) Review(ctx context.Context, risk string, q Reviewer) error {
 	if e = Ready(r.s, q.Settings.ID, x.Fingerprint()); e != nil {
 		return e
 	}
-	if e = policy.Review(r.s, risk, x.Fingerprint(), r.remeasure, func(b jobs.Binding) (*jobs.Job, error) {
+	if e = policy.ReviewAs(r.s, asking(request), risk, x.Fingerprint(), r.remeasure, func(b jobs.Binding) (*jobs.Job, error) {
 		return r.s.ExecuteExternal(b, r.ask(ctx, q))
 	}); e != nil {
 		return e

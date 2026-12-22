@@ -1087,13 +1087,19 @@ func (c *visit) confirmBudget(_ string, in costRequest) (any, error) {
 	return c.job(j.ID)
 }
 
-// review asks another model about a step that a risk stopped.
-func (c *visit) review(_ string, in struct {
+// review asks another model about a step that a risk stopped. The same request
+// again finds the review that it led to, also when that failed.
+func (c *visit) review(request string, in struct {
 	Channel string `json:"channel"`
 }) (any, error) {
 	j, e := c.s.Get(c.id)
 	if e != nil {
 		return nil, e
+	}
+	if asked, e := c.Reviewed(request, j.ID); e != nil {
+		return nil, e
+	} else if asked {
+		return c.job(j.ID)
 	}
 	if j.Waiting != "paused" || j.Exec != "registered" {
 		return nil, jobs.ErrConflict
@@ -1102,7 +1108,7 @@ func (c *visit) review(_ string, in struct {
 	if e != nil {
 		return nil, e
 	}
-	if e = c.Review(c.engine.ctx, j.ID, q); e != nil {
+	if e = c.Review(c.engine.ctx, request, j.ID, q); e != nil {
 		return nil, e
 	}
 	return c.job(j.ID)
