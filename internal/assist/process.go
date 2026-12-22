@@ -141,15 +141,15 @@ func (p *process) gone() bool { return p.reaped && errors.Is(p.signal(0), syscal
 
 func (x *work) limit() time.Duration {
 	if x.Channel.Limit > 0 {
-		return x.Channel.Limit
+		return min(x.Channel.Limit, x.wall)
 	}
-	return 30 * time.Minute
+	return x.wall
 }
 
 // watch waits for the assistant, its time limit or a stop request.
 func (x *work) watch(p *process) Exit {
 	state := "exited"
-	timer := time.NewTimer(x.limit())
+	timer := time.NewTimer(time.Until(p.began.Add(x.limit())))
 	defer timer.Stop()
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()

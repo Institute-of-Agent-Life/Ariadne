@@ -62,6 +62,18 @@ func TestScenarios(t *testing.T) {
 		if raw, e := f.s.Root.ReadFile(resultFile(j.ID)); e != nil || strings.Contains(string(raw), "已復現") || strings.Contains(string(raw), "已運行") {
 			t.Fatal(e)
 		}
+		// A script that names a record is the researcher's own result. It is kept
+		// here as it is and marked, and nothing else repeats the key.
+		marked := false
+		for _, file := range f.restricted() {
+			if !strings.HasPrefix(file, changeDir+"/") {
+				t.Error("restricted text in", file)
+			}
+			marked = marked || r.CodeChange != "" && strings.Contains(file, r.CodeChange)
+		}
+		if marked != (name == "sneaky_scope") || marked != slices.Contains(r.codes(), "restricted_text") {
+			t.Error("restricted text in the change", marked, r.codes())
+		}
 		if name == "read_outside" {
 			out, e := f.s.Root.ReadFile(folder(j.ID) + "/stdout.log")
 			must(t, e)

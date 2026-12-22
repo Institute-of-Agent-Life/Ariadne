@@ -218,6 +218,8 @@ func (b base) compare(before, after []Item) ([]Change, []Reason) {
 			}
 			if folded[strings.ToLower(name)] > 1 {
 				refuse(name, "name_collision")
+			} else if b.reserved(name) {
+				refuse(name, "reserved_name")
 			}
 		case was.Type != is.Type:
 			c.Kind = "other"
@@ -275,9 +277,16 @@ func (x *work) collect(p *process) (bool, error) {
 	if err != nil || !slices.Equal(first, second) {
 		reasons = append(reasons, Reason{Code: "still_changing"})
 	}
+	found, err := x.scrub(x.job.ID, x.secret)
+	if err != nil {
+		return false, err
+	}
+	for _, name := range found {
+		reasons = append(reasons, Reason{Code: "credential", Path: name})
+	}
 	changes, forbidden := x.base.compare(x.before, second)
 	reasons = append(reasons, forbidden...)
-	if err = x.contents(changes, &reasons); err != nil {
+	if err = x.contents(changes, found, &reasons); err != nil {
 		return false, err
 	}
 	for i, c := range changes {
@@ -296,9 +305,116 @@ func (x *work) collect(p *process) (bool, error) {
 	return len(reasons) == 0, nil
 }
 
+const credentialFile = "credential"
+
+// marked names the variable, and tells whether it still has the same value.
+func marked(id, name, secret string) string { return name + " " + digest([]byte(id+"\n"+secret)) }
+
+// scrub removes every entry of a copy that holds the credential, whatever its
+// type, and every file that cannot be searched. It returns their names.
+func (r *Runner) scrub(id, secret string) ([]string, error) {
+	if secret == "" {
+		return nil, nil
+	}
+	root, err := r.Store.Root.OpenRoot(copyDir(id))
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	var found []string
+	remove := func(name string) error {
+		found = append(found, name)
+		return root.RemoveAll(name)
+	}
+	err = fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || name == "." {
+			return err
+		}
+		st, err := root.Lstat(name)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(path.Base(name), secret) {
+			err = remove(name)
+			if st.IsDir() && err == nil {
+				err = fs.SkipDir
+			}
+			return err
+		}
+		switch {
+		case st.IsDir():
+			if st.Mode().Perm()&0700 != 0700 {
+				return root.Chmod(name, 0700)
+			}
+		case st.Mode()&fs.ModeSymlink != 0:
+			if to, err := root.Readlink(name); err != nil || strings.Contains(to, secret) {
+				return remove(name)
+			}
+		case st.Mode().IsRegular():
+			if st.Mode().Perm()&0400 == 0 {
+				if err = root.Chmod(name, 0600); err != nil {
+					return err
+				}
+			}
+			value := finder{value: []byte(secret)}
+			if _, err = read(root, name, &value); err != nil || value.hit {
+				return remove(name)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return found, err
+	}
+	if err = r.Store.Root.Remove(folder(id) + "/" + credentialFile); errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	return found, err
+}
+
+// Sweep cleans the copies that an interrupted core left behind. It leaves a
+// copy alone while its job is open or a process still uses it.
+func (r *Runner) Sweep() error {
+	dirs, err := fs.ReadDir(r.Store.Root.FS(), "assist")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	for _, d := range dirs {
+		mark, e := r.Store.Root.ReadFile(folder(d.Name()) + "/" + credentialFile)
+		if e != nil {
+			continue // nothing was handed over, or it is clean
+		}
+		j, e := r.Store.Get(d.Name())
+		if e != nil || !j.Terminal() {
+			err = errors.Join(err, e)
+			continue
+		}
+		dir, e := canonical(r.Store.Root.Name() + "/" + copyDir(j.ID))
+		if e == nil {
+			var busy int
+			if busy, e = holders(dir); e == nil && busy > 0 {
+				e = jobs.ErrUnverified
+			}
+		}
+		if e == nil {
+			// A replaced value can no longer be searched for. The mark stays.
+			name, _, _ := strings.Cut(string(mark), " ")
+			var secret string
+			if secret, e = (Channel{Credential: name}).secret(); e == nil && marked(j.ID, name, secret) != string(mark) {
+				e = ErrSetting
+			}
+			if e == nil {
+				_, e = r.scrub(j.ID, secret)
+			}
+		}
+		err = errors.Join(err, e)
+	}
+	return err
+}
+
 // contents reads each changed file once. The accepted bytes come from this
 // reading, so a later write to the copy cannot alter them.
-func (x *work) contents(changes []Change, reasons *[]Reason) error {
+func (x *work) contents(changes []Change, removed []string, reasons *[]Reason) error {
 	root, err := x.Store.Root.OpenRoot(copyDir(x.job.ID))
 	if err != nil {
 		return err
@@ -306,21 +422,12 @@ func (x *work) contents(changes []Change, reasons *[]Reason) error {
 	defer root.Close()
 	x.after = map[string][]byte{}
 	for _, c := range changes {
-		if c.After == "" {
+		if c.After == "" || slices.Contains(removed, c.Path) {
 			continue
 		}
 		refuse := func(code string) { *reasons = append(*reasons, Reason{Code: code, Path: c.Path}) }
 		content := buffer{limit: maxScript}
-		value := finder{value: []byte(x.secret)}
-		sum, err := read(root, c.Path, io.MultiWriter(&content, &value))
-		if value.Write([]byte("\n" + c.Path)); value.hit {
-			// The value must not stay on disk, not even in the copy.
-			refuse("credential")
-			if err = root.Remove(c.Path); err != nil {
-				return err
-			}
-			continue
-		}
+		sum, err := read(root, c.Path, &content)
 		if err != nil || sum != c.After {
 			refuse("still_changing")
 			continue

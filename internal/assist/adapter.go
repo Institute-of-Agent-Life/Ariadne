@@ -140,6 +140,7 @@ func (x *work) command() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	x.who = who
 	parent, err := canonical(filepath.Join(x.Store.Root.Name(), folder(x.job.ID)))
 	if err != nil {
 		return nil, err

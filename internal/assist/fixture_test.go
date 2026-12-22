@@ -1,6 +1,7 @@
 package assist
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,13 +43,35 @@ func TestMain(m *testing.M) {
 	if e != nil {
 		fmt.Fprintln(os.Stderr, e)
 	} else {
+		before, files := contentsOf(dir)
 		code = m.Run()
+		// The tests share one study and one archived run. None may change them.
+		if after, n := contentsOf(dir); after != before || files < 20 || n != files {
+			fmt.Fprintln(os.Stderr, "a test changed the shared samples", files, n)
+			code = 1
+		}
 	}
 	if e = os.RemoveAll(dir); e != nil {
 		fmt.Fprintln(os.Stderr, e)
 		code = 1
 	}
 	os.Exit(code)
+}
+
+func contentsOf(dir string) (string, int) {
+	h, n := sha256.New(), 0
+	for _, sub := range []string{"src", "runs", "agents"} {
+		filepath.WalkDir(dir+"/"+sub, func(name string, d fs.DirEntry, e error) error {
+			raw, err := os.ReadFile(name)
+			if !d.IsDir() {
+				fmt.Fprintln(h, name, len(raw), e, err)
+				h.Write(raw)
+				n++
+			}
+			return nil
+		})
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), n
 }
 
 func shared(dir string) error {

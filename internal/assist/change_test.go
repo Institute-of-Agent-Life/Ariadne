@@ -6,10 +6,12 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 )
@@ -156,7 +158,12 @@ func TestCompanions(t *testing.T) {
 	dir := t.TempDir()
 	must(t, os.Mkdir(dir+"/scripts", 0700))
 	real := []byte("\x00\x05\x16\x07rest")
-	for name, data := range map[string][]byte{"a.py": nil, "._a.py": real, "b.py": nil, "._b.py": []byte("plain"), "._gone.py": real, "._scripts": real, "scripts/c.py": nil} {
+	// The owners come first. Some volumes let the system write a companion of
+	// its own when an owner is created.
+	for _, name := range []string{"a.py", "b.py", "scripts/c.py"} {
+		must(t, os.WriteFile(dir+"/"+name, nil, 0600))
+	}
+	for name, data := range map[string][]byte{"._a.py": real, "._b.py": []byte("plain"), "._gone.py": real, "._scripts": real} {
 		must(t, os.WriteFile(dir+"/"+name, data, 0600))
 	}
 	root, e := os.OpenRoot(dir)
@@ -170,6 +177,51 @@ func TestCompanions(t *testing.T) {
 	}
 	if want := []string{"._b.py", "._gone.py", "a.py", "b.py", "scripts", "scripts/c.py"}; !slices.Equal(got, want) {
 		t.Fatal(got)
+	}
+}
+
+// Files that the assistant cannot see still keep their names.
+func TestReservedNames(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	must(t, os.CopyFS(dir+"/src", os.DirFS(filepath.Dir(study.source))))
+	helper := []byte("print('support')\n")
+	must(t, os.WriteFile(dir+"/src/t01/scripts/Helpers.py", helper, 0600))
+	file := dir + "/src/t01/base.manifest.json"
+	raw, e := os.ReadFile(file)
+	must(t, e)
+	var m map[string]any
+	must(t, json.Unmarshal(raw, &m))
+	m["files"] = append(m["files"].([]any), map[string]any{"path": "scripts/Helpers.py", "role": "support", "sha256": digest(helper)})
+	must(t, os.WriteFile(file, []byte(encode(m)), 0600))
+	m["confirmation"].(map[string]any)["digest"], e = baseline.Digest(file)
+	must(t, e)
+	must(t, os.WriteFile(file, []byte(encode(m)), 0600))
+	line, status, e := baseline.Run(file, dir+"/runs")
+	if e != nil || status != 0 {
+		t.Fatal(line, e)
+	}
+	run := strings.Fields(line)[1]
+	v, e := baseline.OpenVerified(dir + "/runs/" + run)
+	must(t, e)
+	sha := v.RunSHA256()
+	v.Close()
+	x := &work{Runner: &Runner{Runs: dir + "/runs", Run: run}}
+	must(t, x.load("t01", sha))
+	if x.base.roles["scripts/Helpers.py"] != "" {
+		t.Fatal("the copy would hold a supporting file")
+	}
+	var old []Item
+	for name, sha := range x.base.scripts {
+		old = append(old, Item{Path: name, Type: "file", SHA256: sha})
+	}
+	for name, want := range map[string]bool{"scripts/Helpers.py": true, "scripts/helpers.py": true, "scripts/helpers.py/a.py": true, "scripts/HELPERS.py/deep/a.py": true, "scripts/helper.py": false, "scripts/new/a.py": false} {
+		now := slices.Clone(old)
+		now[0].SHA256 = digest([]byte("edited")) // an ordinary edit next to it
+		_, reasons := x.base.compare(old, append(now, Item{Path: name, Type: "file", SHA256: digest(nil)}))
+		if got := slices.Contains(reasons, Reason{Code: "reserved_name", Path: name}); got != want || !want && len(reasons) != 0 {
+			t.Error(name, reasons)
+		}
 	}
 }
 
@@ -271,8 +323,8 @@ func TestInterruptedRecord(t *testing.T) {
 	data := []byte("print(1)\n")
 	x := &work{Runner: f.r, job: &jobs.Job{ID: "job-synthetic"}, after: map[string][]byte{"scripts/a.py": data}, base: base{scripts: map[string]string{}}}
 	x.result.Changes = []Change{{Path: "scripts/a.py", Op: "add", After: digest(data), Kind: "code"}}
-	id, e := changeID("job-synthetic", x.result.Changes)
-	must(t, e)
+	// Computed apart from this package, from the canonical JSON of the record.
+	const id = "cc-10eaef5e1e0b5ccb6b0ed64717e55f46"
 	content := changeDir + "/" + id + ".files/" + digest(data)
 	// Half of each file, as an interrupted copy or a damaged volume leaves it.
 	must(t, f.s.Root.MkdirAll(changeDir+"/"+id+".files", 0700))
@@ -294,7 +346,7 @@ func TestInterruptedRecord(t *testing.T) {
 	// A complete record with other content is never replaced.
 	other := bytes.Replace(raw, []byte("print"), []byte("other"), 1)
 	must(t, f.s.Root.WriteFile(changeFile(id), other, 0600))
-	if _, e = x.record(); !errors.Is(e, jobs.ErrConflict) {
+	if _, e := x.record(); !errors.Is(e, jobs.ErrConflict) {
 		t.Fatal(e)
 	}
 	if now, _ := f.s.Root.ReadFile(changeFile(id)); !bytes.Equal(now, other) {

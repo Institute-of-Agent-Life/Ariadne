@@ -10,30 +10,66 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 )
 
 // delivery reads content that passed the disclosure checks for this executor.
-func (x *work) delivery(id, sha string) ([]byte, egress.Record, error) {
+func (x *work) delivery(id, sha string) ([]byte, error) {
 	var r egress.Record
 	raw, err := x.Store.Root.ReadFile("egress/" + id + ".json")
 	if err != nil || !jobs.UniqueJSON(raw) || json.Unmarshal(raw, &r) != nil {
-		return nil, r, ErrCopy
+		return nil, ErrCopy
 	}
 	body, err := x.Store.Root.ReadFile("egress/" + id + "/content.json")
 	if err != nil || r.ID != id || r.Kind != "stage" || !r.Passed || r.Recipient != x.job.Executor || r.SHA256 != sha || len(body) != r.Bytes || digest(body) != sha || !jobs.UniqueJSON(body) {
-		return nil, r, ErrCopy
+		return nil, ErrCopy
 	}
-	return body, r, nil
+	return body, nil
+}
+
+// allowed runs under dispatch.lock. Both deliveries must still be authorized by
+// the latest policy, for the study and channel of the grant and for the run
+// that the job is bound to.
+func (x *work) allowed() error {
+	o, e := x.object()
+	if e != nil {
+		return e
+	}
+	p, e := policy.Current(x.Store, o.Study)
+	if e != nil {
+		return e
+	}
+	q, e := p.Authorize(x.job, o, policy.Action(x.job, false))
+	if e != nil {
+		return e
+	}
+	if x.Catalog.Base() != o.BaseRunSHA256 {
+		return ErrCopy
+	}
+	for id, sha := range map[string]string{copyID(x.job.RequestID): x.job.CopySHA256, textID(x.job.RequestID): x.job.InstructionSHA256} {
+		if _, e := x.delivery(id, sha); e != nil {
+			return e
+		}
+		r, e := x.Catalog.Standing(x.Store, id, sha)
+		if e != nil {
+			return errors.Join(ErrWithdrawn, e)
+		}
+		if r.Study != q.Study || r.Channel != q.Channel || r.Recipient != x.job.Executor {
+			return ErrCopy
+		}
+	}
+	return nil
 }
 
 // load reads the archived run that the job is bound to.
 func (x *work) load(study, sha string) error {
-	x.base = base{roles: map[string]string{}, scripts: map[string]string{}, bytes: map[string][]byte{}}
+	x.base = base{taken: map[string]bool{}, roles: map[string]string{}, scripts: map[string]string{}, bytes: map[string][]byte{}}
 	seen := map[string]bool{}
 	for id := x.Run; id != ""; {
 		if seen[id] || filepath.Base(id) != id {
@@ -66,7 +102,14 @@ func (x *work) load(study, sha string) error {
 }
 
 func (b *base) read(v *baseline.VerifiedRun) error {
+	for _, step := range v.Manifest.Steps {
+		b.reserve(step.Outputs...)
+		if step.Stdout != nil {
+			b.reserve(*step.Stdout)
+		}
+	}
 	for _, f := range v.Manifest.Files {
+		b.reserve(f.Path)
 		switch f.Role {
 		case "script":
 			raw, err := v.Evidence("evidence/files/" + f.Path)
@@ -81,6 +124,24 @@ func (b *base) read(v *baseline.VerifiedRun) error {
 		b.roles[f.Path] = f.Role
 	}
 	return nil
+}
+
+func (b *base) reserve(names ...string) {
+	for _, name := range names {
+		b.taken[strings.ToLower(path.Clean(name))] = true
+	}
+}
+
+// reserved reports a new name that the run already uses for something else,
+// also as a folder of it or below it.
+func (b base) reserved(name string) bool {
+	name = strings.ToLower(name)
+	for old := range b.taken {
+		if old == name || strings.HasPrefix(old, name+"/") || strings.HasPrefix(name, old+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // plain accepts relative paths that mean the same file to every later reader.
@@ -138,15 +199,16 @@ func (x *work) prepare() (*process, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, sent, err := x.delivery(copyID(x.job.RequestID), x.job.CopySHA256)
+	x.wall = time.Duration(max(1, object.WallSeconds)) * time.Second // what the budget reserved
+	raw, err := x.delivery(copyID(x.job.RequestID), x.job.CopySHA256)
 	if err != nil {
 		return nil, err
 	}
 	var parts []map[string]string
-	if json.Unmarshal(raw, &parts) != nil || len(parts) != 1 || sent.Study != object.Study {
+	if json.Unmarshal(raw, &parts) != nil || len(parts) != 1 {
 		return nil, ErrCopy
 	}
-	raw, _, err = x.delivery(textID(x.job.RequestID), x.job.InstructionSHA256)
+	raw, err = x.delivery(textID(x.job.RequestID), x.job.InstructionSHA256)
 	if err != nil {
 		return nil, err
 	}

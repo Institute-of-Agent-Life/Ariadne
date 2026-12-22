@@ -19,10 +19,11 @@ import (
 )
 
 var (
-	ErrSandbox = errors.New("沙箱不可用")
-	ErrStopped = errors.New("已停止，助手未啟動")
-	ErrCopy    = errors.New("可見副本與登記或封存不符")
-	ErrSetting = errors.New("助手設定無效")
+	ErrSandbox   = errors.New("沙箱不可用")
+	ErrStopped   = errors.New("已停止，助手未啟動")
+	ErrCopy      = errors.New("可見副本與登記或封存不符")
+	ErrSetting   = errors.New("助手設定無效")
+	ErrWithdrawn = errors.New("外發授權已縮小或撤回")
 )
 
 func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
@@ -36,7 +37,7 @@ type Channel struct {
 	// Credential names one environment variable. Its value reaches only the
 	// assistant process.
 	Credential string
-	Limit      time.Duration
+	Limit      time.Duration // can only shorten the reserved time
 	Grace      time.Duration
 }
 
@@ -52,6 +53,7 @@ type Runner struct {
 	Price func(Usage) (int64, bool)
 
 	launcher string // replaced only by tests of a broken sandbox
+	uuid     func(string) (string, error)
 }
 
 type Exit struct {
@@ -67,15 +69,16 @@ type Reason struct {
 }
 
 type Result struct {
-	Job               string   `json:"job"`
-	Executor          string   `json:"executor_fingerprint"`
-	CopySHA256        string   `json:"copy_sha256"`
-	InstructionSHA256 string   `json:"instruction_sha256"`
-	ProfileSHA256     string   `json:"profile_sha256"`
-	Exit              Exit     `json:"exit"`
-	Changes           []Change `json:"changes"`
-	CodeChange        string   `json:"code_change"`
-	Reasons           []Reason `json:"reasons"`
+	Job               string           `json:"job"`
+	Executor          string           `json:"executor_fingerprint"`
+	CopySHA256        string           `json:"copy_sha256"`
+	InstructionSHA256 string           `json:"instruction_sha256"`
+	ProfileSHA256     string           `json:"profile_sha256"`
+	Exit              Exit             `json:"exit"`
+	Author            *policy.Identity `json:"author"`
+	Changes           []Change         `json:"changes"`
+	CodeChange        string           `json:"code_change"`
+	Reasons           []Reason         `json:"reasons"`
 }
 
 func folder(id string) string     { return "assist/" + id }
@@ -127,6 +130,7 @@ func (r *Runner) Start(b jobs.Binding) (*jobs.Job, error) {
 	if b.Kind != "assist" {
 		return nil, jobs.ErrConflict
 	}
+	r.Sweep() // whatever cannot be cleaned now stays marked for the next time
 	return r.Store.ExecuteExternal(b, r.Execute)
 }
 
@@ -152,6 +156,8 @@ type work struct {
 	*Runner
 	job    *jobs.Job
 	secret string
+	who    policy.Executor // measured right before the start
+	wall   time.Duration
 	base   base
 	dir    string            // canonical path of the copy
 	before []Item            // listing taken right after the copy was written
@@ -169,9 +175,14 @@ func (x *work) permitted() error {
 		return ErrStopped
 	}
 	if x.Store.Check != nil {
-		return x.Store.Check(j)
+		if err = x.Store.Check(j); err != nil {
+			return err
+		}
 	}
-	return nil
+	if err = policy.CheckVolumes(x.Store, x.Runs, x.uuid); err != nil {
+		return err
+	}
+	return x.allowed()
 }
 
 func (x *work) reason(code, path, detail string) {
@@ -182,7 +193,7 @@ func (x *work) reason(code, path, detail string) {
 // then returns the held amount.
 func (x *work) notStarted(cause error) error {
 	code, detail := "not_started", ""
-	for err, name := range map[error]string{ErrStopped: "stopped", ErrSandbox: "sandbox_unavailable", ErrCopy: "copy_mismatch", ErrSetting: "invalid_setting"} {
+	for err, name := range map[error]string{ErrStopped: "stopped", ErrSandbox: "sandbox_unavailable", ErrCopy: "copy_mismatch", ErrSetting: "invalid_setting", ErrWithdrawn: "disclosure_withdrawn", jobs.ErrUnverified: "volume_or_identity_unverified"} {
 		if errors.Is(cause, err) {
 			code, detail = name, err.Error()
 		}
@@ -225,6 +236,8 @@ func (x *work) follow(p *process) error {
 		return fail(err)
 	}
 	x.logs(p)
+	usage := x.usage(p)
+	x.author(usage.Model)
 	accepted, err := x.collect(p)
 	if err != nil {
 		return fail(err)
@@ -262,13 +275,46 @@ func (x *work) follow(p *process) error {
 	if err = s.FinishExternal(id, receipt); err != nil {
 		return err
 	}
-	return x.settle(p)
+	return x.settle(usage)
+}
+
+// usage reads what the assistant reported. A cut stream may lack a part of it,
+// so nothing in it counts.
+func (x *work) usage(p *process) Usage {
+	if p.out.truncated {
+		x.reason("usage_incomplete", "", "")
+		return Usage{}
+	}
+	return adapters[x.Channel.Adapter].parse(p.out.text())
+}
+
+// author records who wrote the change. The binding keeps the identity that was
+// asked for. An assistant that names another model, or none, is on record as
+// an unknown one, so that a later review does not take it for verified.
+func (x *work) author(reported string) {
+	unknown := policy.Model{Vendor: "unknown", Name: "unknown", Version: "unknown"}
+	id := policy.Identity{Executor: x.who, Requested: x.who.Model, Reported: unknown}
+	switch {
+	case x.withheld(reported):
+		x.reason("model_withheld", "", "")
+	case reported == x.who.Model.Name && reported == x.Channel.Model:
+		id.Reported = x.who.Model
+	case reported == "":
+		x.reason("model_not_reported", "", "")
+	default:
+		id.Reported.Name = reported
+		x.reason("model_differs", "", "")
+	}
+	if id.Reported != id.Requested {
+		id.Executor.Model = unknown
+	}
+	id.Fingerprint = id.Executor.Fingerprint()
+	x.result.Author = &id
 }
 
 // settle charges usage only when the assistant named its source and the model
 // that was asked for. Otherwise the amount stays held as unknown.
-func (x *work) settle(p *process) error {
-	u := adapters[x.Channel.Adapter].parse(p.out.text())
+func (x *work) settle(u Usage) error {
 	if !usageID.MatchString(u.Source) || x.withheld(u.Source) || u.Model != "" && u.Model != x.Channel.Model {
 		return nil
 	}
@@ -312,6 +358,7 @@ func (x *work) logs(p *process) {
 
 // base is the part of the archived run that the copy is checked against.
 type base struct {
+	taken   map[string]bool   // every name of the run, in lower case
 	roles   map[string]string // every file the copy may hold
 	scripts map[string]string // sha256 by path
 	bytes   map[string][]byte

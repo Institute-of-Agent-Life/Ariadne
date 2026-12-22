@@ -301,7 +301,7 @@ func validate(s *jobs.Store, c Commitment, j *jobs.Job, t jobs.Task) error {
 		return invalid()
 	}
 	if j.Executor != "" {
-		if c.Grant != "" && !slices.Contains(j.GrantIDs, c.Grant) || c.Grant == "" && len(j.GrantIDs) > 0 || c.Local != (j.Kind == "preview" || j.Kind == "run") {
+		if c.Grant != "" && !slices.Contains(j.GrantIDs, c.Grant) || c.Grant == "" && len(j.GrantIDs) > 0 || c.Local != LocalProcess(j.Kind) {
 			return invalid()
 		}
 		if s.CheckAllocation != nil && s.CheckAllocation(j, c.Study, c.Channel, c.Grant) != nil {

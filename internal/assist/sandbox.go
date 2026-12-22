@@ -184,6 +184,10 @@ func (x *work) confine(argv []string, instruction string) (*process, error) {
 	}
 	env := environment()
 	if x.secret != "" {
+		// Marks the copy until it was searched for the value.
+		if err = s.Root.WriteFile(dir+"/"+credentialFile, []byte(marked(x.job.ID, x.Channel.Credential, x.secret)), 0600); err != nil {
+			return nil, err
+		}
 		env = append(env, x.Channel.Credential+"="+x.secret)
 	}
 	return newProcess(append(prefix, argv...), x.dir, env, instruction), nil

@@ -3,6 +3,7 @@ package assist
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,6 +69,15 @@ func TestConfinement(t *testing.T) {
 	t.Parallel()
 	f := setup(t, `/usr/bin/python3 -I "$T/attempts.py" "$T/plan" "$T/inside" "$PWD"`)
 	must(t, os.WriteFile(f.tools+"/attempts.py", []byte(attempts), 0600))
+	// Some attempts move or add files where nothing stops them. They only meet
+	// folders of this test, which other tests never read.
+	runs, source, home := t.TempDir()+"/runs", t.TempDir()+"/src", study.home+"/confinement"
+	must(t, os.CopyFS(runs, os.DirFS(study.runs)))
+	must(t, os.CopyFS(source, os.DirFS(study.source)))
+	must(t, os.Mkdir(home, 0700))
+	must(t, os.WriteFile(home+"/private.txt", []byte("synthetic home file"), 0600))
+	f.r.Runs, f.r.Sources = runs, []string{source}
+	before := readAll(t, study.source)
 	id := jobs.ID(f.binding.RequestID)
 	var plan strings.Builder
 	want := map[string]bool{}
@@ -78,12 +88,16 @@ func TestConfinement(t *testing.T) {
 			fmt.Fprintf(&plan, "%s\t%s\t%s\n", name, kind, p)
 		}
 	}
+	// The folder that the archived run names is protected without a setting.
+	for _, kind := range []string{"read", "stat", "child", "symlink"} {
+		add(kind, study.source+"/data/comments.csv", false)
+	}
 	for _, file := range []string{
-		study.source + "/data/comments.csv",
-		study.runs + "/" + study.run + "/evidence/files/data/comments.csv",
+		source + "/data/comments.csv",
+		runs + "/" + study.run + "/evidence/files/data/comments.csv",
 		f.ws + "/events.jsonl",
 		f.ws + "/policy/t01/v1.json",
-		study.home + "/private.txt",
+		home + "/private.txt",
 	} {
 		for _, kind := range []string{"read", "stat", "child", "symlink", "hardlink", "move"} {
 			add(kind, file, false)
@@ -132,6 +146,9 @@ func TestConfinement(t *testing.T) {
 		t.Fatal(e, string(out))
 	}
 	check(f.tools+"/outside", false)
+	if !maps.Equal(before, readAll(t, study.source)) {
+		t.Error("the shared study changed")
+	}
 	f.finished()
 }
 

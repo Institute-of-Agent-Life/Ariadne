@@ -1,10 +1,14 @@
 package assist
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -14,6 +18,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 )
 
@@ -133,6 +138,211 @@ func TestStopRunning(t *testing.T) {
 		if c.how == "revoke" {
 			f.publish(true)
 		}
+	})
+}
+
+// The reserved time counts from the start of the process. The channel can only
+// shorten it.
+func TestReservedTime(t *testing.T) {
+	t.Parallel()
+	f := setup(t, "sleep 30")
+	resolve := f.s.ResourceObject
+	f.s.ResourceObject = func(j *jobs.Job) (json.RawMessage, error) {
+		raw, e := resolve(j)
+		var o policy.Object
+		if e = errors.Join(e, json.Unmarshal(raw, &o)); e != nil {
+			return nil, e
+		}
+		o.WallSeconds = 4
+		return json.Marshal(o)
+	}
+	var began time.Time
+	// The time is already over when the watch begins.
+	f.at("assist-started", func() { time.Sleep(4100 * time.Millisecond); began = time.Now() })
+	j, r := f.start()
+	if took := time.Since(began); r.Exit.State != "timeout" || j.Receipt.Reason != "timeout" || took > 3500*time.Millisecond {
+		t.Fatal(r.Exit, took)
+	}
+	x := &work{Runner: f.r, wall: 5 * time.Second}
+	for limit, want := range map[time.Duration]time.Duration{0: x.wall, time.Second: time.Second, time.Hour: x.wall} {
+		f.r.Channel.Limit = limit
+		if got := x.limit(); got != want {
+			t.Error(limit, got)
+		}
+	}
+}
+
+// An assistant takes one of the granted process slots until it has ended.
+func TestProcessSlots(t *testing.T) {
+	t.Parallel()
+	f := setup(t, `echo up >"$T/up"; while [ ! -e "$T/go" ]; do sleep 0.02; done`)
+	p, e := policy.Current(f.s, "t01")
+	must(t, e)
+	p.Grants[0].Limits.Processes = 1
+	must(t, policy.Publish(f.s, p, true, p.Version))
+	second := f.stage("second")
+	second.OriginStep = "other"
+	done := make(chan error, 1)
+	go func() { _, e := f.r.Start(f.binding); done <- e }()
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, e := os.Stat(f.tools + "/up"); e == nil {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("not started")
+		}
+	}
+	j, e := f.r.Start(second)
+	if len(f.lines("launches")) != 1 {
+		t.Error("two assistants at once")
+	}
+	t.Log(j, e)
+	must(t, os.WriteFile(f.tools+"/go", nil, 0600))
+	must(t, <-done)
+	// Its cost is still unknown, but its process is gone.
+	third := f.stage("third")
+	third.OriginStep = "last"
+	if j, e = f.r.Start(third); e != nil || j.Exec != "exited" || len(f.lines("launches")) != 2 || f.job().CostState != "unknown" {
+		t.Fatal(e, j, f.lines("launches"))
+	}
+}
+
+// The content was checked under a policy that has since become narrower.
+func TestNarrowedDisclosure(t *testing.T) {
+	cases := []string{"external-delivered level", "assist-ready level", "external-delivered grant", "assist-ready grant", "assist-ready kept"}
+	rounds(t, cases, func(f *fixture, name string) {
+		t := f.T
+		f.body("agent edit_pipeline")
+		point, how, _ := strings.Cut(name, " ")
+		id := strings.ReplaceAll(name, " ", "-")
+		narrow := func(level string, grants ...policy.Grant) {
+			p, e := policy.Current(f.s, "t01")
+			must(t, e)
+			p.Channels["fake"] = policy.Channel{Fingerprint: f.fp, Autonomy: "explore", Egress: level}
+			p.Grants = append([]policy.Grant{{ID: "edit", Fingerprint: f.fp, Action: "assist_code", Object: object(), ExpiresAt: time.Now().Add(time.Hour)}}, grants...)
+			must(t, policy.Publish(f.s, p, true, p.Version))
+		}
+		before := f.access
+		defer func() { f.access = before; f.publish(true) }()
+		if how == "level" {
+			narrow("full")
+			f.access.Level = "full"
+			f.binding = f.stage(id)
+			f.at(point, func() { narrow("summary") })
+		} else {
+			read := f.excerpt()
+			narrow("excerpt", read)
+			f.access.Level, f.access.Selection, f.access.GrantID = "excerpt", read.Object.Selection, read.ID
+			f.binding = f.stage(id)
+			f.at(point, func() {
+				if how == "grant" {
+					narrow("excerpt")
+				}
+			})
+		}
+		f.binding.OriginStep = id
+		j, e := f.r.Start(f.binding)
+		if how == "kept" {
+			// Two deliveries used the grant up. Looking again costs nothing.
+			if e != nil || j.Receipt.Reason != "code_only" {
+				t.Fatal(e, f.result())
+			}
+			return
+		}
+		if !errors.Is(e, ErrWithdrawn) || f.job().Exec != "abandoned" || len(f.lines("launches")) != 0 || !slices.Contains(f.result().codes(), "disclosure_withdrawn") {
+			t.Fatal(e, f.job().Exec, f.lines("launches"))
+		}
+	})
+}
+
+// excerpt selects one comment and returns a grant for exactly two readings.
+func (f *fixture) excerpt() policy.Grant {
+	f.Helper()
+	run := lineage.Open(study.runs + "/" + study.run)
+	rows := strings.Split(readAll(f.T, study.source+"/data")["comments.csv"], "\n")
+	key := strings.Split(rows[1], ",")[0]
+	rec, e := run.Record(key)
+	must(f.T, e)
+	text, request := *rec.Text, strings.Repeat("a", 32)
+	id := "sel-" + digest([]byte(study.run + "\n" + request))[:32]
+	d := run.Declaration
+	file := []byte(encode(map[string]any{"schema": "ariadne.selection/v1", "id": id, "request_id": request, "synthetic": d.Synthetic,
+		"context": map[string]any{"study": d.Study.ID, "branch": d.Branch.ID, "run": study.run},
+		"items":   []any{map[string]any{"run": study.run, "record": key, "start": 0, "end": len([]rune(text)), "text": text, "record_sha256": digest([]byte(text)), "unit": *rec.Unit}}}))
+	must(f.T, f.s.Root.MkdirAll("selections/"+id, 0700))
+	must(f.T, f.s.Root.WriteFile("selections/"+id+"/selection.json", file, 0600))
+	return policy.Grant{ID: "read-" + fmt.Sprint(f.round), Fingerprint: f.fp, Action: "read_excerpt", Limits: budget.Limits{Count: 2}, ExpiresAt: time.Now().Add(time.Hour),
+		Object: policy.Object{Study: "t01", BaseRunSHA256: study.sha, Selection: id, SelectionSHA256: digest(file)}}
+}
+
+// The deliveries were made for one study and channel, the grant for another.
+func TestOtherGrant(t *testing.T) {
+	t.Parallel()
+	want := map[string]error{"study": ErrCopy, "channel": ErrWithdrawn}
+	for name, edit := range map[string]func(*fixture) policy.Policy{
+		"study": func(f *fixture) policy.Policy {
+			o := object()
+			o.Study = "t02"
+			f.s.ResourceObject = func(*jobs.Job) (json.RawMessage, error) { return json.Marshal(o) }
+			return policy.Policy{Study: "t02", Channels: map[string]policy.Channel{"fake": {Fingerprint: f.fp, Autonomy: "explore", Egress: "summary"}},
+				Grants: []policy.Grant{{ID: "edit", Fingerprint: f.fp, Action: "assist_code", Object: o, ExpiresAt: time.Now().Add(time.Hour)}}}
+		},
+		"channel": func(f *fixture) policy.Policy {
+			p, e := policy.Current(f.s, "t01")
+			must(f.T, e)
+			p.Channels["other"] = p.Channels["fake"]
+			delete(p.Channels, "fake")
+			c, e := budget.Current(f.s)
+			must(f.T, e)
+			must(f.T, budget.Publish(f.s, budget.Config{Prices: map[string]int64{"other/assist_code": 5}}, true, c.Version))
+			return p
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t, "agent edit_pipeline")
+			p := edit(f)
+			must(t, policy.Publish(f.s, p, true, p.Version))
+			_, e := f.r.Start(f.binding)
+			if !errors.Is(e, want[name]) || f.job().Exec != "abandoned" || len(f.lines("launches")) != 0 {
+				t.Fatal(e, f.lines("launches"))
+			}
+		})
+	}
+}
+
+// The runs folder is on another volume than the one that was pinned.
+func TestAnotherVolume(t *testing.T) {
+	cases := []string{"start", "continue"}
+	rounds(t, cases, func(f *fixture, name string) {
+		t := f.T
+		volume := "one"
+		f.body("agent edit_pipeline")
+		f.r.uuid = func(path string) (string, error) {
+			if path == f.r.Runs {
+				return volume, nil
+			}
+			return policy.VolumeUUID(path)
+		}
+		f.s.Root.Remove("policy/volumes.json")
+		must(t, f.s.Locked(func() error { return policy.CheckVolumes(f.s, f.r.Runs, f.r.uuid) }))
+		run := func() error { _, e := f.r.Start(f.binding); return e }
+		if name == "continue" {
+			c, e := budget.Current(f.s)
+			must(t, e)
+			must(t, budget.Publish(f.s, budget.Config{Prices: map[string]int64{}}, true, c.Version))
+			defer func() {
+				must(t, budget.Publish(f.s, budget.Config{Prices: map[string]int64{"fake/assist_code": 5}}, true, c.Version+1))
+			}()
+			must(t, run())
+			id := jobs.ID(f.binding.RequestID)
+			must(t, budget.Confirm(f.s, id, 9, true))
+			run = func() error { _, e := f.s.ContinueExternal(id, f.r.Execute); return e }
+		}
+		volume = "two"
+		if e := run(); !errors.Is(e, jobs.ErrUnverified) || len(f.lines("launches")) != 0 || f.job().Exec != "abandoned" {
+			t.Fatal(e, f.job().Exec, f.lines("launches"))
+		}
+		f.s.Root.Remove("policy/volumes.json")
 	})
 }
 
@@ -326,8 +536,16 @@ func TestNothingRestrictedIsSaved(t *testing.T) {
 echo '`+record[0]+`' >&2
 echo "$`+secretName+`" >scripts/kept.py
 echo "$`+secretName+`" >"scripts/$`+secretName+`.py"
+mkdir -p "scripts/dir-$`+secretName+`/deep"; echo 1 >"scripts/dir-$`+secretName+`/deep/a.txt"
+ln -s "/nowhere/$`+secretName+`" scripts/link.py
+echo "$`+secretName+`" >scripts/closed.py; chmod 000 scripts/closed.py
+mkdir scripts/shut; echo "$`+secretName+`" >scripts/shut/a.py; chmod 000 scripts/shut
+echo "$`+secretName+`" >>data/units.csv
 echo 1 >'scripts/`+record[0]+`.txt'
 agent edit_pipeline`)
+	// What the assistant saw is searched before it adds its own files.
+	var seen map[string]string
+	f.at("assist-ready", func() { seen = readAll(t, f.ws+"/"+copyDir(jobs.ID("request"))) })
 	j, r := f.start()
 	f.refused(j, r, "credential")
 	for _, code := range []string{"log_withheld", "name_withheld"} {
@@ -335,12 +553,15 @@ agent edit_pipeline`)
 			t.Error("missing", code, r.codes())
 		}
 	}
-	// The assistant's own files in the copy are its business. All that this
-	// package writes is searched, and the delivered files as they were sent.
-	saved := readAll(t, f.ws+"/"+folder(j.ID))
-	for name := range saved {
-		if strings.HasPrefix(name, "copy/scripts/"+record[0]) {
-			delete(saved, name)
+	// All that this package writes is searched, and the copy as it was delivered.
+	// What the assistant typed into it afterwards never left this machine.
+	saved := map[string]string{}
+	for name, text := range seen {
+		saved["seen/"+name] = text
+	}
+	for name, text := range readAll(t, f.ws+"/"+folder(j.ID)) {
+		if !strings.HasPrefix(name, "copy/") {
+			saved[name] = text
 		}
 	}
 	for _, id := range []string{copyID("request"), textID("request")} {
@@ -351,6 +572,9 @@ agent edit_pipeline`)
 	if len(saved) < 10 {
 		t.Fatal("too little to search", len(saved))
 	}
+	for name, text := range saved {
+		saved[name] = digests.ReplaceAllString(name+"\n"+text, "-")
+	}
 	searched := 0
 	for _, row := range rows[1:] {
 		cells := strings.Split(row, ",")
@@ -360,7 +584,7 @@ agent edit_pipeline`)
 		searched++
 		for name, text := range saved {
 			for _, value := range []string{cells[0], cells[5], cells[6]} {
-				if strings.Contains(name+"\n"+text, value) {
+				if strings.Contains(text, value) {
 					t.Fatalf("%q in %s", value, name)
 				}
 			}
@@ -386,6 +610,80 @@ agent edit_pipeline`)
 	g.noSecret()
 }
 
+// A core that died before the search leaves it to the next start.
+func TestSweep(t *testing.T) {
+	t.Parallel()
+	f := setup(t, `echo "$`+secretName+`" >scripts/kept.py; (sleep 2) & agent edit_pipeline`)
+	c := exec.Command(os.Args[0])
+	c.Env = append(os.Environ(), "ASSIST_CRASH=assist-exited", "ASSIST_WORK="+f.ws, "ASSIST_SOURCE="+study.source, "ASSIST_RUNS="+study.runs, "ASSIST_RUN="+study.run, "ASSIST_BINDING="+encode(f.binding))
+	c.CombinedOutput()
+	kept := f.ws + "/" + copyDir(jobs.ID("request")) + "/scripts/kept.py"
+	if raw, e := os.ReadFile(kept); e != nil || !strings.Contains(string(raw), secretValue) {
+		t.Fatal("nothing to clean", e)
+	}
+	must(t, f.r.Sweep())
+	if _, e := os.Stat(kept); e != nil {
+		t.Fatal("cleaned while the job was open")
+	}
+	must(t, f.s.Recover())
+	held, e := os.OpenFile(kept, os.O_WRONLY|os.O_APPEND, 0)
+	must(t, e)
+	if e = f.r.Sweep(); !errors.Is(e, jobs.ErrUnverified) {
+		t.Error("cleaned while a process used the copy", e)
+	}
+	must(t, held.Close())
+	// Without the old value there is nothing to search for.
+	mark := f.ws + "/" + folder(jobs.ID("request")) + "/" + credentialFile
+	was, e := os.ReadFile(mark)
+	must(t, e)
+	must(t, os.WriteFile(mark, []byte(marked(jobs.ID("request"), secretName, "replaced")), 0600))
+	if e = f.r.Sweep(); !errors.Is(e, ErrSetting) {
+		t.Error("cleaned with another value", e)
+	}
+	must(t, os.WriteFile(mark, was, 0600))
+	if j, e := f.r.Start(f.binding); e != nil || j.Exec != "unverified" || len(f.lines("launches")) != 1 {
+		t.Fatal(e, j)
+	}
+	f.noSecret()
+	must(t, f.r.Sweep())
+}
+
+// A key such as c00650 can turn up in a digest by chance.
+var digests = regexp.MustCompile(`[0-9a-f]{32,}`)
+
+// restricted lists the files that hold a record key, an account or an original
+// sentence. The copy is the assistant's own workspace and is not searched.
+func (f *fixture) restricted() (hits []string) {
+	f.Helper()
+	files := map[string]string{}
+	for name, text := range readAll(f.T, f.ws) {
+		files[name] = digests.ReplaceAllString(name+"\n"+text, "-")
+	}
+	n := 0
+	for _, row := range strings.Split(readAll(f.T, study.source+"/data")["comments.csv"], "\n")[1:] {
+		cells := strings.Split(row, ",")
+		if len(cells) < 7 {
+			continue
+		}
+		n++
+		for name, text := range files {
+			if strings.HasPrefix(name, "assist/") && strings.Contains(name, "/copy/") {
+				continue
+			}
+			for _, value := range []string{cells[0], cells[5], cells[6]} {
+				if strings.Contains(text, value) {
+					hits = append(hits, name)
+				}
+			}
+		}
+	}
+	if n != 980 || len(files) < 10 {
+		f.Fatal("too little to search", n, len(files))
+	}
+	slices.Sort(hits)
+	return slices.Compact(hits)
+}
+
 func (f *fixture) noSecret() {
 	f.Helper()
 	for name, text := range readAll(f.T, f.ws) {
@@ -393,6 +691,14 @@ func (f *fixture) noSecret() {
 			f.Error("credential in", name)
 		}
 	}
+	must(f.T, filepath.WalkDir(f.ws, func(name string, d fs.DirEntry, e error) error {
+		if e == nil && d.Type()&fs.ModeSymlink != 0 {
+			if to, err := os.Readlink(name); err != nil || strings.Contains(to, secretValue) {
+				f.Error("credential in the target of", name, err)
+			}
+		}
+		return e
+	}))
 }
 
 func TestOnlyReferences(t *testing.T) {

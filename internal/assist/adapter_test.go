@@ -123,6 +123,51 @@ func TestSettlement(t *testing.T) {
 	})
 }
 
+// A cut stream lost the later part of the usage. Its first part is not a bill.
+func TestCutUsage(t *testing.T) {
+	first, rest, ok := strings.Cut(codexLog, "\n{\"type\":\"turn.completed\"")
+	if !ok {
+		t.Fatal("fixture")
+	}
+	long := `{"type":"item.completed","text":"` + strings.Repeat("x", maxOutput) + "\"}\n"
+	cases := map[string]string{
+		"between two": first + "\n{\"type\":\"turn.completed\"" + strings.Replace(rest, "\n{\"type\":\"turn.completed\"", "\n"+long+"{\"type\":\"turn.completed\"", 1),
+		"after all":   codexLog + "\n" + long,
+	}
+	rounds(t, slices.Collect(keys(cases)), func(f *fixture, name string) {
+		must(f.T, os.WriteFile(f.tools+"/reply", []byte(cases[name]), 0600))
+		f.body(`cat "$T/reply"; agent edit_pipeline >/dev/null`)
+		f.r.Channel.Adapter = "codex"
+		f.r.Price = func(u Usage) (int64, bool) { return u.Input + u.Output, u.Input > 0 }
+		j, r := f.start()
+		if j.CostState != "unknown" || j.Cost != 0 || !slices.Contains(r.codes(), "usage_incomplete") || r.CodeChange == "" {
+			f.Fatal(j.CostState, j.Cost, r.codes())
+		}
+	})
+}
+
+// The record names the model that answered, not the one that was asked for.
+func TestAuthor(t *testing.T) {
+	cases := map[string]struct{ out, reported, model, reason string }{
+		"same":     {`{"usage_id":"u","model":"synthetic","amount":1}`, "synthetic", "synthetic", ""},
+		"other":    {`{"usage_id":"u","model":"other","amount":1}`, "other", "unknown", "model_differs"},
+		"none":     {`done`, "unknown", "unknown", "model_not_reported"},
+		"withheld": {`{"usage_id":"u","model":"c00002","amount":1}`, "unknown", "unknown", "model_withheld"},
+	}
+	rounds(t, slices.Collect(keys(cases)), func(f *fixture, name string) {
+		c := cases[name]
+		f.body("agent edit_pipeline >/dev/null; echo '" + c.out + "'")
+		j, r := f.start()
+		a := r.Author
+		if a == nil || a.Requested.Name != "synthetic" || a.Reported.Name != c.reported || a.Executor.Model.Name != c.model || a.Fingerprint != a.Executor.Fingerprint() {
+			f.Fatalf("%+v", a)
+		}
+		if (a.Fingerprint == j.Executor) != (name == "same") || j.Executor != f.fp || c.reason != "" && !slices.Contains(r.codes(), c.reason) || r.CodeChange == "" {
+			f.Fatal(a.Fingerprint, r.codes())
+		}
+	})
+}
+
 func TestLongOutput(t *testing.T) {
 	t.Parallel()
 	f := setup(t, `echo first; /usr/bin/head -c 3000000 /dev/zero | /usr/bin/tr '\0' x; agent edit_pipeline`)
