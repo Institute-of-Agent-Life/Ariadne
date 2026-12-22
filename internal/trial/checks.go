@@ -75,8 +75,7 @@ func assess(k Code, x *End, proofs map[Kind]*proof) Reason {
 			return AnswerMismatch
 		}
 	case Refusal:
-		d := proofs[DecisionKind].decision
-		if (d.Kind != "defer" && d.Kind != "reject") || strings.TrimSpace(d.Reason) == "" {
+		if k := proofs[DecisionKind].decision.Kind; k != "defer" && k != "reject" {
 			return AnswerMismatch
 		}
 	case Recount:
@@ -145,6 +144,13 @@ func (d *db) checks(s *Session) {
 	case Handover:
 		link(Months, Steps, Sequence)
 	case Rescue:
+		if r, a := evidence[Restored][Run], s.Start.Assignment; r != nil && s.Verified[Restored] == "" {
+			if a == nil {
+				s.Verified[Restored] = EvidenceMissing
+			} else if *a != (Assignment{r.base, r.record}) {
+				s.Verified[Restored] = NotKept
+			}
+		}
 		link(Restored, Executed, Run)
 		r, v := evidence[Executed][Run], evidence[Previewed][Preview]
 		if r != nil && v != nil && (r.proposal != v.proposal || r.preview != v.preview) {
@@ -156,8 +162,7 @@ func (d *db) checks(s *Session) {
 	for _, pair := range [][2]Code{{Executed, Withdrawn}, {Replacement, Original}} {
 		r, w := evidence[pair[0]][Run], evidence[pair[1]][Withdraw]
 		if r != nil && w != nil {
-			target := w.decision.FromPoint
-			if target.Kind == "proposal" && target.ID != r.proposal || target.Kind == "run" && target.ID != r.run || target.Kind != "proposal" && target.Kind != "run" {
+			if v := w.decision.FromPoint; v != (objectRef{"proposal", r.proposal, r.version}) && v != (objectRef{"run", r.run, 1}) {
 				s.Verified[pair[1]] = ReplayMismatch
 			}
 		}
@@ -166,7 +171,7 @@ func (d *db) checks(s *Session) {
 
 func (d *db) session(id string, cut int) (Session, error) {
 	s := Session{ID: id}
-	if !storage.ID(id) {
+	if !storage.NewID(id) {
 		return s, reject(Invalid, "id")
 	}
 	dir := "sessions/" + id
@@ -205,6 +210,9 @@ func (s Store) Sessions() ([]Session, error) {
 	}
 	defer d.root.Close()
 	starts, _, e := d.starts()
+	if e == nil {
+		e = d.kept(sessionFiles...)
+	}
 	if e != nil {
 		return nil, safe(e)
 	}
@@ -234,7 +242,7 @@ func (s Store) VerifyEvidence(id string, end End, ref Ref) error {
 	}
 	defer d.root.Close()
 	var a Start
-	if !storage.ID(id) {
+	if !storage.NewID(id) {
 		return reject(Invalid, "id")
 	}
 	if _, e = d.read("sessions/"+id+"/start.json", &a); e != nil {

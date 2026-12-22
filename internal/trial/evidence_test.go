@@ -120,6 +120,9 @@ func TestEvidence(t *testing.T) {
 	}
 	t.Run("Clock", func(t *testing.T) { t.Parallel(); timeEvidence(t, f) })
 	t.Run("Samples", func(t *testing.T) { t.Parallel(); samples(t, f, a, seq.Request) })
+	t.Run("TimeSource", func(t *testing.T) { t.Parallel(); timeSource(t, f, a, seq.Request) })
+	t.Run("Links", func(t *testing.T) { t.Parallel(); links(t, f) })
+	t.Run("Assignment", func(t *testing.T) { t.Parallel(); assignment(t, f) })
 }
 
 func timeEvidence(t *testing.T, f *study.Fixture) {
@@ -162,7 +165,7 @@ func timeEvidence(t *testing.T, f *study.Fixture) {
 	}
 	ref := bind(t, s, "one", "derived", Run, target(t, s, "runs/"+f.Derived+"/run.json", 1))
 	t04.Must(t, s.VerifyEvidence("one", end, *ref))
-	for _, tc := range []struct {
+	for i, tc := range []struct {
 		field  string
 		change func(*jobs.Event)
 		reason Reason
@@ -178,7 +181,13 @@ func timeEvidence(t *testing.T, f *study.Fixture) {
 			t.Fatal("mutation missed")
 		}
 		t04.Write(t, log, modified)
-		expect(t, s.VerifyEvidence("one", end, *ref), tc.reason, tc.field)
+		expect(t, s.VerifyEvidence("one", end, *ref), WrongDigest, "time_source")
+		id := fmt.Sprintf("changed-%d", i)
+		next, e := s.Evidence(id, id, Evidence{Study: s.Study, Kind: Run, Session: "one", Target: target(t, s, "runs/"+f.Derived+"/run.json", 1)})
+		if e == nil {
+			e = s.VerifyEvidence("one", end, *next)
+		}
+		expect(t, e, tc.reason, tc.field)
 		t04.Write(t, log, orig)
 		t04.Must(t, s.VerifyEvidence("one", end, *ref))
 	}

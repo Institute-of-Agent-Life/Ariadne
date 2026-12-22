@@ -27,7 +27,9 @@ func TestBundle(t *testing.T) {
 	if len(p.Items) == 0 {
 		t.Fatal("empty handoff")
 	}
-	for name, fn := range map[string]func(*testing.T, *study.Fixture, Request){"Handoff": handoff, "Raw": rawTest, "Shared": sharedTest, "Pending": pendingTest, "Processes": processes} {
+	for name, fn := range map[string]func(*testing.T, *study.Fixture, Request){"Handoff": handoff, "Raw": rawTest, "Shared": sharedTest, "Pending": pendingTest, "Processes": processes,
+		"Ownership": ownershipTest, "Runs": runsTest, "History": historyTest, "Idle": idleTest,
+		"Holes": holesTest, "Sources": sourcesTest, "Boundaries": boundariesTest, "Damage": damageTest, "Lean": leanTest, "Received": receivedTest, "Spelling": spellingTest} {
 		t.Run(name, func(t *testing.T) { t.Parallel(); fn(t, f, q) })
 	}
 	t.Run("Scripts", func(t *testing.T) { t.Parallel(); scriptsTest(t, f.Suite) })

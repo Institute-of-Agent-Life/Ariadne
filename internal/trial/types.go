@@ -149,6 +149,13 @@ type Participant struct {
 	Role string `json:"role"`
 	Code string `json:"code"`
 }
+
+// Assignment names the record a rescue session was asked to bring back. It is
+// fixed at the start, so a later run cannot choose its own target.
+type Assignment struct {
+	BaseRun string `json:"base_run"`
+	Record  string `json:"record"`
+}
 type Start struct {
 	Seq           int         `json:"seq"`
 	Participant   Participant `json:"participant"`
@@ -163,6 +170,7 @@ type Start struct {
 	StartedAt     string      `json:"started_at"`
 	CriteriaLock  Lock        `json:"criteria_lock"`
 	Interview     string      `json:"interview"`
+	Assignment    *Assignment `json:"assignment"`
 }
 type Segment struct {
 	Kind    string `json:"kind"`
@@ -191,10 +199,13 @@ type End struct {
 	Retell            map[string]any `json:"retell"`
 	Checks            map[Code]Check `json:"checks"`
 }
+
+// Correction replaces only what it carries. Null segments leave the recorded
+// ones in place. An empty list says that no time was spent.
 type Correction struct {
 	At       string    `json:"at"`
 	Reason   string    `json:"reason"`
-	Segments []Segment `json:"segments,omitempty"`
+	Segments []Segment `json:"segments"`
 	End      *End      `json:"end,omitempty"`
 }
 type Session struct {
@@ -210,12 +221,20 @@ type Target struct {
 	SHA256  string `json:"sha256"`
 	Version int    `json:"version"`
 }
+
+// TimeSource is the record that dates a target which carries no time itself:
+// the save record of a table, or the exited line of a job.
+type TimeSource struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+}
 type Evidence struct {
 	Schema         string          `json:"schema"`
 	Study          Study           `json:"study"`
 	Session        string          `json:"session"`
 	Kind           Kind            `json:"kind"`
 	Target         *Target         `json:"target"`
+	TimeSource     *TimeSource     `json:"time_source"`
 	Request        json.RawMessage `json:"request"`
 	Response       json.RawMessage `json:"response"`
 	ResponseSHA256 string          `json:"response_sha256"`
@@ -261,17 +280,43 @@ type Assessment struct {
 	Met      bool         `json:"met"`
 	Sessions []SessionRef `json:"sessions"`
 }
+type MaterialBasis struct {
+	Version int        `json:"version"`
+	SHA256  string     `json:"sha256"`
+	Used    []Material `json:"used"`
+}
+
+// CorrectionBasis digests the JSON array of the digests of versions 1 to
+// Version, because later versions build on earlier ones.
+type CorrectionBasis struct {
+	Version int    `json:"version"`
+	SHA256  string `json:"sha256"`
+}
+type SessionBasis struct {
+	ID          string           `json:"id"`
+	StartSHA256 string           `json:"start_sha256"`
+	EndSHA256   string           `json:"end_sha256"`
+	Correction  *CorrectionBasis `json:"correction"`
+}
+
+// DecisionBasis is written by the core when a decision is made. A replay
+// reads nothing newer than what is listed here.
+type DecisionBasis struct {
+	Materials MaterialBasis  `json:"materials"`
+	Sessions  []SessionBasis `json:"sessions"`
+}
 type Decision struct {
-	Schema            string       `json:"schema"`
-	Criteria          Lock         `json:"criteria"`
-	DecidedBy         string       `json:"decided_by"`
-	Outcome           Outcome      `json:"outcome"`
-	PerCriterion      []Assessment `json:"per_criterion"`
-	FailingStep       string       `json:"failing_step"`
-	Retest            *SessionRef  `json:"retest"`
-	HypothesisOutcome string       `json:"hypothesis_outcome"`
-	ToolOutcome       string       `json:"tool_outcome"`
-	Reason            string       `json:"reason"`
+	Schema            string         `json:"schema"`
+	Criteria          Lock           `json:"criteria"`
+	DecidedBy         string         `json:"decided_by"`
+	Outcome           Outcome        `json:"outcome"`
+	PerCriterion      []Assessment   `json:"per_criterion"`
+	FailingStep       string         `json:"failing_step"`
+	Retest            *SessionRef    `json:"retest"`
+	HypothesisOutcome string         `json:"hypothesis_outcome"`
+	ToolOutcome       string         `json:"tool_outcome"`
+	Reason            string         `json:"reason"`
+	Basis             *DecisionBasis `json:"basis"`
 }
 type Milestone struct {
 	At       string   `json:"at"`

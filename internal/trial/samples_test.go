@@ -11,8 +11,6 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/specdiff"
 )
 
-type fields = map[string]any
-
 // P05 records are synthesized to the frozen contract. P01-P04 run,
 // proposal, preview, receipt and event bytes all come from the real fixture.
 func samples(t *testing.T, f *study.Fixture, a *audit.Result, q specdiff.SequenceRequest) {
@@ -46,6 +44,9 @@ func samples(t *testing.T, f *study.Fixture, a *audit.Result, q specdiff.Sequenc
 		study.Load(t, "sessions/"+id+"/start", &start)
 		study.Load(t, "sessions/"+id+"/end", &end)
 		start.StartedAt = before
+		if start.Task == Rescue {
+			start.Assignment = &Assignment{f.IDs["A"], "n0008"}
+		}
 		end.GoalSetAt = before
 		end.EndedAt = after
 		if end.AdoptedAt != "" {
@@ -79,22 +80,16 @@ func samples(t *testing.T, f *study.Fixture, a *audit.Result, q specdiff.Sequenc
 							at = instant(before).AddDate(0, 0, -1)
 						}
 						old := "old-" + id
-						value := fields{"schema": "ariadne.decision/v1", "study": s.Study, "proposed_by": "observer", "executed_by": "observer", "decided_by": "observer", "inputs": []string{f.Derived}, "reason": "synthetic", "evidence": []string{}, "seen": []string{}, "preview_sha256": "synthetic", "entry": "tree", "outputs": []string{}, "kind": "adopt", "at": stamp(at.Add(-time.Minute))}
+						value := record(s, f.Derived, "reject", at)
 						if k == Withdraw {
-							t04.Write(t, s.Workspace+"/decisions/"+old+".json", t04.JSON(t, value))
-							value["kind"] = "withdraw"
+							from := objectRef{"proposal", f.Proposal, 1}
+							adopted := record(s, f.Derived, "adopt_exception", at.Add(-time.Minute))
+							adopted["outputs"] = []objectRef{from}
+							t04.Write(t, s.Workspace+"/decisions/"+old+".json", t04.JSON(t, adopted))
+							value = record(s, f.Derived, "withdraw", at)
 							value["target_decision"] = old
-							value["from_point"] = objectRef{"proposal", f.Proposal, 1}
-							value["carried"] = []string{}
-							value["not_carried"] = []string{}
-						} else {
-							value["kind"] = "reject"
-							value["target"] = objectRef{"proposal", f.Proposal, 1}
-							value["claim_sha256"] = "synthetic"
-							value["impact"] = "test"
-							value["reopen_condition"] = "test"
+							value["from_point"] = from
 						}
-						value["at"] = stamp(at)
 						name := "decisions/" + id + ".json"
 						t04.Write(t, s.Workspace+"/"+name, t04.JSON(t, value))
 						to = target(t, s, "workspace/"+name, 1)

@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
@@ -21,17 +22,28 @@ import (
 )
 
 type proof struct {
-	binding                                  Evidence
-	data                                     []byte
-	at, exit, proposal, preview, run, record string
-	kept                                     bool
-	decision                                 p05
-	object                                   objectRef
+	binding                Evidence
+	data                   []byte
+	source                 *TimeSource
+	at, exit, until        string
+	proposal, preview, run string
+	version                int // of the preview
+	base, record           string
+	kept                   bool
+	decision               p05
+	object                 objectRef
+}
+
+// changed reports that the bytes which dated this record when it was bound are
+// no longer among those read. A new binding has no pin yet.
+func (p *proof) changed(found ...[]byte) bool {
+	pin := p.binding.TimeSource
+	return pin != nil && !slices.ContainsFunc(found, func(b []byte) bool { return estmodel.SHA(b) == pin.SHA256 })
 }
 
 func (s Store) Evidence(req, id string, v Evidence) (*Ref, error) {
 	x, e := write(s, req, "evidence/"+id, 0, v, func(d *db, b *Evidence) (string, error) {
-		if !storage.ID(id) || !storage.ID(b.Session) {
+		if !storage.NewID(id) || !storage.NewID(b.Session) {
 			return "", reject(Invalid, "id")
 		}
 		if b.Study != s.Study {
@@ -48,6 +60,7 @@ func (s Store) Evidence(req, id string, v Evidence) (*Ref, error) {
 		}
 		b.Schema = "ariadne.trial-evidence/v1"
 		b.RecordedAt = s.now()
+		b.TimeSource = nil
 		if b.Kind == Changes {
 			if b.Target != nil {
 				return "", reject(Invalid, "target")
@@ -62,6 +75,14 @@ func (s Store) Evidence(req, id string, v Evidence) (*Ref, error) {
 			b.Response = got
 		} else if b.Target == nil || !storage.Path(b.Target.Path) || b.Target.Version < 1 || len(b.Target.SHA256) != 64 {
 			return "", reject(Invalid, "target")
+		}
+		if slices.Contains([]Kind{Sequence, Audit, Preview, Run}, b.Kind) {
+			// These are dated by another record. Pin the bytes that do so now.
+			p := &proof{binding: *b}
+			if e := d.target(p); e != nil {
+				return "", e
+			}
+			b.TimeSource = p.source
 		}
 		if len(b.Response) == 0 {
 			b.Response = json.RawMessage("null")
@@ -91,7 +112,7 @@ func (d *db) changes(req json.RawMessage) (json.RawMessage, error) {
 }
 
 func (d *db) verify(id string, s Start, end *End, ref Ref) (*proof, error) {
-	if !storage.ID(ref.ID) {
+	if !storage.NewID(ref.ID) {
 		return nil, reject(Invalid, "id")
 	}
 	var x Evidence
@@ -114,7 +135,7 @@ func (d *db) verify(id string, s Start, end *End, ref Ref) (*proof, error) {
 	if x.ResponseSHA256 != estmodel.SHA(x.Response) {
 		return nil, reject(WrongDigest, "response")
 	}
-	p := &proof{binding: x}
+	p := &proof{binding: x, until: end.EndedAt}
 	if !validTime(s.StartedAt) || !validTime(end.EndedAt) {
 		return nil, reject(TimeUnknown, "session")
 	}
@@ -133,6 +154,9 @@ func (d *db) verify(id string, s Start, end *End, ref Ref) (*proof, error) {
 	} else {
 		if e := d.target(p); e != nil {
 			return nil, e
+		}
+		if !reflect.DeepEqual(p.source, x.TimeSource) {
+			return nil, reject(WrongDigest, "time_source")
 		}
 	}
 	if x.Kind != Changes && string(x.Response) != "null" || d.Replayer != nil && x.Kind == Changes {
@@ -256,7 +280,12 @@ func (d *db) table(p *proof) error {
 		return reject(WrongKind, "target")
 	}
 	id := strings.TrimSuffix(path.Base(t.Path), ".json")
-	b, e := storage.Read(d.root, "comparisons/"+id+".saved.json")
+	saved := "comparisons/" + id + ".saved.json"
+	b, e := storage.Read(d.root, saved)
+	if e == nil && p.changed(b) {
+		return reject(WrongDigest, "time_source")
+	}
+	p.source = &TimeSource{"workspace/" + saved, estmodel.SHA(b)}
 	var x Saved
 	if e != nil || json.Unmarshal(b, &x) != nil || x.Schema != "ariadne.comparison-save/v1" || x.RequestID != id || "workspace/"+x.Path != t.Path || !validTime(x.SavedAt) || x.By == "" {
 		return reject(TimeUnknown, "saved_at")
@@ -301,7 +330,9 @@ func (d *db) run(p *proof, id string) error {
 	if x := v.Derivation; x != nil {
 		p.proposal = x.Proposal
 		p.preview = x.Preview.SHA256
-		exit, e := d.exited("run", x.Proposal, x.Preview.Version, id, p.binding.Target.SHA256, jobs.ID(x.RequestID))
+		p.version = x.Preview.Version
+		p.base = x.BaseRun
+		exit, e := d.exited(p, "run", jobs.ID(x.RequestID))
 		if e != nil {
 			return e
 		}
@@ -309,12 +340,16 @@ func (d *db) run(p *proof, id string) error {
 			return reject(Reversed, "exited")
 		}
 		p.exit = exit
+		var added, removed []string
 		for _, c := range x.Changes {
-			if c.Lever == "restore_record" && len(c.Add) == 1 {
-				p.record = c.Add[0]
-				r, e := lineage.Open(filepath.Join(d.Runs, id)).Record(p.record)
-				p.kept = e == nil && r.Membership != nil && r.Membership.Kept
+			if c.Lever == "restore_record" {
+				added, removed = append(added, c.Add...), append(removed, c.Remove...)
 			}
+		}
+		if len(added) == 1 && len(removed) == 0 {
+			p.record = added[0]
+			r, e := lineage.Open(filepath.Join(d.Runs, id)).Record(p.record)
+			p.kept = e == nil && r.Membership != nil && r.Membership.Kept
 		}
 	}
 	return nil
@@ -346,20 +381,28 @@ func (d *db) preview(p *proof) error {
 	}
 	p.preview = t.SHA256
 	p.proposal = x.Proposal
-	p.at, e = d.exited("preview", x.Proposal, x.Version, "", t.SHA256, "")
+	p.version = x.Version
+	p.at, e = d.exited(p, "preview", "")
 	return e
 }
 
-func (d *db) exited(kind, proposal string, version int, run, sha, id string) (string, error) {
+// exited finds the one terminal event of the job that produced a preview or a
+// derived run, and returns its time.
+func (d *db) exited(p *proof, kind, id string) (string, error) {
 	raw, e := storage.Read(d.root, "events.jsonl")
 	if e != nil {
 		return "", reject(TimeUnknown, "exited")
 	}
+	lines := bytes.Split(raw, []byte("\n"))
+	if p.changed(lines...) {
+		return "", reject(WrongDigest, "time_source")
+	}
+	sha := p.binding.Target.SHA256
 	var at string
-	for line := range bytes.SplitSeq(raw, []byte("\n")) {
+	for _, line := range lines {
 		var ev jobs.Event
 		var j jobs.Job
-		if json.Unmarshal(line, &ev) != nil || ev.Type != "exited" || json.Unmarshal(ev.Data, &j) != nil || j.Kind != kind || j.Proposal != proposal || j.Version != version || id != "" && id != ev.JobID {
+		if json.Unmarshal(line, &ev) != nil || ev.Type != "exited" || json.Unmarshal(ev.Data, &j) != nil || j.Kind != kind || j.Proposal != p.proposal || j.Version != p.version || id != "" && id != ev.JobID {
 			continue
 		}
 		if !storage.ID(j.ID) || ev.JobID != j.ID || j.ID != jobs.ID(j.RequestID) || ev.TaskID != j.TaskID || j.Exec != "exited" || j.Outcome != "succeeded" || j.Receipt == nil || at != "" {
@@ -370,76 +413,16 @@ func (d *db) exited(kind, proposal string, version int, run, sha, id string) (st
 		if err != nil || json.Unmarshal(b, &receipt) != nil || !reflect.DeepEqual(&receipt, j.Receipt) || receipt.Outcome != "succeeded" || receipt.JobID != j.ID {
 			return "", reject(ReplayMismatch, "receipt")
 		}
-		if kind == "run" && j.CheckRunReceipt(j.RequestID, run, sha, &receipt) != nil || kind == "preview" && (!receipt.Complete || receipt.Version != version || receipt.PreviewSHA256 != sha) {
+		if kind == "run" && j.CheckRunReceipt(j.RequestID, p.run, sha, &receipt) != nil || kind == "preview" && (!receipt.Complete || receipt.Version != p.version || receipt.PreviewSHA256 != sha) {
 			return "", reject(ReplayMismatch, "receipt")
 		}
 		at = ev.At
+		p.source = &TimeSource{"workspace/events.jsonl", estmodel.SHA(line)}
 	}
 	if !validTime(at) {
 		return "", reject(TimeUnknown, "exited")
 	}
 	return at, nil
-}
-
-type objectRef struct {
-	Kind    string `json:"kind"`
-	ID      string `json:"id"`
-	Version int    `json:"version"`
-}
-type p05 struct {
-	Schema, Kind, At, Reason string
-	Study                    Study
-	TargetDecision           string    `json:"target_decision"`
-	FromPoint                objectRef `json:"from_point"`
-	Target                   objectRef `json:"target"`
-}
-
-func (d *db) decision(p *proof) error {
-	t := p.binding.Target
-	x := &p.decision
-	if path.Dir(t.Path) != "workspace/decisions" || path.Ext(t.Path) != ".json" || json.Unmarshal(p.data, x) != nil || x.Schema != "ariadne.decision/v1" || (p.binding.Kind == Withdraw) != (x.Kind == "withdraw") {
-		return reject(WrongKind, "decision")
-	}
-	if x.Study != d.Study {
-		return reject(WrongStudy, "decision")
-	}
-	p.at = x.At
-	id := strings.TrimSuffix(path.Base(t.Path), ".json")
-	if x.Kind == "withdraw" {
-		id = x.TargetDecision
-		if !storage.ID(id) {
-			return reject(Invalid, "target_decision")
-		}
-		b, e := storage.Read(d.root, "decisions/"+id+".json")
-		var old p05
-		if e != nil || json.Unmarshal(b, &old) != nil || old.Schema != x.Schema || old.Kind == "withdraw" || old.Kind == "" || !validTime(old.At) || instant(old.At).After(instant(x.At)) {
-			return reject(Invalid, "target_decision")
-		}
-		if old.Study != d.Study {
-			return reject(WrongStudy, "target_decision")
-		}
-		if x.FromPoint.Version < 1 || x.FromPoint.ID == "" || x.FromPoint.Kind == "" {
-			return reject(WrongVersion, "from_point")
-		}
-	}
-	list, e := storage.List(d.root, "decisions")
-	if e != nil {
-		return e
-	}
-	for _, f := range list {
-		if storage.Ignore(f.Name()) || f.IsDir() || path.Ext(f.Name()) != ".json" {
-			continue
-		}
-		b, err := storage.Read(d.root, "decisions/"+f.Name())
-		var other p05
-		if err != nil || json.Unmarshal(b, &other) != nil || other.Schema != x.Schema || other.Study != d.Study || other.Kind != "withdraw" || other.TargetDecision != id {
-			continue
-		}
-		if x.Kind != "withdraw" || "workspace/decisions/"+f.Name() != t.Path && (!instant(other.At).After(instant(x.At))) {
-			return reject(Invalid, "withdrawn")
-		}
-	}
-	return nil
 }
 
 func (d *db) view(p *proof) error {

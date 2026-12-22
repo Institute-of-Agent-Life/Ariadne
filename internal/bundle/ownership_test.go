@@ -1,0 +1,324 @@
+package bundle
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/testdata/study"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+)
+
+// edit changes one JSON file and returns a function that restores its bytes.
+func edit(t *testing.T, file string, change func(object)) func() {
+	t.Helper()
+	old := t04.Read(t, file)
+	var v object
+	t04.Must(t, json.Unmarshal(old, &v))
+	change(v)
+	t04.Write(t, file, t04.JSON(t, v))
+	return func() { t04.Write(t, file, old) }
+}
+
+func refused(t *testing.T, e error, r Reason, p string) *Error {
+	t.Helper()
+	var x *Error
+	if !errors.As(e, &x) || x.Code != r || !slices.Contains(x.Paths, p) {
+		t.Fatalf("want %s at %s, got %#v", r, p, e)
+	}
+	return x
+}
+
+func selectionOf(t *testing.T, work, proposal string) string {
+	t.Helper()
+	var p struct{ Selection struct{ ID string } }
+	t04.Must(t, json.Unmarshal(t04.Read(t, work+"/proposals/"+proposal+"/proposal.json"), &p))
+	return p.Selection.ID
+}
+
+func ownershipTest(t *testing.T, f *study.Fixture, q Request) {
+	w := copyWork(t, f)
+	mine := "selections/" + selectionOf(t, w, f.Proposal) + "/selection.json"
+	open := q
+	open.Settings.ExcludeShared = true
+	absent := func(t *testing.T, marks ...string) {
+		t.Helper()
+		_, a := emit(t, f.Runs, w, open, strings.ToLower(filepath.Base(t.Name())))
+		for p, data := range a.members {
+			for _, m := range marks {
+				if strings.Contains(p, m) || bytes.Contains(data, []byte(m)) {
+					t.Fatalf("%s in %s", m, p)
+				}
+			}
+		}
+	}
+	items := func(change func(object)) func(object) {
+		return func(v object) { change(v["items"].([]any)[1].(object)) }
+	}
+	for name, change := range map[string]func(object){
+		"other run":       items(func(x object) { x["run"] = f.IDs["t01"] }),
+		"twin run":        items(func(x object) { x["run"] = f.IDs["twin"] }),
+		"other context":   func(v object) { v["context"].(object)["run"] = f.IDs["t01"] },
+		"other synthetic": func(v object) { v["synthetic"] = false },
+	} {
+		t.Run("selection-"+strings.ReplaceAll(name, " ", "-"), func(t *testing.T) {
+			restore := edit(t, w+"/"+mine, change)
+			defer restore()
+			_, e := Preview(f.Runs, w, q)
+			refused(t, e, Shared, "workspace/"+mine)
+			absent(t, f.IDs["t01"], f.IDs["twin"], selectionOf(t, w, f.Proposal)+`","items`)
+			restore()
+			_, e = Preview(f.Runs, w, q)
+			t04.Must(t, e)
+		})
+	}
+	t.Run("selection-unknown", func(t *testing.T) {
+		defer edit(t, w+"/"+mine, items(func(x object) { x["run"] = "nowhere" }))()
+		_, e := Preview(f.Runs, w, open)
+		refused(t, e, Unclassified, "workspace/"+mine)
+	})
+	const decided = "/decisions/first.json"
+	write := func(extra object) {
+		v := object{"schema": "ariadne.decision/v1", "kind": "reject", "study": object{"id": "t04", "synthetic": true}, "decided_by": "tester",
+			"inputs": []any{object{"kind": "proposal", "id": f.Proposal, "version": 1}}, "evidence": []any{f.Derived}, "outputs": []any{}, "target": nil, "at": "2025-01-01T00:00:00Z"}
+		for k, x := range extra {
+			v[k] = x
+		}
+		t04.Write(t, w+decided, t04.JSON(t, v))
+	}
+	defer os.Remove(w + decided)
+	write(nil)
+	_, e := Preview(f.Runs, w, q)
+	t04.Must(t, e)
+	foreign := object{"schema": "ariadne.decision/v1", "study": object{"id": "t01", "synthetic": true}, "kind": "reject"}
+	t04.Write(t, w+"/decisions/other.json", t04.JSON(t, foreign))
+	for name, tc := range map[string]struct {
+		extra object
+		want  Reason
+	}{
+		"inputs":          {object{"inputs": []any{object{"kind": "proposal", "id": f.Other, "version": 1}}}, Shared},
+		"evidence":        {object{"evidence": []any{f.IDs["t01"]}}, Shared},
+		"evidence-object": {object{"evidence": []any{object{"kind": "run", "id": f.IDs["twin"]}}}, Shared},
+		"outputs":         {object{"outputs": []any{object{"kind": "preview", "id": f.Twin}}}, Shared},
+		"target":          {object{"target": object{"kind": "proposal", "id": f.Other}}, Shared},
+		"target-decision": {object{"target_decision": "other"}, Shared},
+		"from-point":      {object{"from_point": object{"kind": "run", "id": f.IDs["t01"]}}, Shared},
+		"twin-study":      {object{"seen": object{"study": object{"id": "t04", "synthetic": false}}}, Shared},
+		"lost-target":     {object{"target_decision": "gone"}, Unclassified},
+		"lost-kind":       {object{"inputs": []any{object{"kind": "mystery", "id": f.Proposal}}}, Unclassified},
+	} {
+		t.Run("decision-"+name, func(t *testing.T) {
+			write(tc.extra)
+			_, e := Preview(f.Runs, w, q)
+			refused(t, e, tc.want, "workspace"+decided)
+			if tc.want == Shared {
+				absent(t, f.Other, f.Twin, f.IDs["t01"], f.IDs["twin"], "decided_by")
+			}
+		})
+	}
+	write(nil)
+	log := t04.Read(t, w+"/events.jsonl")
+	lines := bytes.SplitAfter(log, []byte("\n"))
+	var other jobs.Event
+	at := -1
+	for i, line := range lines[:len(lines)-1] {
+		var ev jobs.Event
+		t04.Must(t, json.Unmarshal(line, &ev))
+		if ev.Type == "registered" && bytes.Contains(ev.Data, []byte(f.Other)) {
+			other = ev
+		}
+		if ev.Type == "reserved" && at < 0 && bytes.Contains(ev.Data, []byte(f.Proposal)) {
+			at = i
+		}
+	}
+	for _, field := range []string{"task_id", "job_id", "proposal", "run"} {
+		t.Run("event-"+field, func(t *testing.T) {
+			defer t04.Write(t, w+"/events.jsonl", log)
+			var ev, data object
+			t04.Must(t, json.Unmarshal(lines[at], &ev))
+			data = ev["data"].(object)
+			data[field] = map[string]string{"task_id": other.TaskID, "job_id": other.JobID, "proposal": f.Other, "run": f.IDs["t01"]}[field]
+			mixed := slices.Clone(lines)
+			mixed[at] = append(t04.JSON(t, ev), '\n')
+			t04.Write(t, w+"/events.jsonl", bytes.Join(mixed, nil))
+			_, e := Preview(f.Runs, w, q)
+			if x := refused(t, e, Shared, "workspace/events.jsonl"); x.Line != at+1 {
+				t.Fatal("line", x.Line, at+1)
+			}
+			absent(t, other.TaskID, other.JobID, f.Other, f.IDs["t01"])
+		})
+	}
+}
+
+// archiveRun adds a real run from a changed copy of a manifest.
+func archiveRun(t *testing.T, f *t04.Suite, src, status string, change func(*baseline.Manifest)) string {
+	t.Helper()
+	return archiveRunIn(t, f, src, status, change, func(string) {})
+}
+
+func archiveRunIn(t *testing.T, f *t04.Suite, src, status string, change func(*baseline.Manifest), files func(string)) string {
+	t.Helper()
+	var m baseline.Manifest
+	t04.Must(t, json.Unmarshal(t04.Read(t, src), &m))
+	dir := t.TempDir()
+	t04.Copy(t, dir, filepath.Dir(src))
+	files(dir)
+	if change != nil {
+		change(&m)
+	}
+	manifest := dir + "/case.manifest.json"
+	t04.Write(t, manifest, t04.JSON(t, m))
+	if status != "refused" {
+		var e error
+		m.Confirmation.Digest, e = baseline.Digest(manifest)
+		t04.Must(t, e)
+		t04.Write(t, manifest, t04.JSON(t, m))
+	}
+	before := runIDs(t, f.Runs)
+	out, _ := exec.Command(f.Bin, "baseline", "run", "-manifest", manifest, "-runs", f.Runs).CombinedOutput()
+	for _, id := range runIDs(t, f.Runs) {
+		if !slices.Contains(before, id) {
+			var r baseline.Record
+			t04.Must(t, json.Unmarshal(t04.Read(t, f.Runs+"/"+id+"/run.json"), &r))
+			if r.Status != status {
+				t.Fatalf("%s: %s", r.Status, out)
+			}
+			return id
+		}
+	}
+	t.Fatalf("no run: %s", out)
+	return ""
+}
+
+func runIDs(t *testing.T, runs string) []string {
+	t.Helper()
+	entries, e := os.ReadDir(runs)
+	t04.Must(t, e)
+	var out []string
+	for _, x := range entries {
+		if x.IsDir() {
+			out = append(out, x.Name())
+		}
+	}
+	return out
+}
+
+func runsTest(t *testing.T, f *study.Fixture, q Request) {
+	w := copyWork(t, f)
+	g := *f.Suite
+	g.Runs, g.IDs = t.TempDir(), map[string]string{}
+	t04.Copy(t, g.Runs, f.Runs)
+	plain := archiveRun(t, &g, "../../examples/p01-synthetic/correct/manifest.json", "succeeded", func(*baseline.Manifest) {})
+	// Nothing is archived when the manifest itself is unusable.
+	stopped := archiveRun(t, &g, t04.Root+"A.manifest.json", "refused", func(m *baseline.Manifest) { m.Files[0].SHA256 = "none" })
+	// After a changed file, the archive holds a declaration.
+	drift := func(m *baseline.Manifest) {
+		for i := range m.Files {
+			m.Files[i].SHA256 = strings.Repeat("0", 64)
+		}
+	}
+	changed := archiveRunIn(t, &g, t04.Root+"A.manifest.json", "refused", nil, func(dir string) {
+		p := dir + "/data/notices.csv"
+		t04.Write(t, p, append(t04.Read(t, p), '\n'))
+	})
+	outside := archiveRun(t, &g, "../../examples/p02-three-maps/t01/base.manifest.json", "refused", drift)
+	plan, e := Preview(g.Runs, w, q)
+	if e != nil {
+		t.Fatalf("%#v %s %s", e, plain, stopped)
+	}
+	for _, id := range []string{plain, stopped} {
+		if !slices.ContainsFunc(plan.Items, func(x Item) bool {
+			return x.Path == "runs/"+id+"/run.json" && x.Decision == Withhold && x.Reason == Undeclared
+		}) {
+			t.Fatal("not listed", id)
+		}
+	}
+	raw := "runs/" + changed + "/evidence/files/data/notices.csv"
+	if slices.ContainsFunc(plan.Items, func(x Item) bool { return strings.Contains(x.Path, outside) }) {
+		t.Fatal("refused run of another study")
+	}
+	file, a := emit(t, g.Runs, w, q, "undeclared")
+	if a.members["runs/"+changed+"/run.json"] == nil || a.members[raw] == nil {
+		t.Fatal("refused run of this study")
+	}
+	lean := q
+	lean.Settings.IncludeRaw = false
+	if _, a := emit(t, g.Runs, w, lean, "lean"); a.members["runs/"+changed+"/run.json"] == nil || a.members[raw] != nil {
+		t.Fatal("changed input of a refused run")
+	}
+	for p, data := range a.members {
+		if strings.Contains(p, plain) || strings.Contains(p, stopped) || bytes.Contains(data, []byte(plain)) || bytes.Contains(data, []byte(stopped)) {
+			t.Fatal("undeclared run in", p)
+		}
+	}
+	rows, e := Changes(g.Runs, w, q.Study, 0, 1000)
+	if e != nil || len(rows) == 0 {
+		t.Fatal(rows, e)
+	}
+	rep, e := Open(file, t.TempDir()+"/received")
+	t04.Must(t, e)
+	if x := runCheck(t, rep, changed); len(rep.Runs) != 5 || x.Recheckable || !runCheck(t, rep, f.Derived).Rerunnable {
+		t.Fatalf("%+v", rep.Runs)
+	}
+	// A record of this study may not rest on a run without a study.
+	mine := "/selections/" + selectionOf(t, w, f.Proposal) + "/selection.json"
+	restore := edit(t, w+mine, func(v object) { v["items"].([]any)[0].(object)["run"] = plain })
+	_, e = Preview(g.Runs, w, q)
+	refused(t, e, Unclassified, "workspace"+mine)
+	restore()
+	id := f.IDs["t01"] // damage hides the study, so even another one stops here
+	dir := g.Runs + "/" + id
+	declared := dir + "/evidence/files/base.lineage.json"
+	for name, change := range map[string]func() func(){
+		"study": func() func() {
+			return edit(t, declared, func(v object) { v["study"].(object)["id"] = "t04" })
+		},
+		"unlisted": func() func() {
+			return edit(t, dir+"/manifest.json", func(v object) {
+				v["files"] = slices.DeleteFunc(v["files"].([]any), func(x any) bool { return x.(object)["path"] == "base.lineage.json" })
+			})
+		},
+		"missing": func() func() {
+			b := t04.Read(t, declared)
+			t04.Must(t, os.Remove(declared))
+			return func() { t04.Write(t, declared, b) }
+		},
+		"receipt": func() func() {
+			return edit(t, dir+"/run.json", func(v object) { v["ended_at"] = "2020-01-01T00:00:00Z" })
+		},
+		"record": func() func() {
+			b := t04.Read(t, dir+"/run.json")
+			t04.Must(t, os.Remove(dir+"/run.json"))
+			return func() { t04.Write(t, dir+"/run.json", b) }
+		},
+	} {
+		restore := change()
+		_, e = Preview(g.Runs, w, q)
+		refused(t, e, Invalid, "runs/"+id)
+		_, e = Export(g.Runs, w, ExportRequest{q, "damaged-" + name, strings.Repeat("0", 64)})
+		refused(t, e, Invalid, "runs/"+id)
+		_, e = Changes(g.Runs, w, q.Study, 0, 1000)
+		refused(t, e, Invalid, "runs/"+id)
+		restore()
+	}
+	receipts := t04.Read(t, g.Runs+"/RECEIPTS.jsonl")
+	t04.Write(t, g.Runs+"/RECEIPTS.jsonl", append(slices.Clone(receipts), []byte(`{"type":"run","run_id":"nowhere","run_json_sha256":""}`+"\n")...))
+	_, e = Preview(g.Runs, w, q)
+	refused(t, e, Unclassified, "runs/RECEIPTS.jsonl")
+	t04.Write(t, g.Runs+"/RECEIPTS.jsonl", receipts)
+	// Another study only has to be identified. Ours has to be complete.
+	t04.Must(t, os.Remove(dir+"/evidence/files/data/comments.csv"))
+	_, e = Preview(g.Runs, w, q)
+	t04.Must(t, e)
+	t04.Must(t, os.Remove(g.Runs+"/"+f.Derived+"/evidence/files/data/notices.csv"))
+	_, e = Preview(g.Runs, w, q)
+	refused(t, e, Invalid, "runs/"+f.Derived)
+}

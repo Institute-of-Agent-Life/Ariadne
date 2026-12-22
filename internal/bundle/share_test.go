@@ -79,7 +79,7 @@ func assertSuppressed(t *testing.T, raw []byte) {
 
 func TestSourceRestrictions(t *testing.T) {
 	t.Parallel()
-	c := &catalog{files: map[string]source{}}
+	c := newCatalog(Study{"study", true})
 	const name = "workspace/notes/synthetic-study/b/n/v1.json"
 	c.files[name] = classify(name, []byte(`{"result":{"error":"PRIVATE_DIAGNOSTIC_981"}}`))
 	c.files["workspace/PRIVATE_FILE_445"] = classify("workspace/PRIVATE_FILE_445", nil)

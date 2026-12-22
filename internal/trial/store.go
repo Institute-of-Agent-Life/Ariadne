@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/storage"
@@ -57,7 +58,9 @@ func (s Store) Read(p string, v any) error {
 		return e
 	}
 	defer d.root.Close()
-	if !storage.Path(p) || path.Ext(p) != ".json" {
+	// Every name in this tree is lower case. Another spelling would still open
+	// the file on a volume that ignores case.
+	if !storage.Path(p) || path.Ext(p) != ".json" || p != strings.ToLower(p) {
 		return reject(Invalid, "path")
 	}
 	_, e = d.read(p, v)
@@ -76,7 +79,7 @@ type intent struct {
 }
 
 func (d *db) finish(x intent) error {
-	if !storage.Path(x.Path) || !storage.ID(x.RequestID) || !json.Valid(x.Body) {
+	if !storage.Path(x.Path) || !storage.NewID(x.RequestID) || !json.Valid(x.Body) {
 		return reject(Invalid, "intent")
 	}
 	p := d.dir() + "/" + x.Path
@@ -105,7 +108,7 @@ func (d *db) finish(x intent) error {
 // A single pending publication permits replay across a kill either side of
 // the data rename, including for mutable revisions and the materials registry.
 func write[T any](s Store, req, key string, base int, value T, prepare func(*db, *T) (string, error)) (*T, error) {
-	if !storage.ID(req) || base < 0 {
+	if !storage.NewID(req) || base < 0 {
 		return nil, reject(Invalid, "request_id")
 	}
 	raw := storage.JSON([]any{key, base, value})
@@ -136,6 +139,9 @@ func write[T any](s Store, req, key string, base int, value T, prepare func(*db,
 		var result T
 		if old.RequestID != req || old.Digest != digest || json.Unmarshal(old.Body, &result) != nil {
 			return nil, reject(Conflict, "request_id")
+		}
+		if e = d.kept(old.Path); e != nil {
+			return nil, safe(e)
 		}
 		return &result, nil
 	} else if !errors.Is(e, fs.ErrNotExist) {
@@ -177,6 +183,45 @@ func (d *db) names(p string) ([]string, error) {
 	return names, nil
 }
 
+// Session files are published once and never replaced.
+var sessionFiles = []string{"sessions/*/*.json", "sessions/*/corrections/*.json"}
+
+// kept confirms that the last journaled body of every matching path is still on
+// disk. A file that was published and is now absent is a gap in the history,
+// not something that never happened.
+func (d *db) kept(patterns ...string) error {
+	names, e := d.names("requests")
+	if e != nil {
+		return e
+	}
+	published := map[string][]string{}
+	replaced := map[[2]string]bool{}
+	for _, name := range names {
+		var x intent
+		if _, e = d.read("requests/"+name, &x); e != nil || !storage.Path(x.Path) {
+			return reject(Invalid, "requests")
+		}
+		if slices.ContainsFunc(patterns, func(v string) bool { ok, _ := path.Match(v, x.Path); return ok }) {
+			published[x.Path] = append(published[x.Path], estmodel.SHA(x.Body))
+			replaced[[2]string{x.Path, x.Before}] = true
+		}
+	}
+	for p, digests := range published {
+		b, e := storage.Read(d.root, d.dir()+"/"+p)
+		if errors.Is(e, fs.ErrNotExist) {
+			return reject(EvidenceMissing, p)
+		}
+		if e != nil {
+			return e
+		}
+		now := estmodel.SHA(b)
+		if !slices.Contains(digests, now) || replaced[[2]string{p, now}] {
+			return reject(WrongDigest, p)
+		}
+	}
+	return nil
+}
+
 func version(p string, n int) string { return fmt.Sprintf("%s/v%d.json", p, n) }
 func (d *db) versions(p string) (int, error) {
 	names, e := d.names(p)
@@ -192,6 +237,9 @@ func (d *db) versions(p string) (int, error) {
 }
 
 func (d *db) starts() (map[string]Start, Lock, error) {
+	if e := d.kept("sessions/*/start.json"); e != nil {
+		return nil, Lock{}, e
+	}
 	names, e := d.names("sessions")
 	if e != nil {
 		return nil, Lock{}, e
@@ -203,6 +251,14 @@ func (d *db) starts() (map[string]Start, Lock, error) {
 		var x Start
 		_, e := d.read("sessions/"+id+"/start.json", &x)
 		if errors.Is(e, fs.ErrNotExist) {
+			// An interrupted start leaves at most an empty directory.
+			rest, e := d.names("sessions/" + id)
+			if e != nil {
+				return nil, Lock{}, e
+			}
+			if len(rest) > 0 {
+				return nil, Lock{}, reject(EvidenceMissing, "sessions/"+id+"/start.json")
+			}
 			continue
 		}
 		if e != nil || x.Seq <= 0 || seen[x.Seq] {
@@ -253,6 +309,9 @@ func (s Store) Criteria(req string, base int, v Criteria) (*Criteria, error) {
 			if !storage.ID(c.ID) || seen[c.ID] || c.Measure == "" || c.Text == "" || c.Threshold == nil || x.ChosenBy == "" {
 				return "", reject(Invalid, "criteria")
 			}
+			if _, e := c.exceeded(&End{}); e != nil {
+				return "", e
+			}
 			seen[c.ID] = true
 		}
 		return version("criteria", n+1), nil
@@ -282,8 +341,11 @@ func (s Store) Materials(req string, base int, v Materials) (*Materials, error) 
 
 func (s Store) Start(req, id string, v Start) (*Start, error) {
 	return write(s, req, "start/"+id, 0, v, func(d *db, x *Start) (string, error) {
-		if !storage.ID(id) || !storage.ID(x.Participant.Code) || !slices.Contains([]string{"future_self", "peer", "assistant"}, x.Participant.Role) || required[x.Task] == nil || !slices.Contains([]string{"new", "old"}, x.Tool) || x.Material == "" || x.Equiv == "" {
+		if !storage.NewID(id) || !storage.NewID(x.Participant.Code) || !slices.Contains([]string{"future_self", "peer", "assistant"}, x.Participant.Role) || required[x.Task] == nil || !slices.Contains([]string{"new", "old"}, x.Tool) || x.Material == "" || x.Equiv == "" {
 			return "", reject(Invalid, "start")
+		}
+		if a := x.Assignment; a != nil && (x.Task != Rescue || !storage.ID(a.BaseRun) || a.Record == "") {
+			return "", reject(Invalid, "assignment")
 		}
 		if x.StartedAt == "" {
 			x.StartedAt = s.now()
@@ -323,7 +385,7 @@ func validSegments(v []Segment) bool {
 }
 
 func (d *db) validateEnd(id string, x *End) error {
-	if !storage.ID(id) || !validTime(x.EndedAt) || !validSegments(x.Segments) || x.ExternalReminders < 0 || x.HelpRequests < 0 || x.ErrorsFound < 0 {
+	if !storage.NewID(id) || !validTime(x.EndedAt) || !validSegments(x.Segments) || x.ExternalReminders < 0 || x.HelpRequests < 0 || x.ErrorsFound < 0 {
 		return reject(Invalid, "end")
 	}
 	var a Start
@@ -361,7 +423,7 @@ func (s Store) End(req, id string, v End) (*End, error) {
 
 func (s Store) Correct(req, id string, base int, v Correction) (*Correction, error) {
 	return write(s, req, "correct/"+id, base, v, func(d *db, x *Correction) (string, error) {
-		if !storage.ID(id) || !validSegments(x.Segments) || x.Reason == "" || x.Segments == nil && x.End == nil {
+		if !storage.NewID(id) || !validSegments(x.Segments) || x.Reason == "" || x.Segments == nil && x.End == nil {
 			return "", reject(Invalid, "correction")
 		}
 		var end End
@@ -388,7 +450,7 @@ func (s Store) Correct(req, id string, base int, v Correction) (*Correction, err
 
 func (s Store) Adoption(req, id string, v Adoption) (*Adoption, error) {
 	return write(s, req, "adoption/"+id, 0, v, func(d *db, x *Adoption) (string, error) {
-		if !storage.ID(id) {
+		if !storage.NewID(id) {
 			return "", reject(Invalid, "id")
 		}
 		for _, a := range []Stage{x.Demo, x.Question, x.Reuse, x.Proposal, x.Budget, x.Payment} {

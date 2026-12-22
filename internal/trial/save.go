@@ -49,7 +49,7 @@ func validTable(kind Kind, request, raw []byte) bool {
 
 func (s Store) save(id string, k Kind, q any, b []byte) (*Saved, error) {
 	req := storage.JSON(q)
-	if !storage.ID(id) || strings.HasSuffix(id, ".saved") || strings.HasSuffix(id, ".saving") || req == nil {
+	if !storage.NewID(id) || strings.HasSuffix(id, ".saved") || strings.HasSuffix(id, ".saving") || req == nil {
 		return nil, reject(Invalid, "table")
 	}
 	r, e := os.OpenRoot(s.Workspace)

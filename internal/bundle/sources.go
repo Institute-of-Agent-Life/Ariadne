@@ -4,11 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"io/fs"
+	"maps"
 	"os"
-	"path"
 	"regexp"
 	"slices"
-	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
@@ -16,17 +15,6 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/specdiff"
-)
-
-// Mask values are relative to the requested study. Combining references
-// preserves both cross-study and unresolved dependencies.
-type owner uint8
-
-const (
-	local   owner = 1
-	foreign owner = 2
-	unknown owner = 4
 )
 
 type rule struct {
@@ -76,7 +64,7 @@ var sources = []rule{
 	at(`workspace/tasks/([^/]+)/pending/.+`, Pending, "task"),
 	at(`workspace/pending/([^/]+)\.json`, Pending, "job"),
 	at(`workspace/events\.jsonl`, Event, "lines"),
-	at(`workspace/decisions/[^/]+\.json`, DecisionFile, "study", "decision"),
+	at(`workspace/decisions/([^/]+)\.json`, DecisionFile, "decision", "decision"),
 	at(`workspace/decisions/intents/[^/]+\.json`, DecisionFile, "study"),
 	at(`workspace/sessions/([^/]+)/pending\.json`, Session, "pending"),
 	at(`workspace/sessions/([^/]+)/session\.lock`, Control, "key"),
@@ -102,34 +90,19 @@ type source struct {
 type catalog struct {
 	study           Study
 	files           map[string]source
-	owners          map[string]owner
+	nodes           map[ref]*node
+	keys            map[string]owner
+	found           bool // whether the study has any run
+	undeclared      map[string]bool
 	runs            map[string]baseline.Record
 	decl            map[string]*lineage.Declaration
 	inputs, scripts map[string]bool
 	busy            []string
 }
 
-func (c *catalog) put(kind, id string, o owner) {
-	if id != "" {
-		c.owners[kind+"/"+id] |= o
-	}
-}
-
-func (c *catalog) get(kind, id string) owner {
-	if v := c.owners[kind+"/"+id]; v != 0 {
-		return v
-	}
-	return unknown
-}
-
-func (c *catalog) of(s Study) owner {
-	if s.ID == "" {
-		return unknown
-	}
-	if s == c.study {
-		return local
-	}
-	return foreign
+func newCatalog(s Study) *catalog {
+	return &catalog{study: s, files: map[string]source{}, nodes: map[ref]*node{}, keys: map[string]owner{}, undeclared: map[string]bool{},
+		runs: map[string]baseline.Record{}, decl: map[string]*lineage.Declaration{}, inputs: map[string]bool{}, scripts: map[string]bool{}}
 }
 
 func classify(name string, data []byte) source {
@@ -163,6 +136,10 @@ func (c *catalog) collect(root *os.Root, prefix string, eventsOnly bool) error {
 			return nil
 		}
 		if d.IsDir() {
+			// A run of another study is not read any further.
+			if n := c.nodes[ref{"run", p}]; prefix == "runs" && n != nil && n.owner == foreign {
+				return fs.SkipDir
+			}
 			return nil
 		}
 		if !d.Type().IsRegular() {
@@ -171,23 +148,10 @@ func (c *catalog) collect(root *os.Root, prefix string, eventsOnly bool) error {
 		name := prefix + "/" + p
 		if eventsOnly {
 			f := classify(name, nil)
-			switch f.via {
-			case "run":
-				if name != "runs/"+f.id+"/run.json" {
-					return nil
-				}
-			case "selection", "proposal", "job":
-				if f.schema == "" {
-					return nil
-				}
-			case "request":
-				if f.class != Registration {
-					return nil
-				}
-			case "lines":
-				if f.class != Event {
-					return nil
-				}
+			switch {
+			case f.class == Event, f.via == "selection", f.via == "request" && f.class == Registration:
+			case (f.via == "proposal" || f.via == "job") && f.schema != "" && f.class != PreviewFile:
+			case f.via == "task" && name == "workspace/tasks/"+f.id+"/task.json":
 			default:
 				return nil
 			}
@@ -204,275 +168,52 @@ func (c *catalog) collect(root *os.Root, prefix string, eventsOnly bool) error {
 	})
 }
 
-func declaration(v *baseline.VerifiedRun) (*lineage.Declaration, error) {
-	var result *lineage.Declaration
-	for _, f := range v.Manifest.Files {
-		if f.Role != "support" || !strings.HasSuffix(f.Path, ".lineage.json") {
-			continue
-		}
-		b, e := v.Evidence("evidence/files/" + f.Path)
-		var d lineage.Declaration
-		if result != nil || e != nil || json.Unmarshal(b, &d) != nil || d.Schema != "ariadne.lineage/v1" || d.Synthetic != v.Manifest.Synthetic || !storage.ID(d.Study.ID) {
-			return nil, fail(Unclassified, "lineage")
-		}
-		result = &d
-	}
-	if result == nil {
-		return nil, fail(Unclassified, "lineage")
-	}
-	return result, nil
-}
-
-func RunStudy(runs, id string) (Study, error) {
-	v, e := estmodel.Archive(runs, id)
-	if e != nil {
-		return Study{}, fail(Invalid, "run")
-	}
-	defer v.Close()
-	d, e := declaration(v)
-	if e != nil {
-		return Study{}, e
-	}
-	return Study{d.Study.ID, d.Synthetic}, nil
-}
-
-func (c *catalog) run(runs, id string) error {
-	v, e := estmodel.Archive(runs, id)
-	if e != nil {
-		return fail(Invalid, "runs/"+id)
-	}
-	defer v.Close()
-	d, e := declaration(v)
-	if e != nil {
-		return e
-	}
-	s := Study{d.Study.ID, d.Synthetic}
-	o := c.of(s)
-	c.put("run", id, o)
-	c.put("key", s.Key(), o)
-	c.put("key", s.ID, o)
-	if o == local {
-		c.runs[id] = v.Record
-		c.decl[id] = d
-		for _, f := range v.Manifest.Files {
-			switch f.Role {
-			case "input":
-				c.inputs[f.SHA256] = true
-			case "script":
-				c.scripts[f.SHA256] = true
-			}
-		}
-	}
-	return nil
-}
-
-type binding struct {
-	ID, Proposal, Sweep, Selection, Run string
-	BaseRun                             string `json:"base_run"`
-	Base                                branch.Base
-	Context                             struct{ Run string }
-	Items                               []branch.Item
-}
-
-func (c *catalog) bind(x binding) owner {
-	var o owner
-	for _, id := range []string{x.BaseRun, x.Run, x.Base.Run, x.Context.Run} {
-		if id != "" {
-			o |= c.get("run", id)
-		}
-	}
-	if x.Proposal != "" {
-		o |= c.get("proposal", x.Proposal)
-	}
-	if x.Sweep != "" {
-		o |= c.get("sweep", x.Sweep)
-	}
-	if x.Selection != "" {
-		o |= c.get("selection", x.Selection)
-	}
-	return o
-}
-
-type tableMeta struct {
-	Schema         string
-	Study          Study
-	Run            string
-	Evidence, Rows []struct{ Run string }
-}
-
-func (c *catalog) table(data []byte) owner {
-	var v tableMeta
-	if json.Unmarshal(data, &v) != nil {
-		return unknown
-	}
-	var o owner
-	switch v.Schema {
-	case specdiff.SequenceSchema, specdiff.ListsSchema, specdiff.InferenceSchema, specdiff.EnginesSchema:
-		o = c.of(v.Study)
-	case "ariadne.audit-result/v1":
-		o = c.get("run", v.Run)
-	case "ariadne.contrast/v1":
-	default:
-		return unknown
-	}
-	for _, x := range append(v.Evidence, v.Rows...) {
-		o |= c.get("run", x.Run)
-	}
-	return o
-}
-
-func (c *catalog) index() error {
-	// Resolve roots before dependent objects. Task.study is display-only.
-	for _, via := range []string{"selection", "proposal", "sweep", "judgment", "adoption", "auth", "request", "table", "job"} {
-		for p, f := range c.files {
-			if f.via != via || f.class == Unknown {
-				continue
-			}
-			var x binding
-			var o owner
-			switch via {
-			case "job":
-				if f.schema == "" {
-					continue
-				}
-				var j jobs.Job
-				if json.Unmarshal(f.data, &j) != nil || j.ID != f.id || jobs.ID(j.RequestID) != j.ID {
-					return fail(Unclassified, p)
-				}
-				o = c.get("request", j.RequestID)
-				if j.Proposal != "" {
-					o = c.get("proposal", j.Proposal)
-					if req := c.owners["request/"+j.RequestID]; req != 0 {
-						o |= req
-					}
-				}
-				c.put("task", j.TaskID, o)
-				if !j.Terminal() && o&local != 0 {
-					c.busy = append(c.busy, p)
-				}
-			case "proposal":
-				if f.schema == "" {
-					continue
-				}
-				var prop branch.Proposal
-				if json.Unmarshal(f.data, &prop) != nil || prop.ID != f.id {
-					continue
-				}
-				o = c.get("run", prop.Base.Run)
-				if prop.Selection != nil {
-					o |= c.get("selection", prop.Selection.ID)
-				}
-			case "table":
-				o = c.table(f.data)
-			default:
-				if f.schema == "" && f.class != Registration {
-					continue
-				}
-				if json.Unmarshal(f.data, &x) != nil {
-					continue
-				}
-				if via == "auth" {
-					for _, it := range x.Items {
-						o |= c.bind(binding{Proposal: it.Proposal, Sweep: it.Sweep})
-					}
-				} else {
-					o = c.bind(x)
-				}
-			}
-			c.put(via, f.id, o)
-		}
-	}
-	return nil
-}
-
-func (c *catalog) resolve(f source) owner {
-	switch f.via {
-	case "private", "busy", "lines":
-		return local
-	case "study":
-		var x struct{ Study Study }
-		if json.Unmarshal(f.data, &x) == nil {
-			return c.of(x.Study)
-		}
-	case "saved", "saving":
-		return c.get("table", f.id)
-	case "pending", "key":
-		var x struct{ Study Study }
-		if json.Unmarshal(f.data, &x) == nil && x.Study.ID != "" {
-			return c.of(x.Study)
-		}
-		return c.get("key", f.id)
-	case "http", "binding":
-		var x binding
-		if json.Unmarshal(f.data, &x) != nil {
-			return unknown
-		}
-		if f.via == "binding" {
-			return c.bind(x)
-		}
-		via := f.id
-		if via == "preview" {
-			via = "proposal"
-		} else if via == "authorization" {
-			via = "auth"
-		}
-		return c.get(via, x.ID)
-	default:
-		return c.get(f.via, f.id)
-	}
-	return unknown
-}
-
-func (c *catalog) lines(f source) ([]byte, EventIndex, error) {
-	var out []byte
-	idx := EventIndex{}
-	var last int64
+// lines keeps the lines of this study. shared names the first line that also
+// belongs to another one. Such lines are left out of the result.
+func (c *catalog) lines(p string, f source) (out []byte, idx EventIndex, shared, err error) {
+	idx = EventIndex{}
+	n := 0
 	for line := range bytes.SplitAfterSeq(f.data, []byte("\n")) {
+		if len(line) > 0 {
+			n++
+		}
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
-		var o owner
+		said, ok := c.references(f.class, line)
+		if !ok {
+			return nil, nil, nil, atLine(Unclassified, p, n)
+		}
 		var ev jobs.Event
 		switch f.class {
-		case Receipt:
-			var x struct {
-				Run string `json:"run_id"`
-			}
-			if json.Unmarshal(line, &x) == nil {
-				o = c.get("run", x.Run)
-			}
-		case Refusal:
-			var x branch.Refusal
-			if json.Unmarshal(line, &x) == nil {
-				o = c.get("proposal", x.Proposal)
-			}
 		case Event:
-			if json.Unmarshal(line, &ev) != nil || ev.Seq <= last || line[len(line)-1] != '\n' {
-				return nil, nil, fail(Invalid, "events.jsonl")
+			json.Unmarshal(line, &ev)
+			if ev.Type == "log_repaired" && len(said.refs) == 0 {
+				continue
 			}
-			last = ev.Seq
-			if ev.TaskID != "" {
-				o = c.get("task", ev.TaskID)
-			}
-			if ev.JobID != "" {
-				o |= c.get("job", ev.JobID)
-			}
-			if ev.Type == "log_repaired" && o == 0 {
+		case Receipt:
+			if len(said.refs) == 1 && c.undeclared[said.refs[0].id] {
 				continue
 			}
 		}
-		if o == foreign {
+		switch o := c.owner(said); o {
+		case foreign:
 			continue
-		}
-		if o != local {
-			return nil, nil, fail(Unclassified, string(f.class))
+		case local:
+		case local | foreign:
+			if shared == nil {
+				shared = atLine(Shared, p, n)
+			}
+			continue
+		default:
+			return nil, nil, nil, atLine(Unclassified, p, n)
 		}
 		if f.class == Event {
 			idx = append(idx, ev.Seq)
 		}
 		out = append(out, line...)
 	}
-	return out, idx, nil
+	return out, idx, shared, nil
 }
 
 func scan(runs, work string, s Study, eventsOnly bool) (*catalog, error) {
@@ -484,29 +225,27 @@ func scan(runs, work string, s Study, eventsOnly bool) (*catalog, error) {
 		return nil, fail(Invalid, "roots")
 	}
 	d.Close()
-	c := &catalog{s, map[string]source{}, map[string]owner{}, map[string]baseline.Record{}, map[string]*lineage.Declaration{}, map[string]bool{}, map[string]bool{}, nil}
-	for prefix, dir := range map[string]string{"runs": runs, "workspace": work} {
-		root, e := os.OpenRoot(dir)
+	c := newCatalog(s)
+	for _, x := range [][2]string{{"runs", runs}, {"workspace", work}} {
+		root, e := os.OpenRoot(x[1])
 		if e != nil {
 			return nil, e
 		}
-		e = c.collect(root, prefix, eventsOnly)
+		if x[0] == "runs" {
+			e = c.identities(root, runs)
+		}
+		if e == nil {
+			e = c.collect(root, x[0], eventsOnly)
+		}
 		root.Close()
 		if e != nil {
 			return nil, e
 		}
 	}
-	for p, f := range c.files {
-		if f.class == Archive && path.Base(p) == "run.json" && p == "runs/"+f.id+"/run.json" {
-			if e := c.run(runs, f.id); e != nil {
-				return nil, e
-			}
-		}
-	}
-	if len(c.runs) == 0 {
+	if !c.found {
 		return nil, fail(Empty, "study")
 	}
-	if e := c.index(); e != nil {
+	if e := c.link(); e != nil {
 		return nil, e
 	}
 	return c, nil
@@ -515,49 +254,66 @@ func scan(runs, work string, s Study, eventsOnly bool) (*catalog, error) {
 func (c *catalog) filter(q Request) (map[string]Reason, error) {
 	withheld := map[string]Reason{}
 	var unresolved, shared []string
-	if _, ok := c.files["workspace/events.jsonl"]; !ok {
-		c.files["workspace/events.jsonl"] = classify("workspace/events.jsonl", []byte{})
+	if _, ok := c.files[journal]; !ok {
+		c.files[journal] = classify(journal, []byte{})
 	}
+	owners := map[string]owner{}
 	for p, f := range c.files {
-		if f.via == "generated" {
-			continue
+		owners[p] = c.resolve(p, f)
+		if f.via == "busy" || (f.via == "pending" || f.via == "saving") && owners[p] != foreign {
+			c.busy = append(c.busy, p)
 		}
-		o := c.resolve(f)
+	}
+	if len(c.busy) > 0 {
+		slices.Sort(c.busy)
+		return nil, fail(Unfinished, c.busy...)
+	}
+	if e := c.history(); e != nil {
+		return nil, e
+	}
+	var sharedLine, unknownLine error
+	for _, p := range slices.Sorted(maps.Keys(owners)) {
+		f, o := c.files[p], owners[p]
 		if o == foreign {
 			delete(c.files, p)
 			continue
 		}
 		switch {
-		case f.via == "busy" || f.via == "pending" || f.via == "saving":
-			c.busy = append(c.busy, p)
 		case f.class == Control && f.via == "job" && o == unknown:
 			unresolved = append(unresolved, p)
 		case f.via == "private" || f.class == Control || f.class == Trial:
 			withheld[p] = NotTransferable
-		case f.class == Unknown || o&unknown != 0 || o == 0:
+		case f.via == "run" && c.undeclared[f.id]:
+			withheld[p] = Undeclared
+		case f.class == Unknown || o&unknown != 0:
 			withheld[p] = Unclassified
-			if f.via == "job" || f.via == "task" || f.class == Job || f.class == Task || f.class == Pending || f.class == Registration || f.class == Authorization || f.class == Event || f.class == Session {
+			// A record that is partly ours must not disappear without a word.
+			if o&local != 0 || f.via == "job" || f.via == "task" || f.class == Job || f.class == Task || f.class == Pending || f.class == Registration || f.class == Authorization || f.class == Event || f.class == Session {
 				unresolved = append(unresolved, p)
 			}
 		case o == local|foreign:
 			shared = append(shared, p)
 			withheld[p] = Shared
 		}
-		if q.Profile == Share && (withheld[p] == Shared || withheld[p] == Unclassified) {
+		if q.Profile == Share && (withheld[p] == Shared || withheld[p] == Unclassified || withheld[p] == Undeclared) {
 			f.class = Unknown
 		}
 		if f.via == "lines" {
-			b, idx, e := c.lines(f)
-			if e != nil {
-				return nil, e
+			b, idx, mixed, e := c.lines(p, f)
+			if e != nil && unknownLine == nil {
+				unknownLine = e
+			}
+			if mixed != nil && sharedLine == nil {
+				sharedLine = mixed
 			}
 			f.data = b
 			if f.class == Event {
-				c.files["workspace/events-index.json"] = source{rule: rule{class: Event, via: "generated"}, data: storage.JSON(idx)}
+				c.files[journalIndex] = source{rule: rule{class: Event, via: "generated"}, data: storage.JSON(idx)}
 			}
 		}
 		hash := estmodel.SHA(f.data)
-		if c.inputs[hash] {
+		if withheld[p] == Undeclared {
+		} else if c.inputs[hash] {
 			f.class = Raw
 			if !q.Settings.IncludeRaw {
 				withheld[p] = ExcludedRaw
@@ -567,13 +323,18 @@ func (c *catalog) filter(q Request) (map[string]Reason, error) {
 		}
 		c.files[p] = f
 	}
-	for _, v := range []struct {
-		code  Reason
-		paths []string
-	}{{Unfinished, c.busy}, {Unclassified, unresolved}, {Shared, shared}} {
-		if len(v.paths) > 0 && (v.code != Shared || !q.Settings.ExcludeShared) {
-			slices.Sort(v.paths)
-			return nil, fail(v.code, v.paths...)
+	if len(unresolved) > 0 {
+		return nil, fail(Unclassified, unresolved...)
+	}
+	if unknownLine != nil {
+		return nil, unknownLine
+	}
+	if !q.Settings.ExcludeShared {
+		if len(shared) > 0 {
+			return nil, fail(Shared, shared...)
+		}
+		if sharedLine != nil {
+			return nil, sharedLine
 		}
 	}
 	return withheld, nil

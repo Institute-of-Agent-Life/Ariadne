@@ -12,11 +12,20 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
 
 var safe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$`)
 
-func ID(s string) bool   { return safe.MatchString(s) }
+func ID(s string) bool { return safe.MatchString(s) }
+
+var fresh = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,199}$`)
+
+// NewID accepts an identifier that these packages turn into a file name. The
+// study volume ignores case, so two spellings would share one file.
+func NewID(s string) bool { return fresh.MatchString(s) }
+
 func Path(p string) bool { return p != "." && fs.ValidPath(p) && !strings.ContainsAny(p, "\\:\x00") }
 func Ignore(n string) bool {
 	return strings.HasPrefix(n, "._") || n == ".DS_Store" || strings.HasPrefix(n, ".tmp-")
@@ -79,10 +88,8 @@ func List(r *os.Root, p string) ([]fs.DirEntry, error) {
 }
 
 func Lock(r *os.Root, p string, flags int) (*os.File, error) {
-	// The relocated workspace carries evidence only. Never issue a new
-	// local write lock there, even for an unused imported authorization.
-	if _, err := r.Lstat("relocation.json"); !errors.Is(err, fs.ErrNotExist) {
-		return nil, fs.ErrPermission
+	if e := jobs.Received(r); e != nil {
+		return nil, e
 	}
 	if e := Parents(r, p, true); e != nil {
 		return nil, e

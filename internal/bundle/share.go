@@ -3,6 +3,7 @@ package bundle
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -85,8 +86,12 @@ func (r *restrictions) inspect(b []byte) error {
 				}
 				if r.suppress {
 					switch k {
-					case "groups", "count", "counts", "n", "keys", "length", "names", "products", "months", "exits", "entered", "exited", "a_list", "b_list", "total_count", "sample_keys_list":
+					case "groups", "count", "counts", "n", "keys", "length", "names", "products", "months", "exits", "entered", "exited", "a_list", "b_list", "total_count", "sample_keys_list", "mismatches", "audit":
 						return fail(SmallCell, "counts")
+					case "total":
+						if _, ok := item.(object); ok {
+							return fail(SmallCell, "counts")
+						}
 					case "sample_keys":
 						if _, ok := item.(bool); !ok {
 							return fail(SmallCell, "keys")
@@ -115,34 +120,77 @@ func (r *restrictions) check(a *archive) error {
 	return nil
 }
 
-func (r *restrictions) collect(c *catalog, id string, s Settings) error {
-	decl := c.decl[id]
-	level := decl.Levels["record"]
-	b := c.files["runs/"+id+"/"+level.File].data
-	rows, e := baseline.NewCSVReader(b).ReadAll()
+// column returns the values of one column of an archived CSV file. A path is
+// relative to the run, as in the lineage declaration.
+func (c *catalog) column(id, file, name string) ([]string, error) {
+	rows, e := baseline.NewCSVReader(c.files["runs/"+id+"/"+file].data).ReadAll()
 	if e != nil || len(rows) == 0 {
-		return fail(Invalid, "records")
+		return nil, fail(Invalid, "records")
 	}
-	col := slices.Index(rows[0], level.Columns["text"])
-	key := slices.Index(rows[0], level.Key)
-	if col < 0 || key < 0 {
-		return fail(Invalid, "columns")
+	i := slices.Index(rows[0], name)
+	if i < 0 {
+		return nil, fail(Invalid, "columns")
 	}
+	var out []string
 	for _, row := range rows[1:] {
-		if len(row) <= max(col, key) {
-			return fail(Invalid, "columns")
+		if len(row) <= i {
+			return nil, fail(Invalid, "columns")
 		}
-		r.add(row[col])
-		r.add(row[key])
+		out = append(out, row[i])
+	}
+	return out, nil
+}
+
+// collect restricts values that the archived files hold, whether or not they
+// reached the sample. Record keys and texts are never released. Unit keys and
+// product names follow the settings.
+func (r *restrictions) collect(c *catalog, x checked, s Settings) error {
+	id, decl := x.model.Run, c.decl[x.model.Run]
+	units, products := !s.SampleKeys || !s.ProductNames, !s.ProductNames
+	add := func(restricted bool, file, name string) error {
+		if !restricted || file == "" || name == "" {
+			return nil
+		}
+		values, e := c.column(id, file, name)
+		for _, v := range values {
+			r.add(v)
+		}
+		return e
+	}
+	var audited struct {
+		Candidates struct{ Table, Key, Entity string }
+	}
+	const files = "evidence/files/"
+	if json.Unmarshal(c.files["runs/"+id+"/"+files+"audit.json"].data, &audited) != nil {
+		return fail(Invalid, "audit.json")
+	}
+	candidates, listed := audited.Candidates, x.model.Declaration.Products
+	e := errors.Join(
+		add(units, files+candidates.Table, candidates.Key),
+		add(products, files+candidates.Table, candidates.Entity),
+		add(products, files+listed.Table, listed.Key))
+	for name, level := range decl.Levels {
+		unit := name == "unit" || name == "sample"
+		e = errors.Join(e, add(units || !unit, level.File, level.Key), add(units, level.File, level.Unit),
+			add(products, level.File, level.Columns["product"]), add(true, level.File, level.Columns["text"]))
+	}
+	if e != nil {
+		return e
+	}
+	for _, gone := range x.a.Excluded {
+		if units {
+			r.add(gone.Key)
+		}
+		if products {
+			r.add(gone.Product)
+		}
 	}
 	if !s.FileNames {
-		for _, ref := range c.runs[id].ReferenceFiles {
-			r.add(ref.Path)
-			r.add(path.Base(ref.Path))
+		for _, f := range c.runs[id].ReferenceFiles {
+			r.add(f.Path)
+			r.add(path.Base(f.Path))
 		}
-	}
-	for _, f := range c.runs[id].Files {
-		if !s.FileNames {
+		for _, f := range c.runs[id].Files {
 			r.add(f.Path)
 			r.add(path.Base(f.Path))
 		}
@@ -235,8 +283,37 @@ func projectTable(b []byte, suppress bool) object {
 	return out
 }
 
-// The verified models and comparison bytes are immutable. Computing
-// disclosure policy below requires no file access or execution.
+// holes finds a product or month that lacks only a few entries of an otherwise
+// full table. The published keys, or their number, would give them away.
+func holes(keys []string, labels func(string) (string, string), k int) bool {
+	products, months := map[string]int{}, map[string]int{}
+	for _, key := range keys {
+		p, m := labels(key)
+		products[p]++
+		months[m]++
+	}
+	few := func(counts map[string]int, full int) bool {
+		for _, n := range counts {
+			if n < full && full-n < k {
+				return true
+			}
+		}
+		return false
+	}
+	return few(products, len(months)) || few(months, len(products))
+}
+
+// totals returns the counts of an audit check that a share may publish.
+func totals(ch audit.Check) map[string]int {
+	out := map[string]int{}
+	for _, name := range []string{"candidates", "included", "excluded", "expected", "actual", "rows"} {
+		if n, ok := ch.Counts[name]; ok {
+			out[name] = n
+		}
+	}
+	return out
+}
+
 type checked struct {
 	model *estmodel.Model
 	a     *audit.Result
@@ -298,17 +375,17 @@ func (r *restrictions) messages(data []byte) {
 	}
 }
 
+// The verified models and comparison bytes are immutable. Computing
+// disclosure policy below requires no file access or execution.
 func (s *snapshot) share(c *catalog, models []checked, q Request) error {
 	r := newRestrictions()
 	s.restrictions = r
 	settings := q.Settings
 	var tables [][]byte
-	counts := map[Class]int{}
 	pending := map[string]int{}
 	var decisions []object
 	for _, p := range slices.Sorted(maps.Keys(c.files)) {
 		f := c.files[p]
-		counts[f.class]++
 		if !settings.FileNames && f.via != "generated" {
 			r.add(path.Base(p))
 		}
@@ -327,7 +404,7 @@ func (s *snapshot) share(c *catalog, models []checked, q Request) error {
 			if f.via != "table" {
 				continue
 			}
-			var h tableMeta
+			var h struct{ Schema string }
 			json.Unmarshal(f.data, &h)
 			if h.Schema == "ariadne.contrast/v1" || h.Schema == "ariadne.audit-result/v1" {
 				continue
@@ -341,7 +418,7 @@ func (s *snapshot) share(c *catalog, models []checked, q Request) error {
 				continue
 			}
 			var v struct{ Kind, At, Reason string }
-			if json.Unmarshal(f.data, &v) != nil || !slices.Contains([]string{"adopt", "reject", "defer", "withdraw", "accept", "merge", "branch"}, v.Kind) {
+			if json.Unmarshal(f.data, &v) != nil || !slices.Contains([]string{"adopt_exception", "adopt_text", "mainline", "defer", "reject", "withdraw"}, v.Kind) {
 				return fail(Invalid, "decision")
 			}
 			if _, e := time.Parse(time.RFC3339Nano, v.At); e != nil {
@@ -354,20 +431,38 @@ func (s *snapshot) share(c *catalog, models []checked, q Request) error {
 		}
 	}
 	// Compare the whole release, including when no sequence table was saved.
+	union := map[string]bool{}
 	for _, x := range models {
 		m, a := x.model, x.a
-		if e := r.collect(c, m.Run, settings); e != nil {
+		if e := r.collect(c, x, settings); e != nil {
 			return e
+		}
+		for _, key := range m.Keys {
+			union[key] = true
+		}
+		if holes(m.Keys, a.Labels, settings.SmallCellK) {
+			r.suppress = true
+		}
+		for _, ch := range a.Checks {
+			for _, n := range append(slices.Collect(maps.Values(totals(ch))), len(ch.Items)) {
+				if n > 0 && n < settings.SmallCellK {
+					r.suppress = true
+				}
+			}
 		}
 		if m.Report.N < settings.SmallCellK || m.Report.Inference.Groups != nil && *m.Report.Inference.Groups < settings.SmallCellK {
 			r.suppress = true
 		}
-		for _, key := range m.Keys {
-			product, _ := a.Labels(key)
-			if !settings.ProductNames {
-				r.add(product)
+	}
+	if holes(slices.Collect(maps.Keys(union)), func(key string) (string, string) {
+		for _, x := range models {
+			if p, m := x.a.Labels(key); p != "" {
+				return p, m
 			}
 		}
+		return "", ""
+	}, settings.SmallCellK) {
+		r.suppress = true
 	}
 	for _, from := range models {
 		for _, to := range models {
@@ -390,15 +485,6 @@ func (s *snapshot) share(c *catalog, models []checked, q Request) error {
 			}
 		}
 	}
-	omitted := []Omission{}
-	for _, class := range slices.Sorted(maps.Keys(counts)) {
-		n := counts[class]
-		o := Omission{Class: class}
-		if !r.suppress {
-			o.Count = &n
-		}
-		omitted = append(omitted, o)
-	}
 	s.Documents = map[string]json.RawMessage{}
 	add := func(p string, v any, cl Class) {
 		b := storage.JSON(v)
@@ -406,12 +492,59 @@ func (s *snapshot) share(c *catalog, models []checked, q Request) error {
 		s.members[p] = b
 		s.Items = append(s.Items, Item{p, cl, estmodel.SHA(b), Include, Selected})
 	}
-	boundary := func(name, branch, sample, model string) {
-		b := Boundary{name, q.Study, branch, sample, model, omitted, ""}
+	names := map[string]int{}
+	for i, x := range models {
+		names[x.model.Run] = i
+	}
+	// boundary states what the named runs cover, and which classes of evidence
+	// behind them the reader does not get. Published classes are not missing.
+	boundary := func(name string, runs []string, published ...Class) {
+		b := Boundary{Conclusion: name, Study: q.Study, Runs: []Scope{}, Omitted: []Omission{}}
+		on := map[ref]bool{}
+		for _, id := range runs {
+			i, ok := names[id]
+			if !ok {
+				continue
+			}
+			m := models[i].model
+			b.Runs = append(b.Runs, Scope{fmt.Sprintf("run-%d", i+1), c.decl[id].Branch.ID, m.Expected.Sample, m.Expected.Engine})
+			maps.Copy(on, c.depends(id, c.runs[id]))
+		}
+		same := func(field func(Scope) string) string {
+			for _, x := range b.Runs {
+				if field(x) != field(b.Runs[0]) {
+					return ""
+				}
+			}
+			if len(b.Runs) == 0 {
+				return ""
+			}
+			return field(b.Runs[0])
+		}
+		b.Branch = same(func(x Scope) string { return x.Branch })
+		b.Sample = same(func(x Scope) string { return x.Sample })
+		b.Model = same(func(x Scope) string { return x.Model })
+		counts := map[Class]int{}
+		for p, f := range c.files {
+			if (on[f.node()] || p == "runs/RECEIPTS.jsonl") && !slices.Contains(published, f.class) {
+				counts[f.class]++
+			}
+		}
+		for _, class := range slices.Sorted(maps.Keys(counts)) {
+			o := Omission{Class: class}
+			if n := counts[class]; !r.suppress {
+				o.Count = &n
+			}
+			b.Omitted = append(b.Omitted, o)
+		}
 		if r.suppress {
 			b.Reason = SmallCell
 		}
 		s.Boundary = append(s.Boundary, b)
+	}
+	released := []Class{}
+	if settings.Scripts {
+		released = append(released, Script)
 	}
 	doc := object{"question": q.Question, "decisions": decisions}
 	if !r.suppress {
@@ -436,7 +569,7 @@ func (s *snapshot) share(c *catalog, models []checked, q Request) error {
 			o["engine"] = object{"name": v.Engine.Name, "version": v.Engine.Version}
 			var checks []object
 			for _, ch := range a.Checks {
-				checks = append(checks, object{"kind": ch.Kind, "status": ch.Status, "count": len(ch.Items)})
+				checks = append(checks, object{"kind": ch.Kind, "status": ch.Status, "total": totals(ch), "mismatches": len(ch.Items)})
 			}
 			o["audit"] = checks
 			var keys []string
@@ -458,7 +591,7 @@ func (s *snapshot) share(c *catalog, models []checked, q Request) error {
 			}
 		}
 		add("runs/"+name+".json", o, Projection)
-		boundary(name, c.decl[m.Run].Branch.ID, m.Expected.Sample, m.Expected.Engine)
+		boundary(name, []string{m.Run}, released...)
 		if !settings.Scripts {
 			continue
 		}
@@ -482,7 +615,7 @@ func (s *snapshot) share(c *catalog, models []checked, q Request) error {
 		name := fmt.Sprintf("comparison-%d", i+1)
 		v := projectTable(b, r.suppress)
 		add("workspace/"+name+".json", v, Projection)
-		boundary(name, "compared", "compared", v["schema"].(string))
+		boundary(name, tableRuns(b), append(released, Comparison)...)
 	}
 	for _, it := range s.Items {
 		if it.Class == Script {

@@ -18,9 +18,11 @@ func TestClassification(t *testing.T) {
 			t.Errorf("classification %s = %s want %s", name, got, class)
 		}
 	}
-	c := catalog{files: map[string]source{}, owners: map[string]owner{}}
+	c := newCatalog(Study{"t04", true})
 	p := "workspace/tasks/stray/task.json"
-	c.files[p] = classify(p, []byte(`{"study":"t04"}`))
+	const text = `{"task_id":"stray","study":"t04"}`
+	c.files[p] = classify(p, []byte(text))
+	c.files[journal] = classify(journal, []byte(`{"seq":1,"type":"task","task_id":"stray","data":`+text+"}\n"))
 	_, e := c.filter(Request{})
 	verifyErr(t, e, Unclassified, p)
 }

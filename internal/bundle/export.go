@@ -166,7 +166,7 @@ func Export(runs, workspace string, q ExportRequest) (*Result, error) {
 // publish is also the recovery path. Only this request's lock holder can
 // enter, remove its transient files, or advance its reservation.
 func (w writer) publish(runs, work string, q ExportRequest) (*Result, error) {
-	if !storage.ID(q.RequestID) || len(q.PreviewSHA256) != 64 || !storage.ID(q.Study.ID) {
+	if !storage.NewID(q.RequestID) || len(q.PreviewSHA256) != 64 || !storage.ID(q.Study.ID) {
 		return nil, fail(Invalid, "request")
 	}
 	r, e := os.OpenRoot(work)

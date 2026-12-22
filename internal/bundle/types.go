@@ -91,6 +91,7 @@ type Reason string
 const (
 	Selected        Reason = "selected"
 	Unclassified    Reason = "unclassified"
+	Undeclared      Reason = "undeclared"
 	ExcludedRaw     Reason = "include_raw_false"
 	NotTransferable Reason = "not_transferable"
 	Shared          Reason = "shared_record"
@@ -101,6 +102,7 @@ const (
 	SmallCell       Reason = "small_cell"
 	Restricted      Reason = "restricted"
 	Unverified      Reason = "unverified_derivation"
+	Isolated        Reason = "quarantined"
 	Unavailable     Reason = "replay_unavailable"
 	ProbeFailed     Reason = "probe_failed"
 	Incomplete      Reason = "incomplete_archive"
@@ -153,12 +155,24 @@ type Omission struct {
 	Class Class `json:"class"`
 	Count *int  `json:"count,omitempty"`
 }
+
+// Scope is one run that a conclusion rests on. Run is its name in the share.
+type Scope struct {
+	Run    string `json:"run"`
+	Branch string `json:"branch"`
+	Sample string `json:"sample"`
+	Model  string `json:"model"`
+}
+
+// Boundary says where a conclusion holds. Branch, Sample and Model are empty
+// when its runs differ in them.
 type Boundary struct {
 	Conclusion string     `json:"conclusion"`
 	Study      Study      `json:"study"`
 	Branch     string     `json:"branch"`
 	Sample     string     `json:"sample"`
 	Model      string     `json:"model"`
+	Runs       []Scope    `json:"runs"`
 	Omitted    []Omission `json:"omitted"`
 	Reason     Reason     `json:"reason_code,omitempty"`
 }

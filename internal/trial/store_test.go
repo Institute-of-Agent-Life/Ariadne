@@ -98,3 +98,141 @@ func TestSaveUnknown(t *testing.T) {
 	_, e = SaveTable(w, "a", Audit, map[string]string{"run": "test"}, raw, nil)
 	t04.Must(t, e)
 }
+
+func remove(t *testing.T, name string) { t.Helper(); t04.Must(t, os.Remove(name)) }
+
+func TestMissingStart(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		drop []string
+	}{
+		{"journal and end", []string{"sessions/one/start.json"}},
+		{"end only", []string{"requests/first.json", "sessions/one/start.json"}},
+		{"journal only", []string{"sessions/one/end.json", "requests/finish.json", "sessions/one/start.json", "sessions/one"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testStore(t)
+			x := first(t, s)
+			a, e := s.Start("first", "one", x)
+			t04.Must(t, e)
+			_, e = s.End("finish", "one", End{EndedAt: "2025-09-02T10:00:00Z"})
+			t04.Must(t, e)
+			start := t04.Read(t, file(s, "sessions/one/start.json"))
+			journal := t04.Read(t, file(s, "requests/first.json"))
+			for _, p := range tc.drop {
+				remove(t, file(s, p))
+			}
+			// The interrupted reservation of another session is no evidence.
+			t04.Must(t, os.MkdirAll(file(s, "sessions/interrupted"), 0700))
+			const gap = "sessions/one/start.json"
+			_, e = s.Criteria("late", 1, Criteria{ChosenBy: "observer"})
+			expect(t, e, EvidenceMissing, gap)
+			_, e = s.Start("second", "two", x)
+			expect(t, e, EvidenceMissing, gap)
+			_, e = s.Start("first", "one", x)
+			expect(t, e, EvidenceMissing, gap)
+			_, e = s.Sessions()
+			expect(t, e, EvidenceMissing, gap)
+			for _, p := range []string{"criteria/v2.json", "sessions/two/start.json"} {
+				if _, e = os.Stat(file(s, p)); !os.IsNotExist(e) {
+					t.Fatal("published over a gap", p)
+				}
+			}
+			t04.Write(t, file(s, gap), start)
+			t04.Write(t, file(s, "requests/first.json"), journal)
+			c, e := s.Criteria("late", 1, Criteria{ChosenBy: "observer"})
+			t04.Must(t, e)
+			b, e := s.Start("second", "two", x)
+			t04.Must(t, e)
+			if !c.AfterStart || b.Seq != 2 || b.CriteriaLock != a.CriteriaLock {
+				t.Fatal(c, b)
+			}
+		})
+	}
+}
+
+func TestResend(t *testing.T) {
+	t.Parallel()
+	s := testStore(t)
+	x := first(t, s)
+	v := Materials{Materials: []Material{{"one", "a", 2}}}
+	a, e := s.Materials("m1", 0, v)
+	t04.Must(t, e)
+	_, e = s.Materials("m2", 1, Materials{Materials: []Material{{"two", "a", 2}}})
+	t04.Must(t, e)
+	// A replaced registry is not a loss. Anything outside the journal is.
+	again, e := s.Materials("m1", 0, v)
+	t04.Must(t, e)
+	if a.Version != 1 || again.Version != 1 {
+		t.Fatal(a, again)
+	}
+	resend := func(reason Reason) func() {
+		return func() { t.Helper(); _, e := s.Materials("m1", 0, v); expect(t, e, reason, "materials.json") }
+	}
+	disturb(t, file(s, "materials.json"), swap(`"two"`, `"six"`), resend(WrongDigest))
+	disturb(t, file(s, "materials.json"), func([]byte) []byte { return t04.JSON(t, a) }, resend(WrongDigest))
+	_, e = s.Start("go", "one", x)
+	t04.Must(t, e)
+	disturb(t, file(s, "sessions/one/start.json"), swap(`"order_index":1`, `"order_index":2`), func() {
+		_, e := s.Start("go", "one", x)
+		expect(t, e, WrongDigest, "sessions/one/start.json")
+	})
+	_, e = s.Start("go", "one", x)
+	t04.Must(t, e)
+	_, e = s.End("done", "one", End{EndedAt: "2025-09-02T10:00:00Z"})
+	t04.Must(t, e)
+	end := t04.Read(t, file(s, "sessions/one/end.json"))
+	remove(t, file(s, "sessions/one/end.json"))
+	_, e = s.Sessions()
+	expect(t, e, EvidenceMissing, "sessions/one/end.json")
+	t04.Write(t, file(s, "sessions/one/end.json"), end)
+	_, e = s.Sessions()
+	t04.Must(t, e)
+}
+
+func TestEmptyCorrection(t *testing.T) {
+	t.Parallel()
+	s := testStore(t)
+	x := first(t, s)
+	end := window(t, s, "one", "2025-09-02T09:00:00Z", "2025-09-02T09:25:00Z", x.Task)
+	end.Segments = []Segment{{"hands_on", 20}, {"checking", 5}}
+	_, e := s.End("end", "one", end)
+	t04.Must(t, e)
+	human := func(want int) {
+		t.Helper()
+		v, e := s.Summary()
+		t04.Must(t, e)
+		if v.Sessions["one"].Human != want {
+			t.Fatal("want", want, "got", v.Sessions["one"])
+		}
+	}
+	human(25)
+	for i, segments := range [][]Segment{{}, {{"checking", 9}}, nil, {}} {
+		v := Correction{Reason: "timing", Segments: segments}
+		want := []int{0, 9, 9, 0}[i]
+		if segments == nil {
+			_, e = s.Correct("null", "one", i, v)
+			expect(t, e, Invalid, "correction")
+			v.End = &end
+			want = 25
+		}
+		req := "fix-" + string(rune('a'+i))
+		for range 2 {
+			got, e := s.Correct(req, "one", i, v)
+			t04.Must(t, e)
+			if (got.Segments == nil) != (segments == nil) || len(got.Segments) != len(segments) {
+				t.Fatal("returned", got.Segments, "for", segments)
+			}
+		}
+		// The same number with the other meaning is another request.
+		other := v
+		other.End = &end
+		if other.Segments = nil; segments == nil {
+			other.Segments = []Segment{}
+		}
+		_, e = s.Correct(req, "one", i, other)
+		expect(t, e, Conflict, "request_id")
+		human(want)
+	}
+}
