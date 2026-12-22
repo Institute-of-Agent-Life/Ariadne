@@ -3,7 +3,8 @@ import { undecided, type Work } from '../desk'
 interface Core { work(): Promise<Work[]>; stop(): Promise<void> }
 
 // Leaving decides whether the window may go. Work with a background grant goes
-// on in the core. For the rest the page asks the researcher first.
+// on in the core. For the rest, and if the core cannot say what it does, the
+// page asks the researcher first.
 export function leaving(core: () => Core | undefined, close: () => void, reload: () => void) {
   let asked: { quit: boolean } | undefined
   let waiting: ((v: { quit: boolean }) => void) | undefined
@@ -16,9 +17,20 @@ export function leaving(core: () => Core | undefined, close: () => void, reload:
       waiting = asked = undefined
     } else reload() // the page is gone, and the next one asks for this
   }
-  async function finish(left: Work[]) {
+  // Nothing is returned only if there is certainly no core. A core that cannot
+  // be asked may still be at work.
+  async function read() {
+    try {
+      const left = await core()?.work()
+      // Work can begin after the first reading, and the core ends only without any.
+      return left?.length ? left : await core()?.work()
+    } catch (error) {
+      if (!(error as { gone?: boolean }).gone) throw error
+    }
+  }
+  async function finish(left?: Work[]) {
     // A core that cannot be stopped has nothing to do and may stay.
-    if (!left.length) await core()?.stop().catch(() => undefined)
+    if (left && !left.length) await core()?.stop().catch(() => undefined)
     close()
   }
   return {
@@ -34,16 +46,11 @@ export function leaving(core: () => Core | undefined, close: () => void, reload:
       if (busy) return
       busy = true
       try {
-        let left
-        try {
-          left = await core()?.work()
-        } catch (error) {
-          // A core that answers, but not with its work, may still be at work.
-          if ((error as { reply?: unknown }).reply) return ask(quit)
-        }
-        if (!left) return close() // there is no core, or none that answers
-        if (undecided(left).length || quit && left.length) ask(quit)
+        const left = await read()
+        if (left && (undecided(left).length || quit && left.length)) ask(quit)
         else await finish(left)
+      } catch {
+        ask(quit)
       } finally {
         busy = false
       }
@@ -55,8 +62,8 @@ export function leaving(core: () => Core | undefined, close: () => void, reload:
         close()
         return {}
       }
-      const left = await core()?.work() ?? []
-      const open = undecided(left)
+      const left = await read()
+      const open = undecided(left ?? [])
       if (open.length) throw Error('还有工作没有决定：' + open.map(w => w.label).join('、'))
       await finish(left)
       return {}

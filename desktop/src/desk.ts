@@ -7,6 +7,8 @@ export interface Job {
   cost_state: string; cost: number; note?: string; accepted?: string
   proposal?: string; content_sha256?: string; code_change?: string; context_id?: string
   receipt?: { run?: string; run_sha256?: string; reason?: string; ended_at?: string }
+  // What the researcher found out about work that the core lost track of.
+  resolution?: { outcome: string; reason: string; provider_id?: string; usage?: number | null; not_found?: boolean; accept_risk?: boolean }
   pausable: boolean; background: boolean
   risk: { reason: string; evidence: string; review_status: string; plan: string; alternative: string; approved: boolean; review_of?: string; approval?: string } | null
   verdict?: { conclusion: 'agree' | 'disagree' | 'unsure'; reason: string } | null
@@ -163,25 +165,43 @@ export interface Work {
   noPause: string // why it cannot be held, or empty
   detail: string
 }
+// A job only moves forward, so of two readings the one further on is the newer.
+const order: Exec[] = ['registered', 'reserved', 'intent', 'started', 'unverified', 'exited', 'abandoned']
+function newest(...readings: Job[][]) {
+  const out = new Map<string, Job>()
+  for (const j of readings.flat()) {
+    const known = out.get(j.job_id)
+    if (!known || order.indexOf(j.exec) >= order.indexOf(known.exec)) out.set(j.job_id, j)
+  }
+  return [...out.values()]
+}
+// A stop that nobody confirmed is not over, even if the work itself was lost.
+const unstopped = (j: Job) => j.exec === 'unverified' && j.stop_requested
+
+// The two lists are read one after the other, and work can begin in between.
 export function unfinished(tasks: Task[], jobs: Job[]): Work[] {
   const out: Work[] = []
-  const known = new Set(tasks.map(t => t.task.task_id))
+  const left = new Map(newest(tasks.flatMap(t => t.jobs), jobs).map(j => [j.job_id, j]))
   for (const t of tasks) {
-    const active = t.jobs.filter(running)
-    if (!active.length && t.state.state !== 'running') continue
-    const direct = !!t.agent
+    // The core controls these two kinds as a whole. Scripts of its own it
+    // controls one by one.
+    if (!t.agent && !t.delegation) continue
+    const mine = [...left.values()].filter(j => j.task_id === t.task.task_id || t.jobs.some(x => x.job_id === j.job_id))
+    for (const j of mine) left.delete(j.job_id)
+    const active = mine.filter(running)
+    const moving = active.length > 0 || t.state.state === 'running'
+    if (!moving && !mine.some(unstopped)) continue
     const held = active.every(j => j.stop_requested || j.waiting === 'paused')
-    const sent = active.some(j => !j.pausable)
     out.push({
       id: t.task.task_id, path: 'tasks/' + t.task.task_id, label: t.task.goal || t.task.task_id, background: t.background,
-      settled: direct ? t.paused || t.agent!.stopped : active.length > 0 && held,
-      stopping: active.some(j => j.stop_requested),
-      noPause: direct || !sent ? '' : '已送出的外部工作不支持暂停',
-      detail: direct && sent ? '已送出的回合会等它结束，不再开始新的回合' : ''
+      settled: !moving || (t.agent ? t.paused || t.agent.stopped : active.length > 0 && held),
+      stopping: mine.some(j => running(j) && j.stop_requested || unstopped(j)),
+      noPause: t.agent ? '' : '已送出的外部工作不支持暂停',
+      detail: t.agent && active.some(j => !j.pausable) ? '已送出的回合会等它结束，不再开始新的回合' : ''
     })
   }
-  for (const j of jobs) {
-    if (!running(j) || known.has(j.task_id)) continue
+  for (const j of left.values()) {
+    if (!running(j) && !unstopped(j)) continue
     out.push({
       id: j.job_id, path: 'jobs/' + j.job_id, label: j.kind + ' · ' + (j.proposal ?? j.job_id), background: j.background,
       settled: j.stop_requested || j.waiting === 'paused', stopping: j.stop_requested,

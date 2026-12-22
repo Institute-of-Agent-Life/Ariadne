@@ -24,6 +24,8 @@ const channel = (id: string, provider = 'fake'): Channel => ({ id, provider, end
   model: { vendor: 'synthetic', name: 'fixture', version: '1' },
   access: { executor: 'fp-' + id, study: 't01', found: passed(), handshake: passed(), authenticated: lacks, authorized: lacks,
     sample_passed: lacks } })
+const errand = (over: Partial<NonNullable<Task['delegation']>> = {}): Task['delegation'] => ({ provider: 'yuki', base_run: 'r1', work_id: '', trial: false,
+  confirmed: true, result: null, observation: null, cancellations: [], leftover: '', ...over })
 const policy: Policy = { schema: 'ariadne.policy/v1', study: 't01', version: 1, grants: null, channels: null, always_ask: ['扩大外发'] }
 const budget = { config: { schema: 's', version: 4, studies: { other: { cost: 9 } }, channels: null, prices: null },
   status: { Consumed: 3, Committed: 2, Queued: 0, Unknown: 1, Seconds: 0, Processes: 0, Count: 0, Limits: {} } }
@@ -173,7 +175,7 @@ test('不知道对方是否接下时进入那个任务，不留在表单上再�
 })
 
 test('委派送出而没有回执时说明还不知道，不请人再派', async () => {
-  const delegation = { provider: 'yuki', base_run: 'r1', work_id: '', trial: false, confirmed: true, result: null, observation: null, cancellations: [], leftover: '' }
+  const delegation = errand()
   const show = (accepted: string) => replies.set('/v1/tasks', { tasks: [task({ agent: null, delegation, jobs: [job({ kind: 'yuki', exec: 'started', accepted })] })] })
   show('')
   await desk()
@@ -480,7 +482,7 @@ function closing() {
 }
 
 test('关窗前逐项决定，不支持暂停的写明原因，决定送达后才离开', async () => {
-  const outer = task({ task: { ...task().task, task_id: 'delegate-1', goal: '委派' }, agent: null })
+  const outer = task({ task: { ...task().task, task_id: 'delegate-1', goal: '委派' }, agent: null, delegation: errand() })
   const free = task({ task: { ...task().task, task_id: 'agent-3', goal: '后台' }, background: true })
   replies.set('/v1/tasks', { tasks: [task(), outer, free] })
   const ask = closing()
@@ -524,6 +526,39 @@ test('读不到工作时说明原因，由研究者决定是否离开', async ()
   replies.set('LEAVE anyway', {})
   await click('close-dialog-anyway')
   expect(sent('LEAVE anyway')).toHaveLength(1)
+})
+
+test('读过一次又读不到时也能重试或明确离开，重试读到后照常决定', async () => {
+  const ask = closing()
+  await show(<CloseDialog />)
+  await ask(false)
+  await click('close-dialog-pause-agent-1')
+  const tasks = replies.get('/v1/tasks')
+  replies.set('POST /v1/tasks/agent-1/pause', () => { replies.delete('/v1/tasks'); throw Error('连接中断') })
+  await click('close-dialog-leave')
+  expect(find('close-dialog-anyway')).toBeTruthy()
+  expect(el('close-dialog-leave').disabled).toBe(true)
+  replies.set('/v1/tasks', tasks)
+  await click('close-dialog-retry')
+  expect(find('close-dialog-anyway')).toBeNull()
+  expect(find('close-dialog-agent-1')).toBeTruthy()
+  expect(sent('LEAVE ')).toHaveLength(0)
+})
+
+test('关窗时本机脚本逐项暂停或停止，只碰选中的那一项', async () => {
+  const at = (job_id: string, more = {}) => job({ job_id, task_id: 'task-1', kind: 'preview', pausable: true, ...more })
+  const jobs = [at('job-a'), at('job-b'), at('job-c', { exec: 'exited', outcome: 'succeeded' })]
+  replies.set('/v1/tasks', { tasks: [task({ task: { ...task().task, task_id: 'task-1' }, agent: null, state: { state: '' }, jobs })] })
+  replies.set('/v1/jobs', { jobs })
+  const ask = closing()
+  await show(<CloseDialog />)
+  await ask(false)
+  await click('close-dialog-pause-job-a')
+  await click('close-dialog-stop-job-b')
+  for (const path of ['POST /v1/jobs/job-a/pause', 'POST /v1/jobs/job-b/stop', 'LEAVE ']) replies.set(path, {})
+  await click('close-dialog-leave')
+  expect(request.mock.calls.filter(c => c[0] === 'POST').map(c => c[1])).toEqual(['/v1/jobs/job-a/pause', '/v1/jobs/job-b/stop'])
+  expect(sent('LEAVE ')).toHaveLength(1)
 })
 
 test('从草稿另开修正分支：回到任务基准的派生表单，理由已填好', async () => {

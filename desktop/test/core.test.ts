@@ -198,3 +198,106 @@ test('主进程放行杠杆、提案状态和只读计算，禁止反向方法',
   }
   expect(send).toHaveBeenCalledTimes(6)
 })
+
+const secret = '/home/someone/研究 资料/runs'
+const jobRecord = { schema: 'ariadne.job/v1', job_id: 'job-1', request_id: 'r', task_id: 'agent-1', kind: 'yuki', executor: 'fp', exec: 'exited', outcome: 'succeeded',
+  waiting: null, stop_requested: false, cost_state: 'unknown', cost: 0, accepted: 'event-1', pausable: false, background: false, risk: null, verdict: null,
+  runs: secret, args: { path: secret }, evidence: { execution: 'present' }, yuki: { origin: secret, payload: {} },
+  receipt: { run: 'run-1', run_sha256: 'a', scripts: { [secret]: 'b' } }, resolution: { outcome: 'succeeded', reason: '电话核对', provider_id: '', usage: null, exit_evidence: secret } }
+const taskRecord = { task: { task_id: 'agent-1', study: 't01', branch: 'base', selection: '', goal: '核对', channel: 'local', by: '我', request_id: 'r' },
+  agent: { task: {}, stopped: false, turns: [{ n: 1, job_id: 'job-1', text: '好', calls: [{ call_id: 'c', tool: 'preview', outcome: 'succeeded', run: 'run-1' }] }], inputs: [],
+    evidence: [{ name: 'plan', state: 'present', evidence: ['prop-1'] }], usage: { settled: 1, held: 0, unverified: 0 },
+    spec: { kind: 'task', base_run: 'r1', fields: { Key: 'id' }, limits: { turns: 8 },
+      channel: { id: 'local', credential: { file: secret, env: 'SYNTHETIC_API_KEY' }, script: secret } } },
+  delegation: { provider: 'yuki', base_run: 'r1', confirmed: true, access: { recipient: secret }, observation: null, cancellations: [], leftover: '', result: null },
+  state: { state: 'completed' }, paused: false, background: false, takeover: null, jobs: [jobRecord] }
+
+test('窗口只收到面板要用的栏位：没有凭据来源、运行目录和令牌档位置', async () => {
+  const { proc } = await child()
+  const replies: Record<string, unknown> = {
+    'GET /v1/core': { protocol: 'p', pid: 4321, url: address.url, token_file: secret, runs: secret },
+    'GET /v1/tasks': { tasks: [taskRecord] }, 'GET /v1/tasks/agent-1': taskRecord, 'POST /v1/tasks/agent-1/stop': taskRecord,
+    'POST /v1/tasks/agent-1/takeover': { takeover: { takeover_id: 'take-1', branch: 'base' }, jobs: [jobRecord], cost: 3, drafts: [] },
+    'GET /v1/jobs': { jobs: [jobRecord] }, 'GET /v1/jobs?task=agent-1': { jobs: [jobRecord] }, 'GET /v1/jobs/job-1': jobRecord,
+    'POST /v1/jobs/job-1/stop': jobRecord, 'CONFIRM /v1/budget/confirm': jobRecord,
+    'GET /v1/events?after=0': { events: [{ seq: 7, task_id: 'agent-1', type: 'exited', data: jobRecord }] },
+    'GET /v1/channels': { channels: [{ id: 'local', provider: 'assist', problem: '', endpoint: '', model: { name: 'm' },
+      access: { executor: 'fp', study: 't01', found: { passed: true, detail: '有' }, identity: { executor: { tool: { path: secret } } } } }] },
+    'POST /v1/channels/local/probe': { executor: 'fp', identity: { path: secret } },
+    'GET /v1/egress/e1': { record: { path: secret }, content: '发出的原文' }
+  }
+  let reply: unknown
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(reply))))
+  const core = openCore({ bin: 'ariadne', runs: secret, workspace: 'w' })
+  proc.stdout.write(JSON.stringify(address) + '\n')
+  const got: Record<string, any> = {}
+  for (const [key, value] of Object.entries(replies)) {
+    reply = value
+    const [method, path] = key.split(' ')
+    got[key] = await core.request(method, path, { request_id: 'x', body: {} })
+    expect(JSON.stringify(got[key]), key).not.toMatch(/研究 资料|SYNTHETIC|token_file|credential/)
+  }
+  expect(got['GET /v1/core']).toEqual({ pid: 4321 })
+  expect(got['GET /v1/events?after=0']).toEqual({ events: [{ seq: 7, task_id: 'agent-1', job_id: undefined, type: 'exited' }] })
+  expect(got['GET /v1/egress/e1']).toEqual({ content: '发出的原文' })
+  const task = got['GET /v1/tasks'].tasks[0]
+  expect(task).toMatchObject({ task: { goal: '核对' }, agent: { spec: { base_run: 'r1', limits: { turns: 8 } }, turns: [{ text: '好', calls: [{ run: 'run-1' }] }],
+    evidence: [{ evidence: ['prop-1'] }] }, delegation: { confirmed: true }, state: { state: 'completed' },
+    jobs: [{ job_id: 'job-1', accepted: 'event-1', receipt: { run: 'run-1' }, resolution: { reason: '电话核对' } }] })
+  expect(got['GET /v1/tasks/agent-1']).toEqual(task)
+  expect(got['POST /v1/tasks/agent-1/takeover']).toMatchObject({ takeover: { branch: 'base' }, cost: 3, drafts: [] })
+  expect(got['GET /v1/channels'].channels[0].access.found.detail).toBe('有')
+  // An answer without the usual fields and a refusal arrive as they are.
+  reply = { error: { code: 'conflict', message: '冲突', run: null } }
+  expect(await core.request('GET', '/v1/tasks')).toEqual(reply)
+})
+
+test('启动失败的说明遮掉本机路径，保留原因', async () => {
+  const where = { bin: '/Applications/工 具/ariadne', runs: secret, workspace: '/mnt/disk one/ws' }
+  const said = async (text: string) => {
+    const { proc } = await child()
+    const pending = openCore(where).request('GET', '/v1/tree')
+    if (text.startsWith('spawn')) proc.emit('error', Object.assign(Error(text), { code: 'ENOENT' }))
+    else {
+      proc.stderr.write(text)
+      await new Promise(setImmediate)
+      proc.emit('close', 2)
+    }
+    return pending.then(() => '', (e: Error) => e.message)
+  }
+  expect(await said('spawn ' + where.bin + ' ENOENT')).toBe('spawn [核心程序] ENOENT')
+  expect(await said('无法打开工作区: open ' + where.workspace + ': permission denied')).toBe('无法打开工作区: open [工作区]: permission denied')
+  expect(await said('open /home/a b/c d.json: no such file or directory')).toBe('open [路径]: no such file or directory')
+  expect(await said('读不到“/private/tmp/x/token”，SYNTHETIC_API_KEY 没有设置')).toBe('读不到“[路径]”，[已隐藏] 没有设置')
+  expect(await said('invalid token in core.json')).toBe('invalid token in core.json')
+  expect(await said('运行目录与工作区不能相同或互相包含')).toBe('运行目录与工作区不能相同或互相包含')
+  expect(await said('listen tcp 127.0.0.1:80: bind: address already in use')).toContain('127.0.0.1:80: bind: address already in use')
+})
+
+test('只有连线被拒或启动失败才算核心不在', async () => {
+  const list = async (fail: unknown) => {
+    const { proc } = await child()
+    vi.stubGlobal('fetch', vi.fn(async () => { throw fail }))
+    const core = openCore({ bin: 'ariadne', runs: 'r', workspace: 'w' })
+    proc.stdout.write(JSON.stringify(address) + '\n')
+    return core.work().then(() => 'read', (e: { gone?: boolean }) => !!e.gone)
+  }
+  const refused = Object.assign(TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } })
+  expect(await list(refused)).toBe(true)
+  expect(await list(new DOMException('timeout', 'TimeoutError'))).toBe(false)
+  expect(await list(Object.assign(TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } }))).toBe(false)
+  // A core that is just ending drops the connection before it refuses new ones.
+  const { proc } = await child()
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(refused).mockRejectedValueOnce(Object.assign(TypeError('fetch failed'), { cause: { code: 'UND_ERR_SOCKET' } })))
+  const ending = openCore({ bin: 'ariadne', runs: 'r', workspace: 'w' })
+  proc.stdout.write(JSON.stringify(address) + '\n')
+  await expect(ending.work()).rejects.toMatchObject({ gone: true })
+  const failed = await child()
+  const core = openCore({ bin: 'ariadne', runs: 'r', workspace: 'w' })
+  failed.proc.emit('close', 2)
+  await expect(core.work()).rejects.toMatchObject({ gone: true })
+  const odd = await child()
+  const unclear = openCore({ bin: 'ariadne', runs: 'r', workspace: 'w' })
+  odd.proc.stdout.write('bad\n')
+  await expect(unclear.work()).rejects.not.toHaveProperty('gone')
+})

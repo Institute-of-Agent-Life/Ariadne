@@ -16,10 +16,9 @@ export function CloseDialog() {
   const box = useRef<HTMLDialogElement>(null)
   const { busy, error, run } = useAction()
   const read = async () => {
+    setWork(undefined) // what cannot be read again is no longer known
     const { tasks, jobs } = await readWork()
-    const list = unfinished(tasks, jobs)
-    setWork(list)
-    return list
+    setWork(unfinished(tasks, jobs))
   }
   useEffect(() => {
     let live = true
@@ -46,7 +45,7 @@ export function CloseDialog() {
   const ready = !!work && open.every(w => ways[w.id])
   const leave = (how = '') => window.ariadne.request('LEAVE', how).then(unwrap)
   return <dialog ref={box} className="close" data-testid="close-dialog" onCancel={() => setAsk(undefined)}>
-    <h2>{ask.quit ? '退出前' : '关窗前'}还有工作</h2>
+    <h2>{ask.quit ? '退出前' : '关窗前'}{error && !work ? '读不到还有哪些工作' : '还有工作'}</h2>
     {!work && !error && <p role="status">正在读取…</p>}
     {work?.map(w => <article key={w.id} data-testid={'close-dialog-' + w.id}>
       <b>{w.label}</b>
@@ -68,12 +67,13 @@ export function CloseDialog() {
           for (const w of open) await write(w.path + '/' + ways[w.id])
           await leave()
         } catch (e) {
-          await read()
+          await read().catch(() => undefined)
           throw e
         }
       })}>{open.length ? '按选择处理并离开' : '离开'}</button>
-      {error && !work && <button data-testid="close-dialog-anyway" disabled={busy} onClick={() => run(() => leave('anyway'))}>
-        仍然离开，核心保持原状</button>}
+      {error && !work && <>
+        <button data-testid="close-dialog-retry" disabled={busy} onClick={() => run(read)}>重新读取</button>
+        <button data-testid="close-dialog-anyway" disabled={busy} onClick={() => run(() => leave('anyway'))}>仍然离开，核心保持原状</button></>}
     </div>
   </dialog>
 }

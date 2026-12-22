@@ -1,6 +1,7 @@
 import { unwrap } from '../api'
 import type { Intent } from '../branch'
 import { unfinished, type Job, type Task, type Work } from '../desk'
+import { hide, visible } from './visible'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 
@@ -82,7 +83,7 @@ function authorization(id: string, intent: Intent) {
 // These answer only after a script, a program or a model did.
 const slow = /^\/v1\/(sweeps|contrast|proposals|delegations|channels\/|jobs\/[^/]+\/(resume|review)|budget\/confirm)/
 
-export async function requestCore(address: Address, method: string, path: string, body?: unknown) {
+export async function requestCore(address: Address, method: string, path: string, body?: unknown, wait = slow.test(path) ? 600_000 : 60_000) {
   if (typeof path !== 'string') throw Error('接口路径无效')
   if (method === 'AUTHORIZE') {
     body = authorization(path, body as Intent)
@@ -96,7 +97,7 @@ export async function requestCore(address: Address, method: string, path: string
       (['/v1/locate', '/v1/selections'].includes(path) || branchWrite.test(path) || deskWrite.test(path))) ||
       new URL(path, address.url).href !== new URL(address.url).origin + path) throw Error('接口路径或方法无效')
   const response = await fetch(address.url + path, {
-    method, redirect: 'error', signal: AbortSignal.timeout(slow.test(path) ? 600_000 : 60_000),
+    method, redirect: 'error', signal: AbortSignal.timeout(wait),
     headers: { Authorization: 'Bearer ' + address.token, 'Content-Type': 'application/json' },
     body: method === 'POST' ? JSON.stringify(body) : undefined
   })
@@ -107,9 +108,13 @@ function alive(pid: number) {
   try { process.kill(pid, 0); return true } catch { return false }
 }
 
+// Only a refused connection and a failed start prove that there is no core.
+const gone = (reason: string) => Object.assign(Error(reason), { gone: true })
+
 // The core outlives the window. This command prints how to reach the one that
 // serves the workspace and starts it only if there is none.
-function attach({ bin, runs, workspace }: ReturnType<typeof options>) {
+function attach(where: ReturnType<typeof options>) {
+  const { bin, runs, workspace } = where
   const child = spawn(bin, ['serve', '-detach', '-runs', runs, '-workspace', workspace], { stdio: ['ignore', 'pipe', 'pipe'] })
   let diagnostic = ''
   child.stderr.setEncoding('utf8').on('data', text => {
@@ -124,30 +129,42 @@ function attach({ bin, runs, workspace }: ReturnType<typeof options>) {
       clearTimeout(timer)
       try { resolve(handshake(line)) } catch (error) { reject(error) }
     })
-    child.once('error', error => { clearTimeout(timer); reject(error) })
+    child.once('error', error => { clearTimeout(timer); reject(gone(hide(error.message, where))) })
     child.once('close', (code, signal) => {
       clearTimeout(timer)
-      reject(Error(diagnostic.trim().replace(/[a-f0-9]{64}/gi, '[已隐藏]') || '核心退出 ' + (code ?? signal)))
+      const reason = hide(diagnostic.trim(), where) || '核心退出 ' + (code ?? signal)
+      reject(code ? gone(reason) : Error(reason))
     })
   })
 }
 
 export function openCore(where: ReturnType<typeof options>) {
   const ready = attach(where).catch((error: Error) => error)
-  async function request(method: string, path: string, body?: unknown) {
+  async function ask(method: string, path: string, body?: unknown, wait?: number) {
     const address = await ready
     if (address instanceof Error) throw address
     try {
-      return await requestCore(address, method, path, body)
+      return await requestCore(address, method, path, body, wait)
     } catch (error) {
-      if ((error as { cause?: { code?: string } }).cause?.code === 'ECONNREFUSED') throw Error('核心已退出')
+      if ((error as { cause?: { code?: string } }).cause?.code === 'ECONNREFUSED') throw gone('核心已退出')
       throw error
     }
   }
+  // The window waits for this before it goes, so it is not asked for long.
+  async function look(path: string, tries = 5): Promise<unknown> {
+    try {
+      return await ask('GET', path, undefined, 10_000)
+    } catch (error) {
+      // A core that is ending drops its connections before it refuses new ones.
+      if (!(error as { cause?: unknown }).cause || !tries) throw error
+      await new Promise(next => setTimeout(next, 200))
+      return look(path, tries - 1)
+    }
+  }
   return {
-    request,
+    request: async (method: string, path: string, body?: unknown) => visible(path, await ask(method, path, body)),
     async work(): Promise<Work[]> {
-      const [tasks, jobs] = await Promise.all([request('GET', '/v1/tasks'), request('GET', '/v1/jobs')])
+      const [tasks, jobs] = await Promise.all([look('/v1/tasks'), look('/v1/jobs')])
       return unfinished(unwrap<{ tasks: Task[] }>(tasks).tasks, unwrap<{ jobs: Job[] }>(jobs).jobs)
     },
     // Only a core that answers for itself is asked to end.
