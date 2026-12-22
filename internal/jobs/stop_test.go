@@ -102,3 +102,65 @@ func TestStopDecision(t *testing.T) {
 		}
 	}
 }
+
+// An assistant that is handed over has not run before its start is on record.
+// Other work may have been sent as soon as it was handed over.
+func TestHeldUntilItsStart(t *testing.T) {
+	cut := errors.New("cut")
+	assistant := remote("work")
+	assistant.Kind, assistant.Yuki, assistant.CopySHA256, assistant.InstructionSHA256 = "assist", nil, "x", "y"
+	call := remote("work")
+	call.Kind, call.Yuki, call.ContextID, call.ContextSHA256 = "model_turn", nil, "ctx", "x"
+	start := func(s *Store, id string) error {
+		return s.Locked(func() error { return s.AcceptLocked(id, "p") })
+	}
+	for name, c := range map[string]struct {
+		of    Binding
+		do    func(*Store, string) error // before the core dies
+		ran   bool
+		given error // of giving it up now
+	}{
+		"waiting": {assistant, func(*Store, string) error { return nil }, false, nil},
+		"started": {assistant, start, true, ErrConflict},
+		"half a start": {assistant, func(s *Store, id string) error {
+			s.Fault = func(at string) error {
+				if at == "started-synced" {
+					return cut
+				}
+				return nil
+			}
+			if e := start(s, id); !errors.Is(e, cut) {
+				return errors.Join(errors.New("not cut"), e)
+			}
+			s.Fault = nil
+			return nil
+		}, true, ErrConflict},
+		"a call": {call, func(*Store, string) error { return nil }, true, ErrConflict},
+	} {
+		for _, gives := range []bool{false, true} {
+			s := setup(t)
+			s.Release = func(*Job) error { return nil }
+			s.tasks(t, Task{ID: "task", Study: "study"})
+			if _, e := s.ExecuteExternal(c.of, func(j *Job) error {
+				if e := c.do(s, j.ID); e != nil {
+					return e
+				}
+				if gives {
+					if e := s.GiveUp(j.ID, "not needed"); !errors.Is(e, c.given) || (e == nil) != (c.given == nil) {
+						t.Error(name, "given up", e)
+					}
+				}
+				return cut
+			}); !errors.Is(e, cut) {
+				t.Fatal(name, e)
+			}
+			for range 2 {
+				s = &Store{Root: s.Root, Release: s.Release}
+				must(t, s.Recover())
+				if j, e := s.Get(ID("work")); e != nil || j.NeverRan() == c.ran || c.ran != (j.Exec == "unverified") {
+					t.Error(name, gives, j.Exec, e)
+				}
+			}
+		}
+	}
+}

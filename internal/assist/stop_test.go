@@ -34,18 +34,32 @@ func (f *fixture) at(point string, do func()) {
 	}
 }
 
+// beforeStart lists the points at which an assistant has not run yet. At the
+// last one its process waits at the gate.
+var beforeStart = []string{"external-delivered", "assist-copied", "assist-ready", "assist-forked"}
+
 func TestWithdrawnBeforeStart(t *testing.T) {
 	var cases []string
-	for _, point := range []string{"external-delivered", "assist-copied", "assist-ready"} {
-		cases = append(cases, point+" revoke", point+" cancel", point+" takeover")
+	for _, point := range beforeStart {
+		cases = append(cases, point+" revoke", point+" cancel", point+" takeover", point+" ending")
 	}
 	rounds(t, cases, func(f *fixture, name string) {
 		t := f.T
 		point, how, _ := strings.Cut(name, " ")
 		f.body("agent edit_pipeline")
+		ending, check := false, f.s.Check
+		f.s.Check = func(j *jobs.Job) error {
+			if ending {
+				return errEnding
+			}
+			return check(j)
+		}
+		defer func() { f.s.Check = check }()
 		f.at(point, func() {
 			if how == "revoke" {
 				f.publish(false)
+			} else if how == "ending" {
+				ending = true
 			} else if how == "takeover" {
 				// On record, before anyone asked the job to stop.
 				held := jobs.Takeover{Schema: "ariadne.takeover/v1", ID: jobs.TakeoverID(f.binding.RequestID), RequestID: f.binding.RequestID, TaskID: f.binding.TaskID, Study: "t01", By: "r", Researcher: policy.Local()}
@@ -66,6 +80,14 @@ func TestWithdrawnBeforeStart(t *testing.T) {
 			return
 		}
 		j := f.job()
+		if how == "ending" {
+			ending = false
+			again, err := f.r.Start(f.binding)
+			if !errors.Is(e, errEnding) || err != nil || !again.NeverRan() || again.CostState != "settled" || len(f.lines("launches")) != 0 || len(f.changeFiles()) != 0 {
+				t.Fatal(e, err, again, f.lines("launches"))
+			}
+			return
+		}
 		st, err := budget.Status(f.s, "t01", "")
 		must(t, err)
 		if !errors.Is(e, ErrStopped) || j.Exec != "abandoned" || !j.StopRequested || j.Accepted != "" || len(f.lines("launches")) != 0 || st.Count != 0 {
@@ -85,6 +107,8 @@ func TestWithdrawnBeforeStart(t *testing.T) {
 		}
 	})
 }
+
+var errEnding = errors.New("the core is ending")
 
 func TestStopRunning(t *testing.T) {
 	const busy = "echo '# n' >>scripts/clean.py; echo up >\"$T/up\"; while :; do sleep 0.05; done"
@@ -189,7 +213,7 @@ func (f *fixture) seconds(n func() int64) {
 // The time that was set aside does not change with what the job is read as later.
 func TestReservedTimeChanges(t *testing.T) {
 	var names []string
-	for _, at := range []string{"external-delivered", "assist-copied", "assist-ready"} {
+	for _, at := range beforeStart {
 		names = append(names, at+" longer", at+" shorter")
 	}
 	rounds(t, names, func(f *fixture, name string) {
@@ -325,7 +349,7 @@ func TestProcessSlots(t *testing.T) {
 
 // The content was checked under a policy that has since become narrower.
 func TestNarrowedDisclosure(t *testing.T) {
-	cases := []string{"external-delivered level", "assist-ready level", "external-delivered grant", "assist-ready grant", "assist-ready kept"}
+	cases := []string{"external-delivered level", "assist-ready level", "assist-forked level", "external-delivered grant", "assist-ready grant", "assist-forked grant", "assist-ready kept"}
 	rounds(t, cases, func(f *fixture, name string) {
 		t := f.T
 		f.body("agent edit_pipeline")
@@ -563,7 +587,8 @@ func TestWaitingForPrice(t *testing.T) {
 	}
 }
 
-var crashPoints = map[string]int{"assist-copied": 0, "assist-forked": 0, "assist-started": 1, "assist-exited": 1, "assist-content": 1, "assist-change": 1}
+// crashPoints says how often the assistant runs before the core dies there.
+var crashPoints = map[string]int{"external-delivered": 0, "assist-copied": 0, "assist-ready": 0, "assist-forked": 0, "assist-started": 1, "assist-exited": 1, "assist-content": 1, "assist-change": 1}
 
 // crashChild is the core in another process. It dies at one boundary.
 func crashChild() {
@@ -627,8 +652,16 @@ func TestCoreDies(t *testing.T) {
 			f.r = newRunner(f.s)
 			j, e := f.r.Start(f.binding)
 			must(t, e)
-			if j.Exec != "unverified" || j.Outcome == "succeeded" || j.CostState != "unknown" || len(f.lines("launches")) != launches {
-				t.Fatal(j.Exec, j.Outcome, j.CostState, f.lines("launches"))
+			held, e := budget.Status(f.s, "t01", "")
+			must(t, e)
+			if len(f.lines("launches")) != launches {
+				t.Fatal("started again", f.lines("launches"))
+			}
+			if launches == 0 && (!j.NeverRan() || j.CostState != "settled" || held.Queued != 0 || Leftover(f.s, j) != "") {
+				t.Fatal("it never ran", j.Exec, j.Outcome, j.CostState, held, Leftover(f.s, j))
+			}
+			if launches > 0 && (j.Exec != "unverified" || j.Outcome == "succeeded" || j.CostState != "unknown") {
+				t.Fatal(j.Exec, j.Outcome, j.CostState)
 			}
 		}
 		stored := f.changeFiles()[f.kept:]
@@ -646,6 +679,16 @@ func TestCoreDies(t *testing.T) {
 			}
 		}
 		f.finished()
+		if launches == 0 {
+			// Nothing ran, so another request may take the same step.
+			was := f.binding
+			f.next(t)
+			f.body("agent edit_pipeline")
+			f.binding.OriginStep = was.OriginStep
+			if j, _ := f.start(); j.Outcome != "succeeded" || len(f.lines("launches")) != 1 {
+				t.Fatal(j.Exec, j.Outcome)
+			}
+		}
 	})
 }
 
@@ -1038,5 +1081,39 @@ func TestOrphan(t *testing.T) {
 	mine.Accepted = name(lone.Process.Pid, began)
 	if e = orphan(mine); !errors.Is(e, jobs.ErrUnverified) || syscall.Kill(child, 0) != nil || Leftover(s, mine) == "" {
 		t.Error("a group without its leader", e, Leftover(s, mine))
+	}
+}
+
+// The leader ends at the first signal and its child does not. That child still
+// spends, and no leader shows any more whose it is. It gets the second signal
+// all the same: the leader was proven to be ours at the first one, and the id
+// of a group is not given out again while a member is left.
+func TestOrphanGroup(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	cmd := exec.Command("/bin/sh", "-c", `(trap 'echo asked >>"$1/asked"' TERM; echo up >"$1/up"; while :; do sleep 0.05; done) & wait`, "sh", dir)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	must(t, cmd.Start())
+	pid := cmd.Process.Pid
+	gone := make(chan struct{})
+	go func() { cmd.Wait(); close(gone) }()
+	t.Cleanup(func() { syscall.Kill(-pid, syscall.SIGKILL); <-gone })
+	began, e := startOf(pid)
+	must(t, e)
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, e := os.Stat(dir + "/up"); e == nil {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("no child")
+		}
+	}
+	must(t, orphan(&jobs.Job{ID: "job-mine", Kind: "assist", Exec: "unverified", Accepted: fmt.Sprintf("local-%d-%d", pid, began.UnixNano())}))
+	<-gone
+	if _, e := os.Stat(dir + "/asked"); e != nil || cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGTERM {
+		t.Fatal("not the case that is meant", e, cmd.ProcessState)
+	}
+	if e := syscall.Kill(-pid, 0); !errors.Is(e, syscall.ESRCH) {
+		t.Fatal("a child goes on", e)
 	}
 }

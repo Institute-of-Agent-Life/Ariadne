@@ -104,7 +104,8 @@ func (s *Store) WithdrawLocked(j *Job, reason string) error {
 
 // The handoff file separates issued external work from work whose callback may
 // have begun. Jobs without it come from an earlier version, or stopped before
-// it was written, and count as possibly started.
+// it was written, and count as possibly started. An assistant stays held while
+// it waits at a gate of its own, and only the record of its start opens that.
 const held, delivered = "held", "delivered"
 
 func (j *Job) handoffFile() string { return j.dir() + "handoff.json" }
@@ -131,12 +132,40 @@ func (s *Store) handoff(id string) (*Job, error) {
 		if j.StopRequested {
 			return errors.Join(ErrConflict, s.cancelUnstarted(j, true))
 		}
+		if j.Kind == "assist" {
+			return nil
+		}
 		return s.write(j.handoffFile(), delivered, false)
 	})
 	if e != nil {
 		return nil, e
 	}
 	return j, s.stage("external-delivered")
+}
+
+// AcceptLocked records the start of work inside the step that made the last
+// check of it. The work may begin only after this returned.
+func (s *Store) AcceptLocked(id, provider string) error {
+	j, e := s.Get(id)
+	if e != nil {
+		return e
+	}
+	return s.accept(j, provider)
+}
+
+// GiveUp closes held work that will not begin. A crash leaves it either closed
+// or untouched, and recovery closes that the same way.
+func (s *Store) GiveUp(id, reason string) error {
+	return s.change(id, func(j *Job) error {
+		if !s.neverDelivered(j) {
+			return ErrConflict
+		}
+		if e := s.voidable(j); e != nil {
+			return e
+		}
+		j.Note = reason
+		return s.abandon(j)
+	})
 }
 
 // Unstarted reports whether a job has no execution to wait for.
