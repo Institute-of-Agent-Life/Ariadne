@@ -74,6 +74,9 @@ type Declaration struct {
 	Products  Products                    `json:"products"`
 	Variables map[string]Variable         `json:"variables"`
 	Samples   map[string]Sample           `json:"samples"`
+	// Design is optional and read by ParseDesign. It stays raw here, so that a
+	// declaration means the same as before to everything that ignores it.
+	Design json.RawMessage `json:"design,omitempty"`
 }
 type Formula struct {
 	Outcome      string   `json:"outcome"`

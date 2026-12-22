@@ -87,8 +87,14 @@ func Open(runs, run string) (*Model, error) {
 
 // Check retains partial evidence on failure so comparisons can explain invalid cells.
 func Check(v *baseline.VerifiedRun) (*Model, error) {
+	d, e := check(v, false)
+	return &d.Model, e
+}
+
+func check(v *baseline.VerifiedRun, diagnosis bool) (*Declared, error) {
 	r, m := v.Record, v.Manifest
-	out := &Model{Run: r.RunID, RunSHA256: v.RunSHA256()}
+	found := &Declared{Model: Model{Run: r.RunID, RunSHA256: v.RunSHA256()}, State: Estimated}
+	out := &found.Model
 	// Even a failed execution can have a valid archived command. Retain
 	// its role for prerequisite checks without admitting its estimates.
 	d, declErr := declaration(v)
@@ -101,56 +107,65 @@ func Check(v *baseline.VerifiedRun) (*Model, error) {
 			}
 		}
 	}
-	if r.Status != "succeeded" || len(r.EvidenceChanged)+len(r.OriginalsUnchanged) > 0 {
-		return out, mismatch("run.status")
+	failed := diagnosis && r.Status == "failed"
+	if r.Status != "succeeded" && !failed || len(r.EvidenceChanged)+len(r.OriginalsUnchanged) > 0 {
+		return found, mismatch("run.status")
 	}
-	if len(m.Steps) != len(r.Steps) {
-		return out, mismatch("steps")
+	// A failed step ends the run, so the steps after it have no record.
+	if len(m.Steps) != len(r.Steps) && !(failed && len(r.Steps) < len(m.Steps)) {
+		return found, mismatch("steps")
 	}
-	for i, s := range m.Steps {
-		actual := r.Steps[i]
+	for i, actual := range r.Steps {
+		s := m.Steps[i]
 		if s.Name != actual.Name || s.Workdir != actual.Workdir || s.Role != actual.Role || len(s.Pipeline) != len(actual.Stages) {
-			return out, mismatch(fmt.Sprintf("steps[%d]", i))
+			return found, mismatch(fmt.Sprintf("steps[%d]", i))
 		}
 		for j, argv := range s.Pipeline {
 			if !slices.Equal(argv, actual.Stages[j].Argv) {
-				return out, mismatch(fmt.Sprintf("steps[%d].pipeline[%d]", i, j))
+				return found, mismatch(fmt.Sprintf("steps[%d].pipeline[%d]", i, j))
 			}
 		}
 	}
 	if declErr != nil {
-		return out, declErr
+		return found, declErr
 	}
 	s := out.Expected
 	if m.Extract == nil || m.Extract.Sample == nil || len(m.Extract.Sample.KeyCols) != 1 || v.Sample.Reason != "" || len(v.Sample.EmptyKeys) > 0 || v.Sample.Rows <= 0 {
-		return out, mismatch("extract.sample")
+		return found, mismatch("extract.sample")
 	}
 	if len(v.Sample.Duplicates) > 0 {
-		return out, mismatch("sample.duplicates")
+		return found, mismatch("sample.duplicates")
 	}
 	n, err := strconv.Atoi(v.N.Raw)
-	if err != nil || v.N.Reason != "" || n != v.Sample.Rows {
-		return out, mismatch("sample.n")
+	if diagnosis && v.N.Reason != "" {
+		n, err = v.Sample.Rows, nil
+	}
+	if err != nil || v.N.Reason != "" && !diagnosis || n != v.Sample.Rows {
+		return found, mismatch("sample.n")
 	}
 	csv, err := v.CSV("outputs/" + m.Extract.Sample.File)
 	if err != nil || csv == nil {
-		return out, mismatch("extract.sample.file")
+		return found, mismatch("extract.sample.file")
 	}
 	rows, err := csv.ReadAll()
 	if err != nil || len(rows) != n+1 {
-		return out, mismatch("extract.sample.rows")
+		return found, mismatch("extract.sample.rows")
 	}
 	col := slices.Index(rows[0], m.Extract.Sample.KeyCols[0])
 	if col < 0 {
-		return out, mismatch("extract.sample.key_cols")
+		return found, mismatch("extract.sample.key_cols")
 	}
 	for _, row := range rows[1:] {
 		out.Keys = append(out.Keys, row[col])
 	}
 	slices.Sort(out.Keys)
 	b, e := File(v, "output", d.Output)
+	if e != nil && diagnosis && !produced(v, d.Output) {
+		found.State = Missing
+		return found, nil
+	}
 	if e != nil {
-		return out, e
+		return found, e
 	}
 	out.ModelSHA256 = SHA(b)
 	tree, err := contrast.DecodeUnique(b, &out.Report)
@@ -159,17 +174,22 @@ func Check(v *baseline.VerifiedRun) (*Model, error) {
 		var raw any
 		tree, _ = contrast.DecodeUnique(b, &raw)
 		if tree == nil {
-			return out, mismatch("report")
+			return found, mismatch("report")
 		}
 	}
-	if fields := d.reportFields(tree, s.Inference.Cluster != nil); len(fields) > 0 {
-		return out, mismatch(fields...)
+	if diagnosis {
+		if e = found.state(tree, v); e != nil {
+			return found, e
+		}
+	}
+	if fields := d.reportFields(tree, s.Inference.Cluster != nil, found.State != Estimated); len(fields) > 0 {
+		return found, mismatch(fields...)
 	}
 	if err != nil {
 		if t, ok := err.(*json.UnmarshalTypeError); ok && t.Field != "" {
-			return out, mismatch("report." + t.Field)
+			return found, mismatch("report." + t.Field)
 		}
-		return out, mismatch("report")
+		return found, mismatch("report")
 	}
 	p := out.Report
 	var fields []string
@@ -214,25 +234,30 @@ func Check(v *baseline.VerifiedRun) (*Model, error) {
 	check(reflect.DeepEqual(inf.Cluster, s.Inference.Cluster), "report.inference.cluster")
 	level, _ := new(big.Rat).SetString(inf.Level.String())
 	check(level != nil && level.Sign() > 0 && level.Cmp(big.NewRat(1, 1)) < 0, "report.inference.level")
-	check(Contains(inf.CI, inf.Estimate), "report.inference.ci")
-	if m.Tolerance == nil {
-		return out, mismatch("tolerance")
+	if found.State == Estimated {
+		check(Contains(inf.CI, inf.Estimate), "report.inference.ci")
+		if m.Tolerance == nil {
+			return found, mismatch("tolerance")
+		}
+		check(matches(inf.Estimate, v.Estimate, m.Tolerance.EstimateAbs), "report.inference.estimate")
+		se, _ := new(big.Rat).SetString(inf.SE.String())
+		check(se != nil && se.Sign() >= 0 && matches(inf.SE, v.SE, m.Tolerance.SEAbs), "report.inference.se")
+	} else {
+		out.Report.Inference.Estimate, out.Report.Inference.SE, out.Report.Inference.CI = "", "", nil
 	}
-	check(matches(inf.Estimate, v.Estimate, m.Tolerance.EstimateAbs), "report.inference.estimate")
-	se, _ := new(big.Rat).SetString(inf.SE.String())
-	check(se != nil && se.Sign() >= 0 && matches(inf.SE, v.SE, m.Tolerance.SEAbs), "report.inference.se")
 	if (out.Flags["--joint"] == "") != (p.Joint == nil) {
 		check(false, "report.joint")
 	}
 	if len(fields) > 0 {
-		return out, mismatch(fields...)
+		return found, mismatch(fields...)
 	}
-	return out, nil
+	return found, nil
 }
 
 // JSON decoding into integers accepts null, and json.Number also accepts
 // quoted numbers. Check the original tokens before admitting either.
-func (d Declaration) reportFields(tree any, clustered bool) []string {
+// Without an estimate the fields of one may be absent, but not malformed.
+func (d Declaration) reportFields(tree any, clustered, unestimated bool) []string {
 	var fields []string
 	number := func(path string, value any, integer bool) {
 		n, ok := value.(json.Number)
@@ -263,12 +288,17 @@ func (d Declaration) reportFields(tree any, clustered bool) []string {
 	number("n", obj["n"], true)
 	inf, _ := obj["inference"].(map[string]any)
 	for _, name := range []string{"estimate", "se", "df", "level"} {
+		if (name == "estimate" || name == "se") && unestimated && inf[name] == nil {
+			continue
+		}
 		number("inference."+name, inf[name], false)
 	}
 	if clustered || inf["groups"] != nil {
 		number("inference.groups", inf["groups"], true)
 	}
-	pair("inference.ci", inf["ci"])
+	if !unestimated || inf["ci"] != nil {
+		pair("inference.ci", inf["ci"])
+	}
 	if obj["joint"] != nil {
 		j, _ := obj["joint"].(map[string]any)
 		number("joint.delta", j["delta"], false)
