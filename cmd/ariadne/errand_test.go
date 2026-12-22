@@ -397,6 +397,24 @@ func TestErrandRemote(t *testing.T) {
 		return v.State.State == "running" && v.Work.Observation != nil && len(v.Work.Observation.Works) == 1
 	})
 
+	// Only the policy lets work go on without a window.
+	alone := func(ends time.Duration) bool {
+		t.Helper()
+		f.publish(t, func(p *policy.Policy) {
+			if ends > 0 {
+				p.Grants = append(p.Grants, policy.Grant{ID: "alone", Fingerprint: f.fps["yuki"], Action: "background", Object: policy.Object{Study: "t01", BaseRunSHA256: f.sha}, ExpiresAt: time.Now().Add(ends)})
+			}
+		})
+		var v struct {
+			Background bool `json:"background"`
+		}
+		f.api.ask(t, 200, "jobs/"+jobs.ID("trial"), nil, &v)
+		return v.Background
+	}
+	if alone(0) || !alone(time.Hour) || alone(0) {
+		t.Fatal("the background permission does not follow the policy")
+	}
+
 	// The same change over another channel has to wait for this one.
 	twin := f.request("twin", "helper", "核對產品月的規則。", true)
 	f.confirm(t, twin)

@@ -723,16 +723,30 @@ func (c *visit) handBack(request string, in struct {
 
 type jobView struct {
 	*jobs.Job
-	Pausable bool         `json:"pausable"`
-	Risk     *policy.Risk `json:"risk"`
+	Pausable bool `json:"pausable"`
+	// Background says that the policy lets this work go on without a window.
+	Background bool         `json:"background"`
+	Risk       *policy.Risk `json:"risk"`
 }
 
 func (c *visit) view(j *jobs.Job) jobView {
-	v := jobView{Job: j, Pausable: j.Pausable()}
+	v := jobView{Job: j, Pausable: j.Pausable(), Background: c.background(j)}
 	if r, e := policy.RiskState(c.s, j.ID); e == nil {
 		v.Risk = &r
 	}
 	return v
+}
+
+// background asks the latest policy. Work whose permission cannot be read has
+// none.
+func (c *visit) background(j *jobs.Job) bool {
+	var t jobs.Task
+	data, e := c.work.ReadFile("tasks/" + j.TaskID + "/task.json")
+	if j.Terminal() || e != nil || json.Unmarshal(data, &t) != nil {
+		return false
+	}
+	x, e := agent.Granted(c.s, t.Study, t.Channel, j.Executor, "background")
+	return e == nil && x.Passed
 }
 
 func (c *visit) jobs() (any, error) {
