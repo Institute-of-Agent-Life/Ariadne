@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -30,7 +31,7 @@ func broken(what string, e error) error {
 }
 
 // load returns os.ErrNotExist only for a workspace that never had a state. The
-// raw bytes accompany a damaged file.
+// raw bytes accompany every file that was read, also a damaged one.
 func (c *Clock) load() (State, []byte, error) {
 	raw, e := c.root.ReadFile(file)
 	if errors.Is(e, os.ErrNotExist) {
@@ -62,10 +63,31 @@ func (c *Clock) load() (State, []byte, error) {
 	// value, an unknown, repeated or missing field, or trailing text is damage.
 	want, _ := json.Marshal(st)
 	if e != nil || !bytes.Equal(raw, want) || !st.valid() {
-		return State{}, append([]byte{}, raw...), fmt.Errorf("%s: %w", file, errReplaceable)
+		return State{}, raw, fmt.Errorf("%s: %w", file, errReplaceable)
 	}
 	c.known.Store(&st)
-	return st, nil, nil
+	return st, raw, nil
+}
+
+// current is load for the lock holder.
+func (c *Clock) current() (State, []byte, error) {
+	st, raw, e := c.load()
+	if errors.Is(e, errVanished) {
+		e = c.vanished()
+	}
+	return st, raw, e
+}
+
+// vanished leaves a copy of the last known state, so that every process sees a
+// lost state and none takes this for a new workspace.
+func (c *Clock) vanished() error {
+	if st := c.known.Load(); st != nil {
+		data, _ := json.Marshal(*st)
+		if e := c.keep(data); e != nil {
+			return e
+		}
+	}
+	return errVanished
 }
 
 func (c *Clock) absent() error {
@@ -82,12 +104,17 @@ func (st State) valid() bool {
 		}
 	}
 	v := st.Seen
-	for _, t := range []time.Time{v.Sleep, v.Wake, v.PendingFrom} {
+	for _, t := range []time.Time{v.Sleep, v.Wake} {
 		if !t.IsZero() && !plausible(t) {
 			return false
 		}
 	}
-	return v.PendingMS >= 0 && within(v.PendingMS) && (v.PendingMS == 0) == v.PendingFrom.IsZero() && st.Version >= 1 && st.Version < maxVersion && st.SleepMS >= 0 && within(st.SleepMS) && within(st.OffsetMS) &&
+	for _, n := range slices.Concat(v.Pending, v.Delivered) {
+		if !plausible(n.Sleep) || !plausible(n.Wake) || n.Wake.Before(n.Sleep) || n.MS <= 0 || !within(n.MS) {
+			return false
+		}
+	}
+	return st.Version >= 1 && st.Version < maxVersion && st.SleepMS >= 0 && within(st.SleepMS) && within(st.OffsetMS) &&
 		(!st.Trusted || st.Anchor.BootSession != "") && st.Seen.At.BootSession != ""
 }
 
@@ -154,9 +181,10 @@ func (c *Clock) put(name string, data []byte, flag int) error {
 	return errors.Join(e, f.Close())
 }
 
-// write replaces the state in one step. The lock holder owns the single
-// temporary name, so an interrupted write leaves nothing to clean up.
-func (c *Clock) write(st State) error {
+// write replaces the state in one step. basis is the file that this decision
+// was made from, nil for none. The lock holder owns the single temporary name, so
+// an interrupted write leaves nothing to clean up.
+func (c *Clock) write(st State, basis []byte) error {
 	data, e := json.Marshal(st)
 	if e != nil {
 		return broken(file, e)
@@ -166,6 +194,9 @@ func (c *Clock) write(st State) error {
 		return broken(tmp, e)
 	}
 	c.stage("temporary")
+	if e = c.unchanged(basis); e != nil {
+		return e
+	}
 	if e = c.root.Rename(tmp, file); e != nil {
 		return broken(file, e)
 	}
@@ -173,6 +204,23 @@ func (c *Clock) write(st State) error {
 	c.stage("renamed")
 	if e = c.sync("night"); e != nil {
 		return broken("night", e)
+	}
+	return nil
+}
+
+// unchanged keeps a write from rebuilding a file that was removed after it was
+// read.
+func (c *Clock) unchanged(basis []byte) error {
+	raw, e := c.root.ReadFile(file)
+	switch {
+	case errors.Is(e, os.ErrNotExist) && basis == nil:
+		return nil
+	case errors.Is(e, os.ErrNotExist):
+		return c.vanished()
+	case e != nil:
+		return broken(file, e)
+	case basis == nil || !bytes.Equal(raw, basis):
+		return broken(file, errors.New("changed by a process without the lock"))
 	}
 	return nil
 }

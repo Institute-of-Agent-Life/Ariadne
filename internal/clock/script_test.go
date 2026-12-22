@@ -71,7 +71,7 @@ func TestRecordedNights(t *testing.T) {
 				if e != nil || !r.Wall.Equal(s.Wall) || !r.At.Equal(at) || r.Trusted != w.trusted || r.Lost != w.lost || k.Jumped != w.jumped || r.State.OffsetMS != 0 {
 					t.Fatalf("sample %d: %+v %v, want %+v", i+1, k, e, w)
 				}
-				if !w.lost && (r.DriftMS != w.drift || k.SleepMS != w.sleep || (k.Sleep != nil) != (w.sleep > 0)) {
+				if !w.lost && (r.DriftMS != w.drift || slept(k) != w.sleep || (len(k.Sleeps) > 0) != (w.sleep > 0)) {
 					t.Fatalf("sample %d: %+v, want %+v", i+1, k, w)
 				}
 				if name == "sleep" && i+1 == 4 {
@@ -87,7 +87,7 @@ func TestRecordedNights(t *testing.T) {
 					if e == nil {
 						e = json.Unmarshal(data, &known)
 					}
-					if e != nil || known.Tracks.Sleep.Minutes*minute != k.SleepMS || known.Tracks.Sleep.Offset != k.JumpMS {
+					if e != nil || known.Tracks.Sleep.Minutes*minute != slept(k) || known.Tracks.Sleep.Offset != k.JumpMS {
 						t.Fatal(known, k, e)
 					}
 				}

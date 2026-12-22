@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,6 +52,14 @@ func (f *fake) at(mono, jump int64) {
 	defer f.mu.Unlock()
 	f.s.Mono = time.Duration(100_000+mono) * time.Millisecond
 	f.s.Wall = start.Add(time.Duration(mono+jump) * time.Millisecond)
+}
+
+// slept is the total length of the sleeps that a Tick returned.
+func slept(k Tick) (ms int64) {
+	for _, n := range k.Sleeps {
+		ms += n.MS
+	}
+	return ms
 }
 
 func after(ms int64) time.Time { return start.Add(time.Duration(ms) * time.Millisecond) }
@@ -139,7 +148,7 @@ func same(a, b map[string]string) bool {
 
 func TestFirstState(t *testing.T) {
 	c, _ := open(t)
-	const text = `{"trusted":true,"anchor":{"wall":"2026-12-21T22:00:00Z","mono_ms":100000,"boot_session":"a"},"seen":{"at":{"wall":"2026-12-21T22:00:00Z","mono_ms":100000,"boot_session":"a"},"sleep":"0001-01-01T00:00:00Z","wake":"0001-01-01T00:00:00Z","pending_from":"0001-01-01T00:00:00Z","pending_ms":0},"sleep_ms":0,"offset_ms":0,"version":1}`
+	const text = `{"trusted":true,"anchor":{"wall":"2026-12-21T22:00:00Z","mono_ms":100000,"boot_session":"a"},"seen":{"at":{"wall":"2026-12-21T22:00:00Z","mono_ms":100000,"boot_session":"a"},"sleep":"0001-01-01T00:00:00Z","wake":"0001-01-01T00:00:00Z","pending":null,"delivered":null},"sleep_ms":0,"offset_ms":0,"version":1}`
 	if got := string(raw(t, c)); got != text {
 		t.Fatal(got)
 	}
@@ -356,31 +365,35 @@ func TestDamagedFile(t *testing.T) {
 	c, f := open(t)
 	good := string(raw(t, c))
 	for name, text := range map[string]string{
-		"empty":        "",
-		"null":         "null",
-		"truncated":    good[:len(good)-1],
-		"trailing":     good + "\n",
-		"second":       good + good,
-		"unknown":      strings.Replace(good, `"sleep_ms"`, `"x":1,"sleep_ms"`, 1),
-		"duplicate":    strings.Replace(good, `"sleep_ms":0`, `"sleep_ms":0,"sleep_ms":0`, 1),
-		"missing":      strings.Replace(good, `"offset_ms":0,`, "", 1),
-		"case":         strings.Replace(good, `"offset_ms"`, `"Offset_ms"`, 1),
-		"type":         strings.Replace(good, `"offset_ms":0`, `"offset_ms":"0"`, 1),
-		"fraction":     strings.Replace(good, `"offset_ms":0`, `"offset_ms":0.5`, 1),
-		"version":      strings.Replace(good, `"version":1`, `"version":0`, 1),
-		"no session":   strings.Replace(good, `"boot_session":"a"`, `"boot_session":""`, 1),
-		"no tick":      strings.Replace(good, `"seen":{"at":{"wall":"2026-12-21T22:00:00Z","mono_ms":100000,"boot_session":"a"}`, `"seen":{"at":{"wall":"2026-12-21T22:00:00Z","mono_ms":100000,"boot_session":""}`, 1),
-		"far offset":   strings.Replace(good, `"offset_ms":0`, `"offset_ms":9223372036855`, 1),
-		"far back":     strings.Replace(good, `"offset_ms":0`, `"offset_ms":-3155760000001`, 1),
-		"far sleep":    strings.Replace(good, `"sleep_ms":0`, `"sleep_ms":9223372036854775807`, 1),
-		"far mono":     strings.Replace(good, `"mono_ms":100000`, `"mono_ms":9223372036854775807`, 1),
-		"far wall":     strings.Replace(good, `"wall":"2026`, `"wall":"9026`, 1),
-		"far slept":    strings.Replace(good, `"sleep":"0001`, `"sleep":"2300`, 1),
-		"far woken":    strings.Replace(good, `"wake":"0001`, `"wake":"2300`, 1),
-		"far pending":  strings.Replace(good, `"pending_from":"0001-01-01T00:00:00Z","pending_ms":0`, `"pending_from":"2026-12-21T21:00:00Z","pending_ms":3155760000001`, 1),
-		"no start":     strings.Replace(good, `"pending_ms":0`, `"pending_ms":1`, 1),
-		"last version": strings.Replace(good, `"version":1`, `"version":9223372036854775807`, 1),
-		"earlier mono": strings.Replace(good, `"mono_ms":100000`, `"mono_ms":-1`, 1),
+		"empty":         "",
+		"null":          "null",
+		"truncated":     good[:len(good)-1],
+		"trailing":      good + "\n",
+		"second":        good + good,
+		"unknown":       strings.Replace(good, `"sleep_ms"`, `"x":1,"sleep_ms"`, 1),
+		"duplicate":     strings.Replace(good, `"sleep_ms":0`, `"sleep_ms":0,"sleep_ms":0`, 1),
+		"missing":       strings.Replace(good, `"offset_ms":0,`, "", 1),
+		"case":          strings.Replace(good, `"offset_ms"`, `"Offset_ms"`, 1),
+		"type":          strings.Replace(good, `"offset_ms":0`, `"offset_ms":"0"`, 1),
+		"fraction":      strings.Replace(good, `"offset_ms":0`, `"offset_ms":0.5`, 1),
+		"version":       strings.Replace(good, `"version":1`, `"version":0`, 1),
+		"no session":    strings.Replace(good, `"boot_session":"a"`, `"boot_session":""`, 1),
+		"no tick":       strings.Replace(good, `"seen":{"at":{"wall":"2026-12-21T22:00:00Z","mono_ms":100000,"boot_session":"a"}`, `"seen":{"at":{"wall":"2026-12-21T22:00:00Z","mono_ms":100000,"boot_session":""}`, 1),
+		"far offset":    strings.Replace(good, `"offset_ms":0`, `"offset_ms":9223372036855`, 1),
+		"far back":      strings.Replace(good, `"offset_ms":0`, `"offset_ms":-3155760000001`, 1),
+		"far sleep":     strings.Replace(good, `"sleep_ms":0`, `"sleep_ms":9223372036854775807`, 1),
+		"far mono":      strings.Replace(good, `"mono_ms":100000`, `"mono_ms":9223372036854775807`, 1),
+		"far wall":      strings.Replace(good, `"wall":"2026`, `"wall":"9026`, 1),
+		"far slept":     strings.Replace(good, `"sleep":"0001`, `"sleep":"2300`, 1),
+		"far woken":     strings.Replace(good, `"wake":"0001`, `"wake":"2300`, 1),
+		"far pending":   strings.Replace(good, `"pending":null`, `"pending":[{"sleep":"2026-12-21T21:00:00Z","wake":"2026-12-21T21:30:00Z","ms":3155760000001}]`, 1),
+		"empty nap":     strings.Replace(good, `"pending":null`, `"pending":[{"sleep":"2026-12-21T21:00:00Z","wake":"2026-12-21T21:30:00Z","ms":0}]`, 1),
+		"no start":      strings.Replace(good, `"pending":null`, `"pending":[{"sleep":"0001-01-01T00:00:00Z","wake":"2026-12-21T21:30:00Z","ms":1}]`, 1),
+		"no end":        strings.Replace(good, `"pending":null`, `"pending":[{"sleep":"2026-12-21T21:00:00Z","wake":"2300-01-01T00:00:00Z","ms":1}]`, 1),
+		"turned nap":    strings.Replace(good, `"pending":null`, `"pending":[{"sleep":"2026-12-21T21:30:00Z","wake":"2026-12-21T21:00:00Z","ms":1}]`, 1),
+		"far delivered": strings.Replace(good, `"delivered":null`, `"delivered":[{"sleep":"2026-12-21T21:00:00Z","wake":"2026-12-21T21:30:00Z","ms":-1}]`, 1),
+		"last version":  strings.Replace(good, `"version":1`, `"version":9223372036854775807`, 1),
+		"earlier mono":  strings.Replace(good, `"mono_ms":100000`, `"mono_ms":-1`, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if e := c.root.WriteFile(file, []byte(text), 0600); e != nil {
@@ -506,7 +519,7 @@ func TestSleep(t *testing.T) {
 	tick := func(t *testing.T, c *Clock, ms int64) Tick {
 		t.Helper()
 		k, e := c.Tick()
-		if e != nil || k.SleepMS != ms || (k.Sleep != nil) != (ms > 0) {
+		if e != nil || slept(k) != ms || (len(k.Sleeps) > 0) != (ms > 0) {
 			t.Fatalf("%+v %v, want sleep %d", k, e, ms)
 		}
 		return k
@@ -515,7 +528,7 @@ func TestSleep(t *testing.T) {
 		c, f := open(t)
 		f.at(9*hour, 0)
 		f.s.Sleep = nap(0, 9*hour)
-		if k := tick(t, c, 9*hour); k.Jumped || !k.Reading.Trusted || *k.Sleep != f.s.Sleep || k.Reading.State.SleepMS != 0 {
+		if k := tick(t, c, 9*hour); k.Jumped || !k.Reading.Trusted || k.Sleeps[0] != (Nap{after(0), after(9 * hour), 9 * hour}) || k.Reading.State.SleepMS != 0 {
 			t.Fatal(k)
 		}
 		f.at(9*hour+minute, 0)
@@ -660,10 +673,91 @@ func TestSleep(t *testing.T) {
 		}
 		f.at(4*hour, hour)
 		f.s.Sleep = nap(4*hour, 5*hour)
-		if k := tick(t, Open(c.root, f), 2*hour); !k.Sleep.Sleep.Equal(after(hour)) || !k.Sleep.Wake.Equal(after(5*hour)) {
-			t.Fatal(k.Sleep)
+		both := []Nap{{after(hour), after(3 * hour), hour}, {after(4 * hour), after(5 * hour), hour}}
+		if k := tick(t, Open(c.root, f), 2*hour); !slices.Equal(k.Sleeps, both) {
+			t.Fatal(k.Sleeps)
 		}
-		tick(t, c, 0)
+		// The caller may have stopped before it recorded them.
+		for range 2 {
+			if k := tick(t, Open(c.root, f), 0); !slices.Equal(k.Reading.State.Seen.Delivered, both) {
+				t.Fatal(k.Reading.State.Seen)
+			}
+		}
+	})
+	// The clock was changed while the computer was awake, not during the sleep.
+	t.Run("clock moved after sleep", func(t *testing.T) {
+		for _, jump := range []int64{hour, -hour} {
+			c, f := open(t)
+			f.at(hour/2, jump)
+			f.s.Sleep = nap(0, hour/2)
+			want(t, c, after(hour/2), false, false, 2)
+			f.at(hour/2+minute, 0)
+			if k := tick(t, Open(c.root, f), hour/2); k.Sleeps[0] != (Nap{after(0), after(hour / 2), hour / 2}) || k.Reading.State.SleepMS != hour/2 {
+				t.Fatal(k)
+			}
+			tick(t, Open(c.root, f), 0)
+		}
+	})
+	// A sleep before a restart and one after it stay apart.
+	t.Run("restart between two sleeps", func(t *testing.T) {
+		for _, confirm := range []bool{false, true} {
+			c, f := open(t)
+			f.at(4*hour, hour)
+			f.s.Sleep = nap(hour, 4*hour)
+			want(t, c, after(4*hour), false, false, 2)
+			f.s = hostprobe.Sample{Wall: after(5 * hour), Mono: time.Hour, BootSession: "b", Sleep: nap(4*hour+hour/2, 5*hour)}
+			if confirm {
+				if _, e := c.Confirm(2, "system", time.Time{}); e != nil {
+					t.Fatal(e)
+				}
+			}
+			k := tick(t, Open(c.root, f), 2*hour+hour/2)
+			if !slices.Equal(k.Sleeps, []Nap{{after(hour), after(4 * hour), 2 * hour}, {after(4*hour + hour/2), after(5 * hour), hour / 2}}) {
+				t.Fatal(k.Sleeps)
+			}
+			// The second one is not sleep since the old anchor.
+			if ms := k.Reading.State.SleepMS; !confirm && ms != 2*hour || confirm && ms != 0 {
+				t.Fatal(ms)
+			}
+			tick(t, Open(c.root, f), 0)
+		}
+	})
+	t.Run("longer than since the restart", func(t *testing.T) {
+		c, f := open(t)
+		f.s = hostprobe.Sample{Wall: after(5 * hour), Mono: time.Hour, BootSession: "b", Sleep: nap(hour, 5*hour)}
+		tick(t, c, hour)
+	})
+	// The confirmed change was made after the last stored sample.
+	t.Run("changed again before a confirmation", func(t *testing.T) {
+		c, f := open(t)
+		f.at(minute, hour)
+		want(t, c, after(minute), false, false, 2)
+		f.at(2*minute, hour+10*minute)
+		if _, e := c.Confirm(2, "system", time.Time{}); e != nil {
+			t.Fatal(e)
+		}
+		f.at(33*minute, hour+10*minute)
+		f.s.Sleep = nap(hour+13*minute, hour+43*minute)
+		tick(t, c, 30*minute)
+	})
+	// The process stops after the write and before its caller gets the result.
+	t.Run("stopped after a tick", func(t *testing.T) {
+		c, f := open(t)
+		f.at(hour, 0)
+		f.s.Sleep = nap(0, hour)
+		c.stage = func(point string) {
+			if point == "renamed" {
+				panic("stopped")
+			}
+		}
+		func() {
+			defer func() { recover() }()
+			c.Tick()
+		}()
+		k := tick(t, Open(c.root, f), 0)
+		if !slices.Equal(k.Reading.State.Seen.Delivered, []Nap{{after(0), after(hour), hour}}) {
+			t.Fatal(k)
+		}
 	})
 	// A sample without a complete sleep does not make an old one new.
 	t.Run("empty and unfinished", func(t *testing.T) {
@@ -846,10 +940,9 @@ func TestLimits(t *testing.T) {
 		if r, e := c.Effective(); e != nil || !r.At.Equal(end.AddDate(0, 0, 1000)) || r.Trusted || r.Lost {
 			t.Fatal(r, e)
 		}
-		if sign > 0 {
-			if _, e := c.Confirm(mustVersion(t, c), "derived", time.Time{}); e != nil && !errors.Is(e, ErrChoice) {
-				t.Fatal(e)
-			}
+		// Keeping that time needs an offset one hour nearer to zero, or beyond.
+		if _, e := c.Confirm(mustVersion(t, c), "derived", time.Time{}); sign > 0 && e != nil || sign < 0 && !errors.Is(e, ErrChoice) {
+			t.Fatal(sign, e)
 		}
 		at(minute, 0)
 		if _, e := c.Confirm(mustVersion(t, c), "system", time.Time{}); e != nil {
@@ -858,6 +951,28 @@ func TestLimits(t *testing.T) {
 	}
 	f.at(minute, 0)
 	want(t, c, after(minute).Add(middle), false, false, mustVersion(t, c)+1)
+	// The limits hold to the nanosecond, before anything is rounded.
+	f.s.Wall = time.Unix(0, 0)
+	exact := raw(t, c)
+	if _, e := c.Confirm(mustVersion(t, c), "manual", time.Unix(0, -1)); !errors.Is(e, ErrChoice) {
+		t.Fatal(e)
+	}
+	at(minute, 0)
+	for _, sign := range []time.Duration{1, -1} {
+		if _, e := c.Confirm(mustVersion(t, c), "manual", f.s.Wall.Add(sign*(far+1))); !errors.Is(e, ErrChoice) {
+			t.Fatal(e)
+		}
+	}
+	mono := f.s.Mono
+	f.s.Mono = far + 1
+	if r, e := c.Effective(); e == nil || !r.Expired(start) {
+		t.Fatal(r, e)
+	}
+	f.s.Mono = mono
+	if !bytes.Equal(exact, raw(t, c)) {
+		t.Fatal("a refused limit changed the state")
+	}
+	f.at(minute, 0)
 	// A chosen time outside the range is refused, however small the offset.
 	before := raw(t, c)
 	for _, when := range []time.Time{time.Unix(-1, 0), time.Date(1926, 12, 21, 0, 0, 0, 0, time.UTC), farthest, farthest.AddDate(5000, 0, 0)} {
@@ -880,7 +995,7 @@ func TestLimits(t *testing.T) {
 		t.Fatal(e)
 	}
 	st.Version, st.SleepMS = maxVersion-1, century
-	if e = c.write(st); e != nil {
+	if e = c.write(st, raw(t, c)); e != nil {
 		t.Fatal(e)
 	}
 	f.at(3*hour, hour)
@@ -924,7 +1039,7 @@ func TestEffectiveLimit(t *testing.T) {
 // A file that disappears under a running process is a loss, for every process
 // and after a restart.
 func TestDisappeared(t *testing.T) {
-	for _, when := range []string{"during", "before", "tick", "confirm", "created"} {
+	for _, when := range []string{"during", "before", "tick", "confirm", "refused", "restored", "created", "tick sample", "confirm sample", "effective sample", "tick write", "confirm write", "effective write"} {
 		t.Run(when, func(t *testing.T) {
 			c, f := open(t)
 			if when != "created" { // otherwise this Clock wrote the file and never read it
@@ -953,16 +1068,61 @@ func TestDisappeared(t *testing.T) {
 				r = k.Reading
 			case "confirm":
 				remove()
-				if _, e = c.Confirm(2, "system", time.Time{}); !errors.Is(e, ErrState) {
+				_, e = c.Confirm(2, "system", time.Time{})
+				r = lost(State{})
+			case "refused":
+				remove()
+				if _, e = c.Confirm(0, "derived", time.Time{}); !errors.Is(e, ErrChoice) {
 					t.Fatal(e)
 				}
-				r, e = c.Effective()
+				r, e = lost(State{}), ErrState
+			case "restored":
+				remove()
+				st, e := c.Confirm(0, "system", time.Time{})
+				if e != nil || !named(st.Version, fresh) {
+					t.Fatal(st, e)
+				}
+				if _, e = c.root.Stat(backup + "1"); e != nil {
+					t.Fatal(e)
+				}
+				want(t, Open(c.root, f), after(minute), true, false, st.Version)
+				return
+			default:
+				// The file goes away while the lock is held.
+				operation, point, _ := strings.Cut(when, " ")
+				if point == "write" {
+					c.stage = func(at string) {
+						if at == "temporary" {
+							remove()
+						}
+					}
+				} else {
+					f.taken = remove
+				}
+				switch operation {
+				case "tick":
+					var k Tick
+					k, e = c.Tick()
+					r = k.Reading
+				case "confirm":
+					_, e = c.Confirm(2, "system", time.Time{})
+					r = lost(State{})
+				case "effective":
+					// A backward counter has to be written.
+					f.s.Mono = time.Millisecond
+					if point == "sample" {
+						f.taken = func() { f.taken = remove }
+					}
+					r, e = c.Effective()
+				}
+				c.stage = func(string) {}
+				f.at(hour+minute, -hour)
 			}
 			if !errors.Is(e, ErrState) || !r.Lost || r.Trusted || !r.Expired(after(30*minute)) {
 				t.Fatal(r, e)
 			}
 			other := Open(c.root, f)
-			for _, x := range []*Clock{c, other} {
+			for _, x := range []*Clock{other, c} {
 				if r, e = x.Effective(); !errors.Is(e, ErrState) || !r.Lost {
 					t.Fatal(r, e)
 				}
