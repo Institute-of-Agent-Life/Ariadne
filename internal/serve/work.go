@@ -87,7 +87,7 @@ const (
 
 // describe keeps paths and text from outside out of a message.
 func describe(e error) string {
-	for _, known := range []error{errClosing, errNotShown, errSameStep, errPending, jobs.ErrStopped, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict} {
+	for _, known := range []error{errClosing, errNotShown, errChanged, errSameStep, errPending, jobs.ErrStopped, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict} {
 		if errors.Is(e, known) {
 			return known.Error()
 		}
@@ -761,19 +761,19 @@ func (c *visit) stopTask(request string, _ nothing) (any, error) {
 		}
 		return c.task(c.id)
 	}
-	x, _, e := c.errand(c.id)
-	if errors.Is(e, os.ErrNotExist) {
-		return c.task(c.id) // interrupted before it was shown, so nothing can start
-	}
+	id, e := c.jobIn(c.id)
 	if e != nil {
 		return nil, e
 	}
-	j, e := c.jobOf(x)
+	j, e := c.s.Get(id)
 	if e != nil && !errors.Is(e, os.ErrNotExist) {
 		return nil, e
 	}
+	if e == nil && j.Exec == "unverified" {
+		return nil, jobs.ErrUnverified // nobody knows whether there is anything to stop
+	}
 	if e != nil || !j.Terminal() {
-		if e = c.halt(request, x.Task, x.job()); e != nil {
+		if e = c.halt(request, c.id, id); e != nil {
 			return nil, e
 		}
 	}
@@ -905,9 +905,13 @@ func (c *visit) pauseJob(_ string, _ nothing) (any, error) {
 
 func (c *visit) stopJob(request string, _ nothing) (any, error) {
 	j, e := c.s.Get(c.id)
-	if e == nil && delegated(j.TaskID) {
+	switch {
+	case e != nil:
+	case delegated(j.TaskID):
 		e = c.halt(request, j.TaskID, j.ID)
-	} else if e == nil {
+	case j.Yuki != nil:
+		e = c.s.Stop(request, j.TaskID, j.ID)
+	default:
 		e = c.s.Control(j.ID, "stop")
 	}
 	if e != nil {
@@ -1091,13 +1095,19 @@ func (c *visit) confirmBudget(_ string, in costRequest) (any, error) {
 	return c.job(j.ID)
 }
 
-// review asks another model about a step that a risk stopped.
-func (c *visit) review(_ string, in struct {
+// review asks another model about a step that a risk stopped. The same request
+// again finds the review that it led to, also when that failed.
+func (c *visit) review(request string, in struct {
 	Channel string `json:"channel"`
 }) (any, error) {
 	j, e := c.s.Get(c.id)
 	if e != nil {
 		return nil, e
+	}
+	if asked, e := c.Reviewed(request, j.ID); e != nil {
+		return nil, e
+	} else if asked {
+		return c.job(j.ID)
 	}
 	if j.Waiting != "paused" || j.Exec != "registered" {
 		return nil, jobs.ErrConflict
@@ -1106,7 +1116,7 @@ func (c *visit) review(_ string, in struct {
 	if e != nil {
 		return nil, e
 	}
-	if e = c.Review(c.engine.ctx, j.ID, q); e != nil {
+	if e = c.Review(c.engine.ctx, request, j.ID, q); e != nil {
 		return nil, e
 	}
 	return c.job(j.ID)

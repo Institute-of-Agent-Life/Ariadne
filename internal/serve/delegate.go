@@ -109,22 +109,28 @@ func (d *desk) identify(t tool) (policy.Executor, error) {
 	return x.Executor, e
 }
 
-// evidence returns what is proven about a channel as it is set up now. Only the
-// service names the person behind an entry, so there the identities that it
+// known tells which identities belong to a channel as it is set up now. Only
+// the service names the person behind an entry, so there the identities that it
 // confirmed before are compared with the settings.
-func (d *desk) evidence(t tool) (*agent.Access, error) {
+func (d *desk) known(t tool) (func(fp string) bool, error) {
 	if t.Provider == "yuki" {
-		return agent.Latest(d.s, t.ID, func(fp string) bool {
+		return func(fp string) bool {
 			var x policy.Executor
 			raw, e := d.work.ReadFile("policy/executors/" + fp + ".json")
 			return e == nil && json.Unmarshal(raw, &x) == nil && x.Fingerprint() == fp && t.service().Confirmed(x)
-		})
+		}, nil
 	}
 	x, e := d.identify(t)
+	return func(fp string) bool { return fp == x.Fingerprint() }, e
+}
+
+// evidence returns what is proven about a channel as it is set up now.
+func (d *desk) evidence(t tool) (*agent.Access, error) {
+	known, e := d.known(t)
 	if e != nil {
 		return nil, e
 	}
-	return agent.Latest(d.s, t.ID, func(fp string) bool { return fp == x.Fingerprint() })
+	return agent.Latest(d.s, t.ID, known)
 }
 
 // probeTool checks a channel without giving it work.
@@ -209,6 +215,7 @@ func (x errand) object(t jobs.Task) policy.Object {
 
 var (
 	errNotShown = fmt.Errorf("要送出的內容還沒有展示過，請先查看再確認: %w", jobs.ErrConflict)
+	errChanged  = fmt.Errorf("委派的內容、範圍或通道設定和展示時不同，沒有繼續。請恢復原來的設定，或重新建立委派: %w", jobs.ErrConflict)
 	errSameStep = fmt.Errorf("同一步已交給另一個通道，結清之前不能再送: %w", jobs.ErrConflict)
 	errPending  = fmt.Errorf("已經確認，但還不知道對方是否接下，請稍後再看: %w", jobs.ErrUnverified)
 )
@@ -240,12 +247,28 @@ func (d *desk) errand(task string) (errand, jobs.Task, error) {
 	return x, t, nil
 }
 
+// jobIn returns the id of the only job of a delegated task, also while the rest
+// of the errand is still being put on record.
+func (d *desk) jobIn(task string) (string, error) {
+	x, _, e := d.errand(task)
+	if !errors.Is(e, os.ErrNotExist) {
+		return x.job(), e
+	}
+	var t jobs.Task
+	raw, e := d.work.ReadFile("tasks/" + task + "/task.json")
+	if e == nil && (json.Unmarshal(raw, &t) != nil || t.Request == "" || task != errands+agent.Letters(t.Request)) {
+		e = jobs.ErrUnverified
+	}
+	return jobs.ID(t.Request), e
+}
+
 // worker does the work of one errand. Its store knows only this task and asks
-// only its own service.
+// only its own service. All that it does goes by one reading of the settings.
 type worker struct {
 	errand
 	task    jobs.Task
 	tool    tool
+	known   func(fp string) bool
 	s       *jobs.Store
 	assist  *assist.Runner
 	yuki    *yuki.Runner
@@ -261,6 +284,10 @@ func (d *desk) worker(x errand, task jobs.Task) (*worker, error) {
 		return nil, e
 	}
 	w := &worker{errand: x, task: task, tool: t, s: d.branches.Jobs()}
+	w.s.Fault = d.s.Boundary // one place can interrupt both
+	if w.known, e = d.known(t); e != nil {
+		return nil, e
+	}
 	if w.catalog, e = d.Catalog(x.Base, egress.Fields(x.Fields)); e != nil {
 		return nil, e
 	}
@@ -277,6 +304,7 @@ func (d *desk) worker(x errand, task jobs.Task) (*worker, error) {
 	})
 	d.limit(w)
 	if t.Provider == "assist" {
+		w.s.Gated = true
 		w.assist = t.assistant(w.s, d.runs)
 		w.assist.Catalog, w.assist.Run = w.catalog, x.Base
 		return w, nil
@@ -353,40 +381,70 @@ func (w *worker) request() yuki.Request {
 		References: []egress.Reference{{Kind: "input", TaskID: w.Task, ID: w.Input}}, InputVersion: agent.Letters(w.BaseSHA256)}
 }
 
-// stage stores exactly what would leave, and returns it with one digest over
-// all of it. Staging the same errand again returns the same.
-func (w *worker) stage() ([]part, string, error) {
-	var out []part
+// stage stores exactly what would leave. Staging the same errand again returns
+// the same.
+func (w *worker) stage() ([]part, error) {
+	q := w.request()
 	if w.yuki != nil {
-		r, e := w.yuki.Prepare(w.request())
-		if e != nil {
-			return nil, "", e
-		}
-		out = []part{{r.ID, r.SHA256}}
-	} else {
-		q := w.request()
-		files, text, e := w.assist.Prepare(q.ID, w.Access, w.Task, q.References)
-		if e != nil {
-			return nil, "", e
-		}
-		copied, said := assist.Deliveries(q.ID)
-		out = []part{{copied, files}, {said, text}}
+		r, e := w.yuki.Prepare(q)
+		return []part{{r.ID, r.SHA256}}, e
 	}
-	var all []string
-	for _, p := range out {
-		all = append(all, p.ID, p.SHA256)
+	files, text, e := w.assist.Prepare(q.ID, w.Access, w.Task, q.References)
+	copied, said := assist.Deliveries(q.ID)
+	return []part{{copied, files}, {said, text}}, e
+}
+
+// bound lists the content that a job on record would send or has sent.
+func (w *worker) bound(j *jobs.Job) []part {
+	if w.yuki != nil {
+		return []part{{j.ContextID, j.ContextSHA256}}
 	}
-	return out, digest(strings.Join(all, "\n")), nil
+	copied, said := assist.Deliveries(w.RequestID)
+	return []part{{copied, j.CopySHA256}, {said, j.InstructionSHA256}}
+}
+
+// seal is the one digest under which a delegation is shown, confirmed, sent and
+// taken up again. It covers the whole errand, the content and the channel as it
+// is set up now. A channel that is no longer the named recipient has none.
+func (w *worker) seal(content []part) (string, error) {
+	if !w.known(w.Access.Recipient) {
+		return "", errChanged
+	}
+	channel := w.tool
+	// How long to wait for an answer and where ideas are read is no part of it.
+	channel.Timeout, channel.Conversation = 0, ""
+	raw, e := json.Marshal(struct {
+		Errand  errand    `json:"delegation"`
+		Task    jobs.Task `json:"task"`
+		Action  string    `json:"action"`
+		Origin  string    `json:"origin_step"`
+		Channel tool      `json:"channel"`
+		Content []part    `json:"content"`
+	}{w.errand, w.task, w.tool.action(), w.origin(w.task.Goal), channel, content})
+	return digest(string(raw)), e
+}
+
+// agreed refuses anything but what the researcher confirmed.
+func (w *worker) agreed(content []part) error {
+	sum, e := w.seal(content)
+	if e != nil {
+		return e
+	}
+	said, e := w.said(sentFile(w.Task))
+	if e == nil && said != sum {
+		e = errChanged
+	}
+	return e
 }
 
 // send starts the job. The final review of the job layer decides.
 func (w *worker) send(ctx context.Context) (*jobs.Job, error) {
-	content, sum, e := w.stage()
+	content, e := w.stage()
+	if e == nil {
+		e = w.agreed(content)
+	}
 	if e != nil {
 		return nil, e
-	}
-	if said, e := w.said(sentFile(w.Task)); e != nil || said != sum {
-		return nil, errors.Join(e, jobs.ErrConflict)
 	}
 	if ctx.Err() != nil {
 		return nil, errClosing // before anything is registered, so it can be sent later
@@ -412,14 +470,14 @@ func (w *worker) proceed(ctx context.Context) (*jobs.Job, error) {
 	return w.s.ContinueExternal(w.job(), w.assist.Execute)
 }
 
-// decision binds one act to the content that it was about.
+// decision binds one act to the delegation that it was about.
 type decision struct {
 	SHA256 string `json:"content_sha256"`
 	At     string `json:"at"`
 }
 
-// say records that the content was shown or confirmed. It was the same content
-// if there is a record already.
+// say records that the delegation was shown or confirmed. It was the same one if
+// there is a record already.
 func (w *worker) say(name, sum string) error {
 	e := w.s.Locked(func() error {
 		return w.s.CreateLocked(name, decision{sum, time.Now().UTC().Format(time.RFC3339Nano)})
@@ -427,7 +485,7 @@ func (w *worker) say(name, sum string) error {
 	if errors.Is(e, os.ErrExist) {
 		var old string
 		if old, e = w.said(name); e == nil && old != sum {
-			return jobs.ErrConflict
+			return errChanged
 		}
 	}
 	return e
@@ -544,7 +602,7 @@ func (d *desk) delivered(j *jobs.Job) (bool, error) {
 }
 
 // follow goes on with an errand. It sends only what the researcher confirmed
-// and what was never sent.
+// and what was never sent, and asks only the service that has it.
 func (d *desk) follow(task string) (agent.State, error) {
 	w, e := d.workerFor(task)
 	if e != nil {
@@ -570,6 +628,11 @@ func (d *desk) follow(task string) (agent.State, error) {
 		run = func(ctx context.Context) (*jobs.Job, error) { return w.yuki.Follow(ctx, j.ID) }
 	default:
 		return standing(j), d.credit(w, j)
+	}
+	if j != nil {
+		if e = w.agreed(w.bound(j)); e != nil {
+			return agent.State{}, e
+		}
 	}
 	return d.step(w, run)
 }
@@ -665,7 +728,16 @@ func (c *visit) errandFrom(in errandRequest) (any, error) {
 	} else if e != nil && !errors.Is(e, os.ErrNotExist) {
 		return nil, e
 	}
-	content, sum, e := w.stage()
+	if said, e := c.s.Stops(w.Task, w.job()); e != nil {
+		return nil, e
+	} else if len(said) > 0 {
+		return nil, jobs.ErrStopped // perhaps before there was anything to show
+	}
+	content, e := w.stage()
+	if e != nil {
+		return nil, e
+	}
+	sum, e := w.seal(content)
 	if e != nil {
 		return nil, e
 	}
@@ -680,7 +752,7 @@ func (c *visit) errandFrom(in errandRequest) (any, error) {
 	} else if e != nil {
 		return nil, e
 	} else if shown != sum || in.Content != sum {
-		return nil, jobs.ErrConflict
+		return nil, errChanged
 	}
 	if !w.Trial {
 		if e = agent.Ready(c.s, w.Channel, w.Access.Recipient); e != nil {
@@ -754,7 +826,7 @@ func (c *visit) prepare(in errandRequest) (*worker, error) {
 	v.Close()
 	x := errand{Schema: "ariadne.delegation/v1", Task: errands + agent.Letters(in.RequestID), RequestID: in.RequestID, Channel: t.ID, Provider: t.Provider,
 		Base: in.Base, BaseSHA256: base, Fields: in.Fields, SelectionSHA256: selection, Seconds: t.Seconds, Work: in.Work, Trial: in.Trial}
-	task := jobs.Task{ID: x.Task, Study: in.Study, Branch: run.Declaration.Branch.ID, Selection: in.Selection, Goal: in.Goal, Channel: t.ID, By: in.By}
+	task := jobs.Task{ID: x.Task, Study: in.Study, Branch: run.Declaration.Branch.ID, Selection: in.Selection, Goal: in.Goal, Channel: t.ID, By: in.By, Request: in.RequestID}
 	if w, e := c.registered(x, task); !errors.Is(e, os.ErrNotExist) {
 		return w, e
 	}
@@ -829,7 +901,16 @@ type errandView struct {
 func (c *visit) errandView(id string) (*errandView, agent.State, error) {
 	x, _, e := c.errand(id)
 	if errors.Is(e, os.ErrNotExist) {
-		return nil, agent.State{State: "idle"}, nil // interrupted before it was shown
+		// It is still being put on record, or that was interrupted.
+		st := agent.State{State: "idle"}
+		if job, e := c.jobIn(id); e == nil {
+			said, e := c.s.Stops(id, job)
+			if len(said) > 0 {
+				st.State = "stopped"
+			}
+			return nil, st, e
+		}
+		return nil, st, nil
 	}
 	st := c.engine.state(id)
 	if e != nil {
@@ -888,7 +969,7 @@ func (c *visit) halt(request, task, id string) error {
 	}
 	c.engine.drive(j.TaskID, "")
 	w, e := c.workerFor(j.TaskID)
-	if e != nil {
+	if e != nil || !w.known(w.Access.Recipient) {
 		return nil // the request to stop stays, and the task shows the reason
 	}
 	// The follower sends it if this try does not get so far.
@@ -899,6 +980,9 @@ func (c *visit) halt(request, task, id string) error {
 // approve continues a job that a risk stopped, after its review.
 func (c *visit) approve(j *jobs.Job, checks policy.Checks, reason string) error {
 	w, e := c.workerFor(j.TaskID)
+	if e == nil {
+		e = w.agreed(w.bound(j))
+	}
 	if e != nil {
 		return e
 	}

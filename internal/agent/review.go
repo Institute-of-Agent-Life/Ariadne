@@ -37,9 +37,22 @@ func (r *Runner) remeasure(fp string) (policy.Executor, error) {
 	return policy.Remeasure(r.s, fp, nil)
 }
 
-// Review asks once. The answer is one opinion. Only the researcher can let the
-// step go on.
-func (r *Runner) Review(ctx context.Context, risk string, q Reviewer) error {
+// asking names the only review that a request of the researcher can lead to.
+func asking(request string) string { return "review-" + Letters(request) }
+
+// Reviewed reports whether a request has asked for a review before, and enters
+// the answer if only that was missing.
+func (r *Runner) Reviewed(request, risk string) (bool, error) {
+	asked, e := policy.Asked(r.s, asking(request), risk)
+	if asked && e == nil {
+		e = r.entered(risk)
+	}
+	return asked, e
+}
+
+// Review asks once for each request. The answer is one opinion. Only the
+// researcher can let the step go on.
+func (r *Runner) Review(ctx context.Context, request, risk string, q Reviewer) error {
 	if e := r.conclude(risk); !errors.Is(e, os.ErrNotExist) {
 		return e // the answer arrived before, but was not entered
 	}
@@ -50,7 +63,7 @@ func (r *Runner) Review(ctx context.Context, risk string, q Reviewer) error {
 	if e = Ready(r.s, q.Settings.ID, x.Fingerprint()); e != nil {
 		return e
 	}
-	if e = policy.Review(r.s, risk, x.Fingerprint(), r.remeasure, func(b jobs.Binding) (*jobs.Job, error) {
+	if e = policy.ReviewAs(r.s, asking(request), risk, x.Fingerprint(), r.remeasure, func(b jobs.Binding) (*jobs.Job, error) {
 		return r.s.ExecuteExternal(b, r.ask(ctx, q))
 	}); e != nil {
 		return e
@@ -194,11 +207,12 @@ func (r *Runner) askOnce(ctx context.Context, j *jobs.Job, q Reviewer) (*egress.
 // two loses nothing. What cannot be read as an opinion counts as unsure.
 func (r *Runner) judged(j *jobs.Job, q Reviewer, c *egress.Catalog, got model.Response, failure error) error {
 	safe := func(s string) bool { return strings.TrimSpace(s) != "" && c.Log([]byte(s)) != "" }
+	got.RequestID = billed(got.RequestID, safe)
 	var refused *model.StatusError
-	if errors.As(failure, &refused) && safe(refused.RequestID) {
-		return errors.Join(r.s.Accept(j.ID, refused.RequestID), r.s.FinishExternal(j.ID, jobs.Receipt{Outcome: "failed", Reason: "provider_status"}))
+	if errors.As(failure, &refused) && billed(refused.RequestID, safe) != "" {
+		return errors.Join(r.s.Accept(j.ID, billed(refused.RequestID, safe)), r.s.FinishExternal(j.ID, jobs.Receipt{Outcome: "failed", Reason: "provider_status"}))
 	}
-	if failure != nil || !safe(got.RequestID) {
+	if failure != nil || got.RequestID == "" {
 		return r.s.Lost(j.ID)
 	}
 	if got.Model == "" || !safe(got.Model) {

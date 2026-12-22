@@ -2,6 +2,7 @@ package serve
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -23,6 +25,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/yuki/yukitest"
 )
@@ -38,6 +41,7 @@ type lab struct {
 	base, other, sha  string // two runs of one study, and the digest of the first
 	yuki              *service1
 	fps               map[string]string
+	hook              atomic.Pointer[func(string) error] // called at every point of the core
 }
 
 // service1 is a Yuki service whose one Work is under the control of a test.
@@ -178,6 +182,12 @@ func (l *lab) open() {
 	must(l.T, e)
 	a.desk, e = openDesk(l.Context(), a)
 	must(l.T, e)
+	a.desk.s.Fault = func(name string) error {
+		if f := l.hook.Load(); f != nil {
+			return (*f)(name)
+		}
+		return nil
+	}
 	l.api = a
 	a.desk.reconnect()
 	l.Cleanup(func() { l.shut(a) })
@@ -326,12 +336,13 @@ func (l *lab) reaches(task, state string) (v taskView) {
 // for may pass it again.
 func (l *lab) at(point string, do func() error) {
 	var passed atomic.Bool
-	l.desk.s.Fault = func(name string) error {
+	hook := func(name string) error {
 		if name == point && passed.CompareAndSwap(false, true) {
 			return do()
 		}
 		return nil
 	}
+	l.hook.Store(&hook)
 }
 
 func stopping(request string) object { return object{"request_id": request} }
@@ -410,7 +421,7 @@ func TestDelegationStopsBeforeItIsRegistered(t *testing.T) {
 				if code, got := l.call("delegations", in); code == 200 {
 					t.Fatal(string(got))
 				}
-				l.desk.s.Fault = nil
+				l.hook.Store(nil)
 				l.restart()
 				if how != "stop" {
 					l.ask("tasks/"+task+"/stop", stopping("s2-"+channel), nil)
@@ -637,6 +648,43 @@ func TestOneStopOneCancellation(t *testing.T) {
 		l.reaches(task, "stopped")
 		if n := l.yuki.Cancels()["w1"]; n != 2 {
 			t.Fatal("cancellations", n)
+		}
+	})
+	// The first decision got no usable answer. The next one is a command of its
+	// own, and both stay on record with what became of them.
+	t.Run("refused, then decided again", func(t *testing.T) {
+		t.Parallel()
+		l, task := start(t)
+		l.yuki.mu.Lock()
+		l.yuki.cancel = func(w http.ResponseWriter) bool {
+			yukitest.Reply(w, 503, map[string]any{"error": "unavailable"})
+			return true
+		}
+		l.yuki.mu.Unlock()
+		l.ask("tasks/"+task+"/stop", stopping("enough"), nil)
+		once(l, 1)
+		l.yuki.mu.Lock()
+		l.yuki.cancel = nil
+		l.yuki.mu.Unlock()
+		once(l, 1)
+		for range 2 {
+			for _, request := range []string{"really", "enough"} {
+				if code, got := l.call("tasks/"+task+"/stop", stopping(request)); code != 200 {
+					t.Fatal(request, string(got))
+				}
+			}
+			v := l.reaches(task, "stopped")
+			said := map[string]string{}
+			for _, c := range v.Errand.Cancels {
+				said[c.Decision] = c.State + " " + c.RequestID
+			}
+			if len(v.Errand.Cancels) != 2 || !strings.HasPrefix(said["enough"], "unconfirmed ") || !strings.HasPrefix(said["really"], "accepted ") || said["enough"][len("unconfirmed "):] == said["really"][len("accepted "):] {
+				t.Fatal(string(encoded(v.Errand.Cancels)))
+			}
+			if n := l.yuki.Cancels()["w1"]; n != 2 {
+				t.Fatal("cancellations", n)
+			}
+			l.restart()
 		}
 	})
 	t.Run("answer lost", func(t *testing.T) {
@@ -981,5 +1029,526 @@ func TestChannelsShowOnlyTheService(t *testing.T) {
 	l.settings("yuki", l.remote(l.yuki.URL))
 	if !l.passes("yuki") {
 		t.Fatal("the first service lost its trial")
+	}
+}
+
+// provider counts what is sent to a model and can change the answer.
+type provider struct {
+	model.Provider
+	calls *atomic.Int32
+	edit  func(n int32, r *model.Response) error
+}
+
+func (p provider) Send(ctx context.Context, q model.Request) (model.Response, error) {
+	n := p.calls.Add(1)
+	r, e := p.Provider.Send(ctx, q)
+	if e == nil && p.edit != nil {
+		e = p.edit(n, &r)
+	}
+	return r, e
+}
+
+// One request asks a reviewer at most once, however that ended and whatever
+// cut the core off. Only another request asks again.
+func TestOneRequestOneReview(t *testing.T) {
+	t.Parallel()
+	half := func(n int32, r *model.Response) error { r.Cut = n == 1; return nil }
+	gone := func(n int32, r *model.Response) error {
+		if n == 1 {
+			return model.ErrLost
+		}
+		return nil
+	}
+	// The provider names its request as it likes, also with a record key in it.
+	named := func(_ int32, r *model.Response) error { r.RequestID = "req-c00650"; return nil }
+	settle := func(l *lab, review string) {
+		l.ask("jobs/"+review+"/resolve", object{"request_id": "closed", "body": object{"outcome": "failed", "accept_risk": true, "reason": "已向供應方核對"}}, nil)
+	}
+	for name, x := range map[string]struct {
+		edit  func(int32, *model.Response) error
+		cut   string // where the core ends
+		then  func(*lab, string)
+		state string
+		again int // the answer to the same request
+	}{
+		"half an answer":              {half, "", nil, "exited", 409},
+		"half an answer, interrupted": {half, "exited", nil, "exited", 409},
+		"lost":                        {gone, "", nil, "unverified", 200},
+		"lost, interrupted":           {gone, "unverified", nil, "unverified", 200},
+		"lost, then closed by hand":   {gone, "unverified", settle, "exited", 409},
+		"answered, interrupted":       {nil, "review-answered", nil, "unverified", 200},
+		"answered":                    {named, "core-answer", nil, "exited", 200},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := newLab(t)
+			var calls atomic.Int32
+			peer := l.reviewer(&calls, x.edit)
+			in := l.want("risky", "helper", "核對產品月的規則。")
+			made := l.shown(in)
+			l.ask("delegations", in, &made)
+			if v := l.look(made.Task); v.State.Waiting != "paused" {
+				t.Fatal(string(encoded(v)))
+			}
+			ask := func(id string) (int, []byte) {
+				return l.call("jobs/"+made.Job+"/review", object{"request_id": id, "body": object{"channel": "peer"}})
+			}
+			if x.cut != "" {
+				l.at(x.cut, func() error { return errors.New("cut") })
+			}
+			first, said := ask("ask")
+			l.hook.Store(nil)
+			risk, e := policy.RiskState(l.desk.s, made.Job)
+			must(t, e)
+			review := jobs.ID(risk.Review.RequestID)
+			if _, e = l.desk.s.Get(review); e != nil {
+				t.Fatal(first, string(said), risk.Reason)
+			}
+			for range 2 {
+				l.restart()
+				peer()
+				if x.then != nil {
+					x.then(l, review)
+					x.then = nil
+				}
+				code, got := ask("ask")
+				j, e := l.desk.s.Get(review)
+				must(t, e)
+				now, e := policy.RiskState(l.desk.s, made.Job)
+				must(t, e)
+				if calls.Load() != 1 || code != x.again || j.Exec != x.state || jobs.ID(now.Review.RequestID) != review {
+					t.Fatal(calls.Load(), code, string(got), j.Exec, now.Status)
+				}
+				if (now.Status == policy.Reviewed) != (name == "answered") || (now.Status == policy.Invalid) != (x.again == 409) {
+					t.Fatal(now.Status, now.Reason)
+				}
+			}
+			if name == "answered" {
+				return
+			}
+			if x.state == "unverified" {
+				// Nobody knows how that one ended, so not even another request
+				// may ask before the researcher settled it.
+				if code, got := ask("another"); code == 200 || calls.Load() != 1 {
+					t.Fatal(code, string(got))
+				}
+				settle(l, review)
+			}
+			if code, got := ask("another"); code != 200 || calls.Load() != 2 {
+				t.Fatal(code, string(got), calls.Load())
+			}
+			if r, e := policy.RiskState(l.desk.s, made.Job); e != nil || policy.Verdict(l.desk.s, r) == nil {
+				t.Fatal(e, r.Status, r.Reason)
+			}
+		})
+	}
+}
+
+// reviewer sets up a channel that may look at a delegation, for a known price.
+// What it returns counts its calls in the present core.
+func (l *lab) reviewer(calls *atomic.Int32, edit func(int32, *model.Response) error) func() {
+	l.Helper()
+	script := l.tools + "/peer.json"
+	must(l.T, os.WriteFile(script, raw(l.T, object{"turns": []any{object{"expect": object{"tools": []string{}, "contains": "assist_code"},
+		"response": object{"text": "agree\n範圍只有本組。", "tool_calls": []any{}, "usage": object{"input_tokens": 1, "output_tokens": 1}, "request_id": "synthetic-peer-1"}}}}), 0600))
+	l.settings("peer", object{"provider": "fake", "model": policy.Model{Vendor: "another", Name: "reviewer", Version: "1"}, "script": script})
+	attach := func() {
+		open := l.desk.Provider
+		l.desk.Provider = func(s model.Settings) (model.Provider, error) {
+			p, e := open(s)
+			return provider{p, calls, edit}, e
+		}
+	}
+	attach()
+	l.fps["peer"] = l.probe("peer")
+	must(l.T, agent.PassTrial(l.desk.s, "peer", l.fps["peer"], "synthetic", "合成樣例"))
+	l.prices(map[string]int64{"yuki/yuki_delegate": 3, "helper/assist_code": 5, "peer/model_call": 1})
+	l.publish(func(p *policy.Policy) {
+		p.Risks = []string{"yuki_delegate", "assist_code"}
+		p.Channels["peer"] = policy.Channel{Fingerprint: l.fps["peer"], Autonomy: "trial", Egress: "summary"}
+		for _, g := range slices.Clone(p.Grants) {
+			g.ID, g.Action = g.ID+"-on", "resume_after_risk"
+			p.Grants = append(p.Grants, g)
+		}
+		p.Grants = append(p.Grants, policy.Grant{ID: "peer", Fingerprint: l.fps["peer"], Action: "model_call", Object: policy.Object{Study: "t01", BaseRunSHA256: l.sha, WallSeconds: 600}, ExpiresAt: time.Now().Add(time.Hour)})
+	})
+	return attach
+}
+
+// A task can be stopped from the moment it is in the list, although nothing of
+// it was shown yet. It is then never shown, confirmed or started.
+func TestStopWhileItIsPrepared(t *testing.T) {
+	t.Parallel()
+	for _, channel := range []string{"yuki", "helper"} {
+		for _, then := range []string{"goes on", "is cut off"} {
+			t.Run(channel+" "+then, func(t *testing.T) {
+				t.Parallel()
+				l := newLab(t)
+				in := l.want("early", channel, "核對產品月的規則。")
+				task, job := errands+agent.Letters("early"), jobs.ID("early")
+				l.refused(404, "not_found", "tasks/"+task+"/stop", stopping("too-early"))
+				l.at("delegation-prepared", func() error {
+					var list struct{ Tasks []taskView }
+					l.ask("tasks", nil, &list)
+					if len(list.Tasks) != 1 || list.Tasks[0].Task.ID != task {
+						t.Error("not in the list", string(encoded(list)))
+					}
+					l.ask("tasks/"+task+"/stop", stopping("enough"), nil)
+					if then == "is cut off" {
+						return errors.New("cut")
+					}
+					return nil
+				})
+				if code, got := l.call("delegations", in); code == 200 {
+					t.Error("shown after the stop", string(got))
+				}
+				in["content_sha256"] = strings.Repeat("0", 64)
+				for range 2 {
+					// The log brings the decision back if its file is lost.
+					must(t, os.Remove(l.work+"/tasks/"+task+"/stops/"+job+".json"))
+					l.restart()
+					if said, e := l.desk.s.Stops(task, job); e != nil || !slices.Equal(said, []string{"enough"}) {
+						t.Fatal(said, e)
+					}
+					if v := l.look(task); v.State.State != "stopped" {
+						t.Error("not shown as stopped", string(encoded(v)))
+					}
+					again := l.want("early", channel, "核對產品月的規則。")
+					l.refused(409, "conflict", "delegations", again)
+					l.refused(409, "conflict", "delegations", in)
+					l.ask("tasks/"+task+"/resume", stopping("go-"+fmt.Sprint(time.Now().UnixNano())), nil)
+					l.desk.engine.group.Wait()
+					if v := l.look(task); v.State.State != "stopped" || len(v.Jobs) != 0 || l.yuki.posts()+l.launches() != 0 {
+						t.Fatal(string(encoded(v)))
+					}
+				}
+			})
+		}
+	}
+}
+
+// A stop that cannot be kept is refused. It never looks as if it had worked.
+func TestStopThatCannotBeKept(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	l.at("delegation-prepared", func() error { return errors.New("cut") })
+	l.call("delegations", l.want("old", "yuki", "核對產品月的規則。"))
+	l.hook.Store(nil)
+	// As an earlier version left it, without the name of its job.
+	task := errands + agent.Letters("old")
+	file := l.work + "/tasks/" + task + "/task.json"
+	var x object
+	must(t, json.Unmarshal(contents(t, file), &x))
+	delete(x, "request_id")
+	must(t, os.WriteFile(file, raw(t, x), 0600))
+	l.refused(409, "unverified", "tasks/"+task+"/stop", stopping("enough"))
+	if v := l.look(task); v.State.State != "idle" {
+		t.Error(string(encoded(v)))
+	}
+
+	// Nobody knows how this one ended, so there may be something to stop.
+	l.yuki.mu.Lock()
+	l.yuki.first = func(w http.ResponseWriter, q *http.Request) bool {
+		if q.URL.Path != "/agents/v1/operations/op-1" {
+			return false
+		}
+		yukitest.Reply(w, 200, map[string]any{"operation_id": "op-1", "device_id": "device-2", "instance_id": "instance-1", "input_version": "x"})
+		return true
+	}
+	l.yuki.mu.Unlock()
+	in := l.want("lost", "yuki", "核對另一條規則。")
+	made := l.shown(in)
+	l.ask("delegations", in, nil)
+	l.reaches(made.Task, "unverified")
+	l.refused(409, "unverified", "tasks/"+made.Task+"/stop", stopping("really"))
+}
+
+// helper is another assistant under the settings of the first one. Both note
+// the credential that they were given.
+func (l *lab) helper(name, variable string, dirs ...string) (settings object, dir string) {
+	l.Helper()
+	dir = l.tools
+	if name != "" {
+		dir = l.T.TempDir()
+		for _, file := range []string{"agent.py", "tool"} {
+			must(l.T, os.WriteFile(dir+"/"+file, bytes.ReplaceAll(contents(l.T, l.tools+"/"+file), []byte(l.tools), []byte(dir)), 0700))
+		}
+	}
+	must(l.T, os.WriteFile(dir+"/body", []byte(`echo "$SYNTHETIC_ONE$SYNTHETIC_TWO" >>"$T/given"; agent edit_pipeline`+"\n"), 0600))
+	return object{"provider": "assist", "adapter": "fake", "path": dir + "/tool", "version": "1", "model": policy.Model{Vendor: "synthetic", Name: "synthetic", Version: "1"},
+		"limit_seconds": 60, "credential": object{"env": variable}, "config_dirs": dirs}, dir
+}
+
+func init() {
+	os.Setenv("SYNTHETIC_ONE", "synthetic-value-one-8Kd2")
+	os.Setenv("SYNTHETIC_TWO", "synthetic-value-two-5Rm9")
+}
+
+// What was shown for one assistant never starts another one, and never gives
+// the first the credential or the folders of another. Under the settings that
+// were shown it goes on.
+func TestChannelSwitched(t *testing.T) {
+	t.Parallel()
+	const cost, risk = "我接受這次費用", "我批准繼續這項工作"
+	for _, way := range []string{"confirmed", "sent later", "cost", "risk"} {
+		t.Run(way, func(t *testing.T) {
+			t.Parallel()
+			l := newLab(t)
+			first, _ := l.helper("", "SYNTHETIC_ONE")
+			second, other := l.helper("second", "SYNTHETIC_TWO")
+			l.settings("helper", first)
+			if l.probe("helper") != l.fps["helper"] {
+				t.Fatal("another identity")
+			}
+			switch way {
+			case "cost":
+				l.prices(map[string]int64{"yuki/yuki_delegate": 3})
+			case "risk":
+				var calls atomic.Int32
+				l.reviewer(&calls, nil)
+			}
+			in := l.want("switched", "helper", "核對產品月的規則。")
+			made := l.shown(in)
+			n := 0
+			var act func() (int, []byte)
+			switch act = func() (int, []byte) { return l.call("delegations", in) }; way {
+			case "sent later":
+				l.at("delegation-confirmed", func() error { return errors.New("cut") })
+				act()
+				l.hook.Store(nil)
+				act = func() (int, []byte) {
+					n++
+					return l.call("tasks/"+made.Task+"/resume", stopping("go-"+fmt.Sprint(n)))
+				}
+			case "cost":
+				l.ask("delegations", in, &made)
+				act = func() (int, []byte) {
+					n++
+					return l.call("budget/confirm", object{"request_id": "pay-" + fmt.Sprint(n), "body": object{"job_id": made.Job, "amount": 8, "confirm": cost}})
+				}
+			case "risk":
+				l.ask("delegations", in, &made)
+				l.ask("jobs/"+made.Job+"/review", object{"request_id": "ask", "body": object{"channel": "peer"}}, nil)
+				act = func() (int, []byte) {
+					n++
+					return l.call("jobs/"+made.Job+"/resume", object{"request_id": "ok-" + fmt.Sprint(n), "body": object{"confirm": risk, "reason": "已核對"}})
+				}
+			}
+			mixed := func(key string) object {
+				s := object{}
+				for k, v := range first {
+					s[k] = v
+				}
+				s[key] = second[key]
+				return s
+			}
+			folders := mixed("path")
+			folders["path"], folders["config_dirs"] = first["path"], []string{other}
+			program := contents(t, l.tools+"/tool")
+			for name, s := range map[string]object{"both": second, "program": mixed("path"), "credential": mixed("credential"), "folders": folders, "update": first} {
+				l.settings("helper", s)
+				if name == "update" {
+					must(t, os.WriteFile(l.tools+"/tool", append(slices.Clone(program), "# newer\n"...), 0700))
+				}
+				for _, again := range []bool{false, true} {
+					if again {
+						l.restart()
+					}
+					code, got := act()
+					l.desk.engine.group.Wait()
+					if code == 200 && (way == "confirmed" || way == "risk") {
+						t.Error(name, "accepted", string(got))
+					}
+					if v := l.look(made.Task); code == 200 && (v.State.State != "error" || !strings.Contains(v.State.Detail, "設定")) {
+						t.Error(name, "no reason", string(encoded(v.State)))
+					}
+					for _, dir := range []string{l.tools, other} {
+						if _, e := os.Stat(dir + "/launches"); !errors.Is(e, os.ErrNotExist) {
+							t.Fatal(name, "started", dir == other, string(contents(t, dir+"/given")))
+						}
+					}
+				}
+			}
+			l.settings("helper", first)
+			must(t, os.WriteFile(l.tools+"/tool", program, 0700))
+			if code, got := act(); code != 200 {
+				r, _ := policy.RiskState(l.desk.s, made.Job)
+				t.Fatal(string(got), r.Status, r.Reason)
+			}
+			l.reaches(made.Task, "completed")
+			if given := strings.Fields(string(contents(t, l.tools+"/given"))); !slices.Equal(given, []string{os.Getenv("SYNTHETIC_ONE")}) {
+				t.Fatal(given)
+			}
+		})
+	}
+}
+
+// The digest covers the whole delegation. If any part of what is on record
+// differs from what was confirmed, nothing is sent and nothing is replaced.
+func TestAlteredDelegation(t *testing.T) {
+	t.Parallel()
+	for _, channel := range []string{"yuki", "helper"} {
+		t.Run(channel, func(t *testing.T) {
+			t.Parallel()
+			l := newLab(t)
+			in := l.want("altered", channel, "核對產品月的規則。")
+			task := l.shown(in).Task
+			l.at("delegation-confirmed", func() error { return errors.New("cut") })
+			l.call("delegations", in)
+			l.hook.Store(nil)
+			dir := l.work + "/tasks/" + task
+			whole, shown, said := contents(t, dir+"/delegation.json"), contents(t, dir+"/shown.json"), contents(t, dir+"/confirmed.json")
+			n := 0
+			resume := func() {
+				t.Helper()
+				l.restart()
+				n++
+				l.ask("tasks/"+task+"/resume", stopping("go-"+fmt.Sprint(n)), nil)
+				l.desk.engine.group.Wait()
+			}
+			for name, edit := range map[string]func(x, access object){
+				"work":      func(x, _ object) { x["work_id"] = "w2" },
+				"trial":     func(x, _ object) { x["trial"] = false },
+				"run":       func(x, _ object) { x["base_run"] = l.other },
+				"digest":    func(x, _ object) { x["base_run_sha256"] = strings.Repeat("0", 64) },
+				"selection": func(x, _ object) { x["selection_sha256"] = strings.Repeat("0", 64) },
+				"time":      func(x, _ object) { x["limit_seconds"] = 59 },
+				"fields":    func(x, _ object) { x["fields"].(object)["relations"] = []string{"unit"} },
+				"level":     func(_, access object) { access["level"] = "full" },
+				"recipient": func(_, access object) {
+					access["recipient"] = l.fps[map[string]string{"yuki": "helper", "helper": "yuki"}[channel]]
+				},
+			} {
+				var x object
+				must(t, json.Unmarshal(whole, &x))
+				x["fields"], x["access"] = object(x["fields"].(map[string]any)), object(x["access"].(map[string]any))
+				edit(x, x["access"].(object))
+				must(t, os.WriteFile(dir+"/delegation.json", raw(t, x), 0600))
+				if bytes.Equal(raw(t, x), whole) {
+					t.Fatal(name)
+				}
+				resume()
+				v := l.look(task)
+				if l.yuki.posts()+l.launches() != 0 || len(v.Jobs) != 0 || v.State.State != "error" {
+					t.Fatal(name, "sent", string(encoded(v)))
+				}
+				if !bytes.Equal(shown, contents(t, dir+"/shown.json")) || !bytes.Equal(said, contents(t, dir+"/confirmed.json")) {
+					t.Fatal(name, "replaced a decision")
+				}
+			}
+			must(t, os.WriteFile(dir+"/delegation.json", whole, 0600))
+			for range 2 {
+				resume()
+				l.reaches(task, "completed")
+			}
+			if l.yuki.posts()+l.launches() != 1 {
+				t.Fatal(l.yuki.posts(), l.launches())
+			}
+		})
+	}
+}
+
+// Work at the service that is no errand of this window is stopped by the same
+// rule: one request is one decision, however often it is sent.
+func TestStopOfOtherServiceWork(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	s := &jobs.Store{Root: l.desk.s.Root}
+	must(t, s.Locked(func() error {
+		return s.Task(jobs.Task{ID: "elsewhere", Study: "t01", Goal: "goal", Channel: "yuki", By: "tester"})
+	}))
+	j, e := s.ExecuteExternal(jobs.Binding{RequestID: "earlier", Kind: "yuki", TaskID: "elsewhere", StepKey: "step", OriginStep: "step", Executor: l.fps["yuki"],
+		Yuki: &jobs.YukiBinding{Origin: "https://service.invalid", Operation: "message", PayloadHash: "x"}}, func(j *jobs.Job) error { return s.Accept(j.ID, "p") })
+	must(t, e)
+	l.at("core-answer", func() error { return errors.New("cut") })
+	l.call("jobs/"+j.ID+"/stop", stopping("enough"))
+	l.ask("jobs/"+j.ID+"/stop", stopping("enough"), nil)
+	if said, e := l.desk.s.Stops("elsewhere", j.ID); e != nil || !slices.Equal(said, []string{"enough"}) {
+		t.Fatal(said, e)
+	}
+}
+
+// Every field of the errand, the task and the channel is under the digest, also
+// one that is added later. Only two settings are left out on purpose.
+func TestSealCoversEverything(t *testing.T) {
+	t.Parallel()
+	for _, channel := range []string{"yuki", "helper"} {
+		l := newLab(t)
+		w, e := l.desk.workerFor(l.shown(l.want("sealed", channel, "核對產品月的規則。")).Task)
+		must(t, e)
+		content, e := w.stage()
+		must(t, e)
+		sum, e := w.seal(content)
+		must(t, e)
+		var each func(name string, v reflect.Value)
+		each = func(name string, v reflect.Value) {
+			if v.Kind() == reflect.Struct {
+				for i := range v.NumField() {
+					each(name+"."+v.Type().Field(i).Name, v.Field(i))
+				}
+				return
+			}
+			old := reflect.New(v.Type()).Elem()
+			old.Set(v)
+			switch v.Kind() {
+			case reflect.String:
+				v.SetString(v.String() + "x")
+			case reflect.Bool:
+				v.SetBool(!v.Bool())
+			case reflect.Int, reflect.Int64:
+				v.SetInt(v.Int() + 1)
+			case reflect.Slice:
+				v.Set(reflect.Append(v.Slice3(0, v.Len(), v.Len()), reflect.New(v.Type().Elem()).Elem()))
+			default:
+				t.Fatal("not altered:", name, v.Kind())
+			}
+			got, e := w.seal(content)
+			if free := name == "channel.Timeout" || name == "channel.Conversation"; free != (got == sum) || free && e != nil {
+				t.Error(channel, name, got == sum, e)
+			}
+			v.Set(old)
+		}
+		each("errand", reflect.ValueOf(&w.errand).Elem())
+		each("task", reflect.ValueOf(&w.task).Elem())
+		each("channel", reflect.ValueOf(&w.tool).Elem())
+		each("content", reflect.ValueOf(&content[0]).Elem())
+		if again, e := w.seal(content); e != nil || again != sum {
+			t.Error(channel, "not restored", e)
+		}
+	}
+}
+
+// The core died after a review was bound and before it was sent. The same
+// request sends it then. Another one takes its place, and neither sends twice.
+func TestReviewBoundBeforeTheEnd(t *testing.T) {
+	t.Parallel()
+	for _, order := range [][]string{{"one", "one"}, {"two", "two", "one"}} {
+		t.Run(strings.Join(order, " "), func(t *testing.T) {
+			t.Parallel()
+			l := newLab(t)
+			var calls atomic.Int32
+			peer := l.reviewer(&calls, nil)
+			in := l.want("risky", "helper", "核對產品月的規則。")
+			made := l.shown(in)
+			l.ask("delegations", in, &made)
+			l.at("review-bound", func() error { return errors.New("cut") })
+			l.call("jobs/"+made.Job+"/review", object{"request_id": "one", "body": object{"channel": "peer"}})
+			for i, request := range order {
+				l.hook.Store(nil)
+				l.restart()
+				peer()
+				if i == 0 {
+					// Its own answer is lost, so the core has to find it again.
+					l.at("core-answer", func() error { return errors.New("cut") })
+				}
+				code, got := l.call("jobs/"+made.Job+"/review", object{"request_id": request, "body": object{"channel": "peer"}})
+				if calls.Load() != 1 || i > 0 && (code == 200) != (request == order[0]) {
+					t.Fatal(i, request, calls.Load(), code, string(got))
+				}
+			}
+			if r, e := policy.RiskState(l.desk.s, made.Job); e != nil || policy.Verdict(l.desk.s, r) == nil {
+				t.Fatal(e, r.Status, r.Reason)
+			}
+		})
 	}
 }

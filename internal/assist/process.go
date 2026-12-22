@@ -54,8 +54,8 @@ type process struct {
 	reaped   bool
 }
 
-// The shell becomes the assistant when it reads a line. If the core dies before
-// it has the process on record, the pipe ends and the assistant never runs.
+// The shell becomes the assistant when it reads a line. If the core dies or
+// gives up before that, the pipe ends and the assistant never runs.
 const gated = `read -r go <&3 || exit 1; exec 3<&-; exec "$@"`
 
 func newProcess(argv []string, dir string, env []string, input string) *process {
@@ -172,18 +172,27 @@ func Leftover(s *jobs.Store, j *jobs.Job) string {
 	return ""
 }
 
-// launch makes the last check and the fork one step under dispatch.lock. A
-// withdrawal is either seen here or finds a process to stop.
-func (x *work) launch(p *process) error {
+// admit makes the last check, the record of the start and the opening of the
+// gate one step under dispatch.lock. A withdrawal is either seen here or finds
+// a process to stop, and without the record the assistant never ran.
+func (x *work) admit(p *process) error {
 	return x.Store.Locked(func() error {
 		if err := x.permitted(); err != nil {
 			return err
 		}
-		if err := p.start(); err != nil {
-			return errors.Join(ErrSandbox, err)
+		if err := x.Store.AcceptLocked(x.job.ID, p.name()); err != nil {
+			return err
 		}
+		p.open()
 		return nil
 	})
+}
+
+// dismiss ends a process whose gate stays closed.
+func (p *process) dismiss() {
+	p.gate.Close()
+	p.stop(time.Second)
+	p.finish()
 }
 
 // leaderExit waits without reaping. The process id, and with it the group id,
