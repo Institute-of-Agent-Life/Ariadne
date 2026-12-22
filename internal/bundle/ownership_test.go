@@ -299,8 +299,10 @@ func names(t *testing.T, dir string) (out []string) {
 // A step of a model turn has a name of its own and is no lost job.
 func stepsTest(t *testing.T, f *study.Fixture, q Request) {
 	w := copyWork(t, f)
-	s, closeStore, e := branch.RecoveryStore(w, f.Runs)
+	// The turn is only recorded. Whether a policy allows it is not the question.
+	root, e := os.OpenRoot(w)
 	t04.Must(t, e)
+	s := &jobs.Store{Root: root}
 	task := jobs.Task{ID: "talk", Study: "t04", Branch: "base", Selection: selectionOf(t, w, f.Proposal), Goal: "核對", Channel: "local", By: "tester"}
 	t04.Must(t, s.Locked(func() error { return s.Task(task) }))
 	turn := jobs.Binding{Kind: "model_turn", TaskID: task.ID, RequestID: "turn-one", StepKey: "think", OriginStep: "think", Executor: "fake", ContextID: "ctx", ContextSHA256: t04.SHA(nil)}
@@ -311,7 +313,7 @@ func stepsTest(t *testing.T, f *study.Fixture, q Request) {
 		return s.FinishExternal(j.ID, jobs.Receipt{Outcome: "succeeded"})
 	})
 	t04.Must(t, e)
-	closeStore()
+	t04.Must(t, root.Close())
 	_, a := emit(t, f.Runs, w, q, "steps")
 	if a.members["workspace/jobs/"+j.ID+"/job.json"] == nil {
 		t.Fatal("turn not exported")
